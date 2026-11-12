@@ -43,7 +43,22 @@ def test_openapi_documents_contract_statuses_and_error_body(client):
     assert set(err["properties"]["error"]["enum"]) == {
         "permission_denied", "stale_precondition", "expired", "conflict",
         "outcome_unknown", "not_found", "unauthenticated",
+        "rate_limited", "payload_too_large", "policy_refused",  # contract §12.2
     }
+
+
+def test_every_422_is_documented_as_error_body(client):
+    # The gateway answers validation failures with ErrorBody (`conflict`); routes that do not list 422
+    # themselves must not advertise FastAPI's HTTPValidationError (and its `loc` union) instead.
+    doc = client.get("/openapi.json").json()
+    for path, ops in doc["paths"].items():
+        for method, op in ops.items():
+            r = op["responses"].get("422")
+            if r is not None:
+                ref = r["content"]["application/json"]["schema"]["$ref"]
+                assert ref.endswith("/ErrorBody"), (method, path)
+    assert "HTTPValidationError" not in doc["components"]["schemas"]
+    assert "ValidationError" not in doc["components"]["schemas"]
 
 
 @pytest.mark.parametrize(
