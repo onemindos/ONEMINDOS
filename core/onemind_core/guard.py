@@ -4,7 +4,9 @@
 One pure-ASGI middleware, added by routers/guard.py:
 - **Body size:** a request body over `max_body_bytes` (256 KiB, §12.1) gets 413
   `payload_too_large`, whether it declares Content-Length or streams chunks (the server enforces
-  a declared Content-Length, so a body cannot be longer than it says).
+  a declared Content-Length, so a body cannot be longer than it says). A route that streams its
+  body and enforces its own limit registers with `register_streamed_body` (FILES tus PATCH); the
+  guard then neither caps nor buffers that body.
 - **Rate:** a token bucket per principal (the bearer token's hash) or, without a token, per
   source address. Reads 20/s burst 60; action requests (`POST /v1/actions`, `/v1/plans`) 2/s
   burst 10. Over the limit: 429 `rate_limited` with Retry-After.
@@ -20,6 +22,7 @@ from __future__ import annotations
 
 import hashlib
 import math
+import re
 import threading
 import time
 from collections import OrderedDict
@@ -46,6 +49,19 @@ SECURITY_HEADERS: tuple[tuple[bytes, bytes], ...] = (
 REQUEST_ROUTES = frozenset({("POST", "/v1/actions"), ("POST", "/v1/plans")})
 OPEN_PATHS = frozenset({"/healthz"})
 MAX_KEYS = 10_000
+
+# (method, path regex) of routes that read their body as a stream and enforce their own size limit.
+_STREAMED: list[tuple[str, re.Pattern[str]]] = []
+
+
+def register_streamed_body(method: str, pattern: str) -> None:
+    """Exempt one route from the 256 KiB body cap: it must stream its body and refuse an oversize
+    one itself (declared or streamed). Rate limits and headers still apply to it."""
+    _STREAMED.append((method, re.compile(pattern + r"\Z")))
+
+
+def streams_own_body(method: str, path: str) -> bool:
+    return any(m == method and rx.match(path) for m, rx in _STREAMED)
 
 
 @config_section("limits")
@@ -165,10 +181,12 @@ class GuardMiddleware:
 
         limit = self.limits.max_body_bytes
         declared = _content_length(scope)
-        if declared is not None and declared > limit:
+        if streams_own_body(method, path):
+            pass  # the route caps its own body while streaming it to disk
+        elif declared is not None and declared > limit:
             return await _reject(scope, receive, send, 413, "payload_too_large",
                                  f"request body is over {limit} bytes", None, None)
-        if declared is None and _has_body(scope):
+        elif declared is None and _has_body(scope):
             # Chunked or unknown length: read it here, up to the limit, before any route sees it
             # (a route's own body parser would turn an error into a generic 400).
             body, more = bytearray(), True

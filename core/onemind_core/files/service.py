@@ -522,8 +522,8 @@ class FilesService:
     def _run_guards(self, p: Principal, request_id: str, body: dict, http_request: Any) -> None:
         """Approval guards other features register (identity: passkey step-up, F-2), with the
         signature of `context.ApprovalGuard`: (principal, request id, approve body, request).
-        A guard raises to refuse. None are registered until the identity stream lands."""
-        for guard in getattr(self.gw, "approval_guards", ()) or ():
+        A guard raises to refuse."""
+        for guard in self.gw.approval_guards:
             guard(p, request_id, body, http_request)
 
     def _expire_if_due(self, row: RequestRow) -> RequestRow:
@@ -625,6 +625,14 @@ class FilesService:
             raise not_found("no such request")
         return self._request_json(self._expire_if_due(row))
 
+    def approval_record(self, request_id: str) -> dict:
+        """The request as identity's passkey step-up binds it (approve-options and the approval
+        guard, registered as identity's approval subject "frq_"). Callers check who may approve."""
+        row = self.repo.request(request_id)
+        if row is None:
+            raise not_found("no such request")
+        return self._request_json(self._expire_if_due(row))
+
     def list_requests(self, p: Principal, state: str | None = None) -> list[dict]:
         rows = self.repo.requests(None if p.is_owner else p.id)
         out = [self._request_json(self._expire_if_due(r)) for r in rows]
@@ -670,7 +678,8 @@ class FilesService:
         if not guarded:
             self._run_guards(p, row.id, body, http_request)
         now = self.clock()
-        approval = "token"
+        # A webauthn assertion reaches here only after the identity guard verified it.
+        approval = "passkey" if body.get("webauthn") is not None and self.gw.approval_guards else "token"
         moved = self.repo.transition_request(row.id, {"awaiting_approval"}, "accepted", now,
                                              approved_by=p.id, approved_via="api", approval=approval)
         if moved is None:

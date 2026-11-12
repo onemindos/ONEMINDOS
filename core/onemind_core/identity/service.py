@@ -17,6 +17,7 @@ import re
 import secrets
 import threading
 from collections import deque
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 
@@ -133,6 +134,10 @@ class IdentityService:
         # __Host- cookies must be Secure, path=/ and host-only: they cannot be set by a sibling name.
         self.cookie = "__Host-onemind_session" if secure else "onemind_session"
         self.csrf_cookie = "__Host-onemind_csrf" if secure else "onemind_csrf"
+        # Requests other features own that an owner approves with the same passkey step-up (FILES:
+        # "frq_"): id prefix -> getter returning the record (id, type, params, requested_by,
+        # expires_at, state, plan_sha256) or raising its feature's 404. Everything else is an action.
+        self.approval_subjects: dict[str, Callable[[str], dict]] = {}
 
     # ---- helpers ---------------------------------------------------------------------------------
     def now(self) -> datetime:
@@ -940,10 +945,16 @@ class IdentityService:
         canon = json.dumps(bound, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
         return "sha256:" + hashlib.sha256(canon.encode()).hexdigest()
 
+    def approval_subject(self, action_id: str) -> dict:
+        for prefix, get in self.approval_subjects.items():
+            if action_id.startswith(prefix):
+                return get(action_id)
+        return self.gw.actions.get(action_id)
+
     def approve_options(self, request: Request, p: Principal, action_id: str) -> dict:
         if not p.is_owner:
             raise self.deny(p, "approve actions", action_id=action_id)
-        action = self.gw.actions.get(action_id)  # 404 when unknown
+        action = self.approval_subject(action_id)  # 404 when unknown
         if action.get("state") != "awaiting_approval":
             raise ApiError(409, "conflict", f"action is {action.get('state')}, not awaiting_approval")
         ctx = ctx_of(request)
@@ -984,7 +995,7 @@ class IdentityService:
             raise self._step_up_failed(p, action_id, exc.message) from None
         if row.action_id != action_id:
             raise self._step_up_failed(p, action_id, "challenge was issued for another action")
-        current = self.gw.actions.get(action_id)
+        current = self.approval_subject(action_id)
         if row.data.get("action_sha256") != self.action_sha256(current) or \
                 (row.data.get("plan_sha256") or None) != (current.get("plan_sha256") or None):
             raise self._step_up_failed(p, action_id, "the action changed since the challenge", reason="plan_changed")

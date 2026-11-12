@@ -20,7 +20,9 @@ A location is always a **root** plus a **path** inside it. Roots are ids, never 
 | unknown role | none | none | none |
 | agent | only inside approved grants | only inside approved grants | only inside approved grants (see §5) |
 
-Until the identity stream merges, people are the `kind: person` principals of the tokens file and `person_id` is the principal id (so the example owner's Home is `home:owner`). The owner does **not** read other people's Homes through FILES.
+People are household accounts (§12.6, `person_id` = the user id, `usr_…`) and the `kind: person` principals of the tokens file (`person_id` = the principal id, so the example owner's Home is `home:owner`). These are different people to FILES: the owner's account and the static owner token have separate Homes. The owner does **not** read other people's Homes through FILES.
+
+**Signing in (§12.6).** A household session (browser cookie, or the bearer session of the apps and the CLI) reaches FILES by the role table above; contract §12.6 has no files scope yet, so the role defaults do not limit it. An identity API token (`om_…`) reaches FILES only with `*` (an owner's full-access token): a narrowed token is refused (`403`, reason `scope`) rather than given its person's whole Home, until contract PR "12-files" adds files scopes. Static tokens-file principals keep v0 behaviour. Approving and denying files requests also needs `actions:approve`, as for actions.
 
 On disk: `<ONEMIND_FILES_ROOT>/home/<dir>/`, `<root>/shared/`, and `<root>/.system/{trash,uploads}/` (never inside a space). `<dir>` is the person id when it is a plain lower-case name, else a hash of it.
 
@@ -48,7 +50,8 @@ All need a bearer token (§3). Lists return a JSON array with `?limit=` (default
 | `GET /v1/files/grants` | owner all; agent own; a person those on their Home | `include_revoked?` | `[{id, subject, slot, root, path, access, request_id, approved_by, created_at, revoked_at, revoked_by}]` |
 | `DELETE /v1/files/grants/{id}` | owner, the Home's person, or the agent itself | – | the revoked grant (removing power is a direct write, §12.1) |
 | `GET /v1/files/requests`, `GET /v1/files/requests/{id}` | owner all; others own | `state?` | requests (§4) |
-| `POST /v1/files/requests/{id}/approve` | owner | `{plan_sha256?, webauthn?}` (§12.4) | the request, now `succeeded` or `failed` |
+| `POST /v1/files/requests/{id}/approve-options` | owner | – | the passkey challenge to sign, as for actions (§12.4): `{challenge, action_sha256, plan_sha256, expires_at, publicKey}` |
+| `POST /v1/files/requests/{id}/approve` | owner | `{plan_sha256?, webauthn?}` (§12.4) | the request, now `succeeded` or `failed`; `approval` is `passkey` or `token` |
 | `POST /v1/files/requests/{id}/deny` | owner | `{reason?}` | the request, `cancelled` with `deny_reason` |
 | `POST /v1/files/requests/{id}/cancel` | the requester | – | the request, `cancelled` |
 | `OPTIONS`, `POST /v1/files/uploads`; `HEAD`, `GET`, `PATCH`, `DELETE /v1/files/uploads/{id}` | write access | tus, §3 | |
@@ -58,7 +61,7 @@ All need a bearer token (§3). Lists return a JSON array with `?limit=` (default
 Any tus client works (tus-js-client in the browser and React Native, MIT). Extensions: `creation`, `termination`, `checksum` (sha256), `expiration`. Every request sends `Tus-Resumable: 1.0.0` (else `412`).
 
 1. **Create.** `POST /v1/files/uploads` with `Upload-Length` and `Upload-Metadata` (tus base64 pairs): `root`, `path` (the destination folder), `filename`, optional `sha256` (hex of the whole file) and `overwrite` (`1`). Instead of `sha256` metadata a client may send RFC 9530 `Repr-Digest: sha-256=:<base64>:`. The gateway checks write access, the name, that nothing has that name (unless `overwrite`), the quota (the full length is reserved now) and free space. → `201`, `Location: /v1/files/uploads/upl_…`, `Upload-Offset: 0`, `Upload-Expires` (24 h).
-2. **Send.** `PATCH <Location>` with `Content-Type: application/offset+octet-stream`, `Upload-Offset` (must equal the server's, else `409 offset_mismatch`) and optionally `Upload-Checksum: sha256 <base64 of this chunk's digest>`. A chunk that fails its checksum is discarded: `460`, offset unchanged. A chunk is at most `ONEMIND_FILES_CHUNK_MAX_BYTES` (64 MiB). → `204` with the new `Upload-Offset`.
+2. **Send.** `PATCH <Location>` (the one route exempt from the gateway's 256 KiB request-body cap; FILES caps the chunk itself) with `Content-Type: application/offset+octet-stream`, `Upload-Offset` (must equal the server's, else `409 offset_mismatch`) and optionally `Upload-Checksum: sha256 <base64 of this chunk's digest>`. A chunk that fails its checksum is discarded: `460`, offset unchanged. A chunk is at most `ONEMIND_FILES_CHUNK_MAX_BYTES` (64 MiB). → `204` with the new `Upload-Offset`.
 3. **Resume.** After a dropped connection or a gateway restart: `HEAD <Location>` → `Upload-Offset`; continue from there.
 4. **Finish.** The PATCH that delivers the last byte also checks the whole file's sha256 against the declared one and the caller's write access (a revoked grant stops it), then moves the file into place in one rename. Mismatch → `409 digest_mismatch` and the upload is deleted. Success → `204` with `OneMind-File-Sha256`. With `overwrite`, the old file goes to the trash first, so it can be restored.
 5. **Cancel.** `DELETE <Location>` → `204`. Unfinished uploads expire after 24 h.
@@ -84,7 +87,7 @@ Changing who can reach a folder (`files.grant.create`, risk `sensitive`) and del
 - Non-owners may have at most 10 requests waiting: the 11th is `429 rate_limited`, reason `too_many_pending`.
 - Only an owner approves; agents never do. A grant into `home:<X>` can be approved only by `X` (so today only grants into Shared or the owner's own Home can become active). The folder must still exist at approval, else `409 stale_precondition` and the request keeps waiting. An owner's request checks the folder at once (`404`); an agent's request is checked only at approval, so filing one reveals nothing about folders the agent cannot read.
 - `plan_sha256` is the sha256 of the canonical `{type, params, plan}`. An approve body whose `plan_sha256` differs is `409 stale_precondition`, reason `plan_changed`.
-- Approval guards other features register (passkey step-up, F-2) run before the change is applied, with `context.ApprovalGuard`'s arguments: the principal, the request id, the approve body and the HTTP request. For the owner shortcut they run before anything is filed, so a refused step-up leaves no request behind.
+- **Passkey step-up (F-2).** Once an owner has a passkey, every approval needs one, the static owner token's included (`401 unauthenticated`, reason `step_up_required`): call `approve-options`, sign its `challenge` with the passkey, and send the assertion as `webauthn`. The challenge is bound to this request's id, type, params, requester, expiry and `plan_sha256`, and is single-use. Identity's guard does this (`context.ApprovalGuard`; FILES registers `frq_` ids as identity approval subjects). For the owner shortcut the guards run before anything is filed, so a refused step-up leaves no request behind.
 
 **Apps.** An app reaches files only through an approved `subject.kind: app` grant. `FilesService.app_mounts(app_id)` returns `[{grant_id, slot, host_path, read_only}]` for the executor to mount (hook to be wired by the sandbox owner, §7).
 
@@ -139,8 +142,8 @@ Choices (each can be changed in a follow-up; recorded so nobody builds against a
 - **A grant into another person's Home** waits for that person's consent flow (identity stream); the owner cannot approve it.
 - Data-plane writes by a person inside their own spaces are direct, audited writes (decision D-F1 recommendation).
 
-Left for other streams or later epics: the Files page (FILES-4, dashboard stream), thumbnails and search (FILES-3), sharing to people and links (`files.share.*`), copy, the executor mount hook (CORE-SANDBOX owner), MCP tools `files_list`/`files_read`/`files_request_access` (DEV-MCP owner), Rewind (FILES-7), usage computed from an index instead of a walk (FILES-3), and a contract PR "12-files" that makes these paths binding.
+Left for other streams or later epics: files scopes for identity API tokens and identity-issued agent tokens (contract PR "12-files"; until then they need `*`, which agents never get), the Files page (FILES-4, dashboard stream), thumbnails and search (FILES-3), sharing to people and links (`files.share.*`), copy, the executor mount hook (CORE-SANDBOX owner), MCP tools `files_list`/`files_read`/`files_request_access` (DEV-MCP owner), Rewind (FILES-7), usage computed from an index instead of a walk (FILES-3), and a contract PR "12-files" that makes these paths binding.
 
 ## 10. Tests
 
-`core/tests/test_files_*.py`: roles, privacy of Homes, every op, ranges, symlink refusal, a 4,000-path fuzz of the confined walk, tus resume/checksum/digest/overwrite/expiry, quotas, trash retention, grants (request, approve, deny, cancel, expiry, idempotency, pending cap, stale folder, revoke during an upload) and the audit trail. Run `make -C core test`, and the same with `ONEMIND_TEST_DB_URL=postgresql://…`.
+`core/tests/test_files_*.py`: roles, privacy of Homes, every op, ranges, symlink refusal, a 4,000-path fuzz of the confined walk, tus resume/checksum/digest/overwrite/expiry, chunks larger than the gateway's 256 KiB body cap, quotas, trash retention, grants (request, approve, deny, cancel, expiry, idempotency, pending cap, stale folder, revoke during an upload), the audit trail, and with identity (`test_files_identity.py`): household sessions by role, the token rule, and passkey-approved requests. Run `make -C core test`, and the same with `ONEMIND_TEST_DB_URL=postgresql://…`.

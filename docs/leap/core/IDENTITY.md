@@ -51,6 +51,7 @@ POST /v1/actions/7f3c/approve
 
 - The challenge is `sha256(action_id ‖ action_sha256 ‖ plan_sha256 ‖ nonce)`, valid 120 s, single use. `action_sha256` covers the action's id, type, params, requester and expiry; if any of them changes, the approval fails with `409 stale_precondition`.
 - Once any active owner has a passkey and `ONEMIND_IDENTITY_REQUIRE_PASSKEY_APPROVAL` is on (the default), an approval without an assertion gets `401 unauthenticated`, reason `step_up_required`. A signed-in owner must use their own passkey. A static owner token may approve only with an owner's assertion.
+- Another feature's owner-approved requests take the same step-up: it registers its id prefix in `IdentityService.approval_subjects` with a getter for the record to bind, and serves its own `approve-options` route (FILES: `frq_`, `POST /v1/files/requests/{id}/approve-options`).
 - Before any owner has a passkey, approvals work as in v0. When the approver signed in through identity, the audit records `auth.approval.token` (F-12).
 - Creating or changing users, sharing an app more widely, and adding or removing a passkey need a passkey sign-in in the last 5 minutes (`step_up_s`). Disabling a user, revoking a session or a token, and narrowing sharing need no step-up: removing power is always immediate (§12.1).
 

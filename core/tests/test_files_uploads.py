@@ -117,3 +117,18 @@ def test_revoked_permission_fails_at_completion(fc, settings):
     r = patch(fc, AGENT, loc, 2, b"cd")
     assert r.status_code == 403
     assert fc.get("/v1/files/stat", params={"root": "shared", "path": "/Inbox/r.txt"}, headers=OWNER).status_code == 404
+
+
+def test_chunks_beyond_the_request_body_cap(fc):
+    """The gateway caps request bodies at 256 KiB (guard.py); tus PATCH streams and caps its own."""
+    data = bytes(range(256)) * 1536  # 384 KiB
+    r = create(fc, OWNER, len(data), sha256=hashlib.sha256(data).hexdigest())
+    loc = r.headers["location"]
+    assert patch(fc, OWNER, loc, 0, data[:300 * 1024]).headers["upload-offset"] == str(300 * 1024)
+    rest = (data[i:i + 16384] for i in range(300 * 1024, len(data), 16384))  # chunked, no Content-Length
+    r = fc.patch(loc, content=rest, headers={**OWNER, **TUS, "Upload-Offset": str(300 * 1024),
+                                             "Content-Type": "application/offset+octet-stream"})
+    assert r.status_code == 204 and r.headers["onemind-file-sha256"] == hashlib.sha256(data).hexdigest()
+    # Every other files route keeps the cap.
+    r = fc.post("/v1/files/ops", content=b"x" * (300 * 1024), headers={**OWNER, "content-type": "application/json"})
+    assert r.status_code == 413 and r.json()["error"] == "payload_too_large"
