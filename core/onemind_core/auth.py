@@ -26,6 +26,8 @@ from pathlib import Path
 
 import yaml
 
+from .filesig import cache_signature
+
 log = logging.getLogger("onemind.auth")
 
 KINDS = {"person", "agent"}
@@ -112,12 +114,19 @@ def parse_tokens(doc: object) -> dict[str, Principal]:
 
 
 class TokenStore:
-    """Loads the tokens file and reloads it when its mtime changes."""
+    """Loads the tokens file and reloads it when the file changes (#363).
+
+    "Changed" is decided by filesig.cache_signature, not by mtime alone: Linux stamps mtime from a
+    coarse clock tick, so a same-size rewrite within one tick (revoking a token by rewriting the
+    file) kept the same mtime and the revoked token kept working. A file whose ctime is younger
+    than the racy window has no trusted signature and is read again on every use until it settles.
+    """
 
     def __init__(self, path: Path | None):
         self.path = path
         self._lock = threading.Lock()
-        self._mtime: float | None = None
+        self._sig: tuple | None = None   # cache_signature of the last read; None = must re-read
+        self._loaded = False             # the file was read at least once since it became readable
         self._by_hash: dict[str, Principal] = {}
         self._reload_if_changed()
 
@@ -125,31 +134,33 @@ class TokenStore:
         if self.path is None:
             return
         try:
-            mtime = self.path.stat().st_mtime
+            sig = cache_signature(self.path.stat())
         except OSError:
-            if self._mtime is not None or not self._by_hash:
+            if self._loaded or not self._by_hash:
                 log.warning("tokens file not readable; every request will get 401")
-            self._by_hash, self._mtime = {}, None
+            self._by_hash, self._sig, self._loaded = {}, None, False
             return
-        if mtime == self._mtime:
+        if sig is not None and sig == self._sig:
             return
         with self._lock:
-            if mtime == self._mtime:
+            if sig is not None and sig == self._sig:
                 return
             try:
                 by_hash = parse_tokens(yaml.safe_load(self.path.read_text()))
             except (OSError, ValueError, yaml.YAMLError) as exc:
                 # A bad edit or a half-written file must never turn into a 500. Keep the last good
-                # principals (none at startup, so every request gets 401) and remember this mtime,
-                # so the broken file is not parsed again on every request.
+                # principals (none at startup, so every request gets 401) and remember this
+                # signature, so a settled broken file is not parsed again on every request.
                 log.error(
                     "tokens file is invalid (%s); keeping %d previously loaded principals",
                     exc.__class__.__name__, len(self._by_hash),
                 )
-                self._mtime = mtime
+                self._sig, self._loaded = sig, True
                 return
-            self._by_hash, self._mtime = by_hash, mtime
-            log.info("loaded %d principals from tokens file", len(self._by_hash))
+            changed = by_hash != self._by_hash or not self._loaded
+            self._by_hash, self._sig, self._loaded = by_hash, sig, True
+            if changed:
+                log.info("loaded %d principals from tokens file", len(self._by_hash))
 
     def principals(self) -> list[Principal]:
         """Every principal in the file (never a token), e.g. to find the owners to notify."""
