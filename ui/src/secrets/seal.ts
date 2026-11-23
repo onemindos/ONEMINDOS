@@ -55,3 +55,10 @@ export function sealValues(pk: SecretsPublicKey, appId: string, values: SecretVa
   const body = new TextEncoder().encode(JSON.stringify({ values }));
   return seal(unb64u(pk.key), body, sealedContext(appId), pk.key_id, subtle);
 }
+
+export const connectionContext = (provider: string) => `onemind/connections/${provider}`;
+
+/** Seal one API key for a person's connection (#775); the context binds it to that provider. */
+export function sealConnectionKey(pk: SecretsPublicKey, provider: string, key: string, subtle?: SubtleCrypto): Promise<SealedInput> {
+  return seal(unb64u(pk.key), new TextEncoder().encode(JSON.stringify({ key })), connectionContext(provider), pk.key_id, subtle);
+}

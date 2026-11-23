@@ -5,7 +5,7 @@ export { SecretsForm } from './SecretsForm';
 export type { SecretsFormProps } from './SecretsForm';
 export { OwnerOverrideDialog, OwnerOverrideMark } from './OwnerOverride';
 export type { OwnerOverrideDialogProps } from './OwnerOverride';
-export { sealValues, sealedContext } from './seal';
+export { connectionContext, sealConnectionKey, sealValues, sealedContext } from './seal';
 export { approveBody, overrideProblems, submissionProblems, valueProblem as secretValueProblem, KIND_LABEL as SECRET_KIND_LABEL } from './logic';
 export type {
   AppSecretDecl,

@@ -2,7 +2,7 @@
 // The browser side of sealed input, opened here the way the box opens it
 // (core/onemind_core/appsecrets/crypto.py StoreKey.open_sealed). Keys are made per run.
 import { describe, expect, it } from 'vitest';
-import { b64u, sealValues, sealedContext, unb64u } from './seal';
+import { b64u, connectionContext, sealConnectionKey, sealValues, sealedContext, unb64u } from './seal';
 
 const subtle = globalThis.crypto.subtle;
 const enc = (s: string) => new TextEncoder().encode(s);
@@ -52,5 +52,16 @@ describe('sealValues', () => {
     const bytes = Uint8Array.from({ length: 33 }, (_, i) => (i * 37) % 256);
     expect(unb64u(b64u(bytes))).toEqual(bytes);
     expect(b64u(bytes)).not.toMatch(/[+/=]/);
+  });
+});
+
+describe('sealConnectionKey', () => {
+  it('seals {key} to the box for one provider only (#775)', async () => {
+    const box = await boxKeys();
+    const value = 'sk-test-' + Math.random().toString(36).slice(2);
+    const sealed = await sealConnectionKey({ alg: 'X25519', key: b64u(box.raw), key_id: 'sk_test', sealed_alg: 'X25519-AES256GCM' }, 'openai', value);
+    expect(JSON.stringify(sealed)).not.toContain(value);
+    expect(JSON.parse(await open(sealed, box, connectionContext('openai')))).toEqual({ key: value });
+    await expect(open(sealed, box, connectionContext('github'))).rejects.toThrow();
   });
 });
