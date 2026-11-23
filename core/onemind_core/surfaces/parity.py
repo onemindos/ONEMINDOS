@@ -300,6 +300,7 @@ AWAITING_TOOL: frozenset[str] = frozenset({
     "GET /v1/builtins",
     "GET /v1/databases",
     "GET /v1/domains",
+    "GET /v1/engine",
     "GET /v1/fabric",
     "GET /v1/family/apps/{app_id}",
     "GET /v1/family/profiles/{user_id}",
