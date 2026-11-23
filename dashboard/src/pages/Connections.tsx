@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Settings → Accounts & connections (#775): a person's own API-key connections, through @onemind/sdk.
+// Settings → Connections (#775): a person's own API-key connections, through @onemind/sdk.
 // A key is sealed in this browser to the box key (GET /v1/secrets/public-key) before it is sent, is
 // stored encrypted and is never shown again. States come from the gateway: live (a check worked in the
 // last day), stale, needs sign-in (the provider refused the key). Agents cannot see or add these.
