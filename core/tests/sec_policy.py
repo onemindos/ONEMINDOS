@@ -419,6 +419,20 @@ POLICY |= {
     ("DELETE", "/v1/me/devices/{device_id}"): Row(own_credentials(200), w.p_static("/v1/me/devices/mdv_no_such_device"),
                                                   "#715 Lost this device: a person's own session; an id that is gone is a "
                                                   "no-op 200 (idempotent)", ID),
+    # ---- accounts and connections (#775): a person's own; agents can neither list nor connect -----------------
+    ("GET", "/v1/connections"): Row(grid(200, 200, 200, 200, 403), w.p_static("/v1/connections"),
+                                    "#775 a person lists only their own connections; an agent lists none"),
+    ("POST", "/v1/connections"): Row(grid(422, 422, 403, 403, 403), w.p_missing("/v1/connections", json={
+        "provider": "openai", "sealed": {"alg": "X25519-AES256GCM", "epk": "AAAA", "ct": "AAAA"}}),
+        "#775 owner or adult connects with a sealed key (422: the probe's seal does not open); guests, children "
+        "and agents cannot (an agent needs the person to connect it)"),
+    ("GET", "/v1/connections/{connection_id}"): Row(grid(404, 404, 404, 404, 403), w.p_static("/v1/connections/con_0000000000000000"),
+                                                    "#775 a person's own connection only; anyone else's is 404"),
+    ("POST", "/v1/connections/{connection_id}/check"): Row(grid(404, 404, 404, 404, 403),
+                                                           w.p_static("/v1/connections/con_0000000000000000/check"),
+                                                           "#775 a person checks only their own connection"),
+    ("DELETE", "/v1/connections/{connection_id}"): Row(grid(404, 404, 404, 404, 403), w.p_static("/v1/connections/con_0000000000000000"),
+                                                       "#775 a person disconnects only their own connection"),
     # ---- apps, plans, databases -----------------------------------------------------------------------------
     ("GET", "/v1/databases"): Row(OWNER_ADULT, w.p_static("/v1/databases"), "owner and adult list databases; never a password"),
     ("GET", "/v1/apps/{app_id}/credentials"): Row(OWNER_ONLY_404, w.p_static(f"/v1/apps/{w.TARGET_APP}/credentials"),
