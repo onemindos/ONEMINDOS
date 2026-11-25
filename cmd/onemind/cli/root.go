@@ -77,6 +77,7 @@ var groups = []func(a *App) []*cobra.Command{
 	storageCommands,
 	servicesCommands,
 	domainCommands,
+	firewallCommands,
 	bridgeCommands,
 	notifyCommands,
 	workCommands,
