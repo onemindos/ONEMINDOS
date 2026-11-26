@@ -21,6 +21,7 @@ import pytest
 import yaml
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from starlette.testclient import WebSocketDenialResponse
 
 import onemind_core.routers.browsers as browsers_router
 from onemind_core.app import create_app
@@ -33,7 +34,7 @@ from onemind_core.executors import KubernetesExecutor
 from onemind_core.policy import load_rules, network_policies
 from onemind_core.proxy import AppProxy, AppProxyMiddleware, Timeouts, token_session_resolver
 from conftest import ADULT, AGENT, GUEST, OWNER, ScriptedExecutor
-from test_proxy import upstream_port  # noqa: F401  (module fixture: the loopback upstream)
+from test_proxy import manifest as proxy_manifest, upstream_port  # noqa: F401  (module fixture: the loopback upstream)
 
 APP = "firefox"
 SECRET = bytes(range(32))  # the box's browser key secret in these tests
@@ -187,16 +188,19 @@ def proxied(tmp_path: Path, upstream_port):  # noqa: F811
     }}))
     (tmp_path / "apps" / APP).mkdir(parents=True)
     (tmp_path / "apps" / APP / "onemind.app.yaml").write_text(yaml.safe_dump(browser_manifest(upstream_port)))
+    (tmp_path / "apps" / "kuma").mkdir()
+    (tmp_path / "apps" / "kuma" / "onemind.app.yaml").write_text(yaml.safe_dump(proxy_manifest("kuma", upstream_port)))
     cluster = FakeCluster(upstream_port)
     profiles = BrowserProfiles(secret=SECRET, runner=cluster, ttl=0)
     profiles.open(APP, key_of("alice"), BrowserSpec("profile", upstream_port))
-    proxy = AppProxy(Catalog(tmp_path / "apps"), {APP: "installed"}.get,
+    off: dict[str, str | None] = {"name": None}  # the Browser built-in's switch (#1277)
+    proxy = AppProxy(Catalog(tmp_path / "apps"), {APP: "installed", "kuma": "installed"}.get,
                      token_session_resolver(TokenStore(tmp_path / "tokens.yaml")), lambda ns, port: "127.0.0.1",
                      box_domains=("onemind.local",), timeouts=Timeouts(connect=1, read=1, ws_open=2), route_ttl=0,
-                     path_routes=True, browsers=profiles)
+                     path_routes=True, browsers=profiles, browser_off=lambda: off["name"])
     gw = FastAPI()
     gw.add_middleware(AppProxyMiddleware, proxy=proxy)
-    return {"app": gw, "tokens": toks}
+    return {"app": gw, "tokens": toks, "off": off, "profiles": profiles}
 
 
 def browser_manifest(port: int) -> dict:
@@ -228,6 +232,40 @@ def test_unauthenticated_agent_and_shared_template_are_refused(proxied):
     assert get(proxied, f"{APP}--{key_of('hermes')}.onemind.local", "hermes").status_code == 403
     assert get(proxied, f"{APP}.onemind.local", "alice").status_code == 403  # one shared profile: never
     assert get(proxied, "onemind.local", "alice", f"/apps/{APP}/").status_code == 403
+
+
+# ---- the Browser built-in's switch closes browser hosts too (#1277) ---------------------------------------
+def test_switched_off_browser_hosts_answer_409_before_any_upstream(proxied, monkeypatch):
+    alice = key_of("alice")
+    host = f"{APP}--{alice}.onemind.local"
+    proxied["off"]["name"] = "Browser"
+    monkeypatch.setattr(proxied["profiles"], "service_host", lambda *a: pytest.fail("reached the browser pod"))
+    r = get(proxied, host, "alice", "/neko")
+    assert r.status_code == 409 and r.json()["reason"] == "app_disabled", r.text
+    assert r.json()["error"] == "stale_precondition" and "Browser is switched off" in r.json()["message"]
+    post = TestClient(proxied["app"], base_url=f"http://{host}").post(
+        "/", headers={"Authorization": f"Bearer {proxied['tokens']['alice']}", "Origin": "http://evil.example"})
+    assert post.status_code == 409  # told it is off before the cross-site check
+    with pytest.raises(WebSocketDenialResponse) as denied, TestClient(proxied["app"]).websocket_connect(
+            "/ws", headers={"host": host, "Origin": f"http://{host}",
+                            "Cookie": f"onemind_session={proxied['tokens']['alice']}"}):
+        pass
+    assert denied.value.status_code == 409 and denied.value.json()["reason"] == "app_disabled"
+    # No oracle: who is not signed in, or may not open it, learns nothing new.
+    assert get(proxied, host, None).status_code == 401
+    assert get(proxied, host, "hermes").status_code == 403
+    assert get(proxied, f"{APP}--{key_of('bob')}.onemind.local", "bob").status_code == 409
+
+
+def test_switching_browser_back_on_needs_no_restart_and_other_apps_never_notice(proxied):
+    host = f"{APP}--{key_of('alice')}.onemind.local"
+    proxied["off"]["name"] = "Browser"
+    r = get(proxied, "kuma.onemind.local", "alice", "/status")
+    assert r.status_code == 200 and r.json()["path"] == "/status"  # a non-browser app: unaffected
+    assert get(proxied, host, "alice").status_code == 409
+    proxied["off"]["name"] = None
+    r = get(proxied, host, "alice", "/neko")
+    assert r.status_code == 200 and r.json()["path"] == "/neko"
 
 
 # ---- the routes ---------------------------------------------------------------------------------------

@@ -37,7 +37,9 @@ What it refuses (no open proxy):
   listed without signing in;
 - a browser app (`spec.browser`, browsers.py) is never served on its own name, where one shared
   profile would live (403). It is served on `<app>--<key>.<box domain>`, to the person whose
-  person_key is <key> only (anyone else 403), from that person's own Service (#692).
+  person_key is <key> only (anyone else 403), from that person's own Service (#692). While the
+  Browser built-in is switched off, every browser host answers the same 409 `app_disabled` as
+  BuiltinGate (a websocket: that answer, or close 4409), before any upstream connection (#1277).
 
 Honest pages (UMB-P02): a signed-in person who may open an app that is stopped, starting, being
 updated or failed gets 503 with a page that says so (and reloads itself while the app is changing),
@@ -72,6 +74,7 @@ from starlette.requests import Request
 from websockets.exceptions import ConnectionClosed, InvalidHandshake, InvalidStatus
 
 from .auth import Principal, TokenStore
+from .builtins import DISABLED_CLOSE, disabled_response
 from .browsers import BrowserProfiles, BrowserSpec, browser_spec, split_host_label
 from .catalog import APP_ID_RE, Catalog
 from .errors import ApiError
@@ -257,7 +260,7 @@ class Timeouts:
 
 
 class Decision:
-    ALLOW, UNAUTHENTICATED, FORBIDDEN, NOT_FOUND, UNAVAILABLE = 204, 401, 403, 404, 503
+    ALLOW, UNAUTHENTICATED, FORBIDDEN, NOT_FOUND, APP_DISABLED, UNAVAILABLE = 204, 401, 403, 404, 409, 503
 
 
 # Ledger states of an app that exists but is not serving (lifecycle.py), and what the page says.
@@ -316,6 +319,7 @@ class AppProxy:
         shared: Callable[[Principal, str, dict[str, str]], bool] | None = None,
         classify: PathClassifier | None = None,
         browsers: BrowserProfiles | None = None,
+        browser_off: Callable[[], str | None] | None = None,
     ):
         """app_status(app_id) returns the ledger status ("installed", ...) or None.
 
@@ -331,6 +335,8 @@ class AppProxy:
         also enforced by path, not only by Host: a private app answers only to the LAN, a mesh app
         to LAN and mesh, and a path that cannot be told is refused (fails closed). None: host only.
         browsers: the per-person browser Services (browsers.py). None: browser hosts answer 404.
+        browser_off() -> the Browser built-in's name while it is switched off, else None. Read on every
+        request, so switching it back on needs no restart. None: never off.
         """
         self.catalog = catalog
         self.app_status = app_status
@@ -348,6 +354,7 @@ class AppProxy:
         self.shared = shared
         self.classify = classify
         self.browsers = browsers
+        self.browser_off = browser_off
         self._routes: dict[str, tuple[float, AppRoute | None]] = {}
         self._lock = threading.Lock()
 
@@ -496,6 +503,8 @@ class AppProxy:
         spec = self.browser_of(app_id)
         if spec is None:
             return Decision.ALLOW, route
+        if self.disabled_name() is not None:
+            return Decision.APP_DISABLED, route  # signed in, may open it: told the Browser app is off
         if key is None or principal.kind != "person" or self.browsers is None \
                 or not hmac.compare_digest(key, self.browsers.key_of(principal.id)):
             return Decision.FORBIDDEN, route  # the shared template, or another person's browser
@@ -503,6 +512,9 @@ class AppProxy:
         if host is None:
             return Decision.NOT_FOUND, None
         return Decision.ALLOW, replace(route, host=host, port=spec.port)
+
+    def disabled_name(self) -> str | None:
+        return self.browser_off() if self.browser_off is not None else None
 
     def browser_of(self, app_id: str) -> BrowserSpec | None:
         """`spec.browser` of a catalog app (browsers.py), or None."""
@@ -670,6 +682,8 @@ class AppProxyMiddleware:
         principal = session.principal
         if scope["type"] == "websocket":
             return await self._websocket(scope, receive, send, app_id, status, session, route, prefix, headers)
+        if status == Decision.APP_DISABLED:
+            return await disabled_response(self.proxy.disabled_name() or "Browser")(scope, receive, send)
         if status == Decision.ALLOW and scope.get("method", "GET") not in SAFE_METHODS \
                 and not _same_origin(headers.get("origin"), scope):
             status = Decision.FORBIDDEN
@@ -768,6 +782,10 @@ class AppProxyMiddleware:
         msg = await receive()
         if msg["type"] != "websocket.connect":
             return
+        if status == Decision.APP_DISABLED:
+            if "websocket.http.response" in (scope.get("extensions") or {}):
+                return await disabled_response(self.proxy.disabled_name() or "Browser")(scope, receive, send)
+            return await send({"type": "websocket.close", "code": DISABLED_CLOSE, "reason": "app_disabled"})
         origin = headers.get("origin")
         if status == Decision.ALLOW and not _same_origin(origin, scope):
             status = Decision.FORBIDDEN

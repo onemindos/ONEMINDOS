@@ -209,6 +209,11 @@ def register(app: FastAPI, gw: Gateway) -> None:
         """The app's tier (§12.22, default private), read when a request arrives on a mesh name."""
         return app.state.appstore.repo.get_exposure(app_id)[0]
 
+    def browser_switched_off() -> str | None:
+        registry = getattr(app.state, "builtins", None)  # routers/builtins.py (ORDER 135, before net)
+        d = registry.switched_off("browser") if registry is not None else None
+        return d.name if d is not None else None
+
     classify = PathClassifier(parse_networks(net.trusted_proxies))  # the tier is enforced by network path too (#285)
     proxy = AppProxy(
         gw.catalog, lambda i: (st := gw.repo.get_app_state(i)) and st.status,
@@ -216,6 +221,7 @@ def register(app: FastAPI, gw: Gateway) -> None:
         box_domains=net.box_domains(), audit=gw.audit.append, path_routes=net.path_routes,
         exposure=exposure_of, shared=sharing_check(gw.authenticators, gw.app_filters),
         classify=classify, browsers=getattr(app.state, "browsers", None),  # routers/browsers.py (#692)
+        browser_off=browser_switched_off,  # the Browser built-in's switch closes browser hosts too (#1277)
     )
     app.add_middleware(AppProxyMiddleware, proxy=proxy)
 
@@ -426,7 +432,7 @@ def register(app: FastAPI, gw: Gateway) -> None:
         return mesh_settings_json()
 
     # ---- forward-auth for an edge in front of the gateway (§9.3) ---------------------------------------
-    @app.get("/v1/auth/forward", operation_id="auth.forward", tags=["auth"], status_code=204, responses=error_responses(401, 403, 404))
+    @app.get("/v1/auth/forward", operation_id="auth.forward", tags=["auth"], status_code=204, responses=error_responses(401, 403, 404, 409))
     def forward_auth(request: Request, x_forwarded_host: str = Header(default="")):
         """Loopback only. The same decision the in-gateway proxy makes: sign-in first, then access."""
         if not _is_loopback(request):
@@ -441,6 +447,10 @@ def register(app: FastAPI, gw: Gateway) -> None:
         status, who, _route = proxy.decide(headers, matched[0], classify.from_edge(headers))
         if status == 204 and who is not None:
             return Response(status_code=204, headers={"X-OneMind-Principal": f"person:{who.id}", "X-OneMind-Role": who.role})
+        if status == 409:  # a switched-off Browser's host: the same answer as BuiltinGate (#1277)
+            raise ApiError(409, "stale_precondition",
+                           f"{proxy.disabled_name() or 'Browser'} is switched off; switch it on first (app.enable)",
+                           reason="app_disabled")
         code = {401: "unauthenticated", 403: "permission_denied", 404: "not_found"}[status]
         raise ApiError(status, code, {401: "sign in first", 403: "no access to this app", 404: "no such app"}[status])
 

@@ -15,9 +15,11 @@ Each built-in also has an app principal (`AppPrincipal`, id `app:<id>`): the in-
 engine uses to post to the one inbox under the topics its descriptor declares (notify/topics.py). It
 is never a token and never requests or approves anything.
 
-`BuiltinGate` is the one place that answers 409 `app_disabled`: every request (HTTP or websocket)
-under a prefix a switched-off built-in owns (`spec.routes.owns`) is refused there, so no module reads
-its own switch and no route under the prefix, public or not, is reachable while it is off.
+`BuiltinGate` is the one place that answers 409 `app_disabled` on the gateway's own routes: every
+request (HTTP or websocket) under a prefix a switched-off built-in owns (`spec.routes.owns`) is refused
+there, so no module reads its own switch and no route under the prefix, public or not, is reachable
+while it is off. The app proxy (proxy.py) refuses a switched-off Browser's hosts with the same body,
+built by `disabled_response` (#1277).
 """
 
 from __future__ import annotations
@@ -151,6 +153,11 @@ class Builtins:
             return None
         return AppPrincipal(id=APP_PRINCIPAL_PREFIX + app_id, kind="app", role="app")
 
+    def switched_off(self, app_id: str) -> Descriptor | None:
+        """The descriptor of built-in `app_id` when it is switched off, else None (also when it is not a built-in)."""
+        d = self.descriptors.get(app_id)
+        return d if d is not None and app_id in self.disabled() else None
+
     def owner_of(self, path: str) -> Descriptor | None:
         for d in self.descriptors.values():
             if any(under(path, p) for p in d.owns()):
@@ -178,6 +185,15 @@ class Builtins:
             "tools": [{"name": n, "app_id": d.id, "action_type": t, "title": title}
                       for n, (t, title, d) in sorted(self.mcp_actions().items()) if d.id in ids],
         }
+
+
+def disabled_response(name: str):
+    """The one 409 `app_disabled` answer for a switched-off built-in (BuiltinGate and the app proxy)."""
+    return error_response(409, "stale_precondition", f"{name} is switched off; switch it on first (app.enable)",
+                          reason="app_disabled")
+
+
+DISABLED_CLOSE = 4409  # the websocket close code for app_disabled where the server cannot send an HTTP answer
 
 
 class BuiltinGate:
@@ -214,10 +230,8 @@ class BuiltinGate:
                                   details=exc.details, retry_after_s=exc.retry_after_s)
             code = 4401 if exc.status == 401 else 4403
         else:
-            resp = error_response(409, "stale_precondition",
-                                  f"{d.name} is switched off; switch it on first (app.enable)",
-                                  reason="app_disabled")
-            code = 4409
+            resp = disabled_response(d.name)
+            code = DISABLED_CLOSE
         if not ws:
             return await resp(scope, receive, send)
         message = await receive()  # websocket.connect
@@ -225,4 +239,4 @@ class BuiltinGate:
             return None
         if "websocket.http.response" in (scope.get("extensions") or {}):
             return await resp(scope, receive, send)
-        return await send({"type": "websocket.close", "code": code, "reason": "app_disabled" if code == 4409 else ""})
+        return await send({"type": "websocket.close", "code": code, "reason": "app_disabled" if code == DISABLED_CLOSE else ""})
