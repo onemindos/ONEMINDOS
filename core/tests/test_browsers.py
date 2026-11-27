@@ -303,6 +303,27 @@ def test_open_close_and_profile_kept(gw):
     assert next(a for a in client.get("/v1/apps", headers=ADULT).json() if a["id"] == APP)["browser"] is True
 
 
+def test_the_browser_switch_shuts_the_routes_and_the_browser_hosts_together(gw, clock, monkeypatch):
+    from onemind_core import proxy as proxy_module
+    from test_app_exposure_sharing import LAN_PEER
+    from test_appstore import run
+    monkeypatch.setattr(proxy_module.KubectlServiceResolver, "__call__", lambda self, ns, port: "127.0.0.1")
+    client, _ = gw
+    assert client.post(f"/v1/browsers/{APP}/session", headers=ADULT).status_code == 200
+    host = f"http://{APP}--{client.app.state.browsers.key_of('adult')}.onemind.local"
+    lan = TestClient(client.app, client=(LAN_PEER, 50000))  # a LAN peer: app hosts answer only by network path
+    assert lan.get(f"{host}/", headers=ADULT).status_code != 409
+    assert run(client, clock, "app.disable", {"app_id": "browser"}).json()["state"] == "succeeded"
+    for r in (client.post(f"/v1/browsers/{APP}/session", headers=ADULT),
+              client.post(f"/v1/browsers/{APP}/session/close", headers=ADULT),
+              lan.get(f"{host}/", headers=ADULT)):
+        assert r.status_code == 409 and r.json()["reason"] == "app_disabled", r.text
+    assert lan.get(f"{host}/").status_code == 401  # not signed in: not told it is off
+    assert run(client, clock, "app.enable", {"app_id": "browser"}).json()["state"] == "succeeded"
+    assert lan.get(f"{host}/", headers=ADULT).status_code != 409  # no restart needed
+    assert client.post(f"/v1/browsers/{APP}/session/close", headers=ADULT).status_code == 200
+
+
 def test_routes_refuse_unauthenticated_agents_and_other_apps(gw, clock):
     client, cluster = gw
     assert client.post(f"/v1/browsers/{APP}/session").status_code == 401

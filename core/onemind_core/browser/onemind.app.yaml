@@ -1,0 +1,22 @@
+# SPDX-License-Identifier: Apache-2.0
+# Built-in descriptor (sdk/schema/onemind.builtin.schema.json). Read only because "browser" is on the signed list.
+# Switched off, BuiltinGate refuses /v1/browsers and the app proxy refuses every browser host (#1277).
+# Chromium and Firefox stay Market apps: this is the per-person browser feature, not a browser engine.
+apiVersion: onemind.app/v1
+kind: App
+metadata:
+  id: browser
+  name: Browser
+  description: Each person's own browser on the box, opened from the dashboard with a profile only they reach.
+spec:
+  routes:
+    owns: [/v1/browsers]
+    calls:
+      - POST /v1/browsers/{app_id}/session
+      - POST /v1/browsers/{app_id}/session/close
+      - POST /v1/browsers/{app_id}/profile/reset
+  backup:
+    units: []
+    none: keeps no gateway data; each person's profile lives in the browser app's own volume
+  data: {owns: [private], reads: []}
+  phone: {entry: none}

@@ -110,7 +110,7 @@ def test_every_descriptor_agrees_with_the_running_gateway(c):
 
 def test_the_signed_list_holds_the_wave_1_built_ins_and_the_never_off_set():
     assert {"files", "approvals", "settings", "market", "updates", "backups", "notifications", "photos"} <= SIGNED.ids()
-    assert {"work", "dashboards", "search"} <= SIGNED.ids()
+    assert {"work", "dashboards", "search", "browser"} <= SIGNED.ids()
     for app_id in ("updates", "backups", "notifications"):
         assert app_id in systemlist.NEVER_DISABLE and not SIGNED.get(app_id).can_disable
     assert SIGNED.get("photos").can_disable
@@ -199,6 +199,7 @@ def owned_operations(prefix: str):
     ("work", "/v1/work", 7, "/v1/work/tasks", True),
     ("dashboards", "/v1/me/dashboard-card", 3, "/v1/me/dashboard-card", True),
     ("search", "/v1/search", 1, "/v1/search?q=test", False),
+    ("browser", "/v1/browsers", 3, "/v1/browsers/firefox/session", False),
 ])
 def test_a_switched_off_built_in_answers_409_on_every_route_and_leaves_every_list(
     c, clock, app_id, prefix, min_ops, probe, has_backup,
