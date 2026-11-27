@@ -40401,7 +40401,7 @@
     },
     "/v1/tips/search": {
       "get": {
-        "description": "Search the tips that ship with OneMind. People and agents (docs:read) get the same shipped text;\nno one's seen or dismissed state is in the answer.",
+        "description": "Search the tips that ship with OneMind: the best SEARCH_MAX matches, not a paged list. People and\nagents (docs:read) get the same shipped text; no one's seen or dismissed state is in the answer.",
         "operationId": "tips.search",
         "parameters": [
           {
@@ -40415,18 +40415,6 @@
               "minLength": 1,
               "title": "Q",
               "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "limit",
-            "required": false,
-            "schema": {
-              "default": 10,
-              "maximum": 25,
-              "minimum": 1,
-              "title": "Limit",
-              "type": "integer"
             }
           }
         ],
@@ -40482,6 +40470,13 @@
             "description": "Request failed validation (conflict, with the bad fields in message)"
           }
         },
+        "security": [
+          {
+            "bearer": [
+              "docs:read"
+            ]
+          }
+        ],
         "summary": "Search Tips",
         "tags": [
           "tips"

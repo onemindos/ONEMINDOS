@@ -29,6 +29,7 @@ ORDER = 185
 register_route_scope("GET,HEAD,POST", r"/v1/tips(/.*)?", None)
 # Later registrations win (identity/scopes.py): the shipped-text search is readable by agents with docs:read.
 register_route_scope("GET,HEAD", r"/v1/tips/search", ("docs:read",))
+SEARCH_MAX = 10  # tips per search answer (the pack holds tens of tips, so no paging)
 
 
 class TipOpens(BaseModel):
@@ -137,12 +138,13 @@ def register(app: FastAPI, gw: Gateway) -> None:
         return svc.whats_new()
 
     @app.get("/v1/tips/search", tags=["tips"], operation_id="tips.search", response_model=TipSearch,
-             responses=error_responses(401, 403, 409, 422))
+             responses=error_responses(401, 403, 409, 422),
+             openapi_extra={"security": [{"bearer": ["docs:read"]}]})
     def search_tips(q: str = Query(min_length=1, max_length=100, description="Words that must all appear"),
-                    limit: int = Query(default=10, ge=1, le=25), p: Principal = Depends(gw.principal)):
-        """Search the tips that ship with OneMind. People and agents (docs:read) get the same shipped text;
-        no one's seen or dismissed state is in the answer."""
-        return svc.search(p, q, limit)
+                    p: Principal = Depends(gw.principal)):
+        """Search the tips that ship with OneMind: the best SEARCH_MAX matches, not a paged list. People and
+        agents (docs:read) get the same shipped text; no one's seen or dismissed state is in the answer."""
+        return svc.search(p, q, SEARCH_MAX)
 
     @app.get("/v1/tips/{tip_id}", tags=["tips"], operation_id="tips.get", response_model=TipView,
              responses=error_responses(401, 403, 404, 409))

@@ -119,7 +119,7 @@ class AreaReads:
     def map_packs_list(self, p: Principal, a: dict):
         return self.svc("map_packs").list().model_dump(mode="json")
     def tips_search(self, p: Principal, a: dict):
-        return self.svc("tips").search(p, _opt(a, "q", 100, required=True), 10)
+        return self.svc("tips").search(p, _opt(a, "q", 100, required=True), 10)  # = routers/tips.py SEARCH_MAX
 
     def work_tasks_list(self, p: Principal, a: dict):
         rows = self.svc("work").list_tasks(p, limit=AREA_PAGE_MAX + 1, delegated=current_delegated_reader(p))
