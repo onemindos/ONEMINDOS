@@ -1,7 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
 """Tips routes: /v1/tips/... (#669). The pack ships in the image; tips/service.py filters it by role.
 
-Every route is for a person (a tip is how-to text for someone at a screen); an agent is refused. While
+Every route is for a person (a tip is how-to text for someone at a screen); an agent is refused, except
+GET /v1/tips/search (#1286): shipped tip text only, with no per-person state, under `docs:read`, which is
+also the read-only MCP tool `tips_search`. While
 the owner has Tips switched off, the built-in gate (builtins.py) answers 409 app_disabled before these
 handlers run.
 """
@@ -25,6 +27,8 @@ ORDER = 185
 
 # Self-service like /v1/me/home: the handler checks the caller is a person; the tips shown follow the role.
 register_route_scope("GET,HEAD,POST", r"/v1/tips(/.*)?", None)
+# Later registrations win (identity/scopes.py): the shipped-text search is readable by agents with docs:read.
+register_route_scope("GET,HEAD", r"/v1/tips/search", ("docs:read",))
 
 
 class TipOpens(BaseModel):
@@ -57,6 +61,19 @@ class TipsPackInfo(BaseModel):
 class TipList(BaseModel):
     pack: TipsPackInfo | None = Field(description="None when no signed pack for this OS version was found")
     tips: list[TipView]
+
+
+class TipText(BaseModel):
+    id: str
+    title: str
+    collection: str
+    body: str = Field(description="The tip text (Markdown)")
+    opens: TipOpens
+
+
+class TipSearch(BaseModel):
+    pack: TipsPackInfo | None = Field(description="None when no signed pack for this OS version was found")
+    tips: list[TipText] = Field(description="Shipped tip text only: no per-person state")
 
 
 class TipCollection(BaseModel):
@@ -102,7 +119,7 @@ def register(app: FastAPI, gw: Gateway) -> None:
             raise ApiError(403, "permission_denied", "tips are for a person")
         return p
 
-    # The two fixed paths come before /v1/tips/{tip_id}; the pack format refuses them as tip ids.
+    # The fixed paths come before /v1/tips/{tip_id}; the pack format refuses them as tip ids.
     @app.get("/v1/tips", tags=["tips"], operation_id="tips.list", response_model=TipList,
              responses=error_responses(401, 403, 409, 422))
     def list_tips(collection: str | None = Query(default=None, pattern=SLUG, max_length=64),
@@ -118,6 +135,14 @@ def register(app: FastAPI, gw: Gateway) -> None:
              responses=error_responses(401, 403, 409))
     def whats_new(p: Principal = Depends(person)):
         return svc.whats_new()
+
+    @app.get("/v1/tips/search", tags=["tips"], operation_id="tips.search", response_model=TipSearch,
+             responses=error_responses(401, 403, 409, 422))
+    def search_tips(q: str = Query(min_length=1, max_length=100, description="Words that must all appear"),
+                    limit: int = Query(default=10, ge=1, le=25), p: Principal = Depends(gw.principal)):
+        """Search the tips that ship with OneMind. People and agents (docs:read) get the same shipped text;
+        no one's seen or dismissed state is in the answer."""
+        return svc.search(p, q, limit)
 
     @app.get("/v1/tips/{tip_id}", tags=["tips"], operation_id="tips.get", response_model=TipView,
              responses=error_responses(401, 403, 404, 409))

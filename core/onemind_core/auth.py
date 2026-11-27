@@ -48,11 +48,12 @@ MCP_SCOPES = (
     "actions:request:app.configure", "actions:request:app.delete_data",
     # Area read tools (#632, surfaces/core.py AREA_TOOLS), named as in identity/scopes.py.
     "backups:read", "updates:read", "alerts:read", "files:read", "logs:read", "work:read",
+    "docs:read",  # tips_search (#1286): text that ships in the image, no per-person state
 )
 ALWAYS_GRANTED = frozenset({"instance:read"})
-# File metadata, app logs and Work are granted by name only: never by v0 or a bundle, so an agent that
+# File metadata, app logs, Work and tip search are granted by name only: never by v0 or a bundle, so an agent that
 # had no `scopes:` before reads exactly what it read before (REST refuses agents app logs, too).
-MCP_BY_NAME_ONLY = frozenset({"files:read", "logs:read", "work:read"})
+MCP_BY_NAME_ONLY = frozenset({"files:read", "logs:read", "work:read", "docs:read"})
 _READER = ("instance:read", "nodes:read", "apps:read", "actions:read:own", "audit:read:own",
            "backups:read", "updates:read", "alerts:read")
 # One scope per request_action type (the lifecycle.TYPES keys; a test keeps the two in step), so a

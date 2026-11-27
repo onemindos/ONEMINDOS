@@ -14790,6 +14790,35 @@
         "title": "TipOpens",
         "type": "object"
       },
+      "TipSearch": {
+        "properties": {
+          "pack": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TipsPackInfo"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "None when no signed pack for this OS version was found"
+          },
+          "tips": {
+            "description": "Shipped tip text only: no per-person state",
+            "items": {
+              "$ref": "#/components/schemas/TipText"
+            },
+            "title": "Tips",
+            "type": "array"
+          }
+        },
+        "required": [
+          "pack",
+          "tips"
+        ],
+        "title": "TipSearch",
+        "type": "object"
+      },
       "TipStateIn": {
         "additionalProperties": false,
         "properties": {
@@ -14845,6 +14874,39 @@
           "updated_at"
         ],
         "title": "TipStateOut",
+        "type": "object"
+      },
+      "TipText": {
+        "properties": {
+          "body": {
+            "description": "The tip text (Markdown)",
+            "title": "Body",
+            "type": "string"
+          },
+          "collection": {
+            "title": "Collection",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "opens": {
+            "$ref": "#/components/schemas/TipOpens"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "collection",
+          "body",
+          "opens"
+        ],
+        "title": "TipText",
         "type": "object"
       },
       "TipView": {
@@ -16095,7 +16157,7 @@
     },
     "/mcp": {
       "post": {
-        "description": "One JSON-RPC 2.0 message per request: initialize, ping, tools/list, tools/call. Read tools (get_instance, list_nodes, get_node, list_apps, get_app, list_actions, get_action, search_audit, map_packs_list, work_tasks_list, work_task_get, get_backup_status, list_backup_runs, list_backup_snapshots, get_os_updates, get_os_update_history, stat_file, list_machines, get_machine, get_storage, list_alerts, get_alert, get_update_settings, read_app_logs), one request-only tool (request_action) and onemind:// resources. No approve tool. Notifications get 202; over the per-agent message limit, 429.",
+        "description": "One JSON-RPC 2.0 message per request: initialize, ping, tools/list, tools/call. Read tools (get_instance, list_nodes, get_node, list_apps, get_app, list_actions, get_action, search_audit, map_packs_list, tips_search, work_tasks_list, work_task_get, get_backup_status, list_backup_runs, list_backup_snapshots, get_os_updates, get_os_update_history, stat_file, list_machines, get_machine, get_storage, list_alerts, get_alert, get_update_settings, read_app_logs), one request-only tool (request_action) and onemind:// resources. No approve tool. Notifications get 202; over the per-agent message limit, 429.",
         "operationId": "mcp.post",
         "requestBody": {
           "content": {
@@ -40332,6 +40394,95 @@
           }
         },
         "summary": "Collections",
+        "tags": [
+          "tips"
+        ]
+      }
+    },
+    "/v1/tips/search": {
+      "get": {
+        "description": "Search the tips that ship with OneMind. People and agents (docs:read) get the same shipped text;\nno one's seen or dismissed state is in the answer.",
+        "operationId": "tips.search",
+        "parameters": [
+          {
+            "description": "Words that must all appear",
+            "in": "query",
+            "name": "q",
+            "required": true,
+            "schema": {
+              "description": "Words that must all appear",
+              "maxLength": 100,
+              "minLength": 1,
+              "title": "Q",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 10,
+              "maximum": 25,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TipSearch"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "stale_precondition, expired, conflict or policy_refused"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request failed validation (conflict, with the bad fields in message)"
+          }
+        },
+        "summary": "Search Tips",
         "tags": [
           "tips"
         ]

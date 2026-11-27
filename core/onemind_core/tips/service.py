@@ -117,6 +117,18 @@ class TipsService:
                                 for c in pack.collections if counts[c.id]],
                 "checklist": [i for i in pack.checklist if i in shown]}
 
+    def search(self, p: Principal, q: str, limit: int) -> dict:
+        """Shipped tip text matching every word of `q`, for a person or an agent (#1286).
+
+        Only what is in the signed pack: no per-person state, so it is safe to hand an agent. The role filter
+        is the same `visible()`; an agent's role matches no role list, so it sees only tips meant for everyone.
+        """
+        words = q.lower().split()
+        hits = [t for t in self.visible(p) if all(w in f"{t.title}\n{t.body}".lower() for w in words)]
+        return {"pack": self.pack_info(), "tips": [
+            {"id": t.id, "title": t.title, "collection": t.collection, "body": t.body, "opens": t.opens.model_dump()}
+            for t in hits[:limit]]}
+
     def whats_new(self) -> dict:
         running = ".".join(str(n) for n in self.version)
         pack = self.loaded.pack

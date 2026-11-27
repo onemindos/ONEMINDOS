@@ -50,7 +50,7 @@ def c(settings, clock, executor, tmp_path):
     f = tmp_path / "tokens.yaml"
     doc = yaml.safe_load(settings.tokens_file.read_text())
     doc["tokens"][AREA_TOKEN] = {"id": "area-agent", "kind": "agent", "role": "agent",
-                                 "scopes": ["v0", "files:read", "logs:read", "work:read"]}
+                                 "scopes": ["v0", "files:read", "logs:read", "work:read", "docs:read"]}
     f.write_text(yaml.safe_dump(doc))
     s = replace(settings, tokens_file=f, sections={**settings.sections,
                                                    "notify": NotifySettings(worker=False, dir=tmp_path / "keys"),

@@ -9,6 +9,8 @@ from xml.etree import ElementTree
 CASES = (
     "tests/test_app_sdk_refusals.py",
     "tests/test_notify_app_topics.py::test_a_built_in_posts_only_its_declared_topics_below_critical_and_only_while_on",
+    # #1286: tips_search is a read tool: effect read, readOnlyHint, files no action and changes nothing.
+    "tests/test_tips_agent_tool.py::test_tips_search_is_a_read_tool_granted_by_name",
 )
 
 

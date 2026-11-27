@@ -173,6 +173,10 @@ def _area(name: str, title: str, description: str, route: str, scope: str, args:
 AREA_TOOLS: tuple[ToolSurface, ...] = (
     _area("map_packs_list", "Offline map packs", "Locally installed map packs and free disk bytes. "
           "Same data as GET /v1/map/packs.", "GET /v1/map/packs", "nodes:read"),
+    _area("tips_search", "Search tips", "Search the how-to tips that ship with OneMind: their text, ids and the "
+          "button each one offers. No one's own tip state. Same data as GET /v1/tips/search.",
+          "GET /v1/tips/search", "docs:read", {"q": {"type": "string", "minLength": 1, "maxLength": 100}},
+          required=["q"]),
     _area("work_tasks_list", "Work tasks", "List visible Work tasks.", "GET /v1/work/tasks", "work:read"),
     _area("work_task_get", "Work task", "Read one visible Work task.",
           "GET /v1/work/projects/{project_id}/tasks/{task_id}", "work:read",

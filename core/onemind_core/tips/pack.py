@@ -48,7 +48,7 @@ MAX_KEY_BYTES = 16384
 SLUG = r"^[a-z0-9]+(-[a-z0-9]+)*$"
 VERSION = r"^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$"
 # Paths under /v1/tips that are routes, so a tip may not take them as its id.
-RESERVED_IDS = frozenset({"collections", "whats-new"})
+RESERVED_IDS = frozenset({"collections", "whats-new", "search"})
 Role = Literal["owner", "adult", "guest", "child", "teen"]
 Version = tuple[int, int, int]
 
