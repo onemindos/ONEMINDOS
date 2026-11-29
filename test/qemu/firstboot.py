@@ -812,7 +812,14 @@ def f34(vm, board, tid="F34", after_reboot=False):
     _, out = vm.run("t0=$SECONDS; while [ $((SECONDS - t0)) -lt 60 ] && ! systemctl -q is-active onemind-kiosk.service "
                     "&& ! systemctl -q is-active onemind-screen.service; do sleep 2; done; sleep 5; " + F34_FACTS, 120)
     c = f34_judge(out, board, after_reboot)
-    record(tid, all(c.values()), " ".join(f"{k}={v}" for k, v in c.items()) + f" board={board}")
+    detail = " ".join(f"{k}={v}" for k, v in c.items()) + f" board={board}"
+    if not all(c.values()):
+        # Diagnostic only (no criterion changes): the raw facts, so a failure says which one is false.
+        g = lambda k: (re.findall(rf"^{k}=(.*?)\s*$", out, re.M) or [""])[-1]
+        klog = re.findall(r"^KLOG (.*)$", out, re.M)
+        detail += (f" | KIOSK={g('KIOSK')!r} SCREEN={g('SCREEN')!r} TEXTPROC={g('TEXTPROC')!r} CHROMIUM={g('CHROMIUM')!r}"
+                   f" no_monitor_line={F34_NO_MONITOR in chr(10).join(klog)} klog_lines={len(klog)}" + (f" klog_tail={klog[-6:]!r}" if c.get("nothing_secret") else ""))
+    record(tid, all(c.values()), detail)
 
 
 def f16_after(vm, tid, token):
