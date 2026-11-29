@@ -781,9 +781,10 @@ F34_FACTS = (
     "echo MARKER=$(test -e /data/onemind/firstboot/kiosk-default && echo yes || echo no); "
     "echo KIOSK=$(systemctl is-active onemind-kiosk.service 2>&1 | head -1); "
     "echo SCREEN=$(systemctl is-active onemind-screen.service 2>&1 | head -1); "
-    "echo TEXTPROC=$(grep -l onemind_screen.py $(sed 's#^#/proc/#; s#$#/cmdline#' /sys/fs/cgroup/system.slice/onemind-kiosk.service/cgroup.procs 2>/dev/null) 2>/dev/null | wc -l); "
+    "echo TEXTPROC=$(pgrep -u onemind-kiosk -f onemind_screen.py </dev/null 2>/dev/null | wc -l); "  # section 28: it runs in the kiosk's login-session scope
     "echo CHROMIUM=$(pgrep -x chromium 2>/dev/null | wc -l); "
-    "journalctl -u onemind-kiosk.service -b --no-pager -o cat 2>/dev/null | sed 's/^/KLOG /'; true")
+    "journalctl -b --no-pager -o cat _SYSTEMD_UNIT=onemind-kiosk.service + SYSLOG_IDENTIFIER=onemind-kiosk 2>/dev/null"
+    " | sed 's/^/KLOG /'; true")  # section 29: by unit or by the kiosk's identifier (its session scope)
 
 
 def f34_judge(out, board, after_reboot=False):
@@ -812,7 +813,14 @@ def f34(vm, board, tid="F34", after_reboot=False):
     _, out = vm.run("t0=$SECONDS; while [ $((SECONDS - t0)) -lt 60 ] && ! systemctl -q is-active onemind-kiosk.service "
                     "&& ! systemctl -q is-active onemind-screen.service; do sleep 2; done; sleep 5; " + F34_FACTS, 120)
     c = f34_judge(out, board, after_reboot)
-    record(tid, all(c.values()), " ".join(f"{k}={v}" for k, v in c.items()) + f" board={board}")
+    detail = " ".join(f"{k}={v}" for k, v in c.items()) + f" board={board}"
+    if not all(c.values()):
+        # Diagnostic only (no criterion changes): the raw facts, so a failure says which one is false.
+        g = lambda k: (re.findall(rf"^{k}=(.*?)\s*$", out, re.M) or [""])[-1]
+        klog = re.findall(r"^KLOG (.*)$", out, re.M)
+        detail += (f" | KIOSK={g('KIOSK')!r} SCREEN={g('SCREEN')!r} TEXTPROC={g('TEXTPROC')!r} CHROMIUM={g('CHROMIUM')!r}"
+                   f" no_monitor_line={F34_NO_MONITOR in chr(10).join(klog)} klog_lines={len(klog)}" + (f" klog_tail={klog[-6:]!r}" if c.get("nothing_secret") else ""))
+    record(tid, all(c.values()), detail)
 
 
 def f16_after(vm, tid, token):

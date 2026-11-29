@@ -318,9 +318,20 @@ def render(info, width=80):
     return "\n".join(out) + "\n"
 
 
+def console():
+    """Where to draw. Inside the kiosk (onemind-kiosk.service, unprivileged) the console is already this
+    process's standard output, opened by systemd before it dropped privileges; reopening /dev/tty1 by name
+    would be refused (root:tty 0620). onemind-screen.service runs as root with its output in the journal, so
+    it opens the console by name as before. ONEMIND_SCREEN_TTY still wins when set."""
+    path = os.environ.get("ONEMIND_SCREEN_TTY")
+    if path is None and sys.stdout.isatty():
+        return os.fdopen(os.dup(sys.stdout.fileno()), "w")
+    return open(path or "/dev/tty1", "w")
+
+
 def main():
     last = None
-    with open(os.environ.get("ONEMIND_SCREEN_TTY", "/dev/tty1"), "w") as tty:
+    with console() as tty:
         while True:
             text = render(gather())
             if text != last:
