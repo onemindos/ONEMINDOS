@@ -242,7 +242,10 @@ def main():
         vm.kill()
         token = toks[0] if toks else ""
         al, g = boot_again(vm, "F26 second boot after the power cut")
-        node2 = (NODE_ID.findall(al) or [""])[0]
+        # The node id after the cut, read from the box itself: the serial line above can be split by kernel output
+        # (seen 2026-11-29: "node_id=" with nothing after it), which made F26 flaky. The serial line stays a fallback.
+        _, nid = vm.run("cat /data/onemind/etc/node-id 2>/dev/null; echo NODEID-END", 60)
+        node2 = (re.findall(r"^(\w+)\s*$", nid.split("NODEID-END")[0], re.M) or NODE_ID.findall(al) or [""])[-1]
         new_tok = len(fb.TOKEN.findall(vm.since(0)))
         healthy, last = k3s_healthy(vm)
         if not healthy:

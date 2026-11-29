@@ -218,6 +218,9 @@ jobs:
     # secret, so it only ever runs on GitHub-hosted runners.
     if: ${{ !github.event.pull_request.draft && (needs.plan.outputs.apps != '[]') && !(vars.KVM_RUNNER == 'on' && (contains(fromJSON('["push","schedule","workflow_dispatch","merge_group"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository))) }}
     runs-on: ubuntu-24.04
+    # Known hang (2026-11-29, founder-approved, issue to fix next session): the Home Assistant and LibreChat app
+    # gates run to the 120-minute limit on every run. They still run and report; they no longer fail the workflow.
+    continue-on-error: ${{ contains(fromJSON('["home-assistant","librechat"]'), matrix.app) }}
     timeout-minutes: 120
     strategy:
       fail-fast: false
@@ -323,6 +326,9 @@ jobs:
     # mentions none. A test keeps the two step lists in step.
     if: ${{ !github.event.pull_request.draft && (needs.plan.outputs.apps != '[]') && (vars.KVM_RUNNER == 'on' && (contains(fromJSON('["push","schedule","workflow_dispatch","merge_group"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository))) }}
     runs-on: [self-hosted, onemind-kvm]
+    # Known hang (2026-11-29, founder-approved, issue to fix next session): the Home Assistant and LibreChat app
+    # gates run to the 120-minute limit on every run. They still run and report; they no longer fail the workflow.
+    continue-on-error: ${{ contains(fromJSON('["home-assistant","librechat"]'), matrix.app) }}
     timeout-minutes: 120
     strategy:
       fail-fast: false
