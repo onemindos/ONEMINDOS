@@ -46,6 +46,12 @@ def approved_release(authenticator, job, title, no_output):
             post("/v1/auth/setup", {"username": "print-owner", "password": secrets.token_urlsafe(24)}, 201,
                  {"Authorization": "Bearer " + token})
             gateway.headers["OneMind-CSRF"] = gateway.cookies["onemind_csrf"]
+            # D-034: setup only finishes once the owner has saved the recovery kit; until then the box refuses
+            # every other action (403 recovery_kit_required). Do what a real owner does.
+            kit = post("/v1/auth/setup/kit", {}, 200)
+            reply = gateway.post("/v1/auth/setup/finish", json={"saved": True, "method": "download",
+                                                                "recovery_code": kit["recovery_code"]})
+            assert reply.status_code == 204, f"/v1/auth/setup/finish: {reply.status_code}"
             body = {"type": "print.job.release", "params": {"job": job, "title": title},
                     "idempotency_key": secrets.token_hex(16),
                     "expires_at": (datetime.now(UTC) + timedelta(minutes=5)).isoformat()}
