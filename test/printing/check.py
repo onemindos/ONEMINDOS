@@ -134,7 +134,7 @@ def check_release(receiver):
             os.setgroups([])
             os.setgid(user.pw_gid)
             os.setuid(user.pw_uid)
-            auth = run_path(path.parents[2] / "core/tests/soft_authenticator.py")["SoftAuthenticator"]
+            auth = run_path(path.parents[2] / "core/tests/soft_authenticator.py")
             run_path(path.with_name("approve.py"))["approved_release"](auth, job, title, no_output)
         except Exception:
             traceback.print_exc()

@@ -10,7 +10,7 @@
 // muted tiles, status first, approvals one click away.
 // Links are plain anchors: Shell's click handler routes them without a page reload.
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
-import { useLocation } from 'react-router';
+import { useLocation, useNavigate } from 'react-router';
 import { flushSync } from 'react-dom';
 import { WindowFrame } from './wm/WindowFrame';
 import { useWindows } from './wm/useWindows';
@@ -18,12 +18,13 @@ import { WORKSPACES, onWorkspace, position, toggleMax } from './wm/store';
 import { LAYOUT_LABELS, nextLayout } from './wm/tiling';
 import { useKeymap } from './keys/useKeymap';
 import { ShortcutSheet } from './keys/ShortcutSheet';
-import { routeFor } from './wm/ScreenRoutes';
+import { routeFor, ScreenRoutes } from './wm/ScreenRoutes';
 import './wm/wm.css';
-import { BrandMark, Icon, type NavItem, type PaletteCommand } from '@onemind/ui';
+import { BrandMark, Icon, useOptionalCustomize, type NavItem, type PaletteCommand } from '@onemind/ui';
 import { Launchpad } from './Launchpad';
 import type { LauncherMachine } from './launcher';
-import { dockSplit } from './dock';
+import { dockOrder, dockSplit } from './dock';
+import { orderDock } from './dockOrder';
 import { DockApps } from './DockApps';
 import { RunBar, type WaitingRequest } from './RunBar';
 import { FleetCountsView, NeedsYouChip, type FleetCounts } from './StatusStrip';
@@ -187,9 +188,14 @@ export function DesktopShell(props: DesktopShellProps) {
   const { boxName, status, bell, nav, current, pinned = [], apps = [], now, timeZone, person, displayName, demo, onSearch, onConsoleView, onSignOut, onLock, children } = props;
   const { fleet, waiting, machines = [], commands = [], onRunCommand, onOpen, runBar = false, waitingRequests = [] } = props;
   const location = useLocation();
+  const navigate = useNavigate();
   const atHome = current === 'home';
   const wm = useWindows();
   const managed = !!routeFor(location.pathname);
+  // Home loads once the person has been on the desktop: a deep link opens just its window over the
+  // wallpaper, and a phone (every window full screen) never pays for a Home nobody can see.
+  const [desktopSeen, setDesktopSeen] = useState(atHome);
+  if (atHome && !desktopSeen) setDesktopSeen(true);
   function closeWindow(id: string) {
     const frame = rootRef.current?.querySelector<HTMLElement>(`[data-window-id="${id}"]`);
     if (document.startViewTransition && frame && window.matchMedia?.('(prefers-reduced-motion: no-preference)').matches) {
@@ -200,7 +206,8 @@ export function DesktopShell(props: DesktopShellProps) {
   const rootRef = useRef<HTMLDivElement>(null);
   const barRef = useRef<HTMLElement>(null);
   const [launchpad, setLaunchpad] = useState(false);
-  const { dock, more } = useMemo(() => dockSplit(nav), [nav]);
+  const dockPreference = useOptionalCustomize()?.prefs.dockOrder;
+  const { dock, more } = useMemo(() => dockSplit(nav, orderDock(dockOrder(), dockPreference)), [nav, dockPreference]);
   const openExtras = onWorkspace(wm.windows, wm.workspace).filter(w => !dock.some(item => item.id === w.id)).map(w => {
     const screen = routeFor(w.path)!.screen;
     return { id: w.id, label: screen.title, icon: screen.icon, href: w.path } as NavItem;
@@ -285,14 +292,22 @@ export function DesktopShell(props: DesktopShellProps) {
         </div>
       </header>
 
-      {(atHome || !managed) && <main id="om-main" tabIndex={-1} className="dsk-desktop">{children}</main>}
-      <main id={managed ? 'om-main' : undefined} tabIndex={-1} className="dsk-stage wm-stage" hidden={atHome || !managed}>
+      {/* The desktop (Home) stays painted under the windows, so a window opens over the wallpaper and the
+          tile column instead of replacing them. While a window has focus the desktop is inert, and a click on
+          the bare wallpaper comes back to it. One element in both cases, so Home never remounts. */}
+      {atHome || managed ? (
+        <div id={managed ? undefined : 'om-main'} role={managed ? undefined : 'main'} tabIndex={-1} className="dsk-desktop" inert={managed} aria-hidden={managed || undefined}>
+          {(atHome || (desktopSeen && !wm.narrow)) && <ScreenRoutes location="/" />}
+        </div>
+      ) : <main id="om-main" tabIndex={-1} className="dsk-desktop">{children}</main>}
+      <div id={managed ? 'om-main' : undefined} role={managed ? 'main' : undefined} tabIndex={-1} className="dsk-stage wm-stage" hidden={!atHome && !managed}
+        onClick={(e) => { if (managed && e.target === e.currentTarget) navigate('/'); }}>
         {[...wm.windows].reverse().map((item, index) => <WindowFrame z={wm.windows.length - index} key={item.id} item={item} active={wm.active === item.id} narrow={wm.narrow} here={item.ws === wm.workspace} tile={wm.tiles[item.id]}
           onSend={n => wm.sendWindow(item.id, n)}
           onPosition={rect => wm.update(position(wm.windows, item.id, rect))}
           onMax={() => wm.update(toggleMax(wm.windows, item.id))}
           onMinimise={() => wm.dismiss(item.id, true)} onClose={() => closeWindow(item.id)} />)}
-      </main>
+      </div>
 
       <nav className="dsk-dock" aria-label="Main">
         <button type="button" className="dsk-dock-item dsk-dock-launcher" aria-haspopup="dialog" aria-expanded={launchpad} onClick={() => setLaunchpad(true)} title="OneMind launcher: every screen, app and command (Ctrl /)">

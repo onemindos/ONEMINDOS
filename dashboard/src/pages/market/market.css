@@ -2,6 +2,9 @@
 /* Atlas Market (prototypes 04 and 05). Tokens only: colour values come from ui/ tokens (#1336). */
 .dash-mkt { display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: var(--om-space-6); align-items: start; }
 .dash-mkt-main { min-width: 0; display: flex; flex-direction: column; gap: var(--om-space-4); }
+/* Desktop windows can be narrow even when the viewport is wide: keep the title's track available. */
+.dash-mkt-main .om-store-detail-hero { grid-template-columns: auto minmax(0, 1fr); }
+.dash-mkt-main .om-store-detail-cta { grid-column: 1 / -1; }
 @media (max-width: 760px) { .dash-mkt { grid-template-columns: minmax(0, 1fr); } }
 
 .dash-mkt-nav { display: flex; flex-direction: column; gap: var(--om-space-2); padding-right: var(--om-space-3); border-right: 1px solid var(--om-color-border); }
