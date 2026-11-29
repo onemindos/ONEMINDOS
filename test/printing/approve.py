@@ -15,6 +15,7 @@ from fastapi.testclient import TestClient
 from onemind_core.actions import HOLD_MIN_MS
 from onemind_core.app import create_app
 from onemind_core.config import Settings
+from onemind_core.netpath import LAN_NETS
 
 
 def approved_release(authenticator, job, title, no_output):
@@ -27,7 +28,16 @@ def approved_release(authenticator, job, title, no_output):
             "ONEMIND_IDENTITY_SETUP_TOKEN_FILE": str(token_file),
             "ONEMIND_IDENTITY_RP_ID": "localhost", "ONEMIND_IDENTITY_COOKIE_SECURE": "0",
         })
-        with TestClient(create_app(settings), base_url="http://localhost") as gateway:
+        # The default non-IP peer must fail closed, even with a valid setup token.
+        with TestClient(create_app(settings), base_url="http://localhost") as unknown:
+            reply = unknown.post("/v1/auth/setup",
+                                 json={"username": "print-owner", "password": secrets.token_urlsafe(24)},
+                                 headers={"Authorization": "Bearer " + token})
+            assert reply.status_code == 403, reply.status_code
+            assert reply.json()["reason"] == "home_network_required"
+        # Model a home-LAN socket peer; the URL's host does not establish trust.
+        with TestClient(create_app(settings), base_url="http://localhost",
+                        client=(str(LAN_NETS[0].network_address + 1), 50000)) as gateway:
             def post(path, body, expected, headers=None):
                 reply = gateway.post(path, json=body, headers=headers)
                 assert reply.status_code == expected, f"{path}: {reply.status_code} (expected {expected})"
