@@ -290,3 +290,60 @@ class InstancesCap(unittest.TestCase):
         text = (KIT / "cycle").read_text()
         self.assertIn('instances-check" "$n"', text)
         self.assertNotIn("1 to 6", text)
+
+
+class OrphanVolumes(unittest.TestCase):
+    """A killed clone can leave vm-<id>-cloudinit behind with no VM; every later clone to that ID then
+    fails ("dataset already exists"). gone() must free such leftovers, and only that VM ID's volumes."""
+
+    FAKE_PVESM = r'''#!/bin/bash
+case "$1" in
+  status) printf 'Name Type Status\nlocal-zfs zfspool active\ntank-vm zfspool active\noff zfspool inactive\n' ;;
+  list)   echo "Volid Format Type Size VMID"
+          for v in $(cat "$VOLS"); do s=${v%%:*}; id=${v#*:vm-}; id=${id%%-*}
+            [ "$s" = "$2" ] && [ "$id" = "$4" ] && echo "$v raw images 1 $id"; done ;;
+  free)   [ -n "${FAIL:-}" ] && exit 1; grep -vx "$2" "$VOLS" > "$VOLS.n"; mv "$VOLS.n" "$VOLS"; echo "$2" >> "$FREED" ;;
+esac
+'''
+
+    def run_orphans(self, vmid, vols, fail=False):
+        import os
+        import tempfile
+        text = (KIT / "cycle").read_text()
+        fn = re.search(r"^orphans\(\) \{.*?^\}$", text, re.S | re.M).group(0)
+        with tempfile.TemporaryDirectory() as d:
+            d = Path(d)
+            (d / "pvesm").write_text(self.FAKE_PVESM)
+            (d / "pvesm").chmod(0o755)
+            (d / "vols").write_text("\n".join(vols) + "\n")
+            (d / "freed").write_text("")
+            env = {**os.environ, "PATH": f"{d}:{os.environ['PATH']}", "VOLS": str(d / "vols"),
+                   "FREED": str(d / "freed"), **({"FAIL": "1"} if fail else {})}
+            r = subprocess.run(["bash", "-c", f'log() {{ echo "$*"; }}\n{fn}\norphans {vmid}'],
+                               env=env, capture_output=True, text=True)
+            return r, (d / "freed").read_text().split(), (d / "vols").read_text().split()
+
+    def test_frees_only_the_missing_vms_volumes(self):
+        vols = ["tank-vm:vm-9111-cloudinit", "tank-vm:vm-9111-disk-0", "local-zfs:vm-9111-disk-1",
+                "tank-vm:vm-9112-disk-0", "tank-vm:vm-91110-disk-0", "local-zfs:vm-400-disk-0"]
+        r, freed, left = self.run_orphans(9111, vols)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(sorted(freed), ["local-zfs:vm-9111-disk-1", "tank-vm:vm-9111-cloudinit",
+                                         "tank-vm:vm-9111-disk-0"])
+        self.assertEqual(sorted(left), ["local-zfs:vm-400-disk-0", "tank-vm:vm-91110-disk-0",
+                                        "tank-vm:vm-9112-disk-0"])
+
+    def test_nothing_left_is_a_no_op(self):
+        r, freed, _ = self.run_orphans(9111, ["tank-vm:vm-9112-disk-0"])
+        self.assertEqual((r.returncode, freed), (0, []))
+
+    def test_a_volume_that_cannot_be_freed_stops_the_clone(self):
+        r, _, _ = self.run_orphans(9111, ["tank-vm:vm-9111-cloudinit"], fail=True)
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("could not free", r.stdout)
+
+    def test_gone_frees_leftovers_only_after_the_vm_is_destroyed(self):
+        text = (KIT / "cycle").read_text()
+        gone = re.search(r"^gone\(\) \{.*?^\}$", text, re.S | re.M).group(0)
+        self.assertLess(gone.index("could not be destroyed"), gone.index('orphans "$1"'))
+        self.assertTrue(gone.rstrip("}").rstrip().endswith('orphans "$1"'))   # its failure fails gone()

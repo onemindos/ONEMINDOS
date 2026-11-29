@@ -42,6 +42,18 @@ gone() {  # remove our VM $1 even if a killed clone left a lock; say so if it su
   if ! ours "$1"; then log "REFUSING to destroy VM $1: it is not an onemind-kvm job VM"; return 1; fi
   qm unlock "$1" >/dev/null 2>&1; qm stop "$1" >/dev/null 2>&1; qm destroy "$1" --purge >/dev/null 2>&1
   if qm status "$1" >/dev/null 2>&1; then log "WARNING: VM $1 could not be destroyed"; return 1; fi
+  orphans "$1"
+}
+orphans() {  # free disks still named for VM $1 after it is gone: a killed clone or destroy can leave one
+  # behind (e.g. vm-9111-cloudinit), and then every later clone to that ID fails. Only runs once VM $1
+  # no longer exists, and pvesm lists only volumes owned by that VM ID.
+  local s v
+  for s in $(pvesm status --content images 2>/dev/null | awk 'NR>1 && $3=="active" {print $1}'); do
+    for v in $(pvesm list "$s" --vmid "$1" 2>/dev/null | awk 'NR>1 {print $1}'); do
+      log "freeing leftover volume $v of missing VM $1"
+      pvesm free "$v" >/dev/null 2>&1 || { log "WARNING: could not free $v"; return 1; }
+    done
+  done
 }
 
 [ -r "$TOKEN_FILE" ] || { echo "no GitHub token at $TOKEN_FILE (run: up --token)" >&2; exit 2; }
