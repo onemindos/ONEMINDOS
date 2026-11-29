@@ -28,6 +28,8 @@ ExecStartPre=-+/usr/bin/plymouth quit
 ExecStart=/usr/lib/onemind/onemind-kiosk
 TTYPath=/dev/tty1
 StandardInput=tty-fail
+# Its status lines (no monitor, no browser) go to the journal; the text screen keeps drawing on the console (F34 (d)).
+StandardError=journal
 PAMName=login
 Restart=always
 RestartSec=5
