@@ -308,3 +308,49 @@ This amends D-028 and point 2 of D-030. A person can choose a password, a passwo
 - **Engine licence rules:** the phone and desktop app binaries contain only permissive licences (MIT, BSD, Apache-2.0, MPL-2.0, and public-domain or CC0 dedications such as SQLite's). The phone's own system frameworks (Android `android.*` APIs, Apple frameworks) are part of the OS, not bundled code, and are allowed. Bundled closed-source SDKs are not, Google Play Services included, so OneMind works on phones without Google (clarified 2026-11-26 for #1290). Engines we will change deeply are permissive. GPL or AGPL engines run only unmodified (or with changes published in a public fork), in their own container, behind a standard protocol, with the data in open formats. Never: non-commercial-only APIs, "testing only" builds, features locked to a paid edition, someone else's trademark. Every engine goes in one register.
 - **One repo for everything OneMind writes;** an engine fork, if ever needed, lives in its own repo under the onemindos org.
 - **Still open for the founder:** the weather source (the Open-Meteo free API is non-commercial only), Passwords (Vaultwarden or our own), the office engine (LibreOffice proposed), and the app names.
+
+## D-036 · Open data export is a standard for every app, forever
+**Date:** 2026-11-29 · **Decided by:** Zeus
+> "i want all types to be offline friendly on the box including the notes meaning any apps we have if a person wants to export their data is it should be structured in a format that allows them to export and save it and move where ever they want. this is not a feature this is a standard and forever rule" (founder, in a Claude session on 2026-11-27; accepted with "Yes do it" on 2026-11-29).
+- **It applies to every app that keeps data through OneMind:** the built-in apps, custom apps made from the OneMind template, and community apps that store data through the gateway (D-039). For Market apps that run their own engine, the Market page says how that app exports its data, and the engine's data stays in an open format (D-035).
+- **Everything lives on the box and works offline.** A person's data is never only in a cloud, a phone or an engine's private database.
+- **A person can export all of their own data at any time:** offline, on the box, with nothing else installed, from the dashboard, the phone, the API and the `onemind <app> export` CLI command.
+- **The export is open and documented:** Markdown for notes (attachments as files), iCalendar for calendars and tasks, vCard for contacts, CSV for tables, JSON with a published schema for everything else, and original files and photos with their details next to them. One export is one folder (or zip) with a `manifest.json` listing the app, the format version and a sha256 for every file, so it can be read, checked and moved without OneMind.
+- **No app ships without it.** Every app's tests export a full set of data and import it back with nothing lost. The gate refuses an app PR without that test. Sovereignty checklist question 4 (`docs/design/SOVEREIGNTY.md`) becomes a hard pass, with no "written reason" way out.
+- **No later feature, plan or paid edition can switch it off.** This builds on D-035's rule that the data is the person's, in open formats; it does not change D-035.
+
+## D-037 · Sharing between hubs: OneMind users share items and asks with each other (designed in now, built later)
+**Date:** 2026-11-29 · **Decided by:** Zeus
+> "we also want to be able to share peer to peer with other onemindos users like shared notes,etc also like shared asks from different hubs" (founder, in a Claude session on 2026-11-27; accepted with "Yes do it" on 2026-11-29).
+- **This moves "federation between separate households or sites"** out of "parked" (`docs/leap/core/FABRIC.md`, `docs/leap/README.md`) and into the plan. Build timing is not decided; the rules below apply from today so nothing built now blocks it.
+- **Hub to hub.** Two owners connect their hubs with a signed invite that each owner approves. Nothing is shared by default.
+- **Share one item or one list at a time** (a note, a reminder list, an album), as read-only or editable, and stop sharing at any time. Each hub keeps its own copy (D-036), so a person who leaves a share keeps what they had.
+- **Shared asks:** a request from another hub lands in the receiving hub's approval queue, and that hub's owner decides. It never acts on its own (AI never actuates without human approval; D-027, D-028).
+- **Edits several people make merge without losing any** (CRDT updates, Yjs as proven in spike 2 of `docs/design/ONEMIND-APPS.md`).
+- **Ready now:** before OneMind Sync (D-033, #1299) ships, every record gets an ID that is unique across all hubs (made on the device as a UUID) and names the hub it was created on, and people are named as person-at-hub. That costs nothing today and avoids a data migration later.
+- **Open for research:** the hub-to-hub transport and how hubs find each other (over the internet or the mesh), and how far sharing goes beyond items and asks.
+
+## D-038 · One tile system for every kind of app, with Rectangle as the bar
+**Date:** 2026-11-29 · **Decided by:** Zeus
+> "ALSO FOR THE INTERNAL APPS AND OTHER APPS WE NEED TO HAVE A TILE SYSTEM FOR MASSIVE PRODUCTIVITY AND FOR MIXTURE OF INTERNAL APPS" and "https://rectangleapp.com is what i use for tiling on the mac" (founder, in a Claude session on 2026-11-27; accepted with "Yes do it" on 2026-11-29).
+- **One tile system holds every window side by side:** OneMind's own apps, Market apps, custom apps, community apps (D-039) and Linux apps streamed from the box (#786). This is the desktop of D-016 and D-018.
+- **Built today** (`dashboard/src/shell/wm/`): tiling on and off (Alt T) with halves, thirds, quarters and main-and-stack layouts; the snap menu (halves, two-thirds and one third, thirds); snapping by dragging to a screen edge; Alt Shift ← and → for the left and right halves; workspaces on Alt 1 to 9.
+- **Rectangle is the bar to match:** a keyboard shortcut for every position (halves including top and bottom, quarters, thirds, two-thirds, maximise, almost maximise, centre, restore), pressing a shortcut again to step through sizes, moving a window to the next screen in the desktop app, and saved layouts per workspace.
+- **Copy the behaviour, never the code.** Rectangle is a macOS app in Swift (MIT licence per its repository, UNVERIFIED until checked before anything is borrowed); ours runs in the web desktop.
+
+## D-039 · Community apps combine OneMind's native features through the plugin doors
+**Date:** 2026-11-29 · **Decided by:** Zeus
+> "the community will also be able to build in their own apps and combine the native features if they need to its maybe through our plugin system" (founder, in a Claude session on 2026-11-27; accepted with "Yes do it" on 2026-11-29).
+- **A community app is a plugin** (`docs/leap/dev/PLUGIN-SDK.md`, `docs/design/PLUGIN-UI.md`). It runs sandboxed (in its own container on the box, and in a sandboxed frame on its own origin in the desktop) and never reaches inside OneMind.
+- **It uses OneMind's native features through the same doors as our own apps:** the public API, `@onemind/sdk`, the `onemind` CLI and MCP. It can read or add notes, reminders, files, map places or device features only with permissions the owner grants per app. Every new app starts on "Always ask" (D-028), and anything that changes something goes through the approval queue.
+- **The same rules as our own apps:** D-036 export, the sovereignty checklist, and the D-035 licence rules for anything that ships inside OneMind's own app binaries.
+- **The same starting point:** the app template (F5 in `docs/design/ONEMIND-APPS.md`), with Reminders as the reference app (`docs/apps/README.md`).
+- **Open:** how community apps are published and found (owner catalogs, S3 in `docs/design/SOVEREIGNTY.md`), and review and signing for a community catalog.
+
+## D-040 · On the record for later: a OneMind mobile OS, import and migration, and cloud connectors that keep an offline copy
+**Date:** 2026-11-29 · **Decided by:** Zeus
+> "at some point we are going to make a mobile distribution when the time comes even if its custom and it takes time", "in the future we will have cloud app route and native routes for importing when we want people to transition and also include a migration onboarding", and "in the future we will have external integrations from cloud apps where it syncs everything its saved everything in our format so just in case the cloud app disappears they will have their data all offline" (founder, in a Claude session on 2026-11-27; accepted with "Yes do it" on 2026-11-29).
+- **A OneMind mobile OS, later, Android based** (D-021: Android first). Today's phone rules already prepare for it: no Google Play Services, push through the box (UnifiedPush), and our own location code (D-035, #1300), so the app runs on Android without Google.
+- **Import and migration:** import routes from cloud apps (their export files or their APIs) and from native files, into OneMind's open formats, with a migration onboarding that walks a new owner through moving in. Every app first imports its own D-036 export, then the common formats of the apps people leave.
+- **Cloud connectors keep a full offline copy:** when OneMind syncs with an outside cloud app, everything it syncs is also stored on the box in OneMind's open format (D-036), so the owner keeps their data if that service changes or disappears. The owner's own account and keys are used, connectors are optional and off by default (sovereignty checklist question 3), and AI reaches them only through the gateway.
+- **None of this is scheduled.** Each becomes issues when it is planned. Until then, nothing built may make them harder.
