@@ -30,6 +30,8 @@ TTYPath=/dev/tty1
 StandardInput=tty-fail
 # Its status lines (no monitor, no browser) go to the journal; the text screen keeps drawing on the console (F34 (d)).
 StandardError=journal
+# A fixed label: PAMName=login moves the process into its session scope, where journald files its lines (section 29).
+SyslogIdentifier=onemind-kiosk
 PAMName=login
 Restart=always
 RestartSec=5

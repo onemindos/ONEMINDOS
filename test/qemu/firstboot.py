@@ -783,7 +783,8 @@ F34_FACTS = (
     "echo SCREEN=$(systemctl is-active onemind-screen.service 2>&1 | head -1); "
     "echo TEXTPROC=$(pgrep -u onemind-kiosk -f onemind_screen.py </dev/null 2>/dev/null | wc -l); "  # section 28: it runs in the kiosk's login-session scope
     "echo CHROMIUM=$(pgrep -x chromium 2>/dev/null | wc -l); "
-    "journalctl -u onemind-kiosk.service -b --no-pager -o cat 2>/dev/null | sed 's/^/KLOG /'; true")
+    "journalctl -b --no-pager -o cat _SYSTEMD_UNIT=onemind-kiosk.service + SYSLOG_IDENTIFIER=onemind-kiosk 2>/dev/null"
+    " | sed 's/^/KLOG /'; true")  # section 29: by unit or by the kiosk's identifier (its session scope)
 
 
 def f34_judge(out, board, after_reboot=False):
