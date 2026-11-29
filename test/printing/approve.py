@@ -2,6 +2,7 @@
 """Exercise the installed gateway as its Unix user, using isolated owner and ledger state."""
 
 import os
+import json
 import secrets
 import sys
 import time
@@ -16,17 +17,29 @@ from onemind_core.actions import HOLD_MIN_MS
 from onemind_core.app import create_app
 from onemind_core.config import Settings
 from onemind_core.netpath import LAN_NETS
+from onemind_core.identity import IdentitySettings
 
 
-def approved_release(authenticator, job, title, no_output):
+def approved_release(keys, job, title, no_output):
+    """keys: the namespace of core/tests/soft_authenticator.py (FakeRoot, AttestedAuthenticator, BIO_AAGUID)."""
     with TemporaryDirectory() as tmp:
         token = secrets.token_hex(32)
         token_file = Path(tmp, "setup-token")
         token_file.write_text(token + "\n")
+        # Printing is a physical action (D-028 tier.P): approving it needs a proven (attested) key, so the
+        # owner's test key is an attested one whose test root this box's allow-list trusts.
+        root = keys["FakeRoot"]()
+        allowlist = Path(tmp, "allowlist.json")
+        allowlist.write_text(json.dumps({"version": 1, "entries": [{
+            "kind": "fido_aaguid", "aaguid": keys["BIO_AAGUID"], "name": "Test Bio Key", "roots": [root.pem],
+            "user_verification": ["fingerprint_internal"]}]}))
         settings = Settings.from_env({
             "ONEMIND_DATA_DIR": tmp, "ONEMIND_NATS_URL": "",
             "ONEMIND_IDENTITY_SETUP_TOKEN_FILE": str(token_file),
             "ONEMIND_IDENTITY_RP_ID": "localhost", "ONEMIND_IDENTITY_COOKIE_SECURE": "0",
+            "ONEMIND_IDENTITY_ALLOWLIST_FILE": str(allowlist),
+            # The box's own screen code (what onemind-screen shows); proven keys and setup at the box use it.
+            "ONEMIND_IDENTITY_BOX_CODE_FILE": str(Path(tmp, "box-code.json")),
         })
         # The default non-IP peer must fail closed, even with a valid setup token.
         with TestClient(create_app(settings), base_url="http://localhost") as unknown:
@@ -43,8 +56,17 @@ def approved_release(authenticator, job, title, no_output):
                 assert reply.status_code == expected, f"{path}: {reply.status_code} (expected {expected})"
                 return reply.json()
 
-            post("/v1/auth/setup", {"username": "print-owner", "password": secrets.token_urlsafe(24)}, 201,
-                 {"Authorization": "Bearer " + token})
+            def box_code():
+                path = gateway.app.state.gateway.settings.section(IdentitySettings).box_code_file
+                return json.loads(Path(path).read_text())["code"]
+
+            account = {"username": "print-owner", "password": secrets.token_urlsafe(24)}
+            if gateway.get("/v1/auth/setup/status").json()["screen"]:
+                # D-034: with a box screen, the first owner is claimed at the box with the code it shows.
+                options = post("/v1/auth/setup/options", {}, 200)
+                post("/v1/auth/setup", {**account, "challenge_id": options["challenge_id"], "box_code": box_code()}, 201)
+            else:
+                post("/v1/auth/setup", account, 201, {"Authorization": "Bearer " + token})
             gateway.headers["OneMind-CSRF"] = gateway.cookies["onemind_csrf"]
             # D-034: setup only finishes once the owner has saved the recovery kit; until then the box refuses
             # every other action (403 recovery_kit_required). Do what a real owner does.
@@ -64,9 +86,14 @@ def approved_release(authenticator, job, title, no_output):
             no_output()
             assert post("/v1/actions", {**body, "idempotency_key": secrets.token_hex(16),
                                        "params": {**body["params"], "title": title[:-1] + "!"}}, 409)["reason"] == "print_job_unavailable"
-            key = authenticator()
+            key = keys["AttestedAuthenticator"](root)
             options = post("/v1/auth/passkeys/register/options", {}, 200)
-            post("/v1/auth/passkeys/register", {"label": "test key", "credential": key.register(options)}, 201)
+            registration = {"label": "test key", "credential": key.register(options)}
+            if options.get("box_code_if_proven"):
+                # D-034: the household's first proven key is added at the box, confirmed with the code the
+                # box's own screen shows (what onemind-screen reads). The owner reads it, like here.
+                registration["box_code"] = box_code()
+            post("/v1/auth/passkeys/register", registration, 201)
             challenge = post(path + "-options", {}, 200)
             assert challenge["plan_sha256"] == proof["plan_sha256"]
             assertion = key.assert_(challenge["publicKey"]["challenge"])
@@ -81,5 +108,5 @@ if __name__ == "__main__":
         time.sleep(0.2)
         assert not os.path.exists(output), "a job reached the printer before owner approval"
 
-    approved_release(run_path(auth)["SoftAuthenticator"], job, title, no_file_output)
+    approved_release(run_path(auth), job, title, no_file_output)
     print("QUEUED_OWNER_RELEASE=ok")
