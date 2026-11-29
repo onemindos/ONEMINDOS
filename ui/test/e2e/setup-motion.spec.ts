@@ -25,11 +25,15 @@ async function recordFrames(page: Page) {
 }
 
 // Functional checks only: shared CI runners are too noisy for hard frame-time limits (retries are 0).
-async function assertFrames(page: Page) {
+// At most 10 animations at once on every setup transition. The signature beat where the map draws itself
+// (grid, staggered contours, pin, ring) runs alongside the step change and may use up to 16: founder
+// decision 2026-11-28 to keep that beat as designed.
+const MAP_BEAT_LIMIT = 16;
+async function assertFrames(page: Page, limit = 10) {
   const { peak } = await page.evaluate(() =>
     (window as Window & { setupFrameSample?: Promise<{ frames: number[]; peak: number }> }).setupFrameSample!);
   expect(peak).toBeGreaterThan(0);
-  expect(peak).toBeLessThanOrEqual(10);
+  expect(peak).toBeLessThanOrEqual(limit);
 }
 
 for (const width of [1440, 400]) {
@@ -44,7 +48,7 @@ for (const width of [1440, 400]) {
     // Naming the place moves on to the address step and the map draws itself in the same window.
     await expect(page.getByRole('heading', { level: 2, name: 'Where is your place?' })).toBeFocused();
     await expect(page.locator('.oms-setup-map[data-drawn] [data-map-grid]')).toHaveCount(1);
-    await assertFrames(page);
+    await assertFrames(page, MAP_BEAT_LIMIT);
 
     await page.goto(demo + '2');
     const map = page.locator('.oms-setup-map svg');
@@ -53,7 +57,7 @@ for (const width of [1440, 400]) {
     await recordFrames(page);
     await page.keyboard.press('Enter');
     await expect(page.getByRole('button', { name: 'Replay' })).toBeFocused();
-    await assertFrames(page);
+    await assertFrames(page, MAP_BEAT_LIMIT);
     await page.keyboard.press('Escape');
     expect(await map.innerHTML()).toBe(finalMap);
   });
