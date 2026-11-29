@@ -781,7 +781,7 @@ F34_FACTS = (
     "echo MARKER=$(test -e /data/onemind/firstboot/kiosk-default && echo yes || echo no); "
     "echo KIOSK=$(systemctl is-active onemind-kiosk.service 2>&1 | head -1); "
     "echo SCREEN=$(systemctl is-active onemind-screen.service 2>&1 | head -1); "
-    "echo TEXTPROC=$(grep -l onemind_screen.py $(sed 's#^#/proc/#; s#$#/cmdline#' /sys/fs/cgroup/system.slice/onemind-kiosk.service/cgroup.procs 2>/dev/null) 2>/dev/null | wc -l); "
+    "echo TEXTPROC=$(grep -l onemind_screen.py /dev/null $(sed 's#^#/proc/#; s#$#/cmdline#' /sys/fs/cgroup/system.slice/onemind-kiosk.service/cgroup.procs 2>/dev/null) </dev/null 2>/dev/null | wc -l); "
     "echo CHROMIUM=$(pgrep -x chromium 2>/dev/null | wc -l); "
     "journalctl -u onemind-kiosk.service -b --no-pager -o cat 2>/dev/null | sed 's/^/KLOG /'; true")
 
