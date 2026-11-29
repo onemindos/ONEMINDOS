@@ -7,6 +7,7 @@ import { App } from '../App';
 import { HttpApi } from '../api/client';
 import { MockApi } from '../api/mock';
 import { SessionProvider } from '../session';
+import { Plugins } from './Plugins';
 
 const slot = (s: string, declared: boolean, names: string[] = [], approval = 'none') => ({ slot: s, declared, names, approval });
 const IRRIGATION = { id: 'irrigation', name: 'Irrigation', installed_version: '1.2.0', status: 'installed', slots: [
@@ -42,6 +43,16 @@ function setup(plugins: unknown[]) {
 }
 
 describe('Plugins screen', () => {
+  it('keeps the page heading when the optional plugins API is unavailable', async () => {
+    const api = new MockApi('owner-demo');
+    window.sessionStorage.setItem('onemind.token', 'owner-demo');
+    render(<SessionProvider deps={{ mock: false, makeApi: () => api, knownPrincipal: () => ({ id: 'test-owner', kind: 'person', role: 'owner' }) }}><Plugins /></SessionProvider>);
+    expect(await screen.findByRole('heading', { level: 1, name: 'Plugins' })).toBeVisible();
+    expect(screen.getByText('Connect to a gateway to see plugins')).toBeVisible();
+    expect(screen.getByText('onemind plugins list')).toBeVisible();
+    expect(screen.queryByRole('navigation', { name: 'Installed plugins' })).not.toBeInTheDocument();
+  });
+
   it('lists real plugins and the five places each one uses, with who decides', async () => {
     setup([IRRIGATION, SOLAR]);
     const list = await screen.findByRole('navigation', { name: 'Installed plugins' });

@@ -27,7 +27,10 @@ export const PLACES: { slot: Slot['slot']; label: string; adds: string }[] = [
 
 export function Plugins() {
   const { api } = useSignedIn();
-  if (!api.plugins) return <EmptyState icon="apps" title="Connect to a gateway to see plugins" command="onemind plugins list" />;
+  if (!api.plugins) return <div className="dash-stack dash-plugins">
+    <PageHeader title="Plugins" />
+    <EmptyState icon="apps" title="Connect to a gateway to see plugins" command="onemind plugins list" />
+  </div>;
   return <Connected api={api as OneMindApi & Required<Pick<OneMindApi, 'plugins'>>} />;
 }
 
