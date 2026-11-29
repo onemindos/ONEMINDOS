@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 // What the app does when a ping from the box arrives while its JavaScript runs (mobile/docs/push.md §5):
 // refresh from the box, and when the app is not on screen, show the text it fetched over HTTPS.
-import * as Notifications from 'expo-notifications';
+import { Notifications } from './device/notifications';
 import { useEffect } from 'react';
 import { AppState } from 'react-native';
 import { unifiedPush, type UnifiedPushNative } from '../modules/onemind-unifiedpush';
 import type { OneMindApi } from './api/client';
+import { inboxAlert } from './lib/alerts';
 import { loadPushRecord, parsePing, rotateEndpoint } from './lib/push';
 import { showAlert } from './notify';
 import { loadSecret, saveSecret } from './storage';
@@ -16,8 +17,7 @@ const GENERIC = { title: 'OneMind', body: 'Something new on your box. Open the a
 export async function showPinged(api: OneMindApi, id: string | undefined): Promise<void> {
   if (!id) return showAlert({ id: 'ntf:ping', ...GENERIC, route: 'inbox' });
   try {
-    const n = await api.notification(id);
-    await showAlert({ id: `ntf:${n.id}`, title: n.title, body: n.body, route: n.action_id ? 'approvals' : 'inbox' });
+    await showAlert(inboxAlert(await api.notification(id)));
   } catch {
     await showAlert({ id: `ntf:${id}`, ...GENERIC, route: 'inbox' });
   }

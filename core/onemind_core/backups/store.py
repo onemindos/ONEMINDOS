@@ -11,13 +11,27 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from sqlalchemy import JSON, BigInteger, Boolean, DateTime, String, Text, delete, select, update
+from sqlalchemy import JSON, BigInteger, Boolean, DateTime, String, Text, delete, inspect, select, text, update
+from sqlalchemy.engine import Connection
 from sqlalchemy.orm import Mapped, mapped_column
 
 from ..ledger import Base, iso, utc
 from ..store import FeatureSchema, SqlRepository
 
-SCHEMA = FeatureSchema("backups")  # version 1 = the shape below
+SCHEMA = FeatureSchema("backups")
+
+
+@SCHEMA.step(2, "widen backup byte counters to BIGINT on PostgreSQL")
+def _backups_v2(conn: Connection) -> None:
+    if conn.dialect.name != "postgresql":  # SQLite INTEGER already stores 64-bit values.
+        return
+
+    inspector = inspect(conn)
+    # create_all has already created any missing tables with BIGINT columns.
+    for table, name in (("backups_runs", "bytes_added"), ("backups_content_tier", "size_bytes")):
+        columns = {column["name"]: column["type"] for column in inspector.get_columns(table)}
+        if not isinstance(columns[name], BigInteger):
+            conn.execute(text(f"ALTER TABLE {table} ALTER COLUMN {name} TYPE BIGINT"))
 
 
 class DestinationRow(Base):
@@ -75,6 +89,15 @@ class KitRow(Base):
     issued_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     confirmed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     attempts: Mapped[int] = mapped_column(default=0)
+
+
+class KitLockRow(Base):
+    """Wrong tries of the printed kit at the box's console (D-028). One row, id "console"; a new table, so
+    create_all adds it to an existing database. A lock only ever delays the next try: it deletes nothing."""
+    __tablename__ = "backups_kit_lock"
+    id: Mapped[str] = mapped_column(String(16), primary_key=True)
+    fails: Mapped[int] = mapped_column(default=0)
+    locked_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
 class ContentTierRow(Base):
@@ -190,6 +213,14 @@ class BackupsRepository(SqlRepository):
     def put_kit(self, row: KitRow) -> None:
         with self.db.session.begin() as s:
             s.merge(row)
+
+    def kit_lock(self) -> KitLockRow | None:
+        with self.db.session() as s:
+            return s.get(KitLockRow, "console")
+
+    def put_kit_lock(self, fails: int, locked_until: datetime | None) -> None:
+        with self.db.session.begin() as s:
+            s.merge(KitLockRow(id="console", fails=fails, locked_until=locked_until))
 
     def update_kit(self, **fields) -> None:
         with self.db.session.begin() as s:

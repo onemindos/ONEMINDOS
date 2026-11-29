@@ -16,6 +16,7 @@ import {
   buildPaletteCommands,
   formatAgo,
   pushRecentCommand,
+  useOptionalCustomize,
   useToast,
 
   type NavItem,
@@ -24,6 +25,7 @@ import {
 import { isServerId, mergeNotifications, SERVER_PREFIX } from '../data/notificationFeed';
 import { useNotificationFeed } from '../data/useNotificationFeed';
 import { useDownloadToasts } from '../data/useDownloadToasts';
+import { useTipSearch } from '../data/useTipSearch';
 import { activityFrom, notificationsFrom, toActionSummary, toPaletteApp } from '../data/adapters';
 import { ActionJobs, jobsStackStyle } from './ActionJobs';
 import { useHub } from '../data/hub';
@@ -32,6 +34,7 @@ import { useRecordVisit } from '../data/homeRecent';
 import { homeLayoutStore, personList } from '../data/prefs';
 import { useKeymap } from './keys/useKeymap';
 import { DesktopShell, type DockApp } from './DesktopShell';
+import { fleetCounts } from './StatusStrip';
 import { useLayoutMode, type LayoutMode } from './layoutMode';
 import { QuickSettings } from './quick/QuickSettings';
 import { effectiveView, useViewChoice } from './quick/viewPref';
@@ -39,7 +42,7 @@ import { brand } from '../brand.generated';
 import { useSignedIn } from '../session';
 import { navItems } from '../screens/registry';
 import { href, navId, toRoute } from './routes';
-import { meRetryDelay, roleOf, showsNav, viewFor, type View } from './roles';
+import { decideState, meRetryDelay, roleOf, showsNav, viewFor, type View } from './roles';
 import { usePoll } from '../lib/hooks';
 import { useDisplayName } from '../data/homeMe';
 import { useIdleLock, useIdleLockPreference } from './lock/state';
@@ -72,6 +75,10 @@ export function Shell({ children }: { children: ReactNode }) {
   const location = useLocation();
   const { requestApp, reviewDialog } = useAppRequest();
   const [paletteOpen, setPaletteOpen] = useState(false);
+  const [tipQuery, setTipQuery] = useState('');
+  const tipResults: PaletteCommand[] = useTipSearch(paletteOpen ? tipQuery : '').map(tip => ({
+    ...tip, id: `tip:${tip.id}`, group: 'Tips', icon: 'info',
+  }));
   const [jobsShown, setJobsShown] = useState(false);
   const readStore = useMemo(() => personList(person, 'notifications.read'), [person]);
   const recentStore = useMemo(() => personList(person, 'palette.recent', 8), [person]);
@@ -79,6 +86,8 @@ export function Shell({ children }: { children: ReactNode }) {
   const [recent, setRecent] = useState(() => recentStore.load());
 
   const [layout, setLayout] = useLayoutMode(person);
+  // The run bar (final design 09) is the person's Appearance choice, off by default.
+  const runBar = useOptionalCustomize()?.prefs.commandBar === true;
 
   useKeymap({ palette: () => setPaletteOpen(true) });
 
@@ -151,7 +160,7 @@ export function Shell({ children }: { children: ReactNode }) {
         apps: apps.map(toPaletteApp),
         nodes: nodes.map((n) => ({ ...n, status: hub.nodeStatus(n) })),
         pending: pending.map((a) => toActionSummary(a, hub.appName)),
-        canApprove: hub.canDecide !== 'no',
+        canApprove: decideState(role, hub.canDecide) !== 'no',
       }).filter((c) => paletteShows(c, view, role)),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [hub.apps.data, hub.nodes.data, hub.actionList, hub.canDecide, view, role],
@@ -193,7 +202,7 @@ export function Shell({ children }: { children: ReactNode }) {
   const boxName = hub.instance.data?.name ?? brand.shortName;
   const knownPerson = signedInAccount ?? me.data?.principal ?? principal;
   const canLock = knownPerson?.kind !== 'agent';
-  const lockNow = () => lock({ boxName, waiting });
+  const lockNow = () => lock({ boxName, waiting, ...(displayName ? { person: displayName } : {}) });
   const idle = useIdleLockPreference(knownPerson?.kind === 'person' ? knownPerson.id : undefined, role === 'owner');
   useIdleLock(canLock && knownPerson ? idle : 0, lockNow);
   const bell = (
@@ -247,6 +256,11 @@ export function Shell({ children }: { children: ReactNode }) {
     return a ? [dockApp(a)] : [];
   });
   const installedApps: DockApp[] = layout === 'desktop' ? apps.filter((a) => a.installed).map(dockApp) : [];
+  // The strip's counts: real answers only. Nothing is drawn before GET /v1/nodes and GET /v1/actions first answer.
+  const fleet = hub.nodes.data ? fleetCounts(nodes.map((n) => hub.nodeStatus(n))) : undefined;
+  const waitingKnown = hub.actions.data !== undefined ? waiting : undefined;
+  const machines = nav.some((n) => n.id === 'nodes') ? nodes.map((n) => ({ id: n.node_id, name: n.hostname, status: hub.nodeStatus(n) })) : [];
+  const waitingRequests = pending.map((a) => ({ id: a.id, type: a.type, appId: appIdOf(a.params) }));
   return (
     <ShellCtx.Provider value={api}>
       <div onClickCapture={onClickCapture} className={layout === 'desktop' ? 'dash-root dash-desktop' : 'dash-root'} data-jobs={jobsShown ? '' : undefined} style={jobsStackStyle(jobsShown)}>
@@ -259,6 +273,14 @@ export function Shell({ children }: { children: ReactNode }) {
             bell={bell}
             pinned={pinned}
             apps={installedApps}
+            fleet={fleet}
+            waiting={waitingKnown}
+            machines={machines}
+            commands={commands}
+            onRunCommand={runCommand}
+            onOpen={(link) => void go(link)}
+            runBar={runBar}
+            waitingRequests={waitingRequests}
             now={hub.now}
             timeZone={Intl.DateTimeFormat().resolvedOptions().timeZone}
             person={principal ? { id: principal.id, role: principal.kind === 'agent' ? 'agent' : principal.role } : undefined}
@@ -280,6 +302,9 @@ export function Shell({ children }: { children: ReactNode }) {
           open={paletteOpen}
           onClose={() => setPaletteOpen(false)}
           commands={commands}
+          onSearch={setTipQuery}
+          tipResults={tipResults}
+          tipQuery={tipQuery}
           onRun={runCommand}
           recent={recent}
           state={hub.freshness === 'stale' || hub.freshness === 'offline' ? hub.freshness : hub.freshness === 'unknown' ? 'loading' : 'ready'}
@@ -290,6 +315,12 @@ export function Shell({ children }: { children: ReactNode }) {
       </div>
     </ShellCtx.Provider>
   );
+}
+
+/** The app a request is about, when it is an app request. */
+function appIdOf(params: unknown): string | undefined {
+  const id = (params as { app_id?: unknown } | null | undefined)?.app_id;
+  return typeof id === 'string' ? id : undefined;
 }
 
 /** A palette command is offered when it leads to a screen this view shows (Pro screens: roles.ts). */
