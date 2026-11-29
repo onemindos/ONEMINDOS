@@ -3,7 +3,7 @@
 
 Home opens with the Contour wallpaper. Keep status and outstanding approvals ahead of the app grid. A map opens in a desktop window using the same navigation and focus rules as other apps. [Atlas design issue #757](https://github.com/onemindos/ONEMINDOS/issues/757)
 
-Colours are Sovereign's, from the founder's final design (picks of 2026-11-21): stone neutrals, one signal red for every button in both modes and in every pack, teal for the highlight.
+Colours are Sovereign's, from the founder's final design (picks of 2026-11-21): stone neutrals, one signal red for every button in both modes and in every pack, teal as the default highlight (owners can choose their own highlight colour in Settings → Appearance; founder decision 2026-11-28).
 
 | Role | Light | Dark |
 | --- | --- | --- |
@@ -17,7 +17,7 @@ Colours are Sovereign's, from the founder's final design (picks of 2026-11-21): 
 
 The logo red `#ff333a` stays inside the logo files; as text it fails AA. Departures from Sovereign's own values, all for contrast: light fresh and stale are darkened to pass 4.5:1 on stone, and the dark sunken well is `#26272c` so it shows on the surface.
 
-Settings → Appearance offers ten theme packs. The Atlas collection includes Atlas Night, Atlas Day, Night Watch, Greenhouse and Harbor. The Console collection includes OneMind, OneMind Light, Field, Village and Mono. Each pack sets light or dark mode, wallpaper, tint, corners and transparency. Atlas Night and Atlas Day use Contour; Night Watch and Field use Ember, Greenhouse Mycelium, Harbor Signal, OneMind and OneMind Light Dawn, Village Harvest and Mono Lattice. All ten keep selection teal and primary actions signal red.
+Settings → Appearance offers ten theme packs. The Atlas collection includes Atlas Night, Atlas Day, Night Watch, Greenhouse and Harbor. The Console collection includes OneMind, OneMind Light, Field, Village and Mono. Each pack sets light or dark mode, wallpaper, tint, corners and transparency. Atlas Night and Atlas Day use Contour; Night Watch and Field use Ember, Greenhouse Mycelium, Harbor Signal, OneMind and OneMind Light Dawn, Village Harvest and Mono Lattice. All ten keep primary actions signal red; selection uses the current highlight colour (teal unless the owner picks another).
 
 Wallpapers come from Console's set, drawn in code (no image files): Contour (the default), Ripple, Signal, Dawn, Harvest, Mycelium, Lattice and Ember, each with a light and a dark side, plus your own photo. No pack opens on Ripple. The earlier OneMind wallpapers stay selectable after them. Saved personal accents, including the former OneMind Red default, tint wallpaper artwork. The interactive colours stay the same when someone changes the tint or restores an older preference. Existing wallpaper choices are preserved. Keep action and danger labels explicit, including on the approval screen. Forced colours follow the device's accessibility palette.
 

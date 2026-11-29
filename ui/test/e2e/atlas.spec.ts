@@ -18,6 +18,18 @@ const packs = [
 const teal = { light: 'rgb(30, 104, 112)', dark: 'rgb(95, 196, 203)' } as const;
 // Signal red #CC1F2B is the button colour in both modes and in every pack.
 const signal = 'rgb(204, 31, 43)';
+// Highlights are personal (#1345, founder decision 2026-11-28): teal is the default, a pack or the owner may
+// choose another. Selection must always paint in the CURRENT highlight colour (--om-color-accent).
+async function accent(page: import('@playwright/test').Page): Promise<string> {
+  return page.evaluate(() => {
+    const probe = document.createElement('span');
+    probe.style.color = 'var(--om-color-accent)';
+    document.body.appendChild(probe);
+    const colour = getComputedStyle(probe).color;
+    probe.remove();
+    return colour;
+  });
+}
 
 for (const theme of ['light', 'dark'] as const) {
   test.describe(`Atlas ${theme}`, () => {
@@ -26,12 +38,16 @@ for (const theme of ['light', 'dark'] as const) {
       await page.goto(`${UI_URL}?theme=${theme}#/appearance`);
     });
 
-    for (const [pack, modeOnApply, wallpaperOnApply] of packs) {
+    test('the default highlight is OneMind teal', async ({ page }) => {
+      expect(await accent(page)).toBe(teal[theme]);
+    });
+
+    for (const [pack, , wallpaperOnApply] of packs) {
       test(`${pack} paints red actions and teal selection`, async ({ page }, info) => {
         const button = page.getByRole('button', { name: `${pack} pack`, exact: true });
         await button.click();
         await expect(button).toHaveAttribute('aria-pressed', 'true');
-        await expect(button).toHaveCSS('color', teal[modeOnApply]);
+        await expect(button).toHaveCSS('color', await accent(page));
         const wallpaper = page.getByRole('group', { name: 'Wallpaper', exact: true });
         await expect(wallpaper.locator(`input[value="${wallpaperOnApply}"]`)).toBeChecked();
 
@@ -107,7 +123,7 @@ for (const theme of ['light', 'dark'] as const) {
           return [...counts].sort((a, b) => b[1] - a[1])[0]![0].split(',').map(Number);
         }, { base64: png.toString('base64'), box });
         expect(pixel).toEqual([204, 31, 43, 255]);
-        await expect(page.locator('.om-cz-seg-item.om-cz-on').first()).toHaveCSS('color', teal[theme]);
+        await expect(page.locator('.om-cz-seg-item.om-cz-on').first()).toHaveCSS('color', await accent(page));
       });
     }
 
@@ -118,7 +134,7 @@ for (const theme of ['light', 'dark'] as const) {
       const tint = page.getByRole('radio', { name: 'OneMind Red', exact: true });
       await tint.press('Space');
       await expect(tint).toBeChecked();
-      await expect(page.locator('.om-cz-seg-item.om-cz-on').first()).toHaveCSS('color', teal[theme]);
+      await expect(page.locator('.om-cz-seg-item.om-cz-on').first()).toHaveCSS('color', await accent(page));
       await expect(page.locator('.om-cz-preview .om-btn-primary')).toHaveCSS('background-color', signal);
       await info.attach(`Atlas-${theme}.png`, { body: await page.screenshot(), contentType: 'image/png' });
     });
