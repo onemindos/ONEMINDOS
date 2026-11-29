@@ -40,12 +40,13 @@ An app is done only when it has every line below. Reminders shows each one first
 | 11 | **A spec** | `docs/apps/<id>/SPEC.md`: what it does, the roadmap, the engine and licence, the data model and export format, the AI tools | this folder |
 | 12 | **Quality gates** | Conformance tests, screenshot tests per platform, a release-APK launch test on the emulator, and the `android-live-test` steps on a real phone | CI, `test_builtin_conformance.py` |
 | 13 | **Sovereignty check** | The eight questions of `docs/design/SOVEREIGNTY.md` answered in the PR; question 4 (open, exportable data) has no exceptions | the PR |
+| 14 | **Its own way in** | Its own icon in the Android app drawer, a deep link, a widget, a long-press shortcut, and its own card in the recent apps; on iPhone a widget, Quick Actions and Siri/Spotlight (§5) | `mobile/` config plugin, `mobile/App.tsx` links |
 
 ## 3. How "the whole app inside the OneMind app" really works
 
 The question (Zeus, 2026-11-29): to replace the apps people use today, the OneMind app has to be an amazing experience, not a box with links in it. In practice it works like this.
 
-**One app on the phone, many apps inside it.** The phone gets one OneMind app (D-003). Reminders, Notes, Map, Photos and the rest are modules inside it, each with its own screens, the way Apple's Settings or Google's Files hold many tools in one app. The bottom bar today has Home, Map, Approvals, Apps and Me (`mobile/App.tsx`); each app opens from Apps or Home, and later from its own shortcut, widget or link (`onemind://reminders/...`), so it feels like a separate app when you want it to.
+**One app on the phone, many apps inside it.** The phone gets one OneMind app (D-003). Reminders, Notes, Map, Photos and the rest are modules inside it, each with its own screens, the way Apple's Settings or Google's Files hold many tools in one app. The bottom bar today has Home, Map, Approvals, Apps and Me (`mobile/App.tsx`); each app opens from Apps or Home, and also from its own home-screen icon, widget and link (`onemind://reminders`), so it feels like a separate app (§5 says how, per platform).
 
 **Fast because the data is already on the phone.** The screen never waits for the box. It reads the local copy (SQLite on the phone), so opening a list is instant, and sync runs in the background. Measured on the S24 Ultra: a 1,000-row list scrolls with 0.18% janky frames (FlashList; spike 3 in `docs/design/ONEMIND-APPS.md`).
 
@@ -73,3 +74,30 @@ The question (Zeus, 2026-11-29): to replace the apps people use today, the OneMi
 2. Copy Reminders (until the template exists: its module, descriptor, sync use, CLI group, MCP tools, screens and tests).
 3. Write `docs/apps/<id>/SPEC.md`, including the export format (D-036) and the engine and licence (D-035).
 4. Fill every row of the app contract (§2) in the same PR, or say under "Not done" which row is missing and why.
+
+## 5. How each app gets its own icon on the home screen
+
+The founder's biggest worry about one app with many apps inside (2026-11-29): will Reminders really feel like its own app? Here is how, per platform. The aim: a person who never opens "OneMind" can still tap a **Reminders** icon, land straight in Reminders, and press Back to leave.
+
+### Android: real separate icons from one install
+- **Its own icon in the app drawer.** Android lets one app put several icons in the app drawer (an `<activity-alias>` in the manifest, each with its own name and icon). One install of OneMind can show **Reminders**, **Notes** and **Maps** as their own icons next to every other app. A person drags them to the home screen like any app.
+- **Only the apps you use.** The phone turns an app's icon on or off at runtime (`PackageManager.setComponentEnabledSetting`), so an icon appears when the owner switches that app on and disappears when they switch it off.
+- **It opens straight into the app** through the deep links the phone app already has (`onemind://photos` and others today, `mobile/App.tsx`).
+- **Its own card in the recent apps,** so switching between Reminders and Notes works like switching between two apps. This needs a thin separate entry screen per app rather than an alias alone (UNVERIFIED until the spike below).
+- **Long-press shortcuts** on each icon ("New reminder"), **pinned shortcuts** for one list or note (`ShortcutManager.requestPinShortcut`), and **home-screen widgets** per app (today's reminders, a note).
+- **How it is built:** an Expo config plugin (like the ones in `mobile/plugins/`) writes the manifest entries from each app's descriptor, so a new app gets its icon with no hand-written Android code.
+
+### iPhone: one icon, so the app lives in widgets, long-press and Siri
+- iOS gives each installed app **exactly one** home-screen icon; one app cannot add more (UNVERIFIED for future iOS versions). So on iPhone each app gets:
+  - **its own widgets** (home screen, lock screen, StandBy): tapping one opens straight into that app;
+  - **Quick Actions** when the OneMind icon is long-pressed (up to four: "New reminder", "New note");
+  - **Siri, Spotlight and the Action button** through App Intents ("Add a reminder in OneMind"), and Control Center controls.
+- A separate Reminders icon on iPhone would mean a separate app in the App Store that shares OneMind's code. That is possible later if people ask for it. It is not the plan for 1.0.
+
+### Desktop and web
+- **Desktop app (Tauri):** each app opens in its own window, tiles beside the others (D-038), and has a link (`onemind://reminders`). Separate dock icons per app are UNVERIFIED and need a check of what Tauri allows on macOS and Windows.
+- **Browser:** each app can be installed from the browser as its own icon (a web app with its own name and start page). This is the same OneMind app underneath.
+
+### When
+- **Not "later" in the vague sense:** this is row 14 of the app contract, so it ships with Reminders, and the template gives it to every app after that.
+- **First, a small spike on the S24:** one alias icon for Reminders, its own recents card, one widget and one long-press shortcut, to prove the Android path before the template copies it.
