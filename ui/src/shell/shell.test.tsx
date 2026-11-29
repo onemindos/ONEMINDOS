@@ -11,7 +11,7 @@ import { CommandPalette } from './CommandPalette';
 import { NotificationBell, NotificationCentre } from './NotificationCentre';
 import { Onboarding } from './Onboarding';
 import { StateView } from './StateView';
-import { buildCommands, isPaletteHotkey, moveActive, parseQuery, pushRecent, scoreCommand, searchCommands, type PaletteApp, type PaletteCommand } from './palette';
+import { COMMAND_GROUPS, buildCommands, isPaletteHotkey, moveActive, parseQuery, pushRecent, scoreCommand, searchCommands, SETTINGS_COMMANDS, type PaletteApp, type PaletteCommand } from './palette';
 import { filterNotifications, groupByDay, markAllRead, needsYou, safeDeepLink, setRead, unreadCount, type ShellNotification } from './notifications';
 import { newArrivals, toastForNotification, toastForRequest, useNotificationToasts } from './toasts';
 import { viewState, isSlow } from './states';
@@ -107,6 +107,10 @@ describe('taxonomy', () => {
 
 // ---------- palette ----------
 describe('palette logic', () => {
+  it('sends Passkeys and sessions to Account (everyone), not the pro-only Security overview', () => {
+    expect(SETTINGS_COMMANDS.find((c) => c.id === 'set:passkeys')?.href).toBe('#/settings/account');
+  });
+
   it('parses scope prefixes', () => {
     expect(parseQuery('> restart')).toEqual({ scope: 'requests', text: 'restart' });
     expect(parseQuery('@pi')).toEqual({ scope: 'nodes', text: 'pi' });
@@ -163,6 +167,47 @@ describe('palette logic', () => {
 });
 
 describe('CommandPalette', () => {
+  const tip: PaletteCommand = {
+    id: 'inspect-backup', group: 'Tips', title: 'Check the verified restore date',
+    icon: 'info', href: '/tips/inspect-backup',
+  };
+
+  it('drops Tips results as soon as the query changes', async () => {
+    const user = userEvent.setup();
+    const onSearch = vi.fn();
+    render(<CommandPalette open onClose={vi.fn()} commands={[]} onRun={vi.fn()}
+      initialQuery="backup" onSearch={onSearch} tipQuery="backup" tipResults={[tip]} />);
+    expect(screen.getByRole('option', { name: /Check the verified restore date/ })).toBeInTheDocument();
+
+    await user.type(screen.getByRole('combobox'), 's');
+    expect(onSearch).toHaveBeenLastCalledWith('backups');
+    expect(screen.queryByRole('group', { name: 'Tips' })).not.toBeInTheDocument();
+  });
+
+  it.each(['loading', 'error', 'forbidden'] as const)('opens a matching tip while the hub state is %s', async state => {
+    const onRun = vi.fn();
+    const user = userEvent.setup();
+    render(<CommandPalette open onClose={vi.fn()} commands={[]} onRun={onRun} state={state}
+      initialQuery="backup" tipQuery="backup" tipResults={[tip]} />);
+    expect(screen.getByRole('option', { name: /Check the verified restore date/ })).toBeInTheDocument();
+
+    await user.keyboard('{Enter}');
+    expect(onRun).toHaveBeenCalledWith(tip);
+  });
+
+  it('puts Tips after Go to in the group order and labels the tip action', () => {
+    const navigation: PaletteCommand = { id: 'backup', group: 'Go to', title: 'Backups', icon: 'backups' };
+    render(<CommandPalette open onClose={vi.fn()} commands={[navigation]} onRun={vi.fn()}
+      initialQuery="backup" tipQuery="backup" tipResults={[tip]} />);
+    const groups = screen.getAllByRole('group');
+    expect(COMMAND_GROUPS.slice(-2)).toEqual(['Go to', 'Tips']);
+    expect(groups).toHaveLength(2);
+    expect(within(groups[0]!).getByText('Go to')).toBeInTheDocument();
+    const tips = screen.getByRole('group', { name: 'Tips' });
+    expect(groups[1]).toBe(tips);
+    expect(within(tips).getByText('Open')).toHaveClass('oms-open-tag');
+  });
+
   function Harness({ onRun }: { onRun: (c: PaletteCommand) => void }) {
     const [open, setOpen] = useState(true);
     return <CommandPalette open={open} onClose={() => setOpen(false)} commands={cmds} onRun={onRun} />;
@@ -178,7 +223,7 @@ describe('CommandPalette', () => {
     const first = screen.getAllByRole('option')[0]!;
     expect(box).toHaveAttribute('aria-activedescendant', first.id);
     expect(first).toHaveAttribute('aria-selected', 'true');
-    expect(screen.getByText(/Same as/).parentElement).toHaveTextContent('app.install');
+    expect(screen.getByText(/Same as/).parentElement).toHaveTextContent('onemind apps install immich --no-approve');
     await user.keyboard('{Enter}');
     expect(onRun).toHaveBeenCalledWith(expect.objectContaining({ id: 'req:install:immich' }));
     expect(screen.queryByRole('dialog')).toBeNull();
@@ -395,7 +440,11 @@ describe('first-run logic', () => {
     expect(stepIssues('owner', { ...complete, passkey: 'failed' })[0]).toMatch(/passkey/);
     expect(finishIssues(complete)).toEqual([]);
     expect(furthestReachable(emptyDraft())).toBe(0);
-    expect(furthestReachable(complete)).toBe(5);
+    expect(furthestReachable(complete)).toBe(7);
+    // The address and the practice are optional; a position that is given must be one the gateway accepts.
+    expect(stepIssues('address', complete)).toEqual([]);
+    expect(stepIssues('decide', complete)).toEqual([]);
+    expect(stepIssues('address', { ...complete, location: { lat: 0, lon: 0, source: 'typed' } })[0]).toMatch(/0, 0/);
   });
   it('starter apps become requests, never installs; only installable classes are offered', () => {
     expect(finishRequests(complete)).toEqual([{ type: 'app.install', params: { app_id: 'home-assistant' } }]);
@@ -407,10 +456,11 @@ describe('first-run logic', () => {
       "onemind init --name home-hub --timezone Europe/London --owner 'Dana O'\\''Neil' --accent orchid --backup usb --request-apps home-assistant",
     );
   });
-  it('re-tints with the Appearance presets in both themes; the brand accent is the default', () => {
+  it('re-tints with the Appearance presets in both themes; teal is the default', () => {
     expect(ACCENT_IDS).toContain('onemind');
     expect(ACCENT_IDS).toContain('teal');
-    expect(accentVars('onemind')).toEqual({});
+    expect(accentVars('teal')).toEqual({});
+    expect(accentVars('onemind')).toHaveProperty('--om-color-accent');
     const v = accentVars('orchid') as Record<string, string>;
     expect(v['--om-color-accent']).toMatch(/^light-dark\(#[0-9a-f]{6}, #[0-9a-f]{6}\)$/i);
     expect(Object.keys(v)).toEqual(['--om-color-accent', '--om-color-accent-hover', '--om-color-accent-text', '--om-color-accent-soft']);
@@ -422,16 +472,28 @@ describe('Onboarding', () => {
     const onFinish = vi.fn();
     const user = userEvent.setup();
     render(<Onboarding apps={starter} initial={{ timeZone: 'Europe/London' }} timeZones={['Europe/London', 'UTC']} onCreatePasskey={async () => true} onThemeChange={() => {}} onFinish={onFinish} />);
-    expect(screen.getByRole('heading', { level: 1, name: 'Name your box' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { level: 2, name: 'Name your place and box' })).toBeInTheDocument();
     await noAxeViolations(document.body);
 
     await user.click(screen.getByRole('button', { name: /Continue/ }));
     expect(screen.getByRole('alert')).toHaveTextContent('Give your box a name.');
     await user.type(screen.getByLabelText('Box name'), 'Home Hub');
     expect(screen.getByLabelText('Box name')).toHaveValue('home-hub');
+    await user.type(screen.getByLabelText('Place name'), 'Rivera Home');
     await user.click(screen.getByRole('button', { name: /Continue/ }));
 
-    const h = screen.getByRole('heading', { level: 1, name: 'Create the owner' });
+    expect(screen.getByRole('heading', { level: 2, name: 'Where is your place?' })).toHaveFocus();
+    await user.type(screen.getByLabelText('Coordinates'), '51.50809, -0.12804');
+    await user.click(screen.getByRole('button', { name: /Move my map here/ }));
+    expect(screen.getAllByText(/51\.50809° N, 0\.12804° W/).length).toBeGreaterThan(0);
+    await noAxeViolations(document.body);
+    await user.click(screen.getByRole('button', { name: /Continue/ }));
+
+    expect(screen.getByRole('heading', { level: 2, name: 'AI can ask. Only you approve.' })).toHaveFocus();
+    await noAxeViolations(document.body);
+    await user.click(screen.getByRole('button', { name: 'Skip' }));
+
+    const h = screen.getByRole('heading', { level: 2, name: 'Create the owner' });
     expect(h).toHaveFocus();
     await user.type(screen.getByLabelText('Your name'), 'Dana');
     await user.click(screen.getByRole('button', { name: /Create passkey/ }));
@@ -457,11 +519,11 @@ describe('Onboarding', () => {
     await noAxeViolations(document.body);
     await user.click(screen.getByRole('button', { name: /Finish setup/ }));
 
-    expect(screen.getByRole('heading', { level: 1, name: 'You are all set' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { level: 2, name: 'You are all set' })).toBeInTheDocument();
     expect(screen.getByText(/1 install request will wait/)).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: /Go to Home/ }));
     expect(onFinish).toHaveBeenCalledWith(
-      expect.objectContaining({ boxName: 'home-hub', accent: 'orchid', ownerName: 'Dana' }),
+      expect.objectContaining({ boxName: 'home-hub', placeName: 'Rivera Home', location: { lat: 51.50809, lon: -0.12804, source: 'typed' }, practice: 'none', accent: 'orchid', ownerName: 'Dana' }),
       [{ type: 'app.install', params: { app_id: 'immich' } }],
     );
   });

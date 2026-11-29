@@ -2,5 +2,8 @@
 // @onemind/sdk: the TypeScript client for the OneMind gateway (docs/leap/dev/SDK.md).
 export * from "./client.js";
 export * from "./errors.js";
+export * from "./stepup.js";
 export * from "./events.js";
+export * from "./protocol.js";
+export * from "./joinqr.js";
 export type { components, paths, operations } from "./gen/schema.js";

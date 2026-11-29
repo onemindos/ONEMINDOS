@@ -34,10 +34,12 @@ func fabricCommands(a *App) []*cobra.Command {
 	}
 	fab := &cobra.Command{Use: "fabric", Short: "Join this machine to a OneMind, or add one (the owner's side)"}
 	fab.AddCommand(
-		sub("join 'onemind-join:v1?…' | --code-file F [--hub-addr IP] [--timeout 20m]", "Join this machine to a hub (run as root)", fabricJoin),
+		sub("join 'onemind-join:v2?…' | --code-file F [--hub-addr IP] [--timeout 20m]", "Join this machine to a hub (run as root)", fabricJoin),
 		sub("ticket [--hub URL] [--role worker|leaf] [--ttl 15m] [--token T] [--json]", "Mint a one-use join code", fabricTicket),
 		sub("approve ACTION_ID [--hub URL] [--token T]", "Approve a node join request", fabricApprove),
 		sub("status [--hub URL] [--token T] [--json]", "Nodes and pending joins", fabricStatus),
+		sub("events [--count N] [--hub URL] [--token T] [--json]", "Who connected to the message bus, and who was refused (read-only)", fabricEvents),
+		sub("upgrade-local", "Machine joined before G1: give its local NATS leaf per-program keys (run as root; the image does it at boot)", fabricUpgradeLocal),
 		sub("outbox init|status|send", "Leaf node: queue messages for the hub through hub outages", fabricOutbox),
 	)
 	return []*cobra.Command{fab}
@@ -54,7 +56,11 @@ var (
 		if n := seedName(seedStatePath); n != "" {
 			name = n
 		}
-		return fabric.NodeFacts{NodeID: st.NodeID, Hostname: hostLabel(name), Board: st.Board, Arch: st.Arch,
+		id, err := fabricNodeID(os.Getenv("ONEMIND_NODE_ID"), seedStatePath, st.NodeID)
+		if err != nil {
+			return fabric.NodeFacts{}, err
+		}
+		return fabric.NodeFacts{NodeID: id, Hostname: hostLabel(name), Board: st.Board, Arch: st.Arch,
 			OS: map[string]string{"id": st.OS.ID, "version_id": st.OS.VersionID, "pretty": st.OS.Pretty}}, nil
 	}
 	isRoot   = func() bool { return os.Geteuid() == 0 }
@@ -83,6 +89,41 @@ func seedName(path string) string {
 	return ""
 }
 
+// fabricIDRe is the hub's node id rule (core/onemind_core/natsconf.py NODE_ID_RE).
+var fabricIDRe = sensorNodeIDRe
+
+// fabricNodeID picks the id this machine asks to join with (#943): ONEMIND_NODE_ID when set (as
+// `onemind node info` does), else the node_id first boot drew at random on this machine, else the
+// detected id. The detected id is sha256(machine-id), which every machine built from one image can
+// share, so it is only the fallback for a machine that never ran first boot.
+func fabricNodeID(env, statePath, detected string) (string, error) {
+	if env != "" {
+		if !fabricIDRe.MatchString(env) {
+			return "", fmt.Errorf("ONEMIND_NODE_ID must be 1-32 characters of a-z and 0-9, got %q", env)
+		}
+		return env, nil
+	}
+	if id := seedNodeID(statePath); id != "" {
+		return id, nil
+	}
+	return detected, nil
+}
+
+// seedNodeID returns first boot's node_id, or "" when there is none the hub would accept.
+func seedNodeID(path string) string {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return ""
+	}
+	var st struct {
+		NodeID string `json:"node_id"`
+	}
+	if json.Unmarshal(raw, &st) != nil || !fabricIDRe.MatchString(st.NodeID) {
+		return ""
+	}
+	return st.NodeID
+}
+
 var labelRe = regexp.MustCompile(`[^A-Za-z0-9-]+`)
 
 func hostLabel(h string) string {
@@ -96,6 +137,23 @@ func hostLabel(h string) string {
 	return h
 }
 
+// fabricUpgradeLocal is what onemind-leaf-local.service runs before the health gate on every boot of
+// an edge (Installer.UpgradeLocal). It is quiet when there is nothing to do.
+func fabricUpgradeLocal(args []string, out io.Writer) error {
+	fs := flag.NewFlagSet("fabric upgrade-local", flag.ContinueOnError)
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if fs.NArg() > 0 {
+		return errors.New("fabric upgrade-local takes no arguments")
+	}
+	if !isRoot() {
+		return errors.New("run as root (sudo): this writes the leaf's keys and configuration")
+	}
+	_, err := newInstaller(out).UpgradeLocal(context.Background())
+	return err
+}
+
 func fabricJoin(args []string, out io.Writer) error {
 	fs := flag.NewFlagSet("fabric join", flag.ContinueOnError)
 	code := fs.String("code", "", "join code (instead of the QR text)")
@@ -105,7 +163,7 @@ func fabricJoin(args []string, out io.Writer) error {
 	timeout := fs.Duration("timeout", 20*time.Minute, "how long to wait for the owner's approval")
 	// The OS image's first boot keeps the code in a 0600 file: an argument is visible to every local
 	// user in the process list for as long as the join waits (IMG-MESH-01, #292).
-	codeFile := fs.String("code-file", "", "read the 'onemind-join:v1?...' text from this file")
+	codeFile := fs.String("code-file", "", "read the 'onemind-join:v2?...' (or v1) text from this file")
 	var payload string
 	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
 		payload, args = args[0], args[1:]
@@ -128,7 +186,9 @@ func fabricJoin(args []string, out io.Writer) error {
 	var t *fabric.Ticket
 	var err error
 	if payload != "" {
-		t, err = fabric.ParseQR(payload)
+		if t, err = fabric.ParseQR(payload); err == nil && !t.IsMachine() {
+			err = fmt.Errorf("this join code is for a %s, not a machine: open it in the OneMind app on that device", t.Kind)
+		}
 	} else {
 		t = &fabric.Ticket{Code: *code, Hub: *hub, CASHA: strings.ToLower(*ca)}
 		err = t.Validate()
@@ -327,4 +387,78 @@ func fabricStatus(args []string, out io.Writer) error {
 		fmt.Fprintf(out, "%s\t%s\t%s\tjoin:%s\tcode %s (action %s)\n", j.NodeID, j.Hostname, j.Role, j.State, j.MatchCode, j.ActionID)
 	}
 	return nil
+}
+
+// fabricEvents is `onemind fabric events` (#620, NATS plan N3): GET /v1/fabric/events, the newest
+// connections, disconnections and refused sign-ins the hub's observer saw on the message bus.
+// Read-only: nothing here can change a key or an account. Needs audit:read (owner or adult).
+func fabricEvents(args []string, out io.Writer) error {
+	fs := flag.NewFlagSet("fabric events", flag.ContinueOnError)
+	hub, token := hubAndToken(fs)
+	asJSON := fs.Bool("json", false, "print JSON")
+	limit := fs.Int("count", 50, "how many events, newest first (1 to 200)")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if *limit < 1 || *limit > 200 {
+		return fmt.Errorf("--count must be between 1 and 200")
+	}
+	var v struct {
+		Observer string `json:"observer"`
+		Events   []struct {
+			Seq      int    `json:"seq"`
+			TS       string `json:"ts"`
+			Event    string `json:"event"`
+			Account  string `json:"account"`
+			Key      string `json:"key"`
+			Identity string `json:"identity"`
+			Client   string `json:"client"`
+			Name     string `json:"name"`
+			Cause    string `json:"cause"`
+			Reason   string `json:"reason"`
+			Repeats  int    `json:"repeats"`
+		} `json:"events"`
+	}
+	raw := map[string]any{}
+	url := fmt.Sprintf("%s/v1/fabric/events?count=%d", strings.TrimSuffix(*hub, "/"), *limit)
+	if err := httpSend(http.MethodGet, url, *token, nil, &raw); err != nil {
+		return err
+	}
+	if *asJSON {
+		return printJSON(out, raw)
+	}
+	b, _ := json.Marshal(raw)
+	if err := json.Unmarshal(b, &v); err != nil {
+		return fmt.Errorf("the hub's bus events are not readable: %w", err)
+	}
+	if v.Observer == "off" {
+		fmt.Fprintln(out, "The bus observer is off on this hub (no observer key), so nothing is listed.")
+		return nil
+	}
+	fmt.Fprintln(out, "TIME\tEVENT\tWHO\tACCOUNT\tDETAIL")
+	for _, e := range v.Events {
+		who := e.Identity
+		if who == "" && e.Key != "" {
+			who = e.Key[:8] + "..."
+		}
+		if who == "" {
+			who = "-"
+		}
+		detail := strings.TrimSpace(e.Cause + " " + e.Reason)
+		if e.Repeats > 0 {
+			detail = fmt.Sprintf("%s (+%d more)", detail, e.Repeats)
+		}
+		fmt.Fprintf(out, "%s\t%s\t%s\t%s\t%s\n", e.TS, strings.TrimPrefix(e.Event, "fabric."), who, orDash(e.Account), orDash(detail))
+	}
+	if len(v.Events) == 0 {
+		fmt.Fprintln(out, "No bus events yet.")
+	}
+	return nil
+}
+
+func orDash(s string) string {
+	if strings.TrimSpace(s) == "" {
+		return "-"
+	}
+	return s
 }

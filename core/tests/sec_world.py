@@ -27,6 +27,8 @@ from starlette.routing import Mount, Route, WebSocketRoute
 from conftest import ScriptedExecutor
 from onemind_core.app import create_app
 from onemind_core.files.settings import FilesSettings
+from onemind_core.identity import IdentitySettings
+from onemind_core.netpath import LAN_NETS
 from onemind_core.photos import PhotosSettings
 
 # Columns of the matrix, in the order the report shows them.
@@ -123,10 +125,13 @@ class World:
         # FILES switched on with a temporary root, so its routes answer for real (not 503 "files_disabled").
         # PHOTOS likewise (off, every caller would get 404 before the role gate runs).
         sections = {**settings.sections, "files": FilesSettings(root=tmp_path / "files", min_free_bytes=0),
-                    "photos": PhotosSettings(enabled=True, dir=tmp_path / "photos")}
+                    "photos": PhotosSettings(enabled=True, dir=tmp_path / "photos"),
+                    "identity": IdentitySettings(rp_id="localhost", origins=("http://localhost",),
+                                                 box_code_file=tmp_path / "box-code.json")}
         self.settings = replace(settings, tokens_file=self.tokens_path, sections=sections)
         self.app = create_app(self.settings, clock=clock, executor=self.executor)
-        self.client = TestClient(self.app, raise_server_exceptions=False)
+        self.client = TestClient(self.app, raise_server_exceptions=False,
+                                 client=(str(LAN_NETS[0].network_address + 7), 50000))
         self._keys = 0
         self._identity: dict[str, Any] = {}
 
@@ -164,7 +169,21 @@ class World:
         return r.json()["id"]
 
     def owner_approve(self, action_id: str) -> dict:
-        r = self.client.post(f"/v1/actions/{action_id}/approve", headers=self.static("owner"))
+        path = f"/v1/actions/{action_id}"
+        owner = self._identity.get("owner")
+        if owner is None:
+            r = self.client.post(f"{path}/approve", headers=self.static("owner"))
+        else:
+            from test_identity import box_code
+
+            options = self.client.post(f"{path}/approve-options", headers=owner)
+            assert options.status_code == 200, options.text
+            opts = options.json()
+            proof = {"webauthn": self._identity["passkey"].assert_(opts["publicKey"]["challenge"]),
+                     "plan_sha256": opts["plan_sha256"]}
+            if opts["box_code_required"]:
+                proof["box_code"] = box_code(self.client)
+            r = self.client.post(f"{path}/approve", headers=owner, json=proof)
         assert r.status_code == 200, r.text
         return r.json()
 
@@ -302,11 +321,19 @@ class World:
     def _identity_owner(self) -> dict[str, str]:
         """A household owner account with a bearer session, created through first-boot setup."""
         if "owner" not in self._identity:
-            r = self.client.post("/v1/auth/setup", headers=self.static("owner"), json={
-                "username": ID_OWNER, "password": ID_PASSWORD, "client": "cli"})
+            from test_identity import SoftAuthenticator, claim_owner, confirm_setup_kit
+
+            r = claim_owner(self.client, username=ID_OWNER, password=ID_PASSWORD, client="cli")
             assert r.status_code == 201, r.text
             self._identity["session"] = r.json()
-            self._identity["owner"] = bearer(r.json()["access_token"])
+            owner = self._identity["owner"] = bearer(r.json()["access_token"])
+            confirm_setup_kit(self.client, owner)
+            options = self.client.post("/v1/auth/passkeys/register/options", headers=owner)
+            assert options.status_code == 200, options.text
+            key = self._identity["passkey"] = SoftAuthenticator()
+            credential = key.register(options.json())
+            registered = self.client.post("/v1/auth/passkeys/register", headers=owner, json={"credential": credential})
+            assert registered.status_code == 201, registered.text
         return self._identity["owner"]
 
     def id_session(self) -> dict:
@@ -320,8 +347,14 @@ class World:
 
     def id_user(self, role: str = "guest") -> tuple[str, str]:
         """(user id, enrolment code) of a new household member, created by the household owner."""
-        r = self.client.post("/v1/users", headers=self._identity_owner(), json={"display_name": "Probe", "role": role})
-        assert r.status_code == 201, r.text
+        owner = self._identity_owner()
+        r = self.client.post("/v1/users/invites", headers=owner,
+                             json={"display_name": "Probe", "role": role})
+        assert r.status_code == 202, r.text
+        action_id = r.json()["id"]
+        assert self.owner_approve(action_id)["state"] == "succeeded"
+        r = self.client.post(f"/v1/users/invites/{action_id}/claim", headers=owner)
+        assert r.status_code == 200, r.text
         return r.json()["id"], _enrol_code(r.json())
 
     def id_token(self) -> str:
@@ -334,9 +367,7 @@ class World:
             pytest.skip(PENDING_KINDS[kind])
         owner = self._identity_owner()
         if kind in ("child", "teen"):
-            r = self.client.post("/v1/users", headers=owner, json={"display_name": kind.title(), "role": kind})
-            assert r.status_code == 201, r.text
-            code = _enrol_code(r.json())
+            _, code = self.id_user(kind)
             r = self.client.post("/v1/auth/enrol", json={
                 "code": code, "username": f"matrix-{kind}", "password": ID_PASSWORD, "client": "cli"})
             assert r.status_code == 201, r.text
@@ -348,7 +379,10 @@ class World:
         assert self.client.get("/v1/instance", headers=bearer(token)).status_code == 200
         self.clock.advance(2 * 86400)
         # the household owner's own session expired with it: sign in again for the probes
-        r = self.client.post("/v1/auth/login", json={"username": ID_OWNER, "password": ID_PASSWORD, "client": "cli"})
+        options = self.client.post("/v1/auth/login/options")
+        assert options.status_code == 200, options.text
+        proof = self._identity["passkey"].assert_(options.json()["publicKey"]["challenge"])
+        r = self.client.post("/v1/auth/login", json={"passkey": proof, "client": "cli"})
         assert r.status_code == 200, r.text
         self._identity["session"] = r.json()
         self._identity["owner"] = bearer(r.json()["access_token"])
@@ -413,6 +447,15 @@ def p_login(w: World) -> Req:
     return Req("/v1/auth/login", json={"username": ID_OWNER, "password": ID_PASSWORD, "client": "cli"})
 
 
+def p_recovery_options(w: World) -> Req:
+    w.id_session()
+    return Req("/v1/auth/recovery/options", json={"username": ID_OWNER})
+
+
+def p_reinvite(w: World) -> Req:
+    return Req(f"/v1/users/{w.id_user()[0]}/invite")
+
+
 def p_enrol(w: World) -> Req:
     return Req("/v1/auth/enrol", json={"code": w.id_user()[1], "username": "probe-member",
                                        "password": "a third long passphrase 3", "client": "cli"})
@@ -428,6 +471,18 @@ def p_session_delete(w: World) -> Req:
 
 def p_passkey_register(w: World) -> Req:
     return Req("/v1/auth/passkeys/register", json={"credential": {"id": "probe", "type": "public-key"}})
+
+
+def p_approver_key(w: World) -> Req:
+    """#702: a well-formed P-256 public key, so the probe reaches the authorization checks."""
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric import ec
+
+    from onemind_core.identity.crypto import b64url
+
+    spki = ec.generate_private_key(ec.SECP256R1()).public_key().public_bytes(
+        serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo)
+    return Req("/v1/auth/approver-keys", json={"public_key": b64url(spki), "label": "probe", "key_kind": "software"})
 
 
 def p_password(w: World) -> Req:
@@ -472,6 +527,10 @@ def p_access_put(w: World) -> Req:
 
 def p_rescue_options(w: World) -> Req:
     return Req("/v1/auth/rescue/options")
+
+
+def p_rescue_kit(w: World) -> Req:
+    return Req("/v1/auth/rescue/kit", json={"kit_key": "AAAA-BBBB-CCCC-DDDD-EEEE-FFFF-GGGG-HHHH-IIII-JJJJ-KKKK-LLLL-MMMM"})
 
 
 def p_rescue_verify(w: World) -> Req:
@@ -538,7 +597,7 @@ KUBECONFIG = "apiVersion: v1\nkind: Config\n"
 MISSING = {"policy": "pol_0123456789abcdef", "rule": "rul_0123456789abcdef", "dest": "dst_0123456789abcdef",
            "run": "run_0123456789abcdef", "snap": "abcdef0123456789", "restore": "rst_0123456789abcdef",
            "plan": "mig_0123456789abcdef", "request": "frq_0123456789abcdef", "grant": "fgr_0123456789abcdef",
-           "upload": "upl_0123456789abcdef", "source": "src_0123456789ABCDEFGHJKMNPQRS", "asset": "ast_0123456789ABCDEFGHJKMNPQRS"}
+           "upload": "upl_0123456789abcdef", "download": "dl_0123456789abcdef01234567", "source": "src_0123456789ABCDEFGHJKMNPQRS", "asset": "ast_0123456789ABCDEFGHJKMNPQRS"}
 TUS = {"Tus-Resumable": "1.0.0"}
 UPLOAD_META = "filename cHJvYmUudHh0,root c2hhcmVk,path Lw=="  # filename=probe.txt root=shared path=/
 
@@ -549,7 +608,7 @@ def _in_a_day(w: World) -> str:
 
 def p_policy_create(w: World) -> Req:
     return Req("/v1/approval-policies", json={
-        "allow": {"types": ["app.remove"], "requested_by": ["automation:*"]}, "limits": {"per_day": 1},
+        "allow": {"types": ["app.restart"], "requested_by": ["automation:update-policy"]}, "limits": {"per_day": 1},
         "expires_at": _in_a_day(w)})
 
 
@@ -563,10 +622,25 @@ def p_window_put(w: World) -> Req:
     return Req("/v1/windows/win_probe", json={"name": "probe", "tz": "UTC", "ranges": [{"start": "21:00", "end": "23:00"}]})
 
 
+def p_kiosk_put(w: World) -> Req:
+    return Req("/v1/instance/kiosk", json={"enabled": False})
+
+
 def p_missing(path: str, *, json: Any = None, content: bytes | None = None, headers: dict | None = None):
     """A probe for `path` with {policy}-style placeholders filled from MISSING (an object that is not there)."""
     concrete = path.format(**MISSING)
     return lambda w: Req(concrete, json=json, content=content, headers=dict(headers or {}))
+
+
+# ---- share links (FILES-02, #237) ----------------------------------------------------------------------------
+SHARE_ID = "shl_0123456789ABCDEFGHJKMNPQRS"   # a share link that does not exist
+SHARE_TOKEN = "oms_" + "A" * 43               # a link secret the box never issued
+
+
+def p_share_create(w: World) -> Req:
+    """A well-formed link to a file that is not there: the people allowed to share reach the 404."""
+    return Req("/v1/files/shares", json={"items": [{"root": "shared", "path": "/no-such-file"}],
+                                         "expires_at": _in_a_day(w)})
 
 
 # ---- networking (feat/net-part2: join tickets, join requests, mesh, box CA, app sessions) --------------------

@@ -1,23 +1,36 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { WiringApi } from './wiring';
+import { approveWithStepUp } from '../lib/approve';
+import { getPasskey } from '../lib/webauthn';
+import { askBoxCode } from '../lib/boxcode';
+import { askVerification } from '../lib/verification';
+import { withProtocol } from '../lib/protocol';
+import { uuidv4 } from '../lib/uuid';
 import type * as W from './wiring';
-import { OneMind, OneMindError, type components, type operations } from '@onemind/sdk';
+import { completeStepUp, OneMind, OneMindError, STEP_UP_HEADER, stepUpOf, type components, type operations, type StepUpRequest } from '@onemind/sdk';
 import type { FabricSummary, JoinTicket, MeshView } from '@onemind/ui';
 import type { AppSecrets, SealedInput, SecretsPublicKey } from '@onemind/ui';
 
+/** `POST /v1/browsers/{app_id}/session` (#692): the person's own browser host and profile. */
+export type BrowserSession = components['schemas']['BrowserSession'];
+
 /** `GET /v1/os/about` (UMB-P14): device facts per node; never a serial number or an address. */
 export type AboutBox = components['schemas']['About'];
+
+/** `GET /v1/system/ups` (IMG-06): the UPS on the box, read only; present=false when it has none. */
+export type UpsStatus = components['schemas']['UpsStatus'];
 import {
   ApiError,
   type Action,
   type ActionRequest,
   type ActionType, type AppParams, type ApproveBody, type PlanPreview, type AppSettings,
-  type AppDependencies, type AppHostPorts, type CommunitySource, type ComposeResult,
+  type AppDependencies, type AppHostPorts, type CommunitySource, type ComposeResult, type CustomApp, type CustomPlan, type CustomRollbackPlan,
   type ApiErrorBody,
   type CatalogApp,
   type Instance,
   type MachineCapabilities,
   type MachineRecord,
+  type MachineSnapshot,
   type NodeRecord,
 } from './types';
 
@@ -25,24 +38,46 @@ import {
  * Everything the dashboard is allowed to ask the hub. One method per §3 route,
  * nothing else (contract §5: "it calls only the §3 API").
  */
+export type PluginKeyInfo = components["schemas"]["SigningKey"];
+export type PluginKeyInput = components["schemas"]["KeyRequest"];
+export type PluginKeyRevokeInput = components["schemas"]["RevokeRequest"];
+
+/** GET /v1/notifications/summary (#682): the caller's unread state, kept on the hub. */
+export type NotificationSummary = components["schemas"]["NotificationSummary"];
+
+/** `GET /v1/plugins`: installed plugins and the five defined places each one uses. */
+export type PluginInfo = components["schemas"]["PluginSummary"];
+
 export interface OneMindApi extends WiringApi {
+  /** Installed plugins. Absent on the mock gateway and test doubles. */
+  plugins?(): Promise<PluginInfo[]>;
+  /** One call for the bell's unread state. Absent on the mock gateway and test doubles. */
+  notificationSummary?(): Promise<NotificationSummary>;
+  pluginSigningKeys?(): Promise<components["schemas"]["SigningKeys"]>;
+  requestPluginSigningKey?(body: PluginKeyInput): Promise<components["schemas"]["Action"]>;
+  revokePluginSigningKey?(keyId: string, body: PluginKeyRevokeInput): Promise<components["schemas"]["Action"]>;
   onboardingSettings(): Promise<FirstRunSettings>;
   saveOnboardingSettings(body: FirstRunSettingsBody): Promise<FirstRunSettings>;
   /** Server-side wizard state: whether to open the wizard and where the emergency kit stands. */
   onboardingState(): Promise<FirstRunState>;
-  /** Issues the emergency kit. The key is in this one answer only; callers must not store or log it. */
+  /** Requests, approves and claims the emergency kit (only the approving session can claim it). Callers must only keep the key in memory. */
   issueKit?(): Promise<IssuedKitResponse>;
-  confirmKit?(answers: Record<string, string>): Promise<void>;
+  kitState?(): Promise<components['schemas']['KitState']>;
+  confirmKit?(answers: KitConfirmBody['answers'], fingerprint?: KitConfirmBody['fingerprint']): Promise<void>;
   backupDestinations(): Promise<BackupDestinationRecord[]>;
   healthz(): Promise<{ ok: boolean }>;
   instance(): Promise<Instance>;
   /** GET /v1/instance/name: open, so the sign-in page can say which box this is. Absent on test doubles. */
   instanceName?(): Promise<{ name: string }>;
+  /** PUT /v1/instance/name (P-05): asks to rename the box. Files an action an owner approves; absent on test doubles. */
+  renameInstance?(name: string): Promise<Action>;
   nodes(): Promise<NodeRecord[]>;
   node(nodeId: string): Promise<NodeRecord>;
   apps(): Promise<CatalogApp[]>;
   /** UMB-P14: absent on the mock gateway, which has no device facts. */
   about?(): Promise<AboutBox>;
+  /** IMG-06: absent on the mock gateway, which has no UPS. */
+  ups?(): Promise<UpsStatus>;
   /** MACH-01: absent on the mock gateway, which has no machines. */
   machines?(): Promise<MachineRecord[]>;
   machineCapabilities?(): Promise<MachineCapabilities>;
@@ -53,6 +88,7 @@ export interface OneMindApi extends WiringApi {
   createJoinTicket?(role: 'worker' | 'leaf'): Promise<JoinTicket>;
   /** Where the open box CA certificate is served (GET /v1/tls/ca.crt); a plain link, no token needed. */
   caCertUrl?(format: 'der' | 'pem'): string;
+  machineSnapshots?(name: string): Promise<MachineSnapshot[]>;
   appPlan?(id: string): Promise<PlanPreview>;
   previewAction?(type: ActionType, params: AppParams): Promise<PlanPreview>;
   appSettings?(id: string): Promise<AppSettings>;
@@ -67,16 +103,28 @@ export interface OneMindApi extends WiringApi {
   appHostPorts?(id: string): Promise<AppHostPorts>;
   /** Sets the sign-in cookie app hosts accept (POST /v1/auth/app-session). Absent on the mock gateway. */
   openAppSession?(): Promise<void>;
+  /** #692: start the signed-in person's own browser pod (their profile is made the first time). Absent on the mock gateway. */
+  openBrowser?(appId: string): Promise<BrowserSession>;
+  /** #692: stop the person's browser pod; the profile stays. */
+  closeBrowser?(appId: string): Promise<BrowserSession>;
+  /** #692: file browser.profile.reset for the person's own profile; nothing is erased until an owner approves. */
+  resetBrowserProfile?(appId: string): Promise<Action>;
   sources?(): Promise<CommunitySource[]>;
   /** Files a `source.add` request; it waits in Approvals until the owner approves it. */
   requestSourceAdd?(params: SourceAddParams, key: { idempotency_key: string; expires_at: string }): Promise<Action>;
   convertCompose?(body: { app_id: string; name?: string; compose: string }): Promise<ComposeResult>;
+  /** PLG-GIT-01: apps linked from a Git repository, with their revisions. */
+  customApps?(): Promise<CustomApp[]>;
+  /** Fetches and checks a repository (owner only). Records a revision; installs nothing. */
+  planCustomApp?(body: { url: string; ref: string }): Promise<CustomPlan>;
+  /** Points the catalog at an earlier deployed revision (owner only); the update that applies it waits in Approvals. */
+  rollbackCustomApp?(appId: string, revision?: number): Promise<CustomRollbackPlan>;
   createAction(req: ActionRequest): Promise<Action>;
   actions(): Promise<Action[]>;
   action(id: string): Promise<Action>;
   approve(id: string, body?: ApproveBody): Promise<Action>;
-  /** §12.4: the passkey challenge bound to this action and its plan. Absent on the demo gateway. */
-  approveOptions?(id: string): Promise<ApproveOptions>;
+  /** §12.4: proof challenge bound to this action and its plan. Absent on the demo gateway. */
+  approveOptions?(id: string, body?: Partial<components['schemas']['ApprovalOptionsBody']>): Promise<ApproveOptions>;
   deny(id: string): Promise<Action>;
   /** Hub clock minus browser clock (ms), learned from responses; undefined until known. */
   hubOffsetMs(): number | undefined;
@@ -95,38 +143,17 @@ export interface OneMindApi extends WiringApi {
 export interface TlsInfo { ca_sha256: string; names: string[]; not_after: string | null; https: boolean }
 
 /** POST /v1/actions/{id}/approve-options: sign `publicKey` with a passkey, then approve with the result. */
-export interface ApproveOptions {
-  challenge: string;
-  action_sha256: string;
-  plan_sha256: string | null;
-  expires_at: string;
-  publicKey: Record<string, unknown>;
-}
-export interface FirstRunSettingsBody {
-  box_name: string;
-  time_zone: string;
-  backup_choice: 'usb' | 'peer' | 's3' | 'later';
-  backup_destination_id: string | null;
-}
-export interface FirstRunSettings extends Omit<FirstRunSettingsBody, 'box_name' | 'time_zone'> {
-  box_name: string | null;
-  time_zone: string | null;
-  saved: boolean;
-}
+type ApprovalChallenge = components['schemas']['ApprovalChallenge'];
+export type ApproveOptions = Pick<ApprovalChallenge, 'challenge' | 'action_sha256' | 'plan_sha256' | 'expires_at' | 'publicKey'>
+  & Partial<Pick<ApprovalChallenge, 'required_level' | 'box_code_required' | 'box_available' | 'password_totp_available'>>;
+export type FirstRunSettingsBody = components['schemas']['OnboardingSettingsBody'];
+export type FirstRunSettings = components['schemas']['OnboardingSettingsView'];
 export interface SecretsChangeBody { sealed?: SealedInput; generate: string[]; clear: string[]; reason?: string }
-export interface FirstRunState {
-  complete: boolean;
-  settings_saved: boolean;
-  backups_enabled: boolean;
-  destinations: number;
-  kit: { state: 'missing' | 'issued' | 'confirmed'; confirmed_at: string | null; fingerprint: string | null; positions: number[] };
-}
-export interface IssuedKitResponse {
-  kit: FirstRunState['kit'];
-  one_time: { groups: string[]; check: string; text: string };
-}
+export type FirstRunState = components['schemas']['OnboardingStateView'];
+export type IssuedKitResponse = components['schemas']['IssuedKit'];
+type KitConfirmBody = components['schemas']['KitConfirmBody'];
 export interface SourceAddParams { name: string; url: string; commit: string }
-export interface BackupDestinationRecord { id: string; kind: string; label: string }
+export type BackupDestinationRecord = Pick<components['schemas']['BackupDestination'], 'id' | 'kind' | 'label'>;
 
 const KNOWN_CODES = new Set([
   'permission_denied',
@@ -139,6 +166,8 @@ const KNOWN_CODES = new Set([
   'rate_limited',
   'payload_too_large',
   'policy_refused',
+  'unavailable',
+  'upgrade_required',
 ]);
 
 function isErrorBody(v: unknown): v is ApiErrorBody {
@@ -150,16 +179,38 @@ function isErrorBody(v: unknown): v is ApiErrorBody {
   );
 }
 
+/** The step-up a refusal names (read by the SDK's own stepUpOf), or undefined. */
+function stepUpIn(status: number, data: unknown): StepUpRequest | undefined {
+  if (!isErrorBody(data)) return undefined;
+  const details = (data as { details?: unknown }).details;
+  return stepUpOf(new OneMindError(status, data.error, data.message, { reason: data.reason ?? undefined, details: Array.isArray(details) ? details : undefined }));
+}
+
 export type FetchLike = (input: string, init?: RequestInit) => Promise<Response>;
 
 /** Real client: talks to the gateway over HTTP with a bearer token. */
 export class HttpApi implements OneMindApi {
   private readonly sdk: OneMind;
-  onboardingSettings = () => this.req<FirstRunSettings>('GET', '/v1/onboarding/settings');
-  saveOnboardingSettings = (body: FirstRunSettingsBody) => this.req<FirstRunSettings>('PUT', '/v1/onboarding/settings', body);
-  onboardingState = () => this.req<FirstRunState>('GET', '/v1/onboarding/state');
-  issueKit = () => this.req<IssuedKitResponse>('POST', '/v1/backups/kit');
-  confirmKit = async (answers: Record<string, string>) => { await this.req<unknown>('POST', '/v1/backups/kit/confirm', { answers }); };
+  onboardingSettings = () => this.sdkCall<FirstRunSettings>('GET', '/v1/onboarding/settings');
+  saveOnboardingSettings = (body: FirstRunSettingsBody) => this.sdkCall<FirstRunSettings>('PUT', '/v1/onboarding/settings', body);
+  onboardingState = () => this.sdkCall<FirstRunState>('GET', '/v1/onboarding/state');
+  kitState = () => this.sdkCall<components['schemas']['KitState']>('GET', '/v1/backups/kit');
+  async issueKit(): Promise<IssuedKitResponse> {
+    const action = await this.sdkCall<components['schemas']['Action']>('POST', '/v1/backups/kit/request');
+    if (action.type !== 'backup.kit.issue' || !action.id) throw new ApiError(200, 'unknown', 'Invalid backup kit request');
+    const approved = action.state === 'awaiting_approval'
+      ? await approveWithStepUp(this, { id: action.id, plan_sha256: action.plan_sha256 ?? undefined }) : action;
+    if (approved.state !== 'succeeded') {
+      const message = approved.result?.message;
+      throw new ApiError(409, 'stale_precondition', typeof message === 'string' ? message : 'The backup kit was not issued');
+    }
+    // Only this signed-in session (the one that approved) can claim the page, once: a lost reply is never retried.
+    return this.sdkCall<IssuedKitResponse>('POST', `/v1/backups/kit/${encodeURIComponent(action.id)}/claim`, undefined, false, undefined, false);
+  }
+  async confirmKit(answers: KitConfirmBody['answers'], fingerprint?: KitConfirmBody['fingerprint']) {
+    const body: KitConfirmBody = { answers, ...(fingerprint ? { fingerprint } : {}) };
+    await this.sdkCall<components['schemas']['KitState']>('POST', '/v1/backups/kit/confirm', body, false, undefined, false);
+  }
   backupDestinations = () => this.req<BackupDestinationRecord[]>('GET', '/v1/backups/destinations', undefined, 'array');
   private readonly base: string;
   private readonly token: string;
@@ -169,15 +220,16 @@ export class HttpApi implements OneMindApi {
   constructor(opts: { token: string; baseUrl?: string; fetchFn?: FetchLike }) {
     this.base = (opts.baseUrl ?? '').replace(/\/$/, '');
     this.token = opts.token;
-    this.fetchFn = opts.fetchFn ?? ((input, init) => fetch(input, init));
-    this.sdk = new OneMind({ baseUrl: new URL(this.base || '/', globalThis.location?.origin ?? 'http://localhost').href, token: opts.token, fetch: (input, init) => this.fetchFn(String(input), init), retries: 1 });
+    // Declares this build's protocol generation and watches the hub's range (lib/protocol.ts).
+    this.fetchFn = withProtocol(opts.fetchFn ?? ((input, init) => fetch(input, init)));
+    this.sdk = new OneMind({ baseUrl: new URL(this.base || '/', globalThis.location?.origin ?? 'http://localhost').href, token: opts.token, fetch: (input, init) => this.fetchFn(String(input), init), retries: 1, stepUp: getPasskey, stepUpVerification: askVerification, boxCode: askBoxCode });
   }
 
   /**
    * `shape` is what a 2xx body must be. Anything else (an HTML page from a proxy
    * or SPA fallback, an empty body, the wrong JSON type) is an error, not data.
    */
-  private async req<T>(method: string, path: string, body?: unknown, shape: 'object' | 'array' | 'text' = 'object', bearer?: string): Promise<T> {
+  private async req<T>(method: string, path: string, body?: unknown, shape: 'object' | 'array' | 'text' = 'object', stepUpGrant?: string): Promise<T> {
     let res: Response;
     try {
       // The SDK's JSON-only call cannot decode text/plain logs; reuse its authenticated
@@ -187,9 +239,10 @@ export class HttpApi implements OneMindApi {
         method,
         headers: {
           Accept: shape === 'text' ? 'text/plain' : 'application/json',
-          ...((bearer ?? this.token) ? { Authorization: `Bearer ${bearer ?? this.token}` } : {}),
+          ...(this.token ? { Authorization: `Bearer ${this.token}` } : {}),
           ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),
           ...(shape === 'text' ? await this.sdk.authHeader() : {}),
+          ...(stepUpGrant ? { [STEP_UP_HEADER]: stepUpGrant } : {}),
         },
         body: body !== undefined ? JSON.stringify(body) : undefined,
       });
@@ -211,7 +264,14 @@ export class HttpApi implements OneMindApi {
       }
     }
     if (!res.ok) {
-      if (isErrorBody(data)) throw new ApiError(res.status, data.error, data.message, data.reason);
+      // D-028: an owner change the hub wants confirmed with a passkey (a proven key once the household has
+      // one). Confirm it in place, bound to this exact change, and send it once more with the grant.
+      const step = !stepUpGrant && method !== 'GET' ? stepUpIn(res.status, data) : undefined;
+      if (step) return this.req<T>(method, path, body, shape, await this.stepUp(step));
+      if (isErrorBody(data)) {
+        const details = (data as { details?: unknown }).details;
+        throw new ApiError(res.status, data.error, data.message, data.reason, Array.isArray(details) ? details : undefined);
+      }
       const code = res.status === 401 ? 'unauthenticated' : res.status === 404 ? 'not_found' : 'unknown';
       throw new ApiError(res.status, code, `HTTP ${res.status}`);
     }
@@ -226,6 +286,15 @@ export class HttpApi implements OneMindApi {
     return data as T;
   }
 
+  /** options -> the browser's passkey prompt -> verify (the SDK's shared helper); SDK errors read as ApiError. */
+  private async stepUp(step: StepUpRequest): Promise<string> {
+    try { return await completeStepUp(this.sdk, step, getPasskey, { boxCode: askBoxCode, verification: askVerification }); }
+    catch (e) {
+      if (e instanceof OneMindError) throw new ApiError(e.status, KNOWN_CODES.has(e.code) || e.code === 'network' ? e.code as ApiError['code'] : 'unknown', e.message, e.reason, e.details && [...e.details]);
+      throw e;
+    }
+  }
+
   hubOffsetMs() {
     return this.offsetMs;
   }
@@ -237,6 +306,10 @@ export class HttpApi implements OneMindApi {
   }
   instance() {
     return this.req<Instance>('GET', '/v1/instance');
+  }
+  /** One PUT, never retried; the key makes an unseen retry by the person replay the same action. */
+  renameInstance(name: string) {
+    return this.sdkCall<Action>('PUT', '/v1/instance/name', { name, idempotency_key: uuidv4() });
   }
   nodes() {
     return this.req<NodeRecord[]>('GET', '/v1/nodes', undefined, 'array');
@@ -271,18 +344,24 @@ export class HttpApi implements OneMindApi {
     return this.fileAction(req, (action) => {
       if (action.params.app_id !== req.params.app_id) return false;
       if (req.params.app_id === undefined && action.params.name !== req.params.name) return false;
-      if (req.params.settings && (!action.params.settings || Object.keys(action.params.settings).length !== Object.keys(req.params.settings).length || Object.entries(req.params.settings).some(([k, v]) => action.params.settings?.[k] !== v))) return false;
+      const settings = action.params.settings;
+      if (req.params.settings && (
+        !settings || typeof settings !== 'object' || Array.isArray(settings)
+        || Object.keys(settings).length !== Object.keys(req.params.settings).length
+        || Object.entries(req.params.settings).some(([key, value]) => (settings as Record<string, unknown>)[key] !== value)
+      )) return false;
       return !req.plan_sha256 || action.plan_sha256 === req.plan_sha256;
     });
   }
-  private async sdkCall<T>(method: 'GET' | 'POST', path: string, body?: unknown, array = false, headers?: Record<string, string>): Promise<T> {
+  private async sdkCall<T>(method: 'GET' | 'POST' | 'PUT' | 'PATCH', path: string, body?: unknown, shape: boolean | 'empty' = false, headers?: Record<string, string>, retry?: boolean): Promise<T> {
     try {
-      const value = await this.sdk.call<T>({ method, path, body, ...(headers ? { headers } : {}) });
-      if (!value || typeof value !== 'object' || Array.isArray(value) !== array) throw new ApiError(200, 'unknown', 'Unexpected response from the hub');
+      const value = await this.sdk.call<T>({ method, path, body, ...(headers ? { headers } : {}), ...(retry !== undefined ? { retry } : {}) });
+      const valid = shape === 'empty' ? value === undefined : !!value && typeof value === 'object' && Array.isArray(value) === shape;
+      if (!valid) throw new ApiError(200, 'unknown', 'Unexpected response from the hub');
       return value;
     }
     catch (e) {
-      if (e instanceof OneMindError) throw new ApiError(e.status, KNOWN_CODES.has(e.code) || e.code === 'network' ? e.code as ApiError['code'] : 'unknown', e.message, e.reason);
+      if (e instanceof OneMindError) throw new ApiError(e.status, KNOWN_CODES.has(e.code) || e.code === 'network' ? e.code as ApiError['code'] : 'unknown', e.message, e.reason, e.details && [...e.details]);
       throw e;
     }
   }
@@ -306,8 +385,14 @@ export class HttpApi implements OneMindApi {
   backupsStatus() { return this.sdkCall<Record<string, unknown>>('GET', '/v1/backups/status'); }
   osUpdates() { return this.sdkCall<Record<string, unknown>>('GET', '/v1/os/updates'); }
   about() { return this.req<AboutBox>('GET', '/v1/os/about'); }
+  ups() { return this.sdkCall<UpsStatus>('GET', '/v1/system/ups'); }
+  plugins() { return this.sdkCall<PluginInfo[]>('GET', '/v1/plugins', undefined, true); }
+  pluginSigningKeys() { return this.sdkCall<components["schemas"]["SigningKeys"]>('GET', '/v1/plugin-trust/keys'); }
+  requestPluginSigningKey(body: PluginKeyInput) { return this.sdkCall<components["schemas"]["Action"]>('POST', '/v1/plugin-trust/keys/requests', body); }
+  revokePluginSigningKey(keyId: string, body: PluginKeyRevokeInput) { return this.sdkCall<components["schemas"]["Action"]>('POST', `/v1/plugin-trust/keys/${encodeURIComponent(keyId)}/revoke`, body); }
   machines() { return this.req<MachineRecord[]>('GET', '/v1/machines', undefined, 'array'); }
   machineCapabilities() { return this.req<MachineCapabilities>('GET', '/v1/machines/capabilities'); }
+  machineSnapshots(name: string) { return this.req<MachineSnapshot[]>('GET', `/v1/machines/${encodeURIComponent(name)}/snapshots`, undefined, 'array'); }
   appPlan(id: string) { return this.sdkCall<PlanPreview>('GET', `/v1/apps/${encodeURIComponent(id)}/plan`); }
   previewAction(type: ActionType, params: AppParams) { return this.sdkCall<PlanPreview>('POST', '/v1/plans', { type, params }); }
   async appSettings(id: string) {
@@ -326,6 +411,9 @@ export class HttpApi implements OneMindApi {
     if (!Array.isArray(raw.requires) || !Array.isArray(raw.dependents) || raw.requires.some((r) => !r || typeof r.id !== 'string' || !Array.isArray(r.choices) || !r.choices.every(okChoice)) || raw.dependents.some((d) => !d || typeof d.id !== 'string')) throw new ApiError(200, 'unknown', 'Invalid gateway dependencies');
     return raw;
   }
+  async openBrowser(appId: string) { return checkBrowser(await this.sdkCall<BrowserSession>('POST', `/v1/browsers/${encodeURIComponent(appId)}/session`), appId); }
+  async closeBrowser(appId: string) { return checkBrowser(await this.sdkCall<BrowserSession>('POST', `/v1/browsers/${encodeURIComponent(appId)}/session/close`), appId); }
+  resetBrowserProfile(appId: string) { return this.sdkCall<Action>('POST', `/v1/browsers/${encodeURIComponent(appId)}/profile/reset`); }
   async openAppSession() {
     await this.req<void>('POST', '/v1/auth/app-session');
   }
@@ -346,6 +434,22 @@ export class HttpApi implements OneMindApi {
       return Object.keys(got).length === 3 && got.name === params.name && got.url === params.url && got.commit === params.commit
         && Date.parse(action.expires_at) === Date.parse(key.expires_at);
     });
+  }
+  async customApps() {
+    const raw = await this.sdkCall<CustomApp[]>('GET', '/v1/custom-apps', undefined, true);
+    if (raw.some((a) => !a || typeof a.app_id !== 'string' || typeof a.url !== 'string' || typeof a.status !== 'string' || !Array.isArray(a.revisions))) throw new ApiError(200, 'unknown', 'Invalid gateway custom apps');
+    return raw;
+  }
+  /** One POST, never retried: each call fetches a repository and may record a revision. */
+  async planCustomApp(body: { url: string; ref: string }) {
+    const raw = await this.sdkCall<CustomPlan>('POST', '/v1/custom-apps/plan', body, false, undefined, false);
+    if ((raw.verdict !== 'ready' && raw.verdict !== 'blocked') || !Array.isArray(raw.problems) || !Array.isArray(raw.notes) || typeof raw.commit !== 'string' || (raw.verdict === 'ready' && (typeof raw.app_id !== 'string' || !raw.action_type))) throw new ApiError(200, 'unknown', 'Invalid gateway custom app plan');
+    return raw;
+  }
+  async rollbackCustomApp(appId: string, revision?: number) {
+    const raw = await this.sdkCall<CustomRollbackPlan>('POST', `/v1/custom-apps/${encodeURIComponent(appId)}/rollback`, revision === undefined ? {} : { revision }, false, undefined, false);
+    if (raw.app_id !== appId || !Number.isInteger(raw.to_revision) || !Number.isInteger(raw.from_revision) || raw.action_type !== 'app.update') throw new ApiError(200, 'unknown', 'Invalid gateway rollback plan');
+    return raw;
   }
   async convertCompose(body: { app_id: string; name?: string; compose: string }) {
     const raw = await this.sdkCall<ComposeResult>('POST', '/v1/deploy/compose', body);
@@ -382,11 +486,18 @@ export class HttpApi implements OneMindApi {
   action(id: string) {
     return this.req<Action>('GET', `/v1/actions/${encodeURIComponent(id)}`);
   }
-  approve(id: string, body?: ApproveBody) {
-    return this.req<Action>('POST', `/v1/actions/${encodeURIComponent(id)}/approve`, body);
+  /** A raw approve; callers without a body can still complete a sign-in check in place. */
+  async approve(id: string, body?: ApproveBody): Promise<Action> {
+    const path = `/v1/actions/${encodeURIComponent(id)}/approve`;
+    if (body !== undefined) return this.sdkCall<Action>('POST', path, body, false, undefined, false);
+    try { return await this.sdkCall<Action>('POST', path, undefined, false, undefined, false); }
+    catch (error) {
+      if (!(error instanceof ApiError) || error.reason !== 'step_up_required') throw error;
+      return approveWithStepUp(this, { id }, { forceProof: true });
+    }
   }
-  approveOptions(id: string) {
-    return this.req<ApproveOptions>('POST', `/v1/actions/${encodeURIComponent(id)}/approve-options`, {});
+  approveOptions(id: string, body: Partial<components['schemas']['ApprovalOptionsBody']> = {}) {
+    return this.sdkCall<ApproveOptions>('POST', `/v1/actions/${encodeURIComponent(id)}/approve-options`, body, false, undefined, false);
   }
   deny(id: string) {
     return this.req<Action>('POST', `/v1/actions/${encodeURIComponent(id)}/deny`);
@@ -394,23 +505,37 @@ export class HttpApi implements OneMindApi {
 
   // ---- §12 routes (see wiring.ts). One method per route. -------------------------------------------
   loginOptions() {
-    return this.req<W.WebAuthnOptions>('POST', '/v1/auth/login/options', {});
+    return this.sdkCall<W.WebAuthnOptions>('POST', '/v1/auth/login/options', {});
   }
   loginPassword(b: { username: string; password: string; totp?: string }) {
-    return this.req<W.LoginResult>('POST', '/v1/auth/login', { ...b, client: 'app', client_name: 'dashboard' });
+    return this.sdkCall<W.LoginResult>('POST', '/v1/auth/login', { ...b, client: 'app', client_name: 'dashboard' } satisfies components['schemas']['LoginBody']);
   }
   loginPasskey(credential: Record<string, unknown>) {
-    return this.req<W.LoginResult>('POST', '/v1/auth/login', { passkey: credential, client: 'app', client_name: 'dashboard' });
+    return this.sdkCall<W.LoginResult>('POST', '/v1/auth/login', { passkey: credential, client: 'app', client_name: 'dashboard' } satisfies components['schemas']['LoginBody']);
   }
   setup(setupToken: string, b: { username: string; display_name: string; password: string }) {
-    return this.req<W.LoginResult>('POST', '/v1/auth/setup', { ...b, client: 'app' }, 'object', setupToken);
+    return this.sdkCall<W.LoginResult>('POST', '/v1/auth/setup', { ...b, client: 'app' } satisfies components['schemas']['SetupBody'], false, { Authorization: `Bearer ${setupToken}` });
   }
+  setupStatus = () => this.sdkCall<components['schemas']['SetupStatus']>('GET', '/v1/auth/setup/status');
+  setupOptions = () => this.sdkCall<components['schemas']['BoxChallenge']>('POST', '/v1/auth/setup/options', {});
+  setupAtBox = (body: Omit<components['schemas']['SetupBody'], 'client'>) => this.sdkCall<W.LoginResult>('POST', '/v1/auth/setup', { ...body, client: 'app' });
+  setupKit = () => this.sdkCall<components['schemas']['SetupKit']>('POST', '/v1/auth/setup/kit', {});
+  finishSetup = (body: components['schemas']['SetupFinishBody']) => this.sdkCall<void>('POST', '/v1/auth/setup/finish', body, 'empty');
+  recoveryOptions = (body: components['schemas']['RecoveryOptionsBody']) => this.sdkCall<components['schemas']['BoxChallenge']>('POST', '/v1/auth/recovery/options', body);
+  resetPasswordAtBox = (body: components['schemas']['RecoveryResetBody']) => this.sdkCall<components['schemas']['RecoveryReset']>('POST', '/v1/auth/recovery/reset', body);
   enrol(b: { code: string; username?: string; password: string }) {
-    return this.req<W.LoginResult>('POST', '/v1/auth/enrol', { ...b, client: 'app' });
+    return this.sdkCall<W.LoginResult>('POST', '/v1/auth/enrol', { ...b, client: 'app' } satisfies components['schemas']['EnrolBody']);
   }
   me() {
-    return this.req<W.Me>('GET', '/v1/me');
+    return this.sdkCall<W.Me>('GET', '/v1/me');
   }
+  updateIdentityEmail = async (email: string | null) => { await this.sdkCall<unknown>('PATCH', '/v1/me', { email } satisfies components['schemas']['MePatchBody']); };
+  emailOptions = () => this.sdkCall<components['schemas']['BoxChallenge']>('POST', '/v1/auth/email/options', {});
+  verifyIdentityEmail = (body: components['schemas']['EmailCodeBody']) => this.sdkCall<void>('POST', '/v1/auth/email/verify', body, 'empty');
+  setupTotp = () => this.sdkCall<components['schemas']['TotpSetup']>('POST', '/v1/auth/totp/setup', {});
+  confirmTotp = (body: components['schemas']['onemind_core__routers__identity__CodeBody']) => this.sdkCall<void>('POST', '/v1/auth/totp/confirm', body, 'empty');
+  disableTotp = (body: components['schemas']['PasswordOnlyBody']) => this.sdkCall<void>('POST', '/v1/auth/totp/disable', body, 'empty');
+  changePassword = (body: components['schemas']['PasswordBody']) => this.sdkCall<void>('POST', '/v1/auth/password', body, 'empty');
   async logout() {
     await this.req<void>('POST', '/v1/auth/logout', {});
   }
@@ -424,25 +549,33 @@ export class HttpApi implements OneMindApi {
     return this.req<W.PasskeyInfo[]>('GET', '/v1/auth/passkeys', undefined, 'array');
   }
   passkeyRegisterOptions() {
-    return this.req<W.WebAuthnOptions>('POST', '/v1/auth/passkeys/register/options', {});
+    return this.sdkCall<W.PasskeyRegisterOptions>('POST', '/v1/auth/passkeys/register/options', {});
   }
-  passkeyRegister(credential: Record<string, unknown>, label?: string) {
-    return this.req<W.PasskeyInfo>('POST', '/v1/auth/passkeys/register', { credential, label });
+  passkeyRegister(credential: Record<string, unknown>, label?: string, boxCode?: string) {
+    return this.sdkCall<W.PasskeyInfo>('POST', '/v1/auth/passkeys/register', { credential, label, box_code: boxCode } satisfies components['schemas']['PasskeyRegisterBody']);
   }
   async deletePasskey(id: string) {
     await this.req<void>('DELETE', `/v1/auth/passkeys/${encodeURIComponent(id)}`);
   }
+  agents() {
+    return this.req<W.AgentInfo[]>('GET', '/v1/agents', undefined, 'array');
+  }
   users() {
     return this.req<W.UserInfo[]>('GET', '/v1/users', undefined, 'array');
   }
-  createUser(b: { display_name: string; role: W.PersonRole; username?: string }) {
-    return this.req<W.UserCreated>('POST', '/v1/users', b);
+  createUser(body: components['schemas']['UserCreateBody'] & { role: W.PersonRole }) {
+    return this.sdkCall<W.UserCreated>('POST', '/v1/users', body);
   }
+  reissueInvite = (userId: string) => this.sdkCall<components['schemas']['Action']>('POST', `/v1/users/${encodeURIComponent(userId)}/invite`);
+  claimInvite = (actionId: string) => this.sdkCall<W.UserCreated>('POST', `/v1/users/invites/${encodeURIComponent(actionId)}/claim`, undefined, false, undefined, false);
   updateUser(id: string, b: { display_name?: string; role?: W.PersonRole }) {
     return this.req<W.UserInfo>('PATCH', `/v1/users/${encodeURIComponent(id)}`, b);
   }
   disableUser(id: string) {
     return this.req<W.UserInfo>('POST', `/v1/users/${encodeURIComponent(id)}/disable`, {});
+  }
+  familyProfile(id: string) {
+    return this.req<W.FamilyProfile>('GET', `/v1/family/profiles/${encodeURIComponent(id)}`);
   }
   tokens() {
     return this.req<W.TokenInfo[]>('GET', '/v1/tokens', undefined, 'array');
@@ -468,6 +601,7 @@ export class HttpApi implements OneMindApi {
   markAllRead() {
     return this.req<{ marked: number }>('POST', '/v1/notifications/read-all', {});
   }
+  notificationSummary() { return this.sdkCall<NotificationSummary>('GET', '/v1/notifications/summary'); }
   channels() {
     return this.req<W.ChannelInfo[]>('GET', '/v1/notifications/channels', undefined, 'array');
   }
@@ -478,7 +612,7 @@ export class HttpApi implements OneMindApi {
     await this.req<void>('DELETE', `/v1/notifications/channels/${encodeURIComponent(id)}`);
   }
   testChannel(id: string) {
-    return this.req<{ ok?: boolean; error?: string | null }>('POST', `/v1/notifications/channels/${encodeURIComponent(id)}/test`, {});
+    return this.req<W.ChannelTestResult>('POST', `/v1/notifications/channels/${encodeURIComponent(id)}/test`, {});
   }
   monitoring() {
     return this.req<W.MonitoringSummary>('GET', '/v1/monitoring/summary');
@@ -504,4 +638,12 @@ export class HttpApi implements OneMindApi {
   auditVerify() {
     return this.req<W.AuditVerifyResult>('GET', '/v1/audit/verify');
   }
+}
+
+/** A browser session the window may load: for this app, on an http(s) URL whose first label is `<app>--<key>`. */
+export function checkBrowser(s: BrowserSession, appId: string): BrowserSession {
+  let url: URL | undefined;
+  try { url = new URL(s.url); } catch { url = undefined; }
+  if (s.app_id !== appId || !/^[0-9a-f]{16}$/.test(s.person_key) || (s.password != null && typeof s.password !== 'string') || !url || !['http:', 'https:'].includes(url.protocol) || url.hostname.split('.')[0] !== `${appId}--${s.person_key}`) throw new ApiError(200, 'unknown', 'Invalid gateway browser session');
+  return s;
 }

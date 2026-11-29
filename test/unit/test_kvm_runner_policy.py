@@ -19,6 +19,12 @@ WF = ROOT / ".github" / "workflows"
 KIT = ROOT / "scripts" / "ci-runner-kvm"
 SECRET_USE = re.compile(r"secrets\.(?!GITHUB_TOKEN\b)|secrets:\s*inherit|toJSON\(secrets\)", re.I)
 LABEL = "onemind-kvm"
+MOVED = {("ci.yml", "mqtt-bridge"), ("ci.yml", "rauc-build"), ("ci-core.yml", "test-postgresql"),
+         ("ci-core.yml", "image"), ("ci-deploy.yml", "deploy-lint"),
+         ("ci-deploy.yml", "e2e-systemd"), ("cli-packages.yml", "packages"), ("ci-onemindd.yml", "go"),
+         ("image.yml", "scope"), ("image.yml", "dataenc"), ("ci-apps.yml", "plan"),
+         ("go-fuzz.yml", "fuzz"), ("reproducible.yml", "repro"),
+         ("net-2vm.yml", "two-vm"), ("restore-drill.yml", "restore-drill")}
 
 
 def workflows():
@@ -35,9 +41,15 @@ def kvm_jobs():
 
 class KvmRunnerPolicy(unittest.TestCase):
     def test_the_x86_kvm_jobs_use_it(self):
+        # compose-e2e (ci-deploy.yml) stays hosted: two bake targets export the same tag, which the droplets' Docker refuses.
+        # golden-path (e2e.yml) and spatial (xr-emulator.yml) stay hosted: their harness starts an 8 GiB QEMU guest
+        # and the onemind-kvm label also lands on 8 GB hosts. Every hosted-only x86 job moved here to get past GitHub's free-plan hosted-job cap (a stated reason, not a
+        # convenience): none reads a secret or an environment, none is on the release path.
+        for want in MOVED:
+            self.assertIn(want, {(wf, name) for wf, _, name, _ in kvm_jobs()})
         found = {(wf, name) for wf, _, name, _ in kvm_jobs()}
         for want in [("image.yml", "image"), ("image.yml", "smoke"), ("image.yml", "cloud"),
-                     ("image.yml", "installer"), ("battery.yml", "battery")]:
+                     ("image.yml", "installer"), ("battery.yml", "battery"), ("ci-apps.yml", "gate-kvm")]:
             self.assertIn(want, found)
 
     def test_selection_is_exactly_the_reviewed_expression(self):
@@ -51,11 +63,39 @@ class KvmRunnerPolicy(unittest.TestCase):
             ("image.yml", "smoke"): f"${{{{ ({kvm}) && {sel} || 'ubuntu-24.04' }}}}",
             ("image.yml", "cloud"): f"${{{{ ({kvm}) && {sel} || 'ubuntu-24.04' }}}}",
             ("image.yml", "installer"): f"${{{{ ({kvm}) && {sel} || 'ubuntu-24.04' }}}}",
+            **{k: f"${{{{ ({kvm}) && {sel} || 'ubuntu-24.04' }}}}" for k in MOVED - {
+                ("ci.yml", "rauc-build")}},
+            # rauc-build keeps its arm64 leg on GitHub-hosted arm64; only the x86 leg moves.
+            ("ci.yml", "rauc-build"): f"${{{{ (matrix.runner == 'ubuntu-24.04' && {kvm}) && {sel} || matrix.runner }}}}",
             ("battery.yml", "battery"): (f"${{{{ (inputs.runner == 'ubuntu-24.04' && github.workflow != 'security-nightly' && "
                                          f"{kvm}) && {sel} || inputs.runner }}}}"),
         }
+        # ci-apps gate-kvm: a fixed runner list, with the whole trust expression in its `if` (and the hosted twin
+        # `gate` taking exactly the opposite), so the KVM job and the hosted job can never both run or both skip.
         got = {(wf, name): job["runs-on"] for wf, _, name, job in kvm_jobs()}
+        apps = yaml.safe_load((WF / "ci-apps.yml").read_text())["jobs"]
+        self.assertEqual(got.pop(("ci-apps.yml", "gate-kvm")), ["self-hosted", "onemind-kvm"])
+        self.assertTrue(apps["gate-kvm"]["if"].endswith(f"&& ({kvm}) }}}}"), apps["gate-kvm"]["if"])
+        self.assertTrue(apps["gate"]["if"].endswith(f"&& !({kvm}) }}}}"), apps["gate"]["if"])
+        self.assertEqual(apps["gate"]["runs-on"], "ubuntu-24.04")
         self.assertEqual(got, want)
+
+    def test_gate_kvm_is_the_hosted_gate_without_its_secret(self):
+        apps = yaml.safe_load((WF / "ci-apps.yml").read_text())["jobs"]
+        hosted, kvm = apps["gate"], apps["gate-kvm"]
+        # The hosted twin keeps the Docker Hub login (D18); the KVM job must not mention a secret at all, because a
+        # job that mentions one gets it delivered to its runner even when the step is skipped.
+        self.assertTrue(any("docker/login-action" in str(s.get("uses", "")) for s in hosted["steps"]))
+        self.assertNotIn("HAS_DOCKERHUB", kvm.get("env", {}))
+        self.assertNotRegex(json.dumps(kvm), SECRET_USE)
+        # Same work: the KVM steps are the hosted steps minus the login, plus the host clean-up bookends.
+        steps = [s for s in hosted["steps"] if "docker/login-action" not in str(s.get("uses", ""))]
+        core = [s for s in kvm["steps"] if "k3d-gate" not in s.get("run", "")]
+        self.assertEqual(core, steps)
+        self.assertEqual(kvm["strategy"]["max-parallel"], 48)
+        self.assertEqual(hosted["strategy"]["max-parallel"], 4)
+        self.assertEqual(kvm["strategy"]["matrix"], hosted["strategy"]["matrix"])
+        self.assertEqual(kvm["needs"], hosted["needs"])
 
     def test_every_self_hosted_job_is_a_reviewed_one(self):
         # Runners carry only self-hosted + their own label, but a job asking for [self-hosted] alone

@@ -16,27 +16,36 @@ import {
   buildPaletteCommands,
   formatAgo,
   pushRecentCommand,
+  useOptionalCustomize,
+  useToast,
 
-  usePaletteHotkey,
   type NavItem,
   type PaletteCommand,
 } from '@onemind/ui';
 import { isServerId, mergeNotifications, SERVER_PREFIX } from '../data/notificationFeed';
 import { useNotificationFeed } from '../data/useNotificationFeed';
+import { useDownloadToasts } from '../data/useDownloadToasts';
+import { useTipSearch } from '../data/useTipSearch';
 import { activityFrom, notificationsFrom, toActionSummary, toPaletteApp } from '../data/adapters';
 import { ActionJobs, jobsStackStyle } from './ActionJobs';
 import { useHub } from '../data/hub';
 import { useAppRequest } from './useAppRequest';
+import { useRecordVisit } from '../data/homeRecent';
 import { homeLayoutStore, personList } from '../data/prefs';
+import { useKeymap } from './keys/useKeymap';
 import { DesktopShell, type DockApp } from './DesktopShell';
+import { fleetCounts } from './StatusStrip';
 import { useLayoutMode, type LayoutMode } from './layoutMode';
+import { QuickSettings } from './quick/QuickSettings';
+import { effectiveView, useViewChoice } from './quick/viewPref';
 import { brand } from '../brand.generated';
 import { useSignedIn } from '../session';
 import { navItems } from '../screens/registry';
 import { href, navId, toRoute } from './routes';
-import { meRetryDelay, roleOf, showsNav, viewFor, type View } from './roles';
+import { decideState, meRetryDelay, roleOf, showsNav, viewFor, type View } from './roles';
 import { usePoll } from '../lib/hooks';
 import { useDisplayName } from '../data/homeMe';
+import { useIdleLock, useIdleLockPreference } from './lock/state';
 
 interface ShellApi {
   openPalette: () => void;
@@ -61,11 +70,15 @@ const CONTRACT_TYPES = new Set(['app.install', 'app.remove', 'app.start', 'app.s
 
 export function Shell({ children }: { children: ReactNode }) {
   const hub = useHub();
-  const { principal, person, signOut, mock, api: client } = useSignedIn();
+  const { principal, account: signedInAccount, person, signOut, lock, mock, api: client } = useSignedIn();
   const navigate = useNavigate();
   const location = useLocation();
   const { requestApp, reviewDialog } = useAppRequest();
   const [paletteOpen, setPaletteOpen] = useState(false);
+  const [tipQuery, setTipQuery] = useState('');
+  const tipResults: PaletteCommand[] = useTipSearch(paletteOpen ? tipQuery : '').map(tip => ({
+    ...tip, id: `tip:${tip.id}`, group: 'Tips', icon: 'info',
+  }));
   const [jobsShown, setJobsShown] = useState(false);
   const readStore = useMemo(() => personList(person, 'notifications.read'), [person]);
   const recentStore = useMemo(() => personList(person, 'palette.recent', 8), [person]);
@@ -73,15 +86,20 @@ export function Shell({ children }: { children: ReactNode }) {
   const [recent, setRecent] = useState(() => recentStore.load());
 
   const [layout, setLayout] = useLayoutMode(person);
+  // The run bar (final design 09) is the person's Appearance choice, off by default.
+  const runBar = useOptionalCustomize()?.prefs.commandBar === true;
 
-  usePaletteHotkey(() => setPaletteOpen(true));
+  useKeymap({ palette: () => setPaletteOpen(true) });
 
   // A real gateway session does not carry the role, so ask GET /v1/me once. If that fails the
   // view falls back to Simple (fail closed): the Pro screens are offered only to a known role.
   const me = usePoll(() => (principal ? Promise.resolve(null) : client.me()), 0);
   const displayName = useDisplayName();
   const role = roleOf(principal, me.data ?? undefined);
-  const view = viewFor(role === undefined && me.error ? null : role);
+  // The role decides Pro; the person may narrow it to Simple (quick settings), never widen it.
+  const [viewChoice, setViewChoice] = useViewChoice(person);
+  const view = effectiveView(viewFor(role === undefined && me.error ? null : role), viewChoice);
+  const recordVisit = useRecordVisit(view, role);
   // A failed lookup is retried with backoff, then slowly, so a network hiccup does not leave an
   // owner in the Simple view until a reload. Stops once /v1/me answers.
   const meTries = useRef(0);
@@ -97,7 +115,10 @@ export function Shell({ children }: { children: ReactNode }) {
 
   const go = (link: string) => {
     const to = toRoute(link);
-    if (to) navigate(to);
+    if (!to) return false;
+    recordVisit(to);
+    navigate(to);
+    return true;
   };
 
 
@@ -105,6 +126,9 @@ export function Shell({ children }: { children: ReactNode }) {
   const apps = hub.apps.data ?? [];
   const pending = hub.actionList.filter((a) => a.state === 'awaiting_approval');
   const feed = useNotificationFeed();
+  const toast = useToast();
+  // #693: a browser download that passed quarantine and reached Files shows once as a toast.
+  useDownloadToasts(feed.notifications, (t) => toast.show({ tone: 'ok', ...t }), () => navigate('/files'));
   const notifications = useMemo(
     () => mergeNotifications(feed.notifications, feed.alerts, notificationsFrom(hub.actionList, nodes.map((n) => ({ ...n, status: hub.nodeStatus(n) })), hub.appName, read), read),
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -136,10 +160,10 @@ export function Shell({ children }: { children: ReactNode }) {
         apps: apps.map(toPaletteApp),
         nodes: nodes.map((n) => ({ ...n, status: hub.nodeStatus(n) })),
         pending: pending.map((a) => toActionSummary(a, hub.appName)),
-        canApprove: hub.canDecide !== 'no',
-      }).filter((c) => paletteShows(c, view)),
+        canApprove: decideState(role, hub.canDecide) !== 'no',
+      }).filter((c) => paletteShows(c, view, role)),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [hub.apps.data, hub.nodes.data, hub.actionList, hub.canDecide, view],
+    [hub.apps.data, hub.nodes.data, hub.actionList, hub.canDecide, view, role],
   );
   const runCommand = (c: PaletteCommand) => {
     setPaletteOpen(false);
@@ -155,7 +179,8 @@ export function Shell({ children }: { children: ReactNode }) {
 
   const waiting = pending.length;
   const allNav: NavItem[] = navItems(waiting);
-  const nav = allNav.filter((item) => showsNav(item.id, view));
+  // Troubleshoot is owner-only on the hub (system:admin); hidden once we know this principal is not an owner.
+  const nav = allNav.filter((item) => showsNav(item.id, view, role) && !(item.id === 'troubleshoot' && hub.canDecide === 'no'));
 
   // Route plain in-app links from ui components through the router (no reload).
   const onClickCapture = (e: MouseEvent<HTMLDivElement>) => {
@@ -164,10 +189,7 @@ export function Shell({ children }: { children: ReactNode }) {
     if (!a || a.target || a.hasAttribute('download')) return;
     const raw = a.getAttribute('href') ?? '';
     if (raw === '#om-main' || raw.startsWith('#om')) return;
-    const to = toRoute(raw);
-    if (!to) return;
-    e.preventDefault();
-    navigate(to);
+    if (go(raw)) e.preventDefault();
   };
 
   const status =
@@ -178,7 +200,14 @@ export function Shell({ children }: { children: ReactNode }) {
     );
 
   const boxName = hub.instance.data?.name ?? brand.shortName;
+  const knownPerson = signedInAccount ?? me.data?.principal ?? principal;
+  const canLock = knownPerson?.kind !== 'agent';
+  const lockNow = () => lock({ boxName, waiting, ...(displayName ? { person: displayName } : {}) });
+  const idle = useIdleLockPreference(knownPerson?.kind === 'person' ? knownPerson.id : undefined, role === 'owner');
+  useIdleLock(canLock && knownPerson ? idle : 0, lockNow);
   const bell = (
+    <>
+    <QuickSettings role={role} view={view} viewChoice={viewChoice} onViewChoice={setViewChoice} />
     <NotificationBell
       items={notifications}
       now={hub.now}
@@ -194,6 +223,7 @@ export function Shell({ children }: { children: ReactNode }) {
       allHref={href.activity}
       settingsHref={href.setting('notifications')}
     />
+    </>
   );
   const account = (
     <>
@@ -210,6 +240,7 @@ export function Shell({ children }: { children: ReactNode }) {
       <Button size="sm" variant="ghost" onClick={() => setLayout('desktop')} title="Switch to the desktop layout">
         Desktop view
       </Button>
+      {canLock && <Button size="sm" variant="ghost" onClick={lockNow}>Lock now</Button>}
       <Button size="sm" variant="ghost" onClick={signOut}>
         Sign out
       </Button>
@@ -225,6 +256,11 @@ export function Shell({ children }: { children: ReactNode }) {
     return a ? [dockApp(a)] : [];
   });
   const installedApps: DockApp[] = layout === 'desktop' ? apps.filter((a) => a.installed).map(dockApp) : [];
+  // The strip's counts: real answers only. Nothing is drawn before GET /v1/nodes and GET /v1/actions first answer.
+  const fleet = hub.nodes.data ? fleetCounts(nodes.map((n) => hub.nodeStatus(n))) : undefined;
+  const waitingKnown = hub.actions.data !== undefined ? waiting : undefined;
+  const machines = nav.some((n) => n.id === 'nodes') ? nodes.map((n) => ({ id: n.node_id, name: n.hostname, status: hub.nodeStatus(n) })) : [];
+  const waitingRequests = pending.map((a) => ({ id: a.id, type: a.type, appId: appIdOf(a.params) }));
   return (
     <ShellCtx.Provider value={api}>
       <div onClickCapture={onClickCapture} className={layout === 'desktop' ? 'dash-root dash-desktop' : 'dash-root'} data-jobs={jobsShown ? '' : undefined} style={jobsStackStyle(jobsShown)}>
@@ -237,6 +273,14 @@ export function Shell({ children }: { children: ReactNode }) {
             bell={bell}
             pinned={pinned}
             apps={installedApps}
+            fleet={fleet}
+            waiting={waitingKnown}
+            machines={machines}
+            commands={commands}
+            onRunCommand={runCommand}
+            onOpen={(link) => void go(link)}
+            runBar={runBar}
+            waitingRequests={waitingRequests}
             now={hub.now}
             timeZone={Intl.DateTimeFormat().resolvedOptions().timeZone}
             person={principal ? { id: principal.id, role: principal.kind === 'agent' ? 'agent' : principal.role } : undefined}
@@ -245,6 +289,7 @@ export function Shell({ children }: { children: ReactNode }) {
             onSearch={() => setPaletteOpen(true)}
             onConsoleView={() => setLayout('console')}
             onSignOut={signOut}
+            onLock={canLock ? lockNow : undefined}
           >
             {children}
           </DesktopShell>
@@ -257,6 +302,9 @@ export function Shell({ children }: { children: ReactNode }) {
           open={paletteOpen}
           onClose={() => setPaletteOpen(false)}
           commands={commands}
+          onSearch={setTipQuery}
+          tipResults={tipResults}
+          tipQuery={tipQuery}
           onRun={runCommand}
           recent={recent}
           state={hub.freshness === 'stale' || hub.freshness === 'offline' ? hub.freshness : hub.freshness === 'unknown' ? 'loading' : 'ready'}
@@ -269,11 +317,17 @@ export function Shell({ children }: { children: ReactNode }) {
   );
 }
 
+/** The app a request is about, when it is an app request. */
+function appIdOf(params: unknown): string | undefined {
+  const id = (params as { app_id?: unknown } | null | undefined)?.app_id;
+  return typeof id === 'string' ? id : undefined;
+}
+
 /** A palette command is offered when it leads to a screen this view shows (Pro screens: roles.ts). */
-export function paletteShows(c: PaletteCommand, view: View): boolean {
+export function paletteShows(c: PaletteCommand, view: View, role?: string | null): boolean {
   if (!c.href) return true;
   const to = toRoute(c.href);
-  return to === undefined || showsNav(navId(to.split('?')[0] ?? '/'), view);
+  return to === undefined || showsNav(navId(to.split('?')[0] ?? '/'), view, role);
 }
 
 /** Activity entries are needed by Home and Activity; computed once per actions answer. */

@@ -1,0 +1,47 @@
+# SPDX-License-Identifier: Apache-2.0
+# Kiosk mode of the box's own screen (UX-07, #242): the OneMind desktop full screen on the monitor, when the
+# flag file exists. First boot creates it once on the boards whose image has cage and a browser (founder
+# decision 2026-11-28, onemind_firstboot.kiosk_default); the owner turns it off in setup, with `onemind kiosk
+# disable` or over the API, and then onemind-screen.service shows the text screen. With no monitor connected
+# the launcher shows the text screen itself (onemind_kiosk.py).
+[Unit]
+Description=OneMind: kiosk dashboard on the box's screen
+ConditionPathExists=/data/onemind/kiosk/enabled
+# After first boot: it creates the flag on a fresh box, and the condition below is checked at start.
+After=plymouth-quit.service systemd-user-sessions.service onemind-gateway.service onemind-firstboot.service
+# No Conflicts= on onemind-screen.service: both units are wanted by multi-user.target, the two
+# ConditionPathExists lines already make them exclusive, and a Conflicts= makes systemd drop both start
+# jobs (a blank monitor). Only the getty is conflicted.
+Conflicts=getty@tty1.service
+Before=getty@tty1.service
+
+[Service]
+# A browser must not run as root (Chromium refuses to): a dedicated user with a logind session on tty1.
+User=onemind-kiosk
+Group=onemind-kiosk
+SupplementaryGroups=video render input
+UtmpIdentifier=tty1
+UtmpMode=user
+RuntimeDirectory=onemind-kiosk
+RuntimeDirectoryMode=0700
+ExecStartPre=-+/usr/bin/plymouth quit
+ExecStart=/usr/lib/onemind/onemind-kiosk
+TTYPath=/dev/tty1
+StandardInput=tty-fail
+# Its status lines (no monitor, no browser) go to the journal; the text screen keeps drawing on the console (F34 (d)).
+StandardError=journal
+# A fixed label: PAMName=login moves the process into its session scope, where journald files its lines (section 29).
+SyslogIdentifier=onemind-kiosk
+PAMName=login
+Restart=always
+RestartSec=5
+NoNewPrivileges=yes
+ProtectHome=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+
+[Install]
+WantedBy=multi-user.target

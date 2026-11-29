@@ -20,12 +20,16 @@ from starlette.requests import ClientDisconnect
 
 from ..auth import Principal
 from ..context import Gateway
-from ..files import errors as ferrors
+from ..guard import reads_body
+from ..identity.scopes import ALL, register_route_scope
+from ..files import errors as ferrors, paths
 from ..files.errors import FilesError
 from ..files.preview import INLINE_SAFE, guess_mime
 from ..files.service import FilesService
 from ..files.store import aware
 from ..files.uploads import TUS_EXTENSIONS, TUS_VERSION, Uploads, parse_metadata, parse_repr_digest
+from ..files.watch import IndexWatcher
+from .identity import PasswordTotpProof
 
 TAG = ["files"]
 STREAM_CHUNK = 256 * 1024
@@ -143,6 +147,8 @@ class ApproveBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
     plan_sha256: str | None = Field(default=None, max_length=80)
     webauthn: dict | None = None
+    password_totp: PasswordTotpProof | None = None
+    box_code: str | None = Field(default=None, max_length=12)
 
 
 class DenyBody(BaseModel):
@@ -216,6 +222,50 @@ def content_disposition(name: str, inline: bool) -> str:
     return f"{'inline' if inline else 'attachment'}; filename=\"{ascii_name}\"; filename*=UTF-8''{urllib.parse.quote(name)}"
 
 
+def file_response(request: Request, cm, inline: bool, cache: str = "private, no-cache") -> StreamingResponse:
+    """Stream the (fd, stat, name) that context manager `cm` opens, honouring one Range; the fd closes
+    when the body ends. Shared by /v1/files/download and the share links (/v1/share/...)."""
+    fd, st, name = cm.__enter__()
+    try:
+        etag = f'"{st.st_size:x}-{st.st_mtime_ns:x}"'
+        rng = parse_range(request.headers.get("range"), st.st_size)
+        if_range = request.headers.get("if-range")
+        if rng is not None and if_range is not None and if_range.strip() != etag:
+            rng = None  # the file changed since the client's partial copy: send it whole
+        mime = guess_mime(name)
+        show_inline = inline and mime in INLINE_SAFE
+        headers = {
+            "Accept-Ranges": "bytes", "ETag": etag, "Cache-Control": cache,
+            "Content-Disposition": content_disposition(name, show_inline),
+            "X-Content-Type-Options": "nosniff", "Content-Security-Policy": "sandbox; default-src 'none'",
+        }
+        start, end, status = 0, st.st_size - 1, 200
+        if rng is not None:
+            start, end = rng
+            status = 206
+            headers["Content-Range"] = f"bytes {start}-{end}/{st.st_size}"
+        headers["Content-Length"] = str(max(0, end - start + 1))
+    except BaseException:
+        cm.__exit__(None, None, None)
+        raise
+
+    def body():
+        try:
+            pos, remaining = start, end - start + 1
+            while remaining > 0:
+                chunk = os.pread(fd, min(STREAM_CHUNK, remaining), pos)
+                if not chunk:
+                    break
+                pos += len(chunk)
+                remaining -= len(chunk)
+                yield chunk
+        finally:
+            cm.__exit__(None, None, None)
+
+    media = mime if show_inline else "application/octet-stream"
+    return StreamingResponse(body(), status_code=status, media_type=media, headers=headers)
+
+
 TusResumable = Annotated[Literal["1.0.0"], Header(description="The tus protocol version; anything else is 412.")]
 UPLOAD_METADATA_RE = (
     r"^[A-Za-z0-9_.-]{1,64}(?: [A-Za-z0-9+/]*={0,2})?(?:,[A-Za-z0-9_.-]{1,64}(?: [A-Za-z0-9+/]*={0,2})?)*$"
@@ -238,13 +288,29 @@ def http_date(dt: datetime | None) -> str:
 
 # ---- routes -------------------------------------------------------------------------------
 # Route order in the app and in /openapi.json (routers/__init__.py).
+# #1232: every person role reaches Files for their own data. The scope only opens the route: the handlers
+# (files/access.py) give a person their own Home, the household folder by role, and never another Home.
+# Owner-only routes (quota set, approve, deny) stay unregistered, so they ask for every scope.
+register_route_scope("GET,HEAD", r"/v1/files/(roots|list|stat|preview|download|trash|requests|grants)", ("files:use",))
+register_route_scope("GET,HEAD", r"/v1/files/requests/[^/]+", ("files:use",))
+register_route_scope("POST", r"/v1/files/(ops|grants|requests/[^/]+/cancel)", ("files:use",))
+# Keep filing owner-scoped until owner passkey approval works for Files requests.
+register_route_scope("POST", r"/v1/files/trash/empty", (ALL,))
+register_route_scope("DELETE", r"/v1/files/grants/[^/]+", ("files:use",))
+register_route_scope("OPTIONS,POST", r"/v1/files/uploads", ("files:use",))
+register_route_scope("GET,HEAD,PATCH,DELETE", r"/v1/files/uploads/[^/]+", ("files:use",))
+
 ORDER = 300
 
 
 def register(app: FastAPI, gw: Gateway) -> None:
     svc = FilesService(gw)
+    # shared with search/providers.py (its index and grants) and routers/downloads.py
+    # (one lock over every write into a space)
+    app.state.files_service = svc
     uploads = Uploads(svc)
     gw.requester_lookups.append(svc.requester)  # agent kill switch: an agent's frq_ cannot be approved
+    gw.approval_lookups.append(svc.approval_request)
     principal = gw.principal
     app.add_exception_handler(FilesError, ferrors.handle)
 
@@ -272,6 +338,11 @@ def register(app: FastAPI, gw: Gateway) -> None:
             svc.gw.audit.append("files.housekeeping.skipped", None, None, {"reason": exc.reason or exc.error})
 
     gw.on_startup(housekeeping)
+    # The sync index scanner and inotify watcher (files/watch.py): SMB and WebDAV writes reach the index.
+    watcher = IndexWatcher(svc)
+    gw.on_startup(watcher.start)
+    gw.on_shutdown(watcher.stop)
+    app.state.files_index_watcher = watcher
 
     # -- browse --
     @app.get("/v1/files/roots", operation_id="files.roots.list", tags=TAG, responses=errs(401, 503))
@@ -296,56 +367,25 @@ def register(app: FastAPI, gw: Gateway) -> None:
                                                          **errs(401, 403, 404, 409, 416, 422, 503)})
     def download(request: Request, root: RootQ, path: str = Query(max_length=4096),
                  inline: bool = False, p: Principal = Depends(principal)):
-        cm = svc.open_file(p, root, path)
-        fd, st, name = cm.__enter__()
-        try:
-            etag = f'"{st.st_size:x}-{st.st_mtime_ns:x}"'
-            rng = parse_range(request.headers.get("range"), st.st_size)
-            if_range = request.headers.get("if-range")
-            if rng is not None and if_range is not None and if_range.strip() != etag:
-                rng = None  # the file changed since the client's partial copy: send it whole
-            mime = guess_mime(name)
-            show_inline = inline and mime in INLINE_SAFE
-            headers = {
-                "Accept-Ranges": "bytes", "ETag": etag, "Cache-Control": "private, no-cache",
-                "Content-Disposition": content_disposition(name, show_inline),
-                "X-Content-Type-Options": "nosniff", "Content-Security-Policy": "sandbox; default-src 'none'",
-            }
-            start, end, status = 0, st.st_size - 1, 200
-            if rng is not None:
-                start, end = rng
-                status = 206
-                headers["Content-Range"] = f"bytes {start}-{end}/{st.st_size}"
-            headers["Content-Length"] = str(max(0, end - start + 1))
-        except BaseException:
-            cm.__exit__(None, None, None)
-            raise
-
-        def body():
-            try:
-                pos, remaining = start, end - start + 1
-                while remaining > 0:
-                    chunk = os.pread(fd, min(STREAM_CHUNK, remaining), pos)
-                    if not chunk:
-                        break
-                    pos += len(chunk)
-                    remaining -= len(chunk)
-                    yield chunk
-            finally:
-                cm.__exit__(None, None, None)
-
-        media = mime if show_inline else "application/octet-stream"
-        return StreamingResponse(body(), status_code=status, media_type=media, headers=headers)
+        return file_response(request, svc.open_file(p, root, path), inline)
 
     # -- data-plane writes --
-    @app.post("/v1/files/ops", operation_id="files.ops", tags=TAG, responses=errs(401, 403, 404, 409, 413, 422, 503))
+    @app.post("/v1/files/ops", operation_id="files.ops", tags=TAG,
+              responses={202: {"description": "Person's rename awaiting owner approval"},
+                         **errs(401, 403, 404, 409, 413, 422, 429, 503)})
     def ops(body: OpBody, p: Principal = Depends(principal)):
         if isinstance(body, MkdirOp):
             return svc.mkdir(p, body.root, body.path)
         if isinstance(body, MoveOp):
+            if p.kind == "person" and (body.to_root or body.root) == body.root:
+                source, destination = paths.split_path(body.path), paths.split_path(body.to_path)
+                if source and destination and source[:-1] == destination[:-1] and source != destination:
+                    return filed(svc.request_rename(p, body.root, body.path, destination[-1]))
             return svc.move(p, body.root, body.path, body.to_root, body.to_path)
         if isinstance(body, RenameOp):
-            return svc.rename(p, body.root, body.path, body.name)
+            if p.kind == "agent":
+                return svc.rename(p, body.root, body.path, body.name)
+            return filed(svc.request_rename(p, body.root, body.path, body.name))
         if isinstance(body, TrashOp):
             return svc.trash(p, body.root, body.path)
         return svc.restore_trash(p, body.trash_id, body.to_root, body.to_path)
@@ -455,6 +495,7 @@ def register(app: FastAPI, gw: Gateway) -> None:
 
     @app.patch("/v1/files/uploads/{upload_id}", operation_id="files.uploads.patch", tags=TAG, status_code=204,
                responses=errs(401, 404, 409, 412, 413, 415, 460, 503))
+    @reads_body
     async def tus_patch(request: Request, upload_id: str, tus_resumable: TusResumable,
                         upload_offset: Annotated[int, Header(ge=0)],
                         content_type: Annotated[str, Header(pattern=r"(?i)^application/offset\+octet-stream(?:\s*;.*)?$")],

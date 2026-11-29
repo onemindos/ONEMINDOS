@@ -3,7 +3,14 @@
 // sessions, people, API tokens, notifications, monitoring and the audit chain. Shapes mirror what
 // the gateway returns (core/onemind_core/routers/*); the OpenAPI file only names the request bodies.
 // Every method is one route. The dashboard calls nothing else.
+import type { components } from '@onemind/sdk';
 import type { Action } from './types';
+
+/** GET /v1/family/profiles/{id}: a person's private family controls (FAM-01), straight from the SDK types. */
+export type FamilyProfile = components['schemas']['FamilyProfile'];
+
+/** Default age rating a new child or teen starts with (FAM-01, founder decision 2026-11-21). Mirrors core ROLE_PRESETS. */
+export const AGE_PRESETS: Partial<Record<string, number>> = { child: 12, teen: 16 };
 
 export type PersonRole = 'owner' | 'adult' | 'teen' | 'child' | 'guest';
 
@@ -23,7 +30,7 @@ export interface LoginResult {
   session: { id: string; expires_at: string };
 }
 
-export interface Me {
+export interface Me extends Partial<Pick<components['schemas']['Me'], 'totp' | 'email' | 'email_verified' | 'setup_pending'>> {
   principal: PrincipalInfo;
   token: { id: string; scopes: string[]; expires_at: string | null; source: string } | null;
   session: { id: string; expires_at: string; auth_method: string; passkey_at: string | null } | null;
@@ -59,6 +66,8 @@ export interface WebAuthnOptions {
   publicKey: Record<string, unknown>;
 }
 
+export type PasskeyRegisterOptions = components['schemas']['PasskeyRegisterOptions'];
+
 export interface UserInfo {
   id: string;
   username: string | null;
@@ -71,9 +80,8 @@ export interface UserInfo {
   passkeys: number;
   totp: boolean;
 }
-export interface UserCreated extends UserInfo {
-  one_time: { enrolment_code: string; enrolment_url: string; expires_at: string };
-}
+export type AgentInfo = components['schemas']['AgentView'];
+export type UserCreated = components['schemas']['UserInvite'];
 
 export interface TokenInfo {
   id: string;
@@ -123,6 +131,12 @@ export interface ChannelInfo {
   secret: 'provided' | null;
   created_at: string;
   updated_at: string;
+}
+export interface ChannelTestResult {
+  delivered: boolean;
+  latency_ms: number;
+  error?: string | null;
+  receipt?: { status: number; provider_id: string | null };
 }
 export interface ChannelInput {
   kind: string;
@@ -193,21 +207,40 @@ export interface WiringApi {
   loginPasskey(credential: Record<string, unknown>): Promise<LoginResult>;
   /** First owner: `setupToken` is the install owner token or first-boot token, sent as the bearer. */
   setup(setupToken: string, body: { username: string; display_name: string; password: string }): Promise<LoginResult>;
+  setupStatus?(): Promise<components['schemas']['SetupStatus']>;
+  setupOptions?(): Promise<components['schemas']['BoxChallenge']>;
+  setupAtBox?(body: Omit<components['schemas']['SetupBody'], 'client'>): Promise<LoginResult>;
+  setupKit?(): Promise<components['schemas']['SetupKit']>;
+  finishSetup?(body: components['schemas']['SetupFinishBody']): Promise<void>;
+  recoveryOptions?(body: components['schemas']['RecoveryOptionsBody']): Promise<components['schemas']['BoxChallenge']>;
+  resetPasswordAtBox?(body: components['schemas']['RecoveryResetBody']): Promise<components['schemas']['RecoveryReset']>;
   enrol(body: { code: string; username?: string; password: string }): Promise<LoginResult>;
   // the signed-in person
   me(): Promise<Me>;
+  updateIdentityEmail?(email: string | null): Promise<void>;
+  emailOptions?(): Promise<components['schemas']['BoxChallenge']>;
+  verifyIdentityEmail?(body: components['schemas']['EmailCodeBody']): Promise<void>;
+  setupTotp?(): Promise<components['schemas']['TotpSetup']>;
+  confirmTotp?(body: components['schemas']['onemind_core__routers__identity__CodeBody']): Promise<void>;
+  disableTotp?(body: components['schemas']['PasswordOnlyBody']): Promise<void>;
+  changePassword?(body: components['schemas']['PasswordBody']): Promise<void>;
   logout(): Promise<void>;
   sessions(): Promise<SessionInfo[]>;
   revokeSession(id: string): Promise<void>;
   passkeys(): Promise<PasskeyInfo[]>;
-  passkeyRegisterOptions(): Promise<WebAuthnOptions>;
-  passkeyRegister(credential: Record<string, unknown>, label?: string): Promise<PasskeyInfo>;
+  passkeyRegisterOptions(): Promise<PasskeyRegisterOptions>;
+  passkeyRegister(credential: Record<string, unknown>, label?: string, boxCode?: string): Promise<PasskeyInfo>;
   deletePasskey(id: string): Promise<void>;
   // people and tokens
   users(): Promise<UserInfo[]>;
-  createUser(body: { display_name: string; role: PersonRole; username?: string }): Promise<UserCreated>;
+  /** GET /v1/agents: the agents the hub knows (owner only). */
+  agents(): Promise<AgentInfo[]>;
+  createUser(body: components['schemas']['UserCreateBody'] & { role: PersonRole }): Promise<UserCreated>;
+  reissueInvite?(userId: string): Promise<components['schemas']['Action']>;
+  claimInvite?(actionId: string): Promise<UserCreated>;
   updateUser(id: string, body: { display_name?: string; role?: PersonRole }): Promise<UserInfo>;
   disableUser(id: string): Promise<UserInfo>;
+  familyProfile(id: string): Promise<FamilyProfile>;
   tokens(): Promise<TokenInfo[]>;
   createToken(body: { name: string; principal?: 'self' | { kind: 'agent'; id: string }; expires_in_days?: number }): Promise<TokenCreated>;
   rotateToken(id: string, graceS?: number): Promise<TokenCreated>;
@@ -219,7 +252,7 @@ export interface WiringApi {
   channels(): Promise<ChannelInfo[]>;
   createChannel(body: ChannelInput): Promise<ChannelInfo>;
   deleteChannel(id: string): Promise<void>;
-  testChannel(id: string): Promise<{ ok?: boolean; error?: string | null }>;
+  testChannel(id: string): Promise<ChannelTestResult>;
   // monitoring
   monitoring(): Promise<MonitoringSummary>;
   alerts(state?: string): Promise<AlertInfo[]>;

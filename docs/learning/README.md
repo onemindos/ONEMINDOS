@@ -46,6 +46,17 @@ Short answers to founder questions, saved so they are not lost in chat. Folder: 
 | 04 | [Before the big build: code check, process fixes, seeing the OS, open decisions](founder/04-before-the-big-build.md) |
 | 05 | [Decision briefs, week of 2026-11-16: Z-41, signing keys, hardware, scoring rules, bootc Pi test, VMs/terminal/Tor](founder/05-decision-briefs-nov-2026.md) |
 | 06 | [The test lab, machine by machine: R530 + Proxmox, which box tests what, what to sell](founder/06-test-lab-hardware.md) |
+| 07 | [Kanidm and single sign-on: what it is, is it the right pick, and F-34](founder/07-kanidm-and-single-sign-on.md) |
+| 08 | [How the OneMind image works, and how open it should be](founder/08-how-the-onemind-image-works.html) (web page with diagrams: the disk, boot, read-only root, A/B updates, what ships, firmware and openness; facts checked 2026-11-21; open it in a browser) |
+| 09 | [Why our own OS: distro vs image, bootc, Buildroot, Rugix vs RAUC, k3s, phones, desktop, the gateway](founder/09-why-our-own-os.md) |
+| 10 | [Real paths for C2 and physical AI: go-box, site ops, fabric, greenhouse, vision AI, drones, robots](founder/10-c2-and-physical-ai-paths.md) |
+| 11 | [JADC2 and OneMind: sense, make sense, act; the data fabric; what to adopt and where we differ](founder/11-jadc2-and-onemind.md) |
+| 12 | [Clock, Secure Boot, disk and admin tools, and the `onemind` CLI](founder/12-clock-secure-boot-tools-and-the-cli.md) (Step 2 of the stable-and-live sprint, 2026-11-25) |
+| 13 | [The key ceremony, explained for a first-time OS builder](founder/13-the-key-ceremony-explained.md) (what the root keys do, why the owner holds them, YubiKeys vs USB sticks, is it required; 2026-11-25) |
+| 14 | [OneMind's own apps](founder/14-onemind-internal-apps.html) (web page: every built-in, built and planned app by state; built-in vs Market vs custom apps; how AI agents reach them; what to build next; 2026-11-26; open it in a browser) |
+| 15 | [One app on every device, own vs borrow, and the 3D map](founder/15-one-app-own-vs-borrow-and-3d-maps.md) (issues #1234, #1235; three shells + server-driven screens #641/#642 instead of an app per feature; own the experience, borrow the engine; MapLibre 2D, Cesium outdoor 3D, three.js indoor; 2026-11-26) |
+
+Also from founder questions: [First Android build: the app live on a real phone, why the nightly APK crashed and how to build, install and connect it](android-first-build.md) (2026-11-26).
 
 Also from founder questions: [umbrelOS screens and OneMind: what we have, what is built, what is missing](umbrelos-screen-gaps.md) (2026-11-20).
 

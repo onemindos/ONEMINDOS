@@ -1,19 +1,22 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { NavigatorScreenParams } from '@react-navigation/native';
 
-/** Phone navigation per docs/design/IA.md §1 and §3: four primary tabs plus More. */
+/** Atlas phone tabs: Home, Map (#656), Approvals, Apps, Me. */
 export type TabParams = {
   Home: undefined;
+  Map: undefined;
+  Approvals: { id?: string; reviewKey?: number } | undefined;
   Apps: undefined;
-  Approvals: undefined;
-  Activity: undefined;
-  More: undefined;
+  Me: undefined;
 };
 
 export type RootParams = {
   Tabs: NavigatorScreenParams<TabParams> | undefined;
+  Activity: undefined;
   AppDetail: { id: string };
+  Tips: { id?: string } | undefined;
   Settings: undefined;
+  Permissions: undefined;
   PhotoBackup: undefined;
   PhotoAlbums: undefined;
   /** Under More (IA §3); pushes open it directly. */

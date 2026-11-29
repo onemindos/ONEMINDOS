@@ -2,7 +2,8 @@
 import { describe, expect, it } from "vitest";
 import {
   AmbiguousResultError, ExpiredError, NetworkError, NotFoundError, OneMind, OneMindError, normalizeHubUrl,
-  UnexpectedResponseError, type OneMindEvent,
+  needsUpdate, PROTOCOL_HEADER, PROTOCOL_MAX_HEADER, PROTOCOL_MIN_HEADER, PROTOCOL_VERSION, protocolRange,
+  UnexpectedResponseError, UpgradeRequiredError, type OneMindEvent,
 } from "../src/index.js";
 
 const TOKEN = "test-token-0123456789abcdef";
@@ -229,5 +230,173 @@ describe("me.home (UMB-P07)", () => {
     const { om, calls } = client(() => json(412, { error: "stale_precondition", message: "Home changed elsewhere", reason: "etag_mismatch" }));
     await expect(om.me.home.save(home as never, '"old"')).rejects.toBeInstanceOf(OneMindError);
     expect(calls).toHaveLength(1);
+  });
+});
+
+describe("notifications.preferences (#841)", () => {
+  const doc = { quiet_hours: null, routes: [], digest: { enabled: false, at: "08:00" } };
+
+  it("reads the document with its ETag and saves with If-Match", async () => {
+    const { om, calls } = client((_url, init) => init.method === "PUT" ? json(200, doc, { etag: '"b"' }) : json(200, doc, { etag: '"a"' }));
+    const got = await om.notifications.preferences.get();
+    expect(got.etag).toBe('"a"');
+    const saved = await om.notifications.preferences.save(got.prefs, got.etag);
+    expect(saved.etag).toBe('"b"');
+    expect(calls[1]!.url).toBe("http://localhost:8080/v1/notifications/preferences");
+    expect((calls[1]!.init.headers as Record<string, string>)["If-Match"]).toBe('"a"');
+  });
+
+  it("a stale ETag is a typed error and is not retried", async () => {
+    const { om, calls } = client(() => json(409, { error: "conflict", message: "preferences changed since you read them (ETag mismatch)" }));
+    await expect(om.notifications.preferences.save(doc, '"old"')).rejects.toBeInstanceOf(OneMindError);
+    expect(calls).toHaveLength(1);
+  });
+});
+
+describe("network.view", () => {
+  it("reads GET /v1/network", async () => {
+    const view = { available: true, interfaces: [], gateways: [], dns: ["192.0.2.53"], ports: [], dropped: 0 };
+    const { om, calls } = client(() => json(200, view));
+    expect((await om.network.view()).dns).toEqual(["192.0.2.53"]);
+    expect(calls[0]!.url).toBe("http://localhost:8080/v1/network");
+    expect(calls[0]!.init.method).toBe("GET");
+  });
+  it("reads GET /v1/network/firewall", async () => {
+    const view = { available: true, exposure: "lan_and_mesh_only", open_to_anywhere: [], rules: [], chains: [], sets: [], other_tables: [], editable: false, dropped: 0 };
+    const { om, calls } = client(() => json(200, view));
+    expect((await om.network.firewall()).exposure).toBe("lan_and_mesh_only");
+    expect(calls[0]!.url).toBe("http://localhost:8080/v1/network/firewall");
+    expect(calls[0]!.init.method).toBe("GET");
+  });
+  it("asks to open a port, confirms it and removes it (P-09 part 2)", async () => {
+    const { om, calls } = client((_url, init) => json(init.method === "DELETE" ? 200 : 202, { id: "act-1", state: "awaiting_approval", removed: true }));
+    expect((await om.network.allow({ proto: "tcp", port: 8123, scope: "lan" })).id).toBe("act-1");
+    expect(calls[0]!.url).toBe("http://localhost:8080/v1/network/firewall/allow");
+    expect(calls[0]!.init.method).toBe("POST");
+    expect(JSON.parse(String(calls[0]!.init.body))).toEqual({ proto: "tcp", port: 8123, scope: "lan" });
+    await om.network.confirmAllow("act 1");
+    expect(calls[1]!.url).toBe("http://localhost:8080/v1/network/firewall/allow/act%201/confirm");
+    expect(calls[1]!.init.method).toBe("POST");
+    await om.network.removeAllow("act-1");
+    expect(calls[2]!.url).toBe("http://localhost:8080/v1/network/firewall/allow/act-1");
+    expect(calls[2]!.init.method).toBe("DELETE");
+  });
+});
+
+describe("protocol generation (sdk/contracts/protocol-versions.md)", () => {
+  it("declares its generation on every request", async () => {
+    const { om, calls } = client(() => json(200, { name: "x", version: "0", hub_node_id: null }));
+    await om.instance.get();
+    expect((calls[0]!.init.headers as Record<string, string>)[PROTOCOL_HEADER]).toBe(String(PROTOCOL_VERSION));
+  });
+
+  it("turns upgrade_required into UpgradeRequiredError without retrying", async () => {
+    const body = { error: "upgrade_required", reason: "protocol_too_old", message: "Update the app." };
+    const { om, calls } = client(() => json(400, body, { [PROTOCOL_MIN_HEADER]: "9", [PROTOCOL_MAX_HEADER]: "9" }));
+    const err = await om.instance.get().catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(UpgradeRequiredError);
+    expect((err as UpgradeRequiredError).reason).toBe("protocol_too_old");
+    expect(calls).toHaveLength(1);
+  });
+
+  it("reads the hub's range from any answer", () => {
+    const h = (min?: string, max?: string) => new Headers({ ...(min ? { [PROTOCOL_MIN_HEADER]: min } : {}), ...(max ? { [PROTOCOL_MAX_HEADER]: max } : {}) });
+    expect(protocolRange(h("1", "2"))).toEqual({ min: 1, max: 2 });
+    expect(protocolRange(h())).toBeUndefined(); // a hub from before the headers: nothing to say
+    expect(protocolRange(h("3", "2"))).toBeUndefined();
+    expect(needsUpdate(h(String(PROTOCOL_VERSION + 1), String(PROTOCOL_VERSION + 1)))).toBe(true);
+    expect(needsUpdate(h("1", String(PROTOCOL_VERSION)))).toBe(false);
+  });
+
+  it("speaks a generation the committed OpenAPI contract serves", async () => {
+    // node:fs without Node types (tsconfig "types": []), as gateway-ca.test.ts does.
+    const fs: any = await import(/* @vite-ignore */ "node:" + "fs");
+    const spec = JSON.parse(fs.readFileSync(new URL("../../openapi/onemind-v1.json", import.meta.url), "utf8"));
+    const proto = spec.info["x-onemind-protocol"];
+    expect(proto.header).toBe(PROTOCOL_HEADER);
+    expect(PROTOCOL_VERSION).toBeLessThanOrEqual(proto.current);
+    expect(PROTOCOL_VERSION).toBeGreaterThanOrEqual(proto.current - 1);
+  });
+});
+
+describe("agentBrowser", () => {
+  it("reads sites and sessions, and a site request is a keyed POST that only files an action", async () => {
+    const { om, calls } = client((url, init) => {
+      if (init.method === "POST") return json(201, action("awaiting_approval"));
+      if (url.endsWith("/sites/s%2F1")) return json(200, { removed: true, id: "s/1" });
+      return json(200, []);
+    });
+    expect(await om.agentBrowser.sites()).toEqual([]);
+    expect(await om.agentBrowser.sessions()).toEqual([]);
+    const a = await om.agentBrowser.requestSite({ entry: "example.org", agent: "hermes" }, "key-1");
+    expect(a.state).toBe("awaiting_approval");
+    expect(await om.agentBrowser.removeSite("s/1")).toEqual({ removed: true, id: "s/1" });
+    const post = calls.find((c) => c.init.method === "POST")!;
+    expect(post.url).toBe("http://localhost:8080/v1/agent-browser/sites");
+    expect((post.init.headers as Record<string, string>)["Idempotency-Key"]).toBe("key-1");
+    expect(JSON.parse(String(post.init.body))).toEqual({ entry: "example.org", agent: "hermes" });
+  });
+
+  it("keys a site request even when the caller gives no key", async () => {
+    const { om, calls } = client(() => json(201, action("awaiting_approval")));
+    await om.agentBrowser.requestSite({ entry: "example.org", agent: "hermes" });
+    const key = (calls[0]!.init.headers as Record<string, string>)["Idempotency-Key"];
+    expect(key).toMatch(/^[0-9a-f-]{36}$/);
+  });
+});
+
+describe("maps and subjects", () => {
+  it("reads packs, sites and subjects; a pack removal is a keyed action request, never an approval", async () => {
+    const { om, calls } = client((url, init) => {
+      if (url.endsWith("/v1/instance")) return json(200, { name: "b", version: "0.1.0", hub_node_id: "n" });
+      if (init.method === "POST") return json(201, action("awaiting_approval"));
+      return json(200, url.includes("/check") ? { ok: true, reason: "r" } : []);
+    });
+    await om.maps.packs();
+    await om.maps.sites();
+    await om.subjects.tree();
+    expect((await om.subjects.check("om.sensor.x", "app", "a1")).ok).toBe(true);
+    const a = await om.maps.requestPackRemoval("eu-west", "key-7");
+    expect(a.state).toBe("awaiting_approval");
+    const urls = calls.map((c) => c.url.replace("http://localhost:8080", ""));
+    expect(urls).toContain("/v1/subjects/check?subject=om.sensor.x&publisher=app&owner_id=a1");
+    const post = calls.find((c) => c.init.method === "POST")!;
+    expect(JSON.parse(String(post.init.body))).toMatchObject({ type: "map.pack.remove", params: { pack_id: "eu-west" }, idempotency_key: "key-7" });
+    expect(urls.some((u) => u.includes("/approve"))).toBe(false);
+  });
+});
+
+describe("domains hosts and tips.whatsNew", () => {
+  it("sends the typed confirmation, escapes names, and refuses redirects for what's new", async () => {
+    const { om, calls } = client((url, init) => {
+      if (url.endsWith("/whats-new")) return json(200, { os_version: "0.1.2", entries: [] });
+      if (init.method === "DELETE") return new Response(null, { status: 204 });
+      return json(200, { hostname: "ntfy.example.org", app_id: "ntfy", state: "approved" });
+    });
+    await om.domains.requestHost("example.org", "ntfy");
+    await om.domains.approveHost("ntfy.example.org", "ntfy.example.org");
+    await om.domains.removeHost("ntfy.example.org");
+    expect((await om.tips.whatsNew()).os_version).toBe("0.1.2");
+    expect(calls.map((c) => `${c.init.method} ${c.url.replace("http://localhost:8080", "")}`)).toEqual([
+      "POST /v1/domains/example.org/hosts",
+      "POST /v1/domains/hosts/ntfy.example.org/approve",
+      "DELETE /v1/domains/hosts/ntfy.example.org",
+      "GET /v1/tips/whats-new",
+    ]);
+    expect(JSON.parse(String(calls[1]!.init.body))).toEqual({ confirm: "ntfy.example.org" });
+    expect(calls[3]!.init.redirect).toBe("error");
+  });
+});
+
+describe("call with DELETE (P-06)", () => {
+  it("sends the verb and the token, never retries a DELETE, and returns the filed action", async () => {
+    const { om, calls } = client(() => json(202, { id: "a9", type: "ssh.key.remove", state: "awaiting_approval" }));
+    const got = await om.call<{ id: string }>({ method: "DELETE", path: "/v1/ssh/keys/abc-_def" });
+    expect(got.id).toBe("a9");
+    expect(calls[0]!.init.method).toBe("DELETE");
+    expect(calls[0]!.url).toBe("http://localhost:8080/v1/ssh/keys/abc-_def");
+    const { om: down, calls: n } = client(() => json(503, { error: "unavailable", message: "later" }));
+    await expect(down.call({ method: "DELETE", path: "/v1/ssh/keys/x" })).rejects.toBeInstanceOf(OneMindError);
+    expect(n).toHaveLength(1);
   });
 });

@@ -12,7 +12,7 @@ import type { AuditRecord } from './api/wiring';
 import { agentRecords, agentSummaries } from './data/audit';
 import { AGENTS_WINDOW_NOTE } from './pages/Agents';
 import { abilitiesFromMe } from './session';
-import { meRetryDelay, roleOf, showsNav, viewFor } from './shell/roles';
+import { decideState, meRetryDelay, roleOf, showsNav, viewFor } from './shell/roles';
 import { paletteShows } from './shell/Shell';
 import { renderApp, screensNav, seriousViolations } from './test/helpers';
 
@@ -24,6 +24,15 @@ async function mainNav() {
   return screensNav(userEvent.setup(), T.timeout);
 }
 
+describe('decideState: one rule for who is offered Approve and Deny', () => {
+  it.each(['adult', 'teen', 'child', 'guest'])('%s is never offered it, whatever the hub says', (role) => {
+    for (const hub of ['yes', 'no', 'unknown'] as const) expect(decideState(role, hub)).toBe('no');
+  });
+  it.each(['owner', 'agent', null, undefined])('%s keeps the hub answer', (role) => {
+    for (const hub of ['yes', 'no', 'unknown'] as const) expect(decideState(role, hub)).toBe(hub);
+  });
+});
+
 describe('role → view', () => {
   it('owner and adult are Pro; guest, child, teen and agent are Simple; unknown stays unknown', () => {
     expect(viewFor('owner')).toBe('pro');
@@ -32,6 +41,23 @@ describe('role → view', () => {
     expect(viewFor(undefined)).toBe('unknown');
     expect(showsNav('control-hub', 'unknown')).toBe(false);
     expect(showsNav('home', 'simple')).toBe(true);
+  });
+
+  it('Files and Photos are in the nav of every person role, simple or pro (#1232)', () => {
+    for (const r of ['owner', 'adult', 'teen', 'child', 'guest']) {
+      for (const id of ['files', 'photos']) expect(showsNav(id, viewFor(r), r), `${r} ${id}`).toBe(true);
+    }
+  });
+
+  it('the Network screen is for owners only: an adult is Pro but gets no nav entry or palette command', () => {
+    expect(showsNav('network', 'pro', 'owner')).toBe(true);
+    expect(showsNav('network', 'pro', 'adult')).toBe(false);
+    expect(showsNav('network', 'pro', undefined)).toBe(false);
+    expect(showsNav('network', 'simple', 'owner')).toBe(false);
+    expect(showsNav('storage', 'pro', 'adult')).toBe(true);
+    const go = { id: 'go:network', href: '#/network' } as Parameters<typeof paletteShows>[0];
+    expect(paletteShows(go, 'pro', 'owner')).toBe(true);
+    expect(paletteShows(go, 'pro', 'adult')).toBe(false);
   });
 
   it('reads the role from GET /v1/me when the session does not carry it', () => {
@@ -150,12 +176,15 @@ describe('Role-shaped UI (UX-01)', () => {
     for (const b of install) expect(b).toBeDisabled();
     expect(screen.queryByRole('link', { name: 'Sources' })).not.toBeInTheDocument();
     expect(screen.queryByRole('link', { name: 'Import Compose' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Add a source' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Compose file' })).not.toBeInTheDocument();
   });
 
-  it('an owner sees the Sources and Compose tabs', async () => {
+  it('an owner sees the Sources and Compose entries in the Market sidebar', async () => {
     renderApp({ token: 'owner-demo', route: '/market' });
-    expect(await screen.findByRole('link', { name: 'Sources' }, T)).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'Import Compose' })).toBeInTheDocument();
+    const nav = await screen.findByRole('navigation', { name: 'Market' }, T);
+    expect(await within(nav).findByRole('link', { name: 'Add a source' }, T)).toHaveAttribute('href', '/sources');
+    expect(within(nav).getByRole('link', { name: 'Compose file' })).toHaveAttribute('href', '/compose');
   });
 
   it('a child is told Machines is not for their role', async () => {

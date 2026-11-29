@@ -19,10 +19,10 @@ unscanned runs"), and the §12 routes as they ship. Epic **E2E-GOLDEN** in
 | Step | How | Proves |
 |---|---|---|
 | 1. A real hub | [`harness/run.sh`](harness/run.sh): fresh Debian 13 VM, `deploy/install.sh --role hub` | the installer works from scratch (k3s, NATS, onemindd, gateway, dashboard) |
-| 2. Owner flow | [`specs/01-owner-golden-path.spec.ts`](specs/01-owner-golden-path.spec.ts), Chromium | sign in (and a wrong token refused), hub node **Online**, Market trust facts, an unscanned app's Install disabled with the reason, Install → Approvals → Approve → **succeeded** → Installed, Remove → Approve → **succeeded** |
-| 3. Agent flow | [`specs/02-agent-mcp.spec.ts`](specs/02-agent-mcp.spec.ts), official MCP TypeScript client (`@modelcontextprotocol/sdk`, MIT) over Streamable HTTP | the agent lists tools (no approve/deny tool), reads nodes and apps, `request_action` → `awaiting_approval`; its own approve is `403`; a person token on `/mcp` is `403`; the owner sees "AI agent e2e-agent" on the card and approves; the agent's removal is approved the same way |
-| 4. Audit | [`specs/03-audit.spec.ts`](specs/03-audit.spec.ts) + [`lib/audit.ts`](lib/audit.ts) | the hub's whole `audit.jsonl` re-hashes (a second, TypeScript implementation of `core/onemind_core/audit.py`); every action of this run names the right requester, an owner approver and `action.succeeded`; the agent's refused approve is audited |
-| 5. Contract check | `deploy/verify/verify.sh` on the hub, after the suite | the scripted §3/§11 checks (45 items) and the full audit file again |
+| 2. Contract check | `deploy/verify/verify.sh` on the unclaimed hub | the scripted §3/§11 checks (45 items), using the install token, and the full audit file |
+| 3. Owner flow | [`specs/01-owner-golden-path.spec.ts`](specs/01-owner-golden-path.spec.ts), Chromium | sign in (and a wrong token refused), hub node **Online**, Market trust facts, an unscanned app's Install disabled with the reason, Install → Approvals → Approve → **succeeded** → Installed, Remove → Approve → **succeeded** |
+| 4. Agent flow | [`specs/02-agent-mcp.spec.ts`](specs/02-agent-mcp.spec.ts), official MCP TypeScript client (`@modelcontextprotocol/sdk`, MIT) over Streamable HTTP | the agent lists tools (no approve/deny tool), reads nodes and apps, `request_action` → `awaiting_approval`; its own approve is `403`; a person token on `/mcp` is `403`; the owner sees "AI agent e2e-agent" on the card and approves; the agent's removal is approved the same way |
+| 5. Audit | [`specs/03-audit.spec.ts`](specs/03-audit.spec.ts) + [`lib/audit.ts`](lib/audit.ts) | the hub's whole `audit.jsonl` re-hashes (a second, TypeScript implementation of `core/onemind_core/audit.py`); every action of this run names the right requester, an owner approver and `action.succeeded`; the agent's refused approve is audited |
 | 6. Not merged yet | [`specs/04-landing-streams.spec.ts`](specs/04-landing-streams.spec.ts) | skipped with the reason; see below |
 
 Unit tests for the audit verifier (no hub, no browser) are the `unit` project:
@@ -38,7 +38,7 @@ owning stream then deepens the step.
 |---|---|---|
 | Open the installed app through the box app proxy | CORE-NET-P1 (networking stream: mesh proxy) | `features` has `app-proxy` |
 | `GET /v1/me` names owner and agent | DEV-API-5, CORE-SEC-2 (identity) | `/v1/me` |
-| Passkey registration options | CORE-SEC-2 (passkeys, F-2), CORE-SEC-10 (household accounts) | `/v1/auth/passkeys/register/options` |
+| First-owner setup, recovery-kit confirmation and passkey registration options | CORE-SEC-2 (passkeys, F-2), CORE-SEC-10 (household accounts), D-034 | `/v1/auth/setup`, `/v1/auth/passkeys/register/options` |
 | Box CA published for pairing | CORE-SEC-1 (HTTPS, F-1) | `/v1/tls` |
 | Events stream (SSE) | DEV-API-8 | `/v1/events` |
 | Alerts | CORE-NOTIFY-1 | `/v1/alerts` |
@@ -68,7 +68,8 @@ sha512 in [`os/versions.lock.yaml`](../../os/versions.lock.yaml) `e2e_vm`, a clo
 fresh ssh key, user-mode network with `127.0.0.1` port forwards, KVM when `/dev/kvm` is usable). Copy
 the working tree in. Run `install.sh --role hub`. Keep the owner token it prints once. Add an agent
 principal `e2e-agent` the way an owner adds one by hand (a `sha256:` line in `/etc/onemind/tokens.yaml`).
-Give the test app a scan record (below). Run Playwright from the host, then `verify.sh` on the hub.
+Give the test app a scan record (below). Run `verify.sh` on the unclaimed hub, then Playwright from the host.
+First-owner setup changes the gateway's approval requirements, so run the full golden path on a fresh hub.
 Save the evidence and delete the VM.
 
 **The scan record is a stand-in.** The hub refuses to install an app without a passing scan from
@@ -89,6 +90,30 @@ step titles. Traces record every Authorization header, so CI does not keep them 
 `install.log`, `verify.txt`, `playwright-report/` (HTML), `test-results/` (a screenshot and a video
 per browser test; a trace on failure, locally only), `junit.xml`, `audit.jsonl`, `journal.txt` (gateway, onemindd,
 NATS), `k8s.txt`.
+
+## Spatial: WebXR without a headset (issue #813)
+
+> **In plain words.** A WebXR page needs a headset to enter VR or AR. IWER (Meta's Immersive Web
+> Emulation Runtime, MIT, npm `iwer` pinned in `package.json`) is a pretend headset inside a normal
+> browser: it replaces the browser's WebXR API before the page loads, reports itself as a Quest Pro
+> or a Quest 3, and lets a test move the controllers, pull a trigger, switch to hand tracking and
+> pinch. It copies the API, not the speed, so these tests check what the page shows and what it drew,
+> never frames per second.
+
+| File | Needs | Proves |
+|---|---|---|
+| [`lib/xr.ts`](lib/xr.ts) | | the helper any dashboard spec can reuse: `emulateHeadset(page, 'metaQuestPro')` before `page.goto`, then `headsetSession`, `scriptControllersAndHands`, `exitFromHeadset`, and `rendererInfo` (draw calls on every WebGL context, in the shape of three.js `renderer.info.render`: calls, triangles, points, lines) |
+| [`spatial/emulator.spec.ts`](spatial/emulator.spec.ts) | Chromium only | the helper on a blank secure page: both profiles offer immersive-vr and immersive-ar, the right controller profiles, hand joints only with `hand-tracking`, selects from trigger and pinch, draw counts, exit |
+| [`spatial/diagnostics.spec.ts`](spatial/diagnostics.spec.ts) | a hub (`E2E_HUB_URL`, skipped without) | per profile: Settings › About says "Ready for VR and AR" and links to `/spatial/diagnostics`; each mode enters, draws the 100, 500 and 2,000 marker loads and exits on its own; each mode again with scripted controllers and hands (nothing on the page changes) and an exit from the headset mid-run, reported as interrupted; the page sends no write request in any of them |
+
+Run it: `cd tests/e2e && npm ci && npx playwright install chromium && npx playwright test spatial`
+(the hub specs skip without a hub). On a real hub: `E2E_PW_PROJECTS=spatial tests/e2e/harness/run.sh
+--backend qemu --no-verify` (`E2E_PW_PROJECTS` picks the Playwright projects; the default stays
+`unit golden`). CI: [`.github/workflows/xr-emulator.yml`](../../.github/workflows/xr-emulator.yml), on
+pull requests that touch the spatial screens or this suite, and nightly.
+
+The emulator proves behaviour, not the device: a real Quest Pro still runs the #803 kit by hand and
+its JSON report is attached to the pull request (label `needs:device-proof`).
 
 ## CI
 [`.github/workflows/e2e.yml`](../../.github/workflows/e2e.yml): on pull requests that touch `core/`,

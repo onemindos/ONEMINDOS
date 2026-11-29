@@ -16,7 +16,7 @@ from conftest import ADULT, AGENT, GUEST, OWNER
 from onemind_core.app import create_app
 from onemind_core.identity.scopes import required_scopes
 from onemind_core.machines.capability import MIN_MEMORY_MB, refusals
-from test_identity import csrf, enrol, id_settings, setup_owner
+from test_identity import LOCAL_PEER, csrf, enrol, id_settings, setup_owner
 
 PC = {"node_id": "pc0123456789", "hostname": "beelink", "role": "hub", "board": "x86_64-efi", "arch": "amd64",
       "mem_total_mb": 15_800, "kvm": True, "k3s": {"present": True, "role": "server", "ready": True}}
@@ -113,11 +113,12 @@ def test_enable_is_refused_on_an_8gb_box_and_with_no_node_reporting(box):
     assert "8 GB" in r.json()["message"]
 
 
-def test_enable_on_an_eligible_box_says_the_extension_is_not_there_yet(box):
+def test_enable_on_an_eligible_box_files_a_request_and_installs_nothing(box):
     box.report()
     r = box.post("/v1/machines/enable", headers=OWNER)
-    assert r.status_code == 409 and r.json()["reason"] == "extension_unavailable"
-    assert box.get("/v1/machines/capabilities", headers=OWNER).json()["enabled"] is False  # nothing was switched on
+    assert r.status_code == 202 and r.json()["type"] == "machines.enable" and r.json()["state"] == "awaiting_approval"
+    caps = box.get("/v1/machines/capabilities", headers=OWNER).json()
+    assert caps["enabled"] is False  # nothing is switched on before an owner approves
 
 
 @pytest.mark.parametrize("who", [AGENT, ADULT, GUEST])
@@ -141,7 +142,7 @@ def test_the_routes_have_their_own_scope_rows(box):
 
 def test_household_accounts_read_the_capabilities_and_only_the_owner_enables(settings, clock, executor):
     s = id_settings(settings)
-    with TestClient(create_app(s, clock=clock, executor=executor)) as hc:
+    with TestClient(create_app(s, clock=clock, executor=executor), client=LOCAL_PEER) as hc:
         setup_owner(hc)
         adult, guest = enrol(hc, "adult", "ana"), enrol(hc, "guest", "gus")
         for who in (adult, guest):  # nodes:read: the same facts as /v1/nodes
@@ -153,7 +154,7 @@ def test_household_accounts_read_the_capabilities_and_only_the_owner_enables(set
 
 
 def test_a_narrow_owner_token_reads_but_cannot_enable(settings, clock, executor):
-    with TestClient(create_app(id_settings(settings), clock=clock, executor=executor)) as hc:
+    with TestClient(create_app(id_settings(settings), clock=clock, executor=executor), client=LOCAL_PEER) as hc:
         setup_owner(hc)
         pat = hc.post("/v1/tokens", headers=csrf(hc), json={"name": "n", "scopes": ["nodes:read"]}).json()["one_time"]["token"]
         bearer = {"Authorization": f"Bearer {pat}"}

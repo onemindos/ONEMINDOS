@@ -3,12 +3,14 @@
 // their schedules and what they did last. Creating, enabling and pausing are approvals-bound or
 // owner actions and come in a follow-up; this page cannot change a rule. (#141, UMB-P04.)
 import { useMemo } from 'react';
+import { Link } from 'react-router';
 import { OneMind, OneMindError } from '@onemind/sdk';
 import { Button, Card, PageHeader, StatusPill } from '@onemind/ui';
 import { ApiError } from '../api/types';
 import { usePoll } from '../lib/hooks';
 import { useSignedIn } from '../session';
 import { Load } from './parts';
+import { Windows } from './automation/Windows';
 
 type Rec = Record<string, unknown>;
 function record(value: unknown): Rec {
@@ -53,13 +55,13 @@ function LiveAutomation({ token }: { token: string }) {
   };
   const ruleName = (id: unknown) => text(rules.data?.find((r) => r.id === id)?.name, text(id));
   return <div className="dash-stack">
-    <PageHeader title="Automation" lede="Rules your hub runs on a schedule or when something happens. This page only reads; it cannot create, change or pause a rule." />
+    <PageHeader title="Automation" lede="Rules your hub runs on a schedule or when something happens. This page only reads rules; it cannot create, change or pause one. Maintenance windows below can be edited by an owner." />
     <Button onClick={() => all.forEach((r) => void r.reload())}>Refresh automation</Button>
     {all.some((r) => r.error && r.data !== undefined) && <p role="status">Could not refresh. Showing previously fetched automation data; refresh to check again.</p>}
     <Load res={state} what="Loading automation state">{(s) => <Card as="article" title="Kill switch" aside={<StatusPill tone={s.paused === true ? 'warn' : 'ok'} label={s.paused === true ? 'Paused' : 'Running'} />}>
       {s.paused === true
         ? <p>All automation is paused. Rules do not fire until the owner resumes them.{typeof s.reason === 'string' && s.reason ? ` Reason: ${s.reason}` : ''}</p>
-        : <p>Automation is running. Anything a rule files still needs approval unless you set a standing approval.</p>}
+        : <p>Automation is running. Anything a rule files still needs approval unless you set a <Link to="/settings/standing-approvals">standing approval</Link>.</p>}
     </Card>}</Load>
     <Load res={rules} what="Loading automation rules">{(items) => <Card title="Rules">
       {items.length === 0 ? <p>No automation rules yet.</p> : <ul>{items.map((r, i) => <li key={typeof r.id === 'string' ? r.id : i}>
@@ -78,5 +80,6 @@ function LiveAutomation({ token }: { token: string }) {
         {ruleName(r.rule_id)} · {text(r.fired_at)} · {text(r.outcome)}{typeof r.detail === 'string' && r.detail ? ` (${r.detail})` : ''}
       </li>)}</ul>}
     </Card>}</Load>
+    <Windows />
   </div>;
 }

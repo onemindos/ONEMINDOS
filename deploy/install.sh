@@ -144,6 +144,7 @@ uninstall() {
   if [ "$DRY_RUN" = 1 ]; then
     step "Uninstall"
     plan "systemctl disable --now onemind-gateway-token.timer onemind-gateway onemind-rescue onemindd onemind-images onemind-nats; remove their unit files"
+    plan "stop and remove the Offline Maps rebind timer, service and helper"
     plan "rm $BIN/onemindd $BIN/onemind $BIN/nats-server"
     plan "run k3s-uninstall.sh / k3s-agent-uninstall.sh if present (k3s and its data)"
     plan "rm /etc/apt/apt.conf.d/52onemind-security-only /etc/needrestart/conf.d/50-onemind.conf"
@@ -152,6 +153,9 @@ uninstall() {
     return 0
   fi
   log "stopping and removing OneMind services"
+  systemctl disable --now onemind-offline-maps-rebind.timer 2>/dev/null || true
+  systemctl stop onemind-offline-maps-rebind.service 2>/dev/null || true
+  rm -f /etc/systemd/system/onemind-offline-maps-rebind.{service,timer} /usr/lib/onemind/offline_maps_rebind.py
   systemctl disable --now onemind-gateway-token.timer 2>/dev/null || true
   rm -f /etc/systemd/system/onemind-gateway-token.timer
   # The Tailscale client goes only if OneMind installed it (tailscale_install's marker).
@@ -402,6 +406,8 @@ memory_cgroup_check() {
 # ------------------------------------------------------------------------------------------
 # avahi + libnss-mdns: NAME.local and <app>.NAME.local (NETWORKING.md §9.1); sqlite3: Headscale backups.
 APT_PKGS="ca-certificates curl tar gzip iproute2 unattended-upgrades needrestart apt-listchanges avahi-daemon avahi-utils libnss-mdns sqlite3 nftables"
+# Node-only installs have no gateway venv. The system Python signs the local NATS NKey challenge.
+if [ "$ROLE" = node ]; then APT_PKGS="$APT_PKGS python3-cryptography"; fi
 apt_security_conf() {
   if [ "${ID:-}" = ubuntu ]; then
     cat <<'EOF'
@@ -437,7 +443,7 @@ apt_setup() {
     plan "debconf: unattended-upgrades/enable_auto_updates=true; dpkg-reconfigure unattended-upgrades"
     apt_security_conf | show_file /etc/apt/apt.conf.d/52onemind-security-only 0644
     needrestart_conf | show_file /etc/needrestart/conf.d/50-onemind.conf 0644
-    plan "systemctl enable --now apt-daily.timer apt-daily-upgrade.timer"
+    plan "systemctl enable --now apt-daily.timer apt-daily-upgrade.timer, as the install's last step (see apt_timers_start)"
     return 0
   fi
   # shellcheck disable=SC2086
@@ -456,6 +462,15 @@ apt_setup() {
   # needrestart: restart services that still use replaced libraries, without asking.
   install -d -m0755 /etc/needrestart/conf.d
   needrestart_conf > /etc/needrestart/conf.d/50-onemind.conf
+}
+
+# The apt timers start last (#275). apt-daily-upgrade.timer is Persistent=true, so on a machine where
+# it was off (a CI runner, a fresh cloud image) it can fire as soon as it starts. unattended-upgrades then
+# replaces systemd or dbus while this script's next `systemctl` call waits for an answer, and that
+# call dies with "D-Bus connection terminated". Started here, after the last unit is up, an upgrade
+# can only restart what is already running, which needrestart handles.
+apt_timers_start() {
+  [ "$DRY_RUN" = 1 ] && return 0
   systemctl enable --now apt-daily.timer apt-daily-upgrade.timer >/dev/null 2>&1 || true
 }
 
@@ -635,7 +650,7 @@ nats_install() {
   [ "$DRY_RUN" = 1 ] && step "NATS $NATS_VERSION on the hub (loopback :4222; leaf listener on the mesh address, TLS, per-node accounts)"
   nats_binary
   if [ "$DRY_RUN" = 1 ]; then
-    plan "service nkeys for the gateway and onemindd in $STATE/nats/keys (seed 0600 per service, public keys 0644)"
+    plan "service nkeys for the gateway, onemindd and the read-only observer in $STATE/nats/keys (seed 0600 per service, public keys 0644)"
     plan "hub accounts file $STATE/nats/accounts.conf (python -m onemind_core.natsconf), linked beside nats.conf"
     plan "write $ETC/nats.conf: listen 127.0.0.1:4222, leafnodes on <mesh address>:7422 with TLS (box CA, verify)"
     plan "install $SCRIPT_DIR/systemd/onemind-nats.service, a mesh drop-in, onemind-nats-accounts.path and -reload.service; enable and restart"
@@ -652,6 +667,9 @@ nats_install() {
   "$PREFIX/venv/bin/python" -m onemind_core.natsconf service-key "$STATE/nats/keys" gateway >/dev/null
   chown onemind:onemind "$STATE/nats/keys/gateway.nk"
   "$PREFIX/venv/bin/python" -m onemind_core.natsconf service-key "$STATE/nats/keys" onemindd >/dev/null
+  # #620: the gateway's read-only observer of the server's own connect and auth-error events (account SYS).
+  "$PREFIX/venv/bin/python" -m onemind_core.natsconf service-key "$STATE/nats/keys" observer >/dev/null
+  chown onemind:onemind "$STATE/nats/keys/observer.nk"
   runuser -u onemind -- "$PREFIX/venv/bin/python" -m onemind_core.natsconf "$STATE/nats/accounts.conf" "$STATE/nats/keys"
   ln -sfn "$STATE/nats/accounts.conf" "$ETC/nats-accounts.conf"
   cat > "$ETC/nats.conf" <<EOF
@@ -1127,6 +1145,22 @@ dashboard_build() {
 }
 copy_tree_plain() { rm -rf "$2.new"; mkdir -p "$2.new"; cp -R "$1/." "$2.new/"; rm -rf "$2"; mv "$2.new" "$2"; chmod -R a+rX "$2"; }
 
+offline_maps_platform() {
+  local layer="$SRC/os/rootfs/layers/onemind/usr/lib"
+  local manifest="$layer/onemind/manifests/offline-maps-packs-pv.yaml"
+  local rebind=onemind-offline-maps-rebind
+  if [ "$DRY_RUN" = 1 ]; then
+    plan "kubectl apply -f $manifest (platform-owned offline maps)"
+    plan "install and enable $rebind.timer"
+    return 0
+  fi
+  "$BIN/k3s" kubectl apply -f "$manifest"
+  install -D -m0644 "$layer/onemind/offline_maps_rebind.py" /usr/lib/onemind/offline_maps_rebind.py
+  install -m0644 "$layer/systemd/system/$rebind.service" "$layer/systemd/system/$rebind.timer" /etc/systemd/system/
+  systemctl daemon-reload
+  systemctl enable --now "$rebind.timer"
+}
+
 # The gateway's own Kubernetes identity (H-03): deploy/k8s/gateway-rbac.yaml. Cluster-wide it may
 # only manage app-* namespaces and bind onemind-app-deployer inside them (fenced by a
 # ValidatingAdmissionPolicy); its token is a 24-hour bound token renewed every 6 hours by
@@ -1318,6 +1352,9 @@ KUBECONFIG=$ETC/gateway.kubeconfig
 ONEMIND_SANDBOX_RULES=$PREFIX/sdk/policy/app-objects.yaml
 ONEMIND_SANDBOX_GATEWAY_SA=onemind-system/onemind-gateway
 ONEMIND_NATS_URL=nats://127.0.0.1:4222
+ONEMIND_MAP_PACKS_DIR=/data/onemind/maps/packs
+ONEMIND_MAP_REGION_CATALOG=/usr/lib/onemind/maps/regions.json
+ONEMIND_MAP_REGION_KEY_FILE=/usr/lib/onemind/keys/map-regions.pub
 ONEMIND_HOST=$BIND
 ONEMIND_PORT=8080
 # §11.2: the URL app pods use to reach this gateway (written into each agent app's Secret as
@@ -1336,6 +1373,10 @@ ONEMIND_NET_LAN_ADDR=$LAN_ADDR
 ONEMIND_NET_TLS=1
 ONEMIND_NET_TLS_DIR=$STATE/tls
 ONEMIND_NET_HTTP_REDIRECT_PORT=80
+# Plain-HTTP listener whose requests are always the Tor path: the Tor app's onion service forwards here (#284).
+# The gateway binds it only to the hub's mesh address (never the LAN), accepts only pod, mesh and
+# loopback peers, and answers 503 until the tor-remote-access app is installed.
+ONEMIND_NET_TOR_PORT=8446
 ONEMIND_NET_MDNS=1
 ONEMIND_MESH_ENABLED=1
 ONEMIND_MESH_HEADSCALE_URL=https://127.0.0.1:$HS_PORT
@@ -1356,12 +1397,14 @@ gateway_service() {
   local url=$1
   if [ "$DRY_RUN" = 1 ]; then
     step "Gateway service (:8080, systemd unit onemind-gateway, user onemind)"
+    plan "install -d -m0755 -o onemind -g onemind /data/onemind/maps/packs"
     gateway_env "$url" | show_file "$ETC/gateway.env" 0640 root:onemind
     kubectl_wrapper | show_file "$PREFIX/bin/kubectl" 0755
     plan "install $SCRIPT_DIR/systemd/onemind-gateway.service; systemctl enable onemind-gateway; restart"
     plan "wait for http://127.0.0.1:8080/healthz (up to 60 s)"
     return 0
   fi
+  install -d -m0755 -o onemind -g onemind /data/onemind/maps/packs
   gateway_env "$url" > "$ETC/gateway.env"
   chmod 0640 "$ETC/gateway.env"; chgrp onemind "$ETC/gateway.env"
   # kubectl for the gateway: the k3s multi-call binary run as "kubectl" (same version as the
@@ -1413,6 +1456,7 @@ if [ "$ROLE" = hub ]; then
   nats_install
   dashboard_build
   gateway_kubeconfig
+  offline_maps_platform
   coredns_hub_name
   gateway_tokens
   rescue_install         # after the CA pair and the tokens file it needs
@@ -1430,6 +1474,7 @@ if [ "$ROLE" = hub ]; then
     exit 0
   fi
   backup_setup
+  apt_timers_start
   no_raw_tokens_on_disk
   banner
   log "hub ready: https://$BOX.local (and https://onemind.local), box CA sha256 $BOX_CA_SHA"
@@ -1475,7 +1520,8 @@ else
   log "joining: the owner approves this machine on the hub (dashboard Approvals or onemind fabric approve)"
   # shellcheck disable=SC2086
   "$BIN/onemind" fabric join "$JOIN" ${HUB_ADDR:+--hub-addr "$HUB_ADDR"}
-  [ "$NODE_ROLE" = worker ] && k3s_agent
+  [ "$NODE_ROLE" != worker ] || k3s_agent
+  apt_timers_start
   banner
   log "node joined as a $NODE_ROLE: mesh up, NATS leaf to the hub over the mesh"
   log "check it: sudo $SCRIPT_DIR/verify/node-check.sh"

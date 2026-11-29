@@ -1,9 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 import { useCallback, useEffect, useState } from 'react';
+import { useNavigation } from '@react-navigation/native';
 import { View } from 'react-native';
 import { useHubData } from '../data';
-import { deviceInfo, loadLink, type DeviceLink } from '../lib/device';
+import { loadLink, type DeviceLink } from '../lib/device';
+import { renameThisPhone, useThisPhone } from '../lib/install';
+import { LockSection } from '../lock/LockSection';
 import { setupNotifications, showAlert } from '../notify';
+import { allowNotifications } from '../device/notifications';
 import { useSignedIn } from '../session';
 import { Button, Card, H1, H2, Notice, P, Row, Screen, s } from '../ui/bits';
 import { AppearanceSection } from './AppearanceSection';
@@ -24,12 +28,23 @@ const LIVE_LABEL: Record<string, string> = {
 };
 
 export function SettingsScreen() {
+  const nav = useNavigation();
   const { connection, label, remembered, disconnect, features } = useSignedIn();
   const { instance, live } = useHubData();
   const [notif, setNotif] = useState<boolean>();
   const [link, setLink] = useState<DeviceLink>();
-  const [name, setName] = useState(() => deviceInfo('').name);
-  const hubUrl = connection.mode === 'live' ? connection.hubUrl : undefined;
+  const [disconnecting, setDisconnecting] = useState(false);
+  const [disconnectFailed, setDisconnectFailed] = useState(false);
+  // One name and one install id for every credential this phone holds (sign-in, passkey, push), so My devices
+  // shows it as one device (#715). `draft` is what is typed; an empty box keeps the stored name until typed.
+  const phone = useThisPhone();
+  const [draft, setDraft] = useState<string>();
+  const name = draft ?? phone?.name ?? '';
+  const onName = useCallback((n: string) => {
+    setDraft(n);
+    if (n.trim()) void renameThisPhone(n);
+  }, []);
+  const hubUrl = connection.hubUrl;
 
   useEffect(() => {
     void setupNotifications().then(setNotif).catch(() => setNotif(false));
@@ -40,11 +55,13 @@ export function SettingsScreen() {
   return (
     <Screen testID="settings">
       <H1>Settings</H1>
-      <IdentitySection deviceName={name} />
+      <IdentitySection phone={phone} />
       <AppearanceSection />
+      <LockSection />
       <BoxSettingsSection />
-      <DeviceSection link={link} onLink={onLink} name={name} onName={setName} />
-      <PushSection deviceApproved={link?.state === 'active'} deviceName={name} />
+      <DeviceSection link={link} onLink={onLink} name={name} onName={onName}
+        onPermissions={() => nav.navigate('Permissions' as never)} />
+      <PushSection deviceApproved={link?.state === 'active'} phone={phone} />
       <H2>Notifications on this phone</H2>
       <Card>
         <Row label="Allowed" value={notif === undefined ? 'checking…' : notif ? 'yes' : 'no'} />
@@ -53,6 +70,8 @@ export function SettingsScreen() {
           the app is closed, push (above) wakes it.
         </P>
         <View style={s.wrap}>
+          {notif === false && <Button variant="secondary" label="Allow notifications"
+            onPress={() => void allowNotifications().then(setNotif).catch(() => setNotif(false))} />}
           <Button
             variant="secondary"
             label="Send a test alert"
@@ -65,15 +84,22 @@ export function SettingsScreen() {
       <Card>
         <Row label="Hub" value={label} />
         <Row label="Instance" value={instance?.name ?? 'unknown'} />
-        <Row label="Mode" value={connection.mode === 'mock' ? 'demo (made-up data)' : 'live'} />
         <Row label="Updates" value={LIVE_LABEL[live] ?? live} />
         <Row label="Hub API" value={instance?.api?.version ?? (features.source === 'openapi' ? 'v0 routes and some §12 routes' : 'v0')} />
         <Row label="Remembered" value={remembered ? 'yes, in the secure store' : 'no (secure store unavailable); sign in again next time'} />
       </Card>
-      {connection.mode === 'mock' && <Notice text="You are in the demo. Disconnect to connect to a real hub." />}
       <View style={s.wrap}>
-        <Button testID="disconnect" variant="danger" label="Disconnect" onPress={() => void disconnect()} />
+        <Button testID="disconnect" variant="danger" label={disconnecting ? 'Disconnecting…' : 'Disconnect'}
+          disabled={disconnecting} onPress={() => {
+            setDisconnecting(true);
+            setDisconnectFailed(false);
+            void disconnect().catch(() => {
+              setDisconnectFailed(true);
+              setDisconnecting(false);
+            });
+          }} />
       </View>
+      {disconnectFailed && <Notice tone="bad" text="OneMind could not finish signing out. Try Disconnect again." />}
       <P muted small>
         Disconnect signs this phone out, turns push off and removes the address, sign-in and device key from this phone's secure
         store. The owner can also remove this phone on the box.

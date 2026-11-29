@@ -1,46 +1,24 @@
 // SPDX-License-Identifier: Apache-2.0
 // Route table. Signed out: the sign-in screen. Signed in: per-person appearance (CustomizeProvider),
 // one shared hub poll (HubProvider), the shell, and the screens of docs/design/IA.md.
-import { useEffect, useMemo } from 'react';
-import { Navigate, Route, Routes } from 'react-router';
-import { lazy, Suspense, type ComponentType, type LazyExoticComponent } from 'react';
-import { CustomizeProvider, StateView, ToastProvider, WallpaperLayer, clearPreferences } from '@onemind/ui';
+import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
+import { ScreenRoutes } from './shell/wm/ScreenRoutes';
+import { CustomizeProvider, ToastProvider, WallpaperLayer, clearPreferences } from '@onemind/ui';
 import { ErrorBoundary } from './components/ErrorBoundary';
+import { UpdateNeeded } from './components/UpdateNeeded';
+import { useUpdateNeeded } from './lib/protocol';
 import { HubProvider, useHub } from './data/hub';
 import { preferenceStores } from './data/prefs';
 import { FirstRun, useWizardPending } from './pages/FirstRun';
-import { OwnerOnly, ProOnly } from './shell/ProOnly';
 import { SignIn } from './pages/SignIn';
 import { LocaleProvider } from './i18n/LocaleProvider';
 import { useSession, useSignedIn } from './session';
+import { BoxCodeHost } from './lib/boxcode';
+import { VerificationHost } from './lib/verification';
 import { Shell } from './shell/Shell';
-import { SCREENS } from './screens/registry';
-import type { ScreenLoader } from './screens/types';
+import { LockScreen } from './shell/lock/LockScreen';
 
-// One lazy component per distinct loader, made once so a re-render never remounts a screen.
-const lazies = new Map<ScreenLoader, LazyExoticComponent<ComponentType>>();
-function lazyOf(load: ScreenLoader) {
-  let c = lazies.get(load);
-  if (!c) lazies.set(load, (c = lazy(load)));
-  return c;
-}
-
-/** The routes of every screen in the registry (src/screens/<id>/screen.ts). */
-function screenRoutes() {
-  return SCREENS.flatMap((s) => {
-    const rel = (path: string) => path.replace(/^\//, '');
-    const wrap = (load: ScreenLoader, ownerOnly?: string) => {
-      const Page = lazyOf(load);
-      if (ownerOnly) return <OwnerOnly title={ownerOnly}><Page /></OwnerOnly>;
-      return s.pro ? <ProOnly title={s.title}><Page /></ProOnly> : <Page />;
-    };
-    return [
-      s.path === '/' ? <Route key={s.id} index element={wrap(s.load)} /> : <Route key={s.id} path={rel(s.path)} element={wrap(s.load)} />,
-      ...(s.extra ?? []).map((e) => <Route key={`${s.id}${e.path}`} path={rel(e.path)} element={wrap(e.load ?? s.load, e.owner)} />),
-      ...(s.redirects ?? []).map((r) => <Route key={`${s.id}${r.from}`} path={rel(r.from)} element={<Navigate to={r.to} replace />} />),
-    ];
-  });
-}
+const IdentitySetup = lazy(() => import('./pages/IdentitySetup').then(({ IdentitySetup }) => ({ default: IdentitySetup })));
 
 function Appearance({ children }: { children: React.ReactNode }) {
   const { person, token, api } = useSignedIn();
@@ -56,7 +34,7 @@ function Appearance({ children }: { children: React.ReactNode }) {
   );
 }
 
-export function SignedInApp() {
+function Appliance() {
   const [wizard, setWizard] = useWizardPending();
   return (
     <HubProvider>
@@ -67,12 +45,7 @@ export function SignedInApp() {
           <FirstRun onDone={() => setWizard(false)} />
         ) : (
         <Shell>
-          <Suspense fallback={<StateView state="loading" what="This screen" skeleton="list" />}>
-            <Routes>
-              {screenRoutes()}
-              <Route path="*" element={<Navigate to="/" replace />} />
-            </Routes>
-          </Suspense>
+          <ScreenRoutes />
         </Shell>
         )}
       </Appearance>
@@ -80,12 +53,30 @@ export function SignedInApp() {
   );
 }
 
+export function SignedInApp({ newMember, onEnrolled }: { newMember?: boolean; onEnrolled?: () => void } = {}) {
+  const { setupPending } = useSignedIn();
+  const [setupDone, setSetupDone] = useState(false);
+  const waiting = <p role="status">Checking account setup…</p>;
+  if (setupPending === undefined) return waiting;
+  const owner = setupPending && !setupDone;
+  if (owner || newMember) return <Suspense fallback={waiting}>
+    <IdentitySetup owner={owner} onDone={owner ? () => setSetupDone(true) : () => onEnrolled?.()} />
+  </Suspense>;
+  return <Appliance />;
+}
+
 export function App({ mock }: { mock: boolean }) {
-  const { session } = useSession();
+  const { session, locked } = useSession();
+  const [newMember, setNewMember] = useState(false);
+  useEffect(() => { if (!session) setNewMember(false); }, [session]);
+  const update = useUpdateNeeded();
   return (
     <LocaleProvider person={session?.person ?? null}>
       <ErrorBoundary>
-        <ToastProvider>{session ? <SignedInApp /> : <SignIn mock={mock} />}</ToastProvider>
+        <ToastProvider key={locked ? 'locked' : 'unlocked'}>
+          {session && <><BoxCodeHost /><VerificationHost /></>}
+          {locked ? <LockScreen summary={locked} mock={mock} /> : update ? <UpdateNeeded state={update} /> : session ? <SignedInApp key={session.token} newMember={newMember} onEnrolled={() => setNewMember(false)} /> : <SignIn mock={mock} onEnrolled={() => setNewMember(true)} />}
+        </ToastProvider>
       </ErrorBoundary>
     </LocaleProvider>
   );

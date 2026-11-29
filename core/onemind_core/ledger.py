@@ -20,6 +20,8 @@ from sqlalchemy.dialects import postgresql, sqlite
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, sessionmaker
 
+from .approvalcard import approval_card
+
 # requested -> awaiting_approval -> accepted -> dispatched -> succeeded | failed | outcome_unknown
 # awaiting_approval -> expired | cancelled (contract section 3). A stale precondition at approval
 # leaves the action in awaiting_approval and answers 409 stale_precondition.
@@ -73,6 +75,10 @@ class Action:
     risk: str | None = None
     approved_by: str | None = None
 
+    def approval_card(self) -> dict:
+        card = self.plan.get("approval") if isinstance(self.plan, dict) else None
+        return card if isinstance(card, dict) else approval_card(self.risk, False)
+
     def to_json(self) -> dict:
         return {
             "id": self.id,
@@ -93,6 +99,9 @@ class Action:
             "plan": self.plan,
             "plan_sha256": self.plan_sha256,
             "progress": self.progress,
+            # #723: every action carries its approval card. A physical one is in the plan (hashed into
+            # plan_sha256); any other is derived from the risk: hold for "destructive" (cannot be undone).
+            "approval": self.approval_card(),
         }
 
 
@@ -221,6 +230,9 @@ def _to_action(r: ActionRow) -> Action:
     )
 
 
+SQLITE_LOCK_WAIT_S = 30.0
+
+
 def _sqlite_durability(dbapi_conn, _record) -> None:
     """WAL journal with synchronous=FULL for the gateway database file.
 
@@ -236,7 +248,7 @@ def _sqlite_durability(dbapi_conn, _record) -> None:
     cur = dbapi_conn.cursor()
     cur.execute("PRAGMA journal_mode=WAL")
     cur.execute("PRAGMA synchronous=FULL")
-    cur.execute("PRAGMA busy_timeout=5000")
+    cur.execute(f"PRAGMA busy_timeout={int(SQLITE_LOCK_WAIT_S * 1000)}")
     cur.close()
 
 
@@ -246,7 +258,10 @@ def make_engine(db_url: str) -> Engine:
         db = url.database
         if db and db != ":memory:":
             Path(db).parent.mkdir(parents=True, exist_ok=True)
-        engine = create_engine(db_url, connect_args={"check_same_thread": False})
+        # timeout: how long a connection waits for another writer's lock before "database is
+        # locked". SQLite's default is 5 s; a busy box (or a loaded CI runner) can hold a WAL write
+        # longer, and failing an owner's request over a short wait is worse than waiting.
+        engine = create_engine(db_url, connect_args={"check_same_thread": False, "timeout": SQLITE_LOCK_WAIT_S})
         if db and db != ":memory:":
             event.listen(engine, "connect", _sqlite_durability)
         return engine

@@ -15,9 +15,12 @@ export type LiveConnection = {
   auth?: 'token' | 'passkey';
   refreshToken?: string;
   expiresAt?: string;
+  /** Hub and principal identity verified at sign-in, for reopening its local app data. */
+  localAccount?: string;
 };
 
-export type Connection = LiveConnection | { mode: 'mock'; token: string };
+/** Only a real hub. A stored demo entry from an older build (`mode: 'mock'`) loads as signed out. */
+export type Connection = LiveConnection;
 
 const KEY = 'onemind.connection.v1';
 const OPTS: SecureStore.SecureStoreOptions = {
@@ -30,13 +33,13 @@ function parse(raw: string | null): Connection | null {
   if (!raw) return null;
   try {
     const v = JSON.parse(raw) as Partial<Connection> & { hubUrl?: string };
-    if (v.mode === 'mock' && typeof v.token === 'string') return { mode: 'mock', token: v.token };
     if (v.mode === 'live' && typeof v.token === 'string' && typeof v.hubUrl === 'string') {
       const c: LiveConnection = { mode: 'live', hubUrl: v.hubUrl, token: v.token };
       const l = v as Partial<LiveConnection>;
       if (l.auth === 'passkey' || l.auth === 'token') c.auth = l.auth;
       if (typeof l.refreshToken === 'string') c.refreshToken = l.refreshToken;
       if (typeof l.expiresAt === 'string') c.expiresAt = l.expiresAt;
+      if (typeof l.localAccount === 'string') c.localAccount = l.localAccount;
       return c;
     }
   } catch {
@@ -60,10 +63,15 @@ export async function saveConnection(c: Connection): Promise<void> {
 /** Small helpers for other secure-store records (device key, device link, push registration). */
 export async function loadSecret(key: string): Promise<string | null> {
   try {
-    return await SecureStore.getItemAsync(key, OPTS);
+    return await readSecret(key);
   } catch {
     return null;
   }
+}
+
+/** Read a record where a storage failure must be distinct from an absent value. */
+export function readSecret(key: string): Promise<string | null> {
+  return SecureStore.getItemAsync(key, OPTS);
 }
 
 export async function saveSecret(key: string, value: string): Promise<void> {

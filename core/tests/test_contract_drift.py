@@ -13,9 +13,11 @@ from conftest import ADULT, AGENT, GUEST, OWNER, action_body
 from test_devsurface_api import _free_port, _read_events
 from test_notify import nclient, publish, svc
 from test_identity_notify import hc
-from test_identity import csrf, enrol, setup_owner
+from test_identity import SoftAuthenticator, csrf, enrol, register_passkey, setup_owner
+from test_identity_levels import approve
 from onemind_core.auditread import iter_records
 from onemind_core.eventstream import events_for_record
+from onemind_core.serve import pinned_path_app
 
 
 def domain_events(client):
@@ -41,7 +43,7 @@ def test_real_alert_and_notification_producers(nclient):
 @pytest.fixture
 def event_server(request):
     nclient = request.getfixturevalue(getattr(request, 'param', 'nclient'))
-    server = uvicorn.Server(uvicorn.Config(nclient.app, host='127.0.0.1', port=_free_port(),
+    server = uvicorn.Server(uvicorn.Config(pinned_path_app(nclient.app, 'lan'), host='127.0.0.1', port=_free_port(),
                                           log_level='warning', lifespan='off'))
     thread = threading.Thread(target=server.run, daemon=True)
     thread.start()
@@ -113,7 +115,10 @@ def test_app_events_follow_real_executor_outcome(nclient, clock, executor, outco
 def test_approved_by_is_additive_and_not_the_denier(client, clock):
     a = client.post('/v1/actions', headers=AGENT, json=action_body(clock)).json()
     assert a['approved_by'] is None
-    plan = {k: a[k] for k in ('risk', 'plan', 'plan_sha256')}
+    # The agent's answer leaves the plan text out (AIG-04, #168); the owner's view is the full record.
+    filed = client.get(f"/v1/actions/{a['id']}", headers=OWNER).json()
+    assert filed['plan_sha256'] == a['plan_sha256'] and filed['plan']
+    plan = {k: filed[k] for k in ('risk', 'plan', 'plan_sha256')}
     approved = client.post(f"/v1/actions/{a['id']}/approve", headers=OWNER,
                            json={'plan_sha256': a['plan_sha256']}).json()
     assert approved['state'] == 'succeeded'
@@ -384,7 +389,10 @@ def test_sse_app_outcomes_do_not_leak_foreign_action_ids(event_server, nclient, 
             a = nclient.post('/v1/actions', headers=who,
                              json=action_body(clock, type_=type_, key=key)).json()
             bucket.append(a['id'])
-            approved = nclient.post(f"/v1/actions/{a['id']}/approve", headers=OWNER)
+            # The agent reading the event stream is tainted (AIG-04, #168), so its own request needs the
+            # owner to approve the exact plan; every approval here names it.
+            approved = nclient.post(f"/v1/actions/{a['id']}/approve", headers=OWNER,
+                                    json={'plan_sha256': a['plan_sha256']})
             assert approved.status_code == 200 and approved.json()['state'] == 'succeeded'
         publish(nclient, 'app', 'unhealthy', {'app_id': 'whoami'}, 'warning')
     if replay:
@@ -410,12 +418,14 @@ def test_sse_app_outcomes_do_not_leak_foreign_action_ids(event_server, nclient, 
 @pytest.mark.parametrize('types', ['app.*,audit.*', 'audit.*'])
 def test_sse_app_action_scope_is_required_even_for_audit_fallback(event_server, hc, clock, action_read, types):
     setup_owner(hc)
+    authenticator = SoftAuthenticator()
+    register_passkey(hc, authenticator)
     scopes = ['events:read', 'apps:read', 'audit:read'] + (['actions:read'] if action_read else [])
     minted = hc.post('/v1/tokens', headers=csrf(hc), json={'name': 'app-reader', 'scopes': scopes})
     assert minted.status_code == 201
     headers = {'Authorization': 'Bearer ' + minted.json()['one_time']['token']}
     a = hc.post('/v1/actions', headers=OWNER, json=action_body(clock)).json()
-    assert hc.post(f"/v1/actions/{a['id']}/approve", headers=OWNER).status_code == 200
+    assert approve(hc, a['id'], authenticator).status_code == 200
     publish(hc, 'app', 'unhealthy', {'app_id': 'whoami'}, 'warning')
     records = [r for _, r in iter_records(hc.app.state.gateway.settings.audit_path)]
     final_cursor = str(next(r['seq'] for r in reversed(records) if r['event'] == 'app.unhealthy'))

@@ -24,7 +24,8 @@ not in the §3 set yet).
 
 Security: the four destructive types are approved only with the owner's passkey (the guard in
 routers/storage.py, on top of identity's); agents only request. No key passes through the gateway:
-the recovery key route is off until founder decisions F-61/F-62 (ONEMIND_STORAGE_RECOVERY_KEY_API).
+the general recovery key route is off (ONEMIND_STORAGE_RECOVERY_KEY_API). D-028 settles F-61/F-62 for one path:
+the printed emergency kit reads the disk key (peek) and destroys it when the kit is confirmed (forget); the gateway never stores it.
 """
 
 from __future__ import annotations
@@ -132,6 +133,41 @@ class StorageActionRequest(StoragePlanRequest):
     reason: str | None = Field(default=None, max_length=500)
     expires_at: AwareDatetime | None = None  # default now + 24 h, at most now + 7 d
     idempotency_key: str | None = Field(default=None, min_length=1, max_length=200)
+
+
+class StorageSummary(BaseModel):
+    """GET /v1/storage. Only node_id, enabled and available are always present: the rest arrive once the
+    node's storage service answered (available true), and `error` says why it did not."""
+
+    node_id: str
+    enabled: bool
+    available: bool
+    error: str | None = None
+    state: str | None = None  # protected, unprotected, degraded, unavailable, unsupported
+    mount: str | None = None
+    encrypted: bool | None = None
+    generation: int | None = None
+    needs_scrub: bool | None = None
+    reasons: list[str] | None = None
+    repair: list[str] | None = None
+    profiles: list[dict[str, Any]] | None = None
+    used_bytes: int | None = Field(default=None, description="Logical bytes of data stored (one copy), as btrfs counts them.")
+    available_bytes: int | None = Field(
+        default=None, ge=0,
+        description="Bytes a person can still write to the data set, measured by the filesystem after its mirroring "
+                    "(btrfs filesystem usage). null when the node could not measure it: unknown, never estimated "
+                    "from the members, whose sizes count every mirrored byte twice.")
+    members: list[dict[str, Any]] | None = None
+    operations_available: bool | None = None
+    active_operation: dict[str, Any] | None = None
+    recovery_key_pending: bool | None = None
+    tpm2: bool | None = None
+    at: str | None = None
+
+
+def _byte_count(v: Any) -> int | None:
+    """A byte count from the node, or None (unknown) for anything that is not a whole number >= 0."""
+    return v if isinstance(v, int) and not isinstance(v, bool) and v >= 0 else None
 
 
 # ---- the node's storage service ---------------------------------------------------------------
@@ -350,6 +386,9 @@ class StorageService:
             "encrypted": m.get("encrypted", False), "generation": m.get("generation", 0),
             "needs_scrub": m.get("needs_scrub", False), "reasons": m.get("reasons") or [], "repair": m.get("repair") or [],
             "profiles": m.get("profiles") or [], "used_bytes": m.get("used_bytes"),
+            # Measured by the node; an older node without the field, or a reading it could not take, is
+            # null (unknown), never a figure derived here from the members.
+            "available_bytes": _byte_count(m.get("available_bytes")),
             "members": [{k: x.get(k) for k in ("devid", "missing", "size_bytes", "allocated_bytes", "errors")} for x in m.get("members") or []],
             "operations_available": st.get("operations_available", False),
             "active_operation": _progress(active) if active else None,
@@ -421,6 +460,34 @@ class StorageService:
             raise ApiError(409, "stale_precondition", f"the storage service could not hand over the key ({status})")
         self.gw.events.publish_event("storage", "recovery_key.shown", {"node_id": self.node_id}, principal=principal.as_dict())
         return {"one_time": {"recovery_key": body["recovery_key"]}}
+
+    def peek_recovery_key_for_kit(self) -> str | None:
+        """D-028: the one way the disk recovery key leaves onemindd. Only the printed-kit step calls this (the
+        general route stays off). The node keeps its copy (it only reads it), so a closed tab or a dropped
+        connection loses nothing; forget_recovery_key_for_kit destroys it once the owner confirms the kit.
+        Returns None when /data is not encrypted, storage is off, or no key is waiting."""
+        if not self.cfg.enabled:
+            return None
+        try:
+            status, body = self.client.call("POST", "/v1/recovery-key/peek")
+        except (StorageUnavailable, StorageTimeout):
+            return None
+        key = (body or {}).get("recovery_key") if status == 200 and isinstance(body, dict) else None
+        if not key:
+            return None
+        self.gw.events.publish_event("storage", "recovery_key.shown", {"node_id": self.node_id, "via": "emergency_kit"})
+        return key
+
+    def forget_recovery_key_for_kit(self) -> None:
+        """Destroys the node's copy of the disk recovery key: the owner confirmed a kit that holds it."""
+        if not self.cfg.enabled:
+            return
+        try:
+            status, _ = self.client.call("POST", "/v1/recovery-key/forget")
+        except (StorageUnavailable, StorageTimeout):
+            return
+        if status == 200:
+            self.gw.events.publish_event("storage", "recovery_key.forgotten", {"node_id": self.node_id, "via": "emergency_kit"})
 
     # ---- FeatureAction callbacks (check, run) ----------------------------------------------------------
     def recheck(self, a: Action) -> str | None:

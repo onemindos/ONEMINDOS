@@ -10,13 +10,16 @@ kind: App
 metadata:
   id: penpot
   name: "Penpot"
-  version: "2.19.1"
+  version: "2.19.5"
   description: "Design and prototyping platform for teams, working with open standards (SVG, CSS)."
   # Market category slug from docs/design/TAXONOMY.md §1 (sub-tags are listed in README.md until
   # the schema has metadata.tags).
   category: developer
+  age_rating: 12   # proposed minimum age (apps/README.md rubric); the owner can override per app
+  age_reason: "Design and prototyping with shared files; content is user-made."
   icon: icon.svg
   license: "MPL-2.0"
+  licenceClass: L1
   source: https://github.com/penpot/penpot
   # §9.3 facts from the GitHub API (repos/penpot/penpot), read 2026-11-12.
   links:
@@ -24,7 +27,7 @@ metadata:
     github: "https://github.com/penpot/penpot"
     website: "https://penpot.app"
     support: "https://github.com/penpot/penpot/issues"
-  upstream: {release: "2.19.1", released_at: "2026-11-11T10:03:30Z", archived: false}
+  upstream: {release: "2.19.5", released_at: "2026-11-24T09:22:02Z", archived: false}
   # blocked by the CI app gate: CRITICAL CVE-2025-68121 and a private-key finding in the bundled postgres image (details in README.md)
   tier: blocked   # set by CI (sdk/tools/app-gate --tier write), not by hand
 spec:

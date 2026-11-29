@@ -38,6 +38,30 @@ func writeErr(w http.ResponseWriter, status int, code, msg string) {
 	fmt.Fprintf(w, `{"error":%q,"message":%q}`, code, msg)
 }
 
+func TestDoIdempotentSendsTheKeyAndRetriesWithIt(t *testing.T) {
+	var keys []string
+	c := newTest(t, func(w http.ResponseWriter, r *http.Request) {
+		keys = append(keys, r.Method+" "+r.Header.Get("Idempotency-Key"))
+		if len(keys) == 1 {
+			w.WriteHeader(503)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(202)
+		fmt.Fprint(w, `{"id":"a1"}`)
+	})
+	var out map[string]any
+	if err := c.DoIdempotent(context.Background(), http.MethodDelete, "/v1/ssh/keys/x", "k-1", nil, &out); err != nil || out["id"] != "a1" {
+		t.Fatalf("%v %v", out, err)
+	}
+	if strings.Join(keys, "|") != "DELETE k-1|DELETE k-1" {
+		t.Fatalf("the retry carries the same key: %v", keys)
+	}
+	if err := c.DoIdempotent(context.Background(), http.MethodDelete, "/v1/ssh/keys/x", "", nil, nil); err == nil || len(keys) != 2 {
+		t.Fatalf("an empty key is refused before any call: %v %v", err, keys)
+	}
+}
+
 func TestNewRejectsBadURL(t *testing.T) {
 	for _, u := range []string{"", "hub.local", "ftp://x", "http://"} {
 		if _, err := New(u); err == nil {
@@ -244,6 +268,35 @@ func TestApproveNeverBlindRetryAndReadBack(t *testing.T) {
 	}
 }
 
+func TestApproveWithAuthenticatorBindsProofAndDoesNotRetry(t *testing.T) {
+	var posts atomic.Int32
+	c := newTest(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost {
+			posts.Add(1)
+			var body struct {
+				Plan  string            `json:"plan_sha256"`
+				Box   string            `json:"box_code"`
+				Proof map[string]string `json:"password_totp"`
+			}
+			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+				t.Errorf("decode approval: %v", err)
+			}
+			if r.URL.Path != "/v1/actions/a1/approve" || body.Plan != "reviewed-plan" || body.Box != "665544" ||
+				body.Proof["challenge"] != "challenge" || body.Proof["password"] != "sample password" || body.Proof["totp"] != "112233" {
+				t.Errorf("incorrectly bound action approval: %+v", body)
+			}
+			w.WriteHeader(502) // the response was lost after the gateway applied the action
+			return
+		}
+		fmt.Fprint(w, actionJSON("succeeded", "owner"))
+	}, WithPrincipal("owner"))
+	proof := ApprovalAuthenticator{Challenge: "challenge", Password: "sample password", TOTP: "112233", BoxCode: "665544"}
+	action, err := c.Actions.ApproveWithAuthenticator(context.Background(), "a1", "reviewed-plan", "", proof)
+	if err != nil || posts.Load() != 1 || action.State != "succeeded" {
+		t.Fatalf("read-back: %+v %v, sends %d", action, err, posts.Load())
+	}
+}
+
 func TestWait(t *testing.T) {
 	var n atomic.Int32
 	c := newTest(t, func(w http.ResponseWriter, r *http.Request) {
@@ -363,5 +416,58 @@ func TestFromEnv(t *testing.T) {
 	t.Setenv("ONEMIND_GATEWAY_URL", "")
 	if _, err := FromEnv(); err == nil {
 		t.Fatal("want error")
+	}
+}
+
+func TestDoIdempotentSendsTheKeyHeaderAndRetries(t *testing.T) {
+	var mu sync.Mutex
+	var keys []string
+	c := newTest(t, func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		keys = append(keys, r.Header.Get("Idempotency-Key"))
+		n := len(keys)
+		mu.Unlock()
+		if n == 1 {
+			w.WriteHeader(502)
+			return
+		}
+		w.WriteHeader(202)
+		fmt.Fprint(w, `{"id":"a1"}`)
+	})
+	var out map[string]any
+	if err := c.DoIdempotent(context.Background(), http.MethodPost, "/v1/backups/runs", "k-1", map[string]any{"scope": "box"}, &out); err != nil {
+		t.Fatal(err)
+	}
+	if len(keys) != 2 || keys[0] != "k-1" || keys[1] != "k-1" || out["id"] != "a1" {
+		t.Fatalf("keys %v out %v", keys, out)
+	}
+}
+
+func TestDoWithHeadersSendsAndReturnsHeaders(t *testing.T) {
+	var mu sync.Mutex
+	var seen []string
+	c := newTest(t, func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		seen = append(seen, r.Method+" "+r.Header.Get("If-Match"))
+		n := len(seen)
+		mu.Unlock()
+		if r.Method == http.MethodPut && n == 1 {
+			w.WriteHeader(502) // a write without an Idempotency-Key is never retried
+			return
+		}
+		w.Header().Set("ETag", `"e2"`)
+		w.Header().Set("Link", `</v1/x?cursor=b>; rel="next"`)
+		fmt.Fprint(w, `{"ok":true}`)
+	})
+	var out map[string]any
+	if _, err := c.DoWithHeaders(context.Background(), http.MethodPut, "/v1/x", map[string]string{"If-Match": `"e1"`}, map[string]any{}, &out); err == nil {
+		t.Fatal("a 502 on an unkeyed write must not be retried")
+	}
+	hdr, err := c.DoWithHeaders(context.Background(), http.MethodPut, "/v1/x", map[string]string{"If-Match": `"e1"`}, map[string]any{}, &out)
+	if err != nil || hdr.Get("ETag") != `"e2"` || hdr.Get("Link") == "" || out["ok"] != true {
+		t.Fatalf("hdr %v err %v out %v", hdr, err, out)
+	}
+	if len(seen) != 2 || seen[0] != `PUT "e1"` || seen[1] != `PUT "e1"` {
+		t.Fatalf("seen %v", seen)
 	}
 }

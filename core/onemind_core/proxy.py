@@ -14,11 +14,15 @@ What it refuses (no open proxy):
 - the upstream is never taken from the request. It is the app's Service in namespace app-<id>,
   found by the port the catalog declares (spec.web.port), and only for an app the ledger says is
   installed; any other name gets 404;
-- every request needs a signed-in *person* (bearer token or the session cookie). Agent tokens
-  are refused on app hosts. The app's access level (owner | adults | signed_in, default adults)
-  decides 403;
-- the client's Authorization header, the gateway session cookie and any X-OneMind-* header are
-  removed; the proxy adds X-OneMind-Principal and X-OneMind-Role itself;
+- every request needs a signed-in *person*: the session cookie first, or else a OneMind bearer token
+  (scripts and the CLI). Agent tokens are refused on app hosts. The app's access level
+  (owner | adults | signed_in, default adults) decides 403;
+- the client's Authorization header belongs to the app only behind a valid session cookie (#824):
+  then it is the app's own credential (Fleetbase, for example, sends its own bearer token), it never
+  signs anyone in to OneMind and it is forwarded to that app's upstream only. A OneMind credential in
+  it (anything the session resolver knows, or any `om_` token, even a revoked one) is never forwarded,
+  and with no session cookie the header is OneMind's and is removed. The gateway session cookie and
+  any X-OneMind-* header are always removed; the proxy adds X-OneMind-Principal and X-OneMind-Role;
 - an app's response cannot set or overwrite the gateway session cookie (Set-Cookie for that name
   is dropped), so one app cannot plant a session for every *.onemind.local name;
 - a WebSocket, or a request with an unsafe method (anything but GET/HEAD/OPTIONS), whose Origin
@@ -30,7 +34,10 @@ What it refuses (no open proxy):
   path the request came by (netpath.py), not only the Host header, so a LAN-only app cannot be
   reached from the internet by sending its LAN name; an unknown path is refused;
 - an unauthenticated request gets 401 whether or not the app exists, so installed apps cannot be
-  listed without signing in.
+  listed without signing in;
+- a browser app (`spec.browser`, browsers.py) is never served on its own name, where one shared
+  profile would live (403). It is served on `<app>--<key>.<box domain>`, to the person whose
+  person_key is <key> only (anyone else 403), from that person's own Service (#692).
 
 Honest pages (UMB-P02): a signed-in person who may open an app that is stopped, starting, being
 updated or failed gets 503 with a page that says so (and reloads itself while the app is changing),
@@ -46,6 +53,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import hmac
 import html
 import ipaddress
 import json
@@ -54,7 +62,7 @@ import subprocess
 import threading
 import time
 from collections.abc import Awaitable, Callable, MutableMapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 from urllib.parse import quote, urlsplit
 
@@ -64,9 +72,10 @@ from starlette.requests import Request
 from websockets.exceptions import ConnectionClosed, InvalidHandshake, InvalidStatus
 
 from .auth import Principal, TokenStore
+from .browsers import BrowserProfiles, BrowserSpec, browser_spec, split_host_label
 from .catalog import APP_ID_RE, Catalog
 from .errors import ApiError
-from .netpath import NetPath, PathClassifier, tier_admits
+from .netpath import EDGE_PATHS, SCOPE_PATH_KEY, NetPath, PathClassifier, tier_admits
 
 log = logging.getLogger("onemind.proxy")
 
@@ -92,8 +101,10 @@ HOP_BY_HOP = frozenset({
     "connection", "keep-alive", "proxy-connection", "proxy-authenticate", "proxy-authorization",
     "te", "trailer", "transfer-encoding", "upgrade",
 })
-# Never forwarded upstream: credentials for the gateway and identity headers only we may set.
+# Never forwarded upstream as the client sent them: credentials for the gateway and identity headers only
+# we may set. Authorization goes back in only as Session.app_authorization (the app's own credential).
 STRIP_UP = frozenset({"authorization", "host", "forwarded"})
+ONEMIND_TOKEN_PREFIX = "om_"  # identity/crypto.py: om_ses_, om_pat_... (gateway sessions and API tokens)
 WS_HANDSHAKE = frozenset({
     "sec-websocket-key", "sec-websocket-version", "sec-websocket-extensions", "sec-websocket-protocol",
     "sec-websocket-accept",
@@ -102,6 +113,9 @@ WS_HANDSHAKE = frozenset({
 
 SessionResolver = Callable[[dict[str, str], dict[str, str]], Principal | None]
 """(lower-cased request headers, cookies) -> the signed-in principal, or None."""
+PathSessionResolver = Callable[[dict[str, str], dict[str, str], NetPath], Principal | None]
+SharingCheck = Callable[[Principal, str, dict[str, str]], bool]
+PathSharingCheck = Callable[[Principal, str, dict[str, str], NetPath], bool]
 
 ServiceResolver = Callable[[str, int], str | None]
 """(namespace, port) -> the address of the Service in that namespace exposing that port."""
@@ -127,17 +141,19 @@ def token_session_resolver(tokens: TokenStore, cookie: str = SESSION_COOKIE) -> 
     return resolve
 
 
-def _probe(token: str, authenticators: list) -> tuple[Request, Principal | None]:
+def _probe(token: str, authenticators: list, path: NetPath) -> tuple[Request, Principal | None]:
     """The gateway's own authenticators asked about a household session token (`om_ses_`, §12.6).
 
     Only sessions open apps. An API token is scoped to routes (`instance:read`, `apps:read`...),
     while an app host is whole-app interactive access, so a scoped token must not open one; it is
-    simply "not signed in" here. The authenticators take a Request, so one is made for GET /v1/me;
-    a refusal (ApiError: disabled account) is also "not signed in". The returned request carries
-    `state.identity` for the sharing filters.
+    simply "not signed in" here. Probe the app-session route so the same authentication checks
+    apply to creating an app cookie and using an existing one. A refusal is also "not signed in".
+    The returned request carries `state.identity` for the sharing filters.
     """
-    request = Request({"type": "http", "method": "GET", "path": "/v1/me", "raw_path": b"/v1/me",
+    request = Request({"type": "http", "method": "POST", "path": "/v1/auth/app-session",
+                       "raw_path": b"/v1/auth/app-session",
                        "query_string": b"", "scheme": "https", "client": None, "server": None,
+                       SCOPE_PATH_KEY: path,
                        "headers": [(b"authorization", f"Bearer {token}".encode("latin-1"))]})
     if not token.startswith("om_ses_"):
         return request, None
@@ -151,28 +167,30 @@ def _probe(token: str, authenticators: list) -> tuple[Request, Principal | None]
     return request, None
 
 
-def gateway_session_resolver(tokens: TokenStore, authenticators: list, cookie: str = SESSION_COOKIE) -> SessionResolver:
+def gateway_session_resolver(tokens: TokenStore, authenticators: list, cookie: str = SESSION_COOKIE) -> PathSessionResolver:
     """token_session_resolver plus the gateway's authenticators, so a household member's session
     token (the one the dashboard sends to POST /v1/auth/app-session) opens apps too."""
 
-    def resolve(headers: dict[str, str], cookies: dict[str, str]) -> Principal | None:
+    def resolve(headers: dict[str, str], cookies: dict[str, str], path: NetPath = "unknown") -> Principal | None:
         token = _bearer_or_cookie(headers, cookies, cookie)
         if not token:
             return None
-        return tokens.lookup(token) or _probe(token, authenticators)[1]
+        return tokens.lookup(token) or _probe(token, authenticators, path)[1]
 
     return resolve
 
 
-def sharing_check(authenticators: list, filters: list, cookie: str = SESSION_COOKIE) -> Callable[[Principal, str, dict[str, str]], bool]:
+def sharing_check(authenticators: list, filters: list, cookie: str = SESSION_COOKIE) -> PathSharingCheck:
     """AppProxy(shared=...): the gateway's `app_filters` (per-app sharing, §12.6) for this request.
 
     Both lists are the gateway's live ones, so a feature that registers later still counts.
     """
 
-    def shared(principal: Principal, app_id: str, headers: dict[str, str]) -> bool:
+    def shared(principal: Principal, app_id: str, headers: dict[str, str], path: NetPath = "unknown") -> bool:
         token = _bearer_or_cookie(headers, parse_cookies(headers.get("cookie", "")), cookie)
-        request, _ = _probe(token, authenticators)
+        request, resolved = _probe(token, authenticators, path)
+        if token.startswith("om_ses_") and (resolved is None or resolved.id != principal.id):
+            return False
         return all(f(request, principal, app_id) for f in list(filters))
 
     return shared
@@ -218,6 +236,15 @@ class KubectlServiceResolver:
         with self._lock:
             self._cache[key] = (now, found)
         return found
+
+
+@dataclass(frozen=True)
+class Session:
+    """Who the request is, and which Authorization header (if any) is the app's own (#824)."""
+
+    principal: Principal | None
+    headers: dict[str, str]  # the request headers with only the credential that named the principal
+    app_authorization: str | None = None  # forwarded to the app's upstream, nowhere else
 
 
 @dataclass(frozen=True)
@@ -281,7 +308,7 @@ class AppProxy:
         self,
         catalog: Catalog,
         app_status: Callable[[str], str | None],
-        resolve_session: SessionResolver,
+        resolve_session: SessionResolver | PathSessionResolver,
         resolve_service: ServiceResolver,
         *,
         box_domains: tuple[str, ...],
@@ -293,8 +320,10 @@ class AppProxy:
         path_routes: bool = False,
         exposure: Callable[[str], str] | None = None,
         mesh_domains: tuple[str, ...] = ("apps.onemind.internal",),
-        shared: Callable[[Principal, str, dict[str, str]], bool] | None = None,
+        shared: SharingCheck | PathSharingCheck | None = None,
         classify: PathClassifier | None = None,
+        path_aware_sessions: bool = False,
+        browsers: BrowserProfiles | None = None,
     ):
         """app_status(app_id) returns the ledger status ("installed", ...) or None.
 
@@ -309,6 +338,8 @@ class AppProxy:
         classify: the network path a request really came from (netpath.py). When set, the tier is
         also enforced by path, not only by Host: a private app answers only to the LAN, a mesh app
         to LAN and mesh, and a path that cannot be told is refused (fails closed). None: host only.
+        path_aware_sessions: pass this same trusted path to the gateway session and sharing resolvers.
+        browsers: the per-person browser Services (browsers.py). None: browser hosts answer 404.
         """
         self.catalog = catalog
         self.app_status = app_status
@@ -325,6 +356,8 @@ class AppProxy:
         self.mesh_domains = tuple(d.lower().strip(".") for d in mesh_domains)
         self.shared = shared
         self.classify = classify
+        self.path_aware_sessions = path_aware_sessions
+        self.browsers = browsers
         self._routes: dict[str, tuple[float, AppRoute | None]] = {}
         self._lock = threading.Lock()
 
@@ -387,6 +420,9 @@ class AppProxy:
         """The path this connection came by (unknown when no classifier is set: nothing is enforced)."""
         if self.classify is None:
             return "unknown"
+        pinned = scope.get(SCOPE_PATH_KEY)  # set by the listener itself (the Tor listener), never by a client
+        if pinned in EDGE_PATHS:
+            return pinned
         client = scope.get("client")
         return self.classify(client[0] if client else None, headers)
 
@@ -400,7 +436,7 @@ class AppProxy:
         maps them one to one.
         """
         if not APP_ID_RE.match(app_id) or not self._exposed(host, app_id, path) \
-                or not self._shared_with(principal, app_id, headers or {}):
+                or not self._shared_with(principal, app_id, headers or {}, path):
             return None
         status = self.app_status(app_id)
         if status not in NOT_RUNNING:
@@ -410,6 +446,36 @@ class AppProxy:
             return None
         return web[2], status
 
+    def _resolve_session(self, headers: dict[str, str], cookies: dict[str, str], path: NetPath) -> Principal | None:
+        if self.path_aware_sessions:
+            return self.resolve_session(headers, cookies, path)
+        return self.resolve_session(headers, cookies)
+
+    def session(self, headers: dict[str, str], path: NetPath = "unknown") -> Session:
+        """The OneMind session of an app request: the session cookie first, a OneMind bearer second (#824).
+
+        Behind a valid cookie the Authorization header is the app's own: it is never asked to sign
+        anyone in, so an app's token cannot stand in for a OneMind one, and it is kept for the app
+        unless it is a OneMind credential. Without a valid cookie a OneMind bearer still signs in
+        (scripts, the CLI); that header is OneMind's and is never forwarded.
+        """
+        cookies = parse_cookies(headers.get("cookie", ""))
+        given = headers.get("authorization")
+        if given is None:
+            return Session(self._resolve_session(headers, cookies, path), headers)
+        bare = {k: v for k, v in headers.items() if k != "authorization"}
+        principal = self._resolve_session(bare, cookies, path) if cookies else None
+        if principal is not None:
+            return Session(principal, bare, None if self.onemind_credential(given) else given)
+        return Session(self._resolve_session(headers, cookies, path), headers)
+
+    def onemind_credential(self, authorization: str) -> bool:
+        """True for an Authorization value that carries a OneMind token, valid or not: never forwarded."""
+        scheme, _, token = authorization.strip().partition(" ")
+        if scheme.startswith(ONEMIND_TOKEN_PREFIX) or token.strip().startswith(ONEMIND_TOKEN_PREFIX):
+            return True
+        return self._resolve_session({"authorization": authorization}, {}, "unknown") is not None
+
     def decide(self, headers: dict[str, str], app_id: str,
                path: NetPath = "unknown") -> tuple[int, Principal | None, AppRoute | None]:
         """Forward-auth decision: 204 allow, 401 not signed in, 403 not allowed, 404 no such app.
@@ -417,20 +483,54 @@ class AppProxy:
         Sign-in is checked first, so a caller without a session cannot tell installed apps apart.
         `path` is the network path of the request (path_of); it matters only when a classifier is set.
         """
-        principal = self.resolve_session(headers, parse_cookies(headers.get("cookie", "")))
-        if principal is None:
-            return Decision.UNAUTHENTICATED, None, None
-        route = self.route_for(app_id)
-        if route is None or not self._exposed(headers.get("host", ""), app_id, path) \
-                or not self._shared_with(principal, app_id, headers):
-            return Decision.NOT_FOUND, principal, None
-        if not allowed(principal, route.access):
-            return Decision.FORBIDDEN, principal, route
-        return Decision.ALLOW, principal, route
+        status, session, route = self.decide_session(headers, app_id, path)
+        return status, session.principal, route
 
-    def _shared_with(self, principal: Principal, app_id: str, headers: dict[str, str]) -> bool:
+    def decide_session(self, headers: dict[str, str], app_id: str,
+                       path: NetPath = "unknown") -> tuple[int, Session, AppRoute | None]:
+        """decide(), returning the whole Session (the proxy needs the app's own Authorization)."""
+        session = self.session(headers, path)
+        status, route = self._decide(session, headers.get("host", ""), app_id, path)
+        return status, session, route
+
+    def _decide(self, session: Session, host_header: str, app_id: str,
+                path: NetPath) -> tuple[int, AppRoute | None]:
+        principal, headers = session.principal, session.headers
+        if principal is None:
+            return Decision.UNAUTHENTICATED, None
+        split = split_host_label(app_id)
+        key = None
+        if split is not None and self.browser_of(split[0]) is not None:
+            app_id, key = split  # <app>--<key>: a person's browser host (#692)
+        route = self.route_for(app_id)
+        if route is None or not self._exposed(host_header, app_id, path) \
+                or not self._shared_with(principal, app_id, headers, path):
+            return Decision.NOT_FOUND, None
+        if not allowed(principal, route.access):
+            return Decision.FORBIDDEN, route
+        spec = self.browser_of(app_id)
+        if spec is None:
+            return Decision.ALLOW, route
+        if key is None or principal.kind != "person" or self.browsers is None \
+                or not hmac.compare_digest(key, self.browsers.key_of(principal.id)):
+            return Decision.FORBIDDEN, route  # the shared template, or another person's browser
+        host = self.browsers.service_host(app_id, key, spec.port) if self.browsers is not None else None
+        if host is None:
+            return Decision.NOT_FOUND, None
+        return Decision.ALLOW, replace(route, host=host, port=spec.port)
+
+    def browser_of(self, app_id: str) -> BrowserSpec | None:
+        """`spec.browser` of a catalog app (browsers.py), or None."""
+        entry = self.catalog.get(app_id)
+        return browser_spec(entry.manifest) if entry is not None else None
+
+    def _shared_with(self, principal: Principal, app_id: str, headers: dict[str, str], path: NetPath) -> bool:
         """False for an app the owner has not shared with this person (§12.6)."""
-        return self.shared is None or self.shared(principal, app_id, headers)
+        if self.shared is None:
+            return True
+        if self.path_aware_sessions:
+            return self.shared(principal, app_id, headers, path)
+        return self.shared(principal, app_id, headers)
 
     def _exposed(self, host: str, app_id: str, path: NetPath = "unknown") -> bool:
         """False when the tier (§12.22) does not admit this request: by the name used, and by the path.
@@ -455,7 +555,9 @@ class AppProxy:
 
     # ---- upstream headers ------------------------------------------------------------------------
     def upstream_headers(self, scope: Scope, principal: Principal, route: AppRoute, prefix: str,
-                         *, websocket: bool) -> list[tuple[str, str]]:
+                         *, websocket: bool, app_authorization: str | None = None) -> list[tuple[str, str]]:
+        """Headers for the app's upstream. app_authorization: Session.app_authorization, the only way an
+        Authorization header reaches an app (the client's own copy is in STRIP_UP)."""
         out: list[tuple[str, str]] = []
         for raw_name, raw_value in scope.get("headers", []):
             name = raw_name.decode("latin-1").lower()
@@ -480,6 +582,8 @@ class AppProxy:
         ]
         if prefix:
             out.append(("x-forwarded-prefix", prefix))
+        if app_authorization:
+            out.append(("authorization", app_authorization))
         return out
 
 
@@ -581,15 +685,16 @@ class AppProxyMiddleware:
         app_id, prefix = matched
         headers = {k.decode("latin-1").lower(): v.decode("latin-1") for k, v in scope.get("headers", [])}
         path = self.proxy.path_of(scope, headers)
-        status, principal, route = self.proxy.decide(headers, app_id, path)
+        status, session, route = self.proxy.decide_session(headers, app_id, path)
+        principal = session.principal
         if scope["type"] == "websocket":
-            return await self._websocket(scope, receive, send, app_id, status, principal, route, prefix, headers)
+            return await self._websocket(scope, receive, send, app_id, status, session, route, prefix, headers)
         if status == Decision.ALLOW and scope.get("method", "GET") not in SAFE_METHODS \
                 and not _same_origin(headers.get("origin"), scope):
             status = Decision.FORBIDDEN
         page = _wants_page(headers)
         if status == Decision.NOT_FOUND and principal is not None:
-            down = self.proxy.not_running(principal, headers.get("host", ""), app_id, headers, path)
+            down = self.proxy.not_running(principal, headers.get("host", ""), app_id, session.headers, path)
             if down is not None:
                 text, changing = unavailable_text(*down)
                 return await _plain(send, Decision.UNAVAILABLE, text, page=page, refresh=changing)
@@ -602,11 +707,11 @@ class AppProxyMiddleware:
             loc = (prefix + "/").encode() + (b"?" + qs if qs else b"")
             return await _plain(send, 308, "Moved", [(b"location", loc)])
         assert principal is not None and route is not None
-        await self._http(scope, receive, send, principal, route, prefix, page)
+        await self._http(scope, receive, send, principal, route, prefix, page, session.app_authorization)
 
     # ---- HTTP --------------------------------------------------------------------------------------
     async def _http(self, scope: Scope, receive: Receive, send: Send, principal: Principal,
-                    route: AppRoute, prefix: str, page: bool = False) -> None:
+                    route: AppRoute, prefix: str, page: bool = False, app_authorization: str | None = None) -> None:
         p, t = self.proxy, self.proxy.timeouts
         name = route.name or route.app_id
         try:
@@ -618,7 +723,8 @@ class AppProxyMiddleware:
         started = False
         try:
             client_headers = {k.decode("latin-1").lower(): v for k, v in scope.get("headers", [])}
-            headers = p.upstream_headers(scope, principal, route, prefix, websocket=False)
+            headers = p.upstream_headers(scope, principal, route, prefix, websocket=False,
+                                         app_authorization=app_authorization)
             if "transfer-encoding" in client_headers and not any(k == "content-length" for k, _ in headers):
                 headers.append(("transfer-encoding", "chunked"))
             headers += [("host", f"{route.host}:{route.port}"), ("connection", "close")]
@@ -675,8 +781,9 @@ class AppProxyMiddleware:
 
     # ---- WebSocket ---------------------------------------------------------------------------------
     async def _websocket(self, scope: Scope, receive: Receive, send: Send, app_id: str, status: int,
-                         principal: Principal | None, route: AppRoute | None, prefix: str,
+                         session: Session, route: AppRoute | None, prefix: str,
                          headers: dict[str, str]) -> None:
+        principal = session.principal
         msg = await receive()
         if msg["type"] != "websocket.connect":
             return
@@ -689,7 +796,8 @@ class AppProxyMiddleware:
         assert principal is not None and route is not None
         p, t = self.proxy, self.proxy.timeouts
         uri = f"ws://{route.host}:{route.port}{_upstream_target(scope, prefix).decode('latin-1')}"
-        up_headers = p.upstream_headers(scope, principal, route, prefix, websocket=True)
+        up_headers = p.upstream_headers(scope, principal, route, prefix, websocket=True,
+                                        app_authorization=session.app_authorization)
         try:
             upstream = await ws_connect(
                 uri, additional_headers=up_headers, subprotocols=scope.get("subprotocols") or None,
