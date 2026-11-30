@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Leap status tracker
 
-**Last updated:** 2026-11-21 (generated UTC from committed main `0ff9085addcb7d78138ecbc4ecacdefddbb684f8`; not a full row truth audit).
+**Last updated:** 2026-11-30 (generated UTC from committed main `37737d00562f2e1a7b4f539c60774f457ee8d4f6`; not a full row truth audit).
 
 > **Explain it like I am the founder**
 > One row per epic, saying where it stands: `todo`, `in-progress` (someone is building it on a branch), `in-review` (a PR is open), `done` (merged), `parked` or `superseded`.
@@ -12,14 +12,14 @@
 
 | State | Rows |
 |---|---|
-| done | 31 |
-| in-progress | 45 |
-| in-review | 47 |
+| done | 29 |
+| in-progress | 47 |
+| in-review | 60 |
 | parked | 5 |
 | superseded | 1 |
-| todo | 225 |
+| todo | 212 |
 
-(Counted from the rows below on 2026-11-21 UTC: 354 rows, 345 unique IDs; 9 duplicate row(s) retained. 21 row(s) updated by 138 main fragment(s). States are fragment declarations or inherited baseline, not independently audited acceptance. Merged partial work is not automatically done; unmerged approvals are excluded. Historical prose below is not refreshed.)
+(Counted from the rows below on 2026-11-30 UTC: 354 rows, 345 unique IDs; 9 duplicate row(s) retained. 38 row(s) updated by 645 main fragment(s). States are fragment declarations or inherited baseline, not independently audited acceptance. Merged partial work is not automatically done; unmerged approvals are excluded. Historical prose below is not refreshed.)
 
 "in-progress" on a branch with no PR means work exists only in a local worktree or on an unpushed branch. Push it so it is not lost.
 
@@ -73,7 +73,7 @@
 | MKT-CANDIDATES | Ranked Market candidate list from 7 competitor stores | done | `feat/app-candidates` | [#22](https://github.com/onemindos/ONEMINDOS/pull/22) |
 | MKT-BATCH-2-3 | Market batches 2 and 3: 17 apps; the 12 the CI gate failed are `tier: blocked` with the reason in manifest and README; Stirling-PDF, Docmost, Duplicati queued as licence-blocked | in-progress (agent A) | `feat/market-batch-2-3` | [#49](https://github.com/onemindos/ONEMINDOS/pull/49) |
 | CORE-NET-P1 | Mesh (Headscale + DERP), NATS leaf, app proxy, box CA, NAT lab (+ UMB-APP-7, UMB-APP-8) | done | `feat/core-net` | [#37](https://github.com/onemindos/ONEMINDOS/pull/37) |
-| UI-LEAP | Parity audit, customization, Home widgets, Store + app management, shell, Settings (+ UMB-DESK-2, -3, -4, -8) | done | `feat/ui-leap` | [#29](https://github.com/onemindos/ONEMINDOS/pull/29) |
+| UI-LEAP | Parity audit, customization, Home widgets, Store + app management, shell, Settings (+ UMB-DESK-2, -3, -4, -8) (step 0 on sign-in) | in-review | `claude/p0-trust-this-box-passkeys` | [#589](https://github.com/onemindos/ONEMINDOS/pull/589) |
 | MKT-TAXONOMY | App and deployment categories | done | `feat/app-taxonomy` | [#28](https://github.com/onemindos/ONEMINDOS/pull/28) |
 | E2E-GOLDEN | Golden-path e2e: `install.sh` hub in a VM (Lima, QEMU/KVM), Playwright dashboard + MCP agent + audit, `verify.sh`; `e2e.yml` on PRs and nightly. Green in Lima 2026-11-12 | done | `feat/e2e-golden-path` | [#54](https://github.com/onemindos/ONEMINDOS/pull/54) |
 | MKT-BATCH-1 | Market batch 1: 10 apps from CANDIDATES.md (§9.5); apps the CI gate failed are `tier: blocked` with the reason in manifest and README | done | `feat/market-batch-1` | [#61](https://github.com/onemindos/ONEMINDOS/pull/61) |
@@ -82,7 +82,7 @@
 | MKT-UNBLOCK-1 | Market unblock part 1 (Wave G #7): per blocked app, is a fixed image published? Only verified pins bumped (uptime-kuma 2.5.11, paperless-ngx postgres Alpine); `apps/_intake/UNBLOCK.md` lists every blocked app | review | `apps/market-unblock-1` | [#80](https://github.com/onemindos/ONEMINDOS/pull/80) |
 | MKT-BATCH-4-5 | Market batches 4 and 5: 17 apps; the 15 the CI gate failed are `tier: blocked` with the reason in manifest and README | in-progress (orchestrator) | `feat/market-batch-4-5` | [#62](https://github.com/onemindos/ONEMINDOS/pull/62) |
 | CORE-NET-P1 | Mesh (Headscale + DERP), NATS leaf, app proxy, box CA, NAT lab (+ UMB-APP-7, UMB-APP-8) | in-progress | `feat/core-net` | – |
-| UI-LEAP | Parity audit, customization, Home widgets, Store + app management, shell, Settings (+ UMB-DESK-2, -3, -4, -8) | in-progress | `feat/ui-leap` | – |
+| UI-LEAP | Parity audit, customization, Home widgets, Store + app management, shell, Settings (+ UMB-DESK-2, -3, -4, -8) (step 0 on sign-in) | in-review | `claude/p0-trust-this-box-passkeys` | [#589](https://github.com/onemindos/ONEMINDOS/pull/589) |
 | MKT-TAXONOMY | App and deployment categories | in-progress | `feat/app-taxonomy` | – |
 | PLAN-E1 | Workbench (G0) and gate content re-synced to D-007 | todo | founder lab kit | – |
 | LEAP-DOCS | Leap specs, workstreams, backlog, status, decisions, CHANGELOG | done | `docs/leap` | [#16](https://github.com/onemindos/ONEMINDOS/pull/16) |
@@ -112,7 +112,7 @@
 | CORE-SEC-2 | Owner passkey, sessions, passkey-signed approvals (`approve-options`) | in-progress (merged in #41; rest unverified) | `feat/identity` | [#41](https://github.com/onemindos/ONEMINDOS/pull/41) |
 | CORE-SEC-3 | Token lifecycle: create, rotate, expire, revoke, CLI | in-progress (merged in #41; rest unverified) | `feat/identity` | [#41](https://github.com/onemindos/ONEMINDOS/pull/41) |
 | CORE-SEC-4 | NATS nkeys and TLS | todo | – | – |
-| CORE-SEC-6 | `onemind audit verify`, signed checkpoints, agent kill switch | todo | – | – |
+| CORE-SEC-6 | `onemind audit verify`, signed checkpoints, agent kill switch (agent kill switch built; signed audit checkpoints still to do) | in-review | `claude/159-agent-kill-switch` | [#358](https://github.com/onemindos/ONEMINDOS/pull/358) |
 | CORE-SEC-7 | Pending cap, plan card fields, "written by agent" label | todo | – | – |
 | CORE-SEC-8 | Signing keys in GitHub environments, split jobs | todo | – | – |
 | CORE-SEC-9 | CSP and security headers, body and rate limits | todo | – | – |
@@ -138,11 +138,11 @@
 | CORE-DASH-3 | Approvals plan card with passkey approve | todo | – | – |
 | CORE-DASH-4 | Activity (audit) and Agents (suspend) screens | todo | – | – |
 | DEV-MCP-5 | Prompt-injection defences: `<untrusted>` marking, `AgentNote` on th… | in-progress (merged in #48; rest unverified) | `feat/devsurface` | [#48](https://github.com/onemindos/ONEMINDOS/pull/48) |
-| CORE-UPDATE-2 | Local socket, `/v1/os/*`, `os.update` and `os.rollback` actions (/v1/os/updates read routes and the os.update.install approval landed; the local update socket is still missing) | in-progress | `claude/142-os-updates` | [#357](https://github.com/onemindos/ONEMINDOS/pull/357) |
-| CORE-UPDATE-4 | Metal runs for G1 on the x86 mini PC; start the Pi soak (kit only; the metal run is the founder's step) | in-review | `feat/215-g1-metal-kit` | PR pending |
+| CORE-UPDATE-2 | Local socket, `/v1/os/*`, `os.update` and `os.rollback` actions (/v1/os/updates read routes and the os.update.install approval landed; the local update socket is still missing) (the gateway reaches the host executor, so an approved OS install runs through onemindd host serve; restart, shutdown and factory reset use the same link once their routes merge) | in-progress | `claude/146-host-socket-link` | [#493](https://github.com/onemindos/ONEMINDOS/pull/493) |
+| CORE-UPDATE-4 | Metal runs for G1 on the x86 mini PC; start the Pi soak (kit only; the metal run is the founder's step) (power-pull harness for G1 (manual, Redfish, IPMI, smart-plug backends); not run on metal) | in-review | `claude/215-g1-rollback-power-harness` | [#471](https://github.com/onemindos/ONEMINDOS/pull/471) |
 | DEV-CLI-6 | `update status/check/apply` via the onemindd socket on the box, `os… | todo | – | – |
 | DEV-CLI-14 | Headless local context over the onemindd socket with peer-uid check | todo | – | – |
-| PLAN-E6 | Manifest v1 freeze: merge with research 29 §6, converter, one valid… | todo | – | – |
+| PLAN-E6 | Manifest v1 freeze: merge with research 29 §6, converter, one valid… (first slice: one validator and the v1alpha1 to v1 converter; the v1 flip of apps and the extended section 6 rules are still open) | in-review | `feat/175-manifest-v1-validator` | PR pending |
 | PLAN-E5 | App factory: 15 apps by week 6, 30 by week 13, trust cards | todo | – | – |
 | CORE-WEB-1 | Commit `site/`, CI build, link check, axe, deploy to GitHub Pages | todo | – | – |
 
@@ -156,12 +156,12 @@
 | C12-G | Contract §12-g: approval challenge and iOS relay contract | todo | – | – |
 | CORE-SEC-5 | LUKS2 data, k3s secrets encryption, WireGuard pod traffic | todo | – | – |
 | CORE-SEC-10 | Identity floor: on-box IdP, roles, retire v0 tokens | todo | – | – |
-| CORE-FABRIC-1 | `node.join` action, join tickets and requests, `onemind fabric join… | todo | – | – |
+| CORE-FABRIC-1 | `node.join` action, join tickets and requests, `onemind fabric join… (Add a machine window: join ticket and QR, mesh, box CA download) | in-review | `claude/ui-add-machine` | PR pending |
 | DEV-API-10 | Fabric route shapes | todo | built inside CORE-FABRIC-1 | – |
 | CORE-FABRIC-2 | Per-node identity (nkey, cert, principal) and revocation | todo | – | – |
 | CORE-FABRIC-3 | `node.remove` with drain | todo | – | – |
-| CORE-FABRIC-4 | Capability labels, affinity from `requires`, Market verdict | todo | – | – |
-| CORE-FABRIC-5 | Leaf mode in onemindd (no k3s) | todo | – | – |
+| CORE-FABRIC-4 | Capability labels, affinity from `requires`, Market verdict (labels from heartbeats, placement from spec.requires, GET /v1/apps/{id}/placement) (placement now pins pods to the chosen machine, enforces GPU count and card memory, keeps big apps off the hub) | in-review | `claude/171-capability-labels`, `claude/p1-ram-gpu-fit-placement` | PR pending |
+| CORE-FABRIC-5 | Leaf mode in onemindd (no k3s) (first slice: JetStream outbox on the leaf, hub source stream, onemind fabric outbox) (node events and heartbeats of record go through the leaf outbox) | in-review | `claude/170-leaf-mode`, `claude/lab-node-events-store-forward` | PR pending |
 | CORE-NET-1 | Headscale adapter and config/DERP-map renderer | todo | – | – |
 | CORE-NET-2 | Mesh policy generated from OneMind roles | todo | – | – |
 | CORE-NET-3 | Node mesh enrollment and LAN-first coordinator resolver | todo | – | – |
@@ -175,11 +175,11 @@
 | CORE-NET-11 | Installer and image wiring | todo | – | – |
 | CORE-NET-12 | Gateway + onemindd registration; join bundle `mesh` | todo | – | – |
 | CORE-NET-13 | Dashboard Network page, Add a device, app links | todo | – | – |
-| CORE-NET-14 | Pi budget, throughput and phone matrix on hardware (VM budget + perf-smoke CI: `feat/perf-budget`; Pi numbers wait on F-25) | in-progress (merged in #68; rest unverified) | feat/perf-budget | [#68](https://github.com/onemindos/ONEMINDOS/pull/68) |
+| CORE-NET-14 | Pi budget, throughput and phone matrix on hardware (VM budget + perf-smoke CI: `feat/perf-budget`; Pi numbers wait on F-25) (lab findings: audit log rotation and retention, boot-ready probe fix) | in-progress | `claude/perf-audit-growth-boot-ready` | PR pending |
 | CORE-NET-15 | Public app exposure through the relay | parked | – | – |
 | DEV-CLI-8 | `fabric qr/join/leave/remove` and `node join` alias | todo | – | – |
 | CORE-BACKUP-1 | `onemind-local` Retain StorageClass as default | review | `feat/backups-on` | [86](https://github.com/onemindos/ONEMINDOS/pull/86) |
-| CORE-BACKUP-2 | `internal/backup` agent: restic, schedule, three keys, emergency kit | done | `feat/onemindd-backup` | [#32](https://github.com/onemindos/ONEMINDOS/pull/32) |
+| CORE-BACKUP-2 | `internal/backup` agent: restic, schedule, three keys, emergency kit (image now ships restic and wires the agent) | in-review | `claude/lab-image-backups-on` | PR pending |
 | CORE-BACKUP-3 | k3s datastore online backup with integrity gate | review | `feat/backups-on` | [86](https://github.com/onemindos/ONEMINDOS/pull/86) |
 | CORE-BACKUP-4 | Destinations: USB, another OneMind box (append-only), S3 | review | `feat/backups-on` | [86](https://github.com/onemindos/ONEMINDOS/pull/86) |
 | CORE-BACKUP-5 | Manifest `backup:` hooks | review | `feat/backups-on` | [86](https://github.com/onemindos/ONEMINDOS/pull/86) |
@@ -244,7 +244,7 @@
 | DEV-CLI-9 | `notify test`, `tokens list/create/revoke`, `rules` alias | todo | – | – |
 | CORE-DASH-6 | Settings (sessions, tokens, pairing) and Automations screens | todo | – | – |
 | CORE-DEPLOY-1 | `onemind deploy` (kustomize, Helm, Compose) → private app | todo | – | – |
-| CORE-DEPLOY-2 | On-box scan Job bound to digests | todo | – | – |
+| CORE-DEPLOY-2 | On-box scan Job bound to digests (first slice: sandboxed Trivy and cosign Job, pinned by digest, offline after first sync; community sources and migrate use it; ClamAV, scheduled DB refresh and a CLI verb are left) | in-review | `claude/p0-onbox-image-scan` | PR pending |
 | CORE-DEPLOY-3 | Revisions, history and rollback | todo | – | – |
 | CORE-DEPLOY-4 | Write-only secrets (app secret store built (spec.secrets, sealed owner input, AES-256-GCM at rest, server-side apply, rotation); dashboard wiring still to do) | in-review | `feat/app-secrets` | PR pending |
 | CORE-DEPLOY-5 | Watched Git source with a diff card | todo | – | – |
@@ -260,9 +260,9 @@
 | DEV-PLG-8 | `onemind plugin dev` (mock hub, harness, hot reload) and `init` tem… | todo | – | – |
 | DEV-PLG-9 | Revocation list client (phase 1); TUF delegation and countersignatu… | todo | – | – |
 | DEV-CLI-11 | `plugin init/dev/pack/publish` acceptance | todo | built inside DEV-PLG-7, -8, -14 | – |
-| CORE-UPDATE-9 | Fleet-staged updates | todo | – | – |
+| CORE-UPDATE-9 | Fleet-staged updates (gateway release service (fleet view, staged rollout, pause and owner-approved resume); node-side update.apply consumer still open) | in-review | `claude/156-fleet-staged-updates` | [#383](https://github.com/onemindos/ONEMINDOS/pull/383) |
 | CORE-FABRIC-6 | Read-only fleet view | todo | – | – |
-| CORE-MOBILE-7 | Store releases (TestFlight, Play internal → public) with privacy la… | todo | – | – |
+| CORE-MOBILE-7 | Store releases (TestFlight, Play internal → public) with privacy la… (iPhone release lane built, waits for Apple secrets) | in-progress | `claude/ios-release-ready` | PR pending |
 | DEV-SDK-9 | Publish to npm, PyPI and the Go proxy with trusted publishing and p… | todo | – | – |
 | DEV-SDK-10 | API reference and quickstarts on the website | todo | – | – |
 | CORE-WEB-4 | GitHub Discussions and giscus (click-to-load) | todo | – | – |
@@ -286,7 +286,7 @@
 | DEV-PLG-14 | Publish from CI (OIDC), public plugin index, review checklist, Mark… | todo | – | – |
 | DEV-PLG-15 | Mobile plugin cards (typed templates, native) | todo | – | – |
 | DEV-PLG-16 | Plugin docs: tutorial, reference, bridge spec, also over MCP | todo | – | – |
-| DEV-MCP-10 | MCP revision 2026-07-28: discover, stateless calls, tasks for appro… | todo | – | – |
+| DEV-MCP-10 | MCP revision 2026-07-28: discover, stateless calls, tasks for appro… (first slice: server/discover, stateless calls, header checks, ttlMs, tasks for approval waits, per-tool scopes) | in-review | `claude/169-mcp-2026-07-28` | PR pending |
 | DEV-MCP-12 | OAuth façade: RFC 9728 metadata, audience-bound tokens, browser log… | todo | – | – |
 | CORE-WEB-6 | Self-host the site on OneMind; Discourse forum | todo | – | – |
 | PH2-DESKTOP | Desktop shell and module host (research 12, D-003) | parked | – | – |
@@ -325,7 +325,7 @@ From [`docs/umbrel2/`](../umbrel2/README.md). Order and acceptance in [BACKLOG.m
 | UMB-STOR-0 | Contract: storage reads, storage.* action types, heartbeat storag… | todo | – | – |
 | UMB-STOR-3 | onemindd storage inventory and health collector (lsblk, smartctl, nv… | done | `feat/onemindd-storage` | [#31](https://github.com/onemindos/ONEMINDOS/pull/31) |
 | UMB-FILES-0 | Contract 12-files: roots, file API, action types, MCP tools, manifes… | todo | – | – |
-| UMB-ACCT-1 | Kanidm spike: host service, offline first boot, groups, OIDC client,… | todo | – | – |
+| UMB-ACCT-1 | Kanidm spike: host service, offline first boot, groups, OIDC client,… (run 2 is lab evidence for F-33 option (a), F-33 stays open; TOTP replay still fails) | in-review | `claude/lab-umb-acct-1` | [#1141](https://github.com/onemindos/ONEMINDOS/pull/1141) |
 | UMB-ACCT-2 | Contract: role child, access:* and sessions:self scopes, acce… | todo | – | – |
 | UMB-ACCT-13 | Lab: passkey across LAN and mesh names; hybrid sign-in from a TV bro… | todo | – | – |
 | UMB-AGT-1 | Contract: agents, pairings, new request types, request_access, tr… | todo | – | – |
@@ -410,7 +410,7 @@ From [`docs/umbrel2/`](../umbrel2/README.md). Order and acceptance in [BACKLOG.m
 | UMB-STOR-10 | Raspberry Pi 5 storage lab: dual-NVMe and NVMe + USB mirror, power-c… | todo | – | – |
 | UMB-STOR-12 | Decision: HDD + SSD acceleration and a ZFS "NAS tier" licence review | todo | – | – |
 | UMB-STOR-14 | NAS mounts in: SMB with mDNS discovery and NFS; credentials sealed | todo | – | – |
-| UMB-FILES-5 | SMB and WebDAV out, per-person and per-device users (includes UMB-CL… | todo | – | – |
+| UMB-FILES-5 | SMB and WebDAV out, per-person and per-device users (includes UMB-CL… (part 2: Samba in the image (off until a share is approved), host calls that write and check its config, per-person SMB passwords, a separate Time Machine folder, a lab kit; real Mac and Windows proof pending) (share model, owner approval and File sharing screen landed (part 1); Samba and the host operation are part 2) | in-progress | `claude/235-smb-shares-2`, `claude/235-smb-shares` | [#446](https://github.com/onemindos/ONEMINDOS/pull/446), [#443](https://github.com/onemindos/ONEMINDOS/pull/443) |
 | UMB-FILES-8 | Cloud import with rclone: Google Drive, Dropbox, OneDrive, WebDAV; i… | todo | – | – |
 | UMB-FILES-9 | Cloud account as a backup target (restic `rclone:` backend; extends… | todo | – | – |
 | UMB-FILES-10 | Migrate files in from a NAS, old server or another self-hosted OS | todo | – | – |
@@ -431,9 +431,9 @@ From [`docs/umbrel2/`](../umbrel2/README.md). Order and acceptance in [BACKLOG.m
 | UMB-DESK-13 | CLI `onemind home` and `onemind usage` | todo | – | – |
 | UMB-DESK-14 | MCP `get_usage` and `home.change` requests | todo | – | – |
 | UMB-MACH-0 | Contract: machine routes, scopes, action types, events | todo | – | – |
-| UMB-MACH-2 | KubeVirt + CDI as a signed OS extension; `kvm` and `iommu` capabilit… | todo | – | – |
+| UMB-MACH-2 | KubeVirt + CDI as a signed OS extension; `kvm` and `iommu` capabilit… (KubeVirt and CDI pinned in an optional image layer; Turn on is an owner-approved action; real-KVM result of LT-MACH-2 still gates a release) | in-review | `claude/vm-extension-install` | PR pending |
 | UMB-MACH-3 | Gateway machines module: records, render, executor hook, health gate | todo | – | – |
-| UMB-MACH-4 | Console broker and dashboard console (noVNC) | todo | – | – |
+| UMB-MACH-4 | Console broker and dashboard console (noVNC) (gateway console broker; the dashboard noVNC screen and a run on KVM hardware are left) | in-progress | `claude/281-vms-x86` | PR pending |
 | UMB-MACH-5 | Machine template catalog and image import or upload | todo | – | – |
 | UMB-MACH-13 | Machines dashboard: list, wizard, plan card, settings, Home tile | todo | – | – |
 
