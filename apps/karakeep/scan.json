@@ -1,21 +1,21 @@
 {
-  "scanned_at": "2026-11-21T14:20:13Z",
+  "scanned_at": "2026-11-30T16:38:24Z",
   "result": "fail",
   "images": [
     {
-      "ref": "ghcr.io/karakeep-app/karakeep:0.34.1@sha256:69ae5315c618b7c14c1af3e34c6e211acdb231793af424ecd1cab0b70691d987",
+      "ref": "ghcr.io/karakeep-app/karakeep:0.35.0@sha256:6f7d32ef296ddf1fc7c67ff56b8a201b7006a6a47b92b202afee1338841b353d",
       "archs": [
         "amd64",
         "arm64"
       ],
       "trivy": {
         "version": "0.76.2",
-        "critical_fixable": 4,
-        "critical": 11,
-        "high": 501
+        "critical_fixable": 3,
+        "critical": 19,
+        "high": 519
       },
       "clamav": {
-        "signatures": "daily-28190",
+        "signatures": "daily-28197",
         "infected": 0
       },
       "secrets": 0,
@@ -31,10 +31,10 @@
         "version": "0.76.2",
         "critical_fixable": 2,
         "critical": 2,
-        "high": 30
+        "high": 32
       },
       "clamav": {
-        "signatures": "daily-28190",
+        "signatures": "daily-28197",
         "infected": 0
       },
       "secrets": 0,
@@ -45,5 +45,29 @@
     "spdx": "AGPL-3.0",
     "class": "L2"
   },
-  "smoke": "pass"
+  "smoke": "pass",
+  "quality": {
+    "tier": "none",
+    "evidence": {
+      "bronze": {
+        "gate_pass": false,
+        "licence_green": true,
+        "images_clean": false,
+        "upstream_alive": true,
+        "nothing_unverified": true
+      },
+      "silver": {
+        "smoke_pass": true,
+        "non_root": true,
+        "support_links": true,
+        "security_updates": false
+      },
+      "gold": {
+        "images_signed": false,
+        "no_critical": false,
+        "patch_automerge": false,
+        "backup_declared": false
+      }
+    }
+  }
 }

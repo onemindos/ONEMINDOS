@@ -1,28 +1,28 @@
 {
-  "scanned_at": "2026-11-21T13:50:39Z",
+  "scanned_at": "2026-11-30T16:15:08Z",
   "result": "fail",
   "images": [
     {
-      "ref": "docker.io/fireflyiii/core:version-6.7.9@sha256:d51ab6a3a7b91a5c892441578e0da7f2935f84f36bd1151fc3833acc6e060871",
+      "ref": "docker.io/fireflyiii/core:version-6.7.12@sha256:99319a6ce1370eba9e85f78e4d506e76267af0e7acc40fb4189b34d5fe83c874",
       "archs": [
         "amd64",
         "arm64"
       ],
       "trivy": {
         "version": "0.76.2",
-        "critical_fixable": 3,
-        "critical": 4,
-        "high": 286
+        "critical_fixable": 0,
+        "critical": 1,
+        "high": 170
       },
       "clamav": {
-        "signatures": "daily-28190",
+        "signatures": "daily-28197",
         "infected": 0
       },
       "secrets": 0,
       "cosign": "unsigned"
     },
     {
-      "ref": "docker.io/library/postgres:18.6-trixie@sha256:e3d24f6906d0760bf4da0dae872415391ededefad23fd471c47dc53b0ddf3c42",
+      "ref": "docker.io/library/postgres:18.7-trixie@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328",
       "archs": [
         "amd64",
         "arm64"
@@ -31,10 +31,10 @@
         "version": "0.76.2",
         "critical_fixable": 1,
         "critical": 2,
-        "high": 149
+        "high": 98
       },
       "clamav": {
-        "signatures": "daily-28190",
+        "signatures": "daily-28197",
         "infected": 0
       },
       "secrets": 1,
@@ -45,5 +45,29 @@
     "spdx": "AGPL-3.0",
     "class": "L2"
   },
-  "smoke": "pass"
+  "smoke": "pass",
+  "quality": {
+    "tier": "none",
+    "evidence": {
+      "bronze": {
+        "gate_pass": false,
+        "licence_green": true,
+        "images_clean": false,
+        "upstream_alive": true,
+        "nothing_unverified": true
+      },
+      "silver": {
+        "smoke_pass": true,
+        "non_root": true,
+        "support_links": true,
+        "security_updates": false
+      },
+      "gold": {
+        "images_signed": false,
+        "no_critical": false,
+        "patch_automerge": false,
+        "backup_declared": false
+      }
+    }
+  }
 }

@@ -1,21 +1,21 @@
 {
-  "scanned_at": "2026-11-21T15:41:01Z",
+  "scanned_at": "2026-11-30T17:16:37Z",
   "result": "fail",
   "images": [
     {
-      "ref": "docker.io/qbittorrentofficial/qbittorrent-nox:5.3.0-2@sha256:43b2d352cf76330a7ca34c7320b9b74227d6f31e662e0e123d0457206b09a7ea",
+      "ref": "docker.io/qbittorrentofficial/qbittorrent-nox:5.3.1-1@sha256:e1f616788e97894585e831da5a104aa09c6d91526fd00d5d931fff047dc3d8bf",
       "archs": [
         "amd64",
         "arm64"
       ],
       "trivy": {
         "version": "0.76.2",
-        "critical_fixable": 1,
-        "critical": 1,
-        "high": 8
+        "critical_fixable": 0,
+        "critical": 0,
+        "high": 0
       },
       "clamav": {
-        "signatures": "daily-28190",
+        "signatures": "daily-28197",
         "infected": 0
       },
       "secrets": 0,
@@ -26,5 +26,29 @@
     "spdx": "GPL-3.0-or-later",
     "class": "L2"
   },
-  "smoke": "fail"
+  "smoke": "fail",
+  "quality": {
+    "tier": "none",
+    "evidence": {
+      "bronze": {
+        "gate_pass": false,
+        "licence_green": true,
+        "images_clean": true,
+        "upstream_alive": true,
+        "nothing_unverified": true
+      },
+      "silver": {
+        "smoke_pass": false,
+        "non_root": true,
+        "support_links": true,
+        "security_updates": false
+      },
+      "gold": {
+        "images_signed": false,
+        "no_critical": true,
+        "patch_automerge": false,
+        "backup_declared": false
+      }
+    }
+  }
 }

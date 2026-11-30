@@ -8,8 +8,9 @@ Media server for comics, manga, magazines and e-books, with a web reader and OPD
 | | |
 |---|---|
 | Version | 1.30.2 (upstream release `1.30.2`, published 2026-11-24) |
-| Licence | `MIT`, Market class **L1** (licence gate, scan of 2026-11-21) |
+| Licence | `MIT`, Market class **L1** (licence gate, scan of 2026-11-30) |
 | Tier | `blocked` (set by CI: sdk/tools/app-gate) |
+| Quality | `none` (computed by the gate from its evidence, never set by hand) |
 | Category | media |
 | GitHub | <https://github.com/gotson/komga> |
 | Website | <https://komga.org> |
@@ -92,10 +93,10 @@ To unblock: move the pins to upstream releases that fix these findings (tags tha
 
 ## Latest security scan
 
-Scanned 2026-11-21T14:17:16Z by `sdk/tools/app-gate`: **fail**. Licence `MIT` class L1; smoke test pass.
+Scanned 2026-11-30T16:42:38Z by `sdk/tools/app-gate`: **fail**. Licence `MIT` class L1; smoke test pass.
 
 | Image | Archs | CRITICAL (with fix) | HIGH | ClamAV | Secrets | cosign |
 |---|---|---|---|---|---|---|
-| `docker.io/gotson/komga:1.30.1@sha256:d43bb3b57aeeafd274ea805214f5da71ff9306accf012fb14cc13dedc3307212` | amd64, arm64 | 13 (10) | 66 | 0 infected (daily-28190) | 0 | unsigned |
+| `docker.io/gotson/komga:1.30.2@sha256:e4198a0d529d2be70bee5012484538154897c2d3071043b133bdaeacb806444e` | amd64, arm64 | 23 (10) | 151 | 0 infected (daily-28197) | 0 | unsigned |
 
 Trivy 0.76.2. A CRITICAL with a fix available fails the gate; other findings are recorded.

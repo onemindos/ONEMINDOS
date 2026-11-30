@@ -1,9 +1,9 @@
 {
-  "scanned_at": "2026-11-21T16:23:18Z",
+  "scanned_at": "2026-11-30T17:49:38Z",
   "result": "fail",
   "images": [
     {
-      "ref": "docker.io/library/postgres:18.6-alpine@sha256:9ba53c7d41ea093baf5c1ba635ba5434c4f979880527d49bb7d9237d3193085b",
+      "ref": "docker.io/library/postgres:18.7-alpine@sha256:0115267ab5a509022df9319c77be365cef335adb71556c75f60f5360ee247e71",
       "archs": [
         "amd64",
         "arm64"
@@ -12,17 +12,17 @@
         "version": "0.76.2",
         "critical_fixable": 1,
         "critical": 1,
-        "high": 46
+        "high": 32
       },
       "clamav": {
-        "signatures": "daily-28190",
+        "signatures": "daily-28197",
         "infected": 0
       },
       "secrets": 0,
       "cosign": "unsigned"
     },
     {
-      "ref": "ghcr.io/requarks/wiki:3.3.1@sha256:2bdfa19d02d3f0ce18020648cc38ca138c5467fe1cfc4765d4b5f2a59c8efcad",
+      "ref": "ghcr.io/requarks/wiki:3.6.1@sha256:bd4819960f2f9d35ef016653b97abf5fc0cd93a941d3baf34d2e79e4c9059169",
       "archs": [
         "amd64",
         "arm64"
@@ -31,10 +31,10 @@
         "version": "0.76.2",
         "critical_fixable": 13,
         "critical": 16,
-        "high": 563
+        "high": 554
       },
       "clamav": {
-        "signatures": "daily-28190",
+        "signatures": "daily-28197",
         "infected": 0
       },
       "secrets": 0,
@@ -45,5 +45,29 @@
     "spdx": "AGPL-3.0",
     "class": "L2"
   },
-  "smoke": "pass"
+  "smoke": "pass",
+  "quality": {
+    "tier": "none",
+    "evidence": {
+      "bronze": {
+        "gate_pass": false,
+        "licence_green": true,
+        "images_clean": false,
+        "upstream_alive": true,
+        "nothing_unverified": true
+      },
+      "silver": {
+        "smoke_pass": true,
+        "non_root": true,
+        "support_links": true,
+        "security_updates": false
+      },
+      "gold": {
+        "images_signed": false,
+        "no_critical": false,
+        "patch_automerge": false,
+        "backup_declared": false
+      }
+    }
+  }
 }

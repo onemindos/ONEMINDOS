@@ -1,21 +1,21 @@
 {
-  "scanned_at": "2026-11-21T13:49:42Z",
+  "scanned_at": "2026-11-30T16:09:16Z",
   "result": "fail",
   "images": [
     {
-      "ref": "docker.io/mintplexlabs/anythingllm:1.19.0@sha256:daf5a6ae9d363ed578e7d41e2d0668c7eaa604bd90b0ff27435f893b0906833e",
+      "ref": "docker.io/mintplexlabs/anythingllm:1.20.0@sha256:3e2b7bc8eb0f73a130fc575f1372bd4e7189e399a63c037497fc183c141fc0ae",
       "archs": [
         "amd64",
         "arm64"
       ],
       "trivy": {
         "version": "0.76.2",
-        "critical_fixable": 46,
-        "critical": 52,
-        "high": 954
+        "critical_fixable": 11,
+        "critical": 27,
+        "high": 506
       },
       "clamav": {
-        "signatures": "daily-28190",
+        "signatures": "daily-28197",
         "infected": 0
       },
       "secrets": 1,
@@ -26,5 +26,29 @@
     "spdx": "MIT",
     "class": "L1"
   },
-  "smoke": "pass"
+  "smoke": "pass",
+  "quality": {
+    "tier": "none",
+    "evidence": {
+      "bronze": {
+        "gate_pass": false,
+        "licence_green": true,
+        "images_clean": false,
+        "upstream_alive": true,
+        "nothing_unverified": false
+      },
+      "silver": {
+        "smoke_pass": true,
+        "non_root": true,
+        "support_links": true,
+        "security_updates": false
+      },
+      "gold": {
+        "images_signed": false,
+        "no_critical": false,
+        "patch_automerge": false,
+        "backup_declared": false
+      }
+    }
+  }
 }

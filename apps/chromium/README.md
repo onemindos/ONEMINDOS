@@ -8,8 +8,9 @@ Chromium in a window you open from the dashboard, streamed from your box with Ne
 | | |
 |---|---|
 | Version | 3.2.0 (upstream release `v3.2.0`, published 2026-10-15) |
-| Licence | `Apache-2.0`, Market class L1 by SPDX id; not yet confirmed by the licence gate |
+| Licence | `Apache-2.0`, Market class **L1** (licence gate, scan of 2026-11-30) |
 | Tier | `blocked` (set by CI: sdk/tools/app-gate) |
+| Quality | `none` (computed by the gate from its evidence, never set by hand) |
 | Category | developer |
 | GitHub | <https://github.com/m1k1o/neko> |
 | Website | <https://www.chromium.org/> |
@@ -69,4 +70,10 @@ Images:
 
 ## Latest security scan
 
-No scan yet. `sdk/tools/app-gate` writes `scan.json` (contract §9.4, §11.1).
+Scanned 2026-11-30T15:58:52Z by `sdk/tools/app-gate`: **fail**. Licence `Apache-2.0` class L1; smoke test fail.
+
+| Image | Archs | CRITICAL (with fix) | HIGH | ClamAV | Secrets | cosign |
+|---|---|---|---|---|---|---|
+| `ghcr.io/m1k1o/neko/chromium:3.2.0@sha256:270face8b8111e639744fb7bcdbbf0deed227900bb89d58b2f8adfc12af8c41e` | amd64, arm64 | 18 (9) | 2240 | 0 infected (daily-28197) | 0 | unsigned |
+
+Trivy 0.76.2. A CRITICAL with a fix available fails the gate; other findings are recorded.

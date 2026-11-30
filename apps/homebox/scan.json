@@ -1,5 +1,5 @@
 {
-  "scanned_at": "2026-11-21T13:53:01Z",
+  "scanned_at": "2026-11-30T16:17:27Z",
   "result": "pass",
   "images": [
     {
@@ -15,7 +15,7 @@
         "high": 2
       },
       "clamav": {
-        "signatures": "daily-28190",
+        "signatures": "daily-28197",
         "infected": 0
       },
       "secrets": 0,
@@ -26,5 +26,29 @@
     "spdx": "AGPL-3.0",
     "class": "L2"
   },
-  "smoke": "pass"
+  "smoke": "pass",
+  "quality": {
+    "tier": "bronze",
+    "evidence": {
+      "bronze": {
+        "gate_pass": true,
+        "licence_green": true,
+        "images_clean": true,
+        "upstream_alive": true,
+        "nothing_unverified": true
+      },
+      "silver": {
+        "smoke_pass": true,
+        "non_root": true,
+        "support_links": true,
+        "security_updates": false
+      },
+      "gold": {
+        "images_signed": false,
+        "no_critical": true,
+        "patch_automerge": false,
+        "backup_declared": false
+      }
+    }
+  }
 }

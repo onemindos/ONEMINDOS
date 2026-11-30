@@ -1,5 +1,5 @@
 {
-  "scanned_at": "2026-11-23T09:40:53Z",
+  "scanned_at": "2026-11-30T15:57:23Z",
   "result": "pass",
   "images": [
     {
@@ -15,7 +15,7 @@
         "high": 0
       },
       "clamav": {
-        "signatures": "daily-28192",
+        "signatures": "daily-28197",
         "infected": 0
       },
       "secrets": 0,

@@ -8,8 +8,9 @@ Network video recorder with local object detection for IP cameras. Recordings st
 | | |
 |---|---|
 | Version | 0.18.3 (upstream release `v0.18.3`, published 2026-11-19) |
-| Licence | `MIT`, Market class L1 by SPDX id; not yet confirmed by the licence gate |
+| Licence | `MIT`, Market class **L1** (licence gate, scan of 2026-11-30) |
 | Tier | `blocked` (set by CI: sdk/tools/app-gate) |
+| Quality | `none` (computed by the gate from its evidence, never set by hand) |
 | Category | home |
 | GitHub | <https://github.com/blakeblackshear/frigate> |
 | Website | <https://frigate.video> |
@@ -95,4 +96,10 @@ To unblock: move the pin to an upstream Frigate release whose image fixes these 
 
 ## Latest security scan
 
-No scan yet. `sdk/tools/app-gate` writes `scan.json` (contract §9.4, §11.1).
+Scanned 2026-11-30T16:40:18Z by `sdk/tools/app-gate`: **fail**. Licence `MIT` class L1; smoke test pass.
+
+| Image | Archs | CRITICAL (with fix) | HIGH | ClamAV | Secrets | cosign |
+|---|---|---|---|---|---|---|
+| `ghcr.io/blakeblackshear/frigate:0.18.3@sha256:d1a3e0008557bb3f3314d442ecd4ba68e9b16ab7872d64612649f7a6e5156635` | amd64, arm64 | 50 (33) | 757 | 0 infected (daily-28197) | 0 | unsigned |
+
+Trivy 0.76.2. A CRITICAL with a fix available fails the gate; other findings are recorded.

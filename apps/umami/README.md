@@ -8,8 +8,9 @@ Privacy-focused website analytics without cookies.
 | | |
 |---|---|
 | Version | 3.5.0 (upstream release `v3.5.0`, published 2026-11-12) |
-| Licence | `MIT`, Market class **L1** (licence gate, scan of 2026-11-21) |
+| Licence | `MIT`, Market class **L1** (licence gate, scan of 2026-11-30) |
 | Tier | `blocked` (set by CI: sdk/tools/app-gate) |
+| Quality | `none` (computed by the gate from its evidence, never set by hand) |
 | Category | monitoring |
 | GitHub | <https://github.com/umami-software/umami> |
 | Website | <https://umami.is> |
@@ -99,11 +100,11 @@ To unblock: move the pins to upstream releases that fix these findings (tags tha
 
 ## Latest security scan
 
-Scanned 2026-11-21T16:01:43Z by `sdk/tools/app-gate`: **fail**. Licence `MIT` class L1; smoke test pass.
+Scanned 2026-11-30T17:34:39Z by `sdk/tools/app-gate`: **fail**. Licence `MIT` class L1; smoke test pass.
 
 | Image | Archs | CRITICAL (with fix) | HIGH | ClamAV | Secrets | cosign |
 |---|---|---|---|---|---|---|
-| `ghcr.io/umami-software/umami:3.5.0@sha256:b64f40400d77bcadd39cf5c62a1e368c99524ca442024f96e1133355a19a5dbc` | amd64, arm64 | 0 (0) | 5 | 0 infected (daily-28190) | 0 | unsigned |
-| `docker.io/library/postgres:15.19-alpine@sha256:eab009ce9447a891d9482702d370bbf132c18563bb87cfdcc2b815c6d3b0372f` | amd64, arm64 | 1 (1) | 46 | 0 infected (daily-28190) | 0 | unsigned |
+| `ghcr.io/umami-software/umami:3.5.0@sha256:b64f40400d77bcadd39cf5c62a1e368c99524ca442024f96e1133355a19a5dbc` | amd64, arm64 | 0 (0) | 5 | 0 infected (daily-28197) | 0 | unsigned |
+| `docker.io/library/postgres:15.20-alpine@sha256:e18480a22d6e48f4d816a6696769b1ec09ac73a824c5649e49c7d8b684913f3d` | amd64, arm64 | 1 (1) | 32 | 0 infected (daily-28197) | 0 | unsigned |
 
 Trivy 0.76.2. A CRITICAL with a fix available fails the gate; other findings are recorded.

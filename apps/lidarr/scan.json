@@ -1,9 +1,9 @@
 {
-  "scanned_at": "2026-11-21T14:41:49Z",
+  "scanned_at": "2026-11-30T16:39:01Z",
   "result": "fail",
   "images": [
     {
-      "ref": "lscr.io/linuxserver/lidarr:3.1.6.5079-ls48@sha256:a91ef0642c15c9bd7c4260fee98fa99972c61601e37c8a96411d6a9cf0e9ad40",
+      "ref": "lscr.io/linuxserver/lidarr:3.1.6.5079-ls50@sha256:c4285344c994b34e1ae7db8d57c1702dcfe88b8e10c98a0cdf0f74aba8b58b9c",
       "archs": [
         "amd64",
         "arm64"
@@ -12,10 +12,10 @@
         "version": "0.76.2",
         "critical_fixable": 4,
         "critical": 4,
-        "high": 46
+        "high": 51
       },
       "clamav": {
-        "signatures": "daily-28190",
+        "signatures": "daily-28197",
         "infected": 0
       },
       "secrets": 0,
@@ -26,5 +26,29 @@
     "spdx": "GPL-3.0",
     "class": "L2"
   },
-  "smoke": "pass"
+  "smoke": "pass",
+  "quality": {
+    "tier": "none",
+    "evidence": {
+      "bronze": {
+        "gate_pass": false,
+        "licence_green": true,
+        "images_clean": false,
+        "upstream_alive": true,
+        "nothing_unverified": true
+      },
+      "silver": {
+        "smoke_pass": true,
+        "non_root": true,
+        "support_links": true,
+        "security_updates": false
+      },
+      "gold": {
+        "images_signed": false,
+        "no_critical": false,
+        "patch_automerge": false,
+        "backup_declared": false
+      }
+    }
+  }
 }

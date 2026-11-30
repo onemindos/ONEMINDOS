@@ -8,9 +8,9 @@ The Cyber Swiss Army Knife: encode, decode, encrypt, compress and analyse data i
 | | |
 |---|---|
 | Version | 11.6.0 (upstream release `v11.6.0`, published 2026-11-20) |
-| Licence | `Apache-2.0`, Market class **L1** (licence gate, scan of 2026-11-25) |
+| Licence | `Apache-2.0`, Market class **L1** (licence gate, scan of 2026-11-30) |
 | Tier | `blocked` (set by CI: sdk/tools/app-gate) |
-| Quality | `none` (computed by the gate from its evidence, never set by hand) |
+| Quality | `bronze` (computed by the gate from its evidence, never set by hand) |
 | Category | developer |
 | GitHub | <https://github.com/gchq/CyberChef> |
 | Website | <https://gchq.github.io/CyberChef> |
@@ -77,10 +77,10 @@ Source: [CyberChef README](https://github.com/gchq/CyberChef#readme).
 
 ## Latest security scan
 
-Scanned 2026-11-25T05:02:14Z by `sdk/tools/app-gate`: **fail**. Licence `Apache-2.0` class L1; smoke test skipped.
+Scanned 2026-11-30T16:01:26Z by `sdk/tools/app-gate`: **pass**. Licence `Apache-2.0` class L1; smoke test pass.
 
 | Image | Archs | CRITICAL (with fix) | HIGH | ClamAV | Secrets | cosign |
 |---|---|---|---|---|---|---|
-| `ghcr.io/gchq/cyberchef:11.5.0@sha256:f04a39926344faf8e4cbbc8c92fb125d2b466f9be62db09aff23c7c406101a51` | amd64, arm64 | 6 (6) | 29 | 0 infected (daily-28193) | 0 | unsigned |
+| `ghcr.io/gchq/cyberchef:11.6.0@sha256:847b3a20804815014babe9cfa628a1fd1980d92f98240f48cfc6c8e2f5ff7a14` | amd64, arm64 | 0 (0) | 7 | 0 infected (daily-28197) | 0 | unsigned |
 
 Trivy 0.76.2. A CRITICAL with a fix available fails the gate; other findings are recorded.

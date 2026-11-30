@@ -8,7 +8,7 @@ Machine translation that runs on your own box: a web page and an HTTP API, no cl
 | | |
 |---|---|
 | Version | 1.10.0 (upstream release `v1.10.0`, published 2026-11-24) |
-| Licence | `AGPL-3.0`, Market class **L2** (licence gate, scan of 2026-11-25) |
+| Licence | `AGPL-3.0`, Market class **L2** (licence gate, scan of 2026-11-30) |
 | Tier | `blocked` (set by CI: sdk/tools/app-gate) |
 | Quality | `none` (computed by the gate from its evidence, never set by hand) |
 | Category | ai |
@@ -86,10 +86,10 @@ Source: [LibreTranslate docs](https://docs.libretranslate.com).
 
 ## Latest security scan
 
-Scanned 2026-11-25T05:12:25Z by `sdk/tools/app-gate`: **fail**. Licence `AGPL-3.0` class L2; smoke test skipped.
+Scanned 2026-11-30T16:42:24Z by `sdk/tools/app-gate`: **fail**. Licence `AGPL-3.0` class L2; smoke test pass.
 
 | Image | Archs | CRITICAL (with fix) | HIGH | ClamAV | Secrets | cosign |
 |---|---|---|---|---|---|---|
-| `docker.io/libretranslate/libretranslate:v1.9.6@sha256:1de2d7056bb8ad607a412f4563d9abe324ff632b43b5be9428bcc8e213aebb32` | amd64, arm64 | 11 (9) | 142 | 0 infected (daily-28193) | 0 | unsigned |
+| `docker.io/libretranslate/libretranslate:v1.10.0@sha256:6cf78d417741c979a12ba4f9731284b1e66066dc090c8c810174a442e0926ba2` | amd64, arm64 | 10 (8) | 139 | 0 infected (daily-28197) | 0 | unsigned |
 
 Trivy 0.76.2. A CRITICAL with a fix available fails the gate; other findings are recorded.

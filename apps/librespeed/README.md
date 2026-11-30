@@ -8,8 +8,9 @@ Speed test in the browser: measures download, upload, ping and jitter to this bo
 | | |
 |---|---|
 | Version | 6.3.1 (upstream release `v6.3.1`, published 2026-10-21) |
-| Licence | `LGPL-3.0`, Market class **L2** (licence gate, scan of 2026-11-21) |
+| Licence | `LGPL-3.0`, Market class **L2** (licence gate, scan of 2026-11-30) |
 | Tier | `blocked` (set by CI: sdk/tools/app-gate) |
+| Quality | `none` (computed by the gate from its evidence, never set by hand) |
 | Category | network |
 | GitHub | <https://github.com/librespeed/speedtest> |
 | Website | <https://librespeed.org> |
@@ -87,10 +88,10 @@ To unblock: move the pins to upstream releases that fix these findings (tags tha
 
 ## Latest security scan
 
-Scanned 2026-11-21T14:34:28Z by `sdk/tools/app-gate`: **fail**. Licence `LGPL-3.0` class L2; smoke test pass.
+Scanned 2026-11-30T16:36:17Z by `sdk/tools/app-gate`: **fail**. Licence `LGPL-3.0` class L2; smoke test pass.
 
 | Image | Archs | CRITICAL (with fix) | HIGH | ClamAV | Secrets | cosign |
 |---|---|---|---|---|---|---|
-| `ghcr.io/librespeed/speedtest:6.3.1@sha256:bc34bf69b6c102b23ab81b6e77beb7cce321fb0d3be33ec6e80edef3e9dd8bab` | amd64, arm64 | 8 (7) | 285 | 0 infected (daily-28190) | 0 | unsigned |
+| `ghcr.io/librespeed/speedtest:6.3.1@sha256:bc34bf69b6c102b23ab81b6e77beb7cce321fb0d3be33ec6e80edef3e9dd8bab` | amd64, arm64 | 8 (7) | 289 | 0 infected (daily-28197) | 0 | unsigned |
 
 Trivy 0.76.2. A CRITICAL with a fix available fails the gate; other findings are recorded.

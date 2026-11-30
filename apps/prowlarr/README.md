@@ -8,8 +8,9 @@ Prowlarr is an indexer manager/proxy built on the popular *arr .net/reactjs base
 | | |
 |---|---|
 | Version | 3.1.0.5799 (upstream release `v3.1.0.5799`, published 2026-11-23) |
-| Licence | `GPL-3.0`, Market class **L2** (licence gate, scan of 2026-11-21) |
+| Licence | `GPL-3.0`, Market class **L2** (licence gate, scan of 2026-11-30) |
 | Tier | `blocked` (set by CI: sdk/tools/app-gate) |
+| Quality | `bronze` (computed by the gate from its evidence, never set by hand) |
 | Category | media |
 | GitHub | <https://github.com/Prowlarr/Prowlarr> |
 | Website | <https://prowlarr.com> |
@@ -79,10 +80,10 @@ To unblock: the startup failure is fixed above (rerun the gate to confirm); move
 
 ## Latest security scan
 
-Scanned 2026-11-21T15:37:23Z by `sdk/tools/app-gate`: **fail**. Licence `GPL-3.0` class L2; smoke test pass.
+Scanned 2026-11-30T17:14:08Z by `sdk/tools/app-gate`: **pass**. Licence `GPL-3.0` class L2; smoke test pass.
 
 | Image | Archs | CRITICAL (with fix) | HIGH | ClamAV | Secrets | cosign |
 |---|---|---|---|---|---|---|
-| `ghcr.io/linuxserver/prowlarr:2.7.0.5723-ls168@sha256:6660787a99b2e58203539583663c973b48979fc00ff2cb78dc0ea17429e1f6ef` | amd64, arm64 | 4 (4) | 43 | 0 infected (daily-28190) | 0 | unsigned |
+| `ghcr.io/linuxserver/prowlarr:3.1.0.5799-ls170@sha256:2806c9b763810589c42157730d547c293639e55c7610e9f5069314854639ec48` | amd64, arm64 | 0 (0) | 6 | 0 infected (daily-28197) | 0 | unsigned |
 
 Trivy 0.76.2. A CRITICAL with a fix available fails the gate; other findings are recorded.
