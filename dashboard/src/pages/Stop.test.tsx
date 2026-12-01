@@ -1,0 +1,135 @@
+// SPDX-License-Identifier: Apache-2.0
+import { screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { afterEach, expect, it, vi } from 'vitest';
+import { renderApp } from '../test/helpers';
+
+function hub({ accept = true } = {}) {
+  let stopped = false;
+  let ruleEnabled = true;
+  let agentCancelled = false;
+  const sent: string[] = [];
+  const agent = () => ({ id: 'agent:fixture', budget_per_day: 20, used_24h: 1, pending_approvals: 0, cancelled: agentCancelled });
+  const rule = () => ({ id: 'rul_fixture', name: 'Night backup', enabled: ruleEnabled });
+  vi.stubGlobal('fetch', vi.fn(async (url: string, options?: RequestInit) => {
+    const path = new URL(String(url), window.location.origin).pathname;
+    const method = options?.method ?? 'GET';
+    sent.push(`${method} ${path}`);
+    if (path === '/v1/agents/kill-switch') {
+      if (method === 'PUT') {
+        const requested = JSON.parse(String(options?.body)).on;
+        if (accept) stopped = requested;
+        return Response.json({ on: requested });
+      }
+      return Response.json({ on: stopped });
+    }
+    if (path === '/v1/agents') return Response.json([agent()]);
+    if (path === '/v1/agents/agent%3Afixture/cancel') { agentCancelled = true; return Response.json(agent()); }
+    if (path === '/v1/agents/agent%3Afixture') return Response.json(agent());
+    if (path === '/v1/automation/rules') return Response.json([rule()]);
+    if (path === '/v1/automation/rules/rul_fixture/disable') { ruleEnabled = false; return Response.json(rule()); }
+    if (path === '/v1/automation/rules/rul_fixture') return Response.json(rule());
+    if (path === '/v1/sites') return Response.json([{ id: 'lab', name: 'Lab' }]);
+    if (path === '/v1/machines') return Response.json([{ name: 'test-guest' }]);
+    if (path === '/v1/auth/sessions' || path === '/v1/tokens') return Response.json([]);
+    if (path === '/v1/network') return Response.json({ available: true, interfaces: [{ name: 'eth-test' }] });
+    return Response.json({ error: 'not_found', message: 'Not in test fixture' }, { status: 404 });
+  }));
+  return sent;
+}
+
+afterEach(() => vi.unstubAllGlobals());
+
+async function openStop(user: ReturnType<typeof userEvent.setup>, token = 'owner-demo') {
+  renderApp({ token, mock: false, knownRole: false, route: '/settings/desktop' });
+  await user.click(await screen.findByRole('checkbox', { name: 'Spaces (preview)' }));
+  await user.click(await screen.findByRole('link', { name: 'Open Stop' }));
+  return within(await screen.findByRole('region', { name: 'Stop' }));
+}
+
+async function confirm(user: ReturnType<typeof userEvent.setup>, accessibleName: string) {
+  const dialog = await screen.findByRole('alertdialog');
+  await user.click(within(dialog).getByRole('button', { name: accessibleName }));
+}
+
+it('uses the existing kill switch, checks the hub, then keeps a review and resume bar', async () => {
+  const user = userEvent.setup();
+  const sent = hub();
+  const panel = await openStop(user);
+  const all = await panel.findByRole('button', { name: 'STOP EVERYTHING' });
+  await waitFor(() => expect(all).toBeEnabled());
+  const duration = panel.getByRole('combobox', { name: 'Duration' });
+  await user.selectOptions(duration, '15 minutes');
+  expect(all).toBeDisabled();
+  expect(panel.getByText(/Timed stops are not available yet/)).toBeVisible();
+  await user.selectOptions(duration, 'Until resume');
+  await user.click(all);
+  expect(sent).not.toContain('PUT /v1/agents/kill-switch');
+  await confirm(user, 'Stop AI agent requests');
+  expect(await panel.findByText('AI agent requests blocked · confirmed')).toBeVisible();
+  await user.click(panel.getByRole('button', { name: 'Close Stop' }));
+  const notice = within(await screen.findByRole('complementary', { name: 'Stop status' }));
+  expect(notice.getByRole('link', { name: 'Review' })).toHaveAttribute('href', '/stop');
+  expect(notice.getByRole('status')).toHaveTextContent('Confirmed: AI agent requests blocked');
+  await user.click(notice.getByRole('button', { name: 'Resume AI agents' }));
+  await confirm(user, 'Resume AI agents');
+  await waitFor(() => expect(screen.queryByRole('complementary', { name: 'Stop status' })).not.toBeInTheDocument());
+  expect(sent.filter(call => call === 'PUT /v1/agents/kill-switch')).toHaveLength(2);
+});
+
+it('does not show a stopped state when hub readback contradicts the write', async () => {
+  const user = userEvent.setup();
+  hub({ accept: false });
+  const panel = await openStop(user);
+  const all = await panel.findByRole('button', { name: 'STOP EVERYTHING' });
+  await waitFor(() => expect(all).toBeEnabled());
+  await user.click(all);
+  await confirm(user, 'Stop AI agent requests');
+  expect(await panel.findByRole('alert')).toHaveTextContent('Stop change unconfirmed');
+  expect(panel.queryByText('AI agent requests blocked · confirmed')).not.toBeInTheDocument();
+  await user.click(panel.getByRole('button', { name: 'Close Stop' }));
+  const notice = await screen.findByRole('complementary', { name: 'Stop status' });
+  expect(notice).toHaveTextContent('A Stop state is unconfirmed');
+  expect(notice).not.toHaveAttribute('data-confirmed');
+});
+
+it('filters verified items and confirms supported per-item controls', async () => {
+  const user = userEvent.setup();
+  const sent = hub();
+  const panel = await openStop(user);
+  const groups = panel.getByRole('combobox', { name: 'Group' });
+  const places = panel.getByRole('combobox', { name: 'Place' });
+  await panel.findByRole('option', { name: 'Lab' });
+  await user.selectOptions(places, 'Lab');
+  expect(panel.getByText(/No Stop items have a confirmed association/)).toBeVisible();
+  expect(panel.queryByText('Night backup')).not.toBeInTheDocument();
+  await user.selectOptions(places, 'All places');
+  const legacy = panel.getByRole('checkbox', { name: 'Started by Legacy' });
+  await user.click(legacy);
+  expect(panel.getByText('No items are confirmed as started by Legacy.')).toBeVisible();
+  await user.click(legacy);
+  await user.selectOptions(groups, 'Machines');
+  expect(panel.getByText('test-guest')).toBeVisible();
+  expect(panel.getByText('Stop not available yet')).toBeVisible();
+  await user.selectOptions(groups, 'Automations');
+  await user.click(await panel.findByRole('button', { name: 'Pause Night backup' }));
+  await confirm(user, 'Pause Night backup');
+  expect(await panel.findByText('Paused · confirmed')).toBeVisible();
+  expect(sent).toContain('GET /v1/automation/rules/rul_fixture');
+  await user.selectOptions(groups, 'AI agents');
+  await user.click(await panel.findByRole('button', { name: 'Cancel agent:fixture' }));
+  const dialog = await screen.findByRole('alertdialog');
+  expect(dialog).toHaveTextContent('revokes the agent’s credentials');
+  await confirm(user, 'Cancel agent:fixture');
+  expect(await panel.findByText('Cancelled · confirmed')).toBeVisible();
+  expect(sent).toContain('GET /v1/agents/agent%3Afixture');
+});
+
+it('shows readback but offers no stop or resume commands to a non-owner', async () => {
+  const user = userEvent.setup();
+  const sent = hub();
+  const panel = await openStop(user, 'adult-demo');
+  expect(await panel.findByText('AI agent requests available · confirmed')).toBeVisible();
+  expect(panel.queryByRole('button', { name: 'STOP EVERYTHING' })).not.toBeInTheDocument();
+  expect(sent).not.toContain('GET /v1/agents');
+});

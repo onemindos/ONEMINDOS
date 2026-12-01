@@ -34,6 +34,7 @@ export { dockSplit } from './dock';
 import { formatDate } from '../i18n';
 import './desktop.css';
 import { trackBarHeight } from './trackBarHeight';
+import { StopNotice } from './stop/StopControls';
 
 export interface DockApp {
   id: string;
@@ -204,7 +205,7 @@ export function DesktopShell(props: DesktopShellProps) {
     } else wm.dismiss(id);
   }
   const rootRef = useRef<HTMLDivElement>(null);
-  const barRef = useRef<HTMLElement>(null);
+  const barRef = useRef<HTMLDivElement>(null);
   const [launchpad, setLaunchpad] = useState(false);
   const dockPreference = useOptionalCustomize()?.prefs.dockOrder;
   const { dock, more } = useMemo(() => dockSplit(nav, orderDock(dockOrder(), dockPreference)), [nav, dockPreference]);
@@ -246,7 +247,8 @@ export function DesktopShell(props: DesktopShellProps) {
       <a href="#om-main" className="om-skip">
         Skip to content
       </a>
-      <header ref={barRef} className="dsk-bar">
+      <div ref={barRef} className="dsk-stop-header">
+      <header className="dsk-bar">
         <a href="/" className="dsk-brand" aria-label={`${boxName}: desktop`}>
           <BrandMark size={22} />
           <span className="dsk-box">{boxName}</span>
@@ -291,6 +293,8 @@ export function DesktopShell(props: DesktopShellProps) {
           <PersonMenu person={person} displayName={displayName} demo={demo} onConsoleView={onConsoleView} onSignOut={onSignOut} onLock={onLock} usageHref={nav.some((n) => n.id === 'usage') ? '/usage' : undefined} />
         </div>
       </header>
+      {current !== 'stop' && <StopNotice />}
+      </div>
 
       {/* The desktop (Home) stays painted under the windows, so a window opens over the wallpaper and the
           tile column instead of replacing them. While a window has focus the desktop is inert, and a click on

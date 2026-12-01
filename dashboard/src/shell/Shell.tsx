@@ -36,7 +36,9 @@ import { useKeymap } from './keys/useKeymap';
 import { DesktopShell, type DockApp } from './DesktopShell';
 import { fleetCounts } from './StatusStrip';
 import { useLayoutMode, type LayoutMode } from './layoutMode';
-import { SpacesPreviewProvider } from './spacesPreview';
+import { SpacesPreviewProvider, useSpacesPreview } from './spacesPreview';
+import { routeFor } from './wm/ScreenRoutes';
+import { StopProvider } from './stop/StopControls';
 import { QuickSettings } from './quick/QuickSettings';
 import { effectiveView, useViewChoice } from './quick/viewPref';
 import { brand } from '../brand.generated';
@@ -92,6 +94,11 @@ function ShellContent({ children }: { children: ReactNode }) {
   const [recent, setRecent] = useState(() => recentStore.load());
 
   const [layout, setLayout] = useLayoutMode(person);
+  const { enabled: previewEnabled } = useSpacesPreview();
+  const spacesPreview = previewEnabled && layout === 'desktop';
+  useEffect(() => {
+    if (!spacesPreview && routeFor(location.pathname)?.screen.previewOnly) navigate('/', { replace: true });
+  }, [location.pathname, navigate, spacesPreview]);
   // The run bar (final design 09) is the person's Appearance choice, off by default.
   const runBar = useOptionalCustomize()?.prefs.commandBar === true;
 
@@ -269,6 +276,7 @@ function ShellContent({ children }: { children: ReactNode }) {
   const waitingRequests = pending.map((a) => ({ id: a.id, type: a.type, appId: appIdOf(a.params) }));
   return (
     <ShellCtx.Provider value={api}>
+      <StopProvider active={spacesPreview && !mock} owner={role === 'owner'} showing={location.pathname === '/stop'}>
       <div onClickCapture={onClickCapture} className={layout === 'desktop' ? 'dash-root dash-desktop' : 'dash-root'} data-jobs={jobsShown ? '' : undefined} style={jobsStackStyle(jobsShown)}>
         {layout === 'desktop' ? (
           <DesktopShell
@@ -319,6 +327,7 @@ function ShellContent({ children }: { children: ReactNode }) {
         {view !== 'simple' && <ActionJobs onShown={setJobsShown} />}
         {reviewDialog}
       </div>
+      </StopProvider>
     </ShellCtx.Provider>
   );
 }

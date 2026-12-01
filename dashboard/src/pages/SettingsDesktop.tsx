@@ -12,6 +12,7 @@ export function SettingsDesktop() {
         Spaces (preview)
       </label>
       <p className="om-hint" id="spaces-preview-hint">Try the Spaces desktop in this browser.</p>
+      {enabled && <a href="/stop">Open Stop</a>}
     </Card>
   </div>;
 }
