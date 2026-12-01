@@ -140,6 +140,20 @@
       "also_runs_as": ["container"]
     },
     {
+      "id": "open-meteo",
+      "upstream": "https://github.com/open-meteo/open-meteo",
+      "spdx": "AGPL-3.0-or-later",
+      "licence_url": "https://github.com/open-meteo/open-meteo/blob/main/LICENSE",
+      "pinned": null,
+      "runs_as": "container",
+      "modified": false,
+      "protocol": "HTTPS Open-Meteo Forecast API",
+      "used_by": ["weather"],
+      "adapter": "Cached optional forecast through a separately operated local Open-Meteo instance",
+      "swap_plan": "Keep timestamped forecast JSON and change the provider adapter without changing sensor reads.",
+      "planned": true
+    },
+    {
       "id": "nodejs",
       "upstream": "https://github.com/nodejs/node",
       "spdx": "MIT",

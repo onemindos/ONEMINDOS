@@ -3,6 +3,7 @@
 // Backups, updates and mesh read /v1/backups/status, /v1/os/updates and /v1/mesh (data/homeExtras).
 // On the desktop layout Home is the Atlas desktop itself (DesktopHome: a column of tiles on the
 // wallpaper, windows over the rest); the Console layout keeps the launcher page (HomeScreen).
+import { useWeather } from '../apps/weather/WeatherScreen';
 import { useMemo, useState, type ReactNode } from 'react';
 import { useNavigate } from 'react-router';
 import { DesktopHome, HomeScreen, StateView, useOptionalCustomize, useToast, type ActionSummary, type BackupStatus, type StorageStatus, type HomeData, type HomeLayout, type HomeLoadable } from '@onemind/ui';
@@ -56,7 +57,7 @@ function loadable<T, U>(p: Polled<T>, map: (d: T) => U): HomeLoadable<U> {
   return { state: 'loading' };
 }
 
-export function homeData(hub: Hub, activity: ReturnType<typeof homeActivity>, extras: Pick<HomeData, 'updates' | 'mesh'>, backups: HomeLoadable<BackupStatus>, storage?: HomeLoadable<StorageStatus>): HomeData {
+export function homeData(hub: Hub, activity: ReturnType<typeof homeActivity>, extras: Pick<HomeData, 'updates' | 'mesh'>, backups: HomeLoadable<BackupStatus>, storage?: HomeLoadable<StorageStatus>, weather: HomeData['weather'] = null): HomeData {
   return {
     hub: { observed_at: hub.asOf ?? new Date(0).toISOString() },
     nodes: loadable(hub.nodes, (ns) => ns.map((n) => toHomeNode(n, hub.nodeStatus(n)))),
@@ -68,7 +69,7 @@ export function homeData(hub: Hub, activity: ReturnType<typeof homeActivity>, ex
     updates: extras.updates,
     mesh: extras.mesh,
     appWidgets: {},
-    weather: null,
+    weather,
   };
 }
 
@@ -102,7 +103,10 @@ function ProHome({ commandBar }: { commandBar: ReactNode }) {
   const apps = useMemo(() => hub.apps.data?.map((a) => toHomeApp(a)), [hub.apps.data]);
   const extras = useHomeExtras(apps, hub.asOf ?? new Date(0).toISOString());
   const boxStatus = useBoxStatus();
-  const data = homeData(hub, homeActivity(entries), extras, backups.value, storage.value);
+  const weather = useWeather();
+  const observation = !weather.error ? weather.data?.observation : undefined;
+  const data = homeData(hub, homeActivity(entries), extras, backups.value, storage.value, observation
+    ? { temp_c: observation.temp_c, updated_at: observation.observed_at, summary: 'Outside', source: 'Local sensor' } : null);
 
   // An install that needs values the owner types (install secrets) is approved in Approvals, where the form is.
   const needsSecrets = async (a: ActionSummary) => {

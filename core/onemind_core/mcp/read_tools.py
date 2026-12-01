@@ -116,6 +116,13 @@ class AreaReads:
             raise ApiError(503, "unavailable", f"{attr} is not running on this box")
         return found
 
+    def get_weather(self, p: Principal, a: dict):
+        weather = self.svc("weather")
+        if not weather.entry or "weather" in self.gw.disabled_apps():
+            raise ApiError(403, "permission_denied", "weather is unavailable")
+        # Local sensor data goes through request-scoped asset filters on REST.
+        return weather.view().model_dump(mode="json", include={"forecast", "forecast_configured"})
+
     def map_packs_list(self, p: Principal, a: dict):
         return self.svc("map_packs").list().model_dump(mode="json")
     def work_tasks_list(self, p: Principal, a: dict):
@@ -249,6 +256,7 @@ class Shape:
 
 
 SHAPES: dict[str, Shape] = {
+    "get_weather": Shape(),
     "map_packs_list": Shape(("packs.*.region",)),
     "work_tasks_list": Shape(("tasks.*.title", "tasks.*.body", "tasks.*.labels.*")),
     "work_task_get": Shape(("title", "body", "labels.*")),
