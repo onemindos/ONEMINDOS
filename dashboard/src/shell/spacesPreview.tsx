@@ -3,7 +3,10 @@ import { createContext, useContext, useState, type ReactNode } from 'react';
 import { personStorage } from '../data/prefs';
 
 const KEY = 'desktop.spaces-preview';
-const PreviewContext = createContext({ enabled: false, setEnabled: (_enabled: boolean) => {} });
+const PreviewContext = createContext<{ enabled: boolean; setEnabled(enabled: boolean): void }>({
+  enabled: false,
+  setEnabled() {},
+});
 
 export function SpacesPreviewProvider({ person, children }: { person: string; children: ReactNode }) {
   const storage = personStorage(person);
