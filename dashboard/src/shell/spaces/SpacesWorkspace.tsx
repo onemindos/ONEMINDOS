@@ -125,7 +125,8 @@ export function SpacesWorkspace({ nav }: { nav: NavItem[] }) {
     if (!doc) return;
     if (chooser) { setMenu(true); navigate('/', { replace: true }); }
     else if (show) {
-      if (doc.spaces.some(space => space.id === show)) update(current => ({ ...current, active_space_id: show }));
+      update(current => current.active_space_id === show || !current.spaces.some(space => space.id === show)
+        ? current : { ...current, active_space_id: show });
       navigate('/', { replace: true });
     }
   }, [chooser, doc, navigate, show, update]);
@@ -140,8 +141,13 @@ export function SpacesWorkspace({ nav }: { nav: NavItem[] }) {
     const match = doc.spaces.find(s => s.place_id === target.id);
     if (!match && doc.spaces.length >= MAX_SPACES) { setIssue('Delete a space before making one for this place.'); }
     else {
-      const next = match ?? newSpace(target.name, target.id);
-      update(current => ({ ...current, active_space_id: next.id, spaces: match ? current.spaces : [...current.spaces, next] }));
+      const draft = match ? undefined : newSpace(target.name, target.id);
+      update(current => {
+        const existing = current.spaces.find(space => space.place_id === target.id);
+        const next = existing ?? draft;
+        if (!next || current.active_space_id === next.id || (!existing && current.spaces.length >= MAX_SPACES)) return current;
+        return { ...current, active_space_id: next.id, spaces: existing ? current.spaces : [...current.spaces, next] };
+      });
     }
     navigate('/', { replace: true });
   }, [doc, navigate, place, sites.data, target, update]);
