@@ -4,6 +4,7 @@ import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { renderApp } from '../../test/helpers';
 import { addPanel, clampSplit, LAYOUTS, layoutSpace, selectSpace, type Space, type SpacesDocument } from './model';
+import { encodeSpaceKit } from './kitFile';
 
 const space: Space = { id: 'work', name: 'Work', place_id: null, kind: 'panels', layout: 'one', split: 0.5, wallpaper: 'default', slots: [] };
 const overview = { ...space, id: 'overview', name: 'Overview' };
@@ -31,9 +32,9 @@ it('treats repeated and unknown Space links as no-ops', () => {
   expect(selectSpace(changed, 'work')).toBe(changed);
 });
 
-it('saves a Space and its named layouts on the hub and restores panels and floating windows', async () => {
+function setupSpaces(initial: Space = space) {
   let revision = 0;
-  let doc: SpacesDocument = { version: 1, active_space_id: 'work', spaces: [overview, space] };
+  let doc: SpacesDocument = { version: 1, active_space_id: 'work', spaces: [overview, initial] };
   const requests: string[] = [];
   vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
     const path = new URL(url).pathname;
@@ -56,6 +57,12 @@ it('saves a Space and its named layouts on the hub and restores panels and float
     await user.click(await screen.findByRole('button', { name: 'Close Settings' }));
     return app;
   }
+  return { requests, user, mount, get doc() { return doc; } };
+}
+
+it('saves a Space and its named layouts on the hub and restores panels and floating windows', async () => {
+  const fixture = setupSpaces();
+  const { mount, requests, user } = fixture;
   const first = await mount();
   const desk = within(await screen.findByRole('region', { name: 'Spaces desktop' }));
   await user.click(desk.getByRole('button', { name: 'Customize' }));
@@ -67,7 +74,7 @@ it('saves a Space and its named layouts on the hub and restores panels and float
   await user.keyboard('{Escape}');
   await user.click(desk.getAllByRole('button', { name: '+ Panel' })[0]!);
   await user.click(within(screen.getByRole('dialog', { name: 'Choose a panel' })).getByRole('button', { name: 'Approvals' }));
-  await waitFor(() => expect(doc.spaces[1]).toMatchObject({ name: 'Workshop', layout: 'two', slots: [{ tabs: ['approvals'] }] }));
+  await waitFor(() => expect(fixture.doc.spaces[1]).toMatchObject({ name: 'Workshop', layout: 'two', slots: [{ tabs: ['approvals'] }] }));
   expect(requests[0]).toBe('"0"');
   first.unmount();
   const second = await mount();
@@ -87,11 +94,11 @@ it('saves a Space and its named layouts on the hub and restores panels and float
   await user.click(screen.getByRole('button', { name: 'Pop out Approvals' }));
   await user.click(within(await screen.findByRole('region', { name: 'Approvals' })).getByRole('button', { name: 'Minimise Approvals' }));
   await saveLayout('Incident');
-  await waitFor(() => expect(doc.spaces[1]?.saved_layouts).toMatchObject([
+  await waitFor(() => expect(fixture.doc.spaces[1]?.saved_layouts).toMatchObject([
     { name: 'Monitor', slots: [{ tabs: ['approvals'] }], windows: [] },
     { name: 'Incident', slots: [], windows: [{ path: '/approvals', minimised: true }] },
   ]));
-  const layouts = doc.spaces[1]!.saved_layouts!;
+  const layouts = fixture.doc.spaces[1]!.saved_layouts!;
   const picker = screen.getByRole('combobox', { name: 'Saved layout' });
   await user.selectOptions(picker, layouts[0]!.id);
   expect(await screen.findByRole('region', { name: 'Panel 1' })).toBeVisible();
@@ -100,11 +107,54 @@ it('saves a Space and its named layouts on the hub and restores panels and float
   await user.click(screen.getByRole('button', { name: 'Reset to saved' }));
   expect(screen.getByRole('region', { name: 'Panel 1' })).toBeVisible();
   await user.keyboard('{Control>}{Alt>}2{/Alt}{/Control}');
-  await waitFor(() => expect(doc.spaces[1]?.active_layout_id).toBe(layouts[1]!.id));
+  await waitFor(() => expect(fixture.doc.spaces[1]?.active_layout_id).toBe(layouts[1]!.id));
   expect(screen.queryByRole('region', { name: 'Panel 1' })).toBeNull();
   expect(document.querySelector('[data-window-id=approvals]')).toHaveAttribute('hidden');
   second.unmount();
   await mount();
   await waitFor(() => expect(screen.getByRole('combobox', { name: 'Saved layout' })).toHaveValue(layouts[1]!.id));
   expect(document.querySelector('[data-window-id=approvals]')).toHaveAttribute('hidden');
+});
+
+it('exports and installs a file with named layouts and creates a Space from a built-in kit', async () => {
+  const fixture = setupSpaces({ ...space, name: 'Workshop', saved_layouts: [
+    { ...space, id: 'monitor', name: 'Monitor', display_id: null, windows: [] },
+    { ...space, id: 'incident', name: 'Incident', display_id: null, windows: [] },
+  ] });
+  const { mount, user } = fixture;
+  await mount();
+  const file = (raw: string) => Object.assign(new File([raw], 'example.onemind-space.json', { type: 'application/json' }), {
+    text: async () => raw,
+  });
+  const openKits = async () => {
+    await user.click(screen.getByRole('button', { name: 'Spaces' }));
+    await user.click(screen.getByRole('button', { name: 'New space from kit' }));
+    return within(screen.getByRole('dialog', { name: 'New space from kit' }));
+  };
+  const download = vi.fn(() => 'blob:kit');
+  vi.stubGlobal('URL', class extends URL {
+    static createObjectURL = download;
+    static revokeObjectURL = vi.fn();
+  });
+  const clicked = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+  await user.click(screen.getByRole('button', { name: 'Customize' }));
+  await user.click(screen.getByRole('button', { name: 'Save as kit' }));
+  expect(download).toHaveBeenCalledWith(expect.objectContaining({ type: 'application/json' }));
+  expect(clicked.mock.contexts[0]).toHaveProperty('download', 'workshop.onemind-space.json');
+  clicked.mockRestore();
+  await user.keyboard('{Escape}');
+
+  const kits = await openKits();
+  expect(kits.getAllByRole('button', { name: /operations|greenhouse|warehouse|property management|family|wellness|health|nats fabric|desk work|full desktop|blank/i })).toHaveLength(11);
+  await user.upload(kits.getByLabelText('Import kit file'), file('{'));
+  expect(await kits.findByRole('alert')).toHaveTextContent('not valid JSON');
+  await user.upload(kits.getByLabelText('Import kit file'), file(encodeSpaceKit({ ...fixture.doc.spaces[1]!, name: 'Shared workshop' })));
+  expect(await screen.findByRole('heading', { name: 'Shared workshop' })).toBeVisible();
+  await waitFor(() => expect(fixture.doc.spaces[2]?.saved_layouts?.map(layout => layout.name)).toEqual(['Monitor', 'Incident']));
+  expect(fixture.doc.spaces[2]?.id).not.toBe(fixture.doc.spaces[1]?.id);
+
+  const presets = await openKits();
+  await user.click(presets.getByRole('button', { name: /Greenhouse/ }));
+  await waitFor(() => expect(fixture.doc.spaces[3]).toMatchObject({ name: 'Greenhouse', layout: 'grid' }));
+  expect(within(screen.getByRole('region', { name: 'Panel 1' })).getByText('Panel is not connected yet.')).toBeVisible();
 });
