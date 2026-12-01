@@ -64,9 +64,9 @@ class TimeView(BaseModel):
     zone: str | None = Field(default=None, description="IANA zone name, e.g. Europe/Berlin; null when the box names none")
     ntp_enabled: bool | None = Field(default=None, description="The box is asked to keep its clock from the network (timedatectl NTP)")
     ntp_synchronized: bool | None = Field(default=None, description="The clock is currently set from a time server (timedatectl NTPSynchronized)")
-    server: str | None = Field(default=None, description="The time server systemd-timesyncd talked to last; null before it reached one")
+    server: str | None = Field(default=None, description="The selected time source reported by the active clock provider")
     stratum: int | None = Field(default=None, ge=0, le=16)
-    last_sync_at: datetime | None = Field(default=None, description="When systemd-timesyncd last set the clock")
+    last_sync_at: datetime | None = Field(default=None, description="Time of the last synchronisation or reference sample reported by the provider")
     at: datetime | None = Field(default=None, description="The hub's own clock now")
     problem: str | None = Field(default=None, description="Why the clock state could not be read (the zone is still given)")
 

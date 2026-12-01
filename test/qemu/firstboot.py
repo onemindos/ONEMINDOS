@@ -852,24 +852,37 @@ def f14(vm):
     record("F14", all(c.values()), " ".join(f"{k}={v}" for k, v in c.items()) + f" manw={get('MANW1')!r}")
 
 def f17(vm):
-    """The clock is Debian's own: systemd-timesyncd runs, tzdata is there, LANG is C.UTF-8 (section 12)."""
-    _, out = vm.run("echo ENABLED=$(systemctl is-enabled systemd-timesyncd.service 2>&1 | head -1); "
-                    "echo ACTIVE=$(systemctl is-active systemd-timesyncd.service 2>&1 | head -1); "
+    """Verify the clock provider, locale, and Debian's local DNS and mail tools (sections 12 and 30)."""
+    _, out = vm.run("if [ -x /usr/sbin/chronyd ]; then CLOCK=chrony.service; else CLOCK=systemd-timesyncd.service; fi; "
+                    "echo CLOCK=$CLOCK; echo ENABLED=$(systemctl is-enabled $CLOCK 2>&1 | head -1); "
+                    "echo ACTIVE=$(systemctl is-active $CLOCK 2>&1 | head -1); "
                     "echo ZONE=$(test -r /usr/share/zoneinfo/UTC && echo ok || echo missing); "
                     "echo LOCALE=$(grep -v '^#' /etc/locale.conf 2>/dev/null | head -1); "
                     "for i in $(seq 1 30); do [ \"$(timedatectl show -p NTPSynchronized --value 2>/dev/null)\" = yes ] && break; sleep 2; done; "
                     "echo SYNC=$(timedatectl show -p NTPSynchronized --value 2>&1 | head -1); "
-                    "echo SERVER=$(timedatectl timesync-status 2>/dev/null | sed -n 's/^ *Server: *//p' | head -1)", 200)
+                    "if [ \"$CLOCK\" = chrony.service ]; then "
+                    "SOURCES=$(chronyc -n -c sources) && echo SOURCES_OK=yes; "
+                    "echo REACH=$(printf '%s\\n' \"$SOURCES\" | awk -F, 'NF>=7 && $6+0 {print \"yes\"; exit}'); "
+                    "echo DNS_ACTIVE=$(systemctl is-active unbound.service); "
+                    "ss -Hlnu 'sport = :53' | grep -Fq '127.0.0.1:53' && echo DNS_LOOPBACK=yes; "
+                    "resolvectl dns | grep -q '^Global: 127\\.0\\.0\\.1$' && echo DNS_SELECTED=yes; "
+                    "command -v msmtp >/dev/null && echo MAIL=yes; "
+                    "else echo SERVER=$(timedatectl timesync-status 2>/dev/null | sed -n 's/^ *Server: *//p' | head -1); fi", 200)
     get = lambda k: (re.findall(rf"^{k}=(.*?)\s*$", out, re.M) or [""])[-1]
-    sync, server = get("SYNC"), get("SERVER")
-    c = {"timesyncd_enabled": get("ENABLED") == "enabled", "timesyncd_active": get("ACTIVE") == "active",
+    sync = get("SYNC")
+    c = {"clock_enabled": get("ENABLED") == "enabled", "clock_active": get("ACTIVE") == "active",
          "tzdata": get("ZONE") == "ok", "lang_c_utf8": get("LOCALE") == "LANG=C.UTF-8"}
-    # user-mode networking may not reach any NTP server: then the unit being enabled and running is the proof, and
-    # the detail says so. If a server was reached, the clock must report synchronised (what node-check.sh asks).
-    c["synchronised_if_reachable"] = sync == "yes" or not server or server.startswith("n/a")
+    if get("CLOCK") == "chrony.service":
+        c.update(sources_readable=get("SOURCES_OK") == "yes", dns_active=get("DNS_ACTIVE") == "active",
+                 dns_loopback=get("DNS_LOOPBACK") == "yes", dns_selected=get("DNS_SELECTED") == "yes",
+                 msmtp=get("MAIL") == "yes")
+        reached = get("REACH") == "yes"
+    else:
+        server = get("SERVER")
+        reached = bool(server and not server.startswith("n/a"))
+    c["synchronised_if_reachable"] = sync == "yes" or not reached
     record("F17", all(c.values()), " ".join(f"{k}={v}" for k, v in c.items())
-           + f" NTPSynchronized={sync} ntp_server={server!r}" + ("" if sync == "yes" else " (NTP server unreachable from the VM)"))
-
+           + f" provider={get('CLOCK')} NTPSynchronized={sync} ntp_source_reached={reached}")
 
 HOSTSOCK = "curl -s --max-time 10 --unix-socket /run/onemind/host.sock"
 
@@ -1620,7 +1633,7 @@ def main():
         vm.mark("F16 audio and Bluetooth on the screen boards (Step 3)"); btmark = f16(vm, a.board)
         vm.mark("F14 onemind completion and man pages (#882)"); f14(vm)
         # round-2 integration: the checks of the skipped OS PRs, in ID order (F20 reboots the box, so it is last)
-        vm.mark("F17 the clock: timesyncd, tzdata, C.UTF-8"); f17(vm)
+        vm.mark("F17 network time, DNS, mail and locale"); f17(vm)
         vm.mark("F18 the host applies a time zone (P-04)"); f18(vm)
         vm.mark("F21 renaming the box: hostnamed, the data partition and avahi (P-05)"); f21(vm)
         # the host restarts the gateway a few seconds after a rename (P-05): the next checks need it answering again
