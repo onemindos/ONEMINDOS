@@ -60,8 +60,9 @@ type Config struct {
 	TargetsURL string
 	Window     Window
 	Policy     Policy
-	// RequireSnapshot refuses to install when no pre-update restic snapshot
-	// could be taken. Default: false on security (install anyway, warn), true on stable.
+	// RequireSnapshot refuses to install with no configured backup destination.
+	// A configured repository must always produce a complete snapshot.
+	// Default: false on security (install and warn), true on stable.
 	RequireSnapshot bool
 
 	ResticBinary       string // empty = restic not configured ("no snapshot")

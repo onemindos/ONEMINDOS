@@ -218,6 +218,10 @@ _SPECS = [
          aliases=("backup.verify.failed",)),
     Spec("backup.verified", "notify", "backups", "info", "Test restore of {unit} passed", "",
          link="/backups", resolves=("verify:{unit}",), aliases=("backup.verify.succeeded",)),
+    Spec("backup.maintenance_failed", "open", "backups", "critical", "{operation} failed for {target}",
+         "Open Backups and review the verification result.", dedupe="backup:verify:{target_id}:{kind}:{unit}",
+         link="/backups", learn_more=f"{_DOCS}/leap/core/BACKUPS.md", auto_resolve=False),
+    Spec("backup.maintenance_passed", "resolve", "backups", resolves=("backup:verify:{target_id}:{kind}:{unit}",)),
     # ---- browser downloads (#693; files/downloads.py) ---------------------------------------
     # A held file is an owner's alert; it clears when the file is released to Files (by a clean
     # rescan or an owner's approval of the fix) or discarded. Nothing in quarantine is ever opened.

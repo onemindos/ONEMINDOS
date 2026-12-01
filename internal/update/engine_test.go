@@ -13,10 +13,12 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/onemindos/onemindos/internal/backup"
 	"github.com/onemindos/onemindos/internal/heartbeat"
 	"github.com/onemindos/onemindos/internal/update/tuftest"
 )
@@ -441,7 +443,84 @@ func TestNoResticSecurityContinuesWithWarning(t *testing.T) {
 	}
 	wantCalls(t, f.calls, "install onemind-vm-0.1.1.raucb", "reboot")
 	st := f.status()
-	if st.Snapshot != "none" || len(st.Warnings) != 1 || !strings.Contains(st.Warnings[0], "restic is not configured") {
+	if st.Snapshot != "none" || len(st.Warnings) != 1 || !strings.Contains(st.Warnings[0], "no backup destination is configured") {
+		t.Fatalf("status %+v", st)
+	}
+	if r := Report(f.cfg); r == nil || !strings.Contains(r.LastResult, noBackupDestinationWarning) {
+		t.Fatalf("heartbeat report: %+v", r)
+	}
+}
+
+func TestSecurityRequiresSnapshotWhenDestinationFails(t *testing.T) {
+	f := newFixture(t, "security", "window = any\n")
+	f.eng.Snapshotter = &fakeSnap{c: f.calls, err: errors.New("disk unavailable")}
+	f.add("vm", "0.1.1", true)
+	f.publish(0)
+	if _, err := f.run(ModeScheduled); err == nil || !strings.Contains(err.Error(), "pre-update snapshot: disk unavailable") {
+		t.Fatalf("err = %v", err)
+	}
+	wantCalls(t, f.calls, "snapshot 0.1.0->0.1.1")
+}
+
+func TestUpdaterUsesOwnerApprovedDestination(t *testing.T) {
+	f := newFixture(t, "security", "window = any\n")
+	configPath := filepath.Join(f.dir, "agent.json")
+	t.Setenv("ONEMIND_BACKUP_CONF", configPath)
+	f.eng.Snapshotter = New(f.cfg, f.eng.Log).Snapshotter
+	ctx := context.Background()
+	if _, err := f.eng.Snapshotter.Snapshot(ctx, "0.1.0", "0.1.1"); !errors.Is(err, errNoBackupDestination) {
+		t.Fatalf("missing config: %v", err)
+	}
+	c := backup.DefaultConfig()
+	c.BoxID, c.NodeID = "box1", "node1"
+	c.StateDir, c.ScratchDir = f.dir, filepath.Join(f.dir, "scratch")
+	c.DeviceKeyFile = filepath.Join(f.dir, "device.key")
+	c.Restic.Binary = filepath.Join(f.dir, "restic")
+	c.Restic.SkipPinCheck = true
+	write := func(p string, data []byte, mode os.FileMode) {
+		t.Helper()
+		if err := os.WriteFile(p, data, mode); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeJSON := func(p string, v any) {
+		t.Helper()
+		data, err := json.Marshal(v)
+		if err != nil {
+			t.Fatal(err)
+		}
+		write(p, data, 0o600)
+	}
+	writeJSON(configPath, c)
+	if _, err := f.eng.Snapshotter.Snapshot(ctx, "0.1.0", "0.1.1"); !errors.Is(err, errNoBackupDestination) {
+		t.Fatalf("empty config: %v", err)
+	}
+	write(c.DeviceKeyFile, []byte("fixture-key\n"), 0o600)
+	logPath := filepath.Join(f.dir, "restic-args")
+	write(c.Restic.Binary, []byte(`#!/bin/sh
+case " $* " in
+  *" cat config "*) exit 0 ;;
+  *" snapshots "*) echo '[]' ;;
+  *" backup "*)
+    printf '%s\n' "$RESTIC_REPOSITORY" "$*" > `+strconv.Quote(logPath)+`
+    echo '{"message_type":"summary","snapshot_id":"managed-snapshot"}' ;;
+  *) exit 1 ;;
+esac
+`), 0o700)
+	target := backup.Target{ID: "usb1", Kind: backup.KindUSB, USBUUID: "db1", MountRoot: f.dir,
+		Primary: true, AllowNonMountDir: true}
+	writeJSON(filepath.Join(c.StateDir, "managed.json"), backup.Managed{Targets: []backup.Target{target}})
+	f.add("vm", "0.1.1", true)
+	f.publish(0)
+	if _, err := f.run(ModeScheduled); err != nil {
+		t.Fatal(err)
+	}
+	got, err := os.ReadFile(logPath)
+	if err != nil || !strings.HasPrefix(string(got), filepath.Join(f.dir, "db1", "onemind-restic")+"\n") ||
+		!strings.Contains(string(got), "--tag onemind-pre-update") || !strings.HasSuffix(string(got), "-- /data\n") {
+		t.Fatalf("managed restic args %q: %v", got, err)
+	}
+	if st := f.status(); st.Snapshot != "managed-snapshot" || len(st.Warnings) != 0 {
 		t.Fatalf("status %+v", st)
 	}
 }

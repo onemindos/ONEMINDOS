@@ -7,11 +7,14 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"strings"
 	"time"
+
+	"github.com/onemindos/onemindos/internal/backup"
 )
 
 // Installer installs a verified bundle into the inactive slot.
@@ -22,6 +25,35 @@ type Installer interface {
 // Snapshotter takes the pre-update backup of /data and returns its id.
 type Snapshotter interface {
 	Snapshot(ctx context.Context, from, to string) (string, error)
+}
+
+var errNoBackupDestination = errors.New("no backup destination is configured")
+
+const noBackupDestinationWarning = "No pre-update snapshot because no backup destination is configured."
+
+type managedRestic struct {
+	ConfigPath string
+	Excludes   []string
+}
+
+func (m managedRestic) Snapshot(ctx context.Context, from, to string) (string, error) {
+	// Read the latest owner-approved destinations at install time, so an
+	// update daemon restart is not needed after adding or removing one.
+	c, err := backup.LoadConfig(m.ConfigPath)
+	if errors.Is(err, os.ErrNotExist) {
+		return "", errNoBackupDestination
+	}
+	if err != nil {
+		return "", fmt.Errorf("load backup destinations: %w", err)
+	}
+	if _, ok := c.Primary(); !ok {
+		return "", errNoBackupDestination
+	}
+	a, err := backup.New(c)
+	if err != nil {
+		return "", err
+	}
+	return a.PreUpdateSnapshot(ctx, from, to, m.Excludes)
 }
 
 // Rebooter restarts the box into the newly installed slot.

@@ -73,17 +73,25 @@ type Verification struct {
 	Details    map[string]any `json:"details,omitempty"`
 }
 
+// DestinationStatus is the result of the latest completed run and the last
+// complete backup to this destination, even after rolling history is pruned.
+type DestinationStatus struct {
+	Status        string     `json:"status"`
+	LastSuccessAt *time.Time `json:"last_success_at"`
+}
+
 // State is what the agent keeps on disk between restarts.
 type State struct {
 	Generation int `json:"generation"`
 	// FencedBy is the newer generation found in a fence record; non-zero
 	// means this box was replaced by a restore and must stop backing up.
-	FencedBy      int                     `json:"fenced_by,omitempty"`
-	Runs          []Run                   `json:"runs"`
-	Verifications []Verification          `json:"verifications"`
-	LastJobs      map[string]time.Time    `json:"last_jobs"`
-	SourceBytes   map[string]int64        `json:"source_bytes"`  // per target, for the space check
-	LastVerified  map[string]Verification `json:"last_verified"` // newest passed restore per unit
+	FencedBy      int                          `json:"fenced_by,omitempty"`
+	Runs          []Run                        `json:"runs"`
+	Verifications []Verification               `json:"verifications"`
+	LastJobs      map[string]time.Time         `json:"last_jobs"`
+	SourceBytes   map[string]int64             `json:"source_bytes"`  // per target, for the space check
+	LastVerified  map[string]Verification      `json:"last_verified"` // newest passed restore per unit
+	Destinations  map[string]DestinationStatus `json:"destinations,omitempty"`
 }
 
 const keepRecords = 500
@@ -116,7 +124,25 @@ func OpenStore(path string) (*Store, error) {
 	if s.st.LastVerified == nil {
 		s.st.LastVerified = map[string]Verification{}
 	}
+	if s.st.Destinations == nil {
+		s.st.Destinations = map[string]DestinationStatus{}
+		for _, run := range s.st.Runs {
+			s.st.recordDestinationRun(run)
+		}
+	}
 	return s, nil
+}
+
+func (st *State) recordDestinationRun(run Run) {
+	if run.FinishedAt == nil || run.TargetID == "" || run.State == StateRunning {
+		return
+	}
+	dest := st.Destinations[run.TargetID]
+	dest.Status = run.State
+	if run.State == StateSucceeded {
+		dest.LastSuccessAt = run.FinishedAt
+	}
+	st.Destinations[run.TargetID] = dest
 }
 
 // View returns a copy of the state.
