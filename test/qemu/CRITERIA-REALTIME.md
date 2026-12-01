@@ -18,3 +18,11 @@
 | RT2 | Measure periodic FIFO scheduling | As root in the guest, `timeout 30s cyclictest --default-system --mlockall --policy=fifo --prio=80 --threads=1 --interval=1000 --loops=10000 --quiet` exits zero. Its summary contains one thread with priority 80, interval 1000 µs and at least 10,000 samples. The harness records its minimum, average and maximum wakeup latency in microseconds. | The command is missing, times out, fails scheduling or memory locking, or its output lacks the required sample count and latency measurements. |
 
 Missing KVM, firmware or fixture files are **BLOCKED** with the reason. A TCG run may help diagnose a failure. The acceptance run requires KVM. QEMU reports measured latency with no performance threshold. The per-unit latency acceptance test on physical hardware remains tracked by #150 and F-25.
+
+## Amendment, 2026-12-01
+
+Debian's `tuned` requires the `polkitd` package. The RT board must preserve root-only authorization for disk and firmware actions. The original tests and standard-board F24 criteria still apply as written.
+
+| ID | Check | PASS | FAIL |
+|---|---|---|---|
+| RT3 | Polkit authorization service unavailable | `systemctl is-enabled polkit.service` reports `masked`. An explicit request to the system bus to start `org.freedesktop.PolicyKit1` is rejected and a subsequent D-Bus `NameHasOwner` returns false for that service. | The service is unmasked, the activation request succeeds, a name owner exists or the harness cannot query the system bus. |
