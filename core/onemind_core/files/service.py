@@ -26,7 +26,7 @@ from typing import Any
 
 from ..auth import Principal
 from ..ledger import iso, utc
-from . import paths
+from . import paths, smb_trash
 from .access import NONE, READ, READ_WRITE, Access, Root, has_home, is_person, parse_root, person_access
 from .errors import FilesError, conflict, denied, not_found
 from .index import FileIndex
@@ -240,6 +240,10 @@ class FilesService:
         with self._space(root) as fd:
             used = paths.tree_size(fd)
         used += self.repo.trash_bytes(root.id)
+        if root.kind == "home":
+            with self._smb_trash(root.person_id) as tree:
+                if tree is not None:
+                    used += paths.tree_size(tree)
         used += sum(u.length for u in self.repo.open_uploads(root.id))
         return used
 
@@ -459,6 +463,18 @@ class FilesService:
             "purge_at": iso(trashed + timedelta(days=self.settings.trash_retention_days)),
         }
 
+    def _smb_trash(self, owner: str):
+        return smb_trash.home(self.settings.root, self.repo.spaces().get(owner))
+
+    def _trash_items(self, owner: str) -> list[TrashRow]:
+        rows = self.repo.trash_items(owner)
+        if owner == SHARED_TRASH:
+            return rows
+        with self._smb_trash(owner) as tree:
+            if tree is not None:
+                rows.extend(smb_trash.items(tree, owner))
+        return sorted(rows, key=lambda row: (-aware(row.trashed_at).timestamp(), row.id))
+
     def trash(self, p: Principal, root: str | None, path: str | None, *, index: bool = True) -> dict:
         """index=False: the caller puts a new file at the same path and records it (an upload that
         replaces a file), so the path keeps its id instead of becoming a deletion."""
@@ -497,13 +513,15 @@ class FilesService:
         return self._trash_json(row)
 
     def list_trash(self, p: Principal, which: str = "home") -> list[dict]:
-        self.purge_expired()
         owner = SHARED_TRASH if which == "shared" else p.id
         if not self.may_see_trash(p, owner):
             raise self._deny(p, f"files trash list {which}", f"{p.kind}/{p.role} has no {which} trash")
-        return [self._trash_json(r) for r in self.repo.trash_items(owner)]
+        self.purge_expired(smb_owner=owner)
+        return [self._trash_json(r) for r in self._trash_items(owner)]
 
     def restore_trash(self, p: Principal, trash_id: str, to_root: str | None = None, to_path: str | None = None) -> dict:
+        if trash_id.startswith(smb_trash.PREFIX):
+            return self._restore_smb_trash(p, trash_id, to_root, to_path)
         row = self.repo.trash_item(trash_id)
         if row is None or row.purged_at is not None or not self.may_see_trash(p, row.person_id):
             raise not_found("no such item in your trash")
@@ -528,10 +546,81 @@ class FilesService:
         self.event("restored", p, {"trash_id": row.id, "root": dst.root.id, "path": dst.path})
         return entry | {"root": dst.root.id}
 
-    def _purge(self, row: TrashRow, reason: str, p: Principal | None, request_id: str | None = None) -> int:
+    def _restore_smb_trash(self, p: Principal, trash_id: str, to_root: str | None, to_path: str | None) -> dict:
+        if not self.may_see_trash(p, p.id):
+            raise not_found("no such item in your trash")
+        with self._lock, self._smb_trash(p.id) as tree:
+            rows = smb_trash.items(tree, p.id) if tree is not None else []
+            row = next((row for row in rows if row.id == trash_id), None)
+            if row is None:
+                raise not_found("no such item in your trash")
+            dst = self.target(p, to_root or row.root, to_path or row.path, "entry")
+            if not dst.parts:
+                raise conflict("cannot restore over a space", "space_root")
+            with smb_trash.source(tree, row) as (src, name, before), self._space(dst.root) as space:
+                with paths.dir_at(space, dst.parts[:-1]) as d:
+                    if dst.root.id != row.root:
+                        self.check_space(dst.root, row.size_bytes)
+                    try:
+                        file_fd, scanned = paths.open_file_at(src, name)
+                        try:
+                            if not os.path.samestat(before, scanned):
+                                raise not_found("no such item in your trash")
+                            os.fsync(file_fd)
+                        finally:
+                            os.close(file_fd)
+                        # A hard link claims the live name exclusively, even against Samba writes.
+                        os.link(name, dst.parts[-1], src_dir_fd=src, dst_dir_fd=d, follow_symlinks=False)
+                        after = paths.lstat_at(d, dst.parts[-1])
+                        if not os.path.samestat(before, after):
+                            raise conflict("the restore destination changed while restoring", "destination_changed")
+                        os.fsync(d)
+                        try:
+                            retained = os.stat(name, dir_fd=src, follow_symlinks=False)
+                        except FileNotFoundError:
+                            retained = None
+                        if retained is not None and os.path.samestat(before, retained):
+                            os.unlink(name, dir_fd=src)
+                            os.fsync(src)
+                    except FileExistsError:
+                        raise conflict("something with that name is already there; restore it under another name", "exists") from None
+                    except OSError as exc:
+                        raise paths.os_error(exc) from None
+                    entry = self._entry(dst.parts[-1], dst.parts[:-1], after)
+        self.reindex(dst.root, dst.parts)
+        self.event("restored", p, {"trash_id": row.id, "source": "smb"})
+        return entry | {"root": dst.root.id}
+
+    def _purge(self, row: TrashRow, reason: str, p: Principal | None, request_id: str | None = None) -> int | None:
+        smb = row.id.startswith(smb_trash.PREFIX)
+        if smb:
+            with self._lock, self._smb_trash(row.person_id) as tree:
+                if tree is None:
+                    return None
+                try:
+                    with smb_trash.source(tree, row) as (parent, name, _):
+                        os.unlink(name, dir_fd=parent)
+                        os.fsync(parent)
+                except FileNotFoundError:
+                    return None
+                except FilesError as exc:
+                    if exc.status == 404:
+                        return None
+                    raise
+                except OSError as exc:
+                    raise paths.os_error(exc) from None
+        elif not self._purge_ledger_trash(row):
+            return None
+        data = {"trash_id": row.id, "reason": reason}
+        # The audit API is shared by owner and adult roles. Keep SMB Home names private.
+        data.update({"source": "smb"} if smb else {"root": row.root, "path": row.path, "size": row.size_bytes})
+        self.event("purged", p, data, request_id=request_id)
+        return row.size_bytes
+
+    def _purge_ledger_trash(self, row: TrashRow) -> bool:
         with self._lock, self._trash(row.person_id) as tr:
             if not self.repo.mark_trash(row.id, self.clock(), purged=True):
-                return 0
+                return False
             try:
                 st = os.stat(row.id, dir_fd=tr, follow_symlinks=False)
                 if stat_mod.S_ISDIR(st.st_mode):
@@ -552,17 +641,23 @@ class FilesService:
                     os.unlink(row.id, dir_fd=tr)
             except FileNotFoundError:
                 pass
-        self.event("purged", p, {"trash_id": row.id, "root": row.root, "path": row.path,
-                                 "size": row.size_bytes, "reason": reason}, request_id=request_id)
-        return row.size_bytes
+        return True
 
-    def purge_expired(self) -> int:
+    def purge_expired(self, *, smb_owner: str | None = None) -> int:
         cutoff = self.clock() - timedelta(days=self.settings.trash_retention_days)
         n = 0
         for row in self.repo.trash_items():
-            if aware(row.trashed_at) <= cutoff:
-                self._purge(row, "retention", None)
+            if aware(row.trashed_at) <= cutoff and self._purge(row, "retention", None) is not None:
                 n += 1
+        owners = self.repo.spaces() if smb_owner is None else (smb_owner,)
+        for owner in owners:
+            if owner == SHARED_TRASH:
+                continue
+            with self._smb_trash(owner) as tree:
+                rows = smb_trash.items(tree, owner) if tree is not None else []
+            for row in rows:
+                if aware(row.trashed_at) <= cutoff and self._purge(row, "retention", None) is not None:
+                    n += 1
         return n
 
     # ---- quotas (direct owner writes) ---------------------------------------------------
@@ -683,7 +778,7 @@ class FilesService:
         owner = SHARED_TRASH if params["trash"] == "shared" else p.id
         if not self.may_see_trash(p, owner):
             raise self._deny(p, "files.trash.empty", f"{p.kind}/{p.role} has no {params['trash']} trash")
-        items = self.repo.trash_items(owner)
+        items = self._trash_items(owner)
         plan = {"summary": f"permanently delete {len(items)} item(s) from the {params['trash']} trash",
                 "trash": params["trash"], "items": len(items), "bytes": sum(i.size_bytes for i in items)}
         return plan, "destructive"
@@ -839,10 +934,12 @@ class FilesService:
             return {"grant_id": grant.id}
         owner = SHARED_TRASH if params["trash"] == "shared" else row.requested_by_id
         purged = freed = 0
-        for item in self.repo.trash_items(owner):
+        for item in self._trash_items(owner):
             if aware(item.trashed_at) <= aware(row.created_at):  # only what the plan counted
-                freed += self._purge(item, "emptied", p, request_id=row.id)
-                purged += 1
+                size = self._purge(item, "emptied", p, request_id=row.id)
+                if size is not None:
+                    freed += size
+                    purged += 1
         self.event("trash.emptied", p, {"request_id": row.id, "trash": params["trash"], "items": purged, "bytes": freed},
                    request_id=row.id)
         return {"items": purged, "bytes": freed}
