@@ -1034,6 +1034,12 @@ POLICY |= {
                                            f"{_STOP}: any signed-in caller may see whether agents are stopped (instance:read)"),
     ("PUT", "/v1/agents/kill-switch"): Row(ONLY_OWNER, w.p_missing("/v1/agents/kill-switch", json={"on": False}),
                                            f"{_STOP}: only the owner stops or resumes agents; an agent can never turn it off"),
+    ("GET", "/v1/stop"): Row(ONLY_OWNER, w.p_static("/v1/stop"), "C9: owner reads software Stop records"),
+    ("POST", "/v1/stop"): Row(ONLY_OWNER, w.p_missing("/v1/stop", json={
+        "scope": {"kind": "category", "id": "actions"}, "level": "pause", "duration": "15m"},
+        headers={"Idempotency-Key": "matrix-stop"}), "C9: only the owner may apply a software Stop"),
+    ("DELETE", "/v1/stop/{stop_id}"): Row(OWNER_ONLY_404, w.p_missing("/v1/stop/stop_missing", headers={"Idempotency-Key": "resume"}),
+                                          "C9: only the owner may resume a Stop"),
 }
 
 # ---- SMB shares (FILES-SHARE-01, #235: core/onemind_core/routers/shares.py) ---------------------------------
