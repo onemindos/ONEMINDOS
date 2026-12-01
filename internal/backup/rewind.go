@@ -115,7 +115,7 @@ func (a *Agent) ListSnapshotsOfBox(ctx context.Context, targetID, boxID, unit, r
 	}
 	out := []SnapshotInfo{}
 	for _, s := range snaps {
-		if s.Tag("unit") != "fence" {
+		if s.Tag("unit") != "fence" && s.Tag("unit") != recoveryUnit {
 			out = append(out, toInfo(s))
 		}
 	}
@@ -459,7 +459,7 @@ func (a *Agent) findSnapshotOfBox(ctx context.Context, targetID, boxID, recovery
 	}
 	var found []Snapshot
 	for _, s := range snaps {
-		if strings.HasPrefix(s.ID, id) && s.Tag("unit") != "fence" {
+		if strings.HasPrefix(s.ID, id) && s.Tag("unit") != "fence" && s.Tag("unit") != recoveryUnit {
 			found = append(found, s)
 		}
 	}

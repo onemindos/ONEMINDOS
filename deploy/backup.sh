@@ -17,7 +17,7 @@
 
 backup_setup() {
   local k="$BIN/k3s kubectl" conf="$ETC/backup-agent.json" agent_state=/var/lib/onemind-backup
-  local url sum binsum box k3sv
+  local url sum binsum box k3sv generation=0
   log "backups: restic $RESTIC_VERSION, onemind-local storage class, backup agent"
 
   # sqlite3 makes the online copies of the gateway and k3s databases; bzip2 unpacks restic.
@@ -60,11 +60,22 @@ backup_setup() {
   # the same id the gateway reports, so restic's box= tag names this box.
   box=$(printf '%s' "$(tr -d '[:space:]' < /etc/machine-id)" | sha256sum | cut -c1-12)
   k3sv=$(printf '%s' "$K3S_VERSION" | tr '+' '-')
+  if [ -s "$conf" ]; then
+    # A reinstall cannot claim the original generation after a successful restore.
+    read -r box generation < <("$PREFIX/venv/bin/python" -I -c '
+import json, sys
+with open(sys.argv[1], encoding="utf-8") as f:
+    c = json.load(f)
+print(c["box_id"], c["generation"])
+' "$conf") || die "backups: could not preserve the existing box identity"
+    [[ "$box" =~ ^[0-9a-f]{12}$ && "$generation" =~ ^[0-9]+$ ]] || die "backups: invalid existing box identity"
+  fi
   (umask 077; cat > "$conf.new" <<EOF
 {
   "box_id": "$box",
   "node_id": "$box",
-  "generation": 0,
+  "generation": $generation,
+  "exact_recovery": true,
   "state_dir": "$agent_state",
   "scratch_dir": "$agent_state/scratch",
   "device_key_file": "$agent_state/secrets/device.key",
@@ -77,7 +88,7 @@ backup_setup() {
   "retention": {"hourly": 24, "daily": 7, "weekly": 4, "monthly": 12},
   "targets": [],
   "units": {
-    "system": {"paths": ["$ETC"], "sqlite": [{"path": "$STATE/onemind.db", "name": "gateway.db"}],
+    "system": {"paths": ["$ETC", "$STATE/custodian", "$agent_state/secrets"], "sqlite": [{"path": "$STATE/onemind.db", "name": "gateway.db"}],
                "audit_log": "$STATE/audit.jsonl"},
     "k3s": {"paths": ["/var/lib/rancher/k3s/server/token", "/var/lib/rancher/k3s/server/tls",
                       "/var/lib/rancher/k3s/server/cred"],
@@ -95,6 +106,15 @@ EOF
   rm -f /etc/systemd/system/onemind-backup.service
   install -d -m0755 /etc/systemd/system/onemindd.service.d
   install -m0644 "$SCRIPT_DIR/systemd/onemindd-backup.conf" /etc/systemd/system/onemindd.service.d/backup.conf
+  # A power cut during exact recovery cannot boot half-restored state.
+  local unit
+  for unit in k3s onemindd onemind-gateway; do
+    install -d -m0755 "/etc/systemd/system/$unit.service.d"
+    cat > "/etc/systemd/system/$unit.service.d/box-restore.conf" <<'EOF'
+[Service]
+ExecCondition=+/bin/sh -c 'if test -e /var/lib/onemind-backup/box-restore.json; then test -e /run/onemind-box-restore-checking || exit 1; exec 9</var/lib/onemind-backup/box-restore.lock; /usr/bin/flock -n -E 75 9; test "$$?" -eq 75; fi'
+EOF
+  done
   systemctl daemon-reload
   "$BIN/onemindd" backup-init -config "$conf"
   systemctl restart onemindd

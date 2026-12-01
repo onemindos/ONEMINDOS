@@ -11,6 +11,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 )
 
@@ -58,7 +59,7 @@ func BuildUnits(c *Config, r Runner) []Unit {
 	if k := c.Units.K3s; k != nil {
 		u := Unit{Name: "k3s", Paths: k.Paths, Excludes: k.Excludes}
 		if k.Version != "" {
-			u.Tags = append(u.Tags, "k3s="+k.Version)
+			u.Tags = append(u.Tags, "k3s="+k.Version, "arch="+runtime.GOARCH)
 		}
 		if k.StateDB != "" {
 			u.Hooks = append(u.Hooks, &SQLiteHook{Binary: c.SQLite3Binary, Path: k.StateDB, Name: "state.db", Runner: r})

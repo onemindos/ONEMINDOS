@@ -36,7 +36,7 @@ TOOLS=$PREFIX/toolchain
 BIN=/usr/local/bin
 BANNER="unsupported developer install, no OS rollback"
 
-ROLE="" HUB="" JOIN="" HUB_ADDR="" BOX="" LAN_ADDR="" UNINSTALL=0 PURGE=0 ONEMINDD_BIN="" DASH_DIST="" BIND="127.0.0.1" FORCE_OS=0
+ROLE="" HUB="" JOIN="" HUB_ADDR="" BOX="" LAN_ADDR="" UNINSTALL=0 PURGE=0 ONEMINDD_BIN="" BOX_RECOVERY_BIN="" DASH_DIST="" BIND="127.0.0.1" FORCE_OS=0
 DRY_RUN=0 TARGET="" ARCH_OVERRIDE="" BUNDLE="" GATEWAY_RUNTIME="" WITH_AGENT=0
 HS_PORT=8444   # Headscale's own TLS listener until onemind-edge fronts it on :443 (NETWORKING.md §4.2)
 
@@ -44,7 +44,7 @@ usage() {
   cat <<EOF
 Usage:
   $0 --role hub  [--hub URL] [--box-name NAME] [--lan-addr IP] [--gateway-bind ADDR] [--with-agent-token]
-                 [--dashboard-dist DIR] [--onemindd-bin FILE]
+                 [--dashboard-dist DIR] [--onemindd-bin FILE] [--box-recovery-bin FILE]
   $0 --role node --join 'onemind-join:v1?…' [--hub-addr IP] [--onemindd-bin FILE]
   $0 --uninstall [--purge]
   $0 ... --dry-run [--target debian13|rpi5|jetson|do [--arch amd64|arm64]]
@@ -64,6 +64,7 @@ Usage:
                          health gate). The LAN is served by HTTPS on 443/8443 only, so a wider address
                          here is narrowed to loopback by the gateway (H-05).
   --onemindd-bin FILE    use a prebuilt static onemindd (make -C cmd/onemindd build) instead of Go.
+  --box-recovery-bin FILE  hub: use a prebuilt onemind-box-recovery companion for an install without Go.
   --dashboard-dist DIR   use a prebuilt dashboard/dist instead of building it with Node.
   --bundle DIR           use an offline bundle from deploy/bundle.sh (checked against its SHA256SUMS
                          first): onemindd, gateway runtime, dashboard, k3s with airgap images, NATS.
@@ -97,6 +98,7 @@ while [ $# -gt 0 ]; do
     --token) die "--token was the v0 shared join secret; joins now need an owner-approved code: on the hub run 'onemind fabric ticket', then use --join" ;;
     --gateway-bind) BIND=${2:-}; shift 2 ;;
     --onemindd-bin) ONEMINDD_BIN=${2:-}; shift 2 ;;
+    --box-recovery-bin) BOX_RECOVERY_BIN=${2:-}; shift 2 ;;
     --dashboard-dist) DASH_DIST=${2:-}; shift 2 ;;
     --force-os) FORCE_OS=1; shift ;;
     --with-agent-token) WITH_AGENT=1; shift ;;
@@ -158,6 +160,7 @@ uninstall() {
   rm -f /etc/systemd/system/onemind-offline-maps-rebind.{service,timer} /usr/lib/onemind/offline_maps_rebind.py
   systemctl disable --now onemind-gateway-token.timer 2>/dev/null || true
   rm -f /etc/systemd/system/onemind-gateway-token.timer
+  rm -f /etc/systemd/system/{k3s,onemindd,onemind-gateway}.service.d/box-restore.conf
   # The Tailscale client goes only if OneMind installed it (tailscale_install's marker).
   local units="onemind-gateway onemind-gateway-token onemindd onemind-images onemind-nats onemind-nats-leaf onemind-headscale onemind-rescue onemind-nats-accounts.path" ts=0
   [ -f "$ETC/mesh-client" ] && ts=1
@@ -178,7 +181,7 @@ uninstall() {
     rm -f /usr/bin/tailscale /usr/sbin/tailscaled /etc/default/tailscaled "$ETC/mesh-guard.nft"
   fi
   systemctl daemon-reload
-  rm -f "$BIN/onemindd" "$BIN/onemind" "$BIN/nats-server" "$BIN/headscale"
+  rm -f "$BIN/onemindd" "$BIN/onemind" "$BIN/onemind-box-recovery" "$BIN/nats-server" "$BIN/headscale"
   rm -rf /var/lib/private/onemind-headscale /var/lib/onemind-headscale /var/lib/onemind-nats-leaf
   hosts_block ""
   if [ -x "$BIN/k3s-uninstall.sh" ]; then log "removing k3s server (and its data)"; "$BIN/k3s-uninstall.sh"; fi
@@ -323,6 +326,9 @@ if [ -n "$BUNDLE" ]; then
   # Explicit --onemindd-bin / --dashboard-dist still win.
   [ -n "$ONEMINDD_BIN" ] || ONEMINDD_BIN="$BUNDLE/onemindd-linux-$ARCH"
   if [ "$ROLE" = hub ]; then
+    if [ -z "$BOX_RECOVERY_BIN" ] && [ -x "$BUNDLE/onemind-box-recovery-linux-$ARCH" ]; then
+      BOX_RECOVERY_BIN="$BUNDLE/onemind-box-recovery-linux-$ARCH"
+    fi
     [ -n "$DASH_DIST" ] || DASH_DIST="$BUNDLE/dashboard"
     GATEWAY_RUNTIME="$BUNDLE/gateway-runtime-linux-$ARCH.tar.gz"
   fi
@@ -957,7 +963,14 @@ onemindd_env() {
 }
 
 onemindd_install() {
-  local out="$CACHE/build" nats_url
+  local out="$CACHE/build" nats_url recovery_bin=""
+  if [ "$ROLE" = hub ]; then
+    recovery_bin=$BOX_RECOVERY_BIN
+    if [ -z "$recovery_bin" ] && [ -n "$ONEMINDD_BIN" ]; then
+      local companion="$(dirname "$ONEMINDD_BIN")/onemind-box-recovery-linux-$ARCH"
+      if [ -x "$companion" ]; then recovery_bin=$companion; fi
+    fi
+  fi
   nats_url=nats://127.0.0.1:4222   # hub: its NATS; node: its local leaf (NETWORKING.md §7)
   if [ "$DRY_RUN" = 1 ]; then
     step "onemindd node agent + onemind CLI (systemd service, local API :7480)"
@@ -969,6 +982,15 @@ onemindd_install() {
       plan "go build -trimpath -overlay (those types) ./cmd/onemindd ./cmd/onemind (CGO_ENABLED=0, from $SRC)"
     fi
     plan "install -m0755 onemindd onemind -> $BIN/ (if they differ)"
+    if [ "$ROLE" = hub ]; then
+      if [ -n "$recovery_bin" ]; then
+        plan "install -m0755 $recovery_bin -> $BIN/onemind-box-recovery"
+      elif [ -z "$ONEMINDD_BIN" ]; then
+        plan "build ./internal/backup/cmd/box-recovery -> $BIN/onemind-box-recovery"
+      else
+        plan "prebuilt hub install can omit box recovery; pass --box-recovery-bin FILE to install it"
+      fi
+    fi
     onemindd_env "$nats_url" | show_file "$ETC/onemindd.env" 0644
     plan "install $SCRIPT_DIR/systemd/onemindd.service; systemctl enable onemindd; restart if anything changed"
     return 0
@@ -982,7 +1004,12 @@ onemindd_install() {
     # No onemindd release artifact is published yet, so it is built from this checkout.
     go_toolchain
     log "onemindd: building from source with Go $GO_VERSION"
-    local bin gen="$CACHE/sdk-gen"
+    local bin package gen="$CACHE/sdk-gen"
+    local -a binaries=(onemindd onemind)
+    if [ "$ROLE" = hub ] && [ -z "$recovery_bin" ]; then
+      binaries+=(onemind-box-recovery)
+      recovery_bin="$out/onemind-box-recovery"
+    fi
     # The onemind CLI imports the Go SDK, whose types are generated from the committed spec, not
     # committed (CI-16). Make them every time (an ignored copy in the checkout can be stale), as the
     # unprivileged user nobody in a scratch copy, never as root, and hand them to `go build` with
@@ -995,18 +1022,25 @@ onemindd_install() {
       GOCACHE="$gen/go-build" GOMODCACHE="$gen/go-mod" GOPATH="$gen/go" sh "$gen/sdk/scripts/gen-code.sh" go
     printf '{"Replace":{"%s":"%s"}}\n' "$SRC/sdk/go/internal/gen/types.gen.go" "$gen/sdk/go/internal/gen/types.gen.go" \
       > "$gen/overlay.json"
-    for bin in onemindd onemind; do
+    for bin in "${binaries[@]}"; do
+      package="./cmd/$bin"
+      if [ "$bin" = onemind-box-recovery ]; then package=./internal/backup/cmd/box-recovery; fi
       (cd "$SRC" && env CGO_ENABLED=0 GOTOOLCHAIN=local GOFLAGS=-mod=readonly \
         GOCACHE="$CACHE/go-build" GOMODCACHE="$CACHE/go-mod" GOPATH="$CACHE/go" HOME="$CACHE" \
         "$GO_DIR/bin/go" build -trimpath -buildvcs=false -overlay "$gen/overlay.json" \
         -ldflags "-s -w -buildid= -X github.com/onemindos/onemindos/internal/version.Version=0.1.0+devinstall" \
-        -o "$out/$bin" "./cmd/$bin")
+        -o "$out/$bin" "$package")
     done
     rm -rf "$gen"
   fi
   local changed=0
   cmp -s "$out/onemindd" "$BIN/onemindd" 2>/dev/null || { install -m0755 "$out/onemindd" "$BIN/onemindd"; changed=1; }
   [ -f "$out/onemind" ] && install -m0755 "$out/onemind" "$BIN/onemind"
+  if [ -n "$recovery_bin" ]; then
+    install -m0755 "$recovery_bin" "$BIN/onemind-box-recovery"
+  elif [ "$ROLE" = hub ] && [ ! -x "$BIN/onemind-box-recovery" ]; then
+    warn "box recovery companion unavailable in this prebuilt install; pass --box-recovery-bin FILE to add it"
+  fi
   onemindd_env "$nats_url" > "$ETC/onemindd.env.new"
   cmp -s "$ETC/onemindd.env.new" "$ETC/onemindd.env" 2>/dev/null || changed=1
   mv "$ETC/onemindd.env.new" "$ETC/onemindd.env"; chmod 0644 "$ETC/onemindd.env"

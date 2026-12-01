@@ -6,6 +6,7 @@
 # file that install.sh checks before it uses anything:
 #
 #   onemindd-linux-<arch>, onemind-linux-<arch>   node agent and CLI (static, from cmd/)
+#   onemind-box-recovery-linux-<arch>             hub: exact local USB recovery command
 #   gateway-runtime-linux-<arch>.tar.gz           hub: Python 3.12 + the gateway venv, built for /opt/onemind
 #   dashboard/                                    hub: the built dashboard
 #   downloads/                                    k3s + its install.sh + airgap images, NATS, Tailscale, Headscale + restic (hub);
@@ -73,7 +74,7 @@ fetch() {
 # mistyped --out such as a home or project folder is refused, never wiped.
 if [ -n "$(ls -A "$OUT")" ]; then
   STRAY=$(find "$OUT" -mindepth 1 -maxdepth 1 ! -name downloads ! -name src ! -name dashboard ! -name BUNDLE.txt \
-    ! -name SHA256SUMS ! -name 'onemindd-linux-*' ! -name 'onemind-linux-*' ! -name 'gateway-runtime-linux-*' \
+    ! -name SHA256SUMS ! -name 'onemindd-linux-*' ! -name 'onemind-linux-*' ! -name 'onemind-box-recovery-linux-*' ! -name 'gateway-runtime-linux-*' \
     ! -name .DS_Store -print | head -n 1)
   if [ -n "$STRAY" ] || [ ! -d "$OUT/downloads" ]; then
     die "--out $OUT is not empty and not an earlier bundle${STRAY:+ (it holds ${STRAY##*/})}; give a new or empty folder"
@@ -139,11 +140,15 @@ else
     "$BUNDLE_GO_IMAGE" sh /sdk/scripts/gen-code.sh go
 fi
 LDFLAGS="-s -w -buildid= -X github.com/onemindos/onemindos/internal/version.Version=$VERSION"
+GO_BINARIES=(onemindd onemind)
+if [ "$NODE_ONLY" = 0 ]; then GO_BINARIES+=(onemind-box-recovery); fi
 if [ "$GO_MODE" = local ]; then
   log "onemindd + onemind for linux/$ARCH with the local $(go version | awk '{print $3}')"
-  for b in onemindd onemind; do
+  for b in "${GO_BINARIES[@]}"; do
+    pkg="./cmd/$b"
+    if [ "$b" = onemind-box-recovery ]; then pkg=./internal/backup/cmd/box-recovery; fi
     (cd "$REPO" && CGO_ENABLED=0 GOOS=linux GOARCH="$ARCH" GOFLAGS=-mod=readonly \
-      go build -trimpath -buildvcs=false -ldflags "$LDFLAGS" -o "$OUT/$b-linux-$ARCH" "./cmd/$b")
+      go build -trimpath -buildvcs=false -ldflags "$LDFLAGS" -o "$OUT/$b-linux-$ARCH" "$pkg")
   done
   GO_USED=$(go version | awk '{print $3}')
 else
@@ -151,8 +156,14 @@ else
   docker run --rm --user "$HOST_IDS" -v "$REPO:/src:ro" -v "$OUT:/out" -w /src \
     -e CGO_ENABLED=0 -e GOOS=linux -e GOARCH="$ARCH" -e GOFLAGS="-mod=readonly -buildvcs=false" \
     -e HOME=/tmp -e GOCACHE=/tmp/go-build -e GOMODCACHE=/tmp/go-mod "$BUNDLE_GO_IMAGE" \
-    sh -ec 'for b in onemindd onemind; do go build -trimpath -ldflags "$1" -o "/out/$b-linux-$2" "./cmd/$b"; done' \
-    sh "$LDFLAGS" "$ARCH"
+    sh -ec '
+      ldflags=$1 arch=$2; shift 2
+      for b do
+        pkg="./cmd/$b"
+        if [ "$b" = onemind-box-recovery ]; then pkg=./internal/backup/cmd/box-recovery; fi
+        go build -trimpath -ldflags "$ldflags" -o "/out/$b-linux-$arch" "$pkg"
+      done
+    ' sh "$LDFLAGS" "$ARCH" "${GO_BINARIES[@]}"
   GO_USED=${BUNDLE_GO_IMAGE%%@*}
 fi
 

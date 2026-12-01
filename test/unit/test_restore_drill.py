@@ -148,12 +148,14 @@ class Wiring(unittest.TestCase):
     def test_system_snapshot_is_restored_not_just_found(self):
         """The restore half puts the gateway database, audit log, /etc/onemind and k3s's datastore back, then checks canaries."""
         sh = (DRILL / "in-vm.sh").read_text()
-        body = sh[sh.index("restore_system() {"):sh.index("restore_box() {")]
-        for needle in ("gateway.db", "audit.jsonl", "state.db", "/etc/onemind", "systemctl stop k3s", "systemctl start k3s",
-                       "$SRV/$f", "onemind.db"):
-            self.assertTrue(needle in body, f"restore_system must handle {needle}")
-        for unit in ("system", "k3s"):
-            self.assertTrue(f"fetch_unit {unit} " in body, f"restore_system must restore the {unit} unit")
+        # Fixture-specific restoration would test the harness instead of the product.
+        self.assertIn('/usr/local/bin/onemind-box-recovery --usb-mount "$MNT"', sh)
+        self.assertIn('--box-recovery-bin "$REPO/onemind-box-recovery-linux-amd64"', sh)
+        self.assertIn('("onemind-box-recovery-linux-amd64", "./internal/backup/cmd/box-recovery")',
+                      (DRILL / "drill.py").read_text())
+        self.assertIn('--box "$RECOVERY_BOX" --run "$RECOVERY_RUN" --confirm "$RECOVERY_BOX"', sh)
+        self.assertNotIn("restore_system() {", sh)
+        self.assertNotIn("restore_box() {", sh)
         self.assertTrue("integrity_check" in sh)
         for needle in ("drill-canary", "K3S_CANARY", "GW_ACTION"):
             self.assertTrue(needle in sh, needle)

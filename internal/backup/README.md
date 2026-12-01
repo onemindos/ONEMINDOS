@@ -71,6 +71,20 @@ Result on 2026-11-12: both pass on Debian 13 arm64 (Lima, vz) with the linux/arm
 
 Steps from the earlier plan that are still open: the updater gets its pre-update run via a signed job (item above), and the image stream adds restic and rest-server pins (`BACKUP-WIRE-os.patch.md`).
 
+## Exact USB recovery on a clean Debian developer hub
+
+The owner can stage one exact backup run on a clean installation from a mounted USB disk. Use the old box ID from the recovery kit and the ID of a completed full-box run from the repository. Enter the kit key on standard input. Use an existing directory on the destination disk with room for the restored bytes.
+
+```sh
+onemind-box-recovery --usb-mount /run/onemind/backup/UUID --box BOX --run RUN --staging /data/onemind
+```
+
+The command uses the developer install's backup settings by default. It requires the same architecture, k3s version and data layout as the source. It prints the path of a private scratch tree after reading the restored files and checking the staged databases and audit chain. Keep the scratch tree on an encrypted disk. Without `--confirm`, the tool leaves all active state alone.
+
+On a fresh developer installation with the old k3s hostname, repeat the source box ID with `--confirm BOX` to activate the restore. The source box must be off, and the backup USB disk must be writable. A complete-run recovery index, one USB backup destination, and backed-up state for every installed app are required. The restore replaces the gateway state, the k3s SQLite datastore, app volumes and supported PostgreSQL dumps. Before the fence is attempted, `onemind-box-recovery --rollback` can restart the clean installation after an interrupted recovery. Keep the original and new machines separate if the operation stops while fencing.
+
+Activation is available for Debian developer hubs. Appliance activation, portable restore, multiple destinations or nodes, and automatic restore of unsupported app layouts require additional work. Older snapshots without the recovery index remain readable using plain restic and the kit.
+
 ## Where the repository password and keys live (and what is never logged)
 
 In plain words: restic encrypts every backup with a password. The box makes that password itself (256 random bits, `onemindd backup-init`), keeps it in one file (`device_key_file`, mode 0600, folder 0700, on the encrypted `/data` partition once CORE-SEC-5 lands), and hands it to restic only as `RESTIC_PASSWORD_FILE`, a path. The password is never in a command line, never in an environment variable, never in the settings file, and never in a log line, an event or the audit log; the gateway's audit records only that destination credentials were `provided`. The owner and escrow keys are extra restic keys on the same repository (`restic key add`), so the printed emergency kit can open a backup with the device gone. Lose every key and the backup cannot be read: that is the point of encryption, and why setup blocks until the owner has typed the kit back. `backup-init` never overwrites an existing key, because a new password would orphan every snapshot already made (tested in `cmd/onemindd/backup_test.go`). If the agent cannot save its own state file (disk full or read-only) it logs it, counts it, and shows `state_write_errors` in `GET /api/v1/backup/status` (tested in `statewrite_test.go`).

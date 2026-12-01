@@ -211,8 +211,8 @@ def fetch_image(cache):
     return dest, pin
 
 
-def build_tree(work, ref):
-    """Extract the tree under test, build onemindd and onemind (linux/amd64), return the tarball path."""
+def build_tree(work, ref, *, extra_binaries=()):
+    """Extract the tested tree, build its linux/amd64 binaries, and pack the source tarball."""
     src = os.path.join(work, "src")
     os.makedirs(src)
     if ref:
@@ -233,7 +233,7 @@ def build_tree(work, ref):
         subprocess.run(["docker", "run", "--rm", "-v", f"{src}:/s", "-w", "/s", "golang:1.26", "sh", "sdk/scripts/gen-code.sh", "go"], check=True)
     env = dict(os.environ, CGO_ENABLED="0", GOOS="linux", GOARCH="amd64")
     flags = ["-trimpath", "-ldflags", "-s -w"]
-    for out, pkg in (("onemindd", "./cmd/onemindd"), ("onemind-linux-amd64", "./cmd/onemind")):
+    for out, pkg in (("onemindd", "./cmd/onemindd"), ("onemind-linux-amd64", "./cmd/onemind"), *extra_binaries):
         if shutil.which("go"):
             subprocess.run(["go", "build", *flags, "-o", out, pkg], cwd=src, env=env, check=True)
         else:   # Docker fallback (go 1.26 per go.mod)
