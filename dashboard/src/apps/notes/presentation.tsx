@@ -7,6 +7,7 @@ import { usePoll } from '../../lib/hooks';
 import type { BuiltinRecordPresentation } from '../BuiltinAppScreen';
 import { useBuiltinClient, type BuiltinRecord } from '../registry';
 import { Markdown } from './Markdown';
+import { Attachments } from './Attachments';
 import './notes.css';
 
 function useSites() {
@@ -20,13 +21,13 @@ function NotePlace({ placeId }: { placeId: string }) {
   return <p>Place · {place?.name ?? placeId}</p>;
 }
 
-function NotePlaceField({ id, value }: { id: string; value?: string | null }) {
+function NotePlaceField({ id, value, label = 'Place' }: { id: string; value?: string | null; label?: string }) {
   const places = useSites();
   const [placeId, setPlaceId] = useState(value ?? '');
   const sites = places.data ?? [];
   const unresolved = placeId && !sites.some((site) => site.id === placeId);
   return <>
-    <label htmlFor={id}>Place</label>
+    <label htmlFor={id}>{label}</label>
     <select id={id} className="om-input" name="place" value={placeId} onChange={(event) => setPlaceId(event.target.value)}>
       <option value="">No linked place</option>
       {unresolved && <option value={placeId}>{placeId}</option>}
@@ -63,6 +64,8 @@ const presentation: BuiltinRecordPresentation = {
   BodyField: NoteBodyField,
   Place: NotePlace,
   PlaceField: NotePlaceField,
+  filterByPlaceAndTag: true,
+  Detail: Attachments,
 };
 
 export default presentation;

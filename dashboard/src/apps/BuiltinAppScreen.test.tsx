@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes } from 'react-router';
 import { ToastProvider } from '@onemind/ui';
@@ -63,6 +63,7 @@ it('opens an unavailable app from the live registry without requesting synthetic
 it('creates and edits a Markdown note using versioned gateway requests', async () => {
   let saved = NOTE;
   const fetch = mount('/apps/notes', (url, init) => {
+    if (url.pathname.endsWith('/attachments')) return json([]);
     if (url.pathname === RECORDS && init?.method === 'POST') return json(saved, 201);
     if (url.pathname === RECORDS) return json(url.searchParams.get('q') === 'spring' ? [saved] : []);
     if (url.pathname === `${RECORDS}/${NOTE_ID}` && init?.method === 'PUT') {
@@ -75,7 +76,8 @@ it('creates and edits a Markdown note using versioned gateway requests', async (
   await user.click(await screen.findByRole('button', { name: 'New note' }));
   await user.type(screen.getByLabelText('Title'), NOTE.title);
   await user.type(screen.getByLabelText('Markdown'), NOTE.body);
-  await user.selectOptions(screen.getByLabelText('Place'), await screen.findByRole('option', { name: 'Back garden' }));
+  const editorPlace = screen.getByLabelText('Place');
+  await user.selectOptions(editorPlace, await within(editorPlace).findByRole('option', { name: 'Back garden' }));
   await user.type(screen.getByLabelText('Tags (comma separated)'), 'spring, planting');
   await user.click(screen.getByRole('button', { name: 'Preview' }));
   expect(screen.getByRole('heading', { name: 'Plan' })).toBeInTheDocument();
@@ -93,15 +95,22 @@ it('creates and edits a Markdown note using versioned gateway requests', async (
   expect(JSON.parse(String(put?.body))).toMatchObject({ title: 'Garden beds', version: 1 });
   await user.click(screen.getByRole('link', { name: 'All notes' }));
   await user.type(screen.getByRole('searchbox', { name: 'Search notes' }), 'spring');
+  const placeFilter = screen.getByLabelText('Filter by place');
+  await user.selectOptions(placeFilter, await within(placeFilter).findByRole('option', { name: 'Back garden' }));
+  await user.type(screen.getByRole('searchbox', { name: 'Filter by tag' }), 'planting');
   await user.click(screen.getByRole('button', { name: 'Search' }));
   expect(await screen.findByRole('link', { name: 'Garden beds' })).toBeInTheDocument();
-  expect(fetch.mock.calls.some(([url]) => new URL(url).searchParams.get('q') === 'spring')).toBe(true);
+  expect(fetch.mock.calls.some(([raw]) => {
+    const { searchParams } = new URL(raw);
+    return searchParams.get('q') === 'spring' && searchParams.get('place_id') === 'garden' && searchParams.get('tag') === 'planting';
+  })).toBe(true);
 });
 
 it('opens an indexed record, follows its history cursor and files deletion for approval', async () => {
   const route = toRoute(`onemind://app/notes/records/${NOTE_ID}`)!;
   const history = `${RECORDS}/${NOTE_ID}/history`;
   const fetch = mount(route, (url) => {
+    if (url.pathname.endsWith('/attachments')) return json([]);
     if (url.pathname.endsWith('/record-requests')) return json({ id: 'action-example', state: 'awaiting_approval' }, 201);
     if (url.pathname === history) return url.searchParams.get('cursor') === '1'
       ? json([{ ...NOTE, version: 2 }])

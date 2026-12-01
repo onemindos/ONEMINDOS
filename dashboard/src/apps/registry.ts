@@ -25,16 +25,20 @@ export function useBuiltinApps() {
   );
 }
 
-function query(q: string, cursor?: string) {
+export interface RecordFilters { place?: string; tag?: string }
+
+function query(q: string, cursor?: string, filters?: RecordFilters) {
   const params = new URLSearchParams();
   if (q) params.set('q', q);
   if (cursor) params.set('cursor', cursor);
+  if (filters?.place) params.set('place_id', filters.place);
+  if (filters?.tag) params.set('tag', filters.tag);
   return params.size ? `?${params}` : '';
 }
 
-export async function listRecords(client: OneMind, app: string, q: string, cursor?: string) {
+export async function listRecords(client: OneMind, app: string, q: string, cursor?: string, filters?: RecordFilters) {
   const { body, headers } = await viaSdk(() => client.callWithHeaders<BuiltinRecord[]>({
-    method: 'GET', path: `/v1/builtin-apps/${encodeURIComponent(app)}/records${query(q, cursor)}`,
+    method: 'GET', path: `/v1/builtin-apps/${encodeURIComponent(app)}/records${query(q, cursor, filters)}`,
   }));
   return { records: body, next: nextCursor(headers) };
 }

@@ -15,8 +15,9 @@ from ..actions import FeatureAction
 from ..apimodels import Action
 from ..auth import Principal
 from ..builtin_apps import READ_SCOPE, REQUEST_SCOPE, BuiltinAppEntry, load_registry
+from ..builtin_apps.notes.attachments import NoteAttachment, NoteAttachmentData, NoteUpload, load_attachment, save_attachment
 from ..builtin_apps.records import (
-    BuiltinRecord, CreateRecordRequest, DeleteRecordRequest, RecordChange,
+    BuiltinRecord, CreateRecordRequest, DeleteRecordRequest, LinkID, RecordChange, SmallText,
     RecordInput, RecordSettings, RecordUpdate, Records, UpdateRecordRequest, atomic_write, missing, validate_record,
 )
 from ..context import Gateway
@@ -33,6 +34,7 @@ COLLECTION = BASE + "/{app_id}/records"
 ITEM = COLLECTION + "/{record_id}"
 REQUEST = BASE + "/{app_id}/record-requests"
 PROPOSAL = REQUEST + "/{action_id}"
+NOTE_ATTACHMENTS = BASE + "/notes/records/{record_id}/attachments"
 SECURITY = {"security": [{"bearer": [READ_SCOPE]}]}
 WRITE_SECURITY = {"security": [{"bearer": ["builtin-records:write"]}]}
 RECORD_SCOPE = r"/v1/builtin-apps/[a-z][a-z0-9_]{0,39}/records(/.*)?"
@@ -183,9 +185,11 @@ def register(app: FastAPI, gw: Gateway) -> None:
     @app.get(COLLECTION, operation_id="builtinApps.listRecords", tags=["apps"], openapi_extra=SECURITY,
              response_model=list[BuiltinRecord], responses=paging)
     def list_records(app_id: str, request: Request, response: Response, p: Principal = principal,
-                     q: str = Query("", max_length=200), limit: int = Query(50, ge=1, le=100), cursor: UUID | None = None):
+                     q: str = Query("", max_length=200), limit: int = Query(50, ge=1, le=100), cursor: UUID | None = None,
+                     place_id: LinkID | None = None, tag: SmallText | None = None):
         entry = svc.entry(app_id, request, p)
-        return page(request, response, svc.records.list(entry, p, q, str(cursor or "")), limit, lambda r: str(r.id))
+        rows = svc.records.list(entry, p, q, str(cursor or ""), place_id=place_id, tag=tag)
+        return page(request, response, rows, limit, lambda r: str(r.id))
 
     @app.post(COLLECTION, operation_id="builtinApps.createRecord", tags=["apps"], openapi_extra=WRITE_SECURITY, response_model=BuiltinRecord,
               status_code=201, responses={200: {"model": BuiltinRecord}, **errors})
@@ -218,6 +222,40 @@ def register(app: FastAPI, gw: Gateway) -> None:
                 limit: int = Query(50, ge=1, le=100), cursor: int = Query(0, ge=0)):
         rows = svc.records.history(svc.entry(app_id, request, p), record_id, p)
         return page(request, response, (r for r in rows if r.version > cursor), limit, lambda r: r.version)
+
+    @app.get(NOTE_ATTACHMENTS, operation_id="notes.listAttachments", tags=["apps"], openapi_extra=SECURITY,
+             response_model=list[NoteAttachment], responses=errors)
+    def note_attachments(record_id: UUID, request: Request, p: Principal = principal):
+        entry = svc.entry("notes", request, p)
+        svc.records.current(entry, record_id, p)
+        folder = svc.records.app_dir(entry) / "attachments" / str(record_id)
+        return [load_attachment(path).metadata() for path in sorted(folder.glob("*.json"))]
+
+    @app.get(NOTE_ATTACHMENTS + "/{attachment_id}", operation_id="notes.getAttachment", tags=["apps"],
+             openapi_extra=SECURITY, response_model=NoteAttachmentData, responses=errors)
+    def note_attachment(record_id: UUID, attachment_id: UUID, request: Request, response: Response, p: Principal = principal):
+        entry = svc.entry("notes", request, p)
+        svc.records.current(entry, record_id, p)
+        response.headers["Cache-Control"] = "no-store"
+        return load_attachment(svc.records.app_dir(entry) / "attachments" / str(record_id) / f"{attachment_id}.json")
+
+    @app.post(NOTE_ATTACHMENTS, operation_id="notes.addAttachment", tags=["apps"], openapi_extra=WRITE_SECURITY,
+              status_code=201, response_model=NoteAttachment, responses={200: {"model": NoteAttachment}, **errors})
+    def add_note_attachment(record_id: UUID, request: Request, response: Response, body: NoteUpload,
+                            idempotency_key: IdempotencyKey, p: Principal = principal):
+        entry = svc.entry("notes", request, p)
+        with svc.records.locked(entry):
+            row = svc.records.current(entry, record_id, p)
+            if p.kind != "person" or p.role == "guest" or row.author != p.id:
+                raise missing()
+            folder = svc.records.app_dir(entry) / "attachments" / str(record_id)
+            attachment, created = save_attachment(folder, record_id, idempotency_key, body)
+            if created:
+                gw.events.publish_event(entry.id, "attachment_added", {"record_id": str(record_id), "attachment_id": str(attachment.id)},
+                                        principal=p.as_dict(), resource={"kind": "record", "id": str(record_id)})
+            else:
+                response.status_code = status.HTTP_200_OK
+            return attachment
 
     @app.post(REQUEST, operation_id="builtinApps.requestRecordChange", tags=["apps"],
               openapi_extra={"security": [{"bearer": ["actions:request"]}, {"bearer": [REQUEST_SCOPE]}]}, response_model=Action,

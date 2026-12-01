@@ -6,6 +6,7 @@ import pytest
 import yaml
 
 from conftest import OWNER, make_client
+from onemind_core.builtin_apps.notes.record import decode_revisions
 from onemind_core.routers import builtin_apps
 from test_identity import csrf, enrol, idc, setup_owner  # noqa: F401 (pytest fixture)
 
@@ -49,8 +50,8 @@ def test_registry_records_and_search(client):
     assert client.get(BASE + "/cameras/records", headers=OWNER).status_code == 409
     store = client.app.state.builtin_apps.records
     row = create(client)
-    saved = store.root / "notes" / f"{row['id']}.json"
-    assert json.loads(saved.read_text())[0] == row
+    saved = store.root / "notes" / f"{row['id']}.md"
+    assert decode_revisions(saved.read_text())[0].model_dump(mode="json") == row
     assert saved.stat().st_mode & 0o777 == 0o600
     headers = {**OWNER, "Idempotency-Key": "make-record"}
     assert client.post(NOTES, json=KIND, headers=headers).status_code == 200

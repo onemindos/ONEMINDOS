@@ -32,7 +32,7 @@ class RecordProvider(Provider):
             return
         writer.clear()
         for path in paths:
-            rows = self.records.revisions(path)
+            rows = self.records.read_revisions(self.records.path(self.entry, path.stem))
             if rows and not (row := rows[-1]).deleted:
                 writer.put(Item(str(row.id), row.kind, self.entry.id, self.entry.id, str(row.version), row.title,
                                 f"onemind://app/{self.entry.id}/records/{row.id}",
