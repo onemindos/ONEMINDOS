@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: Apache-2.0
+id: vault
+name: Vault
+icon: Vault
+color: '#655D83'
+route: /apps/vault
+panels: [vault]
+cli_group: vault
+state: unavailable
+kinds: [secret]
+roles: [owner, adult]
+description: The built-in Vault is not connected to the secrets store.

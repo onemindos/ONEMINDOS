@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+id: home
+name: Home
+icon: House
+color: '#3762AB'
+route: /
+panels: [home]
+cli_group: home
+state: existing
+kinds: []
+roles: [owner, adult, teen, child, guest]

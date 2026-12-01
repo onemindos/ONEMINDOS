@@ -5,20 +5,20 @@ In plain words: an agent that wants to talk on the bus (the Synadia Agent Protoc
 send status and a heartbeat) needs its own NATS *user*. The owner registers the agent's public key
 (an nkey "U..."; the agent keeps the seed and it never reaches the gateway). The gateway then writes
 one AGENTS user for it into the accounts file, and the hub's NATS reloads, exactly as it does when a
-node joins. The owner removes the key, or cancels the agent, and the user is gone: the agent is
-refused on its next connect.
+node joins. Replacing or removing that key closes its gateway grants and needs live broker readback.
 
-What a registered agent gets is talk, not power: its own agents.* subjects, its own inbox, and
-onemind.request.agent.<token>.<type> to ask for something, which a person approves. It gets no tools
-(MCP grants are separate and start empty), no event, asset, node or audit subject and no JetStream.
+Candidates may announce their presence and ask about admission. The current approved registration
+enables the agent protocol and scoped requests. Neither state grants event, asset, node or audit
+subjects or JetStream access.
 Only `agent:<token>` principals with a one-token name qualify (natsconf.AGENT_TOKEN_RE).
 """
 
 from __future__ import annotations
 
-from datetime import datetime
+import threading
+from datetime import UTC, datetime
 
-from sqlalchemy import DateTime, String, delete, select
+from sqlalchemy import DateTime, String, and_, or_, select, update
 from sqlalchemy.orm import Mapped, mapped_column
 
 from .audit import AuditLog
@@ -28,7 +28,7 @@ from .ledger import Base, iso
 from .natsconf import AGENT_TOKEN_RE, AGENTS_ACCOUNT, AgentUser, is_user_public_nkey
 from .store import Database
 
-__all__ = ["AgentNatsKeyRow", "AgentNatsKeys", "agent_token", "agent_users"]
+__all__ = ["AgentNatsKeyRow", "AgentNatsKeys", "agent_token", "agent_users", "disconnect_pending"]
 
 
 class AgentNatsKeyRow(Base):
@@ -38,6 +38,24 @@ class AgentNatsKeyRow(Base):
     nkey: Mapped[str] = mapped_column(String(56))
     added_by: Mapped[str] = mapped_column(String(100))
     added_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class AgentNatsRevocation(Base):
+    __tablename__ = "agents_nats_revocations"
+    principal_id: Mapped[str] = mapped_column(String(80), primary_key=True)
+    nkey: Mapped[str] = mapped_column(String(56), primary_key=True)
+    confirmed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+def _pending_revocations(pid: str):
+    return select(AgentNatsRevocation.nkey).where(AgentNatsRevocation.principal_id == pid,
+                                                AgentNatsRevocation.confirmed_at.is_(None))
+
+
+def disconnect_pending(db: Database, principal_id: str) -> bool:
+    """An earlier broker registration cannot be trusted to have disconnected yet."""
+    with db.session() as session:
+        return session.scalar(_pending_revocations(principal_id).limit(1)) is not None
 
 
 def agent_token(principal_id: str) -> str:
@@ -54,19 +72,50 @@ def _token(principal_id: str) -> str:
     return token
 
 
-def agent_users(db: Database) -> list[AgentUser]:
+def agent_users(db: Database, now: datetime | None = None) -> list[AgentUser]:
     """Every registered agent key, for natsconf.write_accounts (FabricService.write_accounts)."""
     with db.session() as s:
         rows = list(s.scalars(select(AgentNatsKeyRow).order_by(AgentNatsKeyRow.principal_id)))
-    return [AgentUser(_token(r.principal_id), r.nkey) for r in rows]
+    return [_broker_user(db, row, now or datetime.now(UTC)) for row in rows]
+
+
+def _broker_user(db: Database, row: AgentNatsKeyRow, now: datetime) -> AgentUser:
+    from .agent_discovery import active_join, registration
+
+    grant = active_join(db, row.principal_id)
+    admitted = (grant.registration == registration(row) if grant is not None
+                else _legacy_admission(db, row, now))
+    return AgentUser(_token(row.principal_id), row.nkey, admitted=admitted)
+
+
+def _legacy_admission(db: Database, row: AgentNatsKeyRow, now: datetime) -> bool:
+    from .agent_discovery import AgentJoinRow
+    from .identity.models import TokenRow, UserRow
+
+    # Preserve an explicit owner-issued credential that predates registration. A stale approved
+    # grant, revoked token, app credential, or an adult's personal agent cannot open this exception.
+    if disconnect_pending(db, row.principal_id):
+        return False
+    with db.session() as session:
+        if session.get(AgentJoinRow, row.principal_id) is not None:
+            return False
+        return session.scalar(select(TokenRow.id).outerjoin(UserRow, TokenRow.owner_user_id == UserRow.id).where(
+            TokenRow.kind == "agent", TokenRow.principal_id == row.principal_id, TokenRow.source == "api",
+            TokenRow.created_at <= row.added_at, TokenRow.revoked_at.is_(None),
+            or_(TokenRow.expires_at.is_(None), TokenRow.expires_at > now),
+            or_(and_(UserRow.role == "owner", UserRow.disabled.is_(False)),
+                and_(TokenRow.owner_user_id.is_(None), TokenRow.created_by == row.added_by)),
+        ).limit(1)) is not None
 
 
 class AgentNatsKeys:
     """The owner's register and remove operations. `apply` rewrites the accounts file (or is None
     when this box has no hub NATS); it raises OSError when the file cannot be written."""
 
-    def __init__(self, db: Database, audit: AuditLog, clock, apply=None):
+    def __init__(self, db: Database, audit: AuditLog, clock, apply=None, confirm=None):
         self.db, self.audit, self.clock, self.apply = db, audit, clock, apply
+        self.confirm = confirm
+        self._lock = threading.RLock()
 
     def _deny(self, p: Principal, what: str) -> ApiError:
         self.audit.append("authz.denied", p.as_dict(), None, {"attempted": what, "reason": "permission_denied"})
@@ -86,7 +135,10 @@ class AgentNatsKeys:
     def view(self, pid: str) -> dict:
         row = self._row(pid)
         token = _token(pid)
-        user = AgentUser(token, row.nkey) if row else None
+        user = _broker_user(self.db, row, self.clock()) if row else None
+        with self.db.session() as session:
+            checks = list(session.scalars(select(AgentNatsRevocation.confirmed_at).where(
+                AgentNatsRevocation.principal_id == pid)))
         return {
             "id": pid,
             "account": AGENTS_ACCOUNT,
@@ -96,16 +148,48 @@ class AgentNatsKeys:
             "subjects": user.subjects() if user else [],
             "request_subject": user.request_subject() if user else None,
             "tools": [],  # talk is not power: tools come only from MCP grants, which start empty
+            "disconnect_confirmed": all(check is not None for check in checks) if checks else None,
         }
 
-    def _rewrite(self) -> None:
+    @staticmethod
+    def _unwritable() -> ApiError:
+        return ApiError(503, "unavailable", "the NATS accounts file could not be written; try again",
+                        reason="nats_accounts_unwritable")
+
+    def rewrite(self) -> None:
         if self.apply is None:
             return
         try:
             self.apply()
         except OSError:
-            raise ApiError(503, "unavailable", "the NATS accounts file could not be written; try again",
-                           reason="nats_accounts_unwritable") from None
+            raise self._unwritable() from None
+
+    def confirm_pending(self, pid: str) -> bool | None:
+        """Retry pending cutoffs even if a prior attempt already wrote the desired config."""
+        with self._lock:
+            with self.db.session() as session:
+                pending = set(session.scalars(_pending_revocations(pid)))
+            if not pending:
+                return None
+            if self.confirm is None:
+                self.rewrite()
+                return False
+            try:
+                confirmed = self.confirm(pending)
+            except OSError:
+                raise self._unwritable() from None
+            if confirmed:
+                with self.db.session.begin() as session:
+                    session.execute(update(AgentNatsRevocation).where(AgentNatsRevocation.principal_id == pid,
+                        AgentNatsRevocation.nkey.in_(pending)).values(confirmed_at=self.clock()))
+            return confirmed
+
+    def _retire(self, session, row: AgentNatsKeyRow) -> None:
+        from .identity.models import TokenRow
+
+        session.merge(AgentNatsRevocation(principal_id=row.principal_id, nkey=row.nkey, confirmed_at=None))
+        session.execute(update(TokenRow).where(TokenRow.principal_id == row.principal_id, TokenRow.kind == "agent",
+            TokenRow.revoked_at.is_(None)).values(revoked_at=self.clock(), prev_hash=None))
 
     def get(self, p: Principal, name: str) -> dict:
         if not p.is_owner:
@@ -119,24 +203,38 @@ class AgentNatsKeys:
         pid, _ = self._pid(name)
         if not is_user_public_nkey(nkey):
             raise ApiError(422, "conflict", "nkey: a NATS user public key (U followed by 55 base32 characters)")
-        now = self.clock()
-        with self.db.session.begin() as s:
-            s.merge(AgentNatsKeyRow(principal_id=pid, nkey=nkey, added_by=p.id, added_at=now))
-        self._rewrite()
-        self.audit.append("agent.nats_key_set", p.as_dict(), None, {"agent": pid, "nkey": nkey})
-        return self.view(pid)
+        with self._lock:
+            with self.db.session.begin() as session:
+                row = session.get(AgentNatsKeyRow, pid, with_for_update=True)
+                changed = row is None or row.nkey != nkey
+                if changed:
+                    if session.scalar(select(AgentNatsKeyRow.principal_id).where(AgentNatsKeyRow.nkey == nkey)):
+                        raise ApiError(409, "conflict", "This NATS key already belongs to another agent.")
+                    if session.scalar(select(AgentNatsRevocation.nkey).where(AgentNatsRevocation.nkey == nkey,
+                                      AgentNatsRevocation.confirmed_at.is_(None)).limit(1)):
+                        raise ApiError(409, "conflict", "Confirm this key's previous broker removal first.")
+                    if row is not None:
+                        self._retire(session, row)
+                    session.merge(AgentNatsKeyRow(principal_id=pid, nkey=nkey, added_by=p.id, added_at=self.clock()))
+            if self.confirm_pending(pid) is None:
+                self.rewrite()
+            if changed:
+                self.audit.append("agent.nats_key_set", p.as_dict(), None, {"agent": pid, "nkey": nkey})
+            return self.view(pid)
 
     def remove(self, p: Principal | None, name: str, *, why: str = "removed") -> dict:
         """Drop the key and rewrite the file. `p` None is the gateway itself (an agent cancel)."""
         if p is not None and not p.is_owner:
             raise self._deny(p, "remove an agent NATS key")
         pid, _ = self._pid(name)
-        with self.db.session.begin() as s:
-            gone = s.execute(delete(AgentNatsKeyRow).where(AgentNatsKeyRow.principal_id == pid)).rowcount or 0
-        if gone:  # the row is gone, so the removal is a fact even if the file write below fails
-            self.audit.append("agent.nats_key_removed", p.as_dict() if p else None, None, {"agent": pid, "why": why})
-        # Always rewrite, even when no row was deleted: a first try that failed with an OSError has
-        # already dropped the row, so a retry must still take the user line out or revocation fails
-        # open. write_accounts leaves the file alone when the bytes are the same.
-        self._rewrite()
-        return self.view(pid)
+        with self._lock:
+            with self.db.session.begin() as session:
+                row = session.get(AgentNatsKeyRow, pid, with_for_update=True)
+                if row is not None:
+                    self._retire(session, row)
+                    session.delete(row)
+            if row is not None:  # the gateway grant is gone even if the broker write fails below
+                self.audit.append("agent.nats_key_removed", p.as_dict() if p else None, None, {"agent": pid, "why": why})
+            if self.confirm_pending(pid) is None:
+                self.rewrite()
+            return self.view(pid)

@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: Apache-2.0
+id: feed
+name: Feed
+icon: Rss
+color: '#9D4F25'
+route: /apps/feed
+panels: [feed]
+cli_group: feed
+state: unavailable
+kinds: [event]
+roles: [owner, adult, teen, child, guest]
+description: The built-in Feed is not connected to the event stream.

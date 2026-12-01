@@ -117,7 +117,7 @@ def test_owner_registers_and_removes_an_agent_key(nc):  # noqa: F811
     assert r.status_code == 200, r.text
     body = r.json()
     assert body["account"] == "AGENTS" and body["nkey"] == PUB_A and body["tools"] == []
-    assert body["inbox_prefix"] == "_INBOX_aaa" and body["request_subject"] == "onemind.request.agent.aaa.*"
+    assert body["inbox_prefix"] == "_INBOX_aaa" and body["request_subject"] == "onemind.request.agent.aaa.mcp"
     text = accounts(nc)
     assert f'{{nkey: "{PUB_A}"' in text and "# agent:aaa" in text
     assert '{service: "onemind.request.agent.>", accounts: ["AGENTS"]}' in text

@@ -144,6 +144,64 @@ func TestAgentsInputsSetAndGet(t *testing.T) {
 	}
 }
 
+func TestAgentsDiscoveredShowsObservedStateAndScopes(t *testing.T) {
+	isolate(t)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet || r.URL.Path != "/v1/agents/discovered" || r.Header.Get("Authorization") != "Bearer "+ownerTok {
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
+		jsonOut(w, 200, map[string]any{"connection": "disconnected", "agents": []map[string]any{{
+			"id": "agent:fixture-legacy", "state": "joined", "signal": "heartbeat", "last_seen": "2026-11-19T00:00:00Z", "scopes": []string{"nodes:read"},
+		}}})
+	}))
+	t.Cleanup(srv.Close)
+	t.Setenv("ONEMIND_HUB", srv.URL)
+	t.Setenv("ONEMIND_TOKEN", ownerTok)
+	if r := run(t, "", false, "agents", "discovered"); r.code != 0 || !strings.Contains(r.out, "disconnected") || !strings.Contains(r.out, "agent:fixture-legacy") || !strings.Contains(r.out, "nodes:read") {
+		t.Fatalf("discovered %+v", r)
+	}
+	if r := run(t, "", false, "agents", "discovered", "--json"); r.code != 0 || !json.Valid([]byte(r.out)) {
+		t.Fatalf("discovered json %+v", r)
+	}
+}
+
+func TestAgentsJoinRequestsApprovalForTheObservedRegistration(t *testing.T) {
+	isolate(t)
+	const agentID = "agent:fixture-legacy"
+	registration := strings.Repeat("b", 64)
+	requests := make(chan map[string]any, 1)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/v1/agents/discovered":
+			jsonOut(w, 200, map[string]any{"connection": "live", "agents": []map[string]any{{
+				"id": agentID, "state": "asks_to_join", "registration": registration,
+			}}})
+		case r.Method == http.MethodGet && r.URL.Path == "/v1/instance":
+			jsonOut(w, 200, map[string]any{"name": "fixture hub"})
+		case r.Method == http.MethodPost && r.URL.Path == "/v1/actions":
+			var body map[string]any
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			requests <- body
+			jsonOut(w, 201, map[string]any{"id": "act-fixture", "state": "awaiting_approval"})
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	t.Setenv("ONEMIND_HUB", srv.URL)
+	t.Setenv("ONEMIND_TOKEN", ownerTok)
+	if r := run(t, "", false, "agents", "join", agentID, "--scope", "nodes:read", "--json"); r.code != 0 || !strings.Contains(r.out, "awaiting_approval") {
+		t.Fatalf("join %+v", r)
+	}
+	body := <-requests
+	params, _ := json.Marshal(body["params"])
+	want, _ := json.Marshal(map[string]any{"agent_id": agentID, "registration": registration, "scopes": []string{"nodes:read"}})
+	if body["type"] != "agent.join" || string(params) != string(want) {
+		t.Fatalf("unexpected join request: %+v", body)
+	}
+}
+
 // Once passkeys are active a token-only caller cannot loosen an agent; the CLI says what to do, and
 // a default (never declared) agent does not look like an owner declaration.
 func TestAgentsInputsStepUpAndDefaultWording(t *testing.T) {

@@ -573,6 +573,8 @@ POLICY |= {
                                            "§12.5: agents never change the kill switch"),
     # ---- AI agent principals (AIG-03 #167): the owner's budget, cancel and resume controls -------------------------
     ("GET", "/v1/agents"): Row(ONLY_OWNER, w.p_static("/v1/agents"), "AIG-03: only the owner lists agents"),
+    ("GET", "/v1/agents/discovered"): Row(ONLY_OWNER, w.p_static("/v1/agents/discovered"),
+                                           "#627: only an owner reads discovered agents and their grants"),
     ("GET", "/v1/agents/{name}"): Row(ONLY_OWNER, w.p_static("/v1/agents/hermes"), "AIG-03: only the owner reads an agent"),
     ("PUT", "/v1/agents/{name}/budget"): Row(ONLY_OWNER, w.p_missing("/v1/agents/hermes/budget", json={"budget_per_day": 50}),
                                              "AIG-03: an agent never raises its own budget"),
@@ -1032,6 +1034,12 @@ POLICY |= {
                                            f"{_STOP}: any signed-in caller may see whether agents are stopped (instance:read)"),
     ("PUT", "/v1/agents/kill-switch"): Row(ONLY_OWNER, w.p_missing("/v1/agents/kill-switch", json={"on": False}),
                                            f"{_STOP}: only the owner stops or resumes agents; an agent can never turn it off"),
+    ("GET", "/v1/stop"): Row(ONLY_OWNER, w.p_static("/v1/stop"), "C9: owner reads software Stop records"),
+    ("POST", "/v1/stop"): Row(ONLY_OWNER, w.p_missing("/v1/stop", json={
+        "scope": {"kind": "category", "id": "actions"}, "level": "pause", "duration": "15m"},
+        headers={"Idempotency-Key": "matrix-stop"}), "C9: only the owner may apply a software Stop"),
+    ("DELETE", "/v1/stop/{stop_id}"): Row(OWNER_ONLY_404, w.p_missing("/v1/stop/stop_missing", headers={"Idempotency-Key": "resume"}),
+                                          "C9: only the owner may resume a Stop"),
 }
 
 # ---- SMB shares (FILES-SHARE-01, #235: core/onemind_core/routers/shares.py) ---------------------------------

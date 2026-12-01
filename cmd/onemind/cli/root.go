@@ -176,6 +176,7 @@ func NewRoot(env Env) (*cobra.Command, *App) {
 	for _, g := range groups {
 		root.AddCommand(g(a)...)
 	}
+	addBuiltinAppCommands(root, a)
 	setUsageOnGroups(root)
 	return root, a
 }

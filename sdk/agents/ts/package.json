@@ -1,0 +1,30 @@
+{
+  "name": "@onemind/agent-sdk",
+  "version": "0.1.0",
+  "description": "Node.js SDK for OneMind agents on NATS",
+  "license": "Apache-2.0",
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "exports": {
+    ".": "./dist/index.js"
+  },
+  "types": "./dist/index.d.ts",
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc",
+    "test": "npm run build && node --test test/*.test.mjs"
+  },
+  "dependencies": {
+    "@nats-io/nats-core": "3.5.0",
+    "@nats-io/nkeys": "2.1.0",
+    "@nats-io/transport-node": "3.5.0"
+  },
+  "devDependencies": {
+    "@types/node": "22.20.7",
+    "typescript": "5.9.3"
+  }
+}

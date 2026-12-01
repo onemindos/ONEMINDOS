@@ -8,7 +8,7 @@
 // (the heartbeat interval, §1) while it is in the foreground.
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { AppState } from 'react-native';
-import { OP } from './api/client';
+import { OP, type BuiltinApp } from './api/client';
 import { ApiError, type Action, type AlertRecord, type CatalogApp, type InboxItem, type Instance, type NodeRecord, type StatusView } from './api/types';
 import { diffAlerts, inboxAlerts, snapshot, type Alert, type Snapshot } from './lib/alerts';
 import { EventStream, staleBy, type StreamState } from './lib/events';
@@ -18,6 +18,8 @@ export interface HubData {
   instance?: Instance;
   nodes?: NodeRecord[];
   apps?: CatalogApp[];
+  builtinApps?: BuiltinApp[];
+  builtinAppsFailed?: boolean;
   actions?: Action[];
   /** §12.14 own inbox; undefined when the hub has none (v0) or the person has none (agents). */
   inbox?: InboxItem[];
@@ -89,6 +91,7 @@ export function HubDataProvider({
   const hasInbox = features.has(OP.notifications) && principal?.kind !== 'agent';
   const hasAlerts = features.has(OP.alerts);
   const hasStatus = features.has(OP.status);
+  const hasBuiltinApps = features.has(OP.builtinApps);
 
   const load = useCallback(async () => {
     const mine = ++seq.current;
@@ -101,10 +104,11 @@ export function HubDataProvider({
         unlessForbidden(api.actions()),
       ]);
       // Optional §12 parts: a failure here keeps the old values instead of failing the whole refresh.
-      const [inboxR, alertsR, statusR] = await Promise.allSettled([
+      const [inboxR, alertsR, statusR, builtinAppsR] = await Promise.allSettled([
         hasInbox ? api.notifications({ limit: 100 }) : Promise.resolve(undefined),
         hasAlerts ? api.alerts('open') : Promise.resolve(undefined),
         hasStatus ? unlessForbidden(api.status()) : Promise.resolve(undefined),
+        hasBuiltinApps ? api.builtinApps?.() : undefined,
       ]);
       if (mine !== seq.current) return; // a newer refresh started; drop this answer
       const inbox = inboxR.status === 'fulfilled' ? inboxR.value : undefined;
@@ -124,6 +128,8 @@ export function HubDataProvider({
         nodes,
         apps,
         actions,
+        builtinApps: builtinAppsR.status === 'fulfilled' ? builtinAppsR.value : undefined,
+        builtinAppsFailed: builtinAppsR.status === 'rejected',
         inbox: inbox ?? (hasInbox ? s.inbox : undefined),
         alerts: alerts ?? (hasAlerts ? s.alerts : undefined),
         // A failed status read keeps the last good data and says so; it never turns into ok.
@@ -155,7 +161,7 @@ export function HubDataProvider({
       }
       setState((s) => ({ ...s, error: err, loading: false }));
     }
-  }, [api, hasInbox, hasAlerts, hasStatus, features.source, connection.mode, disconnect, expire, refreshIdentity]);
+  }, [api, hasInbox, hasAlerts, hasStatus, hasBuiltinApps, features.source, connection.mode, disconnect, expire, refreshIdentity]);
 
   const reload = useCallback(async () => {
     setRefreshing(true);
