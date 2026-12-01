@@ -102,7 +102,10 @@ def _extension(app_id: str):
 def validate_record(app: BuiltinAppEntry, record: RecordInput) -> None:
     if record.kind not in app.kinds:
         raise ApiError(422, "conflict", "record kind is not in this app's manifest")
-    if validator := getattr(_extension(app.id), "validate_body", None):
+    extension = _extension(app.id)
+    if validator := getattr(extension, "validate_input", None):
+        validator(record)
+    elif validator := getattr(extension, "validate_body", None):
         validator(record.body)
 
 

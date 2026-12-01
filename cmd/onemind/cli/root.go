@@ -97,6 +97,7 @@ var groups = []func(a *App) []*cobra.Command{
 	migrateCommands,
 	kioskCommands,
 	myDevicesCommands,
+	calculatorCommands,
 	keyboardCommands,
 	appCommands,
 	gatewayAdminCommands,

@@ -7,6 +7,8 @@ import type { BuiltinRecord, BuiltinRecordPage } from '../api/client';
 import { useHubData } from '../data';
 import type { RootParams } from '../nav';
 import { MarketApps } from '../screens/AppsScreen';
+import { CalculatorApp } from './calculator/CalculatorApp';
+import { ClockApp } from './clock/ClockApp';
 import { useSignedIn } from '../session';
 import { Button, Card, H1, H2, Loading, P, Screen, s } from '../ui/bits';
 
@@ -57,7 +59,9 @@ export function BuiltinAppScreen() {
     <Screen testID="builtin-app">
       {app ? <H1>{app.name}</H1> : <H1>Built-in app</H1>}
       {app?.description && <P muted>{app.description}</P>}
-      {app?.state === 'records' ? <Records key={`${id}/${recordId ?? ''}`} appId={id} recordId={recordId} />
+      {app?.id === 'calculator' ? <CalculatorApp />
+        : app?.id === 'clock' && !recordId ? <ClockApp />
+        : app?.state === 'records' ? <Records key={`${id}/${recordId ?? ''}`} appId={id} recordId={recordId} />
         : app?.state === 'existing' && id === 'market' ? <MarketApps />
         : app?.state === 'existing' ? <P>Open this app from the OneMind dashboard.</P>
         : app ? <P>This app is unavailable on this box.</P>

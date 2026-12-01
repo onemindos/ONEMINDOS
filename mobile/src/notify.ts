@@ -2,7 +2,7 @@
 // Local notifications (expo-notifications): what the app shows itself, with text it read from the
 // box over HTTPS. Remote pings (mobile/docs/push.md) carry no text; while the app is open their
 // generic banner is suppressed and the app shows the real text instead.
-import { Notifications } from './device/notifications';
+import { Notifications, requestNotificationPermission } from './device/notifications';
 import { Platform } from 'react-native';
 import { unifiedPush } from '../modules/onemind-unifiedpush';
 import type { Alert } from './lib/alerts';
@@ -10,6 +10,7 @@ import { parsePing } from './lib/push';
 import { ACTION_DENY, ACTION_REVIEW, APPROVAL_CATEGORY } from './lock/actions';
 
 let configured = false;
+const CLOCK_CHANNEL = 'clock';
 
 /**
  * The buttons on an approval notification (issue #704): Review and Deny, both needing the phone
@@ -28,10 +29,16 @@ export async function setupNotifications(): Promise<boolean> {
     Notifications.setNotificationHandler({
       handleNotification: async (n) => {
         const ping = parsePing(n.request.content.data) !== undefined;
-        return { shouldShowBanner: !ping, shouldShowList: !ping, shouldPlaySound: false, shouldSetBadge: false };
+        const clock = !ping && n.request.identifier.startsWith('onemind-clock-') && n.request.content.data?.onemind_clock === true;
+        return { shouldShowBanner: !ping, shouldShowList: !ping, shouldPlaySound: clock, shouldSetBadge: false };
       },
     });
     if (Platform.OS === 'android') {
+      await Notifications.setNotificationChannelAsync(CLOCK_CHANNEL, {
+        name: 'Clock alarms and timers',
+        importance: Notifications.AndroidImportance.HIGH,
+        sound: 'default',
+      });
       await Notifications.setNotificationChannelAsync('hub', {
         name: 'Hub activity',
         importance: Notifications.AndroidImportance.HIGH,
@@ -41,6 +48,18 @@ export async function setupNotifications(): Promise<boolean> {
     }
   }
   return (await Notifications.getPermissionsAsync()).granted;
+}
+
+export async function scheduleClockNotification(id: string, due: Date, title: string, label: string) {
+  await setupNotifications();
+  if (!await requestNotificationPermission()) return false;
+  await Notifications.scheduleNotificationAsync({
+    identifier: 'onemind-clock-' + id,
+    content: { title, body: label, sound: true, data: { onemind_clock: true } },
+    trigger: { type: Notifications.SchedulableTriggerInputTypes.DATE, date: due,
+      ...(Platform.OS === 'android' ? { channelId: CLOCK_CHANNEL } : {}) },
+  });
+  return true;
 }
 
 export async function showAlert(a: Alert): Promise<void> {

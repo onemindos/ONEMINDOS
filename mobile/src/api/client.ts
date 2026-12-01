@@ -208,6 +208,8 @@ export type TusTransport = (url: string, headers: Record<string, string>, bytes:
 
 export type BuiltinApp = operations['builtinApps.list']['responses'][200]['content']['application/json'][number];
 export type BuiltinRecord = operations['builtinApps.getRecord']['responses'][200]['content']['application/json'];
+type BuiltinRecordInput = operations['builtinApps.createRecord']['requestBody']['content']['application/json'];
+type Calculation = operations['calculator.calculate']['responses'][200]['content']['application/json'];
 export type BuiltinRecordPage = {
   records: operations['builtinApps.listRecords']['responses'][200]['content']['application/json'];
   next?: string;
@@ -222,6 +224,9 @@ export interface OneMindApi {
   builtinApps?(): Promise<BuiltinApp[]>;
   builtinRecords?(appId: string, cursor?: string): Promise<BuiltinRecordPage>;
   builtinRecord?(appId: string, recordId: string): Promise<BuiltinRecord>;
+  createBuiltinRecord?(appId: string, body: BuiltinRecordInput, key: string): Promise<BuiltinRecord>;
+  deleteBuiltinRecord?(appId: string, id: string, version: number): Promise<void>;
+  calculate?(expression: string): Promise<Calculation>;
   createAction(req: ActionRequest): Promise<Action>;
   actions(): Promise<Action[]>;
   action(id: string): Promise<Action>;
@@ -625,6 +630,16 @@ export class HttpApi implements OneMindApi {
       { onHeaders: (headers) => { next = nextCursor(headers); } },
     );
     return { records, next };
+  }
+  createBuiltinRecord(appId: string, body: BuiltinRecordInput, key: string) {
+    return this.req<BuiltinRecord>('POST', `/v1/builtin-apps/${enc(appId)}/records`, body, 'object',
+      { headers: { 'Idempotency-Key': key } });
+  }
+  deleteBuiltinRecord(appId: string, id: string, version: number) {
+    return this.req<void>('DELETE', `/v1/builtin-apps/${enc(appId)}/records/${enc(id)}?version=${version}`);
+  }
+  calculate(expression: string) {
+    return this.req<Calculation>('GET', '/v1/calculator?expression=' + enc(expression));
   }
   builtinRecord(appId: string, recordId: string) {
     return this.req<BuiltinRecord>('GET', `/v1/builtin-apps/${enc(appId)}/records/${enc(recordId)}`);
