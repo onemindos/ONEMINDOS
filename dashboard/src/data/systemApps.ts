@@ -16,4 +16,3 @@ export async function readSystemApps(client: OneMind): Promise<SystemAppRow[]> {
   if (!Array.isArray(value) || !value.every(ok)) throw new ApiError(200, 'unknown', 'The hub returned an invalid list of built-in apps.');
   return value;
 }
-

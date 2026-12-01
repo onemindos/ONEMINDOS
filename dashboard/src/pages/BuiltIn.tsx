@@ -11,18 +11,15 @@ import { OneMind, OneMindError } from '@onemind/sdk';
 import { Button, Card, Dialog, PageHeader, StatusPill, useToast } from '@onemind/ui';
 import { ApiError } from '../api/types';
 import { useHub } from '../data/hub';
+import { readSystemApps, type SystemAppRow } from '../data/systemApps';
 import { appDeepLink, appWebPath } from '../lib/appLinks';
 import { usePoll } from '../lib/hooks';
 import { useSignedIn } from '../session';
 import { href } from '../shell/routes';
+import { useSpacesPreview } from '../shell/spacesPreview';
 import { StoreTabs } from './Market';
 import { Load, useRun } from './parts';
 
-import { readSystemApps, type SystemAppRow } from '../data/systemApps';
-import { useSpacesPreview } from '../shell/spacesPreview';
-
-export { readSystemApps };
-export type { SystemAppRow };
 interface Dependent { id: string; name: string | null }
 /** What else stops when an app is switched off, read before anything is filed. */
 interface Stops { row: SystemAppRow; dependents: Dependent[] | null }
