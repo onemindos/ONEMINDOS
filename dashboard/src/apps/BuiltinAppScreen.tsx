@@ -19,6 +19,7 @@ export interface BuiltinRecordPresentation {
   titleLabel?: string;
   List?: ComponentType<{ app: BuiltinApp }>;
   Body?: ComponentType<{ record: BuiltinRecord }>;
+  HistoryBody?: ComponentType<{ record: BuiltinRecord }>;
   BodyField?: ComponentType<{ id: string; record?: BuiltinRecord }>;
   encodeBody?: (fields: FormData) => string;
   Place?: ComponentType<{ placeId: string }>;
@@ -106,7 +107,7 @@ function PlainBody({ record }: { record: BuiltinRecord }) {
 function RecordDetails({ app, client, id, presentation }: {
   app: BuiltinApp; client: Client; id: string; presentation: BuiltinRecordPresentation;
 }) {
-  const { Body = PlainBody, Place, label = 'record' } = presentation;
+  const { Body = PlainBody, HistoryBody = Body, Place, label = 'record' } = presentation;
   const res = usePoll(() => getRecord(client, app.id, id), 0);
   const { account, principal } = useSignedIn();
   const person = account ?? principal;
@@ -134,7 +135,7 @@ function RecordDetails({ app, client, id, presentation }: {
             <Button aria-expanded={history} onClick={() => setHistory(!history)}>{history ? 'Hide history' : 'Show history'}</Button>
             {canEdit && <Button variant="danger" onClick={() => setDeleting(true)}>Delete {label}</Button>}
           </div>
-          {history && <RecordHistory app={app} client={client} id={id} Body={Body} />}
+          {history && <RecordHistory app={app} client={client} id={id} Body={HistoryBody} />}
           {deleting && <Dialog open title={`Delete ${label}?`} onClose={() => { if (!busy) setDeleting(false); }} actions={<>
             <Button disabled={busy} onClick={() => setDeleting(false)}>Cancel</Button>
             {person?.role === 'owner' && <Button disabled={busy} onClick={() => void withBusy(async () => {

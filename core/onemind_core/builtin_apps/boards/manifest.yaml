@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+id: boards
+name: Boards
+icon: Chalkboard
+color: '#6354AE'
+route: /apps/boards
+panels: [boards]
+cli_group: boards
+state: records
+kinds: [board]
+roles: [owner, adult, teen, child, guest]

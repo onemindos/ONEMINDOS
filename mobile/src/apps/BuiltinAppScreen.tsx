@@ -9,6 +9,7 @@ import type { RootParams } from '../nav';
 import { MarketApps } from '../screens/AppsScreen';
 import { useSignedIn } from '../session';
 import { Button, Card, H1, H2, Loading, P, Screen, s } from '../ui/bits';
+import { BoardPreview } from './boards/BoardPreview';
 
 function Records({ appId, recordId }: { appId: string; recordId?: string }) {
   const { api } = useSignedIn();
@@ -30,7 +31,9 @@ function Records({ appId, recordId }: { appId: string; recordId?: string }) {
 
   if (data === undefined) return <Loading what={recordId ? 'record' : 'records'} />;
   if (!data) return <><P>Could not read from this box.</P><Button label="Retry" onPress={() => retry(attempt + 1)} /></>;
-  if (!('records' in data)) return <Card><H2>{data.title}</H2><P>{data.body}</P></Card>;
+  if (!('records' in data)) return <Card><H2>{data.title}</H2>
+    {appId === 'boards' ? <BoardPreview body={data.body} /> : <P>{data.body}</P>}
+  </Card>;
   const { records, next } = data;
   return (
     <>

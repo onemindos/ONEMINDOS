@@ -47,6 +47,18 @@
       "images": ["docker.io/library/debian"]
     },
     {
+      "id": "excalidraw",
+      "upstream": "https://github.com/excalidraw/excalidraw",
+      "spdx": "MIT",
+      "licence_url": "https://github.com/excalidraw/excalidraw/blob/v0.18.1/LICENSE",
+      "pinned": {"source": "dashboard/package.json", "selector": "\"@excalidraw/excalidraw\": \"0.18.1\""},
+      "runs_as": "library-in-app",
+      "modified": false,
+      "used_by": ["boards"],
+      "adapter": "Locally hosted whiteboard canvas backed by versioned records",
+      "swap_plan": "Read the open Excalidraw JSON scenes with a compatible renderer."
+    },
+    {
       "id": "go",
       "upstream": "https://github.com/golang/go",
       "spdx": "BSD-3-Clause",
