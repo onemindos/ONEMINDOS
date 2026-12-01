@@ -16,6 +16,7 @@ export type RootParams = {
   AppDetail: { id: string };
   Tips: { id?: string } | undefined;
   Settings: undefined;
+  Spaces: undefined;
   Permissions: undefined;
   PhotoBackup: undefined;
   PhotoAlbums: undefined;

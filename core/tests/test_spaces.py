@@ -7,7 +7,7 @@ from fastapi.testclient import TestClient
 
 from conftest import ADULT, AGENT, OWNER
 from onemind_core.app import create_app
-from onemind_core.spaces import SpacesStore
+from onemind_core.spaces import SpacesRow, SpacesStore
 
 PATH = "/v1/me/spaces"
 
@@ -95,3 +95,33 @@ def test_one_writer_wins_the_database_revision(client, clock):
             ), ("home", "system")))
             assert sum(outcome is not None for outcome in outcomes) == 1
             assert store.get("space-test-person") == (next(outcome for outcome in outcomes if outcome is not None), revision + 1)
+
+
+def test_display_pins_are_personal_validated_and_compatible_with_old_writes(client):
+    before = client.get(PATH, headers=ADULT)
+    pins = {"DP-1": "health", "wall-hdmi": "work"}
+    doc = {**before.json(), "display_pins": pins}
+    saved = save(client, ADULT, doc, before.headers["etag"])
+    assert saved.status_code == 200, saved.text
+    assert client.get(PATH, headers=ADULT).json()["display_pins"] == pins
+    assert client.get(PATH, headers=OWNER).json()["display_pins"] == {}
+    with client.app.state.gateway.db.session() as session:
+        rows = session.query(SpacesRow).all()
+        assert len(rows) == 1
+        assert "display_pins" not in rows[0].doc
+
+    for bad in ({"desk": "missing"}, {"../desk": "home"}, {f"display-{i}": "home" for i in range(17)}):
+        assert save(client, ADULT, {**doc, "display_pins": bad}, saved.headers["etag"]).status_code == 422
+
+    older = {k: v for k, v in saved.json().items() if k != "display_pins"}
+    older["spaces"] = [space for space in older["spaces"] if space["id"] != "work"]
+    revised = save(client, ADULT, older, saved.headers["etag"])
+    assert revised.status_code == 200, revised.text
+    assert revised.json()["display_pins"] == {"DP-1": "health"}
+    assert save(client, ADULT, older, saved.headers["etag"]).status_code == 412
+
+    editor = revised.json()
+    editor["spaces"] = [space for space in editor["spaces"] if space["id"] != "health"]
+    removed = save(client, ADULT, editor, revised.headers["etag"])
+    assert removed.status_code == 200
+    assert removed.json()["display_pins"] == {}

@@ -4,7 +4,7 @@ from datetime import datetime
 from typing import Annotated, Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
-from sqlalchemy import JSON, DateTime, Integer, String, update
+from sqlalchemy import JSON, DateTime, Integer, String, select, update
 from sqlalchemy.orm import Mapped, mapped_column
 
 from .geo.sites import FrameId
@@ -14,6 +14,7 @@ from .store import FeatureSchema, SqlRepository
 SCHEMA = FeatureSchema("spaces")
 
 SpaceID = Annotated[str, Field(pattern=r"^[a-z0-9][a-z0-9-]{0,63}$")]
+DisplayID = Annotated[str, Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,79}$")]
 WallpaperID = Annotated[str, Field(pattern=r"^[a-z][a-z0-9-]{0,63}$")]
 Layout = Literal["one", "two", "main-side", "main-two", "grid"]
 CAPACITY: dict[Layout, int] = {"one": 1, "two": 2, "main-side": 2, "main-two": 3, "grid": 4}
@@ -61,6 +62,7 @@ class SpacesDocument(BaseModel):
     version: Literal[1]
     active_space_id: SpaceID
     spaces: list[Space] = Field(min_length=1, max_length=10)
+    display_pins: dict[DisplayID, SpaceID] = Field(default_factory=dict, max_length=16)
     # Accept a GET document on PUT. Only the server sets the timestamp.
     updated_at: str | None = Field(default=None, max_length=40)
 
@@ -99,16 +101,32 @@ class SpacesRow(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
 
 
+class DisplayPinsRow(Base):
+    # Keep pins separate so older A/B slots can still parse the original layout document.
+    __tablename__ = "space_display_pins"
+    person_id: Mapped[str] = mapped_column(String(200), primary_key=True)
+    pins: Mapped[dict] = mapped_column(JSON)
+
+
 class SpacesStore(SqlRepository):
     def get(self, person_id: str) -> tuple[SpacesDocument, int]:
+        stmt = (
+            select(SpacesRow, DisplayPinsRow.pins)
+            .outerjoin(DisplayPinsRow, DisplayPinsRow.person_id == SpacesRow.person_id)
+            .where(SpacesRow.person_id == person_id)
+        )
         with self.db.session() as session:
-            row = session.get(SpacesRow, person_id)
-            if row is None:
+            stored = session.execute(stmt).one_or_none()
+            if stored is None:
                 return default_spaces(), 0
-            return SpacesDocument.model_validate({**row.doc, "updated_at": iso(row.updated_at)}), row.revision
+            row, pins = stored
+            layout = SpacesDocument.model_validate({**row.doc, "updated_at": iso(row.updated_at)})
+            saved_ids = {space.id for space in layout.spaces}
+            pins = {key: space_id for key, space_id in (pins or {}).items() if space_id in saved_ids}
+            return layout.model_copy(update={"display_pins": pins}), row.revision
 
     def save(self, person_id: str, spaces: SpacesDocument, now: datetime, previous: int) -> SpacesDocument | None:
-        values = {"doc": spaces.model_dump(exclude={"updated_at"}), "revision": previous + 1, "updated_at": now}
+        values = {"doc": spaces.model_dump(exclude={"updated_at", "display_pins"}), "revision": previous + 1, "updated_at": now}
         with self.db.session.begin() as session:
             if previous == 0:
                 stmt = self.db.insert()(SpacesRow).values(person_id=person_id, **values)
@@ -118,4 +136,8 @@ class SpacesStore(SqlRepository):
                 stmt = stmt.values(**values)
             if session.scalar(stmt.returning(SpacesRow.revision)) is None:
                 return None
+            pin_write = self.db.insert()(DisplayPinsRow).values(person_id=person_id, pins=spaces.display_pins)
+            session.execute(pin_write.on_conflict_do_update(
+                index_elements=[DisplayPinsRow.person_id], set_={"pins": pin_write.excluded.pins},
+            ))
         return spaces.model_copy(update={"updated_at": iso(now)})
