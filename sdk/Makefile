@@ -17,7 +17,7 @@ SPEC   := openapi/onemind-v1.json
 OPENAPI_STATE_DIR ?=
 OPENAPI_STATE_ARGS = $(if $(OPENAPI_STATE_DIR),--state-dir "$(OPENAPI_STATE_DIR)",)
 
-.PHONY: openapi gen gen-code gen-go gen-py gen-ts check-stale contract-lint test test-go test-py test-ts
+.PHONY: openapi gen gen-code gen-go gen-py gen-ts check-stale contract-lint test test-go test-py test-ts test-agents
 
 openapi:
 	cd ../core && uv run --quiet python -m onemind_core.openapi --out ../sdk/$(SPEC) $(OPENAPI_STATE_ARGS)
@@ -63,3 +63,10 @@ test-ts: gen-ts
 
 test-app-refusals:
 	python3 -I tools/app-refusals
+
+# Standalone agent libraries exercise the real NATS protocol with ephemeral NKeys.
+test-agents:
+	cd .. && go vet ./sdk/agents/go && go test -race -count=1 ./sdk/agents/go
+	uv run --project agents/python --python 3.12 --locked --extra test pytest -q agents/python/tests
+	npm --prefix agents/ts ci --ignore-scripts
+	npm --prefix agents/ts test
