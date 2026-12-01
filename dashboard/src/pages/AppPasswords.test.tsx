@@ -60,6 +60,26 @@ it('revokes only after a second click', async () => {
   expect(revoked).toBe(true);
 });
 
+it('offers a separate calendar and contacts password when the DAV service is installed', async () => {
+  const sent: unknown[] = [];
+  mount((method, path, body) => {
+    if (path !== PW) return undefined;
+    if (method === 'POST') {
+      sent.push(body);
+      return response({ ...row, username: 'owner', password: 'abcd-efgh-jkmn-pqrs-tuvw' }, 201);
+    }
+    return response({ app_passwords: [], pim_dav: { enabled: true } });
+  });
+  const user = userEvent.setup();
+  expect(await screen.findByText(/https:\/\/localhost[^/]*\/pim-dav\//)).toBeInTheDocument();
+  await user.selectOptions(screen.getByLabelText('Use for'), 'pim');
+  expect(screen.queryByLabelText('My files')).not.toBeInTheDocument();
+  await user.type(screen.getByLabelText('Device or app'), 'Phone calendar');
+  await user.click(screen.getByRole('button', { name: 'Make an app password' }));
+  expect(await screen.findByText(/App password for Phone calendar/)).toBeInTheDocument();
+  expect(sent).toEqual([{ label: 'Phone calendar', scopes: ['pim:rw'] }]);
+});
+
 it('explains a step-up refusal instead of failing silently', async () => {
   mount((method, path) => {
     if (path !== PW) return undefined;

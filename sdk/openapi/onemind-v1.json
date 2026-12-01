@@ -5454,9 +5454,9 @@
             "type": "string"
           },
           "scopes": {
-            "description": "home:r, home:rw, shared:r or shared:rw; each space once",
+            "description": "home:r, home:rw, shared:r or shared:rw (each space once), or pim:rw alone for CalDAV and CardDAV",
             "items": {
-              "pattern": "^(home|shared):(r|rw)$",
+              "pattern": "^((home|shared):(r|rw)|pim:rw)$",
               "type": "string"
             },
             "maxItems": 2,
@@ -38664,7 +38664,7 @@
         ]
       },
       "post": {
-        "description": "Make an app password for a WebDAV client (Finder, GNOME Files), shown once.\n\nThe user name is your person id. Once passkeys are active this needs a recent passkey sign-in (step-up):\nthe password opens your files from the LAN or mesh.",
+        "description": "Make an app password for a WebDAV, CalDAV or CardDAV client, shown once.\n\nThe user name is your person id. Creating a calendar and contacts password requires a recently\nverified session. The password works from the LAN or mesh.",
         "operationId": "files.app_passwords.create",
         "requestBody": {
           "content": {
@@ -38734,6 +38734,16 @@
               }
             },
             "description": "Request failed validation (conflict, with the bad fields in message)"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "unavailable: a feature is switched off or the service behind it cannot be used right now (see `reason` and Retry-After)"
           }
         },
         "security": [
