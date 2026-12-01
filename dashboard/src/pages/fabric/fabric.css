@@ -1,0 +1,83 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+.fabric-panel {
+  --fabric-base: #10192b;
+  --fabric-surface: #141f36;
+  --fabric-line: #30415d;
+  --fabric-text: #edf3ff;
+  --fabric-muted: #aabbd7;
+  --fabric-legacy: #ff6470;
+  container-type: inline-size;
+  background: var(--fabric-base);
+  border: 1px solid var(--fabric-line);
+  border-radius: var(--om-radius-xs);
+  color: var(--fabric-text);
+  font-size: var(--om-font-size-sm);
+}
+
+.fabric-heading {
+  display: flex; align-items: flex-start; gap: var(--om-space-2);
+  padding: var(--om-space-3) var(--om-space-4);
+}
+.fabric-heading > .om-icon { color: #8cbaff; flex: none; }
+.fabric-heading h1 { margin: 0; color: inherit; font-size: var(--om-font-size-lg); }
+.fabric-heading p, .fabric-note { margin: 0; color: var(--fabric-muted); font-size: var(--om-font-size-xs); }
+
+.fabric-stats {
+  display: flex; flex-wrap: wrap; gap: var(--om-space-4);
+  margin: 0; padding: var(--om-space-2) var(--om-space-4);
+  border-block: 1px solid var(--fabric-line);
+  background: var(--fabric-surface);
+}
+.fabric-stats dt { font-size: var(--om-font-size-xs); color: var(--fabric-muted); }
+.fabric-stats dd { margin: 0; color: var(--fabric-text); font: var(--om-font-weight-semibold) var(--om-font-size-md) var(--om-font-mono); }
+
+.fabric-body { display: grid; grid-template-columns: minmax(0, 3fr) minmax(13rem, 2fr); }
+.fabric-radial { margin: 0; align-self: center; min-width: 0; padding: var(--om-space-2); }
+.fabric-radial svg { display: block; width: 100%; }
+.fabric-ring { fill: none; stroke: var(--fabric-line); opacity: 0.45; }
+.fabric-core { fill: var(--fabric-surface); stroke: #bdd5ff; stroke-width: 2; }
+.fabric-core-title { fill: var(--fabric-text); font-size: 18px; font-weight: var(--om-font-weight-semibold); }
+.fabric-core-sub { fill: var(--fabric-muted); font: 10px var(--om-font-mono); }
+
+.fabric-panel [data-group="node"] { --fabric-mark: #80bbff; }
+.fabric-panel [data-group="agent"] { --fabric-mark: #c5a1ff; }
+.fabric-panel [data-group="app"] { --fabric-mark: #81e0d0; }
+.fabric-panel [data-group="asset"] { --fabric-mark: #ffc277; }
+.fabric-panel [data-group="actor"] { --fabric-mark: #ccd8f0; }
+.fabric-panel [data-legacy="true"] { --fabric-mark: var(--fabric-legacy); }
+.fabric-endpoint line { stroke: var(--fabric-mark); opacity: 0.36; stroke-width: 1; }
+.fabric-endpoint circle { fill: var(--fabric-surface); stroke: var(--fabric-mark); stroke-width: 2; }
+.fabric-endpoint text { fill: var(--fabric-mark); font-size: 13px; font-weight: var(--om-font-weight-medium); }
+.fabric-endpoint .fabric-pulse { fill: none; opacity: 0; animation: fabric-pulse 650ms ease-out; }
+@keyframes fabric-pulse { from { opacity: 0.85; } to { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) {
+  .fabric-endpoint .fabric-pulse { animation: none; }
+}
+
+.fabric-radial figcaption {
+  display: flex; flex-wrap: wrap; justify-content: center; gap: var(--om-space-1) var(--om-space-3);
+  padding: 0 var(--om-space-2) var(--om-space-2);
+  color: var(--fabric-muted); font-size: var(--om-font-size-xs);
+}
+.fabric-radial figcaption i {
+  display: inline-block; width: 7px; height: 7px; margin-inline-end: var(--om-space-1);
+  border-radius: 50%; background: var(--fabric-mark);
+}
+
+.fabric-wire { min-width: 0; padding: var(--om-space-3); border-inline-start: 1px solid var(--fabric-line); }
+.fabric-wire h2 { margin: 0 0 var(--om-space-2); color: var(--fabric-text); font-size: var(--om-font-size-sm); }
+.fabric-wire p { margin: 0 0 var(--om-space-2); color: var(--fabric-muted); font-size: var(--om-font-size-xs); }
+.fabric-wire ol { max-height: 20rem; overflow-y: auto; margin: 0; padding: 0; list-style: none; }
+.fabric-wire li {
+  padding: var(--om-space-1) 0; border-bottom: 1px solid var(--fabric-line);
+  display: grid; gap: 2px; overflow-wrap: anywhere; font-size: var(--om-font-size-xs);
+}
+.fabric-wire li > div { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 var(--om-space-2); }
+.fabric-wire time, .fabric-wire small, .fabric-wire .fabric-subject { color: var(--fabric-muted); font-size: inherit; }
+.fabric-wire code { color: var(--fabric-mark, var(--fabric-text)); font-size: inherit; }
+.fabric-note { border-top: 1px solid var(--fabric-line); padding: var(--om-space-2) var(--om-space-4); }
+
+@container (max-width: 35rem) {
+  .fabric-body { grid-template-columns: minmax(0, 1fr); }
+  .fabric-wire { border-inline-start: 0; border-top: 1px solid var(--fabric-line); }
+}
