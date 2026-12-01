@@ -312,6 +312,7 @@ HUMAN_ONLY: dict[str, str] = {
     "POST /v1/tips/{tip_id}/state": PERSON,
     # ---- shared map configuration
     "GET /v1/sites": SITE_MAP,
+    "GET /v1/instance/mode": PERSON,
     # ---- bytes: files, uploads, streams and repository protocols
     "GET /v1/backups/snapshots/{snapshot_id}/file": BYTES,
     "GET /v1/events": BYTES,
@@ -403,6 +404,7 @@ HUMAN_ONLY: dict[str, str] = {
     "POST /v1/files/downloads/{download_id}/release": WRITE,
     "DELETE /v1/files/downloads/{download_id}": WRITE,
     "PUT /v1/instance/kiosk": WRITE,
+    "PUT /v1/instance/mode": WRITE,
     "PUT /v1/instance/name": WRITE,
     "POST /v1/system/time/zone": WRITE,  # P-04: files a time zone change; only an owner approves it
     "POST /v1/machines/disable": WRITE,

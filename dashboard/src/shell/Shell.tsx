@@ -38,6 +38,7 @@ import { DesktopShell, type DockApp } from './DesktopShell';
 import { fleetCounts } from './StatusStrip';
 import { useLayoutMode, type LayoutMode } from './layoutMode';
 import { SpacesPreviewProvider, useSpacesPreview } from './spacesPreview';
+import { HubModeProvider } from './modes/hubMode';
 import { QuickSettings } from './quick/QuickSettings';
 import { effectiveView, useViewChoice } from './quick/viewPref';
 import { brand } from '../brand.generated';
@@ -72,7 +73,7 @@ const CONTRACT_TYPES = new Set(['app.install', 'app.remove', 'app.start', 'app.s
 
 export function Shell({ children }: { children: ReactNode }) {
   const { person } = useSignedIn();
-  return <SpacesPreviewProvider key={person} person={person}><ShellContent>{children}</ShellContent></SpacesPreviewProvider>;
+  return <SpacesPreviewProvider key={person} person={person}><HubModeProvider><ShellContent>{children}</ShellContent></HubModeProvider></SpacesPreviewProvider>;
 }
 
 function ShellContent({ children }: { children: ReactNode }) {
