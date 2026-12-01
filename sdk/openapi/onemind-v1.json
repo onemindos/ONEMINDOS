@@ -6135,6 +6135,73 @@
         "title": "DesktopAppsView",
         "type": "object"
       },
+      "DesktopInstallActionParams": {
+        "additionalProperties": false,
+        "properties": {
+          "app_id": {
+            "maxLength": 255,
+            "pattern": "^[A-Za-z_][A-Za-z0-9_-]*(\\.[A-Za-z_][A-Za-z0-9_-]*){2,}$",
+            "title": "App Id",
+            "type": "string"
+          },
+          "kind": {
+            "const": "desktop",
+            "title": "Kind",
+            "type": "string"
+          }
+        },
+        "required": [
+          "app_id",
+          "kind"
+        ],
+        "title": "DesktopInstallActionParams",
+        "type": "object"
+      },
+      "DesktopInstallActionRequest": {
+        "additionalProperties": false,
+        "description": "Desktop install shorthand for the existing desktop.app.install action.",
+        "properties": {
+          "expires_at": {
+            "format": "date-time",
+            "title": "Expires At",
+            "type": "string"
+          },
+          "idempotency_key": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Idempotency Key",
+            "type": "string"
+          },
+          "params": {
+            "$ref": "#/components/schemas/DesktopInstallActionParams"
+          },
+          "plan_sha256": {
+            "anyOf": [
+              {
+                "maxLength": 80,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Plan Sha256"
+          },
+          "type": {
+            "const": "app.install",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "idempotency_key",
+          "expires_at",
+          "type",
+          "params"
+        ],
+        "title": "DesktopInstallActionRequest",
+        "type": "object"
+      },
       "DestinationBody": {
         "additionalProperties": false,
         "properties": {
@@ -23609,6 +23676,9 @@
                   },
                   {
                     "$ref": "#/components/schemas/FeatureActionRequest"
+                  },
+                  {
+                    "$ref": "#/components/schemas/DesktopInstallActionRequest"
                   }
                 ],
                 "title": "Req"

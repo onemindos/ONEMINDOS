@@ -53,7 +53,7 @@ it('searches Flathub and files an install request for the owner to approve', asy
   expect(asked).toEqual(['?q=obsidian']);
   await user.click(screen.getByRole('button', { name: 'Ask to install Obsidian' }));
   expect(await screen.findByText(/Request act-4 to install md\.obsidian\.Obsidian is waiting for an owner/)).toBeInTheDocument();
-  expect(sent).toEqual([expect.objectContaining({ type: 'desktop.app.install', params: { app_id: OBS } })]);
+  expect(sent).toEqual([expect.objectContaining({ type: 'app.install', params: { kind: 'desktop', app_id: OBS } })]);
   expect(screen.getByRole('link', { name: 'Open request in Approvals' })).toHaveAttribute('href', '/approvals?highlight=act-4');
 });
 
@@ -74,7 +74,7 @@ it('requests the first install by app ID when Flathub is not set up', async () =
   await user.type(id, ` ${OBS} `);
   await user.click(screen.getByRole('button', { name: 'Request install' }));
   expect(await screen.findByText(/Request act-first .* is waiting for an owner/)).toBeInTheDocument();
-  expect(sent).toEqual([expect.objectContaining({ type: 'desktop.app.install', params: { app_id: OBS } })]);
+  expect(sent).toEqual([expect.objectContaining({ type: 'app.install', params: { kind: 'desktop', app_id: OBS } })]);
 });
 
 it('lists installed apps with their folder and requests updates, removals and launches', async () => {
