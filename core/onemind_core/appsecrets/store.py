@@ -14,7 +14,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime
 
-from sqlalchemy import DateTime, Integer, LargeBinary, String, delete, select
+from sqlalchemy import DateTime, Integer, LargeBinary, String, delete, select, update
 from sqlalchemy.orm import Mapped, mapped_column
 
 from ..ledger import Base
@@ -96,6 +96,39 @@ class NewValue:
 
 
 class SecretsRepository(SqlRepository):
+    def metadata(self, app_id: str, key: str, after: str, limit: int) -> list[tuple[str, int, datetime]]:
+        with self.db.session() as s:
+            rows = s.execute(select(SecretValueRow.name, SecretValueRow.version, SecretValueRow.updated_at).where(
+                SecretValueRow.app_id == app_id, SecretValueRow.key == key, SecretValueRow.name > after,
+            ).order_by(SecretValueRow.name).limit(limit))
+            return [(name, version, at) for name, version, at in rows]
+
+    def version(self, app_id: str, name: str, key: str) -> int:
+        with self.db.session() as s:
+            return s.scalar(select(SecretValueRow.version).where(
+                SecretValueRow.app_id == app_id, SecretValueRow.name == name, SecretValueRow.key == key,
+            )) or 0
+
+    def compare_and_commit(self, app_id: str, value: NewValue, expected: int, action_id: str,
+                           by: str, now: datetime) -> bool:
+        """Write a new version and drop staging in one transaction, if the expected version still holds."""
+        state = {"ciphertext": value.ciphertext, "nonce": value.nonce, "key_id": value.key_id,
+                 "version": value.version, "source": value.source, "fingerprint": value.fingerprint,
+                 "action_id": action_id, "updated_by": by, "updated_at": now}
+        with self.db.session.begin() as s:
+            if expected == 0:
+                statement = self.db.insert()(SecretValueRow).values(app_id=app_id, name=value.name, key=value.key, **state)
+                statement = statement.on_conflict_do_nothing(index_elements=["app_id", "name", "key"])
+            else:
+                statement = update(SecretValueRow).where(
+                    SecretValueRow.app_id == app_id, SecretValueRow.name == value.name,
+                    SecretValueRow.key == value.key, SecretValueRow.version == expected,
+                ).values(**state)
+            if s.scalar(statement.returning(SecretValueRow.version)) is None:
+                return False
+            s.execute(delete(StagedSecretRow).where(StagedSecretRow.action_id == action_id))
+            return True
+
     def current(self, app_id: str) -> dict[tuple[str, str], StoredValue]:
         with self.db.session() as s:
             rows = s.scalars(select(SecretValueRow).where(SecretValueRow.app_id == app_id)).all()

@@ -42,7 +42,7 @@ func addBuiltinAppCommands(root *cobra.Command, a *App) {
 	for _, group := range root.Commands() {
 		groups[group.Name()] = group
 	}
-	for _, id := range []string{"notes", "projects", "calendar", "contacts", "photos", "wellness", "vault",
+	for _, id := range []string{"notes", "projects", "calendar", "contacts", "photos", "wellness",
 		"feed", "health", "cameras", "tak", "studio", "legacy"} {
 		group := groups[id]
 		if group == nil {
