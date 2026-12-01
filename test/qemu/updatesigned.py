@@ -132,9 +132,95 @@ def engine(vm, sub, timeout=APPLY_TIMEOUT):
     """Run `onemind update <sub>` (check, or apply --local --no-reboot) against CONF: (exit code, its output)."""
     extra = " --local --no-reboot" if sub == "apply" else ""
     rc, out = vm.run(f"onemind update {sub}{extra} --config {CONF} > /tmp/us.out 2>&1; R=$?; "
-                     "grep -E '^(decision:|  skipped )' /tmp/us.out; grep -iE 'error|fail|refus' /tmp/us.out | tail -3 | cut -c1-300; "
+                     "grep -E '^(decision:|  skipped )' /tmp/us.out; "
+                     "grep -iE 'error|fail|refus|off until enabled' /tmp/us.out | tail -3 | cut -c1-300; "
                      "echo URC=$R", timeout)
     return int(val(out, "URC") or -1), out
+
+
+def run_dev(vm, ch, summary, initial):
+    """UD0–UD2: healthy signed V2, then failed health on correctly signed V3."""
+    _, out = vm.run("echo ROOTSHA=$(sha256sum /usr/lib/onemind/tuf/dev/root.json | cut -d' ' -f1)")
+    match = val(out, "ROOTSHA") == summary["root_sha256"]
+    vm.run(f"printf 'channel = dev\\nurl = http://127.0.0.1:8000\\nwindow = any\\npolicy = auto\\n"
+           f"require_snapshot = false\\n' > {CONF}")
+    ch.serve("C1")
+    http = relay(vm)
+    before, refused = engine(vm, "check", 300)
+    vm.run("install -m0700 -d /data/onemind/dev-update; "
+           "printf 'enabled\\n' > /data/onemind/dev-update/enabled; sync")
+    after, check = engine(vm, "check", 300)
+    okay = (initial == ("committed-boot", "A", "1") and match and http == "200"
+            and before != 0 and "off until enabled" in refused and after == 0 and "decision: install" in check)
+    record("UD0", okay, f"boot={initial} root_matches={match} http={http} blocked_rc={before} opted_in_rc={after}")
+    if not okay:
+        raise RuntimeError("UD0 failed: cannot test dev installs")
+
+    code, apply = engine(vm, "apply")
+    pending = status(vm)[0]
+    vm.send("systemctl reboot")
+    commit = vm.wait_gate()
+    vm.shell_ready()
+    installed = box(vm)
+    relay(vm)
+    okay = (code == 0 and "decision: install" in apply and pending == "pending_reboot"
+            and commit == ("mark-good", "B", "2") and installed[:2] == ("B", "2"))
+    record("UD1", okay, f"apply={code} status={pending} gate={commit} booted={installed}")
+    if not okay:
+        raise RuntimeError("UD1 failed: there is no committed dev slot to roll back to")
+
+    ch.serve("C2")
+    code, apply = engine(vm, "apply")
+    pending = status(vm)[0]
+    vm.send("systemctl reboot")
+    trial = vm.wait_gate()
+    fallback = vm.wait_gate()
+    vm.shell_ready()
+    installed = box(vm)
+    relay(vm)
+    verified, check = engine(vm, "check", 300)
+    record("UD2", code == 0 and "decision: install" in apply and pending == "pending_reboot"
+           and trial == ("mark-bad", "A", "3") and fallback == ("committed-boot", "B", "2")
+           and installed[:3] == ("B", "2", "no") and verified == 0
+           and "decision: nothing" in check and "image-bad" in check,
+           f"apply={code} trial={trial} fallback={fallback} booted={installed} check_rc={verified} "
+           f"excluded={'image-bad' in check}")
+
+
+def finish(vm, ch, a, summary, t0, env, blocked):
+    try:
+        vm.poweroff()
+    except Exception:
+        vm.kill()
+    ch.httpd.shutdown()
+    total = (time.time() - t0) / 60
+    print("\nSUMMARY (total %.0f min, accel=%s)" % (total, env["accel"]))
+    for r in RESULTS:
+        print(" | ".join((r["test"], r["verdict"], r["detail"])))
+    logf.close()
+    if a.results:
+        json.dump({"env": env, "minutes": round(total, 1), "criteria": "test/qemu/CRITERIA-UPDATE-SIGNED.md",
+                   "channels": summary, "results": RESULTS}, open(a.results, "w"), indent=2)
+    shutil.rmtree(os.path.join(a.work, "seed"), ignore_errors=True)
+    need = {"UD0", "UD1", "UD2"} if a.dev else {f"US{i}" for i in range(7)}
+    got = {r["test"] for r in RESULTS if r["verdict"] == "PASS"}
+    return 0 if need <= got and all(r["verdict"] == "PASS" for r in RESULTS) and blocked is None else 1
+
+
+def dev_main(vm, ch, a, summary, t0, env):
+    blocked = None
+    try:
+        vm.mark("UD0 the lab hub must explicitly opt into dev updates")
+        vm.start()
+        vm.expect(fb.CONFIGURED, 900)
+        vm.pos = 0
+        initial = vm.wait_gate()
+        vm.shell_ready()
+        run_dev(vm, ch, summary, initial)
+    except (TimeoutError, RuntimeError) as exc:
+        blocked = str(exc)
+        record("HARNESS", False, f"aborted: {exc}")
+    return finish(vm, ch, a, summary, t0, env, blocked)
 
 
 def main():
@@ -145,9 +231,11 @@ def main():
     ap.add_argument("--work", required=True)
     ap.add_argument("--log", required=True)
     ap.add_argument("--results")
+    ap.add_argument("--dev", action="store_true")
     a = ap.parse_args()
     summary = json.load(open(os.path.join(a.channels, "summary.json")))
-    good, wrongca, old = (summary["bundles"][v] for v in ("2", "3", "1"))
+    if not a.dev:
+        good, wrongca, old = (summary["bundles"][v] for v in ("2", "3", "1"))
     ch = Channel(a.channels)
     fb.make_work(a.fixtures, a.work)
     logf = open(a.log, "w")
@@ -157,6 +245,8 @@ def main():
     env = {"board": a.board, "accel": vm.accel, "cpu": vm.cpu, "host_cpus": os.cpu_count(), "host_machine": platform.machine()}
     print(f"ENV {json.dumps(env)}", flush=True)
     vm.failfast = True
+    if a.dev:
+        return dev_main(vm, ch, a, summary, t0, env)
     blocked = None
     try:
         vm.mark("US0 first boot; the image carries the rehearsal root; check against C1")
@@ -257,23 +347,7 @@ def main():
     except (TimeoutError, RuntimeError) as e:
         blocked = str(e)
         record("HARNESS", False, f"aborted: {e}")
-    try:
-        vm.poweroff()
-    except Exception:
-        vm.kill()
-    ch.httpd.shutdown()
-    total = (time.time() - t0) / 60
-    print("\nSUMMARY (total %.0f min, accel=%s)" % (total, env["accel"]))
-    for r in RESULTS:
-        print(" | ".join((r["test"], r["verdict"], r["detail"])))
-    logf.close()
-    if a.results:
-        json.dump({"env": env, "minutes": round(total, 1), "criteria": "test/qemu/CRITERIA-UPDATE-SIGNED.md",
-                   "channels": summary, "results": RESULTS}, open(a.results, "w"), indent=2)
-    shutil.rmtree(os.path.join(a.work, "seed"), ignore_errors=True)
-    need = {f"US{i}" for i in range(7)}
-    got = {r["test"] for r in RESULTS if r["verdict"] == "PASS"}
-    return 0 if need <= got and all(r["verdict"] == "PASS" for r in RESULTS) and blocked is None else 1
+    return finish(vm, ch, a, summary, t0, env, blocked)
 
 
 if __name__ == "__main__":

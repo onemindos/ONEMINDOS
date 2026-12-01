@@ -42,7 +42,32 @@ class Channel(unittest.TestCase):
         with contextlib.redirect_stdout(io.StringIO()):
             return tr.build(os.path.join(self.d, repo), self.root, prev and os.path.join(self.d, prev), rels,
                             kw.get("tk", self.key("targets")), self.key("snapshot"), self.key("timestamp"), kw.get("keep"),
-                            kw.get("allow_dry_run", False))
+                            kw.get("allow_dry_run", False), kw.get("dev_only", False))
+
+    def test_dev_and_release_publishers_are_separate(self):
+        path = release(self.rel, "x86_64-efi", "0.1.1-dev")
+        with open(path) as f:
+            row = json.load(f)
+        with self.assertRaises(SystemExit):
+            self.build("lab", [path], dev_only=True)
+        row.update(compatible=tr.DEV_COMPAT, security=False)
+        with open(path, "w") as f:
+            json.dump(row, f)
+        with self.assertRaises(SystemExit):
+            self.build("release", [path])
+        row["channel"] = "dev"
+        row["files"] = {"bundle": row["files"]["bundle"]}
+        with open(path, "w") as f:
+            json.dump(row, f)
+        with self.assertRaises(SystemExit):
+            self.build("release", [path])
+        self.build("lab", [path], dev_only=True)
+        repo = os.path.join(self.d, "lab")
+        checked, problems = tr.verify(repo, self.root, dev_only=True)
+        self.assertEqual((len(checked), problems), (1, []))
+        self.assertTrue(any("different trust channel" in err for err in tr.verify(repo, self.root)[1]))
+        with self.assertRaises(SystemExit):
+            self.build("release", [release(self.rel, "vm", "0.1.1")], prev="lab")
 
     def test_dry_run_release_needs_allow_flag(self):
         rel = release(self.rel, "vm", "0.1.1", dry_run=True)

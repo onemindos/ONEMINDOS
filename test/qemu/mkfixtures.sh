@@ -31,17 +31,22 @@ done
 cp "$K/dev-ca.pem" "$OUT/dev-ca.cert.pem"
 
 log "tree v1 with the test overlay (HW=${HW:-0})"
-OVL="--overlay $SRC/test/qemu/overlay"
-[ "${HW:-0}" = 1 ] && OVL="$OVL --overlay $SRC/test/qemu/overlay-hw"   # founder kits: autologin on tty1
-[ "${SIGNED:-0}" = 1 ] && OVL="$OVL --overlay ${US_OVERLAY:?SIGNED=1 needs US_OVERLAY (test/qemu/usrepo.py keys)}"
-$A tree --board "$BOARD" --rootfs "$ROOTFS" --work "$W" --version 1 --keyring "$K/dev-ca.pem" $OVL
+OVL=(--overlay "$SRC/test/qemu/overlay")
+[ "${HW:-0}" = 1 ] && OVL+=(--overlay "$SRC/test/qemu/overlay-hw")   # founder kits: autologin on tty1
+[ "${SIGNED:-0}" = 1 ] && OVL+=(--overlay "${US_OVERLAY:?SIGNED=1 needs US_OVERLAY (test/qemu/usrepo.py keys)}")
+BUNDLE_DEV=()
+if [ "${DEV_SIGNED:-0}" = 1 ]; then
+  OVL+=(--dev-channel-root "${US_OVERLAY:?DEV_SIGNED=1 needs US_OVERLAY}/usr/lib/onemind/tuf/dev/root.json")
+  BUNDLE_DEV=(--dev-channel)
+fi
+$A tree --board "$BOARD" --rootfs "$ROOTFS" --work "$W" --version 1 --keyring "$K/dev-ca.pem" "${OVL[@]}"
 T=$W/tree
 SIZE=$(( ( $(du -s -B1M --apparent-size "$T" | cut -f1) * 13 / 10 + 384 + 63 ) / 64 * 64 ))
 setver() { sed -i "s/^ONEMIND_VERSION=.*/ONEMIND_VERSION=\"$1\"/" "$T/usr/lib/os-release"; }
 k3sargs() { printf 'K3S_EXTRA_ARGS=%s\n' "$1" > "$T/etc/default/k3s"; }
 ext4() { $A ext4 --work "$W" --out "$W/$1.ext4" --size-mib "$SIZE" >/dev/null; }
 bundle() { # $1 ext4 name, $2 version, $3 out name, $4 key prefix, $5 format
-  $A bundle --board "$BOARD" --system "$W/$1.ext4" --version "$2" --cert "$K/$4-signer.pem" \
+  $A bundle "${BUNDLE_DEV[@]}" --board "$BOARD" --system "$W/$1.ext4" --version "$2" --cert "$K/$4-signer.pem" \
     --key "$K/$4-signer.key" --out "$W/bundles/$3.raucb" --format "${5:-verity}" >/dev/null
   log "bundle $3 (v$2, $4 key, ${5:-verity})"
 }
@@ -82,6 +87,10 @@ if [ "${SIGNED:-0}" = 1 ]; then   # make update-signed: published by the host ov
   setver 1; ext4 v; bundle v 1 us-old dev                                            # US5: older than the booted V2
   mkdir -p "$OUT/us"; mv "$W/bundles/us-wrongca.raucb" "$W/bundles/us-old.raucb" "$OUT/us/"
   cp "$W/bundles/good.raucb" "$OUT/us/"
+fi
+if [ "${DEV_SIGNED:-0}" = 1 ]; then
+  mkdir -p "$OUT/us"
+  cp "$W/bundles/good.raucb" "$W/bundles/bad-k3s.raucb" "$OUT/us/"
 fi
 rm -f "$W/v.ext4"
 

@@ -120,6 +120,11 @@ type Result struct {
 
 // Run performs one update cycle. noReboot applies to ModeApply only.
 func (e *Engine) Run(ctx context.Context, mode Mode, noReboot bool) (*Result, error) {
+	if e.Cfg.Channel == ChannelDev {
+		if err := devUpdateAllowed(); err != nil {
+			return nil, err
+		}
+	}
 	unlock, err := lock(e.Cfg.StateDir)
 	if err != nil {
 		return nil, err

@@ -32,6 +32,7 @@ DATA_FS    ?=
 SECUREBOOT ?= 0
 EDGE       ?= 0
 SIGNED     ?= 0
+DEV_SIGNED ?= 0
 FUPTO      ?= F4
 VERSION    ?= 0.1.0-dev
 OUT        ?= out
@@ -97,7 +98,7 @@ release-image: tools
 
 fixtures: tools
 	@test -f $(ROOTFS) || $(MAKE) rootfs BOARD=$(BOARD) LEG=$(LEG)
-	$(DOCKER_RUN) -e HW=$(HW) -e DATA_FS=$(DATA_FS) -e EDGE=$(EDGE) -e SIGNED=$(SIGNED) -e US_OVERLAY=/out/us-$(BOARD)/overlay \
+	$(DOCKER_RUN) -e HW=$(HW) -e DATA_FS=$(DATA_FS) -e EDGE=$(EDGE) -e SIGNED=$(SIGNED) -e US_OVERLAY=/out/us-$(BOARD)/overlay -e DEV_SIGNED=$(DEV_SIGNED) \
 	  $(TOOLS) /src/test/qemu/mkfixtures.sh $(BOARD) /out/$(notdir $(ROOTFS)) /out/fx-$(BOARD) $(UPTO)
 
 battery:
@@ -195,6 +196,14 @@ sysextguard:
 	  --log /out/sysextguard-$(BOARD)/serial.log --results /out/sysextguard-$(BOARD)/results.json; \
 	  rc=$$?; rm -f $(OUT)/sysextguard-$(BOARD)/work/disk.img; exit $$rc
 
+# Opt-in lab image. The mount contains only the public dev TUF root and RAUC CA.
+.PHONY: dev-channel-image
+dev-channel-image: tools
+	@test "$(BOARD)" = x86_64-efi -a "$(LEG)" = debian -a "$(SECUREBOOT)" = 0 -a -n "$(DEV_TRUST)"
+	@test -f $(ROOTFS) || $(MAKE) rootfs BOARD=$(BOARD) LEG=$(LEG)
+	$(DOCKER_RUN) -v "$(abspath $(DEV_TRUST))":/devtrust:ro -e DEV_TRUST=/devtrust -e VERSION=$(VERSION) \
+	  -e ROOTFS=/out/$(notdir $(ROOTFS)) $(TOOLS) /src/os/assemble/dev-channel-image.sh /out/image-dev-$(BOARD)
+
 # A signed update through the real update path (test/qemu/updatesigned.py, CRITERIA-UPDATE-SIGNED.md US0-US6): a
 # throwaway TUF root of the ceremony's shape is baked into fixtures made here with SIGNED=1, the channels are published
 # on this host with os/update/tuf-repo.py (pinned python-tuf in $(TUF_VENV); the private keys are deleted right after),
@@ -213,6 +222,21 @@ update-signed: tools
 	  --fixtures /out/fx-$(BOARD) --channels /out/us-$(BOARD)/channels --work /out/updatesigned-$(BOARD)/work \
 	  --log /out/updatesigned-$(BOARD)/serial.log --results /out/updatesigned-$(BOARD)/results.json; \
 	  rc=$$?; rm -rf $(OUT)/updatesigned-$(BOARD)/work; exit $$rc
+
+.PHONY: update-dev-signed
+update-dev-signed: tools
+	@test "$(BOARD)" = x86_64-efi
+	test -x $(TUF_VENV)/bin/python || { python3 -m venv $(TUF_VENV) && \
+	  $(TUF_VENV)/bin/pip install -q --require-hashes --only-binary :all: -r os/update/requirements-tuf.txt; }
+	rm -rf $(OUT)/us-$(BOARD)
+	$(TUF_VENV)/bin/python -I test/qemu/usrepo.py keys $(OUT)/us-$(BOARD) --dev
+	$(MAKE) fixtures BOARD=$(BOARD) DEV_SIGNED=1
+	$(TUF_VENV)/bin/python -I test/qemu/usrepo.py channels $(OUT)/us-$(BOARD) $(OUT)/fx-$(BOARD)/us $(BOARD) --dev
+	mkdir -p $(OUT)/updatedev-$(BOARD)
+	$(DOCKER_RUN) $(KVM) $(TOOLS) python3 -I /src/test/qemu/updatesigned.py --dev --board $(BOARD) \
+	  --fixtures /out/fx-$(BOARD) --channels /out/us-$(BOARD)/channels --work /out/updatedev-$(BOARD)/work \
+	  --log /out/updatedev-$(BOARD)/serial.log --results /out/updatedev-$(BOARD)/results.json; \
+	  rc=$$?; rm -rf $(OUT)/updatedev-$(BOARD)/work; exit $$rc
 
 # Memory pressure (test/qemu/memorypressure.py, CRITERIA-MEMORY.md): a 6 GiB hog on an 8 GiB hub VM; the gateway
 # /healthz must stay up. Copies the fixture disk like `firstboot`; needs KVM and 8 GiB free for the VM.
