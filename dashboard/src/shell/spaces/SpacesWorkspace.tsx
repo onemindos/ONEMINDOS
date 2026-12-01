@@ -31,6 +31,7 @@ function Panels({ space, update, pick }: { space: Space; update: (space: Space) 
     {space.slots.map((slot, index) => {
       const active = slot.tabs[slot.active_tab];
       const screen = active ? panelScreen(active) : undefined;
+      const path = screen?.id === 'map' && space.place_id ? `${screen.path}?site=${encodeURIComponent(space.place_id)}` : screen?.path;
       return <section className="spaces-panel" style={{ gridArea: paneAreas[index] }} key={index} aria-label={`Panel ${index + 1}`}>
         <header className="spaces-panel-tabs">
           <span className="spaces-panel-number" aria-hidden="true">{index + 1}</span>
@@ -38,13 +39,13 @@ function Panels({ space, update, pick }: { space: Space; update: (space: Space) 
             {slot.tabs.map((id, tabIndex) => <button key={`${id}-${tabIndex}`} type="button" aria-pressed={tabIndex === slot.active_tab} onClick={() => setTab(index, tabIndex)}>{panelTitle(id)}</button>)}
           </div>
           <Button variant="ghost" size="sm" aria-label={`Add tab to panel ${index + 1}`} onClick={() => pick(index)}><Icon name="plus" size={16} /></Button>
-          {screen && <Button variant="ghost" size="sm" aria-label={`Pop out ${screen.title}`} onClick={() => {
+          {screen && path && <Button variant="ghost" size="sm" aria-label={`Pop out ${screen.title}`} onClick={() => {
             update(removePanelTab(space, index));
-            navigate(screen.path);
+            navigate(path);
           }}><Icon name="external" size={16} /></Button>}
           <Button variant="ghost" size="sm" aria-label={`Close ${active ? panelTitle(active) : 'tab'} in panel ${index + 1}`} onClick={() => update(removePanelTab(space, index))}><Icon name="x" size={16} /></Button>
         </header>
-        <div className="spaces-panel-body">{screen ? <ScreenRoutes location={screen.path} /> : <p>Panel is not connected yet.</p>}</div>
+        <div className="spaces-panel-body">{path ? <ScreenRoutes location={path} /> : <p>Panel is not connected yet.</p>}</div>
       </section>;
     })}
     {space.slots.length > 1 && <input
