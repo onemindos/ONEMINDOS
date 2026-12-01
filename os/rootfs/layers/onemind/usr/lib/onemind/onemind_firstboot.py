@@ -627,9 +627,8 @@ K3S_BACKUP_VERSION = "v1.37.2-k3s1"     # os/versions.lock.yaml k3s.version, "+"
 
 def backup_system_paths(p: Paths, has_storage: bool | None = None) -> list[str]:
     """What the agent's `system` unit copies as files: settings, the box CA, NATS keys, and (#616) the
-    built-ins' table export the gateway writes before each run plus the built-in folders on this box, and (#1148) the
-    @storage mount (/data/storage) on a box that has one. Only then: the agent fails the whole unit when a source is
-    missing, and an ext4 box installed before #152 has no /data/storage. upgrade_agent_conf adds it on a later boot."""
+    built-ins' table export the gateway writes before each run, and /data/storage, including built-in app records.
+    Add the path only after it exists because restic fails the unit on a missing source."""
     if has_storage is None:
         has_storage = os.path.isdir(p.storage)
     return [p.etc, p.tls, p.nats_keys, p.backup_export, p.files] + ([p.storage] if has_storage else [])

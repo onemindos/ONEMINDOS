@@ -514,7 +514,8 @@ class Hub(Box):
         # agent's system unit copies it with the files root, so photos and files reach restic.
         st = self.first_boot()
         system = json.load(open(self.p.backup_conf))["units"]["system"]
-        self.assertEqual(system["paths"][-2:], [self.p.backup_export, self.p.files])
+        self.assertEqual(system["paths"][-3:], [self.p.backup_export, self.p.files, self.p.storage])
+        self.assertTrue(os.path.isdir(os.path.join(self.p.storage, "apps")))
         self.assertEqual(self.mode(self.p.backup_export), 0o700)
         for gw in (self.etc("gateway.env"), fb.gateway_env(self.p, st, MESH_IP)):
             self.assertIn(f"ONEMIND_BACKUPS_EXPORT_DIR={self.p.backup_export}\n", gw)
