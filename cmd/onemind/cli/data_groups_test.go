@@ -141,6 +141,25 @@ func TestPhotosAndOnboarding(t *testing.T) {
 	}
 }
 
+func TestPhotosFiles(t *testing.T) {
+	g := newRouteGW(t, map[string]func(map[string]any) (int, any){
+		"GET /v1/files/list": ok([]any{
+			map[string]any{"name": "Garden", "type": "dir", "path": "/Trip/Garden"},
+			map[string]any{"name": "Photo.jpg", "type": "file", "path": "/Trip/Photo.jpg", "mime": "image/jpeg"},
+			map[string]any{"name": "Drawing.svg", "type": "file", "mime": "image/svg+xml"},
+			map[string]any{"name": "Notes.txt", "type": "file", "mime": "text/plain"},
+		}),
+	})
+	r := run(t, "", false, "photos", "files", "/Trip", "--root", "shared", "--json")
+	rows := list(jsonOf(t, r.out))
+	if r.code != 0 || len(rows) != 2 || obj(rows[0])["name"] != "Garden" || obj(rows[1])["name"] != "Photo.jpg" {
+		t.Fatalf("photos files: %+v", r)
+	}
+	if got := g.sent("GET", "/v1/files/list")[0].query; got != "path=%2FTrip&root=shared" {
+		t.Fatalf("query %q", got)
+	}
+}
+
 func TestNotifyPrefsAndSources(t *testing.T) {
 	prefs := map[string]any{"quiet_hours": map[string]any{"from": "22:00", "to": "07:00", "tz": "UTC"}, "routes": []any{map[string]any{"match": map[string]any{}, "channels": []any{"*"}}},
 		"digest": map[string]any{"enabled": true, "at": "08:00"}, "mutes": []any{map[string]any{"topic": "tips", "channel": "*"}}, "retention_days": 90.0}
