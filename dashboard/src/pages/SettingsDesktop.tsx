@@ -2,6 +2,7 @@
 import { Card, PageHeader } from '@onemind/ui';
 import { Link } from 'react-router';
 import { useSpacesPreview } from '../shell/spacesPreview';
+import { SpacesHubSettings } from './SpacesHubSettings';
 
 export function SettingsDesktop() {
   const { enabled, setEnabled } = useSpacesPreview();
@@ -15,5 +16,6 @@ export function SettingsDesktop() {
       <p className="om-hint" id="spaces-preview-hint">Try the Spaces desktop in this browser.</p>
       {enabled && <Link to="/overview">Open OneMind overview</Link>}
     </Card>
+    {enabled && <SpacesHubSettings />}
   </div>;
 }

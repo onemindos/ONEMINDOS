@@ -19118,6 +19118,153 @@
         "title": "SourceStatus",
         "type": "object"
       },
+      "Space": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "pattern": "^[a-z0-9][a-z0-9-]{0,63}$",
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "panels",
+              "desktop"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "layout": {
+            "enum": [
+              "one",
+              "two",
+              "main-side",
+              "main-two",
+              "grid"
+            ],
+            "title": "Layout",
+            "type": "string"
+          },
+          "name": {
+            "maxLength": 80,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "place_id": {
+            "anyOf": [
+              {
+                "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Place Id"
+          },
+          "slots": {
+            "items": {
+              "$ref": "#/components/schemas/SpaceSlot"
+            },
+            "maxItems": 4,
+            "title": "Slots",
+            "type": "array"
+          },
+          "split": {
+            "maximum": 0.78,
+            "minimum": 0.25,
+            "title": "Split",
+            "type": "number"
+          },
+          "wallpaper": {
+            "pattern": "^[a-z][a-z0-9-]{0,63}$",
+            "title": "Wallpaper",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "place_id",
+          "kind",
+          "layout",
+          "split",
+          "wallpaper",
+          "slots"
+        ],
+        "title": "Space",
+        "type": "object"
+      },
+      "SpaceSlot": {
+        "additionalProperties": false,
+        "properties": {
+          "active_tab": {
+            "minimum": 0.0,
+            "title": "Active Tab",
+            "type": "integer"
+          },
+          "tabs": {
+            "items": {
+              "pattern": "^[a-z0-9][a-z0-9-]{0,63}$",
+              "type": "string"
+            },
+            "maxItems": 12,
+            "minItems": 1,
+            "title": "Tabs",
+            "type": "array"
+          }
+        },
+        "required": [
+          "tabs",
+          "active_tab"
+        ],
+        "title": "SpaceSlot",
+        "type": "object"
+      },
+      "SpacesDocument": {
+        "additionalProperties": false,
+        "properties": {
+          "active_space_id": {
+            "pattern": "^[a-z0-9][a-z0-9-]{0,63}$",
+            "title": "Active Space Id",
+            "type": "string"
+          },
+          "spaces": {
+            "items": {
+              "$ref": "#/components/schemas/Space"
+            },
+            "maxItems": 10,
+            "minItems": 1,
+            "title": "Spaces",
+            "type": "array"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "maxLength": 40,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          },
+          "version": {
+            "const": 1,
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "version",
+          "active_space_id",
+          "spaces"
+        ],
+        "title": "SpacesDocument",
+        "type": "object"
+      },
       "SshKey": {
         "properties": {
           "bits": {
@@ -46074,6 +46221,177 @@
             "description": "A precondition header is required (conflict)"
           }
         },
+        "summary": "Save",
+        "tags": [
+          "me"
+        ]
+      }
+    },
+    "/v1/me/spaces": {
+      "get": {
+        "operationId": "me.spaces.get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpacesDocument"
+                }
+              }
+            },
+            "description": "Successful Response",
+            "headers": {
+              "ETag": {
+                "description": "The document revision.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "*"
+            ]
+          }
+        ],
+        "summary": "Read",
+        "tags": [
+          "me"
+        ]
+      },
+      "put": {
+        "operationId": "me.spaces.save",
+        "parameters": [
+          {
+            "description": "The latest ETag from /v1/me/spaces.",
+            "in": "header",
+            "name": "If-Match",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SpacesDocument"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpacesDocument"
+                }
+              }
+            },
+            "description": "Successful Response",
+            "headers": {
+              "ETag": {
+                "description": "The document revision.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          },
+          "412": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "A precondition failed: If-Match does not match (stale_precondition)"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request body over its limit (payload_too_large)"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request failed validation (conflict, with the bad fields in message)"
+          },
+          "428": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "A precondition header is required (conflict)"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "*"
+            ]
+          }
+        ],
         "summary": "Save",
         "tags": [
           "me"
