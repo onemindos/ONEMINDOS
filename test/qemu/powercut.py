@@ -216,20 +216,27 @@ def owner_ok(vm, token):
 def f35(vm, token):
     """Prove a live, uncommitted PATCH cannot expose its partial file after reboot."""
     vm.mark("F35: cut power while the gateway is receiving a Files upload")
+    # F26's owner read happens before the final k3s settle check. Wait for the
+    # actual Files route right before sending the first control upload.
+    files = f"{fb.GW}/v1/files/list?root=home%3Aowner"
+    ready = fb.http_code(vm, files, token, timeout=120) if token else "missing-owner-token"
+    if ready != "200":
+        record("F35", False, f"the Files gateway was unavailable before setup (status={ready})")
+        return
     control = "powercut-control.txt"
     filename = "powercut-upload.bin"
     payload = b"Files control before power cut\n"
     expected = hashlib.sha256(payload).hexdigest()
     encoded = base64.b64encode(payload).decode()
     length = 32 * 1024 * 1024
-    api = f"curl -sS -H 'Authorization: Bearer {token}'"
+    api = f"curl -sS --connect-timeout 5 -H 'Authorization: Bearer {token}'"
     tus = "-H 'Tus-Resumable: 1.0.0'"
     patch = f"{api} -f {tus} -X PATCH -H 'Upload-Offset: 0' -H 'Content-Type: application/offset+octet-stream'"
     root = "root aG9tZTpvd25lcg==,path Lw=="
 
-    def create(name, size):
+    def create(name, size, options=""):
         metadata = f"{root},filename {base64.b64encode(name.encode()).decode()}"
-        return (f"{api} -f {tus} -X POST -H 'Upload-Length: {size}' "
+        return (f"{api} -f {options} {tus} -X POST -H 'Upload-Length: {size}' "
                 f"-H 'Upload-Metadata: {metadata}' {fb.GW}/v1/files/uploads | jq -er '.id'")
 
     def path(operation, name):
@@ -237,13 +244,14 @@ def f35(vm, token):
 
     rc, before = vm.run(
         f"printf %s {encoded} | base64 -d > /run/f35-control && "
-        f"control=$({create(control, len(payload))}) && "
+        f"control=$({create(control, len(payload), '--retry 3 --retry-connrefused')}) && "
         f"{patch} --data-binary @/run/f35-control {fb.GW}/v1/files/uploads/\"$control\" && "
         f"echo F35_CONTROL=$({api} -f {path('download', control)} | sha256sum | cut -c1-64)",
         120,
     )
     if rc != 0 or f"F35_CONTROL={expected}" not in before:
-        record("F35", False, "control file could not be uploaded and read back")
+        curl_errors = re.findall(r"^curl: \((\d+)\)", before, re.M)
+        record("F35", False, f"control file could not be uploaded and read back (exit={rc}, curl={curl_errors})")
         return
 
     rc, in_flight = vm.run(
