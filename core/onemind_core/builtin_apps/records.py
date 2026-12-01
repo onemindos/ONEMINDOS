@@ -199,12 +199,16 @@ class Records:
             if all(term in content for term in terms):
                 yield row
 
+    @staticmethod
+    def create_id(app: BuiltinAppEntry, p: Principal, key: str) -> UUID:
+        return uuid5(NAMESPACE_URL, json.dumps([app.id, p.id, key]))
+
     def change(self, app: BuiltinAppEntry, p: Principal, change: RecordChange, key: str = "", *,
                agent_id: str | None = None) -> tuple[BuiltinRecord, bool]:
         if p.kind != "person" or p.role == "guest":
             raise ApiError(403, "permission_denied", "this principal cannot edit built-in app records")
         create = change.change == "create"
-        id = uuid5(NAMESPACE_URL, json.dumps([app.id, p.id, key])) if create else change.record_id
+        id = self.create_id(app, p, key) if create else change.record_id
         data = change.record.model_dump(exclude={"version"}) if change.change != "delete" else None
         if change.change != "delete":
             validate_record(app, change.record)

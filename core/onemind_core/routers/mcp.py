@@ -61,6 +61,8 @@ def register(app: FastAPI, gw: Gateway) -> None:
     catalogue = Catalogue(services, limits, route_enabled=app.state.surfaces.route_enabled)
     mcp = McpEndpoint(catalogue, limits, refuse=lambda p, what: actions._deny(p, what))
 
+    app.state.mcp_endpoint = mcp
+
     @app.post(
         "/mcp",
         tags=["mcp"],

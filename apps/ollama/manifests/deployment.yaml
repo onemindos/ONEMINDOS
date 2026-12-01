@@ -38,6 +38,8 @@ spec:
             # Upstream mounts /root/.ollama; as UID 1000 the same files live under this HOME.
             - name: HOME
               value: /var/lib/ollama
+            - name: OLLAMA_NO_CLOUD
+              value: "1"
             - name: OLLAMA_MODELS
               value: /var/lib/ollama/models
           ports:

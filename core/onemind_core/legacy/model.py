@@ -1,0 +1,70 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Bounded Ollama chat adapter. OneMind supplies the only callable tools."""
+
+import json
+import re
+from dataclasses import dataclass
+from urllib.parse import urlsplit
+
+import httpx
+
+from ..sections import config_section
+
+MAX_TEXT = 8192
+MAX_FRAME = 128 * 1024
+MAX_TOOL_CALLS = 4
+
+
+@config_section("legacy")
+@dataclass(frozen=True)
+class LegacySettings:
+    model: str | None = None
+    ollama_url: str = "http://127.0.0.1:11434"
+
+    def validate(self) -> None:
+        url = urlsplit(self.ollama_url)
+        port = url.port
+        if port == 0 or (url.scheme != "http" or url.hostname not in {"127.0.0.1", "::1", "ollama.app-ollama.svc.cluster.local"}
+                or url.username is not None or url.path not in {"", "/"} or url.query or url.fragment):
+            raise ValueError("Legacy needs a local Ollama endpoint")
+        if self.model and (not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,127}", self.model)
+                           or "cloud" in self.model.lower()):
+            raise ValueError("Legacy needs a local Ollama model tag")
+
+
+class ModelError(Exception):
+    pass
+
+
+class Ollama:
+    def __init__(self, settings: LegacySettings):
+        self.settings = settings
+
+    async def stream(self, messages, tools):
+        body = {"model": self.settings.model, "messages": messages, "tools": tools,
+                "stream": True, "options": {"num_predict": 512}}
+        try:
+            async with httpx.AsyncClient(timeout=httpx.Timeout(60, connect=3), trust_env=False) as http:
+                async with http.stream("POST", self.settings.ollama_url.rstrip("/") + "/api/chat", json=body) as reply:
+                    reply.raise_for_status()
+                    pending = bytearray()
+                    async for chunk in reply.aiter_bytes():
+                        pending.extend(chunk)
+                        while (offset := pending.find(b"\n")) >= 0:
+                            line = bytes(pending[:offset])
+                            del pending[:offset + 1]
+                            if not line.strip():
+                                continue
+                            if len(line) > MAX_FRAME:
+                                raise ModelError
+                            frame = json.loads(line)
+                            if not isinstance(frame, dict) or frame.get("error") or not isinstance(frame.get("message"), dict):
+                                raise ModelError
+                            yield frame["message"]
+                            if frame.get("done") is True:
+                                return
+                        if len(pending) > MAX_FRAME:
+                            raise ModelError
+        except (httpx.HTTPError, ValueError) as error:
+            raise ModelError from error
+        raise ModelError
