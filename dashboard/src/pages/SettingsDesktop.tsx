@@ -21,5 +21,8 @@ export function SettingsDesktop() {
       {enabled && <p><a href="/stop">Open Stop</a></p>}
     </Card>
     {enabled && (layout === 'desktop' ? <Link to="/spaces?chooser=1">Open saved spaces</Link> : <SpacesHubSettings />)}
+    {enabled && <Card title="Preview spaces">
+      <div className="dash-actions"><Link to="/spaces-apps">Open Apps</Link><Link to="/health">Open Health</Link></div>
+    </Card>}
   </div>;
 }
