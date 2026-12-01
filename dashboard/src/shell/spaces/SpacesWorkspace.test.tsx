@@ -71,6 +71,8 @@ it('saves a Space and its named layouts on the hub and restores panels and float
   await user.type(settings.getByRole('textbox', { name: 'Name' }), 'Workshop');
   await user.tab();
   await user.selectOptions(settings.getByRole('combobox', { name: 'Layout' }), 'two');
+  await user.type(settings.getByRole('textbox', { name: 'Layout display ID' }), 'HDMI-A-1');
+  await user.tab();
   await user.keyboard('{Escape}');
   await user.click(desk.getAllByRole('button', { name: '+ Panel' })[0]!);
   await user.click(within(screen.getByRole('dialog', { name: 'Choose a panel' })).getByRole('button', { name: 'Approvals' }));
@@ -91,12 +93,18 @@ it('saves a Space and its named layouts on the hub and restores panels and float
     await user.click(dialog.getByRole('button', { name: 'Save layout' }));
   };
   await saveLayout('Monitor');
+  await user.click(screen.getByRole('button', { name: 'Customize' }));
+  const display = screen.getByRole('textbox', { name: 'Layout display ID' });
+  await user.clear(display);
+  await user.type(display, 'HDMI-A-2');
+  await user.tab();
+  await user.keyboard('{Escape}');
   await user.click(screen.getByRole('button', { name: 'Pop out Approvals' }));
   await user.click(within(await screen.findByRole('region', { name: 'Approvals' })).getByRole('button', { name: 'Minimise Approvals' }));
   await saveLayout('Incident');
   await waitFor(() => expect(fixture.doc.spaces[1]?.saved_layouts).toMatchObject([
-    { name: 'Monitor', slots: [{ tabs: ['approvals'] }], windows: [] },
-    { name: 'Incident', slots: [], windows: [{ path: '/approvals', minimised: true }] },
+    { name: 'Monitor', display_id: 'HDMI-A-1', slots: [{ tabs: ['approvals'] }], windows: [] },
+    { name: 'Incident', display_id: 'HDMI-A-2', slots: [], windows: [{ path: '/approvals', minimised: true }] },
   ]));
   const layouts = fixture.doc.spaces[1]!.saved_layouts!;
   const picker = screen.getByRole('combobox', { name: 'Saved layout' });
@@ -107,7 +115,7 @@ it('saves a Space and its named layouts on the hub and restores panels and float
   await user.click(screen.getByRole('button', { name: 'Reset to saved' }));
   expect(screen.getByRole('region', { name: 'Panel 1' })).toBeVisible();
   await user.keyboard('{Control>}{Alt>}2{/Alt}{/Control}');
-  await waitFor(() => expect(fixture.doc.spaces[1]?.active_layout_id).toBe(layouts[1]!.id));
+  await waitFor(() => expect(fixture.doc.spaces[1]).toMatchObject({ active_layout_id: layouts[1]!.id, display_id: 'HDMI-A-2' }));
   expect(screen.queryByRole('region', { name: 'Panel 1' })).toBeNull();
   expect(document.querySelector('[data-window-id=approvals]')).toHaveAttribute('hidden');
   second.unmount();
