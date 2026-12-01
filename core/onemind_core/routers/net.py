@@ -34,6 +34,8 @@ from ..auth import Principal
 from ..ca import BoxCA, box_name_from_hostname
 from ..context import Gateway
 from ..errors import ApiError, error_responses
+from ..backups.jobs import load_or_create_job_key, public_pem
+from ..backups.settings import BackupsSettings
 from ..fabric import FabricDeps, FabricService, JoinRequestBody, K3sBootstrapTokens, TicketRequest
 from ..identity.scopes import register_route_scope
 from ..jsonbody import JsonBody
@@ -179,11 +181,16 @@ def register(app: FastAPI, gw: Gateway) -> None:
 
     mesh_cfg, mesh = build(mesh_state())
     app.state.mesh = mesh  # read by GET /v1/status (FD-01)
+    def job_pubkey() -> str:
+        cfg = settings.section(BackupsSettings)
+        key_file = cfg.job_key_file or (settings.audit_path.parent / "custodian" / "job.key")
+        return public_pem(load_or_create_job_key(key_file)).decode("ascii")
+
     fabric = FabricService(FabricDeps(
         actions=gw.actions, audit=gw.audit, events=gw.events, registry=gw.registry, db=gw.db, clock=gw.clock,
         box_ca=box_ca, net=net, mesh_settings=mesh_cfg, fabric=fab_cfg, mesh=mesh,
         k3s=K3sBootstrapTokens(settings.kubectl, fab_cfg.k3s_ca_hash) if fab_cfg.k3s else None,
-        hub_node_id=settings.node_id,
+        hub_node_id=settings.node_id, job_pubkey=job_pubkey,
     ))
     gw.actions.register_handler("node.join", fabric)
 

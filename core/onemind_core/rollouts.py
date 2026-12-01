@@ -19,6 +19,7 @@ stays silent too long is a failure; more failures than `max_failures` pause the 
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import math
@@ -57,6 +58,8 @@ def _update(node: dict) -> dict | None:
     up = node.get("update")
     return up if isinstance(up, dict) else None
 TICK_S = 15.0
+OFFER_RETRY = timedelta(minutes=1)
+OFFER_TTL = timedelta(hours=1)
 ACTIVE = ("running", "paused")
 DONE_STATES = ("committed", "idle")  # internal/update states once the new slot is the booted one
 FAIL_STATES = ("rolled_back", "error")
@@ -272,7 +275,7 @@ class RolloutService:
     def _advance(self, rid: str) -> dict | None:
         now = self.gw.clock()
         beats = {n["node_id"]: n for n in self.gw.registry.list()}
-        offers: list[tuple[str, str]] = []
+        offers: list[tuple[str, str, str]] = []
         events: list[tuple[str, dict]] = []
 
         def step(row, nodes):
@@ -319,23 +322,28 @@ class RolloutService:
                                                    "percent": row.stages[row.stage], "offered": waiting[:need]}))
             # 4. (re)send the offer to each offered machine the bus has not reached yet
             for node_id, n in nodes.items():
-                if n["state"] == "offered" and not n["sent"]:
-                    offers.append((node_id, row.action_id))
+                if n["state"] != "offered":
+                    continue
+                age = now - utc(datetime.fromisoformat(n["offered_at"]))
+                last = n.get("last_sent")
+                if age < OFFER_TTL and (last is None or now - utc(datetime.fromisoformat(last)) >= OFFER_RETRY):
+                    offers.append((node_id, row.action_id, n["offered_at"]))
             row.updated_at = now
 
         out = self.repo.edit(rid, step)
         for name, data in events:
             self.gw.audit.append(name, None, out["action_id"] if out else None, data)
         if offers and out is not None:
-            sent = [node_id for node_id, action_id in offers if self._offer(node_id, out["version"], rid, action_id)]
+            sent = [node_id for node_id, action_id, offered_at in offers
+                    if self._offer(node_id, out["version"], rid, action_id, offered_at)]
             if sent:
                 def mark(row, nodes):
                     for node_id in sent:
-                        nodes[node_id]["sent"] = True
+                        nodes[node_id].update(sent=True, last_sent=iso(now))
                 out = self.repo.edit(rid, mark)
         return out
 
-    def _offer(self, node_id: str, version: str, rid: str, action_id: str) -> bool:
+    def _offer(self, node_id: str, version: str, rid: str, action_id: str, offered_at: str) -> bool:
         """Publish the signed update.apply job. False when NATS is down (the next pass retries)."""
         if not self.gw.bus.connected:
             return False
@@ -345,8 +353,11 @@ class RolloutService:
             cfg = self.gw.settings.section(BackupsSettings)
             path = cfg.job_key_file or (self.gw.settings.audit_path.parent / "custodian" / "job.key")
             self._key = load_or_create_job_key(Path(path))
+        # A retry is the same signed offer, so even a reconnect or gateway restart cannot run it twice.
+        identity = hashlib.sha256(f"{rid}:{node_id}:{offered_at}".encode()).hexdigest()[:26]
         job = sign_job(self._key, JOB_KIND, {"version": version, "rollout_id": rid, "node_id": node_id},
-                       self.gw.clock(), action_id=action_id, ttl=timedelta(hours=1))
+                       utc(datetime.fromisoformat(offered_at)), action_id=action_id, ttl=OFFER_TTL,
+                       job_id=f"job_{identity}")
         self.gw.bus.publish_threadsafe(job_subject(node_id), json.dumps(job).encode())
         return True
 

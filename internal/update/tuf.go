@@ -209,10 +209,17 @@ type Skip struct{ Path, Why string }
 
 // Select returns the newest target this box may install, or nil.
 func Select(c *Config, idx *Index, box Box, bad BadReleases) (*Target, []Skip) {
+	return selectTarget(c, idx, box, bad, "")
+}
+
+func selectTarget(c *Config, idx *Index, box Box, bad BadReleases, version string) (*Target, []Skip) {
 	var best *Target
 	var skips []Skip
 	for i := range idx.Targets {
 		t := &idx.Targets[i]
+		if version != "" && t.Meta.Version != version {
+			continue
+		}
 		if why := applicable(c, t, box, bad); why != "" {
 			skips = append(skips, Skip{t.Path, why})
 			continue

@@ -13,7 +13,7 @@ ExecStart=/usr/local/bin/nats-server -c /etc/onemind/nats.conf
 ExecReload=/bin/kill -HUP $MAINPID
 Restart=always
 RestartSec=2s
-# A throw-away user: NATS needs no root and no state here.
+# A throw-away user with a persistent, systemd-managed JetStream store.
 DynamicUser=yes
 StateDirectory=onemind-nats
 NoNewPrivileges=yes
