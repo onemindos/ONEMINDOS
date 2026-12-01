@@ -1,5 +1,5 @@
 ---
-pr: pending
+pr: 1396
 branch: codex/c4-backup-trust
 status_rows:
   - CORE-BACKUP-7 | in-review | Critical verification alerts and destination status
