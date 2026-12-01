@@ -1150,6 +1150,17 @@
             ],
             "title": "Added At"
           },
+          "disconnect_confirmed": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Disconnect Confirmed"
+          },
           "id": {
             "title": "Id",
             "type": "string"
@@ -1189,7 +1200,7 @@
             "type": "array"
           },
           "tools": {
-            "description": "always empty: talking on the bus grants no tool",
+            "description": "Tools are checked through the approved gateway grant",
             "items": {
               "type": "string"
             },
@@ -1209,6 +1220,20 @@
       },
       "AgentObservation": {
         "properties": {
+          "apps": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Apps"
+          },
           "credential_issued": {
             "title": "Credential Issued",
             "type": "boolean"
@@ -1226,6 +1251,20 @@
             "format": "date-time",
             "title": "Last Seen",
             "type": "string"
+          },
+          "places": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Places"
           },
           "registration": {
             "title": "Registration",
@@ -1253,6 +1292,11 @@
             ],
             "title": "State",
             "type": "string"
+          },
+          "tools_ready": {
+            "default": false,
+            "title": "Tools Ready",
+            "type": "boolean"
           }
         },
         "required": [
@@ -9962,6 +10006,17 @@
         "additionalProperties": true,
         "description": "The agent kill switch. `on: true` means every AI agent is refused until the owner turns it off.",
         "properties": {
+          "broker_cutoff_confirmed": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Broker Cutoff Confirmed"
+          },
           "changed_at": {
             "anyOf": [
               {

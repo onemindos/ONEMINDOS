@@ -328,6 +328,11 @@ class IdentityService:
                 return ctx.principal
             if not allows_read(**policy):
                 raise self.deny(ctx.principal, f"{request.method} {request.url.path}", reason="plugin_policy")
+        from ..agent_access import JoinedAgent
+
+        if isinstance(ctx.principal, JoinedAgent) and (ctx.principal.apps is not None or ctx.principal.places is not None):
+            if request.method != "POST" or request.url.path != "/mcp":
+                raise self.deny(ctx.principal, "use an unscoped gateway route", reason="agent_resource_scope")
         required = sc.required_scopes(request.method, request.url.path)
         if (required is not None and not sc.has_any(ctx.scopes, required)
                 and not sc.narrowed_mcp_access(request.method, request.url.path, ctx.scopes)):
@@ -427,6 +432,20 @@ class IdentityService:
         if owner is not None and self.cfg.enforce_role_scopes:  # never beyond the owning person today
             cap = sc.role_scopes(owner.role)
             granted = frozenset(s for s in granted if sc.within(s, cap) or (s == sc.ALL and sc.ALL in cap))
+        if t.kind == "agent":
+            from ..agent_access import JoinedAgent
+            from ..agent_discovery import active_join, token_join_scopes
+
+            try:
+                ceiling = token_join_scopes(self.repo.db, t.principal_id, now)
+            except ApiError:
+                return None
+            if ceiling is not None:
+                grant = active_join(self.repo.db, t.principal_id)
+                if grant is None:
+                    return None
+                granted = frozenset(scope for scope in granted if sc.within(scope, ceiling))
+                principal = JoinedAgent.from_grant(grant, granted)
         if t.last_used_at is None or now - utc(t.last_used_at) >= TOUCH_EVERY:
             self.repo.update(TokenRow, [TokenRow.id == t.id], {"last_used_at": now})
         return AuthContext(principal, granted, user=owner if t.kind == "person" else None, token=t)

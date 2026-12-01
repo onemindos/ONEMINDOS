@@ -649,15 +649,15 @@ class FabricService:
         host = self.d.mesh_settings.hub_ip if self.d.mesh_settings.enabled else self.d.net.lan_addr
         return f"tls://{host}:{self.d.fabric.nats_leaf_port}" if host else None
 
-    def write_accounts(self) -> bool:
+    def write_accounts(self, *, force_reload: bool = False) -> bool:
         with self._accounts_lock:
             path = self.d.fabric.nats_accounts_file
             if path is None:
                 return False
             accounts = [NodeAccount(n["node_id"], n["nats_pubkey"]) for n in self.repo.nodes()]
-            agents = [a for a in agent_users(self.d.db) if not self.agent_held(a.principal_id)]
+            agents = [a for a in agent_users(self.d.db, self.d.clock()) if not self.agent_held(a.principal_id)]
             changed = write_accounts(path, accounts, load_service_keys(self.d.fabric.nats_service_keys),
-                                     self.d.fabric.jetstream_max_bytes, agents)
+                                     self.d.fabric.jetstream_max_bytes, agents, force_reload=force_reload)
         if changed:
             log.info("NATS accounts updated (%d nodes, %d agents)", len(accounts), len(agents))
         return changed

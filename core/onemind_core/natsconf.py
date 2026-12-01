@@ -21,7 +21,8 @@ join and removal, and a systemd path unit reloads NATS):
   status/event/jobresult subjects to ONEMIND and imports its own job subjects from it;
 - account AGENTS (#627), written only when the owner has registered at least one agent key: one
   nkey user per agent principal `agent:<token>`, STANDARD connections only. Its users carry
-  permissions (that works for client users; only leaf users refuse them): each may publish and
+  permissions (that works for client users; only leaf users refuse them). A registered candidate
+  may publish its own heartbeat, status and MCP join-status request. An admitted agent can publish and
   subscribe its own Synadia Agent Protocol subjects `agents.{prompt,status,hb}.<token>.*.*`, its own
   inbox `_INBOX_<token>.>` and the `$SRV` discovery subjects, answer what it is sent
   (allow_responses), and send `onemind.request.agent.<token>.<type>`, a service the hub exports, so
@@ -178,6 +179,7 @@ class AgentUser:
     """An agent principal `agent:<token>` and the user public nkey it signs in to NATS with (#627)."""
     token: str
     nkey: str
+    admitted: bool = True
 
     def __post_init__(self):
         if not isinstance(self.token, str) or not AGENT_TOKEN_RE.match(self.token):
@@ -199,14 +201,19 @@ class AgentUser:
         return [f"agents.{v}.{t}.*.*" for v in AGENT_VERBS] + [f"{self.inbox_prefix}.>"]
 
     def request_subject(self) -> str:
-        """The only request subject this agent may send on: the subject itself names the sender."""
-        return f"onemind.request.agent.{self.token}.*"
+        """The request subject names the sender. Candidates can only learn their join status."""
+        return f"onemind.request.agent.{self.token}.{'*' if self.admitted else 'mcp'}"
 
     def permissions(self) -> str:
         own = self.subjects()
+        q = lambda xs: ", ".join(f'"{x}"' for x in xs)  # noqa: E731
+        if not self.admitted:
+            # Keep the subscriptions valid through admission so the existing connection can start
+            # answering after reload. The pending user cannot publish prompts or dynamic replies.
+            pub = [f"agents.{v}.{self.token}.*.*" for v in ("status", "hb")] + [self.request_subject()]
+            return f"permissions: {{publish: {{allow: [{q(pub)}]}}, subscribe: {{allow: [{q(own)}]}}}}"
         pub = [*own, self.request_subject()]
         srv = ["$SRV.PING", "$SRV.INFO", "$SRV.STATS", f"$SRV.*.{self.token}", f"$SRV.*.{self.token}.*"]
-        q = lambda xs: ", ".join(f'"{x}"' for x in xs)  # noqa: E731
         n, ttl = AGENT_RESPONSES
         return (f"permissions: {{publish: {{allow: [{q(pub)}]}}, subscribe: {{allow: [{q([*own, *srv])}]}}, "
                 f'allow_responses: {{max: {n}, expires: "{ttl}"}}}}')
@@ -392,11 +399,11 @@ def make_service_key(directory: Path, name: str) -> str:
 
 
 def write_accounts(path: Path, nodes: Iterable[NodeAccount], services: Iterable[ServiceKey] = (),
-                   jetstream_max_bytes: int = 0, agents: Iterable[AgentUser] = ()) -> bool:
-    """Write the include file atomically (0644: public keys only). True if the content changed."""
+                   jetstream_max_bytes: int = 0, agents: Iterable[AgentUser] = (), *, force_reload: bool = False) -> bool:
+    """Write the public include atomically. Return true when the watcher needs to reload it."""
     body = render_accounts(nodes, services, jetstream_max_bytes, agents).encode()
     try:
-        if path.read_bytes() == body:
+        if not force_reload and path.read_bytes() == body:
             return False
     except OSError:
         pass

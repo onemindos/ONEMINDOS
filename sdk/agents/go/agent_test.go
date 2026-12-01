@@ -62,6 +62,11 @@ func startBroker(t *testing.T) (string, string) {
 }
 
 func TestScopedAgentFlow(t *testing.T) {
+	t.Run("http", func(t *testing.T) { testScopedAgentFlow(t, false) })
+	t.Run("nats", func(t *testing.T) { testScopedAgentFlow(t, true) })
+}
+
+func testScopedAgentFlow(t *testing.T, useNATS bool) {
 	url, seed := startBroker(t)
 	hub, err := nats.Connect(url)
 	if err != nil {
@@ -100,6 +105,9 @@ func TestScopedAgentFlow(t *testing.T) {
 	if err != nil || !strings.Contains(string(beat.Data), `"interval_s":30`) || !strings.Contains(string(beat.Data), `"capabilities":["echo"]`) {
 		t.Fatalf("heartbeat %v: %v", beat, err)
 	}
+	if strings.Contains(string(beat.Data), `"prompt"`) {
+		t.Fatalf("pending heartbeat advertises a prompt: %s", beat.Data)
+	}
 	// The production account permits status requests to the agent's own subject and restricts replies
 	// to its custom inbox. Prompt requests from the hub cross the exported streaming service.
 	status, err := agent.nc.RequestWithContext(ctx, agent.subject("status"), nil)
@@ -124,18 +132,53 @@ func TestScopedAgentFlow(t *testing.T) {
 		}
 		return msg
 	}
-	request("before approval")
-	if message := next(); message.Header.Get("Nats-Service-Error-Code") != "403" {
-		t.Fatalf("pre-approval prompt: %v", message)
+	if message, err := hub.Request(agent.subject("prompt"), []byte("before approval"), 100*time.Millisecond); !errors.Is(err, nats.ErrNoResponders) && !errors.Is(err, nats.ErrTimeout) {
+		t.Fatalf("pre-approval prompt: %v, %v", message, err)
 	}
-	if end := next(); len(end.Data) != 0 || len(end.Header) != 0 {
-		t.Fatalf("pre-approval stream terminator: %v", end)
+	var tools *Tools
+	if useNATS {
+		attempts := 0
+		_, err := hub.Subscribe("onemind.request.agent.aaa.mcp", func(msg *nats.Msg) {
+			var req struct {
+				Method string `json:"method"`
+			}
+			if err := json.Unmarshal(msg.Data, &req); err != nil {
+				t.Error(err)
+				return
+			}
+			attempts++
+			switch {
+			case attempts == 1:
+				_ = msg.Respond([]byte(`{"jsonrpc":"2.0","id":1,"error":{"code":-32003,"message":"Agent is awaiting approval"}}`))
+			case req.Method == "tools/list":
+				_ = msg.Respond([]byte(`{"jsonrpc":"2.0","id":1,"result":{"tools":[{"name":"request_action"}]}}`))
+			case req.Method == "tools/call":
+				_ = msg.Respond([]byte(`{"jsonrpc":"2.0","id":1,"result":{"structuredContent":{"state":"awaiting_approval"}}}`))
+			default:
+				t.Errorf("unexpected method %s", req.Method)
+			}
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := hub.Flush(); err != nil {
+			t.Fatal(err)
+		}
+		tools, err = agent.WaitForNATSApproval(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+	} else {
+		mcp := httptest.NewServer(http.HandlerFunc(mcpFixture(t)))
+		defer mcp.Close()
+		tools, err = agent.WaitForApproval(ctx, mcp.URL, func(context.Context) (string, error) { return "test-scope", nil }, mcp.Client())
+		if err != nil {
+			t.Fatal(err)
+		}
 	}
-	mcp := httptest.NewServer(http.HandlerFunc(mcpFixture(t)))
-	defer mcp.Close()
-	tools, err := agent.WaitForApproval(ctx, mcp.URL, func(context.Context) (string, error) { return "test-scope", nil }, mcp.Client())
-	if err != nil {
-		t.Fatal(err)
+	ready, err := heartbeats.NextMsgWithContext(ctx)
+	if err != nil || !strings.Contains(string(ready.Data), agent.subject("prompt")) {
+		t.Fatalf("ready heartbeat %v: %v", ready, err)
 	}
 	result, err := tools.RequestAction(ctx, "app.start", "fixture", "test")
 	if err != nil || string(result.StructuredContent) != `{"state":"awaiting_approval"}` {

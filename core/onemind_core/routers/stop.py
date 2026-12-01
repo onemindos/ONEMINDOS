@@ -63,10 +63,11 @@ def register(app: FastAPI, gw: Gateway) -> None:
     stop = StopService(gw, app)
     app.state.stop = stop
     app.state.agent_stop.scoped_hold = stop.agent_held
+    app.state.agent_stop.update_bus = stop.update_kill_switch_bus
     gw.actions.stop_held = stop.action_held
     fabric = gw.actions.handlers.get("node.join")
     if fabric is not None:
-        fabric.agent_held = stop.agent_held
+        fabric.agent_held = app.state.agent_stop.held
     gw.on_startup(stop.start)
     gw.on_shutdown(stop.close)
 

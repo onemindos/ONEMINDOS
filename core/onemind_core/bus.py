@@ -21,6 +21,7 @@ log = logging.getLogger("onemind.bus")
 
 HEARTBEAT_SUBJECT = "onemind.node.*.status"
 AGENT_SIGNALS = ("agents.hb.>", "agents.status.>")
+AGENT_MCP_REQUESTS = "onemind.request.agent.*.mcp"
 RETRY_S = 5.0
 
 
@@ -44,6 +45,7 @@ class NatsBus:
         self.nkey_seed = nkey_seed  # path of the gateway's NATS seed file, or None
         self.registry = registry
         self.agent_observer: Callable[[str, bytes, str], None] | None = None
+        self.agent_rpc: Callable[[str, bytes], bytes] | None = None
         self.nc = None
         self._loop: asyncio.AbstractEventLoop | None = None
         self._task: asyncio.Task | None = None
@@ -68,6 +70,11 @@ class NatsBus:
         if self.agent_observer is not None:
             self.agent_observer(msg.subject, msg.data, msg.reply)
 
+    async def _on_agent_rpc(self, msg) -> None:
+        if msg.reply and self.agent_rpc is not None:
+            response = await asyncio.to_thread(self.agent_rpc, msg.subject, msg.data)
+            await msg.respond(response)
+
     async def _run(self) -> None:
         while not self._stop.is_set():
             try:
@@ -86,6 +93,9 @@ class NatsBus:
                 if self.agent_observer is not None:
                     for subject in AGENT_SIGNALS:
                         await nc.subscribe(subject, cb=self._on_agent, pending_msgs_limit=128, pending_bytes_limit=1024 * 1024)
+                if self.agent_rpc is not None and self.nkey_seed is not None:
+                    await nc.subscribe(AGENT_MCP_REQUESTS, cb=self._on_agent_rpc,
+                                       pending_msgs_limit=64, pending_bytes_limit=1024 * 1024)
                 self.nc = nc
                 log.info("connected to NATS")
                 await self._stop.wait()

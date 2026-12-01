@@ -29,7 +29,7 @@ from ..auth import MCP_SCOPES, Principal
 from ..errors import ApiError
 from .limits import Limits
 from . import authz, tasks, versions
-from .tools import RESOURCE_TEMPLATES, RESOURCES, TOOLS, Catalogue, RpcError, refusal
+from .tools import RESOURCE_TEMPLATES, RESOURCES, TOOLS, Catalogue, RpcError, refusal, resource_in_grant, tool_in_grant
 
 PROTOCOL_VERSION = "2025-06-18"
 # Older revisions whose wire format for these methods is the same; a client that asks for one of
@@ -143,7 +143,7 @@ class McpEndpoint:
             fn = {"tasks/get": tasks.get, "tasks/update": tasks.update, "tasks/cancel": tasks.cancel}.get(method)
             if fn is None:
                 raise RpcError(METHOD_NOT_FOUND, f"method {method!r} not found")
-            if authz.TASK_SCOPE not in authz.granted(principal):
+            if authz.TASK_SCOPE not in authz.granted(principal) or not tool_in_grant(principal, "get_action"):
                 self.refuse(principal, f"use {method}")
                 raise RpcError(INVALID_PARAMS, "no such task among your requests")
             out = fn(self.catalogue, principal, params)
@@ -171,9 +171,11 @@ class McpEndpoint:
         if method == "ping":
             return {}
         if method == "tools/list":
-            builtin = [t for t, typ in self.catalogue.builtin_tools() if authz.may_request(principal, typ)]
+            builtin = [t for t, typ in self.catalogue.builtin_tools()
+                       if authz.may_request(principal, typ) and tool_in_grant(principal, t["name"])]
             return {"tools": [t for t in TOOLS if authz.may_call(principal, t["name"])
-                              and self.catalogue.core_tool_enabled(t["name"])] + builtin
+                              and self.catalogue.core_tool_enabled(t["name"])
+                              and tool_in_grant(principal, t["name"])] + builtin
                     + (list(self.catalogue.svc.record_tools.list(principal)) if self.catalogue.svc.record_tools else [])}
         if method == "tools/call":
             name = params.get("name")
@@ -204,12 +206,15 @@ class McpEndpoint:
                 return tasks.create_result(filed)
             return self.catalogue.call(principal, name, params.get("arguments") or {})
         if method == "resources/list":
-            return {"resources": [r for r in RESOURCES if authz.may_see_resource(principal, r)]}
+            return {"resources": [r for r in RESOURCES if authz.may_see_resource(principal, r)
+                                  and resource_in_grant(principal, r["uri"])]}
         if method == "resources/templates/list":
-            return {"resourceTemplates": [r for r in RESOURCE_TEMPLATES if authz.may_see_resource(principal, r)]}
+            return {"resourceTemplates": [r for r in RESOURCE_TEMPLATES if authz.may_see_resource(principal, r)
+                                          and resource_in_grant(principal, r["uriTemplate"])]}
         if method == "resources/read":
             uri = params.get("uri")
-            if isinstance(uri, str) and uri.startswith("onemind://") and not authz.may_read(principal, uri):
+            if (isinstance(uri, str) and uri.startswith("onemind://")
+                    and not (authz.may_read(principal, uri) and resource_in_grant(principal, uri))):
                 self.refuse(principal, f"read resource {uri}")
                 raise RpcError(-32002, f"resource not found: {uri}")
             return self.catalogue.read_resource(principal, uri)

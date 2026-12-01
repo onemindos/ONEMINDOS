@@ -34,10 +34,16 @@ type ToolResult struct {
 
 // Tools only accesses the capabilities made visible by the gateway to this credential.
 type Tools struct {
-	endpoint string
-	token    string
-	client   *http.Client
+	send func(context.Context, []byte) ([]byte, error)
 }
+
+type gatewayRPCError struct {
+	Code int `json:"code"`
+}
+
+func (e *gatewayRPCError) Error() string { return fmt.Sprintf("OneMind MCP error %d", e.Code) }
+
+const approvalPending = -32003
 
 func (*Tools) String() string   { return "OneMind agent tools" }
 func (*Tools) GoString() string { return "OneMind agent tools" }
@@ -74,11 +80,11 @@ func (a *Agent) WaitForApproval(ctx context.Context, gateway string, provide Cre
 			return nil, err
 		}
 		if token = strings.TrimSpace(token); token != "" {
-			tools := &Tools{endpoint: base.JoinPath("mcp").String(), token: token, client: &httpClient}
+			tools := &Tools{send: httpTransport(base.JoinPath("mcp").String(), token, &httpClient)}
 			if _, err := tools.List(ctx); err != nil {
 				return nil, err
 			}
-			a.approved.Store(true)
+			a.approve.Do(func() { close(a.approved) })
 			return tools, nil
 		}
 		select {
@@ -90,11 +96,52 @@ func (a *Agent) WaitForApproval(ctx context.Context, gateway string, provide Cre
 	return nil, ctx.Err()
 }
 
+// WaitForNATSApproval asks for scoped MCP access on the agent's authenticated connection.
+func (a *Agent) WaitForNATSApproval(ctx context.Context) (*Tools, error) {
+	if !a.announced.Load() {
+		if err := a.Announce(nil); err != nil {
+			return nil, err
+		}
+	}
+	tools := &Tools{send: func(ctx context.Context, body []byte) ([]byte, error) {
+		call, cancel := context.WithTimeout(ctx, 3*time.Second)
+		defer cancel()
+		msg, err := a.nc.RequestWithContext(call, "onemind.request.agent."+a.config.Agent+".mcp", body)
+		if err != nil {
+			return nil, err
+		}
+		return msg.Data, nil
+	}}
+	if _, bounded := ctx.Deadline(); !bounded {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, 10*time.Minute)
+		defer cancel()
+	}
+	poll := time.NewTicker(2 * time.Second)
+	defer poll.Stop()
+	for {
+		_, err := tools.List(ctx)
+		if err == nil {
+			a.approve.Do(func() { close(a.approved) })
+			return tools, nil
+		}
+		var rpcErr *gatewayRPCError
+		if !errors.As(err, &rpcErr) || rpcErr.Code != approvalPending {
+			return nil, err
+		}
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-poll.C:
+		}
+	}
+}
+
 func (t *Tools) List(ctx context.Context) ([]Tool, error) {
 	var result struct {
 		Tools []Tool `json:"tools"`
 	}
-	if err := t.rpc(ctx, "tools/list", nil, &result); err != nil {
+	if err := t.rpc(ctx, "tools/list", map[string]any{}, &result); err != nil {
 		return nil, err
 	}
 	if result.Tools == nil {
@@ -119,36 +166,46 @@ func (t *Tools) rpc(ctx context.Context, method string, params map[string]any, o
 	if err != nil {
 		return err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, t.endpoint, bytes.NewReader(body))
+	data, err := t.send(ctx, body)
 	if err != nil {
 		return err
-	}
-	req.Header.Set("Authorization", "Bearer "+t.token)
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Accept", "application/json, text/event-stream")
-	req.Header.Set("Mcp-Protocol-Version", "2025-06-18")
-	res, err := t.client.Do(req)
-	if err != nil {
-		return err
-	}
-	defer res.Body.Close()
-	if res.StatusCode != http.StatusOK {
-		return fmt.Errorf("OneMind MCP HTTP %d", res.StatusCode)
 	}
 	var reply struct {
-		JSONRPC string              `json:"jsonrpc"`
-		ID      int                 `json:"id"`
-		Result  json.RawMessage     `json:"result"`
-		Error   *struct{ Code int } `json:"error"`
+		JSONRPC string           `json:"jsonrpc"`
+		ID      int              `json:"id"`
+		Result  json.RawMessage  `json:"result"`
+		Error   *gatewayRPCError `json:"error"`
 	}
-	if err := json.NewDecoder(io.LimitReader(res.Body, 2<<20)).Decode(&reply); err != nil {
+	if err := json.Unmarshal(data, &reply); err != nil {
 		return fmt.Errorf("invalid OneMind MCP response: %w", err)
 	}
 	if reply.JSONRPC != "2.0" || reply.ID != 1 {
 		return errors.New("unexpected OneMind MCP response")
 	}
 	if reply.Error != nil {
-		return fmt.Errorf("OneMind MCP error %d", reply.Error.Code)
+		return reply.Error
 	}
 	return json.Unmarshal(reply.Result, out)
+}
+
+func httpTransport(endpoint, token string, client *http.Client) func(context.Context, []byte) ([]byte, error) {
+	return func(ctx context.Context, body []byte) ([]byte, error) {
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
+		if err != nil {
+			return nil, err
+		}
+		req.Header.Set("Authorization", "Bearer "+token)
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Accept", "application/json, text/event-stream")
+		req.Header.Set("Mcp-Protocol-Version", "2025-06-18")
+		res, err := client.Do(req)
+		if err != nil {
+			return nil, err
+		}
+		defer res.Body.Close()
+		if res.StatusCode != http.StatusOK {
+			return nil, fmt.Errorf("OneMind MCP HTTP %d", res.StatusCode)
+		}
+		return io.ReadAll(io.LimitReader(res.Body, 2<<20))
+	}
 }

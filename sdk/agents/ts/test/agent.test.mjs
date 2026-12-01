@@ -31,7 +31,7 @@ async function readPrompt(connection, data) {
   }
 }
 
-test('registered key announces the agent, then streams with an approved MCP credential', { timeout: 10_000 }, async (t) => {
+for (const transport of ['http', 'nats']) test(`registers, waits for ${transport} approval, then streams`, { timeout: 10_000 }, async (t) => {
   const dir = await mkdtemp(join(tmpdir(), 'onemind-agent-test-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const agentKey = createUser(), gatewayKey = createUser();
@@ -42,12 +42,14 @@ test('registered key announces the agent, then streams with an approved MCP cred
 accounts {
   HUB {
     users: [{ nkey: "${gatewayKey.getPublicKey()}" }]
+    exports: [{ service: "onemind.request.agent.>", accounts: ["AGENTS"] }]
     imports: [{ service: { account: "AGENTS", subject: "agents.prompt.>" } },
               { stream: { account: "AGENTS", subject: "agents.hb.>" } }]
   }
   AGENTS {
+    imports: [{ service: { account: "HUB", subject: "onemind.request.agent.>" } }]
     users: [{ nkey: "${agentKey.getPublicKey()}", permissions: {
-      publish: { allow: ["agents.prompt.test-agent.*.*", "agents.hb.test-agent.*.*", "agents.status.test-agent.*.*", "_INBOX_test-agent.>"] },
+      publish: { allow: ["agents.prompt.test-agent.*.*", "agents.hb.test-agent.*.*", "agents.status.test-agent.*.*", "_INBOX_test-agent.>", "onemind.request.agent.test-agent.mcp"] },
       subscribe: { allow: ["agents.prompt.test-agent.*.*", "agents.status.test-agent.*.*", "_INBOX_test-agent.>"] },
       allow_responses: { max: 1000, expires: "10m" }
     } }]
@@ -74,47 +76,71 @@ accounts {
   const server = `nats://127.0.0.1:${port}`;
   const hub = await connect({ servers: server, authenticator: nkeyAuthenticator(gatewayKey.getSeed()) });
   t.after(() => hub.close());
-  const heartbeats = hub.subscribe('agents.hb.>', { max: 1, timeout: 2000 });
+  const heartbeats = hub.subscribe('agents.hb.>', { max: 2, timeout: 2000 });
   await hub.flush();
   const agent = await Agent.connect({ server, seed, name: 'test-agent', owner: 'system', session: 'session',
     capabilities: ['text'], async *handler(prompt) { yield `${prompt} `; yield 'reply'; } });
   t.after(() => agent.close());
-  const heartbeat = (await heartbeats[Symbol.asyncIterator]().next()).value.json();
+  const beats = heartbeats[Symbol.asyncIterator]();
+  const heartbeat = (await beats.next()).value.json();
   assert.equal(heartbeat.agent, 'test-agent');
   assert.equal(heartbeat.interval_s, 30);
   assert.deepEqual(heartbeat.capabilities, ['text']);
   const status = await agent.connection.request('agents.status.test-agent.system.session', undefined, { timeout: 2000 });
   assert.equal(status.json().instance_id, heartbeat.instance_id);
+  assert.equal(heartbeat.endpoints.prompt, undefined);
   const ack = { type: 'status', data: 'ack' };
-  assert.deepEqual(await readPrompt(hub, 'hello'), [{ error: '403' }]);
+  await assert.rejects(hub.request('agents.prompt.test-agent.system.session', Buffer.from('hello'), { timeout: 200 }));
 
   const calls = [];
-  const endpoint = createServer(async (request, reply) => {
-    if (request.headers.authorization !== 'Bearer fixture-approved') { reply.writeHead(403).end(); return; }
-    const rpc = JSON.parse(await new Response(request).text());
-    calls.push([request.method, request.url, rpc.method, rpc.params]);
-    const result = rpc.method === 'tools/list' ? { tools: [{ name: 'request_action', inputSchema: {} }] }
-      : { content: [], structuredContent: { action_id: 'act_fixture', state: 'awaiting_approval' } };
-    reply.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ ...rpc, result }));
-  });
-  endpoint.listen(0, '127.0.0.1');
-  await once(endpoint, 'listening');
-  t.after(() => endpoint.close());
-  const credentialFile = join(dir, 'agent-token');
-  const credential = credentialFromFile(credentialFile);
-  assert.equal(await credential(), undefined);
+  const resultFor = (rpc) => rpc.method === 'tools/list' ? { tools: [{ name: 'request_action', inputSchema: {} }] }
+    : { content: [], structuredContent: { action_id: 'act_fixture', state: 'awaiting_approval' } };
   let attempts = 0;
-  const mcp = await agent.waitForApproval({ gateway: `http://127.0.0.1:${endpoint.address().port}`,
-    pollIntervalMs: 10, credential: async () => {
-      if (++attempts === 1) return 'fixture-pending';
-      await writeFile(credentialFile, 'fixture-approved\n', { mode: 0o600 });
-      return credential();
-    }, signal: AbortSignal.timeout(2000) });
-  assert.equal(attempts, 2);
+  let mcp;
+  if (transport === 'nats') {
+    hub.subscribe('onemind.request.agent.test-agent.mcp', { callback: (error, message) => {
+      if (error) return;
+      const rpc = message.json();
+      calls.push([rpc.method, rpc.params]);
+      const result = ++attempts === 1
+        ? { error: { code: -32003, message: 'Agent is awaiting approval' } }
+        : { result: resultFor(rpc) };
+      message.respond(Buffer.from(JSON.stringify({ jsonrpc: '2.0', id: rpc.id, ...result })));
+    } });
+    await hub.flush();
+    mcp = await agent.waitForApproval({ pollIntervalMs: 10, timeoutMs: 2000 });
+    assert.equal(attempts, 2);
+    assert.deepEqual(calls, [['tools/list', {}], ['tools/list', {}]]);
+  } else {
+    const endpoint = createServer(async (request, reply) => {
+      if (request.headers.authorization !== 'Bearer fixture-approved') { reply.writeHead(403).end(); return; }
+      assert.equal(request.method, 'POST');
+      assert.equal(request.url, '/mcp');
+      const rpc = JSON.parse(await new Response(request).text());
+      calls.push([rpc.method, rpc.params]);
+      reply.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ ...rpc, result: resultFor(rpc) }));
+    });
+    endpoint.listen(0, '127.0.0.1');
+    await once(endpoint, 'listening');
+    t.after(() => endpoint.close());
+    const credentialFile = join(dir, 'agent-token');
+    const credential = credentialFromFile(credentialFile);
+    assert.equal(await credential(), undefined);
+    mcp = await agent.waitForApproval({ gateway: `http://127.0.0.1:${endpoint.address().port}`,
+      pollIntervalMs: 10, credential: async () => {
+        if (++attempts === 1) return 'fixture-pending';
+        await writeFile(credentialFile, 'fixture-approved\n', { mode: 0o600 });
+        return credential();
+      }, signal: AbortSignal.timeout(2000) });
+    assert.equal(attempts, 2);
+    assert.deepEqual(calls, [['tools/list', {}]]);
+  }
+  const ready = (await beats.next()).value.json();
+  assert.equal(ready.endpoints.prompt.subject, 'agents.prompt.test-agent.system.session');
   assert.deepEqual((await mcp.requestAction('app.install', 'whoami')).structuredContent,
     { action_id: 'act_fixture', state: 'awaiting_approval' });
-  assert.deepEqual(calls, [['POST', '/mcp', 'tools/list', {}], ['POST', '/mcp', 'tools/call',
-    { name: 'request_action', arguments: { type: 'app.install', app_id: 'whoami' } }]]);
+  assert.deepEqual(calls.at(-1), ['tools/call',
+    { name: 'request_action', arguments: { type: 'app.install', app_id: 'whoami' } }]);
   assert.deepEqual(await readPrompt(hub, '{broken'), [{ error: '400' }]);
   assert.deepEqual(await readPrompt(hub, '{"prompt":"hello"}'),
     [ack, { type: 'response', data: { text: 'hello ' } }, { type: 'response', data: { text: 'reply' } }]);

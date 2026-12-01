@@ -163,11 +163,11 @@ class StopService:
             results.append(target("tokens", "static", False, "Static-file agents retain their credentials"))
         return results
 
-    def reconcile_bus(self) -> bool:
+    def reconcile_bus(self, *, force_reload: bool = False) -> bool:
         fabric = self.gw.actions.handlers.get("node.join")
         if fabric is None or fabric.d.fabric.nats_accounts_file is None:
             return False
-        return fabric.write_accounts()
+        return fabric.write_accounts(force_reload=True) if force_reload else fabric.write_accounts()
 
     def start(self) -> None:
         fabric = self.gw.actions.handlers.get("node.join")
@@ -175,10 +175,11 @@ class StopService:
             return
 
         def loop() -> None:
-            previous: frozenset[str] = frozenset()
+            previous = None
             while not self._shutdown.is_set():
                 try:
-                    current = frozenset(u.principal_id for u in agent_users(self.gw.db) if self.agent_held(u.principal_id))
+                    current = tuple(u for u in agent_users(self.gw.db, self.gw.clock())
+                                    if not self.app.state.agent_stop.held(u.principal_id))
                     if current != previous:
                         self.reconcile_bus()
                         previous = current
@@ -190,40 +191,71 @@ class StopService:
     def close(self) -> None:
         self._shutdown.set()
 
-    def _bus(self, scope: dict) -> dict:
+    def _broker_cutoff(self, keys: set[str] | None, *, retry_reload: bool = False) -> tuple[bool, str]:
+        """Reconcile the broker, then verify no matching authorized connection remains."""
         fabric = self.gw.actions.handlers.get("node.join")
         path = fabric.d.fabric.nats_accounts_file if fabric is not None else None
         if path is None:
-            return target("nats", "agents", False, "No configurable hub broker was found")
-        try:
-            with httpx.Client(base_url=self.monitor_url, timeout=1, trust_env=False) as client:
+            return False, "No configurable hub broker was found"
+        unconfirmed = "The narrowed configuration has no live broker confirmation"
+        with httpx.Client(base_url=self.monitor_url, timeout=1, trust_env=False) as client:
+            try:
                 start = client.get("/varz").raise_for_status().json()["config_load_time"]
-                changed = self.reconcile_bus()
-                if any(line.startswith("no_auth_user:") for line in path.read_text().splitlines()):
-                    return target("nats", "agents", False, "The broker permits anonymous loopback sign-in")
-                stop_keys = {u.nkey for u in agent_users(self.gw.db) if self.agent_held(u.principal_id)}
+            except (httpx.HTTPError, KeyError, ValueError):
+                self.reconcile_bus()  # write the desired file even without a monitor
+                return False, unconfirmed
+            changed = self.reconcile_bus()
+            config = path.read_text()
+            if any(line.startswith("no_auth_user:") for line in config.splitlines()):
+                return False, "The broker permits anonymous loopback sign-in"
+            if keys and any(f'nkey: "{key}"' in config for key in keys):
+                return False, unconfirmed
+            if not changed and retry_reload:
+                changed = self.reconcile_bus(force_reload=True)
+            try:
                 end = time.monotonic() + 3
                 while time.monotonic() < end:
+                    load = client.get("/varz").raise_for_status().json()["config_load_time"]
                     accounts = client.get("/accountz").raise_for_status().json()["accounts"]
                     if isinstance(accounts, list) and AGENTS_ACCOUNT not in accounts:
-                        load = client.get("/varz").raise_for_status().json()["config_load_time"]
                         if not changed or load != start:
-                            return target("nats", "agents", True, "The live broker has no AGENTS account")
-                    if scope["kind"] == "started_by" and changed and stop_keys:
-                        load = client.get("/varz").raise_for_status().json()["config_load_time"]
+                            return True, "The live broker has no AGENTS account"
+                    if isinstance(accounts, list) and AGENTS_ACCOUNT in accounts and changed and load != start and keys:
                         conn = client.get("/connz", params={"acc": AGENTS_ACCOUNT, "auth": "true", "limit": 4096})
                         active = conn.raise_for_status().json()
                         rows = active.get("connections") or []
-                        if load != start and active.get("total") == len(rows) and all(
-                                r.get("authorized_user") and r["authorized_user"] not in stop_keys for r in rows):
-                            return target("nats", scope["id"], True, "The broker reloaded and the stopped key has no connection")
+                        if active.get("total") == len(rows) and all(
+                                r.get("authorized_user") and r["authorized_user"] not in keys for r in rows):
+                            return True, "The broker reloaded and the stopped key has no connection"
                     time.sleep(0.15)
-        except (httpx.HTTPError, KeyError, ValueError, OSError):
-            try:
-                self.reconcile_bus()  # write the narrowed configuration even when the monitor is down
-            except OSError:
-                log.exception("could not restrict the hub agent account")
-        return target("nats", scope["id"] or "agents", False, "The narrowed configuration has no live broker confirmation")
+            except (httpx.HTTPError, KeyError, ValueError):
+                pass
+        return False, unconfirmed
+
+    def confirm_agent_disconnect(self, keys: set[str]) -> bool:
+        return self._broker_cutoff(keys, retry_reload=True)[0]
+
+    def update_kill_switch_bus(self, on: bool) -> bool | None:
+        try:
+            if on:
+                return self._broker_cutoff(None, retry_reload=True)[0]
+            self.reconcile_bus()
+        except OSError:
+            log.exception("could not apply the agent kill switch to the broker")
+            return False
+        return None
+
+    def _bus(self, scope: dict) -> dict:
+        ident = scope["id"] or "agents"
+        keys = None
+        if scope["kind"] == "started_by":
+            keys = {u.nkey for u in agent_users(self.gw.db, self.gw.clock()) if u.principal_id == ident}
+        try:
+            confirmed, detail = self._broker_cutoff(keys)
+        except OSError:
+            log.exception("could not restrict the hub agent account")
+            confirmed, detail = False, "The narrowed configuration has no live broker confirmation"
+        return target("nats", ident, confirmed, detail)
 
     def activate(self, p: Principal, ctx, data: dict, key: str) -> dict:
         self.owner_only(p)

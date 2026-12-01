@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"regexp"
+	"sync"
 	"sync/atomic"
 	"time"
 	"unicode/utf8"
@@ -38,7 +39,10 @@ type Agent struct {
 	nc         *nats.Conn
 	config     Config
 	instanceID string
-	approved   atomic.Bool
+	approved   chan struct{}
+	approve    sync.Once
+	announced  atomic.Bool
+	serving    atomic.Bool
 }
 
 // Connect signs in with the agent's own key. The owner registers its public half with OneMind.
@@ -60,7 +64,7 @@ func Connect(config Config, options ...nats.Option) (*Agent, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Agent{nc: nc, config: config, instanceID: rand.Text()}, nil
+	return &Agent{nc: nc, config: config, instanceID: rand.Text(), approved: make(chan struct{})}, nil
 }
 
 func (a *Agent) Close() { a.nc.Close() }
@@ -76,14 +80,13 @@ func (a *Agent) status(capabilities []string, serving bool) ([]byte, error) {
 		"interval_s": HeartbeatInterval / time.Second, "protocol_version": "0.3",
 		"capabilities": capabilities,
 	}
+	endpoints := map[string]any{"status": map[string]string{"subject": a.subject("status")}}
 	if serving {
-		body["endpoints"] = map[string]any{
-			"prompt": map[string]any{"subject": a.subject("prompt"), "metadata": map[string]string{
-				"max_payload": "64KB", "attachments_ok": "false",
-			}},
-			"status": map[string]string{"subject": a.subject("status")},
-		}
+		endpoints["prompt"] = map[string]any{"subject": a.subject("prompt"), "metadata": map[string]string{
+			"max_payload": "64KB", "attachments_ok": "false",
+		}}
 	}
+	body["endpoints"] = endpoints
 	return json.Marshal(body)
 }
 
@@ -92,7 +95,11 @@ func (a *Agent) Announce(capabilities []string) error {
 	if err := a.announce(capabilities, false); err != nil {
 		return err
 	}
-	return a.nc.FlushTimeout(5 * time.Second)
+	if err := a.nc.FlushTimeout(5 * time.Second); err != nil {
+		return err
+	}
+	a.announced.Store(true)
+	return nil
 }
 
 func (a *Agent) announce(capabilities []string, serving bool) error {
@@ -109,31 +116,23 @@ func (a *Agent) announce(capabilities []string, serving bool) error {
 // Handler streams chunks by calling emit synchronously. It must honor the context and any emit error.
 type Handler func(ctx context.Context, prompt string, emit func(string) error) error
 
-// Serve answers prompts and status queries and sends heartbeats until ctx is canceled.
+// Serve advertises and answers status until ctx is canceled. Prompt handling begins after approval.
 func (a *Agent) Serve(ctx context.Context, capabilities []string, handler Handler) error {
 	if handler == nil {
 		return errors.New("agent requires a prompt handler")
 	}
+	if !a.serving.CompareAndSwap(false, true) {
+		return errors.New("this agent is already serving")
+	}
+	defer a.serving.Store(false)
 	capabilities = append([]string{}, capabilities...)
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	prompt, err := a.nc.QueueSubscribe(a.subject("prompt"), "agents", func(msg *nats.Msg) {
-		if !a.approved.Load() {
-			if msg.Reply != "" {
-				respondError(msg, "403", "Agent is awaiting OneMind approval")
-				_ = msg.Respond(nil)
-			}
-			return
-		}
-		handlePrompt(ctx, msg, handler)
-	})
-	if err != nil {
-		return err
-	}
-	defer prompt.Unsubscribe()
+
+	var active atomic.Bool
 	status, err := a.nc.QueueSubscribe(a.subject("status"), "agents", func(msg *nats.Msg) {
 		if msg.Reply != "" && len(msg.Data) == 0 {
-			data, err := a.status(capabilities, true)
+			data, err := a.status(capabilities, active.Load())
 			if err == nil && len(data) <= maxPayload {
 				_ = msg.Respond(data)
 			}
@@ -143,19 +142,37 @@ func (a *Agent) Serve(ctx context.Context, capabilities []string, handler Handle
 		return err
 	}
 	defer status.Unsubscribe()
-	if err := a.nc.FlushTimeout(5 * time.Second); err != nil {
+	if err := a.Announce(capabilities); err != nil {
 		return err
 	}
+
+	approval := a.approved
 	ticker := time.NewTicker(HeartbeatInterval)
 	defer ticker.Stop()
 	for {
-		if err := a.announce(capabilities, true); err != nil {
-			return err
-		}
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
+		case <-approval:
+			prompt, err := a.nc.QueueSubscribe(a.subject("prompt"), "agents", func(msg *nats.Msg) {
+				handlePrompt(ctx, msg, handler)
+			})
+			if err != nil {
+				return err
+			}
+			defer prompt.Unsubscribe()
+			if err := a.nc.FlushTimeout(5 * time.Second); err != nil {
+				return err
+			}
+			active.Store(true)
+			approval = nil
+			if err := a.announce(capabilities, true); err != nil {
+				return err
+			}
 		case <-ticker.C:
+			if err := a.announce(capabilities, active.Load()); err != nil {
+				return err
+			}
 		}
 	}
 }

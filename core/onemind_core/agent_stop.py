@@ -84,12 +84,16 @@ class AgentStop:
         self._lock = threading.Lock()
         self._on = bool(self.repo.state()["on"])  # read once at start: the switch survives a restart
         self.scoped_hold: Callable[[str | None], bool] = lambda _: False
+        self.update_bus: Callable[[bool], bool | None] = lambda _: None
         self._refused: dict[str, Any] = {"last": None, "suppressed": 0}
 
     # ---- state -----------------------------------------------------------------------------
     @property
     def on(self) -> bool:
-        return self._on or self.scoped_hold(None)
+        return self.held(None)
+
+    def held(self, principal_id: str | None) -> bool:
+        return self._on or self.scoped_hold(principal_id)
 
     def state(self) -> dict:
         s = self.repo.state()
@@ -111,7 +115,7 @@ class AgentStop:
             principal=principal.as_dict(), severity="warning" if on else "info",
             resource={"kind": "agents", "id": "all"}, dedupe_key="agents:kill_switch",
         )
-        return self.state()
+        return {**self.state(), "broker_cutoff_confirmed": self.update_bus(on)}
 
     # ---- enforcement -----------------------------------------------------------------------
     def _refuse(self, principal: Principal, what: dict, *, throttle: bool = True) -> ApiError:
@@ -135,7 +139,7 @@ class AgentStop:
 
     def refuse_agent_request(self, request: Any, principal: Principal) -> None:
         """context.PrincipalGuard: refuse every request from an agent while the switch is on."""
-        if is_agent(principal) and (self._on or self.scoped_hold(principal.id)):
+        if is_agent(principal) and self.held(principal.id):
             raise self._refuse(principal, {"method": request.method, "path": request.url.path})
 
     def requester(self, approval_id: str) -> dict | None:
