@@ -17,7 +17,7 @@ export async function openTokenForm(page: Page): Promise<void> {
 }
 
 /** Sign in through the real sign-in screen (v0 static token; passkeys come with CORE-SEC-2). */
-export async function signIn(page: Page, token: string): Promise<void> {
+export async function signIn(page: Page, token: string, throughWizard = false): Promise<void> {
   await page.goto('/');
   await openTokenForm(page);
   const field = page.getByLabel('Access token');
@@ -37,8 +37,34 @@ export async function signIn(page: Page, token: string): Promise<void> {
   // ui/src/shell/firstRun.ts ONBOARDING_STEPS).
   const wizard = page.getByRole('heading', { level: 2, name: 'Name your place and box' });
   await expect(nav.or(wizard)).toBeVisible();
-  if (await wizard.isVisible()) await finishFirstRun(page, token);
+  if (throughWizard) {
+    await expect(wizard).toBeVisible();
+    await completeWizard(page);
+  } else if (await wizard.isVisible()) await finishFirstRun(page, token);
   await expect(nav).toBeVisible();
+}
+
+async function completeWizard(page: Page): Promise<void> {
+  const heading = (name: string) => page.getByRole('heading', { level: 2, name, exact: true });
+  const button = (name: string) => page.getByRole('button', { name, exact: true });
+  await page.getByLabel('Place name').fill('Test home');
+  await page.getByLabel('Box name').fill(FIRST_RUN_BOX);
+  await button('Continue').click();
+  await expect(heading('Where is your place?')).toBeVisible();
+  await button('Skip').click();
+  await expect(heading('AI can ask. Only you approve.')).toBeVisible();
+  await button('Skip').click();
+  await expect(heading('Make it yours')).toBeVisible();
+  await button('Continue').click();
+  await expect(heading('Pick starter apps')).toBeVisible();
+  await button('Continue').click();
+  await expect(heading('Protect your data')).toBeVisible();
+  await page.getByRole('radio', { name: /Decide later/ }).check();
+  const skipKit = button('Skip for now');
+  if (await skipKit.isVisible()) await skipKit.click();
+  await button('Finish setup').click();
+  await expect(heading('You are all set')).toBeVisible();
+  await page.getByRole('button', { name: /Open my map|Open OneMind/ }).click();
 }
 
 /**
