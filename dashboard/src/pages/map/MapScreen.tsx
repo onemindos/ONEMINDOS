@@ -7,7 +7,7 @@
 // Base layer: none in v0. The plan is drawn from the site record itself, so no map library is loaded; an
 // offline base map (MapLibre over the installed packs, #1020/#1066) is a follow-up.
 import { useMemo, useState, type CSSProperties } from 'react';
-import { Link } from 'react-router';
+import { Link, useSearchParams } from 'react-router';
 import { type components } from '@onemind/sdk';
 import { EmptyState, FRESHNESS_GLYPH, PageHeader, StatusGlyph, type Freshness } from '@onemind/ui';
 import type { MachineRecord } from '../../api/types';
@@ -46,6 +46,12 @@ function feedWord(feed: FeedState, assets: AssetsState | undefined): string {
 }
 
 export function MapScreen() {
+  const [params] = useSearchParams();
+  const site = params.get('site') ?? undefined;
+  return <MapView key={site} initialSite={site} />;
+}
+
+function MapView({ initialSite }: { initialSite?: string }) {
   const { token, api, mock } = useSignedIn();
   const hub = useHub();
   const sdk = useGateway(token);
@@ -55,7 +61,7 @@ export function MapScreen() {
   const { values, feed, assets } = useAssetStream(sdk, !mock);
   const pro = useShell().view === 'pro';
 
-  const [siteId, setSiteId] = useState<string>();
+  const [siteId, setSiteId] = useState(initialSite);
   const [floor, setFloor] = useState<string>();
   const [hidden, setHidden] = useState<ReadonlySet<string>>(new Set());
   const [states, setStates] = useState<ReadonlySet<Freshness>>(new Set());
