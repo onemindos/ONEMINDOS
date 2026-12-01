@@ -21,8 +21,9 @@ class FilesStorageMigration(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.paths = firstboot.Paths(temp.name)
         self.legacy, self.storage = Path(self.paths.files), Path(self.paths.storage)
-        self.legacy.mkdir(parents=True)
-        self.storage.mkdir()
+        self.legacy.parent.mkdir(parents=True, mode=0o755)
+        self.legacy.mkdir(mode=0o750)
+        self.storage.mkdir(mode=0o755)
         self.live = self.storage / "files"
         self.retained = self.legacy.parent / migration.JOURNAL_NAME / "original"
         self.candidate = self.storage / migration.WORK_NAME / "files"
