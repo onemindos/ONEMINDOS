@@ -5,7 +5,7 @@ import { useSignedIn } from '../../session';
 import { useSpacesPreview } from '../spacesPreview';
 import { SpaceDisplayContext } from '../spaceDisplay';
 import { SpacesInfoContext } from '../spacesInfo';
-import { panelScreen } from './model';
+import { panelTitle } from './model';
 import { useSpaces } from './useSpaces';
 
 const Context = createContext<ReturnType<typeof useSpaces> | null>(null);
@@ -25,7 +25,7 @@ export function SpacesController({ children }: { children: ReactNode }) {
     name: space.name,
     panels: space.slots.map(slot => {
       const id = slot.tabs[slot.active_tab];
-      return id ? panelScreen(id)?.title ?? id : 'Unknown panel';
+      return id ? panelTitle(id) : 'Unknown panel';
     }),
     spaces: store.doc.spaces.map(({ id, name }) => ({ id, name })),
   } : null;

@@ -7,7 +7,7 @@ import { useGateway } from '../../lib/gateway';
 import { usePoll } from '../../lib/hooks';
 import { useSignedIn } from '../../session';
 import { routeFor, ScreenRoutes } from '../wm/ScreenRoutes';
-import { addPanel, clampSplit, editSpace, LAYOUTS, layoutSpace, MAX_SPACES, panelScreen, removePanelTab, SPLIT_MAX, SPLIT_MIN, type Layout, type Space } from './model';
+import { addPanel, clampSplit, editSpace, LAYOUTS, layoutSpace, MAX_SPACES, panelScreen, panelTitle, removePanelTab, SPLIT_MAX, SPLIT_MIN, type Layout, type Space } from './model';
 import { useSpacesController } from './SpacesController';
 import './spaces.css';
 
@@ -16,10 +16,6 @@ const paneAreas = ['a', 'b', 'c', 'd'];
 const newSpace = (name: string, place_id: string | null = null): Space => ({
   id: uuid4(), name, place_id, kind: 'panels', layout: 'one', split: 0.5, wallpaper: 'default', slots: [],
 });
-
-function panelTitle(id: string) {
-  return panelScreen(id)?.title ?? id;
-}
 
 function Panels({ space, update, pick }: { space: Space; update: (space: Space) => void; pick: (index: number) => void }) {
   const navigate = useNavigate();

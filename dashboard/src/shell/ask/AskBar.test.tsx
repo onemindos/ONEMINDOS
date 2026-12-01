@@ -1,14 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { MemoryRouter, Route, Routes, useLocation } from 'react-router';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
-import { App } from '../../App';
-import { DEMO_TOKENS } from '../../api/fixtures';
-import { MockApi } from '../../api/mock';
-import { SessionProvider } from '../../session';
 import { renderApp } from '../../test/helpers';
-import { SpacesInfoContext } from '../spacesInfo';
+import type { Space, SpacesDocument } from '../spaces/model';
 
 function shortcut() {
   // macOS can report a non-breaking space. The shortcut uses the physical key code.
@@ -87,27 +82,37 @@ it('lists real registered agents and explains discovery approval without filing 
   await waitFor(async () => expect(await getApi().actions()).toEqual(actionsBefore));
 });
 
-function TargetSpace() {
-  return <p>Selected: {new URLSearchParams(useLocation().search).get('show')}</p>;
-}
-
-it('shows the current Space and panel names and switches by the Space’s displayed name', async () => {
+it('shows the hub’s current Space and panel names and switches by the Space’s displayed name', async () => {
   const user = userEvent.setup();
-  const context = { name: 'Home', panels: ['Files', 'OneMap'], spaces: [{ id: 'lab', name: 'The Lab' }] };
-  window.sessionStorage.setItem('onemind.token', 'owner-demo');
-  render(<MemoryRouter initialEntries={['/settings/desktop']}>
-    <Routes>
-      <Route path="/spaces" element={<TargetSpace />} />
-      <Route path="*" element={<SpacesInfoContext.Provider value={context}>
-        <SessionProvider deps={{ mock: true, makeApi: token => new MockApi(token), knownPrincipal: token => DEMO_TOKENS[token] }}>
-          <App mock />
-        </SessionProvider>
-      </SpacesInfoContext.Provider>} />
-    </Routes>
-  </MemoryRouter>);
+  const home: Space = {
+    id: 'home', name: 'Home', place_id: null, kind: 'panels', layout: 'two', split: 0.5, wallpaper: 'default',
+    slots: [{ tabs: ['files'], active_tab: 0 }, { tabs: ['map'], active_tab: 0 }],
+  };
+  let doc: SpacesDocument = {
+    version: 1, active_space_id: 'home',
+    spaces: [
+      { ...home, id: 'overview', name: 'Overview', layout: 'one', slots: [] },
+      home, { ...home, id: 'lab', name: 'The Lab', layout: 'one', slots: [] },
+    ],
+  };
+  let revision = 0;
+  vi.stubGlobal('fetch', vi.fn(async (url: string, options?: RequestInit) => {
+    const path = new URL(String(url), window.location.origin).pathname;
+    if (path === '/v1/sites') return Response.json([]);
+    if (path !== '/v1/me/spaces') return Response.json({}, { status: 404 });
+    if (options?.method === 'PUT') {
+      expect(new Headers(options.headers).get('if-match')).toBe(`"${revision}"`);
+      doc = JSON.parse(String(options.body)) as SpacesDocument;
+      revision += 1;
+    }
+    return Response.json(doc, { headers: { etag: `"${revision}"` } });
+  }));
+  renderApp({ mock: false, token: 'owner-demo', route: '/settings/desktop' });
   await enablePreview(user);
+  await screen.findByRole('heading', { name: 'Home', exact: true });
   const { dialog, field } = await ask();
   expect(dialog).toHaveTextContent('Legacy sees: Home, panels Files, OneMap');
   await user.type(field, 'Go to The Lab{Enter}');
-  expect(await screen.findByText('Selected: lab')).toBeVisible();
+  expect(await screen.findByRole('heading', { name: 'The Lab' })).toBeVisible();
+  await waitFor(() => expect(doc.active_space_id).toBe('lab'));
 });

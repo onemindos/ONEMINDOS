@@ -3,6 +3,7 @@ import type { components } from '@onemind/sdk';
 import { SCREENS } from '../../screens/registry';
 
 export const panelScreen = (id: string) => SCREENS.find(screen => screen.id === id);
+export const panelTitle = (id: string) => id === 'map' ? 'OneMap' : panelScreen(id)?.title ?? id;
 
 export type SpacesDocument = components['schemas']['SpacesDocument'];
 export type Space = components['schemas']['Space'];

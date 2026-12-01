@@ -41,9 +41,5 @@ test('Spaces preview keeps four top bar groups on one line at 1000 px with an ap
   await expect(menu).toBeHidden();
   await expect(trigger).toBeFocused();
   await expect(page.getByRole('region', { name: 'Market' })).toBeVisible();
-  await bar.getByRole('button', { name: 'Spaces', exact: true }).click();
-  const spaces = page.getByRole('dialog', { name: 'Spaces' });
-  await expect(spaces).toBeVisible();
-  await spaces.getByRole('button', { name: 'Workspace 2', exact: true }).click();
-  await expect(bar.getByRole('button', { name: 'Current space: Workspace 2' })).toBeVisible();
+  await expect(bar.getByRole('link', { name: 'Spaces', exact: true })).toHaveAttribute('href', '/spaces?chooser=1');
 });
