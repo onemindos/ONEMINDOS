@@ -19,11 +19,15 @@ func TestNearbyOfferWaitsForTheRecipient(t *testing.T) {
 	if result.code != 0 || !strings.Contains(result.out, "recipient can review") {
 		t.Fatalf("nearby offer: %+v", result)
 	}
+	result = run(t, "", false, "nearby", "offer", "recipient", "shared", "/handbook.txt")
+	if result.code != 0 {
+		t.Fatalf("nearby re-offer: %+v", result)
+	}
 	sent := gateway.sent(http.MethodPost, path)
-	if len(sent) != 1 || sent[0].body["action"] != "offer" || sent[0].body["to"] != "recipient" {
+	if len(sent) != 2 || sent[0].body["action"] != "offer" || sent[0].body["to"] != "recipient" {
 		t.Fatalf("nearby offer: %+v", sent)
 	}
-	if keys := gateway.header(http.MethodPost, path, "Idempotency-Key"); len(keys) != 1 || keys[0] == "" {
+	if keys := gateway.header(http.MethodPost, path, "Idempotency-Key"); len(keys) != 2 || keys[0] == "" || keys[1] == "" || keys[0] == keys[1] {
 		t.Fatalf("nearby offer keys: %v", keys)
 	}
 	gateway.neverApproved(t)

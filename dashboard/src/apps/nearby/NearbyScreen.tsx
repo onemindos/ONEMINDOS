@@ -49,7 +49,7 @@ export function NearbyScreen() {
         }}>
           <label>Recipient <select name="to" className="om-input" required>
             <option value="">Choose a recipient</option>
-            {people.map(person => <option key={person.id} value={person.id}>{person.same_account ? 'Another device on my account' : person.name}</option>)}
+            {people.map(person => <option key={person.id} value={person.id}>{person.same_account ? 'Another sign-in on my account' : person.name}</option>)}
           </select></label>
           <label>Files space <select name="root" className="om-input">
             {me && <option value={`home:${me}`}>Home</option>}
@@ -61,7 +61,7 @@ export function NearbyScreen() {
         </form>
       </Card>
       <Card title="File offers">
-        {offers.length === 0 && <p>No file offers for this device.</p>}
+        {offers.length === 0 && <p>No file offers for this sign-in.</p>}
         {offers.map(offer => <div className="dash-row" key={offer.id}>
           <p>{offer.name} · {offer.incoming ? 'From' : 'To'} {offer.peer} · {offer.size.toLocaleString()} bytes</p>
           {offer.state === 'offered' ? offer.incoming ? <>

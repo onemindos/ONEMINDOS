@@ -45,7 +45,7 @@ func nearbyCommand(a *App) *cobra.Command {
 		Args: cobra.ExactArgs(3),
 		RunE: func(_ *cobra.Command, args []string) error {
 			to, root, path := args[0], args[1], args[2]
-			v, err := a.gwDoKeyed(http.MethodPost, "/v1/nearby-share", idemKey("cli-nearby-", to, root, path),
+			v, err := a.gwDoKeyed(http.MethodPost, "/v1/nearby-share", freshKey(),
 				map[string]any{"action": "offer", "to": to, "root": root, "path": path})
 			if err != nil {
 				return err

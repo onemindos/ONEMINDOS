@@ -64,7 +64,7 @@ export function NearbyApp() {
       <H2>Offer a file</H2>
       <P>Choose a file already in Files. Offers expire after 10 minutes.</P>
       {data.people.map(person => <Button key={person.id}
-        label={person.same_account ? 'Another device on my account' : person.name}
+        label={person.same_account ? 'Another sign-in on my account' : person.name}
         variant={recipient === person.id ? 'primary' : 'secondary'} onPress={() => setRecipient(person.id)} />)}
       <Button variant="secondary" label={space === 'home' ? 'Files Home · Switch to Shared' : 'Shared · Switch to Files Home'}
         onPress={() => setSpace(space === 'home' ? 'shared' : 'home')} />
@@ -78,7 +78,7 @@ export function NearbyApp() {
     <H2>File offers</H2>
     {error && <Notice text={error} tone="warn" />}
     <Button label="Refresh file offers" variant="secondary" disabled={busy} onPress={refresh} />
-    {!data.offers.length && <P muted>No file offers for this device.</P>}
+    {!data.offers.length && <P muted>No file offers for this sign-in.</P>}
     {data.offers.map(offer => <Card key={offer.id}>
       <P>{offer.name}</P>
       <P muted>{offer.incoming ? 'From' : 'To'} {offer.peer} · {offer.size.toLocaleString()} bytes</P>

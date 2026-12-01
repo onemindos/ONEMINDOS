@@ -15,12 +15,13 @@ it('claims the signed-in recipient’s file only after they tap Accept and save'
     id: 'offer-a', name: 'Handbook.pdf', size: 99, peer: 'Neighbour', incoming: true,
     state: 'offered', expires_at: '2026-11-11T22:10:00Z', saved_path: null,
   } satisfies components['schemas']['NearbyOffer'];
-  const view = { people: [], offers: [offer], max_file_bytes: 67108864 };
+  const view = { people: [{ id: 'recipient', name: 'Me', same_account: true }], offers: [offer], max_file_bytes: 67108864 };
   const call = jest.fn().mockResolvedValueOnce(view)
     .mockResolvedValueOnce({ ...view, offers: [{ ...offer, state: 'accepted', saved_path: '/Handbook.pdf' }] });
   jest.mocked(sdkOf).mockReturnValue({ call } as unknown as OneMind);
   await render(<NearbyApp />);
   expect(await screen.findByText('Handbook.pdf')).toBeOnTheScreen();
+  expect(screen.getByRole('button', { name: 'Another sign-in on my account' })).toBeOnTheScreen();
   expect(call).toHaveBeenCalledTimes(1);
   await fireEvent.press(screen.getByRole('button', { name: 'Accept and save' }));
   expect(await screen.findByText('In Files Home at /Handbook.pdf')).toBeOnTheScreen();
