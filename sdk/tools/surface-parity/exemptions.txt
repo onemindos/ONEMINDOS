@@ -477,3 +477,9 @@ indirect cli agents.inputs.set agents.go `agents inputs set` sends PUT through c
 indirect cli backups.runs.request backup.go `backup run` sends POST through backupRequest, gwDoKeyed(http.MethodPost)
 indirect cli backups.verify backup.go `backup verify` sends POST through backupRequest, gwDoKeyed(http.MethodPost)
 indirect cli restores.request backup.go `restore` sends POST through backupRequest, gwDoKeyed(http.MethodPost)
+
+# ---- Lane E (Legacy, #778) ---------------------------------------------------------------
+group legacy-runtime-clients issue=#778 The E1 gateway endpoints serve authenticated clients. Lane A owns the Legacy shell and Overview; Lane E5 connects those screens. The turn returns an interactive NDJSON stream and does not use the existing JSON-only CLI action client.
+dashboard legacy.briefing legacy-runtime-clients
+dashboard legacy.turn legacy-runtime-clients
+cli legacy.turn legacy-runtime-clients

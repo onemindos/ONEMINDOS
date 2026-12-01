@@ -1,0 +1,225 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Authenticated Legacy chat, conversation records and the Overview briefing."""
+
+import asyncio
+import json
+from contextlib import aclosing
+from typing import Annotated, Literal, TypedDict
+from uuid import UUID
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+from fastapi import Depends, FastAPI, Request
+from fastapi.responses import StreamingResponse
+from pydantic import ConfigDict, Field, StringConstraints, TypeAdapter
+
+from ..auth import Principal
+from ..builtin_apps.records import CreateRecordRequest, RecordInput, RecordUpdate, UpdateRecordRequest
+from ..context import Gateway
+from ..errors import ApiError, error_responses
+from ..identity import ctx_of
+from ..identity.scopes import register_route_scope, within
+from ..jsonbody import JsonBody
+from ..legacy.bus import LegacyBus
+from ..legacy.context import Context, safe_context
+from ..legacy.model import LegacySettings, ModelError, Ollama
+from ..legacy.runtime import LEGACY, Runtime
+from .builtin_apps import IdempotencyKey
+
+ORDER = 349
+TURNS = "/v1/legacy/turns"
+BRIEFING = "/v1/legacy/briefing"
+register_route_scope("POST", TURNS, ("builtin-records:write",))
+register_route_scope("GET,HEAD", BRIEFING, ("builtin-records:read",))
+
+
+class Turn(JsonBody):
+    model_config = ConfigDict(extra="forbid")
+
+    prompt: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=3000)]
+    conversation_id: UUID | None = None
+    intent: Literal["chat", "attention", "overnight", "place"] = "chat"
+    place_id: Annotated[str, Field(min_length=1, max_length=128)] | None = None
+    timezone: Annotated[str, Field(min_length=1, max_length=64)] = "UTC"
+    allow_action_request: bool = False
+
+
+class Briefing(JsonBody):
+    text: str
+
+
+class SavedTurn(TypedDict):
+    key: str
+    input: dict
+    answer: str
+    sources: list[str]
+    approvals: list[dict]
+
+
+SAVED_TURNS = TypeAdapter(list[SavedTurn])
+
+
+def user_timezone(name: str) -> ZoneInfo:
+    try:
+        return ZoneInfo(name)
+    except (ValueError, ZoneInfoNotFoundError):
+        raise ApiError(422, "conflict", "Choose a valid IANA timezone") from None
+
+
+def register(app: FastAPI, gw: Gateway) -> None:
+    cfg = gw.settings.section(LegacySettings)
+    bus = LegacyBus(gw.bus)
+    runtime = Runtime(app, gw, Ollama(cfg))
+    app.state.legacy = runtime
+    if cfg.model:
+        gw.on_startup(bus.start)
+        gw.on_shutdown(bus.stop)
+    records = app.state.builtin_apps.records
+    active = set()
+
+    def author(request, p):
+        if p.kind != "person" or p.role == "guest":
+            raise gw.actions._deny(p, "open Legacy chat")
+        app.state.agent_stop.refuse_agent_request(request, LEGACY)
+        return app.state.builtin_apps.entry("legacy", request, p)
+
+    @app.get(BRIEFING, tags=["legacy"], operation_id="legacy.briefing", response_model=Briefing,
+             responses=error_responses(401, 403, 404, 409, 422),
+             openapi_extra={"security": [{"bearer": ["builtin-records:read"]}]})
+    async def briefing(request: Request, p: Principal = Depends(gw.principal),
+                       timezone: Annotated[str, Field(min_length=1, max_length=64)] = "UTC"):
+        zone = user_timezone(timezone)
+        author(request, p)
+        context = Context(app, gw, request, p)
+        async with context.http:
+            data = await context.attention()
+        hour = gw.clock().astimezone(zone).hour
+        day = "morning" if hour < 12 else "afternoon" if hour < 18 else "evening"
+        identity = ctx_of(request)
+        name = identity.user.display_name if identity and identity.user else None
+        greeting = f"Good {day}" + (f", {name}" if name else "")
+        parts = []
+        for label in ("alert", "approval"):
+            rows = data[label + "s"]
+            parts.append(f"{label.capitalize()}s unavailable" if rows is None else
+                         f"{len(rows)} {label}" + ("" if len(rows) == 1 else "s"))
+        return Briefing(text=f"{greeting}. {' · '.join(parts)}.")
+
+    @app.post(TURNS, tags=["legacy"], operation_id="legacy.turn", response_class=StreamingResponse,
+              responses={200: {"content": {"application/x-ndjson": {"schema": {"type": "string"}}}},
+                         **error_responses(401, 403, 404, 409, 422, 503)},
+              openapi_extra={"security": [{"bearer": ["builtin-records:write"]}]})
+    async def turn(body: Turn, key: IdempotencyKey, request: Request, p: Principal = Depends(gw.principal)):
+        entry = author(request, p)
+        if not cfg.model:
+            raise ApiError(503, "unavailable", "Legacy needs an on-box model")
+        if body.intent == "place" and not body.place_id:
+            raise ApiError(422, "conflict", "Choose a place for this summary")
+        zone = user_timezone(body.timezone)
+        identity = ctx_of(request)
+        if identity is not None and not within("builtin-records:read", identity.scopes):
+            raise gw.actions._deny(p, "use Legacy conversation records")
+        allow = (body.allow_action_request and p.is_owner
+                 and (identity is None or within("actions:request", identity.scopes)))
+        create_key = f"legacy:{key}"
+        record_id = body.conversation_id or records.create_id(entry, p, create_key)
+        current = None
+        try:
+            current = await asyncio.to_thread(records.current, entry, record_id, p)
+        except ApiError as error:
+            if body.conversation_id is not None or error.status != 404:
+                raise
+        finally:
+            gw.audit.append("legacy.read", p.as_dict(), None, {"source": "conversation", "record_id": str(record_id)})
+        turns = []
+        if current is not None:
+            if current.author != p.id or current.place_id != body.place_id or "legacy-chat" not in current.tags:
+                raise ApiError(404, "not_found", "Legacy conversation is unavailable")
+            try:
+                turns = SAVED_TURNS.validate_python(json.loads(current.body)["turns"])
+            except (ValueError, TypeError, KeyError):
+                raise ApiError(409, "conflict", "Conversation cannot be continued") from None
+        intent = body.intent
+        if intent == "chat":
+            wording = body.prompt.casefold().strip(" ?.!'’")
+            if wording in {"what needs me", "what needs my attention", "what needs attention"}:
+                intent = "attention"
+            elif wording in {"what happened overnight", "what happened last night"}:
+                intent = "overnight"
+        input_ = body.model_dump(mode="json", exclude={"conversation_id"})
+        replay = next((item for item in turns if item["key"] == key), None)
+        if replay and replay["input"] != input_:
+            raise ApiError(409, "conflict", "Idempotency-Key belongs to another Legacy turn")
+        if not replay and len(turns) >= 5:
+            raise ApiError(409, "conflict", "Start another Legacy conversation")
+        if record_id in active:
+            raise ApiError(409, "conflict", "A Legacy turn is still running for this conversation")
+
+        async def generate():
+            if replay:
+                yield {"type": "sources", "sources": replay["sources"]}
+                for proposal in replay["approvals"]:
+                    yield proposal
+                yield {"type": "text", "text": replay["answer"]}
+                yield {"type": "done", "conversation_id": str(record_id)}
+                return
+            context = Context(app, gw, request, p)
+            async with context.http:
+                data = {}
+                if intent == "attention":
+                    data = await context.attention()
+                elif intent == "overnight":
+                    data = await context.overnight(zone)
+                elif body.place_id:
+                    data = await context.place(body.place_id)
+                    if data is None:
+                        raise ApiError(404, "not_found", "Place is unavailable")
+            yield {"type": "sources", "sources": context.sources}
+            messages = []
+            for item in turns:
+                messages += [{"role": "user", "content": item["input"]["prompt"]},
+                             {"role": "assistant", "content": item["answer"]}]
+            messages.append({"role": "user", "content": body.prompt})
+            chunks, approval_refs = [], []
+            async for event in runtime.stream(request, p, messages, safe_context(data), allow):
+                if event["type"] == "text":
+                    chunks.append(event["text"])
+                elif event["type"] == "approval":
+                    approval_refs.append(event)
+                yield event
+            turns.append({"key": key, "input": input_, "answer": "".join(chunks),
+                          "sources": context.sources, "approvals": approval_refs})
+            record = RecordInput(kind="conversation", title=current.title if current else "Legacy conversation",
+                                 body=json.dumps({"turns": turns}, ensure_ascii=False), place_id=body.place_id,
+                                 tags=["legacy-chat"])
+            if current:
+                change = UpdateRecordRequest(change="update", record_id=record_id,
+                                             record=RecordUpdate(**record.model_dump(), version=current.version))
+            else:
+                change = CreateRecordRequest(change="create", record=record)
+            await asyncio.to_thread(records.change, entry, p, change, create_key)
+            yield {"type": "done", "conversation_id": str(record_id)}
+
+        async def events():
+            try:
+                async for event in generate():
+                    yield event
+            except ApiError as exc:
+                yield {"type": "error", "error": exc.error, "message": exc.message}
+            except (ModelError, TimeoutError, ValueError):
+                yield {"type": "error", "error": "legacy_unavailable", "message": "Legacy could not finish this turn"}
+
+        async def response():
+            if record_id in active:
+                yield b'{"type":"error","error":"conflict","message":"A Legacy turn is still running"}\n'
+                return
+            active.add(record_id)
+            try:
+                async with aclosing(bus.turn(events())) as stream:
+                    async for event in stream:
+                        yield (json.dumps(event, ensure_ascii=False) + "\n").encode()
+            except ModelError:
+                yield b'{"type":"error","error":"legacy_unavailable","message":"Legacy bus unavailable"}\n'
+            finally:
+                active.discard(record_id)
+
+        return StreamingResponse(response(), media_type="application/x-ndjson", headers={"Cache-Control": "no-store"})
