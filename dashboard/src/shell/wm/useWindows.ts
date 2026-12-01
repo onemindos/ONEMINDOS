@@ -8,6 +8,7 @@ import { useSignedIn } from '../../session';
 import { useShell } from '../Shell';
 import { showsNav } from '../roles';
 import { routeFor } from './ScreenRoutes';
+import { isSpaceWindowPath, type SpaceWindow } from '../spaces/model';
 import { close, LIMIT, minimise, onWorkspace, open, restore, save, sendTo, top, validWorkspace, type Rect, type Windows } from './store';
 import { isLayout, tile, type Layout } from './tiling';
 
@@ -72,6 +73,24 @@ export function useWindows() {
       storage?.setItem('shell.windows', save(next.filter(w => allowed(w.path))));
     } catch { /* Private or full storage still permits this visit. */ }
   }, [allowed, person, storage]);
+
+  function captureSpaceWindows(): SpaceWindow[] {
+    return onWorkspace(latest.current, wsRef.current).flatMap(({ path, rect, minimised, maximised }) => {
+      const route = path.split(/[?#]/)[0]!;
+      return isSpaceWindowPath(route) && allowed(route) ? [{ path: route, rect, minimised, maximised }] : [];
+    });
+  }
+
+  const restoreSpaceWindows = useCallback((saved: SpaceWindow[]) => {
+    if (role === undefined || !person) return false;
+    const ws = wsRef.current;
+    const incoming = restore(JSON.stringify(saved.map(item => ({ ...item, ws }))), allowed);
+    const visible = narrow ? incoming.slice(-1) : incoming;
+    const elsewhere = latest.current.filter(item => item.ws !== ws && !visible.some(next => next.id === item.id));
+    pendingRestore.current = undefined;
+    update([...elsewhere, ...visible].slice(-LIMIT));
+    return true;
+  }, [allowed, narrow, person, role, update]);
 
   useLayoutEffect(() => {
     if (role === undefined || !person) {
@@ -173,5 +192,5 @@ export function useWindows() {
     navigate(live[(at + step + live.length) % live.length]!.path);
   }
   const active = atDesktop ? undefined : top(windows, workspace)?.id;
-  return { windows, narrow, update, dismiss, active, workspace, switchWorkspace, sendWindow, tiling, setTiling, toggleTiling, tiles, cycle };
+  return { windows, narrow, update, dismiss, active, workspace, switchWorkspace, sendWindow, tiling, setTiling, toggleTiling, tiles, cycle, captureSpaceWindows, restoreSpaceWindows };
 }

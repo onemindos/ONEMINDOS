@@ -31,7 +31,7 @@ it('treats repeated and unknown Space links as no-ops', () => {
   expect(selectSpace(changed, 'work')).toBe(changed);
 });
 
-it('saves a Space on the hub, restores it on reload, and converts a panel and window in both directions', async () => {
+it('saves a Space and its named layouts on the hub and restores panels and floating windows', async () => {
   let revision = 0;
   let doc: SpacesDocument = { version: 1, active_space_id: 'work', spaces: [overview, space] };
   const requests: string[] = [];
@@ -70,10 +70,41 @@ it('saves a Space on the hub, restores it on reload, and converts a panel and wi
   await waitFor(() => expect(doc.spaces[1]).toMatchObject({ name: 'Workshop', layout: 'two', slots: [{ tabs: ['approvals'] }] }));
   expect(requests[0]).toBe('"0"');
   first.unmount();
-  await mount();
+  const second = await mount();
   expect(await screen.findByRole('heading', { name: 'Workshop' })).toBeVisible();
   await user.click(screen.getByRole('button', { name: 'Pop out Approvals' }));
   const win = within(await screen.findByRole('region', { name: 'Approvals' }));
   await user.click(win.getByRole('button', { name: 'Make panel' }));
   expect(await screen.findByRole('region', { name: 'Panel 1' })).toBeVisible();
+
+  const saveLayout = async (name: string) => {
+    await user.click(screen.getByRole('button', { name: 'Save current as layout' }));
+    const dialog = within(screen.getByRole('dialog', { name: 'Save current as layout' }));
+    await user.type(dialog.getByRole('textbox', { name: 'Layout name' }), name);
+    await user.click(dialog.getByRole('button', { name: 'Save layout' }));
+  };
+  await saveLayout('Monitor');
+  await user.click(screen.getByRole('button', { name: 'Pop out Approvals' }));
+  await user.click(within(await screen.findByRole('region', { name: 'Approvals' })).getByRole('button', { name: 'Minimise Approvals' }));
+  await saveLayout('Incident');
+  await waitFor(() => expect(doc.spaces[1]?.saved_layouts).toMatchObject([
+    { name: 'Monitor', slots: [{ tabs: ['approvals'] }], windows: [] },
+    { name: 'Incident', slots: [], windows: [{ path: '/approvals', minimised: true }] },
+  ]));
+  const layouts = doc.spaces[1]!.saved_layouts!;
+  const picker = screen.getByRole('combobox', { name: 'Saved layout' });
+  await user.selectOptions(picker, layouts[0]!.id);
+  expect(await screen.findByRole('region', { name: 'Panel 1' })).toBeVisible();
+  expect(document.querySelector('[data-window-id=approvals]')).toBeNull();
+  await user.click(screen.getByRole('button', { name: 'Close Approvals in panel 1' }));
+  await user.click(screen.getByRole('button', { name: 'Reset to saved' }));
+  expect(screen.getByRole('region', { name: 'Panel 1' })).toBeVisible();
+  await user.keyboard('{Control>}{Alt>}2{/Alt}{/Control}');
+  await waitFor(() => expect(doc.spaces[1]?.active_layout_id).toBe(layouts[1]!.id));
+  expect(screen.queryByRole('region', { name: 'Panel 1' })).toBeNull();
+  expect(document.querySelector('[data-window-id=approvals]')).toHaveAttribute('hidden');
+  second.unmount();
+  await mount();
+  await waitFor(() => expect(screen.getByRole('combobox', { name: 'Saved layout' })).toHaveValue(layouts[1]!.id));
+  expect(document.querySelector('[data-window-id=approvals]')).toHaveAttribute('hidden');
 });

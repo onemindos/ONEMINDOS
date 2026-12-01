@@ -9,6 +9,7 @@ import { useSignedIn } from '../../session';
 import { routeFor, ScreenRoutes } from '../wm/ScreenRoutes';
 import { addPanel, clampSplit, editSpace, LAYOUTS, layoutSpace, MAX_SPACES, panelScreen, removePanelTab, selectSpace, SPLIT_MAX, SPLIT_MIN, type Layout, type Space } from './model';
 import { useSpacesController } from './SpacesController';
+import { SavedLayouts, type LayoutWindows } from './SavedLayouts';
 import './spaces.css';
 
 type Site = components['schemas']['GeoSite'];
@@ -105,7 +106,7 @@ function Customize({ space, sites, open, close, update, duplicate, remove }: {
   </Dialog>;
 }
 
-export function SpacesWorkspace({ nav }: { nav: NavItem[] }) {
+export function SpacesWorkspace({ nav, captureWindows, restoreWindows }: { nav: NavItem[] } & LayoutWindows) {
   const { token, mock } = useSignedIn();
   const client = useGateway(token);
   const store = useSpacesController();
@@ -199,6 +200,7 @@ export function SpacesWorkspace({ nav }: { nav: NavItem[] }) {
     <header className="spaces-toolbar">
       <Button variant="secondary" size="sm" onClick={() => setMenu(true)}>Spaces</Button>
       {overview && routeFor('/overview') ? <strong>{space.name}</strong> : <h1>{overview ? 'This is your OneMind' : space.name}</h1>}
+      {!overview && <SavedLayouts key={space.id} space={space} change={change} captureWindows={captureWindows} restoreWindows={restoreWindows} />}
       <span>{sites.data?.find(site => site.id === space.place_id)?.name ?? (space.place_id ? 'Unknown place' : 'All places')}</span>
       <span className="spaces-save-status" role="status">{store.error ? 'Changes not saved' : store.pending ? 'Saving…' : 'Saved on hub'}</span>
       {!overview && space.kind === 'panels' && <Button variant="secondary" size="sm" onClick={() => setPicker(-1)}>+ Panel</Button>}

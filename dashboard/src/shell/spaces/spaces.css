@@ -10,6 +10,8 @@
 }
 .spaces-toolbar h1 { margin: 0; font-size: var(--om-font-size-lg); }
 .spaces-toolbar > span { font-size: var(--om-font-size-sm); }
+.spaces-layout-controls { display: flex; align-items: center; flex-wrap: wrap; gap: var(--om-space-2); }
+.spaces-layout-controls select { max-width: min(16rem, 60vw); }
 .spaces-save-status { margin-inline-start: auto; color: var(--om-color-text-muted); }
 .spaces-panels {
   position: relative; display: grid; gap: var(--om-space-2); margin: var(--om-space-2);

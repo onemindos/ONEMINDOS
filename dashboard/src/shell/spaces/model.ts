@@ -7,10 +7,13 @@ export const panelScreen = (id: string) => SCREENS.find(screen => screen.id === 
 export type SpacesDocument = components['schemas']['SpacesDocument'];
 export type Space = components['schemas']['Space'];
 export type SpaceSlot = components['schemas']['SpaceSlot'];
+export type SavedSpaceLayout = components['schemas']['SavedSpaceLayout'];
+export type SpaceWindow = components['schemas']['SpaceWindow'];
 export type Layout = Space['layout'];
 
 export const MAX_SPACES = 10;
 export const MAX_TABS = 12;
+export const MAX_SAVED_LAYOUTS = 9;
 export const LAYOUTS: Record<Layout, { label: string; size: number; areas: string }> = {
   one: { label: 'One', size: 1, areas: '"a"' },
   two: { label: 'Two', size: 2, areas: '"a b"' },
@@ -22,6 +25,12 @@ const BY_SIZE: Layout[] = ['one', 'one', 'two', 'main-two', 'grid'];
 export const SPLIT_MIN = 0.25;
 export const SPLIT_MAX = 0.78;
 export const clampSplit = (value: number) => Math.min(SPLIT_MAX, Math.max(SPLIT_MIN, Math.round(value * 1000) / 1000));
+
+export function isSpaceWindowPath(path: string): boolean {
+  return path.length <= 512 && !/\s/.test(path) && /^\/[\w.~-]+(?:\/[\w.~-]+)*\/?$/.test(path)
+    && !path.split('/').some(segment => segment === '.' || segment === '..')
+    && !/^\/(?:api|actions?|auth|healthz|openapi\.json|v\d+)(?:\/|$)/i.test(path);
+}
 
 export function layoutSpace(space: Space, layout: Layout): Space | undefined {
   const size = LAYOUTS[layout].size;
@@ -65,4 +74,9 @@ export function editSpace(doc: SpacesDocument, space: Space): SpacesDocument {
 export function selectSpace(doc: SpacesDocument, id: string): SpacesDocument {
   return doc.active_space_id === id || !doc.spaces.some(space => space.id === id)
     ? doc : { ...doc, active_space_id: id };
+}
+
+export function applySavedLayout(space: Space, saved: SavedSpaceLayout): Space {
+  const { kind, layout, split, wallpaper, slots, display_id } = saved;
+  return { ...space, kind, layout, split, wallpaper, slots, display_id, active_layout_id: saved.id };
 }
