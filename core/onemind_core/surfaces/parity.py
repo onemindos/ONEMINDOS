@@ -103,6 +103,10 @@ def problems(keys: Iterable[str], tool_routes: dict[str, str]) -> list[str]:
 
 HUMAN_ONLY: dict[str, str] = {
     "GET /v1/builtin-apps": DOOR,
+    "GET /v1/mail/accounts": PERSON,
+    "GET /v1/mail/requests/{action_id}": OVERSIGHT,
+    "POST /v1/mail/requests": PERSON,
+    "POST /v1/mail/sync": PERSON,
     "GET /v1/builtin-apps/{app_id}/records/{record_id}/history": PERSON,
     "GET /v1/builtin-apps/{app_id}/record-requests/{action_id}": OVERSIGHT,
     "POST /v1/builtin-apps/{app_id}/records": WRITE,

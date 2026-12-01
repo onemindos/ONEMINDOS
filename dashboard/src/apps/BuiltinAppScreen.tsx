@@ -16,6 +16,7 @@ type Client = ReturnType<typeof useBuiltinClient>;
 
 export interface BuiltinRecordPresentation {
   label?: string;
+  readOnly?: boolean;
   titleLabel?: string;
   List?: ComponentType<{ app: BuiltinApp }>;
   Body?: ComponentType<{ record: BuiltinRecord }>;
@@ -34,7 +35,7 @@ export function BuiltinAppScreen({ app, recordId, presentation = {} }: ScreenPro
   const { account, principal } = useSignedIn();
   const who = account ?? principal;
   const [draft, setDraft] = useState(false);
-  const canCreate = who?.kind === 'person' && who.role !== 'guest';
+  const canCreate = !presentation.readOnly && who?.kind === 'person' && who.role !== 'guest';
   if (app.state !== 'records') return <>
     <PageHeader title={app.name} />
     <EmptyState icon="apps" title={`${app.name} is unavailable on this hub`}>
@@ -120,7 +121,7 @@ function RecordDetails({ app, client, id, presentation }: {
   return <>
     <Link to={app.route}>All {label}s</Link>
     <Load res={res} what={label}>{(record) => {
-      const canEdit = person?.kind === 'person' && person.role !== 'guest' && person.id === record.author;
+      const canEdit = !presentation.readOnly && person?.kind === 'person' && person.role !== 'guest' && person.id === record.author;
       return editing
         ? <RecordEditor app={app} client={client} record={record} presentation={presentation} onCancel={() => { setEditing(false); void res.reload(); }}
           onSave={() => { setEditing(false); void res.reload(); }} />

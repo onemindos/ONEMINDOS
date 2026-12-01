@@ -33,6 +33,8 @@ class BuiltinAppEntry(BaseModel):
 
 
 def load_registry(schema_root: Path | None, directory: Path = HERE) -> dict[str, BuiltinAppEntry]:
+    from .records import managed_records, record_events
+
     schema = schema_root / SCHEMA if schema_root and (schema_root / SCHEMA).is_file() else HERE.parents[2] / "sdk" / "schema" / SCHEMA
     validator = Draft202012Validator(json.loads(schema.read_text(encoding="utf-8")))
     apps = {}
@@ -42,9 +44,10 @@ def load_registry(schema_root: Path | None, directory: Path = HERE) -> dict[str,
         app_id = path.parent.name
         if doc["id"] != app_id:
             raise ValueError(f"built-in id {doc['id']!r} does not match its directory")
-        records = doc["state"] == "records"
-        if records:
-            doc["mcp_tools"] = [f"{verb}_{app_id}_records" for verb in ("list", "get", "request")]
-            doc["nats_subjects"] = [f"onemind.event.{app_id}.{verb}" for verb in ("created", "updated", "deleted")]
-        apps[app_id] = BuiltinAppEntry(**({"mcp_tools": [], "nats_subjects": []} | doc))
+        entry = BuiltinAppEntry(**({"mcp_tools": [], "nats_subjects": []} | doc))
+        if entry.state == "records":
+            verbs = ("list", "get") if managed_records(entry) else ("list", "get", "request")
+            entry.mcp_tools = [f"{verb}_{app_id}_records" for verb in verbs]
+            entry.nats_subjects = [f"onemind.event.{app_id}.{verb}" for verb in record_events(entry)]
+        apps[app_id] = entry
     return apps

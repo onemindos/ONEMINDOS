@@ -15,6 +15,9 @@ const NOTE_ID = '00000000-0000-4000-8000-000000000001';
 const NOTES = {
   id: 'notes', name: 'Notes', state: 'records', route: '/apps/notes', kinds: ['note'], roles: ['owner', 'adult'],
 } as BuiltinApp;
+const MAIL = {
+  id: 'mail', name: 'Mail', state: 'records', route: '/apps/mail', kinds: ['message'], roles: ['owner'],
+} as BuiltinApp;
 const CAMERAS = {
   id: 'cameras', name: 'Cameras', state: 'unavailable', route: '/apps/cameras', description: 'Install Frigate from Market.',
 } as BuiltinApp;
@@ -32,7 +35,7 @@ function mount(route: string, handle: (url: URL, init?: RequestInit) => Response
   window.sessionStorage.setItem('onemind.token', 'owner-demo');
   const fetch = vi.fn(async (input: string, init?: RequestInit) => {
     const url = new URL(input);
-    return url.pathname === '/v1/builtin-apps' ? json([NOTES, CAMERAS]) : handle(url, init);
+    return url.pathname === '/v1/builtin-apps' ? json([NOTES, CAMERAS, MAIL]) : handle(url, init);
   });
   vi.stubGlobal('fetch', fetch);
   render(<MemoryRouter initialEntries={[route]}>
@@ -107,4 +110,19 @@ it('opens an indexed record, follows its history cursor and files deletion for a
   const post = fetch.mock.calls.find(([, init]) => init?.method === 'POST')?.[1];
   expect(JSON.parse(String(post?.body))).toEqual({ change: 'delete', record_id: NOTE_ID, version: 2 });
   expect(fetch.mock.calls.some(([, init]) => init?.method === 'DELETE')).toBe(false);
+});
+
+it('shows private mail setup and keeps Inbox records read-only', async () => {
+  const fetch = mount('/apps/mail', (url) => {
+    if (url.pathname === '/v1/mail/accounts') return json([]);
+    if (url.pathname === '/v1/builtin-apps/mail/records') {
+      return json([{ ...NOTE, kind: 'message', title: 'Garden correspondence' }]);
+    }
+    return json({}, 404);
+  });
+  expect(await screen.findByText(/Mail is not set up yet/)).toBeInTheDocument();
+  expect(screen.getByLabelText('IMAP host (TLS on port 993)')).toBeRequired();
+  expect(await screen.findByRole('link', { name: 'Garden correspondence' })).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'New message' })).toBeNull();
+  expect(fetch.mock.calls.every(([, init]) => init?.method === 'GET')).toBe(true);
 });

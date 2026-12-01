@@ -99,6 +99,18 @@ def _extension(app_id: str):
         return None
 
 
+def managed_records(app: BuiltinAppEntry) -> bool:
+    return getattr(_extension(app.id), "READ_ONLY", False)
+
+
+def record_events(app: BuiltinAppEntry) -> tuple[str, ...]:
+    return getattr(_extension(app.id), "EVENTS", ("created", "updated", "deleted"))
+
+
+def private_records(app: BuiltinAppEntry) -> bool:
+    return getattr(_extension(app.id), "PRIVATE", False)
+
+
 def validate_record(app: BuiltinAppEntry, record: RecordInput) -> None:
     if record.kind not in app.kinds:
         raise ApiError(422, "conflict", "record kind is not in this app's manifest")
@@ -111,12 +123,12 @@ def searchable_body(app_id: str, body: str) -> str:
     return formatter(body) if formatter else body
 
 
-def atomic_write(path: Path, content: str) -> None:
+def atomic_write(path: Path, content: str | bytes) -> None:
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-    with NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete=False) as tmp:
+    with NamedTemporaryFile(mode="wb", dir=path.parent, delete=False) as tmp:
         pending = Path(tmp.name)
         try:
-            tmp.write(content)
+            tmp.write(content.encode() if isinstance(content, str) else content)
             tmp.flush()
             os.fsync(tmp.fileno())
             os.replace(pending, path)

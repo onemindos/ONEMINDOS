@@ -462,6 +462,84 @@
         "title": "AccessPerson",
         "type": "object"
       },
+      "AccountPublic": {
+        "properties": {
+          "address": {
+            "maxLength": 254,
+            "minLength": 1,
+            "title": "Address",
+            "type": "string"
+          },
+          "imap_host": {
+            "maxLength": 253,
+            "pattern": "(?i)^[a-z0-9-]+(?:\\.[a-z0-9-]+)*$",
+            "title": "Imap Host",
+            "type": "string"
+          },
+          "smtp_host": {
+            "maxLength": 253,
+            "pattern": "(?i)^[a-z0-9-]+(?:\\.[a-z0-9-]+)*$",
+            "title": "Smtp Host",
+            "type": "string"
+          }
+        },
+        "required": [
+          "address",
+          "imap_host",
+          "smtp_host"
+        ],
+        "title": "AccountPublic",
+        "type": "object"
+      },
+      "AccountRef": {
+        "properties": {
+          "account_id": {
+            "format": "uuid",
+            "title": "Account Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "account_id"
+        ],
+        "title": "AccountRef",
+        "type": "object"
+      },
+      "AccountSummary": {
+        "properties": {
+          "account_id": {
+            "format": "uuid",
+            "title": "Account Id",
+            "type": "string"
+          },
+          "address": {
+            "maxLength": 254,
+            "minLength": 1,
+            "title": "Address",
+            "type": "string"
+          },
+          "imap_host": {
+            "maxLength": 253,
+            "pattern": "(?i)^[a-z0-9-]+(?:\\.[a-z0-9-]+)*$",
+            "title": "Imap Host",
+            "type": "string"
+          },
+          "smtp_host": {
+            "maxLength": 253,
+            "pattern": "(?i)^[a-z0-9-]+(?:\\.[a-z0-9-]+)*$",
+            "title": "Smtp Host",
+            "type": "string"
+          }
+        },
+        "required": [
+          "address",
+          "imap_host",
+          "smtp_host",
+          "account_id"
+        ],
+        "title": "AccountSummary",
+        "type": "object"
+      },
       "Action": {
         "additionalProperties": true,
         "description": "One action of the ledger (contract §3). §12.4 adds optional fields; ignore what you do not know.",
@@ -11360,6 +11438,83 @@
         "title": "MachineUploadResult",
         "type": "object"
       },
+      "MailPreview": {
+        "properties": {
+          "account": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AccountPublic"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "change": {
+            "enum": [
+              "setup",
+              "send",
+              "share"
+            ],
+            "title": "Change",
+            "type": "string"
+          },
+          "message": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SendRequest"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "share": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ShareRequest"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          }
+        },
+        "required": [
+          "change"
+        ],
+        "title": "MailPreview",
+        "type": "object"
+      },
+      "MailSync": {
+        "properties": {
+          "imported": {
+            "title": "Imported",
+            "type": "integer"
+          },
+          "skipped_large": {
+            "title": "Skipped Large",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "imported",
+          "skipped_large"
+        ],
+        "title": "MailSync",
+        "type": "object"
+      },
       "Me": {
         "properties": {
           "capabilities": {
@@ -17647,6 +17802,47 @@
         "title": "SendIn",
         "type": "object"
       },
+      "SendRequest": {
+        "properties": {
+          "account_id": {
+            "format": "uuid",
+            "title": "Account Id",
+            "type": "string"
+          },
+          "body": {
+            "maxLength": 16000,
+            "minLength": 1,
+            "title": "Body",
+            "type": "string"
+          },
+          "change": {
+            "const": "send",
+            "title": "Change",
+            "type": "string"
+          },
+          "subject": {
+            "maxLength": 200,
+            "pattern": "^[^\\x00-\\x1f\\x7f]*$",
+            "title": "Subject",
+            "type": "string"
+          },
+          "to": {
+            "maxLength": 254,
+            "minLength": 1,
+            "title": "To",
+            "type": "string"
+          }
+        },
+        "required": [
+          "account_id",
+          "change",
+          "to",
+          "subject",
+          "body"
+        ],
+        "title": "SendRequest",
+        "type": "object"
+      },
       "SeriesPoint": {
         "properties": {
           "at": {
@@ -18247,6 +18443,28 @@
         "title": "SetupKit",
         "type": "object"
       },
+      "SetupRequest": {
+        "properties": {
+          "account": {
+            "$ref": "#/components/schemas/AccountPublic"
+          },
+          "change": {
+            "const": "setup",
+            "title": "Change",
+            "type": "string"
+          },
+          "sealed": {
+            "$ref": "#/components/schemas/SealedInput"
+          }
+        },
+        "required": [
+          "change",
+          "account",
+          "sealed"
+        ],
+        "title": "SetupRequest",
+        "type": "object"
+      },
       "SetupStatus": {
         "properties": {
           "screen": {
@@ -18486,6 +18704,44 @@
           "photo"
         ],
         "title": "SharePhotoItem",
+        "type": "object"
+      },
+      "ShareRequest": {
+        "properties": {
+          "agent_id": {
+            "maxLength": 100,
+            "pattern": "^agent:[a-zA-Z0-9_-]+$",
+            "title": "Agent Id",
+            "type": "string"
+          },
+          "allow": {
+            "title": "Allow",
+            "type": "boolean"
+          },
+          "change": {
+            "const": "share",
+            "title": "Change",
+            "type": "string"
+          },
+          "record_id": {
+            "format": "uuid",
+            "title": "Record Id",
+            "type": "string"
+          },
+          "version": {
+            "minimum": 1.0,
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "change",
+          "record_id",
+          "version",
+          "agent_id",
+          "allow"
+        ],
+        "title": "ShareRequest",
         "type": "object"
       },
       "ShareTarget": {
@@ -44734,6 +44990,468 @@
         "summary": "Machines Upload",
         "tags": [
           "machines"
+        ]
+      }
+    },
+    "/v1/mail/accounts": {
+      "get": {
+        "operationId": "mail.accounts",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/AccountSummary"
+                  },
+                  "title": "Response Mail.Accounts",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "No such resource (not_found)"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "stale_precondition, expired, conflict or policy_refused"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request failed validation (conflict, with the bad fields in message)"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "unavailable: a feature is switched off or the service behind it cannot be used right now (see `reason` and Retry-After)"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "builtin-records:read"
+            ]
+          }
+        ],
+        "summary": "Accounts",
+        "tags": [
+          "mail"
+        ]
+      }
+    },
+    "/v1/mail/requests": {
+      "post": {
+        "operationId": "mail.request",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "maxLength": 200,
+              "minLength": 1,
+              "title": "Idempotency-Key",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "discriminator": {
+                  "mapping": {
+                    "send": "#/components/schemas/SendRequest",
+                    "setup": "#/components/schemas/SetupRequest",
+                    "share": "#/components/schemas/ShareRequest"
+                  },
+                  "propertyName": "change"
+                },
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/SetupRequest"
+                  },
+                  {
+                    "$ref": "#/components/schemas/SendRequest"
+                  },
+                  {
+                    "$ref": "#/components/schemas/ShareRequest"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Action"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Action"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "No such resource (not_found)"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "stale_precondition, expired, conflict or policy_refused"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request body over its limit (payload_too_large)"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request failed validation (conflict, with the bad fields in message)"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "unavailable: a feature is switched off or the service behind it cannot be used right now (see `reason` and Retry-After)"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "actions:request"
+            ]
+          }
+        ],
+        "summary": "Request Change",
+        "tags": [
+          "mail"
+        ]
+      }
+    },
+    "/v1/mail/requests/{action_id}": {
+      "get": {
+        "operationId": "mail.preview",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "action_id",
+            "required": true,
+            "schema": {
+              "title": "Action Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MailPreview"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "No such resource (not_found)"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "stale_precondition, expired, conflict or policy_refused"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request failed validation (conflict, with the bad fields in message)"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "unavailable: a feature is switched off or the service behind it cannot be used right now (see `reason` and Retry-After)"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "actions:approve"
+            ]
+          }
+        ],
+        "summary": "Preview",
+        "tags": [
+          "mail"
+        ]
+      }
+    },
+    "/v1/mail/sync": {
+      "post": {
+        "operationId": "mail.sync",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "maxLength": 200,
+              "minLength": 1,
+              "title": "Idempotency-Key",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AccountRef"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MailSync"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "No such resource (not_found)"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "stale_precondition, expired, conflict or policy_refused"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request body over its limit (payload_too_large)"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request failed validation (conflict, with the bad fields in message)"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "unavailable: a feature is switched off or the service behind it cannot be used right now (see `reason` and Retry-After)"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "actions:request"
+            ]
+          }
+        ],
+        "summary": "Sync",
+        "tags": [
+          "mail"
         ]
       }
     },
