@@ -37,6 +37,7 @@ import { trackBarHeight } from './trackBarHeight';
 import { useSpacesPreview } from './spacesPreview';
 import { SpacesController, useSpacesController } from './spaces/SpacesController';
 import { addPanel, editSpace } from './spaces/model';
+import { AskBar } from './ask/AskBar';
 
 const SpacesWorkspace = lazy(() => import('./spaces/SpacesWorkspace').then(module => ({ default: module.SpacesWorkspace })));
 
@@ -89,6 +90,8 @@ export interface DesktopShellProps {
   displayName?: string;
   demo?: boolean;
   onSearch: () => void;
+  askOpen?: boolean;
+  onAskClose?: () => void;
   onConsoleView: () => void;
   onSignOut: () => void;
   onLock?: () => void;
@@ -366,6 +369,7 @@ function DesktopShellContent(props: DesktopShellProps) {
 
       {launchpad && <Launchpad nav={nav} apps={apps} machines={machines} commands={commands} onRun={onRunCommand} onClose={() => setLaunchpad(false)} onShortcuts={() => { setLaunchpad(false); setSheet(true); }} />}
       <ShortcutSheet open={sheet} onClose={() => setSheet(false)} />
+      {props.askOpen && props.onAskClose && <AskBar onClose={props.onAskClose} />}
     </div>
   );
 }

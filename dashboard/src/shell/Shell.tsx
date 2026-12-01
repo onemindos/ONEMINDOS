@@ -36,7 +36,9 @@ import { useKeymap } from './keys/useKeymap';
 import { DesktopShell, type DockApp } from './DesktopShell';
 import { fleetCounts } from './StatusStrip';
 import { useLayoutMode, type LayoutMode } from './layoutMode';
-import { SpacesPreviewProvider } from './spacesPreview';
+import { SpacesPreviewProvider, useSpacesPreview } from './spacesPreview';
+import { overlayOpen } from './overlay';
+import { routeFor } from './wm/ScreenRoutes';
 import { QuickSettings } from './quick/QuickSettings';
 import { effectiveView, useViewChoice } from './quick/viewPref';
 import { brand } from '../brand.generated';
@@ -49,6 +51,7 @@ import { useDisplayName } from '../data/homeMe';
 import { useIdleLock, useIdleLockPreference } from './lock/state';
 
 interface ShellApi {
+  nav: NavItem[];
   openPalette: () => void;
   /** Request an app action from anywhere, with the toasts; resolves to the action id. */
   requestApp: ReturnType<typeof useAppRequest>['requestApp'];
@@ -81,6 +84,8 @@ function ShellContent({ children }: { children: ReactNode }) {
   const location = useLocation();
   const { requestApp, reviewDialog } = useAppRequest();
   const [paletteOpen, setPaletteOpen] = useState(false);
+  const [askOpen, setAskOpen] = useState(false);
+  const { enabled: previewEnabled } = useSpacesPreview();
   const [tipQuery, setTipQuery] = useState('');
   const tipResults: PaletteCommand[] = useTipSearch(paletteOpen ? tipQuery : '').map(tip => ({
     ...tip, id: `tip:${tip.id}`, group: 'Tips', icon: 'info',
@@ -95,7 +100,18 @@ function ShellContent({ children }: { children: ReactNode }) {
   // The run bar (final design 09) is the person's Appearance choice, off by default.
   const runBar = useOptionalCustomize()?.prefs.commandBar === true;
 
-  useKeymap({ palette: () => setPaletteOpen(true) });
+  const spacesPreview = previewEnabled && layout === 'desktop';
+  useEffect(() => {
+    if (!spacesPreview && routeFor(location.pathname)?.screen.previewOnly) navigate('/', { replace: true });
+  }, [location.pathname, navigate, spacesPreview]);
+
+  useKeymap({
+    palette: () => setPaletteOpen(true),
+    ask: () => {
+      if (!spacesPreview || overlayOpen()) return false;
+      setAskOpen(true);
+    },
+  });
 
   // A real gateway session does not carry the role, so ask GET /v1/me once. If that fails the
   // view falls back to Simple (fail closed): the Pro screens are offered only to a known role.
@@ -122,6 +138,10 @@ function ShellContent({ children }: { children: ReactNode }) {
   const go = (link: string) => {
     const to = toRoute(link);
     if (!to) return false;
+    if (to === '/ask' && spacesPreview) {
+      setAskOpen(true);
+      return true;
+    }
     recordVisit(to);
     navigate(to);
     return true;
@@ -252,7 +272,7 @@ function ShellContent({ children }: { children: ReactNode }) {
       </Button>
     </>
   );
-  const api: ShellApi = { openPalette: () => setPaletteOpen(true), requestApp, view, role, layout };
+  const api: ShellApi = { openPalette: () => setPaletteOpen(true), requestApp, view, role, layout, nav };
 
   // Apps pinned on Home go in the dock (Home hides its own dock on the desktop).
   const pinnedIds = layout === 'desktop' ? (homeLayoutStore().load(person)?.pinned ?? []) : [];
@@ -293,6 +313,8 @@ function ShellContent({ children }: { children: ReactNode }) {
             displayName={displayName}
             demo={mock}
             onSearch={() => setPaletteOpen(true)}
+            askOpen={spacesPreview && askOpen}
+            onAskClose={() => setAskOpen(false)}
             onConsoleView={() => setLayout('console')}
             onSignOut={signOut}
             onLock={canLock ? lockNow : undefined}
