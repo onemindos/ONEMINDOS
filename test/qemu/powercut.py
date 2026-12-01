@@ -229,6 +229,9 @@ def f35(vm, token):
     expected = hashlib.sha256(payload).hexdigest()
     encoded = base64.b64encode(payload).decode()
     length = 32 * 1024 * 1024
+    # Upload-Length is the whole file. The gateway's default request guard
+    # limits each PATCH to 256 KiB, so cut inside a supported 128 KiB chunk.
+    chunk_size = 128 * 1024
     api = f"curl -sS --connect-timeout 5 -H 'Authorization: Bearer {token}'"
     tus = "-H 'Tus-Resumable: 1.0.0'"
     patch = f"{api} -f {tus} -X PATCH -H 'Upload-Offset: 0' -H 'Content-Type: application/offset+octet-stream'"
@@ -255,19 +258,24 @@ def f35(vm, token):
         return
 
     rc, in_flight = vm.run(
-        f"upload=$({create(filename, length)}) && truncate -s {length} /run/f35-upload && "
+        f"upload=$({create(filename, length)}) && truncate -s {chunk_size} /run/f35-upload && "
         f"test -f /data/onemind/files/.system/uploads/\"$upload.part\" && "
-        f"{{ {patch} --limit-rate 1M --data-binary @/run/f35-upload "
+        f"{{ {patch} --limit-rate 8k --data-binary @/run/f35-upload "
         f"{fb.GW}/v1/files/uploads/\"$upload\" </dev/null >/run/f35-patch.log 2>&1 & sender=$!; "
         f"for i in $(seq 1 100); do "
+        "if ! kill -0 \"$sender\" 2>/dev/null; then wait \"$sender\"; echo F35_PATCH_EXIT=$?; "
+        "grep '^curl: ' /run/f35-patch.log; break; fi; "
         f"bytes=$(stat -c %s /data/onemind/files/.system/uploads/\"$upload.part\" 2>/dev/null) || break; "
-        f"if [ \"$bytes\" -gt 0 ] && [ \"$bytes\" -lt {length} ] && kill -0 \"$sender\" 2>/dev/null; then "
+        f"if [ \"$bytes\" -gt 0 ] && [ \"$bytes\" -lt {chunk_size} ] && kill -0 \"$sender\" 2>/dev/null; then "
         "echo F35_BYTES=\"$bytes\"; break; fi; sleep 0.1; done; }",
         120,
     )
     measured = re.search(r"^F35_BYTES=([1-9][0-9]*)\s*$", in_flight, re.M)
-    if rc != 0 or measured is None or int(measured[1]) >= length:
-        record("F35", False, "no verified mid-PATCH window")
+    if rc != 0 or measured is None or int(measured[1]) >= chunk_size:
+        sender_exit = re.search(r"^F35_PATCH_EXIT=(\d+)\s*$", in_flight, re.M)
+        curl_errors = re.findall(r"^curl: \((\d+)\)", in_flight, re.M)
+        record("F35", False, f"no verified mid-PATCH window (exit={rc}, "
+               f"sender={sender_exit[1] if sender_exit else 'unknown'}, curl={curl_errors})")
         return
 
     vm.kill()
@@ -291,7 +299,7 @@ def f35(vm, token):
         "control_hash_unchanged": f"F35_CONTROL={expected}" in after,
     }
     record("F35", rc == 0 and all(checks.values()),
-           f"partial_bytes={measured[1]} announced_bytes={length} gate={gate} "
+           f"partial_bytes={measured[1]} patch_bytes={chunk_size} announced_bytes={length} gate={gate} "
            + " ".join(f"{key}={value}" for key, value in checks.items()))
 
 
