@@ -34,6 +34,7 @@ export { dockSplit } from './dock';
 import { formatDate } from '../i18n';
 import './desktop.css';
 import { trackBarHeight } from './trackBarHeight';
+import { AskBar } from './ask/AskBar';
 
 export interface DockApp {
   id: string;
@@ -84,6 +85,8 @@ export interface DesktopShellProps {
   displayName?: string;
   demo?: boolean;
   onSearch: () => void;
+  askOpen?: boolean;
+  onAskClose?: () => void;
   onConsoleView: () => void;
   onSignOut: () => void;
   onLock?: () => void;
@@ -346,6 +349,7 @@ export function DesktopShell(props: DesktopShellProps) {
 
       {launchpad && <Launchpad nav={nav} apps={apps} machines={machines} commands={commands} onRun={onRunCommand} onClose={() => setLaunchpad(false)} onShortcuts={() => { setLaunchpad(false); setSheet(true); }} />}
       <ShortcutSheet open={sheet} onClose={() => setSheet(false)} />
+      {props.askOpen && props.onAskClose && <AskBar onClose={props.onAskClose} />}
     </div>
   );
 }
