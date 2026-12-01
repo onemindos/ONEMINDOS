@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { Card, PageHeader } from '@onemind/ui';
 import { useSpacesPreview } from '../shell/spacesPreview';
+import { SpacesHubSettings } from './SpacesHubSettings';
 
 export function SettingsDesktop() {
   const { enabled, setEnabled } = useSpacesPreview();
@@ -13,5 +14,6 @@ export function SettingsDesktop() {
       </label>
       <p className="om-hint" id="spaces-preview-hint">Try the Spaces desktop in this browser.</p>
     </Card>
+    {enabled && <SpacesHubSettings />}
   </div>;
 }

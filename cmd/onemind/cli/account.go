@@ -305,6 +305,7 @@ func accountCommands(a *App) []*cobra.Command {
 	recover.Flags().StringVar(&replacementFile, "kit", "", "new file for the replacement recovery code")
 	root.AddCommand(recover)
 	root.AddCommand(a.accountSecurityCommands(&secretsStdin)...)
+	root.AddCommand(accountSpacesCmd(a))
 	return []*cobra.Command{root}
 }
 

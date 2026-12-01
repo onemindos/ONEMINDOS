@@ -1,0 +1,97 @@
+# SPDX-License-Identifier: Apache-2.0
+import json
+from concurrent.futures import ThreadPoolExecutor
+
+import pytest
+from fastapi.testclient import TestClient
+
+from conftest import ADULT, AGENT, OWNER
+from onemind_core.app import create_app
+from onemind_core.spaces import SpacesStore
+
+PATH = "/v1/me/spaces"
+
+
+def save(client, headers, document, etag):
+    return client.put(PATH, headers={**headers, "If-Match": etag}, json=document)
+
+
+def test_defaults_saved_per_person_and_reload(client, settings, clock):
+    first = client.get(PATH, headers=ADULT)
+    assert first.status_code == 200
+    assert first.headers["cache-control"] == "no-store"
+    doc = first.json()
+    assert [space["id"] for space in doc["spaces"]] == ["overview", "home", "work", "system", "health", "apps"]
+    assert doc["active_space_id"] == "overview"
+    assert doc["updated_at"] is None
+
+    doc["active_space_id"] = "work"
+    doc["spaces"][2]["name"] = "Personal workspace"
+    doc["spaces"][2]["slots"][0]["active_tab"] = 1
+    saved = save(client, ADULT, doc, first.headers["etag"])
+    assert saved.status_code == 200, saved.text
+    assert saved.headers["etag"] != first.headers["etag"]
+    assert saved.json()["updated_at"]
+    with TestClient(create_app(settings, clock=clock)) as restarted:
+        restored = restarted.get(PATH, headers=ADULT)
+        assert restored.json() == saved.json()
+        assert restored.headers["etag"] == saved.headers["etag"]
+        assert restarted.get(PATH, headers=OWNER).json()["active_space_id"] == "overview"
+    event = next(json.loads(line) for line in settings.audit_path.read_text().splitlines() if "spaces.updated" in line)
+    assert event["data"] == {"revision": 1}
+
+
+def test_person_auth_and_strong_precondition(client):
+    first = client.get(PATH, headers=ADULT)
+    doc, revision = first.json(), first.headers["etag"]
+    assert client.get(PATH).status_code == 401
+    assert client.get(PATH, headers=AGENT).status_code == 403
+    assert save(client, AGENT, doc, revision).status_code == 403
+
+    missing = client.put(PATH, headers=ADULT, json=doc)
+    assert (missing.status_code, missing.json()["reason"]) == (428, "precondition_required")
+    for match in ("*", f"W/{revision}", '"wrong"'):
+        assert save(client, ADULT, doc, match).status_code == 412
+
+    # Identical contents are still a new revision. An ambiguous retry must not write twice.
+    assert save(client, ADULT, doc, revision).status_code == 200
+    assert save(client, ADULT, doc, revision).status_code == 412
+
+
+@pytest.mark.parametrize("bad", [
+    {"active_space_id": "missing"},
+    {"version": 2},
+    {"person_id": "someone-else"},
+    {"spaces": []},
+])
+def test_document_validation(client, bad):
+    first = client.get(PATH, headers=OWNER)
+    assert save(client, OWNER, {**first.json(), **bad}, first.headers["etag"]).status_code == 422
+
+
+@pytest.mark.parametrize("bad", [
+    {"name": "\n"},
+    {"split": 0.99},
+    {"wallpaper": "https://example.org/image"},
+    {"slots": [{"tabs": ["files"], "active_tab": 1}]},
+    {"slots": [{"tabs": ["https://example.org"], "active_tab": 0}]},
+    {"slots": [{"tabs": ["files"], "active_tab": 0}] * 2},
+])
+def test_space_layout_validation(client, bad):
+    first = client.get(PATH, headers=OWNER)
+    doc = first.json()
+    doc["spaces"][2].update(bad)
+    assert save(client, OWNER, doc, first.headers["etag"]).status_code == 422
+
+
+def test_one_writer_wins_the_database_revision(client, clock):
+    store = SpacesStore(client.app.state.gateway.db)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        for revision in (0, 1):
+            current, observed = store.get("space-test-person")
+            assert observed == revision
+            outcomes = list(pool.map(lambda space: store.save(
+                "space-test-person", current.model_copy(update={"active_space_id": space}), clock(), observed
+            ), ("home", "system")))
+            assert sum(outcome is not None for outcome in outcomes) == 1
+            assert store.get("space-test-person") == (next(outcome for outcome in outcomes if outcome is not None), revision + 1)
