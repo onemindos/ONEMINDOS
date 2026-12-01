@@ -10,6 +10,7 @@ import asyncio
 import base64
 import contextlib
 import logging
+from collections.abc import Callable
 
 from nats.aio.client import Client
 
@@ -19,6 +20,7 @@ from .nodes import NodeRegistry
 log = logging.getLogger("onemind.bus")
 
 HEARTBEAT_SUBJECT = "onemind.node.*.status"
+AGENT_SIGNALS = ("agents.hb.>", "agents.status.>")
 RETRY_S = 5.0
 
 
@@ -41,6 +43,7 @@ class NatsBus:
         self.url = url
         self.nkey_seed = nkey_seed  # path of the gateway's NATS seed file, or None
         self.registry = registry
+        self.agent_observer: Callable[[str, bytes, str], None] | None = None
         self.nc = None
         self._loop: asyncio.AbstractEventLoop | None = None
         self._task: asyncio.Task | None = None
@@ -61,6 +64,10 @@ class NatsBus:
     async def _on_msg(self, msg) -> None:
         self.registry.ingest(msg.subject, msg.data)
 
+    async def _on_agent(self, msg) -> None:
+        if self.agent_observer is not None:
+            self.agent_observer(msg.subject, msg.data, msg.reply)
+
     async def _run(self) -> None:
         while not self._stop.is_set():
             try:
@@ -76,6 +83,9 @@ class NatsBus:
                     name="onemind-gateway",
                 )
                 await nc.subscribe(HEARTBEAT_SUBJECT, cb=self._on_msg)
+                if self.agent_observer is not None:
+                    for subject in AGENT_SIGNALS:
+                        await nc.subscribe(subject, cb=self._on_agent, pending_msgs_limit=128, pending_bytes_limit=1024 * 1024)
                 self.nc = nc
                 log.info("connected to NATS")
                 await self._stop.wait()

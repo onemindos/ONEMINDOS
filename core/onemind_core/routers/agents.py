@@ -12,9 +12,10 @@ from __future__ import annotations
 
 from typing import Literal
 
-from fastapi import Depends, FastAPI, Request
+from fastapi import Depends, FastAPI, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from ..agent_discovery import JOIN_ACTION, AgentDiscovery, AgentDiscoveryView, Connection
 from ..agent_principals import MAX_BUDGET_PER_DAY, AgentPrincipals
 from ..agents_nats import AgentNatsKeys
 from ..agent_stop import AgentStop
@@ -24,6 +25,7 @@ from ..context import Gateway
 from ..errors import ApiError, error_responses
 from ..identity import ctx_of
 from ..identity.scopes import register_route_scope
+from ..identity.settings import IdentitySettings
 from ..jsonbody import JsonBody
 from ..taint_store import INPUT_KINDS, MAX_ACCEPT, NAME_RE, AgentInputs, TaintStore
 
@@ -159,6 +161,22 @@ def register(app: FastAPI, gw: Gateway) -> None:
              responses={200: {"model": list[AgentView]}, **error_responses(401, 403)})
     def list_agents(p: Principal = Depends(principal)):
         return svc.list(p)
+
+    discovery = AgentDiscovery(gw.db, gw.clock, enforce_role_scopes=gw.settings.section(IdentitySettings).enforce_role_scopes)
+    app.state.agent_discovery = discovery
+    gw.bus.agent_observer = discovery.ingest
+    gw.actions.register_type(JOIN_ACTION, discovery.action())
+
+    @app.get("/v1/agents/discovered", operation_id="agents.discovered", tags=TAGS,
+             response_model=AgentDiscoveryView, responses=error_responses(401, 403),
+             openapi_extra={"security": [{"bearer": ["users:admin"]}]})
+    def discovered_agents(response: Response, p: Principal = Depends(principal)):
+        """Recent broker signals from registered agent keys, and the scopes of active API grants."""
+        if not p.is_owner:
+            raise gw.actions._deny(p, "read agent discovery")
+        response.headers["Cache-Control"] = "no-store"
+        connection: Connection = "live" if gw.bus.connected else "disconnected" if gw.bus.url else "off"
+        return discovery.view(connection)
 
     @app.get("/v1/agents/{name}", operation_id="agents.get", tags=TAGS,
              responses={200: {"model": AgentView}, **error_responses(401, 403, 422)})

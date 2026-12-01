@@ -994,6 +994,32 @@
         "title": "AgentCancelled",
         "type": "object"
       },
+      "AgentDiscoveryView": {
+        "properties": {
+          "agents": {
+            "items": {
+              "$ref": "#/components/schemas/AgentObservation"
+            },
+            "title": "Agents",
+            "type": "array"
+          },
+          "connection": {
+            "enum": [
+              "off",
+              "disconnected",
+              "live"
+            ],
+            "title": "Connection",
+            "type": "string"
+          }
+        },
+        "required": [
+          "connection",
+          "agents"
+        ],
+        "title": "AgentDiscoveryView",
+        "type": "object"
+      },
       "AgentInputsBody": {
         "additionalProperties": false,
         "properties": {
@@ -1179,6 +1205,67 @@
           "tools"
         ],
         "title": "AgentNatsKey",
+        "type": "object"
+      },
+      "AgentObservation": {
+        "properties": {
+          "credential_issued": {
+            "title": "Credential Issued",
+            "type": "boolean"
+          },
+          "first_seen": {
+            "format": "date-time",
+            "title": "First Seen",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "last_seen": {
+            "format": "date-time",
+            "title": "Last Seen",
+            "type": "string"
+          },
+          "registration": {
+            "title": "Registration",
+            "type": "string"
+          },
+          "scopes": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Scopes",
+            "type": "array"
+          },
+          "signal": {
+            "enum": [
+              "heartbeat",
+              "status"
+            ],
+            "title": "Signal",
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "asks_to_join",
+              "joined"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "first_seen",
+          "last_seen",
+          "signal",
+          "state",
+          "scopes",
+          "registration",
+          "credential_issued"
+        ],
+        "title": "AgentObservation",
         "type": "object"
       },
       "AgentView": {
@@ -7454,6 +7541,7 @@
           },
           "type": {
             "enum": [
+              "agent.join",
               "app.disable",
               "app.enable",
               "authenticator.allowlist.add",
@@ -24723,6 +24811,55 @@
           }
         },
         "summary": "List Agents",
+        "tags": [
+          "agents"
+        ]
+      }
+    },
+    "/v1/agents/discovered": {
+      "get": {
+        "description": "Recent broker signals from registered agent keys, and the scopes of active API grants.",
+        "operationId": "agents.discovered",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentDiscoveryView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "users:admin"
+            ]
+          }
+        ],
+        "summary": "Discovered Agents",
         "tags": [
           "agents"
         ]
