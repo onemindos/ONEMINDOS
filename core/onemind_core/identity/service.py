@@ -1666,11 +1666,16 @@ class IdentityService:
 
     # ---- per-app sharing ---------------------------------------------------------------------------
     DEFAULT_ROLES = ("owner", "adult")
+    builtin_roles: dict[str, list[str]] | None = None
+
+    def _known_app(self, app_id: str) -> bool:
+        return app_id in (self.builtin_roles or {}) or app_id in self.gw.catalog.load()
 
     def _access(self, app_id: str) -> dict:
         row = self.repo.get(AppAccessRow, app_id)
         if row is None:
-            return {"app_id": app_id, "roles": list(self.DEFAULT_ROLES), "people": [], "auth": "onemind"}
+            return {"app_id": app_id, "roles": list((self.builtin_roles or {}).get(app_id, self.DEFAULT_ROLES)),
+                    "people": [], "auth": "onemind"}
         return {"app_id": app_id, "roles": list(row.roles), "people": list(row.people), "auth": row.auth}
 
     def _people(self, ids: list[str]) -> list[dict]:
@@ -1686,7 +1691,7 @@ class IdentityService:
         return self._access(app_id)["roles"]
 
     def get_access(self, p: Principal, app_id: str) -> dict:
-        if app_id not in self.gw.catalog.load():
+        if not self._known_app(app_id):
             raise ApiError(404, "not_found", f"no app {app_id!r}")
         a = self._access(app_id)
         if p.is_owner:
@@ -1699,7 +1704,7 @@ class IdentityService:
                    auth: str | None) -> dict:
         self._owner_only(p, "change app access")
         asked = {"roles": list(roles), "people": list(people), "auth": auth}  # what a step-up binds (design 3.11)
-        if app_id not in self.gw.catalog.load():
+        if not self._known_app(app_id):
             raise ApiError(404, "not_found", f"no app {app_id!r}")
         roles = sorted({self._role(r) for r in roles} | {"owner"}, key=PERSON_ROLES.index)
         people = sorted(set(people))
@@ -1707,6 +1712,8 @@ class IdentityService:
             if self.user(uid) is None:
                 raise ApiError(422, "conflict", f"no user {uid!r}")
         auth = auth or "onemind"
+        if auth == "app" and app_id in (self.builtin_roles or {}):
+            raise ApiError(422, "conflict", "built-in apps use OneMind sign-in")
         if auth not in ("onemind", "app"):
             raise ApiError(422, "conflict", 'auth must be "onemind" or "app"')
         before = self._access(app_id)

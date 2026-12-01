@@ -2,7 +2,7 @@
 // Approvals, redesigned: a queue on the left, the selected request on the right with the
 // effects card the gateway computed for it (DASHBOARD §3.2 plan card, APP-B3). The UI renders
 // the plan; it never decides what a request does.
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { formatAgo, formatIn, secondsSince } from '../lib/time';
 import { PageHeader } from '../components/AppShell';
 import { ACTION_STATE, ApprovalCard, actionTitle, principalName, requesterPill, type ActionSummary, type ApprovalCardProps } from '../components/ApprovalCard';
@@ -107,6 +107,8 @@ export interface ApprovalsBoardProps {
    * as loading.
    */
   planNote?: string | ((action: ActionSummary) => string);
+  /** Private proposal details for the currently selected request. */
+  requestDetails?: (action: ActionSummary) => ReactNode;
   /** The line under the card; defaults to the passkey wording. Plain words only. */
   approveHint?: string;
   /** Spec ids and section numbers for developers; shown only inside the card's collapsed Technical details. */
@@ -115,7 +117,7 @@ export interface ApprovalsBoardProps {
   calls?: string[];
 }
 
-export function ApprovalsBoard({ actions, plans, decided = [], now, canDecide, onApprove, onDeny, onRetry, initialId, planNote, approveHint, technicalNote, calls }: ApprovalsBoardProps) {
+export function ApprovalsBoard({ actions, plans, decided = [], now, canDecide, onApprove, onDeny, onRetry, initialId, planNote, requestDetails, approveHint, technicalNote, calls }: ApprovalsBoardProps) {
   const [from, setFrom] = useState<From>('all');
   const [sel, setSel] = useState<string | undefined>(initialId);
   return (
@@ -139,6 +141,7 @@ export function ApprovalsBoard({ actions, plans, decided = [], now, canDecide, o
           list.forEach((a) => counts[fromOf(a)]++);
           const shown = list.filter((a) => from === 'all' || fromOf(a) === from);
           const current = shown.find((a) => a.id === sel) ?? shown[0];
+          const details = current && requestDetails?.(current);
           const note = typeof planNote === 'function' ? current && planNote(current) : planNote;
           return (
             <>
@@ -195,7 +198,8 @@ export function ApprovalsBoard({ actions, plans, decided = [], now, canDecide, o
                         technical={technicalNote}
                         extra={
                           <>
-                            {(!current.impact || plans[current.id]) && (
+                            {details}
+                            {((!current.impact && !details) || plans[current.id]) && (
                               !plans[current.id] && note
                                 ? <p className="om-note om-tone-info">{note}</p>
                                 : <EffectsCard plan={plans[current.id] ?? { status: 'loading' }} now={now} />

@@ -21,6 +21,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
 from ..auth import Principal
+from ..builtin_apps.search import RecordProvider
 from ..context import Gateway
 from ..errors import ApiError, error_responses
 from ..identity.scopes import register_route_scope
@@ -77,7 +78,10 @@ def register(app: FastAPI, gw: Gateway) -> None:
     cfg = gw.settings.section(SearchSettings)
     path = cfg.index_path or gw.settings.audit_path.parent / "cache" / "search" / "index.sqlite3"
     index = SearchIndex(path)
-    svc = SearchService(index, app.state.builtins, app)
+    builtins = app.state.builtin_apps
+    extra = tuple(RecordProvider(entry, builtins.records) for entry in builtins.registry.values()
+                  if entry.state == "records")
+    svc = SearchService(index, app.state.builtins, app, extra)
     app.state.search = svc
     gw.on_shutdown(index.close)
 

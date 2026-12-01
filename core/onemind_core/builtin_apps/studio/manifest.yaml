@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: Apache-2.0
+id: studio
+name: Studio
+icon: CubeFocus
+color: '#85448F'
+route: /apps/studio
+panels: [studio]
+cli_group: studio
+state: unavailable
+kinds: [application]
+roles: [owner, adult]
+description: The Studio is not connected to custom apps.

@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: Apache-2.0
+id: legacy
+name: Legacy
+icon: Sparkle
+color: '#384877'
+route: /apps/legacy
+panels: [legacy]
+cli_group: legacy
+state: unavailable
+kinds: [conversation]
+roles: [owner, adult, teen, child, guest]
+description: Legacy is not connected to a local model.

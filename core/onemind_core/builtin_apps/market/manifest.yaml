@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+id: market
+name: Market
+icon: Storefront
+color: '#4F65AC'
+route: /market
+panels: [market]
+cli_group: market
+state: existing
+kinds: []
+roles: [owner, adult, teen, child, guest]

@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+id: approvals
+name: Approvals
+icon: SealCheck
+color: '#885B21'
+route: /approvals
+panels: [approvals]
+cli_group: approvals
+state: existing
+kinds: []
+roles: [owner, adult, teen, child, guest]

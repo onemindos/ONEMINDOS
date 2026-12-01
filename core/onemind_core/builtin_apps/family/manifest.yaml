@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+id: family
+name: Family
+icon: UsersThree
+color: '#8B5475'
+route: /settings/users
+panels: [family]
+cli_group: family
+state: existing
+kinds: []
+roles: [owner, adult]
