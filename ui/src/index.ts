@@ -20,6 +20,7 @@ export { VerificationBadge, LEVEL_NAME, LEVEL_MEANING, levelRank } from './compo
 export type { VerificationLevel, VerificationBadgeProps } from './components/VerificationBadge';
 export { AppIcon, TILE_HUES, TILE_TEXT, monogram as appMonogram, tileHue as appTileHue } from './components/AppIcon';
 export type { AppIconProps } from './components/AppIcon';
+export { LegacyMark } from './components/LegacyMark';
 export { BrandMark, BRAND } from './components/BrandMark';
 export type { BrandMarkProps } from './components/BrandMark';
 export { Button } from './components/Button';

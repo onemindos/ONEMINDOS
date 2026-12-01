@@ -19,7 +19,7 @@ export default defineConfig({
   },
   build: { outDir: 'dist', sourcemap: false },
   server: {
-    fs: { allow: ['.', uiSrc, sdkSrc, openapiDir] },
+    fs: { allow: ['.', uiSrc, sdkSrc, openapiDir, '../brand/logo/png/color'] },
     proxy: {
       '/v1': { target: 'http://localhost:8080', ws: true },
       '/healthz': 'http://localhost:8080',

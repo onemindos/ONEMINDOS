@@ -281,6 +281,7 @@ function ShellContent({ children }: { children: ReactNode }) {
             apps={installedApps}
             fleet={fleet}
             waiting={waitingKnown}
+            canUseTrash={role === 'owner' || role === 'adult' || role === 'teen' || role === 'child'}
             machines={machines}
             commands={commands}
             onRunCommand={runCommand}
