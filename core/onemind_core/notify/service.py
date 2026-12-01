@@ -86,6 +86,7 @@ class NotifyService:
         self.gw = gw
         self.cfg: NotifySettings = gw.settings.section(NotifySettings)
         self.clock = gw.clock
+        self.mode_allows_external: Callable[[str, datetime], bool] = lambda _severity, _at: True
         self.repo = NotifyRepository(gw.db)
         key_dir = self.cfg.dir or (gw.settings.audit_path.parent / "notify")
         self.box = SecretBox(key_dir / "secret.key")
@@ -433,6 +434,7 @@ class NotifyService:
                 record: Callable[[Session], None] | None = None,
                 delivery_id: str | None = None) -> list[str]:
         now = self.clock()
+        inapp_only = inapp_only or not self.mode_allows_external(severity, now)
         created = []
         pending = []
         for pid in people:

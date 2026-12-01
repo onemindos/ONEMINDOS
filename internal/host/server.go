@@ -308,6 +308,7 @@ func (s *Server) Handler() http.Handler {
 	s.firewallAllowRoutes(mux)
 	s.flatpakRoutes(mux)
 	s.netRoutes(mux)
+	s.modeRoutes(mux)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !s.peerAllowed(r) {
 			apiError(w, http.StatusForbidden, "permission_denied", "peer", "this socket serves root and the gateway only")
