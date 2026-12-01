@@ -171,6 +171,19 @@ log "copying the working tree into the VM"
   | COPYFILE_DISABLE=1 tar --null -T - -czf -) \
   | vm_sh 'rm -rf ~/onemind && mkdir ~/onemind && tar --warning=no-unknown-keyword -xzf - -C ~/onemind'
 
+# An operator can seed public release assets after a CDN failure. The installer checks
+# each cached file against its own pinned SHA-256 before using it.
+if [ -n "${E2E_INSTALL_CACHE:-}" ]; then
+  [ -d "$E2E_INSTALL_CACHE" ] || die "E2E_INSTALL_CACHE must be a directory"
+  vm_sh 'sudo install -d -m0755 /var/cache/onemind'
+  for asset in "$E2E_INSTALL_CACHE"/*; do
+    [ -f "$asset" ] && [ ! -L "$asset" ] || die "install cache must contain regular files"
+    name=${asset##*/}
+    printf '%s' "$name" | grep -Eqx '[A-Za-z0-9][A-Za-z0-9._+-]*' || die "invalid install cache file name"
+    vm_sh "sudo tee /var/cache/onemind/$name >/dev/null" < "$asset"
+  done
+fi
+
 # ------------------------------------------------------------------------------------------
 # 2. deploy/install.sh --role hub (the real thing, as a developer would run it)
 # ------------------------------------------------------------------------------------------

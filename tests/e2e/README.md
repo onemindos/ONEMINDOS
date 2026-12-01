@@ -85,7 +85,9 @@ the working tree in. Run `install.sh --role hub`. Keep the owner token it prints
 principal `e2e-agent` the way an owner adds one by hand (a `sha256:` line in `/etc/onemind/tokens.yaml`).
 Give the test app a scan record (below). Run `verify.sh` on the unclaimed hub, then Playwright from the host.
 First-owner setup changes the gateway's approval requirements, so run the full golden path on a fresh hub.
-Save the evidence and delete the VM.
+Save the evidence and delete the VM. To recover from a CDN error, `E2E_INSTALL_CACHE` can point to
+a directory of public pinned release files with their original names. The installer still verifies
+its expected SHA-256 before accepting each cached file.
 
 **The scan record is a stand-in.** The hub refuses to install an app without a passing scan from
 the last 7 days (§10.3, F-7). The §9.4 app-gate that writes `scan.json` (PR #25) does not run on the
