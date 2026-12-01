@@ -57,6 +57,10 @@ def render(nodes: list[dict], latest: dict[str, dict | None], app_states: dict[s
         ("onemind_node_disk_free_bytes", "Free space on the data volume.", "disk_free_gb", _GB),
         ("onemind_node_disk_total_bytes", "Size of the data volume.", "disk_total_gb", _GB),
         ("onemind_node_temperature_celsius", "Hottest sensor.", "temp_c", 1),
+        ("onemind_node_fan_rpm", "Fastest fan, in RPM.", "fan_rpm", 1),
+        ("onemind_node_edac_corrected", "Corrected memory controller errors since reset.", "edac_corrected", 1),
+        ("onemind_node_edac_uncorrected", "Uncorrected memory controller errors since reset.", "edac_uncorrected", 1),
+        ("onemind_node_on_battery", "Whether a machine is running on battery.", "on_battery", 1),
         ("onemind_node_load1", "One-minute load average.", "load1", 1),
     )
     for name, help_, key, scale in per_node:

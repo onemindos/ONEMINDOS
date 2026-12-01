@@ -330,6 +330,9 @@ RUN set -eu; \
     if [ "${TARGETARCH}" = amd64 ]; then command -v thermald >/dev/null || { echo "missing thermald"; exit 1; }; fi; \
     systemctl disable rpcbind.service rpcbind.socket nfs-client.target nfs-blkmap.service >/dev/null 2>&1; \
     if [ "${LEG}" = debian ]; then \
+      systemctl mask prometheus-node-exporter.service >/dev/null; \
+      systemctl enable onemind-node-exporter.service >/dev/null; \
+      command -v prometheus-node-exporter >/dev/null; \
       systemctl enable snapper-timeline.timer snapper-cleanup.timer btrfs-scrub.timer >/dev/null; \
       systemctl disable snapperd.service >/dev/null 2>&1 || true; \
       systemctl mask snapper-boot.timer snapper-boot.service btrfs-balance.timer btrfs-defrag.timer btrfs-trim.timer \
