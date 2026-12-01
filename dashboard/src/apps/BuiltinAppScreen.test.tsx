@@ -15,8 +15,8 @@ const NOTE_ID = '00000000-0000-4000-8000-000000000001';
 const NOTES = {
   id: 'notes', name: 'Notes', state: 'records', route: '/apps/notes', kinds: ['note'], roles: ['owner', 'adult'],
 } as BuiltinApp;
-const CAMERAS = {
-  id: 'cameras', name: 'Cameras', state: 'unavailable', route: '/apps/cameras', description: 'Install Frigate from Market.',
+const NO_ENGINE = {
+  id: 'test-engine', name: 'Test Engine', state: 'unavailable', route: '/apps/test-engine', description: 'Install the engine from Market.',
 } as BuiltinApp;
 const NOTE = {
   id: NOTE_ID, kind: 'note', title: 'Garden', body: '## Plan', place_id: 'garden', node_id: null, tags: ['spring'],
@@ -32,7 +32,7 @@ function mount(route: string, handle: (url: URL, init?: RequestInit) => Response
   window.sessionStorage.setItem('onemind.token', 'owner-demo');
   const fetch = vi.fn(async (input: string, init?: RequestInit) => {
     const url = new URL(input);
-    return url.pathname === '/v1/builtin-apps' ? json([NOTES, CAMERAS]) : handle(url, init);
+    return url.pathname === '/v1/builtin-apps' ? json([NOTES, NO_ENGINE]) : handle(url, init);
   });
   vi.stubGlobal('fetch', fetch);
   render(<MemoryRouter initialEntries={[route]}>
@@ -53,8 +53,8 @@ afterEach(() => vi.unstubAllGlobals());
 
 it('opens an unavailable app from the live registry without requesting synthetic records', async () => {
   const fetch = mount('/built-in', () => json({}, 404));
-  await userEvent.setup().click(await screen.findByRole('link', { name: 'Cameras' }));
-  expect(await screen.findByText('Install Frigate from Market.')).toBeInTheDocument();
+  await userEvent.setup().click(await screen.findByRole('link', { name: 'Test Engine' }));
+  expect(await screen.findByText('Install the engine from Market.')).toBeInTheDocument();
   expect(fetch.mock.calls.some(([url]) => new URL(url).pathname.endsWith('/records'))).toBe(false);
 });
 

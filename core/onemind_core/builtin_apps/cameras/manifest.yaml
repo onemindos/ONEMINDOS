@@ -3,10 +3,10 @@ id: cameras
 name: Cameras
 icon: VideoCamera
 color: '#267686'
-route: /apps/cameras
+route: /cameras
 panels: [cameras]
 cli_group: cameras
-state: unavailable
+state: existing
 kinds: [camera]
 roles: [owner, adult]
-description: Install Frigate to connect cameras.
+description: Open configured cameras and live streams through authenticated Frigate.

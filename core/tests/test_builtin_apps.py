@@ -45,7 +45,9 @@ def test_registry_records_and_search(client):
     apps = {x["id"]: x for x in client.get(BASE, headers=OWNER).json()}
     assert len(apps) == 28
     assert apps["projects"]["route"] == "/work"
-    assert apps["cameras"]["state"] == "unavailable"
+    assert apps["cameras"]["state"] == "existing"
+    assert apps["cameras"]["route"] == "/cameras"
+    assert apps["cameras"]["roles"] == ["owner", "adult"]
     assert client.get(BASE + "/cameras/records", headers=OWNER).status_code == 409
     store = client.app.state.builtin_apps.records
     row = create(client)
