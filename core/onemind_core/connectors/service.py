@@ -139,21 +139,28 @@ class ConnectorService:
     def _digest(value: str) -> str:
         return sha256(value.encode()).hexdigest()
 
-    def _restore(self, actor: Principal, path: str, receipt: dict) -> TaskSnapshot | None:
+    def read_snapshot(self, actor: Principal, path: str, digest: str) -> bytes | None:
+        """Read a pending export after a retry and verify that it is the saved copy."""
         try:
-            with self.files.open_file(actor, f"home:{actor.id}", f"{path}/tasks.json") as (fd, st, _):
+            with self.files.open_file(actor, f"home:{actor.id}", path) as (fd, st, _):
                 if st.st_size > MAX_EXPORT_BYTES:
                     raise ApiError(409, "conflict", "The pending connector snapshot was modified")
                 with os.fdopen(fd, "rb", closefd=False) as stream:
                     data = stream.read(MAX_EXPORT_BYTES + 1)
         except FilesError as exc:
-            if exc.status == 404 and receipt.get("published"):
-                raise ApiError(409, "conflict", "The pending connector snapshot was removed") from None
             if exc.status == 404:
                 return None
             raise
-        if sha256(data).hexdigest() != receipt["digest"]:
+        if sha256(data).hexdigest() != digest:
             raise ApiError(409, "conflict", "The pending connector snapshot was modified")
+        return data
+
+    def _restore(self, actor: Principal, path: str, receipt: dict) -> TaskSnapshot | None:
+        data = self.read_snapshot(actor, f"{path}/tasks.json", receipt["digest"])
+        if data is None:
+            if receipt.get("published"):
+                raise ApiError(409, "conflict", "The pending connector snapshot was removed")
+            return None
         return TaskSnapshot.restore(data)
 
     @staticmethod

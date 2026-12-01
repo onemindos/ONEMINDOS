@@ -14,6 +14,7 @@ import { RestoreSection } from './backups/Restore';
 import { OtherBoxRestore } from './backups/OtherBox';
 import { DestinationForm } from './backups/Destinations';
 import { ContentSection, VerificationsSection } from './backups/Content';
+import { GithubIssuesBackup } from './backups/GithubIssuesBackup';
 
 type PendingBackup = { key: string; body: components['schemas']['RunBody'] };
 // In-tab navigation must not turn a lost reply into a second logical request. No tokens here.
@@ -118,6 +119,7 @@ function LiveBackups({ token, person, owner }: { token: string; person: string; 
     </Card>}</Load>
     <RestoreSection sdk={sdk} token={token} />
     {owner && <EmergencyKit />}
+    {owner && <GithubIssuesBackup client={sdk} />}
     {targets.data && <OtherBoxRestore sdk={sdk} destinations={targets.data.flatMap((d) => (typeof d.id === 'string' ? [{ id: d.id, label: text(d.label, d.id) }] : []))} />}
     <VerificationsSection sdk={sdk} token={token} />
     <ContentSection sdk={sdk} token={token} owner={owner} />

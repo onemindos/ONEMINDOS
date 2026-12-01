@@ -3,11 +3,59 @@
 package cli
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 )
+
+func TestConnectGitHubBackupOptInAndStatus(t *testing.T) {
+	isolate(t)
+	var enabled atomic.Bool
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
+		if request.URL.Path != "/v1/connectors/github/offline-backup" {
+			t.Errorf("unexpected path %s", request.URL.Path)
+			http.NotFound(w, request)
+			return
+		}
+		if request.Method == "PUT" {
+			var body struct {
+				Enabled    bool
+				Repository string
+			}
+			if err := json.NewDecoder(request.Body).Decode(&body); err != nil {
+				t.Error(err)
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			if request.Header.Get("Idempotency-Key") == "" || (body.Enabled && body.Repository != "example/work") {
+				t.Error("backup write needs a replay key and the repository being enabled")
+			}
+			enabled.Store(body.Enabled)
+		} else if request.Method != "GET" {
+			t.Errorf("unexpected method %s", request.Method)
+			w.WriteHeader(http.StatusMethodNotAllowed)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{"connected": true, "enabled": enabled.Load(), "repository": "example/work"})
+	}))
+	t.Cleanup(server.Close)
+	t.Setenv("ONEMIND_HUB", server.URL)
+	t.Setenv("ONEMIND_TOKEN", ownerTok)
+	for _, step := range []struct{ command, want string }{
+		{"status", "enabled: false (example/work)"},
+		{"enable", "enabled: true (example/work)"},
+		{"disable", "enabled: false (example/work)"},
+	} {
+		result := run(t, "", false, "connect", "github", "backup", step.command)
+		if result.code != 0 || !strings.Contains(result.out, step.want) {
+			t.Fatalf("%s: %+v", step.command, result)
+		}
+	}
+}
 
 func TestConnectProviderStatusAndDeviceInstructions(t *testing.T) {
 	isolate(t)

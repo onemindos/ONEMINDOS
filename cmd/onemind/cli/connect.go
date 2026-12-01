@@ -25,9 +25,11 @@ const connectorsPath = "/v1/connectors/"
 
 func connectCommands(a *App) []*cobra.Command {
 	root := &cobra.Command{Use: "connect", Short: "Import an external account into OneMind"}
+	github := connectorCommand(a, "github", "GitHub", "Import issues from one GitHub repository", "fine-grained Issues read token", "repo", "repository in owner/repo form")
+	github.AddCommand(githubBackupCommand(a))
 	root.AddCommand(
 		connectorCommand(a, "todoist", "Todoist", "Import active Todoist tasks", "API key", "", ""),
-		connectorCommand(a, "github", "GitHub", "Import issues from one GitHub repository", "fine-grained Issues read token", "repo", "repository in owner/repo form"),
+		github,
 		connectorCommand(a, "google-drive", "Google Drive", "Copy app-authorized Google Drive files", "OAuth client secret", "client-id", "registered Google OAuth device client ID"),
 		&cobra.Command{
 			Use: "google-calendar", Short: "Show Google Calendar connection availability", Args: cobra.NoArgs,
@@ -41,6 +43,56 @@ func connectCommands(a *App) []*cobra.Command {
 		},
 	)
 	return []*cobra.Command{root}
+}
+
+func githubBackupCommand(a *App) *cobra.Command {
+	return &cobra.Command{
+		Use: "backup [status|enable|disable]", Short: "Manage the scheduled private copy of GitHub issues and comments",
+		ValidArgs: []string{"status", "enable", "disable"}, Args: cobra.MatchAll(cobra.MaximumNArgs(1), cobra.OnlyValidArgs),
+		RunE: func(_ *cobra.Command, args []string) error {
+			var out any
+			var err error
+			if len(args) == 0 || args[0] == "status" {
+				out, err = a.gwDo("GET", "/v1/connectors/github/offline-backup", nil)
+			} else {
+				body := map[string]any{"enabled": args[0] == "enable"}
+				if body["enabled"] == true {
+					current, err := a.gwDo("GET", "/v1/connectors/github/offline-backup", nil)
+					if err != nil {
+						return err
+					}
+					body["repository"] = obj(current)["repository"]
+				}
+				out, err = a.gwDoKeyed("PUT", "/v1/connectors/github/offline-backup", freshKey(), body)
+			}
+			if err != nil {
+				return err
+			}
+			if a.G.JSON {
+				return printJSON(a.Stdout, out)
+			}
+			view := obj(out)
+			if view["connected"] != true {
+				_, err = fmt.Fprintln(a.Stdout, "Connect a GitHub repository first.")
+				return err
+			}
+			_, err = fmt.Fprintf(a.Stdout, "GitHub Issues backup enabled: %t (%s)\n", view["enabled"] == true, sanitize(str(view["repository"])))
+			if err != nil {
+				return err
+			}
+			for _, detail := range []struct{ field, label string }{
+				{"next_run_at", "Next run"}, {"last_success_at", "Last successful run"},
+				{"snapshot_path", "Private Files copy"}, {"error", "Last error"},
+			} {
+				if value := str(view[detail.field]); value != "" {
+					if _, err := fmt.Fprintf(a.Stdout, "%s: %s\n", detail.label, sanitize(value)); err != nil {
+						return err
+					}
+				}
+			}
+			return nil
+		},
+	}
 }
 
 func connectorCommand(a *App, id, name, summary, credential, sourceFlag, sourceHelp string) *cobra.Command {
