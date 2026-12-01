@@ -134,7 +134,7 @@ onemind-join:v1?code=<code>&ca=<64 hex>[&role=worker|leaf]&hub=<https URL>      
 - **Shape:** `key=value` pairs joined by `&`, each key at most once, no unknown keys. Values are percent-encoded; after decoding, every character is printable ASCII.
 - **Refused first:** any non-ASCII character (reason `charset`), then a payload longer than 640 characters (`length`). The ASCII check comes first because Python counts code points, Go bytes and TypeScript UTF-16 units, so a length check on non-ASCII text would give a different reason in each language.
 - **Reasons:** `charset`, `length`, `prefix`, `version`, `syntax`, `unknown_field`, `duplicate`, `missing_field`, `code`, `ca`, `kind`, `role`, `hub`, `alt`, `mdns`.
-- **v1:** the code field is `code=`, never `t=`. A v1 code keeps its looser shape (dashes optional, any case) and the CA fingerprint is lower-cased. `POST /v1/fabric/join-tickets` returns both `qr_payload` (v1, for OS images and `deploy/install.sh` that read only v1) and `qr_payload_v2`.
+- **v1:** the code field is `code=`, never `t=`. A v1 code keeps its looser shape (dashes optional, any case) and the CA fingerprint is lower-cased. `POST /v1/fabric/join-tickets` returns both `qr_payload` (v1, for OS images and `deploy/install.sh` that read only v1) and `qr_payload_v2` for a machine ticket. A phone ticket returns `qr_payload_v2` only. The mobile app verifies the box certificate before the person signs in or enrols. A phone code cannot file a machine join request.
 
 ## 5. Messaging topology (NATS)
 
