@@ -38,6 +38,44 @@ as a rolling development release. It can inform lab work, while deployment requi
 an eligible pinned build and the WOPI save test. Headless LibreOffice alone can
 convert files but supplies no browser editor.
 
+## Source candidate and preflight
+
+Start a Debian 13 packaging trial from the Collabora Online 26.04.5.3 release,
+published November 9, 2026. Gerrit and the official mirror both resolve the
+unsigned annotated tag `cp-26.04.5-3` to commit
+`8d4843f62d8ba2eaf726c29db078fe26944ec2fe`. The tagged `configure.ac` reports
+`coolwsd` 26.04.5.3. Use the in-tree COKit engine from that same commit with the
+`CPLinux-LOKit` release profile. [Release notes](https://www.collaboraonline.com/collabora-online-26-04-release-notes/) ·
+[Tagged source](https://github.com/CollaboraOnline/online.mirror/tree/8d4843f62d8ba2eaf726c29db078fe26944ec2fe) ·
+[Server version](https://github.com/CollaboraOnline/online.mirror/blob/8d4843f62d8ba2eaf726c29db078fe26944ec2fe/configure.ac#L5) ·
+[Engine release profile](https://github.com/CollaboraOnline/online.mirror/blob/8d4843f62d8ba2eaf726c29db078fe26944ec2fe/engine/distro-configs/CPLinux-LOKit.conf)
+
+The top-level source notice specifies MPL 2.0. The bundled engine tree carries
+GPL, LGPL and MPL notices. Review the compiled binaries, linked libraries and
+browser assets against their source and notices before shipping. The next build
+must produce an immutable service digest, a dependency inventory and the
+corresponding source and licence notices. Keep the build separate from OneMind
+app binaries and enable editing after a local WOPI open and save pass.
+[Top-level notice](https://github.com/CollaboraOnline/online.mirror/blob/8d4843f62d8ba2eaf726c29db078fe26944ec2fe/COPYING) ·
+[Engine GPL notice](https://github.com/CollaboraOnline/online.mirror/blob/8d4843f62d8ba2eaf726c29db078fe26944ec2fe/engine/COPYING) ·
+[Engine LGPL notice](https://github.com/CollaboraOnline/online.mirror/blob/8d4843f62d8ba2eaf726c29db078fe26944ec2fe/engine/COPYING.LGPL) ·
+[Engine MPL notice](https://github.com/CollaboraOnline/online.mirror/blob/8d4843f62d8ba2eaf726c29db078fe26944ec2fe/engine/COPYING.MPL)
+
+From the repository root, check both upstream refs and all five local WOPI
+operations before scheduling a build. The ref check reads Git metadata. The
+contract check reads the committed OpenAPI file, or an exported gateway spec
+at `OFFICE_OPENAPI_PATH`.
+
+```sh
+python3 -I deploy/office/preflight.py
+```
+
+The WOPI token route currently accepts an owner session. The commissioning
+test still needs the actual engine to reach the gateway through the box's
+trusted HTTPS path and open, modify and save a DOCX using that session. Lane E
+owns the launch and frame policy. Issue [#676](https://github.com/onemindos/ONEMINDOS/issues/676)
+tracks the acceptance test and keeping Files intact when Documents is off.
+
 Sources: [LibreOffice licences](https://www.libreoffice.org/licenses/),
 [Debian 13 Writer](https://packages.debian.org/trixie/libreoffice-writer),
 [Collabora source](https://github.com/CollaboraOnline/online.mirror),
