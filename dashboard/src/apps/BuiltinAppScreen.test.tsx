@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { render, screen, waitFor } from '@testing-library/react';
+import { cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes } from 'react-router';
 import { ToastProvider } from '@onemind/ui';
@@ -34,7 +34,7 @@ function json(body: unknown, status = 200, headers?: HeadersInit) {
 function mount(route: string, handle: (url: URL, init?: RequestInit) => Response) {
   window.sessionStorage.setItem('onemind.token', 'owner-demo');
   const fetch = vi.fn(async (input: string, init?: RequestInit) => {
-    const url = new URL(input);
+    const url = new URL(input, window.location.origin);
     return url.pathname === '/v1/builtin-apps' ? json([NOTES, CAMERAS, RECORDER]) : handle(url, init);
   });
   vi.stubGlobal('fetch', fetch);
@@ -113,6 +113,8 @@ it('opens an indexed record, follows its history cursor and files deletion for a
 });
 
 const capturePath = '/apps/recorder/capture';
+const playbackPath = '/apps/recorder/playback';
+const savedFile = 'recording-00000000-0000-0000-0000-000000000001.wav';
 
 function openedDocument(path: string) {
   const current = Object.getOwnPropertyDescriptor(window.performance, 'getEntriesByType');
@@ -149,6 +151,60 @@ it('keeps a client-side change to the capture URL behind the document link', asy
     expect(await screen.findByRole('link', { name: 'Open microphone capture' })).toHaveAttribute('href', capturePath);
     expect(screen.queryByRole('button', { name: 'Start recording' })).not.toBeInTheDocument();
   } finally { restore(); }
+});
+
+it('opens the saved recording link from a Notes record as a full document', async () => {
+  mount(`/apps/notes/records/${NOTE_ID}`, () => json({ ...NOTE, tags: ['recording'],
+    body: `Saved without transcription.\n\n[Play recording](/apps/recorder?file=${savedFile})`,
+  }));
+  const link = await screen.findByRole('link', { name: 'Play recording' });
+  expect(link).toHaveAttribute('href', `${playbackPath}?file=${savedFile}`);
+  expect(link).toHaveAttribute('target', '_self');
+});
+
+it.each(['/apps/recorder', playbackPath])('preserves %s attachment links during a client-side transition', async (path) => {
+  const restore = openedDocument('/built-in');
+  try {
+    const fetch = mount(`${path}?file=${savedFile}`, () => json({ transcription_configured: false }));
+    const link = await screen.findByRole('link', { name: 'Open saved recording' });
+    expect(link).toHaveAttribute('href', `${playbackPath}?file=${savedFile}`);
+    expect(link).toHaveAttribute('target', '_self');
+    expect(screen.queryByRole('button', { name: 'Load recording' })).not.toBeInTheDocument();
+    expect(fetch.mock.calls.some(([url]) => new URL(url).pathname === '/v1/files/download')).toBe(false);
+  } finally { restore(); }
+});
+
+it('refuses invalid filenames on the playback route', async () => {
+  mount(`${playbackPath}?file=../private.txt`, () => json({ transcription_configured: false }));
+  expect(await screen.findByText('This recording link is missing or invalid.')).toBeInTheDocument();
+  expect(screen.queryByRole('link', { name: 'Open saved recording' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Start recording' })).not.toBeInTheDocument();
+});
+
+it('fetches and presents audio only after loading it in the playback document', async () => {
+  const restore = openedDocument(playbackPath);
+  const createObjectURL = vi.fn(() => 'blob:recording');
+  class FixtureURL extends URL {
+    static createObjectURL = createObjectURL;
+    static revokeObjectURL = vi.fn();
+  }
+  vi.stubGlobal('URL', FixtureURL);
+  try {
+    const fetch = mount(`${playbackPath}?file=${savedFile}`, (url) => url.pathname === '/v1/files/download'
+      ? new Response('audio test fixture', { headers: { 'Content-Type': 'audio/wav' } })
+      : json({ transcription_configured: false }));
+    const load = await screen.findByRole('button', { name: 'Load recording' });
+    expect(createObjectURL).not.toHaveBeenCalled();
+    await userEvent.setup().click(load);
+    expect(await screen.findByLabelText('Recorded audio')).toHaveAttribute('src', 'blob:recording');
+    const requested = fetch.mock.calls.map(([url]) => new URL(url, window.location.origin)).find(url => url.pathname === '/v1/files/download');
+    expect(requested?.searchParams.get('root')).toBe('home:owner');
+    expect(requested?.searchParams.get('path')).toBe(`/${savedFile}`);
+    expect(screen.queryByRole('button', { name: 'Start recording' })).not.toBeInTheDocument();
+  } finally {
+    cleanup(); // Recorder releases the preview before restoring the test URL methods.
+    restore();
+  }
 });
 
 it('starts the microphone only after a click in the capture document', async () => {

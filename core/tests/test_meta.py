@@ -17,10 +17,18 @@ def test_recorder_microphone_and_draft_media_are_scoped_to_capture_document(clie
     assert capture.status_code == 200
     assert capture.headers["Permissions-Policy"] == "camera=(), microphone=(self), geolocation=(), payment=(), usb=()"
     assert capture.headers["Content-Security-Policy"] == CSP + "; media-src 'self' blob:"
-    for path in ("/", "/apps/recorder", "/apps/recorder/capture/", "/apps/recorder/capture/other", "/v1/recorder"):
+    for path in ("/", "/apps/recorder", "/apps/recorder/capture/", "/apps/recorder/capture/other",
+                 "/apps/recorder/playback/", "/apps/recorder/playback/other", "/v1/recorder"):
         response = client.get(path)
         assert response.headers["Permissions-Policy"] == "camera=(), microphone=(), geolocation=(), payment=(), usb=()"
         assert response.headers["Content-Security-Policy"] == CSP
+
+
+def test_recorder_playback_allows_only_extra_media_sources(client):
+    playback = client.get("/apps/recorder/playback?file=recording-00000000-0000-0000-0000-000000000001.wav")
+    assert playback.status_code == 200
+    assert playback.headers["Permissions-Policy"] == "camera=(), microphone=(), geolocation=(), payment=(), usb=()"
+    assert playback.headers["Content-Security-Policy"] == CSP + "; media-src 'self' blob:"
 
 
 def test_openapi_published_with_contract_paths(client):

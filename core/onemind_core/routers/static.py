@@ -41,6 +41,7 @@ def register(app: FastAPI, gw: Gateway) -> None:
             headers["Content-Security-Policy"] = csp_with_frames(tuple(f"{scheme}://*.{d}" for d in net.box_domains()))
         if full_path == "apps/recorder/capture":
             headers["Permissions-Policy"] = "camera=(), microphone=(self), geolocation=(), payment=(), usb=()"
+        if full_path in {"apps/recorder/capture", "apps/recorder/playback"}:
             csp = headers.get("Content-Security-Policy", CSP)
             headers["Content-Security-Policy"] = csp + "; media-src 'self' blob:"
         return headers

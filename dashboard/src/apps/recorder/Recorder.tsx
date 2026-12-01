@@ -8,27 +8,33 @@ import { viaSdk } from '../../lib/gateway';
 import { usePoll } from '../../lib/hooks';
 import { useSignedIn } from '../../session';
 import { useBuiltinClient } from '../registry';
+import { playbackPath, recordingFilename, recordingPlaybackHref } from './attachment';
 
 type Draft = { file: File; key: string };
 const capturePath = '/apps/recorder/capture';
 const limit = 24 * 1024 * 1024;
-const fileName = /^recording-[a-f0-9-]{36}\.(m4a|webm|ogg|wav|mp4)$/;
 const format = (type: string) => type.startsWith('audio/mp4') ? 'm4a' : type.startsWith('audio/ogg') ? 'ogg' : 'webm';
 
 export function Recorder() {
   const { person, token, account, principal } = useSignedIn();
   const { pathname } = useLocation();
   const [query] = useSearchParams();
-  const attachment = query.get('file');
+  const attachment = recordingFilename(query.get('file'));
+  const invalidLink = !attachment && (query.has('file') || pathname === playbackPath);
   // The permission belongs to the loaded document. An SPA route change cannot grant it.
-  const documentUrl = pathname === capturePath && performance.getEntriesByType?.('navigation')[0]?.name;
-  const capture = !!documentUrl && new URL(documentUrl).pathname === capturePath;
-  return <RecorderCapture key={JSON.stringify([person, attachment, capture])} token={token} capture={capture}
+  const documentUrl = performance.getEntriesByType?.('navigation')[0]?.name;
+  const fresh = !!documentUrl && new URL(documentUrl).pathname === pathname;
+  const capture = fresh && pathname === capturePath;
+  const playback = fresh && pathname === playbackPath;
+  return <RecorderPanel key={JSON.stringify([person, attachment, capture, playback, invalidLink])}
+    token={token} capture={capture} playback={playback} invalidLink={invalidLink}
     root={account?.id || principal?.id ? `home:${account?.id ?? principal?.id}` : undefined}
-    attachment={attachment && fileName.test(attachment) ? attachment : undefined} />;
+    attachment={attachment} />;
 }
 
-function RecorderCapture({ token, capture, root, attachment }: { token: string; capture: boolean; root?: string; attachment?: string }) {
+function RecorderPanel({ token, capture, playback, invalidLink, root, attachment }: {
+  token: string; capture: boolean; playback: boolean; invalidLink: boolean; root?: string; attachment?: string;
+}) {
   const files = useMemo(() => new FilesApi(token), [token]);
   const gateway = useBuiltinClient();
   const status = usePoll(() => viaSdk(() => gateway.call<components['schemas']['RecorderStatus']>({
@@ -122,7 +128,7 @@ function RecorderCapture({ token, capture, root, attachment }: { token: string; 
   }
 
   async function load() {
-    if (!root || !attachment) return;
+    if (!playback || !root || !attachment) return;
     setPending(true);
     setError('');
     try {
@@ -138,7 +144,9 @@ function RecorderCapture({ token, capture, root, attachment }: { token: string; 
     {error && <p role="alert">{error}</p>}
     <Card>
       {audio && <audio controls src={audio} aria-label="Recorded audio" />}
-      {attachment ? <Button disabled={!root || pending} onClick={() => void load()}>Load recording</Button>
+      {invalidLink ? <p>This recording link is missing or invalid.</p>
+        : attachment ? playback ? <Button disabled={!root || pending} onClick={() => void load()}>Load recording</Button>
+          : <Link reloadDocument target="_self" to={recordingPlaybackHref(attachment)} className="om-btn om-btn-primary">Open saved recording</Link>
         : !capture ? <Link reloadDocument target="_self" to={capturePath} className="om-btn om-btn-primary">Open microphone capture</Link> : <>
         {!available && <p>Recording needs microphone access in a supported browser.</p>}
         {recording
@@ -155,7 +163,7 @@ function RecorderCapture({ token, capture, root, attachment }: { token: string; 
           {status.data && !status.data.transcription_configured && <p>Local transcription is not set up on this box yet.</p>}
           {pending && <p role="status">Saving your recording…</p>}
         </>}
-        {note && <Link to={`/apps/notes/records/${encodeURIComponent(note)}`}>Open saved note</Link>}
+        {note && <Link reloadDocument target="_self" to={`/apps/notes/records/${encodeURIComponent(note)}`}>Open saved note</Link>}
       </>}
     </Card>
   </div>;
