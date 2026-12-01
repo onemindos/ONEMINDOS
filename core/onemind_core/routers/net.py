@@ -34,7 +34,7 @@ from ..auth import Principal
 from ..ca import BoxCA, box_name_from_hostname
 from ..context import Gateway
 from ..errors import ApiError, error_responses
-from ..fabric import FabricDeps, FabricService, JoinRequestBody, K3sBootstrapTokens, TicketRequest
+from ..fabric import FabricDeps, FabricService, JoinRequestBody, JoinTicketIssued, K3sBootstrapTokens, TicketRequest
 from ..identity.scopes import register_route_scope
 from ..jsonbody import JsonBody
 from ..lan import AvahiPublisher, desired_names
@@ -284,7 +284,8 @@ def register(app: FastAPI, gw: Gateway) -> None:
     principal = gw.principal
 
     # ---- fabric (§12.11) ------------------------------------------------------------------------------
-    @app.post("/v1/fabric/join-tickets", operation_id="fabric.ticket_create", tags=["fabric"], status_code=201, responses=error_responses(401, 403, 409, 422))
+    @app.post("/v1/fabric/join-tickets", operation_id="fabric.ticket_create", tags=["fabric"], status_code=201,
+              response_model=JoinTicketIssued, response_model_exclude_none=True, responses=error_responses(401, 403, 409, 422))
     def create_ticket(body: TicketRequest = Body(default_factory=TicketRequest), p: Principal = Depends(principal)):
         return fabric.create_ticket(p, body)
 
