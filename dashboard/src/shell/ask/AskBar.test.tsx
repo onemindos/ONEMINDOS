@@ -109,7 +109,7 @@ it('shows the hub’s current Space and panel names and switches by the Space’
   }));
   renderApp({ mock: false, token: 'owner-demo', route: '/settings/desktop' });
   await enablePreview(user);
-  await screen.findByRole('heading', { name: 'Home', exact: true });
+  await screen.findByRole('heading', { name: /^Home$/ });
   const { dialog, field } = await ask();
   expect(dialog).toHaveTextContent('Legacy sees: Home, panels Files, OneMap');
   await user.type(field, 'Go to The Lab{Enter}');
