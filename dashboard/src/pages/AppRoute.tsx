@@ -34,7 +34,7 @@ function RegisteredApp({ appId, route }: { appId: string; route: string }) {
     // Capture permission is scoped to this freshly loaded document by the gateway.
     const documentUrl = performance.getEntriesByType('navigation')[0]?.name;
     if (route === 'live' && documentUrl && new URL(documentUrl).pathname === '/apps/calls/live') return <CallsScreen />;
-    return <><PageHeader title="Calls" /><a href="/apps/calls/live">Open Calls</a></>;
+    return <><PageHeader title="Calls" /><a href="/apps/calls/live" target="_self">Open Calls</a></>;
   }
   const recordId = /^records\/([^/]+)$/.exec(route)?.[1] ?? search.get('record') ?? undefined;
   return <BuiltinAppScreen key={app.id} app={app} recordId={recordId}
