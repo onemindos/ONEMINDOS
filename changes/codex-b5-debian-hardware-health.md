@@ -1,5 +1,5 @@
 ---
-pr: pending
+pr: 1388
 branch: codex/b5-debian-hardware-health
 status_rows:
   - CORE-MON-1 | in-review | Node fan and memory error data with UPS alerts

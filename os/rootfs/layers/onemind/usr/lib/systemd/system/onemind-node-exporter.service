@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 [Unit]
 Description=OneMind local Prometheus machine metrics
-ConditionPathIsExecutable=/usr/bin/prometheus-node-exporter
+ConditionFileIsExecutable=/usr/bin/prometheus-node-exporter
 
 [Service]
 User=prometheus
