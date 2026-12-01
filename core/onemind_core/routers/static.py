@@ -33,12 +33,14 @@ def register(app: FastAPI, gw: Gateway) -> None:
     dist = settings.dashboard_dist.resolve() if settings.dashboard_dist else None
     net = settings.section(NetSettings)
 
-    def index_headers() -> dict[str, str]:
+    def index_headers(full_path: str) -> dict[str, str]:
         """The dashboard page may frame a person's browser host (<app>--<key>.<box domain>, #692)."""
         headers = {"Cache-Control": "no-cache"}
         if any(browser_spec(e.manifest) is not None for e in gw.catalog.load().values()):
             scheme = "https" if net.tls else "http"
             headers["Content-Security-Policy"] = csp_with_frames(tuple(f"{scheme}://*.{d}" for d in net.box_domains()))
+        if full_path == "apps/calls/live":
+            headers["Permissions-Policy"] = "camera=(self), microphone=(self), geolocation=(), payment=(), usb=()"
         return headers
 
     @app.get("/{full_path:path}", include_in_schema=False)
@@ -58,4 +60,4 @@ def register(app: FastAPI, gw: Gateway) -> None:
         index = dist / "index.html"
         if not index.is_file():
             raise ApiError(404, "not_found", "dashboard not built")
-        return FileResponse(index, headers=index_headers())
+        return FileResponse(index, headers=index_headers(full_path))

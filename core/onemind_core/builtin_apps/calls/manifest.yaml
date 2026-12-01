@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: Apache-2.0
+id: calls
+name: Calls
+icon: VideoCamera
+color: '#267686'
+route: /apps/calls
+panels: [calls]
+cli_group: calls
+mcp_tools: [get_calls_status]
+state: existing
+kinds: [call]
+roles: [owner, adult]
+description: Make voice and video calls through your box.
+nats_subjects: [onemind.event.calls.changed]

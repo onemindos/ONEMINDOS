@@ -118,6 +118,10 @@ class AreaReads:
 
     def map_packs_list(self, p: Principal, a: dict):
         return self.svc("map_packs").list().model_dump(mode="json")
+
+    def get_calls_status(self, p: Principal, a: dict):
+        return {"configured": self.svc("calls").configured()}
+
     def work_tasks_list(self, p: Principal, a: dict):
         rows = self.svc("work").list_tasks(p, limit=AREA_PAGE_MAX + 1, delegated=current_delegated_reader(p))
         return {"tasks": [row.model_dump(mode="json") for row in rows]}
@@ -249,6 +253,7 @@ class Shape:
 
 
 SHAPES: dict[str, Shape] = {
+    "get_calls_status": Shape(),
     "map_packs_list": Shape(("packs.*.region",)),
     "work_tasks_list": Shape(("tasks.*.title", "tasks.*.body", "tasks.*.labels.*")),
     "work_task_get": Shape(("title", "body", "labels.*")),

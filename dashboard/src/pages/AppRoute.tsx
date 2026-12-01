@@ -2,8 +2,9 @@
 // /apps/<id>/<route>: the web path of the onemind://app/<id>/<route> deep link (#617, lib/appLinks.ts).
 // A built-in app the dashboard draws itself opens its own screen; every other app opens its app page.
 import { Navigate, useParams, useSearchParams } from 'react-router';
-import { StateView } from '@onemind/ui';
+import { PageHeader, StateView } from '@onemind/ui';
 import { BuiltinAppScreen, type BuiltinRecordPresentation } from '../apps/BuiltinAppScreen';
+import { CallsScreen } from '../apps/calls/CallsScreen';
 import { useBuiltinApps } from '../apps/registry';
 import { builtInScreenPath } from '../lib/appLinks';
 import { SCREENS } from '../screens/registry';
@@ -29,6 +30,12 @@ function RegisteredApp({ appId, route }: { appId: string; route: string }) {
   const app = apps.data?.find((row) => row.id === appId);
   if (!app) return <AppPage />;
   if (app.state === 'existing' && app.route !== `/apps/${app.id}`) return <Navigate to={app.route} replace />;
+  if (app.id === 'calls' && app.state === 'existing') {
+    // Capture permission is scoped to this freshly loaded document by the gateway.
+    const documentUrl = performance.getEntriesByType('navigation')[0]?.name;
+    if (route === 'live' && documentUrl && new URL(documentUrl).pathname === '/apps/calls/live') return <CallsScreen />;
+    return <><PageHeader title="Calls" /><a href="/apps/calls/live">Open Calls</a></>;
+  }
   const recordId = /^records\/([^/]+)$/.exec(route)?.[1] ?? search.get('record') ?? undefined;
   return <BuiltinAppScreen key={app.id} app={app} recordId={recordId}
     presentation={PRESENTATIONS[`../apps/${app.id}/presentation.tsx`]} />;
