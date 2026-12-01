@@ -26,17 +26,20 @@ type cpuCounter struct {
 // load average, temperatures, fans, memory errors and UPS state. It returns
 // nil when the platform reports none of these readings.
 func (c *Collector) Metrics(ctx context.Context) *heartbeat.Metrics {
+	pcie, machineChecks := c.rasCounts(ctx)
 	m := &heartbeat.Metrics{
-		CPUPct:          c.cpuPct(),
-		Load1:           c.load1(),
-		TempC:           c.tempC(),
-		FanRPM:          c.counter("sys/class/hwmon/hwmon*/fan[0-9]*_input", false, 100000),
-		EDACCorrected:   c.counter("sys/devices/system/edac/mc/mc[0-9]*/ce_count", true, 1<<32-1),
-		EDACUncorrected: c.counter("sys/devices/system/edac/mc/mc[0-9]*/ue_count", true, 1<<32-1),
-		UPSOnBattery:    c.upsOnBattery(ctx),
+		CPUPct:           c.cpuPct(),
+		Load1:            c.load1(),
+		TempC:            c.tempC(),
+		FanRPM:           c.counter("sys/class/hwmon/hwmon*/fan[0-9]*_input", false, 100000),
+		EDACCorrected:    c.counter("sys/devices/system/edac/mc/mc[0-9]*/ce_count", true, 1<<32-1),
+		EDACUncorrected:  c.counter("sys/devices/system/edac/mc/mc[0-9]*/ue_count", true, 1<<32-1),
+		RASPCIeErrors:    pcie,
+		RASMachineChecks: machineChecks,
+		UPSOnBattery:     c.upsOnBattery(ctx),
 	}
 	if m.CPUPct == nil && m.Load1 == nil && m.TempC == nil && m.FanRPM == nil &&
-		m.EDACCorrected == nil && m.EDACUncorrected == nil && m.UPSOnBattery == nil {
+		m.EDACCorrected == nil && m.EDACUncorrected == nil && pcie == nil && machineChecks == nil && m.UPSOnBattery == nil {
 		return nil
 	}
 	return m

@@ -60,6 +60,8 @@ def render(nodes: list[dict], latest: dict[str, dict | None], app_states: dict[s
         ("onemind_node_fan_rpm", "Fastest fan, in RPM.", "fan_rpm", 1),
         ("onemind_node_edac_corrected", "Corrected memory controller errors since reset.", "edac_corrected", 1),
         ("onemind_node_edac_uncorrected", "Uncorrected memory controller errors since reset.", "edac_uncorrected", 1),
+        ("onemind_node_ras_pcie_errors", "Recorded PCIe errors in the last 24 hours, within the newest 4096 rows.", "ras_pcie_errors", 1),
+        ("onemind_node_ras_machine_checks", "Recorded machine checks in the last 24 hours, within the newest 4096 rows.", "ras_machine_checks", 1),
         ("onemind_node_on_battery", "Whether a machine is running on battery.", "on_battery", 1),
         ("onemind_node_load1", "One-minute load average.", "load1", 1),
     )

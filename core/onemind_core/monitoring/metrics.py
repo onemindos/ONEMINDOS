@@ -61,6 +61,8 @@ def sample_from(hb: dict, at: datetime, metrics_server_cpu_m: float | None = Non
         "fan_rpm": _count(m.get("fan_rpm"), 100000),
         "edac_corrected": _count(m.get("edac_corrected"), 2**53 - 1),
         "edac_uncorrected": _count(m.get("edac_uncorrected"), 2**53 - 1),
+        "ras_pcie_errors": _count(m.get("ras_pcie_errors"), 4096),
+        "ras_machine_checks": _count(m.get("ras_machine_checks"), 4096),
         "on_battery": battery,
     }
     return sample, source

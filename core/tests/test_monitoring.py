@@ -217,6 +217,24 @@ def test_hardware_readings_and_alerts_follow_each_nodes_heartbeat(mclient, clock
     assert not active.keys() & alerts(mclient).keys()
 
 
+def test_rasdaemon_counts_reach_usage_history_and_alerts(mclient, clock):
+    minute(mclient, clock, metrics={"ras_pcie_errors": 2, "ras_machine_checks": 1})
+    row = mclient.get("/v1/usage", headers=OWNER).json()["nodes"][0]
+    assert (row["ras_pcie_errors"], row["ras_machine_checks"]) == (2, 1)
+    sample = mclient.get("/v1/nodes/n1/metrics", headers=OWNER).json()["samples"][0]
+    assert (sample["ras_pcie_errors"], sample["ras_machine_checks"]) == (2, 1)
+    exposed = mclient.get("/v1/metrics", headers=OWNER).text
+    assert 'onemind_node_ras_pcie_errors{node="n1"} 2' in exposed
+    assert 'onemind_node_ras_machine_checks{node="n1"} 1' in exposed
+    pcie, mce = "node:n1:ras:pcie_errors", "node:n1:ras:machine_checks"
+    assert alerts(mclient)[pcie]["type"] == "hardware.pcie_errors"
+    assert alerts(mclient)[mce]["type"] == "hardware.machine_checks"
+    minute(mclient, clock, metrics={"ras_pcie_errors": 4097, "ras_machine_checks": True})
+    assert {pcie, mce} <= alerts(mclient).keys()
+    minute(mclient, clock, metrics={"ras_pcie_errors": 0, "ras_machine_checks": 0})
+    assert not {pcie, mce} & alerts(mclient).keys()
+
+
 def test_cpu_must_be_sustained_and_memory_three_samples(mclient, clock):
     for _ in range(4):
         minute(mclient, clock, metrics={"cpu_pct": 99.0}, mem_available_mb=400)

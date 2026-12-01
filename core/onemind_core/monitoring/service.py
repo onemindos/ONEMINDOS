@@ -170,6 +170,11 @@ class MonitoringService:
             if count is not None:
                 self._condition(f"node:{nid}:edac:{kind}", count > 0, open_keys,
                                 ("hardware", kind), ("hardware", f"{kind}_clear"), {**base, "count": count}, severity)
+        for kind in ("pcie_errors", "machine_checks"):
+            count = sample[f"ras_{kind}"]
+            if count is not None:
+                self._condition(f"node:{nid}:ras:{kind}", count > 0, open_keys,
+                                ("hardware", kind), ("hardware", f"{kind}_clear"), {**base, "count": count})
         if (battery := sample["on_battery"]) is not None:
             self._condition(f"node:{nid}:on_battery", battery, open_keys,
                             ("power", "on_battery"), ("power", "on_mains"), base)

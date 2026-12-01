@@ -22502,6 +22502,30 @@
             "description": "Running on UPS or system battery; null when unknown",
             "title": "On Battery"
           },
+          "ras_machine_checks": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Recorded CPU machine checks in the last 24 hours, among the newest 4096 machine-check records",
+            "title": "Ras Machine Checks"
+          },
+          "ras_pcie_errors": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Recorded PCIe errors in the last 24 hours, among the newest 4096 PCIe records",
+            "title": "Ras Pcie Errors"
+          },
           "stale": {
             "description": "True when the last heartbeat is older than 30 s: the numbers are not current",
             "title": "Stale",
