@@ -1,5 +1,5 @@
 ---
-pr: pending
+pr: 1432
 branch: codex/d10-cloud-service-backup
 ---
 Owners can enable a daily offline backup for their connected GitHub Issues repository. Each
