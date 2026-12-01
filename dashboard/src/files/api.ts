@@ -75,7 +75,7 @@ async function failure(res: Response): Promise<ApiError> {
   try { b = await res.json(); } catch { /* not JSON */ }
   return new ApiError(res.status, res.status === 401 ? 'unauthenticated' : res.status === 403 ? 'permission_denied' : res.status === 409 ? 'stale_precondition' : 'unknown', b.message ?? `HTTP ${res.status}`, b.reason);
 }
-const q = (params: Record<string, string | undefined>) => {
+const q = (params: Record<string, string | undefined>): `?${string}` => {
   const s = new URLSearchParams();
   for (const [k, v] of Object.entries(params)) if (v !== undefined) s.set(k, v);
   return `?${s}`;
@@ -104,6 +104,14 @@ export class FilesApi {
 
   async roots() { return list<FileRoot>(await this.get(P.roots), 'space', (j) => str(j.root) && str(j.name)); }
   async list(root: string, path: string) { return list<Entry>(await this.get(P.list + q({ root, path, limit: '500' })), 'entry', (j) => str(j.name) && str(j.path) && str(j.type)); }
+  async stat(root: string, path: string): Promise<Entry> {
+    const entry = obj(await this.get(`/v1/files/stat${q({ root, path })}` satisfies `${keyof paths}?${string}`), 'file entry');
+    if (entry.root !== root || entry.path !== path || typeof entry.name !== 'string' || typeof entry.type !== 'string'
+      || typeof entry.mtime !== 'string' || (entry.size !== null && typeof entry.size !== 'number')) {
+      throw new Error('The hub returned an invalid file entry.');
+    }
+    return entry as unknown as Entry;
+  }
   async preview(root: string, path: string) { return obj(await this.get(P.preview + q({ root, path })), 'preview') as unknown as Preview; }
   /** Owner only: every space's limit and use. */
   async quotas() { return list<Quota>(await this.get(P.quotas), 'quota', (j) => str(j.root) && typeof j.used_bytes === 'number'); }

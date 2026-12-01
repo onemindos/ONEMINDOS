@@ -160,14 +160,13 @@ cli agentbrowser.sessions.start later-agent-browser
 cli agentbrowser.sessions.visit later-agent-browser
 group later-sites-map issue=#1232 Later: sites, map packs and subjects have no screen or command.
 cli geo.create_site later-sites-map
-group later-file-transfer issue=#1232 Later: file downloads, quotas and stat have no dashboard screen.
+group later-file-transfer issue=#1232 Later: some file download, quota and request operations have no dashboard screen.
 dashboard files.downloads.discard later-file-transfer
 dashboard files.downloads.list later-file-transfer
 dashboard files.downloads.release later-file-transfer
 dashboard files.quotas.list later-file-transfer
 dashboard files.quotas.set later-file-transfer
 dashboard files.requests.get later-file-transfer
-dashboard files.stat later-file-transfer
 group later-os-fleet issue=#1232 Later: the OS fleet and staged rollouts console has no screen or command.
 dashboard os.fleet later-os-fleet
 dashboard os.rollouts.get later-os-fleet
