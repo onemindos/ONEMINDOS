@@ -5,7 +5,8 @@ https://developer.todoist.com/api/v1/
 """
 
 import json
-from datetime import UTC, date, datetime, time
+from datetime import datetime
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import httpx
 
@@ -40,6 +41,7 @@ class TodoistProvider:
         budget = [MAX_SOURCE_BYTES]
         projects = self._pages(client, key, "projects", budget)
         tasks = self._pages(client, key, "tasks", budget)
+        zone = self._account_zone(client, key, budget) if any(_floating_due(row.get("due")) for row in tasks) else None
         names = {str(row["id"]): row["name"] for row in projects
                  if isinstance(row.get("id"), str) and isinstance(row.get("name"), str)}
         normalized = []
@@ -58,9 +60,20 @@ class TodoistProvider:
                 body=row["description"] if isinstance(row.get("description"), str) else "",
                 labels=tuple(label for label in labels if isinstance(label, str)) if isinstance(labels, list) else (),
                 priority=5 - priority if type(priority) is int and 1 <= priority <= 4 else 4,
-                due_at=_due_date(due),
+                due_at=_due_date(due, zone),
             ))
         return TaskSnapshot(names, normalized, {"projects": projects, "tasks": tasks})
+
+    @staticmethod
+    def _account_zone(client: httpx.Client, key: str, budget: list[int]) -> ZoneInfo | None:
+        # The documented read-only Sync request sends no commands. Only extract the IANA zone:
+        # Todoist's user resource also contains sensitive fields that must never enter an export.
+        try:
+            data = _provider_json(client, key, "sync", budget, form={"sync_token": "*", "resource_types": '["user"]'})
+            name = data["user"]["tz_info"]["timezone"]
+            return ZoneInfo(name) if isinstance(name, str) and len(name) <= 64 else None
+        except (ApiError, httpx.HTTPError, KeyError, TypeError, ValueError, ZoneInfoNotFoundError):
+            return None
 
     @staticmethod
     def _pages(client: httpx.Client, key: str, endpoint: str, budget: list[int]) -> list[dict]:
@@ -71,20 +84,7 @@ class TodoistProvider:
             params = {"limit": 100}
             if cursor:
                 params["cursor"] = cursor
-            with client.stream("GET", f"{ORIGIN}/{endpoint}", params=params, headers={"Authorization": f"Bearer {key}"},
-                               follow_redirects=False) as response:
-                if response.status_code in (401, 403):
-                    raise ApiError(422, "conflict", "Todoist rejected this API key", reason="connector_auth_failed")
-                if response.status_code == 429:
-                    raise ApiError(503, "unavailable", "Todoist rate-limited this import; retry later")
-                response.raise_for_status()
-                data = bytearray()
-                for chunk in response.iter_bytes(chunk_size=64 * 1024):
-                    budget[0] -= len(chunk)
-                    if budget[0] < 0 or len(data) + len(chunk) > MAX_PAGE_BYTES:
-                        raise ValueError("Todoist response exceeds the import limit")
-                    data.extend(chunk)
-            page = json.loads(data)
+            page = _provider_json(client, key, endpoint, budget, params=params)
             if not isinstance(page, dict) or not isinstance(page.get("results"), list) or "next_cursor" not in page:
                 raise ValueError("invalid Todoist page")
             if len(page["results"]) > 200 or not all(isinstance(row, dict) for row in page["results"]):
@@ -99,11 +99,38 @@ class TodoistProvider:
         raise ApiError(413, "payload_too_large", "Todoist exceeded the connector's page limit")
 
 
-def _due_date(value: object) -> datetime | None:
+def _provider_json(client: httpx.Client, key: str, endpoint: str, budget: list[int], *,
+                   params: dict | None = None, form: dict | None = None):
+    with client.stream("GET" if form is None else "POST", f"{ORIGIN}/{endpoint}", params=params, data=form,
+                       headers={"Authorization": f"Bearer {key}"}, follow_redirects=False) as response:
+        if response.status_code in (401, 403):
+            raise ApiError(422, "conflict", "Todoist rejected this API key", reason="connector_auth_failed")
+        if response.status_code == 429:
+            raise ApiError(503, "unavailable", "Todoist rate-limited this import; retry later")
+        response.raise_for_status()
+        data = bytearray()
+        for chunk in response.iter_bytes():
+            budget[0] -= len(chunk)
+            if budget[0] < 0 or len(data) + len(chunk) > MAX_PAGE_BYTES:
+                raise ValueError("Todoist response exceeds the import limit")
+            data.extend(chunk)
+    return json.loads(data)
+
+
+def _due_date(value: object, zone: ZoneInfo | None = None) -> datetime | None:
     if not isinstance(value, dict) or not isinstance(value.get("date"), str):
         return None
-    raw = value["date"]
-    if len(raw) == 10:
-        return datetime.combine(date.fromisoformat(raw), time.min, tzinfo=UTC)
-    due = datetime.fromisoformat(raw)
-    return due if due.tzinfo else due.replace(tzinfo=UTC)
+    try:
+        due = datetime.fromisoformat(value["date"])
+    except ValueError:
+        return None
+    return due if due.tzinfo else due.replace(tzinfo=zone) if zone else None
+
+
+def _floating_due(value: object) -> bool:
+    if isinstance(value, dict) and isinstance(value.get("date"), str):
+        try:
+            return datetime.fromisoformat(value["date"]).tzinfo is None
+        except ValueError:
+            pass
+    return False

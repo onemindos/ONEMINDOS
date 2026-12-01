@@ -3,7 +3,7 @@
 
 from typing import Annotated
 
-from fastapi import Depends, FastAPI, Header, Request
+from fastapi import Depends, FastAPI, Header, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
 
 from ..appsecrets.api import SealedInput
@@ -64,6 +64,10 @@ def calendar_status(actor: Principal) -> dict:
             "unavailable_reason": CALENDAR_BLOCKED}
 
 
+def mark_replay(response: Response) -> None:
+    response.headers["OneMind-Idempotent-Replay"] = "true"
+
+
 def register(app: FastAPI, gw: Gateway) -> None:
     state = app.state
     drive = GoogleDriveProvider()
@@ -86,7 +90,7 @@ def register(app: FastAPI, gw: Gateway) -> None:
 
     @app.post(BASE + "/start", operation_id="connectors.start", tags=["connectors"], dependencies=CUSTOM_WRITE,
               response_model=ConnectorStatus, responses=failures)
-    def start(provider: str, body: ConnectorStart, idempotency_key: IdempotencyKey,
+    def start(provider: str, body: ConnectorStart, idempotency_key: IdempotencyKey, response: Response,
               p: Principal = Depends(gw.principal)):
         """Import with a sealed provider credential or start a device authorization."""
         if provider == "google-calendar":
@@ -95,11 +99,12 @@ def register(app: FastAPI, gw: Gateway) -> None:
         sealed = body.sealed.model_dump(exclude_none=True)
         if provider == drive.id:
             return drive_service.start(p, idempotency_key, sealed, body.source)
-        return service.sync(p, provider, idempotency_key, sealed=sealed, source=body.source)
+        return service.sync(p, provider, idempotency_key, sealed=sealed, source=body.source, on_replay=lambda: mark_replay(response))
 
     @app.post(BASE + "/sync", operation_id="connectors.sync", tags=["connectors"], dependencies=CUSTOM_WRITE,
               response_model=ConnectorStatus, responses=failures)
-    def sync(provider: str, request: Request, idempotency_key: IdempotencyKey, p: Principal = Depends(gw.principal)):
+    def sync(provider: str, request: Request, response: Response, idempotency_key: IdempotencyKey,
+             p: Principal = Depends(gw.principal)):
         """Poll a pending authorization or sync the connected account into a private copy and native apps."""
         if provider == "google-calendar":
             calendar_status(p)
@@ -107,4 +112,4 @@ def register(app: FastAPI, gw: Gateway) -> None:
         if provider == drive.id:
             notes = state.builtin_apps.registry["notes"]
             return drive_service.sync(p, idempotency_key, notes_allowed=state.builtin_apps.allows(notes, request, p))
-        return service.sync(p, provider, idempotency_key)
+        return service.sync(p, provider, idempotency_key, on_replay=lambda: mark_replay(response))

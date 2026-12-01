@@ -387,12 +387,12 @@ class FilesService:
         self.event("folder.created", p, {"root": t.root.id, "path": t.path})
         return entry
 
-    def publish_import(self, p: Principal, provider: str, entries: dict[str, bytes]) -> str:
+    def publish_import(self, p: Principal, provider: str, entries: dict[str, bytes], *, snapshot_id: str | None = None) -> str:
         """Publish one private snapshot as a directory under the importing person's Home."""
         target = self.target(p, Root("home", p.id).id, "/", "write")
-        filename = self.clock().strftime("%Y%m%dT%H%M%S") + "-" + uuid4().hex[:12]
+        filename = paths.validate_name(snapshot_id) if snapshot_id else self.clock().strftime("%Y%m%dT%H%M%S") + "-" + uuid4().hex[:12]
         parts = ("Imports", paths.validate_name(provider), filename)
-        staging = "." + filename
+        staging = "." + uuid4().hex
         for name in entries:
             paths.validate_name(name)
         with self._lock, self._space(target.root) as space:
@@ -401,6 +401,8 @@ class FilesService:
             try:
                 directory = _ensure_dir(imports, parts[1])
                 try:
+                    if paths.exists_at(directory, filename):
+                        raise conflict("An import already occupies this snapshot folder", "exists")
                     os.mkdir(staging, 0o700, dir_fd=directory)
                     with paths.dir_at(directory, (staging,)) as tmp:
                         try:

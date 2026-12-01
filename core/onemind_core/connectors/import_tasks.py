@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 """Translate external task snapshots into the owner's native Work projects."""
 
-from dataclasses import dataclass
+import json
+from dataclasses import asdict, dataclass
 from datetime import datetime
 from hashlib import sha256
 from typing import Literal
@@ -32,6 +33,23 @@ class TaskSnapshot:
     projects: dict[str, str]
     tasks: list[SourceTask]
     raw: dict
+
+    def export(self) -> bytes:
+        tasks = [asdict(task) | {"due_at": task.due_at.isoformat() if task.due_at else None}
+                 for task in self.tasks]
+        return json.dumps({"source": self.raw, "projects": self.projects, "native_tasks": tasks},
+                          ensure_ascii=True).encode()
+
+    @classmethod
+    def restore(cls, data: bytes) -> "TaskSnapshot":
+        doc = json.loads(data)
+        tasks = []
+        for row in doc["native_tasks"]:
+            if row["due_at"]:
+                row["due_at"] = datetime.fromisoformat(row["due_at"])
+            row["labels"] = tuple(row["labels"])
+            tasks.append(SourceTask(**row))
+        return cls(doc["projects"], tasks, doc["source"])
 
 
 class TaskImporter:

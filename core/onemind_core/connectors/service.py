@@ -2,14 +2,22 @@
 """Owner-scoped connector credentials and first/local sync orchestration."""
 
 import json
+import os
+from collections.abc import Callable
 from hashlib import sha256
 from threading import RLock
 from typing import Protocol
+from uuid import uuid4
 
 from ..appsecrets.crypto import SealedInputError, sealed_context
 from ..auth import Principal
 from ..errors import ApiError
+from ..files.errors import FilesError
 from .import_tasks import TaskImporter, TaskSnapshot
+
+REPLAY_SECONDS = 24 * 60 * 60
+MAX_RECEIPTS = 128
+MAX_EXPORT_BYTES = 64 * 1024 * 1024
 
 
 class Provider(Protocol):
@@ -68,43 +76,96 @@ class ConnectorService:
             raise ApiError(422, "conflict", "The sealed connector API key is invalid", reason="invalid_sealed_key") from None
 
     def sync(self, actor: Principal, provider: str, request_key: str, *, sealed: dict | None = None,
-             source: str | None = None) -> dict:
+             source: str | None = None, on_replay: Callable[[], None] | None = None) -> dict:
         adapter = self._provider(actor, provider)
         namespace = _namespace(provider, actor)
         with self.lock:
             profile = self._profile(namespace)
+            now = self.files.clock()
+            receipts = {key: value for key, value in profile.get("receipts", {}).items()
+                        if value["at"] + REPLAY_SECONDS > now.timestamp()}
+            receipt_key = self._digest(request_key)
+            receipt = receipts.get(receipt_key)
             if sealed is not None:
                 key = self._open(provider, sealed)
             elif "key" in profile:
                 key, source = profile["key"], profile.get("source")
             else:
                 raise ApiError(409, "stale_precondition", "Connect this account first")
-            same_connection = key == profile.get("key") and source == profile.get("source")
-            if request_key == profile.get("last_key"):
-                if not same_connection:
+            connection = self._digest(json.dumps([key, source]))
+            request = connection if sealed is not None else "sync"
+            if receipt is not None:
+                if receipt["request"] != request:
                     raise ApiError(409, "conflict", "Idempotency-Key was used for a different connection")
-                return self._status(provider, profile)
-            snapshot = adapter.snapshot(key, source)
-            if not same_connection:
-                profile = {"key": key, "source": source}
+                if "result" in receipt:
+                    if on_replay is not None:
+                        on_replay()
+                    return receipt["result"]
+                if receipt["connection"] != connection:
+                    raise ApiError(409, "conflict", "Connection changed while the previous import was pending")
+            elif len(receipts) >= MAX_RECEIPTS:
+                raise ApiError(429, "rate_limited", "Connector import limit reached for the last 24 hours")
+
+            if receipt is None:
+                folder = now.strftime("%Y%m%dT%H%M%S") + "-" + uuid4().hex[:12]
+                receipt = {"request": request, "connection": connection, "at": now.timestamp(), "folder": folder}
+                receipts[receipt_key] = receipt
+            profile["receipts"] = receipts
+            path = f"/Imports/{provider}/{receipt['folder']}"
+            snapshot = self._restore(actor, path, receipt) if "digest" in receipt else None
+            if snapshot is None:
+                snapshot = adapter.snapshot(key, source)
+                data = snapshot.export()
+                if len(data) > MAX_EXPORT_BYTES:
+                    raise ApiError(413, "payload_too_large", "Connector export exceeds its size limit")
+                receipt["digest"] = sha256(data).hexdigest()
                 self.secrets.store_connector_profile(namespace, actor, json.dumps(profile))
-            markdown = [f"# {adapter.name} task snapshot", ""]
-            for task in snapshot.tasks:
-                title = " ".join(task.title.splitlines()).strip()
-                project = " ".join(snapshot.projects.get(task.project_id, task.project_id).splitlines())
-                markdown.extend((f"## {title}", "", f"Project: {project}", f"Status: {task.status}", f"Priority: {task.priority}"))
-                if task.labels:
-                    markdown.append("Labels: " + ", ".join(" ".join(label.splitlines()) for label in task.labels))
-                if task.due_at:
-                    markdown.append("Due: " + task.due_at.isoformat())
-                markdown.extend(("", task.body, ""))
-            path = self.files.publish_import(actor, provider, {
-                "tasks.json": json.dumps(snapshot.raw, ensure_ascii=False, indent=2).encode(),
-                "tasks.md": "\n".join(markdown).encode(),
-            })
+                path = self.files.publish_import(actor, provider, {"tasks.json": data,
+                    "tasks.md": self._markdown(adapter.name, snapshot)}, snapshot_id=receipt["folder"])
+                receipt["published"] = True
+                self.secrets.store_connector_profile(namespace, actor, json.dumps(profile))
             created, projects = self.work.import_snapshot(actor, provider, adapter.name, snapshot)
-            profile.update(last_key=request_key, last={
+            profile.pop("last_key", None)
+            profile.update(key=key, source=source, last={
                 "tasks": len(snapshot.tasks), "created": created, "projects": projects, "snapshot_path": path,
             })
+            status = self._status(provider, profile)
+            receipt["at"] = self.files.clock().timestamp()
+            receipt["result"] = status
             self.secrets.store_connector_profile(namespace, actor, json.dumps(profile))
-            return self._status(provider, profile)
+            return status
+
+    @staticmethod
+    def _digest(value: str) -> str:
+        return sha256(value.encode()).hexdigest()
+
+    def _restore(self, actor: Principal, path: str, receipt: dict) -> TaskSnapshot | None:
+        try:
+            with self.files.open_file(actor, f"home:{actor.id}", f"{path}/tasks.json") as (fd, st, _):
+                if st.st_size > MAX_EXPORT_BYTES:
+                    raise ApiError(409, "conflict", "The pending connector snapshot was modified")
+                with os.fdopen(fd, "rb", closefd=False) as stream:
+                    data = stream.read(MAX_EXPORT_BYTES + 1)
+        except FilesError as exc:
+            if exc.status == 404 and receipt.get("published"):
+                raise ApiError(409, "conflict", "The pending connector snapshot was removed") from None
+            if exc.status == 404:
+                return None
+            raise
+        if sha256(data).hexdigest() != receipt["digest"]:
+            raise ApiError(409, "conflict", "The pending connector snapshot was modified")
+        return TaskSnapshot.restore(data)
+
+    @staticmethod
+    def _markdown(name: str, snapshot: TaskSnapshot) -> bytes:
+        markdown = [f"# {name} task snapshot", ""]
+        for task in snapshot.tasks:
+            title = " ".join(task.title.splitlines()).strip()
+            project = " ".join(snapshot.projects.get(task.project_id, task.project_id).splitlines())
+            markdown.extend((f"## {title}", "", f"Project: {project}", f"Status: {task.status}", f"Priority: {task.priority}"))
+            if task.labels:
+                markdown.append("Labels: " + ", ".join(" ".join(label.splitlines()) for label in task.labels))
+            if task.due_at:
+                markdown.append("Due: " + task.due_at.isoformat())
+            markdown.extend(("", task.body, ""))
+        return "\n".join(markdown).encode(errors="replace")
