@@ -33,6 +33,7 @@ mobile-scope files /v1/files
 mobile-scope photos
 mobile-scope auth /v1/me/devices
 mobile-scope push
+mobile-scope native-library
 
 
 # ---- must-have gaps: the #1232 checklist -------------------------------------------------------------

@@ -679,6 +679,8 @@ POLICY |= {
                              "a person with a stored account (the household child here) sets only their own display name; the static token "
                              "probes have no account row to name (the signed-in 200 paths are in test_identity.py)", ID),
     # ---- My devices (#715): a person's own session only; the static-token probes and agents hold none --------
+    ("GET", "/v1/native-library/{kind}"): Row(own_credentials(403), w.p_static("/v1/native-library/media"),
+        "F11: installed private catalogues require a signed-in owner session", ID),
     ("GET", "/v1/me/devices"): Row(own_credentials(200), w.p_static("/v1/me/devices"),
                                    "#715 a signed-in person lists their own devices", ID),
     ("DELETE", "/v1/me/devices/{device_id}"): Row(own_credentials(200), w.p_static("/v1/me/devices/mdv_no_such_device"),

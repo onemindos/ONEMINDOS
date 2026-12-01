@@ -116,6 +116,16 @@ class AreaReads:
             raise ApiError(503, "unavailable", f"{attr} is not running on this box")
         return found
 
+    def native_library_status(self, p: Principal, a: dict):
+        kind = _opt(a, "kind", 7, re.compile(r"(?:media|news|library)"), required=True)
+        library = self.svc("native_library")
+        if kind in self.gw.disabled_apps():
+            raise ApiError(403, "permission_denied", "the library is unavailable")
+        result = library.status(kind).model_dump(mode="json", exclude={"items"})
+        if result["state"] == "ready":
+            result["state"] = "configured"
+        return result
+
     def map_packs_list(self, p: Principal, a: dict):
         return self.svc("map_packs").list().model_dump(mode="json")
     def work_tasks_list(self, p: Principal, a: dict):
@@ -249,6 +259,7 @@ class Shape:
 
 
 SHAPES: dict[str, Shape] = {
+    "native_library_status": Shape(),
     "map_packs_list": Shape(("packs.*.region",)),
     "work_tasks_list": Shape(("tasks.*.title", "tasks.*.body", "tasks.*.labels.*")),
     "work_task_get": Shape(("title", "body", "labels.*")),
