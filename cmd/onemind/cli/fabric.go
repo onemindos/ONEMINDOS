@@ -34,6 +34,11 @@ func fabricCommands(a *App) []*cobra.Command {
 	}
 	fab := &cobra.Command{Use: "fabric", Short: "Join this machine to a OneMind, or add one (the owner's side)"}
 	fab.AddCommand(
+		&cobra.Command{
+			Use: "phone-display", Short: "Show a short-lived phone pairing QR on the local box screen",
+			Args: cobra.NoArgs,
+			RunE: func(*cobra.Command, []string) error { return showPhonePairing(a) },
+		},
 		sub("join 'onemind-join:v2?…' | --code-file F [--hub-addr IP] [--timeout 20m]", "Join this machine to a hub (run as root)", fabricJoin),
 		sub("ticket [--hub URL] [--role worker|leaf] [--ttl 15m] [--token T] [--json]", "Mint a one-use join code", fabricTicket),
 		sub("approve ACTION_ID [--hub URL] [--token T]", "Approve a node join request", fabricApprove),

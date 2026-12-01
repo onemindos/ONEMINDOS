@@ -14398,6 +14398,22 @@
         "title": "PersonAssignee",
         "type": "object"
       },
+      "PhoneClaim": {
+        "additionalProperties": false,
+        "properties": {
+          "join_code": {
+            "maxLength": 20,
+            "minLength": 12,
+            "title": "Join Code",
+            "type": "string"
+          }
+        },
+        "required": [
+          "join_code"
+        ],
+        "title": "PhoneClaim",
+        "type": "object"
+      },
       "PlacementReason": {
         "description": "Why a node cannot run an app (`blocking`), or runs it with a warning.",
         "properties": {
@@ -38363,6 +38379,81 @@
           }
         },
         "summary": "Revoke Ticket",
+        "tags": [
+          "fabric"
+        ]
+      }
+    },
+    "/v1/fabric/phone-pairings/claim": {
+      "post": {
+        "description": "Consume a phone's QR after box verification. This grants no session or account access.",
+        "operationId": "fabric.phone_claim",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PhoneClaim"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "stale_precondition, expired, conflict or policy_refused"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request body over its limit (payload_too_large)"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request failed validation (conflict, with the bad fields in message)"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Too many requests, attempts or open streams, or the pending-action cap (rate_limited); see Retry-After"
+          }
+        },
+        "summary": "Claim Phone",
         "tags": [
           "fabric"
         ]

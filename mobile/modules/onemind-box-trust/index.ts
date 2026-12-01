@@ -23,6 +23,8 @@ export interface BoxTrustNative {
   pinned(): string | null;
   /** Fetch `${url}/v1/tls/ca.crt` without trusting it yet, and check the served chain against it. https only. */
   probe(url: string, timeoutMs: number): Promise<BoxProbe>;
+  /** Redeem a phone ticket with only the CA that the probe verified. Missing in older Android builds. */
+  claimPhone?(url: string, caDer: string, joinCode: string, protocol: number, timeoutMs: number): Promise<number>;
 }
 
 export const boxTrust: BoxTrustNative | undefined = requireOptionalNativeModule<BoxTrustNative>('OneMindBoxTrust') ?? undefined;

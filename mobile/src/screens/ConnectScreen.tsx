@@ -7,13 +7,13 @@ import { platformPasskeys } from '../lib/passkeys';
 import { passkeySignIn, SignInError } from '../lib/signin';
 import { PasskeyError, passkeyMessage, rpIdFor } from '../lib/webauthn';
 import { JoinScanner } from '../pair/JoinScanner';
-import { enrolWithCode, markUsed, PairError, readJoin, trustBox, trustNotice, type BoxPin } from '../pair/pair';
+import { enrolWithCode, PairError, pairPhone, trustNotice, type BoxPin } from '../pair/pair';
 import { useSession } from '../session';
-import type { LiveConnection } from '../storage';
 import { Button, Card, H1, H2, Notice, P, s as base } from '../ui/bits';
 import { font, radiusControl, space, useTheme } from '../ui/theme';
 
 const MARK = { light: require('../../assets/brand/mark-color-256.png'), dark: require('../../assets/brand/mark-on-dark-256.png') };
+const DEFAULT_HUB = 'https://onemind.local';
 
 /** Plain HTTP to anything but this device sends the bearer token readable on the network. */
 export function insecureHub(url: string): boolean {
@@ -27,7 +27,7 @@ function messageFor(e: unknown, hubUrl: string): string {
   if (e instanceof PasskeyError) return passkeyMessage(e, rpIdFor(hubUrl)).replace('approve on the dashboard', 'use an access token below').replace('Approve on the dashboard', 'Use an access token below');
   if (e instanceof ApiError) {
     if (e.code === 'unauthenticated') return 'The hub did not accept this token.';
-    if (e.code === 'network') return `Could not reach the hub: ${e.message}`;
+    if (e.code === 'network') return 'Could not reach the box. Check that it is on, join the same Wi-Fi, and check its address.';
     return `The hub answered with an error: ${e.message}`;
   }
   return e instanceof Error ? e.message : String(e);
@@ -37,7 +37,7 @@ export function ConnectScreen() {
   const t = useTheme();
   const scheme = useColorScheme();
   const { connect, expiredHub } = useSession();
-  const [hubUrl, setHubUrl] = useState(expiredHub ?? '');
+  const [hubUrl, setHubUrl] = useState(expiredHub ?? DEFAULT_HUB);
   const [token, setToken] = useState('');
   const [showToken, setShowToken] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -60,35 +60,28 @@ export function ConnectScreen() {
     }
   }
 
-  /** Join QR (scanned or typed): check it, find the box, pin its CA. Nothing else is sent before the pin. */
+  /** Verify the scanned address and spend the one-use ticket before offering sign-in. */
   const pairWith = (text: string) =>
     run(async () => {
       setScanning(false);
       setPaired(undefined);
-      const q = await readJoin(text);
-      const pin = await trustBox(q);
-      setPaired({ pin, code: q.code });
-      setHubUrl(pin.hubUrl);
+      const pairing = await pairPhone(text);
+      setPaired(pairing);
+      setHubUrl(pairing.pin.hubUrl);
       setJoinText('');
     });
-
-  /** A sign-in after pairing spends the join code on this phone, so the same QR is never used twice. */
-  async function finish(c: LiveConnection) {
-    if (paired && c.hubUrl === paired.pin.hubUrl) await markUsed(paired.code);
-    await connect(c);
-  }
 
   const signInWithPasskey = () =>
     run(async () => {
       // The name and install id this phone's passkey and push also carry, so My devices shows one device (#715).
       const phone = await loadThisPhone();
-      await finish(await passkeySignIn(hubUrl, platformPasskeys(), { deviceName: phone.name, installId: phone.installId }));
+      await connect(await passkeySignIn(hubUrl, platformPasskeys(), { deviceName: phone.name, installId: phone.installId }));
     });
 
   const joinWithEnrolment = () =>
     run(async () => {
       if (!paired) return;
-      await finish(await enrolWithCode(paired.pin.hubUrl, enrol));
+      await connect(await enrolWithCode(paired.pin.hubUrl, enrol));
     });
 
   let expiredHost: string | undefined;
@@ -120,7 +113,7 @@ export function ConnectScreen() {
           ) : paired ? (
             <View style={{ gap: space.sm }}>
               <Notice tone="ok" text={trustNotice(paired.pin)} />
-              <Text style={{ color: t.muted, fontSize: font.sm }}>Check that the box shows the same code</Text>
+              <Text style={{ color: t.muted, fontSize: font.sm }}>Pairing code accepted</Text>
               <Text testID="join-short-code" selectable style={{ color: t.text, fontSize: font.lg, fontWeight: font.semibold, letterSpacing: 2 }}>
                 {paired.code}
               </Text>
@@ -190,7 +183,7 @@ export function ConnectScreen() {
                   onPress={() => void pairWith(joinText)}
                 />
               </View>
-              <P muted small>The code tells the phone where the box is and which certificate is really the box's, so there is no certificate warning.</P>
+              <P muted small>The code tells the phone where to find the box and which certificate to check.</P>
             </View>
           )}
         </Card>
@@ -200,8 +193,9 @@ export function ConnectScreen() {
             testID="hub-url"
             style={input}
             value={hubUrl}
-            onChangeText={setHubUrl}
-            placeholder="https://onemind.local:8443"
+            onChangeText={(value) => { setHubUrl(value); setPaired(undefined); }}
+            editable={!busy}
+            placeholder={DEFAULT_HUB}
             placeholderTextColor={t.subtle}
             autoCapitalize="none"
             autoCorrect={false}
@@ -211,7 +205,7 @@ export function ConnectScreen() {
           {insecureHub(hubUrl) && (
             <Notice
               tone="warn"
-              text="This address uses plain HTTP, so what you send can be read by anyone on the network path. Use the https:// address (port 8443), or reach the hub over a private VPN."
+              text="This address uses plain HTTP. Enter the box's HTTPS address."
             />
           )}
           <View style={base.wrap}>

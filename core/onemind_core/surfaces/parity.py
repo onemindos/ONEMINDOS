@@ -94,6 +94,8 @@ def problems(keys: Iterable[str], tool_routes: dict[str, str]) -> list[str]:
 
 
 HUMAN_ONLY: dict[str, str] = {
+    "POST /v1/fabric/phone-pairings/claim": CREDENTIAL,
+    "POST /v1/fabric/phone-pairings/display": OVERSIGHT,
     "POST /v1/work/projects": WRITE,
     "POST /v1/work/capture": WRITE,
     # ---- offline content manager (NMD-02 #127): owner-only reads, and changes that wait for the owner's approval
