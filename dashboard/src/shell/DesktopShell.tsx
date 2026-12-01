@@ -37,6 +37,7 @@ import { formatDate } from '../i18n';
 import './desktop.css';
 import './spacesDock.css';
 import { trackBarHeight } from './trackBarHeight';
+import { AskBar } from './ask/AskBar';
 import { ModeChip, ModeEffects } from './modes/ModeControls';
 import { PreviewMenuBar } from './PreviewMenuBar';
 import { SpacesController, useSpacesController } from './spaces/SpacesController';
@@ -98,6 +99,8 @@ export interface DesktopShellProps {
   displayName?: string;
   demo?: boolean;
   onSearch: () => void;
+  askOpen?: boolean;
+  onAskClose?: () => void;
   onConsoleView: () => void;
   onSignOut: () => void;
   onLock?: () => void;
@@ -415,6 +418,7 @@ function DesktopShellContent(props: DesktopShellProps) {
       {launchpad && <Launchpad nav={nav} apps={apps} machines={machines} commands={commands} onRun={onRunCommand} onClose={() => setLaunchpad(false)} onShortcuts={() => { setLaunchpad(false); setSheet(true); }} />}
       <ShortcutSheet open={sheet} onClose={() => setSheet(false)} />
       <ModeEffects />
+      {props.askOpen && props.onAskClose && <AskBar onClose={props.onAskClose} />}
     </div>
   );
 }
