@@ -112,7 +112,47 @@ it('opens an indexed record, follows its history cursor and files deletion for a
   expect(fetch.mock.calls.some(([, init]) => init?.method === 'DELETE')).toBe(false);
 });
 
-it('opens Recorder from the registry and starts the microphone only after a click', async () => {
+const capturePath = '/apps/recorder/capture';
+
+function openedDocument(path: string) {
+  const current = Object.getOwnPropertyDescriptor(window.performance, 'getEntriesByType');
+  Object.defineProperty(window.performance, 'getEntriesByType', {
+    value: () => [{ name: new URL(path, window.location.href).href }], configurable: true,
+  });
+  return () => {
+    if (current) Object.defineProperty(window.performance, 'getEntriesByType', current);
+    else Reflect.deleteProperty(window.performance, 'getEntriesByType');
+  };
+}
+
+it('opens Recorder from the registry and makes capture a document navigation', async () => {
+  mount('/built-in', () => json({ transcription_configured: false }));
+  const user = userEvent.setup();
+  await user.click(await screen.findByRole('link', { name: 'Recorder' }));
+  const link = await screen.findByRole('link', { name: 'Open microphone capture' });
+  expect(link).toHaveAttribute('href', capturePath);
+  expect(link).toHaveAttribute('target', '_self'); // Shell leaves targeted links to the browser.
+  expect(screen.queryByRole('button', { name: 'Start recording' })).not.toBeInTheDocument();
+  const documentNavigation = vi.fn((event: MouseEvent) => {
+    expect(event.defaultPrevented).toBe(false);
+    event.preventDefault(); // Avoid an actual navigation in JSDOM.
+  });
+  document.addEventListener('click', documentNavigation, { once: true });
+  await user.click(link);
+  expect(documentNavigation).toHaveBeenCalledOnce();
+});
+
+it('keeps a client-side change to the capture URL behind the document link', async () => {
+  const restore = openedDocument('/apps/recorder');
+  try {
+    mount(capturePath, () => json({ transcription_configured: false }));
+    expect(await screen.findByRole('link', { name: 'Open microphone capture' })).toHaveAttribute('href', capturePath);
+    expect(screen.queryByRole('button', { name: 'Start recording' })).not.toBeInTheDocument();
+  } finally { restore(); }
+});
+
+it('starts the microphone only after a click in the capture document', async () => {
+  const restore = openedDocument(capturePath);
   const stop = vi.fn();
   const getUserMedia = vi.fn(async () => ({ getTracks: () => [{ stop }] }));
   const navigatorDescriptor = Object.getOwnPropertyDescriptor(window.navigator, 'mediaDevices');
@@ -127,15 +167,16 @@ it('opens Recorder from the registry and starts the microphone only after a clic
   }
   vi.stubGlobal('MediaRecorder', Microphone);
   try {
-    const fetch = mount('/built-in', () => json({ transcription_configured: false }));
+    const fetch = mount(capturePath, () => json({ transcription_configured: false }));
     const user = userEvent.setup();
-    await user.click(await screen.findByRole('link', { name: 'Recorder' }));
+    const start = await screen.findByRole('button', { name: 'Start recording' });
     expect(getUserMedia).not.toHaveBeenCalled();
-    await user.click(await screen.findByRole('button', { name: 'Start recording' }));
+    await user.click(start);
     await user.click(await screen.findByRole('button', { name: 'Stop recording' }));
     expect(stop).toHaveBeenCalled();
     expect(fetch.mock.calls.some(([, options]) => options?.method === 'POST')).toBe(false);
   } finally {
+    restore();
     if (navigatorDescriptor) Object.defineProperty(window.navigator, 'mediaDevices', navigatorDescriptor);
     else Reflect.deleteProperty(window.navigator, 'mediaDevices');
   }

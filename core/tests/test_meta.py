@@ -3,12 +3,24 @@
 import pytest
 
 from conftest import ADULT, AGENT, GUEST, OWNER, make_client
+from onemind_core.guard import CSP
 
 
 def test_healthz_is_open(client):
     r = client.get("/healthz")
     assert r.status_code == 200
     assert r.json() == {"ok": True}
+
+
+def test_recorder_microphone_and_draft_media_are_scoped_to_capture_document(client):
+    capture = client.get("/apps/recorder/capture")
+    assert capture.status_code == 200
+    assert capture.headers["Permissions-Policy"] == "camera=(), microphone=(self), geolocation=(), payment=(), usb=()"
+    assert capture.headers["Content-Security-Policy"] == CSP + "; media-src 'self' blob:"
+    for path in ("/", "/apps/recorder", "/apps/recorder/capture/", "/apps/recorder/capture/other", "/v1/recorder"):
+        response = client.get(path)
+        assert response.headers["Permissions-Policy"] == "camera=(), microphone=(), geolocation=(), payment=(), usb=()"
+        assert response.headers["Content-Security-Policy"] == CSP
 
 
 def test_openapi_published_with_contract_paths(client):

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Link, useSearchParams } from 'react-router';
+import { Link, useLocation, useSearchParams } from 'react-router';
 import { uuid4, type components } from '@onemind/sdk';
 import { Button, Card, PageHeader } from '@onemind/ui';
 import { FilesApi } from '../../files/api';
@@ -10,20 +10,25 @@ import { useSignedIn } from '../../session';
 import { useBuiltinClient } from '../registry';
 
 type Draft = { file: File; key: string };
+const capturePath = '/apps/recorder/capture';
 const limit = 24 * 1024 * 1024;
 const fileName = /^recording-[a-f0-9-]{36}\.(m4a|webm|ogg|wav|mp4)$/;
 const format = (type: string) => type.startsWith('audio/mp4') ? 'm4a' : type.startsWith('audio/ogg') ? 'ogg' : 'webm';
 
 export function Recorder() {
   const { person, token, account, principal } = useSignedIn();
+  const { pathname } = useLocation();
   const [query] = useSearchParams();
   const attachment = query.get('file');
-  return <RecorderCapture key={JSON.stringify([person, attachment])} token={token}
+  // The permission belongs to the loaded document. An SPA route change cannot grant it.
+  const documentUrl = pathname === capturePath && performance.getEntriesByType?.('navigation')[0]?.name;
+  const capture = !!documentUrl && new URL(documentUrl).pathname === capturePath;
+  return <RecorderCapture key={JSON.stringify([person, attachment, capture])} token={token} capture={capture}
     root={account?.id || principal?.id ? `home:${account?.id ?? principal?.id}` : undefined}
     attachment={attachment && fileName.test(attachment) ? attachment : undefined} />;
 }
 
-function RecorderCapture({ token, root, attachment }: { token: string; root?: string; attachment?: string }) {
+function RecorderCapture({ token, capture, root, attachment }: { token: string; capture: boolean; root?: string; attachment?: string }) {
   const files = useMemo(() => new FilesApi(token), [token]);
   const gateway = useBuiltinClient();
   const status = usePoll(() => viaSdk(() => gateway.call<components['schemas']['RecorderStatus']>({
@@ -52,6 +57,7 @@ function RecorderCapture({ token, root, attachment }: { token: string; root?: st
   useEffect(() => () => { if (audio) URL.revokeObjectURL(audio); }, [audio]);
 
   async function start() {
+    if (!capture) return;
     setPending(true);
     setError('');
     let source: MediaStream | undefined;
@@ -132,7 +138,8 @@ function RecorderCapture({ token, root, attachment }: { token: string; root?: st
     {error && <p role="alert">{error}</p>}
     <Card>
       {audio && <audio controls src={audio} aria-label="Recorded audio" />}
-      {attachment ? <Button disabled={!root || pending} onClick={() => void load()}>Load recording</Button> : <>
+      {attachment ? <Button disabled={!root || pending} onClick={() => void load()}>Load recording</Button>
+        : !capture ? <Link reloadDocument target="_self" to={capturePath} className="om-btn om-btn-primary">Open microphone capture</Link> : <>
         {!available && <p>Recording needs microphone access in a supported browser.</p>}
         {recording
           ? <Button onClick={() => machine.current?.stop()}>Stop recording</Button>
