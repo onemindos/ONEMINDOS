@@ -50,6 +50,18 @@ describe('DesktopHome', () => {
     expect(res.violations.map((v) => v.id)).toEqual([]);
   });
 
+  it('shows a timed outdoor reading when the box has one', () => {
+    const { rerender } = render(<Harness data={{ ...homeData, weather: null }} />);
+    expect(screen.queryByRole('group', { name: 'Weather' })).toBeNull();
+    rerender(<Harness data={{ ...homeData,
+      weather: { temp_c: 9.2, summary: 'Outside', source: 'Local sensor', updated_at: new Date(NOW - 7_200_000).toISOString() },
+    }} />);
+    const reading = within(screen.getByRole('group', { name: 'Weather' }));
+    expect(reading.getByText('9°')).toBeInTheDocument();
+    expect(reading.getByText('Outside')).toBeInTheDocument();
+    expect(reading.getByText(/as of .* ago/)).toBeInTheDocument();
+  });
+
   it('gives every machine an age: fresh ones too, stale and offline with their state', () => {
     render(<Harness />);
     const machines = within(screen.getByRole('region', { name: 'System' }));
