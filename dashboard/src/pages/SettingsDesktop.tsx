@@ -1,0 +1,17 @@
+// SPDX-License-Identifier: Apache-2.0
+import { Card, PageHeader } from '@onemind/ui';
+import { useSpacesPreview } from '../shell/spacesPreview';
+
+export function SettingsDesktop() {
+  const { enabled, setEnabled } = useSpacesPreview();
+  return <div className="dash-stack">
+    <PageHeader title="Desktop" />
+    <Card>
+      <label>
+        <input type="checkbox" checked={enabled} onChange={event => setEnabled(event.currentTarget.checked)} aria-describedby="spaces-preview-hint" />{' '}
+        Spaces (preview)
+      </label>
+      <p className="om-hint" id="spaces-preview-hint">Try the Spaces desktop in this browser.</p>
+    </Card>
+  </div>;
+}
