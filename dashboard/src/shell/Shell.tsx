@@ -36,6 +36,7 @@ import { useKeymap } from './keys/useKeymap';
 import { DesktopShell, type DockApp } from './DesktopShell';
 import { fleetCounts } from './StatusStrip';
 import { useLayoutMode, type LayoutMode } from './layoutMode';
+import { SpacesPreviewProvider } from './spacesPreview';
 import { QuickSettings } from './quick/QuickSettings';
 import { effectiveView, useViewChoice } from './quick/viewPref';
 import { brand } from '../brand.generated';
@@ -69,6 +70,11 @@ export function useShell(): ShellApi {
 const CONTRACT_TYPES = new Set(['app.install', 'app.remove', 'app.start', 'app.stop', 'app.restart', 'app.update']);
 
 export function Shell({ children }: { children: ReactNode }) {
+  const { person } = useSignedIn();
+  return <SpacesPreviewProvider key={person} person={person}><ShellContent>{children}</ShellContent></SpacesPreviewProvider>;
+}
+
+function ShellContent({ children }: { children: ReactNode }) {
   const hub = useHub();
   const { principal, account: signedInAccount, person, signOut, lock, mock, api: client } = useSignedIn();
   const navigate = useNavigate();
