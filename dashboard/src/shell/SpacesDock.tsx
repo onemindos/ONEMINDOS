@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { AppIcon, Dialog, LegacyMark, type NavItem } from '@onemind/ui';
 import { useState } from 'react';
-import oneMindMark from '../../../brand/logo/png/color/onemind-mark-color-64.png?inline';
 import type { DockApp } from './DesktopShell';
 import { Badge, ScreenTile } from './tiles';
 import { routeFor } from './wm/ScreenRoutes';
@@ -35,18 +34,22 @@ export function SpacesDock({ dock, running, current, waiting, canUseTrash }: {
   dock: DockLink[]; running: DockLink[]; current: string; waiting?: number; canUseTrash: boolean;
 }) {
   const [unavailable, setUnavailable] = useState('');
+  const spacesAvailable = !!routeFor('/spaces');
   const overview = { ...previewLink('overview', 'OneMind', 'home'), badge: waiting, badgeLabel: waiting ? `${waiting} need you` : undefined };
+  if (spacesAvailable) overview.href = '/spaces?show=overview';
   const legacy = { ...previewLink('legacy', 'Legacy', 'agent'), open: running.some(item => item.id === 'legacy') };
   const extras = running.filter(item => !['legacy', 'overview', 'fabric'].includes(item.id));
   const places = SPACES_DOCK_ORDER.flatMap(id => {
     if (id === 'fabric') return [dock.find(item => item.id === id) ?? previewLink('fabric', 'Fabric', 'hub')];
     const item = dock.find(entry => entry.id === id);
-    return item ? [{ ...item, label: id === 'map' ? 'OneMap' : item.label }] : [];
+    if (!item) return [];
+    if (id === 'home' && spacesAvailable) return [{ ...item, href: '/spaces?show=home' }];
+    return [{ ...item, label: id === 'map' ? 'OneMap' : item.label }];
   });
   return <>
     <nav className="dsk-dock dsk-dock-spaces" aria-label="Main">
       <DockItem item={overview} current={current} onUnavailable={setUnavailable}>
-        <span className="dsk-tile dsk-tile-mark" aria-hidden="true"><img src={oneMindMark} alt="" width={30} height={30} /></span>
+        <span className="dsk-tile dsk-tile-mark" aria-hidden="true"><img src="/brand/favicon-64.png" alt="" width={30} height={30} /></span>
       </DockItem>
       <DockItem item={legacy} current={current} onUnavailable={setUnavailable}>
         <span className="dsk-tile dsk-tile-mark" aria-hidden="true"><LegacyMark size={36} /></span>
