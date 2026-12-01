@@ -194,13 +194,7 @@ dashboard audit.events.get found-owner-screens
 dashboard auth.app_session_clear found-owner-screens
 dashboard automation.pause found-owner-screens
 dashboard automation.resume found-owner-screens
-dashboard automation.rules.create found-owner-screens
 dashboard automation.rules.delete found-owner-screens
-dashboard automation.rules.disable found-owner-screens
-dashboard automation.rules.dry_run found-owner-screens
-dashboard automation.rules.enable found-owner-screens
-dashboard automation.rules.get found-owner-screens
-dashboard automation.rules.update found-owner-screens
 dashboard bridges.get found-owner-screens
 dashboard bridges.resume found-owner-screens
 dashboard customapps.get found-owner-screens

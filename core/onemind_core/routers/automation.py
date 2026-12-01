@@ -13,7 +13,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from ..auth import Principal
 from ..automation import AutomationService
 from ..automation.cron import parse_ranges
-from ..automation.engine import DryRunBody, PauseBody, RuleBody, RulePatch
+from ..automation.engine import DryRunBody, PauseBody, RuleBody, RulePatch, RuleRevision
 from ..automation.policies import Allow, Limits, PolicyBody
 from ..context import Gateway
 from ..errors import ApiError, error_responses
@@ -92,8 +92,8 @@ def register(app: FastAPI, gw: Gateway) -> None:
         return svc.update(p, rule_id, body)
 
     @app.post("/v1/automation/rules/{rule_id}/enable", operation_id="automation.rules.enable", tags=tags, responses=error_responses(401, 403, 404, 409))
-    def enable_rule(rule_id: str, p: Principal = Depends(principal)):
-        return svc.enable(p, rule_id)
+    def enable_rule(rule_id: str, body: RuleRevision | None = None, p: Principal = Depends(principal)):
+        return svc.enable(p, rule_id, body.expected_revision if body else None)
 
     @app.post("/v1/automation/rules/{rule_id}/disable", operation_id="automation.rules.disable", tags=tags, responses=error_responses(401, 403, 404))
     def disable_rule(rule_id: str, p: Principal = Depends(principal)):

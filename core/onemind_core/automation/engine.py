@@ -102,8 +102,12 @@ class RuleBody(BaseModel):
     approval_policy_id: str | None = Field(default=None, max_length=40)
 
 
-class RulePatch(BaseModel):
+class RuleRevision(BaseModel):
     model_config = ConfigDict(extra="forbid")
+    expected_revision: int | None = Field(default=None, ge=1)
+
+
+class RulePatch(RuleRevision):
     name: str | None = Field(default=None, min_length=1, max_length=120)
     trigger: dict[str, Any] | None = None
     conditions: list[Any] | None = None
@@ -330,6 +334,8 @@ class AutomationService:
         if not principal.is_owner:
             raise self._deny(principal, "change automation rules")
         rule = self._rule(rule_id)
+        if patch.expected_revision is not None and patch.expected_revision != rule.revision:
+            raise ApiError(409, "conflict", "the rule changed concurrently")
         merged = RuleBody(
             name=patch.name or rule.name,
             trigger=patch.trigger if patch.trigger is not None else rule.trigger,
@@ -351,18 +357,22 @@ class AutomationService:
                           {"rule_id": rule.id, "revision": rule.revision + 1, "was_enabled": rule.enabled})
         return self.get(rule.id)
 
-    def enable(self, principal: Principal, rule_id: str) -> dict:
+    def enable(self, principal: Principal, rule_id: str, expected_revision: int | None = None) -> dict:
         if not principal.is_owner:
             raise self._deny(principal, "enable automation rules")
         rule = self._rule(rule_id)
+        if expected_revision is not None and expected_revision != rule.revision:
+            raise ApiError(409, "conflict", "the rule changed concurrently")
         now = self.clock()
         dry = self.repo.latest_dry_run(rule.id, rule.revision)
         if dry is None or now - dry["created_at"] > DRY_RUN_TTL:
             raise ApiError(409, "stale_precondition",
                            f"dry_run_required: run POST /v1/automation/rules/{rule.id}/dry-run for revision "
                            f"{rule.revision} (valid 24 h) before enabling")
-        self.repo.update_rule(rule.id, enabled=True, cursor_at=now, failures=0, breaker="closed",
-                              pending_action_ids=[], updated_at=now)
+        changed = self.repo.update_rule(rule.id, expect_revision=rule.revision, enabled=True, cursor_at=now,
+                                        failures=0, breaker="closed", pending_action_ids=[], updated_at=now)
+        if not changed:
+            raise ApiError(409, "conflict", "the rule changed concurrently")
         self.audit.append("automation.rule.enabled", principal.as_dict(), None,
                           {"rule_id": rule.id, "revision": rule.revision, "dry_run_id": dry["id"]})
         return self.get(rule.id)
