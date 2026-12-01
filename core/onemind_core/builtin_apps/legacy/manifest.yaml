@@ -6,7 +6,7 @@ color: '#384877'
 route: /apps/legacy
 panels: [legacy]
 cli_group: legacy
-state: unavailable
+state: records
 kinds: [conversation]
 roles: [owner, adult, teen, child, guest]
-description: Legacy is not connected to a local model.
+description: Save conversations on this box. Model chat depends on the Legacy engine.
