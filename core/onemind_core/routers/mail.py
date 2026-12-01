@@ -6,7 +6,7 @@ from fastapi import Depends, FastAPI, Request, Response
 from ..apimodels import Action
 from ..builtin_apps.mail.models import AccountRef, AccountSummary, MailPreview, MailRequest, MailSync
 from ..builtin_apps.mail.service import Mail
-from ..errors import ApiError, error_responses
+from ..errors import error_responses
 from ..identity.scopes import register_route_scope
 from .builtin_apps import IdempotencyKey
 
@@ -31,7 +31,7 @@ def register(app: FastAPI, gw):
 
     def owner(request: Request, response: Response, p=principal):
         if not p.is_owner:
-            raise ApiError(403, "permission_denied", "Mail belongs to the account owner")
+            raise app.state.identity.deny(p, "use Mail", reason="owner_required", tell=True)
         svc.builtin.entry("mail", request, p)
         response.headers["Cache-Control"] = "no-store"
         return p

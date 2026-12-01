@@ -679,6 +679,14 @@ POLICY |= {
                              "a person with a stored account (the household child here) sets only their own display name; the static token "
                              "probes have no account row to name (the signed-in 200 paths are in test_identity.py)", ID),
     # ---- My devices (#715): a person's own session only; the static-token probes and agents hold none --------
+    ("GET", "/v1/mail/accounts"): Row(ONLY_OWNER, w.p_static("/v1/mail/accounts"), "F2: a Mail account belongs to its owner"),
+    ("POST", "/v1/mail/sync"): Row(OWNER_ONLY_404, w.p_missing("/v1/mail/sync",
+        json={"account_id": "00000000-0000-4000-8000-000000000001"}, headers={"Idempotency-Key": "test-mail-sync"}),
+        "F2: only the account owner can import a mailbox"),
+    ("POST", "/v1/mail/requests"): Row(grid(422, 403, 403, 403, 403), w.p_missing("/v1/mail/requests",
+        json={}, headers={"Idempotency-Key": "test-mail-request"}), "F2: owner may file a valid Mail proposal"),
+    ("GET", "/v1/mail/requests/{action_id}"): Row(OWNER_ONLY_404, w.p_static("/v1/mail/requests/no-such-draft"),
+        "F2: only the owner can review their Mail proposal"),
     ("GET", "/v1/me/devices"): Row(own_credentials(200), w.p_static("/v1/me/devices"),
                                    "#715 a signed-in person lists their own devices", ID),
     ("DELETE", "/v1/me/devices/{device_id}"): Row(own_credentials(200), w.p_static("/v1/me/devices/mdv_no_such_device"),
