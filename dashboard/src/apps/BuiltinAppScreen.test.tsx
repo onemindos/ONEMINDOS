@@ -18,6 +18,9 @@ const NOTES = {
 const CAMERAS = {
   id: 'cameras', name: 'Cameras', state: 'unavailable', route: '/apps/cameras', description: 'Install Frigate from Market.',
 } as BuiltinApp;
+const RECORDER = {
+  id: 'recorder', name: 'Recorder', state: 'existing', route: '/apps/recorder',
+} as BuiltinApp;
 const NOTE = {
   id: NOTE_ID, kind: 'note', title: 'Garden', body: '## Plan', place_id: 'garden', node_id: null, tags: ['spring'],
   shared_roles: [], shared_agents: [], author: 'owner', version: 1, deleted: false,
@@ -32,7 +35,7 @@ function mount(route: string, handle: (url: URL, init?: RequestInit) => Response
   window.sessionStorage.setItem('onemind.token', 'owner-demo');
   const fetch = vi.fn(async (input: string, init?: RequestInit) => {
     const url = new URL(input);
-    return url.pathname === '/v1/builtin-apps' ? json([NOTES, CAMERAS]) : handle(url, init);
+    return url.pathname === '/v1/builtin-apps' ? json([NOTES, CAMERAS, RECORDER]) : handle(url, init);
   });
   vi.stubGlobal('fetch', fetch);
   render(<MemoryRouter initialEntries={[route]}>
@@ -107,4 +110,33 @@ it('opens an indexed record, follows its history cursor and files deletion for a
   const post = fetch.mock.calls.find(([, init]) => init?.method === 'POST')?.[1];
   expect(JSON.parse(String(post?.body))).toEqual({ change: 'delete', record_id: NOTE_ID, version: 2 });
   expect(fetch.mock.calls.some(([, init]) => init?.method === 'DELETE')).toBe(false);
+});
+
+it('opens Recorder from the registry and starts the microphone only after a click', async () => {
+  const stop = vi.fn();
+  const getUserMedia = vi.fn(async () => ({ getTracks: () => [{ stop }] }));
+  const navigatorDescriptor = Object.getOwnPropertyDescriptor(window.navigator, 'mediaDevices');
+  Object.defineProperty(window.navigator, 'mediaDevices', { value: { getUserMedia }, configurable: true });
+  class Microphone {
+    static isTypeSupported() { return true; }
+    state = 'inactive';
+    onstop?: () => void;
+    constructor(public stream: MediaStream) {}
+    start() { this.state = 'recording'; }
+    stop() { this.state = 'inactive'; this.onstop?.(); }
+  }
+  vi.stubGlobal('MediaRecorder', Microphone);
+  try {
+    const fetch = mount('/built-in', () => json({ transcription_configured: false }));
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('link', { name: 'Recorder' }));
+    expect(getUserMedia).not.toHaveBeenCalled();
+    await user.click(await screen.findByRole('button', { name: 'Start recording' }));
+    await user.click(await screen.findByRole('button', { name: 'Stop recording' }));
+    expect(stop).toHaveBeenCalled();
+    expect(fetch.mock.calls.some(([, options]) => options?.method === 'POST')).toBe(false);
+  } finally {
+    if (navigatorDescriptor) Object.defineProperty(window.navigator, 'mediaDevices', navigatorDescriptor);
+    else Reflect.deleteProperty(window.navigator, 'mediaDevices');
+  }
 });

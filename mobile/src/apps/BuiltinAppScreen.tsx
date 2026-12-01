@@ -8,6 +8,7 @@ import { useHubData } from '../data';
 import type { RootParams } from '../nav';
 import { MarketApps } from '../screens/AppsScreen';
 import { useSignedIn } from '../session';
+import { Recorder } from './recorder/Recorder';
 import { Button, Card, H1, H2, Loading, P, Screen, s } from '../ui/bits';
 
 function Records({ appId, recordId }: { appId: string; recordId?: string }) {
@@ -30,7 +31,13 @@ function Records({ appId, recordId }: { appId: string; recordId?: string }) {
 
   if (data === undefined) return <Loading what={recordId ? 'record' : 'records'} />;
   if (!data) return <><P>Could not read from this box.</P><Button label="Retry" onPress={() => retry(attempt + 1)} /></>;
-  if (!('records' in data)) return <Card><H2>{data.title}</H2><P>{data.body}</P></Card>;
+  if (!('records' in data)) {
+    const recording = appId === 'notes' && /\[Play recording\]\(\/apps\/recorder\?file=(recording-[a-f0-9-]{36}\.(?:m4a|webm|ogg|wav|mp4))\)$/.exec(data.body ?? '');
+    const attachment = recording ? recording[1] : undefined;
+    return <Card><H2>{data.title}</H2><P>{recording ? data.body?.slice(0, recording.index).trimEnd() : data.body}</P>
+      {attachment && <Button label="Open recording" onPress={() => nav.push('BuiltinApp', { id: 'recorder', recordId: attachment })} />}
+    </Card>;
+  }
   const { records, next } = data;
   return (
     <>
@@ -59,6 +66,7 @@ export function BuiltinAppScreen() {
       {app?.description && <P muted>{app.description}</P>}
       {app?.state === 'records' ? <Records key={`${id}/${recordId ?? ''}`} appId={id} recordId={recordId} />
         : app?.state === 'existing' && id === 'market' ? <MarketApps />
+        : app?.state === 'existing' && id === 'recorder' ? <Recorder key={recordId ?? ''} attachment={recordId} />
         : app?.state === 'existing' ? <P>Open this app from the OneMind dashboard.</P>
         : app ? <P>This app is unavailable on this box.</P>
         : builtinAppsFailed ? <P>Could not load built-in apps. Pull down to retry.</P>

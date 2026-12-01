@@ -177,6 +177,7 @@ func NewRoot(env Env) (*cobra.Command, *App) {
 		root.AddCommand(g(a)...)
 	}
 	addBuiltinAppCommands(root, a)
+	root.AddCommand(recorderCommand(a))
 	setUsageOnGroups(root)
 	return root, a
 }

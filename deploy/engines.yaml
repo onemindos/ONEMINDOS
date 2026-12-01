@@ -277,7 +277,7 @@
       "runs_as": "container",
       "modified": false,
       "used_by": ["recorder"],
-      "adapter": "Planned local transcription adapter",
+      "adapter": "Local multipart speech-to-text adapter",
       "swap_plan": "Retain ordinary recordings and text transcripts so a replacement transcriber can replay audio.",
       "planned": true
     }
