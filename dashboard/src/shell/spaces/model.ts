@@ -61,3 +61,8 @@ export function removePanelTab(space: Space, index: number): Space {
 export function editSpace(doc: SpacesDocument, space: Space): SpacesDocument {
   return { ...doc, spaces: doc.spaces.map(item => item.id === space.id ? space : item) };
 }
+
+export function selectSpace(doc: SpacesDocument, id: string): SpacesDocument {
+  return doc.active_space_id === id || !doc.spaces.some(space => space.id === id)
+    ? doc : { ...doc, active_space_id: id };
+}

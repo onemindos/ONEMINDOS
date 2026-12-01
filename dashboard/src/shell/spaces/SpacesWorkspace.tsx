@@ -7,7 +7,7 @@ import { useGateway } from '../../lib/gateway';
 import { usePoll } from '../../lib/hooks';
 import { useSignedIn } from '../../session';
 import { routeFor, ScreenRoutes } from '../wm/ScreenRoutes';
-import { addPanel, clampSplit, editSpace, LAYOUTS, layoutSpace, MAX_SPACES, panelScreen, removePanelTab, SPLIT_MAX, SPLIT_MIN, type Layout, type Space } from './model';
+import { addPanel, clampSplit, editSpace, LAYOUTS, layoutSpace, MAX_SPACES, panelScreen, removePanelTab, selectSpace, SPLIT_MAX, SPLIT_MIN, type Layout, type Space } from './model';
 import { useSpacesController } from './SpacesController';
 import './spaces.css';
 
@@ -129,7 +129,7 @@ export function SpacesWorkspace({ nav }: { nav: NavItem[] }) {
     if (!doc) return;
     if (chooser) { setMenu(true); navigate('/', { replace: true }); }
     else if (show) {
-      if (doc.spaces.some(space => space.id === show)) update(current => ({ ...current, active_space_id: show }));
+      update(current => selectSpace(current, show));
       navigate('/', { replace: true });
     }
   }, [chooser, doc, navigate, show, update]);
@@ -145,7 +145,12 @@ export function SpacesWorkspace({ nav }: { nav: NavItem[] }) {
     if (!match && doc.spaces.length >= MAX_SPACES) { setIssue('Delete a space before making one for this place.'); }
     else {
       const next = match ?? newSpace(target.name, target.id);
-      update(current => ({ ...current, active_space_id: next.id, spaces: match ? current.spaces : [...current.spaces, next] }));
+      update(current => {
+        const existing = current.spaces.find(item => item.place_id === target.id);
+        if (existing) return selectSpace(current, existing.id);
+        if (current.spaces.length >= MAX_SPACES) return current;
+        return { ...current, active_space_id: next.id, spaces: [...current.spaces, next] };
+      });
     }
     navigate('/', { replace: true });
   }, [doc, navigate, place, sites.data, target, update]);
@@ -160,7 +165,7 @@ export function SpacesWorkspace({ nav }: { nav: NavItem[] }) {
       if (!target) return;
       event.preventDefault();
       event.stopPropagation();
-      update(current => ({ ...current, active_space_id: target.id }));
+      update(current => selectSpace(current, target.id));
       navigate('/');
     }
     window.addEventListener('keydown', onKey, true);
@@ -173,7 +178,7 @@ export function SpacesWorkspace({ nav }: { nav: NavItem[] }) {
     : <StateView state="loading" what="Your spaces" />;
 
   function switchTo(id: string) {
-    update(current => current.active_space_id === id ? current : { ...current, active_space_id: id });
+    update(current => selectSpace(current, id));
     setMenu(false);
   }
   function append(next: Space) {

@@ -3,7 +3,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { renderApp } from '../../test/helpers';
-import { addPanel, clampSplit, LAYOUTS, layoutSpace, type Space, type SpacesDocument } from './model';
+import { addPanel, clampSplit, LAYOUTS, layoutSpace, selectSpace, type Space, type SpacesDocument } from './model';
 
 const space: Space = { id: 'work', name: 'Work', place_id: null, kind: 'panels', layout: 'one', split: 0.5, wallpaper: 'default', slots: [] };
 const overview = { ...space, id: 'overview', name: 'Overview' };
@@ -20,6 +20,15 @@ it('calculates the five layouts and keeps the tabs when a layout shrinks', () =>
   expect(layoutSpace(third, 'one')!.slots).toEqual([{ tabs: ['files', 'approvals', 'map'], active_tab: 0 }]);
   expect(layoutSpace(third, 'main-side')!.split).toBe(0.66);
   expect([clampSplit(-0.2), clampSplit(0.6241), clampSplit(1)]).toEqual([0.25, 0.624, 0.78]);
+});
+
+it('treats repeated and unknown Space links as no-ops', () => {
+  const doc: SpacesDocument = { version: 1, active_space_id: 'overview', spaces: [overview, space] };
+  expect(selectSpace(doc, 'overview')).toBe(doc);
+  expect(selectSpace(doc, 'missing')).toBe(doc);
+  const changed = selectSpace(doc, 'work');
+  expect(changed.active_space_id).toBe('work');
+  expect(selectSpace(changed, 'work')).toBe(changed);
 });
 
 it('saves a Space on the hub, restores it on reload, and converts a panel and window in both directions', async () => {
