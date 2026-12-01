@@ -283,6 +283,7 @@
 /* ---------- status glyphs: one shape per meaning (never colour alone) ---------- */
 .om-glyph { flex: none; color: var(--om-tone-fg); vertical-align: middle; }
 .om-pill-glyph { margin-inline: -1px; }
+.om-glyph-unknown circle { stroke-dasharray: 3 3; }
 .om-glyph-spin { animation: om-spin 0.9s linear infinite; transform-origin: center; }
 /* On the dark jobs pill the glyph takes the pill's own text colour, which is already AA there. */
 .om-store-tray-pill .om-glyph { color: inherit; }
