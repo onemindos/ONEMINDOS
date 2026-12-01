@@ -18,3 +18,8 @@
   font: inherit;
 }
 .ask-bar-entry input:focus-visible { outline: 2px solid var(--om-color-focus); outline-offset: 1px; }
+.ask-results { list-style: none; padding: 0; max-height: min(45dvh, 21rem); overflow-y: auto; }
+.ask-results li + li { border-top: 1px solid var(--om-color-border); }
+.ask-results button { display: flex; justify-content: space-between; gap: var(--om-space-2); width: 100%; padding: var(--om-space-2); background: transparent; border: 0; color: inherit; text-align: start; font: inherit; cursor: pointer; }
+.ask-results button:hover { background: var(--om-color-surface-raised); }
+.ask-results button span { color: var(--om-color-text-muted); }

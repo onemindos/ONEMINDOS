@@ -9,8 +9,9 @@ import { panelScreen } from './model';
 import { useSpaces } from './useSpaces';
 
 const Context = createContext<ReturnType<typeof useSpaces> | null>(null);
+export const useOptionalSpacesController = () => useContext(Context);
 export function useSpacesController() {
-  const value = useContext(Context);
+  const value = useOptionalSpacesController();
   if (!value) throw new Error('SpacesController is missing');
   return value;
 }

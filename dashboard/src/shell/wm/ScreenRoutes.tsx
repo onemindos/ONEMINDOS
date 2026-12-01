@@ -40,8 +40,9 @@ export function routeFor(path: string) {
   return handle && { ...handle, section: match?.params.section };
 }
 export function ScreenRoutes({ location }: { location?: string }) {
-  const pathname = useLocation().pathname;
-  const active = location ?? pathname;
+  const current = useLocation();
+  const active = location ?? current.pathname;
+  const override = location === current.pathname + current.search + current.hash ? undefined : location;
   const { enabled } = useSpacesPreview();
   useEffect(() => {
     const route = routeFor(active);
@@ -52,6 +53,6 @@ export function ScreenRoutes({ location }: { location?: string }) {
   }, [active]);
   if (routeFor(active)?.screen.previewOnly && !enabled) return null;
   return <Suspense fallback={<StateView state="loading" what="This screen" skeleton="list" />}>
-    <Routes location={location}>{screens}<Route path="*" element={<Navigate to="/" replace />} /></Routes>
+    <Routes location={override}>{screens}<Route path="*" element={<Navigate to="/" replace />} /></Routes>
   </Suspense>;
 }
