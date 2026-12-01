@@ -18,6 +18,7 @@ export interface BuiltinRecordPresentation {
   label?: string;
   titleLabel?: string;
   List?: ComponentType<{ app: BuiltinApp }>;
+  Screen?: ComponentType<{ app: BuiltinApp }>;
   Body?: ComponentType<{ record: BuiltinRecord }>;
   BodyField?: ComponentType<{ id: string; record?: BuiltinRecord }>;
   encodeBody?: (fields: FormData) => string;
@@ -28,13 +29,14 @@ export interface BuiltinRecordPresentation {
 interface ScreenProps { app: BuiltinApp; recordId?: string; presentation?: BuiltinRecordPresentation }
 
 export function BuiltinAppScreen({ app, recordId, presentation = {} }: ScreenProps) {
-  const { List, label = 'record' } = presentation;
+  const { List, Screen, label = 'record' } = presentation;
   const client = useBuiltinClient();
   const navigate = useNavigate();
   const { account, principal } = useSignedIn();
   const who = account ?? principal;
   const [draft, setDraft] = useState(false);
   const canCreate = who?.kind === 'person' && who.role !== 'guest';
+  if (Screen) return <Screen app={app} />;
   if (app.state !== 'records') return <>
     <PageHeader title={app.name} />
     <EmptyState icon="apps" title={`${app.name} is unavailable on this hub`}>

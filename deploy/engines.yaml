@@ -34,6 +34,19 @@
       "planned": true
     },
     {
+      "id": "conduit",
+      "upstream": "https://conduit.rs/",
+      "spdx": "Apache-2.0",
+      "licence_url": "https://gitlab.com/famedly/conduit/-/blob/master/LICENSE",
+      "pinned": null,
+      "runs_as": "container",
+      "modified": false,
+      "used_by": ["messages"],
+      "adapter": "Local Matrix Client-Server and Application Service APIs",
+      "swap_plan": "Keep the private room protocol and verify history export and import before changing homeservers.",
+      "planned": true
+    },
+    {
       "id": "debian",
       "upstream": "https://www.debian.org",
       "spdx": "UNVERIFIED",

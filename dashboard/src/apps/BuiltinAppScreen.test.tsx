@@ -18,6 +18,9 @@ const NOTES = {
 const CAMERAS = {
   id: 'cameras', name: 'Cameras', state: 'unavailable', route: '/apps/cameras', description: 'Install Frigate from Market.',
 } as BuiltinApp;
+const MESSAGES = {
+  id: 'messages', name: 'Messages', state: 'existing', route: '/apps/messages',
+} as BuiltinApp;
 const NOTE = {
   id: NOTE_ID, kind: 'note', title: 'Garden', body: '## Plan', place_id: 'garden', node_id: null, tags: ['spring'],
   shared_roles: [], shared_agents: [], author: 'owner', version: 1, deleted: false,
@@ -32,7 +35,7 @@ function mount(route: string, handle: (url: URL, init?: RequestInit) => Response
   window.sessionStorage.setItem('onemind.token', 'owner-demo');
   const fetch = vi.fn(async (input: string, init?: RequestInit) => {
     const url = new URL(input);
-    return url.pathname === '/v1/builtin-apps' ? json([NOTES, CAMERAS]) : handle(url, init);
+    return url.pathname === '/v1/builtin-apps' ? json([NOTES, CAMERAS, MESSAGES]) : handle(url, init);
   });
   vi.stubGlobal('fetch', fetch);
   render(<MemoryRouter initialEntries={[route]}>
@@ -107,4 +110,11 @@ it('opens an indexed record, follows its history cursor and files deletion for a
   const post = fetch.mock.calls.find(([, init]) => init?.method === 'POST')?.[1];
   expect(JSON.parse(String(post?.body))).toEqual({ change: 'delete', record_id: NOTE_ID, version: 2 });
   expect(fetch.mock.calls.some(([, init]) => init?.method === 'DELETE')).toBe(false);
+});
+
+it('opens local Messages from the built-in directory and shows the setup state', async () => {
+  const fetch = mount('/built-in', () => json({ state: 'not_set_up' }));
+  await userEvent.setup().click(await screen.findByRole('link', { name: 'Messages' }));
+  expect(await screen.findByText('Messages is not set up on this box yet.')).toBeInTheDocument();
+  expect(fetch.mock.calls.some(([url]) => new URL(url).pathname === '/v1/messages/chat')).toBe(true);
 });
