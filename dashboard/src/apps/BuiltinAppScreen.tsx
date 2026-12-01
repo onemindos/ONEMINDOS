@@ -49,12 +49,13 @@ export function BuiltinAppScreen({ app, recordId, presentation = {} }: ScreenPro
         setDraft(false);
         navigate(`${app.route}/records/${encodeURIComponent(saved.id)}`);
       }} />}
-      {List ? <List app={app} /> : <RecordList app={app} client={client} label={label} />}
+      {List ? <List app={app} /> : <BuiltinRecordList app={app} label={label} />}
     </>}
   </div>;
 }
 
-function RecordList({ app, client, label }: { app: BuiltinApp; client: Client; label: string }) {
+export function BuiltinRecordList({ app, label = 'record' }: { app: BuiltinApp; label?: string }) {
+  const client = useBuiltinClient();
   const [q, setQ] = useState('');
   return <>
     <form className="dash-search" role="search" aria-label={`Search ${app.name}`} onSubmit={(e) => {
