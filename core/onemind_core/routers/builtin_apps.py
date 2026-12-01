@@ -17,7 +17,7 @@ from ..auth import Principal
 from ..builtin_apps import READ_SCOPE, REQUEST_SCOPE, BuiltinAppEntry, load_registry
 from ..builtin_apps.records import (
     BuiltinRecord, CreateRecordRequest, DeleteRecordRequest, RecordChange,
-    RecordInput, RecordSettings, RecordUpdate, Records, UpdateRecordRequest, atomic_write, missing,
+    RecordInput, RecordSettings, RecordUpdate, Records, UpdateRecordRequest, atomic_write, missing, validate_record,
 )
 from ..context import Gateway
 from ..errors import ApiError, error_responses
@@ -114,8 +114,8 @@ class BuiltinApps:
                     version = change.version if change.change == "delete" else change.record.version
                     if version != current.version:
                         raise ApiError(409, "stale_precondition", "record changed; reload it and try again")
-                if change.change != "delete" and change.record.kind not in entry.kinds:
-                    raise ApiError(422, "conflict", "record kind is not in this app's manifest")
+                if change.change != "delete":
+                    validate_record(entry, change.record)
                 if p.kind == "agent" and change.change != "delete" and (change.record.shared_roles or change.record.shared_agents):
                     raise ApiError(403, "permission_denied", "an agent request cannot grant sharing")
                 atomic_write(self.draft_path(params), draft)

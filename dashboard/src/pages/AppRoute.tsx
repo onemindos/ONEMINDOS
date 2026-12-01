@@ -3,13 +3,18 @@
 // A built-in app the dashboard draws itself opens its own screen; every other app opens its app page.
 import { Navigate, useParams, useSearchParams } from 'react-router';
 import { StateView } from '@onemind/ui';
-import { BuiltinAppScreen } from '../apps/BuiltinAppScreen';
+import { BuiltinAppScreen, type BuiltinRecordPresentation } from '../apps/BuiltinAppScreen';
 import { useBuiltinApps } from '../apps/registry';
 import { builtInScreenPath } from '../lib/appLinks';
 import { SCREENS } from '../screens/registry';
 import { AppPage } from './AppPage';
 
 const SCREEN_PATHS: ReadonlyMap<string, string> = new Map(SCREENS.filter((s) => !s.path.includes(':')).map((s) => [s.id, s.path]));
+
+const PRESENTATIONS = import.meta.glob<BuiltinRecordPresentation>('../apps/*/presentation.tsx', {
+  eager: true,
+  import: 'default',
+});
 
 export function AppRoute() {
   const { appId = '', '*': route = '' } = useParams();
@@ -25,5 +30,6 @@ function RegisteredApp({ appId, route }: { appId: string; route: string }) {
   if (!app) return <AppPage />;
   if (app.state === 'existing' && app.route !== `/apps/${app.id}`) return <Navigate to={app.route} replace />;
   const recordId = /^records\/([^/]+)$/.exec(route)?.[1] ?? search.get('record') ?? undefined;
-  return <BuiltinAppScreen key={app.id} app={app} recordId={recordId} />;
+  return <BuiltinAppScreen key={app.id} app={app} recordId={recordId}
+    presentation={PRESENTATIONS[`../apps/${app.id}/presentation.tsx`]} />;
 }

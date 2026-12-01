@@ -8,6 +8,7 @@ from ..builtins import Descriptor
 from ..errors import ApiError
 from ..search.index import Item
 from ..search.service import Provider
+from .records import searchable_body
 
 
 class RecordProvider(Provider):
@@ -35,7 +36,7 @@ class RecordProvider(Provider):
             if rows and not (row := rows[-1]).deleted:
                 writer.put(Item(str(row.id), row.kind, self.entry.id, self.entry.id, str(row.version), row.title,
                                 f"onemind://app/{self.entry.id}/records/{row.id}",
-                                body=" ".join([row.body, *row.tags])))
+                                body=" ".join([searchable_body(self.entry.id, row.body), *row.tags])))
         writer.set_cursor("files", signature)
 
     def visible(self, asker):

@@ -8,6 +8,8 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime
 from fcntl import LOCK_EX, flock
+from functools import lru_cache
+from importlib import import_module
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 from typing import Annotated, Literal
@@ -84,6 +86,29 @@ def may_read(p: Principal, record: BuiltinRecord) -> bool:
     if p.kind == "agent":
         return p.id in record.shared_agents
     return p.kind == "person" and (p.id == record.author or p.role in record.shared_roles)
+
+
+@lru_cache(maxsize=None)
+def _extension(app_id: str):
+    name = f"{__package__}.{app_id}.record"
+    try:
+        return import_module(name)
+    except ModuleNotFoundError as exc:
+        if exc.name not in (name, name.rsplit(".", 1)[0]):
+            raise
+        return None
+
+
+def validate_record(app: BuiltinAppEntry, record: RecordInput) -> None:
+    if record.kind not in app.kinds:
+        raise ApiError(422, "conflict", "record kind is not in this app's manifest")
+    if validator := getattr(_extension(app.id), "validate_body", None):
+        validator(record.body)
+
+
+def searchable_body(app_id: str, body: str) -> str:
+    formatter = getattr(_extension(app_id), "search_body", None)
+    return formatter(body) if formatter else body
 
 
 def atomic_write(path: Path, content: str) -> None:
@@ -170,7 +195,7 @@ class Records:
             row = rows[-1]
             if row.deleted or not may_read(p, row):
                 continue
-            content = " ".join([row.title, row.body, *row.tags]).casefold()
+            content = " ".join([row.title, searchable_body(app.id, row.body), *row.tags]).casefold()
             if all(term in content for term in terms):
                 yield row
 
@@ -181,8 +206,8 @@ class Records:
         create = change.change == "create"
         id = uuid5(NAMESPACE_URL, json.dumps([app.id, p.id, key])) if create else change.record_id
         data = change.record.model_dump(exclude={"version"}) if change.change != "delete" else None
-        if data is not None and data["kind"] not in app.kinds:
-            raise ApiError(422, "conflict", "record kind is not in this app's manifest")
+        if change.change != "delete":
+            validate_record(app, change.record)
         path = self.app_dir(app) / f"{id}.json"
         now = self.gw.clock()
         with self.locked(app):
