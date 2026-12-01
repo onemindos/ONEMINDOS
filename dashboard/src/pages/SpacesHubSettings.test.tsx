@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import type { Space } from '@onemind/sdk';
+import type { Space, SpacesDocument } from '@onemind/sdk';
 import { screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -36,4 +36,44 @@ it('reads and saves the selected space using the hub revision', async () => {
   expect(writes).toHaveLength(1);
   expect(new Headers(writes[0]!.headers).get('If-Match')).toBe('"first"');
   expect(JSON.parse(String(writes[0]!.body))).toMatchObject({ version: 1, active_space_id: 'work', spaces });
+});
+
+it('pins and unpins a kiosk display without changing the account’s active Space', async () => {
+  const user = userEvent.setup();
+  const shared = { place_id: null, kind: 'panels', layout: 'one', split: 0.5, wallpaper: 'default', slots: [] } as const;
+  let doc: SpacesDocument = { version: 1, active_space_id: 'overview', display_pins: {}, spaces: [
+    { ...shared, slots: [], id: 'overview', name: 'Overview' },
+    { ...shared, slots: [], id: 'c2', name: 'C2' },
+  ] };
+  let revision = 1;
+  const writes: string[] = [];
+  vi.stubGlobal('fetch', vi.fn(async (url: string, options?: RequestInit) => {
+    if (new URL(url, window.location.origin).pathname !== '/v1/me/spaces') return new Response('{}', { status: 404 });
+    const etag = `"${revision}"`;
+    if (options?.method === 'PUT') {
+      const match = new Headers(options.headers).get('If-Match');
+      writes.push(match ?? 'missing');
+      if (match !== etag) return Response.json({}, { status: 412 });
+      doc = JSON.parse(String(options.body)) as SpacesDocument;
+      revision++;
+    }
+    return Response.json(doc, { headers: { ETag: `"${revision}"` } });
+  }));
+
+  renderApp({ token: 'owner-demo', mock: false, route: '/settings/desktop' });
+  const toggle = await screen.findByRole<HTMLInputElement>('checkbox', { name: 'Spaces (preview)' });
+  if (!toggle.checked) await user.click(toggle);
+  const id = await screen.findByRole('textbox', { name: 'Display ID' });
+  await user.type(id, '../wall');
+  expect(screen.getByRole('button', { name: 'Pin Space' })).toBeDisabled();
+  await user.clear(id);
+  await user.type(id, 'HDMI-A-1');
+  await user.selectOptions(screen.getByRole('combobox', { name: 'Space for display' }), 'c2');
+  await user.click(screen.getByRole('button', { name: 'Pin Space' }));
+  expect(await screen.findByRole('link', { name: 'Open kiosk for HDMI-A-1' })).toHaveAttribute('href', '/display/HDMI-A-1?kiosk=1');
+  expect(doc).toMatchObject({ active_space_id: 'overview', display_pins: { 'HDMI-A-1': 'c2' } });
+  await user.click(screen.getByRole('button', { name: 'Unpin HDMI-A-1' }));
+  await waitFor(() => expect(screen.queryByRole('link', { name: 'Open kiosk for HDMI-A-1' })).toBeNull());
+  expect(doc.display_pins).toEqual({});
+  expect(writes).toEqual(['"1"', '"2"']);
 });
