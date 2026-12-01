@@ -1,0 +1,29 @@
+# SPDX-License-Identifier: Apache-2.0
+# Synapse loads this after the operator's file. Signing material is separate.
+server_name: messages.onemind.internal
+report_stats: false
+enable_registration: false
+allow_guest_access: false
+password_config: {enabled: false}
+matrix_authentication_service: {enabled: false}
+trusted_key_servers: []
+federation_domain_whitelist: []
+allow_public_rooms_over_federation: false
+allow_profile_lookup_over_federation: false
+require_auth_for_profile_requests: true
+limit_profile_requests_to_users_who_share_rooms: false
+listeners:
+  - type: http
+    port: 8008
+    bind_addresses: ["0.0.0.0"]
+    tls: false
+    x_forwarded: false
+    resources:
+      - names: [client]
+app_service_config_files: ["/run/onemind-messages/appservice.yaml"]
+signing_key_path: /run/onemind-messages/signing.key
+media_store_path: /data/media_store
+database:
+  name: sqlite3
+  args:
+    database: /data/homeserver.db

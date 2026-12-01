@@ -59,13 +59,20 @@ def test_matrix_invitation_delivery_identity_and_private_event(idc, tmp_path):
         body = json.loads(request.content) if request.content else {}
         if path.endswith("/register"):
             assert authorization == "Bearer test-fixture-key"
-            assert body["type"] == "m.login.application_service" and body["inhibit_login"]
-            return httpx.Response(200, json={})
+            assert body == {
+                "type": "m.login.application_service",
+                "username": body["username"],
+                "inhibit_login": True,
+            }
+            user = "@" + body["username"] + ":messages.onemind.internal"
+            assert user in {owner, adult}
+            return httpx.Response(200, json={"user_id": user, "home_server": "messages.onemind.internal"})
         if "/profile/" in path:
             return httpx.Response(200, json={})
         if path.endswith("/login"):
             assert authorization == "Bearer test-fixture-key"
-            assert body["device_id"] == "ONEMIND_GATEWAY"
+            assert body["type"] == "m.login.application_service" and body["device_id"] == "ONEMIND_GATEWAY"
+            assert body["identifier"]["type"] == "m.id.user"
             user = "@" + body["identifier"]["user"] + ":messages.onemind.internal"
             assert user in {owner, adult}
             token = "fixture-device-" + str(len(logins))

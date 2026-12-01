@@ -5,7 +5,6 @@ from dataclasses import dataclass
 from hashlib import sha256
 from ipaddress import ip_address
 from pathlib import Path
-from secrets import token_hex
 from threading import RLock
 from typing import Literal
 from urllib.parse import quote, urlsplit
@@ -109,8 +108,8 @@ class Matrix:
         raise unavailable()
 
     def login(self, address):
-        # Conduit uses a device to track sync and history. Log in on behalf of the
-        # scoped Matrix user on a stable gateway device, keeping its credential in RAM.
+        # Use a stable local device for Matrix sync/history and send transaction IDs.
+        # Device session credentials stay in the gateway's memory.
         with self.auth_lock:
             if cached := self.tokens.get(address):
                 return cached
@@ -162,10 +161,8 @@ class Matrix:
         ])
 
     def activate(self, address):
-        # Conduit treats accounts with no password hash as deactivated. Its exclusive
-        # namespace bars password login; this value only establishes an active account.
         self.call("POST", "register", data={"type": "m.login.application_service",
-                  "username": address.split(":")[0][1:], "password": token_hex(32), "inhibit_login": True}, accept=("M_USER_IN_USE",))
+                  "username": address.split(":")[0][1:], "inhibit_login": True}, accept=("M_USER_IN_USE",))
 
     def create(self, address, name, invite, transaction):
         local = self.settings.server_name

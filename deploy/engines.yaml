@@ -34,19 +34,6 @@
       "planned": true
     },
     {
-      "id": "conduit",
-      "upstream": "https://conduit.rs/",
-      "spdx": "Apache-2.0",
-      "licence_url": "https://gitlab.com/famedly/conduit/-/blob/master/LICENSE",
-      "pinned": null,
-      "runs_as": "container",
-      "modified": false,
-      "used_by": ["messages"],
-      "adapter": "Local Matrix Client-Server and Application Service APIs",
-      "swap_plan": "Keep the private room protocol and verify history export and import before changing homeservers.",
-      "planned": true
-    },
-    {
       "id": "debian",
       "upstream": "https://www.debian.org",
       "spdx": "UNVERIFIED",
@@ -242,6 +229,20 @@
       "used_by": ["gateway", "nodes"],
       "adapter": "Gateway SQL storage and the k3s single-box datastore",
       "swap_plan": "Export schema and data through SQLite tools, then migrate the gateway storage adapter or the cluster datastore separately."
+    },
+    {
+      "id": "synapse",
+      "upstream": "https://github.com/element-hq/synapse",
+      "spdx": "AGPL-3.0-or-later",
+      "licence_url": "https://github.com/element-hq/synapse/blob/v1.166.0/LICENSE-AGPL-3.0",
+      "pinned": {"source": "deploy/messages/compose.yaml", "selector": "ghcr.io/element-hq/synapse:v1.166.0@"},
+      "runs_as": "container",
+      "modified": false,
+      "used_by": ["messages"],
+      "protocol": "Matrix Client-Server and Application Service APIs",
+      "adapter": "Local invite-only chat and appservice identities",
+      "swap_plan": "Keep the Matrix gateway adapter and verify private history export and import before changing homeservers.",
+      "images": ["ghcr.io/element-hq/synapse"]
     },
     {
       "id": "tailscale",
