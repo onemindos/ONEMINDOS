@@ -106,6 +106,7 @@ services:
       # The directory of <service>.pub/.nk keys: the gateway reads observer.nk here to watch the bus (N3).
       ONEMIND_FABRIC_NATS_SERVICE_KEYS: /nats/keys
       ONEMIND_EXECUTOR: noop
+      ONEMIND_OSUPDATE_MANAGED: "0"
       ONEMIND_APPS_DIR: /opt/onemind/apps
       ONEMIND_DASHBOARD_DIST: /opt/onemind/dashboard
       ONEMIND_NODE_ID: compose-hub

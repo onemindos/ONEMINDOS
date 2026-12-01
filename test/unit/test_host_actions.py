@@ -66,6 +66,8 @@ class HostService(unittest.TestCase):
         self.assertIn("SocketGroup=onemind", sock)             # the gateway's group may open it (mode 0660)
         self.assertRegex(gw, r"(?m)^RestrictAddressFamilies=.*\bAF_UNIX\b")
         self.assertRegex(gw, r"(?m)^After=.*\bonemind-host\.socket\b")   # socket first, so the first poll finds it
+        self.assertRegex(gw, r"(?m)^Wants=.*\bonemind-host\.socket\b")
+        self.assertIn("RequiresMountsFor=/data", sock)
         self.assertNotRegex(gw, r"(?m)^PrivateNetwork=yes")
         # The default path in the gateway is the socket the host listens on.
         py = open(os.path.join(ROOT, "core", "onemind_core", "hostlink.py")).read()

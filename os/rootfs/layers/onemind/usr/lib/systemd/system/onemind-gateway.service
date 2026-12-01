@@ -16,7 +16,7 @@ Description=OneMind Core gateway (HTTPS :443/:8443, local HTTP :8080)
 # retrying it in the background (bus.py), so waiting for DHCP or for NATS only delayed the dashboard.
 # After=onemind-starting.service: the starting page holds :443/:8443 until this gateway takes them over.
 After=onemind-firstboot.service onemind-starting.service onemind-host.socket
-Wants=onemind-nats.service onemind-starting.service
+Wants=onemind-nats.service onemind-starting.service onemind-host.socket
 RequiresMountsFor=/data
 ConditionPathExists=/data/onemind/etc/gateway.env
 
