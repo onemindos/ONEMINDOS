@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { Card, PageHeader } from '@onemind/ui';
+import { Link } from 'react-router';
 import { useSpacesPreview } from '../shell/spacesPreview';
 
 export function SettingsDesktop() {
@@ -13,5 +14,8 @@ export function SettingsDesktop() {
       </label>
       <p className="om-hint" id="spaces-preview-hint">Try the Spaces desktop in this browser.</p>
     </Card>
+    {enabled && <Card title="Preview spaces">
+      <div className="dash-actions"><Link to="/spaces-apps">Open Apps</Link><Link to="/health">Open Health</Link></div>
+    </Card>}
   </div>;
 }
