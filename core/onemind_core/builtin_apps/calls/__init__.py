@@ -134,7 +134,7 @@ class Calls:
     def session(self, request, p):
         ctx = ctx_of(request)
         if not (ctx and ctx.user and ctx.session and self.entry and self.registry.allows(self.entry, request, p)):
-            raise ApiError(403, "permission_denied", "Calls needs a signed-in household session")
+            raise self.app.state.identity.deny(p, "open Calls", reason="session_required", tell=True)
         return ctx.session
 
     def people(self) -> dict[str, CallPerson]:
