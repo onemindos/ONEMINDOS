@@ -7,6 +7,7 @@ import httpx
 from conftest import ADULT, AGENT, GUEST, OWNER
 from onemind_core.builtin_apps.messages.matrix import Matrix, MessagesSettings
 from test_builtin_apps import credentials, mcp
+from test_identity import csrf, enrol, idc, setup_owner  # noqa: F401 (fixture)
 
 PATH = "/v1/messages/chat"
 ROOM = "!private:messages.onemind.internal"
@@ -36,7 +37,10 @@ def test_agent_sees_setup_status_and_no_chat(settings, clock, tmp_path):
         assert client.get(PATH, headers=agent).status_code == 403
 
 
-def test_matrix_invitation_delivery_identity_and_private_event(client, tmp_path):
+def test_matrix_invitation_delivery_identity_and_private_event(idc, tmp_path):
+    client = idc
+    setup_owner(client)
+    member = enrol(client, "adult", "test-household-member")
     previous = client.app.state.messages_matrix
     credential_file = tmp_path / "matrix"
     credential_file.write_text("test-fixture-key")
@@ -47,8 +51,8 @@ def test_matrix_invitation_delivery_identity_and_private_event(client, tmp_path)
     matrix = Matrix(settings, httpx.MockTransport(lambda request: respond(request)))
     previous.settings = settings
     previous.transport = matrix.transport
-    owner = matrix.address("owner")
-    adult = matrix.address("adult")
+    owner = matrix.address(client.get("/v1/me").json()["principal"]["id"])
+    adult = matrix.address(member.get("/v1/me").json()["principal"]["id"])
 
     def respond(request):
         method, path, authorization = request.method, request.url.path, request.headers["Authorization"]
@@ -97,20 +101,21 @@ def test_matrix_invitation_delivery_identity_and_private_event(client, tmp_path)
             "content": {"msgtype": "m.text", "body": "Private workshop chat"},
         }]})
 
-    def write(headers, **body):
-        return client.post(PATH, headers={**headers, "Idempotency-Key": KEY}, json=body)
+    def write(actor, **body):
+        return actor.post(PATH, headers={**csrf(actor), "Idempotency-Key": KEY}, json=body)
 
-    owner = client.get(PATH, headers=OWNER).json()["address"]
-    adult = client.get(PATH, headers=ADULT).json()["address"]
+    assert client.get(PATH).json()["address"] == owner
+    assert member.get(PATH).json()["address"] == adult
     assert owner != adult
-    assert write(OWNER, action="activate").status_code == 200
-    assert write(ADULT, action="activate").status_code == 200
-    assert write(OWNER, action="create", name="Workshop", invite=[adult]).json()["room_id"] == ROOM
-    assert client.get(PATH, headers=ADULT, params={"room": ROOM}).status_code == 404
-    assert client.get(PATH, headers=ADULT).json()["rooms"][0]["invited"]
-    assert write(ADULT, action="join", room_id=ROOM).status_code == 200
-    assert write(OWNER, action="send", room_id=ROOM, text="Private workshop chat").json()["event_id"] == "$test"
-    history = client.get(PATH, headers=ADULT, params={"room": ROOM}).json()["messages"]
+    assert client.post(PATH, headers={**OWNER, "Idempotency-Key": KEY}, json={"action": "activate"}).status_code == 403
+    assert write(client, action="activate").status_code == 200
+    assert write(member, action="activate").status_code == 200
+    assert write(client, action="create", name="Workshop", invite=[adult]).json()["room_id"] == ROOM
+    assert member.get(PATH, params={"room": ROOM}).status_code == 404
+    assert member.get(PATH).json()["rooms"][0]["invited"]
+    assert write(member, action="join", room_id=ROOM).status_code == 200
+    assert write(client, action="send", room_id=ROOM, text="Private workshop chat").json()["event_id"] == "$test"
+    history = member.get(PATH, params={"room": ROOM}).json()["messages"]
     assert history == [{"id": "$test", "sender": owner, "text": "Private workshop chat", "timestamp_ms": 1000}]
     assert client.get("/v1/search", headers=OWNER, params={"q": "Private workshop chat"}).json() == []
     assert "Private workshop chat" not in client.app.state.gateway.settings.audit_path.read_text()

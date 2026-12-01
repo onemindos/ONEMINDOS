@@ -16,6 +16,7 @@ from ..builtin_apps.records import atomic_write
 from ..context import Gateway
 from ..errors import ApiError, error_responses
 from ..executors import ExecResult
+from ..identity import ctx_of
 from ..identity.scopes import register_route_scope
 from ..jsonbody import JsonBody
 
@@ -81,7 +82,7 @@ def register(app: FastAPI, gw: Gateway) -> None:
         registry = request.app.state.builtin_apps
         entry = registry.registry.get("messages")
         if p.kind != "person" or entry is None or not registry.allows(entry, request, p):
-            raise ApiError(403, "permission_denied", "Messages is unavailable to this account")
+            raise app.state.identity.deny(p, "use Messages", reason="app_access", tell=True)
         response.headers["Cache-Control"] = "no-store"
         return entry
 
@@ -157,7 +158,7 @@ def register(app: FastAPI, gw: Gateway) -> None:
     def preview(action_id: str, request: Request, response: Response, p: Principal = principal):
         authorize(request, response, p)
         if not p.is_owner:
-            raise ApiError(403, "permission_denied", "Only the owner may read Messages proposals")
+            raise app.state.identity.deny(p, "review a Messages proposal", reason="owner_required", tell=True)
         action = gw.actions.get(action_id)
         if action["type"] != ACTION or action["requested_by"]["id"] != p.id:
             raise ApiError(404, "not_found", "There is no Messages proposal for this account")
@@ -177,4 +178,7 @@ def register(app: FastAPI, gw: Gateway) -> None:
         entry = authorize(request, response, p)
         if approval:
             return request_command(p, entry, body, idempotency_key)
+        ctx = ctx_of(request)
+        if not (ctx and ctx.session and ctx.user and (ctx.session.transport == "cookie" or ctx.session.install_id)):
+            raise app.state.identity.deny(p, "send directly from Messages", reason="session_required", tell=True)
         return send_command(p.id, body, idempotency_key)
