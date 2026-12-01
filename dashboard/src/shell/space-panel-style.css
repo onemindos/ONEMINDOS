@@ -1,0 +1,18 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+.dsk .spaces-panel { border-radius: 5px; box-shadow: none; border: 1px solid var(--om-color-border); }
+.dsk .spaces-panel-tabs { gap: 2px; padding: 0 var(--om-space-1); background: var(--om-color-surface); }
+.dsk .spaces-panel-number {
+  display: inline-grid; place-items: center; min-width: 18px; min-height: 18px; padding: 0 3px;
+  margin-inline: var(--om-space-1); border-radius: 4px;
+  color: var(--om-color-text); background: var(--om-color-surface-raised);
+  font-size: var(--om-font-size-xs); font-weight: var(--om-font-weight-semibold);
+}
+.dsk .spaces-tab-list { gap: 0; }
+.dsk .spaces-tab-list button {
+  border: 0; border-bottom: 2px solid transparent; border-radius: 0;
+  padding: 6px var(--om-space-2); color: var(--om-color-text-muted);
+}
+.dsk .spaces-tab-list button[aria-pressed='true'] {
+  color: var(--om-color-text); background: transparent; border-bottom-color: var(--om-color-accent);
+}
+.dsk .spaces-tab-list button:focus-visible { outline-offset: -2px; }

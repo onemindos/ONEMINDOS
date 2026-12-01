@@ -7,7 +7,7 @@
 // no switch at all.
 import { useMemo, useState } from 'react';
 import { useNavigate } from 'react-router';
-import { OneMind, OneMindError, type components } from '@onemind/sdk';
+import { OneMind, OneMindError } from '@onemind/sdk';
 import { Button, Card, Dialog, PageHeader, StatusPill, useToast } from '@onemind/ui';
 import { ApiError } from '../api/types';
 import { useHub } from '../data/hub';
@@ -18,7 +18,11 @@ import { href } from '../shell/routes';
 import { StoreTabs } from './Market';
 import { Load, useRun } from './parts';
 
-export type SystemAppRow = components['schemas']['SystemAppRow'];
+import { readSystemApps, type SystemAppRow } from '../data/systemApps';
+import { useSpacesPreview } from '../shell/spacesPreview';
+
+export { readSystemApps };
+export type { SystemAppRow };
 interface Dependent { id: string; name: string | null }
 /** What else stops when an app is switched off, read before anything is filed. */
 interface Stops { row: SystemAppRow; dependents: Dependent[] | null }
@@ -27,19 +31,6 @@ function fail(status: number, e: unknown): never {
   if (e instanceof OneMindError) throw new ApiError(e.status, e.status === 401 ? 'unauthenticated' : e.status === 403 ? 'permission_denied' : e.status === 404 ? 'not_found' : 'unknown', e.message, e.reason);
   if (e instanceof ApiError) throw e;
   throw new ApiError(status, 'unknown', String(e));
-}
-
-/** GET /v1/system-apps, checked row by row: a malformed answer is an error, never a half-drawn list. */
-export async function readSystemApps(client: OneMind): Promise<SystemAppRow[]> {
-  let value: unknown;
-  try { value = await client.call<unknown>({ method: 'GET', path: '/v1/system-apps' }); } catch (e) { fail(0, e); }
-  const ok = (r: unknown): r is SystemAppRow => {
-    const x = r as Record<string, unknown> | null;
-    return !!x && typeof x.id === 'string' && typeof x.name === 'string' && (x.kind === 'container' || x.kind === 'native')
-      && (x.disable === 'allowed' || x.disable === 'never') && typeof x.enabled === 'boolean' && typeof x.can_disable === 'boolean';
-  };
-  if (!Array.isArray(value) || !value.every(ok)) throw new ApiError(200, 'unknown', 'The hub returned an invalid list of built-in apps.');
-  return value;
 }
 
 /**
@@ -62,11 +53,12 @@ const day = (iso: string | null | undefined) => (iso && !Number.isNaN(Date.parse
 
 /** The Market's Built in tab. */
 export function BuiltInTab() {
+  const { enabled } = useSpacesPreview();
   return (
     <>
       <PageHeader title="Market" lede="Apps that come with OneMind OS. They are never uninstalled; some can be switched off, and an owner approves that first." />
       <StoreTabs current="builtin" />
-      <BuiltInApps />
+      <BuiltInApps showKinds={enabled} />
     </>
   );
 }
@@ -82,14 +74,14 @@ export function SettingsApps() {
   );
 }
 
-export function BuiltInApps() {
+export function BuiltInApps({ showKinds = false }: { showKinds?: boolean } = {}) {
   const { token, person, mock } = useSignedIn();
   return mock
     ? <p role="status">Connect to a real hub to see its built-in apps. Demo mode has no system app list.</p>
-    : <LiveBuiltIn key={person} token={token} />;
+    : <LiveBuiltIn key={person} token={token} showKinds={showKinds} />;
 }
 
-function LiveBuiltIn({ token }: { token: string }) {
+function LiveBuiltIn({ token, showKinds }: { token: string; showKinds: boolean }) {
   const client = useMemo(() => new OneMind({ baseUrl: window.location.origin, token, retries: 1 }), [token]);
   const rows = usePoll(() => readSystemApps(client), 30_000);
   const hub = useHub();
@@ -137,6 +129,7 @@ function LiveBuiltIn({ token }: { token: string }) {
               aside={row.can_disable
                 ? <StatusPill tone={row.enabled ? 'ok' : 'neutral'} label={row.enabled ? 'On' : 'Off'} />
                 : <StatusPill tone="info" label="Always on" />}>
+              {showKinds && <StatusPill tone="neutral" label="OneMind" dot={false} />}
               <dl className="om-facts" aria-label={`${row.name} licence card`}>
                 <div><dt>Version</dt><dd>{row.version ?? (row.update === 'os' ? 'Same as the OS' : 'Not reported')}</dd></div>
                 <div><dt>Update channel</dt><dd>{channel(row.update_channel)}</dd></div>

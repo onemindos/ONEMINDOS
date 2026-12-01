@@ -33,6 +33,7 @@ import { Badge, ScreenTile } from './tiles';
 export { dockSplit } from './dock';
 import { formatDate } from '../i18n';
 import './desktop.css';
+import './space-panel-style.css';
 import { trackBarHeight } from './trackBarHeight';
 
 export interface DockApp {
