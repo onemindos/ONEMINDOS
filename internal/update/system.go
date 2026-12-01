@@ -29,7 +29,7 @@ type Snapshotter interface {
 
 var errNoBackupDestination = errors.New("no backup destination is configured")
 
-const noBackupDestinationWarning = "No pre-update snapshot because no backup destination is configured."
+const noBackupDestinationWarning = "no pre-update snapshot: restic is not configured (no backup destination is configured)"
 
 type managedRestic struct {
 	ConfigPath string
