@@ -1401,7 +1401,7 @@ gateway_service() {
     gateway_env "$url" | show_file "$ETC/gateway.env" 0640 root:onemind
     kubectl_wrapper | show_file "$PREFIX/bin/kubectl" 0755
     plan "install $SCRIPT_DIR/systemd/onemind-gateway.service; systemctl enable onemind-gateway; restart"
-    plan "wait for http://127.0.0.1:8080/healthz (up to 60 s)"
+    plan "the service checks its scoped Kubernetes permissions before serving; wait for http://127.0.0.1:8080/healthz (up to 60 s)"
     return 0
   fi
   install -d -m0755 -o onemind -g onemind /data/onemind/maps/packs
