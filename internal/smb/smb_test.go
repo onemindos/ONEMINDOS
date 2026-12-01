@@ -48,6 +48,52 @@ func TestRenderConfHoldsTheSecurityRules(t *testing.T) {
 	}
 }
 
+func TestHomeRecycleIsPrivateAndTimeMachineKeepsItsOwnRetention(t *testing.T) {
+	list := twoShares()
+	list[0].User = "account"
+	conf := RenderConf(list, DefaultPaths())
+	_, shares, _ := strings.Cut(conf, "[alex]")
+	home, machine, _ := strings.Cut(shares, "[alex-timemachine]")
+	for _, want := range []string{
+		"vfs objects = recycle catia fruit streams_xattr",
+		"recycle:repository = /data/onemind/files/.system/trash/.smb/alex",
+		"recycle:keeptree = yes",
+		"recycle:versions = yes",
+		"recycle:directory_mode = 0700",
+	} {
+		if !strings.Contains(home, want) {
+			t.Errorf("home share lacks %q", want)
+		}
+	}
+	if strings.Contains(machine, "recycle") || !strings.Contains(machine, "fruit:time machine = yes") {
+		t.Fatal("Time Machine must manage its own history")
+	}
+}
+
+func TestReconcileUpdatesPreviouslyApprovedSharesOnce(t *testing.T) {
+	m, run := newManager(t)
+	ctx := context.Background()
+	if err := m.Apply(ctx, twoShares()); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(m.conf(), []byte("[global]\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Reconcile(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Reconcile(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := run.ran("systemctl", "reload-or-restart", Unit); got != 2 {
+		t.Fatalf("got %d reloads, want initial apply and one reconcile", got)
+	}
+	conf, err := os.ReadFile(m.conf())
+	if err != nil || !strings.Contains(string(conf), "recycle:repository") {
+		t.Fatalf("stale config after reconcile: %v", err)
+	}
+}
+
 func TestValidateRefusesWhatCouldEscapeTheFilesLayout(t *testing.T) {
 	bad := map[string]Share{
 		"traversal":   {ID: "a", Kind: KindHome, Name: "x", User: "x", Path: "home/../etc"},

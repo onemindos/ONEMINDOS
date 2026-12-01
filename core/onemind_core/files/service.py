@@ -479,9 +479,17 @@ class FilesService:
                            kind=kind if kind in ("file", "dir") else "file",
                            size_bytes=size, trashed_at=self.clock(), trashed_by=p.id)
             try:
+                # Persist both sides of the rename before committing the row
+                # that advertises the item as recoverable.
+                os.fsync(tr)
+                os.fsync(d)
                 self.repo.add_trash(row)
-            except Exception:  # keep disk and ledger in step: put it back
+            except Exception as exc:  # keep disk and ledger in step: put it back
                 os.rename(trash_id, t.parts[-1], src_dir_fd=tr, dst_dir_fd=d)
+                os.fsync(d)
+                os.fsync(tr)
+                if isinstance(exc, OSError):
+                    raise paths.os_error(exc) from None
                 raise
         if index:
             self.reindex(t.root, t.parts)
