@@ -7338,6 +7338,102 @@
         "title": "FabricEvents",
         "type": "object"
       },
+      "FamilyEditor": {
+        "properties": {
+          "apps": {
+            "items": {
+              "$ref": "#/components/schemas/FamilyEditorApp"
+            },
+            "title": "Apps",
+            "type": "array"
+          },
+          "people": {
+            "items": {
+              "$ref": "#/components/schemas/FamilyEditorPerson"
+            },
+            "title": "People",
+            "type": "array"
+          }
+        },
+        "required": [
+          "people",
+          "apps"
+        ],
+        "title": "FamilyEditor",
+        "type": "object"
+      },
+      "FamilyEditorApp": {
+        "properties": {
+          "classification": {
+            "$ref": "#/components/schemas/AppClassification"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "manifest_min_age": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Manifest Min Age"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "classification",
+          "manifest_min_age"
+        ],
+        "title": "FamilyEditorApp",
+        "type": "object"
+      },
+      "FamilyEditorPerson": {
+        "properties": {
+          "disabled": {
+            "title": "Disabled",
+            "type": "boolean"
+          },
+          "display_name": {
+            "title": "Display Name",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "profile": {
+            "$ref": "#/components/schemas/FamilyProfile"
+          },
+          "role": {
+            "enum": [
+              "adult",
+              "guest",
+              "child",
+              "teen"
+            ],
+            "title": "Role",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "display_name",
+          "role",
+          "disabled",
+          "profile"
+        ],
+        "title": "FamilyEditorPerson",
+        "type": "object"
+      },
       "FamilyProfile": {
         "additionalProperties": false,
         "properties": {
@@ -38447,6 +38543,55 @@
           }
         },
         "summary": "Put Classification",
+        "tags": [
+          "family"
+        ]
+      }
+    },
+    "/v1/family/editor": {
+      "get": {
+        "description": "The owner's private edit targets and their current controls.",
+        "operationId": "family.editor",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FamilyEditor"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "users:admin"
+            ]
+          }
+        ],
+        "summary": "Editor",
         "tags": [
           "family"
         ]
