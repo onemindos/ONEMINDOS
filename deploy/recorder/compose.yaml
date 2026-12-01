@@ -17,8 +17,6 @@ services:
     pids_limit: 96
     mem_limit: 2g
     tmpfs: ["/tmp:rw,noexec,nosuid,nodev,size=256m,mode=1777"]
-    ports:
-      - "127.0.0.1:8094:8080"
     networks: [local]
     volumes:
       - type: bind
@@ -26,5 +24,27 @@ services:
         target: /model/ggml-base.bin
         read_only: true
         bind: {create_host_path: false}
+  proxy:
+    # Docker Official Image nginx 1.30.8-alpine.
+    image: docker.io/library/nginx@sha256:8eb04fe3b385090e9aa02961f77398ad09b6bf33ab07f6669a5bb7acce22c0d3
+    entrypoint: ["nginx", "-g", "daemon off;", "-c", "/etc/nginx/recorder.conf"]
+    user: "101:101"
+    read_only: true
+    cap_drop: ["ALL"]
+    security_opt: ["no-new-privileges:true"]
+    pids_limit: 16
+    mem_limit: 64m
+    tmpfs: ["/tmp:rw,noexec,nosuid,nodev,size=8m,mode=1777"]
+    ports:
+      - "127.0.0.1:8094:8080"
+    networks: [gateway, local]
+    depends_on: [whisper]
+    volumes:
+      - type: bind
+        source: ./nginx.conf
+        target: /etc/nginx/recorder.conf
+        read_only: true
+        bind: {create_host_path: false}
 networks:
+  gateway: {driver: bridge}
   local: {internal: true}
