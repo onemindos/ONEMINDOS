@@ -21,7 +21,7 @@ import re
 import threading
 from collections import defaultdict, deque
 from datetime import timedelta
-from typing import Annotated, Literal
+from typing import Annotated, Literal, NotRequired, TypedDict
 
 from fastapi import Depends, FastAPI, Header, Query, Request, Response
 from fastapi.responses import JSONResponse
@@ -197,12 +197,12 @@ class PushRegistration(BaseModel):
     last_seen_at: str | None
 
 
-class NotificationSeverityCounts(BaseModel):
+class NotificationSeverityCounts(TypedDict):
     info: int
-    notice: int = 0
+    notice: NotRequired[int]
     warning: int
     critical: int
-    emergency: int = 0
+    emergency: NotRequired[int]
 
 
 class NotificationSummary(BaseModel):

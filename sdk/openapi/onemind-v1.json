@@ -13451,7 +13451,6 @@
             "type": "integer"
           },
           "emergency": {
-            "default": 0,
             "title": "Emergency",
             "type": "integer"
           },
@@ -13460,7 +13459,6 @@
             "type": "integer"
           },
           "notice": {
-            "default": 0,
             "title": "Notice",
             "type": "integer"
           },
