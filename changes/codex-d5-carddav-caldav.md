@@ -1,5 +1,5 @@
 ---
-pr: pending
+pr: 1427
 branch: codex/d5-carddav-caldav
 ---
 OneMind's Debian hub now serves CalDAV and CardDAV over HTTPS to the home network and mesh. Create a
