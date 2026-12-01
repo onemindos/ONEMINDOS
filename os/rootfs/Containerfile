@@ -207,7 +207,12 @@ COPY brand/generated/os/plymouth/onemind/ /usr/share/plymouth/themes/onemind/
 COPY brand/logo/png/on-dark/onemind-mark-on-dark-256.png /usr/share/plymouth/themes/onemind/logo.png
 COPY os/rootfs/sources/strip-build-ssl-cert.sh /tmp/onemind/strip-build-ssl-cert.sh
 RUN set -eu; \
-    cat /tmp/onemind/packages/${LEG}-common.txt /tmp/onemind/packages/${LEG}-${TARGETARCH}.txt \
+    arch_pkgs=/tmp/onemind/packages/${LEG}-${TARGETARCH}.txt; \
+    if grep -Eq '^kernel:[[:space:]]*realtime[[:space:]]*$' /tmp/onemind/board/board.yaml; then \
+      if [ "${LEG}/${TARGETARCH}" != debian/amd64 ]; then echo "The realtime board requires Debian amd64" >&2; exit 1; fi; \
+      arch_pkgs=/tmp/onemind/board/debian-amd64.txt; \
+    fi; \
+    cat /tmp/onemind/packages/${LEG}-common.txt "$arch_pkgs" \
         $(ls /tmp/onemind/board/packages-${LEG}.txt 2>/dev/null) \
         $(grep -Eq '^network:[[:space:]]*networkmanager([[:space:]]|$)' /tmp/onemind/board/board.yaml && echo /tmp/onemind/packages/networkmanager.txt) | sed 's/#.*//' | tr -s ' \n' '\n' | sed '/^$/d' > /tmp/onemind/pkgs; \
     apt-get update; \
