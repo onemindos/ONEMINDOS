@@ -1,0 +1,70 @@
+// SPDX-License-Identifier: Apache-2.0
+import { afterEach, expect, it, vi } from 'vitest';
+import { screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { renderApp } from '../../test/helpers';
+import { addPanel, clampSplit, LAYOUTS, layoutSpace, type Space, type SpacesDocument } from './model';
+
+const space: Space = { id: 'work', name: 'Work', place_id: null, kind: 'panels', layout: 'one', split: 0.5, wallpaper: 'default', slots: [] };
+const overview = { ...space, id: 'overview', name: 'Overview' };
+
+afterEach(() => vi.unstubAllGlobals());
+
+it('calculates the five layouts and keeps the tabs when a layout shrinks', () => {
+  expect(Object.values(LAYOUTS).map(layout => layout.size)).toEqual([1, 2, 2, 3, 4]);
+  const first = addPanel(space, 'files')!;
+  const second = addPanel(first, 'approvals')!;
+  const third = addPanel(second, 'map')!;
+  expect(third.layout).toBe('main-two');
+  expect(third.slots).toHaveLength(3);
+  expect(layoutSpace(third, 'one')!.slots).toEqual([{ tabs: ['files', 'approvals', 'map'], active_tab: 0 }]);
+  expect(layoutSpace(third, 'main-side')!.split).toBe(0.66);
+  expect([clampSplit(-0.2), clampSplit(0.6241), clampSplit(1)]).toEqual([0.25, 0.624, 0.78]);
+});
+
+it('saves a Space on the hub, restores it on reload, and converts a panel and window in both directions', async () => {
+  let revision = 0;
+  let doc: SpacesDocument = { version: 1, active_space_id: 'work', spaces: [overview, space] };
+  const requests: string[] = [];
+  vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+    const path = new URL(url).pathname;
+    if (path === '/v1/sites') return Response.json([]);
+    if (path !== '/v1/me/spaces') return Response.json({ error: 'not_found' }, { status: 404 });
+    if (init?.method === 'PUT') {
+      const match = new Headers(init.headers).get('if-match');
+      requests.push(match ?? 'missing');
+      if (match !== `"${revision}"`) return Response.json({ error: 'stale_precondition' }, { status: 412 });
+      doc = JSON.parse(String(init.body)) as SpacesDocument;
+      revision += 1;
+    }
+    return Response.json(doc, { headers: { etag: `"${revision}"` } });
+  }));
+  const user = userEvent.setup();
+  async function mount() {
+    const app = renderApp({ token: 'owner-demo', route: '/settings/desktop', mock: false });
+    const toggle = await screen.findByRole('checkbox', { name: 'Spaces (preview)' });
+    if (!(toggle as HTMLInputElement).checked) await user.click(toggle);
+    await user.click(await screen.findByRole('button', { name: 'Close Settings' }));
+    return app;
+  }
+  const first = await mount();
+  const desk = within(await screen.findByRole('region', { name: 'Spaces desktop' }));
+  await user.click(desk.getByRole('button', { name: 'Customize' }));
+  const settings = within(screen.getByRole('dialog', { name: 'Customize space' }));
+  await user.clear(settings.getByRole('textbox', { name: 'Name' }));
+  await user.type(settings.getByRole('textbox', { name: 'Name' }), 'Workshop');
+  await user.tab();
+  await user.selectOptions(settings.getByRole('combobox', { name: 'Layout' }), 'two');
+  await user.keyboard('{Escape}');
+  await user.click(desk.getAllByRole('button', { name: '+ Panel' })[0]!);
+  await user.click(within(screen.getByRole('dialog', { name: 'Choose a panel' })).getByRole('button', { name: 'Approvals' }));
+  await waitFor(() => expect(doc.spaces[1]).toMatchObject({ name: 'Workshop', layout: 'two', slots: [{ tabs: ['approvals'] }] }));
+  expect(requests[0]).toBe('"0"');
+  first.unmount();
+  await mount();
+  expect(await screen.findByRole('heading', { name: 'Workshop' })).toBeVisible();
+  await user.click(screen.getByRole('button', { name: 'Pop out Approvals' }));
+  const win = within(await screen.findByRole('region', { name: 'Approvals' }));
+  await user.click(win.getByRole('button', { name: 'Make panel' }));
+  expect(await screen.findByRole('region', { name: 'Panel 1' })).toBeVisible();
+});

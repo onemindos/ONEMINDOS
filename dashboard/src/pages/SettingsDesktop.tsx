@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 import { Card, PageHeader } from '@onemind/ui';
 import { Link } from 'react-router';
+import { useShell } from '../shell/Shell';
 import { useSpacesPreview } from '../shell/spacesPreview';
 import { SpacesHubSettings } from './SpacesHubSettings';
 
 export function SettingsDesktop() {
+  const { layout } = useShell();
   const { enabled, setEnabled } = useSpacesPreview();
   return <div className="dash-stack">
     <PageHeader title="Desktop" />
@@ -16,6 +18,6 @@ export function SettingsDesktop() {
       <p className="om-hint" id="spaces-preview-hint">Try the Spaces desktop in this browser.</p>
       {enabled && <Link to="/overview">Open OneMind overview</Link>}
     </Card>
-    {enabled && <SpacesHubSettings />}
+    {enabled && (layout === 'desktop' ? <Link to="/spaces?chooser=1">Open saved spaces</Link> : <SpacesHubSettings />)}
   </div>;
 }

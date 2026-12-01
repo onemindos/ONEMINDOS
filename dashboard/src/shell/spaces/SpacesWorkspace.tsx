@@ -1,0 +1,232 @@
+// SPDX-License-Identifier: Apache-2.0
+import { APPEARANCE_WALLPAPERS, APPEARANCE_WALLPAPER_IDS, Button, Dialog, Icon, StateView, wallpaperBackground, type NavItem } from '@onemind/ui';
+import { uuid4, type components } from '@onemind/sdk';
+import { useEffect, useState, type CSSProperties } from 'react';
+import { useLocation, useNavigate } from 'react-router';
+import { useGateway } from '../../lib/gateway';
+import { usePoll } from '../../lib/hooks';
+import { useSignedIn } from '../../session';
+import { routeFor, ScreenRoutes } from '../wm/ScreenRoutes';
+import { addPanel, clampSplit, editSpace, LAYOUTS, layoutSpace, MAX_SPACES, panelScreen, removePanelTab, SPLIT_MAX, SPLIT_MIN, type Layout, type Space } from './model';
+import { useSpacesController } from './SpacesController';
+import './spaces.css';
+
+type Site = components['schemas']['GeoSite'];
+const paneAreas = ['a', 'b', 'c', 'd'];
+const newSpace = (name: string, place_id: string | null = null): Space => ({
+  id: uuid4(), name, place_id, kind: 'panels', layout: 'one', split: 0.5, wallpaper: 'default', slots: [],
+});
+
+function panelTitle(id: string) {
+  return panelScreen(id)?.title ?? id;
+}
+
+function Panels({ space, update, pick }: { space: Space; update: (space: Space) => void; pick: (index: number) => void }) {
+  const navigate = useNavigate();
+  const style = { gridTemplateAreas: LAYOUTS[space.layout].areas, '--space-split': `${space.split * 100}%` } as CSSProperties;
+  function setTab(slotIndex: number, tabIndex: number) {
+    update({ ...space, slots: space.slots.map((slot, i) => i === slotIndex ? { ...slot, active_tab: tabIndex } : slot) });
+  }
+  return <div className="spaces-panels" data-layout={space.layout} style={style}>
+    {space.slots.map((slot, index) => {
+      const active = slot.tabs[slot.active_tab];
+      const screen = active ? panelScreen(active) : undefined;
+      return <section className="spaces-panel" style={{ gridArea: paneAreas[index] }} key={index} aria-label={`Panel ${index + 1}`}>
+        <header className="spaces-panel-tabs">
+          <span className="spaces-panel-number" aria-hidden="true">{index + 1}</span>
+          <div className="spaces-tab-list" role="group" aria-label={`Tabs in panel ${index + 1}`}>
+            {slot.tabs.map((id, tabIndex) => <button key={`${id}-${tabIndex}`} type="button" aria-pressed={tabIndex === slot.active_tab} onClick={() => setTab(index, tabIndex)}>{panelTitle(id)}</button>)}
+          </div>
+          <Button variant="ghost" size="sm" aria-label={`Add tab to panel ${index + 1}`} onClick={() => pick(index)}><Icon name="plus" size={16} /></Button>
+          {screen && <Button variant="ghost" size="sm" aria-label={`Pop out ${screen.title}`} onClick={() => {
+            update(removePanelTab(space, index));
+            navigate(screen.path);
+          }}><Icon name="external" size={16} /></Button>}
+          <Button variant="ghost" size="sm" aria-label={`Close ${active ? panelTitle(active) : 'tab'} in panel ${index + 1}`} onClick={() => update(removePanelTab(space, index))}><Icon name="x" size={16} /></Button>
+        </header>
+        <div className="spaces-panel-body">{screen ? <ScreenRoutes location={screen.path} /> : <p>Panel is not connected yet.</p>}</div>
+      </section>;
+    })}
+    {space.slots.length > 1 && <input
+      type="range" aria-label="Resize panel columns" className="spaces-divider" min={SPLIT_MIN} max={SPLIT_MAX} step={0.01}
+      value={space.split} onChange={event => update({ ...space, split: clampSplit(event.currentTarget.valueAsNumber) })}
+      onPointerDown={event => {
+        const rect = event.currentTarget.parentElement?.getBoundingClientRect();
+        if (!rect?.width) return;
+        event.preventDefault();
+        event.currentTarget.focus();
+        event.currentTarget.setPointerCapture(event.pointerId);
+      }}
+      onPointerMove={event => {
+        if (!event.currentTarget.hasPointerCapture(event.pointerId)) return;
+        const rect = event.currentTarget.parentElement?.getBoundingClientRect();
+        if (rect?.width) update({ ...space, split: clampSplit((event.clientX - rect.left) / rect.width) });
+      }}
+    />}
+  </div>;
+}
+
+function Customize({ space, sites, open, close, update, duplicate, remove }: {
+  space: Space; sites: Site[]; open: boolean; close: () => void; update: (space: Space) => void; duplicate?: () => void; remove?: () => void;
+}) {
+  const [name, setName] = useState(space.name);
+  const [deleting, setDeleting] = useState(false);
+  const [warning, setWarning] = useState('');
+  return <Dialog open={open} title="Customize space" onClose={close}>
+    <div className="spaces-form">
+      <label>Name <input value={name} maxLength={80} onChange={event => setName(event.currentTarget.value)} onBlur={() => {
+        if (name.trim()) update({ ...space, name: name.trim() });
+        else setName(space.name);
+      }} /></label>
+      <label>Place <select value={space.place_id ?? ''} onChange={event => update({ ...space, place_id: event.currentTarget.value || null })}>
+        <option value="">All places</option>
+        {space.place_id && !sites.some(site => site.id === space.place_id) && <option value={space.place_id}>Unknown place</option>}
+        {sites.map(site => <option value={site.id} key={site.id}>{site.name}</option>)}
+      </select></label>
+      <label>Kind <select value={space.kind} onChange={event => update({ ...space, kind: event.currentTarget.value as Space['kind'] })}>
+        <option value="panels">Panels</option><option value="desktop">Full desktop</option>
+      </select></label>
+      {space.kind === 'panels' && <label>Layout <select value={space.layout} onChange={event => {
+        const changed = layoutSpace(space, event.currentTarget.value as Layout);
+        setWarning(changed ? '' : 'Close a few tabs before reducing the number of panels.');
+        if (changed) update(changed);
+      }}>{Object.entries(LAYOUTS).map(([id, layout]) => <option key={id} value={id}>{layout.label}</option>)}</select></label>}
+      <label>Wallpaper <select value={space.wallpaper} onChange={event => update({ ...space, wallpaper: event.currentTarget.value })}>
+        <option value="default">Use desktop wallpaper</option>
+        {APPEARANCE_WALLPAPER_IDS.map(id => <option value={id} key={id}>{APPEARANCE_WALLPAPERS[id].name}</option>)}
+      </select></label>
+    </div>
+    {warning && <p role="alert">{warning}</p>}
+    <div className="spaces-actions">
+      <Button variant="secondary" onClick={duplicate} disabled={!duplicate}>Duplicate</Button>
+      {remove && <Button variant="danger" onClick={() => deleting ? remove() : setDeleting(true)}>{deleting ? 'Confirm delete' : 'Delete'}</Button>}
+    </div>
+  </Dialog>;
+}
+
+export function SpacesWorkspace({ nav }: { nav: NavItem[] }) {
+  const { token, mock } = useSignedIn();
+  const client = useGateway(token);
+  const store = useSpacesController();
+  const sites = usePoll(() => mock ? Promise.resolve([]) : client.call<Site[]>({ method: 'GET', path: '/v1/sites' }), 60_000);
+  const navigate = useNavigate();
+  const { pathname, search } = useLocation();
+  const options = new URLSearchParams(pathname === '/' || pathname === '/spaces' ? search : '');
+  const place = options.get('place');
+  const show = options.get('show');
+  const chooser = options.get('chooser');
+  const target = sites.data?.find(site => site.id === place);
+  const [menu, setMenu] = useState(false);
+  const [customize, setCustomize] = useState(false);
+  const [picker, setPicker] = useState<number | null>(null);
+  const [issue, setIssue] = useState('');
+  const { doc, update } = store;
+  const space = doc?.spaces.find(s => s.id === doc.active_space_id);
+  const choice = APPEARANCE_WALLPAPER_IDS.find(id => id === space?.wallpaper);
+
+  useEffect(() => {
+    if (!doc) return;
+    if (chooser) { setMenu(true); navigate('/', { replace: true }); }
+    else if (show) {
+      if (doc.spaces.some(space => space.id === show)) update(current => ({ ...current, active_space_id: show }));
+      navigate('/', { replace: true });
+    }
+  }, [chooser, doc, navigate, show, update]);
+
+  useEffect(() => {
+    if (!place || !doc || !sites.data) return;
+    if (!target) {
+      setIssue('This place is no longer available on the hub.');
+      navigate('/', { replace: true });
+      return;
+    }
+    const match = doc.spaces.find(s => s.place_id === target.id);
+    if (!match && doc.spaces.length >= MAX_SPACES) { setIssue('Delete a space before making one for this place.'); }
+    else {
+      const next = match ?? newSpace(target.name, target.id);
+      update(current => ({ ...current, active_space_id: next.id, spaces: match ? current.spaces : [...current.spaces, next] }));
+    }
+    navigate('/', { replace: true });
+  }, [doc, navigate, place, sites.data, target, update]);
+
+  useEffect(() => {
+    if (!doc) return;
+    function onKey(event: KeyboardEvent) {
+      if (!event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || event.defaultPrevented || document.querySelector('[aria-modal=true]')) return;
+      if ((event.target as HTMLElement | null)?.closest('input, textarea, select, [contenteditable]')) return;
+      const match = /^Digit(\d)$/.exec(event.code);
+      const target = match ? doc?.spaces[Number(match[1])] : undefined;
+      if (!target) return;
+      event.preventDefault();
+      event.stopPropagation();
+      update(current => ({ ...current, active_space_id: target.id }));
+      navigate('/');
+    }
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [doc, navigate, update]);
+
+  if (mock) return <p role="status">Spaces are not connected yet. Connect to your hub to open saved spaces.</p>;
+  if (!doc || !space) return store.error
+    ? <div><p role="alert">Could not open Spaces. {store.error}</p><Button onClick={store.reload}>Try again</Button></div>
+    : <StateView state="loading" what="Your spaces" />;
+
+  function switchTo(id: string) {
+    update(current => current.active_space_id === id ? current : { ...current, active_space_id: id });
+    setMenu(false);
+  }
+  function append(next: Space) {
+    update(current => ({ ...current, active_space_id: next.id, spaces: [...current.spaces, next] }));
+    setMenu(false);
+  }
+  const change = (next: Space) => update(current => editSpace(current, next));
+  const overview = space.id === 'overview';
+  const panelOptions = [...nav.filter(item => item.id !== 'home' && item.id !== 'spaces'), ...['legacy', 'fabric', 'apps', 'health'].flatMap(id => {
+    const screen = panelScreen(id);
+    return screen && !nav.some(item => item.id === id) ? [{ id, label: screen.title, icon: screen.icon }] : [];
+  })];
+  const background = choice ? {
+    '--space-light-wallpaper': wallpaperBackground(choice, 'light'),
+    '--space-dark-wallpaper': wallpaperBackground(choice, 'dark'),
+  } as CSSProperties : undefined;
+  return <section className="spaces-workspace" style={background} aria-label="Spaces desktop" data-wallpaper={choice}>
+    <header className="spaces-toolbar">
+      <Button variant="secondary" size="sm" onClick={() => setMenu(true)}>Spaces</Button>
+      {overview && routeFor('/overview') ? <strong>{space.name}</strong> : <h1>{overview ? 'This is your OneMind' : space.name}</h1>}
+      <span>{sites.data?.find(site => site.id === space.place_id)?.name ?? (space.place_id ? 'Unknown place' : 'All places')}</span>
+      <span className="spaces-save-status" role="status">{store.error ? 'Changes not saved' : store.pending ? 'Saving…' : 'Saved on hub'}</span>
+      {!overview && space.kind === 'panels' && <Button variant="secondary" size="sm" onClick={() => setPicker(-1)}>+ Panel</Button>}
+      {!overview && <Button variant="secondary" size="sm" onClick={() => setCustomize(true)}>Customize</Button>}
+    </header>
+    {store.error && <p role="alert">{store.error} <Button size="sm" variant="secondary" onClick={store.retry}>Retry save</Button> <Button size="sm" variant="secondary" onClick={store.reload}>Reload from hub</Button></p>}
+    {issue && <p role="alert">{issue}</p>}
+    {overview ? (routeFor('/overview') ? <ScreenRoutes location="/overview" /> : <p>The overview is not connected yet.</p>)
+      : space.kind === 'desktop' ? <ScreenRoutes location="/" />
+        : space.slots.length ? <Panels space={space} update={change} pick={setPicker} />
+          : <div className="spaces-empty"><p>This space is empty.</p><Button onClick={() => setPicker(-1)}>+ Panel</Button></div>}
+    <Dialog open={menu} title="Spaces" onClose={() => setMenu(false)}>
+      <div className="spaces-thumbnails">
+        {doc.spaces.map((item, index) => <button type="button" aria-pressed={item.id === space.id} key={item.id} onClick={() => switchTo(item.id)}>
+          <span className="spaces-thumbnail" aria-hidden="true" style={{ gridTemplateAreas: LAYOUTS[item.layout].areas }}>
+            {paneAreas.slice(0, item.kind === 'desktop' ? 1 : LAYOUTS[item.layout].size).map(area => <i key={area} style={{ gridArea: area }} />)}
+          </span><strong>{item.name}</strong><kbd>⌥{index}</kbd>
+        </button>)}
+      </div>
+      <Button disabled={doc.spaces.length >= MAX_SPACES} onClick={() => { append(newSpace('New space')); setCustomize(true); }}>+ New space</Button>
+    </Dialog>
+    {customize && <Customize key={space.id} space={space} sites={sites.data ?? []} open close={() => setCustomize(false)} update={change}
+      duplicate={doc.spaces.length < MAX_SPACES ? () => { append({ ...space, id: uuid4(), name: `${space.name.slice(0, 75)} copy` }); setCustomize(false); } : undefined}
+      remove={() => {
+        update(current => ({ ...current, active_space_id: current.spaces[0]!.id, spaces: current.spaces.filter(item => item.id !== space.id) }));
+        setCustomize(false);
+      }} />}
+    <Dialog open={picker !== null} title="Choose a panel" onClose={() => setPicker(null)}>
+      <div className="spaces-actions">{panelOptions.map(item => <Button key={item.id} variant="secondary" size="sm" onClick={() => {
+        const next = addPanel(space, item.id, picker === -1 ? undefined : picker ?? undefined);
+        if (next) { change(next); setIssue(''); }
+        else setIssue('This panel has reached its tab limit.');
+        setPicker(null);
+      }}><Icon name={item.icon} size={16} /> {item.label}</Button>)}</div>
+    </Dialog>
+  </section>;
+}
