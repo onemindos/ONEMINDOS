@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { MachineRecord, NodeRecord } from '../../api/types';
+import { ScreenRoutes } from '../../shell/wm/ScreenRoutes';
 import { labelHasAge } from './model';
 import { MapScreen } from './MapScreen';
 
@@ -85,6 +86,21 @@ describe('Map', () => {
     render(<MemoryRouter initialEntries={['/map?site=shed']}><MapScreen /></MemoryRouter>);
     expect(await screen.findByRole('region', { name: 'Plan of Workshop' })).toBeVisible();
     expect(screen.getByRole('combobox', { name: 'Place' })).toHaveValue('shed');
+  });
+
+  it('honors a Spaces panel location and identifies a missing place before offering available places', async () => {
+    state.sites = [{ id: 'home', name: 'Home', anchors: [at(0, 0), at(40, 0), at(0, 30)] }];
+    const panel = (site: string) => <MemoryRouter initialEntries={['/spaces']}><ScreenRoutes location={`/map?site=${site}`} /></MemoryRouter>;
+    const { rerender } = render(panel('missing'));
+    expect(await screen.findByText('This place is unavailable.')).toBeVisible();
+    expect(screen.queryByRole('region', { name: 'Plan of Home' })).not.toBeInTheDocument();
+    const picker = screen.getByRole('combobox', { name: 'Place' });
+    expect(picker).toHaveValue('missing');
+    await userEvent.setup().selectOptions(picker, 'home');
+    expect(screen.getByRole('region', { name: 'Plan of Home' })).toBeVisible();
+    await act(async () => { rerender(panel('unknown')); });
+    expect(screen.getByText('This place is unavailable.')).toBeVisible();
+    expect(screen.queryByRole('region', { name: 'Plan of Home' })).not.toBeInTheDocument();
   });
 
   it('shows an empty state, never sample assets, when nothing has reported and no place exists', async () => {
