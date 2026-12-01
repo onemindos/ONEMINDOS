@@ -59,6 +59,8 @@ def register(app: FastAPI, gw: Gateway) -> None:
         event: str | None = Query(None, max_length=500, description="comma = OR, `*` glob, e.g. action.*"),
         principal_id: str | None = Query(None, max_length=200),
         action_id: str | None = Query(None, max_length=200),
+        place_id: str | None = Query(None, max_length=100),
+        node_id: str | None = Query(None, max_length=100),
         since: str | None = Query(None, max_length=40, json_schema_extra={"anyOf": [{"type": "string", "format": "date-time", "pattern": r"^[0-9]{4}-[0-9]{2}-[0-9]{2}[Tt ].*[Zz0-9]$"}, {"const": ""}, {"type": "null"}]}, description="RFC 3339, inclusive"),
         until: str | None = Query(None, max_length=40, json_schema_extra={"anyOf": [{"type": "string", "format": "date-time", "pattern": r"^[0-9]{4}-[0-9]{2}-[0-9]{2}[Tt ].*[Zz0-9]$"}, {"const": ""}, {"type": "null"}]}, description="RFC 3339, exclusive"),
         limit: int = Query(100, ge=1, le=MAX_LIMIT),
@@ -68,7 +70,7 @@ def register(app: FastAPI, gw: Gateway) -> None:
         try:
             rows, more = reader.list(
                 p, after_seq=after_seq, before_seq=before_seq, event=event, principal_id=principal_id,
-                action_id=action_id, since=since, until=until, limit=limit,
+                action_id=action_id, place_id=place_id, node_id=node_id, since=since, until=until, limit=limit,
             )
         except ValueError as e:
             raise ApiError(422, "conflict", str(e)) from None
