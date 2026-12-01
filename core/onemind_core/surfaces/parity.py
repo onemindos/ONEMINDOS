@@ -292,6 +292,8 @@ HUMAN_ONLY: dict[str, str] = {
     "GET /v1/me/dashboard-card/events": BYTES,
     "GET /v1/me/home": PERSON,
     "PUT /v1/me/home": PERSON,
+    "GET /v1/me/spaces": PERSON,
+    "PUT /v1/me/spaces": PERSON,
     "GET /v1/notifications": PERSON,
     "GET /v1/notifications/summary": PERSON,
     "GET /v1/notifications/preferences": PERSON,
