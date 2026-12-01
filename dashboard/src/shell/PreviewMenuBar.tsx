@@ -47,8 +47,8 @@ export function PreviewMenuBar({
   const modeName = useContext(ModeDisplay);
   const modeContents = <><span className="dsk-preview-wide-text">{modeName ?? 'Mode'}</span><Icon name="gauge" size={14} /></>;
   const modeLabel = modeName ? `Mode: ${modeName}` : 'Mode';
-  const overview = routeFor('/overview') ? '/overview' : href.home;
   const spaces = routeFor('/spaces') ? '/spaces?chooser=1' : undefined;
+  const overview = spaces ? '/spaces?show=overview' : routeFor('/overview') ? '/overview' : href.home;
   const modes = routeFor('/modes') ? '/modes' : undefined;
   const ask = routeFor('/ask') ? '/ask' : undefined;
   const stop = routeFor('/stop') ? '/stop' : undefined;
