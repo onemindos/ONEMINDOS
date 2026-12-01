@@ -3,10 +3,11 @@ id: health
 name: Health
 icon: Heartbeat
 color: '#38734E'
-route: /apps/health
+route: /usage
 panels: [health]
 cli_group: health
-state: unavailable
+state: existing
 kinds: [reading]
-roles: [owner, adult, teen, child, guest]
-description: The built-in Health dashboard is not connected to machine monitoring.
+roles: [owner, adult]
+mcp_tools: [list_nodes, get_node]
+description: Live readings and last-seen status from the box's nodes.
