@@ -64,7 +64,7 @@ async function completeWizard(page: Page): Promise<void> {
   if (await skipKit.isVisible()) await skipKit.click();
   await button('Finish setup').click();
   await expect(heading('You are all set')).toBeVisible();
-  await page.getByRole('button', { name: /Open my map|Open OneMind/ }).click();
+  await page.getByRole('button', { name: /Open my map|Go to Home/ }).click();
 }
 
 /**

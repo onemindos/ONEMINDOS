@@ -45,6 +45,21 @@ owning stream then deepens the step.
 | Backup status | CORE-BACKUP-2, CORE-BACKUP-8 | `/v1/backups/status` |
 | `GET /v1/audit/verify` agrees | CORE-SEC-6, DEV-API-9 | `/v1/audit/verify` |
 
+### D8 feature map checks
+
+The normal installer harness opts its disposable guest into these tests. The tests create and
+revoke short-lived test links and credentials in that guest. Browser videos, screenshots and
+traces are off for tests that show those values.
+
+| Feature | Evidence | Fixture |
+|---|---|---|
+| Dashboard onboarding | Walk through the browser wizard, verify the saved settings and reload into the dashboard | Fresh disposable installer VM |
+| Files upload and sharing | Upload bytes, prove the link is closed until approval, download the same bytes anonymously and revoke the link | Real Files directory in the gateway's writable state directory |
+| Agent token and kill switch | Mint a reader credential, use it and see revoke take effect. Stop a live agent, keep owner access and resume the agent | Disposable owner and agent on the installer VM |
+| Add a machine | Issue a live one-time worker ticket, verify it names this box and revoke it | Actual enrollment also needs a second disposable machine and working mesh connectivity |
+| Backup run | Approve the run and find a successful snapshot ID in its recorded units | Set `E2E_BACKUP_DESTINATION_ID` only for a verified disposable primary Restic destination with a confirmed backup recovery kit. The standard installer VM has no such destination |
+| First boot and physical box code | Appliance first-boot evidence comes from [the image battery](../../test/qemu/CRITERIA-FIRSTBOOT.md). Verifying a code from the physical screen also needs the appliance fixture | The installer VM cannot supply physical box evidence |
+
 ## Run it
 
 ```sh

@@ -38,7 +38,7 @@ test('owner creates a reader agent token and revoking it immediately removes acc
     expect(scopes).not.toContain('*');
     expect((await nodeAccess(one_time.token)).status).toBe(200);
     await page.getByRole('button', { name: `Revoke ${name}`, exact: true }).click();
-    await expect(page.getByRole('row').filter({ hasText: name })).toContainText('Revoked');
+    await expect(page.getByRole('row').filter({ hasText: name })).toHaveCount(0);
     expect((await nodeAccess(one_time.token)).status).toBe(401);
   } finally {
     const cleanup = await request.delete(`${E.url}/v1/tokens/${id}`, {
