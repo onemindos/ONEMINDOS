@@ -180,6 +180,10 @@ func RecoverExactUSB(ctx context.Context, cfg Config, mount, box, run string, ke
 	if err != nil || !mounted {
 		return "", errors.New("plug in and mount the USB backup disk first")
 	}
+	info, err := os.Lstat(filepath.Join(mount, "onemind-restic"))
+	if err != nil || !info.IsDir() {
+		return "", errors.New("the backup repository must be a real directory on the mounted USB disk")
+	}
 	if cfg.Units.K3s == nil || cfg.Units.System == nil {
 		return "", errors.New("this installation has no system or k3s backup profile")
 	}
