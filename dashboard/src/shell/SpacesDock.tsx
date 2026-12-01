@@ -52,7 +52,7 @@ export function SpacesDock({ dock, running, current, waiting, canUseTrash }: {
         <span className="dsk-tile dsk-tile-mark" aria-hidden="true"><img src="/brand/favicon-64.png" alt="" width={30} height={30} /></span>
       </DockItem>
       <DockItem item={legacy} current={current} onUnavailable={setUnavailable}>
-        <span className="dsk-tile dsk-tile-mark" aria-hidden="true"><LegacyMark size={36} /></span>
+        <span className="dsk-tile dsk-tile-mark" aria-hidden="true"><LegacyMark size={42} /></span>
       </DockItem>
       <span className="dsk-dock-sep" aria-hidden="true" />
       <ul className="dsk-dock-group" aria-label="Pinned screens">
