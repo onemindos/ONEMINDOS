@@ -26,6 +26,7 @@ export interface QuickSettingsProps {
   view: View;
   viewChoice: ViewChoice;
   onViewChoice: (c: ViewChoice) => void;
+  triggerLabel?: string;
 }
 
 function useSdk() {
@@ -66,7 +67,7 @@ export function QuickSettings(props: QuickSettingsProps) {
 
   return (
     <div className="oms-bell-wrap">
-      <button ref={btn} type="button" className={open ? 'oms-bell oms-bell-open' : 'oms-bell'} aria-expanded={open} aria-controls={popId} aria-label="Quick controls" title="Quick settings" onClick={() => setOpen((v) => !v)}>
+      <button ref={btn} type="button" className={open ? 'oms-bell oms-bell-open' : 'oms-bell'} aria-expanded={open} aria-controls={popId} aria-label={props.triggerLabel ?? 'Quick controls'} title={props.triggerLabel ?? 'Quick settings'} onClick={() => setOpen((v) => !v)}>
         <Icon name="settings" size={20} />
       </button>
       <div ref={pop} id={popId} className="oms-pop qs-pop" role="region" aria-label="Quick settings" hidden={!open}>

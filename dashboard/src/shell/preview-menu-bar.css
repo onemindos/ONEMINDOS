@@ -1,0 +1,129 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+.dsk-bar.dsk-preview-bar {
+  --preview-bar-ink: #f1f4f3;
+  --preview-bar-bg: rgba(19, 26, 27, 0.96);
+  --preview-bar-tint: rgba(255, 255, 255, 0.1);
+  flex-wrap: nowrap;
+  gap: var(--om-space-2);
+  min-height: 36px;
+  padding: 3px var(--om-space-2);
+  background: var(--preview-bar-bg);
+  border-color: var(--preview-bar-tint);
+  color: var(--preview-bar-ink);
+  white-space: nowrap;
+  overflow: visible;
+}
+
+.dsk-preview-group {
+  display: inline-flex;
+  flex-flow: row nowrap;
+  align-items: center;
+  gap: var(--om-space-1);
+  min-width: 0;
+}
+
+.dsk-preview-you { flex: 1 1 auto; }
+.dsk-preview-place, .dsk-preview-tools {
+  flex: none;
+  background: var(--preview-bar-tint);
+  border-radius: var(--om-radius-sm);
+  padding-inline: var(--om-space-1);
+}
+.dsk-preview-alerts { flex: none; padding-inline-start: var(--om-space-1); border-inline-start: 1px solid var(--preview-bar-tint); }
+
+.dsk-preview-control, .dsk-preview-fact {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  gap: var(--om-space-1);
+  min-width: 27px;
+  min-height: 27px;
+  padding: 0 var(--om-space-1);
+  border: 0;
+  border-radius: var(--om-radius-xs);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-decoration: none;
+}
+.dsk-preview-control { cursor: pointer; }
+.dsk-preview-control:hover, .dsk-preview-control[aria-expanded="true"] { background: var(--preview-bar-tint); }
+.dsk-preview-control:focus-visible { outline: 2px solid var(--preview-bar-ink); outline-offset: -2px; }
+.dsk-preview-brand { font-weight: var(--om-font-weight-bold); --om-color-logo-brain: var(--preview-bar-ink); }
+.dsk-preview-attention, .dsk-preview-hub-dot { width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+.dsk-preview-attention { color: var(--om-color-logo-circuit); }
+.dsk-preview-fact[data-live] .dsk-preview-hub-dot { color: var(--om-color-ok-border); }
+.dsk-preview-chip { background: var(--preview-bar-tint); }
+.dsk-preview-chip .om-icon { display: none; }
+.dsk-preview-chevron { transform: rotate(90deg); flex: none; }
+
+.dsk-preview-app { min-width: 0; max-width: 15rem; position: relative; }
+.dsk-preview-app-button { max-width: 100%; }
+.dsk-preview-current { max-width: min(13rem, 18vw); }
+.dsk-preview-current span, .dsk-preview-app-button span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.dsk-preview-app .dsk-menu { right: auto; left: 0; background: var(--om-color-surface-raised); }
+.dsk-preview-app .dsk-menu[hidden] { display: none; }
+.dsk-preview-space-list { display: flex; flex-wrap: wrap; gap: var(--om-space-2); }
+
+.dsk-preview-bar .oms-bell { width: 27px; height: 27px; color: inherit; border: 0; border-radius: var(--om-radius-xs); }
+.dsk-preview-bar .oms-bell:hover, .dsk-preview-bar .oms-bell-open { background: var(--preview-bar-tint); }
+.dsk-preview-bar .oms-bell-text { width: auto; padding: 0 var(--om-space-1); font: inherit; background: var(--preview-bar-tint); }
+.dsk-preview-needs-compact { display: none; }
+.dsk-preview-bar .oms-pop, .dsk-preview-bar .dsk-menu { color: var(--om-color-text); white-space: normal; }
+.dsk-preview-bar .oms-bell-wrap { color: inherit; }
+.dsk-preview-bar .dsk-avatar { width: 24px; height: 24px; margin: 0; }
+.dsk-preview-bar .dsk-clock { margin: 0; color: inherit; font-size: var(--om-font-size-xs); }
+.dsk-preview-bar .dsk-clock-day { display: none; }
+.dsk-preview-stop { background: var(--om-color-action); color: var(--om-color-action-text); font-size: var(--om-font-size-xs); font-weight: var(--om-font-weight-bold); }
+.dsk-preview-stop:hover { background: var(--om-color-action-hover); }
+
+@media (max-width: 840px) {
+  .dsk-bar.dsk-preview-bar { min-height: var(--om-layout-touch-target); gap: var(--om-space-0-5); padding-inline: var(--om-space-1); font-size: var(--om-font-size-xs); }
+  .dsk-preview-group { gap: var(--om-space-0-5); }
+  .dsk-preview-wide-text { display: none; }
+  .dsk-preview-chip .om-icon { display: block; }
+  .dsk-preview-control, .dsk-preview-fact { min-width: 20px; min-height: 24px; padding-inline: 2px; }
+  .dsk-preview-place, .dsk-preview-tools { padding-inline: 2px; }
+  .dsk-preview-bar .oms-bell { width: 23px; height: 24px; }
+  .dsk-preview-bar .oms-bell-text { width: auto; }
+  .dsk-preview-bar .dsk-avatar { width: 20px; height: 20px; }
+  .dsk-preview-current { max-width: 5rem; overflow: hidden; }
+}
+
+/* The notification and control-centre sheets anchor to the viewport on narrow screens. */
+@media (max-width: 720px) {
+  .dsk-bar.dsk-preview-bar {
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+}
+
+@media (max-width: 540px) {
+  .dsk-preview-app, .dsk-preview-bar .dsk-clock { display: none; }
+}
+
+@media (max-width: 430px) {
+  .dsk-preview-current { max-width: 42px; }
+  .dsk-preview-current .om-icon { display: none; }
+  .dsk-preview-needs-text { display: none; }
+  .dsk-preview-needs-compact { display: inline-flex; align-items: center; gap: 2px; }
+  .dsk-preview-hub-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .dsk-preview-fact { min-width: 12px; }
+}
+
+@media (max-width: 370px) {
+  .dsk-preview-current span { display: none; }
+  .dsk-preview-current .om-icon { display: block; }
+  .dsk-preview-tools .dsk-preview-control { min-width: 18px; padding-inline: 1px; }
+}
+
+@media (max-width: 340px) {
+  .dsk-preview-voice { display: none; }
+}

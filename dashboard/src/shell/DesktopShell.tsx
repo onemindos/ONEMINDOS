@@ -34,6 +34,7 @@ export { dockSplit } from './dock';
 import { formatDate } from '../i18n';
 import './desktop.css';
 import { trackBarHeight } from './trackBarHeight';
+import { PreviewMenuBar } from './PreviewMenuBar';
 
 export interface DockApp {
   id: string;
@@ -53,6 +54,10 @@ export interface DesktopShellProps {
   status?: ReactNode;
   /** The notification bell. */
   bell?: ReactNode;
+  previewMenuBar?: boolean;
+  controlCentre?: ReactNode;
+  knownAttention?: boolean;
+  canStop?: boolean;
   nav: NavItem[];
   /** Nav id of the current route ('home' = the desktop). */
   current: string;
@@ -215,6 +220,9 @@ export function DesktopShell(props: DesktopShellProps) {
   const moreBadge = more.reduce((s, n) => s + (n.badge ?? 0), 0);
   const runBarOn = runBar && !!onRunCommand;
   const runRef = useRef<HTMLInputElement>(null);
+  const front = wm.windows.find(item => item.id === wm.active);
+  const frontTitle = front ? routeFor(front.path)?.screen.title : undefined;
+  const account = <PersonMenu person={person} displayName={displayName} demo={demo} onConsoleView={onConsoleView} onSignOut={onSignOut} onLock={onLock} usageHref={nav.some((n) => n.id === 'usage') ? '/usage' : undefined} />;
 
   // The window starts under the menu bar, which can wrap on phones: track its height.
   useEffect(() => {
@@ -246,7 +254,28 @@ export function DesktopShell(props: DesktopShellProps) {
       <a href="#om-main" className="om-skip">
         Skip to content
       </a>
-      <header ref={barRef} className="dsk-bar">
+      <header ref={barRef} className={props.previewMenuBar ? 'dsk-bar dsk-preview-bar' : 'dsk-bar'}>
+        {props.previewMenuBar ? (
+          <PreviewMenuBar
+            workspace={wm.workspace}
+            onSwitchWorkspace={wm.switchWorkspace}
+            clock={<Clock now={now} timeZone={timeZone} />}
+            controlCentre={props.controlCentre}
+            notifications={bell}
+            account={account}
+            demo={demo}
+            attention={props.knownAttention}
+            canStop={props.canStop}
+            onSearch={onSearch}
+            front={front && frontTitle ? {
+              title: frontTitle,
+              maximised: front.maximised,
+              onMinimise: () => wm.dismiss(front.id, true),
+              onMaximise: wm.narrow ? undefined : () => wm.update(toggleMax(wm.windows, front.id)),
+              onClose: () => closeWindow(front.id),
+            } : undefined}
+          />
+        ) : <>
         <a href="/" className="dsk-brand" aria-label={`${boxName}: desktop`}>
           <BrandMark size={22} />
           <span className="dsk-box">{boxName}</span>
@@ -287,9 +316,11 @@ export function DesktopShell(props: DesktopShellProps) {
               <Icon name="gauge" size={18} />
             </a>
           )}
+          {props.controlCentre}
           {bell}
-          <PersonMenu person={person} displayName={displayName} demo={demo} onConsoleView={onConsoleView} onSignOut={onSignOut} onLock={onLock} usageHref={nav.some((n) => n.id === 'usage') ? '/usage' : undefined} />
+          {account}
         </div>
+        </>}
       </header>
 
       {/* The desktop (Home) stays painted under the windows, so a window opens over the wallpaper and the

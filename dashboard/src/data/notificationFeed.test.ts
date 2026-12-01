@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { describe, expect, it } from 'vitest';
 import type { AlertInfo, NotificationItem } from '../api/wiring';
-import { fromAlerts, fromServer, isServerId, mergeNotifications } from './notificationFeed';
+import { countOpenAlerts, fromAlerts, fromServer, isServerId, mergeNotifications } from './notificationFeed';
 
 const note = (o: Partial<NotificationItem>): NotificationItem => ({ id: 'n1', severity: 'info', topic: 'system', title: 'T', body: '', link: null, source: null, action_id: null, alert_id: null, created_at: '2026-11-21T10:00:00Z', read_at: null, ...o });
 const alert = (o: Partial<AlertInfo>): AlertInfo => ({ schema: 'onemind.alert/v1', id: 'a1', type: 'disk.full', severity: 'critical', title: 'Disk almost full', body: '', subject: {}, state: 'open', occurrences: 1, flapping: false, opened_at: '2026-11-21T11:00:00Z', updated_at: '2026-11-21T11:00:00Z', resolved_at: null, fix: null, learn_more_url: null, topic: 'storage', link: null, acked_by: null, acked_at: null, ...o });
@@ -12,6 +12,10 @@ describe('notification feed', () => {
     expect(a).toMatchObject({ id: 'ntf:x', kind: 'backup_failed', read: true, href: '/settings/backups' });
     expect(b).toMatchObject({ kind: 'approval_waiting', actionId: 'act 1', href: '/approvals?highlight=act%201' });
     expect(isServerId(a!.id)).toBe(true);
+  });
+
+  it('counts open alerts without counting the alerts created for pending approvals', () => {
+    expect(countOpenAlerts([alert({}), alert({ type: 'approval.requested' }), alert({ state: 'resolved' })])).toBe(1);
   });
 
   it('shows an open critical alert that has no notification, once', () => {
