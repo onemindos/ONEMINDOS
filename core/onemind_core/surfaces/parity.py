@@ -102,6 +102,10 @@ def problems(keys: Iterable[str], tool_routes: dict[str, str]) -> list[str]:
 
 
 HUMAN_ONLY: dict[str, str] = {
+    # #889 keeps Find locations, consent and sound requests inside the signed-in owner’s devices.
+    "GET /v1/find": PERSON,
+    "PUT /v1/find/device": CREDENTIAL,
+    "POST /v1/find/devices/{device_id}/ring": OVERSIGHT,
     "GET /v1/builtin-apps": DOOR,
     "GET /v1/builtin-apps/{app_id}/records/{record_id}/history": PERSON,
     "GET /v1/builtin-apps/{app_id}/record-requests/{action_id}": OVERSIGHT,

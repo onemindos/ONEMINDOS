@@ -33,6 +33,11 @@ mobile-scope files /v1/files
 mobile-scope photos
 mobile-scope auth /v1/me/devices
 mobile-scope push
+mobile-scope find /v1/find/device /v1/find
+
+group find-install-consent issue=#889 Only the paired phone can choose location sharing, send a local GPS fix or accept a sound. Its bound bearer install authenticates the update.
+dashboard find.updateDevice find-install-consent
+cli find.updateDevice find-install-consent
 
 
 # ---- must-have gaps: the #1232 checklist -------------------------------------------------------------

@@ -684,6 +684,12 @@ POLICY |= {
     ("DELETE", "/v1/me/devices/{device_id}"): Row(own_credentials(200), w.p_static("/v1/me/devices/mdv_no_such_device"),
                                                   "#715 Lost this device: a person's own session; an id that is gone is a "
                                                   "no-op 200 (idempotent)", ID),
+    ("GET", "/v1/find"): Row(own_credentials(403), w.p_static("/v1/find"), "#889: only an owner's own session", ID),
+    ("PUT", "/v1/find/device"): Row(own_credentials(403), w.p_missing("/v1/find/device", json={},
+        headers={"Idempotency-Key": "test-find-update"}), "#889: only this device's owner session can change consent", ID),
+    ("POST", "/v1/find/devices/{device_id}/ring"): Row(own_credentials(403), w.p_missing(
+        "/v1/find/devices/mdv_000000000000000000000000/ring", headers={"Idempotency-Key": "test-find-ring"}),
+        "#889: owners can request a sound for their own device", ID),
     # ---- apps, plans, databases -----------------------------------------------------------------------------
     ("GET", "/v1/databases"): Row(OWNER_ADULT, w.p_static("/v1/databases"), "owner and adult list databases; never a password"),
     ("GET", "/v1/apps/{app_id}/credentials"): Row(OWNER_ONLY_404, w.p_static(f"/v1/apps/{w.TARGET_APP}/credentials"),

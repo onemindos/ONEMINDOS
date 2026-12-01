@@ -89,6 +89,21 @@ describe('mapItems', () => {
     expect(noSite.every((i) => !i.place)).toBe(true);
   });
 
+  it('places only explicitly shared Find locations on the surveyed map', () => {
+    const fix = at(10, 5);
+    const devices = [
+      { id: 'shared', label: 'Field phone', kind: 'phone' as const, last_seen_at: ago(6), current: false,
+        location: { latitude: fix.lat, longitude: fix.lon, recorded_at: ago(160) }, location_enabled: true, ring_available: false },
+      { id: 'private', label: 'Private phone', kind: 'phone' as const, last_seen_at: ago(1), current: false,
+        location: null, location_enabled: false, ring_available: false },
+    ];
+    const placed = mapItems({ now: NOW, nodes: [], nodeStatus: status, machines: [], assets: new Map(), site: SITE, devices });
+    expect(placed).toHaveLength(1);
+    expect(placed[0]).toMatchObject({ key: 'find:shared', layer: 'find', age: 160, state: 'stale' });
+    expect(placed[0]?.place?.x).toBeCloseTo(10, 1);
+    expect(placed[0]?.place?.y).toBeCloseTo(5, 1);
+  });
+
   it('ages asset values: fresh under 2 min, stale after, offline after 15 min', () => {
     expect(byKey('sensor:greenhouse-air').state).toBe('live');
     expect(byKey('door:front').state).toBe('live');
