@@ -73,6 +73,27 @@ afterEach(() => {
 });
 
 describe('Approvals page', () => {
+  it('shows a built-in record proposal before approval', async () => {
+    const fetch = vi.fn(async () => new Response(JSON.stringify({
+      change: 'create',
+      record: { kind: 'note', title: 'Garden proposal', body: 'Add a watering schedule.', shared_roles: ['adult'], shared_agents: [] },
+    }), { headers: { 'Content-Type': 'application/json' } }));
+    vi.stubGlobal('fetch', fetch);
+    try {
+      const { calls } = setup({ who: { action: { type: 'builtin_record.change' as Action['type'],
+        params: { app_id: 'notes', change: 'create' }, plan: null, plan_sha256: undefined } } });
+      expect(await screen.findByText('Garden proposal', {}, T)).toBeInTheDocument();
+      expect(screen.getByText('Add a watering schedule.')).toBeInTheDocument();
+      expect(screen.getByText('adult')).toBeInTheDocument();
+      expect(fetch.mock.calls).toEqual(expect.arrayContaining([
+        expect.arrayContaining([expect.stringMatching(/\/v1\/builtin-apps\/notes\/record-requests\/act-plan$/)]),
+      ]));
+      expect(calls).toEqual([]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('shows the contact, waits and potential export before a legacy invite is approved', async () => {
     setup({ legacy: true });
     const approve = await screen.findByRole('button', { name: 'Approve Add legacy contact Ana' }, T);

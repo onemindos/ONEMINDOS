@@ -433,6 +433,8 @@ SIGNED_IN = [Security(_BEARER, scopes=["*"])]
 
 def register(app: FastAPI, gw: Gateway) -> None:
     svc = IdentityService(gw)
+    svc.builtin_roles = {entry.id: entry.roles for entry in app.state.builtin_apps.registry.values()
+                         if entry.state != "existing"}
     gw.authenticators.append(svc.authenticate)
     gw.approval_guards.append(svc.approval_guard)
     gw.action_views.append(svc.action_view)

@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+id: wellness
+name: Wellness
+icon: Heart
+color: '#AF4374'
+route: /apps/wellness
+panels: [wellness]
+cli_group: wellness
+state: records
+kinds: [daily]
+roles: [owner, adult]

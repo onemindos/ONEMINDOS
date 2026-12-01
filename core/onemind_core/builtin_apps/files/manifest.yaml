@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+id: files
+name: Files
+icon: Folder
+color: '#296CA2'
+route: /files
+panels: [files]
+cli_group: files
+state: existing
+kinds: []
+roles: [owner, adult, teen, child, guest]

@@ -1,0 +1,68 @@
+// SPDX-License-Identifier: Apache-2.0
+import { useFocusEffect, useNavigation, useRoute, type RouteProp } from '@react-navigation/native';
+import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
+import { useCallback, useState } from 'react';
+import { Pressable, View } from 'react-native';
+import type { BuiltinRecord, BuiltinRecordPage } from '../api/client';
+import { useHubData } from '../data';
+import type { RootParams } from '../nav';
+import { MarketApps } from '../screens/AppsScreen';
+import { useSignedIn } from '../session';
+import { Button, Card, H1, H2, Loading, P, Screen, s } from '../ui/bits';
+
+function Records({ appId, recordId }: { appId: string; recordId?: string }) {
+  const { api } = useSignedIn();
+  const nav = useNavigation<NativeStackNavigationProp<RootParams>>();
+  const [data, setData] = useState<BuiltinRecord | BuiltinRecordPage | null>();
+  const [pages, setPages] = useState<string[]>([]);
+  const cursor = pages.at(-1);
+  const [attempt, retry] = useState(0);
+  useFocusEffect(useCallback(() => {
+    let focused = true;
+    setData(undefined);
+    const read = recordId ? api.builtinRecord?.(appId, recordId) : api.builtinRecords?.(appId, cursor);
+    void Promise.resolve(read).then(
+      (result) => { if (focused) setData(result ?? null); },
+      () => { if (focused) setData(null); },
+    );
+    return () => { focused = false; };
+  }, [api, appId, recordId, attempt, cursor]));
+
+  if (data === undefined) return <Loading what={recordId ? 'record' : 'records'} />;
+  if (!data) return <><P>Could not read from this box.</P><Button label="Retry" onPress={() => retry(attempt + 1)} /></>;
+  if (!('records' in data)) return <Card><H2>{data.title}</H2><P>{data.body}</P></Card>;
+  const { records, next } = data;
+  return (
+    <>
+      {records.length === 0 && <P muted>No records on this page.</P>}
+      {records.map((record) => (
+        <Pressable key={record.id} accessibilityRole="button" accessibilityLabel={record.title}
+          onPress={() => nav.push('BuiltinApp', { id: appId, recordId: record.id })}>
+          <Card><P>{record.title}</P>{record.tags?.length ? <P muted small>{record.tags.join(', ')}</P> : null}</Card>
+        </Pressable>
+      ))}
+      {(pages.length > 0 || next) && <View style={s.row}>
+        {pages.length > 0 && <Button label="Previous page" variant="secondary" onPress={() => setPages(pages.slice(0, -1))} />}
+        {next && <Button label="Next page" variant="secondary" onPress={() => setPages([...pages, next])} />}
+      </View>}
+    </>
+  );
+}
+
+export function BuiltinAppScreen() {
+  const { params: { id, recordId } } = useRoute<RouteProp<RootParams, 'BuiltinApp'>>();
+  const { builtinApps, builtinAppsFailed, loading } = useHubData();
+  const app = builtinApps?.find((entry) => entry.id === id);
+  return (
+    <Screen testID="builtin-app">
+      {app ? <H1>{app.name}</H1> : <H1>Built-in app</H1>}
+      {app?.description && <P muted>{app.description}</P>}
+      {app?.state === 'records' ? <Records key={`${id}/${recordId ?? ''}`} appId={id} recordId={recordId} />
+        : app?.state === 'existing' && id === 'market' ? <MarketApps />
+        : app?.state === 'existing' ? <P>Open this app from the OneMind dashboard.</P>
+        : app ? <P>This app is unavailable on this box.</P>
+        : builtinAppsFailed ? <P>Could not load built-in apps. Pull down to retry.</P>
+        : loading ? <Loading what="app" /> : <P>This app is unavailable to your account.</P>}
+    </Screen>
+  );
+}

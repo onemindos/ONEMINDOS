@@ -24,13 +24,14 @@ it('calls only routes the hub serves (or feature-detected ones it does not ship 
   const fn: FetchLike = async (url, init) => {
     const path = new URL(url).pathname.replace(/\/x1(?=\/|$)/g, '/{}');
     seen.push(`${init?.method ?? 'GET'} ${path}`);
-    const list = /\/(nodes|apps|actions|notifications|alerts|registrations|destinations|runs|rules|roots|list|plans|sites)$/.test(path) && init?.method !== 'POST';
+    const list = /\/(nodes|apps|builtin-apps|records|actions|notifications|alerts|registrations|destinations|runs|rules|roots|list|plans|sites)$/.test(path) && init?.method !== 'POST';
     return new Response(JSON.stringify(list ? [] : { key: 'k', marked: 0 }), { status: 200 });
   };
   const api = new HttpApi({ baseUrl: 'https://hub.test', token: 't', fetchFn: fn });
   const id = 'x1';
   const calls: Array<() => Promise<unknown>> = [
     () => api.healthz(), () => api.instance(), () => api.nodes(), () => api.node(id), () => api.apps(),
+    () => api.builtinApps(), () => api.builtinRecords(id), () => api.builtinRecord(id, id),
     () => api.createAction({ type: 'app.install', params: {}, idempotency_key: 'k', expires_at: '' }),
     () => api.actions(), () => api.action(id), () => api.approve(id, { plan_sha256: 'p' }), () => api.deny(id),
     () => api.me(), () => api.approveOptions(id), () => api.preview(id), () => api.notifications(),

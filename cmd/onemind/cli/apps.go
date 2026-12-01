@@ -101,6 +101,7 @@ func appsCommands(a *App) []*cobra.Command {
 	remove := requestCommand(a, onemind.ActionAppRemove, "remove APP_ID", "Request a removal, then approve it (owners)")
 	apps.AddCommand(list, info, install, remove, appAccessCommand(a))
 	apps.AddCommand(systemAppsCommands(a)...)
+	apps.AddCommand(builtinRegistryCommand(a), builtinRecordsCommand(a, ""))
 	return []*cobra.Command{apps}
 }
 

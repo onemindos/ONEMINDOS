@@ -1,0 +1,110 @@
+// SPDX-License-Identifier: Apache-2.0
+import { render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { MemoryRouter, Route, Routes } from 'react-router';
+import { ToastProvider } from '@onemind/ui';
+import { MockApi } from '../api/mock';
+import { AppRoute } from '../pages/AppRoute';
+import { SessionProvider } from '../session';
+import { toRoute } from '../shell/routes';
+import { BuiltinAppDirectory } from './BuiltinAppDirectory';
+import type { BuiltinApp } from './registry';
+
+const RECORDS = '/v1/builtin-apps/notes/records';
+const NOTE_ID = '00000000-0000-4000-8000-000000000001';
+const NOTES = {
+  id: 'notes', name: 'Notes', state: 'records', route: '/apps/notes', kinds: ['note'], roles: ['owner', 'adult'],
+} as BuiltinApp;
+const CAMERAS = {
+  id: 'cameras', name: 'Cameras', state: 'unavailable', route: '/apps/cameras', description: 'Install Frigate from Market.',
+} as BuiltinApp;
+const NOTE = {
+  id: NOTE_ID, kind: 'note', title: 'Garden', body: '## Plan', place_id: 'garden', node_id: null, tags: ['spring'],
+  shared_roles: [], shared_agents: [], author: 'owner', version: 1, deleted: false,
+  created_at: '2026-12-01T16:00:00Z', updated_at: '2026-12-01T16:00:00Z',
+};
+
+function json(body: unknown, status = 200, headers?: HeadersInit) {
+  return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json', ...headers } });
+}
+
+function mount(route: string, handle: (url: URL, init?: RequestInit) => Response) {
+  window.sessionStorage.setItem('onemind.token', 'owner-demo');
+  const fetch = vi.fn(async (input: string, init?: RequestInit) => {
+    const url = new URL(input);
+    return url.pathname === '/v1/builtin-apps' ? json([NOTES, CAMERAS]) : handle(url, init);
+  });
+  vi.stubGlobal('fetch', fetch);
+  render(<MemoryRouter initialEntries={[route]}>
+    <SessionProvider deps={{ mock: false, makeApi: () => new MockApi('owner-demo'), knownPrincipal: () => ({ id: 'owner', kind: 'person', role: 'owner' }) }}>
+      <ToastProvider>
+        <Routes>
+          <Route path="/built-in" element={<BuiltinAppDirectory />} />
+          <Route path="/apps/:appId/*" element={<AppRoute />} />
+          <Route path="/approvals" element={<h1>Approvals</h1>} />
+        </Routes>
+      </ToastProvider>
+    </SessionProvider>
+  </MemoryRouter>);
+  return fetch;
+}
+
+afterEach(() => vi.unstubAllGlobals());
+
+it('opens an unavailable app from the live registry without requesting synthetic records', async () => {
+  const fetch = mount('/built-in', () => json({}, 404));
+  await userEvent.setup().click(await screen.findByRole('link', { name: 'Cameras' }));
+  expect(await screen.findByText('Install Frigate from Market.')).toBeInTheDocument();
+  expect(fetch.mock.calls.some(([url]) => new URL(url).pathname.endsWith('/records'))).toBe(false);
+});
+
+it('creates and edits a Markdown note using versioned gateway requests', async () => {
+  let saved = NOTE;
+  const fetch = mount('/apps/notes', (url, init) => {
+    if (url.pathname === RECORDS && init?.method === 'POST') return json(saved, 201);
+    if (url.pathname === RECORDS) return json([]);
+    if (url.pathname === `${RECORDS}/${NOTE_ID}` && init?.method === 'PUT') {
+      saved = { ...saved, title: 'Garden beds', version: 2 };
+      return json(saved);
+    }
+    return json(saved);
+  });
+  const user = userEvent.setup();
+  await user.click(await screen.findByRole('button', { name: 'New record' }));
+  await user.type(screen.getByLabelText('Title'), NOTE.title);
+  await user.type(screen.getByLabelText('Markdown'), NOTE.body);
+  await user.type(screen.getByLabelText('Place ID'), 'garden');
+  await user.click(screen.getByRole('button', { name: 'Save record' }));
+  expect(await screen.findByRole('heading', { name: 'Garden' })).toBeInTheDocument();
+  const post = fetch.mock.calls.find(([, init]) => init?.method === 'POST')?.[1];
+  expect(new Headers(post?.headers).get('Idempotency-Key')).toMatch(/^[0-9a-f-]{36}$/);
+  expect(JSON.parse(String(post?.body))).toMatchObject({ title: NOTE.title, body: NOTE.body, place_id: 'garden' });
+  await user.click(screen.getByRole('button', { name: 'Edit record' }));
+  await user.type(screen.getByLabelText('Title'), ' beds');
+  await user.click(screen.getByRole('button', { name: 'Save record' }));
+  expect(await screen.findByRole('heading', { name: 'Garden beds' })).toBeInTheDocument();
+  const put = fetch.mock.calls.find(([, init]) => init?.method === 'PUT')?.[1];
+  expect(JSON.parse(String(put?.body))).toMatchObject({ title: 'Garden beds', version: 1 });
+});
+
+it('opens an indexed record, follows its history cursor and files deletion for approval', async () => {
+  const route = toRoute(`onemind://app/notes/records/${NOTE_ID}`)!;
+  const history = `${RECORDS}/${NOTE_ID}/history`;
+  const fetch = mount(route, (url) => {
+    if (url.pathname.endsWith('/record-requests')) return json({ id: 'action-example', state: 'awaiting_approval' }, 201);
+    if (url.pathname === history) return url.searchParams.get('cursor') === '1'
+      ? json([{ ...NOTE, version: 2 }])
+      : json([NOTE], 200, { Link: `<${history}?cursor=1>; rel="next"` });
+    return json({ ...NOTE, version: 2 });
+  });
+  const user = userEvent.setup();
+  await user.click(await screen.findByRole('button', { name: 'Show history' }));
+  await user.click(await screen.findByRole('button', { name: 'Next page' }));
+  expect(await screen.findByText(/Version 2/)).toBeInTheDocument();
+  await user.click(screen.getByRole('button', { name: 'Delete record' }));
+  await user.click(screen.getByRole('button', { name: 'Send to Approvals' }));
+  await waitFor(() => expect(screen.getByRole('heading', { name: 'Approvals' })).toBeInTheDocument());
+  const post = fetch.mock.calls.find(([, init]) => init?.method === 'POST')?.[1];
+  expect(JSON.parse(String(post?.body))).toEqual({ change: 'delete', record_id: NOTE_ID, version: 2 });
+  expect(fetch.mock.calls.some(([, init]) => init?.method === 'DELETE')).toBe(false);
+});

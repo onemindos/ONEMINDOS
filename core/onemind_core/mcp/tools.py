@@ -64,6 +64,7 @@ class Services:
     builtin_actions: Callable[[], dict[str, tuple[str, str, str]]] = lambda: {}
     # The area read tools' services (mcp/read_tools.py AreaReads, #632); None serves them as unavailable.
     area_reads: Any = None
+    record_tools: Any = None
 
 
 # ---- the catalogue: generated from the surface registry (surfaces/core.py, #605) -------------------
