@@ -38,7 +38,8 @@ export default function ClockScreen() {
   }, 15_000);
   const [now, setNow] = useState(Date.now());
   const [notice, setNotice] = useState<string>();
-  const [audioEnabled, setAudioEnabled] = useState(false);
+  const [kind, setKind] = useState('zone');
+  const [audioEnabledAt, setAudioEnabledAt] = useState<number>();
   const [busy, setBusy] = useState(false);
   const audio = useRef<AudioContext | undefined>(undefined);
   const sounded = useRef(new Set<string>());
@@ -49,21 +50,20 @@ export default function ClockScreen() {
   }, []);
   useEffect(() => () => { if (audio.current) void audio.current.close(); }, []);
   useEffect(() => {
-    if (!audioEnabled || !audio.current || audio.current.state !== 'running') return;
+    if (audioEnabledAt === undefined || !audio.current || audio.current.state !== 'running') return;
     const due = records.data?.filter((record) => {
       const time = Date.parse(record.body);
-      return record.kind !== 'zone' && time <= now && time >= now - MINUTE_MS && !sounded.current.has(record.id);
+      return record.kind !== 'zone' && time <= now && time >= Math.max(audioEnabledAt, now - MINUTE_MS) && !sounded.current.has(record.id);
     });
     if (due?.length) {
       due.forEach((record) => sounded.current.add(record.id));
       sound(audio.current);
       setNotice(due.map((record) => record.title).join(', ') + ' finished.');
     }
-  }, [audioEnabled, now, records.data]);
+  }, [audioEnabledAt, now, records.data]);
 
   const save = async (form: HTMLFormElement) => {
     const data = new FormData(form);
-    const kind = String(data.get('kind'));
     const name = String(data.get('name')).trim();
     const value = String(data.get('value')).trim();
     setBusy(true);
@@ -104,25 +104,30 @@ export default function ClockScreen() {
   return <div className="dash-stack">
     <PageHeader title="Clock" />
     <Card title="Sound">
-      <Button disabled={audioEnabled} onClick={async () => {
+      <Button disabled={audioEnabledAt !== undefined} onClick={async () => {
         try {
           audio.current ??= new AudioContext();
           await audio.current.resume();
-          setAudioEnabled(audio.current.state === 'running');
+          if (audio.current.state === 'running') setAudioEnabledAt(Date.now());
         } catch {
           setNotice('This browser could not enable sound.');
         }
-      }}>{audioEnabled ? 'Sound enabled' : 'Enable sound on this box'}</Button>
+      }}>{audioEnabledAt !== undefined ? 'Sound enabled' : 'Enable sound on this box'}</Button>
       <p>Keep Clock open for browser alarms to sound.</p>
     </Card>
     {notice && <p role="status">{notice}</p>}
     <Card title="Add a clock item">
       <form className="dash-stack" onSubmit={(e) => { e.preventDefault(); void save(e.currentTarget); }}>
-        <label>Type <select name="kind" className="om-input"><option value="zone">World clock</option>
-          <option value="timer">Timer</option><option value="alarm">Alarm</option></select></label>
+        <label>Type <select value={kind} onChange={(e) => setKind(e.target.value)} className="om-input">
+          <option value="zone">World clock</option><option value="timer">Timer</option><option value="alarm">Alarm</option>
+        </select></label>
         <label>Name <input name="name" className="om-input" maxLength={160} required /></label>
-        <label>Time zone, minutes, or local date and time <input name="value" className="om-input" maxLength={80} required
-          placeholder="Europe/Paris, 10, or 2026-12-01T18:30" /></label>
+        {kind === 'zone' && <label>Time zone <input key="zone" name="value" className="om-input" maxLength={80} required
+          placeholder="Europe/Paris" /></label>}
+        {kind === 'timer' && <label>Minutes <input key="timer" name="value" className="om-input" type="number" min={0.1}
+          max={525600} step="any" required /></label>}
+        {kind === 'alarm' && <label>Local date and time <input key="alarm" name="value" className="om-input" type="datetime-local"
+          required /></label>}
         <Button type="submit" disabled={busy}>Save</Button>
       </form>
     </Card>
