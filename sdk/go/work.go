@@ -104,9 +104,10 @@ func (s *WorkService) Complete(ctx context.Context, project, id string) (*WorkTa
 
 // WorkProject is a Work project as /v1/work/projects returns it.
 type WorkProject struct {
-	ID       string `json:"id"`
-	Name     string `json:"name"`
-	AIAccess string `json:"ai_access"`
+	ID       string  `json:"id"`
+	Name     string  `json:"name"`
+	AIAccess string  `json:"ai_access"`
+	PlaceID  *string `json:"place_id"`
 }
 
 // WorkParsed is what quick-add would file for a line of text (operation work.parse). Nothing is created.

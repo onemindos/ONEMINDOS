@@ -27,6 +27,12 @@ def _task_section_and_repeat(conn) -> None:
         conn.execute(text("ALTER TABLE work_tasks ADD COLUMN repeat JSON"))
 
 
+@SCHEMA.step(4, "Link projects to surveyed places")
+def _project_place(conn) -> None:
+    if "place_id" not in {column["name"] for column in inspect(conn).get_columns("work_projects")}:
+        conn.execute(text("ALTER TABLE work_projects ADD COLUMN place_id VARCHAR(64)"))
+
+
 class ProjectRow(Base):
     __tablename__ = "work_projects"
     __table_args__ = (CheckConstraint("ai_access IN ('none', 'read', 'work')"),)
@@ -35,6 +41,7 @@ class ProjectRow(Base):
     creator_id: Mapped[str] = mapped_column(String(128))
     name: Mapped[str] = mapped_column(String(160))
     ai_access: Mapped[str] = mapped_column(String(4))
+    place_id: Mapped[str | None] = mapped_column(String(64))
 
 
 class ProjectMemberRow(Base):
