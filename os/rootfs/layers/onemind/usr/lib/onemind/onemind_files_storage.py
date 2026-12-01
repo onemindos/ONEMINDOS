@@ -1,6 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 """Move the appliance Files tree into the existing Snapper subvolume."""
 
+from __future__ import annotations
+
 import fcntl
 import os
 from pathlib import Path
@@ -13,6 +15,7 @@ from onemind_k3s_state import atomic_write
 JOURNAL_NAME = ".files-storage-migration"
 WORK_NAME = ".onemind-files-migration"
 SLOT_MARKER = "/usr/lib/onemind/files-storage-layout"
+BIND_UNIT = "data-onemind-files.mount"
 WRITERS = ("onemind-gateway.service", "onemind-smb.service", "onemindd.service")
 
 
@@ -33,6 +36,19 @@ def _storage_is_mounted(storage: Path) -> bool:
         capture_output=True, text=True, check=False,
     )
     return found.returncode == 0 and found.stdout.split() == ["btrfs", "/@storage"]
+
+
+def _host_bind_is_mounted(storage: Path, legacy: Path) -> bool:
+    def mount_info(path: Path) -> list[str]:
+        found = subprocess.run(
+            ["findmnt", "--task", "1", "-n", "-o", "MAJ:MIN,FSTYPE,FSROOT", "--mountpoint", str(path)],
+            capture_output=True, text=True, check=False,
+        )
+        return found.stdout.split() if found.returncode == 0 else []
+
+    source = mount_info(storage)
+    return (len(source) == 3 and source[1:] == ["btrfs", "/@storage"]
+            and mount_info(legacy) == [source[0], "btrfs", "/@storage/files"])
 
 
 def _rollback_slot_supports_migration(*, fresh: bool) -> bool:
@@ -93,15 +109,15 @@ def committed(legacy: Path) -> bool:
         return False
 
 
-def prepare(legacy: Path, storage: Path, log) -> None:
-    """Switch to the verified tree once, and bind it on every later boot."""
+def prepare(legacy: Path, storage: Path, log, *, ids: tuple[int, int] | None = None) -> bool:
+    """Return true when the canonical tree is available through the host bind."""
     _real_directory(legacy.parent, private=True)
     if legacy.is_symlink():
         raise RuntimeError("unexpected symlink at the Files root")
     if not _storage_is_mounted(storage):
         if committed(legacy):
             raise RuntimeError("the Files storage subvolume is not mounted")
-        return  # Ext4 boards have no @storage or local Snapper history.
+        return False  # Ext4 boards have no @storage or local Snapper history.
 
     live = storage / "files"
     journal = legacy.parent / JOURNAL_NAME
@@ -110,10 +126,10 @@ def prepare(legacy: Path, storage: Path, log) -> None:
         # potentially long comparison on a later boot of the committed slot.
         if (legacy.parent / "pending").exists():
             log("Files migration waits for a boot outside the RAUC update trial")
-            return
+            return False
         if not _rollback_slot_supports_migration(fresh=not legacy.exists()):
             log("Files migration waits until its rollback slot supports the storage layout")
-            return
+            return False
     journal.mkdir(mode=0o700, exist_ok=True)
     _real_directory(journal, private=True)
     if journal.stat().st_mode & 0o077:
@@ -129,11 +145,21 @@ def prepare(legacy: Path, storage: Path, log) -> None:
             _real_directory(legacy)
             _copy_and_switch(legacy, storage, live, journal)
         _real_directory(live)
-        _real_directory(legacy)
-        if not legacy.samefile(live):
-            if any(legacy.iterdir()):
-                raise RuntimeError("the Files mount point has data; both trees were preserved")
-            subprocess.run(["mount", "--bind", "--", str(live), str(legacy)], check=True)
+        host_mounted = _host_bind_is_mounted(storage, legacy)
+        if not host_mounted:
+            _real_directory(legacy, private=True)
+            if str(legacy.stat().st_ino) != (journal / "stub-inode").read_text() or any(legacy.iterdir()):
+                raise RuntimeError("the Files mount point is not the empty migration stub; both trees were preserved")
+        # The service is sandboxed. Change the real directory before PID 1
+        # exposes it to other units, and leave the hidden stub root-only.
+        if ids is not None:
+            os.chown(live, *ids)
+        os.chmod(live, 0o750)
+        if not host_mounted:
+            subprocess.run(["systemctl", "start", BIND_UNIT], check=True)
+            if not _host_bind_is_mounted(storage, legacy):
+                raise RuntimeError("PID 1 did not publish the Files bind mount")
+        return True
     finally:
         os.close(descriptor)
 

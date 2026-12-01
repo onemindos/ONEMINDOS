@@ -27,6 +27,9 @@ class FilesStorageMigration(unittest.TestCase):
         self.live = self.storage / "files"
         self.retained = self.legacy.parent / migration.JOURNAL_NAME / "original"
         self.candidate = self.storage / migration.WORK_NAME / "files"
+        self.host_mounted = False
+        self.publish_mount = True
+        self.bind_details = "0:31 btrfs /@storage/files\n"
         self.mounted = self.start_patch("_storage_is_mounted", return_value=True)
         self.rollback = self.start_patch("_rollback_slot_supports_migration", return_value=True)
         self.writers = self.start_patch("_writers_are_stopped", return_value=True)
@@ -46,35 +49,80 @@ class FilesStorageMigration(unittest.TestCase):
         return handle.start()
 
     def simulate_command(self, args, **kwargs):
-        # This simulates the three kernel operations. Actual Btrfs/mount
-        # semantics must also be checked on Linux, outside this unit suite.
-        source, target = map(Path, args[-2:])
+        # Simulate exchange and the mount manager without mounting on the runner.
         if args[0] == "cp":
+            source, target = map(Path, args[-2:])
             shutil.copytree(source, target, symlinks=True)
         elif args[0] == "mv":
+            source, target = map(Path, args[-2:])
             intermediate = source.with_name("exchange")
             source.rename(intermediate)
             target.rename(source)
             intermediate.rename(target)
-        elif args[0] != "mount":
+        elif args[0] == "findmnt":
+            self.assertEqual(args[:-1], ["findmnt", "--task", "1", "-n", "-o", "MAJ:MIN,FSTYPE,FSROOT", "--mountpoint"])
+            if args[-1] == str(self.storage):
+                return subprocess.CompletedProcess(args, 0, "0:31 btrfs /@storage\n")
+            self.assertEqual(args[-1], str(self.legacy))
+            if self.host_mounted:
+                return subprocess.CompletedProcess(args, 0, self.bind_details)
+            return subprocess.CompletedProcess(args, 1, "")
+        elif args[0] == "systemctl":
+            self.assertEqual(args, ["systemctl", "start", "data-onemind-files.mount"])
+            self.assertTrue(kwargs["check"])
+            self.assertTrue(migration.committed(self.legacy))
+            self.assertEqual(self.legacy.stat().st_mode & 0o777, 0o700)
+            self.assertEqual(self.live.stat().st_mode & 0o777, 0o750)
+            self.host_mounted = self.publish_mount
+        else:
             raise AssertionError(args)
         return subprocess.CompletedProcess(args, 0)
 
     def test_copy_then_verify_then_switch_and_mount_again(self):
-        migration.prepare(self.legacy, self.storage, self.log)
+        self.assertTrue(migration.prepare(self.legacy, self.storage, self.log))
         self.assertEqual((self.live / "keep.txt").read_bytes(), b"original")
         self.assertEqual(os.readlink(self.live / "link"), "not-there")
         self.assertEqual((self.retained / "keep.txt").read_bytes(), b"original")
         self.assertEqual(list(self.legacy.iterdir()), [])  # mount point
         self.assertTrue(migration.committed(self.legacy))
         self.matches.assert_called_once_with(self.legacy, self.candidate)
-        self.assertEqual([call.args[0][0] for call in self.command.call_args_list], ["cp", "mv", "mount"])
+        self.assertEqual([call.args[0][0] for call in self.command.call_args_list if call.args[0][0] != "findmnt"],
+                         ["cp", "mv", "systemctl"])
         self.assertIn(self.paths.files, firstboot.backup_system_paths(self.paths))
         self.assertIn(str(self.live), firstboot.backup_system_excludes(self.paths))
         self.command.reset_mock()
-        migration.prepare(self.legacy, self.storage, self.log)
-        self.command.assert_called_once_with(
-            ["mount", "--bind", "--", str(self.live), str(self.legacy)], check=True)
+        self.assertTrue(migration.prepare(self.legacy, self.storage, self.log))
+        self.assertTrue(all(call.args[0][0] == "findmnt" for call in self.command.call_args_list))
+        self.host_mounted = False  # A reboot drops the bind while the committed journal survives.
+        self.command.reset_mock()
+        self.assertTrue(migration.prepare(self.legacy, self.storage, self.log))
+        self.assertEqual([call.args[0][0] for call in self.command.call_args_list if call.args[0][0] != "findmnt"],
+                         ["systemctl"])
+
+    def test_firstboot_sets_canonical_owner_without_touching_the_stub(self):
+        self.legacy.chmod(0o700)
+        with patch.object(firstboot, "onemind_ids", return_value=(961, 961)), patch.object(migration.os, "chown") as own:
+            def verify_owner_before_publication(args, **kwargs):
+                if args[0] == "systemctl":
+                    own.assert_called_once_with(self.live, 961, 961)
+                return self.simulate_command(args, **kwargs)
+
+            self.command.side_effect = verify_owner_before_publication
+            firstboot.ensure_files_root(self.paths)
+            own.assert_called_once_with(self.live, 961, 961)
+        self.assertEqual(self.live.stat().st_mode & 0o777, 0o750)
+        self.assertEqual(self.legacy.stat().st_mode & 0o777, 0o700)
+
+    def test_firstboot_requires_positive_readback_from_pid_one(self):
+        self.publish_mount = False
+        with self.assertRaisesRegex(RuntimeError, "PID 1 did not publish"):
+            firstboot.ensure_files_root(self.paths)
+        self.assertEqual(self.legacy.stat().st_mode & 0o777, 0o700)
+        self.assertTrue(migration.committed(self.legacy))
+        self.publish_mount = True
+        self.bind_details = "0:32 btrfs /@storage/files\n"
+        with self.assertRaisesRegex(RuntimeError, "PID 1 did not publish"):
+            firstboot.ensure_files_root(self.paths)
 
     def test_interrupted_copy_retries_from_the_original(self):
         def interrupt(args, **kwargs):

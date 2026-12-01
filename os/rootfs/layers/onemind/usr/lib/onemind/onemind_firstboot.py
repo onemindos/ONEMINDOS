@@ -1048,8 +1048,10 @@ def ensure_files_root(p: Paths) -> None:
     itself. Only the folder is (re-)owned, never its contents. Every boot, so updated boxes get it too."""
     legacy = pathlib.Path(p.files)
     legacy.parent.mkdir(parents=True, mode=0o755, exist_ok=True)
+    ids = onemind_ids()
     try:
-        files_storage.prepare(legacy, pathlib.Path(p.storage), log)
+        if files_storage.prepare(legacy, pathlib.Path(p.storage), log, ids=ids):
+            return  # The canonical directory already has the right ownership and mode.
     except (OSError, RuntimeError, subprocess.SubprocessError) as exc:
         if files_storage.committed(legacy) or legacy.is_symlink():
             raise
@@ -1057,7 +1059,6 @@ def ensure_files_root(p: Paths) -> None:
         log(f"Files migration deferred; using the original tree ({reason})")
     os.makedirs(p.files, mode=0o750, exist_ok=True)
     os.chmod(p.files, 0o750)
-    ids = onemind_ids()
     if ids:
         os.chown(p.files, *ids)
 

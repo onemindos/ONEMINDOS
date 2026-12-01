@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: Apache-2.0
+
+[Unit]
+Description=OneMind: publish the migrated Files tree in the host namespace
+# Firstboot starts this after committing the migration. Keep it out of the
+# local-fs boot transaction and do not order it after firstboot itself.
+DefaultDependencies=no
+Requires=data-storage.mount
+After=data-storage.mount
+Conflicts=umount.target
+Before=umount.target
+ConditionPathIsMountPoint=/data/storage
+
+[Mount]
+What=/data/storage/files
+Where=/data/onemind/files
+Type=none
+Options=bind
