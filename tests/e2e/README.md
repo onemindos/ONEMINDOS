@@ -106,6 +106,15 @@ step titles. Traces record every Authorization header, so CI does not keep them 
 per browser test; a trace on failure, locally only), `junit.xml`, `audit.jsonl`, `journal.txt` (gateway, onemindd,
 NATS), `k8s.txt`.
 
+## First boot on an appliance
+
+The `appliance` project claims a fresh disposable appliance with the six-digit code displayed on
+its screen. Set `E2E_APPLIANCE_DISPOSABLE=1`, `E2E_APPLIANCE_URL` to the trusted HTTPS test URL and
+`E2E_APPLIANCE_CODE_FETCH` to a local executable. After the browser requests setup, the executable
+must read the appliance's screen and write only the six digits to stdout. Run `npx playwright test
+--project=appliance` from `tests/e2e`. Screenshots, videos and traces are disabled for this project.
+The installer VM's golden project tests dashboard onboarding with its install credential.
+
 ## Spatial: WebXR without a headset (issue #813)
 
 > **In plain words.** A WebXR page needs a headset to enter VR or AR. IWER (Meta's Immersive Web
