@@ -1,0 +1,17 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+.builtin-calendar-month {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: .5rem;
+}
+.builtin-calendar-month section {
+  min-height: 3.5rem;
+  overflow-wrap: anywhere;
+}
+.builtin-calendar-month ul {
+  padding-inline-start: 1rem;
+}
+.builtin-calendar-notes {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

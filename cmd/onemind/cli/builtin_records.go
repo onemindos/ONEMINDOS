@@ -50,6 +50,9 @@ func addBuiltinAppCommands(root *cobra.Command, a *App) {
 			root.AddCommand(group)
 		}
 		group.AddCommand(builtinRecordsCommand(a, id))
+		if id == "calendar" {
+			group.AddCommand(calendarAgenda(a))
+		}
 	}
 }
 
