@@ -679,6 +679,13 @@ POLICY |= {
                              "a person with a stored account (the household child here) sets only their own display name; the static token "
                              "probes have no account row to name (the signed-in 200 paths are in test_identity.py)", ID),
     # ---- My devices (#715): a person's own session only; the static-token probes and agents hold none --------
+    ("GET", "/v1/recorder"): Row(OWNER_ADULT, w.p_static("/v1/recorder"),
+        "F7: recorder status is visible to allowed household roles"),
+    ("POST", "/v1/recorder"): Row(grid(404, 404, 403, 403, 403), w.p_missing("/v1/recorder",
+        json={"filename": "recording-00000000-0000-4000-8000-000000000001.wav", "title": "Test recording"},
+        headers={"Idempotency-Key": "test-recorder"}), "F7: only an allowed person can save their own recording"),
+    ("GET", "/v1/recorder/requests/{action_id}"): Row(OWNER_ONLY_404, w.p_static("/v1/recorder/requests/no-such-draft"),
+        "F7: only the owner may review their recording proposal"),
     ("GET", "/v1/me/devices"): Row(own_credentials(200), w.p_static("/v1/me/devices"),
                                    "#715 a signed-in person lists their own devices", ID),
     ("DELETE", "/v1/me/devices/{device_id}"): Row(own_credentials(200), w.p_static("/v1/me/devices/mdv_no_such_device"),

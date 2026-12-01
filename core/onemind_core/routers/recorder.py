@@ -72,7 +72,7 @@ def register(app: FastAPI, gw: Gateway):
         registry = request.app.state.builtin_apps
         entry = registry.registry.get(entry_id)
         if p.kind != "person" or entry is None or not registry.allows(entry, request, p):
-            raise ApiError(403, "permission_denied", "This app is unavailable to your account")
+            raise app.state.identity.deny(p, "use Recorder", reason="app_access", tell=True)
         return entry
 
     @app.get(PATH, operation_id="recorder.status", tags=["recorder"],
@@ -183,7 +183,7 @@ def register(app: FastAPI, gw: Gateway):
     def preview(action_id: str, request: Request, response: Response, p: Principal = principal):
         authorize(request, p, "recorder")
         if not p.is_owner:
-            raise ApiError(403, "permission_denied", "Only the owner may review a Recorder proposal")
+            raise app.state.identity.deny(p, "review a Recorder proposal", reason="owner_required", tell=True)
         action = gw.actions.get(action_id)
         if action["type"] != ACTION or action["requested_by"]["id"] != p.id:
             raise ApiError(404, "not_found", "There is no Recorder proposal for this account")
@@ -197,7 +197,7 @@ def register(app: FastAPI, gw: Gateway):
              p: Principal = principal, approval: bool = False):
         ctx = ctx_of(request)
         if ctx is not None and not all(has_any(ctx.scopes, (scope,)) for scope in (WRITE, "files:use")):
-            raise ApiError(403, "permission_denied", "Saving a recording requires Files and Notes access")
+            raise app.state.identity.deny(p, "save a recording", reason="files_or_notes_access", tell=True)
         recorder = authorize(request, p, "recorder")
         notes = authorize(request, p, "notes")
         authorize(request, p, "files")
