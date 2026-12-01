@@ -9,11 +9,12 @@ import { MockApi } from '../api/mock';
 import { SessionProvider } from '../session';
 
 const OBS = 'md.obsidian.Obsidian';
+const icon = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNocFD4DwAEBAHg8uuA+QAAAABJRU5ErkJggg==';
 const sandbox = ['no files of the box except one folder of its own', 'no home folder', 'no way back out to the box'];
 const off = { service: { available: false, reason: 'flatpak_unavailable', message: 'This box cannot run desktop apps yet: no host.', remote: 'flathub', sandbox }, installed: [], stream: { app_id: 'desktop-apps', installed: false } };
 const on = { ...off, service: { available: true, reason: null, message: null, remote: 'flathub', sandbox } };
 const withApp = { ...on, installed: [{ app_id: OBS, name: 'Obsidian', version: '1.8.9', installed: true, update_available: true, folder: `/data/onemind/desktop-apps/${OBS}/files` }] };
-const found = { results: [{ app_id: OBS, name: 'Obsidian', summary: 'Knowledge base', version: '1.8.9', installed: false }] };
+const found = { results: [{ app_id: OBS, name: 'Obsidian', summary: 'Knowledge base', version: '1.8.9', installed: false, icon_png: icon }] };
 function response(value: unknown, code = 200) { return new Response(JSON.stringify(value), { status: code, headers: { 'content-type': 'application/json' } }); }
 
 function mount(route: (method: string, path: string, query: string, body: unknown) => Response, token = 'owner-demo') {
@@ -48,11 +49,32 @@ it('searches Flathub and files an install request for the owner to approve', asy
   await user.type(await screen.findByLabelText('Search Flathub'), 'obsidian');
   await user.click(screen.getByRole('button', { name: 'Search' }));
   expect(await screen.findByText(/md\.obsidian\.Obsidian · 1\.8\.9 · Knowledge base/)).toBeInTheDocument();
+  expect(screen.getByRole('list', { name: 'Search results' }).querySelector('img')).toHaveAttribute('src', `data:image/png;base64,${icon}`);
   expect(asked).toEqual(['?q=obsidian']);
   await user.click(screen.getByRole('button', { name: 'Ask to install Obsidian' }));
   expect(await screen.findByText(/Request act-4 to install md\.obsidian\.Obsidian is waiting for an owner/)).toBeInTheDocument();
   expect(sent).toEqual([expect.objectContaining({ type: 'desktop.app.install', params: { app_id: OBS } })]);
   expect(screen.getByRole('link', { name: 'Open request in Approvals' })).toHaveAttribute('href', '/approvals?highlight=act-4');
+});
+
+it('requests the first install by app ID when Flathub is not set up', async () => {
+  const sent: unknown[] = [];
+  mount((method, path, _query, body) => {
+    if (method === 'POST' && path === '/v1/actions') { sent.push(body); return response({ id: 'act-first', state: 'awaiting_approval' }, 201); }
+    if (path === '/v1/desktop-apps/search') return response({ error: 'policy_refused', reason: 'flathub_not_configured', message: 'Flathub needs the first approved install.' }, 409);
+    return response(on);
+  });
+  const user = userEvent.setup();
+  await user.type(await screen.findByLabelText('Search Flathub'), 'obsidian');
+  await user.click(screen.getByRole('button', { name: 'Search' }));
+  expect(await screen.findByText(/Flathub needs the first approved install/)).toBeInTheDocument();
+  expect(sent).toEqual([]);
+  const id = screen.getByLabelText('Flatpak app ID');
+  expect(id).toHaveAccessibleDescription(/first approved install enables Flathub and downloads its catalogue/);
+  await user.type(id, ` ${OBS} `);
+  await user.click(screen.getByRole('button', { name: 'Request install' }));
+  expect(await screen.findByText(/Request act-first .* is waiting for an owner/)).toBeInTheDocument();
+  expect(sent).toEqual([expect.objectContaining({ type: 'desktop.app.install', params: { app_id: OBS } })]);
 });
 
 it('lists installed apps with their folder and requests updates, removals and launches', async () => {

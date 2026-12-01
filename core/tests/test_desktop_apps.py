@@ -25,7 +25,8 @@ from onemind_core.app import create_app
 from onemind_core.desktopapps import DesktopAppsSettings, FlatpakHostError, HostFlatpakClient
 
 OBSIDIAN = "md.obsidian.Obsidian"
-CATALOG = [{"app_id": OBSIDIAN, "name": "Obsidian", "summary": "Knowledge base", "version": "1.8.9"},
+ICON = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNocFD4DwAEBAHg8uuA+QAAAABJRU5ErkJggg=="
+CATALOG = [{"app_id": OBSIDIAN, "name": "Obsidian", "summary": "Knowledge base", "version": "1.8.9", "icon_png": ICON},
            {"app_id": "org.gimp.GIMP", "name": "GIMP", "summary": "Images", "version": "2.10"}]
 
 
@@ -102,6 +103,7 @@ def settled(c, r):
 def test_the_owner_finds_obsidian_approves_the_install_and_it_is_listed(box):
     found = box.get("/v1/desktop-apps/search?q=obsidian", headers=OWNER).json()["results"]
     assert [a["app_id"] for a in found] == [OBSIDIAN]
+    assert found[0]["icon_png"] == ICON
     r = ask(box, "install")
     assert r.json()["state"] == "awaiting_approval" and box.svc.host.installed == {}   # nothing before the approval
     assert box.post(f"/v1/actions/{r.json()['id']}/approve", headers=ADULT).status_code == 403

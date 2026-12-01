@@ -135,6 +135,7 @@ class FlathubApp(BaseModel):
     name: str = ""
     summary: str = ""
     version: str = ""
+    icon_png: str | None = Field(default=None, max_length=32 * 1024, description="Base64 PNG from the local AppStream cache.")
     installed: bool = False
     update_available: bool = False
     folder: str | None = None

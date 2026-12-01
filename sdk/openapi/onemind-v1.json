@@ -7947,6 +7947,19 @@
             ],
             "title": "Folder"
           },
+          "icon_png": {
+            "anyOf": [
+              {
+                "maxLength": 32768,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Base64 PNG from the local AppStream cache.",
+            "title": "Icon Png"
+          },
           "installed": {
             "default": false,
             "title": "Installed",

@@ -44,6 +44,7 @@ function LiveDesktopApps({ token }: { token: string }) {
     return { service: record(s.service, 'desktop apps status'), installed: list(s.installed, 'desktop apps status'), stream: record(s.stream, 'desktop apps status') };
   }, 30_000);
   const [q, setQ] = useState('');
+  const [appId, setAppId] = useState('');
   const [results, setResults] = useState<Rec[]>();
   const [filed, setFiled] = useState<{ id: string; what: string }>();
   const [failed, setFailed] = useState<string>();
@@ -91,11 +92,22 @@ function LiveDesktopApps({ token }: { token: string }) {
           </form>
           {results && (results.length === 0 ? <p>No app matches that search.</p> : <ul aria-label="Search results">{results.map((a) => {
             const id = text(a.app_id);
+            const icon = text(a.icon_png);
             return <li key={id}>
+              {icon && <img src={`data:image/png;base64,${icon}`} alt="" width={24} height={24} />}
               {text(a.name, id)} · {id} · {text(a.version, 'no version')} · {text(a.summary, 'no description')}
               {a.installed === true ? ' · installed' : owner ? <> <Button disabled={busy} onClick={() => void ask('install', id)}>Ask to install {text(a.name, id)}</Button></> : null}
             </li>;
           })}</ul>)}
+        </Card>}
+        {available && owner && <Card title="Install by app ID">
+          <p id="flathub-first-install">The first approved install enables Flathub and downloads its catalogue when reachable. Search can show app IDs while details are unavailable.</p>
+          <form onSubmit={(e) => { e.preventDefault(); if (appId.trim()) void ask('install', appId.trim()); }}>
+            <label htmlFor="flathub-app-id">Flatpak app ID</label>{' '}
+            <input id="flathub-app-id" value={appId} onChange={(e) => setAppId(e.target.value)} maxLength={255}
+              aria-describedby="flathub-first-install" required />{' '}
+            <Button type="submit" disabled={busy || !appId.trim()}>Request install</Button>
+          </form>
         </Card>}
         {available && (s.installed.length === 0 ? <p>No desktop apps are installed.</p> : <Card title="Installed">
           <ul aria-label="Installed desktop apps">{s.installed.map((a) => {
