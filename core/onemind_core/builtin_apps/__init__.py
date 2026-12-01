@@ -43,9 +43,8 @@ def load_registry(schema_root: Path | None, directory: Path = HERE) -> dict[str,
         if doc["id"] != app_id:
             raise ValueError(f"built-in id {doc['id']!r} does not match its directory")
         records = doc["state"] == "records"
-        apps[app_id] = BuiltinAppEntry(
-            **doc,
-            mcp_tools=[f"{verb}_{app_id}_records" for verb in ("list", "get", "request")] if records else [],
-            nats_subjects=[f"onemind.event.{app_id}.{verb}" for verb in ("created", "updated", "deleted")] if records else [],
-        )
+        if records:
+            doc["mcp_tools"] = [f"{verb}_{app_id}_records" for verb in ("list", "get", "request")]
+            doc["nats_subjects"] = [f"onemind.event.{app_id}.{verb}" for verb in ("created", "updated", "deleted")]
+        apps[app_id] = BuiltinAppEntry(**({"mcp_tools": [], "nats_subjects": []} | doc))
     return apps

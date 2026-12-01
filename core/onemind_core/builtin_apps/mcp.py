@@ -24,6 +24,7 @@ class RecordTools:
         self.names = {
             name: (entry, verb)
             for entry in service.registry.values()
+            if entry.state == "records"
             for name, verb in zip(entry.mcp_tools, ("list", "get", "request"))
         }
 
