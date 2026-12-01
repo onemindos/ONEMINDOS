@@ -77,3 +77,8 @@ button.dash-map-state { cursor: pointer; }
 .dash-map-fields div { display: flex; justify-content: space-between; gap: var(--om-space-2); }
 .dash-map-fields dt { color: var(--om-color-text-muted); }
 .dash-map-fields dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; }
+
+.dash-map-streets { width: 100%; height: clamp(18rem, 55vh, 44rem); border: 1px solid var(--om-color-border); border-radius: var(--om-radius-lg); }
+.dash-map-streets[hidden] { display: none; }
+.dash-map-site-layer { display: flex; align-items: center; gap: var(--om-space-2); margin-top: var(--om-space-2); }
+.dash-map-site-layer input { accent-color: var(--om-color-accent); }

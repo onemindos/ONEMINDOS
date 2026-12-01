@@ -89,6 +89,20 @@ describe('mapItems', () => {
     expect(noSite.every((i) => !i.place)).toBe(true);
   });
 
+  it('uses reported street coordinates and converts calibrated node poses without inventing positions', () => {
+    const positioned = mapItems({ now: NOW, nodes, nodeStatus: status, machines: [], site: SITE, assets: new Map([
+      value('node', 'hub', 'location', { pose: { frame: 'ground', x: 5, y: 3 } }),
+      value('sensor', 'unplaced', 'location', { position: { lat: 100, lon: 12 } }),
+    ]) });
+    const expected = at(5, 3);
+    expect(positioned.find((i) => i.id === 'hub')?.coordinate).toEqual([
+      expect.closeTo(expected.lon, 6), expect.closeTo(expected.lat, 6),
+    ]);
+    expect(positioned.find((i) => i.id === 'unplaced')?.coordinate).toBeUndefined();
+    expect(positioned.find((i) => i.id === 'garage-pi')?.coordinate).toBeUndefined();
+    expect(byKey('camera:far-away').coordinate).toEqual([11, 46]);
+  });
+
   it('ages asset values: fresh under 2 min, stale after, offline after 15 min', () => {
     expect(byKey('sensor:greenhouse-air').state).toBe('live');
     expect(byKey('door:front').state).toBe('live');

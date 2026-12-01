@@ -1,11 +1,16 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Map pack requests use the ledger and verified catalog; the gateway serves only the index."""
+"""Map pack requests use the ledger and verified catalog; reads serve the index and tile bytes."""
 import base64
+import errno
 import hashlib
 import io
 import json
+import os
 from collections import namedtuple
+from contextlib import contextmanager
+from pathlib import Path
 
+import anyio
 import pytest
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
@@ -14,8 +19,9 @@ from conftest import AGENT, OWNER, action_body, make_client
 from onemind_core.geo import map_packs
 from onemind_core.geo.map_packs import MapSettings
 
-ARCHIVE = b"PMTiles\x03test pack"
+ARCHIVE = (Path(__file__).parent / "fixtures" / "roads.pmtiles").read_bytes()
 REGION_ID = "test-region"
+ARCHIVE_URL = f"/v1/map/packs/{REGION_ID}/archive"
 Disk = namedtuple("Disk", "total used free")
 
 
@@ -109,14 +115,115 @@ def test_full_disk_and_unsigned_catalog_never_download(box, clock, monkeypatch):
     assert list(root.iterdir()) == []
 
 
-def _installed_pack(root, pack_id=REGION_ID):
+def _installed_pack(root, pack_id=REGION_ID, archive=ARCHIVE):
     folder = root / pack_id
     folder.mkdir()
-    (folder / "archive.pmtiles").write_bytes(ARCHIVE)
+    (folder / "archive.pmtiles").write_bytes(archive)
     (folder / "pack.json").write_text(json.dumps({
-        "id": pack_id, "region": "Test Region", "bytes": len(ARCHIVE),
-        "sha256": hashlib.sha256(ARCHIVE).hexdigest(), "installed_at": "2026-11-01T00:00:00Z",
+        "id": pack_id, "region": "Test Region", "bytes": len(archive),
+        "sha256": hashlib.sha256(archive).hexdigest(), "installed_at": "2026-11-01T00:00:00Z",
     }))
+    return folder
+
+
+def test_archive_authorizes_and_serves_byte_ranges(box):
+    client, root, _ = box
+    _installed_pack(root)
+    assert client.get(ARCHIVE_URL).status_code == 401
+    whole = client.get(ARCHIVE_URL, headers=OWNER)
+    assert whole.status_code == 200 and whole.content == ARCHIVE
+    assert whole.headers["content-length"] == str(len(ARCHIVE))
+    assert whole.headers["content-type"] == "application/octet-stream"
+    assert whole.headers["accept-ranges"] == "bytes"
+
+    for value, first, last in [
+        ("bytes=0-16383", 0, len(ARCHIVE) - 1),
+        ("bytes=0-7", 0, 7),
+        ("bytes=8-", 8, len(ARCHIVE) - 1),
+        ("bytes=-8", len(ARCHIVE) - 8, len(ARCHIVE) - 1),
+    ]:
+        part = client.get(ARCHIVE_URL, headers={**AGENT, "Range": value})
+        assert part.status_code == 206, part.text
+        assert part.headers["etag"] == whole.headers["etag"]
+        assert part.headers["content-range"] == f"bytes {first}-{last}/{len(ARCHIVE)}"
+        assert part.content == ARCHIVE[first:last + 1]
+
+    invalid = client.get(ARCHIVE_URL, headers={**OWNER, "Range": "bytes=65535-"})
+    assert invalid.status_code == 416
+    assert invalid.headers["content-range"] == f"bytes */{len(ARCHIVE)}"
+
+
+def test_pack_replacement_changes_etag_but_open_archive_keeps_original_bytes(box):
+    client, root, _ = box
+    folder = _installed_pack(root)
+    first = client.get(ARCHIVE_URL, headers=OWNER)
+    with client.app.state.map_packs.open_archive(REGION_ID) as (fd, _, _):
+        folder.rename(root / ".old")
+        replacement = ARCHIVE + b"\x00"
+        _installed_pack(root, archive=replacement)
+        assert os.pread(fd, len(ARCHIVE), 0) == ARCHIVE
+        second = client.get(ARCHIVE_URL, headers={**OWNER, "Range": "bytes=0-7", "If-Range": first.headers["etag"]})
+    assert second.status_code == 200 and second.content == replacement
+    assert second.headers["etag"] != first.headers["etag"]
+
+
+def test_archive_descriptor_closes_on_stream_disconnect(box, monkeypatch):
+    client, root, _ = box
+    _installed_pack(root, archive=ARCHIVE + bytes(1024 * 1024))
+    service = client.app.state.map_packs
+    opened = service.open_archive
+    descriptors = []
+
+    @contextmanager
+    def track(pack_id):
+        with opened(pack_id) as archive:
+            descriptors.append(archive[0])
+            yield archive
+
+    monkeypatch.setattr(service, "open_archive", track)
+
+    async def disconnect():
+        async def receive():
+            await anyio.sleep_forever()
+
+        async def send(message):
+            if message["type"] == "http.response.body" and message.get("body"):
+                assert os.fstat(descriptors[0]).st_size > len(ARCHIVE)
+                raise BrokenPipeError("client disconnected")
+
+        scope = {
+            "type": "http", "asgi": {"version": "3.0", "spec_version": "2.4"}, "http_version": "1.1",
+            "method": "GET", "scheme": "http", "path": ARCHIVE_URL,
+            "raw_path": ARCHIVE_URL.encode(), "query_string": b"", "root_path": "",
+            "headers": [(key.lower().encode(), value.encode()) for key, value in OWNER.items()],
+            "client": ("testclient", 50000), "server": ("testserver", 80), "state": {},
+        }
+        with anyio.fail_after(3), pytest.raises(BrokenPipeError):
+            await client.app(scope, receive, send)
+
+    client.portal.call(disconnect)
+    with pytest.raises(OSError) as closed:
+        os.fstat(descriptors[0])
+    assert closed.value.errno == errno.EBADF
+
+
+def test_missing_pack_and_symlinks_cannot_be_served(box, tmp_path):
+    client, root, _ = box
+    assert client.get(ARCHIVE_URL, headers=OWNER).status_code == 404
+    outside = _installed_pack(tmp_path)
+    link = root / REGION_ID
+    link.symlink_to(outside, target_is_directory=True)
+    assert client.get(ARCHIVE_URL, headers=OWNER).status_code == 404
+    link.unlink()
+    folder = _installed_pack(root)
+    for name in ("archive.pmtiles", "pack.json"):
+        item = folder / name
+        content = item.read_bytes()
+        item.unlink()
+        item.symlink_to(outside / name)
+        assert client.get(ARCHIVE_URL, headers=OWNER).status_code == 404
+        item.unlink()
+        item.write_bytes(content)
 
 
 @pytest.mark.parametrize("missing", ["key", "catalog", "unset"])
