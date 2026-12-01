@@ -22,9 +22,10 @@ const play = jest.fn();
 const seekTo = jest.fn(async () => undefined);
 let appStateChanged: (state: AppStateStatus) => void;
 let state: FindView['current'];
+let devices: FindView['devices'];
 const originalAppState = AppState.currentState;
 
-const list = jest.fn(async (): Promise<FindView> => ({ current: state, devices: [] }));
+const list = jest.fn(async (): Promise<FindView> => ({ current: state, devices }));
 const updateDevice = jest.fn(async (change: FindUpdate) => {
   state = {
     ...state!,
@@ -36,6 +37,7 @@ const updateDevice = jest.fn(async (change: FindUpdate) => {
 });
 const call = jest.fn(async ({ method, path, body }: Parameters<OneMind['call']>[0]) => {
   if (method === 'GET' && path === '/v1/find') return list();
+  if (method === 'POST' && path === '/v1/find/devices/other/ring') return { id: 'request' };
   if (method === 'PUT' && path === '/v1/find/device') return updateDevice(body as FindUpdate);
   throw new Error('Unexpected SDK call');
 });
@@ -43,6 +45,7 @@ const call = jest.fn(async ({ method, path, body }: Parameters<OneMind['call']>[
 beforeEach(() => {
   jest.clearAllMocks();
   state = { ...disabled };
+  devices = [];
   AppState.currentState = 'active';
   jest.spyOn(AppState, 'addEventListener').mockImplementation((_, handler) => {
     appStateChanged = handler as (state: AppStateStatus) => void;
@@ -127,4 +130,15 @@ it('does not play a sound if the pending request has expired', async () => {
   await fireEvent.press(await screen.findByRole('button', { name: 'Play requested sound' }));
   expect(await screen.findByText(/could not play this request/i)).toBeOnTheScreen();
   expect(play).not.toHaveBeenCalled();
+});
+
+it('requests a sound on a different opted-in phone through Approvals', async () => {
+  devices = [{ id: 'other', label: 'Other phone', kind: 'phone', current: false, last_seen_at: null,
+    location: null, location_enabled: false, ring_available: true }];
+  await render(<FindApp />);
+  await fireEvent.press(await screen.findByRole('button', { name: 'Request sound on Other phone' }));
+  expect(await screen.findByText('Sound request submitted. Review it in Approvals.')).toBeOnTheScreen();
+  expect(call).toHaveBeenCalledWith({
+    method: 'POST', path: '/v1/find/devices/other/ring', headers: { 'Idempotency-Key': expect.any(String) },
+  });
 });

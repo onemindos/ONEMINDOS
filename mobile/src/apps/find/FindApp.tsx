@@ -14,6 +14,7 @@ import { Button, Card, H2, Loading, P } from '../../ui/bits';
 type FindView = components['schemas']['FindView'];
 type FindUpdate = components['schemas']['FindUpdate'];
 type FindConsent = components['schemas']['FindConsent'];
+type Action = components['schemas']['Action'];
 const RING_POLL_MS = 10_000;
 // An original, bundled three-note chime. Playback never fetches a remote asset.
 const chime = require('./chime.wav');
@@ -149,6 +150,14 @@ export function FindApp() {
     {devices.map((device) => <Card key={device.id}>
       <P>{device.label}{device.current ? ' (this phone)' : ''}</P>
       <P muted small>Last seen {displayTime(device.last_seen_at)}</P>
+      {device.ring_available && !device.current && <Button label={`Request sound on ${device.label}`} disabled={busy}
+        variant="secondary" onPress={() => void act(async () => {
+          await sdk.call<Action>({
+            method: 'POST', path: `/v1/find/devices/${encodeURIComponent(device.id)}/ring`,
+            headers: { 'Idempotency-Key': uuidv4() },
+          });
+          return 'Sound request submitted. Review it in Approvals.';
+        }, 'Could not request a sound on this device.')} />}
       {device.location && <>
         <P muted small>Location shared {displayTime(device.location.recorded_at)}</P>
         <P>{device.location.latitude.toFixed(5)}, {device.location.longitude.toFixed(5)}</P>
