@@ -334,6 +334,29 @@ class WorkService(SqlRepository):
                 receipt.project_id = project.id
             return project, True
 
+    def import_project(self, person: Principal, fields: ProjectFields, source_key: str) -> Project | None:
+        """Create a private imported project once. Later syncs keep local edits and deletions."""
+        _writer(person)
+        with self.db.session.begin() as session:
+            receipt, fresh = self._create_receipt(session, person, "import_project", source_key, {})
+            if not fresh:
+                row = session.get(ProjectRow, receipt.project_id)
+                return _project_view(row) if row is not None else None
+            project = self._new_project(session, person, fields)
+            receipt.project_id = project.id
+            return project
+
+    def import_task(self, person: Principal, fields: CaptureFields, source_key: str) -> Task | None:
+        _writer(person)
+        with self.db.session.begin() as session:
+            receipt, fresh = self._create_receipt(session, person, "import_task", source_key, {})
+            if not fresh:
+                return None
+            _project(session, person, fields.project_id, write=True)
+            task = self._new_task(session, person, fields.project_id, fields)
+            receipt.project_id, receipt.result_id = task.project_id, task.id
+            return task
+
     def get_project(self, actor: Principal, project_id: str, delegated: Principal | None = None) -> Project:
         person, via_agent = _reader(actor, delegated)
         with self.db.session() as session:

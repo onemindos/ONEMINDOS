@@ -394,6 +394,9 @@ HUMAN_ONLY: dict[str, str] = {
     "POST /v1/browsers/{app_id}/session": WRITE,
     "POST /v1/browsers/{app_id}/session/close": WRITE,
     "POST /v1/deploy/compose": WRITE,
+    "GET /v1/connectors/{provider}": OVERSIGHT,
+    "POST /v1/connectors/{provider}/start": OVERSIGHT,
+    "POST /v1/connectors/{provider}/sync": OVERSIGHT,
     "GET /v1/custom-apps": OVERSIGHT,  # repository URLs and deploy history are the owner's; an agent requests app.install
     "GET /v1/custom-apps/{app_id}": OVERSIGHT,
     "POST /v1/custom-apps/plan": OVERSIGHT,  # fetches a repository: an owner act, an agent only requests the install

@@ -131,7 +131,7 @@ class SecretsRepository(SqlRepository):
             return res.rowcount or 0
 
     def commit(
-        self, app_id: str, writes: list[NewValue], clears: list[tuple[str, str]], action_id: str,
+        self, app_id: str, writes: list[NewValue], clears: list[tuple[str, str]], action_id: str | None,
         by: str | None, now: datetime,
     ) -> None:
         """Write new current values, remove cleared ones and drop the action's staged rows, in one transaction."""
@@ -147,4 +147,5 @@ class SecretsRepository(SqlRepository):
                 row.ciphertext, row.nonce, row.key_id = v.ciphertext, v.nonce, v.key_id
                 row.version, row.source, row.fingerprint = v.version, v.source, v.fingerprint
                 row.action_id, row.updated_by, row.updated_at = action_id, by, now
-            s.execute(delete(StagedSecretRow).where(StagedSecretRow.action_id == action_id))
+            if action_id is not None:
+                s.execute(delete(StagedSecretRow).where(StagedSecretRow.action_id == action_id))

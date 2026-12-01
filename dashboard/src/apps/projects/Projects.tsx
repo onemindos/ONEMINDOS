@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { nextCursor, type components, type OneMind } from '@onemind/sdk';
+import { Link } from 'react-router';
 import { Button, Card } from '@onemind/ui';
 import { ApiError } from '../../api/types';
 import { viaSdk } from '../../lib/gateway';
 import { usePoll } from '../../lib/hooks';
 import { uuidv4 } from '../../lib/uuid';
+import { useSignedIn } from '../../session';
 
 type Project = components['schemas']['Project'];
 type ProjectBody = components['schemas']['ProjectBody'];
@@ -49,6 +51,8 @@ function useSave() {
 }
 
 export function Projects({ client, personId }: { client: OneMind; personId?: string }) {
+  const { account, principal } = useSignedIn();
+  const actor = account ?? principal;
   const [selected, setSelected] = useState('');
   const [creating, setCreating] = useState(false);
   const projects = usePoll(() => viaSdk(() => client.call<Project[]>({ method: 'GET', path: '/v1/work/projects' })), 10_000);
@@ -71,6 +75,7 @@ export function Projects({ client, personId }: { client: OneMind; personId?: str
   }
   return (
     <Card title="Projects">
+      {actor?.kind === 'person' && actor.role === 'owner' && <Link to="/connect/todoist">Import from Todoist</Link>}
       {projects.loading && <p role="status">Loading projects…</p>}
       {projects.error && <p role="status">The gateway could not load projects.</p>}
       <div className="dash-actions">
