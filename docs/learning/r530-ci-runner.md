@@ -8,8 +8,9 @@ The workflow variable is `KVM_RUNNER=r530` and the runner label is `r530-kvm`. K
 ## Bring up the VM
 
 1. Boot the dedicated x86 Linux VM and confirm it has nested virtualization and `/dev/kvm`. Run `sudo deploy/ci/setup-r530-runner.sh` from the repository to prepare the account, packages and cleanup hook.
-2. Follow GitHub's pinned release download and repo registration instructions. Register as `onemind-ci` in `/opt/onemind-actions-runner` with label `r530-kvm` and the default `_work` directory.
-3. With the runner idle, run the setup script again to install and enable its systemd service. The post-job hook removes `out/` only from this runner's OneMind checkout. The next checkout cleans other generated files. Docker and its caches stay available to later jobs.
-4. After GitHub reports the runner online, set the repo variable and dispatch the image workflow on `main`. Check a job's runner label and its QEMU output. Clear the variable to return future jobs to GitHub-hosted runners.
+2. Create an organization runner group named `r530-main` for only the OneMind OS repository. Restrict workflow access to `onemindos/ONEMINDOS/.github/workflows/image.yml@refs/heads/main` on protected `main`. The group restriction applies even to fork-supplied workflow definitions. Keep hosted routing if the organization cannot enforce that restriction.
+3. Follow GitHub's pinned release download and organization registration instructions. Register as `onemind-ci` in `/opt/onemind-actions-runner` with `--runnergroup r530-main`, label `r530-kvm` and the default `_work` directory.
+4. With the runner idle, run the setup script again to install and enable its systemd service. The post-job hook removes `out/` only from this runner's OneMind checkout. The next checkout cleans other generated files. Docker and its caches stay available to later jobs.
+5. After GitHub reports the runner online, set the repo variable and dispatch the image workflow on `main`. Check a job's runner label and its QEMU output. Clear the variable to return future jobs to GitHub-hosted runners.
 
-[GitHub runner setup](https://docs.github.com/en/actions/how-tos/manage-runners/self-hosted-runners/add-runners) · [Job lifecycle hooks](https://docs.github.com/en/actions/how-tos/manage-runners/self-hosted-runners/run-scripts)
+[GitHub runner setup](https://docs.github.com/en/actions/how-tos/manage-runners/self-hosted-runners/add-runners) · [Runner group access](https://docs.github.com/en/actions/how-tos/manage-runners/self-hosted-runners/manage-access) · [Job lifecycle hooks](https://docs.github.com/en/actions/how-tos/manage-runners/self-hosted-runners/run-scripts)
