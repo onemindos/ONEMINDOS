@@ -1,0 +1,188 @@
+// SPDX-License-Identifier: Apache-2.0
+import { useId, useRef, useState, type FormEvent } from 'react';
+import { uuid4, type components, type OneMind } from '@onemind/sdk';
+import { Button, Card, Dialog, StatusPill } from '@onemind/ui';
+import { Link } from 'react-router';
+import { useGateway, viaSdk } from '../../lib/gateway';
+import { usePoll } from '../../lib/hooks';
+import { useSignedIn } from '../../session';
+import { useShell } from '../../shell/Shell';
+import { href } from '../../shell/routes';
+import { Load, TextField, useBusy, useRun } from '../parts';
+
+type Schemas = components['schemas'];
+type Agent = Schemas['AgentObservation'];
+type Action = Schemas['Action'];
+type Stop = Schemas['StopView'];
+type Revocation = { id: string; registration?: string; confirmed: boolean };
+
+const READ_SCOPES = [
+  ['instance:read', 'Read hub information'], ['nodes:read', 'Read nodes'], ['apps:read', 'Read apps'],
+  ['alerts:read', 'Read alerts'], ['actions:read:own', 'Read its own requests'], ['audit:read:own', 'Read its own activity'],
+] as const;
+const WRITE_SCOPES = [
+  ['actions:request:app.install', 'Request app installation'], ['actions:request:app.start', 'Request starting apps'],
+  ['actions:request:app.stop', 'Request stopping apps'], ['actions:request:app.restart', 'Request restarting apps'],
+  ['actions:request:app.update', 'Request updating apps'], ['actions:request:app.remove', 'Request removing apps'],
+] as const;
+const SCOPE_LABELS = new Map<string, string>([...READ_SCOPES, ...WRITE_SCOPES]);
+const labelFor = (id: string) => id.replace(/^agent:/, '');
+const keyPath = (id: string) => `/v1/agents/${encodeURIComponent(id)}/nats-key`;
+
+export function LegacyAgents() {
+  const { role } = useShell();
+  const { token, mock } = useSignedIn();
+  if (role !== 'owner' || mock) return <p className="om-hint">The hub owner manages agents on a connected hub.</p>;
+  return <OwnerAgents token={token} />;
+}
+
+function OwnerAgents({ token }: { token: string }) {
+  const client = useGateway(token);
+  const discovery = usePoll(() => viaSdk(() => client.call<Schemas['AgentDiscoveryView']>({ method: 'GET', path: '/v1/agents/discovered' })));
+  const stops = usePoll(() => viaSdk(() => client.call<Stop[]>({ method: 'GET', path: '/v1/stop' })));
+  const approvals = usePoll(() => viaSdk(() => client.actions.list()));
+  const run = useRun();
+  const [busy, doBusy] = useBusy();
+  const [scope, setScope] = useState<Agent>();
+  const [selectedRevoke, setSelectedRevoke] = useState<{ id: string; registration?: string }>();
+  const [revocations, setRevocations] = useState<Revocation[]>([]);
+  const [notice, setNotice] = useState('');
+
+  const activeStops = (stops.data ?? []).filter((stop) => stop.active);
+  const broadStop = activeStops.some(({ scope }) => scope.kind === 'everything' || (scope.kind === 'category' && scope.id === 'agents'));
+  const byAgent = new Map(activeStops.flatMap((stop) => stop.scope.kind === 'started_by' && stop.scope.id?.startsWith('agent:') ? [[stop.scope.id, stop] as const] : []));
+
+  function pause(id: string) {
+    const body: Schemas['StopRequest'] = { scope: { kind: 'started_by', id }, level: 'pause', duration: 'until_resumed' };
+    return doBusy(() => run(async () => {
+      setNotice('');
+      await viaSdk(() => client.call<Stop>({ method: 'POST', path: '/v1/stop', body, headers: { 'Idempotency-Key': uuid4() } }));
+      await stops.reload();
+    }, `Could not pause ${labelFor(id)}`));
+  }
+
+  function resume(stop: Stop, id: string) {
+    return doBusy(() => run(async () => {
+      await viaSdk(() => client.call<Stop>({ method: 'DELETE', path: `/v1/stop/${encodeURIComponent(stop.id)}`, headers: { 'Idempotency-Key': uuid4() } }));
+      setNotice(`Pause cleared for ${labelFor(id)}.`);
+      await Promise.all([stops.reload(), discovery.reload()]);
+    }, `Could not resume ${labelFor(id)}`));
+  }
+
+  function revoke(target: { id: string; registration?: string }) {
+    return doBusy(() => run(async () => {
+      setNotice('');
+      const save = (confirmed: boolean) => setRevocations((rows) => [...rows.filter((r) => r.id !== target.id), { ...target, confirmed }]);
+      save(false);
+      const result = await viaSdk(() => client.call<Schemas['AgentNatsKey']>({ method: 'DELETE', path: keyPath(target.id) }));
+      save(result.nkey === null && result.disconnect_confirmed === true);
+      setSelectedRevoke(undefined);
+      await discovery.reload();
+    }, `Could not revoke ${labelFor(target.id)}`));
+  }
+
+  return <Card title="Agents plugged into Legacy" aside={<Button size="sm" variant="secondary" onClick={() => void discovery.reload()}>Discover agents</Button>}>
+    {notice && <p role="status">{notice}</p>}
+    {discovery.error && discovery.data && <p role="status">Agent discovery could not refresh. Showing the last report.</p>}
+    {stops.error && <p role="status">Pause status is unavailable. <Button size="sm" variant="ghost" onClick={() => void stops.reload()}>Retry</Button></p>}
+    <Load res={discovery} what="Discovering agents">{({ connection, agents }) => {
+      const byId = new Map(agents.map((agent) => [agent.id, agent]));
+      const ids = [...new Set([...byId.keys(), ...byAgent.keys(), ...revocations.map(({ id }) => id)])];
+      return <div className="dash-stack">
+        {connection !== 'live' && <p role="status">{connection === 'off' ? 'Agent discovery is off on this hub.' : 'The hub is disconnected from the agent bus.'}</p>}
+        {ids.length === 0 && connection === 'live' && <p>No agents have announced themselves yet.</p>}
+        {ids.map((id) => {
+          const agent = byId.get(id);
+          const stop = byAgent.get(id);
+          const revoked = revocations.find((row) => row.id === id && (!agent || !row.registration || agent.registration === row.registration));
+          const waiting = approvals.data?.find((action) => action.type === 'agent.join' && action.state === 'awaiting_approval' && action.params.agent_id === id && action.params.registration === agent?.registration);
+          const brokerStopped = stop?.targets.some((target) => target.kind === 'nats' && target.status === 'confirmed');
+          const status = revoked ? (revoked.confirmed ? 'Revoked' : 'Broker cutoff unconfirmed')
+            : stop || broadStop ? 'Paused' : agent?.state === 'asks_to_join' ? 'Asks to join' : 'Joined';
+          return <Card key={id} level={3} as="article" title={labelFor(id)}
+            variant={connection !== 'live' ? 'stale' : 'default'}
+            aside={<StatusPill tone={status === 'Joined' && connection === 'live' ? 'ok' : status === 'Revoked' ? 'neutral' : 'warn'} label={status} />}>
+            {agent && <p className="om-hint">Last signal <time dateTime={agent.last_seen}>{new Date(agent.last_seen).toLocaleString()}</time></p>}
+            {agent?.state === 'joined' && !revoked && <p>{agent.scopes.map((item) => SCOPE_LABELS.get(item) ?? item).join(', ')}. Apps {scopeText(agent.apps)}. Places {scopeText(agent.places)}.</p>}
+            {stop && !brokerStopped && !revoked && <p role="status">The gateway is paused for this agent. The broker cutoff is unconfirmed.</p>}
+            {broadStop && !stop && !revoked && <p>Paused by a hub-wide Stop.</p>}
+            {revoked?.confirmed && <p role="status">The hub confirmed that the broker disconnected this agent.</p>}
+            {revoked && !revoked.confirmed && <Button size="sm" variant="secondary" disabled={busy} onClick={() => void revoke(revoked)}>Retry broker cutoff for {labelFor(id)}</Button>}
+            {!revoked && <div className="om-row">
+              {agent?.state === 'asks_to_join' && (waiting
+                ? <Link to={href.approval(waiting.id)}>Review approval for {labelFor(id)}</Link>
+                : <Button size="sm" variant="secondary" disabled={busy || connection !== 'live' || !!discovery.error} onClick={() => setScope(agent)}>Review access for {labelFor(id)}</Button>)}
+              {stop ? <Button size="sm" variant="ghost" disabled={busy || !!stops.error} onClick={() => void resume(stop, id)}>Resume {labelFor(id)}</Button>
+                : agent?.state === 'joined' && !broadStop && !!stops.data && <Button size="sm" variant="ghost" disabled={busy || !!stops.error} onClick={() => void pause(id)}>Pause {labelFor(id)}</Button>}
+              {agent && <Button size="sm" variant="ghost" disabled={busy} onClick={() => setSelectedRevoke({ id, registration: agent.registration })}>Revoke {labelFor(id)}</Button>}
+            </div>}
+          </Card>;
+        })}
+      </div>;
+    }}</Load>
+    {scope && <ScopeReview agent={scope} client={client} onClose={() => { setScope(undefined); void approvals.reload(); }} />}
+    {selectedRevoke && <Dialog open onClose={() => setSelectedRevoke(undefined)} role="alertdialog"
+      title={`Revoke ${labelFor(selectedRevoke.id)}?`} description="The hub will remove the agent’s key and verify that the broker disconnected it."
+      actions={<><Button variant="ghost" onClick={() => setSelectedRevoke(undefined)}>Keep access</Button>
+        <Button variant="danger" disabled={busy} onClick={() => void revoke(selectedRevoke)}>Revoke access</Button></>} />}
+  </Card>;
+}
+
+function scopeText(ids: string[] | null | undefined) {
+  return ids == null ? 'any' : ids.length ? ids.join(', ') : 'none';
+}
+
+function ScopeReview({ agent, client, onClose }: { agent: Agent; client: OneMind; onClose: () => void }) {
+  const id = useId();
+  const run = useRun();
+  const [busy, doBusy] = useBusy();
+  const [scopes, setScopes] = useState(['instance:read']);
+  const [apps, setApps] = useState('');
+  const [places, setPlaces] = useState('');
+  const [anyApps, setAnyApps] = useState(false);
+  const [anyPlaces, setAnyPlaces] = useState(false);
+  const [filed, setFiled] = useState<Action>();
+  const attempt = useRef<{ fingerprint: string; body: Schemas['FeatureActionRequest'] } | undefined>(undefined);
+  const appIds = idList(apps);
+  const placeIds = idList(places);
+  const valid = (anyApps || validIds(appIds, /^[a-z0-9][a-z0-9-]{0,62}$/)) && (anyPlaces || validIds(placeIds, /^[a-z0-9][a-z0-9_-]{0,63}$/));
+
+  function submit(event: FormEvent) {
+    event.preventDefault();
+    if (busy || !valid || scopes.length === 0) return;
+    void doBusy(() => run(async () => {
+      const params = { agent_id: agent.id, registration: agent.registration, scopes: [...scopes].sort(), apps: anyApps ? null : appIds, places: anyPlaces ? null : placeIds };
+      const fingerprint = JSON.stringify(params);
+      if (attempt.current?.fingerprint !== fingerprint) {
+        await viaSdk(() => client.instance.get());
+        attempt.current = { fingerprint, body: { type: 'agent.join', params, idempotency_key: uuid4(), expires_at: new Date(client.hubNow() + 24 * 3600_000).toISOString() } };
+      }
+      const body = attempt.current.body;
+      setFiled(await viaSdk(() => client.call<Action>({ method: 'POST', path: '/v1/actions', body, retry: true })));
+    }, 'Could not file agent access for approval'));
+  }
+
+  function choices(items: ReadonlyArray<readonly [string, string]>) {
+    return items.map(([value, label]) => <label key={value}>
+      <input type="checkbox" checked={scopes.includes(value)} onChange={(event) => setScopes((current) => event.target.checked ? [...current, value] : current.filter((item) => item !== value))} /> {label}
+    </label>);
+  }
+
+  return <Dialog open onClose={onClose} title={`Access for ${labelFor(agent.id)}`}>
+    {filed ? <p role="status">Request filed. <Link to={href.approval(filed.id)} onClick={onClose}>Review in Approvals</Link></p>
+      : <form className="dash-form" onSubmit={submit}>
+        <fieldset className="dash-form"><legend>Read</legend>{choices(READ_SCOPES)}</fieldset>
+        <fieldset className="dash-form"><legend>Request changes</legend>{choices(WRITE_SCOPES)}</fieldset>
+        <p className="om-hint">Blank lists grant access to no apps or places. Physical actions still require a person’s approval.</p>
+        <label><input type="checkbox" checked={anyApps} onChange={(e) => setAnyApps(e.target.checked)} /> Any app</label>
+        {!anyApps && <TextField id={`${id}-apps`} label="App IDs (comma separated)" value={apps} onChange={setApps} />}
+        <label><input type="checkbox" checked={anyPlaces} onChange={(e) => setAnyPlaces(e.target.checked)} /> Any place</label>
+        {!anyPlaces && <TextField id={`${id}-places`} label="Place IDs (comma separated)" value={places} onChange={setPlaces} />}
+        {!valid && <p role="status">Use up to 64 valid IDs in each list.</p>}
+        <Button type="submit" disabled={busy || !valid || scopes.length === 0}>Send to Approvals</Button>
+      </form>}
+  </Dialog>;
+}
+
+const idList = (value: string) => [...new Set(value.split(',').map((id) => id.trim()).filter(Boolean))].sort();
+const validIds = (values: string[], pattern: RegExp) => values.length <= 64 && values.every((value) => pattern.test(value));

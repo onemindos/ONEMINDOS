@@ -76,8 +76,12 @@ function AskForm({ focus, onOpened }: { focus?: RefObject<HTMLInputElement | nul
       return;
     }
 
-    // TODO(spaces): Route conversational requests when the Legacy gateway is available.
-    setError('Legacy is not connected yet. Enter an app or Space name.');
+    if (mock) {
+      setError('Legacy is not connected yet. Enter an app or Space name.');
+      return;
+    }
+    onOpened?.();
+    navigate('/legacy', { state: { askDraft: value.trim(), placeId: info?.placeId } });
   }
 
   return <form className="ask-bar" onSubmit={submit}>

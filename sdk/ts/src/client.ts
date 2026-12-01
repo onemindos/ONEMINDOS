@@ -2,7 +2,7 @@
 // The hand-written transport over the generated types (SDK.md §3): auth, retries with one
 // idempotency key per logical call, approve read-back, typed errors, the hub clock offset.
 
-import type { components } from "./gen/schema.js";
+import type { components, paths } from "./gen/schema.js";
 import { AmbiguousResultError, errorFor, NetworkError, OneMindError, UnexpectedResponseError } from "./errors.js";
 import { type BoxCodeAsker, completeStepUp, type PasskeySigner, STEP_UP_HEADER, stepUpOf, type StepUpVerification } from "./stepup.js";
 import { EventsApi } from "./events.js";
@@ -20,6 +20,8 @@ export type AgentBrowserSiteBody = components["schemas"]["SiteBody"];
 export type AgentBrowserSiteRemoved = components["schemas"]["SiteRemoved"];
 export type AuditRecord = components["schemas"]["AuditRecord"];
 export type AuditVerify = components["schemas"]["AuditVerify"];
+export type LegacyTurnEvent = paths["/v1/legacy/turns"]["post"]["responses"][200]["content"]["application/x-ndjson"];
+export type LegacyBriefing = paths["/v1/legacy/briefing"]["get"]["responses"][200]["content"]["application/json"];
 /** This box's interfaces, gateway, DNS and listening ports, read only (`/v1/network`, owner only). */
 export type NetworkView = components["schemas"]["NetworkView"];
 /** What to change on a wired interface (`PUT /v1/network/{iface}`, P-08): a fixed IPv4 setup or back to DHCP. */
@@ -353,6 +355,16 @@ export class OneMind {
       this.call<AgentBrowserSession>({ method: "DELETE", path: `/v1/agent-browser/sessions/${encodeURIComponent(id)}` }),
   };
 
+  readonly legacy = {
+    /** Streams events from one chat turn, with a caller-supplied key for replaying the same turn. */
+    turn: (body: components["schemas"]["Turn"], key: string, signal?: AbortSignal): AsyncIterable<LegacyTurnEvent> =>
+      this.legacyTurn(body, key, signal),
+    briefing: (timezone?: string) => {
+      const query = timezone === undefined ? "" : `?timezone=${encodeURIComponent(timezone)}`;
+      return this.call<LegacyBriefing>({ method: "GET", path: `/v1/legacy/briefing${query}` });
+    },
+  };
+
   readonly actions = {
     /** actions.create: files the action in awaiting_approval; safe to retry (one idempotency key). */
     request: async (input: RequestActionInput): Promise<Action> => {
@@ -522,15 +534,50 @@ export class OneMind {
     throw last;
   }
 
-  private async once<T>(r: Req): Promise<{ body: T; headers: Headers }> {
+  private async *legacyTurn(
+    body: components["schemas"]["Turn"], key: string, signal?: AbortSignal,
+  ): AsyncIterable<LegacyTurnEvent> {
     const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), this.timeoutMs);
+    const abort = () => ctrl.abort(signal?.reason);
+    checkAborted(signal);
+    signal?.addEventListener("abort", abort, { once: true });
+    const req: Req = {
+      method: "POST", path: "/v1/legacy/turns", body,
+      headers: { Accept: "application/x-ndjson", "Idempotency-Key": key },
+    };
+    try {
+      this.checkTransport();
+      let res = await this.fetchResponse(req, ctrl);
+      if (res.status === 401 && this.tokens.onUnauthenticated) {
+        if (await this.tokens.onUnauthenticated()) {
+          void res.body?.cancel().catch(() => undefined);
+          res = await this.fetchResponse(req, ctrl);
+        }
+      }
+      if (!res.ok) {
+        const error = await res.json().catch(() => undefined);
+        checkAborted(ctrl.signal);
+        throw this.responseError(res, error);
+      }
+      yield* readLegacyEvents(res, ctrl.signal);
+    } finally {
+      ctrl.abort();
+      signal?.removeEventListener("abort", abort);
+    }
+  }
+
+  private async fetchResponse(r: Req, ctrl = new AbortController()): Promise<Response> {
+    checkAborted(ctrl.signal);
+    let timedOut = false;
+    const timer = setTimeout(() => {
+      timedOut = true;
+      ctrl.abort();
+    }, this.timeoutMs);
     const started = Date.now();
     const pathOnly = r.path.split("?")[0] ?? r.path;
     let res: Response;
     try {
       res = await this.fetchImpl(this.baseUrl + r.path, {
-        redirect: r.redirect,
         method: r.method,
         headers: {
           Accept: "application/json",
@@ -543,9 +590,9 @@ export class OneMind {
         signal: ctrl.signal,
         ...(r.redirect ? { redirect: r.redirect } : {}),
       });
-    } catch (e) {
+    } catch {
       this.onTrace?.(r.method, pathOnly, 0, Date.now() - started);
-      const timedOut = ctrl.signal.aborted;
+      if (!timedOut) checkAborted(ctrl.signal);
       throw new NetworkError(timedOut ? "request timed out" : "could not reach the hub", timedOut);
     } finally {
       clearTimeout(timer);
@@ -553,6 +600,22 @@ export class OneMind {
     this.onTrace?.(r.method, pathOnly, res.status, Date.now() - started);
     const date = res.headers.get("date");
     if (date && !Number.isNaN(Date.parse(date))) this.offsetMs = Date.parse(date) - Date.now();
+    return res;
+  }
+
+  private responseError(res: Response, json: unknown): OneMindError {
+    const b = json as { error?: string; message?: string; reason?: string; retry_after_s?: number; details?: unknown } | undefined;
+    const ra = Number(res.headers.get("retry-after")) || b?.retry_after_s;
+    if (b && typeof b.error === "string") {
+      const details = Array.isArray(b.details) ? b.details.filter((d): d is Record<string, unknown> => !!d && typeof d === "object") : undefined;
+      return errorFor(res.status, b.error, b.message ?? "", { reason: b.reason, retryAfterS: ra || undefined, details });
+    }
+    return errorFor(res.status, res.status === 404 ? "not_found" : "unexpected_response",
+      `HTTP ${res.status} without the OneMind error body`, { retryAfterS: ra || undefined });
+  }
+
+  private async once<T>(r: Req): Promise<{ body: T; headers: Headers }> {
+    const res = await this.fetchResponse(r);
     const text = await res.text();
     let json: unknown;
     try {
@@ -560,20 +623,65 @@ export class OneMind {
     } catch {
       json = undefined;
     }
-    if (!res.ok) {
-      const b = json as { error?: string; message?: string; reason?: string; retry_after_s?: number; details?: unknown } | undefined;
-      const ra = Number(res.headers.get("retry-after")) || b?.retry_after_s;
-      if (b && typeof b.error === "string") {
-        const details = Array.isArray(b.details) ? b.details.filter((d): d is Record<string, unknown> => !!d && typeof d === "object") : undefined;
-        throw errorFor(res.status, b.error, b.message ?? "", { reason: b.reason, retryAfterS: ra || undefined, details });
-      }
-      throw errorFor(res.status, res.status === 404 ? "not_found" : "unexpected_response",
-        `HTTP ${res.status} without the OneMind error body`, { retryAfterS: ra || undefined });
-    }
+    if (!res.ok) throw this.responseError(res, json);
     if (json === undefined && res.status !== 204) {
       throw new UnexpectedResponseError(res.status, "unexpected_response", "the hub did not answer with JSON (a proxy in the way?)");
     }
     return { body: json as T, headers: res.headers };
+  }
+}
+
+function checkAborted(signal?: AbortSignal): void {
+  if (!signal?.aborted) return;
+  if (signal.reason !== undefined) throw signal.reason;
+  const error = new Error("request aborted");
+  error.name = "AbortError";
+  throw error;
+}
+
+async function* readLegacyEvents(res: Response, signal: AbortSignal): AsyncIterable<LegacyTurnEvent> {
+  const media = res.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase();
+  if (!res.body || media !== "application/x-ndjson") {
+    void res.body?.cancel().catch(() => undefined);
+    throw new UnexpectedResponseError(res.status, "unexpected_response", "the hub did not open a Legacy stream");
+  }
+  const reader = res.body.getReader();
+  const cancel = () => { void reader.cancel().catch(() => undefined); };
+  signal.addEventListener("abort", cancel, { once: true });
+  const decoder = new TextDecoder();
+  let pending = "";
+  try {
+    for (;;) {
+      checkAborted(signal);
+      let chunk: ReadableStreamReadResult<Uint8Array>;
+      try {
+        chunk = await reader.read();
+      } catch {
+        checkAborted(signal);
+        throw new NetworkError("the Legacy stream closed");
+      }
+      checkAborted(signal);
+      const lines = (pending + decoder.decode(chunk.value, { stream: !chunk.done })).split("\n");
+      pending = chunk.done ? "" : lines.pop() ?? "";
+      for (const line of lines) {
+        checkAborted(signal);
+        if (!line.trim()) continue;
+        let event: LegacyTurnEvent;
+        try {
+          event = JSON.parse(line) as LegacyTurnEvent;
+          if (!event || typeof event.type !== "string") throw new Error();
+        } catch {
+          throw new UnexpectedResponseError(res.status, "unexpected_response", "the hub sent an invalid Legacy event");
+        }
+        yield event;
+        if (event.type === "done" || event.type === "error") return;
+      }
+      if (chunk.done) throw new NetworkError("the Legacy stream closed before the turn finished");
+    }
+  } finally {
+    signal.removeEventListener("abort", cancel);
+    cancel();
+    reader.releaseLock();
   }
 }
 

@@ -4,7 +4,7 @@
 import asyncio
 import json
 from contextlib import aclosing
-from typing import Annotated, Literal, TypedDict
+from typing import Annotated, Literal, NotRequired, TypedDict
 from uuid import UUID
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -20,7 +20,7 @@ from ..identity import ctx_of
 from ..identity.scopes import register_route_scope, within
 from ..jsonbody import JsonBody
 from ..legacy.bus import LegacyBus
-from ..legacy.context import Context, safe_context
+from ..legacy.context import Context, context_references, safe_context
 from ..legacy.model import LegacySettings, ModelError, Ollama
 from ..legacy.runtime import LEGACY, Runtime
 from .builtin_apps import IdempotencyKey
@@ -47,12 +47,27 @@ class Briefing(JsonBody):
     text: str
 
 
+class LegacyEvent(JsonBody):
+    """One JSON object per line in the Legacy chat stream."""
+
+    type: Literal["sources", "text", "approval", "done", "error"]
+    text: str | None = None
+    sources: list[str] | None = None
+    references: list[dict[str, str]] | None = None
+    action_id: str | None = None
+    state: str | None = None
+    conversation_id: str | None = None
+    error: str | None = None
+    message: str | None = None
+
+
 class SavedTurn(TypedDict):
     key: str
     input: dict
     answer: str
     sources: list[str]
     approvals: list[dict]
+    references: NotRequired[list[dict[str, str]]]
 
 
 SAVED_TURNS = TypeAdapter(list[SavedTurn])
@@ -105,7 +120,7 @@ def register(app: FastAPI, gw: Gateway) -> None:
         return Briefing(text=f"{greeting}. {' · '.join(parts)}.")
 
     @app.post(TURNS, tags=["legacy"], operation_id="legacy.turn", response_class=StreamingResponse,
-              responses={200: {"content": {"application/x-ndjson": {"schema": {"type": "string"}}}},
+              responses={200: {"content": {"application/x-ndjson": {"schema": LegacyEvent.model_json_schema()}}},
                          **error_responses(401, 403, 404, 409, 422, 503)},
               openapi_extra={"security": [{"bearer": ["builtin-records:write"]}]})
     async def turn(body: Turn, key: IdempotencyKey, request: Request, p: Principal = Depends(gw.principal)):
@@ -156,7 +171,8 @@ def register(app: FastAPI, gw: Gateway) -> None:
 
         async def generate():
             if replay:
-                yield {"type": "sources", "sources": replay["sources"]}
+                yield {"type": "sources", "sources": replay["sources"],
+                       **({"references": replay["references"]} if replay.get("references") else {})}
                 for proposal in replay["approvals"]:
                     yield proposal
                 yield {"type": "text", "text": replay["answer"]}
@@ -173,21 +189,23 @@ def register(app: FastAPI, gw: Gateway) -> None:
                     data = await context.place(body.place_id)
                     if data is None:
                         raise ApiError(404, "not_found", "Place is unavailable")
-            yield {"type": "sources", "sources": context.sources}
+            context_data = safe_context(data)
+            references = context_references(context_data)
+            yield {"type": "sources", "sources": context.sources, **({"references": references} if references else {})}
             messages = []
             for item in turns:
                 messages += [{"role": "user", "content": item["input"]["prompt"]},
                              {"role": "assistant", "content": item["answer"]}]
             messages.append({"role": "user", "content": body.prompt})
             chunks, approval_refs = [], []
-            async for event in runtime.stream(request, p, messages, safe_context(data), allow):
+            async for event in runtime.stream(request, p, messages, context_data, allow):
                 if event["type"] == "text":
                     chunks.append(event["text"])
                 elif event["type"] == "approval":
                     approval_refs.append(event)
                 yield event
             turns.append({"key": key, "input": input_, "answer": "".join(chunks),
-                          "sources": context.sources, "approvals": approval_refs})
+                          "sources": context.sources, "approvals": approval_refs, "references": references})
             record = RecordInput(kind="conversation", title=current.title if current else "Legacy conversation",
                                  body=json.dumps({"turns": turns}, ensure_ascii=False), place_id=body.place_id,
                                  tags=["legacy-chat"])

@@ -158,8 +158,6 @@ dashboard agentbrowser.sessions.start later-agent-browser
 dashboard agentbrowser.sessions.visit later-agent-browser
 cli agentbrowser.sessions.start later-agent-browser
 cli agentbrowser.sessions.visit later-agent-browser
-group legacy-agent-discovery issue=#627 Lane A owns the Legacy Discover UI in PR #1376. Adopt this endpoint when integrating both PRs.
-dashboard agents.discovered legacy-agent-discovery
 group later-sites-map issue=#1232 Later: sites, map packs and subjects have no screen or command.
 cli geo.create_site later-sites-map
 group later-file-transfer issue=#1232 Later: file downloads, quotas and stat have no dashboard screen.
@@ -192,7 +190,6 @@ dashboard agents.resume found-owner-screens
 dashboard alerts.get found-owner-screens
 dashboard apps.credentials found-owner-screens
 dashboard apps.owner_override.get found-owner-screens
-dashboard audit.events.get found-owner-screens
 dashboard auth.app_session_clear found-owner-screens
 dashboard automation.pause found-owner-screens
 dashboard automation.resume found-owner-screens
@@ -480,6 +477,4 @@ indirect cli restores.request backup.go `restore` sends POST through backupReque
 
 # ---- Lane E (Legacy, #778) ---------------------------------------------------------------
 group legacy-runtime-clients issue=#778 The E1 gateway endpoints serve authenticated clients. Lane A owns the Legacy shell and Overview; Lane E5 connects those screens. The turn returns an interactive NDJSON stream and does not use the existing JSON-only CLI action client.
-dashboard legacy.briefing legacy-runtime-clients
-dashboard legacy.turn legacy-runtime-clients
 cli legacy.turn legacy-runtime-clients

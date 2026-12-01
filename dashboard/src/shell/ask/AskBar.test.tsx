@@ -60,30 +60,33 @@ it('opens a named app from Ask and leaves an unrecognized request in the bar', a
   expect(screen.getByRole('region', { name: 'Market' })).toBeVisible();
 });
 
-it('lists real registered agents and explains discovery approval without filing a request', async () => {
+it('hands conversational Ask input to Legacy and shows current discovery', async () => {
   const user = userEvent.setup();
-  const listRequests: RequestInit[] = [];
+  const requests: { path: string; method?: string }[] = [];
   vi.stubGlobal('fetch', vi.fn(async (url: string, options?: RequestInit) => {
-    if (new URL(String(url), window.location.origin).pathname === '/v1/agents') {
-      listRequests.push(options ?? {});
-      return Response.json([{ id: 'fixture-agent', budget_per_day: 20, used_24h: 3, pending_approvals: 0, cancelled: false }]);
+    const path = new URL(String(url), window.location.origin).pathname;
+    requests.push({ path, method: options?.method });
+    if (path === '/v1/agents/discovered') {
+      return Response.json({ connection: 'live', agents: [{
+        id: 'agent:fixture-agent', state: 'asks_to_join', signal: 'heartbeat',
+        registration: 'a'.repeat(64), scopes: [], credential_issued: false, tools_ready: false,
+        first_seen: '2026-12-01T22:00:00Z', last_seen: '2026-12-01T22:00:00Z',
+      }] });
     }
+    if (path === '/v1/stop' || path === '/v1/sites') return Response.json([]);
     return Response.json({}, { status: 404 });
   }));
   const { getApi } = renderApp({ token: 'owner-demo', mock: false, route: '/settings/desktop' });
   await enablePreview(user);
   const { field } = await ask();
-  await user.type(field, 'Legacy{Enter}');
-  const legacyWindow = await screen.findByRole('region', { name: 'Legacy' });
-  const legacy = within(legacyWindow);
-  expect(await legacy.findByText('Legacy is not connected yet.')).toBeVisible();
-  expect(await legacy.findByText('fixture-agent')).toBeVisible();
-  expect(listRequests[0]?.method).toBe('GET');
+  await user.type(field, 'What needs me?{Enter}');
+  const legacy = within(await screen.findByRole('region', { name: 'Legacy' }));
+  expect(await legacy.findByDisplayValue('What needs me?')).toBeVisible();
+  expect(requests.some(request => request.path === '/v1/legacy/turns')).toBe(false);
   const actionsBefore = await getApi().actions();
-  await user.click(legacy.getByRole('button', { name: 'Discover agents' }));
-  const discovery = await screen.findByRole('dialog', { name: 'Discover agents' });
-  expect(discovery).toHaveTextContent('physical actions always need a person’s approval');
-  expect(within(discovery).getByRole('link', { name: 'Open agent settings' })).toHaveAttribute('href', '/settings/agents');
+  await user.click(legacy.getByRole('tab', { name: 'Agents' }));
+  expect(await legacy.findByText('fixture-agent')).toBeVisible();
+  expect(requests).toContainEqual({ path: '/v1/agents/discovered', method: 'GET' });
   await waitFor(async () => expect(await getApi().actions()).toEqual(actionsBefore));
 });
 
