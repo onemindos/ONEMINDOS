@@ -1,5 +1,5 @@
 ---
-pr: pending
+pr: 1392
 branch: codex/b8-jetstream-live-feed
 status_rows:
   - DEV-API-8 | in-review | Live SSE from the core JetStream streams
