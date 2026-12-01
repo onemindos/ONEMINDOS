@@ -3,10 +3,11 @@ id: tak
 name: TAK
 icon: Crosshair
 color: '#566C43'
-route: /apps/tak
+route: /tak
 panels: [tak]
 cli_group: tak
-state: unavailable
+state: existing
 kinds: [device]
 roles: [owner, adult]
-description: Install TAK Server and CloudTAK to connect devices.
+mcp_tools: [list_apps, get_app]
+description: See the box's TAK Server and CloudTAK installation status.
