@@ -104,6 +104,18 @@ export class FilesApi {
 
   async roots() { return list<FileRoot>(await this.get(P.roots), 'space', (j) => str(j.root) && str(j.name)); }
   async list(root: string, path: string) { return list<Entry>(await this.get(P.list + q({ root, path, limit: '500' })), 'entry', (j) => str(j.name) && str(j.path) && str(j.type)); }
+  async officeEditor() {
+    try {
+      return await this.sdk.call<components['schemas']['OfficeEngineView']>({ method: 'GET', path: '/v1/files/wopi/editor' });
+    } catch (e) { throw toApiError(e); }
+  }
+  async openDocument(root: string, path: string) {
+    try {
+      return await this.sdk.call<components['schemas']['WopiTokenGrant']>({
+        method: 'POST', path: '/v1/files/wopi/tokens', body: { root, path, editor: true },
+      });
+    } catch (e) { throw toApiError(e); }
+  }
   async preview(root: string, path: string) { return obj(await this.get(P.preview + q({ root, path })), 'preview') as unknown as Preview; }
   /** Owner only: every space's limit and use. */
   async quotas() { return list<Quota>(await this.get(P.quotas), 'quota', (j) => str(j.root) && typeof j.used_bytes === 'number'); }

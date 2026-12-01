@@ -264,7 +264,6 @@ dashboard files.wopi.check_file_info client-protocol
 dashboard files.wopi.get_file client-protocol
 dashboard files.wopi.lock client-protocol
 dashboard files.wopi.put_file client-protocol
-dashboard files.wopi.tokens.create client-protocol
 dashboard photos.append client-protocol
 dashboard photos.check client-protocol
 dashboard photos.coverage client-protocol
@@ -395,6 +394,7 @@ mobile files.trash.list mobile-files-browse-only
 mobile files.uploads.delete mobile-files-browse-only
 mobile files.uploads.status mobile-files-browse-only
 mobile files.wopi.check_file_info mobile-files-browse-only
+mobile files.wopi.editor mobile-files-browse-only
 mobile files.wopi.get_file mobile-files-browse-only
 mobile files.wopi.lock mobile-files-browse-only
 mobile files.wopi.put_file mobile-files-browse-only

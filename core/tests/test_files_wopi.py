@@ -12,6 +12,7 @@ import threading
 import time
 import tracemalloc
 from dataclasses import replace
+from urllib.parse import parse_qs, urlsplit
 
 import httpx
 import pytest
@@ -21,7 +22,8 @@ from sqlalchemy import update
 
 from onemind_core import serve
 from onemind_core.app import create_app
-from onemind_core.files import wopi as wopi_mod
+from onemind_core.files import office as office_mod, wopi as wopi_mod
+from onemind_core.files.office import OfficeSettings
 from onemind_core.files.wopi import LOCK_TTL, TOKEN_TTL, WopiRepository, WopiTokenRow
 from onemind_core.netconf import NetSettings
 
@@ -35,9 +37,14 @@ DOC = b"PK\x03\x04 first draft of the household budget"
 
 
 @pytest.fixture
-def wc(settings, clock, executor, files_settings):
+def office_settings(request):
+    return getattr(request, "param", OfficeSettings())
+
+
+@pytest.fixture
+def wc(settings, clock, executor, files_settings, office_settings):
     """A gateway with a temporary FILES root and household sign-in (bearer sessions, as the CLI and apps use)."""
-    s = id_settings(replace(settings, sections={**settings.sections, "files": files_settings}))
+    s = id_settings(replace(settings, sections={**settings.sections, "files": files_settings, "office": office_settings}))
     with TestClient(create_app(s, clock=clock, executor=executor), client=LOCAL_PEER) as c:
         yield c
 
@@ -380,3 +387,72 @@ def test_wopi_calls_leave_no_access_token_in_the_uvicorn_access_log(settings, cl
             if handler is not captured and handler.formatter is not None:
                 assert "om_wopi_" not in handler.format(record)
         assert "om_wopi_" not in record.getMessage() and "om_wopi_" not in repr(record.args)
+
+ENGINE = "https://office.example.test"
+WOPI_BASE = "https://hub.example.test"
+EDITOR = ENGINE + "/browser/testbuild/cool.html"
+
+
+def discovery(action: str) -> str:
+    return f"""<wopi-discovery><net-zone name="external-https"><app name="writer">
+        <action ext="docx" name="edit" urlsrc="{action}"/>
+    </app></net-zone></wopi-discovery>"""
+
+
+def test_documents_is_disabled_by_default(wc, owner, monkeypatch):
+    def no_discovery(*args):
+        pytest.fail("Office discovery ran while the engine was disabled")
+
+    monkeypatch.setattr(office_mod, "read_discovery", no_discovery)
+    assert ok(wc.get("/v1/files/wopi/editor", headers=owner["headers"])) == {"origin": None, "extensions": []}
+    put_doc(wc, owner)
+    body = {"root": home(owner), "path": "/budget.docx", "editor": True}
+    response = wc.post("/v1/files/wopi/tokens", headers=owner["headers"], json=body)
+    assert response.status_code == 503 and response.json()["reason"] == "office_engine_disabled"
+    assert "launch_url" not in token(wc, owner, home(owner))
+
+
+@pytest.mark.parametrize("office_settings", [OfficeSettings(ENGINE, WOPI_BASE)], indirect=True)
+def test_document_launch_is_verified_and_preserves_wopi_file_acl(wc, owner, settings, monkeypatch):
+    calls = []
+
+    def fetch(origin, ca):
+        calls.append((origin, ca))
+        return discovery(EDITOR + "?&lt;ui=UI_LLCC&amp;&gt;")
+
+    monkeypatch.setattr(office_mod, "read_discovery", fetch)
+    url = "/v1/files/wopi/editor"
+    assert wc.get(url, headers=AGENT).status_code == 403
+    assert calls == []
+    assert ok(wc.get(url, headers=owner["headers"])) == {"origin": ENGINE, "extensions": ["docx"]}
+    put_doc(wc, owner)
+    payload = {"root": home(owner), "path": "/budget.docx", "editor": True}
+    assert wc.post("/v1/files/wopi/tokens", headers=OWNER, json=payload).status_code == 403
+    assert calls == [(ENGINE, None)]
+    response = wc.post("/v1/files/wopi/tokens", headers=owner["headers"], json=payload)
+    assert response.status_code == 201 and response.headers["cache-control"] == "no-store"
+    grant = response.json()
+    action = urlsplit(grant["launch_url"])
+    assert f"{action.scheme}://{action.netloc}{action.path}" == EDITOR
+    assert parse_qs(action.query) == {"WOPISrc": [WOPI_BASE + grant["wopi_src"]]}
+    assert grant["access_token"] not in grant["launch_url"]
+    assert ok(wc.get(wopi(grant)))["UserCanWrite"] is True
+    assert wc.get(wopi(grant, "/contents")).content == DOC
+
+    csp = wc.get("/files").headers["content-security-policy"]
+    assert f"form-action 'self' {ENGINE}" in csp and f"frame-src {ENGINE}" in csp
+    assert ENGINE not in wc.get(url, headers=owner["headers"]).headers["content-security-policy"]
+    monkeypatch.setattr(office_mod, "read_discovery", lambda *_: discovery("https://other.example.test/browser/evil/cool.html"))
+    count = len([e for e in audit_events(settings) if e["event"] == "files.wopi.token.issued"])
+    invalid = wc.post("/v1/files/wopi/tokens", headers=owner["headers"], json=payload)
+    assert invalid.status_code == 503 and invalid.json()["reason"] == "office_engine_unavailable"
+    assert len([e for e in audit_events(settings) if e["event"] == "files.wopi.token.issued"]) == count
+
+
+def test_new_collabora_uses_edit_discovery_for_read_only_file(monkeypatch):
+    monkeypatch.setattr(office_mod, "read_discovery", lambda *_: discovery(EDITOR))
+    editor = office_mod.OfficeEditor(OfficeSettings(ENGINE, WOPI_BASE))
+    url, write = editor.launch("/budget.docx", False, "/v1/files/wopi/files/wf_123")
+    assert url.startswith(EDITOR + "?WOPISrc=") and write is False
+    with pytest.raises(ValueError, match="separate origins"):
+        OfficeSettings(ENGINE, ENGINE + ":443").validate()

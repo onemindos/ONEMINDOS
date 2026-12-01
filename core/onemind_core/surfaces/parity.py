@@ -254,6 +254,7 @@ HUMAN_ONLY: dict[str, str] = {
     "GET /v1/files/app-passwords": CREDENTIAL,
     "POST /v1/files/app-passwords": CREDENTIAL,
     "POST /v1/files/app-passwords/{password_id}/revoke": CREDENTIAL,
+    "GET /v1/files/wopi/editor": CREDENTIAL,
     "POST /v1/files/wopi/tokens": CREDENTIAL,
     "GET /v1/plugin-trust/keys": CREDENTIAL,
     "POST /v1/plugin-trust/keys/requests": CREDENTIAL,
