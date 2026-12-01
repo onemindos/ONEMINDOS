@@ -27,7 +27,7 @@ from __future__ import annotations
 
 import threading
 from datetime import datetime
-from typing import Any
+from typing import Any, Callable
 
 from sqlalchemy import JSON, Boolean, DateTime, String
 from sqlalchemy.orm import Mapped, mapped_column
@@ -83,12 +83,13 @@ class AgentStop:
         self.repo = AgentStopRepository(db or gw.db)
         self._lock = threading.Lock()
         self._on = bool(self.repo.state()["on"])  # read once at start: the switch survives a restart
+        self.scoped_hold: Callable[[str | None], bool] = lambda _: False
         self._refused: dict[str, Any] = {"last": None, "suppressed": 0}
 
     # ---- state -----------------------------------------------------------------------------
     @property
     def on(self) -> bool:
-        return self._on
+        return self._on or self.scoped_hold(None)
 
     def state(self) -> dict:
         s = self.repo.state()
@@ -134,7 +135,7 @@ class AgentStop:
 
     def refuse_agent_request(self, request: Any, principal: Principal) -> None:
         """context.PrincipalGuard: refuse every request from an agent while the switch is on."""
-        if self._on and is_agent(principal):
+        if is_agent(principal) and (self._on or self.scoped_hold(principal.id)):
             raise self._refuse(principal, {"method": request.method, "path": request.url.path})
 
     def requester(self, approval_id: str) -> dict | None:
@@ -153,6 +154,7 @@ class AgentStop:
     def refuse_agent_approval(self, principal: Principal, approval_id: str, _body: dict, _request: Any) -> None:
         """context.ApprovalGuard: anything an agent requested (an action, a files request) cannot be
         approved while agents are stopped."""
-        if self._on and is_agent(self.requester(approval_id)):
+        requester = self.requester(approval_id)
+        if is_agent(requester) and (self._on or self.scoped_hold(requester.get("id"))):
             raise self._refuse(principal, {"action_id": approval_id, "attempted": "approve an agent's request"},
                                throttle=False)

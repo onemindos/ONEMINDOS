@@ -512,6 +512,7 @@ class ActionService:
         self.spawn: Callable[[Callable[[], None]], None] = _worker
         # Contract §12.17: checked right after a request is filed; the first grant accepts it.
         self.standing_approvals: list[Callable[[Action], StandingGrant | None]] = []
+        self.stop_held: Callable[[Action], bool] = lambda _: False
         # Extra preconditions for lifecycle types: fn(type, params, app, phase) raises ApiError;
         # phase is "request" or "approve" (§12.22 dependencies, host ports, settings values).
         self.app_checks: list[Callable[[str, dict, AppEntry, str], None]] = []
@@ -1058,6 +1059,8 @@ class ActionService:
             raise ApiError(409, "expired", "action expired before approval")
         if a.state != "awaiting_approval":
             raise ApiError(409, "conflict", f"action is {a.state}, not awaiting_approval")
+        if self.stop_held(a):
+            raise ApiError(409, "policy_refused", "A Stop is holding this action", reason="stop_active")
         if a.type in self.feature_types:
             spec = self.feature_types[a.type]
             if spec.owner_passkey:
@@ -1216,7 +1219,8 @@ class ActionService:
             return self._get(a.id).to_json()
         self.audit.append("action.dispatched", None, a.id, {"executor": f"handler:{a.type}", **ids})
         try:
-            result = handler.dispatch(dispatched)
+            result = (ExecResult("failed", "A Stop held this action before dispatch")
+                      if self.stop_held(dispatched) else handler.dispatch(dispatched))
         except Exception as exc:  # unknown effect: never retry automatically
             log.exception("action handler crashed")
             result = ExecResult("outcome_unknown", f"handler error: {exc.__class__.__name__}")
@@ -1232,6 +1236,9 @@ class ActionService:
         if dispatched is None:
             raise RuntimeError("accepted action could not move to dispatched")
         self.audit.append("action.dispatched", None, a.id, {"executor": self.executor.name, **ids})
+
+        if self.stop_held(a):
+            return self._refuse_dispatch(a, ids, prior, "A Stop held this action before dispatch", "stop_active")
 
         # Last look before anything runs: what is about to execute must still be what was approved.
         if a.plan_sha256 is not None:
@@ -1328,13 +1335,13 @@ class ActionService:
             return self.executor.run(a.type, app, agent=agent, ctx=ctx)
         return self.executor.run(a.type, app, agent=agent)
 
-    def _refuse_dispatch(self, a: Action, ids: dict, prior: str | None) -> dict:
-        """The plan changed between approval and execution: nothing runs, the app goes back as it was."""
-        result = {"outcome": "failed", "message": "the plan changed after approval; nothing was run",
-                  "reason": "plan_changed", "steps": []}
+    def _refuse_dispatch(self, a: Action, ids: dict, prior: str | None,
+                         message: str = "the plan changed after approval; nothing was run", reason: str = "plan_changed") -> dict:
+        """Refuse a stale accepted action and restore the app's original ledger state."""
+        result = {"outcome": "failed", "message": message, "reason": reason, "steps": []}
         final = self.repo.transition(a.id, {"dispatched"}, "failed", self.clock(), result=result)
         self._restore_state(a.params["app_id"], prior, a.id)
-        self.audit.append("action.failed", None, a.id, {"message": result["message"], "reason": "plan_changed", **ids})
+        self.audit.append("action.failed", None, a.id, {"message": message, "reason": reason, **ids})
         return (final or self._get(a.id)).to_json()
 
     def _restore_state(self, app_id: str, prior: str | None, action_id: str) -> None:
@@ -1650,6 +1657,9 @@ class ActionService:
 
         def start() -> None:
             try:
+                if self.stop_held(a):
+                    finish(ExecResult("failed", "A Stop held this action before dispatch"))
+                    return
                 spec.run(a, finish)
             except Exception as exc:  # the feature could not even start: the effect is unknown
                 log.exception("feature action %s crashed", a.type)
