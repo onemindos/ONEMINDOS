@@ -40,6 +40,7 @@ export function useWindows() {
   const narrow = useSyncExternalStore(watchWidth, isNarrow, () => false);
   const { pathname, search, hash } = useLocation();
   const path = pathname + search + hash;
+  const atDesktop = pathname === '/' || pathname === '/spaces';
   const navigate = useNavigate();
   const [windows, setWindows] = useState<Windows>([]);
   const latest = useRef(windows);
@@ -53,6 +54,7 @@ export function useWindows() {
   const pendingRestore = useRef<string | undefined>(undefined);
   const allowed = useCallback((path: string) => {
     const route = routeFor(path);
+    if (route?.screen.id === 'spaces') return;
     if (!route || (route.owner && role !== 'owner') || !showsNav(route.screen.id, view, role)) return;
     if (route.screen.id === 'settings' && route.section) {
       const section = SETTINGS_SECTIONS.find(s => s.id === route.section);
@@ -74,7 +76,7 @@ export function useWindows() {
   useLayoutEffect(() => {
     if (role === undefined || !person) {
       // The current URL renders normally while identity resolves. Leave the saved session untouched.
-      const match = routeFor(path);
+      const match = atDesktop ? undefined : routeFor(path);
       const next = match ? open(latest.current, match.screen.id, path) : [];
       latest.current = next;
       setWindows(next);
@@ -99,9 +101,9 @@ export function useWindows() {
     } else {
       next = next.filter(w => allowed(w.path));
     }
-    const match = routeFor(path);
+    const match = atDesktop ? undefined : routeFor(path);
     if (pathname !== '/') pendingRestore.current = undefined;
-    if (pathname !== '/' && match) {
+    if (match) {
       if (next.length === LIMIT && !next.some(w => w.id === match.screen.id)) {
         toast.show({ title: `Closed ${routeFor(next[0]!.path)?.screen.title} to make room` });
       }
@@ -118,7 +120,7 @@ export function useWindows() {
     update(next);
   // URL transitions, view changes and display size drive the stack. Frame changes leave the URL alone.
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [path, pathname, person, view, role, narrow, storage, allowed, update]);
+  }, [path, pathname, atDesktop, person, view, role, narrow, storage, allowed, update]);
 
   // A parent router subscribes during its layout effect. Navigate after that
   // subscription and keep the saved windows open until the restored URL commits.
@@ -167,9 +169,9 @@ export function useWindows() {
   function cycle(step: 1 | -1) {
     const live = visible.map(id => here.find(w => w.id === id)!);
     if (live.length < 2) return false;
-    const at = live.findIndex(w => w.id === (pathname === '/' ? undefined : top(windows, workspace)?.id));
+    const at = live.findIndex(w => w.id === (atDesktop ? undefined : top(windows, workspace)?.id));
     navigate(live[(at + step + live.length) % live.length]!.path);
   }
-  const active = pathname === '/' ? undefined : top(windows, workspace)?.id;
+  const active = atDesktop ? undefined : top(windows, workspace)?.id;
   return { windows, narrow, update, dismiss, active, workspace, switchWorkspace, sendWindow, tiling, setTiling, toggleTiling, tiles, cycle };
 }
