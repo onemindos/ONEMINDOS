@@ -65,7 +65,7 @@ Result on 2026-11-12: both pass on Debian 13 arm64 (Lima, vz) with the linux/arm
 | Image | `docs/leap/core/BACKUP-WIRE-os.patch.md` | for the image stream |
 | Updater gets a pre-update backup run through a gateway-signed `backup.run` job (the unsigned `/api/v1/backup/run` route was removed in #91) | `internal/update` | open (updater stream) |
 | Owner and escrow keys on every target | `backup.key.add` job; the gateway's emergency kit adds the owner key | done for the owner key; escrow and rotation open |
-| Whole-box restore and `WriteFence` | | open (onboarding) |
+| Whole-box restore and `WriteFence` | `boxrecovery.go`, `recoveryapply.go` | exact USB recovery on compatible Debian developer hubs. Appliance and portable recovery remain open. |
 
 **End-to-end proof:** `test/backup-wire/lima-e2e.sh` (Debian 13 VM: developer install, back up, break, restore, Rewind, badge green, undo).
 
