@@ -36,6 +36,7 @@ export { dockSplit } from './dock';
 import { formatDate } from '../i18n';
 import './desktop.css';
 import './spacesDock.css';
+import './space-panel-style.css';
 import { trackBarHeight } from './trackBarHeight';
 import { StopNotice } from './stop/StopControls';
 import { AskBar } from './ask/AskBar';

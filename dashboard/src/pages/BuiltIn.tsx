@@ -19,6 +19,10 @@ import { href } from '../shell/routes';
 import { StoreTabs } from './Market';
 import { Load, useRun } from './parts';
 
+import { useSpacesPreview } from '../shell/spacesPreview';
+
+export { readSystemApps };
+export type { SystemAppRow };
 interface Dependent { id: string; name: string | null }
 /** What else stops when an app is switched off, read before anything is filed. */
 interface Stops { row: SystemAppRow; dependents: Dependent[] | null }
@@ -49,11 +53,12 @@ const day = (iso: string | null | undefined) => (iso && !Number.isNaN(Date.parse
 
 /** The Market's Built in tab. */
 export function BuiltInTab() {
+  const { enabled } = useSpacesPreview();
   return (
     <>
       <PageHeader title="Market" lede="Apps that come with OneMind OS. They are never uninstalled; some can be switched off, and an owner approves that first." />
       <StoreTabs current="builtin" />
-      <BuiltInApps />
+      <BuiltInApps showKinds={enabled} />
     </>
   );
 }
@@ -69,14 +74,14 @@ export function SettingsApps() {
   );
 }
 
-export function BuiltInApps() {
+export function BuiltInApps({ showKinds = false }: { showKinds?: boolean } = {}) {
   const { token, person, mock } = useSignedIn();
   return mock
     ? <p role="status">Connect to a real hub to see its built-in apps. Demo mode has no system app list.</p>
-    : <LiveBuiltIn key={person} token={token} />;
+    : <LiveBuiltIn key={person} token={token} showKinds={showKinds} />;
 }
 
-function LiveBuiltIn({ token }: { token: string }) {
+function LiveBuiltIn({ token, showKinds }: { token: string; showKinds: boolean }) {
   const client = useMemo(() => new OneMind({ baseUrl: window.location.origin, token, retries: 1 }), [token]);
   const rows = usePoll(() => readSystemApps(client), 30_000);
   const hub = useHub();
@@ -124,6 +129,7 @@ function LiveBuiltIn({ token }: { token: string }) {
               aside={row.can_disable
                 ? <StatusPill tone={row.enabled ? 'ok' : 'neutral'} label={row.enabled ? 'On' : 'Off'} />
                 : <StatusPill tone="info" label="Always on" />}>
+              {showKinds && <StatusPill tone="neutral" label="OneMind" dot={false} />}
               <dl className="om-facts" aria-label={`${row.name} licence card`}>
                 <div><dt>Version</dt><dd>{row.version ?? (row.update === 'os' ? 'Same as the OS' : 'Not reported')}</dd></div>
                 <div><dt>Update channel</dt><dd>{channel(row.update_channel)}</dd></div>
