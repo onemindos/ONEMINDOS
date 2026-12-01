@@ -4,6 +4,7 @@
 import { Navigate, useParams, useSearchParams } from 'react-router';
 import { StateView } from '@onemind/ui';
 import { BuiltinAppScreen, type BuiltinRecordPresentation } from '../apps/BuiltinAppScreen';
+import { NearbyScreen } from '../apps/nearby/NearbyScreen';
 import { useBuiltinApps } from '../apps/registry';
 import { builtInScreenPath } from '../lib/appLinks';
 import { SCREENS } from '../screens/registry';
@@ -29,6 +30,7 @@ function RegisteredApp({ appId, route }: { appId: string; route: string }) {
   const app = apps.data?.find((row) => row.id === appId);
   if (!app) return <AppPage />;
   if (app.state === 'existing' && app.route !== `/apps/${app.id}`) return <Navigate to={app.route} replace />;
+  if (app.id === 'nearby' && app.state === 'existing') return <NearbyScreen />;
   const recordId = /^records\/([^/]+)$/.exec(route)?.[1] ?? search.get('record') ?? undefined;
   return <BuiltinAppScreen key={app.id} app={app} recordId={recordId}
     presentation={PRESENTATIONS[`../apps/${app.id}/presentation.tsx`]} />;

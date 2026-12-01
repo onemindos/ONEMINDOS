@@ -720,6 +720,11 @@ POLICY |= {
     ("POST", "/v1/share"): Row(grid(201, 201, 403, 403, 403), w.p_missing(
         "/v1/share", json={"to": "files", "verb": "open", "object": {"type": "file", "ref": "shared:probe.txt"}}),
         "#612: an owner or adult hands an object to an app; an agent only drafts (AI never actuates)"),
+    ("GET", "/v1/nearby-share"): Row(own_credentials(403), w.p_static("/v1/nearby-share"),
+        "F9: only a signed-in household owner or adult over LAN or mesh; matrix owner/adult are static tokens"),
+    ("POST", "/v1/nearby-share"): Row(own_credentials(403), w.p_missing("/v1/nearby-share",
+        headers={"Idempotency-Key": "nearby-probe"}, json={"action": "accept", "id": "a0000000-0000-4000-8000-000000000001"}),
+        "F9: a signed-in participant on LAN or mesh offers or decides; the matrix has no eligible session"),
     ("GET", "/v1/surfaces"): Row(grid(200, 200, 200, 200, 200), w.p_static("/v1/surfaces"),
                                  "#605 surface registry: any reader; a child or agent sees only the apps shared with them"),
     ("GET", "/v1/sources"): Row(READ_ANY, w.p_static("/v1/sources"), "12.22: any reader"),

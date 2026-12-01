@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: Apache-2.0
+id: nearby
+name: Nearby Share
+icon: ShareNetwork
+color: '#237965'
+route: /apps/nearby
+panels: [nearby]
+cli_group: nearby
+state: existing
+kinds: [offer]
+roles: [owner, adult]
+description: Offer a file to a person or another device signed in to this box.
+mcp_tools: [get_nearby_status]
+nats_subjects: [onemind.event.nearby.changed]

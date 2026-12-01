@@ -103,6 +103,7 @@ def problems(keys: Iterable[str], tool_routes: dict[str, str]) -> list[str]:
 
 HUMAN_ONLY: dict[str, str] = {
     "GET /v1/builtin-apps": DOOR,
+    "POST /v1/nearby-share": PERSON,  # A signed-in recipient chooses whether a copy enters Files.
     "GET /v1/builtin-apps/{app_id}/records/{record_id}/history": PERSON,
     "GET /v1/builtin-apps/{app_id}/record-requests/{action_id}": OVERSIGHT,
     "POST /v1/builtin-apps/{app_id}/records": WRITE,
