@@ -6,7 +6,7 @@ import type { ReactNode } from 'react';
 import { Linking } from 'react-native';
 import { Features, OP } from '../api/client';
 import { makeActions, makeApps } from '../api/fixtures';
-import { ApiError, type CatalogApp } from '../api/types';
+import { ApiError, type Action, type CatalogApp } from '../api/types';
 import { HubDataProvider } from '../data';
 import { SessionProvider, useSession, type SessionDeps } from '../session';
 import type { Connection } from '../storage';
@@ -14,6 +14,7 @@ import { v0Api } from '../test/fakes';
 import status from '../test/status.recorded.json';
 import { AppDetailScreen } from './AppDetailScreen';
 import { AppsScreen } from './AppsScreen';
+import { ApprovalsScreen } from './ApprovalsScreen';
 import { Button } from '../ui/bits';
 import { setThemeChoice } from '../ui/theme';
 import { tokens } from '../ui/tokens.generated';
@@ -180,6 +181,39 @@ describe('Home health card', () => {
     await mount(<HealthCard />, { status: async () => status as never, eventsEndpoint: () => undefined });
     await screen.findByTestId('health-card');
     expect(screen.getByTestId('live-indicator')).toHaveTextContent(/Polling/);
+  });
+});
+
+describe('Needs you live queue', () => {
+  it('refreshes a request on an action event and reconciles a decision missed while reconnecting', async () => {
+    const pending = { ...makeActions(Date.now())[0]!, state: 'awaiting_approval' as const };
+    const denied = { ...pending, state: 'cancelled' as const };
+    const actions = jest.fn<Promise<Action[]>, []>(async () => []);
+    await mount(<ApprovalsScreen />, { actions });
+    expect(await screen.findByText('Nothing is waiting.')).toBeTruthy();
+    expect(screen.getByText('Checking for requests while the app is open')).toBeTruthy();
+
+    await act(async () => streams[0]!.onState?.('open'));
+    expect(screen.getByText('Live updates')).toBeTruthy();
+    actions.mockResolvedValue([pending]);
+    await act(async () => streams[0]!.onEvent({ type: 'action.requested', id: '1', ts: '', schema: 'onemind.event/v1' }));
+    expect(await screen.findByTestId(`pending-${pending.id}`)).toBeTruthy();
+    expect(screen.getByText('Waiting · 1')).toBeTruthy();
+
+    actions.mockRejectedValue(new ApiError(0, 'unavailable', 'offline'));
+    await act(async () => streams[0]!.onEvent({ type: 'action.state_changed', id: '2', ts: '', schema: 'onemind.event/v1' }));
+    expect(await screen.findByText(/Could not refresh requests/)).toBeTruthy();
+    expect(screen.getByTestId(`deny-${pending.id}`)).toBeDisabled();
+    expect(screen.queryByText('Live updates')).toBeNull();
+
+    await act(async () => streams[0]!.onState?.('retrying'));
+    actions.mockResolvedValue([denied]);
+    await act(async () => streams[0]!.onState?.('open'));
+    expect(await screen.findByText('Waiting · 0')).toBeTruthy();
+    expect(screen.getByText('Live updates')).toBeTruthy();
+    expect(screen.queryByTestId(`pending-${pending.id}`)).toBeNull();
+    await fireEvent.press(screen.getByTestId('segment-Decided'));
+    expect(screen.getByTestId(`decided-${pending.id}`)).toBeTruthy();
   });
 });
 

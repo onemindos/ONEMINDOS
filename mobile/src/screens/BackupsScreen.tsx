@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Backups (contract §12.12): is the box protected, where do copies go, what ran last. The two buttons only
-// FILE a request (`backup.run`, `backup.verify`, always `approve: false`); an owner approves it in Approvals.
+// FILE a request (`backup.run`, `backup.verify`, always `approve: false`); an owner approves it in Needs you.
 // Restore is not here: it is destructive and always needs a passkey, so it stays on the dashboard.
 import { useNavigation } from '@react-navigation/native';
 import { useState } from 'react';
@@ -55,7 +55,7 @@ export function BackupsScreen() {
           ? await api.requestBackupRun({ reason: 'Requested from the phone', idempotencyKey })
           : await api.requestBackupVerify({ reason: 'Requested from the phone', idempotencyKey });
       setFiled(a);
-      setMsg({ text: 'Request sent. No backup has started: it waits in Approvals until an owner decides.', tone: 'ok' });
+      setMsg({ text: 'Request sent. No backup has started: it waits in Needs you until an owner decides.', tone: 'ok' });
       await reloadHub();
     } catch (e) {
       setMsg({ text: requestError(e, kind === 'run' ? 'a backup' : 'a backup check').text, tone: 'bad' });
@@ -140,7 +140,7 @@ export function BackupsScreen() {
       {live && (
         <View style={s.wrap}>
           <StateBadge state={live.state} />
-          <Button variant="secondary" label="Open Approvals" onPress={() => nav.navigate('Tabs', { screen: 'Approvals' })} />
+          <Button variant="secondary" label="Open Needs you" onPress={() => nav.navigate('Tabs', { screen: 'Approvals' })} />
         </View>
       )}
       <P muted small>A restore can overwrite what is on the box, so it always needs an owner's passkey on the dashboard.</P>

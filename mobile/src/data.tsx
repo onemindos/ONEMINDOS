@@ -203,16 +203,25 @@ export function HubDataProvider({
       return;
     }
     let debounce: ReturnType<typeof setTimeout> | undefined;
+    let catchUp = false;
+    const refreshSoon = () => {
+      if (debounce !== undefined) clearTimeout(debounce);
+      debounce = setTimeout(() => void load(), EVENT_DEBOUNCE_MS);
+    };
     const stream = new EventStream({
       url: ep.url,
       bearer: ep.bearer,
       refresh: ep.refresh,
       onEvent: (e) => {
-        if (!staleBy(e).length) return;
-        if (debounce !== undefined) clearTimeout(debounce);
-        debounce = setTimeout(() => void load(), EVENT_DEBOUNCE_MS);
+        if (staleBy(e).length) refreshSoon();
       },
       onState: (st) => {
+        if (st === 'retrying') catchUp = true;
+        if (st === 'open') {
+          // A reconnect can have missed changes (for example, when the server lost its replay buffer).
+          if (catchUp) refreshSoon();
+          catchUp = true;
+        }
         streamOpen.current = st === 'open';
         setLive(st);
         if (st === 'unauthenticated') void expire();

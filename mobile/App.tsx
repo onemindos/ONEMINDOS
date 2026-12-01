@@ -121,7 +121,8 @@ function Tabs() {
     >
       <Tab.Screen name="Home" component={HomeScreen} options={{ headerShown: false }} />
       <Tab.Screen name="Map" component={MapScreen} options={{ headerShown: false, tabBarButtonTestID: 'tab-map' }} />
-      <Tab.Screen name="Approvals" component={ApprovalsScreen} options={{ tabBarBadge: pendingCount || undefined }} />
+      <Tab.Screen name="Approvals" component={ApprovalsScreen}
+        options={{ title: 'Needs you', tabBarBadge: pendingCount || undefined, tabBarButtonTestID: 'tab-needs-you' }} />
       <Tab.Screen name="Apps" component={AppsScreen} />
       <Tab.Screen name="Me" component={MoreScreen} options={{ headerShown: false, tabBarBadge: moreBadge, tabBarButtonTestID: 'tab-me' }} />
     </Tab.Navigator>

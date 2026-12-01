@@ -103,6 +103,16 @@ describe('approval notifications open the named card', () => {
     jest.restoreAllMocks();
   });
 
+  it('opens the Needs you tab and its notification settings', async () => {
+    const { session } = asOwner();
+    await render(<AppRoot deps={session} />);
+    await fireEvent.press(await screen.findByTestId('tab-needs-you'));
+    expect(await screen.findByTestId('approvals')).toBeTruthy();
+    expect(screen.getByText('Refuse')).toBeTruthy();
+    await fireEvent.press(screen.getByRole('button', { name: 'Notification settings' }));
+    expect(await screen.findByTestId('push')).toBeTruthy();
+  });
+
   it('keeps iOS cold-start Review until the navigator is ready', async () => {
     let releaseLink!: (url: string | null) => void;
     const linking = new Promise<string | null>((resolve) => { releaseLink = resolve; });
@@ -174,7 +184,7 @@ describe('approval notifications open the named card', () => {
     expect(api.deny).not.toHaveBeenCalled();
   });
 
-  it('resolves an Android closed-app Review and opens its card from the notification ID', async () => {
+  it('resolves the link used by Android closed-app taps and Review', async () => {
     jest.spyOn(Linking, 'getInitialURL').mockResolvedValue('onemind://approvals?review_notification=ntf-android-cold');
     const { api, session } = asOwner();
     await render(<AppRoot deps={session} />);
@@ -182,6 +192,27 @@ describe('approval notifications open the named card', () => {
     expect(api.notification).toHaveBeenCalledWith('ntf-android-cold');
     expect(api.approve).not.toHaveBeenCalled();
     expect(api.deny).not.toHaveBeenCalled();
+  });
+  it('resolves an opaque notification tap through the hub without changing the request', async () => {
+    lastResponse.mockResolvedValue({
+      actionIdentifier: 'default',
+      notification: { request: { identifier: 'ntf-opaque', content: { data: { opaque_id: 'ntf-opaque' } } } },
+    } as unknown as Notifications.NotificationResponse);
+    const { api, session } = asOwner();
+    await render(<AppRoot deps={session} />);
+    await expectTarget();
+    expect(api.notification).toHaveBeenCalledWith('ntf-opaque');
+    expect(api.approve).not.toHaveBeenCalled();
+    expect(api.deny).not.toHaveBeenCalled();
+  });
+  it('keeps a non-approval ping in the Inbox even when it has an action ID', async () => {
+    jest.spyOn(Linking, 'getInitialURL').mockResolvedValue('onemind://approvals?review_notification=ntf-node');
+    const { api, session } = asOwner();
+    api.notification.mockResolvedValue({ ...makeInbox(Date.now(), 'owner')[1]!, action_id: target });
+    await render(<AppRoot deps={session} />);
+    expect(await screen.findByTestId('inbox')).toBeTruthy();
+    expect(api.notification).toHaveBeenCalledWith('ntf-node');
+    expect(screen.queryByTestId(`pending-${target}`)).toBeNull();
   });
   it('shows that a reviewed request has closed and keeps other cards collapsed', async () => {
     jest.spyOn(Linking, 'getInitialURL').mockResolvedValue(`onemind://approvals?review=${target}`);

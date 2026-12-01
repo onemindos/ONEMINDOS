@@ -1,19 +1,21 @@
 // SPDX-License-Identifier: Apache-2.0
 import { NavigationContainer } from '@react-navigation/native';
-import { createNativeStackNavigator } from '@react-navigation/native-stack';
+import { createNativeStackNavigator, type NativeStackScreenProps } from '@react-navigation/native-stack';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react-native';
 import type { ReactNode } from 'react';
 import { Text } from 'react-native';
 import { Features, OP } from '../api/client';
 import { makeAlerts } from '../api/fixtures';
 import { HubDataProvider } from '../data';
+import type { RootParams } from '../nav';
 import { SessionProvider, useSession, type SessionDeps } from '../session';
 import type { Connection } from '../storage';
 import { v0Api } from '../test/fakes';
 import { mockApi, mockConnection } from '../test/mockHub';
 import { InboxScreen } from './InboxScreen';
 
-const Stack = createNativeStackNavigator();
+type TestStack = Pick<RootParams, 'Inbox' | 'Tabs'>;
+const Stack = createNativeStackNavigator<TestStack>();
 
 function deps(c: Connection, makeApi?: SessionDeps['makeApi']): SessionDeps {
   return { load: async () => c, save: async () => undefined, clear: async () => undefined, ...(makeApi ? { makeApi } : {}) };
@@ -25,8 +27,9 @@ function Gate({ children }: { children: ReactNode }) {
   return s && s.features.source !== 'unknown' ? children : null;
 }
 
-function Approvals() {
-  return <Text testID="approvals-tab">approvals</Text>;
+function Approvals({ route }: NativeStackScreenProps<TestStack, 'Tabs'>) {
+  const target = route.params;
+  return <Text testID="approvals-tab">{target?.screen === 'Approvals' ? target.params?.id : undefined}</Text>;
 }
 
 async function renderInbox(d: SessionDeps, gate = true) {
@@ -62,13 +65,13 @@ describe('Inbox screen', () => {
   it('a fix is filed as a request for the owner to approve, never applied directly', async () => {
     await renderInbox(deps(mockConnection('owner-demo'), mockApi));
     await fireEvent.press(await screen.findByTestId('fix-alrt_demo_02'));
-    expect(await screen.findByText('Asked to fix: catalog.refresh. It waits in Approvals.')).toBeTruthy();
+    expect(await screen.findByText('Asked to fix: catalog.refresh. Review it in Needs you.')).toBeTruthy();
   });
 
-  it('tapping a notification about a request opens Approvals', async () => {
+  it('tapping a notification opens the matching request in Needs you', async () => {
     await renderInbox(deps(mockConnection('owner-demo'), mockApi));
     await fireEvent.press(await screen.findByTestId('ntf-ntf_demo_01'));
-    expect(await screen.findByTestId('approvals-tab')).toBeTruthy();
+    expect(await screen.findByTestId('approvals-tab')).toHaveTextContent('act-0001');
   });
 
   it('an adult sees only their own inbox and no fix button', async () => {

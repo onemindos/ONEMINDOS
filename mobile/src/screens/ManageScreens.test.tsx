@@ -66,7 +66,7 @@ describe('Backups screen', () => {
     const requestBackupRun = jest.fn(async () => filed);
     await mount(<BackupsScreen />, { ...base, requestBackupRun, actions: async () => [filed] });
     await fireEvent.press(await screen.findByTestId('backup-run'));
-    expect(await screen.findByText(/No backup has started: it waits in Approvals/)).toBeTruthy();
+    expect(await screen.findByText(/No backup has started: it waits in Needs you/)).toBeTruthy();
     expect(screen.getAllByText('awaiting approval').length).toBeGreaterThan(0);
     expect(requestBackupRun).toHaveBeenCalledWith(expect.objectContaining({ idempotencyKey: expect.any(String) }));
   });
