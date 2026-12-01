@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import hashlib
 import json
 import logging
 import threading
@@ -39,6 +40,7 @@ from sqlalchemy.orm import Session
 from ..audit import AUDIT_SUBJECT
 from ..auth import Principal
 from ..builtins import AppPrincipal
+from ..events import URGENT_SEVERITIES
 from ..ledger import iso, utc
 from ..sections import config_section
 from . import catalogue, routing, topics
@@ -55,6 +57,8 @@ log = logging.getLogger("onemind.notify")
 BACKOFF_S = (30, 120, 600, 3600, 6 * 3600)
 FAILING_ALERT_AFTER_S = 3600
 FLAP_WINDOW_S = 600
+NOISE_COUNT = 5
+DEFAULT_REMINDER_S = 1800
 OUTAGE_GROUP_WINDOW = timedelta(seconds=30)
 NODE_EVENT_SUBJECT = "onemind.node.*.event.>"
 ALERT_SUBJECT_PREFIX = "onemind.alert."
@@ -68,7 +72,7 @@ class NotifySettings:
     worker: bool = True                 # ONEMIND_NOTIFY_WORKER: run the delivery worker thread
     poll_s: float = 2.0                 # ONEMIND_NOTIFY_POLL_S
     dir: Path | None = None             # ONEMIND_NOTIFY_DIR: keys (default: <audit dir>/notify)
-    renotify_s: int = 1800              # ONEMIND_NOTIFY_RENOTIFY_S: one re-notify per alert per 30 min
+    renotify_s: int = DEFAULT_REMINDER_S  # ONEMIND_NOTIFY_RENOTIFY_S: one re-notify per alert per 30 min
     channel_per_hour: int = 30          # ONEMIND_NOTIFY_CHANNEL_PER_HOUR: then one summary
     send_per_min: int = 10              # ONEMIND_NOTIFY_SEND_PER_MIN: POST /v1/notifications/send
     http_timeout_s: float = 10.0        # ONEMIND_NOTIFY_HTTP_TIMEOUT_S (also SMTP)
@@ -79,6 +83,10 @@ class NotifySettings:
             raise ValueError("ONEMIND_NOTIFY_* intervals and limits must be positive")
         if not self.vapid_subject.startswith(("https://", "mailto:")):
             raise ValueError("ONEMIND_NOTIFY_VAPID_SUBJECT must be an https: or mailto: URI")
+
+
+class AlertNotificationSuperseded(Exception):
+    """Roll back a queued repeat if another worker or an acknowledgement won the race."""
 
 
 class NotifyService:
@@ -171,6 +179,8 @@ class NotifyService:
         if spec is None:
             return
         data = dict(envelope.get("data") or {})
+        if envelope.get("severity") in ("notice", "emergency"):
+            data.setdefault("severity", envelope["severity"])
         if spec.type == "legacy.claim.reminder" and data.get("notice") == "last_day":
             return  # Recovery commits the final reminder with the claim's notice marker.
         enrich = self.gw.notify_enrichers.get(str(envelope.get("type", "")).split(".", 1)[0])
@@ -182,7 +192,8 @@ class NotifyService:
         # Recovery's outbox supplies a stable ID across retries. Other event keys can describe a
         # recurring condition rather than a single delivery.
         delivery_id = envelope.get("dedupe_key") if spec.type.startswith("recovery.request.") else None
-        self.ingest(spec, data, source=envelope.get("source_id") or "gateway", delivery_id=delivery_id)
+        self.ingest(spec, data, source=envelope.get("source_id") or "gateway", delivery_id=delivery_id,
+                    occurrence_id=envelope.get("id"))
 
     def on_audit_line(self, line: bytes) -> None:
         try:
@@ -212,10 +223,12 @@ class NotifyService:
             return False
         data = {k: v for k, v in (env.get("data") or {}).items()
                 if not k.startswith("_") and k not in catalogue.NODE_RESERVED_FIELDS}
+        if data.get("severity") == "emergency":
+            data.pop("severity")  # the local gateway alone can offer Omni
         data["node_id"] = node_id
         node = self.gw.registry.get(node_id)
         data.setdefault("hostname", (node or {}).get("hostname") or node_id)
-        self.ingest(spec, data, source=f"node:{node_id}")
+        self.ingest(spec, data, source=f"node:{node_id}", occurrence_id=env.get("id"))
         return True
 
     # ---- people -------------------------------------------------------------------------
@@ -250,14 +263,18 @@ class NotifyService:
         return list(dict.fromkeys(ids))
 
     # ---- ingest -------------------------------------------------------------------------
-    def ingest(self, spec: Spec, data: dict, source: str = "gateway", *, delivery_id: str | None = None) -> None:
+    def ingest(self, spec: Spec, data: dict, source: str = "gateway", *, delivery_id: str | None = None,
+               occurrence_id: str | None = None) -> None:
         with self._lock:
             for tpl in spec.resolves:
                 key = catalogue.render(tpl, data)
                 if "?" not in key:
                     self.resolve_key(key)
             if spec.kind == "open":
-                self._open(spec, data, source)
+                event_key = None
+                if isinstance(occurrence_id, str) and occurrence_id:
+                    event_key = hashlib.sha256(f"{source}\0{occurrence_id}".encode()).hexdigest()
+                self._open(spec, data, source, event_key)
             elif spec.kind in ("notify", "inbox"):
                 self._notify(spec, data, source, delivery_id=delivery_id)
 
@@ -296,7 +313,20 @@ class NotifyService:
         link = catalogue.render(spec.link, data)
         return None if "?" in link else link
 
-    def _open(self, spec: Spec, data: dict, source: str) -> None:
+    @staticmethod
+    def _record_occurrence(row: AlertRow, now: datetime, event_key: str | None) -> bool:
+        recent = json.loads(row.occurrence_window_json or "[]")
+        if event_key is not None and any(key == event_key for _, key in recent):
+            return False
+        stamp = now.timestamp()
+        window = [(at, key) for at, key in recent if stamp - FLAP_WINDOW_S <= at <= stamp]
+        window.append((stamp, event_key))
+        row.occurrences += 1
+        row.noisy = row.noisy or len(window) >= NOISE_COUNT
+        row.occurrence_window_json = json.dumps(window[-NOISE_COUNT:])
+        return True
+
+    def _open(self, spec: Spec, data: dict, source: str, event_key: str | None) -> None:
         key = catalogue.render(spec.dedupe or "", data)
         if not key or "?" in key:
             log.warning("event %s lacks the ids for its dedupe key; ignored", spec.type)
@@ -307,29 +337,36 @@ class NotifyService:
         body = catalogue.render(spec.body, data)[:MAX_BODY]
         row = self.repo.open_alert(key)
         if row is not None:
+            if not self._record_occurrence(row, now, event_key):
+                return
             escalated = RANK[severity] > RANK[row.severity]
-            row.occurrences += 1
             row.updated_at = now
             row.title, row.body = title, body
             if escalated:
                 row.severity = severity
+                if severity in URGENT_SEVERITIES:
+                    row.state, row.acked_by, row.acked_at = "open", None, None
+                    row.escalation_owner_id, row.escalation_reminded = None, False
             self.repo.save_alert(row)
             self._alert_event("updated", row)
-            if escalated or self._renotify_due(row, now):
-                self._notify_alert(row, spec, data, now)
+            if escalated or (row.severity not in URGENT_SEVERITIES and self._renotify_due(row, now)):
+                self._notify_alert(row, data, now)
             return
         prev = self.repo.last_resolved(key)
         if prev is not None and prev.resolved_at is not None and (now - utc(prev.resolved_at)).total_seconds() < FLAP_WINDOW_S:
+            if not self._record_occurrence(prev, now, event_key):
+                return
             prev.state, prev.open_key, prev.resolved_at = "open", key, None
-            prev.flapping, prev.occurrences, prev.updated_at = True, prev.occurrences + 1, now
+            prev.flapping, prev.updated_at = True, now
             prev.acked_by = prev.acked_at = None
             escalated = RANK[severity] > RANK[prev.severity]
             prev.severity = severity if escalated else prev.severity
             prev.title, prev.body = title, body
+            prev.escalation_owner_id, prev.escalation_reminded = None, False
             self.repo.save_alert(prev)
             self._alert_event("updated", prev)
-            if escalated or self._renotify_due(prev, now):
-                self._notify_alert(prev, spec, data, now)
+            if escalated or prev.severity in URGENT_SEVERITIES or self._renotify_due(prev, now):
+                self._notify_alert(prev, data, now)
             return
         fix = spec.fix(data) if spec.fix else None
         row = AlertRow(
@@ -340,18 +377,42 @@ class NotifyService:
             link=self._link(spec, data), topic=catalogue.topic_for(spec, data),
             auto_resolve=spec.auto_resolve, notify_resolve=spec.notify_resolve, occurrences=1,
             flapping=False, opened_at=now, updated_at=now,
+            occurrence_window_json=json.dumps([(now.timestamp(), event_key)]),
         )
         if self.repo.insert_alert(row) is None:  # lost a race with another writer: update theirs
-            self._open(spec, data, source)
+            self._open(spec, data, source, event_key)
             return
         self._alert_event("opened", row)
-        self._notify_alert(row, spec, data, now)
+        self._notify_alert(row, data, now)
 
     def _renotify_due(self, row: AlertRow, now: datetime) -> bool:
         return row.last_notified_at is None or (now - utc(row.last_notified_at)).total_seconds() >= self.cfg.renotify_s
 
-    def _notify_alert(self, row: AlertRow, spec: Spec | None, data: dict, now: datetime) -> None:
+    def _notify_alert(self, row: AlertRow, data: dict, now: datetime) -> None:
         audience = json.loads(row.audience_json or "{}")
+        people = self._recipients(audience)
+        urgent = row.severity in URGENT_SEVERITIES
+        owner, reminded = row.escalation_owner_id, row.escalation_reminded
+        if urgent and "owner" in audience.get("roles", []):
+            # Once the household exists, page its active owners rather than the installation credential.
+            owners = sorted({pid for source in self.gw.people_sources for pid, role in source().items() if role == "owner"})
+            if not owners:
+                owners = sorted(pid for pid, role in self.people().items() if role == "owner")
+            if owners:
+                if owner not in owners:
+                    owner, reminded = owners[0], False
+                elif reminded:
+                    owner, reminded = owners[(owners.index(owner) + 1) % len(owners)], False
+                else:
+                    reminded = True
+                people = [owner]
+        if urgent and not people:
+            return
+
+        def record(session: Session) -> None:
+            if not self.repo.record_urgent_notification(session, row, now, owner_id=owner, reminded=reminded):
+                raise AlertNotificationSuperseded
+
         group_key = None
         if row.type == "node.offline":
             group_key = row.dedupe_key
@@ -360,14 +421,29 @@ class NotifyService:
             if isinstance(node_id, str) and node_id:
                 group_key = f"node:{node_id}:offline"
         delay = OUTAGE_GROUP_WINDOW if group_key and row.type == "app.unhealthy" else timedelta()
-        self._fanout(
-            self._recipients(audience), severity=row.severity, topic=row.topic, title=row.title,
-            body=row.body, link=row.link, source=row.source_id, action_id=data.get("action_id"),
-            alert_id=row.id, inapp_only=row.type in catalogue.INAPP_ONLY_ALERTS, group_key=group_key,
-            delivery_delay=delay, **self._chip(row.type, row.source_id),
-        )
+        try:
+            self._fanout(
+                people, severity=row.severity, topic=row.topic, title=row.title,
+                body=row.body, link=row.link, source=row.source_id, action_id=data.get("action_id"),
+                alert_id=row.id, inapp_only=row.type in catalogue.INAPP_ONLY_ALERTS, group_key=group_key,
+                delivery_delay=delay, record=record if urgent else None, **self._chip(row.type, row.source_id),
+            )
+        except AlertNotificationSuperseded:
+            return
         row.last_notified_at, row.last_notified_severity = now, row.severity
-        self.repo.save_alert(row)
+        if urgent:
+            previous = row.escalation_owner_id
+            row.escalation_owner_id, row.escalation_reminded = owner, reminded
+            if previous != owner:
+                self._alert_event("updated", row)
+        else:
+            self.repo.save_alert(row)
+
+    def _repeat_urgent_alerts(self, now: datetime) -> None:
+        cutoff = now - timedelta(seconds=self.cfg.renotify_s or DEFAULT_REMINDER_S)
+        with self._lock:
+            for row in self.repo.due_urgent_alerts(cutoff):
+                self._notify_alert(row, json.loads(row.subject_json or "{}"), now)
 
     def resolve_key(self, key: str, by: str | None = None) -> AlertRow | None:
         with self._lock:
@@ -390,6 +466,8 @@ class NotifyService:
     def _alert_event(self, what: str, row: AlertRow, by: str | None = None) -> None:
         """Record every committed transition for ordered SSE replay, then publish the alert."""
         payload = {"alert_id": row.id, "type": row.type, "state": row.state, "by": by}
+        if row.escalation_owner_id is not None:
+            payload["escalation_owner_id"] = row.escalation_owner_id
         self.gw.events.publish_event("alert", what, payload, severity=row.severity,
                                      dedupe_key=row.dedupe_key, resource={"kind": "alert", "id": row.id})
         # Contract §12.9: the alert record on onemind.alert.<source>.<kind> (best effort).
@@ -414,10 +492,19 @@ class NotifyService:
         doc, _ = self.preferences(person_id)
         return routing.silenced(doc, self.clock()) or routing.muted(doc, topic, target)
 
-    def _drop_muted(self, delivery: DeliveryRow, notification: NotificationRow | None) -> bool:
-        if notification is None or not self.muted(delivery.person_id, notification.topic, delivery.target_id):
+    def _drop_suppressed(self, delivery: DeliveryRow, notification: NotificationRow | None) -> bool:
+        if notification is None:
             return False
-        delivery.state, delivery.next_attempt_at, delivery.last_error = "dropped", None, "delivery suppressed by preferences"
+        reason = None
+        if notification.alert_id and notification.severity in URGENT_SEVERITIES:
+            alert = self.repo.get_alert(notification.alert_id)
+            if alert is None or alert.state != "open":
+                reason = "alert already answered"
+        if reason is None and self.muted(delivery.person_id, notification.topic, delivery.target_id):
+            reason = "delivery suppressed by preferences"
+        if reason is None:
+            return False
+        delivery.state, delivery.next_attempt_at, delivery.last_error = "dropped", None, reason
         self.repo.save_delivery(delivery)
         return True
 
@@ -452,6 +539,8 @@ class NotifyService:
                     cfg = limits.get(target, {})
                     if RANK[severity] < RANK.get(cfg.get("min_severity", "info"), 0):
                         continue                       # below this channel's level: never
+                    if alert_id and severity in URGENT_SEVERITIES and self.repo.pending_alert_delivery(alert_id, severity, target):
+                        continue  # keep the original retry or hold in place
                     d = DeliveryRow(id=new_id("dlv"), notification_id=nid, person_id=pid, target_id=target,
                                     state="queued", attempts=0, next_attempt_at=now + delivery_delay, created_at=now)
                     window_start = now - timedelta(hours=1)
@@ -489,10 +578,11 @@ class NotifyService:
         """One worker pass: release held items as summaries, send what is due. Returns sends tried."""
         with self._pump_lock:
             now = self.clock()
+            self._repeat_urgent_alerts(now)
             groups: dict[str, list[DeliveryRow]] = defaultdict(list)
             for d in self.repo.released_held(now):
                 n = self.repo.get_notification(d.notification_id)
-                if self._drop_muted(d, n):
+                if self._drop_suppressed(d, n):
                     continue
                 if n is None or not self._fold_outage(d, n, now):
                     groups[d.target_id].append(d)
@@ -513,7 +603,7 @@ class NotifyService:
             tried = 0
             for d in self.repo.due_deliveries(now):
                 n = self.repo.get_notification(d.notification_id)
-                if self._drop_muted(d, n):
+                if self._drop_suppressed(d, n):
                     continue
                 if n is not None and self._fold_outage(d, n, now):
                     continue

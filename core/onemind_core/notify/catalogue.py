@@ -10,8 +10,7 @@ NATS, or an action-ledger audit line mapped by `from_audit`) is looked up here b
 - `notify`:  a one-off inbox item (and may also resolve alerts);
 - `inbox`:   a one-off inbox item that is never pushed to a channel (in-app only).
 
-Types not listed are ignored. Severity is the contract's three levels: info, warning, critical
-(docs/architecture/NOTIFICATIONS.md §3 "error" maps to warning; DECISIONS-NEEDED §5 N-3).
+Types not listed are ignored. The gateway orders its five alert levels from info to emergency.
 Topics are the fixed tree of contract §12.14.
 """
 
@@ -21,8 +20,10 @@ import string
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
-SEVERITIES = ("info", "warning", "critical")
-RANK = {s: i for i, s in enumerate(SEVERITIES)}
+if __package__:  # Runtime imports only. `make lint` also runs this file with the standard library alone.
+    from ..events import SEVERITIES
+
+    RANK = {s: i for i, s in enumerate(SEVERITIES)}
 TOPICS = ("approvals", "backups", "updates", "nodes", "apps", "storage", "security", "automation")
 
 # Audiences: who receives it (resolved to people by role; contract §12.14 / N-R9).
@@ -200,7 +201,7 @@ _SPECS = [
          learn_more="https://github.com/onemindos/ONEMINDOS/blob/release/next/sdk/contracts/connectors.md#the-intake-post-v1bridgesidevents-610"),
     Spec("bridge.resumed", "resolve", "apps", resolves=("bridge:{app_id}:paused",)),
     # ---- OS updates ----------------------------------------------------------------------
-    Spec("update.available", "open", "updates", "info", "Update {version} available for {hostname}",
+    Spec("update.available", "open", "updates", "notice", "Update {version} available for {hostname}",
          "", dedupe="os:{node_id}:available", link="/updates",
          fix=_fix("os.update.apply", "node_id", "version"), learn_more=f"{_DOCS}/leap/core/UPDATES.md"),
     Spec("update.applied", "notify", "updates", "info", "{hostname} updated to {version}", "",

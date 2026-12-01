@@ -11,10 +11,11 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 
+from ..events import SEVERITIES
+
 CONTENT_TYPE = "text/plain; version=0.0.4; charset=utf-8"
 APP_STATES = ("healthy", "unhealthy", "starting", "stopped", "unknown")
 NODE_STATUSES = ("online", "stale", "offline")
-SEVERITIES = ("info", "warning", "critical")
 _MB, _GB = 1024 * 1024, 1e9
 
 

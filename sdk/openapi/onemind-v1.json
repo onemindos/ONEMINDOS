@@ -1251,6 +1251,199 @@
         "title": "AiSchedule",
         "type": "object"
       },
+      "AlertView": {
+        "properties": {
+          "acked_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Acked At"
+          },
+          "acked_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Acked By"
+          },
+          "body": {
+            "title": "Body",
+            "type": "string"
+          },
+          "dedupe_key": {
+            "title": "Dedupe Key",
+            "type": "string"
+          },
+          "escalation_owner_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Escalation Owner Id"
+          },
+          "fix": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fix"
+          },
+          "flapping": {
+            "title": "Flapping",
+            "type": "boolean"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "learn_more_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Learn More Url"
+          },
+          "link": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Link"
+          },
+          "noisy": {
+            "title": "Noisy",
+            "type": "boolean"
+          },
+          "occurrences": {
+            "title": "Occurrences",
+            "type": "integer"
+          },
+          "omni_offer": {
+            "description": "An owner can open Omni confirmation. The alert does not activate a mode.",
+            "title": "Omni Offer",
+            "type": "boolean"
+          },
+          "opened_at": {
+            "title": "Opened At",
+            "type": "string"
+          },
+          "resolved_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resolved At"
+          },
+          "schema": {
+            "const": "onemind.alert/v1",
+            "title": "Schema",
+            "type": "string"
+          },
+          "severity": {
+            "enum": [
+              "info",
+              "notice",
+              "warning",
+              "critical",
+              "emergency"
+            ],
+            "title": "Severity",
+            "type": "string"
+          },
+          "source_id": {
+            "title": "Source Id",
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "open",
+              "acknowledged",
+              "resolved"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "subject": {
+            "additionalProperties": true,
+            "title": "Subject",
+            "type": "object"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "topic": {
+            "title": "Topic",
+            "type": "string"
+          },
+          "type": {
+            "title": "Type",
+            "type": "string"
+          },
+          "updated_at": {
+            "title": "Updated At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "schema",
+          "id",
+          "type",
+          "severity",
+          "title",
+          "body",
+          "subject",
+          "source_id",
+          "state",
+          "dedupe_key",
+          "opened_at",
+          "updated_at",
+          "resolved_at",
+          "occurrences",
+          "flapping",
+          "noisy",
+          "fix",
+          "learn_more_url",
+          "topic",
+          "link",
+          "acked_by",
+          "acked_at",
+          "escalation_owner_id",
+          "omni_offer"
+        ],
+        "title": "AlertView",
+        "type": "object"
+      },
       "Allow": {
         "additionalProperties": false,
         "properties": {
@@ -13257,8 +13450,18 @@
             "title": "Critical",
             "type": "integer"
           },
+          "emergency": {
+            "default": 0,
+            "title": "Emergency",
+            "type": "integer"
+          },
           "info": {
             "title": "Info",
+            "type": "integer"
+          },
+          "notice": {
+            "default": 0,
+            "title": "Notice",
             "type": "integer"
           },
           "warning": {
@@ -25515,13 +25718,58 @@
               "description": "open (open + acknowledged), acknowledged, resolved; comma = OR",
               "title": "State"
             }
+          },
+          {
+            "in": "query",
+            "name": "severity",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "info",
+                    "notice",
+                    "warning",
+                    "critical",
+                    "emergency"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Severity"
+            }
+          },
+          {
+            "in": "query",
+            "name": "noisy",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Noisy"
+            }
           }
         ],
         "responses": {
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/AlertView"
+                  },
+                  "title": "Response Alerts.List",
+                  "type": "array"
+                }
               }
             },
             "description": "Successful Response"
@@ -25571,7 +25819,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/AlertView"
+                }
               }
             },
             "description": "Successful Response"
@@ -25631,7 +25881,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/AlertView"
+                }
               }
             },
             "description": "Successful Response"
@@ -25818,7 +26070,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/AlertView"
+                }
               }
             },
             "description": "Successful Response"
