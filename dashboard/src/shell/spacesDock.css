@@ -1,0 +1,32 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+.dsk-dock-spaces {
+  border-radius: var(--om-radius-lg);
+  background: var(--dsk-glass-strong);
+}
+.dsk-dock-spaces .dsk-dock-label {
+  position: static;
+  width: auto;
+  height: auto;
+  clip: auto;
+}
+.dsk-dock-spaces .dsk-tile-mark { background: white; }
+.dsk-dock-spaces [data-screen] { color: white; background: var(--spaces-tile, var(--om-color-surface-raised)); }
+.dsk-dock-spaces [data-screen='home'] { --spaces-tile: #2f6f76; }
+.dsk-dock-spaces [data-screen='map'] { --spaces-tile: #387a46; }
+.dsk-dock-spaces [data-screen='approvals'] { --spaces-tile: #1e6870; }
+.dsk-dock-spaces [data-screen='files'] { --spaces-tile: #3b7dd8; }
+.dsk-dock-spaces [data-screen='market'] { --spaces-tile: #ad5825; }
+.dsk-dock-spaces [data-screen='backups'] { --spaces-tile: #5b6470; }
+.dsk-dock-spaces [data-screen='machines'] { --spaces-tile: #3a4446; }
+.dsk-dock-spaces [data-screen='fabric'] { --spaces-tile: #0d1424; }
+.dsk-dock-spaces [data-screen='trash'] { --spaces-tile: #626e6a; }
+.dsk-dock-spaces [data-open]:not([aria-current]) .dsk-dock-label::after {
+  content: '';
+  position: absolute;
+  inset: auto auto 1px 50%;
+  translate: -50%;
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: var(--om-color-text-muted);
+}

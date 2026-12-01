@@ -26,6 +26,8 @@ import type { LauncherMachine } from './launcher';
 import { dockOrder, dockSplit } from './dock';
 import { orderDock } from './dockOrder';
 import { DockApps } from './DockApps';
+import { SpacesDock, SPACES_DOCK_ORDER } from './SpacesDock';
+import { useSpacesPreview } from './spacesPreview';
 import { RunBar, type WaitingRequest } from './RunBar';
 import { FleetCountsView, NeedsYouChip, type FleetCounts } from './StatusStrip';
 import { overlayOpen } from './overlay';
@@ -33,6 +35,7 @@ import { Badge, ScreenTile } from './tiles';
 export { dockSplit } from './dock';
 import { formatDate } from '../i18n';
 import './desktop.css';
+import './spacesDock.css';
 import { trackBarHeight } from './trackBarHeight';
 
 export interface DockApp {
@@ -64,6 +67,7 @@ export interface DesktopShellProps {
   fleet?: FleetCounts;
   /** Requests awaiting a decision, for the needs-you chip; undefined until GET /v1/actions answers. */
   waiting?: number;
+  canUseTrash?: boolean;
   /** Machines for the launcher (empty when this person cannot see Nodes). */
   machines?: LauncherMachine[];
   /** The palette's commands, for the launcher's command lines and the run bar. */
@@ -206,14 +210,15 @@ export function DesktopShell(props: DesktopShellProps) {
   const rootRef = useRef<HTMLDivElement>(null);
   const barRef = useRef<HTMLElement>(null);
   const [launchpad, setLaunchpad] = useState(false);
+  const { enabled: spacesPreview } = useSpacesPreview();
   const dockPreference = useOptionalCustomize()?.prefs.dockOrder;
-  const { dock, more } = useMemo(() => dockSplit(nav, orderDock(dockOrder(), dockPreference)), [nav, dockPreference]);
+  const { dock, more } = useMemo(() => dockSplit(nav, spacesPreview ? SPACES_DOCK_ORDER : orderDock(dockOrder(), dockPreference)), [nav, dockPreference, spacesPreview]);
   const openExtras = onWorkspace(wm.windows, wm.workspace).filter(w => !dock.some(item => item.id === w.id)).map(w => {
     const screen = routeFor(w.path)!.screen;
     return { id: w.id, label: screen.title, icon: screen.icon, href: w.path } as NavItem;
   });
   const moreBadge = more.reduce((s, n) => s + (n.badge ?? 0), 0);
-  const runBarOn = runBar && !!onRunCommand;
+  const runBarOn = !spacesPreview && runBar && !!onRunCommand;
   const runRef = useRef<HTMLInputElement>(null);
 
   // The window starts under the menu bar, which can wrap on phones: track its height.
@@ -309,7 +314,19 @@ export function DesktopShell(props: DesktopShellProps) {
           onMinimise={() => wm.dismiss(item.id, true)} onClose={() => closeWindow(item.id)} />)}
       </div>
 
-      <nav className="dsk-dock" aria-label="Main">
+      {spacesPreview ? <SpacesDock
+        current={location.pathname === '/files/trash' ? 'trash' : current}
+        waiting={waiting}
+        canUseTrash={props.canUseTrash ?? false}
+        dock={dock.map(item => {
+          const win = wm.windows.find(w => w.id === item.id && w.ws === wm.workspace);
+          return { ...item, open: !!win, href: win?.minimised ? win.path : item.href };
+        })}
+        running={openExtras.map(item => {
+          const app = apps.find(entry => entry.href === item.href);
+          return { ...item, label: app?.name ?? item.label, open: true, app };
+        })}
+      /> : <nav className="dsk-dock" aria-label="Main">
         <button type="button" className="dsk-dock-item dsk-dock-launcher" aria-haspopup="dialog" aria-expanded={launchpad} onClick={() => setLaunchpad(true)} title="OneMind launcher: every screen, app and command (Ctrl /)">
           <span className="dsk-tile dsk-tile-mark" aria-hidden="true">
             <BrandMark size={30} />
@@ -342,7 +359,7 @@ export function DesktopShell(props: DesktopShellProps) {
             <RunBar ref={runRef} commands={commands} waiting={waitingRequests} onRun={onRunCommand!} onOpen={(href) => onOpen?.(href)} />
           </>
         )}
-      </nav>
+      </nav>}
 
       {launchpad && <Launchpad nav={nav} apps={apps} machines={machines} commands={commands} onRun={onRunCommand} onClose={() => setLaunchpad(false)} onShortcuts={() => { setLaunchpad(false); setSheet(true); }} />}
       <ShortcutSheet open={sheet} onClose={() => setSheet(false)} />
