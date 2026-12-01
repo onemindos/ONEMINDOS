@@ -2517,6 +2517,42 @@
         "title": "AutoUpdateBody",
         "type": "object"
       },
+      "AvailableRegion": {
+        "additionalProperties": false,
+        "properties": {
+          "bytes": {
+            "exclusiveMinimum": 0.0,
+            "maximum": 9.223372036854776e+18,
+            "title": "Bytes",
+            "type": "integer"
+          },
+          "id": {
+            "maxLength": 64,
+            "pattern": "^[a-z0-9][a-z0-9-]{0,63}$",
+            "title": "Id",
+            "type": "string"
+          },
+          "region": {
+            "maxLength": 160,
+            "minLength": 1,
+            "title": "Region",
+            "type": "string"
+          },
+          "sha256": {
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Sha256",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "region",
+          "bytes",
+          "sha256"
+        ],
+        "title": "AvailableRegion",
+        "type": "object"
+      },
       "BackupDestination": {
         "properties": {
           "action_id": {
@@ -13818,6 +13854,16 @@
       "Packs": {
         "additionalProperties": false,
         "properties": {
+          "available_region": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AvailableRegion"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "free_bytes": {
             "anyOf": [
               {
@@ -43134,7 +43180,28 @@
     },
     "/v1/map/packs": {
       "get": {
+        "description": "List installed packs and optionally preview a region from the signed catalogue.",
         "operationId": "map.packs_list",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "region",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 64,
+                  "pattern": "^[a-z0-9][a-z0-9-]{0,63}$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Region"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -43165,6 +43232,36 @@
               }
             },
             "description": "The principal may not do this (permission_denied)"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "No such resource (not_found)"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "stale_precondition, expired, conflict or policy_refused"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request failed validation (conflict, with the bad fields in message)"
           },
           "503": {
             "content": {

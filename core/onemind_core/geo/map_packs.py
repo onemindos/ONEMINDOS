@@ -54,6 +54,8 @@ class Record(BaseModel):
 
 class AddPack(Record):
     region_id: PackID
+    expected_bytes: PackBytes | None = None
+    expected_sha256: Digest | None = None
 
 
 class RemovePack(Record):
@@ -68,18 +70,21 @@ class InstalledPack(Record):
     installed_at: AwareDatetime
 
 
-class Packs(Record):
-    packs: list[InstalledPack]
-    # None when this box has no map packs volume configured (Offline Maps is not set up): there is
-    # no disk to measure, and an empty list is the truthful answer, not a server fault.
-    free_bytes: int | None = Field(ge=0)
-
-
-class Region(Record):
+class AvailableRegion(Record):
     id: PackID
     region: RegionName
     bytes: PackBytes
     sha256: Digest
+
+
+class Packs(Record):
+    packs: list[InstalledPack]
+    # None when this box has no volume configured: there is no disk to measure.
+    free_bytes: int | None = Field(ge=0)
+    available_region: AvailableRegion | None = None
+
+
+class Region(AvailableRegion):
     url: str = Field(max_length=4096)
 
     @field_validator("url")
@@ -139,14 +144,15 @@ class MapPacks:
     def __init__(self, gateway: Gateway, settings: MapSettings):
         self.gateway, self.settings = gateway, settings
         self._mutations = threading.Lock()
-        for kind, params, request_check, approve_check, run in (
-            ("map.pack.add", AddPack, self._request_add, self._check_add, self._add),
-            ("map.pack.remove", RemovePack, self._request_remove, self._check_remove, self._remove),
-        ):
-            gateway.actions.register_type(kind, FeatureAction(
-                "write", run, frozenset({"person", "agent"}), check=approve_check,
-                params_model=params, check_request=request_check, background=True,
-            ))
+        requesters = frozenset({"person", "agent"})
+        gateway.actions.register_type("map.pack.add", FeatureAction(
+            "write", self._add, requesters, check=self._check_add, params_model=AddPack,
+            plan_for=self._render_add, background=True,
+        ))
+        gateway.actions.register_type("map.pack.remove", FeatureAction(
+            "write", self._remove, requesters, check=self._check_remove, params_model=RemovePack,
+            check_request=self._request_remove, background=True,
+        ))
 
     def _root(self) -> Path:
         path = self.settings.packs_dir
@@ -202,17 +208,18 @@ class MapPacks:
             return None
         return None
 
-    def list(self) -> Packs:
-        if self.settings.packs_dir is None:
+    def list(self, region_id: str | None = None) -> Packs:
+        if self.settings.packs_dir is None and region_id is None:
             return Packs(packs=[], free_bytes=None)
         root = self._root()
+        preview = {"available_region": self._region(region_id)} if region_id is not None else {}
         try:
             packs = [pack for folder in sorted(root.iterdir()) if not folder.name.startswith(".")
                      if (pack := self._installed(folder)) is not None]
         except OSError:
             raise ApiError(503, "unavailable", "The map packs volume could not be read",
                            reason="map_storage_unavailable") from None
-        return Packs(packs=packs, free_bytes=self._usage(root).free)
+        return Packs(packs=packs, free_bytes=self._usage(root).free, **preview)
 
     def _add_plan(self, region_id: str) -> tuple[Path, Region]:
         root = self._root()
@@ -235,15 +242,37 @@ class MapPacks:
             raise ApiError(404, "not_found", "Map pack not found")
         return root, installed
 
-    def _request_add(self, params: dict, _: Principal) -> None:
-        self._add_plan(params["region_id"])
+    @staticmethod
+    def _download_snapshot(region: Region) -> dict:
+        return {
+            **region.model_dump(exclude={"url"}),
+            "source_sha256": hashlib.sha256(region.url.encode()).hexdigest(),
+        }
+
+    def _render_add(self, params: dict) -> dict:
+        _, region = self._add_plan(params["region_id"])
+        if (params.get("expected_bytes", region.bytes) != region.bytes
+                or params.get("expected_sha256", region.sha256) != region.sha256):
+            raise ApiError(409, "stale_precondition", "The map region changed. Check its download size again.",
+                           reason="map_region_changed")
+        return {
+            "summary": f"Download {region.region} ({region.bytes:,} bytes) for offline use.",
+            "download": self._download_snapshot(region),
+        }
+
+    def _approved_add_plan(self, action: Action) -> tuple[Path, Region]:
+        root, region = self._add_plan(action.params["region_id"])
+        if (action.plan or {}).get("download") != self._download_snapshot(region):
+            raise ApiError(409, "stale_precondition", "The map download plan changed. Request it again.",
+                           reason="map_region_changed")
+        return root, region
 
     def _request_remove(self, params: dict, _: Principal) -> None:
         self._remove_plan(params["pack_id"])
 
     def _check_add(self, action: Action) -> str | None:
         try:
-            self._add_plan(action.params["region_id"])
+            self._approved_add_plan(action)
         except ApiError as exc:
             return str(exc)
         return None
@@ -256,9 +285,11 @@ class MapPacks:
         return None
 
     @staticmethod
-    def _download(region: Region, output: Path) -> None:
+    def _download(region: Region, output: Path, report: Callable[[str, int], None]) -> None:
         seen = 0
+        pct = 0
         digest = hashlib.sha256()
+        report("Downloading map region", pct)
         with _open_download(region) as response, output.open("xb") as archive:
             while chunk := response.read(CHUNK_BYTES):
                 seen += len(chunk)
@@ -266,6 +297,10 @@ class MapPacks:
                     raise ValueError("map pack exceeds its signed size")
                 digest.update(chunk)
                 archive.write(chunk)
+                next_pct = min(99, seen * 100 // region.bytes)
+                if next_pct > pct:
+                    pct = next_pct
+                    report("Downloading map region", pct)
             if seen != region.bytes or digest.hexdigest() != region.sha256:
                 raise ValueError("map pack failed its signed length or SHA-256 check")
             archive.flush()
@@ -274,13 +309,14 @@ class MapPacks:
     def _add(self, action: Action, finish: Callable[[ExecResult], None]) -> None:
         with self._mutations:
             try:
-                root, region = self._add_plan(action.params["region_id"])
+                root, region = self._approved_add_plan(action)
+                report = self.gateway.actions.progress_reporter(action)
                 pack = InstalledPack(id=region.id, region=region.region, bytes=region.bytes,
                                      sha256=region.sha256, installed_at=self.gateway.clock())
                 with tempfile.TemporaryDirectory(prefix=".map-stage-", dir=root) as stage:
                     staged = Path(stage) / "pack"
                     staged.mkdir()
-                    self._download(region, staged / PACK_FILE)
+                    self._download(region, staged / PACK_FILE, report)
                     (staged / RECORD_FILE).write_text(pack.model_dump_json(), encoding="utf-8")
                     staged.chmod(0o755)
                     for file in (PACK_FILE, RECORD_FILE):
@@ -294,6 +330,7 @@ class MapPacks:
                 return
             self.gateway.events.publish_event("map", "pack_added", {"pack_id": pack.id, "bytes": pack.bytes},
                                               action_id=action.id)
+            report("Map pack installed", 100)
             finish(ExecResult("succeeded", "Map pack installed"))
 
     def _remove(self, action: Action, finish: Callable[[ExecResult], None]) -> None:

@@ -171,8 +171,9 @@ def _area(name: str, title: str, description: str, route: str, scope: str, args:
 
 
 AREA_TOOLS: tuple[ToolSurface, ...] = (
-    _area("map_packs_list", "Offline map packs", "Locally installed map packs and free disk bytes. "
-          "Same data as GET /v1/map/packs.", "GET /v1/map/packs", "nodes:read"),
+    _area("map_packs_list", "Offline map packs", "Installed map packs, free disk bytes, and an optional signed region preview. "
+          "Same data as GET /v1/map/packs.", "GET /v1/map/packs", "nodes:read",
+          {"region": {"type": "string", "maxLength": 64, "description": "Region ID to preview"}}),
     _area("work_tasks_list", "Work tasks", "List visible Work tasks.", "GET /v1/work/tasks", "work:read"),
     _area("work_task_get", "Work task", "Read one visible Work task.",
           "GET /v1/work/projects/{project_id}/tasks/{task_id}", "work:read",

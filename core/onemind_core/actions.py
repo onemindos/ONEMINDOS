@@ -138,10 +138,9 @@ def physical_plan(action_type: str, params: dict, card: dict) -> tuple[dict, str
     return _fingerprinted({"type": action_type, "params": params, "approval": card})
 
 
-def feature_plan(action_type: str, params: dict) -> tuple[dict, str]:
-    """(plan, plan_sha256) of a tainted agent's feature request (AIG-04): type and params, so the
-    owner approves exactly the parameters the card showed."""
-    return _fingerprinted({"type": action_type, "params": params})
+def feature_plan(action_type: str, params: dict, details: dict | None = None) -> tuple[dict, str]:
+    """Fingerprint the feature request's parameters and any details stored with its plan."""
+    return _fingerprinted({**(details or {}), "type": action_type, "params": params})
 
 
 class ActionParams(BaseModel):
@@ -440,6 +439,9 @@ class FeatureAction:
     # derived from the request's params (part of plan_sha256).
     limits_for: Callable[[dict], list[dict]] | None = None
     preview_for: Callable[[dict], dict | None] | None = None
+    # Details to capture once at filing, after request validation. The feature's approval check
+    # can compare them with a current snapshot without changing the submitted idempotency fields.
+    plan_for: Callable[[dict], dict] | None = None
 
 
 FEATURE_OUTCOMES = ("succeeded", "failed", "outcome_unknown")
@@ -1070,9 +1072,12 @@ class ActionService:
                 self._check_physical_approval(principal, a, spec, plan_sha256, extra, standing)
                 facts = {"physical": True, "hold_ms": extra.hold_ms, "approval": "passkey", "plan_sha256": a.plan_sha256}
             if plan_taint(a.plan):
-                fresh = None if spec.physical else feature_plan(a.type, a.params)[1]
+                details = {k: v for k, v in a.plan.items() if k != PLAN_KEY} if spec.plan_for else None
+                fresh = None if spec.physical else feature_plan(a.type, a.params, details)[1]
                 self._check_tainted_approval(a, plan_sha256, standing, fresh)
                 facts = {**(facts or {}), "tainted": True, "plan_sha256": a.plan_sha256}
+            if spec.plan_for and plan_sha256 is not None and plan_sha256 != a.plan_sha256:
+                raise ApiError(409, "stale_precondition", "the approval plan changed; review it again")
             return self._approve_feature(principal, a, spec, standing, facts)
         handler = self.handlers.get(a.type)
         if handler is not None:
@@ -1257,7 +1262,7 @@ class ActionService:
             secrets = self.app_secrets.commit(a, app, prepared, approver) if prepared is not None else []
             ctx = self._exec_context(a, app, ids)
             ctx = dataclasses.replace(ctx, secrets=tuple(secrets))
-            token = lc.set_progress_callback(self._progress_reporter(a))
+            token = lc.set_progress_callback(self.progress_reporter(a))
             try:
                 if self.workload_credential is not None:
                     credential = self.workload_credential(a, app)
@@ -1364,13 +1369,16 @@ class ActionService:
         return lc.ExecContext(params=dict(a.params), settings=settings, credentials=grant, restart=restart,
                               dependency_paths=paths, dependency_sync=sync, placement=sched)
 
-    def _progress_reporter(self, a: Action):
+    def progress_reporter(self, a: Action) -> Callable[[str, int], None]:
+        """Record an action's progress and notify the app lifecycle listeners when applicable."""
         def report(step: str, pct: int) -> None:
             progress = {"step": step[:200], "pct": pct}
             try:
                 self.repo.set_progress(a.id, progress, self.clock())
             except Exception:  # progress is a courtesy: it must never fail the action
                 log.exception("could not record progress")
+            if "app_id" not in a.params:
+                return
             for fn in self.progress_listeners:
                 try:
                     fn(a.id, {"type": a.type, "app_id": a.params["app_id"], **progress})
@@ -1570,6 +1578,8 @@ class ActionService:
         if spec.physical:
             self._refuse_if_locked()
             plan, plan_sha = self._physical_plan(action_type, spec, params, risk)
+        elif spec.plan_for is not None:
+            plan, plan_sha = feature_plan(action_type, params, spec.plan_for(params))
         taint = self.taint.get(principal.id, principal.kind)
         if taint is not None:
             # AIG-04: the same rules as an app action. The app it names must be visible to AI, the
