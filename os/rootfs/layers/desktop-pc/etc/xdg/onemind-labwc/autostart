@@ -1,0 +1,5 @@
+#!/bin/sh
+# SPDX-License-Identifier: Apache-2.0
+/usr/bin/waybar -c /etc/xdg/waybar/onemind.conf -s /etc/xdg/waybar/onemind.css &
+/usr/bin/mako --config /etc/xdg/mako/onemind.conf &
+/usr/lib/onemind/onemind-desktop dashboard &
