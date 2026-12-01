@@ -266,7 +266,7 @@ export function DesktopShell(props: DesktopShellProps) {
           )}
         </div>
         {waiting !== undefined && <NeedsYouChip waiting={waiting} />}
-        {props.weather && <a href="/apps/weather" title={`Local outdoor sensor, ${new Date(props.weather.observed_at).toLocaleString()}`}
+        {props.weather && <a href="onemind://app/weather" title={`Local outdoor sensor, ${new Date(props.weather.observed_at).toLocaleString()}`}
           aria-label={`Weather, ${Math.round(props.weather.temp_c)} degrees Celsius outside`}>
           {Math.round(props.weather.temp_c)} °C
         </a>}
