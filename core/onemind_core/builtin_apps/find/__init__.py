@@ -91,7 +91,7 @@ class Find:
     def session(self, request, p):
         ctx = ctx_of(request)
         if not (ctx and ctx.session and ctx.user and p.is_owner and self.builtins.allows(self.entry, request, p)):
-            raise ApiError(403, "permission_denied", "Find requires your own signed-in owner session")
+            raise self.app.state.identity.deny(p, "open Find", reason="session_required", tell=True)
         return ctx.session
 
     @staticmethod
@@ -128,11 +128,11 @@ class Find:
     def update(self, session, body, p, key):
         id = self.current_id(session)
         if not id:
-            raise ApiError(403, "permission_denied", "use the paired phone to change this device's Find settings")
+            raise self.app.state.identity.deny(p, "change this device’s Find settings", reason="paired_install_required", tell=True)
         now = self.gw.clock()
         with self.records.locked(self.entry):
             if not any(d.id == id and d.current for d in self.devices.devices(session.user_id, session.id)):
-                raise ApiError(403, "permission_denied", "this device is no longer paired")
+                raise self.app.state.identity.deny(p, "change this device’s Find settings", reason="device_unpaired", tell=True)
             state = self.read(id)
             signature = sha256(body.model_dump_json().encode()).hexdigest()
             if state.last_key == key:
