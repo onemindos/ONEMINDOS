@@ -3,6 +3,7 @@
 import hashlib
 
 from fastapi import Depends, FastAPI, Request, Response
+from pydantic import ValidationError
 
 from ..auth import Principal
 from ..context import Gateway
@@ -60,7 +61,12 @@ def register(app: FastAPI, gw: Gateway) -> None:
         current, revision = spaces.get(p.id)
         if match.strip() != etag(current, revision):
             raise stale()
-        saved = spaces.save(p.id, body, gw.clock(), revision)
+        try:
+            document = body.preserve_saved_layouts(current)
+        except ValidationError as error:
+            raise ApiError(422, "conflict", "active_layout_id must reference a saved layout in this Space",
+                           reason="invalid_saved_layout") from error
+        saved = spaces.save(p.id, document, gw.clock(), revision)
         if saved is None:
             raise stale()
         # Names and contents of a person's Spaces do not go into the audit log.

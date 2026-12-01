@@ -95,3 +95,90 @@ def test_one_writer_wins_the_database_revision(client, clock):
             ), ("home", "system")))
             assert sum(outcome is not None for outcome in outcomes) == 1
             assert store.get("space-test-person") == (next(outcome for outcome in outcomes if outcome is not None), revision + 1)
+
+
+def window(path="/market/example-app", **rect):
+    return {"path": path, "rect": {"x": 20, "y": 10, "width": 60, "height": 80, **rect},
+            "minimised": True, "maximised": False}
+
+
+def layout(id="monitor", **changes):
+    return {"id": id, "name": "Monitor", "kind": "panels", "layout": "main-side", "split": .66,
+            "wallpaper": "tide", "slots": [{"tabs": ["map", "files"], "active_tab": 1}],
+            "display_id": "Connector:DP-1", "windows": [window()], **changes}
+
+
+def test_saved_layouts_persist_and_old_clients_preserve_them(client, settings, clock):
+    first = client.get(PATH, headers=ADULT)
+    assert first.json()["spaces"][1]["saved_layouts"] == []
+    assert first.json()["spaces"][1]["active_layout_id"] is None
+    doc = first.json()
+    doc["spaces"][1].update(saved_layouts=[layout(), layout("incident", name="Incident")],
+                            active_layout_id="monitor", display_id="Connector:DP-1")
+    saved = save(client, ADULT, doc, first.headers["etag"])
+    assert saved.status_code == 200, saved.text
+    restored = saved.json()["spaces"][1]
+    assert restored["saved_layouts"] == doc["spaces"][1]["saved_layouts"]
+    assert restored["active_layout_id"] == "monitor"
+
+    # Legacy clients can still rename or reorder the Space without losing its new fields.
+    old = saved.json()
+    old["spaces"][1]["name"] = "Home renamed"
+    for field in ("saved_layouts", "active_layout_id", "display_id"):
+        del old["spaces"][1][field]
+    old["spaces"][1], old["spaces"][2] = old["spaces"][2], old["spaces"][1]
+    legacy_save = save(client, ADULT, old, saved.headers["etag"])
+    assert legacy_save.status_code == 200, legacy_save.text
+
+    with TestClient(create_app(settings, clock=clock)) as restarted:
+        again = restarted.get(PATH, headers=ADULT)
+        assert again.json()["spaces"][2] == {**restored, "name": "Home renamed"}
+        assert restarted.get(PATH, headers=OWNER).json()["spaces"][1]["saved_layouts"] == []
+        change = again.json()
+        home = change["spaces"][2]
+        del home["saved_layouts"]
+        home.update(active_layout_id="incident", display_id=None)
+        selected = save(restarted, ADULT, change, again.headers["etag"])
+        assert selected.status_code == 200, selected.text
+        assert selected.json()["spaces"][2]["active_layout_id"] == "incident"
+        assert selected.json()["spaces"][2]["display_id"] is None
+        change = selected.json()
+        change["spaces"][2]["saved_layouts"] = []
+        del change["spaces"][2]["active_layout_id"]
+        cleared = save(restarted, ADULT, change, selected.headers["etag"])
+        assert cleared.status_code == 200, cleared.text
+        assert cleared.json()["spaces"][2]["saved_layouts"] == []
+        assert cleared.json()["spaces"][2]["active_layout_id"] is None
+
+
+def test_saved_window_paths_must_be_inert_dashboard_paths(client):
+    first = client.get(PATH, headers=OWNER)
+    doc = first.json()
+    for path in ("/", "//example.invalid", "https://example.invalid", "/files\\unsafe", "/files//unsafe",
+                 "/files\n", "/files/..", "/files/%2E%2E", "/files?do=delete", "/files#delete",
+                 "/v1/actions/act-example/approve", "/actions/approve", "/AUTH/revoke"):
+        doc["spaces"][1]["saved_layouts"] = [layout(windows=[window(path)])]
+        denied = save(client, OWNER, doc, first.headers["etag"])
+        assert denied.status_code == 422, (path, denied.text)
+
+
+def test_saved_layout_limits_rectangles_and_references(client):
+    first = client.get(PATH, headers=OWNER)
+    doc = first.json()
+    for saved_layouts in (
+        [layout(), layout()],
+        [layout(f"layout-{n}") for n in range(10)],
+        [layout(layout="one", slots=[{"tabs": ["files"], "active_tab": 0}] * 2)],
+        [layout(windows=[window(), window("/market/example-app/")])],
+        [layout(windows=[window(f"/market/app-{n}") for n in range(9)])],
+        [layout(windows=[window(width=5)])],
+        [layout(windows=[window(y=90)])],
+        [layout(windows=[window(x=-1)])],
+    ):
+        doc["spaces"][1]["saved_layouts"] = saved_layouts
+        assert save(client, OWNER, doc, first.headers["etag"]).status_code == 422
+    doc["spaces"][1].update(saved_layouts=[layout()], active_layout_id="wrong")
+    assert save(client, OWNER, doc, first.headers["etag"]).status_code == 422
+    del doc["spaces"][1]["saved_layouts"]
+    missing = save(client, OWNER, doc, first.headers["etag"])
+    assert missing.status_code == 422 and missing.json()["reason"] == "invalid_saved_layout"

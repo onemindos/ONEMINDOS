@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 """Saved Spaces layouts belong to one person on the hub (D-016)."""
+import re
 from datetime import datetime
 from typing import Annotated, Literal, Self
 
@@ -15,8 +16,11 @@ SCHEMA = FeatureSchema("spaces")
 
 SpaceID = Annotated[str, Field(pattern=r"^[a-z0-9][a-z0-9-]{0,63}$")]
 WallpaperID = Annotated[str, Field(pattern=r"^[a-z][a-z0-9-]{0,63}$")]
+DisplayID = Annotated[str, Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,79}$")]
 Layout = Literal["one", "two", "main-side", "main-two", "grid"]
 CAPACITY: dict[Layout, int] = {"one": 1, "two": 2, "main-side": 2, "main-two": 3, "grid": 4}
+WINDOW_PATH = r"^/[A-Za-z0-9._~-]+(?:/[A-Za-z0-9._~-]+)*/?$"
+RESERVED_PATHS = {"api", "action", "actions", "auth", "healthz", "openapi.json"}
 
 
 class SpaceSlot(BaseModel):
@@ -31,11 +35,10 @@ class SpaceSlot(BaseModel):
         return self
 
 
-class Space(BaseModel):
+class NamedLayout(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True, allow_inf_nan=False)
     id: SpaceID
     name: str = Field(min_length=1, max_length=80)
-    place_id: FrameId | None
     kind: Literal["panels", "desktop"]
     layout: Layout
     split: float = Field(ge=0.25, le=0.78)
@@ -53,6 +56,68 @@ class Space(BaseModel):
     def slots_fit_layout(self) -> Self:
         if len(self.slots) > CAPACITY[self.layout]:
             raise ValueError("the slots must fit the space layout")
+        return self
+
+
+class SpaceWindowRect(BaseModel):
+    """A window rectangle in percentages of the usable desktop stage."""
+    model_config = ConfigDict(extra="forbid", strict=True, allow_inf_nan=False)
+    x: float = Field(ge=0, le=100)
+    y: float = Field(ge=0, le=100)
+    width: float = Field(ge=25, le=100)
+    height: float = Field(ge=20, le=100)
+
+    @model_validator(mode="after")
+    def fits_stage(self) -> Self:
+        # The window manager works in floating-point percentages.
+        if self.x + self.width > 100.000001 or self.y + self.height > 100.000001:
+            raise ValueError("the window must fit the desktop stage")
+        return self
+
+
+class SpaceWindow(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    path: str = Field(max_length=512, pattern=WINDOW_PATH)
+    rect: SpaceWindowRect
+    minimised: bool
+    maximised: bool
+
+    @field_validator("path")
+    @classmethod
+    def dashboard_path(cls, path: str) -> str:
+        # Window restore only opens dashboard screens, never the gateway or an action URL.
+        segments = path.strip("/").split("/")
+        root = segments[0].lower()
+        if any(segment in {".", ".."} for segment in segments) or root in RESERVED_PATHS or re.fullmatch(r"v[0-9]+", root):
+            raise ValueError("use a dashboard path without dot segments, API or action routes")
+        return path
+
+
+class SavedSpaceLayout(NamedLayout):
+    display_id: DisplayID | None
+    windows: list[SpaceWindow] = Field(max_length=8)
+
+    @model_validator(mode="after")
+    def unique_windows(self) -> Self:
+        if len({window.path.rstrip("/") for window in self.windows}) != len(self.windows):
+            raise ValueError("saved window paths must be unique")
+        return self
+
+
+class Space(NamedLayout):
+    place_id: FrameId | None
+    saved_layouts: list[SavedSpaceLayout] = Field(default_factory=list, max_length=9)
+    active_layout_id: SpaceID | None = None
+    display_id: DisplayID | None = None
+
+    @model_validator(mode="after")
+    def saved_layout_references(self) -> Self:
+        ids = {layout.id for layout in self.saved_layouts}
+        if len(ids) != len(self.saved_layouts):
+            raise ValueError("saved layout ids must be unique within a Space")
+        # If the list was omitted, the router resolves it from the stored revision first.
+        if "saved_layouts" in self.model_fields_set and self.active_layout_id is not None and self.active_layout_id not in ids:
+            raise ValueError("active_layout_id must reference a saved layout in this Space")
         return self
 
 
@@ -74,6 +139,23 @@ class SpacesDocument(BaseModel):
         if self.active_space_id not in ids:
             raise ValueError("active_space_id must reference an existing space")
         return self
+
+    def preserve_saved_layouts(self, current: Self) -> Self:
+        """An older client replaces the base Space without knowing its saved layouts."""
+        extended = {"saved_layouts", "active_layout_id", "display_id"}
+        by_id = {space.id: space for space in current.spaces}
+        document = self.model_dump()
+        for incoming, slot in zip(self.spaces, document["spaces"], strict=True):
+            previous = by_id.get(incoming.id)
+            if previous is None:
+                continue
+            missing = extended - incoming.model_fields_set
+            slot.update(previous.model_dump(include=missing))
+            if "active_layout_id" in missing and "saved_layouts" not in missing:
+                # An explicitly removed layout cannot stay selected.
+                if slot["active_layout_id"] not in {layout.id for layout in incoming.saved_layouts}:
+                    slot["active_layout_id"] = None
+        return type(self).model_validate(document)
 
 
 def default_spaces() -> SpacesDocument:
