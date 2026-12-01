@@ -7509,6 +7509,76 @@
         "title": "FeatureActionRequest",
         "type": "object"
       },
+      "FileVersion": {
+        "properties": {
+          "cadence": {
+            "const": "timeline",
+            "title": "Cadence",
+            "type": "string"
+          },
+          "mtime": {
+            "title": "Mtime",
+            "type": "string"
+          },
+          "size": {
+            "title": "Size",
+            "type": "integer"
+          },
+          "taken_at": {
+            "title": "Taken At",
+            "type": "string"
+          },
+          "version": {
+            "title": "Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "version",
+          "cadence",
+          "taken_at",
+          "size",
+          "mtime"
+        ],
+        "title": "FileVersion",
+        "type": "object"
+      },
+      "FileVersions": {
+        "properties": {
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "exists": {
+            "title": "Exists",
+            "type": "boolean"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "root": {
+            "title": "Root",
+            "type": "string"
+          },
+          "versions": {
+            "items": {
+              "$ref": "#/components/schemas/FileVersion"
+            },
+            "title": "Versions",
+            "type": "array"
+          }
+        },
+        "required": [
+          "root",
+          "path",
+          "enabled",
+          "exists",
+          "versions"
+        ],
+        "title": "FileVersions",
+        "type": "object"
+      },
       "FirewallChain": {
         "additionalProperties": false,
         "properties": {
@@ -16444,6 +16514,55 @@
           "trash_id"
         ],
         "title": "RestoreTrashOp",
+        "type": "object"
+      },
+      "RestoreVersionOp": {
+        "additionalProperties": false,
+        "description": "Restore a local Files version as a new entry in the same space.",
+        "properties": {
+          "op": {
+            "const": "restore_version",
+            "title": "Op",
+            "type": "string"
+          },
+          "path": {
+            "maxLength": 4096,
+            "title": "Path",
+            "type": "string"
+          },
+          "root": {
+            "maxLength": 205,
+            "pattern": "^(?:shared|home:[ -~]{1,200})$",
+            "title": "Root",
+            "type": "string"
+          },
+          "to_path": {
+            "anyOf": [
+              {
+                "maxLength": 4096,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Choose a path in an existing folder if the original folder is gone.",
+            "title": "To Path"
+          },
+          "version": {
+            "maxLength": 52,
+            "pattern": "^snapper-([1-9][0-9]{0,9})-([0-9]{8}T[0-9]{6}Z)-[0-9a-f]{16}$",
+            "title": "Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "op",
+          "root",
+          "path",
+          "version"
+        ],
+        "title": "RestoreVersionOp",
         "type": "object"
       },
       "ResumeBody": {
@@ -39421,6 +39540,7 @@
                     "move": "#/components/schemas/MoveOp",
                     "rename": "#/components/schemas/RenameOp",
                     "restore_trash": "#/components/schemas/RestoreTrashOp",
+                    "restore_version": "#/components/schemas/RestoreVersionOp",
                     "trash": "#/components/schemas/TrashOp"
                   },
                   "propertyName": "op"
@@ -39440,6 +39560,9 @@
                   },
                   {
                     "$ref": "#/components/schemas/RestoreTrashOp"
+                  },
+                  {
+                    "$ref": "#/components/schemas/RestoreVersionOp"
                   }
                 ],
                 "title": "Body"
@@ -40792,6 +40915,118 @@
           }
         },
         "summary": "Tus Patch",
+        "tags": [
+          "files"
+        ]
+      }
+    },
+    "/v1/files/versions": {
+      "get": {
+        "description": "List earlier copies of a file from local snapshots on the same disk (BAK-04).",
+        "operationId": "files.versions.list",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "root",
+            "required": true,
+            "schema": {
+              "maxLength": 205,
+              "pattern": "^(?:shared|home:[ -~]{1,200})$",
+              "title": "Root",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "path",
+            "required": true,
+            "schema": {
+              "maxLength": 4096,
+              "title": "Path",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FileVersions"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "No such resource (not_found)"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "stale_precondition, expired, conflict or policy_refused"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request failed validation (conflict, with the bad fields in message)"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "unavailable: a feature is switched off or the service behind it cannot be used right now (see `reason` and Retry-After)"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "files:use"
+            ]
+          }
+        ],
+        "summary": "Versions",
         "tags": [
           "files"
         ]

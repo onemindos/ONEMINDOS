@@ -1042,6 +1042,32 @@ def ensure_files_root(p: Paths) -> None:
         os.chown(p.files, *ids)
 
 
+def ensure_files_history(p: Paths, ids: tuple[int, int] | None) -> None:
+    """Give the gateway read-only access to Snapper once Files uses the storage mount."""
+    if ids is None or not os.path.ismount(p.storage):
+        return
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    try:
+        if not os.path.samefile(p.files, os.path.join(p.storage, "files")):
+            return  # this slot has not moved Files into the snapshotted tree
+        storage = os.open(p.storage, flags)
+        try:
+            history = os.open(".snapshots", flags, dir_fd=storage)
+        finally:
+            os.close(storage)
+        try:
+            info = os.fstat(history)
+            if info.st_ino == 256 and info.st_uid == 0:  # root of a root-owned Btrfs subvolume
+                os.fchown(history, 0, ids[1])
+                os.fchmod(history, 0o750)
+        finally:
+            os.close(history)
+    except FileNotFoundError:
+        return  # a disk without Snapper still serves live Files
+    except OSError as exc:
+        log(f"Files history is unavailable: {exc}")
+
+
 def ensure_map_storage(p: Paths, ids: tuple[int, int] | None) -> None:
     os.makedirs(p.map_packs, mode=0o755, exist_ok=True)
     os.chmod(p.map_packs, 0o755)
@@ -1094,6 +1120,7 @@ def start_units(p: Paths, st: dict) -> None:
     if role == "hub":
         ensure_files_root(p)               # before the gateway: its sandbox needs the folder to exist
         ids = onemind_ids()
+        ensure_files_history(p, ids)
         ensure_map_storage(p, ids)
         ensure_rescue_tls(p)               # boxes configured before CORE-UPDATE-9 get their pair now
         # uid of "onemind" is fixed in the image (961), but re-own after an update anyway.

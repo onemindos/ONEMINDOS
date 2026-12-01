@@ -285,6 +285,7 @@ HUMAN_ONLY: dict[str, str] = {
     # ---- person: the signed-in person's own record
     # #693: the signed-in person's own quarantined browser downloads (an owner sees everyone's).
     "GET /v1/files/downloads": PERSON,
+    "GET /v1/files/versions": PERSON,
     "GET /v1/me": PERSON,
     "PATCH /v1/me": PERSON,
     "GET /v1/me/dashboard-card": PERSON,
