@@ -91,7 +91,7 @@ print(c["box_id"], c["generation"])
     "system": {"paths": ["$ETC", "$STATE/custodian", "$agent_state/secrets"], "sqlite": [{"path": "$STATE/onemind.db", "name": "gateway.db"}],
                "audit_log": "$STATE/audit.jsonl"},
     "k3s": {"paths": ["/var/lib/rancher/k3s/server/token", "/var/lib/rancher/k3s/server/tls",
-                      "/var/lib/rancher/k3s/server/cred"],
+                      "/var/lib/rancher/k3s/server/cred", "/etc/rancher/node/password"],
             "state_db": "/var/lib/rancher/k3s/server/db/state.db", "version": "$k3sv"}
   }
 }

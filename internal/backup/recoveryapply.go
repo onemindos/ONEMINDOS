@@ -3,6 +3,7 @@
 package backup
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -20,12 +21,13 @@ import (
 )
 
 const (
-	restoreEtc      = "/etc/onemind"
-	restoreGateway  = "/var/lib/onemind"
-	restoreAgent    = "/var/lib/onemind-backup"
-	restoreK3s      = "/var/lib/rancher/k3s"
-	restoreMarker   = restoreAgent + "/box-restore.json"
-	restoreChecking = "/run/onemind-box-restore-checking"
+	restoreEtc          = "/etc/onemind"
+	restoreGateway      = "/var/lib/onemind"
+	restoreAgent        = "/var/lib/onemind-backup"
+	restoreK3s          = "/var/lib/rancher/k3s"
+	restoreNodePassword = "/etc/rancher/node/password"
+	restoreMarker       = restoreAgent + "/box-restore.json"
+	restoreChecking     = "/run/onemind-box-restore-checking"
 )
 
 var restoreRole = regexp.MustCompile(`^app_[a-z0-9_]{1,58}$`)
@@ -55,9 +57,48 @@ func restoreKube(ctx context.Context, input io.Reader, args ...string) ([]byte, 
 	return restoreCommand(ctx, input, "/usr/local/bin/k3s", append([]string{"kubectl"}, args...)...)
 }
 
-func restorePostgres(ctx context.Context, input io.Reader, args ...string) error {
-	_, err := restoreKube(ctx, input, append([]string{"-n", "onemind-db", "exec", "-i", "postgres-0", "-c", "postgres", "--"}, args...)...)
-	return err
+func restorePostgres(ctx context.Context, input io.Reader, args ...string) ([]byte, error) {
+	return restoreKube(ctx, input, append([]string{"-n", "onemind-db", "exec", "-i", "postgres-0", "-c", "postgres", "--"}, args...)...)
+}
+
+// Ready from the restored StatefulSet is historical. Probe the running server
+// from inside the container and keep a stopped or hung exec within the deadline.
+func waitForRecoveryPostgres(ctx context.Context, delay time.Duration, probe func(context.Context) ([]byte, error)) error {
+	tick := time.NewTicker(delay)
+	defer tick.Stop()
+	for ctx.Err() == nil {
+		attempt, cancel := context.WithTimeout(ctx, 5*time.Second)
+		out, err := probe(attempt)
+		cancel()
+		if ctx.Err() == nil && err == nil && bytes.Equal(bytes.TrimSpace(out), []byte("1")) {
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+		case <-tick.C:
+		}
+	}
+	return fmt.Errorf("the restored shared PostgreSQL did not accept a query: %w", ctx.Err())
+}
+
+func recoveryPostgresQuery(ctx context.Context) ([]byte, error) {
+	// PostgreSQL's container temporarily starts a socket-only server during
+	// initdb. The platform's running server also accepts TCP connections.
+	return restorePostgres(ctx, nil, "psql", "-X", "-qAt", "-U", "postgres", "-d", "postgres",
+		"-c", "SELECT 1 WHERE current_setting('listen_addresses') <> ''")
+}
+
+func recoveryNodePassword(stage string) (string, error) {
+	path := filepath.Join(stage, "k3s", restoreNodePassword)
+	missing := errors.New("the backup needs a private k3s node password for exact restore")
+	if err := safeParent(path); err != nil {
+		return "", missing
+	}
+	st, err := os.Lstat(path)
+	if err != nil || !st.Mode().IsRegular() || st.Size() == 0 || st.Mode().Perm()&0o077 != 0 {
+		return "", missing
+	}
+	return path, nil
 }
 
 func recoverySQLite(ctx context.Context, db, query string) (string, error) {
@@ -88,6 +129,12 @@ func prepareExactInstall(ctx context.Context, stage string, point BoxRecoveryPoi
 	k3sHooks := k3s(restoreAgent + "/staging/k3s")
 	gatewayDB := filepath.Join(sysHooks, "gateway.db")
 	k3sDB := filepath.Join(k3sHooks, "state.db")
+	// The restored datastore holds the original kubelet password hash. A
+	// backup with no matching file cannot be activated on a fresh machine.
+	password, err := recoveryNodePassword(stage)
+	if err != nil {
+		return nil, nil, err
+	}
 	nodes, err := recoverySQLite(ctx, k3sDB, "SELECT substr(name, length('/registry/minions/')+1) FROM kine WHERE name LIKE '/registry/minions/%' GROUP BY name HAVING deleted=0 AND id=max(id);")
 	hostname, hostErr := os.Hostname()
 	if err != nil || hostErr != nil || nodes != hostname {
@@ -138,6 +185,7 @@ func prepareExactInstall(ctx context.Context, stage string, point BoxRecoveryPoi
 		{Source: system(restoreAgent + "/secrets"), Dest: restoreAgent + "/secrets"},
 		{Source: gatewayDB, Dest: restoreGateway + "/onemind.db", KeepOwnership: true},
 		{Source: filepath.Join(sysHooks, "audit.jsonl"), Dest: restoreGateway + "/audit.jsonl", KeepOwnership: true},
+		{Source: password, Dest: restoreNodePassword},
 		{Source: k3s(restoreK3s + "/server/token"), Dest: restoreK3s + "/server/token"},
 		{Source: k3s(restoreK3s + "/server/tls"), Dest: restoreK3s + "/server/tls"},
 		{Source: k3s(restoreK3s + "/server/cred"), Dest: restoreK3s + "/server/cred"},
@@ -211,8 +259,11 @@ func prepareExactInstall(ctx context.Context, stage string, point BoxRecoveryPoi
 
 func restoreDatabaseDumps(ctx context.Context, databases []restoreDatabase) error {
 	if len(databases) != 0 {
-		if _, err := restoreKube(ctx, nil, "-n", "onemind-db", "rollout", "status", "statefulset/postgres", "--timeout=5m"); err != nil {
-			return errors.New("the restored shared PostgreSQL did not start")
+		ready, cancel := context.WithTimeout(ctx, 5*time.Minute)
+		err := waitForRecoveryPostgres(ready, 2*time.Second, recoveryPostgresQuery)
+		cancel()
+		if err != nil {
+			return err
 		}
 	}
 	for _, db := range databases {
@@ -229,16 +280,25 @@ func restoreDatabaseDumps(ctx context.Context, databases []restoreDatabase) erro
 		if err != nil || userErr != nil || string(user) != db.Name || !restorePassword.Match(pw) {
 			return fmt.Errorf("the restored database credentials for %s are invalid", db.App)
 		}
-		sql := fmt.Sprintf("CREATE ROLE %s LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE PASSWORD '%s';\nCREATE DATABASE %s OWNER %s;\nREVOKE ALL ON DATABASE %s FROM PUBLIC;\n", db.Name, pw, db.Name, db.Name, db.Name)
+		sql := fmt.Appendf(nil,
+			"CREATE ROLE %s LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE PASSWORD '%s';\n"+
+				"CREATE DATABASE %s OWNER %s;\nREVOKE ALL ON DATABASE %s FROM PUBLIC;\n"+
+				"GRANT CONNECT, TEMPORARY ON DATABASE %s TO %s;\n"+
+				"REVOKE CONNECT ON DATABASE postgres FROM PUBLIC;\nREVOKE CONNECT ON DATABASE template1 FROM PUBLIC;\n",
+			db.Name, pw, db.Name, db.Name, db.Name, db.Name, db.Name)
 		clear(pw)
-		if err := restorePostgres(ctx, strings.NewReader(sql), "psql", "-X", "-v", "ON_ERROR_STOP=1", "-U", "postgres", "-d", "postgres", "-f", "-"); err != nil {
+		ddl, cancel := context.WithTimeout(ctx, 2*time.Minute)
+		_, err = restorePostgres(ddl, bytes.NewReader(sql), "psql", "-X", "-v", "ON_ERROR_STOP=1", "-U", "postgres", "-d", "postgres", "-f", "-")
+		cancel()
+		clear(sql)
+		if err != nil {
 			return fmt.Errorf("could not create the restored database for %s", db.App)
 		}
 		f, err := os.Open(db.Dump)
 		if err != nil {
 			return err
 		}
-		err = restorePostgres(ctx, f, "pg_restore", "-U", "postgres", "--no-owner", "--role="+db.Name,
+		_, err = restorePostgres(ctx, f, "pg_restore", "-U", "postgres", "--no-owner", "--role="+db.Name,
 			"--exit-on-error", "--single-transaction", "-d", db.Name)
 		f.Close()
 		if err != nil {

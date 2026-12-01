@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 )
 
 const (
@@ -79,7 +80,11 @@ func recoveryPointIndex(ctx context.Context, repo Repo, point BoxRecoveryPoint, 
 		return index, errors.New("the recovery index does not match the USB disk and snapshot set")
 	}
 	for _, snap := range point.Snapshots {
-		if index.Snapshots[snap.Tag("unit")] != snap.ID {
+		unit := snap.Tag("unit")
+		if unit == "k3s" && !slices.Contains(snap.Paths, restoreNodePassword) {
+			return index, errors.New("the backup predates exact restore of the k3s node password")
+		}
+		if index.Snapshots[unit] != snap.ID {
 			return index, errors.New("the recovery index names a different snapshot")
 		}
 	}

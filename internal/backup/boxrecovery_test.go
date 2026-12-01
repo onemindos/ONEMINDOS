@@ -174,6 +174,14 @@ func TestRecoveryPointRequiresCompleteRunIndex(t *testing.T) {
 	if err := a.recordRecoveryPoint(t.Context(), repo, target, run); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := recoveryPointIndex(t.Context(), repo, point, "disk-uuid"); err == nil {
+		t.Fatal("a complete index without the k3s password path was accepted")
+	}
+	for i := range point.Snapshots {
+		if point.Snapshots[i].Tag("unit") == "k3s" {
+			point.Snapshots[i].Paths = []string{restoreNodePassword}
+		}
+	}
 	restore, err := recoveryPointIndex(t.Context(), repo, point, "disk-uuid")
 	if err != nil || len(restore.Snapshots) != 3 {
 		t.Fatalf("complete index: %+v, err=%v", restore, err)
@@ -181,5 +189,80 @@ func TestRecoveryPointRequiresCompleteRunIndex(t *testing.T) {
 	point.Snapshots[0].ID = randID()
 	if _, err := recoveryPointIndex(t.Context(), repo, point, "disk-uuid"); err == nil {
 		t.Fatal("substituted snapshot was accepted")
+	}
+}
+
+func TestRecoveryPostgresWaitsForARealQuery(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	calls := 0
+	err := waitForRecoveryPostgres(ctx, time.Millisecond, func(attempt context.Context) ([]byte, error) {
+		calls++
+		deadline, ok := attempt.Deadline()
+		if outer, _ := ctx.Deadline(); !ok || deadline.After(outer) {
+			t.Fatal("probe can outlast the restore readiness deadline")
+		}
+		switch calls {
+		case 1:
+			return nil, errors.New("Pod exists in the restored API, but its container does not exist yet")
+		case 2:
+			return []byte("\n"), nil // the socket-only initialization server
+		default:
+			return []byte("1\n"), nil
+		}
+	})
+	if err != nil || calls != 3 {
+		t.Fatalf("wait returned %v after %d probes", err, calls)
+	}
+}
+
+func TestRecoveryPostgresReportsCancellationWithoutProbeDetails(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	err := waitForRecoveryPostgres(ctx, time.Millisecond, func(context.Context) ([]byte, error) {
+		cancel()
+		return nil, errors.New("captured child output")
+	})
+	if !errors.Is(err, context.Canceled) || strings.Contains(err.Error(), "captured child output") {
+		t.Fatalf("unexpected wait error: %v", err)
+	}
+}
+
+func TestExactRecoveryNeedsPrivateNodePassword(t *testing.T) {
+	stage, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(stage, "k3s", restoreNodePassword)
+	if _, err := recoveryNodePassword(stage); err == nil {
+		t.Fatal("an older snapshot without the node password was accepted")
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	example := []byte("k3s-password-fixture")
+	if err := os.WriteFile(path, example, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(path, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := recoveryNodePassword(stage); err == nil {
+		t.Fatal("a nonprivate node password was accepted")
+	}
+	if err := os.Chmod(path, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := recoveryNodePassword(stage); err != nil || got != path {
+		t.Fatalf("the private node password was refused: %v", err)
+	}
+	if err := os.Rename(path, path+".original"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(path+".original", path); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := recoveryNodePassword(stage); err == nil {
+		t.Fatal("a node-password symlink was accepted")
 	}
 }
