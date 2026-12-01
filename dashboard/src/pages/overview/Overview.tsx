@@ -82,7 +82,7 @@ function LiveOverview() {
   }), 60_000);
   const approvals = hub.actions.data === undefined ? undefined : hub.actionList.filter(action => action.state === 'awaiting_approval');
   const waiting = approvals?.length;
-  const alertCount = alerts.data?.length;
+  const alertCount = alerts.data?.filter(alert => alert.type !== 'approval.requested').length;
   const needs = waiting === undefined || alertCount === undefined ? undefined : waiting + alertCount;
   const attention = [
     alertCount === undefined ? 'Alerts unavailable' : count(alertCount, 'open alert'),
@@ -102,8 +102,7 @@ function LiveOverview() {
       </div>
       <div className="om-overview-actions">
         <Button onClick={() => setNeedsOpen(true)}>Needs you{needs ? ` · ${needs}` : ''}</Button>
-        {/* TODO(spaces): Open the Legacy Ask bar here when D7 supplies it. */}
-        <Button variant="ghost" onClick={openPalette}>Ask</Button>
+        {routeFor('/ask') ? <a className="om-btn om-btn-ghost" href="/ask">Ask</a> : <Button variant="ghost" onClick={openPalette}>Ask</Button>}
       </div>
     </Card>
     <div className="om-overview-grid">
