@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Network > Your own domains (NET-DOM-01, #238): register a domain you own, add the TXT proof record at your DNS
 // provider, ask the box to check it, and see the names asked for under it. GET, POST, DELETE /v1/domains* through
-// @onemind/sdk, owner only. Off by default on the box; approving a name records a decision only, so nothing is served
-// from your domain yet and the card says so. The CLI twin is `onemind domain list`, `add` and `host request|approve|remove`.
+// @onemind/sdk, owner only. The gateway reports when the approved name is configured for HTTPS.
+// The CLI twin is `onemind domain list`, `add` and `host request|approve|remove`.
 import { useState, type FormEvent } from 'react';
 import type { DomainView } from '@onemind/sdk';
 import { Button, Card, Dialog, StatusPill } from '@onemind/ui';
@@ -54,7 +54,7 @@ export function DomainsCard({ token }: { token: string }) {
         {(d) => (
           <>
             <p>
-              Use a name you own, such as <code>home.example.org</code>, for apps on this box. Add the proof record below at your DNS provider, then check it. Approving a name only records your decision: nothing is served from your domain yet and no certificate is issued.
+              Add the proof record at your DNS provider and check it here. An approved name needs a certificate for that exact hostname and an app with Public exposure. Visitors still sign in through OneMind.
             </p>
             {!d.enabled && (
               <p className="om-note om-tone-warn" role="status">
@@ -85,7 +85,7 @@ export function DomainsCard({ token }: { token: string }) {
         open={approving !== undefined}
         onClose={() => setApproving(undefined)}
         title={`Approve ${approving ?? ''}?`}
-        description="This records your decision only: nothing is served from the name yet and no certificate is issued. Type the full name to confirm."
+        description="This permits the box to serve the app under this name when its certificate and Public exposure are in place. Type the full name to confirm."
         actions={
           <>
             <Button variant="ghost" onClick={() => setApproving(undefined)}>
@@ -179,7 +179,7 @@ function DomainRow({ v, busy, enabled, onCheck, onRemove, onAsk, onApprove, onRe
         <ul aria-label={`Names under ${v.domain}`}>
           {v.hosts.map((h) => (
             <li key={h.hostname}>
-              <code>{h.hostname}</code> for {h.app_id}: {h.state === 'approved' ? 'approved (not served yet)' : 'waiting for your approval'}{' '}
+              <code>{h.hostname}</code> for {h.app_id}: {h.public ? 'configured for HTTPS' : h.state === 'approved' ? 'approved (not served yet)' : 'waiting for your approval'}{' '}
               {h.state !== 'approved' && (
                 <Button size="sm" disabled={!enabled || busy} onClick={() => onApprove(h.hostname)} aria-label={`Approve ${h.hostname}`}>
                   Approve

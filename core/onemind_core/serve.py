@@ -23,6 +23,7 @@ import logging
 import re
 import signal
 import socket
+import ssl
 from collections.abc import Iterator
 from typing import Any
 
@@ -30,6 +31,8 @@ import uvicorn
 
 from .ca import BoxCA
 from .config import Settings
+from .domain_tls import SCOPE_DOMAIN_KEY
+from .domains import DomainService
 from .netconf import MeshSettings, NetSettings
 from .netpath import SCOPE_PATH_KEY, parse_networks
 
@@ -214,14 +217,58 @@ def https_cert(settings: Settings, net: NetSettings) -> tuple[str, str]:
     return str(cert.cert_path), str(cert.key_path)
 
 
+def configure_public_domains(config: uvicorn.Config, domains: DomainService) -> None:
+    """Carry the TLS-selected public name into HTTP and WebSocket routing on this listener."""
+    from uvicorn.protocols.http.h11_impl import H11Protocol
+    from uvicorn.protocols.websockets.websockets_sansio_impl import WebSocketsSansIOProtocol
+
+    class TLSScope:
+        def connection_made(self, transport):
+            super().connection_made(transport)
+            name = getattr(transport.get_extra_info("ssl_object"), "onemind_public_domain", None)
+            if name is not None:
+                inner = self.app
+
+                async def with_name(scope, receive, send):
+                    await inner({**scope, SCOPE_DOMAIN_KEY: name}, receive, send)
+
+                self.app = with_name
+
+    class DomainHTTP(TLSScope, H11Protocol):
+        pass
+
+    class DomainWebSocket(TLSScope, WebSocketsSansIOProtocol):
+        pass
+
+    config.http, config.ws = DomainHTTP, DomainWebSocket
+    config.load()
+
+    def select_certificate(connection, hostname, _default):
+        name = domains.external_name(hostname or "")
+        if name is None:
+            return None  # the existing box certificate still handles LAN/mesh names
+        context = domains.certificates.context(name) if domains.public_app(name) else None
+        if context is None:
+            return ssl.ALERT_DESCRIPTION_UNRECOGNIZED_NAME
+        connection.context = context
+        connection.onemind_public_domain = name
+        return None
+
+    config.ssl.sni_callback = select_certificate
+
+
 async def serve_all(app, settings: Settings) -> None:
     net = settings.section(NetSettings)
     certfile, keyfile = https_cert(settings, net)
     ports = [int(p) for p in net.https_ports]
     main = _Server(uvicorn.Config(app, host=plain_http_host(settings.host), port=settings.port,
                                   proxy_headers=False, lifespan="on", log_config=log_config()))
-    https = _Server(uvicorn.Config(app, lifespan="off", proxy_headers=False, ssl_certfile=certfile, ssl_keyfile=keyfile,
-                                   log_config=log_config()))
+    https_config = uvicorn.Config(app, lifespan="off", proxy_headers=False, ssl_certfile=certfile, ssl_keyfile=keyfile,
+                                  log_config=log_config())
+    domains = getattr(getattr(app, "state", None), "domains", None)
+    if domains is not None and domains.certificates is not None:
+        configure_public_domains(https_config, domains)
+    https = _Server(https_config)
     https_socks = [_bind(net.https_host, p) for p in ports]
     extra: list[tuple[_Server, list[socket.socket] | None]] = [(https, https_socks)]
     if net.http_redirect_port:

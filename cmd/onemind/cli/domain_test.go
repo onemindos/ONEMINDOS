@@ -158,7 +158,7 @@ func TestDomainHostRequestApproveRemove(t *testing.T) {
 		t.Fatalf("request %+v", r)
 	}
 	r = run(t, "", false, "domain", "host", "approve", "ntfy.example.org", "--confirm", "NTFY.example.org")
-	if r.code != 0 || !strings.Contains(r.out, "Approved ntfy.example.org") || !strings.Contains(r.out, "nothing is served") {
+	if r.code != 0 || !strings.Contains(r.out, "Approved ntfy.example.org") || !strings.Contains(r.out, "once its certificate and Public app exposure are in place") {
 		t.Fatalf("approve %+v", r)
 	}
 	if r = run(t, "", false, "domain", "host", "remove", "ntfy.example.org"); r.code == 0 || !strings.Contains(r.errOut, "--yes") {
