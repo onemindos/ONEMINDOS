@@ -71,6 +71,12 @@ Result on 2026-11-12: both pass on Debian 13 arm64 (Lima, vz) with the linux/arm
 
 Steps from the earlier plan that are still open: the updater gets its pre-update run via a signed job (item above), and the image stream adds restic and rest-server pins (`BACKUP-WIRE-os.patch.md`).
 
+### Local Files snapshots (BAK-04)
+
+On x86 hubs with Btrfs, Files lives under `@storage` so the hourly Snapper timeline includes it. Firstboot copies and checksum-verifies the tree before it switches. The original remains at `/data/onemind/.files-storage-migration/original`, accessible to root for recovery. The bind mount at `/data/onemind/files` preserves the path used by Samba, the gateway and existing Restic snapshots.
+
+An upgraded hub migrates on a boot outside an update trial once its rollback slot supports the layout. A freshly imaged hub can migrate while its other slot is blank. VM, cloud, arm64 and Pi 5 images using ext4 keep Files at its original location and rely on configured backups for recovery. Local snapshots share the data disk.
+
 ## Where the repository password and keys live (and what is never logged)
 
 In plain words: restic encrypts every backup with a password. The box makes that password itself (256 random bits, `onemindd backup-init`), keeps it in one file (`device_key_file`, mode 0600, folder 0700, on the encrypted `/data` partition once CORE-SEC-5 lands), and hands it to restic only as `RESTIC_PASSWORD_FILE`, a path. The password is never in a command line, never in an environment variable, never in the settings file, and never in a log line, an event or the audit log; the gateway's audit records only that destination credentials were `provided`. The owner and escrow keys are extra restic keys on the same repository (`restic key add`), so the printed emergency kit can open a backup with the device gone. Lose every key and the backup cannot be read: that is the point of encryption, and why setup blocks until the owner has typed the kit back. `backup-init` never overwrites an existing key, because a new password would orphan every snapshot already made (tested in `cmd/onemindd/backup_test.go`). If the agent cannot save its own state file (disk full or read-only) it logs it, counts it, and shows `state_write_errors` in `GET /api/v1/backup/status` (tested in `statewrite_test.go`).

@@ -48,6 +48,7 @@ import time
 from urllib.parse import parse_qs, urlsplit
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import onemind_files_storage as files_storage  # noqa: E402
 import onemind_k3s_state as durable  # noqa: E402  (atomic writes, syncfs; same folder, -I does not add it)
 
 ROLES = ("hub", "worker", "leaf")
@@ -640,7 +641,17 @@ def backup_system_excludes(p: Paths, has_storage: bool | None = None) -> list[st
     run, and they are on-disk undo copies of files the backup already holds, so the system unit leaves them out."""
     if has_storage is None:
         has_storage = os.path.isdir(p.storage)
-    return [os.path.join(p.storage, ".snapshots")] if has_storage else []
+    if not has_storage:
+        return []
+    excludes = [os.path.join(p.storage, ".snapshots")]
+    work = os.path.join(p.storage, files_storage.WORK_NAME)
+    if os.path.lexists(work):
+        excludes.append(work)
+    if files_storage.committed(pathlib.Path(p.files)):
+        # Restic keeps the legacy path (including for restores from older
+        # snapshots). The bind mount already carries the live tree.
+        excludes.append(os.path.join(p.storage, "files"))
+    return excludes
 
 
 def builtin_backup_env(p: Paths) -> str:
@@ -1035,6 +1046,15 @@ def ensure_files_root(p: Paths) -> None:
     ReadWritePaths=, and systemd refuses to start a unit whose read-write path is missing (226/NAMESPACE):
     the mount namespace is set up before any ExecStartPre= runs, even a "+" one, so the unit cannot make it
     itself. Only the folder is (re-)owned, never its contents. Every boot, so updated boxes get it too."""
+    legacy = pathlib.Path(p.files)
+    legacy.parent.mkdir(parents=True, mode=0o755, exist_ok=True)
+    try:
+        files_storage.prepare(legacy, pathlib.Path(p.storage), log)
+    except (OSError, RuntimeError, subprocess.SubprocessError) as exc:
+        if files_storage.committed(legacy) or legacy.is_symlink():
+            raise
+        reason = str(exc) if type(exc) is RuntimeError else type(exc).__name__
+        log(f"Files migration deferred; using the original tree ({reason})")
     os.makedirs(p.files, mode=0o750, exist_ok=True)
     os.chmod(p.files, 0o750)
     ids = onemind_ids()
