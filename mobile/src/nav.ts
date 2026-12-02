@@ -42,6 +42,10 @@ export type RootParams = {
   DeviceInfo: undefined;
   LiveUsage: undefined;
   Network: undefined;
+  NotificationsSettings: undefined;
+  SecuritySettings: undefined;
+  RecoverySettings: undefined;
+  StandingApprovals: undefined;
 };
 
 declare global {
