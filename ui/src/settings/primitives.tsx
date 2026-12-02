@@ -6,52 +6,20 @@ import { cx } from '../lib/cx';
 import { formatAgo, secondsSince } from '../lib/time';
 import type { Tone } from '../tokens/tokens';
 import { Button } from '../components/Button';
-import { Icon, type IconName } from '../components/Icon';
+import { ChevronLeft, Copy, Hash, Pause, Shield, UsersRound } from 'lucide-react';
+import { LucideGlyph, type IconName } from '../components/Icon';
+import { ShellIcon, type ShellIconName } from '../shell/icons';
 import { StatusPill } from '../components/StatusPill';
 import { errorText } from './logic';
 import type { Loadable } from './types';
 
 /* ---------- icons ---------- */
-// Drawn for OneMind in the Icon.tsx style (24 px grid, 1.75 stroke, round caps). flow and radio
-// are the TAXONOMY §1.2 paths. No third-party icon was used or traced.
-const SET_PATHS = {
-  key: 'M8 15a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM11 11h10M18 11v3M15 11v2',
-  users: 'M9 11a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7zM2.5 20c0-3.6 2.9-5.5 6.5-5.5s6.5 1.9 6.5 5.5M16 4.5a3.5 3.5 0 0 1 0 6.5M18 14.8c2.2.6 3.5 2.4 3.5 5.2',
-  globe: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM3 12h18M12 3c2.5 2.6 3.8 5.6 3.8 9s-1.3 6.4-3.8 9c-2.5-2.6-3.8-5.6-3.8-9S9.5 5.6 12 3z',
-  disk: 'M4 6h16v12H4zM4 14h16M16.5 16h.01M8 10h8',
-  flow: 'M4 4h6v5H4zM14 15h6v5h-6zM7 9v4h10v2',
-  radio: 'M12 12h.01M8.5 8.5a5 5 0 0 0 0 7M15.5 8.5a5 5 0 0 1 0 7M5.6 5.6a9 9 0 0 0 0 12.8M18.4 5.6a9 9 0 0 1 0 12.8',
-  shield: 'M12 3l7 3v5c0 4.5-3 8-7 10-4-2-7-5.5-7-10V6z',
-  copy: 'M9 9h11v11H9zM5 15H4V4h11v1',
-  eye: 'M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12zM12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z',
-  back: 'M15 6l-6 6 6 6',
-  download: 'M12 4v11M7 10l5 5 5-5M5 20h14',
-  pause: 'M8 5v14M16 5v14',
-  hash: 'M5 9h15M4 15h15M10 3L8 21M16 3l-2 18',
-} as const;
-export type SetIconName = keyof typeof SET_PATHS | IconName;
+const EXTRA = { users: UsersRound, shield: Shield, copy: Copy, back: ChevronLeft, pause: Pause, hash: Hash } as const;
+export type SetIconName = keyof typeof EXTRA | IconName | 'key' | 'globe' | 'disk' | 'flow' | 'radio' | 'eye' | 'download';
 
 export function SetIcon({ name, size = 20, label }: { name: SetIconName; size?: number; label?: string }) {
-  if (!(name in SET_PATHS)) return <Icon name={name as IconName} size={size} label={label} />;
-  return (
-    <svg
-      className="om-icon"
-      width={size}
-      height={size}
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth={1.75}
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      role={label ? 'img' : undefined}
-      aria-label={label}
-      aria-hidden={label ? undefined : true}
-      focusable="false"
-    >
-      <path d={SET_PATHS[name as keyof typeof SET_PATHS]} />
-    </svg>
-  );
+  if (Object.hasOwn(EXTRA, name)) return <LucideGlyph glyph={EXTRA[name as keyof typeof EXTRA]} size={size} label={label} />;
+  return <ShellIcon name={name as ShellIconName} size={size} label={label} />;
 }
 
 /* ---------- async states ---------- */

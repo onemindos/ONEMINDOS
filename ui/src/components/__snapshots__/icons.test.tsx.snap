@@ -1,0 +1,124 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`renders the Lucide interface glyphs with the existing icon accessibility contract 1`] = `
+<div>
+  <svg
+    aria-label="Find"
+    class="lucide lucide-search om-icon test-icon"
+    fill="none"
+    focusable="false"
+    height="18"
+    role="img"
+    stroke="currentColor"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+    stroke-width="1.75"
+    viewBox="0 0 24 24"
+    width="18"
+    xmlns="http://www.w3.org/2000/svg"
+  >
+    <path
+      d="m21 21-4.34-4.34"
+    />
+    <circle
+      cx="11"
+      cy="11"
+      r="8"
+    />
+  </svg>
+  <svg
+    aria-hidden="true"
+    class="lucide lucide-fingerprint-pattern lucide-fingerprint om-icon"
+    fill="none"
+    focusable="false"
+    height="24"
+    stroke="currentColor"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+    stroke-width="1.75"
+    viewBox="0 0 24 24"
+    width="24"
+    xmlns="http://www.w3.org/2000/svg"
+  >
+    <path
+      d="M12 10a2 2 0 0 0-2 2c0 1.02-.1 2.51-.26 4"
+    />
+    <path
+      d="M14 13.12c0 2.38 0 6.38-1 8.88"
+    />
+    <path
+      d="M17.29 21.02c.12-.6.43-2.3.5-3.02"
+    />
+    <path
+      d="M2 12a10 10 0 0 1 18-6"
+    />
+    <path
+      d="M2 16h.01"
+    />
+    <path
+      d="M21.8 16c.2-2 .131-5.354 0-6"
+    />
+    <path
+      d="M5 19.5C5.5 18 6 15 6 12a6 6 0 0 1 .34-2"
+    />
+    <path
+      d="M8.65 22c.21-.66.45-1.32.57-2"
+    />
+    <path
+      d="M9 6.8a6 6 0 0 1 9 5.2v2"
+    />
+  </svg>
+</div>
+`;
+
+exports[`uses a Phosphor duotone glyph and the single manifest color 1`] = `
+<span
+  aria-hidden="true"
+  class="om-app-icon"
+  data-hue="registry"
+  style="width: 40px; height: 40px; font-size: 15px; --om-app-icon-a: #6D55C0; --om-app-icon-b: #6D55C0; --om-app-icon-fg: #ffffff;"
+>
+  <svg
+    fill="currentColor"
+    focusable="false"
+    height="24"
+    viewBox="0 0 256 256"
+    width="24"
+    xmlns="http://www.w3.org/2000/svg"
+  >
+    <path
+      d="M200,88l-72,72H96V128l72-72Z"
+      opacity="0.2"
+    />
+    <path
+      d="M229.66,58.34l-32-32a8,8,0,0,0-11.32,0l-96,96A8,8,0,0,0,88,128v32a8,8,0,0,0,8,8h32a8,8,0,0,0,5.66-2.34l96-96A8,8,0,0,0,229.66,58.34ZM124.69,152H104V131.31l64-64L188.69,88ZM200,76.69,179.31,56,192,43.31,212.69,64ZM224,128v80a16,16,0,0,1-16,16H48a16,16,0,0,1-16-16V48A16,16,0,0,1,48,32h80a8,8,0,0,1,0,16H48V208H208V128a8,8,0,0,1,16,0Z"
+    />
+  </svg>
+</span>
+`;
+
+exports[`uses a Phosphor fallback for a future manifest glyph and keeps supplied logo images 1`] = `
+<span
+  aria-hidden="true"
+  class="om-app-icon"
+  data-hue="slate"
+  style="width: 48px; height: 48px; font-size: 18px; --om-app-icon-a: #475459; --om-app-icon-b: #2b3539; --om-app-icon-fg: #ffffff;"
+>
+  <svg
+    fill="currentColor"
+    focusable="false"
+    height="29"
+    viewBox="0 0 256 256"
+    width="29"
+    xmlns="http://www.w3.org/2000/svg"
+  >
+    <path
+      d="M112,56v48a8,8,0,0,1-8,8H56a8,8,0,0,1-8-8V56a8,8,0,0,1,8-8h48A8,8,0,0,1,112,56Zm88-8H152a8,8,0,0,0-8,8v48a8,8,0,0,0,8,8h48a8,8,0,0,0,8-8V56A8,8,0,0,0,200,48Zm-96,96H56a8,8,0,0,0-8,8v48a8,8,0,0,0,8,8h48a8,8,0,0,0,8-8V152A8,8,0,0,0,104,144Zm96,0H152a8,8,0,0,0-8,8v48a8,8,0,0,0,8,8h48a8,8,0,0,0,8-8V152A8,8,0,0,0,200,144Z"
+      opacity="0.2"
+    />
+    <path
+      d="M200,136H152a16,16,0,0,0-16,16v48a16,16,0,0,0,16,16h48a16,16,0,0,0,16-16V152A16,16,0,0,0,200,136Zm0,64H152V152h48v48ZM104,40H56A16,16,0,0,0,40,56v48a16,16,0,0,0,16,16h48a16,16,0,0,0,16-16V56A16,16,0,0,0,104,40Zm0,64H56V56h48v48Zm96-64H152a16,16,0,0,0-16,16v48a16,16,0,0,0,16,16h48a16,16,0,0,0,16-16V56A16,16,0,0,0,200,40Zm0,64H152V56h48v48Zm-96,32H56a16,16,0,0,0-16,16v48a16,16,0,0,0,16,16h48a16,16,0,0,0,16-16V152A16,16,0,0,0,104,136Zm0,64H56V152h48v48Z"
+    />
+  </svg>
+</span>
+`;

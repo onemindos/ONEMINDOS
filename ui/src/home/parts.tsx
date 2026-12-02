@@ -4,6 +4,7 @@ import type { Tone } from '../tokens/tokens';
 import { cx } from '../lib/cx';
 import { freshness, NODE_LIMITS, type Freshness } from '../lib/freshness';
 import { AppIcon } from '../components/AppIcon';
+import { ShellIcon } from '../shell/icons';
 import { secondsSince } from '../lib/time';
 import type { AppRunState, HomeApp, HomeNode } from './types';
 import type { CategoryInfo } from './taxonomy';
@@ -40,11 +41,7 @@ export function AppGlyph({ app, size = 56 }: { app: Pick<HomeApp, 'id' | 'name' 
 }
 
 export function CategoryIcon({ category, size = 16 }: { category: Pick<CategoryInfo, 'icon'>; size?: number }) {
-  return (
-    <svg className="om-icon" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.75} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false">
-      <path d={category.icon} />
-    </svg>
-  );
+  return <ShellIcon name={category.icon} size={size} />;
 }
 
 /** Percentage with no false precision: "42 %", "<1 %". */
