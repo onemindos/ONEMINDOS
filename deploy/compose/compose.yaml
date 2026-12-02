@@ -3,6 +3,7 @@
 # the noop executor, the dashboard (built once, served by the gateway), one node (onemindd in a
 # container) and two simulated machines, a Raspberry Pi 5 and a Jetson (simnode).
 # DEVELOPMENT ONLY. Every port is bound to 127.0.0.1, so nothing is reachable from the network.
+# To execute approved actions on a provisioned cluster, add compose.appliance.yaml (deploy/README.md).
 # NATS signs clients in with per-client nkeys like the image (the nats-keys service makes them).
 # What this stack does NOT test: the image gives each machine its own leaf account with per-subject
 # permissions (natsconf.py NODE_<id> accounts). Here the gateway, node-sim and both simulated machines
