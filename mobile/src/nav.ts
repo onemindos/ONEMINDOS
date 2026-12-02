@@ -25,6 +25,7 @@ export type RootParams = {
   Inbox: { id?: string } | undefined;
   Nodes: undefined;
   Backups: undefined;
+  Sync: undefined;
   Automation: undefined;
   Files: undefined;
   Migrate: undefined;

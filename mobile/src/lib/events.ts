@@ -273,7 +273,7 @@ export class EventStream {
 }
 
 /** Which data an event means is out of date. */
-export function staleBy(e: HubEvent): Array<'actions' | 'nodes' | 'apps' | 'inbox' | 'alerts' | 'all'> {
+export function staleBy(e: HubEvent): Array<'actions' | 'nodes' | 'apps' | 'inbox' | 'alerts' | 'records' | 'all'> {
   const t = e.type;
   if (t === 'stream.reset') return ['all'];
   if (t.startsWith('action.')) return ['actions'];
@@ -281,5 +281,7 @@ export function staleBy(e: HubEvent): Array<'actions' | 'nodes' | 'apps' | 'inbo
   if (t.startsWith('app.')) return ['apps'];
   if (t.startsWith('notification.')) return ['inbox'];
   if (t.startsWith('alert.')) return ['alerts'];
+  // A built-in app record was created, changed or deleted (the event carries its id): the local copy re-reads.
+  if (typeof e.data?.record_id === 'string') return ['records'];
   return [];
 }

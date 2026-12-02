@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { useFocusEffect, useNavigation, useRoute, type RouteProp } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
-import { useCallback, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import { Pressable, View } from 'react-native';
 import type { BuiltinRecord, BuiltinRecordPage } from '../api/client';
 import { useHubData } from '../data';
@@ -23,9 +23,14 @@ import { CallsApp } from './calls/CallsApp';
 import { BoardPreview } from './boards/BoardPreview';
 
 import { NearbyApp } from './nearby/NearbyApp';
+import { useSyncOptional } from '../sync/SyncProvider';
+import { SyncedRecords } from '../sync/SyncedRecords';
 
 function Records({ appId, recordId }: { appId: string; recordId?: string }) {
   const { api } = useSignedIn();
+  const sync = useSyncOptional();
+  const syncRef = useRef(sync);
+  syncRef.current = sync;
   const nav = useNavigation<NativeStackNavigationProp<RootParams>>();
   const [data, setData] = useState<BuiltinRecord | BuiltinRecordPage | null>();
   const [pages, setPages] = useState<string[]>([]);
@@ -37,7 +42,11 @@ function Records({ appId, recordId }: { appId: string; recordId?: string }) {
     const read = recordId ? api.builtinRecord?.(appId, recordId) : api.builtinRecords?.(appId, cursor);
     void Promise.resolve(read).then(
       (result) => { if (focused) setData(result ?? null); },
-      () => { if (focused) setData(null); },
+      async () => {
+        // The box is out of reach: show this phone's saved copy of the record, if there is one.
+        const saved = recordId ? await syncRef.current?.record(appId, recordId).catch(() => undefined) : undefined;
+        if (focused) setData(saved ? ({ id: saved.id, kind: saved.kind, title: saved.title, body: saved.body, tags: saved.tags, version: saved.version, created_at: saved.updatedAt, updated_at: saved.updatedAt, author: '' } as BuiltinRecord) : null);
+      },
     );
     return () => { focused = false; };
   }, [api, appId, recordId, attempt, cursor]));
@@ -54,6 +63,7 @@ function Records({ appId, recordId }: { appId: string; recordId?: string }) {
         : appId === 'wellness' ? <WellnessDetails record={data} />
         : appId === 'boards' ? <BoardPreview body={data.body} />
         : <P>{recording ? data.body?.slice(0, recording.index).trimEnd() : data.body}</P>}
+      {sync?.ready && recordId && <Button label="Delete" variant="danger" onPress={() => void sync.remove(appId, recordId).then(() => nav.goBack())} />}
       {attachment && <Button label="Open recording" onPress={() => nav.push('BuiltinApp', { id: 'recorder', recordId: attachment })} />}
     </Card>;
   }
@@ -75,6 +85,12 @@ function Records({ appId, recordId }: { appId: string; recordId?: string }) {
   );
 }
 
+/** The list reads the phone's local copy when there is one (works offline); a single record and the fallback read the box. */
+function RecordsOrLocal({ appId, recordId }: { appId: string; recordId?: string }) {
+  const sync = useSyncOptional();
+  return sync?.ready && !recordId ? <SyncedRecords appId={appId} /> : <Records appId={appId} recordId={recordId} />;
+}
+
 export function BuiltinAppScreen() {
   const { params: { id, recordId } } = useRoute<RouteProp<RootParams, 'BuiltinApp'>>();
   const { builtinApps, builtinAppsFailed, loading } = useHubData();
@@ -89,7 +105,7 @@ export function BuiltinAppScreen() {
         : app?.state === 'existing' && id === 'find' ? <FindApp />
         : app?.state === 'existing' && id === 'calls' ? <CallsApp />
         : app?.state === 'existing' && id === 'nearby' ? <NearbyApp />
-        : app?.state === 'records' ? <Records key={`${id}/${recordId ?? ''}`} appId={id} recordId={recordId} />
+        : app?.state === 'records' ? <RecordsOrLocal key={`${id}/${recordId ?? ''}`} appId={id} recordId={recordId} />
         : app?.state === 'existing' && id === 'weather' ? <WeatherApp />
         : app?.state === 'existing' && id === 'market' ? <MarketApps />
         : app?.state === 'existing' && id === 'messages' ? <Messages />

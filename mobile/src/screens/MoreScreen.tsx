@@ -47,6 +47,7 @@ export function MoreScreen() {
         {features.has(OP.spaces) && <Item to="Spaces" label="Spaces" detail="Read your Spaces one panel at a time" />}
         <Item to="Settings" label="Settings" detail="You, this phone, push, connection" />
         <Item to="Permissions" label="This phone" detail="Permissions and why OneMind asks for them" />
+        <Item to="Sync" label="Sync" detail="What is saved on this phone and what is waiting for your box" />
         <Item to="Activity" label="Activity" detail="Requests, decisions and results" />
         <Item to="Inbox" label="Inbox" detail="Alerts and notifications from your box" badge={unreadCount + open || undefined} />
         <Item to="Nodes" label="Nodes" detail="Every machine in your OneMind, and whether it is live" />
