@@ -102,6 +102,23 @@ class CatalogSyncInertWithoutRoot(unittest.TestCase):
         self.assertNotIn("[Install]", svc + tm)
         self.assertIn("Unit=onemind-catalog.service", tm)
 
+    def test_timer_picks_up_each_nightly_release_well_inside_the_scan_window(self):
+        """Ported from apps-rescan ("merge the rescan PR at least weekly"): the nightly catalogue release replaces
+        that PR, so the box must fetch it at least daily, spread over the fleet, and catch up after downtime."""
+        tm = rd("os", "rootfs", "layers", "onemind", "usr", "lib", "systemd", "system", "onemind-catalog.timer")
+        hours = {"h": 1, "min": 1 / 60}
+        every = re.search(r"^OnUnitActiveSec=(\d+)(h|min)$", tm, re.M)
+        self.assertIsNotNone(every)
+        self.assertLessEqual(int(every.group(1)) * hours[every.group(2)], 24)
+        self.assertRegex(tm, r"(?m)^RandomizedDelaySec=\S+$")
+        self.assertRegex(tm, r"(?m)^Persistent=true$")
+        self.assertRegex(tm, r"(?m)^OnBootSec=")
+        wf = rd(".github", "workflows", "catalogue-publish.yml")
+        self.assertRegex(wf, r'cron: "\d+ \d+ \* \* \*"')       # a release every night
+        self.assertNotIn("apps-rescan.yml", os.listdir(os.path.join(ROOT, ".github", "workflows")))
+        # the box's own scan record stays valid 7 days, far longer than a release plus one timer period
+        self.assertIn("MAX_AGE = timedelta(days=7)", rd("core", "onemind_core", "scan.py"))
+
     def test_gateway_reads_what_the_sync_writes(self):
         self.assertIn("ONEMIND_CATALOG_DIR=/data/onemind/catalog",
                       rd("os", "rootfs", "layers", "onemind", "usr", "lib", "onemind", "onemind_firstboot.py"))

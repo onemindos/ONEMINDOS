@@ -16,14 +16,14 @@
 #     this workflow); none when it changes no app (the gate job is skipped and the run still passes);
 #   - a pull request into main (a landing), the merge queue, the nightly schedule and a manual run
 #     (test-all): every app. The nightly run checks out release/next, where every PR lands.
-# The scan.json each gate run writes is uploaded as an artifact; the committed scan.json is refreshed
-# by .github/workflows/apps-rescan.yml. test/unit/test_ci_apps_plan.py locks this wiring in.
+# The scan.json each gate run writes is uploaded as an artifact; nightly scan results travel in the
+# signed catalogue release (.github/workflows/catalogue-publish.yml), never in git. test/unit/test_ci_apps_plan.py locks this wiring in.
 name: ci-apps
 
 on:
   workflow_dispatch:   # docs/testing/README.md §2 (test-all)
   schedule:
-    - cron: "47 6 * * *"   # nightly, every app on release/next (after apps-rescan at 04:17 and nightly)
+    - cron: "47 6 * * *"   # nightly, every app on release/next (after catalogue-publish at 04:17 and nightly)
   merge_group:   # the merge queue into main: every app
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]

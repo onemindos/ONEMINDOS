@@ -1,0 +1,184 @@
+#!/usr/bin/env -S python3 -I
+# SPDX-License-Identifier: Apache-2.0
+"""Build one signed-catalogue release: index.json and catalog-<version>.tar.gz (Market 3.0 task 5).
+
+  python3 -I sdk/tools/catalogue-build --version V --built-at T --results DIR --out OUT
+                                       [--apps-dir apps] [--previous OLD/index.json]
+
+MARKET-3.md section 4.2. The release holds every catalogue app's reviewed git entry (apps/<id>/, the
+committed scan.json left out) plus index.json: per app its state, and per image what the nightly scan
+observed (tag, index digest, CPU archs), a provenance class and the CI scan as a hint. A box never
+trusts that hint alone: it scans the bytes itself before an install (core appstore/boxscan.py).
+
+DIR holds one folder per app from the scan jobs, catalogue-scan-<id>/, with exactly two regular files:
+`status` (the app-gate exit code) and `scan.json` (the scan record). Rules (ported from apps-rescan):
+- one app's failure never stops the others: exit 1 (blocked) is recorded as an observation;
+- a tool error (exit 2+), a missing or unreadable result, a symlink or any other file is reported in
+  summary.json "errors" and that app is listed without an observation (the box scans it);
+- newly_failing lists apps whose observation is now "fail" but was not in --previous.
+An app whose files the box would refuse (a link, an odd name, an image without a sha256 digest) is left
+out of the release and reported. Nothing here writes to the repository. Exit 2 on a usage problem.
+"""
+from __future__ import annotations
+
+import argparse
+import io
+import json
+import re
+import sys
+import tarfile
+from datetime import datetime
+from pathlib import Path
+
+import yaml
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from applib import common, selection  # noqa: E402
+
+API = "onemind.catalogue/v1"
+VERSION = re.compile(r"[0-9]+(\.[0-9]+)*")
+SEGMENT = re.compile(r"[A-Za-z0-9._@+=-]+")  # internal/update/catalog.go catalogEntryRE
+DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
+RESULT_FILES = {"status", "scan.json"}
+# P2, known publisher (MARKET-3.md 4.2): Docker Official Images, Docker Hardened Images, LinuxServer.io.
+KNOWN_PUBLISHERS = ("docker.io/library/", "dhi.io/", "lscr.io/linuxserver/", "ghcr.io/linuxserver/")
+MAX_FILE, MAX_TOTAL = 8 << 20, 256 << 20
+
+
+def pinned_images(app_dir: Path) -> list[str]:
+    """Every container image the app's manifests name, read as data (never rendered)."""
+    objects = []
+    for path in sorted((app_dir / "manifests").rglob("*.y*ml")):
+        objects += [o for o in yaml.safe_load_all(path.read_text(encoding="utf-8")) if isinstance(o, dict)]
+    return common.images(objects)
+
+
+def read_result(d: Path) -> tuple[dict | None, str | None]:
+    """(scan record or None, error or None) for one app's scan artifact."""
+    if not d.is_dir() or d.is_symlink():
+        return None, "no scan result (the job died before the gate finished)"
+    names = {p.name for p in d.iterdir()}
+    if not names <= RESULT_FILES:
+        return None, f"unexpected file in the result: {sorted(names - RESULT_FILES)}"
+    for p in d.iterdir():
+        if p.is_symlink() or not p.is_file():
+            return None, f"{p.name}: not a regular file"
+    status = (d / "status").read_text().strip() if "status" in names else ""
+    if not status.isdigit():
+        return None, "no valid gate exit code"
+    if int(status) >= 2:
+        return None, f"app-gate tool error (exit {status})"
+    try:
+        scan = json.loads((d / "scan.json").read_text(encoding="utf-8"))
+        assert scan["result"] in ("pass", "fail") and isinstance(scan.get("images", []), list)
+    except (OSError, ValueError, KeyError, TypeError, AssertionError):
+        return None, "scan.json is missing or not a scan record"
+    if (scan["result"] == "pass") != (status == "0"):
+        return None, f"gate exit {status} disagrees with scan result {scan['result']}"
+    return scan, None
+
+
+def image_entry(ref: str, scan: dict | None) -> dict:
+    name, tag, digest = common.split_image(ref)
+    if not digest or not DIGEST.fullmatch(digest) or not name or re.search(r"[\s@]", name):
+        raise ValueError(f"image {ref!r} is not pinned by a sha256 digest")
+    seen = next((i for i in (scan or {}).get("images", []) if isinstance(i, dict) and i.get("ref") == ref), None)
+    cosign = (seen or {}).get("cosign")
+    archs = [a for a in (seen or {}).get("archs", []) if isinstance(a, str) and re.fullmatch(r"[a-z0-9]{1,16}", a)]
+    klass = "P1" if cosign == "verified" else "P2" if name.startswith(KNOWN_PUBLISHERS) else "P3"
+    entry = {"ref": name, "observed": {"tag": tag, "index_digest": digest, "archs": archs},
+             "provenance": {"class": klass, "cosign": cosign}, "ci_observation": None}
+    if seen is not None:
+        trivy, clam = seen.get("trivy") or {}, seen.get("clamav") or {}
+        entry["ci_observation"] = {
+            "scanned_at": scan.get("scanned_at"), "result": scan["result"], "smoke": scan.get("smoke"),
+            "critical_fixable": trivy.get("critical_fixable"), "critical": trivy.get("critical"),
+            "high": trivy.get("high"), "secrets": seen.get("secrets"), "clamav": clam.get("infected")}
+    return entry
+
+
+def app_files(app_dir: Path) -> list[Path]:
+    files = []
+    for p in sorted(app_dir.rglob("*")):
+        rel = p.relative_to(app_dir)
+        if p.is_symlink() or not (p.is_dir() or p.is_file()):
+            raise ValueError(f"{rel}: not a regular file")
+        if not all(SEGMENT.fullmatch(s) for s in rel.parts):
+            raise ValueError(f"{rel}: a name the box refuses")
+        if p.is_file() and rel != Path("scan.json"):  # observations travel in index.json, not as a record
+            if p.stat().st_size > MAX_FILE:
+                raise ValueError(f"{rel}: larger than {MAX_FILE} bytes")
+            files.append(p)
+    return files
+
+
+def build(args: argparse.Namespace) -> dict:
+    if not VERSION.fullmatch(args.version):
+        raise ValueError(f"version {args.version!r} is not dot-separated integers")
+    stamp = datetime.strptime(args.built_at, "%Y-%m-%dT%H:%M:%SZ")
+    previous = json.loads(args.previous.read_text()) if args.previous and args.previous.is_file() else {"apps": {}}
+    index = {"apiVersion": API, "version": args.version, "built_at": args.built_at, "apps": {}}
+    summary = {"version": args.version, "errors": {}, "failing": [], "newly_failing": [], "left_out": {}}
+    members: list[tuple[str, Path]] = []
+    for key in selection.inventory(args.apps_dir):
+        if key.startswith(selection.SYSTEM_PREFIX):
+            continue  # system apps ship signed in the OS image, never on the catalogue channel
+        app_dir = args.apps_dir / key
+        scan, error = read_result(args.results / f"catalogue-scan-{key}")
+        if error:
+            summary["errors"][key] = error
+        try:
+            images = [image_entry(ref, scan) for ref in pinned_images(app_dir)]
+            files = app_files(app_dir)
+        except (OSError, ValueError, yaml.YAMLError) as exc:
+            summary["left_out"][key] = str(exc)
+            continue
+        index["apps"][key] = {"state": "listed", "images": images}
+        members += [(f"apps/{key}/{p.relative_to(app_dir).as_posix()}", p) for p in files]
+        if scan and scan["result"] == "fail":
+            summary["failing"].append(key)
+            before = [(i.get("ci_observation") or {}).get("result") for i in
+                      (previous["apps"].get(key) or {}).get("images", [])]
+            if "fail" not in before:
+                summary["newly_failing"].append(key)
+    if not index["apps"]:
+        raise ValueError("no app could be put in the release")
+    if sum(p.stat().st_size for _, p in members) > MAX_TOTAL:
+        raise ValueError("the release would unpack to more than the box accepts")
+    args.out.mkdir(parents=True, exist_ok=True)
+    body = (json.dumps(index, indent=1, sort_keys=True) + "\n").encode()
+    (args.out / "index.json").write_bytes(body)
+    with tarfile.open(args.out / f"catalog-{args.version}.tar.gz", "w:gz", format=tarfile.PAX_FORMAT) as tar:
+        def add(name: str, data: bytes) -> None:
+            info = tarfile.TarInfo(name)
+            info.size, info.mode, info.mtime = len(data), 0o644, int(stamp.timestamp())
+            tar.addfile(info, io.BytesIO(data))
+        add("index.json", body)
+        for name, p in members:
+            add(name, p.read_bytes())
+    summary["apps"] = len(index["apps"])
+    (args.out / "summary.json").write_text(json.dumps(summary, indent=1, sort_keys=True) + "\n")
+    return summary
+
+
+def main(argv: list[str]) -> int:
+    p = argparse.ArgumentParser(prog="catalogue-build", description=__doc__.split("\n")[0])
+    p.add_argument("--version", required=True)
+    p.add_argument("--built-at", required=True, help="UTC, YYYY-MM-DDTHH:MM:SSZ")
+    p.add_argument("--results", type=Path, required=True)
+    p.add_argument("--out", type=Path, required=True)
+    p.add_argument("--apps-dir", type=Path, default=common.APPS_DIR)
+    p.add_argument("--previous", type=Path, help="the channel's current index.json, for newly_failing")
+    args = p.parse_args(argv)
+    try:
+        s = build(args)
+    except (OSError, ValueError, KeyError, yaml.YAMLError) as exc:
+        sys.stderr.write(f"error: {exc}\n")
+        return 2
+    print(f"catalogue {s['version']}: {s['apps']} apps; failing: {len(s['failing'])}; "
+          f"tool errors: {' '.join(s['errors']) or 'none'}; left out: {' '.join(s['left_out']) or 'none'}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

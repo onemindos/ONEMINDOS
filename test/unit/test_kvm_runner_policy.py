@@ -134,7 +134,7 @@ class KvmRunnerPolicy(unittest.TestCase):
 
     def test_the_release_path_stays_hosted(self):
         for wf, _, name, _ in kvm_jobs():
-            self.assertNotIn(wf, {"release.yml", "security-nightly.yml", "apps-rescan.yml", "changes-collect.yml"})
+            self.assertNotIn(wf, {"release.yml", "security-nightly.yml", "catalogue-publish.yml", "changes-collect.yml"})
         battery = yaml.safe_load((WF / "battery.yml").read_text())["jobs"]["battery"]["runs-on"]
         self.assertIn("github.workflow != 'security-nightly'", battery)
         self.assertEqual(yaml.safe_load((WF / "security-nightly.yml").read_text())["name"], "security-nightly")
