@@ -5,7 +5,7 @@
 // its own error mapping (ApiError), session renewal and response-shape checks on top. Binary transfers
 // (tus uploads, downloads) stay on fetch: the JSON client cannot carry them.
 // contract.ts checks the hand-written types in types.ts against the generated schema at compile time.
-import { completeStepUp, OneMind, OneMindError, NetworkError, STEP_UP_HEADER, stepUpOf, type StepUpRequest } from '@onemind/sdk';
+import { completeStepUp, OneMind, OneMindError, NetworkError, STEP_UP_HEADER, stepUpOf, type StepUpRequest, type SpacesDocument } from '@onemind/sdk';
 import { PasskeyError, type Passkeys } from '../lib/webauthn';
 import { noteProtocol, PROTOCOL_HEADER, PROTOCOL_VERSION } from '../lib/protocol';
 import {
@@ -96,6 +96,7 @@ export const OP = {
   tips: 'GET /v1/tips',
   /** UMB-P07: the person's own Home (appearance, layout, dock) kept on the hub. */
   homeGet: 'GET /v1/me/home',
+  spaces: 'GET /v1/me/spaces',
   /** §12.40. */
   appPlan: 'GET /v1/apps/{}/plan',
   backupStatus: 'GET /v1/backups/status',
@@ -259,6 +260,7 @@ export interface OneMindApi {
 
   // §12.41 first-run settings, owner only (403 for everyone else).
   /** UMB-P07: the person's Home and the ETag to send back with the next save. */
+  spaces?(): Promise<SpacesDocument>;
   home(): Promise<{ home: HomeView; etag: string }>;
   saveHome(doc: HomeBody, etag: string): Promise<{ home: HomeView; etag: string }>;
   onboardingSettings(): Promise<FirstRunSettings>;
@@ -718,6 +720,9 @@ export class HttpApi implements OneMindApi {
       auth: false,
       headers: { DPoP: dpopProof },
     });
+  }
+  spaces() {
+    return this.req<SpacesDocument>('GET', '/v1/me/spaces', undefined, 'object');
   }
   async home() {
     let etag = '';

@@ -61,6 +61,39 @@ func accountSpacesCmd(a *App) *cobra.Command {
 	}
 	save.Flags().StringVar(&file, "file", "", "the Spaces document, or - for standard input")
 	save.Flags().StringVar(&match, "if-match", "", "ETag printed by show --etag")
-	group.AddCommand(show, save)
+	editPin := func(remove bool) *cobra.Command {
+		cmd := &cobra.Command{Use: "pin DISPLAY_ID SPACE_ID", Short: "Pin one of your Spaces to a display", Args: cobra.ExactArgs(2)}
+		if remove {
+			cmd.Use, cmd.Short, cmd.Args = "unpin DISPLAY_ID", "Remove a display pin", cobra.ExactArgs(1)
+		}
+		cmd.RunE = func(cmd *cobra.Command, args []string) error {
+			client, err := a.selectedAccountClient(false)
+			if err != nil {
+				return err
+			}
+			var doc onemind.SpacesDocument
+			headers, err := client.DoWithHeaders(cmd.Context(), http.MethodGet, "/v1/me/spaces", nil, nil, &doc)
+			if err != nil {
+				return err
+			}
+			if doc.DisplayPins == nil {
+				pins := map[string]any{}
+				doc.DisplayPins = &pins
+			}
+			if remove {
+				delete(*doc.DisplayPins, args[0])
+			} else {
+				(*doc.DisplayPins)[args[0]] = args[1]
+			}
+			var saved onemind.SpacesDocument
+			_, err = client.DoWithHeaders(cmd.Context(), http.MethodPut, "/v1/me/spaces", map[string]string{"If-Match": headers.Get("ETag")}, doc, &saved)
+			if err != nil {
+				return err
+			}
+			return a.printDone(saved, "Saved pin settings for %s.", sanitize(args[0]))
+		}
+		return cmd
+	}
+	group.AddCommand(show, save, editPin(false), editPin(true))
 	return group
 }
