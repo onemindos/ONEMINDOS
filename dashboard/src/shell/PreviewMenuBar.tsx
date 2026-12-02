@@ -47,7 +47,8 @@ export function PreviewMenuBar({
   const modeName = useContext(ModeDisplay);
   const modeContents = <><span className="dsk-preview-wide-text">{modeName ?? 'Mode'}</span><Icon name="gauge" size={14} /></>;
   const modeLabel = modeName ? `Mode: ${modeName}` : 'Mode';
-  const spaces = routeFor('/spaces') ? '/spaces?chooser=1' : undefined;
+  // Demo data has no saved spaces to open, so the bar keeps its own workspace chooser there.
+  const spaces = !demo && routeFor('/spaces') ?'/spaces?chooser=1' : undefined;
   const overview = spaces ? '/spaces?show=overview' : routeFor('/overview') ? '/overview' : href.home;
   const modes = routeFor('/modes') ? '/modes' : undefined;
   const ask = routeFor('/ask') ? '/ask' : undefined;
