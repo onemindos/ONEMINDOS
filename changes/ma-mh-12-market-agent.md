@@ -1,0 +1,5 @@
+---
+pr: pending
+branch: ma/mh-12-market-agent
+---
+Meta harness MH-12: a Market app can now say what kind of agent it runs. `spec.agent` takes a `harness` (the bus name, for example hermes), `sessions` (single or multi), the API `scopes` it asks for and a `permissionMode` (only always_ask: a manifest cannot loosen it, D-028). Approving the install is the join approval: the gateway mints the app's NATS key, registers its public half bound to that harness and the app's own name (so two harness apps never share subjects), writes the seed into the app's Secret as ONEMIND_AGENT_NKEY_SEED, records the join, scopes and mode in the audit log, and drops the key again when the app is removed or the install fails. Scopes an agent may never hold (admin, approve) are refused when the catalogue loads. No shipped app declares a harness yet: Hermes already ships without one, and Claude Code headless is not added because its licence is not open (D-035). Tests cover the schema, the catalogue and a real install and removal through the action engine.

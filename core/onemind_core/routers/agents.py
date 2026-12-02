@@ -197,6 +197,14 @@ def register(app: FastAPI, gw: Gateway) -> None:
     keys = AgentNatsKeys(gw.db, gw.audit, gw.clock, apply=rewrite_accounts,
                          confirm=lambda nkeys: app.state.stop.confirm_agent_disconnect(nkeys))
 
+    gw.actions.agent_key_join = keys.join_approved
+
+    def leave_bus(principal_id: str) -> None:
+        if keys._row(principal_id) is not None:  # only a harness app has a key to drop
+            keys.remove(None, principal_id, why="app removed")
+
+    gw.actions.agent_key_leave = leave_bus
+
     @app.get("/v1/agents", operation_id="agents.list", tags=TAGS,
              responses={200: {"model": list[AgentView]}, **error_responses(401, 403)})
     def list_agents(p: Principal = Depends(principal)):

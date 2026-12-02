@@ -533,6 +533,9 @@ class ActionService:
         # fn(principal_id): an agent identity ended (app removed, failed install); what the owner
         # declared about it (agents_inputs) must not carry over to a new agent with the same id.
         self.agent_forgotten: Callable[[str], None] | None = None
+        # MH-12: register / drop the bus key of a harness app (routers/agents.py wires AgentNatsKeys in).
+        self.agent_key_join: Callable[[str, str, object, dict], None] | None = None
+        self.agent_key_leave: Callable[[str], None] | None = None
         self.handlers: dict[str, ActionHandler] = {}
         # How a background feature action's run() is started after approval; tests make it synchronous.
         self.spawn: Callable[[Callable[[], None]], None] = _worker
@@ -1275,7 +1278,7 @@ class ActionService:
             if fresh is None or fresh["plan_sha256"] != a.plan_sha256:
                 return self._refuse_dispatch(a, ids, prior)
 
-        agent = self._agent_grant(a, app)
+        agent = self._agent_grant(a, app, approver)
         hook_steps: list[dict] = []
         try:
             if a.type == "app.remove":
@@ -1419,7 +1422,7 @@ class ActionService:
         return report
 
     # ---- §11.2 agent principals ------------------------------------------------------------
-    def _agent_grant(self, a: Action, app: AppEntry) -> AgentSecret | None:
+    def _agent_grant(self, a: Action, app: AppEntry, approver: Principal | None = None) -> AgentSecret | None:
         """Issue (install) or revoke (remove) the app's agent principal, before the executor runs.
 
         On removal the principal is revoked first and whatever the executor then manages to do,
@@ -1446,8 +1449,31 @@ class ActionService:
             {"principal": {"id": spec.principal_id, "kind": "agent", "role": "agent"},
              "app_id": app.id, "secret": spec.secret, "namespace": f"app-{app.id}"},
         )
+        try:
+            seed = self._join_harness(a, app, spec, approver)
+        except Exception:
+            self._revoke_agent(a, "harness join failed")  # no live token without its bus key
+            raise
         return AgentSecret(spec.secret, spec.principal_id, gateway_url=self.gateway_url, token=token,
-                           ca_pem=self.gateway_ca())
+                           ca_pem=self.gateway_ca(), nkey_seed=seed)
+
+    def _join_harness(self, a: Action, app: AppEntry, spec, approver: Principal | None) -> str | None:
+        """MH-12: approving the install of a harness app is the join approval. The gateway mints the app's bus
+        key, registers its public half bound to the harness subjects, and returns the seed for the app Secret
+        only. A failure here fails the action; the already issued token is revoked by the caller's handler."""
+        if spec.harness is None:
+            return None
+        if self.agent_key_join is None or approver is None:
+            raise RuntimeError("this box cannot join a harness app to the agent bus")
+        from .natsconf import AgentBinding, new_user_key
+
+        seed, public = new_user_key()
+        binding = AgentBinding(spec.harness, app.id, "*" if spec.sessions == "multi" else "main")
+        self.agent_key_join(spec.principal_id, public, binding, approver.as_dict())
+        self.audit.append("agent.harness.joined", None, a.id, {
+            "app_id": app.id, "harness": spec.harness, "sessions": spec.sessions, "scopes": list(spec.scopes),
+            "permission_mode": spec.permission_mode, "nkey": public})
+        return seed
 
     def _revoke_agent(self, a: Action, reason: str) -> None:
         principal_id = f"agent:{a.params['app_id']}"
@@ -1456,6 +1482,11 @@ class ActionService:
                 self.agent_forgotten(principal_id)
             except Exception:  # best effort: the token is revoked either way
                 log.exception("forgetting the declared inputs of %s failed", principal_id)
+        if self.agent_key_leave is not None:
+            try:
+                self.agent_key_leave(principal_id)
+            except Exception:  # the token is revoked either way; the key stays listed for the owner to remove
+                log.exception("removing the bus key of %s failed", principal_id)
         if self.repo.revoke_agent_token(principal_id, self.clock()):
             self.audit.append(
                 "agent.principal.revoked", None, a.id, {"principal_id": principal_id, "reason": reason}
