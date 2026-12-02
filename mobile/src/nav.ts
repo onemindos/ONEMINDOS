@@ -18,6 +18,8 @@ export type TabParams = {
 export type RootParams = {
   Tabs: NavigatorScreenParams<TabParams> | undefined;
   Activity: undefined;
+  /** The Market catalog: browse and install. Apps you already have live on the Apps tab. */
+  Market: undefined;
   AppDetail: { id: string };
   BuiltinApp: { id: string; recordId?: string };
   Tips: { id?: string } | undefined;

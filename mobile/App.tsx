@@ -44,6 +44,7 @@ import { TerminalScreen } from './src/screens/TerminalScreen';
 import { FilesScreen } from './src/screens/FilesScreen';
 import { MigrateScreen } from './src/screens/MigrateScreen';
 import { AppsScreen } from './src/screens/AppsScreen';
+import { MarketScreen } from './src/screens/MarketScreen';
 import { ApprovalsScreen } from './src/screens/ApprovalsScreen';
 import { ConnectScreen } from './src/screens/ConnectScreen';
 import { AskScreen } from './src/screens/AskScreen';
@@ -87,6 +88,7 @@ const linking: LinkingOptions<RootParams> = {
     screens: {
       Tabs: { screens: { Home: { path: 'home', alias: ['spaces'], parse: { space: String } }, Map: 'map', Ask: 'ask', Approvals: 'approvals', Apps: 'apps', Me: { path: 'me', alias: ['more'] } } },
       Activity: 'activity',
+      Market: 'market',
       AppDetail: 'apps/:id',
       BuiltinApp: 'builtins/:id/:recordId?',
       Tips: 'tips/:id?',
@@ -241,6 +243,7 @@ function SignedIn() {
             <Stack.Screen name="Tabs" component={Tabs} options={{ headerShown: false }} />
             <Stack.Screen name="Activity" component={ActivityScreen} />
             <Stack.Screen name="BuiltinApp" component={BuiltinAppScreen} options={{ title: 'Built-in app' }} />
+            <Stack.Screen name="Market" component={MarketScreen} />
             <Stack.Screen name="AppDetail" component={AppDetailScreen} options={{ title: 'App' }} />
             <Stack.Screen name="Tips" component={TipsScreen} />
             <Stack.Screen name="Settings" component={SettingsScreen} />
