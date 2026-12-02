@@ -5,6 +5,7 @@ import { StateView } from '@onemind/ui';
 import { SCREENS, SETTINGS_PAGES } from '../../screens/registry';
 import type { ScreenLoader } from '../../screens/types';
 import { OwnerOnly, ProOnly } from '../ProOnly';
+import { useSpacesPreview } from '../spacesPreview';
 
 // One lazy component per distinct loader, made once so a re-render never remounts a screen.
 const lazies = new Map<ScreenLoader, LazyExoticComponent<ComponentType>>();
@@ -50,6 +51,7 @@ export function StandaloneScreen({ load }: { load: ScreenLoader }) {
 export function ScreenRoutes({ location }: { location?: string }) {
   const pathname = useLocation().pathname;
   const active = location ?? pathname;
+  const { enabled } = useSpacesPreview();
   useEffect(() => {
     const route = routeFor(active);
     if (route?.screen.id !== 'settings') return;
@@ -57,6 +59,7 @@ export function ScreenRoutes({ location }: { location?: string }) {
     const section = route.section ?? (/^\/settings\/?$/.test(active) ? 'appearance' : undefined);
     if (section) void SETTINGS_PAGES.get(section)?.load?.().catch(() => undefined);
   }, [active]);
+  if (routeFor(active)?.screen.previewOnly && !enabled) return null;
   return <Suspense fallback={loading}>
     <Routes location={location}>{screens}<Route path="*" element={<Navigate to="/" replace />} /></Routes>
   </Suspense>;
