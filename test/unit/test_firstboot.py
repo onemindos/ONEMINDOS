@@ -218,6 +218,11 @@ class Files(unittest.TestCase):
         doc = yaml.safe_load(c)
         self.assertEqual(doc["derp"]["server"]["ipv4"], LAN)
         self.assertEqual(doc["derp"]["urls"], [])            # no DERP map from Tailscale Inc (NETWORKING S12)
+        self.assertEqual(doc["dns"]["extra_records_path"], fb.HS_RECORDS_PATH)
+        self.assertEqual(doc["dns"]["base_domain"], "onemind.internal")
+        # Headscale 0.29 warns that the old top-level key is deprecated; the new one is node.ephemeral.
+        self.assertNotIn("ephemeral_node_inactivity_timeout", doc)
+        self.assertEqual(doc["node"]["ephemeral"]["inactivity_timeout"], "30m")
 
     def test_hub_nats_conf(self):
         for conf in (fb.hub_nats_conf(None), fb.hub_nats_conf(MESH_IP)):
@@ -592,6 +597,117 @@ class Hub(Box):
         self.assertEqual(fb.mesh(self.p), 0)                 # an old hub is not touched either
 
 
+class HeadscaleReachModes(unittest.TestCase):
+    """dive-mesh R1, R2 and M-1: a Headscale config that starts in every reach mode (lan, relay, direct)."""
+
+    SUFFIX = "server_url cannot be part of base_domain in a way that could make the DERP and headscale server unreachable"
+    SAME = "server_url cannot use the same domain as base_domain in a way that could make the DERP and headscale server unreachable"
+
+    def test_mirror_agrees_with_headscales_own_cases(self):
+        # TestSafeServerURL in hscontrol/types/config_test.go at v0.29.8, case for case.
+        cases = [("https://example.com", "example.org", None),
+                 ("https://headscale.com", "headscale.com", self.SAME),
+                 ("https://headscale.com", "clients.headscale.com", None),
+                 ("https://headscale.com", "clients.subdomain.headscale.com", None),
+                 ("https://headscale.kristoffer.com", "mybase", None),
+                 ("https://server.headscale.com", "headscale.com", self.SUFFIX),
+                 ("https://server.subdomain.headscale.com", "headscale.com", self.SUFFIX)]
+        for url, base, want in cases:
+            with self.subTest(url=url, base=base):
+                self.assertEqual(fb.server_url_problem(url, base), want)
+
+    def test_mirror_on_onemind_control_names(self):
+        base = "onemind.internal"
+        cases = [("https://control.onemind.internal:8444", None),     # today: passes only through the port quirk
+                 ("https://control.onemind.internal:443", None),      # an explicit port passes the same way (option c)
+                 ("https://control.onemind.internal", self.SUFFIX),   # control on :443 behind the edge: refused
+                 ("https://onemind.internal", self.SAME),
+                 ("https://onemind.internal:8444", self.SAME),        # Hostname() drops the port for this check
+                 ("https://control.onemind-box.internal", None),      # option a: control name outside base_domain
+                 ("https://user@control.onemind.internal", self.SUFFIX),  # user info is not part of url.Host
+                 ("https://[fd00::1]:8444", None)]
+        for url, want in cases:
+            with self.subTest(url=url):
+                self.assertEqual(fb.server_url_problem(url, base), want)
+        # option b: base_domain mesh.onemind.internal keeps control.onemind.internal outside MagicDNS
+        self.assertIsNone(fb.server_url_problem("https://control.onemind.internal", "mesh.onemind.internal"))
+
+    def test_today_control_url_is_safe(self):
+        self.assertIsNone(fb.server_url_problem(fb.CONTROL_URL))
+
+    def test_unsafe_control_url_is_refused_when_rendering(self):
+        with self.assertRaises(fb.UnsafeControlURL) as cm:
+            fb.headscale_config(LAN, "lan", control_url="https://control.onemind.internal")
+        self.assertIn("server_url cannot be part of base_domain", str(cm.exception))
+        self.assertIn("founder call", str(cm.exception))
+
+    @unittest.expectedFailure
+    def test_control_on_443_without_a_port(self):
+        """Expected to fail until Zeus picks dive-mesh R1 option a, b or c (open founder call 2 in TASKS-I):
+        with control behind the edge on :443 the URL has no port, the control name sits inside the MagicDNS domain
+        and Headscale refuses to start. When the pick lands, this test passes and the marker comes off."""
+        fb.headscale_config(LAN, "lan", control_url="https://control.onemind.internal")
+
+    def derp(self, conf):
+        import yaml
+        doc = yaml.safe_load(conf)
+        self.assertEqual(doc["derp"]["urls"], [])
+        self.assertEqual(doc["derp"]["server"]["region_id"], 999)
+        self.assertEqual(doc["server_url"], fb.CONTROL_URL)
+        return doc["derp"]["server"].get("ipv4")
+
+    def test_derp_address_per_reach_mode(self):
+        self.assertEqual(self.derp(fb.headscale_config(LAN, "lan")), LAN)
+        # relay: a LAN address would send a phone away from home to a private IP; the host name is used instead
+        self.assertIsNone(self.derp(fb.headscale_config(LAN, "relay")))
+        self.assertNotIn(LAN, fb.headscale_config(LAN, "relay"))
+        self.assertEqual(self.derp(fb.headscale_config(LAN, "direct", "198.51.100.7")), "198.51.100.7")
+        self.assertIsNone(self.derp(fb.headscale_config(LAN, "direct")))
+        self.assertNotIn(LAN, fb.headscale_config(LAN, "direct"))
+
+    def test_bad_reach_input_is_refused(self):
+        for mode in ("hosted", "off", "", "LAN"):
+            with self.subTest(mode=mode), self.assertRaises(ValueError):
+                fb.headscale_config(LAN, mode)
+        for public in ("192.168.1.2", "10.0.0.1", "172.16.4.4", "100.64.0.9", "127.0.0.1", "0.0.0.0", "not-an-ip"):
+            with self.subTest(public=public), self.assertRaises(ValueError):
+                fb.headscale_config(LAN, "direct", public)
+        for lan in ("100.64.0.1", "127.0.0.1", "nope"):
+            with self.subTest(lan=lan), self.assertRaises(ValueError):
+                fb.headscale_config(lan, "lan")
+
+    def test_extra_records(self):
+        self.assertEqual(fb.mesh_extra_records(None), "[]\n")       # Headscale refuses a missing file
+        recs = fb.mesh_extra_records(MESH_IP, ["photos", "files", "photos"])
+        self.assertEqual(json.loads(recs), [
+            {"name": "files.apps.onemind.internal", "type": "A", "value": MESH_IP},
+            {"name": "hub.onemind.internal", "type": "A", "value": MESH_IP},
+            {"name": "photos.apps.onemind.internal", "type": "A", "value": MESH_IP}])
+        self.assertEqual(recs, fb.mesh_extra_records(MESH_IP, ["files", "photos"]))   # same bytes: same checksum
+        with self.assertRaises(ValueError):
+            fb.mesh_extra_records(LAN)                                  # only a mesh address
+        for bad in ("Photos", "a.b", "-x", "x" * 64):
+            with self.subTest(app=bad), self.assertRaises(ValueError):
+                fb.mesh_extra_records(MESH_IP, [bad])
+
+    def test_install_sh_writes_the_same_records_file(self):
+        with open(os.path.join(ROOT, "deploy", "install.sh")) as file:
+            installer = file.read()
+        line = re.search(r"printf '(\[\\n  \{.*?)' \"\$HUB_MESH_IP\"", installer).group(1)
+        rendered = subprocess.check_output(["bash", "-c", f"printf '{line}' {MESH_IP}"], text=True)
+        self.assertEqual(rendered, fb.mesh_extra_records(MESH_IP))
+
+    def test_install_sh_follows_the_same_reach_rules(self):
+        with open(os.path.join(ROOT, "deploy", "install.sh")) as file:
+            installer = file.read()
+        for needle in ('lan) derp_ipv4="    ipv4: $LAN_ADDR"', 'direct) [ -z "$PUBLIC_ADDR" ] || derp_ipv4="    ipv4: $PUBLIC_ADDR"',
+                       "  extra_records_path: $ETC/headscale/extra-records.json", "node:\n  ephemeral:\n    inactivity_timeout: 30m",
+                       'case "$REACH" in lan|relay|direct) ;;'):
+            self.assertIn(needle, installer)
+        self.assertNotIn("ephemeral_node_inactivity_timeout", installer)
+        self.assertNotIn("    ipv4: $LAN_ADDR\n  urls", installer)        # no unconditional LAN address any more
+
+
 class FakeMesh:
     """Stands in for headscale, tailscale and `onemindd mesh wait-ip`; records every call."""
 
@@ -671,6 +787,8 @@ class Mesh(Box):
         # what it wrote
         self.assertEqual(self.read(self.p.hs_conf), fb.headscale_config(LAN))
         self.assertEqual(self.mode(self.p.hs_conf), 0o640)
+        self.assertEqual(self.read(self.p.hs_records), fb.mesh_extra_records(MESH_IP))   # hub.onemind.internal
+        self.assertEqual(self.mode(self.p.hs_records), 0o640)
         self.assertIn("127.0.0.1 control.onemind.internal join.onemind.internal", self.read(self.p.hosts))
         self.assertEqual(self.read(self.p.hs_key), APIKEY + "\n")
         self.assertEqual(self.mode(self.p.hs_key), 0o600)
@@ -696,7 +814,7 @@ class Mesh(Box):
 
     def test_idempotent_every_boot(self):
         fb.mesh(self.p)
-        files = {f: self.read(f) for f in (self.p.hs_conf, self.p.hs_key, self.p.hosts,
+        files = {f: self.read(f) for f in (self.p.hs_conf, self.p.hs_records, self.p.hs_key, self.p.hosts,
                                            os.path.join(self.p.etc, "nats.conf"), os.path.join(self.p.etc, "gateway.env"))}
         self.fake.calls.clear(); self.started.clear()
         self.put("var/lib/tailscale/tailscaled.state", "{}")     # tailscaled remembers its login
@@ -704,6 +822,36 @@ class Mesh(Box):
         self.assertEqual(self.fake.names(), ["hs users list", "wait-ip 60s", "wait-ip 60s"])  # no new key, no API key
         self.assertEqual(self.started, [("start", "onemind-headscale.service"), ("start", "tailscaled.service")])
         self.assertEqual(files, {f: self.read(f) for f in files})
+
+    def set_reach(self, **kw):
+        st = json.load(open(self.p.state))
+        st.update(kw)
+        open(self.p.state, "w").write(json.dumps(st))
+
+    def test_relay_mode_advertises_no_lan_address(self):
+        self.set_reach(reach="relay")
+        self.assertEqual(fb.mesh(self.p), 0)
+        self.assertEqual(self.read(self.p.hs_conf), fb.headscale_config(LAN, "relay"))
+        self.assertNotIn(f"ipv4: {LAN}", self.read(self.p.hs_conf))
+        self.assertIn("reach mode relay", self.out.getvalue())
+
+    def test_direct_mode_advertises_the_public_address(self):
+        self.set_reach(reach="direct", public_addr="198.51.100.7")
+        self.assertEqual(fb.mesh(self.p), 0)
+        self.assertIn("    ipv4: 198.51.100.7\n", self.read(self.p.hs_conf))
+
+    def test_reach_mode_without_a_coordinator_fails_clearly(self):
+        self.set_reach(reach="hosted")
+        self.assertEqual(fb.mesh(self.p), 1)
+        self.assertIn("reach mode 'hosted' has no coordinator on the box", self.console())
+        self.assertEqual(self.started, [])
+        self.assertFalse(os.path.exists(self.p.hs_conf))
+
+    def test_bad_public_address_fails_before_headscale_starts(self):
+        self.set_reach(reach="direct", public_addr="192.168.1.9")
+        self.assertEqual(fb.mesh(self.p), 1)
+        self.assertIn("Headscale config for reach mode direct", self.console())
+        self.assertEqual(self.started, [])
 
     def test_headscale_down_fails_clearly_and_mints_nothing(self):
         os.remove(self.p.hs_sock)

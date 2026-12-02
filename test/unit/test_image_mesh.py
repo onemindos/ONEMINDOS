@@ -70,6 +70,8 @@ class Pins(unittest.TestCase):
         self.assertIn('fetch-onemind headscale "$TARGETARCH"', c)
         self.assertIn("/usr/sbin/tailscaled --version", c)
         self.assertIn("/usr/bin/headscale version", c)
+        # dive-mesh M-1: the config every reach mode renders must load in the shipped Headscale.
+        self.assertIn("/usr/lib/onemind/onemind-firstboot headscale-configtest", c)
 
     def test_nftables_is_in_every_package_list(self):
         for leg in ("debian", "ubuntu"):
