@@ -163,6 +163,7 @@ function PendingCard({
   onExpand,
   canSign,
   hasCredential,
+  passkeysHere,
   onDecide,
 }: {
   a: Action;
@@ -175,6 +176,8 @@ function PendingCard({
   onExpand: () => void;
   canSign: boolean;
   hasCredential: boolean;
+  /** A passkey can be used in this build (false on an iPhone app with no associated domain). */
+  passkeysHere: boolean;
   onDecide: (a: Action, d: Decision, holdMs?: number) => void;
 }) {
   const t = useTheme();
@@ -221,14 +224,19 @@ function PendingCard({
           ? "This phone's approval key signs after you confirm with your fingerprint or face. A PIN is not accepted."
           : 'This request may ask for your passkey instead of the approval key. Physical actions always take the passkey.'}</P>
       )}
-      {canDecide !== 'no' && canSign && !hasCredential && <Notice text="Add a passkey to approve from this phone." />}
+      {canDecide !== 'no' && canSign && !hasCredential && (
+        <Notice text={passkeysHere ? 'Add a passkey to approve from this phone.' : 'This phone cannot approve yet: passkeys are not available in this app. Set up the approval key below, or approve in the dashboard. You can still refuse here.'} />
+      )}
+      {canDecide !== 'no' && canSign && keyed && !passkeysHere && !keyCovers(a) && (
+        <Notice text="This request needs a passkey, which this phone cannot give. Approve it in the dashboard; the approval key is only tried if the hub accepts it for this risk." />
+      )}
       <View style={{ gap: space.sm }}>
         {hold ? (
           <HoldButton key={`${a.updated_at}:${a.plan_sha256}`} testID={`approve-${a.id}`}
             label={duration ? `Hold to approve ${duration}` : 'Hold to approve'} disabled={off || !canSign || !hasCredential}
             onComplete={(holdMs) => onDecide(a, 'approve', holdMs)} />
         ) : (
-          <Button testID={`approve-${a.id}`} label={keyed && keyCovers(a) ? 'Approve with biometrics' : 'Approve with passkey'}
+          <Button testID={`approve-${a.id}`} label={keyed && (keyCovers(a) || !passkeysHere) ? 'Approve with biometrics' : passkeysHere ? 'Approve with passkey' : 'Approve'}
             disabled={off || !canSign || !hasCredential} onPress={() => onDecide(a, 'approve')} />
         )}
         <Button testID={`deny-${a.id}`} label="Refuse" variant="secondary" disabled={off} onPress={() => onDecide(a, 'deny')} />
@@ -255,7 +263,8 @@ export function ApprovalsScreen({ keyNative = approvalKeyNative }: { keyNative?:
   const canSign = features.has(OP.approveOptions);
   const hubUrl = connection.mode === 'live' ? connection.hubUrl : undefined;
   const key = useApprovalKey(keyNative, hubUrl);
-  const hasCredential = (me?.passkeys ?? 0) > 0 || !!key.signer;
+  const passkeysHere = !!platformPasskeys();
+  const hasCredential = ((me?.passkeys ?? 0) > 0 && passkeysHere) || !!key.signer;
   const ctx: StepUp = { features, passkeys: platformPasskeys(), ownerHasPasskey: true, hubUrl, approvalKey: key.signer };
   // #528: the install secrets form, open for one request (the typed values live only inside the form).
   const [secretsForm, setSecretsForm] = useState<{ action: Action; secrets: AppSecrets; holdMs?: number; error?: string }>();
@@ -377,7 +386,7 @@ export function ApprovalsScreen({ keyNative = approvalKeyNative }: { keyNative?:
             {visible.map((a) => (
               <Fragment key={a.id}>
                 <PendingCard a={a} now={hubNow} canDecide={canDecide} busy={busy !== undefined || !!openForm} offline={!!error}
-                  keyed={!!key.signer} canSign={canSign} hasCredential={hasCredential} expanded={a.id === expandedId}
+                  keyed={!!key.signer} canSign={canSign} hasCredential={hasCredential} passkeysHere={passkeysHere} expanded={a.id === expandedId}
                   onExpand={() => setSelection({ reviewId, reviewKey, segment: 'Waiting', id: a.id })}
                   onDecide={(x, d, holdMs) => void (d === 'approve' ? onApprove(x, holdMs) : onDecide(x, d, holdMs))} />
                 {openForm?.action.id === a.id && (

@@ -36,6 +36,8 @@ jest.mock('expo-audio', () => ({
 jest.mock('react-native-passkey', () => ({
   Passkey: { isSupported: jest.fn(() => false), get: jest.fn(), create: jest.fn() },
 }));
+// Tests run as a build whose app is linked to a passkey domain; passkeyLink.test.ts covers the real check.
+jest.mock('./src/lib/passkeyLink', () => ({ passkeysLinked: jest.fn(() => true) }));
 jest.mock('expo-crypto', () => ({
   getRandomBytes: (n: number) => globalThis.crypto.getRandomValues(new Uint8Array(n)),
 }));

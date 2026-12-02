@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// JS side of the box-trust module (Android only). It makes the app's own HTTPS (fetch, OkHttp) trust
+// JS side of the box-trust module (Android; iPhone for pairing only, see pinsAppTraffic). On Android it makes the app's own HTTPS (fetch, OkHttp) trust
 // the one box CA this phone paired with, by its sha256 from the join QR, and nothing more: the system
 // CAs still apply to every other address. On iPhone, in tests and in Expo Go the module is absent and
 // `boxTrust` is undefined; src/pair/trust.ts then uses the system's own TLS checks only.
@@ -24,6 +24,8 @@ export interface BoxTrustNative {
   /** Fetch `${url}/v1/tls/ca.crt` without trusting it yet, and check the served chain against it. https only. */
   probe(url: string, timeoutMs: number): Promise<BoxProbe>;
   /** Redeem a phone ticket with only the CA that the probe verified. Missing in older Android builds. */
+  /** false on iPhone: the pin serves probe and claimPhone only; the app's other HTTPS still uses the system store. */
+  pinsAppTraffic?: boolean;
   claimPhone?(url: string, caDer: string, joinCode: string, protocol: number, timeoutMs: number): Promise<number>;
 }
 

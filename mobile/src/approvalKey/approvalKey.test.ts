@@ -185,7 +185,19 @@ describe('enrolment', () => {
     expect(k.native.remove).toHaveBeenCalled();
   });
 
-  it('without the native module (iPhone for now, Expo Go) there is no enrolment', async () => {
+  it('an iPhone Secure Enclave key registers as hardware-reported and is named in the UI map', async () => {
+    const k = fakeKey();
+    k.native.create.mockResolvedValueOnce({ publicKey: k.spki, securityLevel: 'secure-enclave' as never });
+    const approverKeyRegister = jest.fn(async () => ({ key_id: 'ak_ios', label: 'iPhone', key_kind: 'hardware-reported', fingerprint: 'f', created_at: '', last_used_at: null, revoked_at: null }));
+    const r = await enrol(v0Api({ approverKeyRegister }), 'https://hub.example', 'iPhone', k.native);
+    expect(approverKeyRegister).toHaveBeenCalledWith({ public_key: k.spki, label: 'iPhone', key_kind: 'hardware-reported' });
+    expect(r.securityLevel).toBe('secure-enclave');
+    // The Secure Enclave signs the same payload as the Keystore: a DER signature that verifies against the SPKI.
+    const sig = await makeSigner(r, k.native, new Set()).sign(card(), optsFor(card()), { title: 't', subtitle: 's' });
+    expect(sig.key_id).toBe('ak_ios');
+  });
+
+  it('without the native module (Expo Go, or a build without it) there is no enrolment', async () => {
     await expect(enrol(v0Api({ approverKeyRegister: jest.fn() }), 'https://hub.example', 'p', undefined)).rejects.toMatchObject({ kind: 'not_on_phone' });
   });
 });
