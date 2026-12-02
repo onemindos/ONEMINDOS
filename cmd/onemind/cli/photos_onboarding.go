@@ -16,6 +16,7 @@ import (
 	"io"
 	"net/http"
 	"strconv"
+	"strings"
 
 	"github.com/spf13/cobra"
 )
@@ -52,7 +53,7 @@ func photosCommands(a *App) []*cobra.Command {
 	lib.Flags().IntVar(&limit, "limit", 50, "at most this many photos")
 	lib.Flags().StringVar(&cursor, "cursor", "", "continue from a previous page")
 
-	root.AddCommand(lib, &cobra.Command{
+	root.AddCommand(lib, photosFilesCommand(a), &cobra.Command{
 		Use:   "coverage SOURCE_ID",
 		Short: "How many of a phone's photos are on the box, in a backup, and in a verified backup (GET /v1/photos/sources/ID/coverage)",
 		Args:  cobra.ExactArgs(1),
@@ -86,6 +87,50 @@ func photosCommands(a *App) []*cobra.Command {
 	})
 	root.Commands()[len(root.Commands())-1].Flags().IntVar(&rLimit, "limit", 50, "at most this many receipts")
 	return []*cobra.Command{root}
+}
+
+func photosFilesCommand(a *App) *cobra.Command {
+	var space string
+	cmd := &cobra.Command{
+		Use:   "files [FOLDER] --root ROOT",
+		Short: "Browse photo files and album folders in a permitted Files space",
+		Args:  cobra.MaximumNArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if space == "" {
+				return usageErr(cmd, "--root is required: see `onemind files roots`")
+			}
+			path := "/"
+			if len(args) == 1 {
+				path = args[0]
+			}
+			raw, err := a.getAll("/v1/files/list" + query("root", space, "path", path))
+			if err != nil {
+				return err
+			}
+			items := make([]any, 0)
+			for _, item := range list(raw) {
+				entry := obj(item)
+				kind, mime := str(entry["type"]), str(entry["mime"])
+				if kind == "dir" || (kind == "file" && strings.HasPrefix(mime, "image/") && mime != "image/svg+xml") {
+					items = append(items, item)
+				}
+			}
+			return a.withJSONOrText(items, func(w io.Writer, v any) error {
+				var rows [][]string
+				for _, item := range list(v) {
+					entry := obj(item)
+					rows = append(rows, []string{str(entry["name"]), str(entry["type"]), jbytes(entry["size"]), dash(str(entry["mtime"]))})
+				}
+				if len(rows) == 0 {
+					fmt.Fprintln(w, "No photos or album folders here.")
+					return nil
+				}
+				return table(w, "NAME\tTYPE\tSIZE\tMODIFIED", rows)
+			})
+		},
+	}
+	cmd.Flags().StringVar(&space, "root", "", "the Files space to look in")
+	return cmd
 }
 
 // photoLevel says in words how safe one photo is.

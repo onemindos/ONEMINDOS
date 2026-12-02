@@ -2,7 +2,7 @@
 // The Files window's client for /v1/files/*. Paths are typed against the generated OpenAPI `paths`
 // (a route renamed in core/ stops compiling here after `make -C sdk gen`); bodies use the generated
 // `components` types. Responses are checked at the edge: the spec leaves most of them as `unknown`.
-import { OneMind, OneMindError, PROTOCOL_HEADER, PROTOCOL_VERSION, type components, type paths } from '@onemind/sdk';
+import { nextCursor, OneMind, OneMindError, PROTOCOL_HEADER, PROTOCOL_VERSION, type components, type paths } from '@onemind/sdk';
 import { ApiError } from '../api/types';
 import { approveWithStepUp } from '../lib/approve';
 
@@ -104,6 +104,14 @@ export class FilesApi {
 
   async roots() { return list<FileRoot>(await this.get(P.roots), 'space', (j) => str(j.root) && str(j.name)); }
   async list(root: string, path: string) { return list<Entry>(await this.get(P.list + q({ root, path, limit: '500' })), 'entry', (j) => str(j.name) && str(j.path) && str(j.type)); }
+  async listPage(root: string, path: string, cursor?: string) {
+    try {
+      const { body, headers } = await this.sdk.callWithHeaders<unknown>({
+        method: 'GET', path: P.list + q({ root, path, cursor }),
+      });
+      return { entries: list<Entry>(body, 'entry', (j) => str(j.name) && str(j.path) && str(j.type)), next: nextCursor(headers) };
+    } catch (e) { throw toApiError(e); }
+  }
   async preview(root: string, path: string) { return obj(await this.get(P.preview + q({ root, path })), 'preview') as unknown as Preview; }
   /** Owner only: every space's limit and use. */
   async quotas() { return list<Quota>(await this.get(P.quotas), 'quota', (j) => str(j.root) && typeof j.used_bytes === 'number'); }
