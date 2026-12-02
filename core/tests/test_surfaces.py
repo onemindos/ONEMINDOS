@@ -201,7 +201,6 @@ AWAITING_TOOL_SNAPSHOT = frozenset({
     "GET /v1/shares/smb",
     "GET /v1/sources",
     "GET /v1/sources/{source_id}",
-    "GET /v1/status",
     "GET /v1/storage",
     "GET /v1/storage/devices",
     "GET /v1/storage/operations/{action_id}",
