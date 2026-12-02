@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // Which way the phone reaches the box right now (G5): on the home network, through the box's own mesh
 // (the Tailscale client pointed at the box's coordinator, NETWORKING.md §5), or over an outside address.
-// Read from the address alone; nothing is sent. A mesh address is `100.64.0.0/10`, `fd7a:115c:a1e0::/48`,
-// `*.ts.net` or the box's `onemind.internal` names.
+// Read from the address alone; nothing is sent. A mesh address is in the carrier-grade NAT block that Headscale
+// hands out (first number 100, second 64 to 127), the mesh IPv6 block, a Tailscale name or the box's own
+// internal names.
 export type PathKind = 'lan' | 'mesh' | 'outside' | 'unknown';
 
 export interface ConnectionPath {
