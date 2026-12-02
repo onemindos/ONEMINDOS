@@ -10,6 +10,8 @@ items      one row per searchable thing: (provider, item_id) is unique; `app_id`
            belongs to (a disabled app's items are dropped at query time); `scope` and `key` are what
            the provider needs to decide who may see it (a Files root and path, an app and a route).
 items_fts  the FTS5 index over title and body (external content: the text lives in `items`).
+embeddings one unit-length float32 vector per embedded item (rowid, model, dims, BLOB), only when an embed
+           model is configured (embed.py). Dropped with its item or when the item's title or body changes.
 meta       the format version and each provider's cursors (where its last refresh stopped).
 """
 
@@ -20,6 +22,7 @@ import os
 import re
 import sqlite3
 import threading
+from array import array
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -27,7 +30,7 @@ from pathlib import Path
 
 log = logging.getLogger("onemind.search")
 
-FORMAT = "1"
+FORMAT = "2"
 TOKEN_RE = re.compile(r"\w+")
 MAX_TOKENS = 12
 PAGE = 200          # rows read from the index per step while filtering by the asker's grants
@@ -40,18 +43,29 @@ CREATE TABLE items(
   provider TEXT NOT NULL, item_id TEXT NOT NULL, type TEXT NOT NULL, app_id TEXT NOT NULL,
   scope TEXT NOT NULL, key TEXT NOT NULL, title TEXT NOT NULL, subtitle TEXT, body TEXT NOT NULL,
   link TEXT NOT NULL, UNIQUE(provider, item_id));
+CREATE TABLE embeddings(rowid INTEGER PRIMARY KEY, model TEXT NOT NULL, dims INTEGER NOT NULL, vec BLOB NOT NULL);
 CREATE INDEX items_scope ON items(provider, scope);
 CREATE VIRTUAL TABLE items_fts USING fts5(title, body, content='items', content_rowid='rowid',
   tokenize='unicode61 remove_diacritics 2');
 CREATE TRIGGER items_ai AFTER INSERT ON items BEGIN
   INSERT INTO items_fts(rowid, title, body) VALUES (new.rowid, new.title, new.body); END;
 CREATE TRIGGER items_ad AFTER DELETE ON items BEGIN
+  DELETE FROM embeddings WHERE rowid = old.rowid;
   INSERT INTO items_fts(items_fts, rowid, title, body) VALUES ('delete', old.rowid, old.title, old.body); END;
 CREATE TRIGGER items_au AFTER UPDATE ON items BEGIN
   INSERT INTO items_fts(items_fts, rowid, title, body) VALUES ('delete', old.rowid, old.title, old.body);
   INSERT INTO items_fts(rowid, title, body) VALUES (new.rowid, new.title, new.body); END;
+CREATE TRIGGER items_au_embedding AFTER UPDATE OF title, body ON items
+  WHEN old.title IS NOT new.title OR old.body IS NOT new.body BEGIN
+  DELETE FROM embeddings WHERE rowid = old.rowid; END;
 """
 _COLS = ("item_id", "type", "app_id", "scope", "key", "title", "subtitle", "body", "link")
+_SELECT = "i.provider, " + ", ".join("i." + c for c in _COLS) + ", i.rowid"
+
+
+def _item(r) -> "Item":
+    return Item(provider=r[0], id=r[1], type=r[2], app_id=r[3], scope=r[4], key=r[5], title=r[6], subtitle=r[7],
+                body=r[8], link=r[9], rowid=r[10])
 
 
 class SearchUnavailable(Exception):
@@ -72,12 +86,29 @@ class Item:
     subtitle: str | None = None
     body: str = ""       # extra searchable text, never returned
     provider: str = ""   # set by the index on the way out
+    rowid: int = 0       # set by the index on the way out; the key of the item's embedding
 
 
 def match_expression(q: str) -> str | None:
     """A safe FTS5 query from free text: each word must appear, as a word or a word prefix."""
     tokens = TOKEN_RE.findall(q)[:MAX_TOKENS]
     return " ".join(f'"{t}"*' for t in tokens) or None
+
+
+def match_any_expression(q: str) -> str | None:
+    """Like match_expression, but a hit needs only one of the words: the candidate net for semantic re-rank."""
+    tokens = TOKEN_RE.findall(q)[:MAX_TOKENS]
+    return " OR ".join(f'"{t}"*' for t in tokens) or None
+
+
+def pack_vector(vec: list[float]) -> bytes:
+    return array("f", vec).tobytes()
+
+
+def unpack_vector(blob: bytes) -> list[float]:
+    a = array("f")
+    a.frombytes(blob)
+    return list(a)
 
 
 class Writer:
@@ -200,7 +231,7 @@ class SearchIndex:
         if not providers:
             return
         marks = ",".join("?" * len(providers))
-        sql = (f"SELECT i.provider, {', '.join('i.' + c for c in _COLS)} FROM items_fts JOIN items i "
+        sql = (f"SELECT {_SELECT} FROM items_fts JOIN items i "
                f"ON i.rowid = items_fts.rowid WHERE items_fts MATCH ? AND i.provider IN ({marks}) "
                "ORDER BY bm25(items_fts, 10.0, 1.0), i.rowid LIMIT ? OFFSET ?")
         offset = 0
@@ -208,11 +239,51 @@ class SearchIndex:
             with self.lock:
                 rows = self.conn().execute(sql, [expr, *providers, PAGE, offset]).fetchall()
             for r in rows:
-                yield Item(provider=r[0], id=r[1], type=r[2], app_id=r[3], scope=r[4], key=r[5],
-                           title=r[6], subtitle=r[7], body=r[8], link=r[9])
+                yield _item(r)
             if len(rows) < PAGE:
                 return
             offset += PAGE
+
+    def vectors(self, rowids: list[int], model: str) -> dict[int, list[float]]:
+        """The stored vectors of these items made by `model` (rows made by another model are ignored)."""
+        out: dict[int, list[float]] = {}
+        with self.lock:
+            for i in range(0, len(rowids), 500):
+                chunk = rowids[i:i + 500]
+                rows = self.conn().execute(
+                    f"SELECT rowid, vec FROM embeddings WHERE model = ? AND rowid IN ({','.join('?' * len(chunk))})",
+                    [model, *chunk]).fetchall()
+                out.update({r[0]: unpack_vector(r[1]) for r in rows})
+        return out
+
+    def save_vectors(self, model: str, rows: dict[int, list[float]]) -> None:
+        with self.lock:
+            c = self.conn()
+            c.execute("BEGIN")
+            try:
+                c.executemany("INSERT OR REPLACE INTO embeddings(rowid, model, dims, vec) VALUES (?, ?, ?, ?)",
+                              [(rid, model, len(v), pack_vector(v)) for rid, v in rows.items()])
+            except BaseException:
+                c.execute("ROLLBACK")
+                raise
+            c.execute("COMMIT")
+
+    def embedded(self, providers: list[str], model: str, limit: int) -> list[Item]:
+        """Items that already have a vector from `model`, newest first: the pool a meaning-only query searches."""
+        return self._scan(providers, "JOIN embeddings e ON e.rowid = i.rowid WHERE e.model = ? AND", model, limit)
+
+    def unembedded(self, providers: list[str], model: str, limit: int) -> list[Item]:
+        """Items with no vector from `model` yet, newest first: what a query may embed with its spare budget."""
+        return self._scan(providers, "LEFT JOIN embeddings e ON e.rowid = i.rowid WHERE (e.rowid IS NULL OR e.model != ?) AND",
+                          model, limit)
+
+    def _scan(self, providers: list[str], join_where: str, model: str, limit: int) -> list[Item]:
+        if not providers:
+            return []
+        marks = ",".join("?" * len(providers))
+        sql = f"SELECT {_SELECT} FROM items i {join_where} i.provider IN ({marks}) ORDER BY i.rowid DESC LIMIT ?"
+        with self.lock:
+            return [_item(r) for r in self.conn().execute(sql, [model, *providers, limit]).fetchall()]
 
     def close(self) -> None:
         with self.lock:

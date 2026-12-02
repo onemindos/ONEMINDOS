@@ -60194,6 +60194,18 @@
             }
           },
           {
+            "description": "re-rank the best word matches by meaning with the box's own embedding model; 503 when none is configured",
+            "in": "query",
+            "name": "semantic",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "re-rank the best word matches by meaning with the box's own embedding model; 503 when none is configured",
+              "title": "Semantic",
+              "type": "boolean"
+            }
+          },
+          {
             "description": "opaque: the next page, from the Link header",
             "in": "query",
             "name": "cursor",
@@ -60231,6 +60243,16 @@
               "Link": {
                 "description": "RFC 8288 `<...>; rel=\"next\"` when more hits remain (contract §12.1)",
                 "schema": {
+                  "type": "string"
+                }
+              },
+              "OneMind-Search-Mode": {
+                "description": "`semantic` when the meaning re-rank ran for this page, `keyword` otherwise (including when `semantic` was asked for but the embedder was unavailable)",
+                "schema": {
+                  "enum": [
+                    "keyword",
+                    "semantic"
+                  ],
                   "type": "string"
                 }
               },

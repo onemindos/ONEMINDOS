@@ -27,12 +27,14 @@ from ..errors import ApiError, error_responses
 from ..identity.scopes import register_route_scope
 from ..identity.service import ctx_of
 from ..search import Asker, SearchIndex, SearchService, SearchSettings, SearchUnavailable
+from ..search.embed import Embedder
 from ..search.service import MAX_SKIP
 from ..search import providers as _providers  # noqa: F401  (registers the search providers)
 
 ORDER = 310
 TYPES_RE = r"^[a-z][a-z0-9_.-]{0,62}(,[a-z][a-z0-9_.-]{0,62}){0,19}$"
 PROVIDERS_HEADER = "OneMind-Search-Providers"  # the providers searched, comma-separated (may be empty)
+MODE_HEADER = "OneMind-Search-Mode"  # "semantic" when the embedding re-rank ran, else "keyword" (also on fallback)
 
 register_route_scope("GET,HEAD", r"/v1/search", None)
 
@@ -52,6 +54,9 @@ _LIST_HEADERS = {
              "schema": {"type": "string"}},
     PROVIDERS_HEADER: {"description": "the providers searched, comma-separated: those of switched-on built-ins "
                                       "shared with the caller", "schema": {"type": "string"}},
+    MODE_HEADER: {"description": "`semantic` when the meaning re-rank ran for this page, `keyword` otherwise "
+                                 "(including when `semantic` was asked for but the embedder was unavailable)",
+                  "schema": {"type": "string", "enum": ["keyword", "semantic"]}},
 }
 
 
@@ -81,7 +86,8 @@ def register(app: FastAPI, gw: Gateway) -> None:
     builtins = app.state.builtin_apps
     extra = tuple(RecordProvider(entry, builtins.records) for entry in builtins.registry.values()
                   if entry.state == "records")
-    svc = SearchService(index, app.state.builtins, app, extra)
+    embedder = Embedder(cfg.embed_url, cfg.embed_model) if cfg.embed_model else None
+    svc = SearchService(index, app.state.builtins, app, extra, embedder, cfg.embed_min_cosine)
     app.state.search = svc
     gw.on_shutdown(index.close)
 
@@ -92,24 +98,30 @@ def register(app: FastAPI, gw: Gateway) -> None:
                      types: str | None = Query(None, max_length=1300, pattern=TYPES_RE,
                                                description="comma-separated item types, e.g. file,folder"),
                      limit: int = Query(20, ge=1, le=100),
+                     semantic: bool = Query(False, description="re-rank the best word matches by meaning with the box's own "
+                                                               "embedding model; 503 when none is configured"),
                      cursor: str | None = Query(None, max_length=32,
                                                 description="opaque: the next page, from the Link header"),
                      p: Principal = Depends(gw.principal)):
         """Search every switched-on built-in's items at once, best match first. Each hit carries a deep
         link that opens the exact item, and only hits the caller may open are returned."""
+        if semantic and svc.embedder is None:
+            raise ApiError(503, "unavailable", "semantic search is off: no embedding model is configured",
+                           reason="semantic_off")
         skip = _cursor_in(cursor)
         ctx = ctx_of(request)
         asker = Asker(p, frozenset(ctx.scopes) if ctx is not None else None,
                       lambda app_id: all(f(request, p, app_id) for f in gw.app_filters))
         wanted = frozenset(types.split(",")) if types else None
         try:
-            page = await run_in_threadpool(svc.search, asker, q, types=wanted, limit=limit, skip=skip)
+            page = await run_in_threadpool(svc.search, asker, q, types=wanted, limit=limit, skip=skip,
+                                             semantic=semantic)
         except SearchUnavailable as exc:
             raise ApiError(503, "unavailable", f"search is not available: {exc}", reason="search_unavailable") from None
         if p.kind != "person":
             gw.audit.append("search.query", p.as_dict(), None,
                             {"q_chars": len(q), "hits": len(page.hits), "providers": page.providers})
-        headers = {PROVIDERS_HEADER: ",".join(page.providers)}
+        headers = {PROVIDERS_HEADER: ",".join(page.providers), MODE_HEADER: page.mode}
         if page.more:
             query = dict(request.query_params) | {"cursor": _cursor_out(skip + len(page.hits)), "limit": str(limit)}
             headers["Link"] = f'<{request.url.path}?{urllib.parse.urlencode(query)}>; rel="next"'

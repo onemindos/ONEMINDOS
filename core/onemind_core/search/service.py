@@ -26,11 +26,16 @@ from ..auth import Principal
 from ..builtins import Builtins, Descriptor
 from ..identity import scopes as sc
 from ..sections import config_section
-from .index import Item, SearchIndex, Writer, match_expression
+from .embed import Embedder, EmbedError, check_embed_settings, dot
+from .index import Item, SearchIndex, Writer, match_any_expression, match_expression
 
 log = logging.getLogger("onemind.search")
 
 MAX_LIMIT = 100
+CANDIDATES = 200      # semantic re-rank: the FTS5 hits (any word) that are re-ordered by meaning
+EMBED_BUDGET = 48     # most texts one query may embed; the rest wait for the next query, so a cold index fills up over use
+EMBEDDED_POOL = 2000  # most already-embedded items a meaning-only query compares against
+RRF_K = 60            # reciprocal-rank fusion constant
 MAX_SKIP = 1000   # deepest page a cursor may ask for: search is for finding, not for listing everything
 
 
@@ -41,6 +46,7 @@ class SearchPage:
     hits: list[Item]
     providers: list[str]
     more: bool = False
+    mode: str = "keyword"   # "semantic" only when the embedding step ran for this page
 
 
 @config_section("search")
@@ -49,14 +55,32 @@ class SearchSettings:
     # The index file. None: $ONEMIND_DATA_DIR/cache/search/index.sqlite3, or the cache folder next to
     # the audit log when Settings was built in code. Under cache/: rebuildable, so never backed up.
     index_path: Path | None = None    # ONEMIND_SEARCH_INDEX_PATH
+    # Semantic re-rank is off unless a local Ollama embedding model is named (task I12; the model kit loads
+    # onemind/embed-nomic). Vector-only hits must score at least embed_min_cosine (UNVERIFIED default: calibrate
+    # on the lab box).
+    embed_model: str | None = None    # ONEMIND_SEARCH_EMBED_MODEL
+    embed_url: str = "http://127.0.0.1:11434"    # ONEMIND_SEARCH_EMBED_URL
+    embed_min_cosine: float = 0.55    # ONEMIND_SEARCH_EMBED_MIN_COSINE
 
     @classmethod
     def from_env(cls, env) -> "SearchSettings":
         explicit = (env.get("ONEMIND_SEARCH_INDEX_PATH") or "").strip()
-        if explicit:
-            return cls(index_path=Path(explicit))
         data_dir = (env.get("ONEMIND_DATA_DIR") or "").strip()
-        return cls(index_path=Path(data_dir) / "cache" / "search" / "index.sqlite3" if data_dir else None)
+        path = Path(explicit) if explicit else (Path(data_dir) / "cache" / "search" / "index.sqlite3" if data_dir else None)
+        kw = {}
+        if (env.get("ONEMIND_SEARCH_EMBED_URL") or "").strip():
+            kw["embed_url"] = env["ONEMIND_SEARCH_EMBED_URL"].strip()
+        if (env.get("ONEMIND_SEARCH_EMBED_MIN_COSINE") or "").strip():
+            try:
+                kw["embed_min_cosine"] = float(env["ONEMIND_SEARCH_EMBED_MIN_COSINE"])
+            except ValueError:
+                raise ValueError("ONEMIND_SEARCH_EMBED_MIN_COSINE must be a number") from None
+        return cls(index_path=path, embed_model=(env.get("ONEMIND_SEARCH_EMBED_MODEL") or "").strip() or None, **kw)
+
+    def validate(self) -> None:
+        check_embed_settings(self.embed_url, self.embed_model)
+        if not 0.0 <= self.embed_min_cosine <= 1.0:
+            raise ValueError("Search embed_min_cosine must be between 0 and 1")
 
 
 @dataclass(frozen=True)
@@ -118,7 +142,10 @@ def register_provider(provider_id: str, factory: ProviderFactory) -> None:
 
 
 class SearchService:
-    def __init__(self, index: SearchIndex, builtins: Builtins, app: Any, extra: tuple[Provider, ...] = ()):
+    def __init__(self, index: SearchIndex, builtins: Builtins, app: Any, extra: tuple[Provider, ...] = (),
+                 embedder: Embedder | None = None, min_cosine: float = 0.55):
+        self.embedder = embedder      # None: semantic search is off
+        self.min_cosine = min_cosine
         self.index = index
         self.builtins = builtins
         self.app = app
@@ -154,7 +181,7 @@ class SearchService:
                 log.exception("search: provider %s could not refresh", prov.id)
 
     def search(self, asker: Asker, q: str, *, types: frozenset[str] | None = None,
-               limit: int = 20, skip: int = 0) -> SearchPage:
+               limit: int = 20, skip: int = 0, semantic: bool = False) -> SearchPage:
         """The hits the asker may see, best first, after skipping the first `skip` of them."""
         limit = max(1, min(limit, MAX_LIMIT))
         skip = max(0, min(skip, MAX_SKIP))
@@ -176,6 +203,17 @@ class SearchService:
             self.refresh(live)
         by_id = {p.id: p for p in live}
         tests = {p.id: p.visible(asker) for p in live}
+        if semantic and self.embedder is not None:
+            def allowed(item: Item) -> bool:
+                return (item.type in by_id[item.provider].types and (not types or item.type in types)
+                        and app_ok(item.app_id) and tests[item.provider](item))
+            try:
+                ranked = self._semantic(q, list(by_id), allowed, self.embedder)
+            except EmbedError as exc:   # the embedder is down: keyword results, marked as keyword
+                log.warning("search: semantic step skipped (%s)", exc)
+            else:
+                page = ranked[skip:skip + limit + 1]
+                return SearchPage(page[:limit], searched, more=len(page) > limit and skip + limit <= MAX_SKIP, mode="semantic")
         hits: list[Item] = []
         seen = 0
         for item in self.index.matches(expr, list(by_id)):
@@ -191,3 +229,44 @@ class SearchService:
                 return SearchPage(hits, searched, more=skip + limit <= MAX_SKIP)
             hits.append(item)
         return SearchPage(hits, searched)
+
+    def _semantic(self, q: str, providers: list[str], allowed: Callable[[Item], bool], emb: Embedder) -> list[Item]:
+        """FTS5 stays primary: its top hits (any word) are fused by reciprocal rank with their cosine to the query.
+
+        `allowed` runs before an item is embedded, so text the asker may not see is never sent to the embedder
+        for their query (a later query by someone who may see it embeds it then). Items found only by meaning
+        must reach `min_cosine`. At most EMBED_BUDGET texts are embedded per query: items matched by words first,
+        then older not-yet-embedded items, so a meaning-only query gets better as the index fills."""
+        any_expr = match_any_expression(q)
+        fts: list[Item] = []
+        for item in self.index.matches(any_expr, providers) if any_expr else ():
+            if allowed(item):
+                fts.append(item)
+                if len(fts) == CANDIDATES:
+                    break
+        pool = {i.rowid: i for i in fts}
+        for item in self.index.embedded(providers, emb.model, EMBEDDED_POOL):
+            if item.rowid not in pool and allowed(item):
+                pool[item.rowid] = item
+        have = self.index.vectors(list(pool), emb.model)
+        todo = [i for i in fts if i.rowid not in have][:EMBED_BUDGET]
+        if len(todo) < EMBED_BUDGET:
+            for item in self.index.unembedded(providers, emb.model, EMBED_BUDGET * 8):
+                if item.rowid not in pool and allowed(item):
+                    pool[item.rowid] = item
+                    todo.append(item)
+                    if len(todo) == EMBED_BUDGET:
+                        break
+        texts = [emb.query_text(q)] + [emb.doc_text(i.title, i.subtitle, i.body) for i in todo]
+        qvec, *dvecs = emb.embed(texts)
+        fresh = {i.rowid: v for i, v in zip(todo, dvecs)}
+        if fresh:
+            self.index.save_vectors(emb.model, fresh)
+        have.update(fresh)
+        fts_rank = {i.rowid: n for n, i in enumerate(fts)}
+        scored = sorted(((dot(qvec, have[r]), r) for r in pool if r in have and len(have[r]) == len(qvec)), reverse=True)
+        sem_rank = {r: n for n, (c, r) in enumerate(scored) if r in fts_rank or c >= self.min_cosine}
+        score = {r: (1 / (RRF_K + fts_rank[r]) if r in fts_rank else 0) + (1 / (RRF_K + sem_rank[r]) if r in sem_rank else 0)
+                 for r in pool if r in fts_rank or r in sem_rank}
+        order = sorted(score, key=lambda r: (-score[r], fts_rank.get(r, CANDIDATES + r)))
+        return [pool[r] for r in order]
