@@ -69,8 +69,8 @@ OneMap already draws any asset with a position from `GET /v1/events?types=asset.
   `#/$defs/command` and a dispatch token (Ed25519, `aud plugin:<app_id>`, `tool actuate`, `args_sha256` of the body,
   `action_id`, 60 s, single use). The adapter answers `#/$defs/result`. No answer, a bad answer or a different
   `action_id` ends the action `outcome_unknown`: check the device before asking again.
-- The adapter must refuse an actuate body without a valid token or `action_id`, and must refuse every actuate
-  command while it holds a stop.
+- The adapter must refuse an actuate body without a valid token, without an `action_id`, or whose `action_id`
+  differs from the token's, and must never run the same `action_id` twice.
 
 ## 4. Stop and safe state
 
@@ -82,7 +82,8 @@ running integration, with no approval:
 3. the adapter puts every device in its safe state and answers `#/$defs/stopped`. The Stop target
    `{kind: integration, id: <app_id>}` is **confirmed only when `safe` is true**; anything else stays unconfirmed.
 
-A device stays safe after the owner resumes, until a new approved command. The conformance run (J4) proves stop.
+While a Stop holds, the gateway approves and sends no actuate command (the action service holds them). A device stays
+in its safe state after the owner resumes, until a new approved command arrives. The conformance run (J4) proves stop.
 
 ## 5. Standards through small bridges
 

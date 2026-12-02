@@ -186,3 +186,14 @@ def test_a_pause_of_everything_still_reaches_integrations(client, clock, joined,
     targets = apply(client, "everything", level="pause").json()["targets"]
     assert {"kind": "integration", "id": APP, "status": "confirmed",
             "detail": "Every device of this integration reports its safe state"} in targets
+
+
+def test_no_actuate_command_is_approved_or_sent_while_a_stop_holds(client, clock, joined, adapter):
+    calls, answers = adapter
+    answers["stop"] = _stopped(True)
+    stop = apply(client, "category", "physical", level="freeze").json()  # until resumed
+    calls.clear()
+    action, _ = _file(client, clock)
+    e = _refused(lambda: client.app.state.actions.approve(OWNER_P, action["id"], action["plan_sha256"], extra=PASSKEY_HOLD))
+    assert (e.status, e.reason) == (409, "stop_active") and calls == []
+    assert stop["active"] is True
