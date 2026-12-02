@@ -1,0 +1,5 @@
+---
+pr: pending
+branch: codex/m2-8-desktop-registry
+---
+Market 2.0 tasks 8 and 9, browsers from Flathub and one registry of every app. The Desktop apps screen and `GET /v1/desktop-apps` now suggest Brave, Firefox and Chromium with the facts checked on the Flathub API on 2026-12-02: the app ID, the licence and who Flathub verified it for. Brave and Firefox are verified by their publishers and shown green, Chromium is a community build and shown amber, and Google Chrome is not offered until the founder decides MARKET-Z4. Each install is the same owner-approved desktop install as before. `GET /v1/app-registry` lists every app the caller may see in one shape, built-in, Market, custom (Git, Compose, Helm), community or desktop, with how to open it, its Spaces panels, its command-bar verbs (each change is a request an owner approves), its search words and its MCP tools. Nothing is stored, so an app is registered exactly while it is installed and leaves the registry when it is removed. Reachable through `onemind apps registry --all`.

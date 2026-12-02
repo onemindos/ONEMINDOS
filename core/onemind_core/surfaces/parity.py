@@ -110,6 +110,7 @@ HUMAN_ONLY: dict[str, str] = {
     "PUT /v1/find/device": CREDENTIAL,
     "POST /v1/find/devices/{device_id}/ring": OVERSIGHT,
     "GET /v1/builtin-apps": DOOR,
+    "GET /v1/app-registry": DOOR,  # the surface registry for every app (Market 2.0); agents read list_apps and get_app
     "GET /v1/mail/accounts": PERSON,
     "GET /v1/mail/requests/{action_id}": OVERSIGHT,
     "POST /v1/mail/requests": PERSON,
