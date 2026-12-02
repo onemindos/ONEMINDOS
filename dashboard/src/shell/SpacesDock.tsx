@@ -4,6 +4,8 @@ import { useState } from 'react';
 import type { DockApp } from './DesktopShell';
 import { Badge, ScreenTile } from './tiles';
 import { routeFor } from './wm/ScreenRoutes';
+import { OneMindDisc } from './disc/OneMindDisc';
+import { useDisc } from './disc/DiscProvider';
 
 export const SPACES_DOCK_ORDER = ['home', 'map', 'approvals', 'files', 'market', 'backups', 'machines', 'fabric'];
 
@@ -30,15 +32,19 @@ function previewLink(id: string, label: string, icon: NavItem['icon']): DockLink
   return { id, label, icon, href: routeFor(href) ? href : '' };
 }
 
-export function SpacesDock({ dock, running, current, waiting, canUseTrash }: {
+export function SpacesDock({ dock, running, current, canUseTrash }: {
   dock: DockLink[]; running: DockLink[]; current: string; waiting?: number; canUseTrash: boolean;
 }) {
   const [unavailable, setUnavailable] = useState('');
   const spacesAvailable = !!routeFor('/spaces');
-  const overview = { ...previewLink('overview', 'OneMind', 'home'), badge: waiting, badgeLabel: waiting ? `${waiting} need you` : undefined };
+  const disc = useDisc();
+  // No number on the OneMind tile: the ring says what kind of moment it is (Approvals keeps the count).
+  const overview = previewLink('overview', 'OneMind', 'home');
   if (spacesAvailable) overview.href = '/spaces?show=overview';
   const legacy = { ...previewLink('legacy', 'Legacy', 'agent'), open: running.some(item => item.id === 'legacy') };
-  const extras = running.filter(item => !['legacy', 'overview', 'fabric'].includes(item.id));
+  // The Apps tile (Alt A) sits right after Legacy: browse every app, the other door beside the OneMind bar.
+  const apps = { ...previewLink('apps', 'Apps', 'apps'), href: routeFor('/spaces-apps') ? '/spaces-apps' : '', open: running.some(item => item.id === 'apps') };
+  const extras = running.filter(item => !['legacy', 'overview', 'fabric', 'apps'].includes(item.id));
   const places = SPACES_DOCK_ORDER.flatMap(id => {
     if (id === 'fabric') return [dock.find(item => item.id === id) ?? previewLink('fabric', 'Fabric', 'hub')];
     const item = dock.find(entry => entry.id === id);
@@ -49,11 +55,14 @@ export function SpacesDock({ dock, running, current, waiting, canUseTrash }: {
   return <>
     <nav className="dsk-dock dsk-dock-spaces" aria-label="Main">
       <DockItem item={overview} current={current} onUnavailable={setUnavailable}>
-        <span className="dsk-tile dsk-tile-mark" aria-hidden="true"><img src="/brand/favicon-64.png" alt="" width={30} height={30} /></span>
+        {disc
+          ? <OneMindDisc state={disc} size={52}><img src="/brand/favicon-64.png" alt="" width={28} height={28} /></OneMindDisc>
+          : <span className="dsk-tile dsk-tile-mark" aria-hidden="true"><img src="/brand/favicon-64.png" alt="" width={30} height={30} /></span>}
       </DockItem>
       <DockItem item={legacy} current={current} onUnavailable={setUnavailable}>
         <span className="dsk-tile dsk-tile-mark" aria-hidden="true"><LegacyMark size={42} /></span>
       </DockItem>
+      <DockItem item={apps} current={current} onUnavailable={setUnavailable} />
       <span className="dsk-dock-sep" aria-hidden="true" />
       <ul className="dsk-dock-group" aria-label="Pinned screens">
         {places.map(item => <li key={item.id}><DockItem item={item} current={current} onUnavailable={setUnavailable} /></li>)}

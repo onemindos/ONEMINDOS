@@ -11,6 +11,8 @@ import { usePoll, type Polled } from '../../lib/hooks';
 import { useSignedIn } from '../../session';
 import { useShell } from '../../shell/Shell';
 import { useSpacesPreview } from '../../shell/spacesPreview';
+import { useDisc } from '../../shell/disc/DiscProvider';
+import { OneMindDisc } from '../../shell/disc/OneMindDisc';
 import { routeFor } from '../../shell/wm/ScreenRoutes';
 import { OneMap } from '../map/MapScreen';
 import './overview.css';
@@ -51,6 +53,7 @@ function LiveOverview() {
   const { openPalette } = useShell();
   const sdk = useGateway(token);
   const [needsOpen, setNeedsOpen] = useState(false);
+  const disc = useDisc();
   const briefing = usePoll(() => viaSdk(() => sdk.legacy.briefing(Intl.DateTimeFormat().resolvedOptions().timeZone)), 60_000);
   const sites = usePoll(() => viaSdk(sdk.maps.sites), 60_000);
   const alerts = usePoll(() => viaSdk(() => sdk.call<AlertInfo[]>({ method: 'GET', path: '/v1/alerts?state=open' })), 15_000);
@@ -75,7 +78,7 @@ function LiveOverview() {
   return <div className="om-overview dash-stack">
     <PageHeader title="This is your OneMind" />
     <Card className="om-overview-brief" variant={needs ? 'attention' : 'default'}>
-      <BrandMark size={36} />
+      {disc ? <OneMindDisc state={disc} size={72} showWord><BrandMark size={38} /></OneMindDisc> : <BrandMark size={36} />}
       <div>
         <h2>Briefing</h2>
         <p>{briefing.data?.text ?? (loading ? 'Checking alerts and approvals…' : `${attention.join(' · ')}${stale ? ' · Last report' : ''}`)}</p>
