@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+  android:id="@+id/onemind_widget_root"
+  android:layout_width="match_parent"
+  android:layout_height="match_parent"
+  android:background="@drawable/onemind_widget_bg"
+  android:orientation="vertical"
+  android:padding="12dp">
+  <TextView
+    android:id="@+id/onemind_widget_title"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:textColor="@color/onemind_widget_muted"
+    android:textSize="13sp" />
+  <TextView
+    android:id="@+id/onemind_widget_big"
+    android:layout_width="match_parent"
+    android:layout_height="0dp"
+    android:layout_weight="1"
+    android:gravity="center_vertical"
+    android:textColor="@color/onemind_widget_text"
+    android:textSize="30sp"
+    android:textStyle="bold" />
+  <TextView
+    android:id="@+id/onemind_widget_note"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:textColor="@color/onemind_widget_muted"
+    android:textSize="12sp" />
+</LinearLayout>

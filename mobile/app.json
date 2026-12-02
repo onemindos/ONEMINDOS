@@ -173,6 +173,7 @@
         }
       ],
       "expo-background-task",
+      "expo-quick-actions",
       [
         "expo-camera",
         {

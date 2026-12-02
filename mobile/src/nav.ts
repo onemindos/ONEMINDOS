@@ -6,7 +6,8 @@ import type { NavigatorScreenParams } from '@react-navigation/native';
  * Needs you is a bar and sheet above the bar on every tab; its full review is the `Approvals` route, hidden from the bar.
  */
 export type TabParams = {
-  Home: undefined;
+  /** `space` opens that Space first (a pinned Space icon). */
+  Home: { space?: string } | undefined;
   Map: undefined;
   Ask: undefined;
   Approvals: { id?: string; reviewKey?: number } | undefined;
