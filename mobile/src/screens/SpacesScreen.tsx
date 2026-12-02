@@ -9,6 +9,7 @@ import type { TabParams } from '../nav';
 import { HomeScreenActions } from './HomeScreenActions';
 import { useSignedIn } from '../session';
 import { Button, Card, H1, H2, P, Screen } from '../ui/bits';
+import { ArrivalCard } from '../places/ArrivalCard';
 import { HealthCard, HomeScreen } from './HomeScreen';
 
 export function spacePanels(doc: SpacesDocument) {
@@ -25,7 +26,7 @@ const labels: Record<string, string> = {
 };
 const label = (id: string) => labels[id] ?? id.replaceAll('-', ' ');
 
-function PanelContent({ id }: { id: string }) {
+export function PanelContent({ id }: { id: string }) {
   const nav = useNavigation();
   const data = useHubData();
   if (id === 'health' || id === 'home') return <HealthCard />;
@@ -95,6 +96,7 @@ export function SpacesScreen() {
   return <SafeAreaView edges={['top']} style={{ flex: 1 }}>
     <View {...swipe.panHandlers} style={{ flex: 1 }}>
       <Screen testID="spaces-screen">
+        <ArrivalCard spaces={doc?.spaces} panelContent={(id) => <PanelContent id={id} />} panelLabel={label} />
         {!api.spaces && <P muted>Spaces are unavailable on this box.</P>}
         {api.spaces && !doc && !error && <P>Reading your Spaces…</P>}
         {error && <>
