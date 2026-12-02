@@ -967,7 +967,8 @@ onemindd_install() {
   if [ "$ROLE" = hub ]; then
     recovery_bin=$BOX_RECOVERY_BIN
     if [ -z "$recovery_bin" ] && [ -n "$ONEMINDD_BIN" ]; then
-      local companion="$(dirname "$ONEMINDD_BIN")/onemind-box-recovery-linux-$ARCH"
+      local companion
+      companion="$(dirname "$ONEMINDD_BIN")/onemind-box-recovery-linux-$ARCH"
       if [ -x "$companion" ]; then recovery_bin=$companion; fi
     fi
   fi
