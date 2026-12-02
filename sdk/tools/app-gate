@@ -43,7 +43,7 @@ from pathlib import Path, PurePosixPath
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 try:
-    from applib import common, licence, quality, readme, retry, plugin_scan  # noqa: E402
+    from applib import common, licence, quality, readme, retry, plugin_scan, provenance  # noqa: E402
 except ImportError as exc:  # pragma: no cover
     sys.stderr.write(f"error: missing dependency ({exc.name}); install sdk/tools/requirements.txt\n")
     sys.exit(2)
@@ -51,7 +51,6 @@ except ImportError as exc:  # pragma: no cover
 TOOLS_DIR = Path(__file__).resolve().parent
 TIER_RANK = {"blocked": 0, "community": 1, "verified": 2}
 STALE_RELEASE_DAYS = 548  # 18 months (§9.4 check 7)
-COSIGN_ISSUER = "https://token.actions.githubusercontent.com"
 SMOKE_SECRET_PLACEHOLDER = "smoke-test-placeholder"
 
 
@@ -252,20 +251,20 @@ class Gate:
     def cosign(self, ref: str, children: dict[str, str], owner: str | None) -> str:
         c = self.check("supply-chain")
         name, _, digest = common.split_image(ref)
-        signed = [d for d in [digest, *children.values()]
-                  if self.reg.digest(f"{name}:{d.replace(':', '-')}.sig")]
+        # Market 3.0 task 6: a signer pinned in spec.provenance is the one checked (an attestation the app
+        # declares must verify); otherwise any workflow of the upstream's GitHub owner, as before.
+        pin = provenance.declared(self.spec).get(name)
+        signed = [digest] if pin and pin["kind"] == "attestation" else [
+            d for d in [digest, *children.values()] if self.reg.digest(f"{name}:{d.replace(':', '-')}.sig")]
         if not signed:
             c.note(f"{ref}: no cosign signature published (recorded as unsigned)")
             return "unsigned"
-        if not owner:
+        if not owner and not pin:
             c.fail(f"{ref}: signed, but no GitHub owner to verify the signing identity against")
             return "failed"
         exe = common.which("cosign")
         for d in signed:
-            proc = retry.run_retry(common.run, [exe, "verify", "--certificate-identity-regexp",
-                                                rf"^https://github\.com/{re.escape(owner)}/",
-                                                "--certificate-oidc-issuer", COSIGN_ISSUER, f"{name}@{d}"],
-                                   timeout=600)
+            proc = retry.run_retry(common.run, [exe, *provenance.verify_args(pin, owner), f"{name}@{d}"], timeout=600)
             if proc.returncode != 0:
                 c.fail(f"{ref}: cosign verify of {d} failed: {proc.stderr.strip()[-500:]}")
                 return "failed"

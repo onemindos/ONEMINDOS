@@ -94,8 +94,9 @@ class ShapeTests(unittest.TestCase):
 
 
 class BuildTests(unittest.TestCase):
-    def build(self, apps: dict[str, dict], *, previous: dict | None = None):
-        """apps: id -> {status, scan, image, extra, link}. Returns (outputs, exit code, stderr, out dir)."""
+    def build(self, apps: dict[str, dict], *, previous: dict | None = None, trust: str | None = None):
+        """apps: id -> {status, scan, image, extra, link, cosign, pin, archs}; trust: the trusted_root.json the
+        fetch step left. Returns (outputs, exit code, stderr, out dir)."""
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         root = Path(tmp.name)
@@ -106,7 +107,9 @@ class BuildTests(unittest.TestCase):
         for id_, spec in apps.items():
             app_dir = root / ("apps/_system" if id_.startswith("system.") else "apps") / id_.removeprefix("system.")
             (app_dir / "manifests").mkdir(parents=True)
-            (app_dir / "onemind.app.yaml").write_text(f"metadata:\n  id: {app_dir.name}\nspec:\n  manifests: manifests\n")
+            extra_spec = {k: v for k, v in (("provenance", spec.get("pin") and [spec["pin"]]), ("archs", spec.get("archs"))) if v}
+            (app_dir / "onemind.app.yaml").write_text(yaml.safe_dump({"metadata": {"id": app_dir.name},
+                                                                      "spec": {"manifests": "manifests", **extra_spec}}))
             image = spec.get("image", f"docker.io/example/{app_dir.name}:1.0@{DIGEST}")
             (app_dir / "manifests/deployment.yaml").write_text(DEPLOYMENT.format(image=image))
             (app_dir / "scan.json").write_text('{"result": "pass", "scanned_at": "2020-01-01T00:00:00Z"}')  # committed
@@ -119,7 +122,8 @@ class BuildTests(unittest.TestCase):
             if spec.get("scan") is not None:
                 (d / "scan.json").write_text(json.dumps({"scanned_at": "2026-12-02T05:00:00Z", "result": spec["scan"],
                                                          "smoke": "pass", "images": [{
-                                                             "ref": image, "archs": ["amd64", "arm64"], "cosign": "unsigned",
+                                                             "ref": image, "archs": spec.get("seen_archs", ["amd64", "arm64"]),
+                                                             "cosign": spec.get("cosign", "unsigned"),
                                                              "trivy": {"critical_fixable": int(spec["scan"] == "fail")}}]}))
             for name, target in (spec.get("extra") or {}).items():
                 if target is None:
@@ -127,6 +131,8 @@ class BuildTests(unittest.TestCase):
                 else:
                     (d / name).unlink(missing_ok=True)
                     (d / name).symlink_to(target)
+        if trust is not None:
+            (root / "tmp/trusted_root.json").write_text(trust)
         if previous is not None:
             (root / "tmp/previous").mkdir(parents=True)
             (root / "tmp/previous/index.json").write_text(json.dumps(previous))
@@ -206,6 +212,49 @@ class BuildTests(unittest.TestCase):
         self.assertEqual((rc, out["errors"]), (0, "aaa"), err)
         self.assertEqual(self.index(rel)["apps"]["bbb"]["images"][0]["provenance"]["class"], "P2")
         self.assertNotIn("aaa", self.index(rel)["apps"])
+
+    # ---- Market 3.0 task 6: provenance classes and the validator rules -----------------------------------
+    PIN = {"image": "docker.io/example/aaa", "kind": "cosign", "issuer": "https://token.actions.githubusercontent.com",
+           "identity": "https://github.com/example/aaa/.github/workflows/release.yml@refs/tags/"}
+    ROOT_JSON = '{"mediaType": "application/vnd.dev.sigstore.trustedroot+json;version=0.1", "tlogs": []}'
+
+    def test_p1_needs_a_verified_signature_a_pinned_signer_and_the_trust_root(self):
+        apps = {"aaa": {"status": 0, "scan": "pass", "cosign": "verified", "pin": self.PIN},
+                "bbb": {"status": 0, "scan": "pass", "cosign": "verified"},             # signer not pinned
+                "ccc": {"status": 0, "scan": "pass", "cosign": "failed",
+                        "pin": {**self.PIN, "image": "docker.io/example/ccc"}}}        # claimed, did not verify
+        _, rc, err, rel = self.build(apps, trust=self.ROOT_JSON)
+        self.assertEqual(rc, 0, err)
+        idx = self.index(rel)
+        self.assertEqual(idx["sigstore_trusted_root"], "trusted_root.json")
+        self.assertEqual(idx["apps"]["aaa"]["images"][0]["provenance"],
+                         {"class": "P1", "cosign": "verified", **{k: self.PIN[k] for k in ("kind", "identity", "issuer")}})
+        self.assertEqual([idx["apps"][a]["images"][0]["provenance"]["class"] for a in ("bbb", "ccc")], ["P3", "P3"])
+        summary = json.loads((rel / "summary.json").read_text())
+        self.assertEqual(summary["unpinned_signers"], ["bbb: docker.io/example/bbb"])
+        with tarfile.open(next(rel.glob("catalog-*.tar.gz"))) as tar:
+            self.assertEqual(tar.extractfile("trusted_root.json").read().decode(), self.ROOT_JSON)
+        # Without the trust root (the fetch step failed) the release still builds, and nothing is P1.
+        _, rc, err, rel = self.build(apps)
+        self.assertEqual(rc, 0, err)
+        self.assertNotIn("sigstore_trusted_root", self.index(rel))
+        self.assertEqual(self.index(rel)["apps"]["aaa"]["images"][0]["provenance"]["class"], "P3")
+        _, rc, err, _ = self.build(apps, trust='{"mediaType": "application/json"}')
+        self.assertEqual(rc, 2)
+        self.assertIn("not a Sigstore trusted root", err)
+
+    def test_bitnami_and_missing_archs_are_left_out(self):
+        out, rc, err, rel = self.build({
+            "aaa": {"status": 0, "scan": "pass", "image": f"docker.io/bitnami/redis:8.0@{DIGEST}"},
+            "bbb": {"status": 0, "scan": "pass", "image": f"bitnamilegacy/redis:8.0@{DIGEST}"},
+            "ccc": {"status": 0, "scan": "pass", "archs": ["amd64", "arm64"], "seen_archs": ["amd64"]},
+            "ddd": {"status": 0, "scan": "pass", "archs": ["amd64"], "seen_archs": ["amd64"]}})
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(sorted(self.index(rel)["apps"]), ["ddd"])
+        self.assertEqual(out["errors"].split(), ["aaa", "bbb", "ccc"])
+        left = json.loads((rel / "summary.json").read_text())["left_out"]
+        self.assertIn("Bitnami", left["aaa"])
+        self.assertIn("no arm64 build", left["ccc"])
 
     def test_nothing_to_release_fails(self):
         _, rc, err, _ = self.build({"aaa": {"status": 0, "scan": "pass", "link": True}})
