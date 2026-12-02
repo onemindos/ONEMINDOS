@@ -5,6 +5,7 @@ import { Card, LegacyMark, PageHeader, Tabs } from '@onemind/ui';
 import { LegacyActivity } from './legacy/LegacyActivity';
 import { LegacyAgents } from './legacy/LegacyAgents';
 import { LegacyChat } from './legacy/LegacyChat';
+import { LegacyRuns } from './legacy/LegacyRuns';
 import { useSignedIn } from '../session';
 
 export function Legacy() {
@@ -26,6 +27,7 @@ export function Legacy() {
         ? <Card title="Chat"><p>Connect to a hub to chat with Legacy.</p></Card>
         : <LegacyChat initialPrompt={ask?.prompt} initialPlaceId={ask?.placeId} /> },
       { id: 'agents', label: 'Agents', content: <LegacyAgents /> },
+      { id: 'runs', label: 'Runs', content: <LegacyRuns /> },
       { id: 'activity', label: 'Activity', content: <LegacyActivity /> },
     ]} />
   </div>;
