@@ -27,6 +27,7 @@ import {
   type DeviceRequest,
   type DeviceRequestBody,
   type FileEntry,
+  type FileVersions,
   type FileRoot,
   type FirstRunSettings,
   type FirstRunSettingsBody,
@@ -109,6 +110,7 @@ export const OP = {
   filesRoots: 'GET /v1/files/roots',
   filesList: 'GET /v1/files/list',
   filesDownload: 'GET /v1/files/download',
+  filesVersions: 'GET /v1/files/versions',
   filesUploads: 'POST /v1/files/uploads',
   migratePlans: 'GET /v1/migrate/plans',
   /** §12.6 users (owner), FAM-01 family limits, CORE-SEC-6 agent kill switch. */
@@ -292,6 +294,8 @@ export interface OneMindApi {
   // Files and migration, read only on the phone.
   filesRoots(): Promise<FileRoot[]>;
   filesList(root: string, path: string): Promise<FileEntry[]>;
+  /** Earlier copies of one file from the box's snapshots (read only here: restoring is on the dashboard). */
+  filesVersions(root: string, path: string): Promise<FileVersions>;
   /** Where and how to fetch one file's bytes (the native layer streams it to disk; the token never goes to another origin). */
   filesDownloadRequest(root: string, path: string): { url: string; headers: Record<string, string> };
   /** tus 1.0.0 (docs/leap/core/FILES.md section 3): create the upload; returns its absolute URL. 403 no write access, 409 name taken, 413 quota. */
@@ -809,6 +813,9 @@ export class HttpApi implements OneMindApi {
   }
   filesList(root: string, path: string) {
     return this.req<FileEntry[]>('GET', `/v1/files/list?root=${enc(root)}&path=${enc(path)}&limit=200`, undefined, 'array');
+  }
+  filesVersions(root: string, path: string) {
+    return this.req<FileVersions>('GET', `/v1/files/versions?root=${enc(root)}&path=${enc(path)}`);
   }
   filesDownloadRequest(root: string, path: string) {
     const bearer = this.tokens.current();

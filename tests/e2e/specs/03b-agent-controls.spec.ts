@@ -33,7 +33,7 @@ test('owner creates a reader agent token and revoking it immediately removes acc
   try {
     await expect(dialog.getByText(/It is shown once/)).toBeVisible();
     expect((await dialog.locator('code').textContent()) === one_time.token).toBe(true);
-    await dialog.getByRole('button', { name: 'Close' }).click();
+    await dialog.getByRole('button', { name: 'Done' }).click();
     expect(scopes).toContain('nodes:read');
     expect(scopes).not.toContain('*');
     expect((await nodeAccess(one_time.token)).status).toBe(200);

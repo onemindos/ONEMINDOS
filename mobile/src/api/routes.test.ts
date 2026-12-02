@@ -49,7 +49,7 @@ it('calls only routes the hub serves (or feature-detected ones it does not ship 
     () => api.requestBackupRun({ idempotencyKey: 'k' }), () => api.requestBackupVerify({ idempotencyKey: 'k' }),
     () => api.automationState(), () => api.automationRules(), () => api.automationRuns(),
     () => api.setRuleEnabled(id, true), () => api.setRuleEnabled(id, false), () => api.setAutomationPaused(true), () => api.setAutomationPaused(false),
-    () => api.filesRoots(), () => api.filesList('r', '/'), () => api.migratePlans(),
+    () => api.filesRoots(), () => api.filesList('r', '/'), () => api.filesVersions('r', '/a'), () => api.migratePlans(),
     () => api.osUpdates(), () => api.osUpdateHistory(), () => api.monitoringSummary(), () => api.nodeMetrics(id), () => api.appMetrics(id),
     () => api.mesh(), () => api.sites(),
     () => api.myDevices(), () => api.removeMyDevice(id),

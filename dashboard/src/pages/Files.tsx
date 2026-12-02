@@ -12,6 +12,7 @@ import { useSignedIn } from '../session';
 import { useShell } from '../shell/Shell';
 import { FilesQuotas } from './FilesQuotas';
 import { FilesDropZone, FilesFooter, FilesLayout } from './files/FilesAtlas';
+import { FileHistory } from './files/FileHistory';
 import { Load, TextField, useRun } from './parts';
 
 type Tab = 'files' | 'trash' | 'sharing' | 'quotas';
@@ -67,6 +68,7 @@ function Browser({ api, space, run, canShare, onChanged }: { api: FilesApi; spac
   const [newName, setNewName] = useState('');
   const [renameRequest, setRenameRequest] = useState('');
   const [sharing, setSharing] = useState<Entry>();
+  const [history, setHistory] = useState<Entry>();
   const [progress, setProgress] = useState<{ name: string; done: number; total: number }>();
   const [uploadError, setUploadError] = useState('');
   const input = useRef<HTMLInputElement>(null);
@@ -130,6 +132,7 @@ function Browser({ api, space, run, canShare, onChanged }: { api: FilesApi; spac
         <td>{e.type !== 'dir' && <Button size="sm" variant="secondary" aria-label={`Download ${e.name}`} onClick={() => download(e)}>Download</Button>}{' '}
           {e.type !== 'dir' && <><SendToButton api={api} space={space} entry={e} />{' '}</>}
           {space.writable && <><Button size="sm" variant="secondary" aria-label={`Rename ${e.name}`} onClick={() => { setNewName(e.name); setRenaming(e); }}>Rename</Button>{' '}</>}
+          {e.type === 'file' && <><Button size="sm" variant="secondary" aria-label={`History of ${e.name}`} onClick={() => setHistory(e)}>History</Button>{' '}</>}
           {canShare && e.type === 'file' && <><Button size="sm" variant="secondary" aria-label={`Share link for ${e.name}`} onClick={() => setSharing(e)}>Share link</Button>{' '}</>}
           {space.writable && <Button size="sm" variant="secondary" aria-label={`Move ${e.name} to trash`} onClick={() => setDoomed(e)}>Move to trash</Button>}</td>
       </tr>)}</tbody>
@@ -154,6 +157,7 @@ function Browser({ api, space, run, canShare, onChanged }: { api: FilesApi; spac
       actions={<Button disabled={!newName.trim() || newName.includes('/') || newName.trim() === renaming?.name} onClick={() => void run(async () => { const r = await api.rename(space.root, renaming!.path, newName.trim()); setRenameRequest(r.id); setRenaming(undefined); setSeen(undefined); await entries.reload(); }, 'Could not request the rename')}>Request rename</Button>}>
       <TextField id="files-rename" label="New name" value={newName} onChange={setNewName} />
     </Dialog>
+    {history && <FileHistory key={history.path} api={api} space={space} entry={history} run={run} onClose={() => setHistory(undefined)} onRestored={() => void entries.reload()} />}
     {sharing && <ShareDialog key={sharing.path} api={api} run={run} space={space} entry={sharing} onClose={() => setSharing(undefined)} />}
     <Dialog role="alertdialog" open={!!doomed} onClose={() => setDoomed(undefined)} title={`Move ${doomed?.name ?? ''} to the trash?`} description="It stays in the trash and can be restored until the trash is emptied or its retention ends."
       actions={<Button onClick={() => void run(async () => { await api.trash(space.root, doomed!.path); setDoomed(undefined); setSeen(undefined); await entries.reload(); onChanged(); }, 'Could not move to the trash')}>Move to trash</Button>}>

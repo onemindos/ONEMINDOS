@@ -556,3 +556,40 @@ it.each(['adult-demo', 'teen-demo', 'child-demo', 'guest-demo'])('shows only the
     expect(shared).not.toBeInTheDocument();
   }
 });
+
+const earlier = { version: '7-20261119T100000Z', cadence: 'timeline', taken_at: '2026-11-19T10:00:00Z', size: 9, mtime: '2026-11-19T09:00:00Z' };
+const history = (versions: unknown[], over: Record<string, unknown> = {}) => ({ root: 'home:owner', path: '/notes.txt', enabled: true, exists: true, versions, ...over });
+
+it('lists the earlier copies of a file and restores one beside the original', async () => {
+  const calls = mount((c) => {
+    if (c.path === '/v1/files/versions') return json(history([earlier]));
+    if (c.path === '/v1/files/ops' && c.method === 'POST') return json({ name: 'notes (restored).txt', path: '/notes (restored).txt', type: 'file', size: 9, mtime: '2026-11-19T09:00:00Z', root: 'home:owner', restored_from: earlier.version });
+  });
+  const u = userEvent.setup();
+  await u.click(await screen.findByRole('button', { name: 'History of notes.txt' }));
+  const dlg = within(await screen.findByRole('dialog', { name: 'History of notes.txt' }));
+  expect(calls.find((c) => c.path === '/v1/files/versions')!.search.get('path')).toBe('/notes.txt');
+  await u.click(await dlg.findByRole('button', { name: /^Restore the copy from/ }));
+  expect(await dlg.findByText('Brought back as notes (restored).txt.')).toBeInTheDocument();
+  const post = calls.find((c) => c.path === '/v1/files/ops' && c.method === 'POST')!;
+  expect(JSON.parse(post.body)).toEqual({ op: 'restore_version', root: 'home:owner', path: '/notes.txt', version: earlier.version });
+});
+
+it('says plainly when a file has no earlier copies or the box keeps none', async () => {
+  let reply: unknown = history([]);
+  mount((c) => c.path === '/v1/files/versions' ? json(reply) : undefined);
+  const u = userEvent.setup();
+  await u.click(await screen.findByRole('button', { name: 'History of notes.txt' }));
+  expect(await screen.findByText('No earlier copies of this file yet.')).toBeInTheDocument();
+  await u.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Done' }));
+  reply = history([], { enabled: false });
+  await u.click(screen.getByRole('button', { name: 'History of notes.txt' }));
+  expect(await screen.findByText('This box does not keep earlier copies of files yet.')).toBeInTheDocument();
+});
+
+it('shows the hub error when the history cannot be read', async () => {
+  mount((c) => c.path === '/v1/files/versions' ? json({ error: 'unavailable', message: 'history is busy' }, 503) : undefined);
+  const u = userEvent.setup();
+  await u.click(await screen.findByRole('button', { name: 'History of notes.txt' }));
+  expect(await screen.findByRole('alert')).toHaveTextContent(/history is busy/);
+});

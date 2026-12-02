@@ -135,7 +135,7 @@ The installer VM's golden project tests dashboard onboarding with its install cr
 Run it: `cd tests/e2e && npm ci && npx playwright install chromium && npx playwright test spatial`
 (the hub specs skip without a hub). On a real hub: `E2E_PW_PROJECTS=spatial tests/e2e/harness/run.sh
 --backend qemu --no-verify` (`E2E_PW_PROJECTS` picks the Playwright projects; the default stays
-`unit golden`). CI: [`.github/workflows/xr-emulator.yml`](../../.github/workflows/xr-emulator.yml), on
+`unit golden landing`). CI: [`.github/workflows/xr-emulator.yml`](../../.github/workflows/xr-emulator.yml), on
 pull requests that touch the spatial screens or this suite, and nightly.
 
 The emulator proves behaviour, not the device: a real Quest Pro still runs the #803 kit by hand and

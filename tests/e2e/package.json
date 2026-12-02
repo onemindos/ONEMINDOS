@@ -9,7 +9,7 @@
     "node": ">=20.19"
   },
   "scripts": {
-    "test": "playwright test --project=golden",
+    "test": "playwright test --project=golden --project=landing",
     "test:unit": "playwright test --project=unit",
     "typecheck": "tsc --noEmit"
   },

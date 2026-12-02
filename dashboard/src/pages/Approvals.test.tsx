@@ -411,7 +411,7 @@ describe('family invitations through Approvals', () => {
     expect(writes).toEqual([...requests, [optsPath, {}], [approvePath, {}],
       [approvePath, { webauthn: { id: 'cred-1', type: 'public-key' } }], [invitePath, undefined]]);
     expect(JSON.stringify({ ...window.sessionStorage, ...window.localStorage })).not.toContain(code);
-    await user.click(dialog.getAllByRole('button', { name: 'Close' }).at(-1)!);
+    await user.click(dialog.getByRole('button', { name: 'Done' }));
     expect(screen.queryByText(code)).not.toBeInTheDocument();
   });
 });

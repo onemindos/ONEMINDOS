@@ -5,6 +5,7 @@
 import { useState } from 'react';
 import { Pressable, Text, View } from 'react-native';
 import { OP } from '../api/client';
+import type { FileVersions } from '../api/types';
 import { uploadLocalFile, uploadProblem, type FilesDevice } from '../lib/filesTransfer';
 import { formatBytes } from '../lib/manage';
 import { useLoad } from '../lib/useLoad';
@@ -41,10 +42,12 @@ export function FilesScreen({ device }: { device?: FilesDevice } = {}) {
   const [msg, setMsg] = useState<{ text: string; tone: 'ok' | 'bad' }>();
   const canDownload = features.has(OP.filesDownload);
   const canUpload = features.has(OP.filesUploads);
+  const canHistory = features.has(OP.filesVersions);
   // The box-wide badge from the backups route (it is not per file: the hub reports no per-file state).
   const backup = useLoad(() => (features.has(OP.backupStatus) ? api.backupStatus().catch(() => undefined) : Promise.resolve(undefined)), [api]);
   const badge = backup.data?.badges?.box ? BACKUP_BADGE[backup.data.badges.box.state] : undefined;
   const [at, setAt] = useState<{ root: string; path: string }>();
+  const [history, setHistory] = useState<{ name: string; data?: FileVersions; error?: string }>();
   const roots = useLoad(() => api.filesRoots(), [api]);
   const list = useLoad(() => (at ? api.filesList(at.root, at.path) : Promise.resolve([])), [api, at?.root, at?.path]);
 
@@ -94,6 +97,16 @@ export function FilesScreen({ device }: { device?: FilesDevice } = {}) {
     }
   }
 
+  /** Earlier copies of one file, read only: bringing one back is done on the dashboard. */
+  async function showHistory(name: string) {
+    setHistory({ name });
+    try {
+      setHistory({ name, data: await api.filesVersions(at!.root, join(at!.path, name)) });
+    } catch (e) {
+      setHistory({ name, error: e instanceof Error ? e.message : String(e) });
+    }
+  }
+
   async function addFile() {
     setBusy('upload');
     setMsg(undefined);
@@ -139,14 +152,32 @@ export function FilesScreen({ device }: { device?: FilesDevice } = {}) {
               <Text style={{ color: t.text, fontSize: font.md, flexShrink: 1 }}>{e.name}</Text>
               <Text style={{ color: t.muted, fontSize: font.sm }}>{formatBytes(e.size)}</Text>
             </View>
-            {canDownload ? (
+            {canDownload || canHistory ? (
               <View style={s.wrap}>
-                <Button testID={`save-${e.name}`} variant="secondary" label={busy === `file-${e.name}` ? 'Fetching...' : 'Save or share'} disabled={busy !== undefined} onPress={() => void fetchFile(e.name)} />
+                {canDownload ? <Button testID={`save-${e.name}`} variant="secondary" label={busy === `file-${e.name}` ? 'Fetching...' : 'Save or share'} disabled={busy !== undefined} onPress={() => void fetchFile(e.name)} /> : null}
+                {canHistory ? <Button testID={`history-${e.name}`} variant="secondary" label="History" onPress={() => void showHistory(e.name)} /> : null}
               </View>
             ) : null}
           </Card>
         ),
       )}
+      {history ? (
+        <Card testID="file-history">
+          <H2>History of {history.name}</H2>
+          {history.error ? <Notice tone="bad" text={`Could not read the history: ${history.error}`} /> : null}
+          {!history.data && !history.error ? <Loading what="history" /> : null}
+          {history.data && !history.data.enabled ? <P muted>This box does not keep earlier copies of files yet.</P> : null}
+          {history.data?.enabled && history.data.versions.length === 0 ? <P muted>No earlier copies of this file yet.</P> : null}
+          {history.data?.enabled ? history.data.versions.map((v) => (
+            <View key={v.version} style={s.row}>
+              <Text style={{ color: t.text, fontSize: font.sm }}>{new Date(v.taken_at).toLocaleString()}</Text>
+              <Text style={{ color: t.muted, fontSize: font.sm }}>{formatBytes(v.size)}</Text>
+            </View>
+          )) : null}
+          {history.data?.enabled && history.data.versions.length > 0 ? <P muted small>To bring one back, use History on the dashboard.</P> : null}
+          <Button testID="history-close" variant="secondary" label="Done" onPress={() => setHistory(undefined)} />
+        </Card>
+      ) : null}
       <H2>On the dashboard</H2>
       <P muted small>Moving, deleting and share links are done on the dashboard.</P>
     </Screen>

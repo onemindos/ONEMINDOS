@@ -223,6 +223,30 @@ describe('Files screen', () => {
     expect(device.share).toHaveBeenCalledWith('file:///cache/notes.txt', 'notes.txt');
   });
 
+  it('shows the earlier copies of a file, read only, and says so when there are none', async () => {
+    let reply: import('../api/types').FileVersions = { root: 'home:owner', path: '/notes.txt', enabled: true, exists: true, versions: [{ version: '7-20261119T100000Z', cadence: 'timeline', taken_at: '2026-11-19T10:00:00Z', size: 2048, mtime: '2026-11-19T09:00:00Z' }] };
+    const filesVersions = jest.fn(async () => reply);
+    await mount(<FilesScreen device={DEV()} />, { filesRoots: async () => [HOME], filesList: FILES, filesVersions, features: async () => new Features([...ALL, OP.filesVersions], 'openapi') });
+    await fireEvent.press(await screen.findByTestId('root-home:owner'));
+    await fireEvent.press(await screen.findByTestId('history-notes.txt'));
+    expect(await screen.findByText('2.0 KB')).toBeTruthy();
+    expect(filesVersions).toHaveBeenCalledWith('home:owner', '/notes.txt');
+    expect(screen.getByText(/bring one back, use History on the dashboard/)).toBeTruthy();
+    reply = { ...reply, versions: [] };
+    await fireEvent.press(screen.getByTestId('history-notes.txt'));
+    expect(await screen.findByText('No earlier copies of this file yet.')).toBeTruthy();
+    reply = { ...reply, enabled: false };
+    await fireEvent.press(screen.getByTestId('history-notes.txt'));
+    expect(await screen.findByText('This box does not keep earlier copies of files yet.')).toBeTruthy();
+  });
+
+  it('hides History when the hub does not serve file versions', async () => {
+    await mount(<FilesScreen device={DEV()} />, { filesRoots: async () => [HOME], filesList: FILES });
+    await fireEvent.press(await screen.findByTestId('root-home:owner'));
+    await screen.findByText('notes.txt');
+    expect(screen.queryByTestId('history-notes.txt')).toBeNull();
+  });
+
   it('uploads a picked file only into a writable folder', async () => {
     const device = DEV({ pick: jest.fn(async () => ({ name: 'new.txt', size: 3, read: async () => new Uint8Array(3) })) });
     const filesUploadCreate = jest.fn(async () => 'https://hub.example/v1/files/uploads/u1');

@@ -13,7 +13,7 @@
 #   --keep         leave the VM running afterwards (print how to reach and delete it)
 #   --reuse        lima: use an existing VM of the same name (install.sh re-runs; it is idempotent)
 #   --no-verify    skip deploy/verify/verify.sh      --no-playwright  skip the Playwright suite
-#   E2E_PW_PROJECTS  Playwright projects to run (default "unit golden"; "spatial" is the XR suite, #813)
+#   E2E_PW_PROJECTS  Playwright projects to run (default "unit golden landing"; "spatial" is the XR suite, #813)
 #
 # Secrets: the owner token (printed once by install.sh) and a generated agent token are kept in
 # <out>/secrets (0700, never uploaded) and inside the VM under /root/e2e; on GitHub they are masked.
@@ -30,7 +30,7 @@ NAME=${E2E_VM_NAME:-onemind-e2e} SSH_PORT=${E2E_SSH_PORT:-2222} APP=${E2E_APP:-n
 die() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
 log() { printf '[e2e %s] %s\n' "$(date -u +%H:%M:%S)" "$*"; }
 PW_PROJECTS=()
-for p in ${E2E_PW_PROJECTS:-unit golden}; do
+for p in ${E2E_PW_PROJECTS:-unit golden landing}; do
   printf '%s' "$p" | grep -Eqx '[a-z]+' || die "E2E_PW_PROJECTS: '$p' is not a project name"
   PW_PROJECTS+=("--project=$p")
 done
