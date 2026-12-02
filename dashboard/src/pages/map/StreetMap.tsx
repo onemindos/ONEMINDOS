@@ -6,6 +6,7 @@ import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url';
 import { EtagMismatch, PMTiles, Protocol, TileType, type Source } from 'pmtiles';
 import type { OneMind } from '@onemind/sdk';
 import 'maplibre-gl/dist/maplibre-gl.css';
+import { GLYPHS_PATH, SPRITE_PATH, localStyle, placeLabelLayer } from './mapAssets';
 
 export type Coordinate = [lon: number, lat: number];
 type Point = { id: string; coordinate: Coordinate; label: ReactNode };
@@ -42,9 +43,11 @@ export function packSource(sdk: OneMind, packId: string, sha256: string, key: st
   };
 }
 
-function streetStyle(key: string): StyleSpecification {
+export function streetStyle(key: string): StyleSpecification {
   return {
     version: 8,
+    glyphs: GLYPHS_PATH,
+    sprite: SPRITE_PATH,
     sources: {
       streets: {
         type: 'vector', url: `pmtiles://${key}`,
@@ -57,6 +60,7 @@ function streetStyle(key: string): StyleSpecification {
       { id: 'buildings', type: 'fill', source: 'streets', 'source-layer': 'buildings', paint: { 'fill-color': '#cdc6b6' } },
       { id: 'roads', type: 'line', source: 'streets', 'source-layer': 'roads', layout: { 'line-cap': 'round' },
         paint: { 'line-color': '#8b7659', 'line-width': ['interpolate', ['linear'], ['zoom'], 0, 0.75, 16, 3] } },
+      placeLabelLayer('streets', 'protomaps'),
     ],
   };
 }
@@ -92,7 +96,7 @@ export default function StreetMap({ sdk, packId, sha256, center, points, fallbac
       const siteInPack = lon !== undefined && lat !== undefined && lon >= minLon && lon <= maxLon && lat >= minLat && lat <= maxLat;
       instance = new Map({
         container: element,
-        style: streetStyle(key),
+        style: localStyle(streetStyle(key), window.location.origin),
         ...(siteInPack ? { center: [lon, lat], zoom: Math.min(15, header.maxZoom + 2) } : { bounds: [minLon, minLat, maxLon, maxLat], fitBoundsOptions: { padding: 20 } }),
         renderWorldCopies: false,
         scrollZoom,

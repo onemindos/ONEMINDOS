@@ -21,6 +21,19 @@
       "planned": true
     },
     {
+      "id": "basemaps-assets",
+      "upstream": "https://github.com/protomaps/basemaps-assets",
+      "spdx": "OFL-1.1",
+      "licence_url": "https://github.com/protomaps/basemaps-assets/blob/028c18f713baecad011301ff7a69acc39bcc2ae7/fonts/OFL.txt",
+      "pinned": {"source": "os/rootfs/fetch-onemind.sh", "selector": "MAP_ASSETS_COMMIT=028c18f713baecad011301ff7a69acc39bcc2ae7"},
+      "note": "Data, not code: Noto Sans glyph files (SIL OFL 1.1) and sprites (MIT), fetched with a sha256 check at image build and served by the gateway at /map-assets/.",
+      "runs_as": "debian-package",
+      "modified": false,
+      "used_by": ["map", "offline-maps"],
+      "adapter": "Local glyphs and sprites for map labels (MAP-2)",
+      "swap_plan": "Any glyph set with the same fontstack names and sprite JSON can replace it under /map-assets/; no map style refers to a remote font server."
+    },
+    {
       "id": "cesiumjs",
       "upstream": "https://github.com/CesiumGS/cesium",
       "spdx": "Apache-2.0",
@@ -204,6 +217,19 @@
       "adapter": "Dashboard build and Compose web server",
       "swap_plan": "Rebuild from the npm lockfile with a supported compatible Node LTS and run the dashboard checks.",
       "images": ["docker.io/library/node"]
+    },
+    {
+      "id": "osm-bright",
+      "upstream": "https://github.com/openmaptiles/osm-bright-gl-style",
+      "spdx": "BSD-3-Clause",
+      "licence_url": "https://github.com/openmaptiles/osm-bright-gl-style/blob/563b249f7ae71528b1f1e327cb9c019d0dda4c50/LICENSE.md",
+      "pinned": {"source": "dashboard/src/pages/map/NOTICE-omt-bright.md", "selector": "563b249f7ae71528b1f1e327cb9c019d0dda4c50"},
+      "note": "Style JSON, BSD-3-Clause code. Its design licence is CC-BY 4.0 (OpenMapTiles): the map must credit OpenMapTiles and OpenStreetMap, which the style's attribution does.",
+      "runs_as": "library-in-app",
+      "modified": true,
+      "used_by": ["map"],
+      "adapter": "onemind-omt-bright.json, the full style for OpenMapTiles packs, pointed at local glyphs and sprites",
+      "swap_plan": "Keep the style as plain MapLibre Style JSON beside the map code, so another OpenMapTiles style can replace it."
     },
     {
       "id": "pmtiles-js",
