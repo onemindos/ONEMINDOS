@@ -52,6 +52,8 @@ import { InboxScreen } from './src/screens/InboxScreen';
 import { MapScreen } from './src/screens/MapScreen';
 import { MoreScreen, useMoreBadge } from './src/screens/MoreScreen';
 import { NodesScreen } from './src/screens/NodesScreen';
+import { PhoneNodeScreen } from './src/screens/PhoneNodeScreen';
+import { usePhoneNodeSync } from './src/lib/usePhoneNode';
 import { DeviceInfoScreen, LiveUsageScreen, NetworkScreen, OsUpdatesScreen, SystemControlsScreen } from './src/screens/SystemScreens';
 import { TipsScreen } from './src/screens/TipsScreen';
 import { SettingsScreen } from './src/screens/SettingsScreen';
@@ -92,6 +94,7 @@ const linking: LinkingOptions<RootParams> = {
       PhotoAlbums: 'photos/albums',
       Inbox: 'inbox',
       Nodes: 'nodes',
+      PhoneNode: 'phone-node',
       Backups: 'backups',
       OsUpdates: 'os-updates',
       SystemControls: 'system-controls',
@@ -163,6 +166,7 @@ function PushPings() {
   const phone = useThisPhone();
   const install = useMemo(() => installField(features, phone?.installId), [features, phone?.installId]);
   usePushPings({ api, hubUrl: connection.hubUrl, label: phone?.name ?? deviceInfo('').name, install, reload });
+  usePhoneNodeSync({ api, features, label: phone?.name ?? deviceInfo('').name });
   return null;
 }
 
@@ -241,6 +245,7 @@ function SignedIn() {
             <Stack.Screen name="Permissions" component={PermissionsScreen} />
             <Stack.Screen name="Inbox" component={InboxScreen} />
             <Stack.Screen name="Nodes" component={NodesScreen} />
+            <Stack.Screen name="PhoneNode" component={PhoneNodeScreen} options={{ title: 'This phone as a node' }} />
             <Stack.Screen name="Backups" component={BackupsScreen} />
             <Stack.Screen name="Sync" component={SyncScreen} />
             <Stack.Screen name="OsUpdates" component={OsUpdatesScreen} options={{ title: 'OS updates' }} />

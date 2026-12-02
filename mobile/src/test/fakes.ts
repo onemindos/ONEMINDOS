@@ -86,6 +86,10 @@ export function v0Api(over: Partial<OneMindApi> = {}, now = Date.now()): OneMind
     systemPlan: missing,
     myDevices: missing,
     removeMyDevice: missing,
+    phoneNodes: missing,
+    reportPhoneNode: missing,
+    phoneNodeRequests: missing,
+    answerPhoneRequest: missing,
     eventsEndpoint: () => undefined,
     ...over,
   };
