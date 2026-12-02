@@ -3336,8 +3336,33 @@
         "title": "BridgeStatus",
         "type": "object"
       },
-      "Briefing": {
+      "BriefLine": {
         "properties": {
+          "as_of": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When the source last reported this fact",
+            "title": "As Of"
+          },
+          "href": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "In-app link to the record or screen the fact came from",
+            "title": "Href"
+          },
           "text": {
             "title": "Text",
             "type": "string"
@@ -3345,6 +3370,129 @@
         },
         "required": [
           "text"
+        ],
+        "title": "BriefLine",
+        "type": "object"
+      },
+      "BriefSection": {
+        "properties": {
+          "id": {
+            "enum": [
+              "waiting",
+              "overnight",
+              "today",
+              "day",
+              "backups",
+              "updates",
+              "weather"
+            ],
+            "title": "Id",
+            "type": "string"
+          },
+          "lines": {
+            "items": {
+              "$ref": "#/components/schemas/BriefLine"
+            },
+            "title": "Lines",
+            "type": "array"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "ok",
+              "attention",
+              "empty",
+              "unavailable",
+              "not_set_up"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "state",
+          "source",
+          "lines"
+        ],
+        "title": "BriefSection",
+        "type": "object"
+      },
+      "Briefing": {
+        "properties": {
+          "generated_at": {
+            "format": "date-time",
+            "title": "Generated At",
+            "type": "string"
+          },
+          "legacy": {
+            "description": "not_set_up: the box has no on-box model, so the brief is the plain facts",
+            "enum": [
+              "ready",
+              "not_set_up",
+              "unavailable"
+            ],
+            "title": "Legacy",
+            "type": "string"
+          },
+          "period": {
+            "enum": [
+              "morning",
+              "afternoon",
+              "evening"
+            ],
+            "title": "Period",
+            "type": "string"
+          },
+          "sections": {
+            "description": "Facts assembled by fixed rules, each with its source and link",
+            "items": {
+              "$ref": "#/components/schemas/BriefSection"
+            },
+            "title": "Sections",
+            "type": "array"
+          },
+          "summary": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Legacy's wording of the same facts (words=legacy only)",
+            "title": "Summary"
+          },
+          "text": {
+            "description": "One line: the greeting and the counts of alerts and approvals",
+            "title": "Text",
+            "type": "string"
+          },
+          "worded_by": {
+            "enum": [
+              "rules",
+              "legacy"
+            ],
+            "title": "Worded By",
+            "type": "string"
+          }
+        },
+        "required": [
+          "text",
+          "period",
+          "generated_at",
+          "sections",
+          "legacy",
+          "worded_by"
         ],
         "title": "Briefing",
         "type": "object"
@@ -50082,6 +50230,7 @@
     },
     "/v1/legacy/briefing": {
       "get": {
+        "description": "The morning or evening brief: sections made by fixed rules from views the person can open.\n\nIt works with no model. With `words=legacy` and an on-box model, Legacy also words the same facts.",
         "operationId": "legacy.briefing",
         "parameters": [
           {
@@ -50093,6 +50242,20 @@
               "maxLength": 64,
               "minLength": 1,
               "title": "Timezone",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "words",
+            "required": false,
+            "schema": {
+              "default": "rules",
+              "enum": [
+                "rules",
+                "legacy"
+              ],
+              "title": "Words",
               "type": "string"
             }
           }
