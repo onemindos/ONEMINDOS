@@ -79,6 +79,16 @@ class State(unittest.TestCase):
 
 
 class Settings(unittest.TestCase):
+    def test_debian_node_exporter_is_listening_only_on_loopback(self):
+        self.assertIn("prometheus-node-exporter", words("os/rootfs/packages/debian-common.txt"))
+        image = rd("os/rootfs/Containerfile")
+        self.assertIn("systemctl mask prometheus-node-exporter.service", image)
+        self.assertIn("systemctl enable onemind-node-exporter.service", image)
+        exporter = rd("os/rootfs/layers/onemind/usr/lib/systemd/system/onemind-node-exporter.service")
+        self.assertIn("--web.listen-address=127.0.0.1:9100 ", exporter)
+        self.assertIn("User=prometheus", exporter)
+        self.assertIn("ProtectSystem=strict", exporter)
+
     def test_trim_unit_touches_only_data(self):
         t = rd(BASE + "/usr/lib/systemd/system/fstrim.service.d/10-onemind-data-only.conf")
         self.assertRegex(t, r"(?m)^ExecStart=$")      # clears Debian's "every filesystem in fstab" line

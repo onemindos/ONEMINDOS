@@ -22402,6 +22402,42 @@
             ],
             "title": "Disk Used Gb"
           },
+          "edac_corrected": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Corrected memory controller errors since reset",
+            "title": "Edac Corrected"
+          },
+          "edac_uncorrected": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Uncorrected memory controller errors since reset",
+            "title": "Edac Uncorrected"
+          },
+          "fan_rpm": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Fastest reported fan in RPM; null when no fan reports speed",
+            "title": "Fan Rpm"
+          },
           "hostname": {
             "anyOf": [
               {
@@ -22453,6 +22489,42 @@
           "node_id": {
             "title": "Node Id",
             "type": "string"
+          },
+          "on_battery": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Running on UPS or system battery; null when unknown",
+            "title": "On Battery"
+          },
+          "ras_machine_checks": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Recorded CPU machine checks in the last 24 hours, among the newest 4096 machine-check records",
+            "title": "Ras Machine Checks"
+          },
+          "ras_pcie_errors": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Recorded PCIe errors in the last 24 hours, among the newest 4096 PCIe records",
+            "title": "Ras Pcie Errors"
           },
           "stale": {
             "description": "True when the last heartbeat is older than 30 s: the numbers are not current",

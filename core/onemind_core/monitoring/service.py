@@ -159,8 +159,25 @@ class MonitoringService:
             if self.history.add(nid, sample, source, now):
                 samples.append((nid, sample))
                 self._thresholds(nid, base, sample, open_keys)
+            if status == "online":
+                self._hardware_alerts(nid, base, sample, open_keys)
             self._heartbeat_objects(nid, base, n, open_keys)
         return samples
+
+    def _hardware_alerts(self, nid: str, base: dict, sample: dict, open_keys: set[str]) -> None:
+        for kind, severity in (("corrected", "warning"), ("uncorrected", "critical")):
+            count = sample[f"edac_{kind}"]
+            if count is not None:
+                self._condition(f"node:{nid}:edac:{kind}", count > 0, open_keys,
+                                ("hardware", kind), ("hardware", f"{kind}_clear"), {**base, "count": count}, severity)
+        for kind in ("pcie_errors", "machine_checks"):
+            count = sample[f"ras_{kind}"]
+            if count is not None:
+                self._condition(f"node:{nid}:ras:{kind}", count > 0, open_keys,
+                                ("hardware", kind), ("hardware", f"{kind}_clear"), {**base, "count": count})
+        if (battery := sample["on_battery"]) is not None:
+            self._condition(f"node:{nid}:on_battery", battery, open_keys,
+                            ("power", "on_battery"), ("power", "on_mains"), base)
 
     def _thresholds(self, nid: str, base: dict, s: dict, open_keys: set[str]) -> None:
         c = self.cfg
