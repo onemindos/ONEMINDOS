@@ -3,6 +3,7 @@ import { useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { NavigationContext } from '@react-navigation/native';
 import { AccessibilityInfo, Animated, AppState, Pressable, StyleSheet, Text } from 'react-native';
 import type { Action } from '../api/types';
+import { pulse } from '../device/haptics';
 import { s } from './bits';
 import { font, useTheme } from './theme';
 
@@ -71,12 +72,14 @@ export function HoldButton({ label, onComplete, disabled, testID }: {
         if (disabled || event.nativeEvent.touches.length !== 1) return;
         start.current = performance.now();
         setHolding(true);
+        pulse('hold-start');
         if (!reduceMotion) Animated.timing(progress, { toValue: 1, duration: HOLD_MS, useNativeDriver: false }).start();
       }}
       onPressOut={cancel}
       onLongPress={() => {
         if (disabled || start.current === null || performance.now() - start.current < HOLD_MS) return;
         cancel();
+        pulse('hold-done');
         onComplete(HOLD_MS);
       }}
       style={[s.btn, { minHeight: 48, backgroundColor: t.action, borderColor: t.action, opacity: disabled ? 0.55 : 1, overflow: 'hidden' }]}
