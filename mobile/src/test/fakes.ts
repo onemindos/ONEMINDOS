@@ -80,6 +80,8 @@ export function v0Api(over: Partial<OneMindApi> = {}, now = Date.now()): OneMind
     appMetrics: missing,
     mesh: missing,
     sites: missing,
+    mapPacks: missing,
+    mapPackRequest: () => ({ url: 'https://hub.example/v1/map/packs/x/archive', headers: {} }),
     status: missing,
     systemPlan: missing,
     myDevices: missing,

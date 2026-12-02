@@ -55,6 +55,7 @@ import {
   type SystemPlanPreview,
   type Me,
   type GeoSite,
+  type MapPacks,
   type MigratePlan,
   type NodeRecord,
   type Plan,
@@ -130,6 +131,8 @@ export const OP = {
   mesh: 'GET /v1/mesh',
   /** Phone Map tab (#656): the sites the plan is framed on. */
   sites: 'GET /v1/sites',
+  /** G2: the map areas (PMTiles packs) the box holds, which the phone can keep offline. */
+  mapPacks: 'GET /v1/map/packs',
   /** Health of every source at a glance. */
   status: 'GET /v1/status',
   /**
@@ -339,6 +342,10 @@ export interface OneMindApi {
   appMetrics(appId: string): Promise<AppMetrics>;
   mesh(): Promise<MeshView>;
   sites(): Promise<GeoSite[]>;
+  /** G2: the box's installed map packs and its free space. */
+  mapPacks(): Promise<MapPacks>;
+  /** G2: where to download one pack's PMTiles archive, with the headers the box needs. */
+  mapPackRequest(id: string): { url: string; headers: Record<string, string> };
   status(): Promise<StatusView>;
   systemPlan(type: SystemControlType): Promise<SystemPlanPreview>;
   // #715 My devices: the caller's own devices; removing one revokes everything it holds (a fresh passkey once passkeys are on).
@@ -960,6 +967,16 @@ export class HttpApi implements OneMindApi {
   }
   sites() {
     return this.req<GeoSite[]>('GET', '/v1/sites', undefined, 'array');
+  }
+  mapPacks() {
+    return this.req<MapPacks>('GET', '/v1/map/packs');
+  }
+  mapPackRequest(id: string) {
+    const bearer = this.tokens.current();
+    return {
+      url: `${this.base}/v1/map/packs/${enc(id)}/archive`,
+      headers: { 'OneMind-API-Version': '1', [PROTOCOL_HEADER]: String(PROTOCOL_VERSION), ...(bearer ? { Authorization: `Bearer ${bearer}` } : {}) },
+    };
   }
   status() {
     return this.req<StatusView>('GET', '/v1/status');

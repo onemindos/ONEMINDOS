@@ -42,3 +42,9 @@ it('allows the biometric prompt (USE_BIOMETRIC) and explains Face ID', () => {
   const la = plugin('expo-local-authentication') as [string, Record<string, unknown>];
   expect(typeof la[1].faceIDPermission).toBe('string');
 });
+
+it('ships MapLibre Native (MIT) at an exact version, without the Google Play Services location engine', () => {
+  expect(pkg.dependencies['@maplibre/maplibre-react-native']).toMatch(/^\d+\.\d+\.\d+$/);
+  const [, props] = plugin('@maplibre/maplibre-react-native') as [string, { android: { locationEngine: string } }];
+  expect(props.android.locationEngine).toBe('default');
+});
