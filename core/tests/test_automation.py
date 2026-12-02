@@ -162,6 +162,18 @@ def test_enable_needs_a_fresh_dry_run_of_the_current_revision(client, clock):
     assert client.delete(f"/v1/automation/rules/{rule['id']}", headers=OWNER).status_code == 204
 
 
+def test_editor_cannot_overwrite_or_enable_a_newer_revision(client):
+    rule = create_rule(client, remove_rule({"schedule": {"cron": "0 3 * * *"}}))
+    path = f"/v1/automation/rules/{rule['id']}"
+    assert client.patch(path, json={"name": "newer", "expected_revision": 1}, headers=OWNER).status_code == 200
+    assert client.post(path + "/dry-run", json={}, headers=OWNER).status_code == 200
+    assert client.patch(path, json={"name": "stale", "expected_revision": 1}, headers=OWNER).status_code == 409
+    assert client.post(path + "/enable", json={"expected_revision": 1}, headers=OWNER).status_code == 409
+    saved = client.get(path, headers=OWNER).json()
+    assert saved["revision"] == 2 and saved["name"] == "newer" and saved["enabled"] is False
+    assert client.post(path + "/enable", json={"expected_revision": 2}, headers=OWNER).json()["enabled"] is True
+
+
 # ---- schedules -----------------------------------------------------------------------------------
 def test_schedule_requests_as_the_rule_and_dry_run_matches_the_first_fire(client, clock):
     install(client, clock)
