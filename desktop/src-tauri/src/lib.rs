@@ -8,6 +8,7 @@
 mod address;
 mod api;
 mod approvals;
+mod controls;
 mod discovery;
 mod events;
 mod files;
@@ -288,6 +289,13 @@ async fn hub_answer(app_handle: &AppHandle, req: tauri::http::Request<Vec<u8>>) 
 
 /// Show the hub window for a box, creating it on first use. The window has no Tauri permissions.
 fn open_hub_for(app_handle: &AppHandle, id: &str) -> Result<(), String> {
+    open_hub_at(app_handle, id, None)
+}
+
+/// The same, landing on a dashboard path (`/apps/<id>/<route>`, from `hub::link_path`). A window that
+/// is already open moves there without reloading, through the page's own history, so nothing the
+/// person had open is lost.
+fn open_hub_at(app_handle: &AppHandle, id: &str, path: Option<&str>) -> Result<(), String> {
     let app = app_handle.state::<App>();
     let b = app.store.get(id).ok_or("unknown_box")?;
     if !hub_ready(&b) {
@@ -302,10 +310,13 @@ fn open_hub_for(app_handle: &AppHandle, id: &str) -> Result<(), String> {
     if changed {
         app.hub_jar.clear();
     }
-    let url: tauri::Url = hub::window_url().parse().map_err(|_| "open_failed".to_string())?;
+    let base = hub::window_url();
+    let url: tauri::Url = format!("{}{}", base.trim_end_matches('/'), path.unwrap_or("/")).parse().map_err(|_| "open_failed".to_string())?;
     if let Some(w) = app_handle.get_webview_window(hub::LABEL) {
         if changed {
             w.navigate(url).map_err(|_| "open_failed".to_string())?;
+        } else if let Some(p) = path {
+            let _ = w.eval(hub::goto_script(p));
         }
         let _ = w.show();
         let _ = w.set_focus();
@@ -325,6 +336,14 @@ fn open_hub_for(app_handle: &AppHandle, id: &str) -> Result<(), String> {
 #[tauri::command]
 fn open_hub(app_handle: AppHandle, id: String) -> Result<(), String> {
     open_hub_for(&app_handle, &id)
+}
+
+/// Open the item a search hit or a link points at, inside the hub window. The link must be an app
+/// deep link of the plain form (`hub::link_path`); anything else is refused.
+#[tauri::command]
+fn open_hub_link(app_handle: AppHandle, id: String, link: String) -> Result<(), String> {
+    let path = hub::link_path(&link).ok_or("link_refused")?;
+    open_hub_at(&app_handle, &id, Some(&path))
 }
 
 /// The shortcut for the dashboard's run bar (⌥Space, ⌘K): show the hub window of the box in use,
@@ -525,6 +544,47 @@ async fn manage_settings_save(app_handle: AppHandle, app: State<'_, App>, id: St
     let out = manage::save_settings(&http_for(&app, &b, false)?, &b.url, &t, &body).await.map_err(manage_err)?;
     refresh_one(&app_handle, &b).await;
     Ok(out)
+}
+
+// ---- the popover's top bar: mode, Stop, search (controls.rs) ----
+
+/// Choose the hub's desktop mode (owner only; the box refuses anyone else). Omni needs a passkey, so it
+/// is not accepted here.
+#[tauri::command]
+async fn set_mode(app_handle: AppHandle, app: State<'_, App>, id: String, mode: String) -> Result<(), String> {
+    if !controls::mode_settable(&mode) {
+        return Err("invalid_mode".into());
+    }
+    let (b, t) = box_and_token(&app, &id)?;
+    api::put(&http_for(&app, &b, false)?, &b.url, &t, controls::MODE_PATH, &json!({ "mode": mode })).await.map_err(|e| e.code())?;
+    refresh_one(&app_handle, &b).await;
+    Ok(())
+}
+
+/// Apply a software Stop (pause, scoped, timed). It only removes power, so it needs no passkey, but the
+/// popover always asks first. Resuming is the owner's passkey step on the box, never done here.
+#[tauri::command]
+async fn stop_apply(app_handle: AppHandle, app: State<'_, App>, id: String, scope: String, duration: String) -> Result<(), String> {
+    let body = controls::stop_body(&scope, &duration).map_err(str::to_string)?;
+    let (b, t) = box_and_token(&app, &id)?;
+    let nonce = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos() as u64).unwrap_or(0);
+    api::post_keyed(&http_for(&app, &b, false)?, &b.url, &t, controls::STOP_PATH, &body, &controls::idempotency_key(nonce))
+        .await
+        .map_err(|e| e.code())?;
+    refresh_one(&app_handle, &b).await;
+    Ok(())
+}
+
+/// Search the box (`GET /v1/search`): the hits the person may open, as deep links.
+#[tauri::command]
+async fn search_box(app: State<'_, App>, id: String, q: String) -> Result<Vec<controls::Hit>, String> {
+    let path = controls::search_path(&q).ok_or("invalid_query")?;
+    let (b, t) = box_and_token(&app, &id)?;
+    match api::get(&http_for(&app, &b, false)?, &b.url, Some(&t), &path).await {
+        Ok(Some(v)) => Ok(controls::parse_hits(&v)),
+        Ok(None) => Ok(Vec::new()),
+        Err(e) => Err(e.code()),
+    }
 }
 
 // ---- launch at login (opt-in, off until the person turns it on) ----
@@ -792,6 +852,14 @@ fn toggle_popover(app_handle: &AppHandle, anchor: Option<Rect>) {
     let _ = w.emit("shown", ());
 }
 
+/// Show the popover (centred) even if it is hidden; leave it up if it already is.
+fn show_popover(app_handle: &AppHandle) {
+    if app_handle.get_webview_window("main").is_some_and(|w| w.is_visible().unwrap_or(false)) {
+        return;
+    }
+    toggle_popover(app_handle, None);
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -827,10 +895,11 @@ pub fn run() {
             let first_name = app.state::<App>().store.list().into_iter().next().map(|b| b.name);
             let state = MenuItem::with_id(app, "state", files::state_line(first_name.as_deref(), None), false, None::<&str>)?;
             app.manage(StateItem(state.clone()));
+            let stop = MenuItem::with_id(app, "stop", "Stop…", true, None::<&str>)?;
             let files = MenuItem::with_id(app, "files", files::label(std::env::consts::OS), true, None::<&str>)?;
             let sep = PredefinedMenuItem::separator(app)?;
             let quit = MenuItem::with_id(app, "quit", "Quit OneMind", true, None::<&str>)?;
-            let menu = Menu::with_items(app, &[&needs, &state, &show, &dash, &files, &sep, &quit])?;
+            let menu = Menu::with_items(app, &[&needs, &state, &show, &dash, &files, &stop, &sep, &quit])?;
 
             // Application menu: the hub shortcuts, and the Edit items a web view needs for copy and paste.
             let hub_open = MenuItem::with_id(app, "hub", "Open hub", true, Some("CmdOrCtrl+Shift+H"))?;
@@ -867,6 +936,11 @@ pub fn run() {
                     let first = app.state::<App>().store.list().into_iter().next();
                     match ev.id().as_ref() {
                         "show" | "needs" => toggle_popover(app, None),
+                        // Stop opens the popover on its confirm sheet; nothing is stopped by this click.
+                        "stop" => {
+                            show_popover(app);
+                            let _ = app.emit("open-stop", ());
+                        }
                         "dashboard" => {
                             if let Some(b) = first {
                                 let _ = app.opener().open_url(&b.url, None::<&str>);
@@ -928,7 +1002,11 @@ pub fn run() {
             join_box,
             remove_box,
             set_path,
+            set_mode,
+            stop_apply,
+            search_box,
             open_hub,
+            open_hub_link,
             refresh,
             open_dashboard,
             open_link,
