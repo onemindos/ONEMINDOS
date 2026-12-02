@@ -7,6 +7,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -16,6 +17,7 @@ import (
 // commands the Manager sends and records them, so a test sees the exact argument lists.
 type fakeFlatpak struct {
 	catalog   string // remote-ls output (tab separated)
+	remote    bool   // Flathub is configured in this installation
 	installed map[string]bool
 	updates   []string
 	calls     [][]string
@@ -41,9 +43,18 @@ func (f *fakeFlatpak) Run(_ context.Context, args ...string) ([]byte, error) {
 		return []byte("boom " + cmd), errors.New("exit status 1")
 	}
 	switch cmd {
+	case "remotes":
+		if f.remote {
+			return []byte("flathub\n"), nil
+		}
+		return []byte("other-flathub\n"), nil
 	case "remote-add":
+		f.remote = true
 		return nil, nil
 	case "remote-ls":
+		if !f.remote {
+			return nil, errors.New("Flathub is not configured")
+		}
 		if contains(rest, "--updates") {
 			return []byte(strings.Join(f.updates, "\n")), nil
 		}
@@ -90,13 +101,60 @@ func box(t *testing.T) (*Manager, *fakeFlatpak) {
 }
 
 func TestSearchFindsObsidianByNameFirstThenSummary(t *testing.T) {
-	m, _ := box(t)
+	m, f := box(t)
+	f.remote = true
 	hits, err := m.Search(context.Background(), "obsidian")
 	if err != nil || len(hits) != 2 || hits[0].ID != "md.obsidian.Obsidian" || hits[1].ID != "org.example.Notes" {
 		t.Fatalf("hits %+v err %v", hits, err)
 	}
 	if hits[0].Summary == "" || hits[0].Version != "1.8.9" || hits[0].Installed {
 		t.Fatalf("details lost: %+v", hits[0])
+	}
+}
+
+func TestFirstApprovedInstallEnablesFlathubWithoutWritesFromReads(t *testing.T) {
+	m, f := box(t)
+	m.InstallDir = t.TempDir()
+	ctx := context.Background()
+	apps, err := m.Installed(ctx)
+	if err != nil || len(apps) != 0 {
+		t.Fatalf("fresh install list: %+v, %v", apps, err)
+	}
+	_, err = m.Search(ctx, "obsidian")
+	if r, ok := IsRefusal(err); !ok || r.Reason != "flathub_not_configured" {
+		t.Fatalf("fresh Flathub search: %v", err)
+	}
+	if f.remote || len(f.calls) != 2 || f.calls[0][1] != "list" || f.calls[1][1] != "remotes" {
+		t.Fatalf("reads should check only local state before opt-in: %v", f.calls)
+	}
+	f.calls = nil
+	if err := m.Install(ctx, "md.obsidian.Obsidian"); err != nil {
+		t.Fatal(err)
+	}
+	if !f.remote || len(f.calls) < 2 || !slices.Equal(f.calls[0][1:], []string{"remote-add", "--if-not-exists", Remote, RemoteURL}) || f.calls[1][1] != "install" {
+		t.Fatalf("first approved install did not configure Flathub first: %v", f.calls)
+	}
+	if got := f.calls[len(f.calls)-1][1:]; !slices.Equal(got, []string{"update", "--appstream", "--noninteractive", Remote}) {
+		t.Fatalf("first approved install did not seed AppStream: %v", f.calls)
+	}
+	f.calls = nil
+	hits, err := m.Search(ctx, "obsidian")
+	if err != nil || len(hits) == 0 || !hits[0].Installed {
+		t.Fatalf("configured search: %+v, %v", hits, err)
+	}
+	for _, args := range f.calls {
+		if args[1] == "remote-add" || contains(args, "--appstream") {
+			t.Fatalf("configured search must be read-only: %v", f.calls)
+		}
+	}
+}
+
+func TestAnAppStreamSeedFailureDoesNotFailTheInstall(t *testing.T) {
+	m, f := box(t)
+	m.InstallDir = t.TempDir()
+	f.failOn = "update"
+	if err := m.Install(context.Background(), "md.obsidian.Obsidian"); err != nil || !f.installed["md.obsidian.Obsidian"] {
+		t.Fatalf("metadata failure changed the install result: %v", err)
 	}
 }
 

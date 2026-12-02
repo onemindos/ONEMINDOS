@@ -52,6 +52,7 @@ from . import ai_policy
 from .audit import AuditLog
 from .auth import Principal, new_agent_token, token_hash
 from .catalog import APP_ID_RE, GREEN_LICENCE_CLASSES, AppEntry, Catalog
+from .desktopapp_params import DESKTOP_APP_INSTALL, FlatpakAppParams
 from .errors import ApiError, SemanticValueError
 from .executors import AgentSecret, ExecResult, Executor
 from . import lifecycle as lc
@@ -138,10 +139,9 @@ def physical_plan(action_type: str, params: dict, card: dict) -> tuple[dict, str
     return _fingerprinted({"type": action_type, "params": params, "approval": card})
 
 
-def feature_plan(action_type: str, params: dict) -> tuple[dict, str]:
-    """(plan, plan_sha256) of a tainted agent's feature request (AIG-04): type and params, so the
-    owner approves exactly the parameters the card showed."""
-    return _fingerprinted({"type": action_type, "params": params})
+def feature_plan(action_type: str, params: dict, details: dict | None = None) -> tuple[dict, str]:
+    """Fingerprint the feature request's parameters and any details stored with its plan."""
+    return _fingerprinted({**(details or {}), "type": action_type, "params": params})
 
 
 class ActionParams(BaseModel):
@@ -298,6 +298,22 @@ class PlainActionRequest(_ActionRequestFields):
         return self
 
 
+class DesktopInstallActionParams(FlatpakAppParams):
+    kind: Literal["desktop"]
+
+
+class DesktopInstallActionRequest(_ActionRequestFields):
+    """Desktop install shorthand for the existing desktop.app.install action."""
+
+    type: Literal["app.install"]
+    params: DesktopInstallActionParams
+
+    def canonical(self) -> ActionRequest:
+        return ActionRequest(type=DESKTOP_APP_INSTALL, params={"app_id": self.params.app_id},
+                             idempotency_key=self.idempotency_key, expires_at=self.expires_at,
+                             plan_sha256=self.plan_sha256)
+
+
 class ConfigureActionRequest(_ActionRequestFields):
     type: Literal["app.configure"]
     params: ConfigureActionParams
@@ -331,13 +347,20 @@ _LIFECYCLE_TAGS = {**{t: "plain" for t in _PLAIN_TYPES.__args__}, "app.configure
 
 
 def _action_variant(body: Any) -> str:
+    if isinstance(body, DesktopInstallActionRequest):
+        return "desktop_install"
+    if isinstance(body, dict) and body.get("type") == "app.install":
+        params = body.get("params")
+        if isinstance(params, dict) and "kind" in params:
+            return "desktop_install"
     t = body.get("type") if isinstance(body, dict) else getattr(body, "type", None)
     return _LIFECYCLE_TAGS.get(t, "feature") if isinstance(t, str) else "plain"
 
 
 ActionRequestBody = Annotated[
     Annotated[PlainActionRequest, Tag("plain")] | Annotated[ConfigureActionRequest, Tag("configure")]
-    | Annotated[DeleteDataActionRequest, Tag("delete_data")] | Annotated[FeatureActionRequest, Tag("feature")],
+    | Annotated[DeleteDataActionRequest, Tag("delete_data")] | Annotated[FeatureActionRequest, Tag("feature")]
+    | Annotated[DesktopInstallActionRequest, Tag("desktop_install")],
     Discriminator(_action_variant),
 ]
 
@@ -440,6 +463,9 @@ class FeatureAction:
     # derived from the request's params (part of plan_sha256).
     limits_for: Callable[[dict], list[dict]] | None = None
     preview_for: Callable[[dict], dict | None] | None = None
+    # Details to capture once at filing, after request validation. The feature's approval check
+    # can compare them with a current snapshot without changing the submitted idempotency fields.
+    plan_for: Callable[[dict], dict] | None = None
 
 
 FEATURE_OUTCOMES = ("succeeded", "failed", "outcome_unknown")
@@ -512,6 +538,7 @@ class ActionService:
         self.spawn: Callable[[Callable[[], None]], None] = _worker
         # Contract §12.17: checked right after a request is filed; the first grant accepts it.
         self.standing_approvals: list[Callable[[Action], StandingGrant | None]] = []
+        self.stop_held: Callable[[Action], bool] = lambda _: False
         # Extra preconditions for lifecycle types: fn(type, params, app, phase) raises ApiError;
         # phase is "request" or "approve" (§12.22 dependencies, host ports, settings values).
         self.app_checks: list[Callable[[str, dict, AppEntry, str], None]] = []
@@ -1058,6 +1085,8 @@ class ActionService:
             raise ApiError(409, "expired", "action expired before approval")
         if a.state != "awaiting_approval":
             raise ApiError(409, "conflict", f"action is {a.state}, not awaiting_approval")
+        if self.stop_held(a):
+            raise ApiError(409, "policy_refused", "A Stop is holding this action", reason="stop_active")
         if a.type in self.feature_types:
             spec = self.feature_types[a.type]
             if spec.owner_passkey:
@@ -1070,9 +1099,12 @@ class ActionService:
                 self._check_physical_approval(principal, a, spec, plan_sha256, extra, standing)
                 facts = {"physical": True, "hold_ms": extra.hold_ms, "approval": "passkey", "plan_sha256": a.plan_sha256}
             if plan_taint(a.plan):
-                fresh = None if spec.physical else feature_plan(a.type, a.params)[1]
+                details = {k: v for k, v in a.plan.items() if k != PLAN_KEY} if spec.plan_for else None
+                fresh = None if spec.physical else feature_plan(a.type, a.params, details)[1]
                 self._check_tainted_approval(a, plan_sha256, standing, fresh)
                 facts = {**(facts or {}), "tainted": True, "plan_sha256": a.plan_sha256}
+            if spec.plan_for and plan_sha256 is not None and plan_sha256 != a.plan_sha256:
+                raise ApiError(409, "stale_precondition", "the approval plan changed; review it again")
             return self._approve_feature(principal, a, spec, standing, facts)
         handler = self.handlers.get(a.type)
         if handler is not None:
@@ -1216,7 +1248,8 @@ class ActionService:
             return self._get(a.id).to_json()
         self.audit.append("action.dispatched", None, a.id, {"executor": f"handler:{a.type}", **ids})
         try:
-            result = handler.dispatch(dispatched)
+            result = (ExecResult("failed", "A Stop held this action before dispatch")
+                      if self.stop_held(dispatched) else handler.dispatch(dispatched))
         except Exception as exc:  # unknown effect: never retry automatically
             log.exception("action handler crashed")
             result = ExecResult("outcome_unknown", f"handler error: {exc.__class__.__name__}")
@@ -1232,6 +1265,9 @@ class ActionService:
         if dispatched is None:
             raise RuntimeError("accepted action could not move to dispatched")
         self.audit.append("action.dispatched", None, a.id, {"executor": self.executor.name, **ids})
+
+        if self.stop_held(a):
+            return self._refuse_dispatch(a, ids, prior, "A Stop held this action before dispatch", "stop_active")
 
         # Last look before anything runs: what is about to execute must still be what was approved.
         if a.plan_sha256 is not None:
@@ -1257,7 +1293,7 @@ class ActionService:
             secrets = self.app_secrets.commit(a, app, prepared, approver) if prepared is not None else []
             ctx = self._exec_context(a, app, ids)
             ctx = dataclasses.replace(ctx, secrets=tuple(secrets))
-            token = lc.set_progress_callback(self._progress_reporter(a))
+            token = lc.set_progress_callback(self.progress_reporter(a))
             try:
                 if self.workload_credential is not None:
                     credential = self.workload_credential(a, app)
@@ -1328,13 +1364,13 @@ class ActionService:
             return self.executor.run(a.type, app, agent=agent, ctx=ctx)
         return self.executor.run(a.type, app, agent=agent)
 
-    def _refuse_dispatch(self, a: Action, ids: dict, prior: str | None) -> dict:
-        """The plan changed between approval and execution: nothing runs, the app goes back as it was."""
-        result = {"outcome": "failed", "message": "the plan changed after approval; nothing was run",
-                  "reason": "plan_changed", "steps": []}
+    def _refuse_dispatch(self, a: Action, ids: dict, prior: str | None,
+                         message: str = "the plan changed after approval; nothing was run", reason: str = "plan_changed") -> dict:
+        """Refuse a stale accepted action and restore the app's original ledger state."""
+        result = {"outcome": "failed", "message": message, "reason": reason, "steps": []}
         final = self.repo.transition(a.id, {"dispatched"}, "failed", self.clock(), result=result)
         self._restore_state(a.params["app_id"], prior, a.id)
-        self.audit.append("action.failed", None, a.id, {"message": result["message"], "reason": "plan_changed", **ids})
+        self.audit.append("action.failed", None, a.id, {"message": message, "reason": reason, **ids})
         return (final or self._get(a.id)).to_json()
 
     def _restore_state(self, app_id: str, prior: str | None, action_id: str) -> None:
@@ -1364,13 +1400,16 @@ class ActionService:
         return lc.ExecContext(params=dict(a.params), settings=settings, credentials=grant, restart=restart,
                               dependency_paths=paths, dependency_sync=sync, placement=sched)
 
-    def _progress_reporter(self, a: Action):
+    def progress_reporter(self, a: Action) -> Callable[[str, int], None]:
+        """Record an action's progress and notify the app lifecycle listeners when applicable."""
         def report(step: str, pct: int) -> None:
             progress = {"step": step[:200], "pct": pct}
             try:
                 self.repo.set_progress(a.id, progress, self.clock())
             except Exception:  # progress is a courtesy: it must never fail the action
                 log.exception("could not record progress")
+            if "app_id" not in a.params:
+                return
             for fn in self.progress_listeners:
                 try:
                     fn(a.id, {"type": a.type, "app_id": a.params["app_id"], **progress})
@@ -1570,6 +1609,8 @@ class ActionService:
         if spec.physical:
             self._refuse_if_locked()
             plan, plan_sha = self._physical_plan(action_type, spec, params, risk)
+        elif spec.plan_for is not None:
+            plan, plan_sha = feature_plan(action_type, params, spec.plan_for(params))
         taint = self.taint.get(principal.id, principal.kind)
         if taint is not None:
             # AIG-04: the same rules as an app action. The app it names must be visible to AI, the
@@ -1650,6 +1691,9 @@ class ActionService:
 
         def start() -> None:
             try:
+                if self.stop_held(a):
+                    finish(ExecResult("failed", "A Stop held this action before dispatch"))
+                    return
                 spec.run(a, finish)
             except Exception as exc:  # the feature could not even start: the effect is unknown
                 log.exception("feature action %s crashed", a.type)

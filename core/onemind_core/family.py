@@ -205,7 +205,7 @@ class FamilyService:
         # An owned agent token must not bypass its person's sharing or family restrictions.
         ctx = ctx_of(request)
         if p.kind != "person":
-            owner_id = ctx.token.owner_user_id if ctx and ctx.token else None
+            owner_id = ctx.token.owner_user_id if ctx and ctx.token else getattr(p, "owner_id", None)
             if owner_id is None:
                 return True
             owner = self.identity.user(owner_id)

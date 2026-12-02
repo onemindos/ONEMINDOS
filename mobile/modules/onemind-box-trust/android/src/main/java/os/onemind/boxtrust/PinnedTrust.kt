@@ -17,8 +17,11 @@ import javax.net.ssl.SSLContext
 import javax.net.ssl.TrustManager
 import javax.net.ssl.TrustManagerFactory
 import javax.net.ssl.X509TrustManager
+import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONObject
 
 /**
  * The one box CA this phone paired with, trusted by the app's own HTTPS (React Native fetch, OkHttp)
@@ -103,6 +106,27 @@ object PinnedTrust {
   }
 
   fun pinnedSha256(): String? = pinned?.let { sha256Hex(it.encoded) }
+
+  /** The new pairing code goes only to the probed origin, over a chain anchored to that box's CA. */
+  fun claimPhone(url: String, der: ByteArray, code: String, protocol: Int, timeoutMs: Long): Int {
+    if (!url.startsWith("https://")) throw IOException("only https addresses can claim a phone ticket")
+    val verifiedCA = onlyThis(certFrom(der))
+    val ssl = SSLContext.getInstance("TLS").apply { init(null, arrayOf<TrustManager>(verifiedCA), null) }
+    val client = OkHttpClient.Builder()
+      .sslSocketFactory(ssl.socketFactory, verifiedCA)
+      .callTimeout(timeoutMs, TimeUnit.MILLISECONDS)
+      .retryOnConnectionFailure(false)
+      .followRedirects(false)
+      .followSslRedirects(false)
+      .build()
+    val body = JSONObject().put("join_code", code).toString().toRequestBody("application/json".toMediaType())
+    val request = Request.Builder().url("$url/v1/fabric/phone-pairings/claim")
+      .header("OneMind-API-Version", "1")
+      .header("X-OneMind-Protocol", protocol.toString())
+      .post(body)
+      .build()
+    return client.newCall(request).execute().use { it.code }
+  }
 
   /**
    * Fetch `<url>/v1/tls/ca.crt` without trusting the address yet (the chain is only recorded), then check

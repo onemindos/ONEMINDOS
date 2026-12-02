@@ -10,6 +10,7 @@ package cli
 import (
 	"fmt"
 	"io"
+	"net/http"
 	"net/url"
 	"strconv"
 	"strings"
@@ -18,7 +19,7 @@ import (
 )
 
 func mapCommands(a *App) []*cobra.Command {
-	root := &cobra.Command{Use: "map", Short: "Offline maps: installed packs and map sites"}
+	root := &cobra.Command{Use: "map", Aliases: []string{"maps"}, Short: "Offline maps: installed packs and map sites"}
 	packs := &cobra.Command{Use: "packs", Short: "Offline map packs (adding or removing waits for an owner)"}
 	packs.AddCommand(&cobra.Command{
 		Use:   "list",
@@ -66,7 +67,52 @@ func mapCommands(a *App) []*cobra.Command {
 		c.Flags().StringVar(&reason, "reason", "", "why, shown to the owner")
 		packs.AddCommand(c)
 	}
-	root.AddCommand(packs)
+	var fetchReason string
+	var previewOnly bool
+	fetch := &cobra.Command{
+		Use:   "fetch REGION",
+		Short: "Show the signed size and request an offline region download",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(_ *cobra.Command, args []string) error {
+			q := url.Values{"region": {args[0]}}
+			c, _, err := a.client()
+			if err != nil {
+				return err
+			}
+			var result struct {
+				Region struct {
+					ID     string `json:"id"`
+					Name   string `json:"region"`
+					Size   int64  `json:"bytes"`
+					Digest string `json:"sha256"`
+				} `json:"available_region"`
+			}
+			if err := c.Do(bg(), http.MethodGet, "/v1/map/packs?"+q.Encode(), nil, &result); err != nil {
+				return explainGateway(err)
+			}
+			region := result.Region
+			if region.Size <= 0 || region.ID != args[0] || region.Name == "" || len(region.Digest) != 64 {
+				return fmt.Errorf("the hub did not return a verified preview for %q", args[0])
+			}
+			if previewOnly || (!a.G.JSON && !a.G.Quiet) {
+				if err := a.withJSONOrText(region, func(w io.Writer, _ any) error {
+					_, err := fmt.Fprintf(w, "%s: %d bytes\n", sanitize(region.Name), region.Size)
+					return err
+				}); err != nil {
+					return err
+				}
+			}
+			if previewOnly {
+				return nil
+			}
+			return a.fileAction("map.pack.add", map[string]any{
+				"region_id": region.ID, "expected_bytes": region.Size, "expected_sha256": region.Digest,
+			}, fetchReason, "Map pack download")
+		},
+	}
+	fetch.Flags().StringVar(&fetchReason, "reason", "", "why, shown to the owner")
+	fetch.Flags().BoolVar(&previewOnly, "preview", false, "show the signed size without requesting the download")
+	root.AddCommand(packs, fetch)
 
 	sites := &cobra.Command{Use: "sites", Short: "Map sites: buildings and properties with floors and areas"}
 	sites.AddCommand(&cobra.Command{

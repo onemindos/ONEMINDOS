@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: Apache-2.0
+id: tak
+name: TAK
+icon: Crosshair
+color: '#566C43'
+route: /apps/tak
+panels: [tak]
+cli_group: tak
+state: unavailable
+kinds: [device]
+roles: [owner, adult]
+description: Install TAK Server and CloudTAK to connect devices.

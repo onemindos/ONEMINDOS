@@ -8,7 +8,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 
-from ..actions import ActionRequest, ActionRequestBody, ApprovalInput, FeatureActionRequest
+from ..actions import ActionRequest, ActionRequestBody, ApprovalInput, DesktopInstallActionRequest, FeatureActionRequest
 from ..agent_stop import is_agent
 from ..ai_policy import actions_for_agent
 from ..apimodels import Action
@@ -122,7 +122,9 @@ def register(app: FastAPI, gw: Gateway) -> None:
             # Same 422 a lifecycle body with a bad type gets: only registered types are requests.
             raise RequestValidationError([{"type": "literal_error", "loc": ("body", "type"),
                                            "msg": f"unknown action type {req.type!r}", "input": req.type}])
-        body, created = actions.create(p, ActionRequest.model_validate(req.model_dump()))
+        canonical = (req.canonical() if isinstance(req, DesktopInstallActionRequest)
+                     else ActionRequest.model_validate(req.model_dump()))
+        body, created = actions.create(p, canonical)
         if is_agent(p):  # AIG-04: the agent's answer carries no third-party text (taint.agent_answer)
             body = agent_answer(body)
             if source := answer_source(request.scope, body):

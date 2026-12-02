@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: Apache-2.0
+id: health
+name: Health
+icon: Heartbeat
+color: '#38734E'
+route: /apps/health
+panels: [health]
+cli_group: health
+state: unavailable
+kinds: [reading]
+roles: [owner, adult, teen, child, guest]
+description: The built-in Health dashboard is not connected to machine monitoring.

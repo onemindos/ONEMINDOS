@@ -101,18 +101,18 @@ describe('Android push guide', () => {
   it('with ntfy missing on the box, offers the install request and files exactly one app.install action', async () => {
     const { api } = await mount({ apps: [NTFY] });
     await fireEvent.press(await screen.findByTestId('push-ask-ntfy'));
-    expect(await screen.findByText(/only after an owner approves it/)).toBeTruthy();
+    expect(await screen.findByText(/An owner can review the ntfy install in Needs you/)).toBeTruthy();
     expect(api.createAction).toHaveBeenCalledTimes(1);
     expect(api.createAction).toHaveBeenCalledWith(expect.objectContaining({ type: 'app.install', params: { app_id: 'ntfy' } }));
-    // Filed once: the button is gone and push waits for the box.
+    // The install request is already filed. An existing distributor can still use a reachable server.
     expect(screen.queryByTestId('push-ask-ntfy')).toBeNull();
-    expect(screen.getByTestId('push-on')).toBeDisabled();
+    expect(screen.getByTestId('push-on')).toBeEnabled();
   });
 
-  it('does not offer a second request while one waits in Approvals', async () => {
+  it('does not offer a second request while one waits in Needs you', async () => {
     const waiting = { type: 'app.install', params: { app_id: 'ntfy' }, id: 'act_0', state: 'awaiting_approval', idempotency_key: 'k', expires_at: '2026-11-23T00:00:00Z' } as Action;
     const { api } = await mount({ apps: [NTFY], actions: [waiting] });
-    expect(await screen.findByText(/waits in Approvals/)).toBeTruthy();
+    expect(await screen.findByText(/An ntfy install request is open/)).toBeTruthy();
     expect(screen.queryByTestId('push-ask-ntfy')).toBeNull();
     expect(api.createAction).not.toHaveBeenCalled();
   });
@@ -129,12 +129,12 @@ describe('Android push guide', () => {
     expect(open).toHaveBeenCalledWith(NTFY_FDROID);
   });
 
-  it('with both ready, Turn on registers platform unifiedpush with the Web Push keys and the box VAPID key, then shows the registration', async () => {
+  it('registers with the Web Push keys and reports the local address delivery limit', async () => {
     const { api, up } = await mount();
     const on = await screen.findByTestId('push-on');
     await waitFor(() => expect(on).toBeEnabled());
     await fireEvent.press(on);
-    expect(await screen.findByText(/Push is on/)).toBeTruthy();
+    expect(await screen.findByText(/Push registration saved/)).toBeTruthy();
     expect(up.registered).toEqual([VAPID]);
     expect(api.pushRegister).toHaveBeenCalledTimes(1);
     expect(api.pushRegister).toHaveBeenCalledWith({
@@ -145,15 +145,17 @@ describe('Android push guide', () => {
     });
     expect(await screen.findByText('2026-11-22')).toBeTruthy();
     expect(screen.getByText('Pixel 9')).toBeTruthy();
-    expect(screen.getByText('none yet')).toBeTruthy();
+    expect(screen.getByText('None recorded')).toBeTruthy();
+    expect(screen.getByText(/local ntfy address requires OneMind sign-in/)).toBeTruthy();
     expect(screen.getByTestId('push-off')).toBeTruthy();
   });
 
-  it('warns when the endpoint is not on the box ntfy (the ntfy app still points at another server)', async () => {
-    await mount({ up: fakeUp({ endpoint: 'https://ntfy.sh/upXyz' }) });
+  it('allows an alternate distributor endpoint while box ntfy is absent', async () => {
+    await mount({ apps: [NTFY], up: fakeUp({ endpoint: 'https://notify.example/upXyz' }) });
     const on = await screen.findByTestId('push-on');
     await waitFor(() => expect(on).toBeEnabled());
     await fireEvent.press(on);
-    expect(await screen.findByText(/go through ntfy\.sh, not your box's ntfy/)).toBeTruthy();
+    expect(await screen.findByText(/endpoint uses notify\.example/)).toBeTruthy();
+    expect(screen.queryByText(/local ntfy address requires OneMind sign-in/)).toBeNull();
   });
 });

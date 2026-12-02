@@ -65,7 +65,7 @@ Result on 2026-11-12: both pass on Debian 13 arm64 (Lima, vz) with the linux/arm
 | Image | `docs/leap/core/BACKUP-WIRE-os.patch.md` | for the image stream |
 | Updater gets a pre-update backup run through a gateway-signed `backup.run` job (the unsigned `/api/v1/backup/run` route was removed in #91) | `internal/update` | open (updater stream) |
 | Owner and escrow keys on every target | `backup.key.add` job; the gateway's emergency kit adds the owner key | done for the owner key; escrow and rotation open |
-| Whole-box restore and `WriteFence` | | open (onboarding) |
+| Whole-box restore and `WriteFence` | `boxrecovery.go`, `recoveryapply.go` | exact USB recovery on compatible Debian developer hubs. Appliance and portable recovery remain open. |
 
 **End-to-end proof:** `test/backup-wire/lima-e2e.sh` (Debian 13 VM: developer install, back up, break, restore, Rewind, badge green, undo).
 
@@ -76,6 +76,20 @@ Steps from the earlier plan that are still open: the updater gets its pre-update
 On x86 hubs with Btrfs, Files lives under `@storage` so the hourly Snapper timeline includes it. Firstboot copies and checksum-verifies the tree before it switches. The original remains at `/data/onemind/.files-storage-migration/original`, accessible to root for recovery. The bind mount at `/data/onemind/files` preserves the path used by Samba, the gateway and existing Restic snapshots.
 
 An upgraded hub migrates on a boot outside an update trial once its rollback slot supports the layout. A freshly imaged hub can migrate while its other slot is blank. VM, cloud, arm64 and Pi 5 images using ext4 keep Files at its original location and rely on configured backups for recovery. Local snapshots share the data disk.
+
+## Exact USB recovery on a clean Debian developer hub
+
+The owner can stage one exact backup run on a clean installation from a mounted USB disk. Use the old box ID from the recovery kit and the ID of a completed full-box run from the repository. Enter the kit key on standard input. Use an existing directory on the destination disk with room for the restored bytes.
+
+```sh
+onemind-box-recovery --usb-mount /run/onemind/backup/UUID --box BOX --run RUN --staging /data/onemind
+```
+
+The command uses the developer install's backup settings by default. It requires the same architecture, k3s version and data layout as the source. It prints the path of a private scratch tree after reading the restored files and checking the staged databases and audit chain. Keep the scratch tree on an encrypted disk. Without `--confirm`, the tool leaves all active state alone.
+
+On a fresh developer installation with the old k3s hostname, repeat the source box ID with `--confirm BOX` to activate the restore. The source box must be off, and the backup USB disk must be writable. A complete-run recovery index, one USB backup destination, the original k3s node password and backed-up state for every installed app are required. The restore replaces the gateway state, the k3s SQLite datastore, app volumes and supported PostgreSQL dumps. Before the fence is attempted, `onemind-box-recovery --rollback` can restart the clean installation after an interrupted recovery. Keep the original and new machines separate if the operation stops while fencing.
+
+Activation is available for Debian developer hubs. Appliance activation, portable restore, multiple destinations or nodes, and automatic restore of unsupported app layouts require additional work. Older snapshots without the recovery index remain readable using plain restic and the kit.
 
 ## Where the repository password and keys live (and what is never logged)
 

@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: Apache-2.0
+[terminal]
+vt = 7
+switch = true
+
+[general]
+source_profile = false
+
+[default_session]
+command = "/usr/bin/tuigreet --cmd /usr/lib/onemind/onemind-desktop --greeting 'OneMind console sign-in'"
+user = "_greetd"
+
+[initial_session]
+command = "/usr/lib/onemind/onemind-desktop"
+user = "onemind-kiosk"

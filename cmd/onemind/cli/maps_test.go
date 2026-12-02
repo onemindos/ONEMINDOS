@@ -25,6 +25,12 @@ func startMapsHub(t *testing.T) *[]string {
 		switch {
 		case r.URL.Path == "/v1/instance":
 			jsonOut(w, 200, map[string]any{"name": "Box", "version": "0.1.0", "hub_node_id": "n"})
+		case r.URL.Path == "/v1/map/packs" && r.URL.Query().Get("region") == "us-east":
+			jsonOut(w, 200, map[string]any{"available_region": map[string]any{
+				"id": "us-east", "region": "Eastern United States", "bytes": 980000001, "sha256": strings.Repeat("a", 64),
+			}})
+		case r.URL.Path == "/v1/map/packs" && r.URL.Query().Has("region"):
+			jsonOut(w, 404, map[string]string{"error": "not_found", "message": "Map region not found"})
 		case r.URL.Path == "/v1/map/packs":
 			jsonOut(w, 200, map[string]any{"free_bytes": 20500000000, "packs": []any{map[string]any{"id": "eu-west", "region": "Western Europe", "bytes": 412000000, "installed_at": "2026-11-01T10:00:00Z"}}})
 		case r.URL.Path == "/v1/sites":
@@ -82,6 +88,35 @@ func TestMapPackRequestsOnlyFileAnAction(t *testing.T) {
 	if len(posts) != 2 || !strings.Contains(posts[0], `"type":"map.pack.remove"`) || !strings.Contains(posts[0], `"pack_id":"eu-west"`) ||
 		!strings.Contains(posts[1], `"type":"map.pack.add"`) || !strings.Contains(posts[1], `"region_id":"us-east"`) || !strings.Contains(posts[1], `"reason":"trip"`) {
 		t.Fatalf("posts %q", posts)
+	}
+}
+
+func TestMapsFetchShowsSignedSizeAndRequestsApproval(t *testing.T) {
+	calls := startMapsHub(t)
+	r := run(t, "", false, "maps", "fetch", "us-east", "--preview", "--json")
+	if r.code != 0 || !strings.Contains(r.out, `"bytes": 980000001`) {
+		t.Fatalf("preview: %+v", r)
+	}
+	if r = run(t, "", false, "maps", "fetch", "unknown"); r.code == 0 {
+		t.Fatalf("unknown region: %+v", r)
+	}
+	for _, call := range *calls {
+		if strings.HasPrefix(call, "POST") {
+			t.Fatalf("preview or a missing region filed an action: %q", call)
+		}
+	}
+
+	r = run(t, "", false, "maps", "fetch", "us-east", "--reason", "offline trip")
+	if r.code != 0 || !strings.Contains(r.out, "Eastern United States: 980000001 bytes\nMap pack download requested.") ||
+		!strings.Contains(r.out, "onemind actions info act-3") {
+		t.Fatalf("fetch: %+v", r)
+	}
+	last := (*calls)[len(*calls)-1]
+	for _, want := range []string{"POST /v1/actions ", `"type":"map.pack.add"`, `"region_id":"us-east"`,
+		`"expected_bytes":980000001`, `"expected_sha256":"` + strings.Repeat("a", 64) + `"`} {
+		if !strings.Contains(last, want) {
+			t.Fatalf("missing %q in %q", want, last)
+		}
 	}
 }
 

@@ -13,7 +13,7 @@
 #   --keep         leave the VM running afterwards (print how to reach and delete it)
 #   --reuse        lima: use an existing VM of the same name (install.sh re-runs; it is idempotent)
 #   --no-verify    skip deploy/verify/verify.sh      --no-playwright  skip the Playwright suite
-#   E2E_PW_PROJECTS  Playwright projects to run (default "unit golden"; "spatial" is the XR suite, #813)
+#   E2E_PW_PROJECTS  Playwright projects to run (default "unit golden landing"; "spatial" is the XR suite, #813)
 #
 # Secrets: the owner token (printed once by install.sh) and a generated agent token are kept in
 # <out>/secrets (0700, never uploaded) and inside the VM under /root/e2e; on GitHub they are masked.
@@ -30,7 +30,7 @@ NAME=${E2E_VM_NAME:-onemind-e2e} SSH_PORT=${E2E_SSH_PORT:-2222} APP=${E2E_APP:-n
 die() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
 log() { printf '[e2e %s] %s\n' "$(date -u +%H:%M:%S)" "$*"; }
 PW_PROJECTS=()
-for p in ${E2E_PW_PROJECTS:-unit golden}; do
+for p in ${E2E_PW_PROJECTS:-unit golden landing}; do
   printf '%s' "$p" | grep -Eqx '[a-z]+' || die "E2E_PW_PROJECTS: '$p' is not a project name"
   PW_PROJECTS+=("--project=$p")
 done
@@ -171,6 +171,19 @@ log "copying the working tree into the VM"
   | COPYFILE_DISABLE=1 tar --null -T - -czf -) \
   | vm_sh 'rm -rf ~/onemind && mkdir ~/onemind && tar --warning=no-unknown-keyword -xzf - -C ~/onemind'
 
+# An operator can seed public release assets after a CDN failure. The installer checks
+# each cached file against its own pinned SHA-256 before using it.
+if [ -n "${E2E_INSTALL_CACHE:-}" ]; then
+  [ -d "$E2E_INSTALL_CACHE" ] || die "E2E_INSTALL_CACHE must be a directory"
+  vm_sh 'sudo install -d -m0755 /var/cache/onemind'
+  for asset in "$E2E_INSTALL_CACHE"/*; do
+    if [ ! -f "$asset" ] || [ -L "$asset" ]; then die "install cache must contain regular files"; fi
+    name=${asset##*/}
+    printf '%s' "$name" | grep -Eqx '[A-Za-z0-9][A-Za-z0-9._+-]*' || die "invalid install cache file name"
+    vm_sh "sudo tee /var/cache/onemind/$name >/dev/null" < "$asset"
+  done
+fi
+
 # ------------------------------------------------------------------------------------------
 # 2. deploy/install.sh --role hub (the real thing, as a developer would run it)
 # ------------------------------------------------------------------------------------------
@@ -202,6 +215,13 @@ AGENT_HASH=$(sha256 < "$SECRETS/agent.token")
 vm_sh "sudo grep -q 'sha256:$AGENT_HASH' /etc/onemind/tokens.yaml || printf '  \"sha256:%s\": {id: $AGENT_ID, kind: agent, role: agent}\n' $AGENT_HASH | sudo tee -a /etc/onemind/tokens.yaml >/dev/null"
 vm_sh "sudo bash -c 'umask 077; cat > /root/e2e/agent.token'" < "$SECRETS/agent.token"
 
+# The packaged OS mounts /data. This disposable developer-install guest instead keeps Files
+# under the gateway's real writable StateDirectory, which survives the service restart.
+vm_sh 'sudo install -d -o onemind -g onemind -m0750 /var/lib/onemind/files'
+vm_sh 'sudo sed -i "/^ONEMIND_FILES_ROOT=/d" /etc/onemind/gateway.env
+  printf "%s\n" ONEMIND_FILES_ROOT=/var/lib/onemind/files | sudo tee -a /etc/onemind/gateway.env >/dev/null
+  sudo systemctl restart onemind-gateway'
+
 # §10.3 "nothing unscanned runs": the hub refuses installs without a fresh passing scan.json.
 # The §9.4 app-gate that writes it on the hub is not merged yet (PR #25), so this run gives the
 # test app a scan record; every other app stays unscanned and the suite checks it is blocked.
@@ -209,24 +229,22 @@ NOW=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 printf '{"scanned_at": "%s", "result": "pass", "images": [], "smoke": "skipped",\n "e2e_fixture": "tests/e2e/harness/run.sh: stands in for the 9.4 app-gate until it runs on the hub"}\n' "$NOW" \
   | vm_sh "sudo bash -c 'cat > /opt/onemind/apps/$APP/scan.json'"
 
-# The hub's plain HTTP is loopback-only (H-05), so the host reaches the gateway over HTTPS on :8443, and
-# verifies it: the box CA comes out of the VM, and the name the certificate is for (onemind.local) must resolve
-# to this machine, where the port is forwarded. mDNS is not available on CI runners, so an /etc/hosts line does
-# it (added here on CI only; on a laptop the script asks you to add it). Nothing turns certificate checks off.
-if ! getent hosts onemind.local 2>/dev/null | grep -q '^127\.0\.0\.1' && ! grep -qE '^127\.0\.0\.1[[:space:]].*onemind\.local' /etc/hosts; then
-  if [ -n "${CI:-}" ] && sudo -n true 2>/dev/null; then
-    echo '127.0.0.1 onemind.local' | sudo tee -a /etc/hosts >/dev/null
-    log "added 127.0.0.1 onemind.local to /etc/hosts (CI runner)"
-  else
-    die "onemind.local must resolve to 127.0.0.1 on this machine: add '127.0.0.1 onemind.local' to /etc/hosts and run again"
-  fi
+# Use the certificate's onemind.local name everywhere. The host must resolve it to 127.0.0.1, where the VM
+# port is forwarded. mDNS is not available on CI runners, so there an /etc/hosts line does it (the resolver
+# every client, including Playwright's API transport, honours). Elsewhere the process-local mapping below
+# (curl --resolve, Chromium --host-resolver-rules, harness/loopback.cjs) applies and /etc/hosts is left alone.
+# Certificate and name verification stay on either way.
+if [ -n "${CI:-}" ] && ! getent hosts onemind.local 2>/dev/null | grep -q '^127\.0\.0\.1' \
+  && ! grep -qE '^127\.0\.0\.1[[:space:]].*onemind\.local' /etc/hosts && sudo -n true 2>/dev/null; then
+  echo '127.0.0.1 onemind.local' | sudo tee -a /etc/hosts >/dev/null
+  log "added 127.0.0.1 onemind.local to /etc/hosts (CI runner)"
 fi
 BOXCA="$SECRETS/box-ca.pem"
 vm_sh 'sudo cat /etc/onemind/identity/ca.pem' > "$BOXCA"
 grep -q 'BEGIN CERTIFICATE' "$BOXCA" || die "could not read the box CA from the hub"
 CA_SPKI=$(openssl x509 -in "$BOXCA" -pubkey -noout | openssl pkey -pubin -outform der | openssl dgst -sha256 -binary | base64)
 HUB="https://onemind.local:$PORT"
-for i in $(seq 1 60); do curl -fsS --cacert "$BOXCA" "$HUB/healthz" >/dev/null 2>&1 && break; sleep 2; done
+for i in $(seq 1 60); do curl -fsS --resolve "onemind.local:$PORT:127.0.0.1" --cacert "$BOXCA" "$HUB/healthz" >/dev/null 2>&1 && break; sleep 2; done
 [ "$i" -lt 60 ] || die "the gateway is not reachable from the host at $HUB"
 log "gateway reachable from the host at $HUB"
 
@@ -258,8 +276,9 @@ if [ "$PLAYWRIGHT" = 1 ]; then
   rm -f "$OUT/golden-actions.jsonl"   # lib/runlog.ts: the action ids of this run only
   set +e
   (cd "$E2E" && NODE_EXTRA_CA_CERTS="$BOXCA" \
-    E2E_CHROMIUM_ARGS="[\"--ignore-certificate-errors-spki-list=$CA_SPKI\"]" \
-    E2E_HUB_URL="$HUB" E2E_OWNER_TOKEN_FILE="$SECRETS/owner.token" \
+    NODE_OPTIONS="${NODE_OPTIONS:-} --require=\"$E2E/harness/loopback.cjs\"" \
+    E2E_CHROMIUM_ARGS="[\"--ignore-certificate-errors-spki-list=$CA_SPKI\",\"--host-resolver-rules=MAP onemind.local 127.0.0.1\"]" \
+    E2E_HUB_URL="$HUB" E2E_DISPOSABLE_HUB=1 E2E_OWNER_TOKEN_FILE="$SECRETS/owner.token" \
     E2E_AGENT_TOKEN_FILE="$SECRETS/agent.token" E2E_AGENT_ID="$AGENT_ID" E2E_APP="$APP" \
     E2E_AUDIT_FETCH="$WORK/fetch-audit.sh" E2E_OUT="$OUT" npx playwright test "${PW_PROJECTS[@]}")
   PW_RC=$?

@@ -221,6 +221,7 @@ export const en = {
   'common.retry': 'Try again',
   'common.cancel': 'Cancel',
   'common.close': 'Close',
+  'common.done': 'Done',
   'common.never': 'never',
   'common.save': 'Save',
   'inbox.markRead': 'Mark as read: {title}',

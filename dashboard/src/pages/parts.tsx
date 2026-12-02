@@ -47,7 +47,7 @@ export function useRun() {
 /** A secret the hub shows once (API token, invite code). Lives in component state, never storage. */
 export function OneTimeDialog({ title, note, secret, onClose }: { title: string; note: string; secret: string | undefined; onClose: () => void }) {
   return (
-    <Dialog open={secret !== undefined} onClose={onClose} title={title} description={note} actions={<Button onClick={onClose}>{t('common.close')}</Button>}>
+    <Dialog open={secret !== undefined} onClose={onClose} title={title} description={note} actions={<Button onClick={onClose}>{t('common.done')}</Button>}>
       <code className="dash-secret">{secret}</code>
     </Dialog>
   );

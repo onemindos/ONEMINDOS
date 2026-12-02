@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: Apache-2.0
+[Desktop Entry]
+Name=OneMind Desktop
+Comment=OneMind dashboard and native app windows
+Exec=/usr/lib/onemind/onemind-desktop
+Type=Application
+DesktopNames=labwc;

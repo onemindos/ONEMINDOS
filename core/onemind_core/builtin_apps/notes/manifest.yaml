@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+id: notes
+name: Notes
+icon: NotePencil
+color: '#6D55C0'
+route: /apps/notes
+panels: [notes]
+cli_group: notes
+state: records
+kinds: [note]
+roles: [owner, adult, teen, child, guest]

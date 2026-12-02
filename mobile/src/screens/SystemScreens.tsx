@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // System screens under More (docs/design/IA.md §3 "System"): OS updates, System controls, Device info, Live
 // usage and Network. Each is hidden from More when the hub does not serve its route. The phone reads, and
-// files requests; an owner decides them in Approvals. Nothing here installs, restarts or shuts anything down.
+// files requests; an owner decides them in Needs you. Nothing here installs, restarts or shuts anything down.
 import { useState } from 'react';
 import { Text, View } from 'react-native';
 import { OP } from '../api/client';
@@ -50,7 +50,7 @@ export function OsUpdatesScreen() {
     setMsg(undefined);
     try {
       setFiled(await requestOsInstall(api, node, version));
-      setMsg({ text: 'Request sent. Nothing has been installed: it waits in Approvals until an owner decides.', tone: 'ok' });
+      setMsg({ text: 'Request sent. Nothing has been installed: it waits in Needs you until an owner decides.', tone: 'ok' });
       await Promise.all([reloadHub(), history.reload()]);
     } catch (e) {
       setMsg({ text: requestError(e, 'an OS update').text, tone: 'bad' });
@@ -152,7 +152,7 @@ export function SystemControlsScreen() {
     try {
       setFiled(await requestSystemControl(api, pick.type, pick.p.plan_sha256));
       setPick(undefined);
-      setMsg({ text: 'Request sent. Nothing has happened: it waits in Approvals until an owner decides.', tone: 'ok' });
+      setMsg({ text: 'Request sent. Nothing has happened: it waits in Needs you until an owner decides.', tone: 'ok' });
       await reloadHub();
     } catch (e) {
       setMsg({ text: requestError(e, `the ${CONTROL_LABEL[pick.type].toLowerCase()} request`).text, tone: 'bad' });
@@ -164,7 +164,7 @@ export function SystemControlsScreen() {
   return (
     <Screen testID="system-controls">
       <H1>System controls</H1>
-      <P muted>These only ask. You see the plan first, and an owner approves or denies it in Approvals.</P>
+      <P muted>These only ask. You see the plan first, and an owner approves or denies it in Needs you.</P>
       {canRequest === 'no' ? <Notice tone="warn" text="This sign-in may not file requests." /> : null}
       <View style={s.wrap}>
         {CONTROLS.map((c) => (

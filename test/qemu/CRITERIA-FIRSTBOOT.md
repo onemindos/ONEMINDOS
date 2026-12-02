@@ -424,3 +424,11 @@ This exercises loss of guest power and memory under QEMU's writeback model, as i
 ## 31. Amendment (2026-12-01): Debian clock, recursive DNS and mail tools (Lane B6)
 
 **Status:** PRE-REGISTERED before the image change or run. **Serves:** D-007 and the Debian-bones F17 clock proof. On Debian, F17 checks that chrony is enabled and active and that the clock reports synchronised if chrony reached an NTP source. It still checks readable UTC zone data and `LANG=C.UTF-8`, and still distinguishes a QEMU network without a reachable NTP source. On the Ubuntu CI hedge it continues to check timesyncd under section 12. Debian also requires an active Unbound resolver with DNS served on loopback and the msmtp executable present. Restricted QEMU networking proves service startup and binding. DNS recursion and delivery through a configured mail provider require network access.
+
+## 32. Amendment (2026-12-01): F36, OneMind Desktop on an x86 PC display
+
+**Train integration note (2026-12-02, train lanes-all):** written in train lanes-mp as section 30, criterion F35. Train lanes-be had already registered section 30 (F35, power cut during a Files upload) and section 31, so this section is appended as section 32 and its criterion renamed F36. No criterion text changed.
+
+**Status:** PRE-REGISTERED in its own commit before the session or check is implemented. F34 still runs on its existing no-display fixture. **Serves:** Lane B3, D-016/D-018, UX-07 (#242). **First run:** R530 build worker through `om-remote`.
+
+F36 uses a fresh x86_64-efi first-boot fixture with a QEMU display device and local QMP socket. It boots to the OneMind Desktop through greetd without entering a dashboard credential. The serial shell confirms an active greetd service, a running labwc process owned by the unprivileged screen-session account, and Chromium in dashboard app mode in that session. The installed session choices must include OneMind Desktop and OneMind Kiosk. After the desktop starts, QEMU captures the guest display. The screenshot must be a valid, non-uniform image and is retained as evidence. F36 fails if any required fact or the screenshot is missing. This proves the PC display path in a VM. Physical screen and input compatibility are separate hardware checks.

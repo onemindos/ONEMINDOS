@@ -21,6 +21,8 @@
     "@novnc/novnc": "1.7.0",
     "@react-three/drei": "10.7.9",
     "@react-three/fiber": "9.8.2",
+    "maplibre-gl": "6.20.0",
+    "pmtiles": "4.5.0",
     "react": "19.3.1",
     "react-dom": "19.3.1",
     "react-router": "7.18.5",

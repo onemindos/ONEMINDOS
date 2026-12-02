@@ -15,3 +15,9 @@ test -x /usr/bin/cage && test -x /usr/bin/chromium
 test -f /usr/share/pipewire/pipewire.conf.d/50-onemind-stream-sink.conf
 systemctl add-wants multi-user.target bluetooth.service
 test -L /etc/systemd/system/multi-user.target.wants/bluetooth.service
+# Replace the package's generic greeter with the monitor-gated OneMind session.
+cp -a /tmp/onemind/desktop-pc/. /
+systemctl disable greetd.service >/dev/null
+systemctl enable greetd.service >/dev/null
+test -x /usr/bin/labwc && test -x /usr/sbin/greetd && test -x /usr/bin/tuigreet
+/usr/bin/fuzzel --check-config --config=/etc/xdg/fuzzel/fuzzel.ini

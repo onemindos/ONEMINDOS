@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { NavigatorScreenParams } from '@react-navigation/native';
 
-/** Atlas phone tabs: Home, Map (#656), Approvals, Apps, Me. */
+/** Atlas phone tabs: Home, Map (#656), Needs you (Approvals route), Apps, Me. */
 export type TabParams = {
   Home: undefined;
   Map: undefined;
@@ -14,6 +14,7 @@ export type RootParams = {
   Tabs: NavigatorScreenParams<TabParams> | undefined;
   Activity: undefined;
   AppDetail: { id: string };
+  BuiltinApp: { id: string; recordId?: string };
   Tips: { id?: string } | undefined;
   Settings: undefined;
   Permissions: undefined;

@@ -30,6 +30,16 @@ test('a wrong token is refused on the sign-in screen', async ({ page }) => {
   await expect(page.getByRole('alert')).toHaveText('That token was not accepted by the hub.');
 });
 
+test('the first-run dashboard wizard saves the box name and backup preference', async ({ page, request }) => {
+  test.skip(process.env.E2E_DISPOSABLE_HUB !== '1', 'requires a fresh disposable hub from the test harness');
+  const hub = new Hub(request, E.url, E.ownerToken);
+  await signIn(page, E.ownerToken, true);
+  expect(await hub.get('/v1/onboarding/state')).toMatchObject({ complete: true });
+  expect(await hub.get('/v1/onboarding/settings')).toMatchObject({ box_name: 'home-hub', backup_choice: 'later' });
+  await page.reload();
+  await expect(page.getByRole('navigation', { name: 'Main' })).toBeVisible();
+});
+
 test('the owner signs in and sees the hub node online', async ({ page, request }) => {
   const hub = new Hub(request, E.url, E.ownerToken);
   // onemindd heartbeats every few seconds; allow the first one to arrive after install.

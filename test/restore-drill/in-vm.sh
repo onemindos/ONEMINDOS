@@ -9,9 +9,8 @@
 # Prints DRILL-PHASE / DRILL-INFO / PASS / FAIL lines that test/restore-drill/drillcore.py judges.
 # The owner key is read from /run/drill/owner.key (restore) or written there (source); it is never printed.
 #
-# Restore path today ("restic-owner-key"): the box does not yet have `onemind init --restore` (UMB-P08, #145),
-# so the drill restores the way the emergency kit promises anyone can: plain restic with the owner key, onto a
-# freshly installed box. When UMB-P08 lands, only restore_box() changes; the clock, data and checks stay.
+# The product recovery command applies a single complete exact backup run. This drill independently verifies
+# the known app and system canaries after the restore.
 # RUN, ANS and friends are read inside the single-quoted strings that check() evals.
 # shellcheck disable=SC2034
 set -uo pipefail
@@ -57,7 +56,8 @@ install_box() {
   mkdir -p /tmp/dist && echo '<!doctype html><title>OneMind</title>' > /tmp/dist/index.html
   local try
   for try in 1 2; do
-    (cd "$REPO" && deploy/install.sh --role hub --onemindd-bin "$ONEMINDD" --dashboard-dist /tmp/dist) > /tmp/install.log 2>&1 && break
+    (cd "$REPO" && deploy/install.sh --role hub --onemindd-bin "$ONEMINDD" \
+      --box-recovery-bin "$REPO/onemind-box-recovery-linux-amd64" --dashboard-dist /tmp/dist) > /tmp/install.log 2>&1 && break
     # install.sh waits 60 s for the gateway's first start (a cold start can take longer in a nested VM). That is the only
     # failure retried, once: the installer is re-runnable, and it prints the owner token only on a first run, so the
     # tokens file of the half-finished run goes first (the installer says to do exactly that when a token is lost).
@@ -216,6 +216,8 @@ source_box() {
     '[ "$(echo "$RUN" | jq -r "[.units[]|select(.state==\"succeeded\")|.unit]|sort|join(\",\")")" = "app:backup-probe,k3s,system" ]'
   KIT=$(api -X POST "$GW/v1/backups/kit")
   mkdir -p /run/drill && (umask 077; echo "$KIT" | jq -r .one_time.owner_key > /run/drill/owner.key)
+  printf 'RECOVERY_BOX=%s\nRECOVERY_RUN=%s\n' "$(jq -er .box_id /etc/onemind/backup-agent.json)" \
+    "$(jq -er .id <<<"$RUN")" >> "$EXPECTED"
   ANS=$(echo "$KIT" | jq -c '.one_time.groups as $g | .kit.positions | map({key: tostring, value: $g[. - 1]}) | from_entries')
   check "the emergency kit confirms" '[ "$(api -X POST "$GW/v1/backups/kit/confirm" -d "{\"answers\":$ANS}" | jq -r .state)" = confirmed ]'
   unset KIT ANS
@@ -225,121 +227,9 @@ source_box() {
   phase seed end
 }
 
-# ------------------------------------------------------------------------------------------------ restore
-# The two functions UMB-P08 (`onemind init --restore`) replaces. Input: a freshly installed box, the USB disk
-# mounted, the owner key in /run/drill/owner.key. Output: the old box's own state back, the probe app running with
-# the old box's data. Plain restic with the owner key, the way the emergency kit says anyone can.
-R=/var/tmp/drill-restore
-STAGE=
-SRV=/var/lib/rancher/k3s/server
-
-# One snapshot of a unit, restored into a scratch folder.
-fetch_unit() {   # fetch_unit <unit> <dir>
-  rm -rf "$2" && mkdir -p "$2" && $RESTIC -r "$REPO_PATH" restore latest --tag "unit=$1" --target "$2" >/dev/null
-}
-
-# The system and k3s snapshots go back onto the machine: the gateway's database and audit log, /etc/onemind, and
-# k3s's own datastore, token, CA and credentials. Nothing is only "checked for presence".
-restore_system() {
-  local gdb audit sdb f u
-  STAGE="fetch the system and k3s snapshots"
-  fetch_unit system "$R/system" && fetch_unit k3s "$R/k3s" || return 1
-  gdb=$(find "$R/system" -name gateway.db | head -1)
-  audit=$(find "$R/system" -name audit.jsonl | head -1)
-  sdb=$(find "$R/k3s" -name state.db | head -1)
-  [ -n "$gdb" ] && [ -n "$audit" ] && [ -n "$sdb" ] && [ -d "$R/system/etc/onemind" ] && [ -d "$R/k3s$SRV/tls" ] || return 1
-  STAGE="stop the services"
-  # Stop everything that holds these files (the new box's own, just-installed state is replaced by the old box's).
-  systemctl stop onemind-gateway-token.timer 2>/dev/null
-  STOPPED=$(systemctl list-units 'onemind*' --type=service --state=active --no-legend --plain | awk '{print $1}')
-  for u in $STOPPED; do systemctl stop "$u" || return 1; done
-  systemctl stop k3s || return 1
-  STAGE="put the files back"
-  # /etc/onemind: the old box's tokens, TLS and settings (the whole identity of the box).
-  cp -a "$R/system/etc/onemind/." /etc/onemind/ || return 1
-  # The gateway's SQLite database and audit log: written through the existing files so owner and mode stay.
-  cat "$gdb" > /var/lib/onemind/onemind.db && rm -f /var/lib/onemind/onemind.db-wal /var/lib/onemind/onemind.db-shm || return 1
-  cat "$audit" > /var/lib/onemind/audit.jsonl || return 1
-  # k3s: token, CA/TLS, credentials (these include the key that encrypts Secrets) and the datastore itself.
-  for f in token tls cred; do
-    rm -rf "${SRV:?}/$f" && cp -a "$R/k3s$SRV/$f" "$SRV/$f" || return 1
-  done
-  mkdir -p "$SRV/db" && cat "$sdb" > "$SRV/db/state.db" && rm -f "$SRV/db/state.db-wal" "$SRV/db/state.db-shm" || return 1
-  STAGE="start k3s from the restored datastore"
-  systemctl start k3s || return 1
-  for _ in $(seq 1 120); do k get nodes 2>/dev/null | /usr/bin/grep -q ' Ready' && break; sleep 2; done
-  k get nodes 2>/dev/null | /usr/bin/grep -q ' Ready' || return 1
-  # The shared PostgreSQL's own data folder is not in any backup (the apps' dumps are). The restored cluster state
-  # starts it empty with the old admin Secret; each app's role comes back with the password its Secret already holds.
-  # The restored cluster state names the old box's local-path volume folders, which do not exist here. The kubelet
-  # would create them root-only 0755, and PostgreSQL (not root) then cannot write; the provisioner's own mode is 0777.
-  STAGE="make the restored volume folders writable"
-  for f in $(k get pv -o jsonpath='{range .items[*]}{.spec.hostPath.path}{"\n"}{.spec.local.path}{"\n"}{end}' 2>/dev/null | sort -u); do
-    [ -n "$f" ] && mkdir -p "$f" && chmod 0777 "$f" || true
-  done
-  k -n onemind-db delete pod postgres-0 --wait=false >/dev/null 2>&1   # skip the crash-loop back-off
-  STAGE="wait for the shared PostgreSQL to start empty"
-  for _ in $(seq 1 180); do pgx pg_isready -U postgres >/dev/null 2>&1 && break; sleep 2; done
-  pgx pg_isready -U postgres >/dev/null 2>&1 || return 1
-  STAGE="recreate the app's database role"
-  local pw
-  pw=$(k -n app-backup-probe get secret probe-db -o jsonpath='{.data.PGPASSWORD}' | base64 -d) && [ -n "$pw" ] || return 1
-  pgx psql -v ON_ERROR_STOP=1 -X -q -U postgres -d postgres \
-    -c "CREATE ROLE app_backup_probe LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE PASSWORD '$pw';" || return 1
-  STAGE="start the OneMind services"
-  systemctl daemon-reload
-  for u in $STOPPED $STOPPED; do systemctl start "$u" 2>/dev/null; done   # twice: a unit that needs another one retries
-  systemctl start onemind-gateway-token.timer 2>/dev/null
-  for _ in $(seq 1 120); do curl -fsS -m 3 "$GW/healthz" >/dev/null 2>&1 && return 0; sleep 2; done
-  return 1
-}
-
-# The app's own data (its volume and its database dump) from its snapshot, into the app the restored cluster state
-# already knows (its Deployment and claims came back with the datastore).
-restore_box() {
-  local vol pv dump name=app_backup_probe
-  fetch_unit app:backup-probe "$R/app" || return 1
-  k -n app-backup-probe rollout status deploy/backup-probe --timeout=300s >/dev/null || return 1
-  k -n app-backup-probe scale deploy/backup-probe --replicas=0 >/dev/null || return 1
-  k -n app-backup-probe wait --for=delete pod -l app.kubernetes.io/name=backup-probe --timeout=120s >/dev/null || true
-  vol=$(ls -d /var/lib/rancher/k3s/storage/pvc-*_app-backup-probe_data 2>/dev/null | head -1)
-  pv=$(dirname "$(find "$R/app" -name notes.txt -not -path '*/cache/*' | head -1)")
-  [ -n "$vol" ] && [ -n "$pv" ] && [ -d "$pv" ] || return 1
-  cp -a "$pv"/. "$vol"/ || return 1
-  # The database: recreate it empty (as the platform's own restore does), then load the dump.
-  dump=$(find "$R/app" -name "$name.pgdump" | head -1)
-  [ -n "$dump" ] || return 1
-  pgx psql -v ON_ERROR_STOP=1 -X -q -U postgres -d postgres -c "DROP DATABASE IF EXISTS $name WITH (FORCE);" \
-    -c "CREATE DATABASE $name OWNER $name;" -c "REVOKE ALL ON DATABASE $name FROM PUBLIC;" \
-    -c "GRANT CONNECT, TEMPORARY ON DATABASE $name TO $name;" || return 1
-  pgx sh -c "cat > /tmp/drill.pgdump && chmod 600 /tmp/drill.pgdump" < "$dump" || return 1
-  pgx pg_restore -U postgres --no-owner "--role=$name" --exit-on-error --single-transaction -d "$name" /tmp/drill.pgdump || return 1
-  pgx rm -f /tmp/drill.pgdump
-  k -n app-backup-probe scale deploy/backup-probe --replicas=1 >/dev/null || return 1
-  # Fifth product gap, worked around here: the gateway's default-deny policy for app-<id> leaves an app no path to the
-  # shared PostgreSQL in onemind-db (its egress allows DNS, the namespace and the internet minus private ranges), so a
-  # database app installs, runs, and can never connect. The shared PostgreSQL already admits app namespaces on 5432;
-  # this adds the app side. Policies only add, so it is safe next to the gateway's own. Marked in the results.
-  k -n app-backup-probe apply -f - >/dev/null <<'YAML' || return 1
-apiVersion: networking.k8s.io/v1
-kind: NetworkPolicy
-metadata: {name: drill-allow-shared-postgres}
-spec:
-  podSelector: {}
-  policyTypes: [Egress]
-  egress:
-    - to: [{namespaceSelector: {matchLabels: {onemind.io/platform: postgres}}}]
-      ports: [{protocol: TCP, port: 5432}]
-YAML
-  info db_netpol_workaround 1
-  k -n app-backup-probe rollout status deploy/backup-probe --timeout=300s >/dev/null || return 1
-  probe_pod
-}
-
 restore_on_clean_box() {
   # shellcheck disable=SC1090
   . "$EXPECTED"
-  export RESTIC_PASSWORD_FILE=/run/drill/owner.key
   step "R0. the box is clean: nothing of the old box is on it"
   check "no OneMind or k3s on this machine yet" '! command -v k3s >/dev/null && [ ! -d /var/lib/onemind ]'
   check "the owner key arrived out of band" '[ -s /run/drill/owner.key ]'
@@ -352,19 +242,21 @@ restore_on_clean_box() {
   phase install end
   check "the fresh box installed and is healthy" '[ -n "${TOKEN:-}" ] && curl -fsS -m 5 "$GW/healthz" >/dev/null'
   [ -n "${TOKEN:-}" ] || return 1
-  info restore_mode restic-owner-key
+  info restore_mode onemind-exact-usb
 
   phase restore start
   step "R2. restore the old box from the USB disk with the owner key: system and k3s, then the app's data"
-  restore_system
+  /usr/local/bin/onemind-box-recovery --usb-mount "$MNT" \
+    --box "$RECOVERY_BOX" --run "$RECOVERY_RUN" --confirm "$RECOVERY_BOX" \
+    --staging /var/tmp < /run/drill/owner.key
   RC=$?
-  [ "$RC" = 0 ] || { echo "restore_system stopped at: $STAGE"; k get pods -A 2>&1 | tail -15; k -n onemind-db logs postgres-0 --previous --tail=25 2>&1 | tail -25; systemctl --no-pager --failed 2>&1 | head -8; }
+  [ "$RC" = 0 ] || { k get pods -A 2>&1 | tail -15; systemctl --no-pager --failed 2>&1 | head -8; }
   check "the system and k3s snapshots were restored onto the new box" '[ "$RC" = 0 ]'
-  if [ "$RC" = 0 ]; then restore_box; RC=$?; fi
   phase restore end
   check "the app's data was restored from the repository" '[ "$RC" = 0 ]'
   [ "$RC" = 0 ] || return 1
 
+  probe_pod
   phase verify start
   step "R3. verify the data and the system state, byte for byte"
   check "the file is back" '[ "$(kx cat /data/notes.txt)" = GOOD ]'

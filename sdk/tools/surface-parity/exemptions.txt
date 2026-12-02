@@ -158,6 +158,8 @@ dashboard agentbrowser.sessions.start later-agent-browser
 dashboard agentbrowser.sessions.visit later-agent-browser
 cli agentbrowser.sessions.start later-agent-browser
 cli agentbrowser.sessions.visit later-agent-browser
+group legacy-agent-discovery issue=#627 Lane A owns the Legacy Discover UI in PR #1376. Adopt this endpoint when integrating both PRs.
+dashboard agents.discovered legacy-agent-discovery
 group later-sites-map issue=#1232 Later: sites, map packs and subjects have no screen or command.
 cli geo.create_site later-sites-map
 group later-file-transfer issue=#1232 Later: file downloads, quotas and stat have no dashboard screen.
@@ -470,3 +472,7 @@ indirect cli agents.inputs.set agents.go `agents inputs set` sends PUT through c
 indirect cli backups.runs.request backup.go `backup run` sends POST through backupRequest, gwDoKeyed(http.MethodPost)
 indirect cli backups.verify backup.go `backup verify` sends POST through backupRequest, gwDoKeyed(http.MethodPost)
 indirect cli restores.request backup.go `restore` sends POST through backupRequest, gwDoKeyed(http.MethodPost)
+
+group phone-pairing-handshake issue=#1292 The phone submits the one-use code only after verifying the hub. This protocol step establishes no dashboard session and is not an operator command.
+dashboard fabric.phone_claim phone-pairing-handshake
+cli fabric.phone_claim phone-pairing-handshake

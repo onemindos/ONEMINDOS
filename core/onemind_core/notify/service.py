@@ -285,11 +285,20 @@ class NotifyService:
         with self._lock:
             self._notify(spec, data, "gateway", required_person=owner_id, record=record)
 
+    def record_backup_destination_reminder(self, record: Callable[[Session], None]) -> bool:
+        """Commit the owners' inbox items with the next reminder date."""
+        spec = catalogue.lookup("backup.destination.reminder")
+        assert spec is not None
+        with self._lock:
+            return self._notify(spec, {}, "gateway", record=record)
+
     def _notify(self, spec: Spec, data: dict, source: str, *, required_person: str | None = None,
-                record: Callable[[Session], None] | None = None, delivery_id: str | None = None) -> None:
+                record: Callable[[Session], None] | None = None, delivery_id: str | None = None) -> bool:
         people = self._recipients(self._audience(spec, data))
         if required_person is not None and required_person not in people:
             people.append(required_person)
+        if not people:
+            return False
         self._fanout(
             people, severity=self._severity(spec, data),
             topic=catalogue.topic_for(spec, data), title=catalogue.render(spec.title, data),
@@ -297,6 +306,7 @@ class NotifyService:
             action_id=data.get("action_id"), alert_id=None, inapp_only=spec.kind == "inbox",
             record=record, delivery_id=delivery_id, **self._chip(spec.type, source),
         )
+        return True
 
     def _chip(self, event_type: str, source: str) -> dict:
         """Where a catalogue item came from: the node or the gateway, and the built-in that routes it."""

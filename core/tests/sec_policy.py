@@ -399,6 +399,10 @@ POLICY |= {
     ("GET", "/v1/map/packs"): Row(cells(200, **GONE, child=403, plugin=DECIDE, automation=DECIDE, node=DECIDE),
                                   w.p_static("/v1/map/packs"),
                                   "Map uses nodes:read; no pack volume is configured in the security fixture, so the list is empty"),
+    ("GET", "/v1/map/packs/{pack_id}/archive"): Row(
+        cells(404, **GONE, child=403, plugin=DECIDE, automation=DECIDE, node=DECIDE),
+        w.p_static("/v1/map/packs/missing/archive"),
+        "Map pack bytes use nodes:read; the security fixture has no installed pack"),
     ("GET", "/v1/work/tasks"): Row(cells(403, **GONE, owner=200, adult=200, child=200),
                                     w.p_static("/v1/work/tasks"), "Work lists only visible tasks"),
     ("GET", "/v1/work/projects/{project_id}/tasks/{task_id}"): Row(
@@ -573,6 +577,8 @@ POLICY |= {
                                            "§12.5: agents never change the kill switch"),
     # ---- AI agent principals (AIG-03 #167): the owner's budget, cancel and resume controls -------------------------
     ("GET", "/v1/agents"): Row(ONLY_OWNER, w.p_static("/v1/agents"), "AIG-03: only the owner lists agents"),
+    ("GET", "/v1/agents/discovered"): Row(ONLY_OWNER, w.p_static("/v1/agents/discovered"),
+                                           "#627: only an owner reads discovered agents and their grants"),
     ("GET", "/v1/agents/{name}"): Row(ONLY_OWNER, w.p_static("/v1/agents/hermes"), "AIG-03: only the owner reads an agent"),
     ("PUT", "/v1/agents/{name}/budget"): Row(ONLY_OWNER, w.p_missing("/v1/agents/hermes/budget", json={"budget_per_day": 50}),
                                              "AIG-03: an agent never raises its own budget"),
@@ -766,6 +772,8 @@ POLICY |= {
                                       f"{_FILES}: people browse; an agent needs a grant"),
     ("GET", "/v1/files/download"): Row(grid(404, 404, 404, 404, 403), w.p_static("/v1/files/download?root=shared&path=/a"),
                                        f"{_FILES}: people browse; an agent needs a grant"),
+    ("GET", "/v1/files/versions"): Row(grid(200, 200, 200, 200, 403), w.p_static("/v1/files/versions?root=shared&path=/a"),
+                                       "BAK-04: a person can read local history within their Files access"),
     ("POST", "/v1/files/ops"): Row(grid(200, 200, 403, 403, 403), w.p_missing("/v1/files/ops", json={"op": "mkdir", "root": "shared", "path": "/probe"}),
                                    f"{_FILES}: owner and adult write; guests read only; an agent needs a grant"),
     ("GET", "/v1/files/trash"): Row(grid(200, 200, 403, 200, 403), w.p_static("/v1/files/trash"), f"{_FILES}: each person with a Home can read their trash"),
@@ -1036,6 +1044,12 @@ POLICY |= {
                                            f"{_STOP}: any signed-in caller may see whether agents are stopped (instance:read)"),
     ("PUT", "/v1/agents/kill-switch"): Row(ONLY_OWNER, w.p_missing("/v1/agents/kill-switch", json={"on": False}),
                                            f"{_STOP}: only the owner stops or resumes agents; an agent can never turn it off"),
+    ("GET", "/v1/stop"): Row(ONLY_OWNER, w.p_static("/v1/stop"), "C9: owner reads software Stop records"),
+    ("POST", "/v1/stop"): Row(ONLY_OWNER, w.p_missing("/v1/stop", json={
+        "scope": {"kind": "category", "id": "actions"}, "level": "pause", "duration": "15m"},
+        headers={"Idempotency-Key": "matrix-stop"}), "C9: only the owner may apply a software Stop"),
+    ("DELETE", "/v1/stop/{stop_id}"): Row(OWNER_ONLY_404, w.p_missing("/v1/stop/stop_missing", headers={"Idempotency-Key": "resume"}),
+                                          "C9: only the owner may resume a Stop"),
 }
 
 # ---- SMB shares (FILES-SHARE-01, #235: core/onemind_core/routers/shares.py) ---------------------------------

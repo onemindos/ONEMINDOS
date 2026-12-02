@@ -8,7 +8,7 @@ import { t } from '../i18n';
 export function InviteDialog({ invite, onClose }: { invite?: UserCreated; onClose: () => void }) {
   const linkId = useId();
   return <Dialog open={!!invite} onClose={onClose} title={t('users.add')} description={t('users.invite.done', { name: invite?.display_name ?? '' })}
-    actions={<Button onClick={onClose}>{t('common.close')}</Button>}>
+    actions={<Button onClick={onClose}>{t('common.done')}</Button>}>
     {invite && <div className="dash-invite">
       <QrSvg text={invite.one_time.enrolment_url} label={t('users.invite.qr')} />
       <label htmlFor={linkId}>{t('users.invite.link')}</label>

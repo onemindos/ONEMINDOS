@@ -749,10 +749,20 @@ def load_exemptions(path: Path = EXEMPTIONS) -> tuple[Exemptions, list[str]]:
                       indirect, indirect_lines), errors
 
 
+# These commands use the same mutation service after a person approves the request.
+APPROVAL_EQUIVALENTS = {
+    "builtinApps.createRecord": "builtinApps.requestRecordChange",
+    "builtinApps.updateRecord": "builtinApps.requestRecordChange",
+    "builtinApps.deleteRecord": "builtinApps.requestRecordChange",
+}
+
+
 def covered(result: Scan, ex: Exemptions, surface: str, op_id: str) -> bool:
     """A method-aware caller, or a path-only literal the operation's `indirect` line vouches for."""
     if result.has(surface, op_id):
         return True
+    if surface == "cli" and op_id in APPROVAL_EQUIVALENTS:
+        return covered(result, ex, surface, APPROVAL_EQUIVALENTS[op_id])
     return (surface, op_id) in ex.indirect and bool(result.path_only(surface, op_id))
 
 

@@ -32,7 +32,7 @@ The VM boot is measured and reported but not counted: the criterion starts when 
 
 ## Restore path today, and what changes
 
-`onemind init --restore` (UMB-P08, #145) is not built yet; the gateway refuses a box-scope restore on a running box on purpose. So the drill restores **the way the emergency kit says anyone can**: plain `restic` with the owner key on a freshly installed box (`restore_mode=restic-owner-key` in the results). It restores the app's volume and its `pg_dump`, and the `system` snapshot (audit log, gateway state) to a scratch folder. When UMB-P08 lands, only `restore_box()` in `in-vm.sh` changes; the clock, data and checks stay, and the result's `restore_mode` records which path ran.
+The VM calls the product `onemind-box-recovery --confirm` command using the source box's run ID and kit key (`restore_mode=onemind-exact-usb`). The command applies the verified system and k3s snapshots, app volumes and PostgreSQL dumps. The clock, byte comparisons and independent state checks still determine the verdict.
 
 ## Status
 

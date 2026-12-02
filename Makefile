@@ -13,6 +13,7 @@
 #   make dataenc BOARD=x86_64-efi                       -> out/dataenc-<board>/ (E1-E7 and the reset tests R1-R2; DATAENC_ARGS='--only reset' runs just R1-R2)
 #   make battery BOARD=x86_64-efi [UPTO=T5]             -> out/battery-<board>/ (serial log, results.json)
 #   make firstboot BOARD=x86_64-efi [FUPTO=F4]          -> out/firstboot-<board>/ (F0-F4, CRITERIA-FIRSTBOOT.md)
+#   make realtime BOARD=x86_64-efi-rt                  -> out/realtime-<board>/ (RT1-RT3, CRITERIA-REALTIME.md)
 #   make secureboot-test                                -> out/secureboot-x86_64-efi/ (SB1-SB7, CRITERIA-SECUREBOOT.md)
 #   make bootlock  BOARD=x86_64-efi                     -> out/bootlock-<board>/ (B1-B6, CRITERIA-BOOTLOCK.md)
 #   make rollback  BOARD=x86_64-efi                     -> out/rollback-<board>/ (RB0-RB4, CRITERIA-ROLLBACK.md)
@@ -34,6 +35,8 @@ EDGE       ?= 0
 SIGNED     ?= 0
 DEV_SIGNED ?= 0
 FUPTO      ?= F4
+FDESKTOP   ?= 0
+FIRSTBOOT_OUT = firstboot$(if $(filter 1,$(FDESKTOP)),-desktop)-$(BOARD)
 VERSION    ?= 0.1.0-dev
 OUT        ?= out
 ARCH_OF     = $(shell sed -n 's/^arch: *//p' os/boards/$(BOARD)/board.yaml)
@@ -108,15 +111,26 @@ battery:
 	  --fixtures /out/fx-$(BOARD) --log /out/battery-$(BOARD)/serial.log --upto $(UPTO) \
 	  --results /out/battery-$(BOARD)/results.json
 
+# Real-time runtime checks for the opt-in Debian site board. Uses a copy of the fixture disk.
+.PHONY: realtime
+realtime:
+	@test "$(BOARD)/$(LEG)" = x86_64-efi-rt/debian || { echo "usage: make realtime BOARD=x86_64-efi-rt LEG=debian" >&2; exit 1; }
+	@test -f $(OUT)/fx-$(BOARD)/disk.img || $(MAKE) fixtures BOARD=$(BOARD) LEG=$(LEG) UPTO=T5
+	mkdir -p $(OUT)/realtime-$(BOARD)
+	$(DOCKER_RUN) $(KVM) $(TOOLS) python3 -I /src/test/qemu/realtime.py \
+	  --fixtures /out/fx-$(BOARD) --log /out/realtime-$(BOARD)/serial.log \
+	  --results /out/realtime-$(BOARD)/results.json
+
 # First boot into OneMind (test/qemu/firstboot.py). Copies the fixture disk, so run it before
 # `make battery` (which boots the fixture disk itself) or after a fresh `make fixtures`.
 firstboot:
 	@test -f $(OUT)/fx-$(BOARD)/disk.img || $(MAKE) fixtures BOARD=$(BOARD)
-	mkdir -p $(OUT)/firstboot-$(BOARD)
+	mkdir -p $(OUT)/$(FIRSTBOOT_OUT)
 	$(DOCKER_RUN) $(KVM) $(TOOLS) python3 -I /src/test/qemu/firstboot.py --board $(BOARD) \
-	  --fixtures /out/fx-$(BOARD) --work /out/firstboot-$(BOARD)/work --upto $(FUPTO) \
-	  --log /out/firstboot-$(BOARD)/serial.log --results /out/firstboot-$(BOARD)/results.json; \
-	  rc=$$?; rm -f $(OUT)/firstboot-$(BOARD)/work/disk.img; exit $$rc
+	  --fixtures /out/fx-$(BOARD) --work /out/$(FIRSTBOOT_OUT)/work --upto $(FUPTO) \
+	  --log /out/$(FIRSTBOOT_OUT)/serial.log --results /out/$(FIRSTBOOT_OUT)/results.json \
+	  $(if $(filter 1,$(FDESKTOP)),--desktop); \
+	  rc=$$?; rm -f $(OUT)/$(FIRSTBOOT_OUT)/work/disk.img; exit $$rc
 
 # Host firewall port scan from a second VM (test/qemu/firewall.py, CRITERIA-FIREWALL.md FW1-FW4).
 .PHONY: firewall

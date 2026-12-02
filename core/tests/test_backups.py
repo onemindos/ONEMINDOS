@@ -1144,6 +1144,24 @@ def test_onboarding_state_follows_settings_and_kit(client, bk):
     assert client.get("/v1/onboarding/state", headers=ADULT).status_code == 403
 
 
+def test_onboarding_reminder_stops_only_after_destination_approval(client, bk, clock):
+    path = "/v1/onboarding/state"
+    body = {"box_name": "home-hub", "time_zone": "UTC", "backup_choice": "later"}
+    assert client.put("/v1/onboarding/settings", headers=OWNER, json=body).status_code == 200
+    clock.advance(timedelta(days=7).total_seconds() - 1)
+    pending = client.post("/v1/backups/destinations", headers=OWNER,
+                          json={"kind": "usb", "label": "USB disk", "config": {"usb_uuid": "1234-ABCD"}})
+    assert pending.status_code == 202 and pending.json()["state"] == "awaiting_approval"
+    clock.advance(1)
+    app = client.app.state
+    assert client.get(path, headers=OWNER).json()["backup"]["state"] == "skipped"
+    assert app.onboarding.remind_about_backup(app.notify, clock())
+    assert approve(client, pending.json()["id"])["state"] == "succeeded"
+    clock.advance(timedelta(days=7).total_seconds())
+    assert client.get(path, headers=OWNER).json()["backup"] == {"state": "configured", "next_reminder_at": None}
+    assert not app.onboarding.remind_about_backup(app.notify, clock())
+
+
 def test_signed_in_owner_can_claim_approved_backup_kit_and_finish_onboarding(settings, clock, executor):
     from fastapi.testclient import TestClient
 

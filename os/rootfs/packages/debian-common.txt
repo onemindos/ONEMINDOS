@@ -23,7 +23,7 @@ avahi-daemon avahi-utils openssl
 # per-person accounts from /data (the root is read-only). The Debian smbd, nmbd and winbind units are masked below.
 samba samba-vfs-modules libnss-extrausers
 # Desktop apps from Flathub (#1097): Flatpak itself. One system installation on /data (installations.d/onemind.conf), so the
-# read-only root is untouched and the apps survive a reboot and an A/B update. No remote is added until an owner searches.
+# read-only root is untouched and the apps survive a reboot and an A/B update. The first approved install adds the remote.
 flatpak
 # NAS client tools (#871): mount an SMB or NFS share from a NAS as a Files location (#718). Clients only: no
 # nfs-kernel-server or ksmbd-tools, and the rpcbind and nfs-client units nfs-common enables are disabled below
