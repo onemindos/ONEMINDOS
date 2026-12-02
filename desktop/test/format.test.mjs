@@ -202,6 +202,8 @@ test('health rows hide what the box does not report and bytes read plainly', () 
 
 test('the Files button names the file manager of this computer (#722)', () => {
   assert.equal(filesLabel('MacIntel').text, 'Open in Finder');
+  assert.match(filesLabel('MacIntel').title, /Locations/);
+  assert.match(filesLabel('MacIntel').title, /SMB password/);
   assert.match(filesLabel('MacIntel').title, /app password/);
   assert.equal(filesLabel('Win32').text, 'Open in Explorer');
   assert.match(filesLabel('Win32').title, /SMB/);

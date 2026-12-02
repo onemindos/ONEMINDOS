@@ -307,11 +307,12 @@ export function healthRows(st, now = Date.now() / 1000) {
   return [osRow(st), backupRow(st, now), storageRow(st)].filter(Boolean);
 }
 
-/** The Files button for this computer (files-webdav, #722): Finder mounts the box over WebDAV, a Linux
- * file manager opens davs://, Windows opens the SMB share. `platform` is navigator.platform. */
+/** The Files button for this computer (files-webdav, #722; H3): Finder mounts your own Samba share (shown
+ * in its sidebar under Locations), or the WebDAV door when the box has no share yet; a Linux file manager
+ * opens davs://, Windows opens the SMB share. `platform` is navigator.platform. */
 export function filesLabel(platform = '') {
   const p = String(platform).toLowerCase();
-  if (p.startsWith('mac')) return { text: 'Open in Finder', title: 'Mounts your files from the box in Finder. Sign in with an app password (Settings, Account and security, on the box).' };
+  if (p.startsWith('mac')) return { text: 'Open in Finder', title: 'Mounts your files share from the box in Finder; it appears under Locations in the sidebar while mounted. Sign in with your SMB password (Files, Network shares, on the box). With no share turned on yet it uses the web door and an app password instead.' };
   if (p.startsWith('win')) return { text: 'Open in Explorer', title: "Opens the box's file share (SMB) in File Explorer." };
   return { text: 'Open in Files', title: 'Opens your files from the box in your file manager (davs://). Sign in with an app password from the box.' };
 }
