@@ -1,5 +1,5 @@
 ---
-pr: pending
+pr: 1489
 branch: codex/j1-integration-contract
 ---
 Opens one door for hardware and vendor systems (lane J1). A device integration is an ordinary plugin app whose bridge emits device assets; the new contract sdk/contracts/integrations.md and schema sdk/schema/onemind.integration.schema.json define the device identity (robot, drone, vehicle, sensor, camera, radio, gateway), the standard telemetry fields (position, state, battery, health, video) on onemind.asset.device.<id>.<field>, the actuate command and the stop. Actuate commands go through Approvals as the physical action type integration.actuate (passkey and hold every time, plan and units on the card, never automated), and the adapter is called once with a dispatch token bound to the body. A Stop of everything or of the physical category reaches every running integration and is confirmed only when the adapter reports every device safe. GET /v1/integrations and GET /v1/integrations/devices list what has joined, with simulators marked.
