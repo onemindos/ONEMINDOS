@@ -111,6 +111,18 @@ class ContentTierRow(Base):
     enabled_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
 
 
+class NodeAppRow(Base):
+    """An app that runs on a worker machine (Market 3.0 task 10). The app's data lives on that machine's disk (k3s
+    local-path), so the hub's backup agent cannot read it: the gateway sends that machine a signed backup.run job.
+    A new table, so create_all adds it to an existing database; no row means the app is backed up from the hub."""
+    __tablename__ = "backups_node_apps"
+    app_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    node_id: Mapped[str] = mapped_column(String(64))
+    action_id: Mapped[str] = mapped_column(String(36))
+    registered_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    last_sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
 def destination_json(r: DestinationRow) -> dict:
     return {"id": r.id, "kind": r.kind, "label": r.label, "primary": r.is_primary, "append_only": r.append_only,
             "config": r.config, "action_id": r.action_id, "created_at": iso(r.created_at)}
@@ -204,6 +216,21 @@ class BackupsRepository(SqlRepository):
             s.execute(delete(ContentTierRow).where(ContentTierRow.app_id == app_id))
             if row is not None:
                 s.add(row)
+
+    # apps on worker machines
+    def node_apps(self) -> dict[str, NodeAppRow]:
+        with self.db.session() as s:
+            return {r.app_id: r for r in s.scalars(select(NodeAppRow))}
+
+    def set_node_app(self, row: NodeAppRow | None, app_id: str) -> None:
+        with self.db.session.begin() as s:
+            s.execute(delete(NodeAppRow).where(NodeAppRow.app_id == app_id))
+            if row is not None:
+                s.add(row)
+
+    def mark_node_sent(self, app_ids: list[str], at: datetime) -> None:
+        with self.db.session.begin() as s:
+            s.execute(update(NodeAppRow).where(NodeAppRow.app_id.in_(app_ids)).values(last_sent_at=at))
 
     # kit
     def kit(self) -> KitRow | None:

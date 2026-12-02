@@ -20,6 +20,7 @@ import { href } from '../shell/routes';
 import { useShell } from '../shell/Shell';
 import { Load } from './parts';
 import { AppMachineFit } from './AppMachineFit';
+import { AppNodeBackup } from './AppNodeBackup';
 
 const TONE: Record<AppDot, Tone> = { ok: 'ok', warn: 'warn', bad: 'bad', neutral: 'neutral', unknown: 'neutral' };
 const day = (iso: string | null | undefined) => (iso && !Number.isNaN(Date.parse(iso)) ? iso.slice(0, 10) : 'Not reported');
@@ -142,6 +143,8 @@ function BackupsTab({ appId, sdk, pro }: { appId: string; sdk?: OneMind; pro: bo
   const snaps = usePoll(async () => { if (!sdk) throw new Error('no hub'); return readSnapshots(sdk, appId); }, 60_000);
   if (!sdk) return <Gone what="Backup history" />;
   return <>
+    <h3>Where it is backed up</h3>
+    <AppNodeBackup appId={appId} sdk={sdk} />
     <Load res={snaps} what="Loading restore points">{(list) => list.length === 0 ? <p>No restore point for this app yet.</p> : <table>
       <caption>Restore points for this app, newest first</caption>
       <thead><tr><th scope="col">Taken</th><th scope="col">Why</th><th scope="col">Checked</th></tr></thead>

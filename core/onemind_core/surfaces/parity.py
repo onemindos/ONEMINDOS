@@ -652,7 +652,7 @@ READ_AREAS: dict[str, tuple[str, ...]] = {
     "backups": ("GET /v1/backups/status", "GET /v1/backups/runs", "GET /v1/backups/runs/{run_id}",
                 "GET /v1/backups/snapshots", "GET /v1/backups/snapshots/{snapshot_id}",
                 "GET /v1/backups/snapshots/{snapshot_id}/tree", "GET /v1/backups/verifications",
-                "GET /v1/backups/destinations", "GET /v1/backups/content"),
+                "GET /v1/backups/destinations", "GET /v1/backups/content", "GET /v1/backups/apps/{app_id}"),
     "os_updates": ("GET /v1/os/updates", "GET /v1/os/updates/history", "GET /v1/os/about"),
     "files_metadata": ("GET /v1/files/stat", "GET /v1/files/list", "GET /v1/files/roots"),
     "machines": ("GET /v1/machines", "GET /v1/machines/{name}", "GET /v1/machines/{name}/snapshots",

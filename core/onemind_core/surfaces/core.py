@@ -195,6 +195,9 @@ AREA_TOOLS: tuple[ToolSurface, ...] = (
           required=["project_id", "task_id"]),
     _area("get_backup_status", "Backup status", "Whether backups are on, the last run and the next one. "
           "Same data as GET /v1/backups/status.", "GET /v1/backups/status", "backups:read"),
+    _area("get_app_backup", "App backup", "Where one app is backed up from (the hub or the worker machine it runs on) and what "
+          "that machine last reported. Same data as GET /v1/backups/apps/{app_id}.", "GET /v1/backups/apps/{app_id}",
+          "backups:read", {"app_id": {"type": "string", "maxLength": 59}}, ["app_id"]),
     _area("list_backup_runs", "Backup runs", "Backup runs, newest first, with their state and size. "
           "Same data as GET /v1/backups/runs.", "GET /v1/backups/runs", "backups:read", key="runs"),
     _area("list_backup_snapshots", "Backup snapshots", "Snapshots in the backup repository; filter by app_id "
