@@ -101,6 +101,8 @@ describe('Atlas Market', () => {
     expect(within(nav).getByRole('link', { name: 'Git repository' })).toHaveAttribute('href', '/custom');
     const byo = screen.getByRole('region', { name: /Bring your own/ });
     expect(within(byo).getByText('$ onemind app deploy --git URL --ref REF')).toBeInTheDocument();
+    expect(within(byo).getByText('$ onemind app deploy --compose FILE --app-id ID')).toBeInTheDocument();
+    expect(within(byo).getByText('$ onemind app deploy --helm-chart CHART --helm-version V --helm-repo URL --app-id ID')).toBeInTheDocument();
     expect(within(byo).getByText('$ onemind plugins list')).toBeInTheDocument();
   });
 

@@ -40,6 +40,7 @@ from ..netconf import FabricSettings
 from ..sections import config_section
 from .. import systemlist
 from . import appsettings, compose, deps, exposure, hostports
+from .bringany import BringAny
 from .custom import CustomApps
 from .system import SystemApps
 from .sources import (
@@ -122,6 +123,7 @@ class AppStore:
         self.image_scanner: ImageScanner = image_scanner or getattr(gw, "image_scanner", None) or NoImageScanner()
         self.sources = SourceCatalog(self.repo, self.fetcher, gw.catalog.validate)
         self.custom = CustomApps(self)  # PLG-GIT-01: apps linked from a Git repository
+        self.bring = BringAny(self)  # Market 2.0 task 7: Compose files and Helm charts planned like a Git repo
         self.reserved = hostports.load_reserved()
         # Built-in apps: the signed list is the only authority (systemlist.py).
         self.system = SystemApps(self, systemlist.load(cfg.system_apps_file))
