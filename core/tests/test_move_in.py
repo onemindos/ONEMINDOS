@@ -85,7 +85,7 @@ def test_kinds_are_honest_and_move_is_for_people_with_a_home(client):
     assert kinds["contacts"]["phone"]["state"] == "ready" and kinds["calendar"]["file"]["state"] == "ready"
     assert kinds["photos"]["phone"] == {"path": "phone", "state": "unavailable", "reason": "Photos is not turned on on this box"}
     assert kinds["calendar"]["connector"]["state"] == "unavailable"
-    assert kinds["passwords"]["file"]["state"] == "coming" and kinds["notes"]["file"]["state"] == "coming"
+    assert kinds["passwords"]["file"]["state"] == "ready" and kinds["notes"]["file"]["state"] == "coming"
     for headers in (GUEST, AGENT):
         assert client.get("/v1/move/kinds", headers=headers).status_code == 403
         assert client.post("/v1/move/jobs", headers=headers).status_code == 403

@@ -95,6 +95,10 @@ class NewValue:
     fingerprint: str
 
 
+class _Taken(Exception):
+    """Rolls back commit_new when a name is already in use."""
+
+
 class SecretsRepository(SqlRepository):
     def metadata(self, app_id: str, key: str, after: str, limit: int) -> list[tuple[str, int, datetime]]:
         with self.db.session() as s:
@@ -128,6 +132,28 @@ class SecretsRepository(SqlRepository):
                 return False
             s.execute(delete(StagedSecretRow).where(StagedSecretRow.action_id == action_id))
             return True
+
+    def commit_new(self, app_id: str, values: list[NewValue], action_id: str, by: str, now: datetime) -> list[str]:
+        """Add every value as a new entry and drop staging in one transaction, or add none of them.
+
+        Returns the names that were already taken (nothing written), or [] when all were added."""
+        taken: list[str] = []
+        try:
+            with self.db.session.begin() as s:
+                for v in values:
+                    statement = self.db.insert()(SecretValueRow).values(
+                        app_id=app_id, name=v.name, key=v.key, ciphertext=v.ciphertext, nonce=v.nonce, key_id=v.key_id,
+                        version=v.version, source=v.source, fingerprint=v.fingerprint, action_id=action_id,
+                        updated_by=by, updated_at=now,
+                    ).on_conflict_do_nothing(index_elements=["app_id", "name", "key"])
+                    if s.scalar(statement.returning(SecretValueRow.version)) is None:
+                        taken.append(v.name)
+                if taken:
+                    raise _Taken
+                s.execute(delete(StagedSecretRow).where(StagedSecretRow.action_id == action_id))
+        except _Taken:
+            return taken
+        return []
 
     def current(self, app_id: str) -> dict[tuple[str, str], StoredValue]:
         with self.db.session() as s:

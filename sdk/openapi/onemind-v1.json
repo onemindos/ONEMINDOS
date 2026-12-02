@@ -27994,6 +27994,39 @@
         "title": "VaultCredential",
         "type": "object"
       },
+      "VaultImportRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "job_id": {
+            "anyOf": [
+              {
+                "maxLength": 40,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The caller's Move to OneMind job, to count it there",
+            "title": "Job Id"
+          },
+          "sealed": {
+            "description": "The CSV export in order, each part sealed to GET /v1/secrets/public-key with the context onemind/app-secrets/@vault/import/<index> (index from 0). It is read on the box and never stored as a file.",
+            "items": {
+              "$ref": "#/components/schemas/SealedInput"
+            },
+            "maxItems": 64,
+            "minItems": 1,
+            "title": "Sealed",
+            "type": "array"
+          }
+        },
+        "required": [
+          "sealed"
+        ],
+        "title": "VaultImportRequest",
+        "type": "object"
+      },
       "VerificationRow": {
         "properties": {
           "current": {
@@ -69553,6 +69586,118 @@
           }
         ],
         "summary": "Request Change",
+        "tags": [
+          "secrets"
+        ]
+      }
+    },
+    "/v1/vault/imports": {
+      "post": {
+        "description": "Passwords from a Chrome, Apple, Bitwarden or 1Password CSV export, as one request the owner approves.",
+        "operationId": "vault.request_import",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "maxLength": 200,
+              "minLength": 1,
+              "title": "Idempotency-Key",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VaultImportRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Action"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Action"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "stale_precondition, expired, conflict or policy_refused"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request body over its limit (payload_too_large)"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request failed validation (conflict, with the bad fields in message)"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "actions:approve"
+            ]
+          }
+        ],
+        "summary": "Request Import",
         "tags": [
           "secrets"
         ]

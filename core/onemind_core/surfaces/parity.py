@@ -212,6 +212,7 @@ HUMAN_ONLY: dict[str, str] = {
     "POST /v1/apps/{app_id}/secrets": CREDENTIAL,
     "GET /v1/vault/credentials": CREDENTIAL,
     "POST /v1/vault/credentials": CREDENTIAL,
+    "POST /v1/vault/imports": CREDENTIAL,
     # Recovery contacts (25d, D-028): a person's way back into their own account; no agent tool, ever.
     "GET /v1/auth/recovery/contacts": CREDENTIAL,
     "POST /v1/auth/recovery/contacts": CREDENTIAL,

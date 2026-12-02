@@ -23,10 +23,12 @@ class MoveInSettings:
     # The unit that holds ONEMIND_PHOTOS_DIR (photos/service.py PHOTOS_UNIT). Photos is off on the image
     # today; a library placed under /data/storage is in the `system` unit, so set this to "system" then.
     photos_unit: str = "photos"
+    # Vault entries live in the gateway database, which firstboot puts in the `system` unit (sqlite gateway.db).
+    vault_unit: str = "system"
     max_file_bytes: int = 16 * 1024**2  # largest export file read in one request
 
     def validate(self) -> None:
-        for name in ("records_unit", "photos_unit"):
+        for name in ("records_unit", "photos_unit", "vault_unit"):
             value = getattr(self, name)
             if value and not UNIT_RE.match(value):
                 raise ValueError(f"{env_name('move_in', name)} must be a backup unit name such as 'photos'")

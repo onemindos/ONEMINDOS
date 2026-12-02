@@ -107,17 +107,17 @@ class MoveRepository(SqlRepository):
                 s.add(MoveItemRow(job_id=job_id, kind=kind, source_key=source_key, label=label[:200],
                                   record_id=record_id, verified_at=verified_at, problem=problem, note=note))
             else:  # a later mismatch drops an earlier proof: the source's version may no longer be on the box
-                row.label, row.record_id, row.verified_at, row.problem, row.note = (
-                    label[:200], record_id, verified_at, problem, note)
+                row.label = label[:200] or row.label  # an empty label keeps the one recorded first
+                row.record_id, row.verified_at, row.problem, row.note = record_id, verified_at, problem, note
 
     def counts(self, job_id: str, kind: str, cut: datetime | None) -> tuple[int, int, int, int]:
-        """(items, verified, verified before the cut, failed) for one kind."""
+        """(items, verified, verified before the cut, failed) for one kind. Waiting items are neither."""
         Item = MoveItemRow
         safe = func.sum(case((Item.verified_at <= cut, 1), else_=0)) if cut is not None else func.sum(0)
         with self.db.session() as s:
             n, v, b, f = s.execute(
                 select(func.count(Item.source_key), func.count(Item.verified_at), safe,
-                       func.sum(case((Item.verified_at.is_(None), 1), else_=0)))
+                       func.sum(case((Item.problem.is_not(None), 1), else_=0)))
                 .where(Item.job_id == job_id, Item.kind == kind)).one()
         return int(n or 0), int(v or 0), int(b or 0), int(f or 0)
 
