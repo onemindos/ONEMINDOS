@@ -122,7 +122,7 @@ def test_the_walk_stops_at_its_cap_and_says_so(client, monkeypatch):
     first = note(client, "Hub 0", tags=["hub"])
     for i in range(1, 6):
         note(client, f"Hub {i}", tags=["hub"])
-    body = graph(client, "#hub", limit=3).json()
+    body = graph(client, "#hub", max_nodes=3).json()
     assert len(body["nodes"]) == 3 and body["truncated"] is True
     assert all(e["source"] in {n["id"] for n in body["nodes"]} for e in body["edges"])
     assert ref(first) not in graph(client, "#nothing").text

@@ -146,7 +146,7 @@ def register(app: FastAPI, gw: Gateway) -> None:
     async def graph(request: Request,
                     item: str = Query(pattern=ITEM_RE, description="the start: `<provider>:<item id>` from a search hit, or `#tag`"),
                     depth: int = Query(1, ge=1, le=MAX_DEPTH, description="hops from the start (1 or 2)"),
-                    limit: int = Query(300, ge=1, le=MAX_GRAPH_NODES),
+                    max_nodes: int = Query(300, ge=1, le=MAX_GRAPH_NODES),
                     p: Principal = Depends(gw.principal)):
         """How one item relates to others: its place, box and tags, and the other items that share them. Only
         items the caller may open are drawn, and a hidden record changes no node, link or count."""
@@ -154,7 +154,7 @@ def register(app: FastAPI, gw: Gateway) -> None:
         asker = Asker(p, frozenset(ctx.scopes) if ctx is not None else None,
                       lambda app_id: all(f(request, p, app_id) for f in gw.app_filters))
         try:
-            page = await run_in_threadpool(svc.graph, asker, item, depth, limit)
+            page = await run_in_threadpool(svc.graph, asker, item, depth, max_nodes)
         except SearchUnavailable as exc:
             raise ApiError(503, "unavailable", f"search is not available: {exc}", reason="search_unavailable") from None
         if page is None:

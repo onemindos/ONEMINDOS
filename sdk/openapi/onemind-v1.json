@@ -48847,13 +48847,13 @@
           },
           {
             "in": "query",
-            "name": "limit",
+            "name": "max_nodes",
             "required": false,
             "schema": {
               "default": 300,
               "maximum": 300,
               "minimum": 1,
-              "title": "Limit",
+              "title": "Max Nodes",
               "type": "integer"
             }
           }
