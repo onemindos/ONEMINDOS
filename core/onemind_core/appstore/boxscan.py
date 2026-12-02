@@ -34,11 +34,13 @@ import threading
 import time
 from collections.abc import Callable
 from datetime import datetime
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from ..catalog import AppEntry
 from ..errors import ApiError
 from ..scan import MAX_AGE, ScanRecord, scan_problem
+from . import provenance as prov
 from .imagescan import host_arch
 from .sources import static_scan
 from .store import AppStoreRepository, ImageScan
@@ -76,9 +78,17 @@ class BoxScans:
         self._rows: dict[tuple[str, str], ImageScan] | None = None
         self._read_at = 0.0
         self._lock = threading.Lock()
+        self._claims: dict[Path, tuple[dict[str, prov.Claim], str | None]] = {}
 
     def arch(self) -> str:
         return str(getattr(self.store.image_scanner, "arch", "") or host_arch())
+
+    def claims(self, app: AppEntry) -> tuple[dict[str, prov.Claim], str | None]:
+        """Market 3.0 task 6: the P1 claims and trust root of the signed release the app came from. A release
+        folder never changes once activated (a new one gets a new version), so this is read once per folder."""
+        if app.dir not in self._claims:
+            self._claims[app.dir] = prov.release_claims(app.dir, self.store.gw.catalog.channel_dir)
+        return self._claims[app.dir]
 
     # ---- reading (Catalog.box_scans) -------------------------------------------------------------
     def rows(self) -> dict[tuple[str, str], ImageScan]:
@@ -100,8 +110,9 @@ class BoxScans:
             return None
         arch = self.arch()
         found = [rows.get((_digest(ref), arch)) for ref in images]
-        if any(r is None for r in found):
-            return None
+        claims = self.claims(entry)[0]
+        if any(r is None or not prov.covers(r.entry, claims.get(prov.repository(ref))) for r, ref in zip(found, images)):
+            return None  # a digest not scanned yet, or not checked against the signer the release names now
         return app_record([r for r in found if r is not None])
 
     # ---- scanning (an app check, before request and before approval) -----------------------------
@@ -131,13 +142,15 @@ class BoxScans:
         name, arch = str(getattr(scanner, "name", "unknown"))[:40], self.arch()
         problems, images = static_scan(app)
         rows, scanned, problem = self.rows(), [], None
+        claims, trusted_root = self.claims(app)
         if problems or not images:
             problem = "the box cannot read the app's images: " + ("; ".join(problems[:3]) or "the manifests name no image")
         for ref in [] if problem else images:
-            row = rows.get((_digest(ref), arch))
-            if row is not None and now - row.scanned_at <= MAX_AGE:
-                continue  # this digest was scanned on this box within 7 days (a fail stands too)
-            result, detail, rec = scanner.scan_digest(ref, arch)
+            row, claim = rows.get((_digest(ref), arch)), claims.get(prov.repository(ref))
+            if row is not None and now - row.scanned_at <= MAX_AGE and prov.covers(row.entry, claim):
+                continue  # this digest was scanned (and its signer checked) on this box within 7 days; a fail stands
+            extra = {"claim": claim, "trusted_root": trusted_root} if claim else {}
+            result, detail, rec = scanner.scan_digest(ref, arch, **extra)
             if result not in ("pass", "fail") or not rec:
                 problem = f"{ref.split('@')[0]}: {detail}"
                 break
