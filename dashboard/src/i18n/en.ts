@@ -220,7 +220,6 @@ export const en = {
   'error.generic': 'The hub could not do that: {message}',
   'common.retry': 'Try again',
   'common.cancel': 'Cancel',
-  'common.close': 'Close',
   'common.done': 'Done',
   'common.never': 'never',
   'common.save': 'Save',
