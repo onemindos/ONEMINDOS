@@ -3324,6 +3324,19 @@
         "title": "BuiltinsOut",
         "type": "object"
       },
+      "Calculation": {
+        "properties": {
+          "result": {
+            "title": "Result",
+            "type": "string"
+          }
+        },
+        "required": [
+          "result"
+        ],
+        "title": "Calculation",
+        "type": "object"
+      },
       "CallDescription": {
         "additionalProperties": false,
         "properties": {
@@ -15150,6 +15163,42 @@
         "title": "Observation",
         "type": "object"
       },
+      "OfferFile": {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "const": "offer",
+            "title": "Action",
+            "type": "string"
+          },
+          "path": {
+            "maxLength": 4096,
+            "minLength": 1,
+            "title": "Path",
+            "type": "string"
+          },
+          "root": {
+            "maxLength": 210,
+            "minLength": 1,
+            "title": "Root",
+            "type": "string"
+          },
+          "to": {
+            "maxLength": 40,
+            "minLength": 1,
+            "title": "To",
+            "type": "string"
+          }
+        },
+        "required": [
+          "action",
+          "to",
+          "root",
+          "path"
+        ],
+        "title": "OfferFile",
+        "type": "object"
+      },
       "OnboardingKit": {
         "properties": {
           "confirmed_at": {
@@ -25770,7 +25819,7 @@
     },
     "/mcp": {
       "post": {
-        "description": "One JSON-RPC 2.0 message per request: initialize, ping, tools/list, tools/call. Read tools (get_instance, list_nodes, get_node, list_apps, get_app, list_actions, get_action, search_audit, list_studio_templates, map_packs_list, work_tasks_list, work_task_get, get_backup_status, list_backup_runs, list_backup_snapshots, get_os_updates, get_os_update_history, stat_file, list_machines, get_machine, get_storage, list_alerts, get_alert, get_update_settings, read_app_logs), one request-only tool (request_action) and onemind:// resources. No approve tool. Notifications get 202; over the per-agent message limit, 429.",
+        "description": "One JSON-RPC 2.0 message per request: initialize, ping, tools/list, tools/call. Read tools (get_instance, list_nodes, get_node, list_apps, get_app, list_actions, get_action, search_audit, list_studio_templates, get_calls_status, get_weather, get_nearby_status, calculate, native_library_status, map_packs_list, work_tasks_list, work_task_get, get_backup_status, list_backup_runs, list_backup_snapshots, get_os_updates, get_os_update_history, stat_file, list_machines, get_machine, get_storage, list_alerts, get_alert, get_update_settings, read_app_logs), one request-only tool (request_action) and onemind:// resources. No approve tool. Notifications get 202; over the per-agent message limit, 429.",
         "operationId": "mcp.post",
         "requestBody": {
           "content": {
@@ -37396,7 +37445,7 @@
     },
     "/v1/builtin-apps/notes/records/{record_id}/attachments": {
       "get": {
-        "operationId": "notes.listAttachments",
+        "operationId": "notes.list_attachments",
         "parameters": [
           {
             "in": "path",
@@ -37417,7 +37466,7 @@
                   "items": {
                     "$ref": "#/components/schemas/NoteAttachment"
                   },
-                  "title": "Response Notes.Listattachments",
+                  "title": "Response Notes.List Attachments",
                   "type": "array"
                 }
               }
@@ -37498,7 +37547,7 @@
         ]
       },
       "post": {
-        "operationId": "notes.addAttachment",
+        "operationId": "notes.add_attachment",
         "parameters": [
           {
             "in": "path",
@@ -37639,7 +37688,7 @@
     },
     "/v1/builtin-apps/notes/records/{record_id}/attachments/{attachment_id}": {
       "get": {
-        "operationId": "notes.getAttachment",
+        "operationId": "notes.get_attachment",
         "parameters": [
           {
             "in": "path",
@@ -38884,6 +38933,78 @@
           "apps"
         ],
         "x-onemind-provisional": "Folds into GET /v1/surfaces (surface registry) when it lands; do not build on this route."
+      }
+    },
+    "/v1/calculator": {
+      "get": {
+        "description": "Evaluate decimal arithmetic without storing the expression.",
+        "operationId": "calculator.calculate",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "expression",
+            "required": true,
+            "schema": {
+              "maxLength": 160,
+              "minLength": 1,
+              "title": "Expression",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Calculation"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request failed validation (conflict, with the bad fields in message)"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "apps:read"
+            ]
+          }
+        ],
+        "summary": "Calculate",
+        "tags": [
+          "calculator"
+        ]
       }
     },
     "/v1/calls": {
@@ -46126,7 +46247,7 @@
     "/v1/find/device": {
       "put": {
         "description": "Change this install's consent, share one fix, or accept a pending sound request.",
-        "operationId": "find.updateDevice",
+        "operationId": "find.update_device",
         "parameters": [
           {
             "in": "header",
@@ -46248,7 +46369,7 @@
     "/v1/find/devices/{device_id}/ring": {
       "post": {
         "description": "Ask the owner to approve a short-lived sound request for one of their devices.",
-        "operationId": "find.requestRing",
+        "operationId": "find.request_ring",
         "parameters": [
           {
             "in": "path",
@@ -50565,6 +50686,81 @@
         "summary": "Summary",
         "tags": [
           "monitoring"
+        ]
+      }
+    },
+    "/v1/native-library/{kind}": {
+      "get": {
+        "description": "Read the selected installed Market engine for the signed-in owner.",
+        "operationId": "nativelibrary.list",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "kind",
+            "required": true,
+            "schema": {
+              "enum": [
+                "media",
+                "news",
+                "library"
+              ],
+              "title": "Kind",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CatalogueView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request failed validation (conflict, with the bad fields in message)"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "apps:read"
+            ]
+          }
+        ],
+        "summary": "List Items",
+        "tags": [
+          "native-library"
         ]
       }
     },
@@ -63111,7 +63307,7 @@
         ]
       },
       "post": {
-        "operationId": "vault.requestChange",
+        "operationId": "vault.request_change",
         "parameters": [
           {
             "in": "header",
