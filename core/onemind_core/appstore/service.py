@@ -42,6 +42,7 @@ from .. import systemlist
 from . import appsettings, compose, deps, exposure, hostports
 from .boxscan import BoxScans
 from .custom import CustomApps
+from .recheck import Recheck
 from .system import SystemApps
 from .sources import (
     COMMIT_RE, FetchError, GitFetcher, ImageScanner, NoImageScanner, SourceAppEntry, SourceCatalog,
@@ -124,6 +125,7 @@ class AppStore:
         self.sources = SourceCatalog(self.repo, self.fetcher, gw.catalog.validate)
         self.custom = CustomApps(self)  # PLG-GIT-01: apps linked from a Git repository
         self.box = BoxScans(self, self.repo)  # Market 3.0 task 3: scan official apps on the box when stale
+        self.recheck = Recheck(self)  # Market 3.0 task 8: daily SBOM re-match, weekly ClamAV, update watch
         self.reserved = hostports.load_reserved()
         # Built-in apps: the signed list is the only authority (systemlist.py).
         self.system = SystemApps(self, systemlist.load(cfg.system_apps_file))

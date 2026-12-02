@@ -184,3 +184,37 @@ def test_the_scan_pod_has_no_network_and_every_container_is_pinned_and_hardened(
     assert egress["spec"]["podSelector"] == {"matchExpressions": [{"key": im.OFFLINE, "operator": "DoesNotExist"}]}
     deny = im.offline_policy_doc()["spec"]
     assert deny == {"podSelector": {"matchLabels": {im.OFFLINE: "true"}}, "policyTypes": ["Ingress", "Egress"]}
+
+
+def test_rematch_matches_a_stored_sbom_offline_and_cleans_up():
+    fake = FakeKubectl()
+    maps = []
+    inner = fake.__call__
+
+    def spy(argv, input=None, **kw):
+        if argv[1] == "create" and yaml.safe_load(input)["kind"] == "ConfigMap":
+            maps.append(yaml.safe_load(input))
+        return inner(argv, input=input, **kw)
+
+    fake.logs["rematch"] = report(critical_fixed=1)
+    ids = scanner(spy).rematch_sbom(gzip.compress(SBOM.encode()))
+    assert len(ids) == 1 and ids[0].startswith("CVE-")
+    # database refresh (online, once), the SBOM handed over as a ConfigMap, then one Job with no network
+    assert fake.created == ["dbsync", "javasync", "rematch", "rematch"]  # the ConfigMap and the Job
+    job = next(d for d in fake.jobs.values() if d["kind"] == "Job" and d["metadata"]["labels"]["app.kubernetes.io/component"] == "rematch")
+    pod = job["spec"]["template"]
+    assert pod["metadata"]["labels"][im.OFFLINE] == "true"
+    args = pod["spec"]["containers"][0]["args"]
+    assert args[0] == "sbom" and "--skip-db-update" in args and args[-1] == "/sbom/sbom.json"
+    assert json.loads(maps[0]["data"]["sbom.json"])["bomFormat"] == "CycloneDX" and fake.deleted == 4
+
+
+def test_rematch_never_reads_a_failed_match_as_nothing_found():
+    fake = FakeKubectl()
+    fake.fail.add("rematch")
+    with pytest.raises(im.ScanError, match="did not finish"):
+        scanner(fake).rematch_sbom(gzip.compress(SBOM.encode()))
+    with pytest.raises(im.ScanError, match="not readable"):
+        scanner(fake).rematch_sbom(b"not gzip")
+    with pytest.raises(im.ScanError, match="too large"):
+        scanner(fake).rematch_sbom(gzip.compress(b"x" * (im.SBOM_MAX + 1)))

@@ -1975,6 +1975,33 @@
         "title": "AppAccess",
         "type": "object"
       },
+      "AppAttention": {
+        "properties": {
+          "detail": {
+            "title": "Detail",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "cve",
+              "malware"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "since": {
+            "title": "Since",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "detail",
+          "since"
+        ],
+        "title": "AppAttention",
+        "type": "object"
+      },
       "AppBuild": {
         "description": "metadata.build: OneMind rebuilt this app's image (sdk/tools/app-factory); upstream did not publish it.",
         "properties": {
@@ -4257,6 +4284,14 @@
               "type": "string"
             },
             "title": "Archs",
+            "type": "array"
+          },
+          "attention": {
+            "description": "Market 3.0 task 8: why the app is \"Needs attention\" (a fixable CRITICAL its SBOM matches today, or malware found by the weekly scan). Empty when nothing is known. The app keeps running either way; the owner decides",
+            "items": {
+              "$ref": "#/components/schemas/AppAttention"
+            },
+            "title": "Attention",
             "type": "array"
           },
           "browser": {

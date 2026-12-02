@@ -201,6 +201,31 @@ def trivy_java_sync_args() -> list[str]:
             "--java-db-repository", TRIVY_JAVA_DB_REPO]
 
 
+def trivy_sbom_args(path: str) -> list[str]:
+    """Match an SBOM against the vulnerability database already on the volume: nothing is downloaded."""
+    return ["sbom", "--quiet", "--format", "json", "--scanners", "vuln", "--cache-dir", "/cache", "--skip-db-update",
+            "--skip-java-db-update", "--offline-scan", "--skip-version-check", "--timeout", "20m", path]
+
+
+SBOM_MAX = 900 * 1024  # a ConfigMap holds at most 1 MiB
+
+
+def fixable_critical(raw: str) -> list[str]:
+    """The sorted ids of every CRITICAL vulnerability with a fix in a Trivy JSON report."""
+    start = raw.find("{")
+    if start < 0:
+        raise ScanError("the scanner printed no JSON")
+    try:
+        doc, _ = json.JSONDecoder().raw_decode(raw[start:])
+    except ValueError as exc:
+        raise ScanError("the scanner output is not valid JSON") from exc
+    if not isinstance(doc, dict) or "Results" not in doc and "SchemaVersion" not in doc:
+        raise ScanError("the scanner output is not a Trivy report")
+    return sorted({str(v.get("VulnerabilityID")) for res in doc.get("Results") or []
+                   for v in res.get("Vulnerabilities") or []
+                   if v.get("Severity") == "CRITICAL" and v.get("FixedVersion")})
+
+
 def host_arch() -> str:
     machine = platform.machine().lower()
     return ARCHES.get(machine, machine)
@@ -369,6 +394,7 @@ class KubeJobImageScanner:
     _lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
     _ready: bool = field(default=False, repr=False)
     _synced: bool = field(default=False, repr=False)
+    _synced_at: float | None = field(default=None, repr=False)  # monotonic time of the last database sync (rematch)
     _clam_at: float | None = field(default=None, repr=False)  # monotonic time of the last ClamAV signature update
     arch: str = field(default_factory=host_arch)  # the CPU arch the box scans for (the hub; task 9 adds a node)
 
@@ -541,6 +567,42 @@ class KubeJobImageScanner:
             hits = f"{short}: {entry['clamav']['infected']} malware hit(s)"
             result, detail = "fail", (hits + ("; " + detail if result == "fail" else ""))[:300]
         return result, detail, {"arch_digest": arch_digest, "entry": entry, "sbom": sbom}
+
+    # -- Market 3.0 task 8: match a stored SBOM against today's database, no image and no network
+    def rematch_sbom(self, sbom_gz: bytes) -> list[str]:
+        """The ids of the fixable CRITICAL vulnerabilities this SBOM matches now, after refreshing the
+        vulnerability database (the one online step). ScanError when it could not finish: an
+        unreadable match is never "nothing found"."""
+        try:
+            sbom = gzip.decompress(sbom_gz)
+        except (OSError, EOFError) as exc:
+            raise ScanError("the stored SBOM is not readable") from exc
+        if len(sbom) > SBOM_MAX:
+            raise ScanError("the SBOM is too large to match on the box")
+        name = self._job_name("rematch", hashlib.sha256(sbom).hexdigest())
+        doc = job_doc(name, "rematch", TRIVY_IMAGE, trivy_sbom_args("/sbom/sbom.json"), deadline_s=self.job_timeout_s)
+        tmpl = doc["spec"]["template"]
+        tmpl["metadata"]["labels"][OFFLINE] = "true"
+        tmpl["spec"]["volumes"].append({"name": "sbom", "configMap": {"name": name}})
+        tmpl["spec"]["containers"][0]["volumeMounts"].append({"name": "sbom", "mountPath": "/sbom", "readOnly": True})
+        cm = {"apiVersion": "v1", "kind": "ConfigMap",
+              "metadata": {"name": name, "namespace": NAMESPACE, "labels": _labels("rematch")},
+              "data": {"sbom.json": sbom.decode("utf-8", "replace")}}
+        with self._lock:
+            self.ensure_namespace()
+            if self._synced_at is None or self._clock() - self._synced_at > CLAM_SYNC_EVERY_S:
+                self._sync_locked()
+                self._synced, self._synced_at = True, self._clock()
+            try:
+                cp = self._kc("create", "-f", "-", stdin=yaml.safe_dump(cm))
+                if cp.returncode != 0:
+                    raise ScanError(f"could not hand the SBOM to the scanner: {_last(cp.stderr)}")
+                ok, out = self._run_job(doc, self.job_timeout_s)
+            finally:
+                self._kc("delete", "-n", NAMESPACE, "configmap", name, "--ignore-not-found", "--wait=false")
+        if not ok:
+            raise ScanError(f"the SBOM match did not finish: {_last(out)}")
+        return fixable_critical(out)
 
     def _offline(self, ref: str) -> tuple[bool, dict[str, str]]:
         return self._run_job(offline_scan_doc(self._job_name("offscan", ref), ref, self.job_timeout_s),

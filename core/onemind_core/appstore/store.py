@@ -81,6 +81,25 @@ class ImageScanRow(Base):
     scanned_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
 
 
+class WatchRow(Base):
+    """Market 3.0 task 8: something the daily and weekly re-check found about an installed app. kind is
+    cve (a fixable CRITICAL the app's SBOM matches today), malware (ClamAV hit on the weekly scan) or
+    update (the catalogue offers a newer version on the app's track). A row never stops an app; it is
+    what the attention view reports and what the re-check compares with to tell new from known."""
+    __tablename__ = "appstore_watch"
+    app_id: Mapped[str] = mapped_column(String(59), primary_key=True)
+    kind: Mapped[str] = mapped_column(String(16), primary_key=True)
+    detail: Mapped[dict] = mapped_column(JSON)
+    since: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class RecheckRunRow(Base):
+    """When each re-check last finished (daily, weekly), so a restart never repeats or skips one."""
+    __tablename__ = "appstore_recheck_runs"
+    job: Mapped[str] = mapped_column(String(16), primary_key=True)
+    finished_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
 class CustomAppRow(Base):
     """A custom app: one Git repository an owner linked (PLG-GIT-01). The row is the app; its history is
     appstore_custom_revisions. current_revision is what the catalog serves (null: nothing passed yet);
@@ -319,6 +338,36 @@ class AppStoreRepository(SqlRepository):
     def image_sbom(self, digest: str, arch: str) -> bytes | None:
         with self.db.session() as s:
             return s.scalar(select(ImageScanRow.sbom).where(ImageScanRow.digest == digest, ImageScanRow.arch == arch))
+
+    # ---- the daily and weekly re-check (Market 3.0 task 8) ------------------------------------------
+    def watch(self) -> dict[tuple[str, str], tuple[dict, datetime]]:
+        with self.db.session() as s:
+            return {(r.app_id, r.kind): (dict(r.detail), utc(r.since)) for r in s.scalars(select(WatchRow))}
+
+    def put_watch(self, app_id: str, kind: str, detail: dict, now: datetime) -> bool:
+        """Insert or update; True when the row is new (the owner has not been told yet)."""
+        with self.db.session.begin() as s:
+            r = s.get(WatchRow, (app_id, kind))
+            if r is None:
+                s.add(WatchRow(app_id=app_id, kind=kind, detail=detail, since=now))
+                return True
+            r.detail = detail
+            return False
+
+    def clear_watch(self, app_id: str, kind: str) -> bool:
+        with self.db.session.begin() as s:
+            return s.execute(delete(WatchRow).where(WatchRow.app_id == app_id, WatchRow.kind == kind)).rowcount > 0
+
+    def last_run(self, job: str) -> datetime | None:
+        with self.db.session() as s:
+            r = s.get(RecheckRunRow, job)
+            return utc(r.finished_at) if r else None
+
+    def set_run(self, job: str, now: datetime) -> None:
+        row = {"finished_at": now}
+        with self.db.session.begin() as s:
+            s.execute(self.db.insert()(RecheckRunRow).values(job=job, **row)
+                      .on_conflict_do_update(index_elements=[RecheckRunRow.job], set_=row))
 
     # ---- custom apps (PLG-GIT-01) -----------------------------------------------------------------
     def list_custom(self) -> list[CustomApp]:

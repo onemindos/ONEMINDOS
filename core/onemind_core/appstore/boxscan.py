@@ -77,6 +77,10 @@ class BoxScans:
         self._read_at = 0.0
         self._lock = threading.Lock()
 
+    def forget(self) -> None:
+        with self._lock:
+            self._rows = None  # the next read goes to the database
+
     def arch(self) -> str:
         return str(getattr(self.store.image_scanner, "arch", "") or host_arch())
 

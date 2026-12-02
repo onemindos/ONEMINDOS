@@ -5,13 +5,18 @@ only read, except POST /v1/deploy/compose, which converts and writes nothing."""
 
 from __future__ import annotations
 
+import asyncio
+import logging
+from contextlib import suppress
 from typing import Literal
 
 from fastapi import Depends, FastAPI, Query, Request, Security
+from fastapi.concurrency import run_in_threadpool
 from fastapi.security import HTTPBearer
 from pydantic import BaseModel, ConfigDict, Field
 
 from ..apimodels import AppPlacement
+from ..appstore import recheck
 from ..appstore.compose import MAX_COMPOSE_BYTES
 from ..appstore.service import AppStore
 from ..auth import Principal
@@ -146,6 +151,8 @@ _BEARER = HTTPBearer(scheme_name="bearer", auto_error=False, description="A gate
 CUSTOM_READ = [Security(_BEARER, scopes=["actions:approve"])]
 CUSTOM_WRITE = [Security(_BEARER, scopes=["actions:approve"])]
 
+log = logging.getLogger("onemind.appstore.recheck")
+
 # Route order in the app and in /openapi.json (routers/__init__.py).
 ORDER = 130
 
@@ -159,7 +166,32 @@ def register(app: FastAPI, gw: Gateway) -> None:
     store = AppStore(gw)
     store.install()
     app.state.appstore = store
+    gw.appstore = store
     principal = gw.principal
+
+    # Market 3.0 task 8: the daily and weekly re-check. It sleeps first, so a gateway start never scans;
+    # which job is due is kept in the database (appstore_recheck_runs), not in this loop.
+    recheck_task: asyncio.Task | None = None
+
+    async def recheck_loop() -> None:
+        while True:
+            await asyncio.sleep(recheck.POLL_S)
+            try:
+                await run_in_threadpool(store.recheck.run_due, gw.clock())
+            except Exception:
+                log.exception("the app re-check failed")
+
+    @gw.on_startup
+    async def start_recheck() -> None:
+        nonlocal recheck_task
+        recheck_task = asyncio.create_task(recheck_loop(), name="app-recheck")
+
+    @gw.on_shutdown
+    async def stop_recheck() -> None:
+        if recheck_task is not None:
+            recheck_task.cancel()
+            with suppress(asyncio.CancelledError):
+                await recheck_task
 
     @app.get("/v1/apps/{app_id}/settings", operation_id="apps.settings", tags=["apps"], responses=error_responses(401, 404, 409))
     def app_settings(app_id: str, request: Request, p: Principal = Depends(principal)):
