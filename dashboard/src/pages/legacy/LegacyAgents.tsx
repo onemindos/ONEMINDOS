@@ -28,6 +28,9 @@ const WRITE_SCOPES = [
 const SCOPE_LABELS = new Map<string, string>([...READ_SCOPES, ...WRITE_SCOPES]);
 const labelFor = (id: string) => id.replace(/^agent:/, '');
 const keyPath = (id: string) => `/v1/agents/${encodeURIComponent(id)}/nats-key`;
+// MH-3: a key bound to harness subjects; the broker lets it use nothing else on the agent bus.
+const subjectText = ({ harness, owner, instance }: NonNullable<Agent['binding']>) =>
+  `Bus subjects agents.*.${harness}.${owner}.${instance}${instance === '*' ? ' (every session)' : ''}`;
 
 export function LegacyAgents() {
   const { role } = useShell();
@@ -102,6 +105,7 @@ function OwnerAgents({ token }: { token: string }) {
           return <Card key={id} level={3} as="article" title={labelFor(id)}
             variant={connection !== 'live' ? 'stale' : 'default'}
             aside={<StatusPill tone={status === 'Joined' && connection === 'live' ? 'ok' : status === 'Revoked' ? 'neutral' : 'warn'} label={status} />}>
+            {agent?.binding && <p className="om-hint">{subjectText(agent.binding)}</p>}
             {agent && <p className="om-hint">Last signal <time dateTime={agent.last_seen}>{new Date(agent.last_seen).toLocaleString()}</time></p>}
             {agent?.state === 'joined' && !revoked && <p>{agent.scopes.map((item) => SCOPE_LABELS.get(item) ?? item).join(', ')}. Apps {scopeText(agent.apps)}. Places {scopeText(agent.places)}.</p>}
             {stop && !brokerStopped && !revoked && <p role="status">The gateway is paused for this agent. The broker cutoff is unconfirmed.</p>}
@@ -171,6 +175,7 @@ function ScopeReview({ agent, client, onClose }: { agent: Agent; client: OneMind
   return <Dialog open onClose={onClose} title={`Access for ${labelFor(agent.id)}`}>
     {filed ? <p role="status">Request filed. <Link to={href.approval(filed.id)} onClick={onClose}>Review in Approvals</Link></p>
       : <form className="dash-form" onSubmit={submit}>
+        {agent.binding && <p>{subjectText(agent.binding)}. This approval covers only this key on these subjects.</p>}
         <fieldset className="dash-form"><legend>Read</legend>{choices(READ_SCOPES)}</fieldset>
         <fieldset className="dash-form"><legend>Request changes</legend>{choices(WRITE_SCOPES)}</fieldset>
         <p className="om-hint">Blank lists grant access to no apps or places. Physical actions still require a person’s approval.</p>

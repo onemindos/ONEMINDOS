@@ -1243,6 +1243,17 @@
             ],
             "title": "Added At"
           },
+          "binding": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AgentSubjectBinding"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "MH-3: the subjects the key is bound to; null: agents.*.<name>.*.* (before MH-3)"
+          },
           "disconnect_confirmed": {
             "anyOf": [
               {
@@ -1327,6 +1338,17 @@
             ],
             "title": "Apps"
           },
+          "binding": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AgentSubjectBinding"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "the subjects the registered key is bound to; null: agents.*.<id>.*.* (before MH-3)"
+          },
           "credential_issued": {
             "title": "Credential Issued",
             "type": "boolean"
@@ -1403,6 +1425,37 @@
           "credential_issued"
         ],
         "title": "AgentObservation",
+        "type": "object"
+      },
+      "AgentSubjectBinding": {
+        "additionalProperties": false,
+        "description": "MH-3: the Synadia Agent Protocol subjects `agents.<verb>.<harness>.<owner>.<instance>` a key is bound to.",
+        "properties": {
+          "harness": {
+            "description": "the harness token, for example cc, codex or hermes",
+            "pattern": "^[a-z0-9][a-z0-9_-]{0,62}$",
+            "title": "Harness",
+            "type": "string"
+          },
+          "instance": {
+            "description": "the instance name, or * for every session of a multi-session harness",
+            "pattern": "^(\\*|[A-Za-z0-9_-]{1,64})$",
+            "title": "Instance",
+            "type": "string"
+          },
+          "owner": {
+            "description": "the owner label in the agent's subjects",
+            "pattern": "^[A-Za-z0-9_-]{1,64}$",
+            "title": "Owner",
+            "type": "string"
+          }
+        },
+        "required": [
+          "harness",
+          "owner",
+          "instance"
+        ],
+        "title": "AgentSubjectBinding",
         "type": "object"
       },
       "AgentView": {
@@ -14110,6 +14163,17 @@
       "NatsKeyBody": {
         "additionalProperties": false,
         "properties": {
+          "binding": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AgentSubjectBinding"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "MH-3: bind the key to agents.<verb>.<harness>.<owner>.<instance> (what a stock Synadia plugin uses); leave it out to keep agents.*.<name>.*.*"
+          },
           "nkey": {
             "description": "the agent's NATS user public key (U...); the seed stays with the agent",
             "title": "Nkey",

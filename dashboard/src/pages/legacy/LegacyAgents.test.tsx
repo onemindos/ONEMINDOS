@@ -18,8 +18,8 @@ const response = (body: unknown) => new Response(JSON.stringify(body), {
   headers: { 'content-type': 'application/json', date: 'Mon, 30 Nov 2026 12:00:00 GMT' },
 });
 
-function gateway(joined = false) {
-  let agents = [{ ...agent, state: joined ? 'joined' : agent.state }];
+function gateway(joined = false, extra: Record<string, unknown> = {}) {
+  let agents = [{ ...agent, state: joined ? 'joined' : agent.state, ...extra }];
   let stop: Record<string, unknown> | undefined;
   let attempts = 0;
   const fetch = vi.fn(async (url: string, init?: RequestInit) => {
@@ -71,6 +71,23 @@ it('files the selected scopes and limits for owner approval', async () => {
     type: 'agent.join', params: { agent_id: agent.id, registration: agent.registration,
       scopes: ['actions:request:app.start', 'instance:read', 'nodes:read'], apps: ['ntfy'], places: [] },
   });
+});
+
+it('shows the bus subjects a bound key asks to join on', async () => {
+  gateway(false, { binding: { harness: 'hermes', owner: 'zeus', instance: '*' } });
+  const user = mount();
+  const text = 'Bus subjects agents.*.hermes.zeus.* (every session)';
+  expect(await screen.findByText(text)).toBeInTheDocument();
+  await user.click(screen.getByRole('button', { name: 'Review access for hermes-agent' }));
+  const dialog = within(screen.getByRole('dialog', { name: 'Access for hermes-agent' }));
+  expect(dialog.getByText(`${text}. This approval covers only this key on these subjects.`)).toBeInTheDocument();
+});
+
+it('shows no bus subjects for a key registered before MH-3', async () => {
+  gateway();
+  mount();
+  expect(await screen.findByRole('button', { name: 'Review access for hermes-agent' })).toBeInTheDocument();
+  expect(screen.queryByText(/^Bus subjects/)).not.toBeInTheDocument();
 });
 
 it('pauses just one agent and keeps a scoped Resume after its heartbeat disappears', async () => {

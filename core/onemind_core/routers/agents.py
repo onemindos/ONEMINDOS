@@ -16,7 +16,8 @@ from fastapi import Depends, FastAPI, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from ..agent_access import JoinedAgent
-from ..agent_discovery import JOIN_ACTION, AgentDiscovery, AgentDiscoveryView, AgentJoinRow, Connection
+from ..agent_discovery import (JOIN_ACTION, AgentDiscovery, AgentDiscoveryView, AgentJoinRow, AgentSubjectBinding,
+                               Connection)
 from ..agent_principals import MAX_BUDGET_PER_DAY, AgentPrincipals
 from ..agent_rpc import AgentRpc
 from ..agents_nats import AgentNatsKeys
@@ -29,6 +30,7 @@ from ..identity import ctx_of
 from ..identity.scopes import register_route_scope
 from ..identity.settings import IdentitySettings
 from ..jsonbody import JsonBody
+from ..natsconf import AgentBinding
 from ..taint_store import INPUT_KINDS, MAX_ACCEPT, NAME_RE, AgentInputs, TaintStore
 
 # Route order in the app and in /openapi.json (routers/__init__.py).
@@ -96,6 +98,8 @@ class AgentNatsKey(BaseModel):
     nkey: str | None = None
     added_at: str | None = None
     inbox_prefix: str
+    binding: AgentSubjectBinding | None = Field(
+        default=None, description="MH-3: the subjects the key is bound to; null: agents.*.<name>.*.* (before MH-3)")
     subjects: list[str] = Field(description="what the agent may publish and subscribe on, besides replies")
     request_subject: str | None = None
     tools: list[str] = Field(description="Tools are checked through the approved gateway grant")
@@ -105,6 +109,9 @@ class AgentNatsKey(BaseModel):
 class NatsKeyBody(JsonBody):
     model_config = ConfigDict(extra="forbid")
     nkey: str = Field(description="the agent's NATS user public key (U...); the seed stays with the agent")
+    binding: AgentSubjectBinding | None = Field(
+        default=None, description="MH-3: bind the key to agents.<verb>.<harness>.<owner>.<instance> (what a stock "
+        "Synadia plugin uses); leave it out to keep agents.*.<name>.*.*")
 
 
 class AgentInputsView(BaseModel):
@@ -264,7 +271,11 @@ def register(app: FastAPI, gw: Gateway) -> None:
     def set_nats_key(name: str, body: NatsKeyBody, p: Principal = Depends(principal)):
         if name == "agent:legacy" and p.is_owner:
             raise ApiError(422, "conflict", "Legacy's name belongs to the hub runtime")
-        return keys.set(p, name, body.nkey)
+        try:  # the owner check in keys.set comes first: a non-owner learns nothing about the binding
+            binding = AgentBinding(**body.binding.model_dump()) if body.binding is not None and p.is_owner else None
+        except ValueError as exc:
+            raise ApiError(422, "conflict", str(exc)) from None
+        return keys.set(p, name, body.nkey, binding)
 
     @app.delete("/v1/agents/{name}/nats-key", operation_id="agents.nats_key.delete", tags=TAGS,
                 responses={200: {"model": AgentNatsKey}, **error_responses(401, 403, 422, 503)})
