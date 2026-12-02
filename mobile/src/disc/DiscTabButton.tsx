@@ -4,33 +4,30 @@
 // while Stopped or Not reachable, opens that state's sheet. No gesture here can approve, stop or resume.
 import type { BottomTabBarButtonProps } from '@react-navigation/bottom-tabs';
 import { useState } from 'react';
-import type { GestureResponderEvent } from 'react-native';
+import { OneMindSheet, type SheetProps } from '../sheet/OneMindSheet';
 import { Disc } from './Disc';
 import { DiscStateSheet } from './DiscStateSheet';
 import { discAction } from './discState';
 import { setDiscBus, useDiscBus } from './discBus';
 import { useDisc } from './useDisc';
 
-export interface DiscTabButtonProps extends Pick<BottomTabBarButtonProps, 'onPress'> {
-  /** Open the OneMind sheet. Without a host, the press falls through to the tab's own press (the Ask tab). */
-  onOpenSheet?: () => void;
-  onCloseSheet?: () => void;
+export interface DiscTabButtonProps extends Pick<BottomTabBarButtonProps, 'onPress'>, SheetProps {
   /** Push-to-talk (the talk view, #1524). Absent: a hold does nothing in the other states. */
   onTalk?: () => void;
   haptics?: boolean;
   animated?: boolean;
 }
 
-export function DiscTabButton({ onPress, onOpenSheet, onCloseSheet, onTalk, haptics, animated }: DiscTabButtonProps) {
+export function DiscTabButton({ onTalk, haptics, animated, ...sheet }: DiscTabButtonProps) {
   const disc = useDisc();
   const bus = useDiscBus();
   const [stateSheet, setStateSheet] = useState(false);
-  const act = (gesture: 'tap' | 'hold', e: GestureResponderEvent) => {
+  const act = (gesture: 'tap' | 'hold') => {
     const a = discAction(gesture, disc.state, bus.sheetOpen, bus.speaking);
     if (a === 'silence') setDiscBus({ speaking: false }); // the audio only, never a Stop
     else if (a === 'state-sheet') setStateSheet(true);
-    else if (a === 'close-sheet') onCloseSheet?.();
-    else if (a === 'open-sheet') (onOpenSheet ? onOpenSheet() : onPress?.(e as never));
+    else if (a === 'close-sheet') setDiscBus({ sheetOpen: false });
+    else if (a === 'open-sheet') setDiscBus({ sheetOpen: true });
     else if (a === 'talk') onTalk?.();
   };
   return (
@@ -44,9 +41,10 @@ export function DiscTabButton({ onPress, onOpenSheet, onCloseSheet, onTalk, hapt
         haptics={haptics}
         animated={animated}
         selected={bus.sheetOpen}
-        onPress={(e) => act('tap', e)}
-        onLongPress={(e) => act('hold', e)}
+        onPress={() => act('tap')}
+        onLongPress={() => act('hold')}
       />
+      <OneMindSheet {...sheet} />
       <DiscStateSheet disc={disc} open={stateSheet} onClose={() => setStateSheet(false)} />
     </>
   );

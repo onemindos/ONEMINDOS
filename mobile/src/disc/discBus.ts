@@ -15,9 +15,11 @@ export interface DiscBusState {
   movingKind: string | undefined;
   /** The OneMind sheet is open (tapping the disc again closes it). */
   sheetOpen: boolean;
+  /** Words typed in the sheet's Ask box that became "Ask Legacy": the Ask tab (#1524) starts its question from them. */
+  askDraft: string | undefined;
 }
 
-const initial: DiscBusState = { listening: false, answering: false, speaking: false, movingIn: undefined, movingKind: undefined, sheetOpen: false };
+const initial: DiscBusState = { listening: false, answering: false, speaking: false, movingIn: undefined, movingKind: undefined, sheetOpen: false, askDraft: undefined };
 let state = initial;
 const listeners = new Set<() => void>();
 
