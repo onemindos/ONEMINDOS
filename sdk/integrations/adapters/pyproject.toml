@@ -11,6 +11,8 @@ test = ["pytest>=8,<10", "onemind-integration-conformance"]
 
 [project.scripts]
 onemind-adapter-mavlink = "onemind_adapters.mavlink:main"
+onemind-adapter-camera = "onemind_adapters.camera:main"
+onemind-adapter-mapped = "onemind_adapters.mapped:main"
 
 [tool.uv.sources]
 onemind-integration-conformance = { path = "../conformance", editable = true }
