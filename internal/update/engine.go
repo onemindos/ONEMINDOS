@@ -135,6 +135,11 @@ func (e *Engine) RunTarget(ctx context.Context, version string) (*Result, error)
 }
 
 func (e *Engine) run(ctx context.Context, mode Mode, noReboot bool, version string) (*Result, error) {
+	if e.Cfg.Channel == ChannelDev {
+		if err := devUpdateAllowed(); err != nil {
+			return nil, err
+		}
+	}
 	unlock, err := lock(e.Cfg.StateDir)
 	if err != nil {
 		return nil, err

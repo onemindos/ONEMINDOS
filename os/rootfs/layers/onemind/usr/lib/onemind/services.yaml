@@ -109,6 +109,8 @@ services:
      description: "Prints the firewall rules so the Network screen can show them. It cannot change a rule."}
   - {unit: onemind-update-jobs.service, name: Fleet update jobs, docs: docs/leap/core/UPDATES.md, restartable: false, risk: high, depends_on: [onemind-health-gate.service],
      description: "Runs signed, owner-approved fleet update jobs through the local update engine."}
+  - {unit: onemind-update-dev.service, name: DEV lab OS updates, docs: docs/leap/core/UPDATES.md, restartable: false, risk: high,
+     depends_on: [onemind-health-gate.service], description: "Checks the dev channel and applies signed updates on an explicitly opted-in lab hub."}
   - {unit: onemind-update.service, name: OS updates, docs: docs/leap/core/UPDATES.md, restartable: true, risk: medium, depends_on: [],
      description: "Checks for signed OS updates, snapshots your data first and installs the new system next to the old one."}
   - {unit: onemind-rescue.service, name: Rescue console, docs: docs/security/rescue-terminal.md, restartable: false, risk: high, depends_on: [],

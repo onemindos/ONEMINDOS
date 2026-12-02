@@ -1,0 +1,50 @@
+# SPDX-License-Identifier: Apache-2.0
+# Opt-in on lab hub images only.
+[Unit]
+Description=OneMind DEV lab OS updates (TUF, RAUC and health gate)
+After=network-online.target rauc.service onemind-health-gate.service onemind-firstboot.service
+Wants=network-online.target
+ConditionPathExists=/usr/lib/onemind/dev-update
+ConditionPathExists=/data/onemind/dev-update/enabled
+ConditionPathExists=/data/onemind/dev-update/update.conf
+ConditionPathExists=/data/onemind/firstboot/state.json
+ConditionPathExists=/usr/lib/onemind/tuf/dev/root.json
+RequiresMountsFor=/data
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/onemindd update --config /data/onemind/dev-update/update.conf
+Restart=on-failure
+RestartSec=30s
+Environment=HOME=/data/onemind/update-home
+Environment=RESTIC_CACHE_DIR=/data/onemind/update-cache
+ExecStartPre=/bin/mkdir -p /data/onemind/update-home /data/onemind/update-cache
+User=root
+NoNewPrivileges=yes
+CapabilityBoundingSet=CAP_DAC_READ_SEARCH
+AmbientCapabilities=
+ProtectSystem=strict
+ReadWritePaths=/data
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+UMask=0077
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+RestrictNamespaces=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged
+SystemCallErrorNumber=EPERM
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+
+[Install]
+WantedBy=multi-user.target

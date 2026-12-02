@@ -94,3 +94,4 @@ a2f9d447698a68e3a56f8b528c19f201040743fbcda707c117720ec5968b3e09  CRITERIA-RECOV
 98d56a41ee8a8e2659c4cf5cca912aec0191a6867a933c60780ebc9601c11e81  CRITERIA-FIRSTBOOT.md  2026-12-01T16:25:01Z  (Lane B6: register Debian chrony, DNS, mail and LAN-only NTP before implementation)
 f5cf0e3039d5daf959f250fb9175b5f6fc2c45053b8f42d16ab9b510fa45d748  CRITERIA-FIREWALL.md  2026-12-01T16:25:01Z  (Lane B6: register Debian chrony, DNS, mail and LAN-only NTP before implementation)
 5efcb3145aac48a817afe48676421ca269ea127120a89f2dc63b783158dad2d2  CRITERIA-FIRSTBOOT.md  2026-12-02T08:09:43Z  (train lanes-be integration: PR 1390's Lane B6 Debian clock, DNS and mail section appended as section 31 after F35's section 30; no criterion changed)
+f33be28c0158121b7a80ee3bbc2e5348597152c7f0b634f47e7e6a0cf8038cf0  CRITERIA-UPDATE-SIGNED.md  2026-12-01T16:46:06Z  (Lane B13: register the lab-only dev signed A/B and health rollback checks before implementation)
