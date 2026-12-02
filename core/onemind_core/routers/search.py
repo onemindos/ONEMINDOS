@@ -81,6 +81,8 @@ def register(app: FastAPI, gw: Gateway) -> None:
     builtins = app.state.builtin_apps
     extra = tuple(RecordProvider(entry, builtins.records) for entry in builtins.registry.values()
                   if entry.state == "records")
+    for provider in extra:
+        provider.watch(gw.events)  # an edit marks its record dirty; the timed walk fixes any dropped event
     svc = SearchService(index, app.state.builtins, app, extra)
     app.state.search = svc
     gw.on_shutdown(index.close)
