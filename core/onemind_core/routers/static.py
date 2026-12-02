@@ -12,7 +12,7 @@ from starlette.exceptions import HTTPException
 from ..browsers import browser_spec
 from ..context import Gateway
 from ..errors import ApiError, allowed_methods
-from ..guard import csp_with_frames
+from ..guard import CSP, csp_with_frames
 from ..netconf import NetSettings
 
 # Paths the SPA fallback never answers: the API tree (whole segment) and the open meta routes.
@@ -41,6 +41,11 @@ def register(app: FastAPI, gw: Gateway) -> None:
             headers["Content-Security-Policy"] = csp_with_frames(tuple(f"{scheme}://*.{d}" for d in net.box_domains()))
         if full_path == "apps/calls/live":
             headers["Permissions-Policy"] = "camera=(self), microphone=(self), geolocation=(), payment=(), usb=()"
+        if full_path == "apps/recorder/capture":
+            headers["Permissions-Policy"] = "camera=(), microphone=(self), geolocation=(), payment=(), usb=()"
+        if full_path in {"apps/recorder/capture", "apps/recorder/playback"}:
+            csp = headers.get("Content-Security-Policy", CSP)
+            headers["Content-Security-Policy"] = csp + "; media-src 'self' blob:"
         return headers
 
     @app.get("/{full_path:path}", include_in_schema=False)

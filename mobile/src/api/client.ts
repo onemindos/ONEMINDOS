@@ -206,6 +206,9 @@ function readUploadOffset(res: Response): number {
 /** A file-backed PATCH handed to the OS, with the same origin check and token renewal as fetch. */
 export type TusTransport = (url: string, headers: Record<string, string>, bytes: Uint8Array) => Promise<Response>;
 
+export type RecorderStatus = operations['recorder.status']['responses'][200]['content']['application/json'];
+export type SaveRecording = operations['recorder.save']['requestBody']['content']['application/json'];
+export type SavedRecording = operations['recorder.save']['responses'][200]['content']['application/json'];
 export type MessagesChat = operations['messages.chat.get']['responses'][200]['content']['application/json'];
 export type MessagesCommand = operations['messages.chat.submit']['requestBody']['content']['application/json'];
 export type MessagesReceipt = operations['messages.chat.submit']['responses'][200]['content']['application/json'];
@@ -228,6 +231,8 @@ export interface OneMindApi {
   builtinRecord?(appId: string, recordId: string): Promise<BuiltinRecord>;
   messagesChat?(room?: string, before?: string): Promise<MessagesChat>;
   submitMessagesChat?(body: MessagesCommand, key: string): Promise<MessagesReceipt>;
+  recorderStatus?(): Promise<RecorderStatus>;
+  saveRecording?(body: SaveRecording, key: string): Promise<SavedRecording>;
   createAction(req: ActionRequest): Promise<Action>;
   actions(): Promise<Action[]>;
   action(id: string): Promise<Action>;
@@ -539,7 +544,7 @@ export class HttpApi implements OneMindApi {
     path: string,
     body?: unknown,
     shape: Shape = 'object',
-    opts: { auth?: boolean; headers?: Record<string, string>; retried?: boolean; steppedUp?: boolean; onHeaders?: (h: Headers) => void } = {},
+    opts: { auth?: boolean; timeoutMs?: number; headers?: Record<string, string>; retried?: boolean; steppedUp?: boolean; onHeaders?: (h: Headers) => void } = {},
   ): Promise<T> {
     const bearer = opts.auth === false ? undefined : this.tokens.current();
     const id = String(++this.seq);
@@ -547,7 +552,7 @@ export class HttpApi implements OneMindApi {
     this.exchanges.set(id, ex);
     let failure: unknown;
     try {
-      const sdkReq = { method, path, body, retry: false, headers: { ...opts.headers, [CALL_HEADER]: id } } as SdkRequest;
+      const sdkReq = { method, path, body, retry: false, timeoutMs: opts.timeoutMs, headers: { ...opts.headers, [CALL_HEADER]: id } } as SdkRequest;
       await this.sdk.call<unknown>(sdkReq);
     } catch (e) {
       // The SDK throws for every non-2xx answer and for a 2xx without JSON; the phone decides from the answer itself.
@@ -557,7 +562,7 @@ export class HttpApi implements OneMindApi {
     }
     const res = ex.res;
     if (!res) {
-      if (failure instanceof NetworkError && failure.timedOut) throw new ApiError(0, 'network', `The hub did not answer within ${this.timeoutMs / 1000} s`);
+      if (failure instanceof NetworkError && failure.timedOut) throw new ApiError(0, 'network', `The hub did not answer within ${(opts.timeoutMs ?? this.timeoutMs) / 1000} s`);
       const cause = ex.thrown ?? failure;
       throw new ApiError(0, 'network', cause instanceof Error ? cause.message : 'Network error');
     }
@@ -641,6 +646,12 @@ export class HttpApi implements OneMindApi {
   }
   submitMessagesChat(body: MessagesCommand, key: string) {
     return this.req<MessagesReceipt>('POST', '/v1/messages/chat', body, 'object', { headers: { 'Idempotency-Key': key } });
+  }
+  recorderStatus() {
+    return this.req<RecorderStatus>('GET', '/v1/recorder');
+  }
+  saveRecording(body: SaveRecording, key: string) {
+    return this.req<SavedRecording>('POST', '/v1/recorder', body, 'object', { timeoutMs: 110000, headers: { 'Idempotency-Key': key } });
   }
   createAction(req: ActionRequest) {
     return this.req<Action>('POST', '/v1/actions', req);

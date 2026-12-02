@@ -17,6 +17,8 @@ from .records import managed_records
 
 MESSAGES_STATUS = "get_messages_status"
 
+RECORDER_STATUS = "get_recorder_status"
+
 current_request: ContextVar[Request | None] = ContextVar("builtin_app_mcp_request", default=None)
 
 
@@ -33,12 +35,14 @@ class RecordTools:
         if messages := service.registry.get("messages"):
             if MESSAGES_STATUS in messages.mcp_tools:
                 self.names[MESSAGES_STATUS] = (messages, "status")
+        if (recorder := service.registry.get("recorder")) and RECORDER_STATUS in recorder.mcp_tools:
+            self.names[RECORDER_STATUS] = (recorder, "transcription_status")
 
     def _allowed(self, p, entry, verb):
         if verb == "request" and managed_records(entry):
             return False
         request = current_request.get()
-        if verb == "status":
+        if verb in ("status", "transcription_status"):
             return (request is not None and READ_SCOPE in (p.scopes or ())
                     and entry.id not in self.service.gw.disabled_apps()
                     and request.app.state.family.app_filter(request, p, entry.id))
@@ -52,6 +56,12 @@ class RecordTools:
             if verb == "status":
                 yield {"name": name, "title": "Messages setup status",
                        "description": "Read whether the hub is configured for local Messages.",
+                       "inputSchema": obj({}),
+                       "annotations": {"readOnlyHint": True, "destructiveHint": False, "openWorldHint": False}}
+                continue
+            if verb == "transcription_status":
+                yield {"name": name, "title": "Recorder setup status",
+                       "description": "Read whether the hub is configured for local transcription.",
                        "inputSchema": obj({}),
                        "annotations": {"readOnlyHint": True, "destructiveHint": False, "openWorldHint": False}}
                 continue
@@ -80,6 +90,11 @@ class RecordTools:
                 raise RpcError(INVALID_PARAMS, "Messages setup status takes no arguments")
             settings = current_request.get().app.state.messages_matrix.settings
             return result({"state": "configured" if settings.origin else "not_set_up"})
+        if verb == "transcription_status":
+            if args:
+                raise RpcError(INVALID_PARAMS, "Recorder status takes no arguments")
+            transcriber = current_request.get().app.state.recorder_transcriber
+            return result({"transcription_configured": transcriber.origin is not None})
         records = self.service.records
         try:
             if verb == "request":

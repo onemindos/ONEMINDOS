@@ -179,6 +179,19 @@
       "planned": true
     },
     {
+      "id": "nginx-recorder-proxy",
+      "upstream": "https://github.com/nginx/docker-nginx",
+      "spdx": "BSD-2-Clause",
+      "licence_url": "https://github.com/nginx/nginx/blob/release-1.30.8/LICENSE",
+      "pinned": {"source": "deploy/recorder/compose.yaml", "selector": "docker.io/library/nginx@"},
+      "runs_as": "container",
+      "modified": false,
+      "used_by": ["recorder"],
+      "adapter": "Loopback HTTP ingress for the offline Whisper worker",
+      "swap_plan": "Keep the same bounded multipart inference endpoint and replace the proxy without changing gateway settings.",
+      "images": ["docker.io/library/nginx"]
+    },
+    {
       "id": "nodejs",
       "upstream": "https://github.com/nodejs/node",
       "spdx": "MIT",
@@ -326,13 +339,13 @@
       "upstream": "https://github.com/ggml-org/whisper.cpp",
       "spdx": "MIT",
       "licence_url": "https://github.com/ggml-org/whisper.cpp/blob/HEAD/LICENSE",
-      "pinned": null,
+      "pinned": {"source": "deploy/recorder/compose.yaml", "selector": "ghcr.io/ggml-org/whisper.cpp@"},
       "runs_as": "container",
       "modified": false,
       "used_by": ["recorder"],
-      "adapter": "Planned local transcription adapter",
+      "adapter": "Local multipart speech-to-text adapter",
       "swap_plan": "Retain ordinary recordings and text transcripts so a replacement transcriber can replay audio.",
-      "planned": true
+      "images": ["ghcr.io/ggml-org/whisper.cpp"]
     }
   ]
 }

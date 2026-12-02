@@ -9,6 +9,7 @@ import { ApiError } from '../api/types';
 import { MailProposal } from '../apps/mail/presentation';
 import { BuiltinRecordProposal } from '../apps/BuiltinRecordProposal';
 import { MessagesProposal } from '../apps/messages/MessagesProposal';
+import { RecorderProposal } from '../apps/recorder/RecorderProposal';
 import type { UserCreated } from '../api/wiring';
 import { principalNamer, toActionPlan, toActionSummary } from '../data/adapters';
 import { errorText, subjectOf, useHub } from '../data/hub';
@@ -212,6 +213,7 @@ export function Approvals() {
           return <BuiltinRecordProposal key={a.id} app={a.params.app_id} actionId={a.id} />;
         }
         if (a.type === 'messages.chat_submit') return <MessagesProposal key={a.id} actionId={a.id} />;
+        if (a.type === 'recorder.save_note') return <RecorderProposal key={a.id} actionId={a.id} />;
       }}
       approveHint={passkey && me.data?.setup_pending === undefined ? APPROVE_HINT : `Approval applies to the plan shown here. Some actions ask you to verify your identity before the box applies the change.${passkey ? '' : ' Add a passkey in Account and security to have every approval signed.'}`}
       calls={['GET /v1/actions', 'POST /v1/actions/{id}/approve-options', 'POST /v1/actions/{id}/approve', 'POST /v1/actions/{id}/deny']}

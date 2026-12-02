@@ -116,6 +116,9 @@ HUMAN_ONLY: dict[str, str] = {
     "GET /v1/messages/chat/requests/{action_id}": OVERSIGHT,
     "POST /v1/calls": PERSON,  # Invitation and media consent are bound to the participant's live session.
     "POST /v1/nearby-share": PERSON,  # A signed-in recipient chooses whether a copy enters Files.
+    "GET /v1/recorder": PERSON,
+    "POST /v1/recorder": WRITE,
+    "GET /v1/recorder/requests/{action_id}": OVERSIGHT,
     "GET /v1/builtin-apps/{app_id}/records/{record_id}/history": PERSON,
     "GET /v1/builtin-apps/{app_id}/record-requests/{action_id}": OVERSIGHT,
     "POST /v1/builtin-apps/{app_id}/records": WRITE,

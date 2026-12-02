@@ -1,0 +1,50 @@
+# SPDX-License-Identifier: Apache-2.0
+# Optional Recorder worker for a Linux developer hub.
+services:
+  whisper:
+    image: ghcr.io/ggml-org/whisper.cpp@sha256:4676ee038cac92b012890a0e01571c0e31b134307e398faf639340853e5aef98
+    platform: linux/amd64
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        printf '%s  %s\n' '60ed5bc3dd14eea856493d334349b405782ddcaf0028d4b5df4088345fba2efe' /model/ggml-base.bin | sha256sum -c -
+        exec whisper-server --model /model/ggml-base.bin --language auto --threads 4 --convert --host 0.0.0.0 --port 8080
+    working_dir: /tmp
+    user: "65534:65534"
+    read_only: true
+    cap_drop: ["ALL"]
+    security_opt: ["no-new-privileges:true"]
+    pids_limit: 96
+    mem_limit: 2g
+    tmpfs: ["/tmp:rw,noexec,nosuid,nodev,size=256m,mode=1777"]
+    networks: [local]
+    volumes:
+      - type: bind
+        source: "${ONEMIND_WHISPER_MODEL:?Set ONEMIND_WHISPER_MODEL to the verified ggml-base.bin path}"
+        target: /model/ggml-base.bin
+        read_only: true
+        bind: {create_host_path: false}
+  proxy:
+    # Docker Official Image nginx 1.30.8-alpine.
+    image: docker.io/library/nginx@sha256:8eb04fe3b385090e9aa02961f77398ad09b6bf33ab07f6669a5bb7acce22c0d3
+    entrypoint: ["nginx", "-g", "daemon off;", "-c", "/etc/nginx/recorder.conf"]
+    user: "101:101"
+    read_only: true
+    cap_drop: ["ALL"]
+    security_opt: ["no-new-privileges:true"]
+    pids_limit: 16
+    mem_limit: 64m
+    tmpfs: ["/tmp:rw,noexec,nosuid,nodev,size=8m,mode=1777"]
+    ports:
+      - "127.0.0.1:8094:8080"
+    networks: [gateway, local]
+    depends_on: [whisper]
+    volumes:
+      - type: bind
+        source: ./nginx.conf
+        target: /etc/nginx/recorder.conf
+        read_only: true
+        bind: {create_host_path: false}
+networks:
+  gateway: {driver: bridge}
+  local: {internal: true}

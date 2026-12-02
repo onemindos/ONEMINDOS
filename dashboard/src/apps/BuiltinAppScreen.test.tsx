@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes } from 'react-router';
 import { ToastProvider } from '@onemind/ui';
@@ -24,6 +24,9 @@ const NO_ENGINE = {
 const MESSAGES = {
   id: 'messages', name: 'Messages', state: 'existing', route: '/apps/messages',
 } as BuiltinApp;
+const RECORDER = {
+  id: 'recorder', name: 'Recorder', state: 'existing', route: '/apps/recorder',
+} as BuiltinApp;
 const NOTE = {
   id: NOTE_ID, kind: 'note', title: 'Garden', body: '## Plan', place_id: 'garden', node_id: null, tags: ['spring'],
   shared_roles: [], shared_agents: [], author: 'owner', version: 1, deleted: false,
@@ -37,8 +40,8 @@ function json(body: unknown, status = 200, headers?: HeadersInit) {
 function mount(route: string, handle: (url: URL, init?: RequestInit) => Response) {
   window.sessionStorage.setItem('onemind.token', 'owner-demo');
   const fetch = vi.fn(async (input: string, init?: RequestInit) => {
-    const url = new URL(input);
-    if (url.pathname === '/v1/builtin-apps') return json([NOTES, NO_ENGINE, MAIL, MESSAGES]);
+    const url = new URL(input, window.location.origin);
+    if (url.pathname === '/v1/builtin-apps') return json([NOTES, NO_ENGINE, MAIL, MESSAGES, RECORDER]);
     if (url.pathname === '/v1/sites') return json([{ id: 'garden', name: 'Back garden' }]);
     return handle(url, init);
   });
@@ -155,4 +158,130 @@ it('opens local Messages from the built-in directory and shows the setup state',
   await userEvent.setup().click(await screen.findByRole('link', { name: 'Messages' }));
   expect(await screen.findByText('Messages is not set up on this box yet.')).toBeInTheDocument();
   expect(fetch.mock.calls.some(([url]) => new URL(url).pathname === '/v1/messages/chat')).toBe(true);
+});
+
+const capturePath = '/apps/recorder/capture';
+const playbackPath = '/apps/recorder/playback';
+const savedFile = 'recording-00000000-0000-0000-0000-000000000001.wav';
+
+function openedDocument(path: string) {
+  const current = Object.getOwnPropertyDescriptor(window.performance, 'getEntriesByType');
+  Object.defineProperty(window.performance, 'getEntriesByType', {
+    value: () => [{ name: new URL(path, window.location.href).href }], configurable: true,
+  });
+  return () => {
+    if (current) Object.defineProperty(window.performance, 'getEntriesByType', current);
+    else Reflect.deleteProperty(window.performance, 'getEntriesByType');
+  };
+}
+
+it('opens Recorder from the registry and makes capture a document navigation', async () => {
+  mount('/built-in', () => json({ transcription_configured: false }));
+  const user = userEvent.setup();
+  await user.click(await screen.findByRole('link', { name: 'Recorder' }));
+  const link = await screen.findByRole('link', { name: 'Open microphone capture' });
+  expect(link).toHaveAttribute('href', capturePath);
+  expect(link).toHaveAttribute('target', '_self'); // Shell leaves targeted links to the browser.
+  expect(screen.queryByRole('button', { name: 'Start recording' })).not.toBeInTheDocument();
+  const documentNavigation = vi.fn((event: MouseEvent) => {
+    expect(event.defaultPrevented).toBe(false);
+    event.preventDefault(); // Avoid an actual navigation in JSDOM.
+  });
+  document.addEventListener('click', documentNavigation, { once: true });
+  await user.click(link);
+  expect(documentNavigation).toHaveBeenCalledOnce();
+});
+
+it('keeps a client-side change to the capture URL behind the document link', async () => {
+  const restore = openedDocument('/apps/recorder');
+  try {
+    mount(capturePath, () => json({ transcription_configured: false }));
+    expect(await screen.findByRole('link', { name: 'Open microphone capture' })).toHaveAttribute('href', capturePath);
+    expect(screen.queryByRole('button', { name: 'Start recording' })).not.toBeInTheDocument();
+  } finally { restore(); }
+});
+
+it('opens the saved recording link from a Notes record as a full document', async () => {
+  mount(`/apps/notes/records/${NOTE_ID}`, () => json({ ...NOTE, tags: ['recording'],
+    body: `Saved without transcription.\n\n[Play recording](/apps/recorder?file=${savedFile})`,
+  }));
+  const link = await screen.findByRole('link', { name: 'Play recording' });
+  expect(link).toHaveAttribute('href', `${playbackPath}?file=${savedFile}`);
+  expect(link).toHaveAttribute('target', '_self');
+});
+
+it.each(['/apps/recorder', playbackPath])('preserves %s attachment links during a client-side transition', async (path) => {
+  const restore = openedDocument('/built-in');
+  try {
+    const fetch = mount(`${path}?file=${savedFile}`, () => json({ transcription_configured: false }));
+    const link = await screen.findByRole('link', { name: 'Open saved recording' });
+    expect(link).toHaveAttribute('href', `${playbackPath}?file=${savedFile}`);
+    expect(link).toHaveAttribute('target', '_self');
+    expect(screen.queryByRole('button', { name: 'Load recording' })).not.toBeInTheDocument();
+    expect(fetch.mock.calls.some(([url]) => new URL(url).pathname === '/v1/files/download')).toBe(false);
+  } finally { restore(); }
+});
+
+it('refuses invalid filenames on the playback route', async () => {
+  mount(`${playbackPath}?file=../private.txt`, () => json({ transcription_configured: false }));
+  expect(await screen.findByText('This recording link is missing or invalid.')).toBeInTheDocument();
+  expect(screen.queryByRole('link', { name: 'Open saved recording' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Start recording' })).not.toBeInTheDocument();
+});
+
+it('fetches and presents audio only after loading it in the playback document', async () => {
+  const restore = openedDocument(playbackPath);
+  const createObjectURL = vi.fn(() => 'blob:recording');
+  class FixtureURL extends URL {
+    static createObjectURL = createObjectURL;
+    static revokeObjectURL = vi.fn();
+  }
+  vi.stubGlobal('URL', FixtureURL);
+  try {
+    const fetch = mount(`${playbackPath}?file=${savedFile}`, (url) => url.pathname === '/v1/files/download'
+      ? new Response('audio test fixture', { headers: { 'Content-Type': 'audio/wav' } })
+      : json({ transcription_configured: false }));
+    const load = await screen.findByRole('button', { name: 'Load recording' });
+    expect(createObjectURL).not.toHaveBeenCalled();
+    await userEvent.setup().click(load);
+    expect(await screen.findByLabelText('Recorded audio')).toHaveAttribute('src', 'blob:recording');
+    const requested = fetch.mock.calls.map(([url]) => new URL(url, window.location.origin)).find(url => url.pathname === '/v1/files/download');
+    expect(requested?.searchParams.get('root')).toBe('home:owner');
+    expect(requested?.searchParams.get('path')).toBe(`/${savedFile}`);
+    expect(screen.queryByRole('button', { name: 'Start recording' })).not.toBeInTheDocument();
+  } finally {
+    cleanup(); // Recorder releases the preview before restoring the test URL methods.
+    restore();
+  }
+});
+
+it('starts the microphone only after a click in the capture document', async () => {
+  const restore = openedDocument(capturePath);
+  const stop = vi.fn();
+  const getUserMedia = vi.fn(async () => ({ getTracks: () => [{ stop }] }));
+  const navigatorDescriptor = Object.getOwnPropertyDescriptor(window.navigator, 'mediaDevices');
+  Object.defineProperty(window.navigator, 'mediaDevices', { value: { getUserMedia }, configurable: true });
+  class Microphone {
+    static isTypeSupported() { return true; }
+    state = 'inactive';
+    onstop?: () => void;
+    constructor(public stream: MediaStream) {}
+    start() { this.state = 'recording'; }
+    stop() { this.state = 'inactive'; this.onstop?.(); }
+  }
+  vi.stubGlobal('MediaRecorder', Microphone);
+  try {
+    const fetch = mount(capturePath, () => json({ transcription_configured: false }));
+    const user = userEvent.setup();
+    const start = await screen.findByRole('button', { name: 'Start recording' });
+    expect(getUserMedia).not.toHaveBeenCalled();
+    await user.click(start);
+    await user.click(await screen.findByRole('button', { name: 'Stop recording' }));
+    expect(stop).toHaveBeenCalled();
+    expect(fetch.mock.calls.some(([, options]) => options?.method === 'POST')).toBe(false);
+  } finally {
+    restore();
+    if (navigatorDescriptor) Object.defineProperty(window.navigator, 'mediaDevices', navigatorDescriptor);
+    else Reflect.deleteProperty(window.navigator, 'mediaDevices');
+  }
 });

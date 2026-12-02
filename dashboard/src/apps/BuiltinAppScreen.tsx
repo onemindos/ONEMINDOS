@@ -7,6 +7,7 @@ import { usePoll } from '../lib/hooks';
 import { Load, useBusy, useRun } from '../pages/parts';
 import { useSignedIn } from '../session';
 import { href } from '../shell/routes';
+import { recordingNoteAttachment } from './recorder/attachment';
 import {
   createRecord, deleteRecord, getRecord, listRecords, recordHistory, requestRecordChange, updateRecord, useBuiltinClient,
   type BuiltinApp, type BuiltinRecord, type RecordInput,
@@ -117,7 +118,10 @@ function RecordPage({ load, label, children, cursor, back, forward }: {
 }
 
 function PlainBody({ record }: { record: BuiltinRecord }) {
-  return <p style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{record.body}</p>;
+  const audio = record.kind === 'note' && record.tags?.includes('recording') ? recordingNoteAttachment(record.body) : undefined;
+  return <p style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
+    {audio ? <>{audio.text}<a href={audio.href} target="_self">Play recording</a></> : record.body}
+  </p>;
 }
 
 function RecordDetails({ app, client, id, presentation }: {
