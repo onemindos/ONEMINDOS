@@ -1,11 +1,13 @@
 # SPDX-License-Identifier: Apache-2.0
 import json
+from pathlib import Path
 from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 import yaml
 
 from conftest import OWNER, make_client
+from onemind_core.builtin_apps.notes.record import decode_revisions
 from onemind_core.routers import builtin_apps
 from test_identity import csrf, enrol, idc, setup_owner  # noqa: F401 (pytest fixture)
 
@@ -43,14 +45,22 @@ def mcp(client, credential, method, **params):
 def test_registry_records_and_search(client):
     assert client.get(BASE).status_code == 401
     apps = {x["id"]: x for x in client.get(BASE, headers=OWNER).json()}
-    assert len(apps) == 28
+    assert apps["find"]["roles"] == ["owner"]
+    assert len(apps) == 41
+    assert apps["calls"]["route"] == "/apps/calls"
+    assert apps["weather"]["roles"] == ["owner", "adult"]
+    assert apps["nearby"]["route"] == "/apps/nearby"
+    assert {"clock", "calculator"} <= apps.keys()
+    assert {"media", "news", "library"} <= apps.keys()
     assert apps["projects"]["route"] == "/work"
-    assert apps["cameras"]["state"] == "unavailable"
+    assert apps["cameras"]["state"] == "existing"
+    assert apps["cameras"]["route"] == "/cameras"
+    assert apps["cameras"]["roles"] == ["owner", "adult"]
     assert client.get(BASE + "/cameras/records", headers=OWNER).status_code == 409
     store = client.app.state.builtin_apps.records
     row = create(client)
-    saved = store.root / "notes" / f"{row['id']}.json"
-    assert json.loads(saved.read_text())[0] == row
+    saved = store.root / "notes" / f"{row['id']}.md"
+    assert decode_revisions(saved.read_text())[0].model_dump(mode="json") == row
     assert saved.stat().st_mode & 0o777 == 0o600
     headers = {**OWNER, "Idempotency-Key": "make-record"}
     assert client.post(NOTES, json=KIND, headers=headers).status_code == 200
@@ -234,3 +244,25 @@ def test_record_changes_reach_real_nats(settings, clock):
         (f"onemind.event.notes.{change}", {"record_id": row["id"], "version": version})
         for version, change in enumerate(("created", "updated", "deleted"), 1)
     ]
+
+
+def test_a_record_app_is_a_search_provider_only_once_it_holds_a_record(client):
+    def providers():
+        return client.get("/v1/search", params={"q": "bench"}, headers=OWNER).headers["OneMind-Search-Providers"].split(",")
+
+    assert not [name for name in providers() if name.startswith("builtin_")]
+    create(client)
+    assert [name for name in providers() if name.startswith("builtin_")] == ["builtin_notes"]
+
+
+def test_the_schema_loads_from_the_package_when_the_gateway_is_installed(tmp_path, monkeypatch):
+    """An installed gateway has no sdk/ folder beside it: the registry must load from the packaged copy."""
+    import onemind_core.builtin_apps as registry
+
+    packaged = registry.PACKAGED_SCHEMA
+    assert packaged.parent == Path(registry.__file__).resolve().parent  # inside the wheel's package
+    assert packaged.read_bytes() == registry.REPO_SCHEMA.read_bytes()   # sdk/schema stays the source of truth
+    monkeypatch.setattr(registry, "REPO_SCHEMA", tmp_path / "sdk" / "schema" / registry.SCHEMA)
+    assert registry.schema_path(None) == packaged
+    assert registry.schema_path(tmp_path) == packaged                  # a schema folder without this schema
+    assert "notes" in registry.load_registry(None)

@@ -92,4 +92,5 @@ def register(app: FastAPI, gw: Gateway) -> None:
         """Revoke a lost device from a signed-in session. Refuses the current device or the last sign-in
         method and requires stronger proof to remove the last proven keys. If the device is already
         gone, `removed` is false."""
-        return svc.remove(ctx_of(request), p, device_id)
+        find = getattr(app.state, "find", None)
+        return find.remove_device(request, p, device_id) if find else svc.remove(ctx_of(request), p, device_id)

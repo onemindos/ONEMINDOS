@@ -2,6 +2,7 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { OneMind, OneMindError, type operations } from '@onemind/sdk';
 import { Button, Card, PageHeader } from '@onemind/ui';
+import { Projects } from '../apps/projects/Projects';
 import { usePoll } from '../lib/hooks';
 import { uuidv4 } from '../lib/uuid';
 import { useSignedIn } from '../session';
@@ -111,12 +112,17 @@ function WorkList({ client }: { client: OneMind }) {
 }
 
 export function Work() {
-  const { token, person, mock } = useSignedIn();
+  const { token, person, principal, mock } = useSignedIn();
   const client = useMemo(() => new OneMind({ baseUrl: window.location.origin, token, retries: 1 }), [token]);
   return (
     <div className="dash-stack">
       <PageHeader title="Work" />
-      {mock ? <p>Connect to a hub to open Work.</p> : <WorkList key={person} client={client} />}
+      {mock ? <p>Connect to a hub to open Work.</p> : (
+        <div key={person} className="dash-stack">
+          <Projects client={client} personId={principal?.id} />
+          <WorkList client={client} />
+        </div>
+      )}
     </div>
   );
 }

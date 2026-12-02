@@ -42,14 +42,32 @@ func addBuiltinAppCommands(root *cobra.Command, a *App) {
 	for _, group := range root.Commands() {
 		groups[group.Name()] = group
 	}
-	for _, id := range []string{"notes", "projects", "calendar", "contacts", "photos", "wellness", "vault",
-		"feed", "health", "cameras", "tak", "studio", "legacy"} {
+	for _, id := range []string{"notes", "calendar", "contacts", "photos", "wellness",
+		"feed", "health", "cameras", "tak", "studio", "legacy", "clock"} {
 		group := groups[id]
 		if group == nil {
 			group = &cobra.Command{Use: id, Short: "Built-in app: " + id}
 			root.AddCommand(group)
 		}
+		if id == "feed" {
+			group.AddCommand(feedList(a))
+			continue
+		}
+		if id == "health" {
+			group.AddCommand(healthNodes(a))
+			continue
+		}
+		if id == "tak" {
+			group.AddCommand(takStatus(a))
+			continue
+		}
 		group.AddCommand(builtinRecordsCommand(a, id))
+		if id == "calendar" {
+			group.AddCommand(calendarAgenda(a))
+		}
+		if id == "notes" {
+			group.AddCommand(noteAttachmentsCommand(a))
+		}
 	}
 }
 
@@ -74,7 +92,7 @@ func builtinRecordsCommand(a *App, appID string) *cobra.Command {
 			argsCheck = cobra.MinimumNArgs(count)
 		}
 		var limit int
-		var cursor string
+		var cursor, place, tag string
 		cmd := &cobra.Command{
 			Use:   use + spec.args,
 			Short: spec.short,
@@ -94,7 +112,7 @@ func builtinRecordsCommand(a *App, appID string) *cobra.Command {
 				case "history":
 					path += "/" + pathID(args[0]) + "/history"
 				}
-				path += query("q", words, "limit", strconv.Itoa(limit), "cursor", cursor)
+				path += query("q", words, "limit", strconv.Itoa(limit), "cursor", cursor, "place_id", place, "tag", tag)
 				return a.getTable(path, "ID\tKIND\tTITLE\tVERSION\tUPDATED", func(r map[string]any) []string {
 					return []string{str(r["id"]), str(r["kind"]), str(r["title"]), jnum(r["version"]), str(r["updated_at"])}
 				})
@@ -103,6 +121,10 @@ func builtinRecordsCommand(a *App, appID string) *cobra.Command {
 		if spec.name != "get" {
 			cmd.Flags().IntVar(&limit, "limit", 50, "records per page; every page is fetched")
 			cmd.Flags().StringVar(&cursor, "cursor", "", "cursor of the first page to fetch")
+		}
+		if spec.name == "list" || spec.name == "search" {
+			cmd.Flags().StringVar(&place, "place", "", "filter by exact place ID")
+			cmd.Flags().StringVar(&tag, "tag", "", "filter by exact tag, ignoring case")
 		}
 		group.AddCommand(cmd)
 	}

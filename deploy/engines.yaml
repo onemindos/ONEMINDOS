@@ -34,6 +34,19 @@
       "planned": true
     },
     {
+      "id": "coturn",
+      "upstream": "https://github.com/coturn/coturn",
+      "spdx": "BSD-3-Clause",
+      "licence_url": "https://github.com/coturn/coturn/blob/4.6.1/LICENSE",
+      "pinned": null,
+      "runs_as": "debian-package",
+      "modified": false,
+      "used_by": ["calls"],
+      "adapter": "Local TURN relay with time-limited credentials. Appliance packaging is pending.",
+      "swap_plan": "Use a local TURN service that accepts coturn-compatible credentials and verify a relay-only call.",
+      "planned": true
+    },
+    {
       "id": "debian",
       "upstream": "https://www.debian.org",
       "spdx": "UNVERIFIED",
@@ -45,6 +58,18 @@
       "adapter": "Install bundle and Compose base image",
       "swap_plan": "Rebuild the bundle on a compatible Debian release after testing the install and rollback paths.",
       "images": ["docker.io/library/debian"]
+    },
+    {
+      "id": "excalidraw",
+      "upstream": "https://github.com/excalidraw/excalidraw",
+      "spdx": "MIT",
+      "licence_url": "https://github.com/excalidraw/excalidraw/blob/v0.18.1/LICENSE",
+      "pinned": {"source": "dashboard/package.json", "selector": "\"@excalidraw/excalidraw\": \"0.18.1\""},
+      "runs_as": "library-in-app",
+      "modified": false,
+      "used_by": ["boards"],
+      "adapter": "Locally hosted whiteboard canvas backed by versioned records",
+      "swap_plan": "Read the open Excalidraw JSON scenes with a compatible renderer."
     },
     {
       "id": "go",
@@ -140,6 +165,33 @@
       "also_runs_as": ["container"]
     },
     {
+      "id": "open-meteo",
+      "upstream": "https://github.com/open-meteo/open-meteo",
+      "spdx": "AGPL-3.0-or-later",
+      "licence_url": "https://github.com/open-meteo/open-meteo/blob/main/LICENSE",
+      "pinned": null,
+      "runs_as": "container",
+      "modified": false,
+      "protocol": "HTTPS Open-Meteo Forecast API",
+      "used_by": ["weather"],
+      "adapter": "Cached optional forecast through a separately operated local Open-Meteo instance",
+      "swap_plan": "Keep timestamped forecast JSON and change the provider adapter without changing sensor reads.",
+      "planned": true
+    },
+    {
+      "id": "nginx-recorder-proxy",
+      "upstream": "https://github.com/nginx/docker-nginx",
+      "spdx": "BSD-2-Clause",
+      "licence_url": "https://github.com/nginx/nginx/blob/release-1.30.8/LICENSE",
+      "pinned": {"source": "deploy/recorder/compose.yaml", "selector": "docker.io/library/nginx@"},
+      "runs_as": "container",
+      "modified": false,
+      "used_by": ["recorder"],
+      "adapter": "Loopback HTTP ingress for the offline Whisper worker",
+      "swap_plan": "Keep the same bounded multipart inference endpoint and replace the proxy without changing gateway settings.",
+      "images": ["docker.io/library/nginx"]
+    },
+    {
       "id": "nodejs",
       "upstream": "https://github.com/nodejs/node",
       "spdx": "MIT",
@@ -231,6 +283,20 @@
       "swap_plan": "Export schema and data through SQLite tools, then migrate the gateway storage adapter or the cluster datastore separately."
     },
     {
+      "id": "synapse",
+      "upstream": "https://github.com/element-hq/synapse",
+      "spdx": "AGPL-3.0-or-later",
+      "licence_url": "https://github.com/element-hq/synapse/blob/v1.166.0/LICENSE-AGPL-3.0",
+      "pinned": {"source": "deploy/messages/compose.yaml", "selector": "ghcr.io/element-hq/synapse:v1.166.0@"},
+      "runs_as": "container",
+      "modified": false,
+      "used_by": ["messages"],
+      "protocol": "Matrix Client-Server and Application Service APIs",
+      "adapter": "Local invite-only chat and appservice identities",
+      "swap_plan": "Keep the Matrix gateway adapter and verify private history export and import before changing homeservers.",
+      "images": ["ghcr.io/element-hq/synapse"]
+    },
+    {
       "id": "tailscale",
       "upstream": "https://github.com/tailscale/tailscale",
       "spdx": "BSD-3-Clause",
@@ -273,13 +339,13 @@
       "upstream": "https://github.com/ggml-org/whisper.cpp",
       "spdx": "MIT",
       "licence_url": "https://github.com/ggml-org/whisper.cpp/blob/HEAD/LICENSE",
-      "pinned": null,
+      "pinned": {"source": "deploy/recorder/compose.yaml", "selector": "ghcr.io/ggml-org/whisper.cpp@"},
       "runs_as": "container",
       "modified": false,
       "used_by": ["recorder"],
-      "adapter": "Planned local transcription adapter",
+      "adapter": "Local multipart speech-to-text adapter",
       "swap_plan": "Retain ordinary recordings and text transcripts so a replacement transcriber can replay audio.",
-      "planned": true
+      "images": ["ghcr.io/ggml-org/whisper.cpp"]
     }
   ]
 }

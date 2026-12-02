@@ -6,7 +6,10 @@ import { useState } from 'react';
 import { Link, useSearchParams } from 'react-router';
 import { ApprovalsBoard, Card, PageHeader, Button, Dialog, HoldToApprove, SecretsForm, actionTitle, sealValues, useToast, type ActionPlan, type ActionSummary, type AppSecrets, type SecretsSubmission, type SettingsLoadable, type VerificationLevel } from '@onemind/ui';
 import { ApiError } from '../api/types';
+import { MailProposal } from '../apps/mail/presentation';
 import { BuiltinRecordProposal } from '../apps/BuiltinRecordProposal';
+import { MessagesProposal } from '../apps/messages/MessagesProposal';
+import { RecorderProposal } from '../apps/recorder/RecorderProposal';
 import type { UserCreated } from '../api/wiring';
 import { principalNamer, toActionPlan, toActionSummary } from '../data/adapters';
 import { errorText, subjectOf, useHub } from '../data/hub';
@@ -203,9 +206,15 @@ export function Approvals() {
       actions={actions}
       plans={plans}
       planNote={planNote}
-      requestDetails={(a) => !mock && role === 'owner' && a.type === 'builtin_record.change' && typeof a.params.app_id === 'string'
-        ? <BuiltinRecordProposal key={a.id} app={a.params.app_id} actionId={a.id} />
-        : undefined}
+      requestDetails={(a) => {
+        if (mock || role !== 'owner') return undefined;
+        if (a.type === 'mail.setup' || a.type === 'mail.send' || a.type === 'mail.share') return <MailProposal key={a.id} actionId={a.id} />;
+        if (a.type === 'builtin_record.change' && typeof a.params.app_id === 'string') {
+          return <BuiltinRecordProposal key={a.id} app={a.params.app_id} actionId={a.id} />;
+        }
+        if (a.type === 'messages.chat_submit') return <MessagesProposal key={a.id} actionId={a.id} />;
+        if (a.type === 'recorder.save_note') return <RecorderProposal key={a.id} actionId={a.id} />;
+      }}
       approveHint={passkey && me.data?.setup_pending === undefined ? APPROVE_HINT : `Approval applies to the plan shown here. Some actions ask you to verify your identity before the box applies the change.${passkey ? '' : ' Add a passkey in Account and security to have every approval signed.'}`}
       calls={['GET /v1/actions', 'POST /v1/actions/{id}/approve-options', 'POST /v1/actions/{id}/approve', 'POST /v1/actions/{id}/deny']}
       decided={decided}

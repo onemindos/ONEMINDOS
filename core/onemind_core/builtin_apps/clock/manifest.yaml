@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+id: clock
+name: Clock
+icon: Clock
+color: '#3F687B'
+route: /apps/clock
+panels: [clock]
+cli_group: clock
+state: records
+kinds: [zone, timer, alarm]
+roles: [owner, adult, teen, child]

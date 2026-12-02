@@ -246,6 +246,7 @@ export interface MapInputs {
   machines: readonly MachineRecord[];
   assets: AssetValues;
   site?: GeoSite;
+  devices?: readonly components['schemas']['FindDevice'][];
 }
 
 /** Every item the Map knows about: the box and its nodes, the machines on them, and each asset with values. */
@@ -297,6 +298,17 @@ export function mapItems(i: MapInputs): MapItem[] {
     const base: MapItem = { key: k, kind: 'asset', layer: cls, id, name: id, state: 'unknown', simulated: false, age: null, fields: [], unplaced: NO_POSITION };
     items.push(withAsset(base, vals, i.now, at));
   }
+  for (const device of i.devices ?? []) {
+    const loc = device.location;
+    if (!loc) continue;
+    const age = ageOf(loc.recorded_at, i.now);
+    items.push({
+      key: `find:${device.id}`, kind: 'asset', layer: 'find', id: device.id, name: device.label,
+      state: freshness(age ?? Number.NaN, ASSET_LIMITS), age, simulated: false, value: 'last shared location',
+      fields: [{ field: 'source', value: 'Find', age }], link: '/apps/find',
+      ...placeOf({ position: { lat: loc.latitude, lon: loc.longitude } }, at),
+    });
+  }
   return items;
 }
 
@@ -314,7 +326,7 @@ export const VALUE_RE = /\d|%|°|km\/h|\b(locked|unlocked|open|closed|armed|disa
 export const AGE_RE = /\b\d+(\.\d+)?\s?(s|min|h|d)\b|\bnow\b|\blive\b|\bno time\b/i;
 export const labelHasAge = (text: string) => !VALUE_RE.test(text) || AGE_RE.test(text);
 
-export const LAYER_NAMES: Record<string, string> = { node: 'Box and nodes', machine: 'Machines' };
+export const LAYER_NAMES: Record<string, string> = { node: 'Box and nodes', machine: 'Machines', find: 'My devices' };
 export const layerName = (layer: string) => LAYER_NAMES[layer] ?? `${layer.charAt(0).toUpperCase()}${layer.slice(1)}`;
 
 export type StateCounts = Record<Freshness, number>;

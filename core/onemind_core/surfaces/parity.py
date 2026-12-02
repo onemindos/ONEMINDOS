@@ -105,12 +105,32 @@ HUMAN_ONLY: dict[str, str] = {
     "GET /v1/map/packs/{pack_id}/archive": BYTES,
     "POST /v1/fabric/phone-pairings/claim": CREDENTIAL,
     "POST /v1/fabric/phone-pairings/display": OVERSIGHT,
+    # #889 keeps Find locations, consent and sound requests inside the signed-in owner’s devices.
+    "GET /v1/find": PERSON,
+    "PUT /v1/find/device": CREDENTIAL,
+    "POST /v1/find/devices/{device_id}/ring": OVERSIGHT,
     "GET /v1/builtin-apps": DOOR,
+    "GET /v1/mail/accounts": PERSON,
+    "GET /v1/mail/requests/{action_id}": OVERSIGHT,
+    "POST /v1/mail/requests": PERSON,
+    "POST /v1/mail/sync": PERSON,
+    "GET /v1/messages/chat": PERSON,
+    "POST /v1/messages/chat": WRITE,
+    "GET /v1/messages/chat/requests/{action_id}": OVERSIGHT,
+    "POST /v1/calls": PERSON,  # Invitation and media consent are bound to the participant's live session.
+    "POST /v1/nearby-share": PERSON,  # A signed-in recipient chooses whether a copy enters Files.
+    "GET /v1/recorder": PERSON,
+    "POST /v1/recorder": WRITE,
+    "GET /v1/recorder/requests/{action_id}": OVERSIGHT,
     "GET /v1/builtin-apps/{app_id}/records/{record_id}/history": PERSON,
     "GET /v1/builtin-apps/{app_id}/record-requests/{action_id}": OVERSIGHT,
     "POST /v1/builtin-apps/{app_id}/records": WRITE,
     "PUT /v1/builtin-apps/{app_id}/records/{record_id}": WRITE,
     "DELETE /v1/builtin-apps/{app_id}/records/{record_id}": WRITE,
+    # Notes attachments (#1426) follow the record rules: a person reads their own note's files, and adding one is a direct write.
+    "GET /v1/builtin-apps/notes/records/{record_id}/attachments": PERSON,
+    "GET /v1/builtin-apps/notes/records/{record_id}/attachments/{attachment_id}": PERSON,
+    "POST /v1/builtin-apps/notes/records/{record_id}/attachments": WRITE,
     "POST /v1/work/projects": WRITE,
     "POST /v1/work/capture": WRITE,
     # ---- offline content manager (NMD-02 #127): owner-only reads, and changes that wait for the owner's approval
@@ -181,6 +201,8 @@ HUMAN_ONLY: dict[str, str] = {
     "GET /v1/apps/{app_id}/credentials": CREDENTIAL,
     "GET /v1/apps/{app_id}/secrets": CREDENTIAL,
     "POST /v1/apps/{app_id}/secrets": CREDENTIAL,
+    "GET /v1/vault/credentials": CREDENTIAL,
+    "POST /v1/vault/credentials": CREDENTIAL,
     # Recovery contacts (25d, D-028): a person's way back into their own account; no agent tool, ever.
     "GET /v1/auth/recovery/contacts": CREDENTIAL,
     "POST /v1/auth/recovery/contacts": CREDENTIAL,
@@ -406,10 +428,17 @@ HUMAN_ONLY: dict[str, str] = {
     "POST /v1/browsers/{app_id}/session": WRITE,
     "POST /v1/browsers/{app_id}/session/close": WRITE,
     "POST /v1/deploy/compose": WRITE,
+    "GET /v1/connectors/{provider}": OVERSIGHT,
+    "POST /v1/connectors/{provider}/start": OVERSIGHT,
+    "POST /v1/connectors/{provider}/sync": OVERSIGHT,
+    # The scheduled GitHub Issues archive (#1432) is the same owner-only connector console (actions:approve).
+    "GET /v1/connectors/github/offline-backup": OVERSIGHT,
+    "PUT /v1/connectors/github/offline-backup": OVERSIGHT,
     "GET /v1/custom-apps": OVERSIGHT,  # repository URLs and deploy history are the owner's; an agent requests app.install
     "GET /v1/custom-apps/{app_id}": OVERSIGHT,
     "POST /v1/custom-apps/plan": OVERSIGHT,  # fetches a repository: an owner act, an agent only requests the install
     "POST /v1/custom-apps/{app_id}/rollback": OVERSIGHT,
+    "POST /v1/studio/plan": OVERSIGHT,  # preparing and scanning an install candidate is an owner action
     "POST /v1/domains": WRITE,
     "DELETE /v1/domains/hosts/{hostname}": WRITE,
     "DELETE /v1/domains/{domain}": WRITE,

@@ -8,6 +8,7 @@ import { lazy, Suspense, useMemo, useState, type CSSProperties } from 'react';
 import { Link, useSearchParams } from 'react-router';
 import { type components } from '@onemind/sdk';
 import { EmptyState, FRESHNESS_GLYPH, PageHeader, StatusGlyph, type Freshness } from '@onemind/ui';
+import { useFindDevices } from '../../apps/find/FindScreen';
 import type { MachineRecord } from '../../api/types';
 import { useHub } from '../../data/hub';
 import { useGateway, viaSdk } from '../../lib/gateway';
@@ -59,6 +60,8 @@ function MapView({ initialSite }: { initialSite?: string }) {
   const packs = usePoll(() => (mock ? Promise.resolve(undefined) : viaSdk(() => sdk.call<Packs>({ method: 'GET', path: '/v1/map/packs' }))), 300_000);
   const machines = usePoll(async () => (api.machines ? api.machines() : ([] as MachineRecord[])), 15_000);
   const { values, feed, assets } = useAssetStream(sdk, !mock);
+  const find = useFindDevices();
+  const devices = find.enabled && !find.view.error ? find.view.data?.devices : undefined;
   const pro = useShell().view === 'pro';
 
   const [siteId, setSiteId] = useState(initialSite);
@@ -75,8 +78,8 @@ function MapView({ initialSite }: { initialSite?: string }) {
   const site = sites.data?.find((s) => s.id === siteId) ?? sites.data?.[0];
   const all = useMemo(() => mapItems({
     now: hub.now, nodes: hub.nodes.data ?? [], nodeStatus: hub.nodeStatus, hubNodeId: hub.instance.data?.hub_node_id,
-    machines: machines.data ?? [], assets: values, site,
-  }), [hub.now, hub.nodes.data, hub.nodeStatus, hub.instance.data, machines.data, values, site]);
+    machines: machines.data ?? [], assets: values, site, devices,
+  }), [hub.now, hub.nodes.data, hub.nodeStatus, hub.instance.data, machines.data, values, site, devices]);
 
   const layers = useMemo(() => {
     const byLayer = new Map<string, number>();

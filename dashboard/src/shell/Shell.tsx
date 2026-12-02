@@ -3,6 +3,7 @@
 // dock; the default, D-016) or the Console (@onemind/ui AppShell: sidebar, phone tab bar), the hub
 // connection pill, the ⌘K palette, the notification bell and the jobs tray. In-app links from ui
 // components are routed here, so the page never reloads (mock state and polls survive).
+import { useWeather } from '../apps/weather/WeatherScreen';
 import { createContext, useContext, useEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from 'react';
 import { useLocation, useNavigate } from 'react-router';
 import {
@@ -83,6 +84,7 @@ export function Shell({ children }: { children: ReactNode }) {
 function ShellContent({ children }: { children: ReactNode }) {
   const hub = useHub();
   const { principal, account: signedInAccount, person, signOut, lock, mock, api: client } = useSignedIn();
+  const weather = useWeather();
   const navigate = useNavigate();
   const location = useLocation();
   const route = routeFor(location.pathname);
@@ -339,6 +341,7 @@ function ShellContent({ children }: { children: ReactNode }) {
             runBar={runBar}
             waitingRequests={waitingRequests}
             now={hub.now}
+            weather={weather.error ? undefined : weather.data?.observation ?? undefined}
             timeZone={Intl.DateTimeFormat().resolvedOptions().timeZone}
             person={principal ? { id: principal.id, role: principal.kind === 'agent' ? 'agent' : principal.role } : undefined}
             displayName={displayName}

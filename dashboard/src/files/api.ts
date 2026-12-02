@@ -2,7 +2,7 @@
 // The Files window's client for /v1/files/*. Paths are typed against the generated OpenAPI `paths`
 // (a route renamed in core/ stops compiling here after `make -C sdk gen`); bodies use the generated
 // `components` types. Responses are checked at the edge: the spec leaves most of them as `unknown`.
-import { OneMind, OneMindError, PROTOCOL_HEADER, PROTOCOL_VERSION, type components, type paths } from '@onemind/sdk';
+import { nextCursor, OneMind, OneMindError, PROTOCOL_HEADER, PROTOCOL_VERSION, type components, type paths } from '@onemind/sdk';
 import { ApiError } from '../api/types';
 import { approveWithStepUp } from '../lib/approve';
 
@@ -117,6 +117,14 @@ export class FilesApi {
       return await this.sdk.call<components['schemas']['WopiTokenGrant']>({
         method: 'POST', path: '/v1/files/wopi/tokens', body: { root, path, editor: true },
       });
+    } catch (e) { throw toApiError(e); }
+  }
+  async listPage(root: string, path: string, cursor?: string) {
+    try {
+      const { body, headers } = await this.sdk.callWithHeaders<unknown>({
+        method: 'GET', path: P.list + q({ root, path, cursor }),
+      });
+      return { entries: list<Entry>(body, 'entry', (j) => str(j.name) && str(j.path) && str(j.type)), next: nextCursor(headers) };
     } catch (e) { throw toApiError(e); }
   }
   async preview(root: string, path: string) { return obj(await this.get(P.preview + q({ root, path })), 'preview') as unknown as Preview; }

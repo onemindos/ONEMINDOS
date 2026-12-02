@@ -90,6 +90,7 @@ var groups = []func(a *App) []*cobra.Command{
 	bridgeCommands,
 	notifyCommands,
 	workCommands,
+	connectCommands,
 	recoveryCommands,
 	printCommands,
 	machinesCommands,
@@ -98,8 +99,14 @@ var groups = []func(a *App) []*cobra.Command{
 	migrateCommands,
 	kioskCommands,
 	myDevicesCommands,
+	findCommands,
+	weatherCommands,
+	calculatorCommands,
+	nativeLibraryCommands,
 	keyboardCommands,
 	appCommands,
+	studioCommands,
+	vaultCommands,
 	gatewayAdminCommands,
 	keysCommands,
 	usersCommands,
@@ -178,6 +185,10 @@ func NewRoot(env Env) (*cobra.Command, *App) {
 		root.AddCommand(g(a)...)
 	}
 	addBuiltinAppCommands(root, a)
+	root.AddCommand(messagesCommand(a))
+	root.AddCommand(callsCommand(a))
+	root.AddCommand(nearbyCommand(a))
+	root.AddCommand(recorderCommand(a))
 	setUsageOnGroups(root)
 	return root, a
 }

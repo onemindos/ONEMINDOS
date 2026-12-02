@@ -13,6 +13,10 @@ services:
      description: "The front door: dashboard, phone app, CLI and agents all talk to it. It holds the approval queue and the audit log."}
   - {unit: onemind-gateway-kube.service, name: Gateway Kubernetes access, docs: docs/leap/core/IMAGES.md, restartable: false, risk: low,
      depends_on: [k3s.service], description: "Waits for Kubernetes at boot and gives the gateway its limited access file, so it can install and run apps."}
+  - {unit: onemind-pim-dav.socket, name: Calendar and contacts socket, docs: docs/leap/core/FILE-SHARING.md, restartable: false, risk: low,
+     depends_on: [], description: "Lets only the gateway reach the calendar and contacts service on this box."}
+  - {unit: onemind-pim-dav.service, name: Calendar and contacts sync, docs: docs/leap/core/FILE-SHARING.md, restartable: true, risk: medium,
+     depends_on: [onemind-pim-dav.socket], description: "Syncs calendars and address books with native CalDAV and CardDAV clients."}
   - {unit: onemindd.service, name: Node agent, docs: docs/leap/core/PLUMBING.md, restartable: true, risk: medium, depends_on: [onemind-nats.service],
      description: "Reports this machine's health to the hub every few seconds and answers the local API. Without it the hub shows the machine offline."}
   - {unit: k3s.service, name: Kubernetes (k3s), docs: docs/ARCHITECTURE.md, restartable: true, risk: high, depends_on: [],

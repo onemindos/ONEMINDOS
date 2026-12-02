@@ -39,7 +39,7 @@ BASE_SCOPES = frozenset({
     # #615 data commons: a token's ceiling on its data grants. Neither opens any data by itself (an owner
     # approves each grant); a token without them reads `public` only and never writes (datagrants/).
     "data:read", "data:write",
-    "work:read", "work:write", "builtin-records:read", "builtin-records:write",
+    "work:read", "work:write", "builtin-records:read", "builtin-records:write", "weather:read",
 })
 
 # Narrowing suffixes the contract names; anything else after a base scope is refused.

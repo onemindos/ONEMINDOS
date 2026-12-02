@@ -33,6 +33,14 @@ mobile-scope files /v1/files
 mobile-scope photos
 mobile-scope auth /v1/me/devices
 mobile-scope push
+mobile-scope find /v1/find/device /v1/find
+mobile-scope weather
+mobile-scope calculator
+mobile-scope native-library
+
+group find-install-consent issue=#889 Only the paired phone can choose location sharing, send a local GPS fix or accept a sound. Its bound bearer install authenticates the update.
+dashboard find.update_device find-install-consent
+cli find.update_device find-install-consent
 
 
 # ---- must-have gaps: the #1232 checklist -------------------------------------------------------------
@@ -79,20 +87,15 @@ cli backups.content.set s5-backups
 cli backups.destinations.add s5-backups
 cli backups.destinations.remove s5-backups
 cli backups.kit.confirm s5-backups
-group s6-work issue=#1232 S6: Work has quick-add and task edit screens, but project get, list, update and delete, sections, members, comments, task activity, parse and capture have no dashboard screen; project, section, member and comment writes have no `onemind` command.
-dashboard work.project_create s6-work
-dashboard work.capture s6-work
+group s6-work issue=#1232 S6: Work has project and task management screens, but the project detail and delete routes, sections, member changes, comments, task activity, parse and task details and deletion have no dashboard caller; some Work writes lack a recognized `onemind` caller.
 dashboard work.comment_add s6-work
 dashboard work.comment_delete s6-work
 dashboard work.comments_list s6-work
 dashboard work.member_add s6-work
 dashboard work.member_remove s6-work
-dashboard work.members_list s6-work
 dashboard work.parse s6-work
 dashboard work.project_delete s6-work
 dashboard work.project_get s6-work
-dashboard work.project_update s6-work
-dashboard work.projects_list s6-work
 dashboard work.section_create s6-work
 dashboard work.section_delete s6-work
 dashboard work.section_update s6-work
@@ -101,13 +104,11 @@ dashboard work.task_activity s6-work
 dashboard work.task_delete s6-work
 dashboard work.task_get s6-work
 cli work.capture s6-work
-cli work.project_create s6-work
 cli work.comment_add s6-work
 cli work.comment_delete s6-work
 cli work.member_add s6-work
 cli work.member_remove s6-work
 cli work.project_delete s6-work
-cli work.project_update s6-work
 cli work.section_create s6-work
 cli work.section_delete s6-work
 cli work.section_update s6-work

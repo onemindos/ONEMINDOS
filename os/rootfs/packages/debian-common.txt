@@ -22,6 +22,8 @@ avahi-daemon avahi-utils openssl
 # File sharing (D-017): Samba with the vfs_fruit module for Time Machine, and the NSS module that lets Samba name its
 # per-person accounts from /data (the root is read-only). The Debian smbd, nmbd and winbind units are masked below.
 samba samba-vfs-modules libnss-extrausers
+# Native calendar and contacts (D5): use Radicale over a private systemd socket, via Gunicorn WSGI.
+radicale gunicorn
 # Desktop apps from Flathub (#1097): Flatpak itself. One system installation on /data (installations.d/onemind.conf), so the
 # read-only root is untouched and the apps survive a reboot and an A/B update. The first approved install adds the remote.
 flatpak

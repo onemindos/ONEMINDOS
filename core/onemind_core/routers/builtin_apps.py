@@ -15,9 +15,10 @@ from ..actions import FeatureAction
 from ..apimodels import Action
 from ..auth import Principal
 from ..builtin_apps import READ_SCOPE, REQUEST_SCOPE, BuiltinAppEntry, load_registry
+from ..builtin_apps.notes.attachments import NoteAttachment, NoteAttachmentData, NoteUpload, load_attachment, save_attachment
 from ..builtin_apps.records import (
-    BuiltinRecord, CreateRecordRequest, DeleteRecordRequest, RecordChange,
-    RecordInput, RecordSettings, RecordUpdate, Records, UpdateRecordRequest, atomic_write, missing, validate_record,
+    BuiltinRecord, CreateRecordRequest, DeleteRecordRequest, LinkID, RecordChange, SmallText,
+    RecordInput, RecordSettings, RecordUpdate, Records, UpdateRecordRequest, atomic_write, managed_records, missing, private_records, validate_record,
 )
 from ..context import Gateway
 from ..errors import ApiError, error_responses
@@ -33,6 +34,7 @@ COLLECTION = BASE + "/{app_id}/records"
 ITEM = COLLECTION + "/{record_id}"
 REQUEST = BASE + "/{app_id}/record-requests"
 PROPOSAL = REQUEST + "/{action_id}"
+NOTE_ATTACHMENTS = BASE + "/notes/records/{record_id}/attachments"
 SECURITY = {"security": [{"bearer": [READ_SCOPE]}]}
 WRITE_SECURITY = {"security": [{"bearer": ["builtin-records:write"]}]}
 RECORD_SCOPE = r"/v1/builtin-apps/[a-z][a-z0-9_]{0,39}/records(/.*)?"
@@ -81,6 +83,19 @@ class BuiltinApps:
             raise ApiError(409, "stale_precondition", f"{entry.name} does not use this record store", reason="engine_unavailable")
         return entry
 
+    def refuse(self, p: Principal, what: str, message: str) -> ApiError:
+        """A 403 that is also written to the audit trail (contract §3: every refusal is audited)."""
+        self.gw.audit.append("authz.denied", p.as_dict(), None, {"attempted": what, "reason": "permission_denied"})
+        return ApiError(403, "permission_denied", message)
+
+    def writable(self, id: str, request: Request, p: Principal) -> BuiltinAppEntry:
+        entry = self.entry(id, request, p)
+        if p.kind != "person" or p.role == "guest":
+            raise self.refuse(p, "edit built-in app records", "this principal cannot edit built-in app records")
+        if managed_records(entry):
+            raise ApiError(403, "permission_denied", "this app's records are managed by its engine")
+        return entry
+
     def draft_path(self, params):
         return self.pending / f"{params['proposal']}.{params['draft']}"
 
@@ -94,8 +109,10 @@ class BuiltinApps:
         return CHANGE.validate_json(draft)
 
     def request_change(self, entry: BuiltinAppEntry, p: Principal, change: RecordChange, key: str) -> tuple[dict, bool]:
+        if managed_records(entry):
+            raise ApiError(403, "permission_denied", "this app's records are managed by its engine")
         if not p.is_owner and p.kind != "agent":
-            raise ApiError(403, "permission_denied", "an owner or a scoped agent may request record changes")
+            raise self.refuse(p, "request built-in app record changes", "an owner or a scoped agent may request record changes")
         draft = change.model_dump_json()
         ref = sha256(draft.encode()).hexdigest()
         nonce = sha256(f"{entry.id}\0{p.kind}\0{p.id}\0{key}".encode()).hexdigest()
@@ -174,52 +191,96 @@ def register(app: FastAPI, gw: Gateway) -> None:
     errors = error_responses(401, 403, 404, 409, 422, 503)
     paging = {200: {"headers": PAGE_HEADERS}, **errors}
 
-    @app.get(BASE, operation_id="builtinApps.list", tags=["apps"],
+    @app.get(BASE, operation_id="builtinapps.list", tags=["apps"],
              openapi_extra={"security": [{"bearer": ["apps:read"]}]}, response_model=list[BuiltinAppEntry],
              responses=error_responses(401, 403))
     def list_apps(request: Request, p: Principal = principal):
         return [app for app in svc.registry.values() if svc.allows(app, request, p)]
 
-    @app.get(COLLECTION, operation_id="builtinApps.listRecords", tags=["apps"], openapi_extra=SECURITY,
+    @app.get(COLLECTION, operation_id="builtinapps.list_records", tags=["apps"], openapi_extra=SECURITY,
              response_model=list[BuiltinRecord], responses=paging)
     def list_records(app_id: str, request: Request, response: Response, p: Principal = principal,
-                     q: str = Query("", max_length=200), limit: int = Query(50, ge=1, le=100), cursor: UUID | None = None):
+                     q: str = Query("", max_length=200), limit: int = Query(50, ge=1, le=100), cursor: UUID | None = None,
+                     place_id: LinkID | None = None, tag: SmallText | None = None):
         entry = svc.entry(app_id, request, p)
-        return page(request, response, svc.records.list(entry, p, q, str(cursor or "")), limit, lambda r: str(r.id))
+        if private_records(entry):
+            response.headers["Cache-Control"] = "no-store"
+        rows = svc.records.list(entry, p, q, str(cursor or ""), place_id=place_id, tag=tag)
+        return page(request, response, rows, limit, lambda r: str(r.id))
 
-    @app.post(COLLECTION, operation_id="builtinApps.createRecord", tags=["apps"], openapi_extra=WRITE_SECURITY, response_model=BuiltinRecord,
+    @app.post(COLLECTION, operation_id="builtinapps.create_record", tags=["apps"], openapi_extra=WRITE_SECURITY, response_model=BuiltinRecord,
               status_code=201, responses={200: {"model": BuiltinRecord}, **errors})
     def create_record(app_id: str, request: Request, response: Response, body: RecordInput,
                       idempotency_key: IdempotencyKey, p: Principal = principal):
-        row, created = svc.records.change(svc.entry(app_id, request, p), p,
+        row, created = svc.records.change(svc.writable(app_id, request, p), p,
                                           CreateRecordRequest(change="create", record=body), idempotency_key)
         if not created:
             response.status_code = status.HTTP_200_OK
         return row
 
-    @app.get(ITEM, operation_id="builtinApps.getRecord", tags=["apps"], openapi_extra=SECURITY, response_model=BuiltinRecord, responses=errors)
-    def get_record(app_id: str, record_id: UUID, request: Request, p: Principal = principal):
-        return svc.records.current(svc.entry(app_id, request, p), record_id, p)
+    @app.get(ITEM, operation_id="builtinapps.get_record", tags=["apps"], openapi_extra=SECURITY, response_model=BuiltinRecord, responses=errors)
+    def get_record(app_id: str, record_id: UUID, request: Request, response: Response, p: Principal = principal):
+        entry = svc.entry(app_id, request, p)
+        if private_records(entry):
+            response.headers["Cache-Control"] = "no-store"
+        return svc.records.current(entry, record_id, p)
 
-    @app.put(ITEM, operation_id="builtinApps.updateRecord", tags=["apps"], openapi_extra=WRITE_SECURITY, response_model=BuiltinRecord, responses=errors)
+    @app.put(ITEM, operation_id="builtinapps.update_record", tags=["apps"], openapi_extra=WRITE_SECURITY, response_model=BuiltinRecord, responses=errors)
     def update_record(app_id: str, record_id: UUID, request: Request, body: RecordUpdate, p: Principal = principal):
-        return svc.records.change(svc.entry(app_id, request, p), p,
+        return svc.records.change(svc.writable(app_id, request, p), p,
                                   UpdateRecordRequest(change="update", record_id=record_id, record=body))[0]
 
-    @app.delete(ITEM, operation_id="builtinApps.deleteRecord", tags=["apps"], openapi_extra=WRITE_SECURITY, status_code=204, responses=errors)
+    @app.delete(ITEM, operation_id="builtinapps.delete_record", tags=["apps"], openapi_extra=WRITE_SECURITY, status_code=204, responses=errors)
     def delete_record(app_id: str, record_id: UUID, request: Request, version: Annotated[int, Query(ge=1)],
                       p: Principal = principal):
-        svc.records.change(svc.entry(app_id, request, p), p,
+        svc.records.change(svc.writable(app_id, request, p), p,
                            DeleteRecordRequest(change="delete", record_id=record_id, version=version))
 
-    @app.get(ITEM + "/history", operation_id="builtinApps.recordHistory", tags=["apps"], openapi_extra=SECURITY,
+    @app.get(ITEM + "/history", operation_id="builtinapps.record_history", tags=["apps"], openapi_extra=SECURITY,
              response_model=list[BuiltinRecord], responses=paging)
     def history(app_id: str, record_id: UUID, request: Request, response: Response, p: Principal = principal,
                 limit: int = Query(50, ge=1, le=100), cursor: int = Query(0, ge=0)):
-        rows = svc.records.history(svc.entry(app_id, request, p), record_id, p)
+        entry = svc.entry(app_id, request, p)
+        if private_records(entry):
+            response.headers["Cache-Control"] = "no-store"
+        rows = svc.records.history(entry, record_id, p)
         return page(request, response, (r for r in rows if r.version > cursor), limit, lambda r: r.version)
 
-    @app.post(REQUEST, operation_id="builtinApps.requestRecordChange", tags=["apps"],
+    @app.get(NOTE_ATTACHMENTS, operation_id="notes.list_attachments", tags=["apps"], openapi_extra=SECURITY,
+             response_model=list[NoteAttachment], responses=errors)
+    def note_attachments(record_id: UUID, request: Request, p: Principal = principal):
+        entry = svc.entry("notes", request, p)
+        svc.records.current(entry, record_id, p)
+        folder = svc.records.app_dir(entry) / "attachments" / str(record_id)
+        return [load_attachment(path).metadata() for path in sorted(folder.glob("*.json"))]
+
+    @app.get(NOTE_ATTACHMENTS + "/{attachment_id}", operation_id="notes.get_attachment", tags=["apps"],
+             openapi_extra=SECURITY, response_model=NoteAttachmentData, responses=errors)
+    def note_attachment(record_id: UUID, attachment_id: UUID, request: Request, response: Response, p: Principal = principal):
+        entry = svc.entry("notes", request, p)
+        svc.records.current(entry, record_id, p)
+        response.headers["Cache-Control"] = "no-store"
+        return load_attachment(svc.records.app_dir(entry) / "attachments" / str(record_id) / f"{attachment_id}.json")
+
+    @app.post(NOTE_ATTACHMENTS, operation_id="notes.add_attachment", tags=["apps"], openapi_extra=WRITE_SECURITY,
+              status_code=201, response_model=NoteAttachment, responses={200: {"model": NoteAttachment}, **errors})
+    def add_note_attachment(record_id: UUID, request: Request, response: Response, body: NoteUpload,
+                            idempotency_key: IdempotencyKey, p: Principal = principal):
+        entry = svc.entry("notes", request, p)
+        with svc.records.locked(entry):
+            row = svc.records.current(entry, record_id, p)
+            if p.kind != "person" or p.role == "guest" or row.author != p.id:
+                raise missing()
+            folder = svc.records.app_dir(entry) / "attachments" / str(record_id)
+            attachment, created = save_attachment(folder, record_id, idempotency_key, body)
+            if created:
+                gw.events.publish_event(entry.id, "attachment_added", {"record_id": str(record_id), "attachment_id": str(attachment.id)},
+                                        principal=p.as_dict(), resource={"kind": "record", "id": str(record_id)})
+            else:
+                response.status_code = status.HTTP_200_OK
+            return attachment
+
+    @app.post(REQUEST, operation_id="builtinapps.request_record_change", tags=["apps"],
               openapi_extra={"security": [{"bearer": ["actions:request"]}, {"bearer": [REQUEST_SCOPE]}]}, response_model=Action,
               status_code=201, responses={200: {"model": Action}, **errors})
     def request_change(app_id: str, request: Request, response: Response, body: RecordChange,
@@ -230,12 +291,12 @@ def register(app: FastAPI, gw: Gateway) -> None:
             response.status_code = status.HTTP_200_OK
         return row
 
-    @app.get(PROPOSAL, operation_id="builtinApps.getRecordRequest", tags=["apps"],
+    @app.get(PROPOSAL, operation_id="builtinapps.get_record_request", tags=["apps"],
              openapi_extra={"security": [{"bearer": ["actions:approve"]}]},
              response_model=RecordChange, responses=errors)
     def get_record_request(app_id: str, action_id: str, request: Request, p: Principal = principal):
         if not p.is_owner:
-            raise ApiError(403, "permission_denied", "only an owner may read the record proposal")
+            raise svc.refuse(p, "read a record proposal", "only an owner may read the record proposal")
         svc.entry(app_id, request, p)
         action = gw.actions.get(action_id)
         if action["type"] != ACTION_TYPE or action["params"]["app_id"] != app_id:

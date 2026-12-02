@@ -209,10 +209,19 @@ function readUploadOffset(res: Response): number {
 /** A file-backed PATCH handed to the OS, with the same origin check and token renewal as fetch. */
 export type TusTransport = (url: string, headers: Record<string, string>, bytes: Uint8Array) => Promise<Response>;
 
-export type BuiltinApp = operations['builtinApps.list']['responses'][200]['content']['application/json'][number];
-export type BuiltinRecord = operations['builtinApps.getRecord']['responses'][200]['content']['application/json'];
+export type RecorderStatus = operations['recorder.status']['responses'][200]['content']['application/json'];
+export type SaveRecording = operations['recorder.save']['requestBody']['content']['application/json'];
+export type SavedRecording = operations['recorder.save']['responses'][200]['content']['application/json'];
+export type MessagesChat = operations['messages.chat.get']['responses'][200]['content']['application/json'];
+export type MessagesCommand = operations['messages.chat.submit']['requestBody']['content']['application/json'];
+export type MessagesReceipt = operations['messages.chat.submit']['responses'][200]['content']['application/json'];
+
+export type BuiltinApp = operations['builtinapps.list']['responses'][200]['content']['application/json'][number];
+export type BuiltinRecord = operations['builtinapps.get_record']['responses'][200]['content']['application/json'];
+type BuiltinRecordInput = operations['builtinapps.create_record']['requestBody']['content']['application/json'];
+type Calculation = operations['calculator.calculate']['responses'][200]['content']['application/json'];
 export type BuiltinRecordPage = {
-  records: operations['builtinApps.listRecords']['responses'][200]['content']['application/json'];
+  records: operations['builtinapps.list_records']['responses'][200]['content']['application/json'];
   next?: string;
 };
 
@@ -225,6 +234,13 @@ export interface OneMindApi {
   builtinApps?(): Promise<BuiltinApp[]>;
   builtinRecords?(appId: string, cursor?: string): Promise<BuiltinRecordPage>;
   builtinRecord?(appId: string, recordId: string): Promise<BuiltinRecord>;
+  messagesChat?(room?: string, before?: string): Promise<MessagesChat>;
+  submitMessagesChat?(body: MessagesCommand, key: string): Promise<MessagesReceipt>;
+  recorderStatus?(): Promise<RecorderStatus>;
+  saveRecording?(body: SaveRecording, key: string): Promise<SavedRecording>;
+  createBuiltinRecord?(appId: string, body: BuiltinRecordInput, key: string): Promise<BuiltinRecord>;
+  deleteBuiltinRecord?(appId: string, id: string, version: number): Promise<void>;
+  calculate?(expression: string): Promise<Calculation>;
   createAction(req: ActionRequest): Promise<Action>;
   actions(): Promise<Action[]>;
   action(id: string): Promise<Action>;
@@ -539,7 +555,7 @@ export class HttpApi implements OneMindApi {
     path: string,
     body?: unknown,
     shape: Shape = 'object',
-    opts: { auth?: boolean; headers?: Record<string, string>; retried?: boolean; steppedUp?: boolean; onHeaders?: (h: Headers) => void } = {},
+    opts: { auth?: boolean; timeoutMs?: number; headers?: Record<string, string>; retried?: boolean; steppedUp?: boolean; onHeaders?: (h: Headers) => void } = {},
   ): Promise<T> {
     const bearer = opts.auth === false ? undefined : this.tokens.current();
     const id = String(++this.seq);
@@ -547,7 +563,7 @@ export class HttpApi implements OneMindApi {
     this.exchanges.set(id, ex);
     let failure: unknown;
     try {
-      const sdkReq = { method, path, body, retry: false, headers: { ...opts.headers, [CALL_HEADER]: id } } as SdkRequest;
+      const sdkReq = { method, path, body, retry: false, timeoutMs: opts.timeoutMs, headers: { ...opts.headers, [CALL_HEADER]: id } } as SdkRequest;
       await this.sdk.call<unknown>(sdkReq);
     } catch (e) {
       // The SDK throws for every non-2xx answer and for a 2xx without JSON; the phone decides from the answer itself.
@@ -557,7 +573,7 @@ export class HttpApi implements OneMindApi {
     }
     const res = ex.res;
     if (!res) {
-      if (failure instanceof NetworkError && failure.timedOut) throw new ApiError(0, 'network', `The hub did not answer within ${this.timeoutMs / 1000} s`);
+      if (failure instanceof NetworkError && failure.timedOut) throw new ApiError(0, 'network', `The hub did not answer within ${(opts.timeoutMs ?? this.timeoutMs) / 1000} s`);
       const cause = ex.thrown ?? failure;
       throw new ApiError(0, 'network', cause instanceof Error ? cause.message : 'Network error');
     }
@@ -632,8 +648,31 @@ export class HttpApi implements OneMindApi {
     );
     return { records, next };
   }
+  createBuiltinRecord(appId: string, body: BuiltinRecordInput, key: string) {
+    return this.req<BuiltinRecord>('POST', `/v1/builtin-apps/${enc(appId)}/records`, body, 'object',
+      { headers: { 'Idempotency-Key': key } });
+  }
+  deleteBuiltinRecord(appId: string, id: string, version: number) {
+    return this.req<void>('DELETE', `/v1/builtin-apps/${enc(appId)}/records/${enc(id)}?version=${version}`);
+  }
+  calculate(expression: string) {
+    return this.req<Calculation>('GET', '/v1/calculator?expression=' + enc(expression));
+  }
   builtinRecord(appId: string, recordId: string) {
     return this.req<BuiltinRecord>('GET', `/v1/builtin-apps/${enc(appId)}/records/${enc(recordId)}`);
+  }
+  messagesChat(room?: string, before?: string) {
+    const query = room ? '?room=' + enc(room) + (before ? '&before=' + enc(before) : '') : '';
+    return this.req<MessagesChat>('GET', '/v1/messages/chat' + query);
+  }
+  submitMessagesChat(body: MessagesCommand, key: string) {
+    return this.req<MessagesReceipt>('POST', '/v1/messages/chat', body, 'object', { headers: { 'Idempotency-Key': key } });
+  }
+  recorderStatus() {
+    return this.req<RecorderStatus>('GET', '/v1/recorder');
+  }
+  saveRecording(body: SaveRecording, key: string) {
+    return this.req<SavedRecording>('POST', '/v1/recorder', body, 'object', { timeoutMs: 110000, headers: { 'Idempotency-Key': key } });
   }
   createAction(req: ActionRequest) {
     return this.req<Action>('POST', '/v1/actions', req);

@@ -46,6 +46,8 @@ SEALED_INFO = b"onemind sealed-input v1"
 KEY_BYTES = 32
 NONCE_BYTES = 12
 MAX_SEALED_CT = 64 * 1024
+# The app catalogue accepts DNS-safe ids only. No workload can own this store namespace.
+VAULT_NAMESPACE = "@vault"
 
 
 class SealedInputError(ValueError):

@@ -3,10 +3,11 @@ id: vault
 name: Vault
 icon: Vault
 color: '#655D83'
-route: /apps/vault
+route: /vault
 panels: [vault]
 cli_group: vault
-state: unavailable
+state: existing
 kinds: [secret]
-roles: [owner, adult]
-description: The built-in Vault is not connected to the secrets store.
+roles: [owner]
+description: Owner-approved, sealed credentials stored on this box.
+nats_subjects: [onemind.event.vault.created, onemind.event.vault.rotated]

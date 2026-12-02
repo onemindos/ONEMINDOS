@@ -14,7 +14,11 @@ from ..mcp.read_tools import redact
 from ..mcp.tools import INVALID_PARAMS, RpcError, app_in_grant, refusal, result
 from ..surfaces.core import obj
 from . import READ_SCOPE, REQUEST_SCOPE
-from .records import missing
+from .records import managed_records, missing
+
+MESSAGES_STATUS = "get_messages_status"
+
+RECORDER_STATUS = "get_recorder_status"
 
 current_request: ContextVar[Request | None] = ContextVar("builtin_app_mcp_request", default=None)
 
@@ -29,9 +33,20 @@ class RecordTools:
             if entry.state == "records"
             for name, verb in zip(entry.mcp_tools, ("list", "get", "request"))
         }
+        if messages := service.registry.get("messages"):
+            if MESSAGES_STATUS in messages.mcp_tools:
+                self.names[MESSAGES_STATUS] = (messages, "status")
+        if (recorder := service.registry.get("recorder")) and RECORDER_STATUS in recorder.mcp_tools:
+            self.names[RECORDER_STATUS] = (recorder, "transcription_status")
 
     def _allowed(self, p, entry, verb):
+        if verb == "request" and managed_records(entry):
+            return False
         request = current_request.get()
+        if verb in ("status", "transcription_status"):
+            return (request is not None and READ_SCOPE in (p.scopes or ()) and app_in_grant(p, entry.id)
+                    and entry.id not in self.service.gw.disabled_apps()
+                    and request.app.state.family.app_filter(request, p, entry.id))
         scope = REQUEST_SCOPE if verb == "request" else READ_SCOPE
         return (request is not None and app_in_grant(p, entry.id)
                 and (not isinstance(p, JoinedAgent) or p.places is None or bool(p.places))
@@ -59,6 +74,18 @@ class RecordTools:
         for name, (entry, verb) in self.names.items():
             if not self._allowed(p, entry, verb):
                 continue
+            if verb == "status":
+                yield {"name": name, "title": "Messages setup status",
+                       "description": "Read whether the hub is configured for local Messages.",
+                       "inputSchema": obj({}),
+                       "annotations": {"readOnlyHint": True, "destructiveHint": False, "openWorldHint": False}}
+                continue
+            if verb == "transcription_status":
+                yield {"name": name, "title": "Recorder setup status",
+                       "description": "Read whether the hub is configured for local transcription.",
+                       "inputSchema": obj({}),
+                       "annotations": {"readOnlyHint": True, "destructiveHint": False, "openWorldHint": False}}
+                continue
             args = {
                 "list": obj({"q": {"type": "string", "maxLength": 200},
                              "after": {"type": "string", "format": "uuid"}}),
@@ -79,6 +106,16 @@ class RecordTools:
         wait = (limits.requests if verb == "request" else limits.reads).hit(p.id)
         if wait:
             return refusal("rate_limited", "too many calls; slow down", retry_after_s=wait)
+        if verb == "status":
+            if args:
+                raise RpcError(INVALID_PARAMS, "Messages setup status takes no arguments")
+            settings = current_request.get().app.state.messages_matrix.settings
+            return result({"state": "configured" if settings.origin else "not_set_up"})
+        if verb == "transcription_status":
+            if args:
+                raise RpcError(INVALID_PARAMS, "Recorder status takes no arguments")
+            transcriber = current_request.get().app.state.recorder_transcriber
+            return result({"transcription_configured": transcriber.origin is not None})
         records = self.service.records
         try:
             if verb == "request":

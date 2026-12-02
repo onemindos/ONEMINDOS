@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: Apache-2.0
+id: news
+name: News
+icon: Newspaper
+color: '#5C6A93'
+route: /apps/news
+panels: [news]
+cli_group: news
+state: existing
+kinds: []
+roles: [owner]
+mcp_tools: [native_library_status]

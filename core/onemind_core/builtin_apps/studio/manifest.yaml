@@ -3,10 +3,12 @@ id: studio
 name: Studio
 icon: CubeFocus
 color: '#85448F'
-route: /apps/studio
+route: /studio
 panels: [studio]
 cli_group: studio
-state: unavailable
+state: existing
 kinds: [application]
 roles: [owner, adult]
-description: The Studio is not connected to custom apps.
+description: Prepare a custom app from a checked template.
+mcp_tools: [list_studio_templates]
+nats_subjects: [onemind.event.studio.planned]

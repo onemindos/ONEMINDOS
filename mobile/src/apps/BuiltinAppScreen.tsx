@@ -7,8 +7,22 @@ import type { BuiltinRecord, BuiltinRecordPage } from '../api/client';
 import { useHubData } from '../data';
 import type { RootParams } from '../nav';
 import { MarketApps } from '../screens/AppsScreen';
+import { WeatherApp } from './weather/WeatherApp';
+import { CalculatorApp } from './calculator/CalculatorApp';
+import { ClockApp } from './clock/ClockApp';
+import { NativeLibrary } from './media/NativeLibrary';
 import { useSignedIn } from '../session';
+import { Messages } from './messages/Messages';
+import { Recorder } from './recorder/Recorder';
 import { Button, Card, H1, H2, Loading, P, Screen, s } from '../ui/bits';
+import { CalendarRecordDetails } from './calendar/Details';
+import { ContactDetails } from './contacts/ContactDetails';
+import { WellnessDetails } from './wellness/WellnessDetails';
+import { FindApp } from './find/FindApp';
+import { CallsApp } from './calls/CallsApp';
+import { BoardPreview } from './boards/BoardPreview';
+
+import { NearbyApp } from './nearby/NearbyApp';
 
 function Records({ appId, recordId }: { appId: string; recordId?: string }) {
   const { api } = useSignedIn();
@@ -30,7 +44,19 @@ function Records({ appId, recordId }: { appId: string; recordId?: string }) {
 
   if (data === undefined) return <Loading what={recordId ? 'record' : 'records'} />;
   if (!data) return <><P>Could not read from this box.</P><Button label="Retry" onPress={() => retry(attempt + 1)} /></>;
-  if (!('records' in data)) return <Card><H2>{data.title}</H2><P>{data.body}</P></Card>;
+  if (!('records' in data)) {
+    const recording = appId === 'notes' && /\[Play recording\]\(\/apps\/recorder\?file=(recording-[a-f0-9-]{36}\.(?:m4a|webm|ogg|wav|mp4))\)$/.exec(data.body ?? '');
+    const attachment = recording ? recording[1] : undefined;
+    return <Card>
+      <H2>{data.title}</H2>
+      {appId === 'contacts' ? <ContactDetails record={data} />
+        : appId === 'calendar' ? <CalendarRecordDetails record={data} />
+        : appId === 'wellness' ? <WellnessDetails record={data} />
+        : appId === 'boards' ? <BoardPreview body={data.body} />
+        : <P>{recording ? data.body?.slice(0, recording.index).trimEnd() : data.body}</P>}
+      {attachment && <Button label="Open recording" onPress={() => nav.push('BuiltinApp', { id: 'recorder', recordId: attachment })} />}
+    </Card>;
+  }
   const { records, next } = data;
   return (
     <>
@@ -57,8 +83,17 @@ export function BuiltinAppScreen() {
     <Screen testID="builtin-app">
       {app ? <H1>{app.name}</H1> : <H1>Built-in app</H1>}
       {app?.description && <P muted>{app.description}</P>}
-      {app?.state === 'records' ? <Records key={`${id}/${recordId ?? ''}`} appId={id} recordId={recordId} />
+      {app && (id === 'media' || id === 'news' || id === 'library') ? <NativeLibrary kind={id} />
+        : app?.id === 'calculator' ? <CalculatorApp />
+        : app?.id === 'clock' && !recordId ? <ClockApp />
+        : app?.state === 'existing' && id === 'find' ? <FindApp />
+        : app?.state === 'existing' && id === 'calls' ? <CallsApp />
+        : app?.state === 'existing' && id === 'nearby' ? <NearbyApp />
+        : app?.state === 'records' ? <Records key={`${id}/${recordId ?? ''}`} appId={id} recordId={recordId} />
+        : app?.state === 'existing' && id === 'weather' ? <WeatherApp />
         : app?.state === 'existing' && id === 'market' ? <MarketApps />
+        : app?.state === 'existing' && id === 'messages' ? <Messages />
+        : app?.state === 'existing' && id === 'recorder' ? <Recorder key={recordId ?? ''} attachment={recordId} />
         : app?.state === 'existing' ? <P>Open this app from the OneMind dashboard.</P>
         : app ? <P>This app is unavailable on this box.</P>
         : builtinAppsFailed ? <P>Could not load built-in apps. Pull down to retry.</P>

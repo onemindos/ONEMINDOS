@@ -9,9 +9,10 @@ const tabs: Partial<Record<string, 'Home' | 'Map' | 'Approvals'>> = {
 
 // Reuse the native screens already shipped for these apps.
 const screens: Partial<Record<string, keyof Pick<RootParams, 'Files' | 'PhotoBackup' | 'Backups' |
-  'Nodes' | 'Settings' | 'Network' | 'OsUpdates' | 'Agents' | 'Automation' | 'People'>>> = {
+  'Nodes' | 'Settings' | 'Network' | 'OsUpdates' | 'Agents' | 'Automation' | 'People' | 'Activity' | 'LiveUsage'>>> = {
   files: 'Files', photos: 'PhotoBackup', backups: 'Backups', machines: 'Nodes', settings: 'Settings',
-  network: 'Network', updates: 'OsUpdates', agents: 'Agents', automation: 'Automation', family: 'People',
+  network: 'Network', updates: 'OsUpdates', agents: 'Agents', automation: 'Automation', family: 'People', feed: 'Activity',
+  health: 'LiveUsage',
 };
 
 export function openBuiltinApp(nav: NavigationProp<RootParams>, app: BuiltinApp) {

@@ -18,6 +18,14 @@ class RecordProvider(Provider):
         self.entry = entry
         self.records = records
 
+    def active(self):
+        """On only once the app holds a record: a record app has no descriptor to switch search on,
+        so an app nobody has used is not a search provider (and a store that is not there is off)."""
+        try:
+            return bool(self.records.paths(self.entry))
+        except (ApiError, OSError):
+            return False
+
     def refresh(self, writer):
         paths = self.records.paths(self.entry)
         stamp = sha256()
@@ -32,7 +40,7 @@ class RecordProvider(Provider):
             return
         writer.clear()
         for path in paths:
-            rows = self.records.revisions(path)
+            rows = self.records.read_revisions(self.records.path(self.entry, path.stem))
             if rows and not (row := rows[-1]).deleted:
                 writer.put(Item(str(row.id), row.kind, self.entry.id, self.entry.id, str(row.version), row.title,
                                 f"onemind://app/{self.entry.id}/records/{row.id}",

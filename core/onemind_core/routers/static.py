@@ -13,7 +13,7 @@ from ..browsers import browser_spec
 from ..context import Gateway
 from ..errors import ApiError, allowed_methods
 from ..files.office import OfficeSettings
-from ..guard import csp_with_frames
+from ..guard import CSP, csp_with_frames
 from ..netconf import NetSettings
 
 # Paths the SPA fallback never answers: the API tree (whole segment) and the open meta routes.
@@ -35,7 +35,7 @@ def register(app: FastAPI, gw: Gateway) -> None:
     net = settings.section(NetSettings)
     office = settings.section(OfficeSettings).origin
 
-    def index_headers() -> dict[str, str]:
+    def index_headers(full_path: str) -> dict[str, str]:
         """The dashboard page may frame a person's browser host (<app>--<key>.<box domain>, #692)."""
         headers = {"Cache-Control": "no-cache"}
         frame_sources = [office] if office else []
@@ -44,6 +44,13 @@ def register(app: FastAPI, gw: Gateway) -> None:
             frame_sources.extend(f"{scheme}://*.{domain}" for domain in net.box_domains())
         if frame_sources:
             headers["Content-Security-Policy"] = csp_with_frames(tuple(frame_sources), form_origin=office)
+        if full_path == "apps/calls/live":
+            headers["Permissions-Policy"] = "camera=(self), microphone=(self), geolocation=(), payment=(), usb=()"
+        if full_path == "apps/recorder/capture":
+            headers["Permissions-Policy"] = "camera=(), microphone=(self), geolocation=(), payment=(), usb=()"
+        if full_path in {"apps/recorder/capture", "apps/recorder/playback"}:
+            csp = headers.get("Content-Security-Policy", CSP)
+            headers["Content-Security-Policy"] = csp + "; media-src 'self' blob:"
         return headers
 
     @app.get("/{full_path:path}", include_in_schema=False)
@@ -63,4 +70,4 @@ def register(app: FastAPI, gw: Gateway) -> None:
         index = dist / "index.html"
         if not index.is_file():
             raise ApiError(404, "not_found", "dashboard not built")
-        return FileResponse(index, headers=index_headers())
+        return FileResponse(index, headers=index_headers(full_path))

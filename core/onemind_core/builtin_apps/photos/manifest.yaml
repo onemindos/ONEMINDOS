@@ -9,4 +9,4 @@ cli_group: photos
 state: existing
 kinds: [photo, album]
 roles: [owner, adult, teen, child, guest]
-description: Photo library and phone backup; Files library integration is unavailable.
+description: Phone backups and photos in Files.

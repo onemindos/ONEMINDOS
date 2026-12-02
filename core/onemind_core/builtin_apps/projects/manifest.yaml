@@ -8,4 +8,13 @@ panels: [projects]
 cli_group: work
 state: existing
 kinds: [project, task]
-roles: [owner, adult, teen, child, guest]
+roles: [owner, adult, teen, child]
+mcp_tools: [work_tasks_list, work_task_get]
+nats_subjects:
+  - onemind.event.work.project_created
+  - onemind.event.work.project_updated
+  - onemind.event.work.project_deleted
+  - onemind.event.work.task_created
+  - onemind.event.work.task_updated
+  - onemind.event.work.task_completed
+  - onemind.event.work.task_deleted

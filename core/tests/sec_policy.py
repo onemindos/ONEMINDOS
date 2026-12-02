@@ -685,11 +685,50 @@ POLICY |= {
                              "a person with a stored account (the household child here) sets only their own display name; the static token "
                              "probes have no account row to name (the signed-in 200 paths are in test_identity.py)", ID),
     # ---- My devices (#715): a person's own session only; the static-token probes and agents hold none --------
+    ("GET", "/v1/mail/accounts"): Row(ONLY_OWNER, w.p_static("/v1/mail/accounts"), "F2: a Mail account belongs to its owner"),
+    ("POST", "/v1/mail/sync"): Row(OWNER_ONLY_404, w.p_missing("/v1/mail/sync",
+        json={"account_id": "00000000-0000-4000-8000-000000000001"}, headers={"Idempotency-Key": "test-mail-sync"}),
+        "F2: only the account owner can import a mailbox"),
+    ("POST", "/v1/mail/requests"): Row(grid(422, 403, 403, 403, 403), w.p_missing("/v1/mail/requests",
+        json={}, headers={"Idempotency-Key": "test-mail-request"}), "F2: owner may file a valid Mail proposal"),
+    ("GET", "/v1/mail/requests/{action_id}"): Row(OWNER_ONLY_404, w.p_static("/v1/mail/requests/no-such-draft"),
+        "F2: only the owner can review their Mail proposal"),
+    ("GET", "/v1/messages/chat"): Row(OWNER_ADULT, w.p_static("/v1/messages/chat"),
+        "F3: each allowed household role reads its own chat membership"),
+    ("POST", "/v1/messages/chat"): Row(own_credentials(403), w.p_missing("/v1/messages/chat",
+        json={"action": "activate"}, headers={"Idempotency-Key": "00000000-0000-4000-8000-000000000001"}),
+        "F3: direct chat changes require an interactive OneMind session", ID),
+    ("GET", "/v1/messages/chat/requests/{action_id}"): Row(OWNER_ONLY_404, w.p_static("/v1/messages/chat/requests/no-such-draft"),
+        "F3: only the owner can review their Messages proposal"),
+    ("GET", "/v1/calls"): Row(own_credentials(403), w.p_static("/v1/calls"),
+        "F4: only a signed-in participant sees their own call", ID),
+    ("POST", "/v1/calls"): Row(own_credentials(403), w.p_missing("/v1/calls",
+        json={"action": "dial", "to": "peer", "mode": "voice"}, headers={"Idempotency-Key": "00000000-0000-4000-8000-000000000001"}),
+        "F4: signaling requires the participant's own session", ID),
+    ("GET", "/v1/weather"): Row(OWNER_ADULT, w.p_static("/v1/weather"),
+                                "F5: owner and adult may read the box forecast and allowed outdoor sensor"),
+    ("GET", "/v1/recorder"): Row(OWNER_ADULT, w.p_static("/v1/recorder"),
+        "F7: recorder status is visible to allowed household roles"),
+    ("POST", "/v1/recorder"): Row(grid(404, 404, 403, 403, 403), w.p_missing("/v1/recorder",
+        json={"filename": "recording-00000000-0000-4000-8000-000000000001.wav", "title": "Test recording"},
+        headers={"Idempotency-Key": "test-recorder"}), "F7: only an allowed person can save their own recording"),
+    ("GET", "/v1/recorder/requests/{action_id}"): Row(OWNER_ONLY_404, w.p_static("/v1/recorder/requests/no-such-draft"),
+        "F7: only the owner may review their recording proposal"),
+    ("GET", "/v1/calculator"): Row(grid(200, 200, 200, 403, 403),
+        w.p_static("/v1/calculator?expression=1%2B1"), "F10: any household role may calculate, agent uses MCP"),
+    ("GET", "/v1/native-library/{kind}"): Row(own_credentials(403), w.p_static("/v1/native-library/media"),
+        "F11: installed private catalogues require a signed-in owner session", ID),
     ("GET", "/v1/me/devices"): Row(own_credentials(200), w.p_static("/v1/me/devices"),
                                    "#715 a signed-in person lists their own devices", ID),
     ("DELETE", "/v1/me/devices/{device_id}"): Row(own_credentials(200), w.p_static("/v1/me/devices/mdv_no_such_device"),
                                                   "#715 Lost this device: a person's own session; an id that is gone is a "
                                                   "no-op 200 (idempotent)", ID),
+    ("GET", "/v1/find"): Row(own_credentials(403), w.p_static("/v1/find"), "#889: only an owner's own session", ID),
+    ("PUT", "/v1/find/device"): Row(own_credentials(403), w.p_missing("/v1/find/device", json={},
+        headers={"Idempotency-Key": "test-find-update"}), "#889: only this device's owner session can change consent", ID),
+    ("POST", "/v1/find/devices/{device_id}/ring"): Row(own_credentials(403), w.p_missing(
+        "/v1/find/devices/mdv_000000000000000000000000/ring", headers={"Idempotency-Key": "test-find-ring"}),
+        "#889: owners can request a sound for their own device", ID),
     # ---- apps, plans, databases -----------------------------------------------------------------------------
     ("GET", "/v1/databases"): Row(OWNER_ADULT, w.p_static("/v1/databases"), "owner and adult list databases; never a password"),
     ("GET", "/v1/apps/{app_id}/credentials"): Row(OWNER_ONLY_404, w.p_static(f"/v1/apps/{w.TARGET_APP}/credentials"),
@@ -726,6 +765,11 @@ POLICY |= {
     ("POST", "/v1/share"): Row(grid(201, 201, 403, 403, 403), w.p_missing(
         "/v1/share", json={"to": "files", "verb": "open", "object": {"type": "file", "ref": "shared:probe.txt"}}),
         "#612: an owner or adult hands an object to an app; an agent only drafts (AI never actuates)"),
+    ("GET", "/v1/nearby-share"): Row(own_credentials(403), w.p_static("/v1/nearby-share"),
+        "F9: only a signed-in household owner or adult over LAN or mesh; matrix owner/adult are static tokens"),
+    ("POST", "/v1/nearby-share"): Row(own_credentials(403), w.p_missing("/v1/nearby-share",
+        headers={"Idempotency-Key": "nearby-probe"}, json={"action": "accept", "id": "a0000000-0000-4000-8000-000000000001"}),
+        "F9: a signed-in participant on LAN or mesh offers or decides; the matrix has no eligible session"),
     ("GET", "/v1/surfaces"): Row(grid(200, 200, 200, 200, 200), w.p_static("/v1/surfaces"),
                                  "#605 surface registry: any reader; a child or agent sees only the apps shared with them"),
     ("GET", "/v1/sources"): Row(READ_ANY, w.p_static("/v1/sources"), "12.22: any reader"),
@@ -1436,4 +1480,69 @@ POLICY |= {
     # owners and adults (audit:read); unlike the audit log, agents get no own-scope view of the bus's sign-ins
     ("GET", "/v1/fabric/events"): Row({**AUDIT_READ, "agent": 403, "app-agent": 403}, w.p_static("/v1/fabric/events"),
                                       "core/onemind_core/routers/fabric_events.py: owners and adults (audit:read)"),
+}
+
+# ---- built-in app records, Studio, connectors and Vault (the Apps train) ---------------------------------------------
+# Records (routers/builtin_apps.py): BuiltinApps.entry() answers 404, never 403, for an app the caller may not see: an
+# agent without a named builtin-records scope (the matrix agents hold none) and a child whose family policy does not share
+# Notes. A guest reads but never writes (403, Records.change). A missing record is 404 for everyone allowed in.
+_BA = "/v1/builtin-apps"
+_REC = f"{_BA}/notes/records"
+_NO_RECORD = "00000000-0000-4000-8000-000000000001"
+_KEY = {"Idempotency-Key": "test-builtin-record"}
+_RECORD = {"kind": "note", "title": "Probe"}
+_UPDATE = {**_RECORD, "version": 1}
+_UPLOAD = {"name": "probe.txt", "content_b64": "cHJvYmU="}
+RECORD_READ = grid(200, 200, 200, 404, 404)
+RECORD_ITEM_404 = grid(404, 404, 404, 404, 404)
+POLICY |= {
+    ("GET", _BA): Row(grid(200, 200, 200, 200, 200), w.p_static(_BA),
+                      "built-in app list: any reader (apps:read); each sees only the apps its role and sharing allow"),
+    ("GET", f"{_BA}/{{app_id}}/records"): Row(RECORD_READ, w.p_static(_REC),
+                       "records: an allowed person lists their own; a child or an agent without builtin-records:read sees no such app (404)"),
+    ("POST", f"{_BA}/{{app_id}}/records"): Row(grid(201, 201, 403, 404, 404), w.p_missing(_REC, json=_RECORD, headers=_KEY),
+                        "records: an owner or adult writes their own (201); a guest never does (403); a child or an agent sees no such app (404)"),
+    ("GET", f"{_BA}/{{app_id}}/records/{{record_id}}"): Row(RECORD_ITEM_404, w.p_static(f"{_REC}/{_NO_RECORD}"),
+                                          "records: one record of the caller's own; a missing one is 404"),
+    ("PUT", f"{_BA}/{{app_id}}/records/{{record_id}}"): Row(grid(404, 404, 403, 404, 404), w.p_missing(f"{_REC}/{_NO_RECORD}", json=_UPDATE),
+                                          "records: an owner or adult updates their own (the probed record is missing: 404); a guest never writes (403)"),
+    ("DELETE", f"{_BA}/{{app_id}}/records/{{record_id}}"): Row(grid(404, 404, 403, 404, 404), w.p_static(f"{_REC}/{_NO_RECORD}?version=1"),
+                                             "records: an owner or adult deletes their own (the probed record is missing: 404); a guest never writes (403)"),
+    ("GET", f"{_BA}/{{app_id}}/records/{{record_id}}/history"): Row(RECORD_ITEM_404, w.p_static(f"{_REC}/{_NO_RECORD}/history"),
+                                                  "records: the history of one of the caller's own records; missing is 404"),
+    ("GET", f"{_BA}/notes/records/{{record_id}}/attachments"): Row(RECORD_ITEM_404, w.p_static(f"{_REC}/{_NO_RECORD}/attachments"),
+                                                                  "Notes attachments follow the record: the caller's own; missing is 404"),
+    ("POST", f"{_BA}/notes/records/{{record_id}}/attachments"): Row(RECORD_ITEM_404, w.p_missing(
+        f"{_REC}/{_NO_RECORD}/attachments", json=_UPLOAD, headers=_KEY), "Notes attachments: only the record's author adds one; the probed record is missing (404) for everyone"),
+    ("GET", f"{_BA}/notes/records/{{record_id}}/attachments/{{attachment_id}}"): Row(
+        RECORD_ITEM_404, w.p_static(f"{_REC}/{_NO_RECORD}/attachments/{_NO_RECORD}"),
+        "Notes attachments follow the record: the caller's own; missing is 404"),
+    ("POST", f"{_BA}/{{app_id}}/record-requests"): Row(grid(201, 403, 403, 403, 404), w.p_missing(
+        f"{_BA}/notes/record-requests", json={"change": "create", "record": _RECORD}, headers=_KEY),
+        "records: only an owner or an agent holding the request scope files a change for approval (201); an unscoped agent sees no such app (404)"),
+    ("GET", f"{_BA}/{{app_id}}/record-requests/{{action_id}}"): Row(
+        OWNER_ONLY_404, w.p_static(f"{_BA}/notes/record-requests/no-such-draft"),
+        "records: only the owner reviews a record proposal; a missing one is 404"),
+    # Studio (routers/studio.py): the template list is any reader; planning fetches nothing but is the owner's.
+    ("GET", "/v1/studio/templates"): Row(grid(200, 200, 200, 200, 200), w.p_static("/v1/studio/templates"),
+                                         "Studio: the bundled templates are any reader's (apps:read)"),
+    ("POST", "/v1/studio/plan"): Row(grid(409, 403, 403, 403, 403), w.p_missing("/v1/studio/plan", json={"template": "private-web", "app_id": "notes", "name": "Probe"}),
+                                     "Studio: only the owner plans an app (409: the probe names the built-in Notes id, so nothing is fetched)"),
+    # Connectors (routers/connectors.py): every route is actions:approve, so the owner's alone.
+    ("GET", "/v1/connectors/{provider}"): Row(OWNER_ONLY_404, w.p_static("/v1/connectors/no-such-provider"),
+                                              "connectors: connection state is the owner's; an unknown provider is 404"),
+    ("POST", "/v1/connectors/{provider}/start"): Row(grid(404, 403, 403, 403, 403), w.p_missing(
+        "/v1/connectors/no-such-provider/start", json={"sealed": {"alg": "X25519-AES256GCM", "epk": "AA", "ct": "AA"}}, headers=_KEY),
+        "connectors: only the owner starts an import"),
+    ("POST", "/v1/connectors/{provider}/sync"): Row(grid(404, 403, 403, 403, 403), w.p_missing(
+        "/v1/connectors/no-such-provider/sync", headers=_KEY), "connectors: only the owner syncs an account"),
+    ("GET", "/v1/connectors/github/offline-backup"): Row(ONLY_OWNER, w.p_static("/v1/connectors/github/offline-backup"),
+                                                         "connectors: the GitHub Issues backup status is the owner's"),
+    ("PUT", "/v1/connectors/github/offline-backup"): Row(grid(200, 403, 403, 403, 403), w.p_missing(
+        "/v1/connectors/github/offline-backup", json={"enabled": False}, headers=_KEY), "connectors: only the owner schedules the GitHub backup"),
+    # Vault (routers/vault.py): sealed credentials are the owner's, always (actions:approve plus an owner check).
+    ("GET", "/v1/vault/credentials"): Row(ONLY_OWNER, w.p_static("/v1/vault/credentials"),
+                                          "Vault: only the owner lists credential names and versions"),
+    ("POST", "/v1/vault/credentials"): Row(grid(422, 403, 403, 403, 403), w.p_missing("/v1/vault/credentials", json={}, headers=_KEY),
+                                           "Vault: only the owner requests a sealed credential change (422: empty probe body)"),
 }

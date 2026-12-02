@@ -7,6 +7,7 @@ import { usePoll } from '../lib/hooks';
 import { Load, useBusy, useRun } from '../pages/parts';
 import { useSignedIn } from '../session';
 import { href } from '../shell/routes';
+import { recordingNoteAttachment } from './recorder/attachment';
 import {
   createRecord, deleteRecord, getRecord, listRecords, recordHistory, requestRecordChange, updateRecord, useBuiltinClient,
   type BuiltinApp, type BuiltinRecord, type RecordInput,
@@ -16,25 +17,31 @@ type Client = ReturnType<typeof useBuiltinClient>;
 
 export interface BuiltinRecordPresentation {
   label?: string;
+  readOnly?: boolean;
   titleLabel?: string;
   List?: ComponentType<{ app: BuiltinApp }>;
+  Screen?: ComponentType<{ app: BuiltinApp }>;
   Body?: ComponentType<{ record: BuiltinRecord }>;
+  HistoryBody?: ComponentType<{ record: BuiltinRecord }>;
   BodyField?: ComponentType<{ id: string; record?: BuiltinRecord }>;
   encodeBody?: (fields: FormData) => string;
   Place?: ComponentType<{ placeId: string }>;
-  PlaceField?: ComponentType<{ id: string; value?: string | null }>;
+  PlaceField?: ComponentType<{ id: string; value?: string | null; label?: string }>;
+  filterByPlaceAndTag?: boolean;
+  Detail?: ComponentType<{ record: BuiltinRecord; canEdit: boolean }>;
 }
 
 interface ScreenProps { app: BuiltinApp; recordId?: string; presentation?: BuiltinRecordPresentation }
 
 export function BuiltinAppScreen({ app, recordId, presentation = {} }: ScreenProps) {
-  const { List, label = 'record' } = presentation;
+  const { List, Screen, label = 'record' } = presentation;
   const client = useBuiltinClient();
   const navigate = useNavigate();
   const { account, principal } = useSignedIn();
   const who = account ?? principal;
   const [draft, setDraft] = useState(false);
-  const canCreate = who?.kind === 'person' && who.role !== 'guest';
+  const canCreate = !presentation.readOnly && who?.kind === 'person' && who.role !== 'guest';
+  if (Screen) return <Screen app={app} />;
   if (app.state !== 'records') return <>
     <PageHeader title={app.name} />
     <EmptyState icon="apps" title={`${app.name} is unavailable on this hub`}>
@@ -49,28 +56,39 @@ export function BuiltinAppScreen({ app, recordId, presentation = {} }: ScreenPro
         setDraft(false);
         navigate(`${app.route}/records/${encodeURIComponent(saved.id)}`);
       }} />}
-      {List ? <List app={app} /> : <BuiltinRecordList app={app} label={label} />}
+      {List ? <List app={app} /> : <BuiltinRecordList app={app} presentation={presentation} />}
     </>}
   </div>;
 }
 
-export function BuiltinRecordList({ app, label = 'record' }: { app: BuiltinApp; label?: string }) {
+export function BuiltinRecordList({ app, label: given, presentation = {} }: {
+  app: BuiltinApp; label?: string; presentation?: BuiltinRecordPresentation;
+}) {
   const client = useBuiltinClient();
-  const [q, setQ] = useState('');
+  const { filterByPlaceAndTag, PlaceField } = presentation;
+  const label = presentation.label ?? given ?? 'record';
+  const [{ q, place, tag }, setSearch] = useState({ q: '', place: '', tag: '' });
+  const placeId = useId();
   return <>
     <form className="dash-search" role="search" aria-label={`Search ${app.name}`} onSubmit={(e) => {
       e.preventDefault();
-      setQ(String(new FormData(e.currentTarget).get('q') ?? '').trim());
+      const fields = new FormData(e.currentTarget);
+      setSearch({ q: String(fields.get('q') ?? '').trim(), place: String(fields.get('place') ?? ''),
+        tag: String(fields.get('tag') ?? '').trim() });
     }}>
       <input aria-label={`Search ${label}s`} className="om-input" name="q" type="search" maxLength={200} />
+      {filterByPlaceAndTag && <>
+        {PlaceField && <PlaceField id={placeId} label="Filter by place" />}
+        <input aria-label="Filter by tag" className="om-input" name="tag" type="search" maxLength={64} />
+      </>}
       <Button type="submit">Search</Button>
     </form>
-    <RecordPages key={q} load={(cursor) => listRecords(client, app.id, q, cursor)} label={`${app.name} ${label}s`}>
+    <RecordPages key={JSON.stringify([q, place, tag])} load={(cursor) => listRecords(client, app.id, q, cursor, { place, tag })} label={`${app.name} ${label}s`}>
       {(records) => records.length
         ? <ul>{records.map((record) => <li key={record.id}>
           <Link to={`${app.route}/records/${encodeURIComponent(record.id)}`}>{record.title}</Link>
         </li>)}</ul>
-        : <p role="status">{q ? `No matching ${label}s.` : `No ${label}s yet.`}</p>}
+        : <p role="status">{q || place || tag ? `No matching ${label}s.` : `No ${label}s yet.`}</p>}
     </RecordPages>
   </>;
 }
@@ -100,13 +118,16 @@ function RecordPage({ load, label, children, cursor, back, forward }: {
 }
 
 function PlainBody({ record }: { record: BuiltinRecord }) {
-  return <p style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{record.body}</p>;
+  const audio = record.kind === 'note' && record.tags?.includes('recording') ? recordingNoteAttachment(record.body) : undefined;
+  return <p style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
+    {audio ? <>{audio.text}<a href={audio.href} target="_self">Play recording</a></> : record.body}
+  </p>;
 }
 
 function RecordDetails({ app, client, id, presentation }: {
   app: BuiltinApp; client: Client; id: string; presentation: BuiltinRecordPresentation;
 }) {
-  const { Body = PlainBody, Place, label = 'record' } = presentation;
+  const { Body = PlainBody, HistoryBody = Body, Detail, Place, label = 'record' } = presentation;
   const res = usePoll(() => getRecord(client, app.id, id), 0);
   const { account, principal } = useSignedIn();
   const person = account ?? principal;
@@ -120,12 +141,13 @@ function RecordDetails({ app, client, id, presentation }: {
   return <>
     <Link to={app.route}>All {label}s</Link>
     <Load res={res} what={label}>{(record) => {
-      const canEdit = person?.kind === 'person' && person.role !== 'guest' && person.id === record.author;
+      const canEdit = !presentation.readOnly && person?.kind === 'person' && person.role !== 'guest' && person.id === record.author;
       return editing
         ? <RecordEditor app={app} client={client} record={record} presentation={presentation} onCancel={() => { setEditing(false); void res.reload(); }}
           onSave={() => { setEditing(false); void res.reload(); }} />
         : <Card title={record.title} as="section">
           <Body record={record} />
+          {Detail && <Detail record={record} canEdit={canEdit} />}
           {!!record.tags?.length && <p>Tags · {record.tags.join(', ')}</p>}
           {record.place_id && (Place ? <Place placeId={record.place_id} /> : <p>Place · {record.place_id}</p>)}
           {record.node_id && <p>Node · {record.node_id}</p>}
@@ -134,7 +156,7 @@ function RecordDetails({ app, client, id, presentation }: {
             <Button aria-expanded={history} onClick={() => setHistory(!history)}>{history ? 'Hide history' : 'Show history'}</Button>
             {canEdit && <Button variant="danger" onClick={() => setDeleting(true)}>Delete {label}</Button>}
           </div>
-          {history && <RecordHistory app={app} client={client} id={id} Body={Body} />}
+          {history && <RecordHistory app={app} client={client} id={id} Body={HistoryBody} />}
           {deleting && <Dialog open title={`Delete ${label}?`} onClose={() => { if (!busy) setDeleting(false); }} actions={<>
             <Button disabled={busy} onClick={() => setDeleting(false)}>Cancel</Button>
             {person?.role === 'owner' && <Button disabled={busy} onClick={() => void withBusy(async () => {

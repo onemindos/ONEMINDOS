@@ -17,6 +17,8 @@ Description=OneMind Core gateway (HTTPS :443/:8443, local HTTP :8080)
 # After=onemind-starting.service: the starting page holds :443/:8443 until this gateway takes them over.
 After=onemind-firstboot.service onemind-starting.service onemind-host.socket
 Wants=onemind-nats.service onemind-starting.service onemind-host.socket
+Wants=onemind-pim-dav.socket
+After=onemind-pim-dav.socket
 RequiresMountsFor=/data
 ConditionPathExists=/data/onemind/etc/gateway.env
 

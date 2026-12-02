@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 """Work project management, the task activity log and the quick-add preview (part 2 of the #798 port)."""
+import json
 import pytest
 from datetime import timedelta
 
@@ -7,6 +8,7 @@ from conftest import ADULT, AGENT, GUEST, OWNER
 from onemind_core.auth import Principal
 from onemind_core.errors import ApiError
 from onemind_core.work.service import PersonAssignee, ProjectFields, SectionFields, TaskFields
+from test_geo import SITE
 
 
 def _project(client, name="Home", **extra):
@@ -29,6 +31,33 @@ def test_project_list_get_rename_and_delete_with_its_tasks(client):
     assert client.get(f"/v1/work/projects/{home['id']}", headers=OWNER).status_code == 404
     assert client.get(f"/v1/work/projects/{home['id']}/tasks/{task['id']}", headers=OWNER).status_code == 404
     assert client.delete(f"/v1/work/projects/{home['id']}", headers=OWNER).status_code == 404
+
+
+def test_project_place_requires_a_real_site_and_changes_emit_only_ids(client):
+    events = []
+    client.app.state.events.publish = lambda subject, body: events.append((subject, json.loads(body)))
+    headers = {**OWNER, "Idempotency-Key": "place-project"}
+    projects = "/v1/work/projects"
+    proposed = {"name": "Site repair", "place_id": SITE["id"]}
+    unknown = client.post(projects, json=proposed, headers=headers)
+    assert unknown.status_code == 422 and unknown.json()["reason"] == "bad_place"
+    assert client.post("/v1/sites", json=SITE, headers=OWNER).status_code == 201
+    first = client.post(projects, json=proposed, headers=headers)
+    assert first.status_code == 201
+    item = first.json()
+    assert item["place_id"] == SITE["id"]
+    assert client.post(projects, json=proposed, headers=headers).json() == item
+    path = f"{projects}/{item['id']}"
+    assert client.get(path, headers=OWNER).json() == item
+    assert client.patch(path, json={"place_id": "missing"}, headers=OWNER).status_code == 422
+    assert client.patch(path, json={"place_id": None}, headers=GUEST).status_code == 403
+    cleared = client.patch(path, json={"place_id": None}, headers=OWNER)
+    assert cleared.status_code == 200 and cleared.json()["place_id"] is None
+    assert client.delete(path, headers=OWNER).status_code == 204
+    assert [(subject, body["data"]) for subject, body in events if subject.startswith("onemind.event.work.project_")] == [
+        (f"onemind.event.work.project_{change}", {"project_id": item["id"]})
+        for change in ("created", "updated", "deleted")
+    ]
 
 
 def test_the_inbox_cannot_be_renamed_or_deleted(client):

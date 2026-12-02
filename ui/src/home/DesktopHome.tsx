@@ -16,7 +16,7 @@ import { freshness } from '../lib/freshness';
 import { formatAgo, secondsSince } from '../lib/time';
 import type { ActionSummary } from '../components/ApprovalCard';
 import { greetingParts } from './greeting';
-import { HUB_LIMITS } from './HomeScreen';
+import { HomeWeather, HUB_LIMITS } from './HomeScreen';
 import { addWidget, hasWidget, MAX_PINNED, MAX_WIDGETS, togglePin, type HomeLayout } from './layout';
 import { AppGlyph, nodeFreshness } from './parts';
 import type { HomeData } from './types';
@@ -130,6 +130,7 @@ export function DesktopHome({ data, now, timeZone, personName, layout, onLayoutC
               {neverSeen ? 'Nothing has loaded yet, so nothing here is live.' : `Last answer from the hub ${formatAgo(hubAge)}. Decisions wait until it is back.`}
             </p>
           )}
+          {data.weather && <HomeWeather reading={data.weather} now={now} />}
           {!editing && (
             <button type="button" className="omd-edit" onClick={() => setEditing(true)}>
               <Icon name="settings" size={16} /> Edit Home and dock

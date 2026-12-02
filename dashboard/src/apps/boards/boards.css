@@ -1,0 +1,10 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+.board-canvas {
+  height: clamp(25rem, 63vh, 48rem);
+  position: relative;
+}
+
+.board-canvas .default-sidebar-trigger,
+.board-canvas .library-menu {
+  display: none;
+}

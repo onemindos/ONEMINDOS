@@ -171,6 +171,20 @@ def _area(name: str, title: str, description: str, route: str, scope: str, args:
 
 
 AREA_TOOLS: tuple[ToolSurface, ...] = (
+    _area("list_studio_templates", "Studio templates", "List bundled templates and pinned images.",
+          "GET /v1/studio/templates", "apps:read"),
+    _area("get_calls_status", "Calls relay status", "Whether the local Calls relay is configured. "
+          "Returns only a boolean.", "GET /v1/calls", "apps:read"),
+    _area("get_weather", "Weather forecast", "Read the configured box-wide forecast and when it was fetched.",
+          "GET /v1/weather", "weather:read"),
+    _area("get_nearby_status", "Nearby Share status", "Whether the Nearby Share app is enabled. "
+          "Returns only a boolean.", "GET /v1/nearby-share", "apps:read"),
+    _area("calculate", "Calculator", "Evaluate a short arithmetic expression without storing it.",
+          "GET /v1/calculator", "apps:read", {"expression": {"type": "string", "minLength": 1, "maxLength": 160}},
+          required=["expression"]),
+    _area("native_library_status", "Native library setup", "Read whether a Market library is available. Private entries require an owner session.",
+          "GET /v1/native-library/{kind}", "apps:read",
+          {"kind": {"type": "string", "enum": ["media", "news", "library"]}}, required=["kind"]),
     _area("map_packs_list", "Offline map packs", "Installed map packs, free disk bytes, and an optional signed region preview. "
           "Same data as GET /v1/map/packs.", "GET /v1/map/packs", "nodes:read",
           {"region": {"type": "string", "maxLength": 64, "description": "Region ID to preview"}}),

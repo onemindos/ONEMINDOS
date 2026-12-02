@@ -154,6 +154,8 @@ interface Req {
   body?: unknown;
   retry?: boolean;
   redirect?: RequestRedirect;
+  /** Override the default timeout for one deliberately long local operation. */
+  timeoutMs?: number;
   headers?: Record<string, string>;
 }
 
@@ -524,7 +526,7 @@ export class OneMind {
 
   private async once<T>(r: Req): Promise<{ body: T; headers: Headers }> {
     const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), this.timeoutMs);
+    const timer = setTimeout(() => ctrl.abort(), r.timeoutMs ?? this.timeoutMs);
     const started = Date.now();
     const pathOnly = r.path.split("?")[0] ?? r.path;
     let res: Response;
