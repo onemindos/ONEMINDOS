@@ -39,8 +39,11 @@ from starlette.routing import Match
 from .errors import error_response
 from .sections import config_section
 
+# No media-src here: blob: media is allowed only on the two recorder documents (routers/static.py,
+# gate review #1458). Every other page falls back to default-src 'self'. Calls use srcObject
+# (a MediaStream), which CSP does not govern.
 CSP = (
-    "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; media-src 'self' blob:; "
+    "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; "
     "font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; "
     "frame-ancestors 'none'; form-action 'self'"
 )
