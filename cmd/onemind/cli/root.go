@@ -101,6 +101,7 @@ var groups = []func(a *App) []*cobra.Command{
 	keyboardCommands,
 	appCommands,
 	studioCommands,
+	vaultCommands,
 	gatewayAdminCommands,
 	keysCommands,
 	usersCommands,
