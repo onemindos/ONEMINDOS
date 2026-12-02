@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 import { expect, test } from '@playwright/test';
 import { hubEnv, type HubEnv } from '../lib/env';
+import { skipUnlessExpected } from '../lib/expected';
 import { Hub } from '../lib/hub';
 import { signIn } from '../lib/session';
 
 const env = hubEnv();
 const E = env as HubEnv;
-test.skip('missing' in env, 'missing' in env ? env.missing : '');
-test.skip(process.env.E2E_DISPOSABLE_HUB !== '1', 'requires a disposable fabric hub from the test harness');
+skipUnlessExpected('missing' in env, 'missing' in env ? env.missing : '');
+skipUnlessExpected(process.env.E2E_DISPOSABLE_HUB !== '1', 'E2E_DISPOSABLE_HUB is not 1: requires a disposable fabric hub from the test harness');
 test.use({ screenshot: 'off', video: 'off', trace: 'off' });
 
 test('Add a machine issues a one-time worker join ticket tied to this box', async ({ page, request }) => {
