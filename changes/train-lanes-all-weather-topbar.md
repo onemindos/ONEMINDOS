@@ -1,0 +1,1 @@
+- Menu-bar weather reads GET /v1/weather only where the item is shown (desktop top bar, weather app installed, owner or adult), at most every 15 minutes, hidden until a real reading exists.

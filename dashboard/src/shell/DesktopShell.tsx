@@ -9,7 +9,6 @@
 // docs/learning/umbrelos-2-teardown.md). OneMind's own look (founder picks 2026-11-21): today's logo, Atlas's
 // muted tiles, status first, approvals one click away.
 // Links are plain anchors: Shell's click handler routes them without a page reload.
-import type { components } from '@onemind/sdk';
 import { lazy, Suspense, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useLocation, useNavigate } from 'react-router';
 import { flushSync } from 'react-dom';
@@ -97,7 +96,8 @@ export interface DesktopShellProps {
   /** Hub clock (ms) and time zone, for the menu-bar clock. */
   now: number;
   timeZone: string;
-  weather?: components['schemas']['Observation'];
+  /** The menu-bar weather item; it reads its own data, so it must be mounted only here. */
+  weatherItem?: ReactNode;
   person?: DesktopPerson;
   /** The greeted first name, when known: its initial fills the avatar while the account is still loading. */
   displayName?: string;
@@ -318,10 +318,7 @@ function DesktopShellContent(props: DesktopShellProps) {
           )}
         </div>
         {waiting !== undefined && <NeedsYouChip waiting={waiting} />}
-        {props.weather && <a href="onemind://app/weather" title={`Local outdoor sensor, ${new Date(props.weather.observed_at).toLocaleString()}`}
-          aria-label={`Weather, ${Math.round(props.weather.temp_c)} degrees Celsius outside`}>
-          {Math.round(props.weather.temp_c)} °C
-        </a>}
+        {props.weatherItem}
         <Clock now={now} timeZone={timeZone} />
         <div className="dsk-actions">
           <div className="wm-spaces" role="group" aria-label="Workspaces">
