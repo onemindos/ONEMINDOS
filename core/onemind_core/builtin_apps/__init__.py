@@ -11,6 +11,8 @@ from pydantic import BaseModel
 
 HERE = Path(__file__).resolve().parent
 SCHEMA = "onemind.builtin-app.schema.json"
+REPO_SCHEMA = HERE.parents[2] / "sdk" / "schema" / SCHEMA
+PACKAGED_SCHEMA = HERE / SCHEMA
 Role = Literal["owner", "adult", "teen", "child", "guest"]
 READ_SCOPE = "builtin-records:read"
 REQUEST_SCOPE = "actions:request:builtin_record.change"
@@ -32,8 +34,20 @@ class BuiltinAppEntry(BaseModel):
     nats_subjects: list[str]
 
 
+def schema_path(schema_root: Path | None) -> Path:
+    """The built-in app schema: next to the app manifest schema on the box, else the repo's
+    sdk/schema (the source of truth), else the copy shipped inside this package.
+
+    An installed gateway (a wheel in a venv) has no sdk/ folder beside it, so the packaged copy is
+    what makes it start; tests keep that copy byte-identical to sdk/schema."""
+    for path in ([schema_root / SCHEMA] if schema_root else []) + [REPO_SCHEMA]:
+        if path.is_file():
+            return path
+    return PACKAGED_SCHEMA
+
+
 def load_registry(schema_root: Path | None, directory: Path = HERE) -> dict[str, BuiltinAppEntry]:
-    schema = schema_root / SCHEMA if schema_root and (schema_root / SCHEMA).is_file() else HERE.parents[2] / "sdk" / "schema" / SCHEMA
+    schema = schema_path(schema_root)
     validator = Draft202012Validator(json.loads(schema.read_text(encoding="utf-8")))
     apps = {}
     for path in sorted(directory.glob("*/manifest.yaml")):

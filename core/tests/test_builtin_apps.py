@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 import json
+from pathlib import Path
 from concurrent.futures import ThreadPoolExecutor
 
 import pytest
@@ -243,3 +244,16 @@ def test_a_record_app_is_a_search_provider_only_once_it_holds_a_record(client):
     assert not [name for name in providers() if name.startswith("builtin_")]
     create(client)
     assert [name for name in providers() if name.startswith("builtin_")] == ["builtin_notes"]
+
+
+def test_the_schema_loads_from_the_package_when_the_gateway_is_installed(tmp_path, monkeypatch):
+    """An installed gateway has no sdk/ folder beside it: the registry must load from the packaged copy."""
+    import onemind_core.builtin_apps as registry
+
+    packaged = registry.PACKAGED_SCHEMA
+    assert packaged.parent == Path(registry.__file__).resolve().parent  # inside the wheel's package
+    assert packaged.read_bytes() == registry.REPO_SCHEMA.read_bytes()   # sdk/schema stays the source of truth
+    monkeypatch.setattr(registry, "REPO_SCHEMA", tmp_path / "sdk" / "schema" / registry.SCHEMA)
+    assert registry.schema_path(None) == packaged
+    assert registry.schema_path(tmp_path) == packaged                  # a schema folder without this schema
+    assert "notes" in registry.load_registry(None)
