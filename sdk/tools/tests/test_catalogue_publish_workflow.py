@@ -94,7 +94,8 @@ class ShapeTests(unittest.TestCase):
 
 
 class BuildTests(unittest.TestCase):
-    def build(self, apps: dict[str, dict], *, previous: dict | None = None):
+    def build(self, apps: dict[str, dict], *, previous: dict | None = None,
+              kev: dict | None = None, vex: dict[str, object] | None = None):
         """apps: id -> {status, scan, image, extra, link}. Returns (outputs, exit code, stderr, out dir)."""
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
@@ -130,6 +131,11 @@ class BuildTests(unittest.TestCase):
         if previous is not None:
             (root / "tmp/previous").mkdir(parents=True)
             (root / "tmp/previous/index.json").write_text(json.dumps(previous))
+        if kev is not None:
+            (root / "tmp/cisa-kev.json").write_text(json.dumps(kev))
+        for name, doc in (vex or {}).items():
+            (root / "catalogue/vex").mkdir(parents=True, exist_ok=True)
+            (root / "catalogue/vex" / name).write_text(doc if isinstance(doc, str) else json.dumps(doc))
         out = root / "gh-output"
         env = dict(os.environ, RUNNER_TEMP=str(root / "tmp"), GITHUB_OUTPUT=str(out), GITHUB_RUN_NUMBER="7",
                    GITHUB_RUN_ATTEMPT="1", PATH=str(Path(sys.executable).parent) + os.pathsep + os.environ["PATH"])
@@ -160,6 +166,40 @@ class BuildTests(unittest.TestCase):
             self.assertEqual(json.loads(tar.extractfile("index.json").read()), idx)
         self.assertEqual(names, ["apps/aaa/manifests/deployment.yaml", "apps/aaa/onemind.app.yaml",
                                  "apps/bbb/manifests/deployment.yaml", "apps/bbb/onemind.app.yaml", "index.json"])
+
+    def test_release_carries_the_kev_list_and_the_vex_mirror(self):
+        # Market 3.0 task 7: kev.json (sorted unique CVE ids) and vex/<name>.json travel in the signed release.
+        kev = {"catalogVersion": "2026.12.01", "dateReleased": "2026-12-01T00:00:00Z", "vulnerabilities": [
+            {"cveID": "CVE-2024-3094"}, {"cveID": "CVE-2021-44228"}, {"cveID": "CVE-2024-3094"}]}
+        vex = {"acme.json": {"@context": "https://openvex.dev/ns/v0.2.0", "statements": []}}
+        out, rc, err, rel = self.build({"aaa": {"status": 0, "scan": "pass"}}, kev=kev, vex=vex)
+        self.assertEqual(rc, 0, err)
+        with tarfile.open(rel / f"catalog-{out['version']}.tar.gz") as tar:
+            self.assertTrue(all(m.isfile() for m in tar.getmembers()))
+            doc = json.loads(tar.extractfile("kev.json").read())
+            self.assertEqual(json.loads(tar.extractfile("vex/acme.json").read()), vex["acme.json"])
+        self.assertEqual((doc["cves"], doc["catalog_version"]), (["CVE-2021-44228", "CVE-2024-3094"], "2026.12.01"))
+        idx = self.index(rel)
+        self.assertEqual((idx["kev"], idx["vex"]), ({"count": 2}, ["acme.json"]))
+
+    def test_a_release_without_kev_or_vex_inputs_carries_neither(self):
+        out, rc, err, rel = self.build({"aaa": {"status": 0, "scan": "pass"}})
+        self.assertEqual(rc, 0, err)
+        self.assertNotIn("kev", self.index(rel))
+        with tarfile.open(rel / f"catalog-{out['version']}.tar.gz") as tar:
+            self.assertEqual([m.name for m in tar.getmembers() if "kev" in m.name or "vex" in m.name], [])
+
+    def test_a_malformed_kev_or_vex_file_fails_the_build(self):
+        for kev, vex in (({"vulnerabilities": []}, None), ({"nope": 1}, None),
+                         (None, {"bad.json": "not json"}), (None, {"bad.json": {"statements": "x"}})):
+            with self.subTest(kev=kev, vex=vex):
+                out, rc, err, rel = self.build({"aaa": {"status": 0, "scan": "pass"}}, kev=kev, vex=vex)
+                self.assertNotEqual(rc, 0)
+                self.assertFalse((rel / "index.json").exists())
+
+    def test_the_build_job_fetches_the_kev_list_before_building(self):
+        names = [s.get("name") for s in steps("build")]
+        self.assertLess(names.index("Fetch the CISA KEV catalogue"), names.index("Build the release"))
 
     def test_already_failing_is_not_newly_failing(self):
         prev = {"apps": {"aaa": {"images": [{"ci_observation": {"result": "fail"}}]}}}

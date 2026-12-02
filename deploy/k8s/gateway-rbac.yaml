@@ -124,6 +124,9 @@ rules:
   - apiGroups: [""]
     resources: [persistentvolumeclaims]
     verbs: [get, list, watch, create, update, patch]
+  - apiGroups: [""]   # the mirrored VEX documents of the catalogue release (Market 3.0 task 7), one ConfigMap
+    resources: [configmaps]
+    verbs: [get, create, update, patch]
   - apiGroups: [""]
     resources: [pods]
     verbs: [get, list, watch]
@@ -156,7 +159,7 @@ spec:
         request.namespace.startsWith("app-") ||
         (request.resource.resource == "namespaces" && request.subResource == "" && request.name.startsWith("app-")) ||
         (request.resource.resource == "namespaces" && (!has(request.subResource) || request.subResource == "") && request.name == "onemind-scan") ||
-        (request.namespace == "onemind-scan" && request.resource.resource in ["jobs", "networkpolicies", "persistentvolumeclaims"] &&
+        (request.namespace == "onemind-scan" && request.resource.resource in ["jobs", "networkpolicies", "persistentvolumeclaims", "configmaps"] &&
          (!has(request.subResource) || request.subResource == "")) ||
         (request.namespace == "kube-system" && request.resource.resource == "secrets" && (!has(request.subResource) || request.subResource == "") &&
          request.name.startsWith("bootstrap-token-") &&

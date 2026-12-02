@@ -188,7 +188,7 @@ class Gate:
             print(f"{self.id}: Trivy {ref} ({arch})", file=sys.stderr, flush=True)
             argv = [exe, "image", "--quiet", "--format", "json", "--scanners", "vuln,secret",
                     "--platform", f"linux/{arch}", "--image-src", "remote", "--timeout", "60m",
-                    "--skip-version-check"]
+                    "--skip-version-check", "--vex", "oci"]  # the publisher's own VEX attestation, when the image has one
             if self.args.trivy_cache:
                 argv += ["--cache-dir", str(self.args.trivy_cache)]
             proc = retry.run_retry(common.run, argv + [ref], timeout=7200)
@@ -218,7 +218,8 @@ class Gate:
         if secrets:
             s.fail(f"{ref}: {len(secrets)} secret finding(s) in the image")
         result = {"version": ver, "critical_fixable": len(fixable), "critical": len(crit),
-                  "high": sum(1 for v in vulns.values() if v.get("Severity") == "HIGH")}
+                  "high": sum(1 for v in vulns.values() if v.get("Severity") == "HIGH"),
+                  "cves": sorted({k[0] for k in vulns})}  # moved up to images[].cves: the box's KEV row looks them up
         return result, len(secrets)
 
     # -- 5: ClamAV ------------------------------------------------------------------------------
@@ -455,9 +456,10 @@ class Gate:
             if not archs:
                 continue
             trivy, secrets = self.trivy(ref, archs)
+            cves = trivy.pop("cves")
             clam = self.clamav(ref, archs)
             images.append({"ref": ref, "archs": archs, "trivy": trivy, "clamav": clam,
-                           "secrets": secrets, "cosign": self.cosign(ref, children, owner)})
+                           "secrets": secrets, "cves": cves, "cosign": self.cosign(ref, children, owner)})
         bundle_scan = None
         if "extensions" in self.spec:
             bundle_scan = plugin_scan.scan_bundle(self.app_dir, scanner=common.which("clamscan"),

@@ -1164,6 +1164,12 @@ class ActionService:
                     409, "stale_precondition", f"app {app_id!r} is tier blocked; a human has to review it first"
                 )
             problem = scan_problem(app_id, app.scan, now)
+            if problem is None and self.risk_gate is not None:
+                # Market 3.0 task 7: a scan that passed does not lift a KEV CVE. It is Red: L2 by the owner when
+                # the box allows Red, refused otherwise, and never lifted by the F-7 override (that is for scans).
+                problem = self.risk_gate.kev_problem(app, now)
+                if problem and extra.override is not None:
+                    raise ApiError(409, "stale_precondition", problem)
             if (problem and extra.override is None and self.risk_gate is not None
                     and self.risk_gate.accepts_red(principal, a, app, now, extra, standing)):
                 problem = None  # Red (market 3.0 task 4): a fixable CRITICAL, accepted by the owner with L2

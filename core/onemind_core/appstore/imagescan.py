@@ -67,6 +67,11 @@ REGCTL_IMAGE = "ghcr.io/regclient/regctl@sha256:45b57933c2b67bb1e280b4baaa220ef1
 CLAMAV_IMAGE = "docker.io/clamav/clamav@sha256:806639a6e3a45ae1d6f3932722c3e016e5b93452f93d444538f697c39d6af16b"
 OFFLINE = "onemind.io/offline"  # a pod with this label gets no network at all (offline_policy_doc)
 IMAGES_DIR, CLAM_DIR = "/cache/images", "/cache/clamav"
+# Market 3.0 task 7: the mirrored publisher VEX documents of the catalogue release, one ConfigMap mounted read-only.
+# The offline scan reads them as files (--vex FILE); the online scan asks the registry for the publisher's own
+# attestation (--vex oci). Trivy drops a CVE a VEX statement marks not_affected or fixed (and reports it apart
+# with --show-suppressed), so parse_trivy never counts it.
+VEX_MAP, VEX_DIR = "onemind-vex", "/vex"
 CLAM_SYNC_EVERY_S = 86400.0  # fresh ClamAV signatures at most a day old
 ARCHES = {"x86_64": "amd64", "amd64": "amd64", "aarch64": "arm64", "arm64": "arm64"}
 INDEX_TYPES = ("application/vnd.oci.image.index.v1+json", "application/vnd.docker.distribution.manifest.list.v2+json")
@@ -88,6 +93,7 @@ ANY_V4 = "0.0.0.0/0"
 
 IMAGE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/-]{0,200}@sha256:[0-9a-f]{64}$")
 MAX_LOG_BYTES = 32 * 1024 * 1024
+MAX_CVES = 5000  # CVE ids kept per image entry
 
 Runner = Callable[..., "subprocess.CompletedProcess[str]"]
 
@@ -185,11 +191,17 @@ def job_doc(name: str, kind: str, image: str, args: list[str], *, deadline_s: in
     }
 
 
+def vex_args(vex: tuple[str, ...] | list[str] = (), oci: bool = False) -> list[str]:
+    """Trivy's VEX flags: the publisher's attestation in the registry (online only) and the mirrored files."""
+    return ["--show-suppressed"] + (["--vex", "oci"] if oci else []) + [a for n in vex for a in ("--vex", f"{VEX_DIR}/{n}")]
+
+
 def trivy_scan_args(ref: str) -> list[str]:
-    """Offline scan: the database is on the volume; nothing is downloaded at scan time."""
+    """Scan of a remote image: the database is on the volume; only the registry (and the publisher's VEX
+    attestation in it) is read at scan time."""
     return ["image", "--quiet", "--format", "json", "--scanners", "vuln,secret", "--image-src", "remote",
             "--cache-dir", "/cache", "--skip-db-update", "--skip-java-db-update", "--offline-scan",
-            "--skip-version-check", "--timeout", "20m", ref]
+            "--skip-version-check", "--timeout", "20m", *vex_args(oci=True), ref]
 
 
 def trivy_sync_args() -> list[str]:
@@ -218,18 +230,28 @@ def fetch_args(ref: str, arch: str) -> list[str]:
     return ["image", "copy", "--platform", f"linux/{arch}", ref, f"ocidir://{IMAGES_DIR}/{_hex(ref)}"]
 
 
-def trivy_input_args(ref: str, fmt: str) -> list[str]:
-    """Offline scan of the local copy (an OCI layout): no registry, no database download."""
+def trivy_input_args(ref: str, fmt: str, vex: tuple[str, ...] | list[str] = ()) -> list[str]:
+    """Offline scan of the local copy (an OCI layout): no registry, no database download. `vex` names the
+    mirrored VEX files (in VEX_DIR) the CVE scan applies; the SBOM is not filtered."""
     return ["image", "--quiet", "--format", fmt, "--scanners", "vuln,secret" if fmt == "json" else "vuln",
             "--input", f"{IMAGES_DIR}/{_hex(ref)}", "--cache-dir", "/cache", "--skip-db-update",
-            "--skip-java-db-update", "--offline-scan", "--skip-version-check", "--timeout", "20m"]
+            "--skip-java-db-update", "--offline-scan", "--skip-version-check", "--timeout", "20m",
+            *(vex_args(vex) if fmt == "json" else [])]
 
 
-def offline_scan_doc(name: str, ref: str, deadline_s: int) -> dict:
+def vex_map_doc(docs: dict[str, str]) -> dict:
+    """The ConfigMap holding the mirrored VEX documents (empty when the release has none)."""
+    return {"apiVersion": "v1", "kind": "ConfigMap",
+            "metadata": {"name": VEX_MAP, "namespace": NAMESPACE, "labels": _labels("vex")}, "data": dict(docs)}
+
+
+def offline_scan_doc(name: str, ref: str, deadline_s: int, vex: tuple[str, ...] | list[str] = ()) -> dict:
     """One pod with no network: Trivy for CVEs and secrets, Trivy for the CycloneDX SBOM, then ClamAV.
     The two Trivy runs are init containers so they never share the cache at the same time."""
-    doc = job_doc(name, "offscan", TRIVY_IMAGE, trivy_input_args(ref, "json"), deadline_s=deadline_s)
+    doc = job_doc(name, "offscan", TRIVY_IMAGE, trivy_input_args(ref, "json", vex), deadline_s=deadline_s)
     tmpl = doc["spec"]["template"]
+    tmpl["spec"]["volumes"].append({"name": "vex", "configMap": {"name": VEX_MAP, "optional": True}})
+    tmpl["spec"]["containers"][0]["volumeMounts"].append({"name": "vex", "mountPath": VEX_DIR, "readOnly": True})
     tmpl["metadata"]["labels"][OFFLINE] = "true"
     vuln = tmpl["spec"]["containers"][0]
     vuln["name"] = "vuln"
@@ -308,7 +330,12 @@ def parse_trivy(raw: str, ref: str) -> dict:
         raise ScanError("the scanner output is not a Trivy report")
     vulns: dict[tuple, dict] = {}
     secrets: set[tuple] = set()
+    suppressed: set[tuple] = set()
     for res in doc.get("Results") or []:
+        # A finding a VEX statement suppressed is listed apart (--show-suppressed) and is never counted.
+        for m in res.get("ExperimentalModifiedFindings") or []:
+            f = m.get("Finding") or {}
+            suppressed.add((f.get("VulnerabilityID"), f.get("PkgName"), f.get("InstalledVersion")))
         for v in res.get("Vulnerabilities") or []:
             vulns[(v.get("VulnerabilityID"), v.get("PkgName"), v.get("InstalledVersion"))] = v
         for s in res.get("Secrets") or []:
@@ -320,6 +347,9 @@ def parse_trivy(raw: str, ref: str) -> dict:
         "trivy": {"version": TRIVY_VERSION, "critical_fixable": len(fixable), "critical": len(crit),
                   "high": sum(1 for v in vulns.values() if v.get("Severity") == "HIGH")},
         "secrets": len(secrets),
+        # Every CVE id still counted (the KEV row of risk.py looks them up) and how many a VEX statement removed.
+        "cves": sorted({str(i[0]) for i in vulns if i[0]})[:MAX_CVES],
+        "vex_suppressed": len(suppressed - set(vulns)),
     }
 
 
@@ -369,7 +399,9 @@ class KubeJobImageScanner:
     _lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
     _ready: bool = field(default=False, repr=False)
     _synced: bool = field(default=False, repr=False)
+    _vex_applied: bool = field(default=False, repr=False)
     _clam_at: float | None = field(default=None, repr=False)  # monotonic time of the last ClamAV signature update
+    vex: dict[str, str] = field(default_factory=dict)  # the release's mirrored VEX documents (set_vex)
     arch: str = field(default_factory=host_arch)  # the CPU arch the box scans for (the hub; task 9 adds a node)
 
     # -- kubectl plumbing
@@ -542,8 +574,16 @@ class KubeJobImageScanner:
             result, detail = "fail", (hits + ("; " + detail if result == "fail" else ""))[:300]
         return result, detail, {"arch_digest": arch_digest, "entry": entry, "sbom": sbom}
 
+    def set_vex(self, docs: dict[str, str]) -> None:
+        """The mirrored VEX documents the next offline scans apply (boxscan.py hands in the release's)."""
+        self.vex = dict(docs)
+
     def _offline(self, ref: str) -> tuple[bool, dict[str, str]]:
-        return self._run_job(offline_scan_doc(self._job_name("offscan", ref), ref, self.job_timeout_s),
+        vex = sorted(self.vex)
+        if vex or self._vex_applied:  # keep the ConfigMap equal to the release's mirror, also when it became empty
+            self._apply([vex_map_doc(self.vex)])
+            self._vex_applied = bool(vex)
+        return self._run_job(offline_scan_doc(self._job_name("offscan", ref), ref, self.job_timeout_s, vex),
                              self.job_timeout_s, ("vuln", "sbom", "clamav"))
 
     def scan(self, images: list[str]) -> tuple[str, str]:  # ImageScanner protocol (appstore/sources.py)
