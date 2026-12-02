@@ -272,16 +272,33 @@ export class OneMind {
   /** status.get (FD-01): what needs attention, per source. A source that cannot be read is "unknown", never "ok". */
   readonly status = { get: () => this.call<StatusView>({ method: "GET", path: "/v1/status" }) };
 
+  private async fileMapAction(type: string, params: Record<string, unknown>, idempotencyKey?: string): Promise<Action> {
+    await this.instance.get(); // learn the hub clock first
+    const key = idempotencyKey ?? uuid4();
+    return this.call<Action>({ method: "POST", path: "/v1/actions", retry: true,
+      body: { type, params, idempotency_key: key, expires_at: this.expiryFor(key, 24 * 3600_000) } });
+  }
+
   /** Offline maps: the installed basemap packs and the map sites. Removing a pack only FILES a request; the owner approves it. */
   readonly maps = {
     packs: () => this.call<components["schemas"]["Packs"]>({ method: "GET", path: "/v1/map/packs" }),
     sites: () => this.call<components["schemas"]["GeoSite"][]>({ method: "GET", path: "/v1/sites" }),
-    requestPackRemoval: async (packId: string, idempotencyKey?: string): Promise<Action> => {
-      await this.instance.get(); // learn the hub clock first
-      const key = idempotencyKey ?? uuid4();
-      return this.call<Action>({ method: "POST", path: "/v1/actions", retry: true,
-        body: { type: "map.pack.remove", params: { pack_id: packId }, idempotency_key: key, expires_at: this.expiryFor(key, 24 * 3600_000) } });
-    },
+    /** The signed catalogue of regions this box can add, or `state: "not_configured"` on a box with none. */
+    regions: () => this.call<components["schemas"]["Regions"]>({ method: "GET", path: "/v1/map/regions" }),
+    /** Map files the owner copied into the .incoming folder of the packs volume, each checked (owner only). */
+    imports: () => this.call<components["schemas"]["Imports"]>({ method: "GET", path: "/v1/map/imports" }),
+    requestPackRemoval: (packId: string, idempotencyKey?: string): Promise<Action> =>
+      this.fileMapAction("map.pack.remove", { pack_id: packId }, idempotencyKey),
+    /** Files map.pack.add with the size and digest the owner was shown, so a changed catalogue is refused. */
+    requestPackAdd: (region: { id: string; bytes: number; sha256: string }, idempotencyKey?: string): Promise<Action> =>
+      this.fileMapAction("map.pack.add", { region_id: region.id, expected_bytes: region.bytes, expected_sha256: region.sha256 }, idempotencyKey),
+    /** Files map.pack.import for a file in .incoming; the owner approves it, then the box checks and records it. */
+    requestPackImport: (file: { file: string; id?: string; region?: string }, idempotencyKey?: string): Promise<Action> =>
+      this.fileMapAction("map.pack.import", file, idempotencyKey),
+    /** Files map.catalogue.set. Omit both fields to refresh the catalogue already set. Owner only. */
+    requestCatalogue: (input: { url?: string; publicKey?: string } = {}, idempotencyKey?: string): Promise<Action> =>
+      this.fileMapAction("map.catalogue.set",
+        { ...(input.url === undefined ? {} : { url: input.url }), ...(input.publicKey === undefined ? {} : { public_key: input.publicKey }) }, idempotencyKey),
   };
 
   /** The event subject tree: who may publish where, and how long each stream keeps messages. Read only. */

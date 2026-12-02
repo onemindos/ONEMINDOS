@@ -4,7 +4,7 @@
 // and state filters; the plan (a metre grid, north up) or a list in the middle; the asset card on the right.
 // Every value label prints its age. Read only: the Map never moves anything (D-027); a change is a request that
 // waits in Approvals, made from the screen that owns the thing (Machines, Nodes).
-import { lazy, Suspense, useMemo, useState, type CSSProperties } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useState, type CSSProperties } from 'react';
 import { Link, useSearchParams } from 'react-router';
 import { type components } from '@onemind/sdk';
 import { EmptyState, FRESHNESS_GLYPH, PageHeader, StatusGlyph, type Freshness } from '@onemind/ui';
@@ -15,6 +15,7 @@ import { useGateway, viaSdk } from '../../lib/gateway';
 import { usePoll, type Polled } from '../../lib/hooks';
 import { useSignedIn } from '../../session';
 import { counts, gridStep, labelOf, layerName, mapItems, planBounds, shortAge, type GeoSite, type MapItem } from './model';
+import { MapData } from './MapData';
 import { useAssetStream, type AssetsState, type FeedState } from './useAssetStream';
 import { useShell } from '../../shell/Shell';
 import './map.css';
@@ -74,8 +75,14 @@ export function OneMap({ sites, initialSite, compact = false }: { sites: Polled<
   const [preferredView, setView] = useState<View>();
   const [packId, setPackId] = useState<string>();
   const [showSites, setShowSites] = useState(true);
+  const [dataOpen, setDataOpen] = useState(false);
   const [selected, setSelected] = useState<string>();
 
+  // No pack installed is said out loud, with the way to fix it, instead of leaving a blank map.
+  const noPacks = !mock && packs.data !== undefined && packs.data.packs.length === 0;
+  const showData = !compact && !mock && packs.data !== undefined && dataOpen;
+  // Open by itself on a box with no map data, and stay open so a filed request keeps showing its progress.
+  useEffect(() => { if (noPacks && !compact) setDataOpen(true); }, [noPacks, compact]);
   const archive = packs.data?.packs.find((p) => p.id === packId) ?? packs.data?.packs[0];
   const view = archive ? (preferredView ?? 'street') : preferredView === 'list' ? 'list' : 'plan';
   const site = siteId === undefined ? sites.data?.[0] : sites.data?.find(s => s.id === siteId);
@@ -164,10 +171,18 @@ export function OneMap({ sites, initialSite, compact = false }: { sites: Polled<
         {viewPicker}
         {feedStatus}
         <Link to={site ? `/map?site=${encodeURIComponent(site.id)}` : '/map'}>Open full map</Link>
+        {noPacks && <Link to="/map">Add map data</Link>}
       </div> : <PageHeader title="Map" lede={<>
         {site?.name ?? (missingPlace ? 'Selected place' : 'No place drawn yet')} · {all.length} {all.length === 1 ? 'item' : 'items'}
         {' · '}{feedStatus}
-      </>} actions={viewPicker} />}
+      </>} actions={<>
+        {viewPicker}
+        {!mock && packs.data !== undefined && (
+          <button type="button" className="dash-map-datatoggle" aria-pressed={showData} aria-controls="map-data"
+            onClick={() => setDataOpen((v) => !v)}>Map data</button>
+        )}
+      </>} />}
+      {showData && <div id="map-data"><MapData sdk={sdk} packs={packs} /></div>}
       <div className={`dash-map-body${current ? ' has-card' : ''}`}>
         {!compact && <aside className="dash-map-rail" aria-label="Places, layers and states">
           {placePicker}
@@ -267,7 +282,7 @@ export function OneMap({ sites, initialSite, compact = false }: { sites: Polled<
 function baseMapNote(packs: Packs | undefined, status: number | undefined, mock: boolean): string {
   if (status === 503) return 'Offline maps are not set up or cannot be read on this box.';
   if (status !== undefined) return 'Could not read offline map packs.';
-  if (packs) return 'No offline map packs are installed.';
+  if (packs) return 'No offline map packs are installed. Open Map data to add a region or import a map file.';
   return mock ? 'No offline map in demo mode.' : 'Checking for offline map packs…';
 }
 

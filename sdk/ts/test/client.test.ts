@@ -482,6 +482,29 @@ describe("maps and subjects", () => {
   });
 });
 
+describe("maps data flow", () => {
+  it("reads regions and imports, and files add, import and catalogue requests without approving", async () => {
+    const { om, calls } = client((url, init) => {
+      if (url.endsWith("/v1/instance")) return json(200, { name: "b", version: "0.1.0", hub_node_id: "n" });
+      if (init.method === "POST") return json(201, action("awaiting_approval"));
+      return json(200, url.endsWith("/v1/map/regions") ? { state: "not_configured", regions: [] } : { folder: ".incoming", files: [] });
+    });
+    expect((await om.maps.regions()).state).toBe("not_configured");
+    expect((await om.maps.imports()).folder).toBe(".incoming");
+    await om.maps.requestPackAdd({ id: "us-east", bytes: 9, sha256: "a".repeat(64) }, "k1");
+    await om.maps.requestPackImport({ file: "planet.pmtiles", region: "World" }, "k2");
+    await om.maps.requestCatalogue({ url: "https://maps.example.test/r.json", publicKey: "PEM" }, "k3");
+    await om.maps.requestCatalogue({}, "k4");
+    const bodies = calls.filter((c) => c.init.method === "POST").map((c) => JSON.parse(String(c.init.body)));
+    expect(bodies.map((b) => b.type)).toEqual(["map.pack.add", "map.pack.import", "map.catalogue.set", "map.catalogue.set"]);
+    expect(bodies[0].params).toEqual({ region_id: "us-east", expected_bytes: 9, expected_sha256: "a".repeat(64) });
+    expect(bodies[1].params).toEqual({ file: "planet.pmtiles", region: "World" });
+    expect(bodies[2].params).toEqual({ url: "https://maps.example.test/r.json", public_key: "PEM" });
+    expect(bodies[3].params).toEqual({});
+    expect(calls.some((c) => c.url.includes("/approve"))).toBe(false);
+  });
+});
+
 describe("domains hosts and tips.whatsNew", () => {
   it("sends the typed confirmation, escapes names, and refuses redirects for what's new", async () => {
     const { om, calls } = client((url, init) => {

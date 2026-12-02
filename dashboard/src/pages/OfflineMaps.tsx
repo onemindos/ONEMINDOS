@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Storage > Offline maps: the map packs installed for the Offline Maps app (GET /v1/map/packs), how much disk is free
 // for them, and the map sites set up on this box (GET /v1/sites, read only). Taking a pack away only FILES a request
-// (map.pack.remove) that waits in Approvals; nothing is deleted here. Adding a region is `onemind map packs add` (no region list route yet: #1280).
+// (map.pack.remove) that waits in Approvals; nothing is deleted here. Adding a region or importing a map file is done on the Map screen (Map data), or with `onemind map`.
 import { useState } from 'react';
 import { Link } from 'react-router';
 import { Button, Card, Dialog } from '@onemind/ui';
@@ -31,7 +31,7 @@ export function OfflineMaps({ token }: { token: string }) {
   if (packs.error?.status === 403 && !packs.data) return null;
   return (
     <Card as="article" title="Offline maps">
-      <p>Map packs let maps work without the internet. They use disk space on this box.</p>
+      <p>Map packs let maps work without the internet. They use disk space on this box. To add a region or import a map file, open <Link to="/map">Map</Link> and choose Map data.</p>
       {filed && (
         <p role="status" className="om-note">
           Request {filed} was filed. <Link to="/approvals">Review it in Approvals</Link>: the pack stays until you approve.

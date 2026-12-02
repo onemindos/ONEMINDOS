@@ -1,0 +1,5 @@
+---
+pr: pending
+branch: fix/onemap-data-flow
+---
+OneMap is no longer blank with no way forward on a fresh box. The Map screen has a Map data panel (opens by itself when no pack is installed) that lists installed packs and the signed catalogue regions with size, files the existing owner-approved map.pack.add from an Add region button, follows the action's progress, and imports an owner-supplied PMTiles file from the box's .incoming folder (new map.pack.import action: header and vector-tile checks, hash, hard-linked into place with no second copy; MBTiles is refused with the conversion command). The owner chooses the catalogue address and Ed25519 public key (new owner-only map.catalogue.set action, dashboard form, onemind map catalogue set); nothing is shipped, and a catalogue is stored only if it verifies against the key. New routes GET /v1/map/regions and GET /v1/map/imports, new onemind map regions and onemind map import commands, and the street map now reads the pack's own layer metadata so OpenMapTiles packs (such as a whole-planet file) draw with the required credit.
