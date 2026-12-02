@@ -34,3 +34,11 @@ it('shows what Flathub says an asked-for app is, and that the publisher is only 
   expect(screen.getByText(/Publisher it claims: obsidian\.md\. OneMind has not checked this claim/)).toBeInTheDocument();
   expect(paths).toEqual(['/v1/desktop-apps/search?q=md.obsidian.Obsidian']);
 });
+
+it('shows the Flathub setup effect on the first approval', async () => {
+  vi.stubGlobal('fetch', vi.fn(async () => Response.json({ error: 'policy_refused', reason: 'flathub_not_configured', message: 'Flathub is not configured' }, { status: 409 })));
+  render(<DesktopAppRequests appIds={['md.obsidian.Obsidian']} />);
+  expect(await screen.findByText(/first approved install also enables Flathub/)).toBeInTheDocument();
+  expect(screen.getByText(/Publisher it claims: obsidian\.md/)).toBeInTheDocument();
+  expect(screen.queryByText(/did not list/)).not.toBeInTheDocument();
+});

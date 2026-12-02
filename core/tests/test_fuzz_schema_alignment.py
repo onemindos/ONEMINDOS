@@ -29,25 +29,37 @@ def test_action_body_schema_offers_settings_and_confirm_only_where_the_server_ta
     body = resolve(doc, doc["paths"][path]["post"]["requestBody"]["content"]["application/json"]["schema"])
     variants = {}
     feature = []
+    desktop = []
     for v in body["oneOf"]:
         v = resolve(doc, v)
         params = resolve(doc, v["properties"]["params"])
         tprop = v["properties"]["type"]
+        if "kind" in params.get("properties", {}):
+            assert tprop["const"] == "app.install"
+            desktop.append(params)
+            continue
         if "const" not in tprop and not ({"app.install", "app.configure", "app.delete_data"} & set(tprop.get("enum", []))):
             feature.append(tprop)  # the registered-feature variant: exactly the types features registered
             continue
         for t in tprop.get("enum") or [tprop["const"]]:
             variants[t] = set(params["properties"]) | {"~required:" + r for r in params.get("required", [])}
     assert variants["app.stop"] == {"app_id", "~required:app_id"}
+    assert variants["app.install"] == {"app_id", "~required:app_id"}
     assert variants["app.configure"] >= {"settings", "~required:settings"}
     assert "confirm" not in variants["app.configure"]
     assert variants["app.delete_data"] >= {"confirm", "~required:confirm"}
     assert set(variants) == {"app.install", "app.remove", "app.start", "app.stop", "app.restart", "app.update",
                              "app.configure", "app.delete_data"}
     if path == "/v1/actions":
+        assert len(desktop) == 1
+        assert set(desktop[0]["properties"]) == set(desktop[0]["required"]) == {"app_id", "kind"}
+        assert desktop[0]["properties"]["kind"]["const"] == "desktop"
+        assert desktop[0]["additionalProperties"] is False
         assert len(feature) == 1, feature
         # no lifecycle type twice; app.disable and app.enable are the Built in switch (appstore/system.py)
         assert not {t for t in feature[0].get("enum", []) if t.startswith("app.")} - {"app.disable", "app.enable"}, feature
+    else:
+        assert desktop == []
 
 
 def test_the_server_still_refuses_what_the_schema_no_longer_offers(client):

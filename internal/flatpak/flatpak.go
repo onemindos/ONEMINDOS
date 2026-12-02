@@ -5,8 +5,9 @@
 // Debian 13 packages flatpak, so OneMind builds none of it. This package only drives the `flatpak` program against
 // one system installation that lives on /data (so the root can stay read-only and the apps survive a reboot and an
 // A/B OS update). It never decides anything: the gateway calls it after an owner approved the install, update or
-// removal. Every app is installed with the same sandbox overrides: no host files, no home folder, no door back out
-// to the host, and one folder of its own (the "granted folder") that the owner can see in Files.
+// removal. The first approved install also configures Flathub. Every app is installed with the same sandbox overrides:
+// no host files, no home folder, no door back out to the host, and one folder of its own (the "granted folder") that
+// the owner can see in Files.
 package flatpak
 
 import (
@@ -18,6 +19,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -55,6 +57,7 @@ type App struct {
 	Name    string `json:"name"`
 	Summary string `json:"summary"`
 	Version string `json:"version"`
+	IconPNG string `json:"icon_png,omitempty"` // base64 PNG from the configured remote's local AppStream cache
 	// Installed apps only:
 	Installed       bool   `json:"installed"`
 	UpdateAvailable bool   `json:"update_available"`
@@ -138,6 +141,7 @@ func (s SystemdRunner) Prepare(ctx context.Context, appDir, folder string) error
 // Manager drives flatpak. One mutating call at a time.
 type Manager struct {
 	Run        Runner
+	InstallDir string // the Flatpak installation, including its AppStream cache
 	FilesDir   string // /data/onemind/desktop-apps: one granted folder per app
 	SessionDir string // /data/onemind/desktop-session: the launch file the streaming runtime reads
 	URL        string // the remote's .flatpakrepo (default RemoteURL; a test points it at a local repo)
@@ -165,7 +169,7 @@ const (
 // NewDefault is the box's manager.
 func NewDefault() *Manager {
 	const dir, files, session = "/data/onemind/flatpak", "/data/onemind/desktop-apps", "/data/onemind/desktop-session"
-	return &Manager{Run: SystemdRunner{Dir: dir, FilesDir: files}, FilesDir: files, SessionDir: session}
+	return &Manager{Run: SystemdRunner{Dir: dir, FilesDir: files}, InstallDir: dir, FilesDir: files, SessionDir: session}
 }
 
 func (m *Manager) have(p string) bool {
@@ -225,7 +229,7 @@ func fail(what string, out []byte, err error) error {
 	return fmt.Errorf("flatpak %s: %w: %s", what, err, tail)
 }
 
-// ensureRemote adds the Flathub remote once.
+// ensureRemote adds the Flathub remote during an approved install, never from a read.
 func (m *Manager) ensureRemote(ctx context.Context) error {
 	url := m.URL
 	if url == "" {
@@ -246,8 +250,12 @@ func (m *Manager) Search(ctx context.Context, q string) ([]App, error) {
 	if why := m.Unavailable(); why != "" {
 		return nil, &Refusal{"flatpak_not_installed", why}
 	}
-	if err := m.ensureRemote(ctx); err != nil {
-		return nil, err
+	remotes, err := m.fp(ctx, "remotes", "--show-disabled", "--columns=name")
+	if err != nil {
+		return nil, fail("remotes", remotes, err)
+	}
+	if !slices.ContainsFunc(strings.Split(string(remotes), "\n"), func(line string) bool { return strings.TrimSpace(line) == Remote }) {
+		return nil, &Refusal{"flathub_not_configured", "The first approved desktop app install enables Flathub. Request it by app ID in Desktop Apps or with onemind desktop-app install APP_ID."}
 	}
 	out, err := m.fp(ctx, "remote-ls", "--app", "--columns=application,name,description,version", Remote)
 	if err != nil {
@@ -290,6 +298,7 @@ func (m *Manager) Search(ctx context.Context, q string) ([]App, error) {
 	if len(hits) > maxResults {
 		hits = hits[:maxResults]
 	}
+	m.addCachedIcons(hits)
 	return hits, nil
 }
 
@@ -339,12 +348,15 @@ func (m *Manager) Installed(ctx context.Context) ([]App, error) {
 	if err != nil {
 		return nil, fail("list", out, err)
 	}
-	upd := m.updates(ctx)
+	var upd map[string]bool
 	apps := []App{}
 	for _, line := range strings.Split(string(out), "\n") {
 		f := strings.Split(line, "\t")
 		if len(f) < 2 || !ValidID(strings.TrimSpace(f[0])) {
 			continue
+		}
+		if upd == nil {
+			upd = m.updates(ctx)
 		}
 		a := App{ID: strings.TrimSpace(f[0]), Name: strings.TrimSpace(f[1]), Installed: true}
 		a.Folder = m.Folder(a.ID)
@@ -407,6 +419,7 @@ func (m *Manager) Install(ctx context.Context, id string) error {
 		m.cleanup(ctx)
 		return fmt.Errorf("sandbox for %s, app removed again: %w", id, err)
 	}
+	m.seedAppStream(ctx)
 	return nil
 }
 

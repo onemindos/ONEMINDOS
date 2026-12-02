@@ -52,6 +52,7 @@ from . import ai_policy
 from .audit import AuditLog
 from .auth import Principal, new_agent_token, token_hash
 from .catalog import APP_ID_RE, GREEN_LICENCE_CLASSES, AppEntry, Catalog
+from .desktopapp_params import DESKTOP_APP_INSTALL, FlatpakAppParams
 from .errors import ApiError, SemanticValueError
 from .executors import AgentSecret, ExecResult, Executor
 from . import lifecycle as lc
@@ -298,6 +299,22 @@ class PlainActionRequest(_ActionRequestFields):
         return self
 
 
+class DesktopInstallActionParams(FlatpakAppParams):
+    kind: Literal["desktop"]
+
+
+class DesktopInstallActionRequest(_ActionRequestFields):
+    """Desktop install shorthand for the existing desktop.app.install action."""
+
+    type: Literal["app.install"]
+    params: DesktopInstallActionParams
+
+    def canonical(self) -> ActionRequest:
+        return ActionRequest(type=DESKTOP_APP_INSTALL, params={"app_id": self.params.app_id},
+                             idempotency_key=self.idempotency_key, expires_at=self.expires_at,
+                             plan_sha256=self.plan_sha256)
+
+
 class ConfigureActionRequest(_ActionRequestFields):
     type: Literal["app.configure"]
     params: ConfigureActionParams
@@ -331,13 +348,20 @@ _LIFECYCLE_TAGS = {**{t: "plain" for t in _PLAIN_TYPES.__args__}, "app.configure
 
 
 def _action_variant(body: Any) -> str:
+    if isinstance(body, DesktopInstallActionRequest):
+        return "desktop_install"
+    if isinstance(body, dict) and body.get("type") == "app.install":
+        params = body.get("params")
+        if isinstance(params, dict) and "kind" in params:
+            return "desktop_install"
     t = body.get("type") if isinstance(body, dict) else getattr(body, "type", None)
     return _LIFECYCLE_TAGS.get(t, "feature") if isinstance(t, str) else "plain"
 
 
 ActionRequestBody = Annotated[
     Annotated[PlainActionRequest, Tag("plain")] | Annotated[ConfigureActionRequest, Tag("configure")]
-    | Annotated[DeleteDataActionRequest, Tag("delete_data")] | Annotated[FeatureActionRequest, Tag("feature")],
+    | Annotated[DeleteDataActionRequest, Tag("delete_data")] | Annotated[FeatureActionRequest, Tag("feature")]
+    | Annotated[DesktopInstallActionRequest, Tag("desktop_install")],
     Discriminator(_action_variant),
 ]
 
