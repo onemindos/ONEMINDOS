@@ -173,6 +173,12 @@ def _area(name: str, title: str, description: str, route: str, scope: str, args:
 AREA_TOOLS: tuple[ToolSurface, ...] = (
     _area("list_studio_templates", "Studio templates", "List bundled templates and pinned images.",
           "GET /v1/studio/templates", "apps:read"),
+    _area("market_catalogue", "Signed Market catalogue", "Apps the signed OS image or catalog channel offers, with each "
+          "image's registry reference, tag and digest. Same data as GET /v1/market/catalogue.", "GET /v1/market/catalogue",
+          "apps:read", key="apps"),
+    _area("market_updates", "Proposed app updates", "Installed apps the signed catalogue has an update for, ready or "
+          "blocked with why, and the open request. Same data as GET /v1/market/updates.", "GET /v1/market/updates",
+          "apps:read", key="updates"),
     _area("get_calls_status", "Calls relay status", "Whether the local Calls relay is configured. "
           "Returns only a boolean.", "GET /v1/calls", "apps:read"),
     _area("get_weather", "Weather forecast", "Read the configured box-wide forecast and when it was fetched.",

@@ -13450,6 +13450,91 @@
         "title": "MailSync",
         "type": "object"
       },
+      "MarketCatalogueEntry": {
+        "description": "One app of the signed catalogue (appstore/upstream.py): where it is signed and which upstream images it runs.",
+        "properties": {
+          "bundle_sha256": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bundle Sha256"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "images": {
+            "items": {
+              "$ref": "#/components/schemas/UpstreamImage"
+            },
+            "title": "Images",
+            "type": "array"
+          },
+          "licence": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Licence"
+          },
+          "licence_class": {
+            "title": "Licence Class",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "signed_by": {
+            "enum": [
+              "image",
+              "channel"
+            ],
+            "title": "Signed By",
+            "type": "string"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "licence_class",
+          "signed_by",
+          "images"
+        ],
+        "title": "MarketCatalogueEntry",
+        "type": "object"
+      },
       "Me": {
         "properties": {
           "capabilities": {
@@ -17615,6 +17700,53 @@
         "title": "ProjectChangeBody",
         "type": "object"
       },
+      "ProposeResult": {
+        "properties": {
+          "filed": {
+            "items": {
+              "$ref": "#/components/schemas/ProposedUpdate"
+            },
+            "title": "Filed",
+            "type": "array"
+          },
+          "skipped": {
+            "items": {
+              "$ref": "#/components/schemas/SkippedUpdate"
+            },
+            "title": "Skipped",
+            "type": "array"
+          }
+        },
+        "required": [
+          "filed",
+          "skipped"
+        ],
+        "title": "ProposeResult",
+        "type": "object"
+      },
+      "ProposedUpdate": {
+        "properties": {
+          "action_id": {
+            "title": "Action Id",
+            "type": "string"
+          },
+          "app_id": {
+            "title": "App Id",
+            "type": "string"
+          },
+          "state": {
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "app_id",
+          "action_id",
+          "state"
+        ],
+        "title": "ProposedUpdate",
+        "type": "object"
+      },
       "ProtocolInfo": {
         "description": "GET /v1/protocol: the generations this hub serves (also in every answer's headers).",
         "properties": {
@@ -21687,6 +21819,24 @@
           "id"
         ],
         "title": "SiteRemoved",
+        "type": "object"
+      },
+      "SkippedUpdate": {
+        "properties": {
+          "app_id": {
+            "title": "App Id",
+            "type": "string"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "app_id",
+          "reason"
+        ],
+        "title": "SkippedUpdate",
         "type": "object"
       },
       "Smart": {
@@ -26011,6 +26161,96 @@
         "title": "Turn",
         "type": "object"
       },
+      "UpdateCandidate": {
+        "properties": {
+          "action_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Action Id"
+          },
+          "app_id": {
+            "title": "App Id",
+            "type": "string"
+          },
+          "from_bundle": {
+            "title": "From Bundle",
+            "type": "string"
+          },
+          "from_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "From Version"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "signed_by": {
+            "enum": [
+              "image",
+              "channel"
+            ],
+            "title": "Signed By",
+            "type": "string"
+          },
+          "to_bundle": {
+            "title": "To Bundle",
+            "type": "string"
+          },
+          "to_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "To Version"
+          },
+          "verdict": {
+            "enum": [
+              "ready",
+              "blocked"
+            ],
+            "title": "Verdict",
+            "type": "string"
+          }
+        },
+        "required": [
+          "app_id",
+          "name",
+          "signed_by",
+          "from_bundle",
+          "to_bundle",
+          "verdict"
+        ],
+        "title": "UpdateCandidate",
+        "type": "object"
+      },
       "UpdatePolicyBody": {
         "additionalProperties": false,
         "properties": {
@@ -26168,6 +26408,41 @@
           "state"
         ],
         "title": "UpsStatus",
+        "type": "object"
+      },
+      "UpstreamImage": {
+        "properties": {
+          "digest": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Digest"
+          },
+          "ref": {
+            "title": "Ref",
+            "type": "string"
+          },
+          "tag": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tag"
+          }
+        },
+        "required": [
+          "ref"
+        ],
+        "title": "UpstreamImage",
         "type": "object"
       },
       "Usage": {
@@ -27619,7 +27894,7 @@
     },
     "/mcp": {
       "post": {
-        "description": "One JSON-RPC 2.0 message per request: initialize, ping, tools/list, tools/call. Read tools (get_instance, list_nodes, get_node, list_apps, get_app, list_actions, get_action, search_audit, list_studio_templates, get_calls_status, get_weather, get_nearby_status, calculate, native_library_status, map_packs_list, work_tasks_list, work_task_get, get_backup_status, list_backup_runs, list_backup_snapshots, get_os_updates, get_os_update_history, stat_file, list_machines, get_machine, get_storage, list_alerts, get_alert, get_update_settings, read_app_logs), one request-only tool (request_action) and onemind:// resources. No approve tool. Notifications get 202; over the per-agent message limit, 429.",
+        "description": "One JSON-RPC 2.0 message per request: initialize, ping, tools/list, tools/call. Read tools (get_instance, list_nodes, get_node, list_apps, get_app, list_actions, get_action, search_audit, list_studio_templates, market_catalogue, market_updates, get_calls_status, get_weather, get_nearby_status, calculate, native_library_status, map_packs_list, work_tasks_list, work_task_get, get_backup_status, list_backup_runs, list_backup_snapshots, get_os_updates, get_os_update_history, stat_file, list_machines, get_machine, get_storage, list_alerts, get_alert, get_update_settings, read_app_logs), one request-only tool (request_action) and onemind:// resources. No approve tool. Notifications get 202; over the per-agent message limit, 429.",
         "operationId": "mcp.post",
         "requestBody": {
           "content": {
@@ -51558,6 +51833,141 @@
         "summary": "Pack Archive",
         "tags": [
           "map"
+        ]
+      }
+    },
+    "/v1/market/catalogue": {
+      "get": {
+        "description": "The signed catalogue as upstream references: every app the OS image or the signed catalog channel offers,\nwith the registry reference, tag and digest of each image. Community, Git, Compose and Helm apps are not on it.",
+        "operationId": "market.catalogue",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/MarketCatalogueEntry"
+                  },
+                  "title": "Response Market.Catalogue",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "apps:read"
+            ]
+          }
+        ],
+        "summary": "Market Catalogue",
+        "tags": [
+          "apps"
+        ]
+      }
+    },
+    "/v1/market/updates": {
+      "get": {
+        "description": "Installed apps the signed catalogue has other bytes for, each ready (scanned, not blocked) or blocked with why,\nand the open app.update request if one is filed.",
+        "operationId": "market.updates",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/UpdateCandidate"
+                  },
+                  "title": "Response Market.Updates",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "apps:read"
+            ]
+          }
+        ],
+        "summary": "Market Updates",
+        "tags": [
+          "apps"
+        ]
+      }
+    },
+    "/v1/market/updates/propose": {
+      "post": {
+        "description": "File the proposals now instead of at the next interval (owner only). Each is an app.update request that\nwaits for an owner's approval; nothing is approved or applied here.",
+        "operationId": "market.updates_propose",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProposeResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "actions:approve"
+            ]
+          }
+        ],
+        "summary": "Market Updates Propose",
+        "tags": [
+          "apps"
         ]
       }
     },

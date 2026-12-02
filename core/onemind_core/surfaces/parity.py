@@ -440,6 +440,7 @@ HUMAN_ONLY: dict[str, str] = {
     "GET /v1/custom-apps/{app_id}": OVERSIGHT,
     "POST /v1/custom-apps/plan": OVERSIGHT,  # fetches a repository: an owner act, an agent only requests the install
     "POST /v1/custom-apps/{app_id}/rollback": OVERSIGHT,
+    "POST /v1/market/updates/propose": OVERSIGHT,  # files app.update requests now; the box does it on a timer anyway
     "POST /v1/studio/plan": OVERSIGHT,  # preparing and scanning an install candidate is an owner action
     "POST /v1/domains": WRITE,
     "DELETE /v1/domains/hosts/{hostname}": WRITE,
