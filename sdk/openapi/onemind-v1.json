@@ -4056,6 +4056,35 @@
         "title": "CatalogSource",
         "type": "object"
       },
+      "CatalogueEntry": {
+        "properties": {
+          "detail": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Detail"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "title"
+        ],
+        "title": "CatalogueEntry",
+        "type": "object"
+      },
       "CatalogueImage": {
         "additionalProperties": false,
         "properties": {
@@ -4080,6 +4109,38 @@
           "sha256"
         ],
         "title": "CatalogueImage",
+        "type": "object"
+      },
+      "CatalogueView": {
+        "properties": {
+          "engine": {
+            "title": "Engine",
+            "type": "string"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/CatalogueEntry"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "state": {
+            "enum": [
+              "blocked",
+              "not_installed",
+              "not_set_up",
+              "unavailable",
+              "ready"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "engine",
+          "state"
+        ],
+        "title": "CatalogueView",
         "type": "object"
       },
       "ChangeBody": {

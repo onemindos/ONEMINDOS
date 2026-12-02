@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: Apache-2.0
+id: media
+name: Media
+icon: FilmSlate
+color: '#5C6A93'
+route: /apps/media
+panels: [media]
+cli_group: media
+state: existing
+kinds: []
+roles: [owner]
+mcp_tools: [native_library_status]

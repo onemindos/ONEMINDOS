@@ -10,6 +10,7 @@ import WeatherScreen from '../apps/weather/WeatherScreen';
 import { NearbyScreen } from '../apps/nearby/NearbyScreen';
 import CalculatorScreen from '../apps/calculator/CalculatorScreen';
 import ClockScreen from '../apps/clock/ClockScreen';
+import { NativeLibrary } from '../apps/media/NativeLibrary';
 import { useBuiltinApps } from '../apps/registry';
 import { builtInScreenPath } from '../lib/appLinks';
 import { SCREENS } from '../screens/registry';
@@ -25,19 +26,22 @@ const PRESENTATIONS = import.meta.glob<BuiltinRecordPresentation>('../apps/*/pre
 export function AppRoute() {
   const { appId = '', '*': route = '' } = useParams();
   const screen = builtInScreenPath(appId, route, SCREEN_PATHS);
-  return screen ? <Navigate to={screen} replace /> : <RegisteredApp appId={appId} route={route} />;
+  // The native book catalogue shares an ID with the older Offline library screen.
+  if (screen && appId !== 'library') return <Navigate to={screen} replace />;
+  return <RegisteredApp appId={appId} route={route} fallback={screen} />;
 }
 
-function RegisteredApp({ appId, route }: { appId: string; route: string }) {
+function RegisteredApp({ appId, route, fallback }: { appId: string; route: string; fallback: string | undefined }) {
   const apps = useBuiltinApps();
   const [search] = useSearchParams();
   if (apps.loading) return <StateView state="loading" what="App" skeleton="list" />;
   const app = apps.data?.find((row) => row.id === appId);
-  if (!app) return <AppPage />;
+  if (!app) return fallback ? <Navigate to={fallback} replace /> : <AppPage />;
   if (app.id === 'find') return <FindScreen />;
   if (app.id === 'weather') return <WeatherScreen />;
   if (app.id === 'calculator') return <CalculatorScreen />;
   if (app.id === 'clock' && !route) return <ClockScreen />;
+  if (app.id === 'media' || app.id === 'news' || app.id === 'library') return <NativeLibrary kind={app.id} />;
   if (app.state === 'existing' && app.route !== `/apps/${app.id}`) return <Navigate to={app.route} replace />;
   if (app.id === 'calls' && app.state === 'existing') {
     // Capture permission is scoped to this freshly loaded document by the gateway.

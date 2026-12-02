@@ -46,11 +46,12 @@ def test_registry_records_and_search(client):
     assert client.get(BASE).status_code == 401
     apps = {x["id"]: x for x in client.get(BASE, headers=OWNER).json()}
     assert apps["find"]["roles"] == ["owner"]
-    assert len(apps) == 38
+    assert len(apps) == 41
     assert apps["calls"]["route"] == "/apps/calls"
     assert apps["weather"]["roles"] == ["owner", "adult"]
     assert apps["nearby"]["route"] == "/apps/nearby"
     assert {"clock", "calculator"} <= apps.keys()
+    assert {"media", "news", "library"} <= apps.keys()
     assert apps["projects"]["route"] == "/work"
     assert apps["cameras"]["state"] == "existing"
     assert apps["cameras"]["route"] == "/cameras"

@@ -182,6 +182,9 @@ AREA_TOOLS: tuple[ToolSurface, ...] = (
     _area("calculate", "Calculator", "Evaluate a short arithmetic expression without storing it.",
           "GET /v1/calculator", "apps:read", {"expression": {"type": "string", "minLength": 1, "maxLength": 160}},
           required=["expression"]),
+    _area("native_library_status", "Native library setup", "Read whether a Market library is available. Private entries require an owner session.",
+          "GET /v1/native-library/{kind}", "apps:read",
+          {"kind": {"type": "string", "enum": ["media", "news", "library"]}}, required=["kind"]),
     _area("map_packs_list", "Offline map packs", "Locally installed map packs and free disk bytes. "
           "Same data as GET /v1/map/packs.", "GET /v1/map/packs", "nodes:read"),
     _area("work_tasks_list", "Work tasks", "List visible Work tasks.", "GET /v1/work/tasks", "work:read"),

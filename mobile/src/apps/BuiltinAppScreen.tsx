@@ -10,6 +10,7 @@ import { MarketApps } from '../screens/AppsScreen';
 import { WeatherApp } from './weather/WeatherApp';
 import { CalculatorApp } from './calculator/CalculatorApp';
 import { ClockApp } from './clock/ClockApp';
+import { NativeLibrary } from './media/NativeLibrary';
 import { useSignedIn } from '../session';
 import { Messages } from './messages/Messages';
 import { Recorder } from './recorder/Recorder';
@@ -82,7 +83,8 @@ export function BuiltinAppScreen() {
     <Screen testID="builtin-app">
       {app ? <H1>{app.name}</H1> : <H1>Built-in app</H1>}
       {app?.description && <P muted>{app.description}</P>}
-      {app?.id === 'calculator' ? <CalculatorApp />
+      {app && (id === 'media' || id === 'news' || id === 'library') ? <NativeLibrary kind={id} />
+        : app?.id === 'calculator' ? <CalculatorApp />
         : app?.id === 'clock' && !recordId ? <ClockApp />
         : app?.state === 'existing' && id === 'find' ? <FindApp />
         : app?.state === 'existing' && id === 'calls' ? <CallsApp />
