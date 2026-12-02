@@ -1,0 +1,5 @@
+---
+pr: pending
+branch: ma/fx-os-boot-faults
+---
+Three boot-time faults from the final OS review (rv7 OS-01, OS-02, OS-03). The data check that decides between a normal boot and recovery mode now waits for every bind mount from /data in the image's final /etc/fstab: the build generates that list instead of keeping it by hand, so the chrony, unbound and NetworkManager binds the build adds can no longer send a healthy box into recovery mode. The system journal is now kept on the data partition across reboots, within the existing size caps, and older boots' journals are trimmed to the same budget while the machine id still changes at every boot. The owner token and the boot menu password are shown once on the box's own screen, on the setup page, or over SSH from /run/onemind until the next reboot, and never on a serial console, which cloud and hypervisor logs store; only test machines that pass the onemind.secrets-serial credential get them on serial. The QEMU battery opts in, and that opt-in was pre-registered.
