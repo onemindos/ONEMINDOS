@@ -378,7 +378,8 @@
     "keys": [
      "hub_node_id",
      "node_count",
-     "nodes"
+     "nodes",
+     "trial"
     ]
    }
   },

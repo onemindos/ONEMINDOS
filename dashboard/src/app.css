@@ -138,3 +138,19 @@
 .dash-plugins-actions { display: flex; flex-wrap: wrap; gap: var(--om-space-2); margin: var(--om-space-3) 0; }
 .dash-plugins-cmd { display: block; overflow-wrap: anywhere; }
 .dash-plugins-never { margin: 0; padding-inline-start: var(--om-space-4); }
+
+/* Trial box (Lane L3): a small pill, top centre, over every screen; the panel opens under it. */
+.dash-trial { position: fixed; top: 6px; left: 50%; transform: translateX(-50%); z-index: calc(var(--om-z-nav) + 2); max-width: min(92vw, 420px); }
+.dash-trial-pill {
+  display: inline-flex; align-items: center; gap: 6px; min-height: 28px; padding: 0 12px; cursor: pointer;
+  border-radius: var(--om-radius-pill); border: 1px solid var(--om-color-warn-fg); background: var(--om-color-surface); color: var(--om-color-text);
+  font-size: var(--om-font-size-xs); font-weight: var(--om-font-weight-semibold);
+}
+.dash-trial-pill:focus-visible { outline: 2px solid var(--om-color-focus); outline-offset: 2px; }
+.dash-trial-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--om-color-warn-fg); }
+.dash-trial-panel {
+  margin-top: 6px; padding: var(--om-space-3); border-radius: 12px; border: 1px solid var(--om-color-control-border);
+  background: var(--om-color-surface); color: var(--om-color-text); font-size: var(--om-font-size-sm); box-shadow: 0 8px 24px rgb(0 0 0 / 0.18);
+}
+.dash-trial-panel p { margin: 0 0 var(--om-space-2); }
+.dash-trial-panel p:last-child { margin-bottom: 0; }

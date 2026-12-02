@@ -15,6 +15,9 @@ and the CLI leave it out of "copy details" unless the owner asks for it.
 
 from __future__ import annotations
 
+import json
+from datetime import datetime
+
 from .osupdate import node_view
 
 MAX_ABOUT_NODES = 64  # a household fabric is a handful of machines (the registry caps at 256)
@@ -70,4 +73,23 @@ def about(gw) -> dict:
     nodes = [about_node(n) for n in gw.registry.list()]
     nodes.sort(key=lambda x: x["last_seen"] or "", reverse=True)  # newest first (RFC 3339 sorts as text)
     nodes.sort(key=lambda x: (x["node_id"] != hub_id, x["status"] != "online"))  # stable: keeps newest first
-    return {"hub_node_id": hub_id, "node_count": len(nodes), "nodes": nodes[:MAX_ABOUT_NODES]}
+    return {"hub_node_id": hub_id, "node_count": len(nodes), "nodes": nodes[:MAX_ABOUT_NODES], "trial": trial_info(gw)}
+
+
+def trial_info(gw) -> dict | None:
+    """The "Trial box" facts, or None on a real box. The flag is a small JSON file onemind-firstboot wrote at the
+    first boot of a trial image; anything unreadable counts as a trial box with no date (the file's presence is
+    the flag), and a bad date is dropped, never shown."""
+    path = gw.settings.trial_file
+    if path is None or not path.is_file():
+        return None
+    since = None
+    try:
+        doc = json.loads(path.read_text())
+        raw = doc.get("since") if isinstance(doc, dict) else None
+        if isinstance(raw, str):
+            datetime.strptime(raw, "%Y-%m-%dT%H:%M:%SZ")
+            since = raw
+    except (OSError, ValueError):
+        pass
+    return {"since": since}
