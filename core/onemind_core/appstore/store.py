@@ -81,6 +81,34 @@ class ImageScanRow(Base):
     scanned_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
 
 
+class DesiredStateRow(Base):
+    """Market 3.0 task 12: what the owner approved for one installed app (desired.py). k3s is only the
+    actuator; the reconciler compares this row with what runs and never changes it on its own."""
+    __tablename__ = "appstore_desired_state"
+    app_id: Mapped[str] = mapped_column(String(59), primary_key=True)
+    revision: Mapped[int] = mapped_column(Integer)
+    version: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    digests: Mapped[list] = mapped_column(JSON)  # the digest-pinned image refs the manifests name
+    target_node: Mapped[str | None] = mapped_column(String(64), nullable=True)  # null: the box picked
+    settings_hash: Mapped[str] = mapped_column(String(64))
+    approval_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    risk: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+@dataclass(frozen=True)
+class Desired:
+    app_id: str
+    revision: int
+    version: str | None
+    digests: tuple[str, ...]
+    target_node: str | None
+    settings_hash: str
+    approval_id: str | None
+    risk: str | None
+    updated_at: datetime
+
+
 class CustomAppRow(Base):
     """A custom app: one Git repository an owner linked (PLG-GIT-01). The row is the app; its history is
     appstore_custom_revisions. current_revision is what the catalog serves (null: nothing passed yet);
@@ -190,6 +218,37 @@ def _revision(r: CustomRevisionRow) -> CustomRevision:
 
 
 class AppStoreRepository(SqlRepository):
+    # ---- desired state (Market 3.0 task 12) ---------------------------------------------------------
+    @staticmethod
+    def _desired(r: DesiredStateRow) -> Desired:
+        return Desired(r.app_id, r.revision, r.version, tuple(r.digests or ()), r.target_node, r.settings_hash,
+                       r.approval_id, r.risk, utc(r.updated_at))
+
+    def get_desired(self, app_id: str) -> Desired | None:
+        with self.db.session() as s:
+            r = s.get(DesiredStateRow, app_id)
+            return self._desired(r) if r else None
+
+    def list_desired(self) -> dict[str, Desired]:
+        with self.db.session() as s:
+            return {r.app_id: self._desired(r) for r in s.scalars(select(DesiredStateRow))}
+
+    def put_desired(self, app_id: str, *, version: str | None, digests: list[str], target_node: str | None,
+                    settings_hash: str, approval_id: str | None, risk: str | None, now: datetime) -> Desired:
+        """Write the approved state; the revision counts up from the row that was there."""
+        with self.db.session.begin() as s:
+            old = s.get(DesiredStateRow, app_id)
+            row = {"revision": (old.revision if old else 0) + 1, "version": version, "digests": list(digests),
+                   "target_node": target_node, "settings_hash": settings_hash, "approval_id": approval_id,
+                   "risk": risk, "updated_at": now}
+            s.execute(self.db.insert()(DesiredStateRow).values(app_id=app_id, **row)
+                      .on_conflict_do_update(index_elements=[DesiredStateRow.app_id], set_=row))
+        return self.get_desired(app_id)  # type: ignore[return-value]
+
+    def delete_desired(self, app_id: str) -> None:
+        with self.db.session.begin() as s:
+            s.execute(delete(DesiredStateRow).where(DesiredStateRow.app_id == app_id))
+
     # ---- settings -------------------------------------------------------------------------------
     def get_settings(self, app_id: str) -> tuple[dict, str | None, datetime | None]:
         with self.db.session() as s:

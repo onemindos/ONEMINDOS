@@ -27,6 +27,7 @@ BYTES = "bytes"
 DOOR = "door"
 WRITE = "write"
 FLEET = "fleet"
+APPSTATE = "app-state"
 CONSOLE = "console"
 LIBRARY = "library"
 
@@ -44,6 +45,7 @@ REASONS: dict[str, str] = {
           "share link); a tool over it adds nothing.",
     WRITE: "Changes the box directly. An agent never writes: it files a request (request_action or a "
            "request_<type> tool) that a person approves.",
+    APPSTATE: "Where each app runs and how it differs from what the owner approved (Market 3.0 task 12). An agent reads apps through list_apps and get_app, which apply each app's aiPolicy; this view does not, so it is the owner's console.",
     FLEET: "Fleet OS versions and staged rollouts (#156): a rollout starts only as an owner-approved action "
            "(os.rollout.start), which an agent follows through get_action; this is the owner's update console.",
     CONSOLE: "The owner's system console: host service logs (which can hold secrets until a redacted read tool "
@@ -102,6 +104,7 @@ def problems(keys: Iterable[str], tool_routes: dict[str, str]) -> list[str]:
 
 
 HUMAN_ONLY: dict[str, str] = {
+    "GET /v1/app-state": APPSTATE,
     "GET /v1/map/packs/{pack_id}/archive": BYTES,
     "POST /v1/fabric/phone-pairings/claim": CREDENTIAL,
     "POST /v1/fabric/phone-pairings/display": OVERSIGHT,

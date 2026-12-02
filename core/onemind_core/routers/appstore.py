@@ -5,6 +5,8 @@ only read, except POST /v1/deploy/compose, which converts and writes nothing."""
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
 from typing import Literal
 
 from fastapi import Depends, FastAPI, Query, Request, Security
@@ -14,6 +16,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from ..apimodels import AppPlacement
 from ..appstore.compose import MAX_COMPOSE_BYTES
 from ..appstore.service import AppStore
+from ..jetstream import APPS_BUCKET
 from ..auth import Principal
 from ..catalog import APP_ID_RE
 from ..context import Gateway
@@ -155,11 +158,75 @@ ORDER = 130
 register_route_scope("GET,HEAD", r"/v1/apps/[^/]+/placement", ("nodes:read",))
 
 
+# Market 3.0 task 12: app state as the fabric sees it. It names machines by node id only.
+register_route_scope("GET,HEAD", r"/v1/app-state", ("apps:read",))
+
+
+class AppStateRow(BaseModel):
+    """One value of the `apps` KV bucket (appstore/fabricmirror.py)."""
+
+    app: str
+    node: str | None = None
+    state: Literal["running", "starting", "needs_attention", "unknown"]
+    version: str | None = None
+    update_available: bool
+    risk: str | None = None
+    revision: int
+    drift: list[str]
+    updated_at: str
+
+
+class AppStateView(BaseModel):
+    source: Literal["kv", "local"]  # kv: read from the bucket; local: NATS or the bucket is not up, read from the database
+    items: list[AppStateRow]
+    reason: str = ""
+
+
 def register(app: FastAPI, gw: Gateway) -> None:
     store = AppStore(gw)
     store.install()
     app.state.appstore = store
     principal = gw.principal
+    tasks: dict[str, asyncio.Task] = {}
+
+    def bucket_ready() -> bool:
+        core = gw.jetstream
+        return core is not None and core.state == "ready" and any(b.bucket == APPS_BUCKET for b in core.plan.buckets)
+
+    @gw.on_startup
+    def _start_mirror() -> None:
+        mon = getattr(app.state, "monitoring", None)
+        if mon is not None:  # the reconciler looks at the pods the monitoring pass already reads
+            mon.app_observers.append(store.desired.observe)
+        if gw.bus.url:
+            tasks["mirror"] = asyncio.create_task(store.mirror.run(gw.bus, bucket_ready), name="apps-mirror")
+
+    @gw.on_shutdown
+    async def _stop_mirror() -> None:
+        t = tasks.pop("mirror", None)
+        if t is not None:
+            t.cancel()
+            with contextlib.suppress(asyncio.CancelledError, Exception):
+                await t
+
+    @app.get("/v1/app-state", operation_id="apps.state", tags=["apps"], response_model=AppStateView,
+             dependencies=[Security(_BEARER, scopes=["apps:read"])], responses=error_responses(401, 403))
+    async def app_state(request: Request, p: Principal = Depends(principal)):
+        """Which app runs where, in what state. Read from the `apps` JetStream bucket, the copy phones and other
+        machines read; when it cannot be reached, from the database, and `source` says so."""
+        reason = "NATS is not connected" if not gw.bus.connected else "the apps bucket is not ready"
+        items = None
+        if gw.bus.connected and bucket_ready():
+            try:
+                items = await store.mirror.read(gw.bus.nc)
+                reason = ""
+            except Exception as exc:  # the bucket answered with an error: fall back, say why
+                reason = f"{exc.__class__.__name__}: {exc}"[:200]
+        source = "kv" if items is not None else "local"
+        if items is None:
+            items = sorted(store.mirror.records().values(), key=lambda r: r["app"])
+        return {"source": source, "reason": reason,
+                "items": [r for r in items if all(f(request, p, r["app"]) for f in gw.app_filters)]}
 
     @app.get("/v1/apps/{app_id}/settings", operation_id="apps.settings", tags=["apps"], responses=error_responses(401, 404, 409))
     def app_settings(app_id: str, request: Request, p: Principal = Depends(principal)):
