@@ -196,7 +196,8 @@
         }
       ],
       "./plugins/withoutPlayServicesCredentials",
-      "./plugins/withReleaseSigning"
+      "./plugins/withReleaseSigning",
+      "./plugins/withSurfaces"
     ]
   }
 }
