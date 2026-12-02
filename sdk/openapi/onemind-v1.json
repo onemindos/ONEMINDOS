@@ -22446,6 +22446,81 @@
         "title": "Started",
         "type": "object"
       },
+      "StarterKit": {
+        "description": "GET /v1/starter-kit: what the kit offers on this box. Reading it installs and saves nothing.",
+        "properties": {
+          "apps": {
+            "description": "Only apps this box's Market offers to the caller",
+            "items": {
+              "$ref": "#/components/schemas/StarterKitApp"
+            },
+            "title": "Apps",
+            "type": "array"
+          },
+          "spaces": {
+            "description": "Layouts only: every Space starts with no records",
+            "items": {
+              "$ref": "#/components/schemas/Space"
+            },
+            "title": "Spaces",
+            "type": "array"
+          },
+          "version": {
+            "const": 1,
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "version",
+          "apps",
+          "spaces"
+        ],
+        "title": "StarterKit",
+        "type": "object"
+      },
+      "StarterKitApp": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "installed": {
+            "title": "Installed",
+            "type": "boolean"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "status": {
+            "description": "The app's install state, as in GET /v1/apps",
+            "title": "Status",
+            "type": "string"
+          },
+          "why": {
+            "description": "One line on why the kit offers this app",
+            "title": "Why",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "why",
+          "status",
+          "installed"
+        ],
+        "title": "StarterKitApp",
+        "type": "object"
+      },
       "StarterView": {
         "properties": {
           "created_at": {
@@ -61739,6 +61814,45 @@
         "summary": "Ssh Key Remove",
         "tags": [
           "system"
+        ]
+      }
+    },
+    "/v1/starter-kit": {
+      "get": {
+        "description": "What the kit offers. Installing still goes through an app.install request an owner approves.",
+        "operationId": "starter_kit.get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StarterKit"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "*"
+            ]
+          }
+        ],
+        "summary": "Starter Kit",
+        "tags": [
+          "apps"
         ]
       }
     },

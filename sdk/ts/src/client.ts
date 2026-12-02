@@ -77,6 +77,7 @@ export interface HomeWithEtag {
 export type SpacesDocument = components["schemas"]["SpacesDocument"];
 export type Space = components["schemas"]["Space"];
 export type SpaceSlot = components["schemas"]["SpaceSlot"];
+export type StarterKit = components["schemas"]["StarterKit"];
 export interface SpacesWithEtag {
   spaces: SpacesDocument;
   etag: string;
@@ -396,6 +397,11 @@ export class OneMind {
         await this.sleep(opts.everyMs ?? 2000);
       }
     },
+  };
+
+  readonly starterKit = {
+    /** The optional starter kit: real Market apps and Space layouts. Reading it installs nothing. */
+    get: () => this.call<StarterKit>({ method: "GET", path: "/v1/starter-kit", retry: true }),
   };
 
   readonly me = {
