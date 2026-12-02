@@ -119,6 +119,7 @@ V/bin/python -I os/update/tuf-repo.py verify --repo chan --root root/root.json
 | `pick-snapshot.py` | Choose the snapshot timestamp (`pick`), write the generated change (`apply`), print the release version (`version`) |
 | `debian-vex.py` | OpenVEX v0.2.0 from tracker states: `not_affected` (fixed_version 0), `fixed`, `affected` with Debian's no-dsa/ignored/postponed reason |
 | `scan-rootfs.sh`, `fetch-tools.sh`, `scan-gate.py` | Scans and the gate; Trivy and syft pinned by version + sha256, ClamAV by image digest (`os/versions.lock.yaml`) |
+| `licence-gate.py`, `licence-watch.txt` | Task I29: debian/copyright of every Lane I package in the built rootfs (section non-free/contrib or a non-open licence fails; unreadable = UNVERIFIED), model and voice list licences, SBOM annotations; runs in every `image.yml` build and in `scan-rootfs.sh`, next to a `debsecan` report from the tools image |
 | `build-release.sh` | Tree → ext4 → signed verity bundle + `release-<board>.json`, in the tools container |
 | `tuf-repo.py`, `requirements-tuf.txt` | TUF tool on python-tuf 7.0.1 (hash-pinned): keygen, offline `init-root`, `build`, `refresh`, `verify` |
 | `tests/` | `unittest` suites with a recorded tracker fixture (subset of the 2026-11-12 tracker JSON plus synthetic states) |
