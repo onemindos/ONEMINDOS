@@ -10,6 +10,10 @@ items      one row per searchable thing: (provider, item_id) is unique; `app_id`
            belongs to (a disabled app's items are dropped at query time); `scope` and `key` are what
            the provider needs to decide who may see it (a Files root and path, an app and a route).
 items_fts  the FTS5 index over title and body (external content: the text lives in `items`).
+edges      the relation graph (#I6): one row per link that starts at an item and is deleted with it.
+           `src` is that item's rowid; `src_key` and `dst_key` are node keys, `<provider>:<item_id>` for an
+           item and `#<casefolded text>` for a tag, so a walk joins on text and a link may point at an item
+           that is not indexed (yet).
 meta       the format version and each provider's cursors (where its last refresh stopped).
 """
 
@@ -27,9 +31,11 @@ from pathlib import Path
 
 log = logging.getLogger("onemind.search")
 
-FORMAT = "1"
+FORMAT = "2"
 TOKEN_RE = re.compile(r"\w+")
 MAX_TOKENS = 12
+MAX_DEPTH = 2       # hops a graph walk may take from its start
+WALK_MAX = 2000     # most node keys one walk may reach before it stops, so a hub (a tag on every record) stays cheap
 PAGE = 200          # rows read from the index per step while filtering by the asker's grants
 SCAN_MAX = 5000     # most rows looked at for one query, so a query that matches only hidden items stays cheap
 
@@ -41,6 +47,12 @@ CREATE TABLE items(
   scope TEXT NOT NULL, key TEXT NOT NULL, title TEXT NOT NULL, subtitle TEXT, body TEXT NOT NULL,
   link TEXT NOT NULL, UNIQUE(provider, item_id));
 CREATE INDEX items_scope ON items(provider, scope);
+CREATE TABLE edges(
+  src INTEGER NOT NULL REFERENCES items(rowid) ON DELETE CASCADE,
+  src_key TEXT NOT NULL, rel TEXT NOT NULL CHECK (rel IN ('at','on','tag','link','in','mentions')),
+  dst_key TEXT NOT NULL, PRIMARY KEY (src, rel, dst_key)) WITHOUT ROWID;
+CREATE INDEX edges_src ON edges(src_key, rel);
+CREATE INDEX edges_dst ON edges(dst_key, rel);
 CREATE VIRTUAL TABLE items_fts USING fts5(title, body, content='items', content_rowid='rowid',
   tokenize='unicode61 remove_diacritics 2');
 CREATE TRIGGER items_ai AFTER INSERT ON items BEGIN
@@ -72,6 +84,17 @@ class Item:
     subtitle: str | None = None
     body: str = ""       # extra searchable text, never returned
     provider: str = ""   # set by the index on the way out
+    # Links that start at this item, as (rel, kind, target): kind "item" with target `<provider>:<item id>`,
+    # or kind "tag" with the tag text. Replaced as a set every time the item is put.
+    edges: tuple[tuple[str, str, str], ...] = ()
+
+
+def node_key(provider: str, item_id: str) -> str:
+    return f"{provider}:{item_id}"
+
+
+def tag_key(tag: str) -> str:
+    return "#" + tag.strip().casefold()
 
 
 def match_expression(q: str) -> str | None:
@@ -104,6 +127,14 @@ class Writer:
         sets = ", ".join(f"{c} = excluded.{c}" for c in _COLS[1:])
         self._c.execute(f"INSERT INTO items(provider, {', '.join(_COLS)}) VALUES (?{', ?' * len(_COLS)}) "
                         f"ON CONFLICT(provider, item_id) DO UPDATE SET {sets}", [self.provider, *vals])
+        # The upsert keeps the rowid, so the cascade does not fire: replace this item's links by hand.
+        rowid = self._c.execute("SELECT rowid FROM items WHERE provider = ? AND item_id = ?",
+                                (self.provider, item.id)).fetchone()[0]
+        self._c.execute("DELETE FROM edges WHERE src = ?", (rowid,))
+        src = node_key(self.provider, item.id)
+        rows = {(rowid, src, rel, tag_key(target) if kind == "tag" else target) for rel, kind, target in item.edges
+                if kind in ("item", "tag") and target.strip()}
+        self._c.executemany("INSERT INTO edges(src, src_key, rel, dst_key) VALUES (?, ?, ?, ?)", sorted(rows))
 
     def delete(self, item_id: str) -> None:
         self._c.execute("DELETE FROM items WHERE provider = ? AND item_id = ?", (self.provider, item_id))
@@ -136,6 +167,7 @@ class SearchIndex:
             try:
                 self._create_private()
                 conn = sqlite3.connect(self.path, check_same_thread=False, isolation_level=None)
+                conn.execute("PRAGMA foreign_keys = ON")
                 os.chmod(self.path, 0o600)
                 row = None
                 try:
@@ -147,6 +179,7 @@ class SearchIndex:
                     self._drop()
                     self._create_private()
                     conn = sqlite3.connect(self.path, check_same_thread=False, isolation_level=None)
+                    conn.execute("PRAGMA foreign_keys = ON")
                     os.chmod(self.path, 0o600)
                     conn.executescript("BEGIN;" + _SCHEMA + f"INSERT INTO meta VALUES ('format', '{FORMAT}'); COMMIT;")
                 return conn
@@ -213,6 +246,34 @@ class SearchIndex:
             if len(rows) < PAGE:
                 return
             offset += PAGE
+
+    def item(self, provider: str, item_id: str) -> Item | None:
+        with self.lock:
+            r = self.conn().execute(f"SELECT provider, {', '.join(_COLS)} FROM items WHERE provider = ? AND item_id = ?",
+                                    (provider, item_id)).fetchone()
+        return None if r is None else Item(provider=r[0], id=r[1], type=r[2], app_id=r[3], scope=r[4], key=r[5],
+                                           title=r[6], subtitle=r[7], body=r[8], link=r[9])
+
+    def neighbours(self, start: str, depth: int, cap: int = WALK_MAX) -> tuple[list[str], list[tuple[str, str, str]], bool]:
+        """Node keys within `depth` hops of `start` (either direction), every link between them, and whether
+        the walk hit `cap`. One recursive join on (src = node OR dst = node) uses both edge indexes."""
+        depth = max(0, min(depth, MAX_DEPTH))
+        sql = ("WITH RECURSIVE hop(node, d) AS (SELECT ?1, 0 UNION "
+               "SELECT CASE WHEN e.src_key = h.node THEN e.dst_key ELSE e.src_key END, h.d + 1 FROM hop h "
+               "JOIN edges e ON (e.src_key = h.node OR e.dst_key = h.node) WHERE h.d < ?2 LIMIT ?4) "
+               "SELECT node FROM hop GROUP BY node ORDER BY MIN(d), node LIMIT ?3")
+        with self.lock:
+            c = self.conn()
+            nodes = [r[0] for r in c.execute(sql, (start, depth, cap + 1, 4 * (cap + 1)))]
+            capped = len(nodes) > cap
+            nodes = nodes[:cap]
+            links: list[tuple[str, str, str]] = []
+            for i in range(0, len(nodes), 400):  # stay under SQLite's variable limit
+                chunk = nodes[i:i + 400]
+                marks = ",".join("?" * len(chunk))
+                links += c.execute(f"SELECT src_key, rel, dst_key FROM edges WHERE src_key IN ({marks})", chunk).fetchall()
+        known = set(nodes)
+        return nodes, sorted({link for link in links if link[2] in known}), capped
 
     def close(self) -> None:
         with self.lock:

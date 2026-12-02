@@ -27,7 +27,8 @@ from ..errors import ApiError, error_responses
 from ..identity.scopes import register_route_scope
 from ..identity.service import ctx_of
 from ..search import Asker, SearchIndex, SearchService, SearchSettings, SearchUnavailable
-from ..search.service import MAX_SKIP
+from ..search.index import MAX_DEPTH
+from ..search.service import MAX_GRAPH_NODES, MAX_SKIP
 from ..search import providers as _providers  # noqa: F401  (registers the search providers)
 
 ORDER = 310
@@ -35,6 +36,8 @@ TYPES_RE = r"^[a-z][a-z0-9_.-]{0,62}(,[a-z][a-z0-9_.-]{0,62}){0,19}$"
 PROVIDERS_HEADER = "OneMind-Search-Providers"  # the providers searched, comma-separated (may be empty)
 
 register_route_scope("GET,HEAD", r"/v1/search", None)
+register_route_scope("GET,HEAD", r"/v1/graph", None)
+ITEM_RE = r"^(#[^\s]{1,100}|[a-z][a-z0-9_]{0,62}:.{1,200})$"
 
 
 class SearchHit(BaseModel):
@@ -45,6 +48,27 @@ class SearchHit(BaseModel):
     title: str
     subtitle: str | None = None
     link: str               # deep link that opens the item: onemind://app/<app id>/<route>
+
+
+class GraphNodeOut(BaseModel):
+    id: str                 # `<provider>:<item id>` for an item, `#<tag>` for a tag
+    kind: str               # item | tag | ref
+    type: str | None = None
+    title: str
+    link: str | None = None  # deep link that opens the item; none for a tag or a ref
+    degree: int             # links to nodes the caller may see
+
+
+class GraphEdgeOut(BaseModel):
+    source: str
+    target: str
+    rel: str                # at | on | tag | link | in | mentions
+
+
+class Graph(BaseModel):
+    nodes: list[GraphNodeOut]
+    edges: list[GraphEdgeOut]
+    truncated: bool
 
 
 _LIST_HEADERS = {
@@ -116,3 +140,29 @@ def register(app: FastAPI, gw: Gateway) -> None:
         body = [SearchHit(provider=h.provider, app_id=h.app_id, type=h.type, id=h.id, title=h.title,
                           subtitle=h.subtitle, link=h.link).model_dump() for h in page.hits]
         return JSONResponse(body, headers=headers)
+
+    @app.get("/v1/graph", operation_id="search.graph", tags=["search"], response_model=Graph,
+             responses=error_responses(401, 404, 422, 503))
+    async def graph(request: Request,
+                    item: str = Query(pattern=ITEM_RE, description="the start: `<provider>:<item id>` from a search hit, or `#tag`"),
+                    depth: int = Query(1, ge=1, le=MAX_DEPTH, description="hops from the start (1 or 2)"),
+                    limit: int = Query(300, ge=1, le=MAX_GRAPH_NODES),
+                    p: Principal = Depends(gw.principal)):
+        """How one item relates to others: its place, box and tags, and the other items that share them. Only
+        items the caller may open are drawn, and a hidden record changes no node, link or count."""
+        ctx = ctx_of(request)
+        asker = Asker(p, frozenset(ctx.scopes) if ctx is not None else None,
+                      lambda app_id: all(f(request, p, app_id) for f in gw.app_filters))
+        try:
+            page = await run_in_threadpool(svc.graph, asker, item, depth, limit)
+        except SearchUnavailable as exc:
+            raise ApiError(503, "unavailable", f"search is not available: {exc}", reason="search_unavailable") from None
+        if page is None:
+            raise ApiError(404, "not_found", "no such item", reason="not_found")
+        if p.kind != "person":
+            gw.audit.append("search.graph", p.as_dict(), None,
+                            {"nodes": len(page.nodes), "edges": len(page.edges), "depth": depth})
+        return Graph(nodes=[GraphNodeOut(id=n.id, kind=n.kind, type=n.type, title=n.title, link=n.link, degree=n.degree)
+                            for n in page.nodes],
+                     edges=[GraphEdgeOut(source=s, target=t, rel=r) for s, t, r in page.edges],
+                     truncated=page.truncated)

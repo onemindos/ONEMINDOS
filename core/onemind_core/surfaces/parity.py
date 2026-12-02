@@ -29,6 +29,7 @@ WRITE = "write"
 FLEET = "fleet"
 CONSOLE = "console"
 LIBRARY = "library"
+GRAPH = "graph"
 
 REASONS: dict[str, str] = {
     OVERSIGHT: "Approving, denying, approval policies, the motion lockout, confirming what a found radio is and "
@@ -52,6 +53,8 @@ REASONS: dict[str, str] = {
     LIBRARY: "The owner's offline library (#127): the Kiwix catalogue, sizes and update check are the owner's alone "
              "(403 to everyone else, 409 until Kiwix is installed). A change is filed as an app.configure request "
              "the owner approves; an agent has no tool for it.",
+    GRAPH: "The relation graph (I6) is drawn over built-in records the signed-in person may open. The AI app policy "
+           "keeps built-in records out of an agent's view, so a tool over it would only ever return 404.",
 }
 
 # Per-app tools are expanded from each active record manifest at runtime.
@@ -102,6 +105,7 @@ def problems(keys: Iterable[str], tool_routes: dict[str, str]) -> list[str]:
 
 
 HUMAN_ONLY: dict[str, str] = {
+    "GET /v1/graph": GRAPH,
     "GET /v1/map/packs/{pack_id}/archive": BYTES,
     "POST /v1/fabric/phone-pairings/claim": CREDENTIAL,
     "POST /v1/fabric/phone-pairings/display": OVERSIGHT,
