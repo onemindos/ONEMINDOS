@@ -119,10 +119,10 @@ export function Inbox({ preferences = false }: { preferences?: boolean }) {
           )
         }
       </Load>
-      {preferences && <Card title="Mail account" aside={
-        <Button size="sm" onClick={() => { setKind('email'); setAdding(true); }}>Set up email</Button>
+      {preferences && <Card title={t('inbox.mail.title')} aside={
+        <Button size="sm" onClick={() => { setKind('email'); setAdding(true); }}>{t('inbox.mail.setup')}</Button>
       }>
-        <p className="om-hint">Use your SMTP account for email alerts. The gateway stores its password encrypted.</p>
+        <p className="om-hint">{t('inbox.mail.hint')}</p>
       </Card>}
       <Card title={t('inbox.channels')} aside={<Button size="sm" icon="plus" onClick={() => { setKind('unifiedpush'); setAdding(true); }}>{t('inbox.channels.add')}</Button>}>
         <Load res={channels} what="Loading channels">
