@@ -10,6 +10,7 @@ import { usePoll } from '../lib/hooks';
 import { useSignedIn } from '../session';
 import { NetworkChange } from './NetworkChange';
 import { DomainsCard } from './DomainsCard';
+import { ConnectionCheck } from './NetworkCheck';
 import { FirewallCard } from './NetworkFirewall';
 import { Load } from './parts';
 
@@ -133,6 +134,7 @@ function LiveNetwork({ token }: { token: string }) {
                   ]}
                 />
               </Card>
+              <ConnectionCheck client={client} />
               <FirewallCard client={client} />
               {v.dropped > 0 && (
                 <p className="om-note om-tone-warn" role="note">

@@ -5000,6 +5000,26 @@
         "title": "CheckAnswer",
         "type": "object"
       },
+      "CheckBody": {
+        "additionalProperties": false,
+        "properties": {
+          "target": {
+            "anyOf": [
+              {
+                "maxLength": 253,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "An IP address or host name; default 1.1.1.1.",
+            "title": "Target"
+          }
+        },
+        "title": "CheckBody",
+        "type": "object"
+      },
       "CheckIn": {
         "properties": {
           "items": {
@@ -13851,6 +13871,149 @@
           "to_path"
         ],
         "title": "MoveOp",
+        "type": "object"
+      },
+      "MtrHop": {
+        "additionalProperties": false,
+        "properties": {
+          "avg_ms": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Avg Ms"
+          },
+          "best_ms": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Best Ms"
+          },
+          "host": {
+            "description": "Address of the hop, or ??? when it did not answer.",
+            "title": "Host",
+            "type": "string"
+          },
+          "last_ms": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Ms"
+          },
+          "loss_pct": {
+            "description": "Percent of probes this hop did not answer, 0 to 100.",
+            "title": "Loss Pct",
+            "type": "number"
+          },
+          "n": {
+            "description": "Hop number, 1 is the box's own router.",
+            "title": "N",
+            "type": "integer"
+          },
+          "sent": {
+            "title": "Sent",
+            "type": "integer"
+          },
+          "worst_ms": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Worst Ms"
+          }
+        },
+        "required": [
+          "n",
+          "host",
+          "loss_pct",
+          "sent"
+        ],
+        "title": "MtrHop",
+        "type": "object"
+      },
+      "MtrReport": {
+        "additionalProperties": false,
+        "properties": {
+          "dropped": {
+            "default": 0,
+            "description": "Hops the gateway refused because they failed a check.",
+            "title": "Dropped",
+            "type": "integer"
+          },
+          "hops": {
+            "items": {
+              "$ref": "#/components/schemas/MtrHop"
+            },
+            "title": "Hops",
+            "type": "array"
+          },
+          "message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "One plain sentence for the owner when not ok.",
+            "title": "Message"
+          },
+          "ok": {
+            "description": "True when the run produced hops.",
+            "title": "Ok",
+            "type": "boolean"
+          },
+          "problem": {
+            "anyOf": [
+              {
+                "enum": [
+                  "no_network",
+                  "name_not_found",
+                  "no_probe",
+                  "failed",
+                  "host_service_unreachable",
+                  "host_service_error",
+                  "bad_response"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why there are no hops; null when ok.",
+            "title": "Problem"
+          },
+          "target": {
+            "title": "Target",
+            "type": "string"
+          }
+        },
+        "required": [
+          "target",
+          "ok",
+          "hops"
+        ],
+        "title": "MtrReport",
         "type": "object"
       },
       "MyDevice": {
@@ -54097,6 +54260,85 @@
           }
         },
         "summary": "Network View",
+        "tags": [
+          "net"
+        ]
+      }
+    },
+    "/v1/network/check": {
+      "post": {
+        "description": "\"Check my connection\": ten probes from the box to `target` (default 1.1.1.1), the hops on the way and the\nloss at each. Owner only; it sends a few small packets and changes nothing. A box with no network, an unknown\nname or an image without the checker answers 200 with `ok` false and a plain `message`.",
+        "operationId": "network.check",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/CheckBody"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MtrReport"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request body over its limit (payload_too_large)"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request failed validation (conflict, with the bad fields in message)"
+          }
+        },
+        "summary": "Network Check",
         "tags": [
           "net"
         ]

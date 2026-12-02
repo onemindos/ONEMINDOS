@@ -58,6 +58,9 @@ export interface DomainsSummary {
   domains: DomainView[];
 }
 
+/** "Check my connection" (I26): the hops and loss from one mtr run on the box (`POST /v1/network/check`, owner only). */
+export type MtrReport = components["schemas"]["MtrReport"];
+
 /** The box's live firewall, explained in plain words, read only (`/v1/network/firewall`, owner only). */
 export type FirewallView = components["schemas"]["FirewallView"];
 /** One port the owner opened (P-09 part 2): pending until confirmed, then kept; a pending rule reverts at `expires_at`. */
@@ -299,6 +302,8 @@ export class OneMind {
 
   readonly network = {
     view: () => this.call<NetworkView>({ method: "GET", path: "/v1/network" }),
+    /** network.check (I26): ten probes from the box to `target` (default 1.1.1.1); `ok` false carries a plain `message`. */
+    check: (target?: string) => this.call<MtrReport>({ method: "POST", path: "/v1/network/check", body: target ? { target } : {} }),
     /** network.firewall (P-09 part 1): what the box's firewall lets in, and from where. Read only. */
     firewall: () => this.call<FirewallView>({ method: "GET", path: "/v1/network/firewall" }),
     /** network.firewall.allow (P-09 part 2): files a `firewall.allow` action; an owner approves it with a passkey,
