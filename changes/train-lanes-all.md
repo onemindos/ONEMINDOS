@@ -8,3 +8,4 @@ The dashboard asks a read again when the hub refused it only for pace (GET or HE
 - Dashboard: identical reads of /v1/me and /v1/notifications now share one request and a short cache (cleared by any write), and the Vault list builds its path and query the way other callers do.
  Fixed the last four dashboard test failures: dropped the unused common.close string, made photo metadata read plain bytes so coordinates show, and updated the registry and Apps launcher tests for the hidden Pro screens (connectors, feed, studio, tak).
 Three more request models (automation rule revision, GitHub backup settings, WOPI token) now take booleans and numbers only as JSON booleans and numbers, and the JSON body type sweep sends each union member's own tag.
+Registered the phone-pairing claim route (one-time code, no session) in the route-authz PUBLIC list so the credential and scope-registration tests check it as an intentionally public route.
