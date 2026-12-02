@@ -57,6 +57,10 @@ func addBuiltinAppCommands(root *cobra.Command, a *App) {
 			group.AddCommand(healthNodes(a))
 			continue
 		}
+		if id == "tak" {
+			group.AddCommand(takStatus(a))
+			continue
+		}
 		group.AddCommand(builtinRecordsCommand(a, id))
 		if id == "calendar" {
 			group.AddCommand(calendarAgenda(a))
