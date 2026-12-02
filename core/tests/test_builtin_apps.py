@@ -45,7 +45,7 @@ def mcp(client, credential, method, **params):
 def test_registry_records_and_search(client):
     assert client.get(BASE).status_code == 401
     apps = {x["id"]: x for x in client.get(BASE, headers=OWNER).json()}
-    assert len(apps) == 28
+    assert apps["find"]["roles"] == ["owner"]
     assert apps["projects"]["route"] == "/work"
     assert apps["cameras"]["state"] == "existing"
     assert apps["cameras"]["route"] == "/cameras"

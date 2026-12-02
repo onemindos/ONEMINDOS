@@ -12,6 +12,7 @@ import { Button, Card, H1, H2, Loading, P, Screen, s } from '../ui/bits';
 import { CalendarRecordDetails } from './calendar/Details';
 import { ContactDetails } from './contacts/ContactDetails';
 import { WellnessDetails } from './wellness/WellnessDetails';
+import { FindApp } from './find/FindApp';
 
 function Records({ appId, recordId }: { appId: string; recordId?: string }) {
   const { api } = useSignedIn();
@@ -66,7 +67,8 @@ export function BuiltinAppScreen() {
     <Screen testID="builtin-app">
       {app ? <H1>{app.name}</H1> : <H1>Built-in app</H1>}
       {app?.description && <P muted>{app.description}</P>}
-      {app?.state === 'records' ? <Records key={`${id}/${recordId ?? ''}`} appId={id} recordId={recordId} />
+      {app?.state === 'existing' && id === 'find' ? <FindApp />
+        : app?.state === 'records' ? <Records key={`${id}/${recordId ?? ''}`} appId={id} recordId={recordId} />
         : app?.state === 'existing' && id === 'market' ? <MarketApps />
         : app?.state === 'existing' ? <P>Open this app from the OneMind dashboard.</P>
         : app ? <P>This app is unavailable on this box.</P>

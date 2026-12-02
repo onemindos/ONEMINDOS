@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: Apache-2.0
+id: find
+name: Find
+icon: MapPin
+color: '#237965'
+route: /apps/find
+panels: [find]
+cli_group: find
+state: existing
+kinds: [device]
+roles: [owner]
+description: See your paired devices and their last shared locations.
+nats_subjects: [onemind.event.find.device_updated, onemind.event.find.ring_queued]
