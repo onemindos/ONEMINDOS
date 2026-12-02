@@ -39,6 +39,11 @@
 .spaces-thumbnails button[aria-pressed='true'] { border-color: var(--om-color-focus); }
 .spaces-thumbnail { grid-column: span 2; height: 55px; display: grid; grid-auto-columns: 1fr; grid-auto-rows: 1fr; gap: 3px; padding: 5px; background: var(--om-color-surface-raised); border: 1px solid var(--om-color-border); }
 .spaces-thumbnail i { background: color-mix(in srgb, var(--om-color-accent) 26%, var(--om-color-surface)); border-radius: 2px; }
+.spaces-kits { grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); }
+.spaces-kits button { grid-template-columns: 1fr; }
+.spaces-kits button span { font-size: var(--om-font-size-sm); color: var(--om-color-text-muted); }
+.spaces-kits button:disabled { opacity: 0.55; cursor: default; }
+.spaces-kit-import { display: flex; align-items: center; flex-wrap: wrap; gap: var(--om-space-2); }
 .spaces-form { display: grid; gap: var(--om-space-2); }
 .spaces-form label { display: grid; grid-template-columns: 6rem 1fr; align-items: center; }
 .spaces-actions { display: flex; flex-wrap: wrap; gap: var(--om-space-2); margin-top: var(--om-space-3); }

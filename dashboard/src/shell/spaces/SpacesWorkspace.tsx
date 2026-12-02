@@ -10,6 +10,7 @@ import { routeFor, ScreenRoutes } from '../wm/ScreenRoutes';
 import { addPanel, clampSplit, editSpace, LAYOUTS, layoutSpace, MAX_SPACES, panelScreen, removePanelTab, selectSpace, SPLIT_MAX, SPLIT_MIN, type Layout, type Space } from './model';
 import { useSpacesController } from './SpacesController';
 import { SavedLayouts, type LayoutWindows } from './SavedLayouts';
+import { downloadSpaceKit, SpaceKitPicker } from './SpaceKits';
 import './spaces.css';
 
 type Site = components['schemas']['GeoSite'];
@@ -20,7 +21,9 @@ const newSpace = (name: string, place_id: string | null = null): Space => ({
 });
 
 function panelTitle(id: string) {
-  return panelScreen(id)?.title ?? id;
+  if (id === 'cloudtak') return 'CloudTAK';
+  if (id === 'tak-server') return 'TAK Server';
+  return panelScreen(id)?.title ?? id.split('-').map(word => word.charAt(0).toUpperCase() + word.slice(1)).join(' ');
 }
 
 function Panels({ space, update, pick }: { space: Space; update: (space: Space) => void; pick: (index: number) => void }) {
@@ -32,7 +35,8 @@ function Panels({ space, update, pick }: { space: Space; update: (space: Space) 
   return <div className="spaces-panels" data-layout={space.layout} style={style}>
     {space.slots.map((slot, index) => {
       const active = slot.tabs[slot.active_tab];
-      const screen = active ? panelScreen(active) : undefined;
+      const registered = active ? panelScreen(active) : undefined;
+      const screen = registered?.path.includes(':') ? undefined : registered;
       const path = screen?.id === 'map' && space.place_id ? `${screen.path}?site=${encodeURIComponent(space.place_id)}` : screen?.path;
       return <section className="spaces-panel" style={{ gridArea: paneAreas[index] }} key={index} aria-label={`Panel ${index + 1}`}>
         <header className="spaces-panel-tabs">
@@ -114,6 +118,10 @@ function Customize({ space, sites, open, close, update, duplicate, remove }: {
     </div>
     {warning && <p role="alert">{warning}</p>}
     <div className="spaces-actions">
+      <Button variant="secondary" onClick={() => {
+        try { downloadSpaceKit(space); setWarning(''); }
+        catch (cause) { setWarning(cause instanceof Error ? cause.message : 'Could not download the Space kit.'); }
+      }}>Save as kit</Button>
       <Button variant="secondary" onClick={duplicate} disabled={!duplicate}>Duplicate</Button>
       {remove && <Button variant="danger" onClick={() => deleting ? remove() : setDeleting(true)}>{deleting ? 'Confirm delete' : 'Delete'}</Button>}
     </div>
@@ -133,6 +141,7 @@ export function SpacesWorkspace({ nav, captureWindows, restoreWindows }: { nav: 
   const chooser = options.get('chooser');
   const target = sites.data?.find(site => site.id === place);
   const [menu, setMenu] = useState(false);
+  const [kitPicker, setKitPicker] = useState(false);
   const [customize, setCustomize] = useState(false);
   const [picker, setPicker] = useState<number | null>(null);
   const [issue, setIssue] = useState('');
@@ -197,7 +206,8 @@ export function SpacesWorkspace({ nav, captureWindows, restoreWindows }: { nav: 
     setMenu(false);
   }
   function append(next: Space) {
-    update(current => ({ ...current, active_space_id: next.id, spaces: [...current.spaces, next] }));
+    update(current => current.spaces.length >= MAX_SPACES ? current
+      : { ...current, active_space_id: next.id, spaces: [...current.spaces, next] });
     setMenu(false);
   }
   const change = (next: Space) => update(current => editSpace(current, next));
@@ -234,8 +244,15 @@ export function SpacesWorkspace({ nav, captureWindows, restoreWindows }: { nav: 
           </span><strong>{item.name}</strong><kbd>⌥{index}</kbd>
         </button>)}
       </div>
-      <Button disabled={doc.spaces.length >= MAX_SPACES} onClick={() => { append(newSpace('New space')); setCustomize(true); }}>+ New space</Button>
+      <div className="spaces-actions">
+        <Button disabled={doc.spaces.length >= MAX_SPACES} onClick={() => { append(newSpace('New space')); setCustomize(true); }}>+ New space</Button>
+        <Button variant="secondary" disabled={doc.spaces.length >= MAX_SPACES} onClick={() => { setMenu(false); setKitPicker(true); }}>New space from kit</Button>
+      </div>
     </Dialog>
+    {kitPicker && <SpaceKitPicker close={() => setKitPicker(false)} install={next => {
+      append(next);
+      setKitPicker(false);
+    }} />}
     {customize && <Customize key={space.id} space={space} sites={sites.data ?? []} open close={() => setCustomize(false)} update={change}
       duplicate={doc.spaces.length < MAX_SPACES ? () => { append({ ...space, id: uuid4(), name: `${space.name.slice(0, 75)} copy` }); setCustomize(false); } : undefined}
       remove={() => {
