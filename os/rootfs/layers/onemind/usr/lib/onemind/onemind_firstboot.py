@@ -662,6 +662,9 @@ def backup_agent_conf(p: Paths, node_id: str) -> dict:
     s = p.backup
     return {
         "box_id": node_id, "node_id": node_id, "generation": 0,
+        # Exact whole-box recovery (PR 1407) activates on Debian developer hubs only; the image keeps it off
+        # until appliance recovery lands. The key stays so both installs write the same set.
+        "exact_recovery": False,
         "state_dir": s, "scratch_dir": f"{s}/scratch", "device_key_file": f"{s}/secrets/device.key",
         "restic": {"binary": "/usr/lib/onemind/restic", "cache_dir": f"{s}/cache"},
         "sqlite3_binary": "/usr/bin/sqlite3",
