@@ -1,0 +1,41 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>OneMind bar</title>
+    <link rel="stylesheet" href="tokens.css" />
+    <link rel="stylesheet" href="bar.css" />
+    <script type="module" src="bar.js"></script>
+  </head>
+  <body>
+    <div class="bar" role="dialog" aria-label="OneMind">
+      <header class="head" data-tauri-drag-region>
+        <!-- The disc: a ring, and one shape cue per state (bar.css), the same eight as the menu bar. -->
+        <svg id="disc" class="disc" data-state="calm" viewBox="0 0 44 44" role="img" aria-label="OneMind. All calm.">
+          <circle class="ring" cx="22" cy="22" r="17" pathLength="360" />
+          <circle class="dots" cx="22" cy="22" r="17" pathLength="360" />
+          <circle class="arc" cx="22" cy="22" r="17" pathLength="360" />
+          <circle class="gap" cx="22" cy="22" r="17" pathLength="360" />
+          <circle class="dot" cx="22" cy="14" r="3.2" />
+          <rect class="notch" x="18" y="10" width="8" height="8" />
+        </svg>
+        <div class="who">
+          <span class="name">OneMind</span>
+          <span id="word" class="word"></span>
+        </div>
+        <span id="box" class="boxname"></span>
+      </header>
+      <section class="brief-block" aria-live="polite">
+        <p id="brief" class="brief note">Reading your box…</p>
+        <span id="age" class="age"></span>
+      </section>
+      <form id="ask" class="ask" autocomplete="off">
+        <input id="q" type="text" placeholder="Ask or open anything" aria-label="Ask or open anything" maxlength="500" autofocus />
+      </form>
+      <ul id="rows" class="rows"></ul>
+      <footer class="foot"><span id="hint"></span></footer>
+    </div>
+  </body>
+</html>

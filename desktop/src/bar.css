@@ -1,0 +1,56 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+/* The floating OneMind bar. Colours, spacing and type come only from tokens.css. */
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; }
+body { font-family: var(--om-font-sans); font-size: var(--om-font-size-md); color: var(--om-color-text); background: var(--om-color-bg); -webkit-font-smoothing: antialiased; user-select: none; -webkit-user-select: none; overflow: hidden; }
+input { user-select: text; -webkit-user-select: text; }
+
+.bar { height: 100vh; display: flex; flex-direction: column; border: 1px solid var(--om-color-border-strong); border-radius: var(--om-radius-lg); overflow: hidden; background: var(--om-color-bg); }
+.head { display: flex; align-items: center; gap: var(--om-space-3); padding: var(--om-space-4) var(--om-space-5) var(--om-space-2); }
+.who { display: flex; flex-direction: column; line-height: var(--om-line-height-tight); }
+.name { font-weight: var(--om-font-weight-semibold); font-size: var(--om-font-size-lg); }
+.word { font-size: var(--om-font-size-xs); color: var(--om-color-text-muted); }
+.boxname { margin-left: auto; font-size: var(--om-font-size-xs); color: var(--om-color-text-subtle); }
+
+/* The disc. Shape cues, so colour is never the only signal (same shapes as the menu-bar icon). */
+.disc { width: 44px; height: 44px; flex: none; fill: none; stroke: var(--om-color-text-muted); stroke-width: 4; transform-origin: 50% 50%; }
+.disc .dots, .disc .arc, .disc .gap, .disc .dot, .disc .notch { display: none; }
+.disc .dot, .disc .notch { fill: currentColor; stroke: none; color: var(--om-color-text); }
+.disc[data-state="stopped"] { stroke: var(--om-color-bad-fg); }
+.disc[data-state="stopped"] .notch { display: block; color: var(--om-color-bad-fg); }
+.disc[data-state="unreachable"] { stroke: var(--om-color-neutral-fg); }
+.disc[data-state="unreachable"] .ring { display: none; }
+.disc[data-state="unreachable"] .gap { display: block; stroke-dasharray: 305 55; stroke-dashoffset: -207; }
+.disc[data-state="listening"] { stroke: var(--om-color-agent-fg); stroke-width: 6; }
+.disc[data-state="answering"] { stroke: var(--om-color-agent-fg); }
+.disc[data-state="answering"] .ring { stroke-width: 2; }
+.disc[data-state="answering"] .arc { display: block; stroke-dasharray: 90 270; stroke-width: 6; transform-origin: 50% 50%; animation: sweep 2.4s linear infinite; }
+.disc[data-state="waiting"] { stroke: var(--om-color-warn-fg); animation: breathe 4s ease-in-out infinite; }
+.disc[data-state="waiting"] .dot { display: block; color: var(--om-color-warn-fg); }
+.disc[data-state="working"] { stroke: var(--om-color-agent-fg); }
+.disc[data-state="working"] .ring { display: none; }
+.disc[data-state="working"] .dots { display: block; stroke-dasharray: 15 15; }
+.disc[data-state="moving"] { stroke: var(--om-color-agent-fg); }
+.disc[data-state="moving"] .ring { display: none; }
+.disc[data-state="moving"] .arc { display: block; stroke-dasharray: 200 160; transform: rotate(-90deg); }
+@keyframes breathe { 50% { opacity: 0.55; } }
+@keyframes sweep { to { transform: rotate(270deg); } }
+/* Reduced motion: no animation; the shape and the word under the name say the state. */
+@media (prefers-reduced-motion: reduce) { .disc, .disc .arc { animation: none !important; } }
+
+.brief-block { padding: var(--om-space-2) var(--om-space-5) var(--om-space-3); }
+.brief { margin: 0; font-size: var(--om-font-size-lg); line-height: var(--om-line-height-normal); }
+.brief.note { color: var(--om-color-text-muted); font-size: var(--om-font-size-md); }
+.age { font-size: var(--om-font-size-xs); color: var(--om-color-text-subtle); }
+
+.ask { padding: 0 var(--om-space-5); }
+.ask input { width: 100%; font: inherit; padding: var(--om-space-3) var(--om-space-4); border: 1px solid var(--om-color-border-strong); border-radius: var(--om-radius-md); background: var(--om-color-surface); color: var(--om-color-text); }
+.ask input:focus { outline: 2px solid var(--om-color-focus, var(--om-color-agent-fg)); outline-offset: 1px; }
+
+.rows { list-style: none; margin: var(--om-space-4) 0 0; padding: 0 var(--om-space-5); display: flex; flex-direction: column; gap: var(--om-space-2); overflow-y: auto; }
+.row { padding: var(--om-space-3) var(--om-space-4); border: 1px solid var(--om-color-border); border-radius: var(--om-radius-md); background: var(--om-color-surface); color: var(--om-color-text-muted); }
+.row.active { color: var(--om-color-text); border-color: var(--om-color-warn-border); background: var(--om-color-warn-bg); }
+.row button { all: unset; display: block; width: 100%; cursor: pointer; }
+.row button:focus-visible { outline: 2px solid var(--om-color-agent-fg); outline-offset: 4px; }
+
+.foot { margin-top: auto; padding: var(--om-space-2) var(--om-space-5); font-size: var(--om-font-size-xs); color: var(--om-color-text-subtle); border-top: 1px solid var(--om-color-border); background: var(--om-color-surface); }
