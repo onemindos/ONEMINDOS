@@ -47,6 +47,7 @@ import { decideState, meRetryDelay, roleOf, showsNav, viewFor, type View } from 
 import { usePoll } from '../lib/hooks';
 import { useDisplayName } from '../data/homeMe';
 import { useIdleLock, useIdleLockPreference } from './lock/state';
+import { routeFor, StandaloneScreen } from './wm/ScreenRoutes';
 
 interface ShellApi {
   openPalette: () => void;
@@ -79,6 +80,8 @@ function ShellContent({ children }: { children: ReactNode }) {
   const { principal, account: signedInAccount, person, signOut, lock, mock, api: client } = useSignedIn();
   const navigate = useNavigate();
   const location = useLocation();
+  const route = routeFor(location.pathname);
+  const display = route?.screen.id === 'display' ? route.screen : undefined;
   const { requestApp, reviewDialog } = useAppRequest();
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [tipQuery, setTipQuery] = useState('');
@@ -95,7 +98,8 @@ function ShellContent({ children }: { children: ReactNode }) {
   // The run bar (final design 09) is the person's Appearance choice, off by default.
   const runBar = useOptionalCustomize()?.prefs.commandBar === true;
 
-  useKeymap({ palette: () => setPaletteOpen(true) });
+  const openPalette = () => { if (!display) setPaletteOpen(true); };
+  useKeymap(display ? {} : { palette: openPalette });
 
   // A real gateway session does not carry the role, so ask GET /v1/me once. If that fails the
   // view falls back to Simple (fail closed): the Pro screens are offered only to a known role.
@@ -252,7 +256,11 @@ function ShellContent({ children }: { children: ReactNode }) {
       </Button>
     </>
   );
-  const api: ShellApi = { openPalette: () => setPaletteOpen(true), requestApp, view, role, layout };
+  const api: ShellApi = { openPalette, requestApp, view, role, layout };
+
+  if (display) return <ShellCtx.Provider value={api}>
+    <main id="om-main"><StandaloneScreen load={display.load} /></main>
+  </ShellCtx.Provider>;
 
   // Apps pinned on Home go in the dock (Home hides its own dock on the desktop).
   const pinnedIds = layout === 'desktop' ? (homeLayoutStore().load(person)?.pinned ?? []) : [];

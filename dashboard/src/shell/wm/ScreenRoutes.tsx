@@ -38,6 +38,15 @@ export function routeFor(path: string) {
   const handle = match?.route.handle as { screen: (typeof SCREENS)[number]; owner?: string } | undefined;
   return handle && { ...handle, section: match?.params.section };
 }
+
+const loading = <StateView state="loading" what="This screen" skeleton="list" />;
+
+/** A shell-owned screen can host other routes without inheriting a parent route match. */
+export function StandaloneScreen({ load }: { load: ScreenLoader }) {
+  const Page = lazyOf(load);
+  return <Suspense fallback={loading}><Page /></Suspense>;
+}
+
 export function ScreenRoutes({ location }: { location?: string }) {
   const pathname = useLocation().pathname;
   const active = location ?? pathname;
@@ -48,7 +57,7 @@ export function ScreenRoutes({ location }: { location?: string }) {
     const section = route.section ?? (/^\/settings\/?$/.test(active) ? 'appearance' : undefined);
     if (section) void SETTINGS_PAGES.get(section)?.load?.().catch(() => undefined);
   }, [active]);
-  return <Suspense fallback={<StateView state="loading" what="This screen" skeleton="list" />}>
+  return <Suspense fallback={loading}>
     <Routes location={location}>{screens}<Route path="*" element={<Navigate to="/" replace />} /></Routes>
   </Suspense>;
 }
