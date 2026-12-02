@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { useMemo, useState } from 'react';
+import { useState } from 'react';
 import { Link } from 'react-router';
 import { OneMind, OneMindError, type components } from '@onemind/sdk';
 import { Card, PageHeader } from '@onemind/ui';
@@ -9,6 +9,7 @@ import { useSignedIn } from '../session';
 import { useShell } from '../shell/Shell';
 import { AccessGrants } from './AccessGrants';
 import { AgentInputsEditor, AppSharingEditor } from './PermissionEditors';
+import { useGateway } from '../lib/gateway';
 
 const account = '/settings/account';
 const object = (value: unknown): Record<string, unknown> =>
@@ -104,7 +105,7 @@ const names = (value: unknown) => Array.isArray(value) && value.every((item) => 
 
 function useSecuritySdk() {
   const { token } = useSignedIn();
-  return useMemo(() => new OneMind({ baseUrl: window.location.origin, token, retries: 1 }), [token]);
+  return useGateway(token);
 }
 
 type By = 'person' | 'app' | 'agent';

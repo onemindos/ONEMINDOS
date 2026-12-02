@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
-import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { OneMind, OneMindError, type operations } from '@onemind/sdk';
 import { Button, Card, PageHeader } from '@onemind/ui';
 import { Projects } from '../apps/projects/Projects';
 import { usePoll } from '../lib/hooks';
 import { uuidv4 } from '../lib/uuid';
 import { useSignedIn } from '../session';
+import { useGateway } from '../lib/gateway';
 
 type Task = operations['work.task_get']['responses'][200]['content']['application/json'];
 type QuickAdd = operations['work.quick_add']['requestBody']['content']['application/json'];
@@ -113,7 +114,7 @@ function WorkList({ client }: { client: OneMind }) {
 
 export function Work() {
   const { token, person, principal, mock } = useSignedIn();
-  const client = useMemo(() => new OneMind({ baseUrl: window.location.origin, token, retries: 1 }), [token]);
+  const client = useGateway(token);
   return (
     <div className="dash-stack">
       <PageHeader title="Work" />

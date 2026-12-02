@@ -66,7 +66,7 @@ it('explains the passkey step-up in plain words', async () => {
   render(<MyDevices />);
   await user.click(await screen.findByRole('button', { name: 'Lost this device: Pixel 9' }));
   await user.click(screen.getByRole('button', { name: 'Remove Pixel 9' }));
-  expect(await screen.findByRole('alert')).toHaveTextContent('needs a fresh passkey sign-in');
+  expect(await screen.findByRole('alert')).toHaveTextContent('needs an identity check');
   expect(screen.getByText('Pixel 9')).toBeInTheDocument();
 });
 

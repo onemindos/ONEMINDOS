@@ -66,12 +66,13 @@ describe('Machines screen', () => {
     expect(screen.getByRole('button', { name: 'Request removal of new' })).toBeDisabled();
     expect(screen.queryByRole('button', { name: 'Request stop of db' })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Request stop of web' })).toBeEnabled();
-    const refuse = vi.fn(async () => Response.json({ error: 'conflict' }, { status: 409 }));
+    const refuse = vi.fn<(url: string) => Promise<Response>>(async () => Response.json({ error: 'conflict' }, { status: 409 }));
     vi.stubGlobal('fetch', refuse);
     await userEvent.setup().click(consoles[0]!);
     expect(await screen.findByRole('heading', { name: 'web console' })).toBeVisible();
     expect(await screen.findByText('Start the machine before opening its console.')).toBeVisible();
-    expect(refuse).toHaveBeenCalledTimes(1);
+    // Other shell polls share this stubbed fetch; the console ticket itself is asked for once.
+    expect(refuse.mock.calls.filter(([url]) => String(url).endsWith('/v1/machines/web/console'))).toHaveLength(1);
   });
 
   it('files a start as a request and does not change the machine state', async () => {

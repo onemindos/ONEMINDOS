@@ -2,22 +2,23 @@
 // Settings > Language & region (P-11): the keyboard layout of the box's text console and its own screen.
 // The change is a request: an owner approves it on the Approvals screen, then the box saves the layout on its data disk
 // (it survives restarts and updates) and loads it. This page only asks; it never approves.
-import { useMemo, useState, type FormEvent } from 'react';
+import { useState, type FormEvent } from 'react';
 import { Link } from 'react-router';
-import { OneMind, OneMindError, type components } from '@onemind/sdk';
+import { OneMindError, type components } from '@onemind/sdk';
 import { Button, Card, PageHeader } from '@onemind/ui';
 import { ApiError } from '../api/types';
 import { useSignedIn } from '../session';
 import { useShell } from '../shell/Shell';
 import { href } from '../shell/routes';
 import { usePoll } from '../lib/hooks';
+import { useGateway } from '../lib/gateway';
 
 type View = components['schemas']['KeyboardView'];
 type Action = components['schemas']['Action'];
 
 function useSdk() {
   const { token } = useSignedIn();
-  return useMemo(() => new OneMind({ baseUrl: window.location.origin, token, retries: 1 }), [token]);
+  return useGateway(token);
 }
 
 function checked<T>(request: Promise<T>) {

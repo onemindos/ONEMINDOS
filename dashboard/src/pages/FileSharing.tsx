@@ -3,7 +3,7 @@
 // target, from GET /v1/shares/smb. Turning a share on only files a files.share.create request;
 // nothing is shared until an owner approves it. While the box has no file-sharing service the
 // screen says so and offers nothing to press.
-import { useMemo, useState } from 'react';
+import { useState } from 'react';
 import { Link } from 'react-router';
 import { OneMind, OneMindError } from '@onemind/sdk';
 import { Button, Card, PageHeader } from '@onemind/ui';
@@ -13,6 +13,7 @@ import { uuidv4 } from '../lib/uuid';
 import { useSignedIn } from '../session';
 import { href } from '../shell/routes';
 import { Load } from './parts';
+import { useGateway } from '../lib/gateway';
 
 const GIB = 1024 ** 3;
 const SIZES = [100, 250, 500, 1000];
@@ -41,7 +42,7 @@ export function FileSharing() {
 
 function LiveSharing({ token }: { token: string }) {
   const { canDecide, principal } = useSignedIn();
-  const client = useMemo(() => new OneMind({ baseUrl: window.location.origin, token, retries: 1 }), [token]);
+  const client = useGateway(token);
   const status = usePoll(async () => {
     const s = record(await call(client, 'GET', '/v1/shares/smb'), 'file sharing status');
     return { service: record(s.service, 'file sharing status'), people: list(s.people, 'file sharing status'), shares: list(s.shares, 'file sharing status') };

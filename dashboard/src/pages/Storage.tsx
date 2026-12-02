@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 // Gateway storage view. Disk changes are only requested from storage/Changes.tsx (plan first, owner approves in Approvals); no recovery keys or device probing in the browser.
-import { useMemo } from 'react';
 import { OneMind, OneMindError } from '@onemind/sdk';
 import { Link } from 'react-router';
 import { Button, Card, EmptyState, PageHeader } from '@onemind/ui';
@@ -12,6 +11,7 @@ import { Load } from './parts';
 import { StorageCare } from './StorageCare';
 import { StorageChanges } from './storage/Changes';
 import { OfflineMaps } from './OfflineMaps';
+import { useGateway } from '../lib/gateway';
 
 function record(value: unknown): Record<string, unknown> {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('The hub returned an invalid storage record.');
@@ -42,7 +42,7 @@ export function Storage() {
   return mock ? <><PageHeader title="Storage" lede="Storage and disk health reported by your hub." /><EmptyState icon="storage" title="No storage reported yet" action={<Link className="om-btn om-btn-primary" to={href.settings}>Open Settings</Link>}>A hub lists its disks and their health once its storage service has reported. Demo mode has no storage data; connect a real hub to see them.</EmptyState></> : <LiveStorage key={person} token={token} />;
 }
 function LiveStorage({ token }: { token: string }) {
-  const client = useMemo(() => new OneMind({ baseUrl: window.location.origin, token, retries: 1 }), [token]);
+  const client = useGateway(token);
   const summary = usePoll(async () => status(await read(client, '/v1/storage')), 30_000);
   const devices = usePoll(async () => records(await read(client, '/v1/storage/devices')), 30_000);
   return <div className="dash-stack">

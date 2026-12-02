@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 // The built-in Photos window (UMB-P12, #430): browse phone backups and photos in Files.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { OneMind, OneMindError, PROTOCOL_HEADER, PROTOCOL_VERSION } from '@onemind/sdk';
+import { OneMindError, PROTOCOL_HEADER, PROTOCOL_VERSION } from '@onemind/sdk';
 import { Button, Dialog, PageHeader } from '@onemind/ui';
 import { useSignedIn } from '../session';
 import { FilesPhotos } from '../apps/photos/FilesPhotos';
 import { PhotoDetails, PhotoPreview, usePhotoPreview } from '../apps/photos/PhotoPreview';
+import { useGateway } from '../lib/gateway';
 
 type Level = 'on_box' | 'in_backup' | 'in_verified_backup';
 interface Photo { id: string; file_name: string; taken_at: string; size: number; level: Level }
@@ -91,7 +92,7 @@ function PhotoLibraries({ token }: { token: string }) {
 }
 
 function Library({ token }: { token: string }) {
-  const client = useMemo(() => new OneMind({ baseUrl: window.location.origin, token, retries: 1 }), [token]);
+  const client = useGateway(token);
   const [photos, setPhotos] = useState<Photo[]>([]);
   const [cursor, setCursor] = useState<string | null>(null);
   const [state, setState] = useState<'loading' | 'ready' | 'error'>('loading');
