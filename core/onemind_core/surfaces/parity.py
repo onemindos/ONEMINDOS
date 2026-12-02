@@ -531,6 +531,9 @@ HUMAN_ONLY: dict[str, str] = {
     "POST /v1/system/keyboard": WRITE,
     "POST /v1/system/services/{unit}/restart": WRITE,
     "PUT /v1/mesh/settings": WRITE,
+    # Desktop app updates from the owner's box: signed release bytes for the app's own updater, not a tool result.
+    "GET /v1/desktop/update/{channel}/{platform}": DOOR,
+    "GET /v1/desktop/update/files/{channel}/{name}": BYTES,
     # People's phones and laptops (NETWORKING §5.5): adding one hands out a mesh key, removing one is device
     # trust. An agent never requests, lists, collects or revokes them; it reads the mesh through get_mesh.
     "GET /v1/mesh/devices": CREDENTIAL,

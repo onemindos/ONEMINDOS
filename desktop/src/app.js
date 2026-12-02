@@ -28,6 +28,7 @@ import {
   riskInfo,
   severityTone,
   shortHash,
+  updateNote,
   updateStrip,
   updatesTile,
 } from './format.js';
@@ -259,7 +260,10 @@ function boxCard(b) {
 
 function updateCard() {
   const u = updateStrip(update);
-  if (!u) return null;
+  if (!u) {
+    const note = updateNote(update);
+    return note ? h('div', { class: 'box-sub', style: 'margin:0 4px 8px', 'aria-label': 'App updates', text: note }) : null;
+  }
   return h(
     'section',
     { class: 'card update-strip', 'aria-label': 'App update' },

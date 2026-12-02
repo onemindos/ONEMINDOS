@@ -22,6 +22,7 @@ import {
   riskInfo,
   severityTone,
   shortHash,
+  updateNote,
   updateStrip,
   updatesTile,
 } from '../src/format.js';
@@ -129,6 +130,16 @@ test('footer says what needs you first, and only says live when a stream is open
   assert.equal(footText([{ status: { ...base, inbox: null }, live: true }]), '1 box · live');
   assert.equal(footText([{ status: { ...base, inbox: [] } }, { status: null }]), '2 boxes · checks every 20 s');
   assert.equal(footText([]), 'Not paired yet');
+});
+
+test('updateNote: an honest line when updates are off, and where they come from', () => {
+  assert.equal(updateNote(null), null);
+  assert.match(updateNote({ configured: false, note: 'key_missing' }), /key ceremony, Step 5/);
+  assert.match(updateNote({ configured: false, note: 'key_missing' }), /your own box/);
+  assert.match(updateNote({ configured: true, note: 'no_box' }), /Join your box/);
+  assert.equal(updateNote({ configured: true, available: null, source: 'home' }), 'Up to date. Updates come from home.');
+  assert.equal(updateNote({ configured: true, available: { version: '0.2.0' }, source: 'home' }), null, 'the strip shows it instead');
+  assert.match(errorText('update_download_refused'), /nothing was fetched/);
 });
 
 test('updateStrip: nothing to show when updates are off, current, or malformed', () => {

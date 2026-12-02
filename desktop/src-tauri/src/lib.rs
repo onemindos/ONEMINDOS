@@ -530,6 +530,32 @@ async fn manage_settings_save(app_handle: AppHandle, app: State<'_, App>, id: St
 // ---- launch at login (opt-in, off until the person turns it on) ----
 
 /// Is OneMind set to start when this person logs in? An error reads as "no".
+// ---- app updates from the owner's box (updates.rs) ----
+
+/// The box the app updates from: the first box joined by its link or code (the owner's own box, with a
+/// pinned CA) that has a token, over the path in use now. A box paired with a pasted token has no pin
+/// and is never an update source.
+fn update_source(app_handle: &AppHandle) -> Option<updates::Source> {
+    let app = app_handle.state::<App>();
+    app.store.list().into_iter().find_map(|saved| {
+        let b = current(&app, &saved);
+        let ca_der = join::from_hex(b.ca_der.as_deref()?)?;
+        let token = store::token(&b.id)?;
+        let name = app.last.lock().unwrap().get(&b.id).and_then(|s| s.name.clone()).unwrap_or_else(|| b.name.clone());
+        Some(updates::Source { name, base: b.url.clone(), ca_der, dial: Vec::new(), token })
+    })
+}
+
+#[tauri::command]
+async fn update_check(app_handle: AppHandle, pending: State<'_, updates::Pending>) -> Result<updates::Check, String> {
+    updates::check(&app_handle, &pending, update_source(&app_handle)).await
+}
+
+#[tauri::command]
+async fn update_install(app_handle: AppHandle, pending: State<'_, updates::Pending>) -> Result<(), String> {
+    updates::install(&app_handle, &pending).await
+}
+
 #[tauri::command]
 fn autostart_get(app_handle: AppHandle) -> bool {
     app_handle.autolaunch().is_enabled().unwrap_or(false)
@@ -911,7 +937,7 @@ pub fn run() {
                 }
             }
             spawn_poller(app.handle().clone());
-            updates::spawn_checker(app.handle().clone());
+            updates::spawn_checker(app.handle().clone(), update_source);
             Ok(())
         })
         .register_asynchronous_uri_scheme_protocol(hub::SCHEME, |ctx, request, responder| {
@@ -945,8 +971,8 @@ pub fn run() {
             manage_backup_request,
             manage_settings,
             manage_settings_save,
-            updates::update_check,
-            updates::update_install,
+            update_check,
+            update_install,
             autostart_get,
             autostart_set,
             hide,

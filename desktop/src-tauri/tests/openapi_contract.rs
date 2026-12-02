@@ -74,6 +74,9 @@ const ROUTES: &[(&str, &str, &[&str], Option<(&[&str], &[&str])>)] = &[
     ("get", "/v1/events", &["types"], None),
     // H3: Open in Finder reads the person's active home share (`shares`: kind, state, person_id, name); the spec leaves the body untyped.
     ("get", "/v1/shares/smb", &[], None),
+    // H7b: app updates from the owner's box (updates.rs, through tauri-plugin-updater over the pinned client).
+    ("get", "/v1/desktop/update/{channel}/{platform}", &[], None),
+    ("get", "/v1/desktop/update/files/{channel}/{name}", &[], None),
 ];
 
 /// What the desktop uses that the spec does not declare today. Each is asserted still undeclared,
