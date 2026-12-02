@@ -443,7 +443,11 @@ class BackupService:
                 finish(ExecResult("failed", str(e)))
                 return
             bad = [v for v in out if v.get("verdict") != "passed"]
-            self._event("verify.finished", {"result": "fail" if bad else "pass", "units": [v.get("unit") for v in out]},
+            # `passed` names each snapshot that passed, so a feature can tell what was stored before it (movein/).
+            passed = [{"unit": v.get("unit"), "snapshot_id": v.get("snapshot_id")} for v in out
+                      if v.get("verdict") == "passed" and v.get("snapshot_id")]
+            self._event("verify.finished", {"result": "fail" if bad else "pass", "units": [v.get("unit") for v in out],
+                                            "passed": passed},
                         severity="error" if bad else "info", action_id=a.id)
             finish(ExecResult("failed" if bad else "succeeded",
                               f"{len(out) - len(bad)} of {len(out)} verified",
