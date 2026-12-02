@@ -532,3 +532,45 @@ func TestGlobalFlagsBeforeStorageAndMesh(t *testing.T) {
 		t.Errorf("unknown storage flag accepted")
 	}
 }
+
+// Lane K4: selftest classifies each feature and fails only when something is broken.
+func TestSelftestClassifiesAndIsReadOnly(t *testing.T) {
+	isolate(t)
+	g := newFakeGW(t)
+	t.Setenv("ONEMIND_HUB", g.srv.URL)
+	t.Setenv("ONEMIND_TOKEN", ownerTok)
+	r := run(t, "", false, "selftest", "--json")
+	var doc struct {
+		Summary  map[string]int `json:"summary"`
+		ReadOnly bool           `json:"read_only"`
+		Features []struct{ Surface, ID, State string }
+	}
+	if err := json.Unmarshal([]byte(r.out), &doc); err != nil || !doc.ReadOnly {
+		t.Fatalf("json: %v %q", err, r.out)
+	}
+	state := map[string]string{}
+	for _, f := range doc.Features {
+		state[f.Surface+"/"+f.ID] = f.State
+	}
+	// The fake box serves instance, nodes, apps, audit verify; everything else is a clean 404 = partly.
+	if state["rest/instance"] != "works" || state["rest/apps"] != "works" || state["rest/audit-verify"] != "works" {
+		t.Fatalf("works: %v", state)
+	}
+	if state["rest/backups"] != "partly" || state["mcp/selftest"] != "partly" {
+		t.Fatalf("partly: %v", state)
+	}
+	if r.code != 0 || doc.Summary["broken"] != 0 {
+		t.Fatalf("nothing broken must exit 0: %+v %v", r, doc.Summary)
+	}
+	g.mu.Lock()
+	n := len(g.actions)
+	g.mu.Unlock()
+	if n != 0 {
+		t.Fatalf("selftest must not file any action, found %d", n)
+	}
+	// A wrong token is broken (unauthenticated), not partly, and the exit code says so.
+	t.Setenv("ONEMIND_TOKEN", "wrong-token-0123456789abcdef")
+	if r = run(t, "", false, "selftest", "--rest-only"); r.code == 0 || !strings.Contains(r.out, "BROKEN") {
+		t.Fatalf("bad token: %+v", r)
+	}
+}

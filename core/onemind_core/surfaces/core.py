@@ -201,6 +201,9 @@ AREA_TOOLS: tuple[ToolSurface, ...] = (
           "or unit. Same data as GET /v1/backups/snapshots.", "GET /v1/backups/snapshots", "backups:read",
           {"app_id": {"type": "string", "maxLength": 59}, "unit": {"type": "string", "maxLength": 128}},
           key="snapshots"),
+    _area("run_selftest", "Self-test", "Try every read tool this token may use once and report per feature whether "
+          "it works, works partly (off, not set up or not allowed) or is broken. Read only; tools that need input "
+          "are skipped. Same data as GET /v1/selftest.", "GET /v1/selftest", "nodes:read"),
     _area("get_os_updates", "OS updates", "Per node: running OS version, booted A/B slot and the update on offer. "
           "Same data as GET /v1/os/updates.", "GET /v1/os/updates", "nodes:read"),
     _area("get_os_update_history", "OS update history", "Commits and rollbacks the nodes reported and the install "
