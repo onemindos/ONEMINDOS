@@ -139,3 +139,9 @@ input[type='text'][maxlength] { width: 100%; }
 
 .update-strip { border-color: var(--om-color-accent); margin-bottom: var(--om-space-3); display: flex; flex-direction: column; gap: var(--om-space-2); align-items: flex-start; }
 .update-strip .update-notes { font-size: var(--om-font-size-xs); color: var(--om-color-text-muted); white-space: pre-wrap; max-height: 96px; overflow: auto; }
+
+/* H2d: the global key row */
+.shortcut-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--om-space-2); margin: var(--om-space-2) var(--om-space-1) 0; }
+.kbd { font-family: var(--om-font-mono, ui-monospace, monospace); font-size: var(--om-font-size-xs); padding: 1px var(--om-space-2); border: 1px solid var(--om-color-border-strong); border-radius: var(--om-radius-sm); background: var(--om-color-surface); color: var(--om-color-text); }
+.kbd.bad { border-color: var(--om-color-bad-border); background: var(--om-color-bad-bg); color: var(--om-color-bad-fg); }
+.shortcut-note { flex-basis: 100%; }

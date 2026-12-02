@@ -30,6 +30,18 @@ pub fn window_url() -> String {
     if cfg!(windows) { format!("http://{SCHEME}.localhost/") } else { format!("{SCHEME}://localhost/") }
 }
 
+/// Focuses the dashboard's run bar (`RunBar.tsx`, the Ask and command bar).
+pub const RUNBAR_SCRIPT: &str = "document.getElementById('dsk-runbar-input')?.focus()";
+
+/// Script that presses the dashboard's own `Alt+<n>` Space shortcut (dashboard keymap id `workspace-<n>`),
+/// so the native menu and the key run one action. It is sent to the page body, which is not a text field.
+/// Only 1 to 9 give a script.
+pub fn space_script(n: u8) -> Option<String> {
+    (1..=9).contains(&n).then(|| {
+        format!("document.body.dispatchEvent(new KeyboardEvent('keydown', {{ code: 'Digit{n}', key: '{n}', altKey: true, bubbles: true, cancelable: true }}))")
+    })
+}
+
 /// The window may only stay on its own scheme; every other address (a link out of the page) is
 /// refused rather than loaded without the pin.
 pub fn allowed_navigation(u: &Url) -> bool {
@@ -245,6 +257,15 @@ mod tests {
         assert!(!allowed_navigation(&u("http://localhost/")));
         assert!(!allowed_navigation(&u("onemind-box://evil/")));
         assert!(!allowed_navigation(&u("file:///etc/passwd")));
+    }
+
+    #[test]
+    fn space_keys_cover_one_to_nine_only() {
+        assert!(space_script(1).unwrap().contains("code: 'Digit1'"));
+        assert!(space_script(9).unwrap().contains("altKey: true"));
+        for n in [0, 10, 255] {
+            assert_eq!(space_script(n), None, "{n}");
+        }
     }
 
     #[test]

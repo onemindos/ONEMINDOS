@@ -64,6 +64,8 @@
   const found = [{ name: 'Home box', url: 'http://onemind.local:8080', instance_id: 'demo', via: 'mdns' }];
   let autostart = false;
   const handlers = {
+    shortcut_get: () => ({ key: 'Control+Space', active: true }),
+    shortcut_set: ({ key }) => ({ key, active: !!key }),
     autostart_get: () => autostart,
     autostart_set: ({ on }) => (autostart = on),
     list_boxes: () => boxes,
