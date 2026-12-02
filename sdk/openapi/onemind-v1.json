@@ -15039,6 +15039,18 @@
             "minLength": 1,
             "title": "Name",
             "type": "string"
+          },
+          "place_id": {
+            "anyOf": [
+              {
+                "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Place Id"
           }
         },
         "required": [
@@ -15066,6 +15078,18 @@
             "minLength": 1,
             "title": "Name",
             "type": "string"
+          },
+          "place_id": {
+            "anyOf": [
+              {
+                "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Place Id"
           }
         },
         "required": [
@@ -15105,6 +15129,18 @@
               }
             ],
             "title": "Name"
+          },
+          "place_id": {
+            "anyOf": [
+              {
+                "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Place Id"
           }
         },
         "title": "ProjectChangeBody",
