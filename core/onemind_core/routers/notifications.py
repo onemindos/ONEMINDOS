@@ -21,7 +21,7 @@ import re
 import threading
 from collections import defaultdict, deque
 from datetime import timedelta
-from typing import Annotated, Literal
+from typing import Annotated, Literal, NotRequired, TypedDict
 
 from fastapi import Depends, FastAPI, Header, Query, Request, Response
 from fastapi.responses import JSONResponse
@@ -33,6 +33,7 @@ from ..auth import Principal
 from ..context import Gateway
 from ..guard import reads_body
 from ..errors import ApiError, error_responses
+from ..events import Severity
 from ..ledger import TERMINAL, utc
 from ..notify import NotifyService, RateLimited
 from ..notify import routing
@@ -113,6 +114,33 @@ class NotificationActionIn(BaseModel):
     request: dict | None = None
 
 
+class AlertView(BaseModel):
+    schema_: Literal["onemind.alert/v1"] = Field(alias="schema")
+    id: str
+    type: str
+    severity: Severity
+    title: str
+    body: str
+    subject: dict
+    source_id: str
+    state: Literal["open", "acknowledged", "resolved"]
+    dedupe_key: str
+    opened_at: str
+    updated_at: str
+    resolved_at: str | None
+    occurrences: int
+    flapping: bool
+    noisy: bool
+    fix: dict | None
+    learn_more_url: str | None
+    topic: str
+    link: str | None
+    acked_by: str | None
+    acked_at: str | None
+    escalation_owner_id: str | None
+    omni_offer: bool = Field(description="An owner can open Omni confirmation. The alert does not activate a mode.")
+
+
 class SendIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
     severity: Literal["info", "warning", "critical"]
@@ -169,10 +197,12 @@ class PushRegistration(BaseModel):
     last_seen_at: str | None
 
 
-class NotificationSeverityCounts(BaseModel):
+class NotificationSeverityCounts(TypedDict):
     info: int
+    notice: NotRequired[int]
     warning: int
     critical: int
+    emergency: NotRequired[int]
 
 
 class NotificationSummary(BaseModel):
@@ -263,9 +293,12 @@ def register(app: FastAPI, gw: Gateway) -> None:
         return row
 
     # ---- alerts -------------------------------------------------------------------------
-    @app.get("/v1/alerts", operation_id="alerts.list", tags=["alerts"], responses=error_responses(401))
+    @app.get("/v1/alerts", operation_id="alerts.list", tags=["alerts"], response_model=list[AlertView],
+             responses=error_responses(401, 422))
     def list_alerts(
         state: str | None = Query(default=None, description="open (open + acknowledged), acknowledged, resolved; comma = OR"),
+        severity: Severity | None = None,
+        noisy: bool | None = None,
         p: Principal = Depends(principal),
     ):
         states = None
@@ -275,14 +308,16 @@ def register(app: FastAPI, gw: Gateway) -> None:
             if "open" in wanted:
                 states |= {"open", "acknowledged"}
             states |= wanted & {"acknowledged", "resolved"}
-        rows = repo.list_alerts(states)
-        return [alert_json(r) for r in rows if _can_see(p, json.loads(r.audience_json or "{}"))]
+        rows = repo.list_alerts(states, severity=severity, noisy=noisy)
+        return [alert_json(r, owner=p.is_owner) for r in rows if _can_see(p, json.loads(r.audience_json or "{}"))]
 
-    @app.get("/v1/alerts/{alert_id}", operation_id="alerts.get", tags=["alerts"], responses=error_responses(401, 404))
+    @app.get("/v1/alerts/{alert_id}", operation_id="alerts.get", tags=["alerts"], response_model=AlertView,
+             responses=error_responses(401, 404))
     def get_alert(alert_id: str, p: Principal = Depends(principal)):
-        return alert_json(alert_for(p, alert_id))
+        return alert_json(alert_for(p, alert_id), owner=p.is_owner)
 
-    @app.post("/v1/alerts/{alert_id}/ack", operation_id="alerts.ack", tags=["alerts"], responses=error_responses(401, 403, 404, 409))
+    @app.post("/v1/alerts/{alert_id}/ack", operation_id="alerts.ack", tags=["alerts"], response_model=AlertView,
+              responses=error_responses(401, 403, 404, 409))
     def ack_alert(alert_id: str, p: Principal = Depends(principal)):
         if not (p.kind == "person" and p.role in ("owner", "adult")):
             raise _denied(gw, p, "acknowledge an alert", "only owners and adults acknowledge alerts")
@@ -294,9 +329,10 @@ def register(app: FastAPI, gw: Gateway) -> None:
             row.state, row.acked_by, row.acked_at, row.updated_at = "acknowledged", p.id, now, now
             repo.save_alert(row)
             svc._alert_event("acknowledged", row, by=p.id)
-        return alert_json(row)
+        return alert_json(row, owner=p.is_owner)
 
-    @app.post("/v1/alerts/{alert_id}/resolve", operation_id="alerts.resolve", tags=["alerts"], responses=error_responses(401, 403, 404, 409))
+    @app.post("/v1/alerts/{alert_id}/resolve", operation_id="alerts.resolve", tags=["alerts"], response_model=AlertView,
+              responses=error_responses(401, 403, 404, 409))
     def resolve_alert(alert_id: str, p: Principal = Depends(principal)):
         if not p.is_owner:
             raise _denied(gw, p, "resolve an alert", "only owners resolve alerts")
@@ -307,7 +343,7 @@ def register(app: FastAPI, gw: Gateway) -> None:
             if row.auto_resolve:
                 raise ApiError(409, "conflict", "this alert resolves by itself when its condition clears")
             row = svc._resolve(row, by=p.id)
-        return alert_json(row)
+        return alert_json(row, owner=p.is_owner)
 
     def answer(request: Request, p: Principal, action: dict) -> dict:
         """AIG-04: an agent's fix is answered without plan or result text, as POST /v1/actions is (taint.py)."""

@@ -22,10 +22,11 @@ import json
 from collections.abc import Callable
 from datetime import datetime, timedelta
 
-from sqlalchemy import Boolean, DateTime, Index, Integer, String, Text, and_, delete, func, or_, select, update
+from sqlalchemy import Boolean, DateTime, Index, Integer, String, Text, and_, delete, false, func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Mapped, Session, mapped_column
 
+from ..events import SEVERITIES, URGENT_SEVERITIES
 from ..ledger import Base, iso, utc
 from ..store import Database, FeatureSchema, SqlRepository
 from .routing import MAX_INBOX_DAYS
@@ -52,6 +53,17 @@ def _notify_v3(conn) -> None:
         conn.execute(text("ALTER TABLE notify_devices ADD COLUMN install_id VARCHAR(64)"))
 
 
+@SCHEMA.step(4, "alert occurrence window and the outstanding owner's escalation position")
+def _notify_v4(conn) -> None:
+    from sqlalchemy import inspect, text
+
+    have = {c["name"] for c in inspect(conn).get_columns("notify_alerts")}
+    for name, ddl in (("occurrence_window_json", "TEXT NOT NULL DEFAULT '[]'"), ("noisy", "BOOLEAN NOT NULL DEFAULT FALSE"),
+                      ("escalation_owner_id", "VARCHAR(120)"), ("escalation_reminded", "BOOLEAN NOT NULL DEFAULT FALSE")):
+        if name not in have:
+            conn.execute(text(f"ALTER TABLE notify_alerts ADD COLUMN {name} {ddl}"))
+
+
 class AlertRow(Base):
     __tablename__ = "notify_alerts"
     id: Mapped[str] = mapped_column(String(40), primary_key=True)
@@ -73,6 +85,8 @@ class AlertRow(Base):
     notify_resolve: Mapped[bool] = mapped_column(Boolean, default=False)
     occurrences: Mapped[int] = mapped_column(Integer, default=1)
     flapping: Mapped[bool] = mapped_column(Boolean, default=False)
+    noisy: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+    occurrence_window_json: Mapped[str] = mapped_column(Text, default="[]", server_default="[]")
     opened_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
@@ -80,6 +94,8 @@ class AlertRow(Base):
     acked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     last_notified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     last_notified_severity: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    escalation_owner_id: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    escalation_reminded: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
 
 
 class NotificationRow(Base):
@@ -191,17 +207,19 @@ class SourceRow(Base):
 
 # ---- JSON views --------------------------------------------------------------------------
 
-def alert_json(r: AlertRow) -> dict:
+def alert_json(r: AlertRow, *, owner: bool = False) -> dict:
     """The `onemind.alert/v1` record of contract §12.14 (plus `topic`, `link`, `acked_by`)."""
     return {
         "schema": "onemind.alert/v1", "id": r.id, "type": r.type, "severity": r.severity,
         "title": r.title, "body": r.body, "subject": json.loads(r.subject_json or "{}"),
         "source_id": r.source_id, "state": r.state, "dedupe_key": r.dedupe_key,
         "opened_at": iso(r.opened_at), "updated_at": iso(r.updated_at), "resolved_at": iso(r.resolved_at),
-        "occurrences": r.occurrences, "flapping": r.flapping,
+        "occurrences": r.occurrences, "flapping": r.flapping, "noisy": r.noisy,
         "fix": json.loads(r.fix_json) if r.fix_json else None,
         "learn_more_url": r.learn_more_url, "topic": r.topic, "link": r.link,
         "acked_by": r.acked_by, "acked_at": iso(r.acked_at),
+        "escalation_owner_id": r.escalation_owner_id,
+        "omni_offer": owner and r.severity == "emergency" and r.state == "open",
     }
 
 
@@ -278,12 +296,31 @@ class NotifyRepository(SqlRepository):
         with self.db.session() as s:
             return s.get(AlertRow, alert_id)
 
-    def list_alerts(self, states: set[str] | None = None, limit: int = 1000) -> list[AlertRow]:
+    def list_alerts(self, states: set[str] | None = None, limit: int = 1000, *,
+                    severity: str | None = None, noisy: bool | None = None) -> list[AlertRow]:
         with self.db.session() as s:
             q = select(AlertRow).order_by(AlertRow.opened_at.desc(), AlertRow.id.desc()).limit(limit)
             if states:
                 q = q.where(AlertRow.state.in_(states))
+            if severity is not None:
+                q = q.where(AlertRow.severity == severity)
+            if noisy is not None:
+                q = q.where(AlertRow.noisy.is_(noisy))
             return list(s.scalars(q))
+
+    def due_urgent_alerts(self, cutoff: datetime) -> list[AlertRow]:
+        with self.db.session() as s:
+            return list(s.scalars(select(AlertRow).where(
+                AlertRow.state == "open", AlertRow.severity.in_(URGENT_SEVERITIES),
+                or_(AlertRow.last_notified_at.is_(None), AlertRow.last_notified_at <= cutoff))))
+
+    def record_urgent_notification(self, session: Session, row: AlertRow, now: datetime, *,
+                                   owner_id: str | None, reminded: bool) -> bool:
+        return session.scalar(update(AlertRow).where(
+            AlertRow.id == row.id, AlertRow.state == "open", AlertRow.severity == row.severity,
+            AlertRow.last_notified_at == row.last_notified_at,
+        ).values(last_notified_at=now, last_notified_severity=row.severity,
+                 escalation_owner_id=owner_id, escalation_reminded=reminded).returning(AlertRow.id)) is not None
 
     def open_alert_keys(self) -> set[str]:
         with self.db.session() as s:
@@ -364,7 +401,7 @@ class NotifyRepository(SqlRepository):
             latest, last_read = s.execute(
                 select(func.max(NotificationRow.created_at), func.max(NotificationRow.read_at)).where(mine)
             ).one()
-        by_severity = {sev: int(counts.get(sev, 0)) for sev in ("info", "warning", "critical")}
+        by_severity = {sev: int(counts.get(sev, 0)) for sev in SEVERITIES}
         return {"unread": sum(int(n) for n in counts.values()), "by_severity": by_severity,
                 "latest_created_at": iso(latest), "last_read_at": iso(last_read)}
 
@@ -453,6 +490,14 @@ class NotifyRepository(SqlRepository):
     def deliveries_for(self, notification_id: str) -> list[DeliveryRow]:
         with self.db.session() as s:
             return list(s.scalars(select(DeliveryRow).where(DeliveryRow.notification_id == notification_id)))
+
+    def pending_alert_delivery(self, alert_id: str, severity: str, target_id: str) -> bool:
+        with self.db.session() as s:
+            pending = select(DeliveryRow.id).join(NotificationRow, NotificationRow.id == DeliveryRow.notification_id).where(
+                NotificationRow.alert_id == alert_id, NotificationRow.severity == severity,
+                DeliveryRow.target_id == target_id, DeliveryRow.state.in_(("queued", "failed", "held")),
+            )
+            return bool(s.scalar(select(pending.exists())))
 
     def oldest_in_window(self, target_id: str, since: datetime) -> datetime | None:
         with self.db.session() as s:
