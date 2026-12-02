@@ -1,0 +1,35 @@
+{
+  "_note": "Seed rows, generated from the feature inventory; each verified in the code. Regenerate docs with scripts/featuremap.py.",
+  "features": [
+    {
+      "area": "Platform",
+      "feature": "Backups",
+      "what": "Status, run, verify, list snapshots and request a restore for the box's backups; writes wait for an owner.",
+      "status": "works",
+      "reach": "onemind backup status|run|verify|snapshots|restore; API /v1/backups",
+      "proof": "go test ./internal/backup/ (passes); core/tests/test_backups.py",
+      "refs": "cmd/onemind/cli/backup.go, internal/backup/, core/onemind_core/backups/",
+      "gap": "Per-destination backup status is a noted follow-up."
+    },
+    {
+      "area": "Platform",
+      "feature": "Firewall",
+      "what": "Show what is open and to whom; ask to open a port to the LAN or mesh, then confirm or remove it.",
+      "status": "works",
+      "reach": "onemind firewall show|allow|confirm|remove",
+      "proof": "go test ./internal/firewall/ (passes); core/tests/test_firewall_allow.py",
+      "refs": "cmd/onemind/cli/firewall.go, internal/firewall/, core/onemind_core/fwallow.py",
+      "gap": ""
+    },
+    {
+      "area": "Platform",
+      "feature": "App store",
+      "what": "Install apps from sources through the gateway, with image scanning and approval.",
+      "status": "partly",
+      "reach": "onemind apps; dashboard Market",
+      "proof": "core/tests/test_appstore.py, test_appstore_security.py (present; not re-run for this row)",
+      "refs": "core/onemind_core/appstore/, cmd/onemind/cli/apps.go",
+      "gap": "Market 2.0: installs that need no hand-managed images."
+    }
+  ]
+}

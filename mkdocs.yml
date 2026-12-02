@@ -1,0 +1,41 @@
+# SPDX-License-Identifier: Apache-2.0
+# OneMind OS docs site (Guide, Feature map, Build notes, Roadmap). Build: `make docs`.
+# Native first: mkdocs 1.6.1 and mkdocs-material 9.6.4 are both in Debian 13 (trixie),
+# so the box can build its own docs from Debian packages. Offline: no CDN, no web fonts.
+site_name: OneMind OS
+site_description: What OneMind OS offers, what works today, and where the build is going.
+docs_dir: docs
+site_dir: out/docs-site
+use_directory_urls: false
+theme:
+  name: material
+  font: false
+  palette:
+    scheme: default
+plugins:
+  - search
+# The repo's docs/ tree is far larger than this site's first pages; only listed pages are in the nav.
+not_in_nav: |
+  /*
+  !/index.md
+  !/guide/
+  !/map/
+  !/roadmap/
+  !/learning/docs-site.md
+nav:
+  - Home: index.md
+  - Guide:
+      - Overview: guide/index.md
+  - Feature map:
+      - Summary: map/index.md
+      - Platform: map/platform.md
+  - Build notes:
+      - Docs site: learning/docs-site.md
+  - Roadmap:
+      - Lanes: roadmap/index.md
+validation:
+  omitted_files: ignore
+  unrecognized_links: ignore
+  links:
+    not_found: ignore
+    anchors: ignore
