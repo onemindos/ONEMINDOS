@@ -538,6 +538,20 @@ class Hub(Box):
         self.assertEqual(got["retention"]["daily"], 9)
         self.assertEqual({k: v for k, v in got.items() if k != "units"}, {k: v for k, v in conf.items() if k != "units"})
         self.assertEqual(self.etc("gateway.env").count("ONEMIND_BACKUPS_EXPORT_DIR="), 1)
+
+    def test_calendar_and_contacts_storage_joins_the_backup_on_upgrade(self):
+        self.first_boot()
+        self.assertNotIn(self.p.pim_dav, fb.backup_system_paths(self.p))
+        user_ids = fb.user_ids
+        with mock.patch.object(fb, "user_ids", side_effect=lambda user:
+                               (os.getuid(), os.getgid()) if user == "onemind-pim-dav" else user_ids(user)):
+            fb.apply(self.p)
+            fb.apply(self.p)
+        self.assertEqual(self.mode(self.p.pim_dav), 0o700)
+        with open(self.p.backup_conf) as handle:
+            system = json.load(handle)["units"]["system"]
+        self.assertEqual(system["paths"].count(self.p.pim_dav), 1)
+        self.assertIn(os.path.join(self.p.pim_dav, "**", ".Radicale.cache"), system["excludes"])
         self.assertEqual(self.etc("gateway.env").count("ONEMIND_BACKUPS_ENABLED=1"), 1)
 
     def test_a_failed_job_key_leaves_backups_off_but_the_box_boots(self):

@@ -23,7 +23,9 @@ from fastapi.security import HTTPBearer
 from ..auth import Principal
 from ..context import Gateway
 from ..errors import ApiError, error_responses
-from ..files.apppasswords import CreateBody
+from ..files.apppasswords import PIM_SCOPE, CreateBody
+from ..files.pim_dav import PREFIX as PIM_PREFIX
+from ..files.pim_dav import PimDavMiddleware, PimDavSettings
 from ..files.webdav import WebDav, WebDavMiddleware
 from ..identity import ctx_of
 from ..identity.scopes import register_route_scope
@@ -46,6 +48,8 @@ def register(app: FastAPI, gw: Gateway) -> None:
     app.state.webdav = dav
     app.state.app_passwords = passwords
     app.add_middleware(WebDavMiddleware, dav=dav)
+    pim_dav = gw.settings.section(PimDavSettings)
+    app.add_middleware(PimDavMiddleware, dav=dav, settings=pim_dav)
 
     def holder(p: Principal, attempted: str) -> Principal:
         if not passwords.may_hold(p):
@@ -58,21 +62,28 @@ def register(app: FastAPI, gw: Gateway) -> None:
     def app_passwords_list(p: Principal = Depends(gw.principal)):
         """Your WebDAV app passwords (an owner sees everyone's), and where to connect. The secret is never shown again."""
         holder(p, "list app passwords")
-        return {"app_passwords": passwords.list(p), "webdav": {
+        return {"app_passwords": passwords.list(p), "pim_dav": {"enabled": pim_dav.available(), "path": PIM_PREFIX + "/"},
+                "webdav": {
             "enabled": dav.settings.enabled, "path": "/dav/", "reach": ["lan", "mesh"],
             "spaces": {"home": "Home", "shared": "Shared"}, "windows": "smb"}}
 
     @app.post("/v1/files/app-passwords", tags=["files"], operation_id="files.app_passwords.create", status_code=201, dependencies=WRITE,
-              responses=error_responses(401, 403, 409, 422))
+              responses=error_responses(401, 403, 409, 422, 503))
     def app_passwords_create(body: CreateBody, request: Request, p: Principal = Depends(gw.principal)):
-        """Make an app password for a WebDAV client (Finder, GNOME Files), shown once.
+        """Make an app password for a WebDAV, CalDAV or CardDAV client, shown once.
 
-        The user name is your person id. Once passkeys are active this needs a recent passkey sign-in (step-up):
-        the password opens your files from the LAN or mesh."""
+        The user name is your person id. Creating a calendar and contacts password requires a recently
+        verified session. The password works from the LAN or mesh."""
         holder(p, "create an app password")
         identity = getattr(request.app.state, "identity", None)
+        ctx = ctx_of(request)
+        if PIM_SCOPE in body.scopes and (ctx is None or ctx.session is None):
+            raise ApiError(401, "unauthenticated", "Sign in again to make a calendar and contacts app password.",
+                           reason="step_up_required")
         if identity is not None:
-            identity.require_step_up(ctx_of(request), p, "create an app password")
+            identity.require_step_up(ctx, p, "create an app password")
+        if PIM_SCOPE in body.scopes and not pim_dav.available():
+            raise ApiError(503, "storage_unavailable", "Calendar and contacts sync is unavailable.")
         return JSONResponse(passwords.create(p, body), status_code=201, headers={"Cache-Control": "no-store"})
 
     @app.post("/v1/files/app-passwords/{password_id}/revoke", tags=["files"], operation_id="files.app_passwords.revoke", dependencies=WRITE,

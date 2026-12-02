@@ -146,6 +146,7 @@ class Paths:
         self.backup_export = j("data", "onemind", "gateway", "backup-export")  # the built-ins' export (#616)
         self.rescue_tls = j("data", "onemind", "tls")   # https.crt/https.key for onemind-rescue (CORE-UPDATE-9)
         self.files = j("data", "onemind", "files")      # the gateway's ONEMIND_FILES_ROOT (and Samba's shares)
+        self.pim_dav = j("data", "onemind", "pim-dav")
         self.map_packs = j("data", "onemind", "maps", "packs")
         # The @storage subvolume (the owner's files on a btrfs box, #152): data_encrypt.py makes its mount point, and
         # data-storage.mount mounts it here (Where=); snapper snapshots it. test_image_backups.py keeps the three equal.
@@ -631,7 +632,10 @@ def backup_system_paths(p: Paths, has_storage: bool | None = None) -> list[str]:
     Add the path only after it exists because restic fails the unit on a missing source."""
     if has_storage is None:
         has_storage = os.path.isdir(p.storage)
-    return [p.etc, p.tls, p.nats_keys, p.backup_export, p.files] + ([p.storage] if has_storage else [])
+    paths = [p.etc, p.tls, p.nats_keys, p.backup_export, p.files]
+    if os.path.isdir(p.pim_dav):
+        paths.append(p.pim_dav)
+    return paths + ([p.storage] if has_storage else [])
 
 
 def backup_system_excludes(p: Paths, has_storage: bool | None = None) -> list[str]:
@@ -639,7 +643,12 @@ def backup_system_excludes(p: Paths, has_storage: bool | None = None) -> list[st
     run, and they are on-disk undo copies of files the backup already holds, so the system unit leaves them out."""
     if has_storage is None:
         has_storage = os.path.isdir(p.storage)
-    return [os.path.join(p.storage, ".snapshots")] if has_storage else []
+    paths = [os.path.join(p.storage, ".snapshots")] if has_storage else []
+    if os.path.isdir(p.pim_dav):
+        # Radicale replaces resources atomically. Its staging directories and rebuildable caches
+        # can disappear during a snapshot, so copy the calendars, contacts and collection metadata.
+        paths.extend(os.path.join(p.pim_dav, "**", name) for name in (".Radicale.tmp-*", ".Radicale.cache"))
+    return paths
 
 
 def builtin_backup_env(p: Paths) -> str:
@@ -1060,6 +1069,13 @@ def ensure_builtin_app_storage(p: Paths, ids: tuple[int, int] | None) -> None:
         os.chown(apps, *ids, follow_symlinks=False)
 
 
+def ensure_pim_dav_root(p: Paths) -> None:
+    if (ids := user_ids("onemind-pim-dav")) is not None:
+        os.makedirs(p.pim_dav, mode=0o700, exist_ok=True)
+        os.chmod(p.pim_dav, 0o700)
+        os.chown(p.pim_dav, *ids)
+
+
 def ensure_map_storage(p: Paths, ids: tuple[int, int] | None) -> None:
     os.makedirs(p.map_packs, mode=0o755, exist_ok=True)
     os.chmod(p.map_packs, 0o755)
@@ -1111,6 +1127,7 @@ def start_units(p: Paths, st: dict) -> None:
         retire_k3s(p)
     if role == "hub":
         ensure_files_root(p)               # before the gateway: its sandbox needs the folder to exist
+        ensure_pim_dav_root(p)
         ids = onemind_ids()
         ensure_builtin_app_storage(p, ids)
         ensure_map_storage(p, ids)
