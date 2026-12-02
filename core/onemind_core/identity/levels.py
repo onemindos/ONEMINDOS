@@ -88,6 +88,7 @@ TYPE_ROWS = {
     "users.invite": "admin.high_risk",
     "users.reinvite": "admin.high_risk",
     "legacy.contact.add": "admin.high_risk",  # D-028: adding a contact is L2, as for a recovery contact
+    "agent.join": "security.settings",
     "plugin.key.enroll": "security.settings",
     "plugin.key.revoke": "security.settings",
 }

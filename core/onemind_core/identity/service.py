@@ -1565,6 +1565,7 @@ class IdentityService:
         if not sc.has_any(actor_scopes, ("tokens:self", "tokens:admin")):
             raise self.deny(p, "mint tokens", reason="scope")
         user = ctx.user if ctx else None
+        join_scopes = None
         if principal == "self":
             if user is None:
                 raise ApiError(403, "permission_denied", "a static-file principal cannot hold API tokens; "
@@ -1582,7 +1583,12 @@ class IdentityService:
                 raise ApiError(422, "conflict", "agent id must look like agent:<name> (a-z, 0-9, '.', '_', '-')")
             self._check_agent_id(principal_id, user, p)
             kind, default_days, max_days = "agent", AGENT_DEFAULT_DAYS, AGENT_MAX_DAYS
-            default_scopes = list(sc.BUNDLES["reader"])  # F-15
+            from ..agent_discovery import token_join_scopes
+
+            join_scopes = token_join_scopes(self.repo.db, principal_id, self.now())
+            if join_scopes is not None and not p.is_owner:
+                raise self.deny(p, "provision a discovered agent's credential", reason="owner_only")
+            default_scopes = join_scopes if join_scopes is not None else list(sc.BUNDLES["reader"])  # F-15
         else:
             raise ApiError(422, "conflict", 'principal must be "self" or {"kind": "agent", "id": "agent:<name>"}')
         try:
@@ -1594,6 +1600,8 @@ class IdentityService:
                 raise self.deny(p, f"mint scope {s} for a {kind}", reason="never_minted")
             if not (sc.within(s, actor_scopes) or (s == sc.ALL and sc.ALL in actor_scopes)):
                 raise self.deny(p, f"grant {s}, which you do not hold", reason="exceeds_grantor")
+            if join_scopes is not None and not sc.within(s, join_scopes):
+                raise self.deny(p, f"grant {s} beyond this agent's join approval", tell=True, reason="exceeds_agent_join")
         days = default_days if expires_in_days is None else expires_in_days
         if not 1 <= days <= max_days:
             raise ApiError(422, "conflict", f"expires_in_days must be 1 to {max_days} for a {kind} token")

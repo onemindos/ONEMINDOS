@@ -577,6 +577,8 @@ POLICY |= {
                                            "§12.5: agents never change the kill switch"),
     # ---- AI agent principals (AIG-03 #167): the owner's budget, cancel and resume controls -------------------------
     ("GET", "/v1/agents"): Row(ONLY_OWNER, w.p_static("/v1/agents"), "AIG-03: only the owner lists agents"),
+    ("GET", "/v1/agents/discovered"): Row(ONLY_OWNER, w.p_static("/v1/agents/discovered"),
+                                           "#627: only an owner reads discovered agents and their grants"),
     ("GET", "/v1/agents/{name}"): Row(ONLY_OWNER, w.p_static("/v1/agents/hermes"), "AIG-03: only the owner reads an agent"),
     ("PUT", "/v1/agents/{name}/budget"): Row(ONLY_OWNER, w.p_missing("/v1/agents/hermes/budget", json={"budget_per_day": 50}),
                                              "AIG-03: an agent never raises its own budget"),

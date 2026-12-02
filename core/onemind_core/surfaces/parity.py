@@ -128,6 +128,7 @@ HUMAN_ONLY: dict[str, str] = {
     "POST /v1/actions/{action_id}/approve-options": OVERSIGHT,
     "POST /v1/actions/{action_id}/deny": OVERSIGHT,
     "GET /v1/agents/kill-switch": OVERSIGHT,
+    "GET /v1/agents/discovered": OVERSIGHT,
     "PUT /v1/agents/kill-switch": OVERSIGHT,
     "PUT /v1/agents/{name}/budget": OVERSIGHT,
     "GET /v1/agents/{name}/inputs": OVERSIGHT,
