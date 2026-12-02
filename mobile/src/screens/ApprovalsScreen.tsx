@@ -6,6 +6,8 @@ import type { TabParams } from '../nav';
 import type { components } from '@onemind/sdk';
 import { OP, type OneMindApi } from '../api/client';
 import { HoldButton, requiresHold } from '../ui/HoldButton';
+import { TwoPane } from '../ui/TwoPane';
+import { useTwoPane } from '../ui/layout';
 import { approvalKeyNative, type ApprovalKeyNative } from '../../modules/onemind-approval-key';
 import { forget } from '../approvalKey';
 import { ApprovalKeySection, useApprovalKey } from '../approvalKey/ApprovalKeySection';
@@ -152,6 +154,20 @@ export function exactParams(a: Action): string {
   return JSON.stringify({ type: a.type, params: a.params }, null, 2);
 }
 
+/** One line of the list pane on a wide window: the request and its risk; the chosen one is marked. */
+function PendingRow({ a, selected, onSelect }: { a: Action; selected: boolean; onSelect: () => void }) {
+  const t = useTheme();
+  return (
+    <Pressable accessibilityRole="button" accessibilityState={{ selected }} accessibilityLabel={`Review ${requestTitle(a)}`}
+      onPress={onSelect} testID={`row-${a.id}`}
+      style={{ minHeight: touchTarget, borderRadius: 12, borderWidth: selected ? 2 : 1, padding: space.md, gap: 2,
+        borderColor: selected ? t.accent : t.border, backgroundColor: selected ? t.accentSoft : t.card }}>
+      <Text style={{ color: t.text, fontSize: font.md, fontWeight: font.semibold }}>{requestTitle(a)}</Text>
+      <Text style={{ color: t.muted, fontSize: font.sm }}>{riskLabel(a)}</Text>
+    </Pressable>
+  );
+}
+
 function PendingCard({
   a,
   now,
@@ -244,6 +260,7 @@ export function ApprovalsScreen({ keyNative = approvalKeyNative }: { keyNative?:
   const { api, canDecide, markForbidden, features, me, connection } = useSignedIn();
   const { actions, hubOffsetMs, loading, reload, error, live } = useHubData();
   const nav = useContext(NavigationContext);
+  const twoPane = useTwoPane();
   useLayoutEffect(() => nav?.setOptions({ headerShown: false }), [nav]);
   const route = useContext(NavigationRouteContext);
   const { id: reviewId, reviewKey } = (route?.params as TabParams['Approvals']) ?? {};
@@ -340,9 +357,23 @@ export function ApprovalsScreen({ keyNative = approvalKeyNative }: { keyNative?:
   const decided = latest.filter((a) => !isPending(a) && a.state !== 'requested');
   const agents = summarizeAgents(latest, undefined);
 
+  const renderPending = (a: Action) => (
+    <Fragment key={a.id}>
+      <PendingCard a={a} now={hubNow} canDecide={canDecide} busy={busy !== undefined || !!openForm} offline={!!error}
+        keyed={!!key.signer} canSign={canSign} hasCredential={hasCredential} expanded={a.id === expandedId}
+        onExpand={() => setSelection({ reviewId, reviewKey, segment: 'Waiting', id: a.id })}
+        onDecide={(x, d, holdMs) => void (d === 'approve' ? onApprove(x, holdMs) : onDecide(x, d, holdMs))} />
+      {openForm?.action.id === a.id && (
+        <InstallSecretsForm appName={openForm.secrets.app_id} secrets={openForm.secrets}
+          busy={sealing || busy !== undefined} error={openForm.error} submitLabel="Seal and approve"
+          onSubmit={(v) => void submitSecrets(v)} onCancel={() => setSecretsForm(undefined)} />
+      )}
+    </Fragment>
+  );
+
   return (
     <SafeAreaView edges={['top']} style={{ flex: 1 }}>
-      <Screen key={reviewKey ?? reviewId} testID="approvals">
+      <Screen key={reviewKey ?? reviewId} testID="approvals" wide={twoPane}>
         <H1>Needs you</H1>
         {error ? (
           <Notice tone="warn" text="Could not refresh requests. Approve and Refuse are disabled until the next successful refresh." />
@@ -374,19 +405,16 @@ export function ApprovalsScreen({ keyNative = approvalKeyNative }: { keyNative?:
             {canDecide === 'unknown' && actions !== undefined && <Notice text="The hub checks that you are an owner when you approve or refuse." />}
             {canDecide !== 'no' && !canSign && !!pending.length && <Notice text="This hub cannot sign phone approvals." />}
             {!visible.length && actions !== undefined && !error && <P muted>Nothing is waiting.</P>}
-            {visible.map((a) => (
-              <Fragment key={a.id}>
-                <PendingCard a={a} now={hubNow} canDecide={canDecide} busy={busy !== undefined || !!openForm} offline={!!error}
-                  keyed={!!key.signer} canSign={canSign} hasCredential={hasCredential} expanded={a.id === expandedId}
-                  onExpand={() => setSelection({ reviewId, reviewKey, segment: 'Waiting', id: a.id })}
-                  onDecide={(x, d, holdMs) => void (d === 'approve' ? onApprove(x, holdMs) : onDecide(x, d, holdMs))} />
-                {openForm?.action.id === a.id && (
-                  <InstallSecretsForm appName={openForm.secrets.app_id} secrets={openForm.secrets}
-                    busy={sealing || busy !== undefined} error={openForm.error} submitLabel="Seal and approve"
-                    onSubmit={(v) => void submitSecrets(v)} onCancel={() => setSecretsForm(undefined)} />
-                )}
-              </Fragment>
-            ))}
+            {twoPane ? (
+              /* Wide window: the list of waiting requests beside the one being reviewed. Same cards, same rules. */
+              <TwoPane testID="approvals-panes"
+                list={visible.map((a) => (
+                  <PendingRow key={a.id} a={a} selected={a.id === expandedId}
+                    onSelect={() => setSelection({ reviewId, reviewKey, segment: 'Waiting', id: a.id })} />
+                ))}
+                detail={visible.filter((a) => a.id === expandedId).map((a) => renderPending(a)).concat(
+                  !expandedId && actions !== undefined && !error ? [<P key="none" muted>Choose a request to review it.</P>] : [])} />
+            ) : visible.map((a) => renderPending(a))}
             <ApprovalKeySection api={api} features={features} native={keyNative} hubUrl={hubUrl} state={key} owner={canDecide !== 'no'} />
             {hubUrl && nav && <Button label="Notification settings" variant="secondary" onPress={() => nav.navigate('Settings')} />}
           </>
