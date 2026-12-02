@@ -1,0 +1,37 @@
+# SPDX-License-Identifier: Apache-2.0
+# I2: gpsd, Debian's GNSS daemon, for the box's own position (GET /v1/system/position, OneMap box pin, TAK
+# self-position). Not enabled: onemind-gpsd-add@.service pulls it in when a receiver appears, so a box without one
+# runs nothing. Loopback only: there is no -G (gpsd then listens on 127.0.0.1 and ::1 and never on the LAN), and the
+# unit may use no other address. -N stays in the foreground, -n polls the receiver without waiting for a client, -F is
+# the control socket gpsdctl adds devices through. gpsd starts as root only to make that socket, then drops to the
+# gpsd user and the group of the tty (Debian's own behaviour), so the three capabilities below are all it needs.
+[Unit]
+Description=OneMind gpsd: the box's GNSS position, on loopback only
+
+[Service]
+Type=simple
+ExecStart=/usr/sbin/gpsd -N -n -S 2947 -F /run/gpsd.sock
+Restart=on-failure
+RestartSec=10s
+NoNewPrivileges=yes
+CapabilityBoundingSet=CAP_SETUID CAP_SETGID CAP_CHOWN
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectHostname=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RestrictRealtime=yes
+RestrictNamespaces=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+DevicePolicy=closed
+DeviceAllow=char-ttyUSB rw
+DeviceAllow=char-ttyACM rw
+IPAddressDeny=any
+IPAddressAllow=localhost
+SystemCallArchitectures=native
+UMask=0077

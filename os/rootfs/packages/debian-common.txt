@@ -76,3 +76,9 @@ cups cups-client cups-daemon cups-filters cups-ipp-utils ipp-usb
 
 # Host operating modes apply the system power profile through D-Bus.
 power-profiles-daemon
+
+# I2: the box's own position. gpsd parses the NMEA from a USB GNSS receiver; the gateway reads its JSON on loopback
+# (GET /v1/system/position). Debian's gpsd.service and gpsd.socket are masked; a udev rule starts onemind-gpsd.service
+# only when a receiver appears. NOT gpsd-clients (+410 MB of GTK and SciPy) and NOT gpsd-tools (it pulls python3);
+# CI may use gpsfake from gpsd-clients in a CI container only. Read the real closure from packages.txt (budget 5 MB).
+gpsd

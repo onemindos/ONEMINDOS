@@ -329,6 +329,7 @@ RUN set -eu; \
       nut-driver-enumerator.service nut-driver-enumerator.path nut-driver@.service >/dev/null; \
     systemctl enable onemind-ups.service onemind-ups-monitor.service >/dev/null; \
     systemctl mask fwupd-refresh.timer fwupd-refresh.service >/dev/null; \
+    systemctl mask gpsd.service gpsd.socket gpsdctl@.service >/dev/null; \
     systemctl enable fstrim.timer >/dev/null; \
     systemctl enable smartmontools.service >/dev/null; \
     test -x /usr/lib/onemind/smartd-notify; \
@@ -347,6 +348,7 @@ RUN set -eu; \
       systemctl mask prometheus-node-exporter.service >/dev/null; \
       systemctl enable onemind-node-exporter.service >/dev/null; \
       command -v prometheus-node-exporter >/dev/null; \
+      command -v gpsd >/dev/null; command -v gpsdctl >/dev/null; \
       systemctl mask radicale.service >/dev/null; \
     fi; \
     for db in passwd group shadow; do \

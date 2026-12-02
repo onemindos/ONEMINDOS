@@ -109,7 +109,7 @@ func systemCommands(a *App) []*cobra.Command {
 		},
 	}
 	diag.Flags().StringVarP(&out, "output", "o", "", "write to this new file (mode 0600) instead of stdout")
-	g.AddCommand(restart, shutdown, reset, diag, desktopModeCommand(a))
+	g.AddCommand(restart, shutdown, reset, diag, desktopModeCommand(a), positionCommand(a))
 	return []*cobra.Command{g}
 }
 
