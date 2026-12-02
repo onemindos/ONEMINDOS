@@ -2580,6 +2580,111 @@
         "title": "BackupDestination",
         "type": "object"
       },
+      "BackupDestinationStatus": {
+        "properties": {
+          "action_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Action Id"
+          },
+          "append_only": {
+            "title": "Append Only",
+            "type": "boolean"
+          },
+          "config": {
+            "additionalProperties": true,
+            "title": "Config",
+            "type": "object"
+          },
+          "created_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "last_success_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Success At"
+          },
+          "primary": {
+            "title": "Primary",
+            "type": "boolean"
+          },
+          "status": {
+            "enum": [
+              "none",
+              "succeeded",
+              "partial",
+              "failed",
+              "refused",
+              "unavailable"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "label",
+          "primary",
+          "append_only",
+          "config",
+          "action_id",
+          "created_at",
+          "status",
+          "last_success_at"
+        ],
+        "title": "BackupDestinationStatus",
+        "type": "object"
+      },
+      "BackupStatus": {
+        "additionalProperties": true,
+        "properties": {
+          "destinations": {
+            "items": {
+              "$ref": "#/components/schemas/BackupDestinationStatus"
+            },
+            "title": "Destinations",
+            "type": "array"
+          }
+        },
+        "required": [
+          "destinations"
+        ],
+        "title": "BackupStatus",
+        "type": "object"
+      },
       "BookRef": {
         "additionalProperties": false,
         "properties": {
@@ -34243,7 +34348,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/BackupStatus"
+                }
               }
             },
             "description": "Successful Response"

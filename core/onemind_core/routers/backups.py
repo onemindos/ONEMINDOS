@@ -124,6 +124,17 @@ class BackupDestination(BaseModel):
     created_at: str | None
 
 
+class BackupDestinationStatus(BackupDestination):
+    status: Literal["none", "succeeded", "partial", "failed", "refused", "unavailable"]
+    last_success_at: str | None
+
+
+class BackupStatus(BaseModel):
+    # The remaining existing status fields keep their existing dynamic shape.
+    model_config = ConfigDict(extra="allow")
+    destinations: list[BackupDestinationStatus]
+
+
 class ContentBody(_Request):
     """Switch an app's content tier (BAK-03). Switching it on needs the size the owner was shown."""
     app_id: str = Field(min_length=1, max_length=59, pattern=APP_ID_RE.pattern)
@@ -293,7 +304,8 @@ def register(app: FastAPI, gw: Gateway) -> None:
 
     tags = ["backups"]
 
-    @app.get("/v1/backups/status", operation_id="backups.status", tags=tags, responses=error_responses(401, 403))
+    @app.get("/v1/backups/status", operation_id="backups.status", tags=tags,
+             response_model=BackupStatus, responses=error_responses(401, 403))
     def status(_: Principal = Depends(reader)):
         return svc.status()
 

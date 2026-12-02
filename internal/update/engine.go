@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/onemindos/onemindos/internal/backup"
 	"github.com/onemindos/onemindos/internal/heartbeat"
 )
 
@@ -91,6 +92,8 @@ func New(c *Config, log *slog.Logger) *Engine {
 	if c.ResticConfigured() {
 		e.Snapshotter = Restic{Binary: c.ResticBinary, Repository: c.ResticRepository, PasswordFile: c.ResticPasswordFile,
 			Paths: []string{"/data"}, Excludes: snapshotExcludes(c)}
+	} else {
+		e.Snapshotter = managedRestic{ConfigPath: backup.ConfigPath(), Excludes: snapshotExcludes(c)}
 	}
 	return e
 }
@@ -322,23 +325,17 @@ func (e *Engine) install(ctx context.Context, st *Status, src source, idx *Index
 	}
 
 	// Pre-update snapshot of /data (B4.2, D-B7.5).
-	switch {
-	case e.Snapshotter != nil:
-		id, err := e.Snapshotter.Snapshot(ctx, from, to)
-		if err != nil {
-			if e.Cfg.RequireSnapshot {
-				return e.fail(st, from, "pre-update snapshot: "+err.Error())
-			}
-			st.Snapshot = "none"
-			st.Warnings = append(st.Warnings, "pre-update snapshot failed, installing anyway (require_snapshot=false): "+err.Error())
-		} else {
-			st.Snapshot = id
-		}
-	case e.Cfg.RequireSnapshot:
-		return e.fail(st, from, "no pre-update snapshot: restic is not configured and require_snapshot=true")
-	default:
+	id, snapshotErr := "", errNoBackupDestination
+	if e.Snapshotter != nil {
+		id, snapshotErr = e.Snapshotter.Snapshot(ctx, from, to)
+	}
+	if errors.Is(snapshotErr, errNoBackupDestination) && !e.Cfg.RequireSnapshot {
 		st.Snapshot = "none"
-		st.Warnings = append(st.Warnings, "no pre-update snapshot: restic is not configured")
+		st.Warnings = append(st.Warnings, noBackupDestinationWarning)
+	} else if snapshotErr != nil {
+		return e.fail(st, from, "pre-update snapshot: "+snapshotErr.Error())
+	} else {
+		st.Snapshot = id
 	}
 	for _, w := range st.Warnings {
 		e.Log.Warn(w)

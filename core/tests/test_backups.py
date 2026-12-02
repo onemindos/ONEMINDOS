@@ -59,6 +59,8 @@ class FakeAgent:
         self.fail: dict[str, str] = {}
         self.run_state = "succeeded"
         self.content_bytes: dict[str, int] = {}
+        self.destination_status: dict[str, dict] = {}
+        self.verification_health: list[dict] = []
 
     def job(self, kind, params, *, action_id=None, timeout=None):
         canonical(params)  # what is sent must be signable
@@ -90,7 +92,8 @@ class FakeAgent:
             box = {"state": "verified" if units and all(b["state"] == "verified" for b in units.values()) else
                    ("unverified" if units else "none")}
             return {"status": {"box": box, "units": units, "last_verified": self.verified, "fenced": False,
-                               "copies": len(self.targets)},
+                               "copies": len(self.targets), "destinations": self.destination_status,
+                               "verification_health": self.verification_health},
                     "runs": [], "verifications": list(self.verified.values())}
         if kind == "backup.verify":
             out = []
@@ -222,6 +225,37 @@ GUEST_HEADERS = {"Authorization": "Bearer dev-guest-token-change-me"}
 
 
 # ---- destinations ----------------------------------------------------------------------------
+def test_status_uses_each_destinations_own_last_success(client, bk, clock):
+    add_usb(client, bk)
+    dest = bk.agent.targets[0]["id"]
+    bk.agent.destination_status[dest] = {"status": "partial", "last_success_at": iso(clock.now)}
+    data = client.get("/v1/backups/status", headers=OWNER).json()["destinations"][0]
+    assert data["status"] == "partial" and data["last_success_at"] == iso(clock.now)
+    bk.agent.fail["backup.status"] = "agent unavailable"
+    data = client.get("/v1/backups/status", headers=OWNER).json()["destinations"][0]
+    assert data["status"] == "unavailable" and data["last_success_at"] is None
+
+
+def test_failed_maintenance_opens_critical_alerts_and_success_clears_only_its_own(client, bk):
+    add_usb(client, bk)
+    dest = bk.agent.targets[0]["id"]
+    check = {"id": "chk_1", "target_id": dest, "kind": "check", "unit": "repository", "verdict": "failed"}
+    restore = {"id": "ver_1", "target_id": dest, "kind": "restore", "unit": "system", "verdict": "failed"}
+    bk.agent.verification_health = [check, restore]
+    bk.maintenance_tick()
+    bk.maintenance_tick()  # polling the same recorded facts does not reopen them
+
+    def alerts():
+        return [a for a in client.get("/v1/alerts", headers=OWNER, params={"state": "open"}).json()
+                if a["type"] == "backup.maintenance_failed"]
+
+    assert {a["title"] for a in alerts()} == {"Repository check failed for USB disk", "Test restore of system failed for USB disk"}
+    assert all(a["severity"] == "critical" and a["occurrences"] == 1 for a in alerts())
+    bk.agent.verification_health = [dict(check, id="chk_2", verdict="passed"), restore]
+    bk.maintenance_tick()
+    assert [a["title"] for a in alerts()] == ["Test restore of system failed for USB disk"]
+
+
 def test_destination_credentials_are_write_only(client, bk, settings):
     r = client.post("/v1/backups/destinations", headers=OWNER, json={
         "kind": "box", "label": "Garage box", "config": {"url": "https://garage.example:8000/b/", "user": "box1"},
