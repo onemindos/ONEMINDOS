@@ -30,10 +30,13 @@ const P = {
 
 const SHARE = { targets: '/v1/share/targets', send: '/v1/share' } as const satisfies Record<string, keyof paths>;
 
+const DOWNLOADS = '/v1/files/downloads' satisfies keyof paths;
+
 type Json = Record<string, unknown>;
 export type GrantBody = components['schemas']['GrantBody'];
 /** An app that accepts a shared object of one type (GET /v1/share/targets). */
 export type ShareTarget = components['schemas']['ShareTarget'];
+export type HeldDownload = components['schemas']['HeldDownload'];
 export type ShareTargets = components['schemas']['ShareTargetsOut'];
 export type ShareBody = components['schemas']['ShareIn'];
 export type ShareResult = components['schemas']['ShareOut'];
@@ -141,6 +144,19 @@ export class FilesApi {
   /** Owner only: set a person's limit in bytes, or null for no limit. */
   async setQuota(personId: string, limitBytes: number | null) {
     try { return obj(await this.sdk.call<unknown>({ method: 'PUT', path: fill(P.quota, 'person_id', personId), body: { limit_bytes: limitBytes } }), 'quota') as unknown as Quota; } catch (e) { throw toApiError(e); }
+  }
+  /** Browser downloads held in quarantine: a person sees their own, an owner all (GET /v1/files/downloads). */
+  async heldDownloads() {
+    const out = obj(await this.get(DOWNLOADS), 'held download list');
+    return list<HeldDownload>(out.items, 'held download', (j) => str(j.id) && str(j.name) && typeof j.size === 'number' && str(j.state));
+  }
+  /** Owner only: ask to move a held download into Files. Files an approval; nothing moves until it is approved. */
+  async askReleaseDownload(id: string, key: string) {
+    return this.post<components['schemas']['Action']>(fill(DOWNLOADS + '/{download_id}/release', 'download_id', id), undefined, key);
+  }
+  /** Delete a held download for good (the person who downloaded it, or an owner). */
+  async discardDownload(id: string) {
+    try { await this.sdk.call<unknown>({ method: 'DELETE', path: fill(DOWNLOADS + '/{download_id}', 'download_id', id), retry: false }); } catch (e) { throw toApiError(e); }
   }
   /** Earlier copies of one file, newest first. `enabled` false means this box keeps no snapshot history. */
   async versions(root: string, path: string): Promise<FileVersions> {

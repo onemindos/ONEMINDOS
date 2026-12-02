@@ -8,6 +8,7 @@ import { usePoll } from '../lib/hooks';
 import { useSignedIn } from '../session';
 import { useShell } from '../shell/Shell';
 import { AccessGrants } from './AccessGrants';
+import { FamilyEditor } from './FamilyEditor';
 import { AgentInputsEditor, AppSharingEditor } from './PermissionEditors';
 
 const account = '/settings/account';
@@ -141,6 +142,7 @@ function PermissionList({ sdk, by }: { sdk: OneMind; by: By }) {
     {current && <PermissionDetail key={current.id} sdk={sdk} by={by} id={current.id} role={current.role} />}
     {/* Owner writer screens (#1214): the hub asks for the step-up in place when a change adds power. */}
     {current && owner && by === 'app' && <AppSharingEditor key={`share-${current.id}`} appId={current.id} appName={current.name} />}
+    {current && owner && by === 'person' && current.role !== 'owner' && <FamilyEditor key={`family-${current.id}`} personId={current.id} />}
     {current && owner && by === 'agent' && <AgentInputsEditor key={`inputs-${current.id}`} agentId={current.id} />}
   </>;
 }

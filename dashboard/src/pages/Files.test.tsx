@@ -670,3 +670,49 @@ it('does not look up a linked path outside the roots or prefixes the hub granted
   expect(await screen.findByText('That file location is unavailable to this account.')).toBeVisible();
   expect(calls.some(c => ['/v1/files/stat', '/v1/files/list', '/v1/files/preview'].includes(c.path))).toBe(false);
 });
+
+it('lists held downloads, asks release through Approvals and discards after confirming', async () => {
+  const held = [
+    { id: 'dl_aaaaaaaaaaaaaaaaaaaaaaaa', name: 'setup.exe', size: 2048, sha256: 'x', verdict: 'executable', reason: 'Programs are held until an owner looks at them', received_at: '2026-11-20T10:00:00Z', state: 'held', person_id: 'kid' },
+    { id: 'dl_bbbbbbbbbbbbbbbbbbbbbbbb', name: 'photo.png', size: 10, sha256: 'y', verdict: 'clean', reason: 'No room in Files', received_at: '2026-11-20T11:00:00Z', state: 'waiting_for_space', person_id: 'owner' },
+  ];
+  let rows = held;
+  const calls = mount((c) => {
+    if (c.path === '/v1/files/downloads' && c.method === 'GET') return json({ items: rows });
+    if (c.path.endsWith('/release') && c.method === 'POST') return json({ id: 'act_1', type: 'files.download.release', state: 'pending' }, 202);
+    if (c.method === 'DELETE' && c.path.startsWith('/v1/files/downloads/')) { rows = rows.slice(1); return json({ id: held[0]!.id, state: 'discarded' }); }
+    return undefined;
+  });
+  const u = userEvent.setup();
+  await u.click(await screen.findByRole('button', { name: 'Held downloads' }));
+  const list = within(await screen.findByRole('list', { name: 'Held downloads' }));
+  expect(list.getByText('setup.exe')).toBeInTheDocument();
+  expect(list.getByText(/waiting for room in Files/)).toBeInTheDocument();
+  await u.click(list.getByRole('button', { name: 'Ask to release setup.exe' }));
+  const link = await screen.findByRole('link', { name: 'Decide it in Approvals' });
+  expect(link).toHaveAttribute('href', '/approvals?highlight=act_1');
+  const post = calls.find((c) => c.method === 'POST' && c.path.endsWith('/release'))!;
+  expect(post.path).toBe('/v1/files/downloads/dl_aaaaaaaaaaaaaaaaaaaaaaaa/release');
+  expect(post.headers.get('Idempotency-Key')).toBeTruthy();
+  await u.click(list.getByRole('button', { name: 'Discard setup.exe' }));
+  expect(calls.some((c) => c.method === 'DELETE')).toBe(false);
+  await u.click(await screen.findByRole('button', { name: 'Discard for good' }));
+  await waitFor(() => expect(calls.filter((c) => c.method === 'DELETE').map((c) => c.path)).toEqual(['/v1/files/downloads/dl_aaaaaaaaaaaaaaaaaaaaaaaa']));
+  await waitFor(() => expect(screen.queryByText('setup.exe')).not.toBeInTheDocument());
+});
+
+it('says nothing is held when the list is empty', async () => {
+  mount((c) => (c.path === '/v1/files/downloads' ? json({ items: [] }) : undefined));
+  const u = userEvent.setup();
+  await u.click(await screen.findByRole('button', { name: 'Held downloads' }));
+  expect(await screen.findByText('No downloads are being held.')).toBeInTheDocument();
+});
+
+it('offers a non-owner no release button, only discard', async () => {
+  mount((c) => (c.path === '/v1/files/downloads' ? json({ items: [{ id: 'dl_cccccccccccccccccccccccc', name: 'a.zip', size: 1, sha256: 'z', verdict: 'archive', reason: 'Archives are held', received_at: '2026-11-20T10:00:00Z', state: 'held' }] }) : undefined), 'adult-demo');
+  const u = userEvent.setup();
+  await u.click(await screen.findByRole('button', { name: 'Held downloads' }));
+  expect(await screen.findByText('An owner can release this.')).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: /Ask to release/ })).not.toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Discard a.zip' })).toBeInTheDocument();
+});
