@@ -48,7 +48,7 @@ describe('Notification settings mail account', () => {
   it('opens the SMTP form and sends the password only to the existing gateway channel', async () => {
     const u = userEvent.setup();
     const before = globalThis.fetch;
-    const create = vi.fn(async (_init?: RequestInit) => Response.json({ id: 'chn-test' }, { status: 201 }));
+    const create = vi.fn<(init?: RequestInit) => Promise<Response>>(async () => Response.json({ id: 'chn-test' }, { status: 201 }));
     vi.stubGlobal('fetch', (input: RequestInfo | URL, init?: RequestInit) => {
       if (String(input).endsWith('/v1/notifications/channels') && init?.method === 'POST') return create(init);
       return before(input, init);
