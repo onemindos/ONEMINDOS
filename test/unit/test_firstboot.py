@@ -1162,6 +1162,53 @@ if __name__ == "__main__":
     unittest.main()
 
 
+class PimDavOwner(unittest.TestCase):
+    """Gate review #1458: onemind-pim-dav's id comes from sysusers.d at image build time, so a new image may
+    pick another id; Radicale's storage is then re-owned, the root last."""
+
+    def tree(self, d):
+        p = fb.Paths(d)
+        os.makedirs(os.path.join(p.pim_dav, "collection-root", "owner", "calendar"))
+        for n in ("collection-root/owner/calendar/event.ics", "collection-root/owner/.Radicale.props"):
+            open(os.path.join(p.pim_dav, n), "w").close()
+        return p
+
+    def test_storage_written_under_an_old_id_is_re_owned_root_last(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = self.tree(d)
+            seen = []
+            new = (os.getuid() + 1, os.getgid() + 1)
+            with mock.patch.object(fb, "user_ids", return_value=new), \
+                 mock.patch.object(fb.os, "chown", lambda path, uid, gid, **kw: seen.append((os.path.relpath(path, p.pim_dav), uid, gid))):
+                fb.ensure_pim_dav_root(p)
+            self.assertEqual({n for n, *_ in seen}, {".", "collection-root", "collection-root/owner",
+                                                     "collection-root/owner/calendar",
+                                                     "collection-root/owner/calendar/event.ics",
+                                                     "collection-root/owner/.Radicale.props"})
+            self.assertTrue(all((uid, gid) == new for _, uid, gid in seen))
+            self.assertEqual(seen[-1][0], ".")  # an interrupted pass leaves the root on the old id: retried next boot
+            self.assertEqual(self.mode_of(p.pim_dav), 0o700)
+
+    def test_storage_already_owned_is_left_alone(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = self.tree(d)
+            with mock.patch.object(fb, "user_ids", return_value=(os.getuid(), os.getgid())), \
+                 mock.patch.object(fb.os, "chown") as chown:
+                fb.ensure_pim_dav_root(p)
+            chown.assert_not_called()
+
+    def test_no_user_no_storage(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = fb.Paths(d)
+            with mock.patch.object(fb, "user_ids", return_value=None):
+                fb.ensure_pim_dav_root(p)
+            self.assertFalse(os.path.exists(p.pim_dav))
+
+    @staticmethod
+    def mode_of(path):
+        return stat.S_IMODE(os.lstat(path).st_mode)
+
+
 class KioskDefault(Box):
     """Founder decision 2026-11-28: a monitor on a fresh box shows the OneMind desktop (kiosk on), once, on an image
     that has the compositor; the owner's "off" sticks; a worker or leaf screen stays on the text screen."""
