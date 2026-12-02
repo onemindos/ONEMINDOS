@@ -24,7 +24,9 @@ from ..errors import error_responses
 from ..guard import reads_body
 from ..identity.scopes import ALL, register_route_scope
 from ..files import errors as ferrors, paths
+from ..files.access import parse_root
 from ..files.errors import FilesError
+from ..files.media import MediaRefused, MediaUnavailable, can_thumbnail, refusal
 from ..files.preview import INLINE_SAFE, guess_mime
 from ..files.service import FilesService
 from ..files.store import aware
@@ -43,12 +45,12 @@ _ERR = {
     409: {"description": "conflict, stale_precondition or expired; `reason` says which case"},
     412: {"description": "Tus-Resumable version not supported"},
     413: {"description": "payload_too_large: quota_exceeded, insufficient_space, upload_too_large or chunk_too_large"},
-    415: {"description": "PATCH needs Content-Type: application/offset+octet-stream"},
+    415: {"description": "PATCH needs Content-Type: application/offset+octet-stream; or there is no thumbnail for this kind of file"},
     416: {"description": "Range not satisfiable"},
     422: {"description": "Invalid root, path or body (conflict, reason invalid_path / invalid_root ...)"},
     429: {"description": "rate_limited: too many requests awaiting approval"},
     460: {"description": "tus checksum mismatch: the chunk was discarded"},
-    503: {"description": "unavailable: the files storage is not usable"},
+    503: {"description": "unavailable: the files storage is not usable, or the media sandbox is not running"},
 }
 
 
@@ -321,7 +323,7 @@ def http_date(dt: datetime | None) -> str:
 # #1232: every person role reaches Files for their own data. The scope only opens the route: the handlers
 # (files/access.py) give a person their own Home, the household folder by role, and never another Home.
 # Owner-only routes (quota set, approve, deny) stay unregistered, so they ask for every scope.
-register_route_scope("GET,HEAD", r"/v1/files/(roots|list|stat|preview|download|versions|trash|requests|grants)", ("files:use",))
+register_route_scope("GET,HEAD", r"/v1/files/(roots|list|stat|preview|thumbnail|details|download|versions|trash|requests|grants)", ("files:use",))
 register_route_scope("GET,HEAD", r"/v1/files/requests/[^/]+", ("files:use",))
 register_route_scope("POST", r"/v1/files/(ops|grants|requests/[^/]+/cancel)", ("files:use",))
 # Keep filing owner-scoped until owner passkey approval works for Files requests.
@@ -397,6 +399,34 @@ def register(app: FastAPI, gw: Gateway) -> None:
     @app.get("/v1/files/preview", operation_id="files.preview", tags=TAG, responses=errs(401, 403, 404, 409, 422, 503))
     def preview(root: RootQ, path: str = Query(max_length=4096), p: Principal = Depends(principal)):
         return svc.preview(p, root, path)
+
+    @app.get("/v1/files/thumbnail", operation_id="files.thumbnail", tags=TAG,
+             responses={200: {"description": "A JPEG thumbnail", "content": {"image/jpeg": {}}}, **errs(401, 403, 404, 409, 415, 422, 503)})
+    def thumbnail(root: RootQ, path: str = Query(max_length=4096), size: int = Query(256, ge=64, le=1024),
+                  p: Principal = Depends(principal)):
+        """A small JPEG of a photo, made in a sandbox (libvips, no network, no access to other files)."""
+        with svc.open_file(p, root, path, "thumbnail") as (fd, st, name):
+            if not can_thumbnail(name):
+                raise FilesError(415, "conflict", "there is no thumbnail for this kind of file", reason="no_thumbnail")
+            try:
+                jpeg = svc.media.thumbnail(fd, st.st_size, size)
+            except (MediaUnavailable, MediaRefused) as exc:
+                code, error, message = refusal(exc)
+                raise FilesError(code, error, message) from None
+        return Response(jpeg, media_type="image/jpeg", headers={
+            "X-Content-Type-Options": "nosniff", "Content-Security-Policy": "sandbox; default-src 'none'",
+            "Cache-Control": "private, no-cache"})
+
+    @app.get("/v1/files/details", operation_id="files.details", tags=TAG, responses=errs(401, 403, 404, 409, 422, 503))
+    def details(root: RootQ, path: str = Query(max_length=4096), p: Principal = Depends(principal)):
+        """Photo details (taken date, camera, GPS) or video details (length, size, codecs); both null for other files."""
+        with svc.open_file(p, root, path, "details") as (fd, st, name):
+            try:
+                found = svc.media.details(fd, st.st_size, name)
+            except (MediaUnavailable, MediaRefused) as exc:
+                code, error, message = refusal(exc)
+                raise FilesError(code, error, message) from None
+        return {"root": parse_root(root).id, "path": paths.join(paths.split_path(path)), "name": name, **found}
 
     @app.get("/v1/files/download", operation_id="files.download", tags=TAG, responses={206: {"description": "Partial content (Range)"},
                                                          **errs(401, 403, 404, 409, 416, 422, 503)})

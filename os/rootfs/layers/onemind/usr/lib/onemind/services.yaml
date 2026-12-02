@@ -113,6 +113,10 @@ services:
      description: "The private door the host service uses to read the firewall rules. Only root may use it, and it can only print."}
   - {unit: onemind-firewall-read@.service, name: Firewall read, docs: docs/architecture/NETWORKING.md, restartable: false, risk: medium, depends_on: [onemind-firewall-read.socket],
      description: "Prints the firewall rules so the Network screen can show them. It cannot change a rule."}
+  - {unit: onemind-media.socket, name: Media socket, docs: docs/leap/core/FILES.md, restartable: true, risk: low, depends_on: [],
+     description: "The private door the gateway uses to make thumbnails and read photo and video details. Only the gateway may use it."}
+  - {unit: onemind-media@.service, name: Media job, docs: docs/leap/core/FILES.md, restartable: false, risk: low, depends_on: [onemind-media.socket],
+     description: "Makes one thumbnail or reads one photo or video's details with no network and no access to your files folder."}
   - {unit: onemind-update-jobs.service, name: Fleet update jobs, docs: docs/leap/core/UPDATES.md, restartable: false, risk: high, depends_on: [onemind-health-gate.service],
      description: "Runs signed, owner-approved fleet update jobs through the local update engine."}
   - {unit: onemind-update-dev.service, name: DEV lab OS updates, docs: docs/leap/core/UPDATES.md, restartable: false, risk: high,
