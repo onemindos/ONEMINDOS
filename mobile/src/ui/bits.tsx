@@ -6,6 +6,7 @@ import type { ActionState, NodeStatus, PrincipalKind } from '../api/types';
 import { useHubData } from '../data';
 import { safeHttpUrl } from '../lib/scan';
 import { formatAgo } from '../lib/time';
+import { SyncBanner } from '../sync/SyncBanner';
 import { font, radiusControl, space, touchTarget, useTheme, type Palette } from './theme';
 
 export function Screen({ children, testID }: { children: ReactNode; testID?: string }) {
@@ -21,6 +22,7 @@ export function Screen({ children, testID }: { children: ReactNode; testID?: str
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => void reload()} tintColor={t.muted} />}
       >
         <DataAge />
+        <SyncBanner />
         {children}
       </ScrollView>
     </View>

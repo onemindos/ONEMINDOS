@@ -222,6 +222,7 @@ export type MessagesReceipt = operations['messages.chat.submit']['responses'][20
 export type BuiltinApp = operations['builtinapps.list']['responses'][200]['content']['application/json'][number];
 export type BuiltinRecord = operations['builtinapps.get_record']['responses'][200]['content']['application/json'];
 type BuiltinRecordInput = operations['builtinapps.create_record']['requestBody']['content']['application/json'];
+type BuiltinRecordUpdate = operations['builtinapps.update_record']['requestBody']['content']['application/json'];
 type Calculation = operations['calculator.calculate']['responses'][200]['content']['application/json'];
 export type BuiltinRecordPage = {
   records: operations['builtinapps.list_records']['responses'][200]['content']['application/json'];
@@ -242,6 +243,8 @@ export interface OneMindApi {
   recorderStatus?(): Promise<RecorderStatus>;
   saveRecording?(body: SaveRecording, key: string): Promise<SavedRecording>;
   createBuiltinRecord?(appId: string, body: BuiltinRecordInput, key: string): Promise<BuiltinRecord>;
+  /** PUT with the version the edit started from; the box answers 409 `stale_precondition` when the record moved on. */
+  updateBuiltinRecord?(appId: string, id: string, body: BuiltinRecordUpdate): Promise<BuiltinRecord>;
   deleteBuiltinRecord?(appId: string, id: string, version: number): Promise<void>;
   calculate?(expression: string): Promise<Calculation>;
   createAction(req: ActionRequest): Promise<Action>;
@@ -658,6 +661,9 @@ export class HttpApi implements OneMindApi {
   createBuiltinRecord(appId: string, body: BuiltinRecordInput, key: string) {
     return this.req<BuiltinRecord>('POST', `/v1/builtin-apps/${enc(appId)}/records`, body, 'object',
       { headers: { 'Idempotency-Key': key } });
+  }
+  updateBuiltinRecord(appId: string, id: string, body: BuiltinRecordUpdate) {
+    return this.req<BuiltinRecord>('PUT', `/v1/builtin-apps/${enc(appId)}/records/${enc(id)}`, body, 'object');
   }
   deleteBuiltinRecord(appId: string, id: string, version: number) {
     return this.req<void>('DELETE', `/v1/builtin-apps/${enc(appId)}/records/${enc(id)}?version=${version}`);

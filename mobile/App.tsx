@@ -16,6 +16,8 @@ import { ActivityIndicator, View } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { BuiltinAppScreen } from './src/apps/BuiltinAppScreen';
 import { HubDataProvider, useHubData } from './src/data';
+import { SyncProvider } from './src/sync/SyncProvider';
+import { SyncScreen } from './src/screens/SyncScreen';
 import type { Alert } from './src/lib/alerts';
 import { deviceInfo, forgetDevice, renewWithDevice } from './src/lib/device';
 import { useThisPhone } from './src/lib/install';
@@ -206,6 +208,7 @@ function SignedIn() {
       <NotificationActions open={open} />
       <PushPings />
       <IncomingFiles />
+      <SyncProvider>
       <PrefsProvider>
       <PhotoBackupProvider>
         <NavigationContainer ref={navRef} linking={linking} theme={navTheme} onReady={onNavReady}>
@@ -220,6 +223,7 @@ function SignedIn() {
             <Stack.Screen name="Inbox" component={InboxScreen} />
             <Stack.Screen name="Nodes" component={NodesScreen} />
             <Stack.Screen name="Backups" component={BackupsScreen} />
+            <Stack.Screen name="Sync" component={SyncScreen} />
             <Stack.Screen name="OsUpdates" component={OsUpdatesScreen} options={{ title: 'OS updates' }} />
             <Stack.Screen name="SystemControls" component={SystemControlsScreen} options={{ title: 'System controls' }} />
             <Stack.Screen name="DeviceInfo" component={DeviceInfoScreen} options={{ title: 'About this box' }} />
@@ -236,6 +240,7 @@ function SignedIn() {
         </NavigationContainer>
       </PhotoBackupProvider>
       </PrefsProvider>
+      </SyncProvider>
     </HubDataProvider>
     </LockProvider>
   );
