@@ -16,3 +16,7 @@ labwc xdg-desktop-portal xdg-desktop-portal-wlr waybar fuzzel mako-notifier gree
 # on /data, adapter off until the owner turns it on), libspa-0.2-bluetooth (PipeWire's Bluetooth audio), alsa-ucm-conf
 # (sound card profiles for laptops and all-in-ones), dbus-user-session (the per-user bus PipeWire's user units need).
 alsa-ucm-conf bluez dbus-user-session libspa-0.2-bluetooth pipewire pipewire-bin pipewire-pulse pulseaudio-utils wireplumber
+# I13: offline spoken alerts (`onemind say`, internal/say). espeak-ng with its voice data is 27.8 MB measured (research
+# DEBIAN-PACKAGES.md row 11, not 3.8); the sound goes out through PipeWire's pw-cat above. Debian's "piper" is a gaming-mouse
+# tool, not speech, and speech-dispatcher (28.5 MB) is skipped on purpose: espeak-ng is called directly.
+espeak-ng
