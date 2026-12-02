@@ -35,6 +35,7 @@ const Schema = "onemind.host/v1"
 //	GET  /v1/flatpak, GET /v1/flatpak/search, POST|DELETE /v1/flatpak/apps/{id}[/install|update|launch]   Flathub desktop apps (flatpak.go)
 //	GET  /v1/network           read-only network facts (internal/netview; 404 when Network is nil)
 //	GET  /v1/time              time zone and clock synchronisation (timedatectl; 404 when Time is nil)
+//	GET  /v1/keys              TPM PCR 7, FIDO2 security keys, NVMe sanitize support (read-only; 404 when Keys is nil)
 //	GET  /v1/keyboard          the keyboard layout now and the layouts the image offers (read-only; 404 when Keymap is nil)
 //	GET  /v1/firewall          the live nftables ruleset in a structured form (internal/firewall; 404 when Firewall is nil)
 //	POST /v1/firewall/allow, POST .../allow/{id}/confirm, DELETE .../allow/{id}   owner allow rules with automatic revert (firewall_allow.go)
@@ -62,6 +63,8 @@ type Server struct {
 	Services func(ctx context.Context) (any, error)
 	// Time answers GET /v1/time: the zone and the clock's sync state (timezone.go). It only reads; nil leaves the route off.
 	Time func(ctx context.Context) (any, error)
+	// Keys answers GET /v1/keys (I27): tpm2_pcrread via /dev/tpmrm0, fido2-token -L and nvme. It only reads; nil leaves the route off.
+	Keys func(ctx context.Context) (any, error)
 	// Hostname names the box in GET /v1/status (#875; default os.Hostname): the harmless read the gateway
 	// and the boot battery use to prove the socket reaches this service. An error leaves the field out.
 	Hostname func() (string, error)
@@ -234,6 +237,16 @@ func (s *Server) Handler() http.Handler {
 			v, err := s.Time(r.Context())
 			if err != nil {
 				apiError(w, http.StatusInternalServerError, "internal", "time", "the clock could not be read")
+				return
+			}
+			writeJSON(w, http.StatusOK, v)
+		})
+	}
+	if s.Keys != nil {
+		mux.HandleFunc("GET /v1/keys", func(w http.ResponseWriter, r *http.Request) {
+			v, err := s.Keys(r.Context())
+			if err != nil {
+				apiError(w, http.StatusInternalServerError, "internal", "keys", "the TPM and security keys could not be read")
 				return
 			}
 			writeJSON(w, http.StatusOK, v)
