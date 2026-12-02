@@ -112,3 +112,5 @@ internal/firewall/testdata/*	(10\.0\.0\.0|172\.16\.0\.0|192\.168\.0\.0|100\.64\.
 # QEMU user-network (slirp) guest-side forward address: exists only inside the test VM, never a real host (CRITERIA-UPDATE-SIGNED.md)
 test/qemu/updatesigned.py	10\.0\.2\.100	B-FP-qemu-slirp
 test/qemu/usrelay.py	10\.0\.2\.100	B-FP-qemu-slirp
+# B-FP-6: the LAN-only TAK tile kit names the RFC 1918 ranges its NetworkPolicy allows in; range definitions, not hosts of this project.
+tools/maps/tak-raster-kit/networkpolicy.yaml	(10\.0\.0\.0|172\.16\.0\.0|192\.168\.0\.0)	B-FP-6
