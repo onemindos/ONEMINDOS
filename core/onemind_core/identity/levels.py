@@ -107,6 +107,8 @@ STEP_UP_ROWS = {
     "physical.lockout.set": "physical.lockout_off",
     "stop.resume": "security.settings",
     "instance.mode.set": "security.settings",
+    # G10: a device that joins the box's mesh gains reach to the box from anywhere, like a new sign-in key.
+    "mesh.device_keys.create": "admin.high_risk",
 }
 
 # Adding an owner's proven key (L2 or more) has its own floor, outside the editable table: the person's own

@@ -72,6 +72,8 @@ PERSON_GROUPS = {"owner": "group:owners", "adult": "group:adults", "guest": "gro
 MACHINES_USER = "onemind-machines"
 JOIN_KEY_TTL = timedelta(minutes=15)  # §5.1
 DEVICE_KEY_TTL = timedelta(minutes=10)  # §5.5
+# G10: the route (and step-up operation) that gives the signed-in owner's own device its key.
+OWNER_DEVICE_OP = "mesh.device_keys.create"
 NODE_ID_RE = re.compile(r"^[a-z0-9]{1,32}$")
 PERSON_ID_RE = re.compile(r"^[a-z0-9]([a-z0-9-]{0,54}[a-z0-9])?$")
 AUTH_ID_RE = re.compile(r"^[A-Za-z0-9_-]{8,128}$")
@@ -432,6 +434,16 @@ def person_user(person_id: str) -> str:
     return f"person-{person_id}"
 
 
+def mesh_person_id(user_id: str) -> str:
+    """A OneMind user id as the label of its Headscale user. User ids are usr_ plus Crockford base32 in
+    upper case, so swapping "_" for "-" and lower-casing is one to one (an id that already holds a "-" is
+    refused) and gives a DNS label: usr_01M8W3 -> usr-01m8w3."""
+    pid = user_id.replace("_", "-").lower()
+    if "-" in user_id or not PERSON_ID_RE.match(pid):
+        raise MeshRefused("this account id cannot name a mesh user")
+    return pid
+
+
 def render_policy(people: Iterable[MeshPerson], *, owner_ssh: bool = False) -> str:
     """Headscale policy (grants) for §6.2. Deterministic: same input, same bytes.
 
@@ -557,6 +569,32 @@ class MeshService:
             raise
         self.audit.append("mesh.key.minted", None, action.id,
                           {"for": "mesh.device.add", "approved_by": decided.get("id"), "user": user, **pak.public()})
+        return MintedKey(key_id=pak.id, expiration=pak.expiration, tags=(), user=user, key=pak.key)
+
+    def issue_owner_device_key(self, owner: dict, *, label: str, platform: str, via: str) -> MintedKey:
+        """G10: a key for the signed-in owner's own phone or laptop, the app being the mesh client.
+
+        Single-use (reusable=False), 10 minutes (DEVICE_KEY_TTL), untagged, in the owner's own Headscale
+        user (person-<id>, group:owners in the policy). The route has already checked the owner's session
+        and the body-bound step-up (`via`), whose grant is single-use: each key costs one confirmation.
+        A key Headscale hands back reusable or tagged is expired at once and nothing is returned."""
+        if owner.get("kind") != "person" or owner.get("role") != "owner":
+            raise MeshRefused("only an owner gets a mesh key for their own device")
+        user = person_user(mesh_person_id(str(owner.get("id", ""))))
+        ref = {"for": OWNER_DEVICE_OP, "approved_by": owner.get("id"), "step_up": via, "label": label,
+               "platform": platform, "user": user}
+        try:
+            user_id, created = self.client.ensure_user(user)
+            if created:
+                self.audit.append("mesh.user.created", owner, None, {"user": user})
+            pak = self.client.create_preauth_key(user_id, tags=(), expiration=utc(self.clock()) + DEVICE_KEY_TTL)
+            if pak.reusable or pak.tags or not pak.key:
+                self.client.expire_preauth_key(pak.id)
+                raise HeadscaleError(None, "Headscale returned a reusable, tagged or empty key; it was expired")
+        except Exception as exc:
+            self.audit.append("mesh.key.mint_failed", owner, None, {**ref, "reason": _reason(exc)})
+            raise
+        self.audit.append("mesh.key.minted", owner, None, {**ref, **pak.public()})
         return MintedKey(key_id=pak.id, expiration=pak.expiration, tags=(), user=user, key=pak.key)
 
     def register_device(self, action: Action) -> MeshNode:
