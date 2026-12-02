@@ -10,6 +10,7 @@ import shutil
 import tempfile
 import threading
 import urllib.request
+import zipfile
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -31,7 +32,7 @@ from ..files import paths
 from ..files.errors import FilesError
 from ..ledger import Action
 from ..sections import config_section
-from . import map_extract
+from . import map_extract, map_tak
 
 PACK_ID_PATTERN = r"^[a-z0-9][a-z0-9-]{0,63}$"
 PackID = Annotated[str, Field(pattern=PACK_ID_PATTERN, max_length=64)]
@@ -57,6 +58,13 @@ class MapSettings:
     planet_source: str | None = None
     pmtiles_bin: str = "pmtiles"
     extract_timeout_s: float = 6 * 3600.0
+    # Tier 3: the full planet as a pack. Off until the owner of a big box turns it on.
+    planet_pack: bool = False
+    # Tier 4: serve this box's packs to joined boxes (the listing says so), and the joined boxes this box may
+    # fetch from (HTTPS base URLs on the mesh) with the read token file the serving box issued.
+    share_packs: bool = False
+    peers: tuple[str, ...] = ()
+    peer_token_file: Path | None = None
 
 
 class Record(BaseModel):
@@ -78,6 +86,24 @@ class ExtractPack(Record):
     verify_source: bool = False
 
 
+class PlanetPack(Record):
+    """Install the whole planet as one pack. The caller states the signed size, so a big download is never a surprise."""
+    expected_bytes: PackBytes
+    expected_sha256: Digest
+
+
+class FetchPeer(Record):
+    """Copy an installed pack from a joined box. The size and hash come from that box's pack list; both are checked."""
+    peer: str = Field(min_length=1, max_length=2048)
+    pack_id: PackID
+    expected_bytes: PackBytes
+    expected_sha256: Digest
+
+
+class TakExport(Record):
+    pack_id: PackID
+
+
 class RemovePack(Record):
     pack_id: PackID
 
@@ -90,7 +116,8 @@ class InstalledPack(Record):
     installed_at: AwareDatetime
     # Only set on packs cut on this box: "extracted" (cut from a source the box did not hash-check) or
     # "extracted-verified" (cut from a local planet whose SHA-256 matched the signed catalogue).
-    provenance: Literal["extracted", "extracted-verified"] | None = None
+    # "peer" / "peer-verified": copied from a joined box (the second also matched the signed catalogue).
+    provenance: Literal["extracted", "extracted-verified", "peer", "peer-verified"] | None = None
     bbox: list[float] | None = None
 
 
@@ -106,6 +133,8 @@ class Packs(Record):
     # None when this box has no volume configured: there is no disk to measure.
     free_bytes: int | None = Field(ge=0)
     available_region: AvailableRegion | None = None
+    # Whether this box serves its packs to joined boxes (an owner setting).
+    sharing: bool = False
 
 
 class Region(AvailableRegion):
@@ -183,11 +212,12 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
-def _open_download(region: Region):
+def _open_download(region: Region, token: str | None = None):
     # Only the verified catalog supplies this URL. Use default TLS verification, no environment
     # proxies, and no redirects to unsigned targets.
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect())
-    request = urllib.request.Request(region.url, headers={"User-Agent": "onemind-map-packs"})
+    headers = {"User-Agent": "onemind-map-packs", **({"Authorization": f"Bearer {token}"} if token else {})}
+    request = urllib.request.Request(region.url, headers=headers)
     return opener.open(request, timeout=30)
 
 
@@ -203,6 +233,18 @@ class MapPacks:
         gateway.actions.register_type("map.pack.extract", FeatureAction(
             "write", self._extract, requesters, check=self._check_extract, params_model=ExtractPack,
             plan_for=self._render_extract, background=True,
+        ))
+        gateway.actions.register_type("map.pack.planet", FeatureAction(
+            "write", self._planet, requesters, check=self._check_planet, params_model=PlanetPack,
+            plan_for=self._render_planet, background=True,
+        ))
+        gateway.actions.register_type("map.pack.fetch_peer", FeatureAction(
+            "write", self._fetch_peer, requesters, check=self._check_peer, params_model=FetchPeer,
+            plan_for=self._render_peer, background=True,
+        ))
+        gateway.actions.register_type("map.pack.tak_export", FeatureAction(
+            "write", self._tak, requesters, check=self._check_tak, params_model=TakExport,
+            plan_for=self._render_tak, background=True,
         ))
         gateway.actions.register_type("map.pack.remove", FeatureAction(
             "write", self._remove, requesters, check=self._check_remove, params_model=RemovePack,
@@ -266,9 +308,13 @@ class MapPacks:
             return None
         return None
 
+    def _sharing(self) -> dict:
+        # Only said when on, so a box that does not share lists exactly what it always did.
+        return {"sharing": True} if self.settings.share_packs else {}
+
     def list(self, region_id: str | None = None) -> Packs:
         if self.settings.packs_dir is None and region_id is None:
-            return Packs(packs=[], free_bytes=None)
+            return Packs(packs=[], free_bytes=None, **self._sharing())
         root = self._root()
         preview = {"available_region": self._region(region_id)} if region_id is not None else {}
         try:
@@ -277,7 +323,7 @@ class MapPacks:
         except OSError:
             raise ApiError(503, "unavailable", "The map packs volume could not be read",
                            reason="map_storage_unavailable") from None
-        return Packs(packs=packs, free_bytes=self._usage(root).free, **preview)
+        return Packs(packs=packs, free_bytes=self._usage(root).free, **self._sharing(), **preview)
 
     @contextmanager
     def open_archive(self, pack_id: str) -> Iterator[tuple[int, os.stat_result, str]]:
@@ -442,6 +488,253 @@ class MapPacks:
             report("Map pack installed", 100)
             finish(ExecResult("succeeded", "Map pack installed"))
 
+    # ---- tier 3, 4 and 5: planet pack, box-to-box sharing, TAK export (all in map_tiers.py's helpers below)
+
+    def _room(self, root: Path, need: int, what: str) -> None:
+        usage = self._usage(root)
+        if need > usage.free - (usage.total + 9) // 10:
+            raise ApiError(409, "conflict", f"{what} would leave less than 10% free disk", reason="map_disk_reserve")
+
+    def _install_staged(self, root: Path, pack: InstalledPack, fill: Callable[[Path], None]) -> None:
+        """Fill a staging folder with the archive, verify it against the pack record, then rename it into place."""
+        with tempfile.TemporaryDirectory(prefix=".map-stage-", dir=root) as stage:
+            staged = Path(stage) / "pack"
+            staged.mkdir()
+            fill(staged / PACK_FILE)
+            sha, size = map_extract.file_sha256(staged / PACK_FILE)
+            if (sha, size) != (pack.sha256, pack.bytes):
+                raise ValueError("the pack failed its length or SHA-256 check")
+            (staged / RECORD_FILE).write_text(pack.model_dump_json(), encoding="utf-8")
+            staged.chmod(0o755)
+            for file in (PACK_FILE, RECORD_FILE):
+                (staged / file).chmod(0o644)
+            staged.rename(root / pack.id)
+
+    def _run_install(self, action: Action, finish: Callable[[ExecResult], None], plan, fill_for, done: str) -> None:
+        with self._mutations:
+            try:
+                root, pack, *rest = plan(action)
+                report = self.gateway.actions.progress_reporter(action)
+                self._install_staged(root, pack, fill_for(pack, report, *rest))
+            except ApiError as exc:
+                finish(ExecResult("failed", str(exc)))
+                return
+            except (OSError, ValueError) as exc:
+                finish(ExecResult("failed", f"{done} failed: {exc}"[:300]))
+                return
+            self.gateway.events.publish_event("map", "pack_added", {"pack_id": pack.id, "bytes": pack.bytes},
+                                              action_id=action.id)
+            report(f"{done}: installed", 100)
+            finish(ExecResult("succeeded", "Map pack installed"))
+
+    @staticmethod
+    def _same(action: Action, key: str, plan: dict) -> None:
+        if (action.plan or {}).get(key) != plan[key]:
+            raise ApiError(409, "stale_precondition", "The map plan changed. Request it again.",
+                           reason="map_region_changed")
+
+    # tier 3: the full planet
+    def _planet_plan(self, params: dict) -> tuple[Path, dict, Region | None]:
+        root = self._root()
+        body = PlanetPack.model_validate(params)
+        if not self.settings.planet_pack:
+            raise ApiError(409, "conflict", "The full planet is off on this box: an owner has to turn it on",
+                           reason="map_planet_not_enabled")
+        planet = self._verified(_load_signed).planet
+        if planet is None:
+            raise ApiError(409, "conflict", "The signed catalogue has no planet size and hash",
+                           reason="map_source_unverifiable")
+        if (body.expected_bytes, body.expected_sha256) != (planet.bytes, planet.sha256):
+            raise ApiError(409, "stale_precondition", "The planet changed. Check its signed size again.",
+                           reason="map_region_changed")
+        try:
+            source = map_extract.check_source(self.settings.planet_source)
+        except ValueError as exc:
+            raise ApiError(409, "conflict", f"Map extraction is not set up on this box: {exc}",
+                           reason="map_source_not_configured") from None
+        kind = map_extract.source_kind(source)
+        if kind == "local" and Path(source).stat().st_size != planet.bytes:
+            raise ApiError(409, "conflict", "The local planet file is not the signed size",
+                           reason="map_source_unverifiable")
+        if (root / "planet").exists() or (root / "planet").is_symlink():
+            raise ApiError(409, "conflict", "That map pack is already installed", reason="map_pack_exists")
+        self._room(root, planet.bytes, "Installing the planet")
+        job = {"pack_id": "planet", "bytes": planet.bytes, "sha256": planet.sha256, "source_kind": kind,
+               "source_sha256": hashlib.sha256(source.encode()).hexdigest()}
+        plan = {"summary": f"Install the full planet ({planet.bytes:,} bytes) from "
+                           f"{'a local file' if kind == 'local' else 'a remote source'}, hash-checked against the signed catalogue.",
+                "planet": job}
+        region = None
+        if kind == "remote":
+            region = Region(id="planet", region="Planet", bytes=planet.bytes, sha256=planet.sha256, url=source)
+        return root, plan, region
+
+    def _render_planet(self, params: dict) -> dict:
+        return self._planet_plan(params)[1]
+
+    def _check_planet(self, action: Action) -> str | None:
+        try:
+            self._same(action, "planet", self._planet_plan(action.params)[1])
+        except ApiError as exc:
+            return str(exc)
+        return None
+
+    def _planet(self, action: Action, finish: Callable[[ExecResult], None]) -> None:
+        def plan(act):
+            root, plan_, region = self._planet_plan(act.params)
+            self._same(act, "planet", plan_)
+            job = plan_["planet"]
+            pack = InstalledPack(id="planet", region="Planet", bytes=job["bytes"], sha256=job["sha256"],
+                                 installed_at=self.gateway.clock())
+            return root, pack, region
+
+        def fill_for(pack, report, region):
+            source = self.settings.planet_source
+            if region is not None:
+                return lambda out: self._download(region, out, report)
+
+            def copy(out: Path) -> None:
+                report("Copying the planet file", 1)
+                with Path(source).open("rb") as src, out.open("xb") as dst:
+                    shutil.copyfileobj(src, dst, CHUNK_BYTES)
+                    dst.flush()
+                    os.fsync(dst.fileno())
+            return copy
+        self._run_install(action, finish, plan, fill_for, "Planet pack")
+
+    # tier 4: copy a pack from a joined box
+    def _peer_plan(self, params: dict) -> tuple[Path, dict, Region, str]:
+        root = self._root()
+        body = FetchPeer.model_validate(params)
+        peer = body.peer.rstrip("/")
+        if peer not in {p.rstrip("/") for p in self.settings.peers}:
+            raise ApiError(409, "conflict", "That box is not one of the joined boxes this box may fetch map packs from",
+                           reason="map_peer_not_allowed")
+        if self.settings.peer_token_file is None:
+            raise ApiError(409, "conflict", "Pack sharing is not set up on this box: no peer read token is installed",
+                           reason="map_peer_not_configured")
+        region = Region(id=body.pack_id, region=f"shared pack {body.pack_id}", bytes=body.expected_bytes,
+                        sha256=body.expected_sha256, url=f"{peer}/v1/map/packs/{body.pack_id}/archive")
+        try:
+            signed = self._catalog().get(body.pack_id)
+        except ApiError as exc:
+            if exc.reason != "map_catalog_not_configured":
+                raise
+            signed = None
+        if signed is not None and (signed.bytes, signed.sha256) != (body.expected_bytes, body.expected_sha256):
+            raise ApiError(409, "conflict", "The pack on the other box does not match the signed catalogue",
+                           reason="map_peer_mismatch")
+        target = root / body.pack_id
+        if target.exists() or target.is_symlink():
+            raise ApiError(409, "conflict", "That map pack is already installed", reason="map_pack_exists")
+        self._room(root, body.expected_bytes, "Copying this pack")
+        trust = "matches the signed catalogue" if signed is not None else "checked against the size and hash you gave, not signed"
+        job = {"pack_id": body.pack_id, "bytes": body.expected_bytes, "sha256": body.expected_sha256,
+               "peer_sha256": hashlib.sha256(peer.encode()).hexdigest(), "signed": signed is not None}
+        plan = {"summary": f"Copy map pack {body.pack_id} ({body.expected_bytes:,} bytes) from a joined box; {trust}.",
+                "peer": job}
+        return root, plan, region, "peer-verified" if signed is not None else "peer"
+
+    def _render_peer(self, params: dict) -> dict:
+        return self._peer_plan(params)[1]
+
+    def _check_peer(self, action: Action) -> str | None:
+        try:
+            self._same(action, "peer", self._peer_plan(action.params)[1])
+        except ApiError as exc:
+            return str(exc)
+        return None
+
+    def _peer_token(self) -> str:
+        try:
+            token = _limited(self.settings.peer_token_file, 512).decode("ascii").strip()
+        except (OSError, ValueError):
+            raise ValueError("the peer read token could not be read") from None
+        if not token or not token.isprintable() or " " in token:
+            raise ValueError("the peer read token is not valid")
+        return token
+
+    def _fetch_peer(self, action: Action, finish: Callable[[ExecResult], None]) -> None:
+        def plan(act):
+            root, plan_, region, provenance = self._peer_plan(act.params)
+            self._same(act, "peer", plan_)
+            job = plan_["peer"]
+            pack = InstalledPack(id=job["pack_id"], region=region.region, bytes=job["bytes"], sha256=job["sha256"],
+                                 installed_at=self.gateway.clock(), provenance=provenance)
+            return root, pack, region
+
+        def fill_for(pack, report, region):
+            token = self._peer_token()
+            # _download checks the length and SHA-256 as the bytes arrive; _install_staged checks the file again.
+            return lambda out: self._download(region, out, report, lambda r: _open_download(r, token))
+        self._run_install(action, finish, plan, fill_for, "Copying the pack")
+
+    # tier 5: TAK data package
+    def _tak_plan(self, pack_id: str) -> tuple[Path, InstalledPack]:
+        root, pack = self._remove_plan(pack_id)
+        self._room(root, 2 * pack.bytes, "Exporting this pack")
+        return root, pack
+
+    def _render_tak(self, params: dict) -> dict:
+        _, pack = self._tak_plan(params["pack_id"])
+        return {"summary": f"Build a TAK map package (MBTiles in a data package) from {pack.region} for ATAK and iTAK.",
+                "tak": {"pack_id": pack.id, "sha256": pack.sha256}}
+
+    def _check_tak(self, action: Action) -> str | None:
+        try:
+            self._same(action, "tak", self._render_tak(action.params))
+        except ApiError as exc:
+            return str(exc)
+        return None
+
+    def _tak(self, action: Action, finish: Callable[[ExecResult], None]) -> None:
+        with self._mutations:
+            try:
+                root, pack = self._tak_plan(action.params["pack_id"])
+                self._same(action, "tak", self._render_tak(action.params))
+                report = self.gateway.actions.progress_reporter(action)
+                folder = root / pack.id
+                report("Checking the pack", 5)
+                if map_extract.file_sha256(folder / PACK_FILE) != (pack.sha256, pack.bytes):
+                    raise ValueError("the installed pack no longer matches its record")
+                with tempfile.TemporaryDirectory(prefix=".map-stage-", dir=root) as stage:
+                    out = Path(stage) / map_tak.TAK_FILE
+                    report("Converting to MBTiles", 20)
+                    map_tak.build(folder / PACK_FILE, pack.id, pack.region, pack.sha256, out, Path(stage))
+                    out.chmod(0o644)
+                    os.replace(out, folder / map_tak.TAK_FILE)
+            except ApiError as exc:
+                finish(ExecResult("failed", str(exc)))
+                return
+            except (OSError, ValueError, zipfile.BadZipFile) as exc:
+                finish(ExecResult("failed", f"TAK package failed: {exc}"[:300]))
+                return
+            report("TAK package ready", 100)
+            finish(ExecResult("succeeded", "TAK package ready"))
+
+    @contextmanager
+    def open_tak(self, pack_id: str) -> Iterator[tuple[int, os.stat_result, str]]:
+        """Pin the exported TAK package of an installed pack for a download."""
+        missing = ApiError(404, "not_found", "No TAK package has been exported for that pack")
+        if self.settings.packs_dir is None or not re.fullmatch(PACK_ID_PATTERN, pack_id):
+            raise missing
+        try:
+            root_fd = os.open(self.settings.packs_dir, paths.O_DIR)
+        except OSError:
+            raise ApiError(503, "unavailable", "The map packs volume could not be read",
+                           reason="map_storage_unavailable") from None
+        try:
+            with paths.dir_at(root_fd, (pack_id,)) as folder:
+                fd, st = paths.open_file_at(folder, map_tak.TAK_FILE)
+        except (FilesError, OSError):
+            raise missing from None
+        finally:
+            os.close(root_fd)
+        try:
+            yield fd, st, f"{pack_id}-tak.zip"
+        finally:
+            os.close(fd)
+
     def _remove_plan(self, pack_id: str) -> tuple[Path, InstalledPack]:
         root = self._root()
         # Action params are checked against the strict identifier model before reaching here.
@@ -493,12 +786,12 @@ class MapPacks:
         return None
 
     @staticmethod
-    def _download(region: Region, output: Path, report: Callable[[str, int], None]) -> None:
+    def _download(region: Region, output: Path, report: Callable[[str, int], None], opener=None) -> None:
         seen = 0
         pct = 0
         digest = hashlib.sha256()
         report("Downloading map region", pct)
-        with _open_download(region) as response, output.open("xb") as archive:
+        with (opener or _open_download)(region) as response, output.open("xb") as archive:
             while chunk := response.read(CHUNK_BYTES):
                 seen += len(chunk)
                 if seen > region.bytes:

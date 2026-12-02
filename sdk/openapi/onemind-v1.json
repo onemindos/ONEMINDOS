@@ -9207,7 +9207,10 @@
               "machines.enable",
               "map.pack.add",
               "map.pack.extract",
+              "map.pack.fetch_peer",
+              "map.pack.planet",
               "map.pack.remove",
+              "map.pack.tak_export",
               "node.wake",
               "os.rollback",
               "os.rollout.resume",
@@ -11156,7 +11159,9 @@
               {
                 "enum": [
                   "extracted",
-                  "extracted-verified"
+                  "extracted-verified",
+                  "peer",
+                  "peer-verified"
                 ],
                 "type": "string"
               },
@@ -16592,6 +16597,11 @@
             },
             "title": "Packs",
             "type": "array"
+          },
+          "sharing": {
+            "default": false,
+            "title": "Sharing",
+            "type": "boolean"
           }
         },
         "required": [
@@ -51586,6 +51596,136 @@
           }
         ],
         "summary": "Pack Archive",
+        "tags": [
+          "map"
+        ]
+      }
+    },
+    "/v1/map/packs/{pack_id}/tak": {
+      "get": {
+        "operationId": "map.pack_tak",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "pack_id",
+            "required": true,
+            "schema": {
+              "maxLength": 64,
+              "pattern": "^[a-z0-9][a-z0-9-]{0,63}$",
+              "title": "Pack Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Range",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 256,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Range"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "TAK data package (MBTiles) exported from the pack"
+          },
+          "206": {
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Partial content (Range)"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "No such resource (not_found)"
+          },
+          "416": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Range not satisfiable"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request failed validation (conflict, with the bad fields in message)"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "unavailable: a feature is switched off or the service behind it cannot be used right now (see `reason` and Retry-After)"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "nodes:read"
+            ]
+          }
+        ],
+        "summary": "Pack Tak",
         "tags": [
           "map"
         ]

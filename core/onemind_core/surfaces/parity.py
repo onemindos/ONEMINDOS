@@ -103,6 +103,7 @@ def problems(keys: Iterable[str], tool_routes: dict[str, str]) -> list[str]:
 
 HUMAN_ONLY: dict[str, str] = {
     "GET /v1/map/packs/{pack_id}/archive": BYTES,
+    "GET /v1/map/packs/{pack_id}/tak": BYTES,
     "POST /v1/fabric/phone-pairings/claim": CREDENTIAL,
     "POST /v1/fabric/phone-pairings/display": OVERSIGHT,
     # #889 keeps Find locations, consent and sound requests inside the signed-in owner’s devices.
