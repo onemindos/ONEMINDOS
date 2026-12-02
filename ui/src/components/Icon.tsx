@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 import {
-  Activity, Bell, Check, ChevronRight, Clock, DatabaseBackup, ExternalLink, Gauge, Globe,
-  Grid2x2, HardDrive, House, Info, Link2, Lock, Map, Menu, Monitor, Moon, Network, Plus,
-  QrCode, RefreshCw, Search, Server, ShieldCheck, SlidersHorizontal, Sparkles, Sun,
-  Trash2, TriangleAlert, UserRound, X, type LucideIcon,
+  Activity, Battery, Bell, Check, ChevronRight, Clock, DatabaseBackup, ExternalLink, Gauge,
+  Globe, Grid2x2, HardDrive, House, Info, Link2, Lock, Map, Menu, Mic, Monitor, Moon,
+  Network, Plus, QrCode, RefreshCw, Search, Server, ShieldCheck, SlidersHorizontal,
+  Sparkles, Sun, Trash2, TriangleAlert, UserRound, X, type LucideIcon,
 } from 'lucide-react';
 
 const ICONS = {
@@ -40,6 +40,8 @@ const ICONS = {
   gauge: Gauge,
   trash: Trash2,
   hub: Network,
+  battery: Battery,
+  microphone: Mic,
 } as const;
 
 export type IconName = keyof typeof ICONS;

@@ -10,6 +10,7 @@ import {
   Button,
   CommandPalette,
   FreshnessPill,
+  Icon,
 
   NotificationBell,
   PaletteTrigger,
@@ -22,7 +23,7 @@ import {
   type NavItem,
   type PaletteCommand,
 } from '@onemind/ui';
-import { isServerId, mergeNotifications, SERVER_PREFIX } from '../data/notificationFeed';
+import { countOpenAlerts, isServerId, mergeNotifications, SERVER_PREFIX } from '../data/notificationFeed';
 import { useNotificationFeed } from '../data/useNotificationFeed';
 import { useDownloadToasts } from '../data/useDownloadToasts';
 import { useTipSearch } from '../data/useTipSearch';
@@ -36,7 +37,7 @@ import { useKeymap } from './keys/useKeymap';
 import { DesktopShell, type DockApp } from './DesktopShell';
 import { fleetCounts } from './StatusStrip';
 import { useLayoutMode, type LayoutMode } from './layoutMode';
-import { SpacesPreviewProvider } from './spacesPreview';
+import { SpacesPreviewProvider, useSpacesPreview } from './spacesPreview';
 import { HubModeProvider } from './modes/hubMode';
 import { QuickSettings } from './quick/QuickSettings';
 import { effectiveView, useViewChoice } from './quick/viewPref';
@@ -96,6 +97,7 @@ function ShellContent({ children }: { children: ReactNode }) {
   const [recent, setRecent] = useState(() => recentStore.load());
 
   const [layout, setLayout] = useLayoutMode(person);
+  const { enabled: spacesPreview } = useSpacesPreview();
   // The run bar (final design 09) is the person's Appearance choice, off by default.
   const runBar = useOptionalCustomize()?.prefs.commandBar === true;
 
@@ -216,10 +218,24 @@ function ShellContent({ children }: { children: ReactNode }) {
   const lockNow = () => lock({ boxName, waiting, ...(displayName ? { person: displayName } : {}) });
   const idle = useIdleLockPreference(knownPerson?.kind === 'person' ? knownPerson.id : undefined, role === 'owner');
   useIdleLock(canLock && knownPerson ? idle : 0, lockNow);
+  const previewMenu = layout === 'desktop' && spacesPreview;
+  const openAlerts = feed.alertsKnown && feed.alerts ? countOpenAlerts(feed.alerts) : undefined;
+  const attention = !mock && ((!hub.actions.error && waiting > 0) || (openAlerts ?? 0) > 0);
+  const attentionCount = !mock && hub.actions.data !== undefined && !hub.actions.error && openAlerts !== undefined
+    ? waiting + openAlerts : undefined;
+  const needsYouText = attentionCount === undefined ? 'Needs you' : attentionCount === 0 ? 'All fine' : `${attentionCount} need${attentionCount === 1 ? 's' : ''} you`;
+  const controlCentre = <QuickSettings role={role} view={view} viewChoice={viewChoice} onViewChoice={setViewChoice} triggerLabel={previewMenu ? 'Control centre' : undefined} />;
   const bell = (
-    <>
-    <QuickSettings role={role} view={view} viewChoice={viewChoice} onViewChoice={setViewChoice} />
     <NotificationBell
+      trigger={previewMenu ? {
+        label: attentionCount === 0 ? 'Needs you: all fine' : needsYouText,
+        content: <>
+          <span className="dsk-preview-needs-text">{needsYouText}</span>
+          <span className="dsk-preview-needs-compact" aria-hidden="true">
+            <Icon name="bell" size={16} />{attentionCount ? Math.min(attentionCount, 99) + (attentionCount > 99 ? '+' : '') : ''}
+          </span>
+        </>,
+      } : undefined}
       items={notifications}
       now={hub.now}
       state={hub.freshness === 'stale' || hub.freshness === 'offline' ? hub.freshness : 'ready'}
@@ -234,13 +250,13 @@ function ShellContent({ children }: { children: ReactNode }) {
       allHref={href.activity}
       settingsHref={href.setting('notifications')}
     />
-    </>
   );
   const account = (
     <>
       <span className="dash-hide-compact">
         <PaletteTrigger onOpen={() => setPaletteOpen(true)} label="Search" />
       </span>
+      {controlCentre}
       {bell}
       {mock && <span className="dash-demo-flag">Demo data</span>}
       {principal && (
@@ -286,6 +302,10 @@ function ShellContent({ children }: { children: ReactNode }) {
             current={navId(location.pathname)}
             status={status}
             bell={bell}
+            previewMenuBar={previewMenu}
+            controlCentre={controlCentre}
+            knownAttention={attention}
+            canStop={role === 'owner' && !mock}
             pinned={pinned}
             apps={installedApps}
             fleet={fleet}
