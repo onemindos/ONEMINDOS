@@ -9,3 +9,4 @@ The dashboard asks a read again when the hub refused it only for pace (GET or HE
  Fixed the last four dashboard test failures: dropped the unused common.close string, made photo metadata read plain bytes so coordinates show, and updated the registry and Apps launcher tests for the hidden Pro screens (connectors, feed, studio, tak).
 Three more request models (automation rule revision, GitHub backup settings, WOPI token) now take booleans and numbers only as JSON booleans and numbers, and the JSON body type sweep sends each union member's own tag.
 Registered the phone-pairing claim route (one-time code, no session) in the route-authz PUBLIC list so the credential and scope-registration tests check it as an intentionally public route.
+Actual Budget is now marked blocked (not installable) until upstream ships an image without cross-spawn 7.0.6 (CVE-2026-137199): its scan.json and tier were recomputed by sdk/tools/app-gate --tier write, with the pin kept at 26.11.0.
