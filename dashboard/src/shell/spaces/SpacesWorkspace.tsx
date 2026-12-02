@@ -9,10 +9,12 @@ import { useSignedIn } from '../../session';
 import { routeFor, ScreenRoutes } from '../wm/ScreenRoutes';
 import { addPanel, clampSplit, editSpace, LAYOUTS, layoutSpace, MAX_SPACES, panelScreen, removePanelTab, selectSpace, SPLIT_MAX, SPLIT_MIN, type Layout, type Space } from './model';
 import { useSpacesController } from './SpacesController';
+import { SavedLayouts, type LayoutWindows } from './SavedLayouts';
 import './spaces.css';
 
 type Site = components['schemas']['GeoSite'];
 const paneAreas = ['a', 'b', 'c', 'd'];
+const displayId = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,79}$/;
 const newSpace = (name: string, place_id: string | null = null): Space => ({
   id: uuid4(), name, place_id, kind: 'panels', layout: 'one', split: 0.5, wallpaper: 'default', slots: [],
 });
@@ -71,6 +73,7 @@ function Customize({ space, sites, open, close, update, duplicate, remove }: {
   space: Space; sites: Site[]; open: boolean; close: () => void; update: (space: Space) => void; duplicate?: () => void; remove?: () => void;
 }) {
   const [name, setName] = useState(space.name);
+  const [display, setDisplay] = useState(space.display_id ?? '');
   const [deleting, setDeleting] = useState(false);
   const [warning, setWarning] = useState('');
   return <Dialog open={open} title="Customize space" onClose={close}>
@@ -96,6 +99,18 @@ function Customize({ space, sites, open, close, update, duplicate, remove }: {
         <option value="default">Use desktop wallpaper</option>
         {APPEARANCE_WALLPAPER_IDS.map(id => <option value={id} key={id}>{APPEARANCE_WALLPAPERS[id].name}</option>)}
       </select></label>
+      <label>Layout display ID <input value={display} maxLength={80} placeholder="Default display"
+        onChange={event => setDisplay(event.currentTarget.value)} onBlur={() => {
+          const value = display.trim();
+          if (value && !displayId.test(value)) {
+            setDisplay(space.display_id ?? '');
+            setWarning('Enter a display ID that starts with a letter or number and uses letters, numbers, periods, underscores, colons or dashes.');
+            return;
+          }
+          setDisplay(value);
+          setWarning('');
+          if ((space.display_id ?? '') !== value) update({ ...space, display_id: value || null });
+        }} /></label>
     </div>
     {warning && <p role="alert">{warning}</p>}
     <div className="spaces-actions">
@@ -105,7 +120,7 @@ function Customize({ space, sites, open, close, update, duplicate, remove }: {
   </Dialog>;
 }
 
-export function SpacesWorkspace({ nav }: { nav: NavItem[] }) {
+export function SpacesWorkspace({ nav, captureWindows, restoreWindows }: { nav: NavItem[] } & LayoutWindows) {
   const { token, mock } = useSignedIn();
   const client = useGateway(token);
   const store = useSpacesController();
@@ -199,6 +214,7 @@ export function SpacesWorkspace({ nav }: { nav: NavItem[] }) {
     <header className="spaces-toolbar">
       <Button variant="secondary" size="sm" onClick={() => setMenu(true)}>Spaces</Button>
       {overview && routeFor('/overview') ? <strong>{space.name}</strong> : <h1>{overview ? 'This is your OneMind' : space.name}</h1>}
+      {!overview && <SavedLayouts key={space.id} space={space} change={change} captureWindows={captureWindows} restoreWindows={restoreWindows} />}
       <span>{sites.data?.find(site => site.id === space.place_id)?.name ?? (space.place_id ? 'Unknown place' : 'All places')}</span>
       <span className="spaces-save-status" role="status">{store.error ? 'Changes not saved' : store.pending ? 'Saving…' : 'Saved on hub'}</span>
       {!overview && space.kind === 'panels' && <Button variant="secondary" size="sm" onClick={() => setPicker(-1)}>+ Panel</Button>}

@@ -3,6 +3,7 @@
 import hashlib
 
 from fastapi import Depends, FastAPI, Request, Response
+from pydantic import ValidationError
 
 from ..auth import Principal
 from ..context import Gateway
@@ -60,14 +61,20 @@ def register(app: FastAPI, gw: Gateway) -> None:
         current, revision = spaces.get(p.id)
         if match.strip() != etag(current, revision):
             raise stale()
-        keep = {space.id for space in body.spaces}
+        try:
+            document = body.preserve_saved_layouts(current)
+        except ValidationError as error:
+            raise ApiError(422, "conflict", "active_layout_id must reference a saved layout in this Space",
+                           reason="invalid_saved_layout") from error
+        keep = {space.id for space in document.spaces}
+        # Read the field set from the request body: the merged document always carries display_pins.
         pins = body.display_pins if "display_pins" in body.model_fields_set else current.display_pins
         missing = {key: space_id for key, space_id in pins.items() if space_id not in keep}
         if any(current.display_pins.get(key) != space_id for key, space_id in missing.items()):
             raise ApiError(422, "conflict", "display pins must reference existing spaces")
         # A layout editor may delete a Space while sending the pins it last read.
-        body = body.model_copy(update={"display_pins": {key: space_id for key, space_id in pins.items() if key not in missing}})
-        saved = spaces.save(p.id, body, gw.clock(), revision)
+        document = document.model_copy(update={"display_pins": {key: space_id for key, space_id in pins.items() if key not in missing}})
+        saved = spaces.save(p.id, document, gw.clock(), revision)
         if saved is None:
             raise stale()
         # Names and contents of a person's Spaces do not go into the audit log.

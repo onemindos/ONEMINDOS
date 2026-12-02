@@ -16745,6 +16745,93 @@
         "title": "RunBody",
         "type": "object"
       },
+      "SavedSpaceLayout": {
+        "additionalProperties": false,
+        "properties": {
+          "display_id": {
+            "anyOf": [
+              {
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,79}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Display Id"
+          },
+          "id": {
+            "pattern": "^[a-z0-9][a-z0-9-]{0,63}$",
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "panels",
+              "desktop"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "layout": {
+            "enum": [
+              "one",
+              "two",
+              "main-side",
+              "main-two",
+              "grid"
+            ],
+            "title": "Layout",
+            "type": "string"
+          },
+          "name": {
+            "maxLength": 80,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "slots": {
+            "items": {
+              "$ref": "#/components/schemas/SpaceSlot"
+            },
+            "maxItems": 4,
+            "title": "Slots",
+            "type": "array"
+          },
+          "split": {
+            "maximum": 0.78,
+            "minimum": 0.25,
+            "title": "Split",
+            "type": "number"
+          },
+          "wallpaper": {
+            "pattern": "^[a-z][a-z0-9-]{0,63}$",
+            "title": "Wallpaper",
+            "type": "string"
+          },
+          "windows": {
+            "items": {
+              "$ref": "#/components/schemas/SpaceWindow"
+            },
+            "maxItems": 8,
+            "title": "Windows",
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "kind",
+          "layout",
+          "split",
+          "wallpaper",
+          "slots",
+          "display_id",
+          "windows"
+        ],
+        "title": "SavedSpaceLayout",
+        "type": "object"
+      },
       "ScanChecks": {
         "properties": {
           "checks": {
@@ -18506,6 +18593,30 @@
       "Space": {
         "additionalProperties": false,
         "properties": {
+          "active_layout_id": {
+            "anyOf": [
+              {
+                "pattern": "^[a-z0-9][a-z0-9-]{0,63}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Active Layout Id"
+          },
+          "display_id": {
+            "anyOf": [
+              {
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,79}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Display Id"
+          },
           "id": {
             "pattern": "^[a-z0-9][a-z0-9-]{0,63}$",
             "title": "Id",
@@ -18548,6 +18659,14 @@
             ],
             "title": "Place Id"
           },
+          "saved_layouts": {
+            "items": {
+              "$ref": "#/components/schemas/SavedSpaceLayout"
+            },
+            "maxItems": 9,
+            "title": "Saved Layouts",
+            "type": "array"
+          },
           "slots": {
             "items": {
               "$ref": "#/components/schemas/SpaceSlot"
@@ -18571,12 +18690,12 @@
         "required": [
           "id",
           "name",
-          "place_id",
           "kind",
           "layout",
           "split",
           "wallpaper",
-          "slots"
+          "slots",
+          "place_id"
         ],
         "title": "Space",
         "type": "object"
@@ -18605,6 +18724,74 @@
           "active_tab"
         ],
         "title": "SpaceSlot",
+        "type": "object"
+      },
+      "SpaceWindow": {
+        "additionalProperties": false,
+        "properties": {
+          "maximised": {
+            "title": "Maximised",
+            "type": "boolean"
+          },
+          "minimised": {
+            "title": "Minimised",
+            "type": "boolean"
+          },
+          "path": {
+            "maxLength": 512,
+            "pattern": "^/[A-Za-z0-9._~-]+(?:/[A-Za-z0-9._~-]+)*/?$",
+            "title": "Path",
+            "type": "string"
+          },
+          "rect": {
+            "$ref": "#/components/schemas/SpaceWindowRect"
+          }
+        },
+        "required": [
+          "path",
+          "rect",
+          "minimised",
+          "maximised"
+        ],
+        "title": "SpaceWindow",
+        "type": "object"
+      },
+      "SpaceWindowRect": {
+        "additionalProperties": false,
+        "description": "A window rectangle in percentages of the usable desktop stage.",
+        "properties": {
+          "height": {
+            "maximum": 100.0,
+            "minimum": 20.0,
+            "title": "Height",
+            "type": "number"
+          },
+          "width": {
+            "maximum": 100.0,
+            "minimum": 25.0,
+            "title": "Width",
+            "type": "number"
+          },
+          "x": {
+            "maximum": 100.0,
+            "minimum": 0.0,
+            "title": "X",
+            "type": "number"
+          },
+          "y": {
+            "maximum": 100.0,
+            "minimum": 0.0,
+            "title": "Y",
+            "type": "number"
+          }
+        },
+        "required": [
+          "x",
+          "y",
+          "width",
+          "height"
+        ],
+        "title": "SpaceWindowRect",
         "type": "object"
       },
       "SpacesDocument": {
