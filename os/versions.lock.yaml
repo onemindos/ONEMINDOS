@@ -133,10 +133,10 @@ onemind_layer:      # the OneMind layer of the image (os/rootfs/fetch-onemind.sh
     arm64: {archive: a5f64aaab53d51e311fa3829124c5b703f2d14cf187d8640b6be3b2b49376465, binary: 2fb45ac6f9071b6f20eb883953a188f9e7c7cb6bbe43c67a2e47ada4e85ee7f0}
     source: restic_0.19.1_linux_<arch>.bz2 from the v0.19.1 release; same values as deploy/pins.env and internal/backup/pins.go (IMG-BACKUP-01)
   headscale:        # ships in the image as /usr/bin/headscale (only the hub runs it)
-    version: 0.29.7
-    amd64: e827fc9b12d958bc95b081c4401dd63f8e0471d025b45b508535a920532150a8
-    arm64: 4357b38ac63c1e425f190819fd2ee078f13e01a6d7559b15811154e2475df5e4
-    source: single binary headscale_0.29.7_linux_<arch>; sha256 = deploy/pins.env (release checksums.txt, read 2026-11-12), re-hashed after download 2026-11-15
+    version: 0.29.8
+    amd64: 4f55dc066924bdc234a4b300c7330df4fbd89d42ba180176b6335d4a3c19759b
+    arm64: 0b02e6f23e0fc3cbe679f9fd3abf9933f6c579e1cb7fca94e2d921d15948b755
+    source: single binary headscale_0.29.8_linux_<arch>; sha256 = deploy/pins.env (release checksums.txt, read 2026-12-02), re-hashed after download 2026-12-02
   go:               # builds onemindd + onemind (static, CGO_ENABLED=0); builder stage only
     version: 1.26.11
     amd64: 9849f4e04ee35303714e34fbc3ac8ab44ea3e448a95aa182f91e3b9b79c710ec

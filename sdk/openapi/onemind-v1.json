@@ -9207,6 +9207,7 @@
               "machines.enable",
               "map.pack.add",
               "map.pack.remove",
+              "mesh.device.add",
               "node.wake",
               "os.rollback",
               "os.rollout.resume",
@@ -13584,6 +13585,236 @@
           }
         },
         "title": "MePatchBody",
+        "type": "object"
+      },
+      "MeshDevice": {
+        "properties": {
+          "id": {
+            "description": "Headscale's node id",
+            "title": "Id",
+            "type": "string"
+          },
+          "label": {
+            "description": "The name the device gave itself",
+            "title": "Label",
+            "type": "string"
+          },
+          "mine": {
+            "description": "The device belongs to the caller",
+            "title": "Mine",
+            "type": "boolean"
+          },
+          "online": {
+            "title": "Online",
+            "type": "boolean"
+          },
+          "person_id": {
+            "description": "The OneMind person the device belongs to",
+            "title": "Person Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "label",
+          "person_id",
+          "online",
+          "mine"
+        ],
+        "title": "MeshDevice",
+        "type": "object"
+      },
+      "MeshDeviceAddBody": {
+        "additionalProperties": false,
+        "description": "POST /v1/mesh/devices. person_id defaults to the caller; an adult may only name themselves.",
+        "properties": {
+          "auth_id": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "minLength": 8,
+                "pattern": "^[A-Za-z0-9_-]{8,128}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Auth Id"
+          },
+          "idempotency_key": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Idempotency Key"
+          },
+          "label": {
+            "maxLength": 40,
+            "minLength": 1,
+            "pattern": "^[\\w][\\w .'()-]{0,39}$",
+            "title": "Label",
+            "type": "string"
+          },
+          "method": {
+            "default": "auth_key",
+            "enum": [
+              "auth_key",
+              "register"
+            ],
+            "title": "Method",
+            "type": "string"
+          },
+          "person_id": {
+            "anyOf": [
+              {
+                "maxLength": 56,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Person Id"
+          }
+        },
+        "required": [
+          "label"
+        ],
+        "title": "MeshDeviceAddBody",
+        "type": "object"
+      },
+      "MeshDeviceKey": {
+        "description": "The one-time answer of POST /v1/mesh/devices/key. Shown once; the box keeps no copy.",
+        "properties": {
+          "action_id": {
+            "title": "Action Id",
+            "type": "string"
+          },
+          "auth_key": {
+            "description": "Single use; expires at expires_at",
+            "title": "Auth Key",
+            "type": "string"
+          },
+          "control_url": {
+            "description": "The server to enter in the Tailscale app (custom coordination server)",
+            "title": "Control Url",
+            "type": "string"
+          },
+          "expires_at": {
+            "title": "Expires At",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "user": {
+            "description": "The Headscale user the device joins as (person-<id>)",
+            "title": "User",
+            "type": "string"
+          }
+        },
+        "required": [
+          "action_id",
+          "label",
+          "user",
+          "control_url",
+          "auth_key",
+          "expires_at"
+        ],
+        "title": "MeshDeviceKey",
+        "type": "object"
+      },
+      "MeshDeviceList": {
+        "description": "GET /v1/mesh/devices: an owner sees every person's devices, anyone else only their own.",
+        "properties": {
+          "control": {
+            "enum": [
+              "up",
+              "down",
+              "off"
+            ],
+            "title": "Control",
+            "type": "string"
+          },
+          "devices": {
+            "items": {
+              "$ref": "#/components/schemas/MeshDevice"
+            },
+            "title": "Devices",
+            "type": "array"
+          },
+          "mesh": {
+            "enum": [
+              "on",
+              "off"
+            ],
+            "title": "Mesh",
+            "type": "string"
+          },
+          "pending_keys": {
+            "description": "Approved keys waiting for the caller to collect them once",
+            "items": {
+              "$ref": "#/components/schemas/MeshPendingKey"
+            },
+            "title": "Pending Keys",
+            "type": "array"
+          }
+        },
+        "required": [
+          "mesh",
+          "control",
+          "devices",
+          "pending_keys"
+        ],
+        "title": "MeshDeviceList",
+        "type": "object"
+      },
+      "MeshKeyCollect": {
+        "additionalProperties": false,
+        "properties": {
+          "action_id": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Action Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "action_id"
+        ],
+        "title": "MeshKeyCollect",
+        "type": "object"
+      },
+      "MeshPendingKey": {
+        "properties": {
+          "action_id": {
+            "title": "Action Id",
+            "type": "string"
+          },
+          "expires_at": {
+            "title": "Expires At",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          }
+        },
+        "required": [
+          "action_id",
+          "label",
+          "expires_at"
+        ],
+        "title": "MeshPendingKey",
         "type": "object"
       },
       "MeshSettingsBody": {
@@ -27619,7 +27850,7 @@
     },
     "/mcp": {
       "post": {
-        "description": "One JSON-RPC 2.0 message per request: initialize, ping, tools/list, tools/call. Read tools (get_instance, list_nodes, get_node, list_apps, get_app, list_actions, get_action, search_audit, list_studio_templates, get_calls_status, get_weather, get_nearby_status, calculate, native_library_status, map_packs_list, work_tasks_list, work_task_get, get_backup_status, list_backup_runs, list_backup_snapshots, get_os_updates, get_os_update_history, stat_file, list_machines, get_machine, get_storage, list_alerts, get_alert, get_update_settings, read_app_logs), one request-only tool (request_action) and onemind:// resources. No approve tool. Notifications get 202; over the per-agent message limit, 429.",
+        "description": "One JSON-RPC 2.0 message per request: initialize, ping, tools/list, tools/call. Read tools (get_instance, list_nodes, get_node, list_apps, get_app, list_actions, get_action, search_audit, list_studio_templates, get_calls_status, get_weather, get_nearby_status, calculate, native_library_status, map_packs_list, work_tasks_list, work_task_get, get_backup_status, list_backup_runs, list_backup_snapshots, get_os_updates, get_os_update_history, stat_file, list_machines, get_machine, get_storage, list_alerts, get_alert, get_mesh, get_update_settings, read_app_logs), one request-only tool (request_action) and onemind:// resources. No approve tool. Notifications get 202; over the per-agent message limit, 429.",
         "operationId": "mcp.post",
         "requestBody": {
           "content": {
@@ -52409,6 +52640,513 @@
           }
         },
         "summary": "Mesh View",
+        "tags": [
+          "mesh"
+        ]
+      }
+    },
+    "/v1/mesh/devices": {
+      "get": {
+        "description": "People's devices on the mesh: an owner sees everyone's, anyone else only their own, plus the\napproved one-time keys waiting for the caller to collect.",
+        "operationId": "mesh.device_list",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MeshDeviceList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "fabric:read"
+            ]
+          }
+        ],
+        "summary": "List Mesh Devices",
+        "tags": [
+          "mesh"
+        ]
+      },
+      "post": {
+        "description": "Ask to add a phone or laptop to the mesh (the action mesh.device.add). It waits for an owner's\napproval; then the person who asked collects the one-time key with POST /v1/mesh/devices/key.\n\nperson_id defaults to the caller. An owner may name any household person who may hold mesh devices;\nan adult only themselves. method register (iOS) approves the auth id the device shows instead.",
+        "operationId": "mesh.device_add",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Idempotency-Key"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MeshDeviceAddBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Action"
+                }
+              }
+            },
+            "description": "Idempotent replay"
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Action"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "stale_precondition, expired, conflict or policy_refused"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request body over its limit (payload_too_large)"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request failed validation (conflict, with the bad fields in message)"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Too many requests, attempts or open streams, or the pending-action cap (rate_limited); see Retry-After"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "actions:request"
+            ]
+          }
+        ],
+        "summary": "Add Mesh Device",
+        "tags": [
+          "mesh"
+        ]
+      }
+    },
+    "/v1/mesh/devices/key": {
+      "post": {
+        "description": "The approved one-time key, once, to the person who asked for it. The box keeps no copy, so a\nrepeat with the same Idempotency-Key answers 409 mesh_key_collected, never the key again.",
+        "operationId": "mesh.device_key_collect",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Idempotency-Key"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MeshKeyCollect"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MeshDeviceKey"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "No such resource (not_found)"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "stale_precondition, expired, conflict or policy_refused"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request body over its limit (payload_too_large)"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request failed validation (conflict, with the bad fields in message)"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "actions:request"
+            ]
+          }
+        ],
+        "summary": "Collect Mesh Device Key",
+        "tags": [
+          "mesh"
+        ]
+      }
+    },
+    "/v1/mesh/devices/key/{action_id}": {
+      "delete": {
+        "description": "Expire an approved key that was not used yet (the person who asked, or an owner). A repeat with\nthe same Idempotency-Key answers 204 again.",
+        "operationId": "mesh.device_key_revoke",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "action_id",
+            "required": true,
+            "schema": {
+              "title": "Action Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Idempotency-Key"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "No such resource (not_found)"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "stale_precondition, expired, conflict or policy_refused"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request failed validation (conflict, with the bad fields in message)"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "actions:request"
+            ]
+          }
+        ],
+        "summary": "Revoke Mesh Device Key",
+        "tags": [
+          "mesh"
+        ]
+      }
+    },
+    "/v1/mesh/devices/{device_id}": {
+      "delete": {
+        "description": "Take a person's device off the mesh at once (owner, or the device's own person). Audited; not an\naction, because removing only reduces reach. Machines are removed as nodes, never here. A repeat\nwith the same Idempotency-Key answers 204 again.",
+        "operationId": "mesh.device_remove",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "device_id",
+            "required": true,
+            "schema": {
+              "title": "Device Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Idempotency-Key"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "No such resource (not_found)"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "stale_precondition, expired, conflict or policy_refused"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request failed validation (conflict, with the bad fields in message)"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "unavailable: a feature is switched off or the service behind it cannot be used right now (see `reason` and Retry-After)"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "actions:request"
+            ]
+          }
+        ],
+        "summary": "Remove Mesh Device",
         "tags": [
           "mesh"
         ]

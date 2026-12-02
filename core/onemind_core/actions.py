@@ -466,6 +466,10 @@ class FeatureAction:
     # Details to capture once at filing, after request validation. The feature's approval check
     # can compare them with a current snapshot without changing the submitted idempotency fields.
     plan_for: Callable[[dict], dict] | None = None
+    # Household roles besides owner that may file this type for themselves (mesh.device.add: an adult adds
+    # their own phone). Only principals of kind person with exactly that role; approval stays owner-only,
+    # and check_request must still confine what such a person may ask for (their own record only).
+    person_roles: frozenset[str] = frozenset()
 
 
 FEATURE_OUTCOMES = ("succeeded", "failed", "outcome_unknown")
@@ -570,6 +574,8 @@ class ActionService:
             raise ValueError(f"{action_type}: unknown risk class {spec.risk!r}")
         from .automation import registry  # imported late: the registry imports ActionType from here
 
+        if spec.person_roles - {"adult", "guest", "teen", "child"}:
+            raise ValueError(f"{action_type}: person_roles names only household roles below owner")
         if spec.physical:
             if spec.requesters & {"automation", "policy"}:
                 raise ValueError(f"{action_type}: a physical type is never requested by an automation or policy")
@@ -699,8 +705,19 @@ class ActionService:
         )
         return ApiError(403, "permission_denied", f"{principal.kind}/{principal.role} may not {what}")
 
+    def _self_service(self, principal: Principal, action_type: str) -> bool:
+        """A household person filing a feature type registered with their role in person_roles."""
+        spec = self.feature_types.get(action_type)
+        return (spec is not None and principal.kind == "person" and not principal.is_owner
+                and principal.role in spec.person_roles)
+
+    def _may_file(self, principal: Principal, action_type: str, spec: FeatureAction) -> bool:
+        return self._self_service(principal, action_type) or (
+            principal.can_request_actions and (principal.is_owner or principal.kind in spec.requesters))
+
     def _check_request(self, principal: Principal, action_type: str) -> None:
-        if not principal.may_request_action(action_type) or any(
+        allowed = principal.may_request_action(action_type) or self._self_service(principal, action_type)
+        if not allowed or any(
             check(principal, action_type) is not True for check in self.request_checks
         ):
             raise self._deny(principal, f"request {action_type}")
@@ -1560,7 +1577,7 @@ class ActionService:
         spec = self.feature_types.get(req.type)
         if spec is None or spec.params_model is None:
             raise ApiError(422, "conflict", f"request failed validation: type: unknown action type {req.type!r}")
-        if not principal.can_request_actions or (not principal.is_owner and principal.kind not in spec.requesters):
+        if not self._may_file(principal, req.type, spec):
             raise self._deny(principal, f"request {req.type}")  # before anything is validated or filed
         raw = req.params if isinstance(req.params, dict) else req.params.model_dump(exclude_none=True)
         try:
@@ -1583,7 +1600,7 @@ class ActionService:
         pending_cap: bool = False,
     ) -> tuple[dict, bool]:
         self._check_request(principal, action_type)
-        if not principal.can_request_actions or (not principal.is_owner and principal.kind not in spec.requesters):
+        if not self._may_file(principal, action_type, spec):
             raise self._deny(principal, f"request {action_type}")
         if spec.physical and principal.kind not in ("person", "agent"):  # never an automation or plugin
             raise self._deny(principal, f"request physical action {action_type}")

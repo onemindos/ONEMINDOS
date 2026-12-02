@@ -13,7 +13,7 @@ NODE_VERSION=v24.22.3
 UV_VERSION=0.13.7
 NATS_VERSION=v2.15.3
 TAILSCALE_VERSION=1.104.6
-HEADSCALE_VERSION=0.29.7
+HEADSCALE_VERSION=0.29.8
 RESTIC_VERSION=0.19.1
 case "$WHAT-$ARCH" in
 go-amd64)   URL=https://go.dev/dl/go$GO_VERSION.linux-amd64.tar.gz;  SHA=9849f4e04ee35303714e34fbc3ac8ab44ea3e448a95aa182f91e3b9b79c710ec ;;
@@ -32,8 +32,8 @@ tailscale-amd64) URL=https://pkgs.tailscale.com/stable/tailscale_${TAILSCALE_VER
 tailscale-arm64) URL=https://pkgs.tailscale.com/stable/tailscale_${TAILSCALE_VERSION}_arm64.tgz; SHA=d0e4f297da3c428d02162c6235b9948e4ddc245c64502b7b05647da9b96a0971
             BIN_SHA=2e547c5e8acb4e9dc7c3ae576c302346044bd2f30958515cca5b7a91fb5cd636
             BIN2_SHA=904044a58d6b22426fa2ff2307f774dc69c0edda0c5053bc3de53fb11a0b8e40 ;;
-headscale-amd64) URL=https://github.com/juanfont/headscale/releases/download/v$HEADSCALE_VERSION/headscale_${HEADSCALE_VERSION}_linux_amd64; SHA=e827fc9b12d958bc95b081c4401dd63f8e0471d025b45b508535a920532150a8 ;;
-headscale-arm64) URL=https://github.com/juanfont/headscale/releases/download/v$HEADSCALE_VERSION/headscale_${HEADSCALE_VERSION}_linux_arm64; SHA=4357b38ac63c1e425f190819fd2ee078f13e01a6d7559b15811154e2475df5e4 ;;
+headscale-amd64) URL=https://github.com/juanfont/headscale/releases/download/v$HEADSCALE_VERSION/headscale_${HEADSCALE_VERSION}_linux_amd64; SHA=4f55dc066924bdc234a4b300c7330df4fbd89d42ba180176b6335d4a3c19759b ;;
+headscale-arm64) URL=https://github.com/juanfont/headscale/releases/download/v$HEADSCALE_VERSION/headscale_${HEADSCALE_VERSION}_linux_arm64; SHA=0b02e6f23e0fc3cbe679f9fd3abf9933f6c579e1cb7fca94e2d921d15948b755 ;;
 restic-amd64) URL=https://github.com/restic/restic/releases/download/v$RESTIC_VERSION/restic_${RESTIC_VERSION}_linux_amd64.bz2; SHA=f415415624dcc452f2a02b8c33641791a8c6d6d3b65bbb3543fcf9a25151585c
             BIN_SHA=20d4142678d0d95ec11a4759def1b73fd9190abc9ca19e4b62d067c0b387e639 ;;
 restic-arm64) URL=https://github.com/restic/restic/releases/download/v$RESTIC_VERSION/restic_${RESTIC_VERSION}_linux_arm64.bz2; SHA=a5f64aaab53d51e311fa3829124c5b703f2d14cf187d8640b6be3b2b49376465

@@ -16,7 +16,7 @@ from onemind_core.mcp import PROTOCOL_VERSION
 # The area read tools (#632) a token with no `scopes:` holds; read_app_logs and stat_file need a scope by name.
 V0_AREA_TOOLS = ["map_packs_list", "get_backup_status", "list_backup_runs", "list_backup_snapshots", "get_os_updates",
                  "get_os_update_history", "list_machines", "get_machine", "get_storage", "list_alerts", "get_alert",
-                 "get_update_settings"]
+                 "get_mesh", "get_update_settings"]
 # The built-in apps' read tools, each declared by that app's manifest `mcp_tools` (studio, calls, nearby, calculator,
 # library/news/media) and placed by read_tools.py before the area tools.
 BUILTIN_APP_TOOLS = ["list_studio_templates", "get_calls_status", "get_nearby_status", "calculate", "native_library_status"]
