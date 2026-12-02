@@ -60,6 +60,10 @@ class ScanRecord:
     quality: dict | None = None
     # Who wrote the record: "repo" (apps/<id>/scan.json from the CI gate) or "box" (scanned on this box).
     origin: str = "repo"
+    # What the scan counted, summed over the images (risk.py reads it; None on a record that has no image
+    # entries): critical_fixable, critical, high, high_fixable (None when the record does not say),
+    # secrets, other_fail (the CI gate failed it for a reason that is not a finding: smoke test, licence).
+    findings: dict | None = None
 
     def summary(self) -> dict:
         """The §11.4 catalog scan summary, including the licence evidence the gate recorded."""
@@ -149,7 +153,7 @@ def _read_scan_file(app_dir: Path, path: Path) -> ScanRecord | None:
     else:
         licence = None
     return ScanRecord(licence=licence, quality=_quality(doc.get("quality"), result), scanned_at=ts, result=result, malware=_malware(doc.get("images")),
-                      reason=_reason(doc) if result == "fail" else None)
+                      reason=_reason(doc) if result == "fail" else None, findings=_findings(doc))
 
 
 def _quality(raw: object, result: str) -> dict | None:
@@ -200,6 +204,25 @@ def _reason(doc: dict) -> str:
     if isinstance(lic, dict) and lic.get("class") == "blocked":
         parts.append(f"licence {str(lic.get('spdx'))[:40]} is not allowed")
     return "; ".join(parts)[:600] or "the gate computed fail (see the app's README)"
+
+
+def _findings(doc: dict) -> dict | None:
+    """The counts risk.py needs, summed over images[]; a count the record does not give is 0 (as _reason reads it)."""
+    images = doc.get("images")
+    images = [i for i in images if isinstance(i, dict)] if isinstance(images, list) else []
+    if not images:
+        return None
+    trivy = [i["trivy"] if isinstance(i.get("trivy"), dict) else {} for i in images]
+    high_fixable = [t.get("high_fixable") for t in trivy]
+    lic = doc.get("licence")
+    return {
+        "critical_fixable": sum(_count(t.get("critical_fixable")) for t in trivy),
+        "critical": sum(_count(t.get("critical")) for t in trivy),
+        "high": sum(_count(t.get("high")) for t in trivy),
+        "high_fixable": sum(_count(h) for h in high_fixable) if all(isinstance(h, int) for h in high_fixable) else None,
+        "secrets": sum(_count(i.get("secrets")) for i in images),
+        "other_fail": doc.get("smoke") not in (None, "pass") or (isinstance(lic, dict) and lic.get("class") == "blocked"),
+    }
 
 
 def _malware(images: object) -> int | None:
