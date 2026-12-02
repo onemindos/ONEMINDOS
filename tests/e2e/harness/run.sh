@@ -177,7 +177,7 @@ if [ -n "${E2E_INSTALL_CACHE:-}" ]; then
   [ -d "$E2E_INSTALL_CACHE" ] || die "E2E_INSTALL_CACHE must be a directory"
   vm_sh 'sudo install -d -m0755 /var/cache/onemind'
   for asset in "$E2E_INSTALL_CACHE"/*; do
-    [ -f "$asset" ] && [ ! -L "$asset" ] || die "install cache must contain regular files"
+    if [ ! -f "$asset" ] || [ -L "$asset" ]; then die "install cache must contain regular files"; fi
     name=${asset##*/}
     printf '%s' "$name" | grep -Eqx '[A-Za-z0-9][A-Za-z0-9._+-]*' || die "invalid install cache file name"
     vm_sh "sudo tee /var/cache/onemind/$name >/dev/null" < "$asset"
@@ -229,8 +229,16 @@ NOW=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 printf '{"scanned_at": "%s", "result": "pass", "images": [], "smoke": "skipped",\n "e2e_fixture": "tests/e2e/harness/run.sh: stands in for the 9.4 app-gate until it runs on the hub"}\n' "$NOW" \
   | vm_sh "sudo bash -c 'cat > /opt/onemind/apps/$APP/scan.json'"
 
-# Use the certificate's onemind.local name everywhere, with process-local resolution to the
-# strictly loopback VM port forwarding. The shared worker needs no /etc/hosts change.
+# Use the certificate's onemind.local name everywhere. The host must resolve it to 127.0.0.1, where the VM
+# port is forwarded. mDNS is not available on CI runners, so there an /etc/hosts line does it (the resolver
+# every client, including Playwright's API transport, honours). Elsewhere the process-local mapping below
+# (curl --resolve, Chromium --host-resolver-rules, harness/loopback.cjs) applies and /etc/hosts is left alone.
+# Certificate and name verification stay on either way.
+if [ -n "${CI:-}" ] && ! getent hosts onemind.local 2>/dev/null | grep -q '^127\.0\.0\.1' \
+  && ! grep -qE '^127\.0\.0\.1[[:space:]].*onemind\.local' /etc/hosts && sudo -n true 2>/dev/null; then
+  echo '127.0.0.1 onemind.local' | sudo tee -a /etc/hosts >/dev/null
+  log "added 127.0.0.1 onemind.local to /etc/hosts (CI runner)"
+fi
 BOXCA="$SECRETS/box-ca.pem"
 vm_sh 'sudo cat /etc/onemind/identity/ca.pem' > "$BOXCA"
 grep -q 'BEGIN CERTIFICATE' "$BOXCA" || die "could not read the box CA from the hub"
