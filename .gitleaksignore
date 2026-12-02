@@ -51,3 +51,7 @@ test/unit/test_edge_profile.py:generic-api-key:236
 3f883605e779d71f8418196ecb4a76f28d3b83ed:core/tests/test_recovery_requests.py:generic-api-key:116
 # Fake recovery key in a CLI test (a literal, replaced by a run-time value in the next commit); not a secret.
 80306fc786605deabee5c770edbe70fd30f38ca9:cmd/onemind/cli/onboarding_test.go:generic-api-key:15
+# NATS user public nkeys in the AGENTS-account goldens, lines moved by the MH-4 $SRV.INFO.agents import; public by design, no seed is committed
+internal/leaf/testdata/hub-accounts-agents.golden.conf:generic-api-key:20
+internal/leaf/testdata/hub-accounts-agents-bound.golden.conf:generic-api-key:20
+internal/leaf/testdata/hub-accounts-agents-bound.golden.conf:generic-api-key:22
