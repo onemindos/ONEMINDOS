@@ -5,6 +5,7 @@ import { Button } from '@onemind/ui';
 import { viaSdk } from '../../lib/gateway';
 import { usePoll } from '../../lib/hooks';
 import type { BuiltinRecordPresentation } from '../BuiltinAppScreen';
+import { recordingNoteAttachment } from '../recorder/attachment';
 import { useBuiltinClient, type BuiltinRecord } from '../registry';
 import { Markdown } from './Markdown';
 import { Attachments } from './Attachments';
@@ -38,7 +39,15 @@ function NotePlaceField({ id, value, label = 'Place' }: { id: string; value?: st
 }
 
 function NoteBody({ record }: { record: BuiltinRecord }) {
-  return <Markdown source={record.body} />;
+  // A Recorder note ends with the gateway's attachment marker. Markdown would turn it into an in-app
+  // link; playback needs a freshly loaded document, so it is drawn as the same full-document link
+  // the plain record body uses.
+  const audio = record.tags?.includes('recording') ? recordingNoteAttachment(record.body) : undefined;
+  if (!audio) return <Markdown source={record.body} />;
+  return <>
+    <Markdown source={audio.text} />
+    <p><a href={audio.href} target="_self">Play recording</a></p>
+  </>;
 }
 
 function NoteBodyField({ id, record }: { id: string; record?: BuiltinRecord }) {
