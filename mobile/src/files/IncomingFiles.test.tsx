@@ -6,7 +6,7 @@ import { ApiError } from '../api/types';
 import { LOCK_KEY, LockProvider, useIsLocked } from '../lock/LockProvider';
 import { useSignedIn } from '../session';
 import { IncomingFiles } from './IncomingFiles';
-import { canResolve, stagedFiles, useFileShare } from './incoming';
+import { canResolve, stagedFiles, textShare, useFileShare } from './incoming';
 import { deliverShare, discardShare, readShare, shareDirectory, stageShare } from './shareQueue';
 import type { ResolvedSharePayload } from 'expo-sharing';
 
@@ -130,4 +130,55 @@ it('keeps an incoming share out of the native modal while the lock preference is
   } finally {
     read.mockImplementation(previous);
   }
+});
+
+describe('a shared link or text becomes a note on the box', () => {
+  const url = { value: 'https://example.org/trail?x=1', shareType: 'url' as const, mimeType: 'text/plain' };
+  const text = { value: 'Meet at the ridge\nbring water', shareType: 'text' as const, mimeType: 'text/plain' };
+
+  it('turns links and text into a note, and leaves files and mixed batches to Files', () => {
+    expect(textShare([url])).toEqual({ title: 'example.org', body: 'https://example.org/trail?x=1' });
+    expect(textShare([text, url])).toEqual({ title: 'Meet at the ridge', body: 'Meet at the ridge\nbring water\n\nhttps://example.org/trail?x=1' });
+    expect(textShare([{ ...text, value: 'https://example.org/a' }])?.title).toBe('example.org');
+    expect(textShare([{ ...text, value: 'x'.repeat(300) }])?.title).toHaveLength(200);
+    expect(textShare([{ ...text, value: '   ' }])).toBeUndefined();
+    expect(textShare([])).toBeUndefined();
+    expect(textShare([url, { value: 'file:///a', shareType: 'file', mimeType: 'application/pdf' }])).toBeUndefined();
+    expect(canResolve([url], true)).toBe(false); // still never staged as a file
+  });
+
+  it('asks first, saves one note with a retry-safe key, and says where it went', async () => {
+    const createBuiltinRecord = jest.fn(async () => ({}));
+    jest.mocked(useFileShare).mockReturnValue({ incoming: { key: 'link', files: [], text: textShare([url])! }, clear });
+    jest.mocked(useSignedIn).mockReturnValue({
+      connection: { mode: 'live', hubUrl: 'https://hub.test', token: 'test' }, principal: { id: 'owner', kind: 'person', role: 'owner' },
+      features: new Features([OP.builtinApps], 'openapi'), label: 'hub.test', api: { createBuiltinRecord } as unknown as OneMindApi,
+    } as ReturnType<typeof useSignedIn>);
+    await render(<IncomingFiles />);
+    expect(await screen.findByText('example.org')).toBeTruthy();
+    expect(createBuiltinRecord).not.toHaveBeenCalled();
+    await fireEvent.press(screen.getByText('Save to Notes'));
+    expect(await screen.findByText('Saved to Notes on your box.')).toBeTruthy();
+    expect(createBuiltinRecord).toHaveBeenCalledTimes(1);
+    expect(createBuiltinRecord).toHaveBeenCalledWith('notes', { kind: 'note', title: 'example.org', body: 'https://example.org/trail?x=1', tags: ['shared'] }, expect.stringMatching(/^[0-9a-f-]{36}$/));
+    await fireEvent.press(screen.getByText('Done'));
+    expect(clear).toHaveBeenCalledWith('link');
+  });
+
+  it('says so when this box has no Notes for the person, instead of failing quietly', async () => {
+    jest.mocked(useFileShare).mockReturnValue({ incoming: { key: 'link', files: [], text: textShare([url])! }, clear });
+    jest.mocked(useSignedIn).mockReturnValue({
+      connection: { mode: 'live', hubUrl: 'https://hub.test', token: 'test' }, principal: { id: 'owner', kind: 'person', role: 'owner' },
+      features: new Features([], 'openapi'), label: 'hub.test', api: {} as OneMindApi,
+    } as ReturnType<typeof useSignedIn>);
+    await render(<IncomingFiles />);
+    expect(await screen.findByText('This box does not offer Notes to this sign-in.')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Save to Notes' }).props.accessibilityState.disabled).toBe(true);
+  });
+
+  it('registers iOS to accept links and text beside files', () => {
+    const { expo } = require('../../app.json');
+    const [, options] = expo.plugins.find((entry: unknown) => Array.isArray(entry) && entry[0] === 'expo-sharing');
+    expect(options.ios.activationRule).toMatchObject({ supportsText: true, supportsWebUrlWithMaxCount: 1, supportsFileWithMaxCount: 32 });
+  });
 });

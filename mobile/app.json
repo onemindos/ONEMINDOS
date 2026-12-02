@@ -129,7 +129,9 @@
               "supportsImageWithMaxCount": 32,
               "supportsFileWithMaxCount": 32,
               "supportsAttachmentsWithMaxCount": 32,
-              "supportsMovieWithMaxCount": 32
+              "supportsMovieWithMaxCount": 32,
+              "supportsText": true,
+              "supportsWebUrlWithMaxCount": 1
             }
           }
         }

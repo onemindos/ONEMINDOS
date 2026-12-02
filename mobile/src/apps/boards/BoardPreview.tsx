@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import Svg, { Ellipse, G, Polygon, Polyline, Rect, Text, TSpan } from 'react-native-svg';
 import { P } from '../../ui/bits';
+import { EmptyState } from '../../ui/atlas';
 
 type Shape = {
   id: string; type: string; x: number; y: number; width: number; height: number; angle: number;
@@ -70,7 +71,7 @@ function ArrowTip({ end, previous, stroke }: { end: [number, number]; previous: 
 export function BoardPreview({ body }: { body: string }) {
   const scene = boardPreview(body);
   if (!scene) return <P>This board could not be read.</P>;
-  if (!scene.elements.length) return <P muted>This board is empty.</P>;
+  if (!scene.elements.length) return <EmptyState title="This board is empty." hint="Add shapes and notes to it on your OneMind dashboard." />;
   let left = Infinity, top = Infinity, right = -Infinity, bottom = -Infinity;
   const drawings = scene.elements.map((shape) => {
     const { x, y, width, height, angle } = shape;
