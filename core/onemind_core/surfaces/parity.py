@@ -459,6 +459,8 @@ HUMAN_ONLY: dict[str, str] = {
     "POST /v1/files/downloads/{download_id}/release": WRITE,
     "DELETE /v1/files/downloads/{download_id}": WRITE,
     "PUT /v1/instance/kiosk": WRITE,
+    "GET /v1/system/display": CONSOLE,
+    "PUT /v1/system/display": WRITE,  # I17: the owner's screen settings
     "PUT /v1/instance/mode": WRITE,
     "PUT /v1/instance/name": WRITE,
     "POST /v1/system/time/zone": WRITE,  # P-04: files a time zone change; only an owner approves it
