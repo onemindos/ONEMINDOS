@@ -855,3 +855,6 @@ export type HealthState = SdkStatusView['state'];
 
 /** `GET /v1/sites`: a site's reference anchors (plan x,y in metres with their WGS-84 place), floors and areas. */
 export type GeoSite = components['schemas']['GeoSite'];
+/** `GET /v1/map/packs`: the PMTiles packs installed on the box (id, region, bytes, sha256) and its free bytes. */
+export type MapPacks = components['schemas']['Packs'];
+export type MapPack = components['schemas']['InstalledPack'];

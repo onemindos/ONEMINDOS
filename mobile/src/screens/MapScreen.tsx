@@ -6,6 +6,7 @@ import { useMemo, useState } from 'react';
 import { Pressable, useWindowDimensions, Text, View } from 'react-native';
 import Svg, { G, Path, Rect, Circle, Line, Text as SvgText } from 'react-native-svg';
 import { OP } from '../api/client';
+import { currentPosition, requestLocationPermission } from '../device/location';
 import type { GeoSite } from '../api/types';
 import { useHubData, useNow } from '../data';
 import { liveIndicator, LIVE_WORD } from '../lib/health';
@@ -25,10 +26,13 @@ import {
   type Asset,
   type Freshness,
 } from '../lib/map';
+import { localPacks } from '../lib/mapPacks';
 import { useAssets, type AssetFeed } from '../lib/useAssets';
 import { useLoad } from '../lib/useLoad';
 import { useSignedIn } from '../session';
-import { Card, H1, H2, Loading, Notice, P, Screen } from '../ui/bits';
+import { Button, Card, H1, H2, Loading, Notice, P, Screen } from '../ui/bits';
+import { MapAreas } from './MapAreas';
+import { MapLibreMap, type Me } from './MapLibreMap';
 import { font, radius, radiusControl, space, touchTarget, useTheme, type Palette } from '../ui/theme';
 
 const PLAN_H = 320;
@@ -243,7 +247,25 @@ export function MapScreen() {
   const { api, features } = useSignedIn();
   const feed = useAssets();
   const sitesRes = useLoad<GeoSite[]>(() => (features.has(OP.sites) ? api.sites() : Promise.resolve([])), [api, features]);
-  const [view, setView] = useState<'plan' | 'list'>('plan');
+  // G2: the phone's kept map area (if any) turns the plan into a real map; its own position stays on the phone.
+  const [pack, setPack] = useState<string | undefined>(() => Object.keys(localPacks())[0]);
+  const [view, setView] = useState<'plan' | 'list' | 'map'>(pack ? 'map' : 'plan');
+  const [me, setMe] = useState<Me | undefined>();
+  const [meNote, setMeNote] = useState<string | undefined>();
+  const usePack = (id: string | undefined) => {
+    setPack(id);
+    setView(id ? 'map' : 'plan');
+  };
+  const locate = async () => {
+    setMeNote(undefined);
+    try {
+      await requestLocationPermission();
+      const p = await currentPosition();
+      setMe({ lat: p.latitude, lon: p.longitude });
+    } catch (e) {
+      setMeNote(e instanceof Error ? e.message : 'The phone could not find where it is.');
+    }
+  };
   const [siteId, setSiteId] = useState<string | undefined>();
   const [cls, setCls] = useState<string | undefined>();
   const [state, setState] = useState<Freshness | undefined>();
@@ -267,6 +289,8 @@ export function MapScreen() {
   const chosen = selected ? feed.assets[selected] : undefined;
   const ind = liveIndicator(feed.state);
   const unplaced = visible.filter((a) => !positionOf(a)).length;
+  const showMap = !!pack && view === 'map';
+  const nativeMap = pack ? <MapLibreMap packId={pack} assets={visible} now={now} onSelect={setSelected} me={me} /> : null;
 
   return (
     <Screen testID="map">
@@ -280,6 +304,7 @@ export function MapScreen() {
       </View>
 
       {notice(feed, all.length)}
+      {showMap && all.length === 0 && nativeMap}
 
       {all.length === 0 ? (
         gate(feed) === 'loading' ? (
@@ -303,6 +328,7 @@ export function MapScreen() {
             </View>
           )}
           <View style={{ flexDirection: 'row', gap: space.sm }}>
+            {pack && <Chip text="Map" on={view === 'map'} onPress={() => setView('map')} testID="view-map" />}
             <Chip text="Plan" on={view === 'plan'} onPress={() => setView('plan')} testID="view-plan" />
             <Chip text="List" on={view === 'list'} onPress={() => setView('list')} testID="view-list" />
           </View>
@@ -315,6 +341,7 @@ export function MapScreen() {
             ))}
           </View>
 
+          {showMap && nativeMap}
           {view === 'plan' && <Plan assets={visible} sites={site ? [site] : sites} now={now} selected={selected} onSelect={setSelected} />}
           {view === 'plan' && unplaced > 0 && (
             <P muted small>
@@ -322,7 +349,7 @@ export function MapScreen() {
             </P>
           )}
           {chosen && <AssetCard a={chosen} now={now} onClose={() => setSelected(undefined)} />}
-          {(view === 'list' || !boundsOf(visible.flatMap((a) => positionOf(a) ?? []))) && (
+          {(view === 'list' || (view === 'plan' && !boundsOf(visible.flatMap((a) => positionOf(a) ?? [])))) && (
             <View style={{ gap: space.sm }}>
               {visible.length === 0 ? (
                 <P muted>No device matches this filter.</P>
@@ -331,6 +358,18 @@ export function MapScreen() {
               )}
             </View>
           )}
+        </>
+      )}
+
+      {features.has(OP.mapPacks) && (
+        <>
+          {showMap && (
+            <View style={{ gap: space.sm }}>
+              <Button testID="map-locate" label="Show where I am" variant="secondary" onPress={() => void locate()} />
+              {meNote && <Notice tone="warn" text={meNote} />}
+            </View>
+          )}
+          <MapAreas using={pack} onUse={usePack} />
         </>
       )}
     </Screen>

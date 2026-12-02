@@ -283,6 +283,10 @@ export class MockApi implements OneMindApi {
   appMetrics = unsupported('Live usage');
   mesh = unsupported('Network');
   sites = unsupported('Map');
+  mapPacks = unsupported('Map');
+  mapPackRequest = (): never => {
+    throw new Error('Map packs need a real box.');
+  };
   status = unsupported('Status');
   systemPlan = unsupported('System controls');
   myDevices = unsupported('My devices');
