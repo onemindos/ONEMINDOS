@@ -5,6 +5,7 @@ import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
 import { ScreenRoutes } from './shell/wm/ScreenRoutes';
 import { CustomizeProvider, ToastProvider, WallpaperLayer, clearPreferences } from '@onemind/ui';
 import { ErrorBoundary } from './components/ErrorBoundary';
+import { TrialBanner } from './components/TrialBanner';
 import { UpdateNeeded } from './components/UpdateNeeded';
 import { useUpdateNeeded } from './lib/protocol';
 import { HubProvider, useHub } from './data/hub';
@@ -44,9 +45,12 @@ function Appliance() {
         ) : wizard ? (
           <FirstRun onDone={() => setWizard(false)} />
         ) : (
+        <>
+        <TrialBanner />
         <Shell>
           <ScreenRoutes />
         </Shell>
+        </>
         )}
       </Appearance>
     </HubProvider>
