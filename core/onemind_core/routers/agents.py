@@ -16,6 +16,7 @@ from fastapi import Depends, FastAPI, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from ..agent_access import JoinedAgent
+from ..agent_connect import CONNECT_ACTION, connect_action
 from ..agent_discovery import (JOIN_ACTION, AgentDiscovery, AgentDiscoveryView, AgentJoinRow, AgentSubjectBinding,
                                Connection)
 from ..agent_lobby import AgentLobby
@@ -218,6 +219,7 @@ def register(app: FastAPI, gw: Gateway) -> None:
 
     gw.principal_guards.append(require_bound_credential)
     gw.actions.register_type(JOIN_ACTION, discovery.action())
+    gw.actions.register_type(CONNECT_ACTION, connect_action(gw.registry, gw.audit))  # MH-11
 
     @app.get("/v1/agents/discovered", operation_id="agents.discovered", tags=TAGS,
              response_model=AgentDiscoveryView, responses=error_responses(401, 403),

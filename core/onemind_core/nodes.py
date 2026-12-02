@@ -29,6 +29,7 @@ from datetime import datetime
 
 from pydantic import ValidationError
 
+from .agent_connect import clean_found
 from .apimodels import NodeCapabilities
 from .ledger import iso
 
@@ -117,6 +118,8 @@ class NodeRegistry:
             hb.pop(k)
         if "capabilities" in hb and not valid_capabilities(hb["capabilities"], subject):
             hb.pop("capabilities")  # the profile is dropped, never the heartbeat
+        if "agents_found" in hb:
+            hb["agents_found"] = clean_found(hb["agents_found"])  # MH-11: known names only, never a path
         for k in ("status", "last_seen", "presence", "departed_at"):
             hb.pop(k, None)  # the gateway's to say, never the node's
         now = self.clock()

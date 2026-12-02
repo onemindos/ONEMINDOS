@@ -238,6 +238,20 @@ class RadioConfirmRequest(BaseModel):
     profile: Literal["meshcore-companion-usb"]
 
 
+# MH-11: the agent programs the machine probe looks for. Must equal internal/heartbeat AgentHarnesses
+# (core/tests/test_agent_connect.py reads the Go list to keep them equal).
+HARNESSES = ("claude", "codex", "hermes", "opencode", "pi", "gemini", "grok", "openclaw", "deerflow")
+VIA = ("path", "login_shell")
+Harness = Literal["claude", "codex", "hermes", "opencode", "pi", "gemini", "grok", "openclaw", "deerflow"]
+
+
+class AgentFound(BaseModel):
+    """An agent program found on a machine (heartbeat `agents_found`). Never a path."""
+
+    harness: Harness = Field(description="the program name the machine probe looks for")
+    via: Literal["path", "login_shell"] = Field(description="on the service's PATH, or only on the login shell's PATH")
+
+
 class Node(BaseModel):
     """One node: the §2 heartbeat plus the gateway's `status` and `last_seen`. More fields may appear."""
 
@@ -251,6 +265,8 @@ class Node(BaseModel):
     os: NodeOS | None = None
     k3s: NodeK3s | None = None
     capabilities: NodeCapabilities | None = Field(default=None, description="hardware profile (#618); absent from older agents")
+    agents_found: list[AgentFound] | None = Field(
+        default=None, description="MH-11: agent programs installed on this machine (names only, not necessarily connected); absent from older agents")
     status: str = Field(description="online | stale | offline", json_schema_extra=OPEN_ENUM)
     presence: str | None = Field(default=None, description="online | offline: the fast view for live screens "
                                  "(#608). Offline once a heartbeat is clearly missed (14 s) or at once after a "

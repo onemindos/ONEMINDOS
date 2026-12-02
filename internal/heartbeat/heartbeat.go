@@ -126,6 +126,25 @@ type Status struct {
 	// Capabilities is the hardware profile (NodeCapabilities, #618; capabilities.go). onemindd
 	// always sends it; it is a pointer so heartbeats from older agents stay valid without it.
 	Capabilities *Capabilities `json:"capabilities,omitempty"`
+	// AgentsFound lists AI agent programs installed on this machine (MH-11; internal/detect
+	// agents_probe.go): the harness name and how it was found, never a path. Omitted when none is found.
+	AgentsFound []AgentFound `json:"agents_found,omitempty"`
+}
+
+// AgentHarnesses are the programs the machine probe looks for (META-HARNESS.md section 3.1 path C).
+// The gateway accepts only these names.
+var AgentHarnesses = []string{"claude", "codex", "hermes", "opencode", "pi", "gemini", "grok", "openclaw", "deerflow"}
+
+// How an agent program was found.
+const (
+	FoundViaPath       = "path"        // on the service's own PATH
+	FoundViaLoginShell = "login_shell" // only the login shell's PATH has it (nvm, ~/.local/bin)
+)
+
+// AgentFound is one agent program found on the machine and not necessarily on the bus.
+type AgentFound struct {
+	Harness string `json:"harness"`
+	Via     string `json:"via"`
 }
 
 // Fabric is the heartbeat's fabric object (contract §12.10).
