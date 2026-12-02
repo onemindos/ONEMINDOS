@@ -477,3 +477,7 @@ indirect cli agents.inputs.set agents.go `agents inputs set` sends PUT through c
 indirect cli backups.runs.request backup.go `backup run` sends POST through backupRequest, gwDoKeyed(http.MethodPost)
 indirect cli backups.verify backup.go `backup verify` sends POST through backupRequest, gwDoKeyed(http.MethodPost)
 indirect cli restores.request backup.go `restore` sends POST through backupRequest, gwDoKeyed(http.MethodPost)
+
+group phone-pairing-handshake issue=#1292 The phone submits the one-use code only after verifying the hub. This protocol step establishes no dashboard session and is not an operator command.
+dashboard fabric.phone_claim phone-pairing-handshake
+cli fabric.phone_claim phone-pairing-handshake

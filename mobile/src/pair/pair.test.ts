@@ -3,7 +3,7 @@
 // and one valid join is accepted. The box here is a test double of /v1/tls/ca.crt and /v1/auth/enrol only.
 import type { FetchLike } from '../api/client';
 import { toB64url } from '../lib/device';
-import { addresses, enrolWithCode, loadPin, markUsed, PairError, readJoin, trustBox, trustNotice, wasUsed } from './pair';
+import { addresses, enrolWithCode, loadPin, markUsed, pairPhone, PairError, readJoin, trustBox, trustNotice, wasUsed } from './pair';
 import { caSha256, systemTrust, type BoxProbe, type BoxTrust } from './trust';
 import { parseJoinQR } from './joinqr';
 
@@ -84,6 +84,20 @@ describe('pairing from the join QR (issue 716)', () => {
     expect(await loadPin()).toEqual(before);
   });
 
+  it('gives the Android claim the exact verified address and CA before saving the pin', async () => {
+    const verified = 'https://box1.example.net';
+    const trust = fakeTrust({ [verified]: { ca: BOX_CA } });
+    const claimPhone = jest.fn(async () => {
+      expect(trust.pinned).toEqual([]);
+      return 204;
+    });
+    const usedCode = '7KQ4-M2XP-0008';
+    const result = await pairPhone(qr({ alt: verified, code: usedCode }), { trust: { ...trust, claimPhone } });
+    expect(claimPhone).toHaveBeenCalledWith(verified, toB64url(BOX_CA), usedCode);
+    expect(result.pin.hubUrl).toBe(verified);
+    expect(trust.pinned).toEqual([toB64url(BOX_CA)]);
+  });
+
   it('refuses a served CA whose bytes do not hash to the claimed fingerprint, and a chain that is not from that CA', async () => {
     const q = parseJoinQR(qr());
     const lying: BoxTrust = { ...fakeTrust({}), probe: async () => ({ servedCa: PIN, chainOk: true, caDer: toB64url(OTHER_CA) }) };
@@ -131,6 +145,7 @@ describe('pairing from the join QR (issue 716)', () => {
     await expect(readJoin('https://example.org')).rejects.toBeInstanceOf(PairError);
     await expect(readJoin(`onemind-join:v1?code=7KQ4-M2XP-9D3F&ca=${PIN}&hub=${enc('https://box1.local')}`)).rejects.toMatchObject({ kind: 'code' });
     await expect(readJoin(qr({ ca: 'ab' }))).rejects.toMatchObject({ kind: 'code' });
+    await expect(readJoin(qr().replace('kind=phone', 'kind=worker'))).rejects.toMatchObject({ kind: 'code' });
   });
 
   it('uses the sdk join QR parser unchanged (the copy in src/pair/joinqr.ts matches sdk/ts/src/joinqr.ts)', () => {

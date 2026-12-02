@@ -8,6 +8,8 @@ import expo.modules.kotlin.modules.ModuleDefinition
 
 /** JS face of PinnedTrust (mobile/modules/onemind-box-trust/index.ts). */
 class BoxTrustModule : Module() {
+  private fun decodeDer(der: String) = Base64.decode(der, Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING)
+
   private val context
     get() = appContext.reactContext ?: throw Exceptions.ReactContextLost()
 
@@ -17,7 +19,7 @@ class BoxTrustModule : Module() {
     // Normally done earlier by BoxTrustPackage at Application.onCreate; a no-op then.
     OnCreate { PinnedTrust.install(context) }
 
-    Function("pin") { caDer: String -> PinnedTrust.pin(context, Base64.decode(caDer, Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING)) }
+    Function("pin") { caDer: String -> PinnedTrust.pin(context, decodeDer(caDer)) }
 
     Function("clear") { PinnedTrust.clear(context) }
 
@@ -25,5 +27,8 @@ class BoxTrustModule : Module() {
 
     // Network: runs on the module's background queue, never the UI thread.
     AsyncFunction("probe") { url: String, timeoutMs: Int -> PinnedTrust.probe(url, timeoutMs.toLong()) }
+    AsyncFunction("claimPhone") { url: String, caDer: String, code: String, protocol: Int, timeoutMs: Int ->
+      PinnedTrust.claimPhone(url, decodeDer(caDer), code, protocol, timeoutMs.toLong())
+    }
   }
 }

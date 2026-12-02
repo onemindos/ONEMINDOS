@@ -43,6 +43,7 @@ from ..mesh import (
     tls_transport,
 )
 from ..netconf import FabricSettings, MeshSettings, NetSettings
+from ..phonepair import PhoneDisplay
 from ..netpath import PathClassifier, parse_networks
 from ..proxy import (
     SESSION_COOKIE, AppProxy, AppProxyMiddleware, KubectlServiceResolver, gateway_session_resolver, sharing_check,
@@ -80,6 +81,11 @@ APP_COOKIE_MAX_AGE = 12 * 3600
 
 def _source(request: Request) -> str:
     return request.client.host if request.client else "unknown"
+
+
+class PhoneClaim(JsonBody):
+    model_config = ConfigDict(extra="forbid")
+    join_code: str = Field(min_length=12, max_length=20)
 
 
 def _is_loopback(request: Request) -> bool:
@@ -122,6 +128,7 @@ ORDER = 270
 
 # Changing the mesh is the owner's (fabric:admin is in no other role's defaults); the handler checks too.
 register_route_scope("PUT", r"/v1/mesh/settings", ("fabric:admin",))
+register_route_scope("POST", r"/v1/fabric/phone-pairings/display", ("fabric:admin",))
 
 
 class MeshSettingsBody(JsonBody):
@@ -186,6 +193,8 @@ def register(app: FastAPI, gw: Gateway) -> None:
         hub_node_id=settings.node_id,
     ))
     gw.actions.register_handler("node.join", fabric)
+    phone_display = PhoneDisplay(fabric, fab_cfg.screen_pairing_file) if fab_cfg.screen_pairing_file else None
+    app.state.phone_display = phone_display
 
     def apply(cfg: MeshSettings, svc: MeshService | None) -> None:
         """Swap the running mesh: the view, GET /v1/status and fabric joins read these on every request."""
@@ -229,6 +238,8 @@ def register(app: FastAPI, gw: Gateway) -> None:
         while True:
             try:
                 await asyncio.to_thread(fabric.tick)
+                if phone_display is not None:
+                    await asyncio.to_thread(phone_display.tick)
             except Exception:
                 log.exception("fabric tick failed")
             await asyncio.sleep(TICK_S)
@@ -278,6 +289,8 @@ def register(app: FastAPI, gw: Gateway) -> None:
                 await t
         if publisher is not None:
             publisher.stop_all()
+        if phone_display is not None:
+            phone_display.close()
 
     gw.on_startup(start)
     gw.on_shutdown(stop)
@@ -288,6 +301,24 @@ def register(app: FastAPI, gw: Gateway) -> None:
               response_model=JoinTicketIssued, response_model_exclude_none=True, responses=error_responses(401, 403, 409, 422))
     def create_ticket(body: TicketRequest = Body(default_factory=TicketRequest), p: Principal = Depends(principal)):
         return fabric.create_ticket(p, body)
+
+    @app.post("/v1/fabric/phone-pairings/claim", operation_id="fabric.phone_claim", tags=["fabric"],
+              status_code=204, responses=error_responses(401, 409, 422, 429))
+    def claim_phone(body: PhoneClaim, request: Request):
+        """Consume a phone's QR after box verification. This grants no session or account access."""
+        fabric.claim_phone(_source(request), body.join_code)
+        return Response(status_code=204, headers={"Cache-Control": "no-store"})
+
+    @app.post("/v1/fabric/phone-pairings/display", include_in_schema=False)
+    def show_phone_pairing(request: Request, p: Principal = Depends(principal)):
+        """The loopback console can arm the root screen. The response contains no QR or code."""
+        server = request.scope.get("server") or ("", 0)
+        if (not p.is_owner or not _is_loopback(request) or server[0] not in {"127.0.0.1", "::1"}
+                or any(name in request.headers for name in ("forwarded", "x-forwarded-for", "x-forwarded-host"))):
+            raise gw.actions._deny(p, "show a phone pairing code at the box")
+        if phone_display is None:
+            raise ApiError(503, "unavailable", "this gateway has no physical phone pairing display")
+        return phone_display.arm(p)
 
     @app.get("/v1/fabric/join-tickets", operation_id="fabric.ticket_list", tags=["fabric"], responses=error_responses(401, 403))
     def list_tickets(p: Principal = Depends(principal)):

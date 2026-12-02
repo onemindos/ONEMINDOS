@@ -360,7 +360,7 @@ class FabricRepository(SqlRepository):
         with self.db.session() as s:
             return [_row_dict(r) for r in s.scalars(select(FabricTicketRow).order_by(FabricTicketRow.created_at.desc()))]
 
-    def claim_ticket(self, ticket_id: str, node_id: str, now: datetime) -> bool:
+    def claim_ticket(self, ticket_id: str, node_id: str | None, now: datetime) -> bool:
         """Single use: compare-and-swap on used_at."""
         with self.db.session.begin() as s:
             res = s.execute(update(FabricTicketRow).where(
@@ -672,7 +672,7 @@ class FabricService:
         return changed
 
     # -- tickets (owner)
-    def create_ticket(self, principal: Principal, body: TicketRequest) -> dict:
+    def create_ticket(self, principal: Principal, body: TicketRequest, *, screen: bool = False) -> dict:
         if not principal.is_owner:
             raise self._deny(principal, "create join tickets")
         now = self.d.clock()
@@ -681,8 +681,8 @@ class FabricService:
         tid = new_id("tkt_")
         expires = now + timedelta(seconds=body.expires_in_s)
         ca = self.d.box_ca.ca_fingerprint()
-        hub = self.hub_url()
-        mdns = f"{self.d.net.box()}.local"
+        hub = "https://onemind.local" if screen else self.hub_url()
+        mdns = "" if screen else f"{self.d.net.box()}.local"
         try:  # v1 for OS images and install.sh that read only v1; v2 (FABRIC §4.3) for new clients
             payload = build_join_qr(version=1, hub=hub, ca=ca, code=code, kind=role) if role in JOIN_MACHINE_KINDS else None
             payload_v2 = build_join_qr(hub=hub, ca=ca, code=code, kind=role,
@@ -697,11 +697,24 @@ class FabricService:
                 "hub_ca_sha256": ca, "hub_url": hub, "qr_payload": payload, "qr_payload_v2": payload_v2,
                 "one_time": {"join_code": code}}
 
+    def claim_phone(self, source: str, join_code: str) -> None:
+        self.limiter.check(source)
+        now = self.d.clock()
+        ticket = self.repo.ticket_by_code(code_hash(join_code)) if normalize_code(join_code) else None
+        if not ticket or ticket["role"] != "phone" or ticket["revoked_at"] is not None or ticket["expires_at"] <= now:
+            self.limiter.fail(source)
+            raise ApiError(401, "unauthenticated", "invalid or expired phone pairing code", reason="code_unknown")
+        if not self.repo.claim_ticket(ticket["id"], None, now):
+            self.limiter.fail(source)
+            raise ApiError(409, "conflict", "the phone pairing code has already been used", reason="code_used")
+        self.d.audit.append("fabric.phone_paired", None, None, {"ticket_id": ticket["id"]})
+
     def list_tickets(self, principal: Principal) -> list[dict]:
         if not principal.is_owner:
             raise self._deny(principal, "list join tickets")
         return [{"ticket_id": t["id"], "role": t["role"], "labels": t["labels"], "created_by": t["created_by"],
                  "created_at": iso(t["created_at"]), "expires_at": iso(t["expires_at"]),
+                 "used_at": iso(t["used_at"]) if t["used_at"] else None,
                  "used_by_node_id": t["used_by_node_id"], "revoked": t["revoked_at"] is not None}
                 for t in self.repo.list_tickets()]
 
