@@ -230,6 +230,38 @@ func (c *Client) String() string {
 	return fmt.Sprintf("OneMind(hub=%s, principal=%s)", c.base, p)
 }
 
+// Raw sends one request and returns the open response, for endpoints that are not JSON (log text,
+// server-sent events, the MCP bridge). It applies the same token, User-Agent, plain-http warning
+// and TLS roots as Do, never follows a redirect (the token stays on this gateway), and does not
+// retry. The caller closes the body and bounds the call with ctx.
+func (c *Client) Raw(ctx context.Context, method, path string, headers map[string]string, body []byte) (*http.Response, error) {
+	c.checkTransport()
+	var rd io.Reader
+	if body != nil {
+		rd = bytes.NewReader(body)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, c.base.String()+path, rd)
+	if err != nil {
+		return nil, err
+	}
+	token, err := c.tokens.Token(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	req.Header.Set("User-Agent", c.userAgent)
+	for k, v := range headers {
+		req.Header.Set(k, v)
+	}
+	resp, err := withoutRedirects(c.http).Do(req)
+	if err != nil {
+		return nil, &Error{Code: "network", Message: redact(err.Error(), token), cause: ErrNetwork}
+	}
+	return resp, nil
+}
+
 func (c *Client) checkTransport() {
 	if c.base.Scheme != "http" {
 		return

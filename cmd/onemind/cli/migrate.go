@@ -11,7 +11,6 @@ package cli
 
 import (
 	"bufio"
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -26,6 +25,8 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
+
+	onemind "github.com/onemindos/onemindos/sdk/go"
 )
 
 func migrateCommands(a *App) []*cobra.Command {
@@ -110,12 +111,12 @@ type gatewayError struct {
 }
 
 // hub resolves the box and token with the usual precedence (flag, environment, context).
-func (a *App) migHub() (base, token string, err error) {
+func (a *App) migHub() (*onemind.Client, error) {
 	t, err := a.resolve()
 	if err != nil {
-		return "", "", err
+		return nil, err
 	}
-	return strings.TrimRight(t.hub, "/"), t.token, nil
+	return a.clientFor(t, onemind.WithTimeout(2*time.Minute))
 }
 
 var planIDRe = regexp.MustCompile(`^mig_[0-9A-Z]{26}$`)
@@ -157,46 +158,18 @@ func readKubeconfig(path string) (string, error) {
 	return string(data), nil
 }
 
-// send makes one JSON request to the gateway and returns the body for a 2xx.
-func send(method, url, token string, body any) ([]byte, int, error) {
-	var rd io.Reader
-	if body != nil {
-		b, err := json.Marshal(body)
-		if err != nil {
-			return nil, 0, err
+// send makes one JSON request through the checked gateway client and returns the body for a 2xx.
+func send(c *onemind.Client, method, path string, body any) ([]byte, int, error) {
+	var raw json.RawMessage
+	if err := c.Do(context.Background(), method, path, body, &raw); err != nil {
+		var e *onemind.Error
+		if errors.As(err, &e) {
+			// Keep the command's long-standing plain error (exit 1) and message.
+			return nil, e.Status, errors.New(e.Error())
 		}
-		rd = bytes.NewReader(b)
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
-	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, method, url, rd)
-	if err != nil {
 		return nil, 0, err
 	}
-	req.Header.Set("Accept", "application/json")
-	if body != nil {
-		req.Header.Set("Content-Type", "application/json")
-	}
-	if token != "" {
-		req.Header.Set("Authorization", "Bearer "+token)
-	}
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		return nil, 0, err
-	}
-	defer resp.Body.Close()
-	out, err := io.ReadAll(io.LimitReader(resp.Body, 16<<20))
-	if err != nil {
-		return nil, resp.StatusCode, err
-	}
-	if resp.StatusCode < 200 || resp.StatusCode > 299 {
-		var ge gatewayError
-		if json.Unmarshal(out, &ge) == nil && ge.Error != "" {
-			return nil, resp.StatusCode, fmt.Errorf("HTTP %d %s: %s", resp.StatusCode, ge.Error, ge.Message)
-		}
-		return nil, resp.StatusCode, fmt.Errorf("%s: HTTP %d", url, resp.StatusCode)
-	}
-	return out, resp.StatusCode, nil
+	return raw, http.StatusOK, nil
 }
 
 func printRaw(out io.Writer, body []byte) error {
@@ -336,7 +309,7 @@ type planView struct {
 }
 
 func migratePlan(a *App, kc, ns, ctxName, app, name string) error {
-	base, token, err := a.migHub()
+	c, err := a.migHub()
 	if err != nil {
 		return err
 	}
@@ -353,7 +326,7 @@ func migratePlan(a *App, kc, ns, ctxName, app, name string) error {
 			body[k] = v
 		}
 	}
-	raw, _, err := send(http.MethodPost, base+"/v1/migrate/plans", token, body)
+	raw, _, err := send(c, http.MethodPost, "/v1/migrate/plans", body)
 	if err != nil {
 		return err
 	}
@@ -431,11 +404,11 @@ func nextHint(p planView) string {
 }
 
 func migrateList(a *App) error {
-	base, token, err := a.migHub()
+	c, err := a.migHub()
 	if err != nil {
 		return err
 	}
-	raw, _, err := send(http.MethodGet, base+"/v1/migrate/plans", token, nil)
+	raw, _, err := send(c, http.MethodGet, "/v1/migrate/plans", nil)
 	if err != nil {
 		return err
 	}
@@ -459,11 +432,11 @@ func migrateShow(a *App, planArg string) error {
 	if err != nil {
 		return err
 	}
-	base, token, err := a.migHub()
+	c, err := a.migHub()
 	if err != nil {
 		return err
 	}
-	raw, _, err := send(http.MethodGet, base+"/v1/migrate/plans/"+id, token, nil)
+	raw, _, err := send(c, http.MethodGet, "/v1/migrate/plans/"+id, nil)
 	if err != nil {
 		return err
 	}
@@ -505,7 +478,7 @@ func migrateStep(a *App, step, planArg string, o stepOpts) error {
 	if err != nil {
 		return err
 	}
-	base, token, err := a.migHub()
+	c, err := a.migHub()
 	if err != nil {
 		return err
 	}
@@ -532,7 +505,7 @@ func migrateStep(a *App, step, planArg string, o stepOpts) error {
 	if step == "cutover" {
 		body["stop_old"] = o.stopOld
 	}
-	raw, _, err := send(http.MethodPost, base+"/v1/migrate/plans/"+id+"/"+step, token, body)
+	raw, _, err := send(c, http.MethodPost, "/v1/migrate/plans/"+id+"/"+step, body)
 	if err != nil {
 		return err
 	}
@@ -550,14 +523,14 @@ func migrateStep(a *App, step, planArg string, o stepOpts) error {
 	if !o.wait {
 		return nil
 	}
-	return waitAction(out, base, token, act.ID, o.waitTimeout, a.G.JSON)
+	return waitAction(out, c, act.ID, o.waitTimeout, a.G.JSON)
 }
 
-func waitAction(out io.Writer, base, token, id string, timeout time.Duration, asJSON bool) error {
+func waitAction(out io.Writer, c *onemind.Client, id string, timeout time.Duration, asJSON bool) error {
 	deadline := time.Now().Add(timeout)
 	last := ""
 	for {
-		raw, _, err := send(http.MethodGet, base+"/v1/actions/"+id, token, nil)
+		raw, _, err := send(c, http.MethodGet, "/v1/actions/"+id, nil)
 		if err != nil {
 			return err
 		}
