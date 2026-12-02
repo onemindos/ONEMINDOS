@@ -55,9 +55,20 @@ func TestEnsureKeyIsMadeOnceAndPrivate(t *testing.T) {
 	if st.Mode().Perm() != 0o640 {
 		t.Fatalf("key file mode %v, want 0640 (root:systemd-network reads it)", st.Mode().Perm())
 	}
+	if dst, _ := os.Stat(filepath.Dir(path)); dst.Mode().Perm() != 0o750 {
+		t.Fatalf("key folder mode %v, want 0750 (networkd, running as systemd-network, must reach the key)", dst.Mode().Perm())
+	}
+	os.Chmod(path, 0o644)
+	os.Chmod(filepath.Dir(path), 0o700)
 	again, _ := EnsureKey(path)
 	if again != pub {
 		t.Fatal("a second call must keep the key, not make a new one")
+	}
+	if st, _ := os.Stat(path); st.Mode().Perm() != 0o640 {
+		t.Fatalf("a world-readable key file must be narrowed to 0640, got %v", st.Mode().Perm())
+	}
+	if dst, _ := os.Stat(filepath.Dir(path)); dst.Mode().Perm() != 0o750 {
+		t.Fatalf("a relay folder made 0700 by relay init must open to 0750 for networkd, got %v", dst.Mode().Perm())
 	}
 	raw, _ := os.ReadFile(path)
 	if strings.Contains(hubSide(t, path).NetDev(), strings.TrimSpace(string(raw))) {

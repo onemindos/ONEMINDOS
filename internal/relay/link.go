@@ -152,8 +152,14 @@ func RemoveRendered(dir string) bool {
 	return gone
 }
 
-// EnsureKey creates the private key file once (0640 root:systemd-network) and returns the public key.
+// EnsureKey creates the private key file once and returns the public key. systemd-networkd runs as the
+// systemd-network user and reads the file itself, so the file is 0640 and its folder 0750, both group
+// systemd-network (owner root): readable by networkd, by nobody else. A wider mode found on disk is narrowed.
 func EnsureKey(path string) (string, error) {
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o750); err != nil {
+		return "", err
+	}
 	raw, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
 		k, gerr := ecdh.X25519().GenerateKey(rand.Reader)
@@ -161,17 +167,20 @@ func EnsureKey(path string) (string, error) {
 			return "", gerr
 		}
 		raw = []byte(base64.StdEncoding.EncodeToString(k.Bytes()) + "\n")
-		if err = os.MkdirAll(filepath.Dir(path), 0o700); err == nil {
-			err = writeAtomic(path, raw, 0o640)
-		}
+		err = writeAtomic(path, raw, 0o640)
 	}
 	if err != nil {
 		return "", err
 	}
-	if g, gerr := user.LookupGroup("systemd-network"); gerr == nil && os.Geteuid() == 0 {
-		gid, _ := strconv.Atoi(g.Gid)
-		if err := os.Chown(path, 0, gid); err != nil {
+	for p, mode := range map[string]os.FileMode{dir: 0o750, path: 0o640} {
+		if err := os.Chmod(p, mode); err != nil {
 			return "", err
+		}
+		if g, gerr := user.LookupGroup("systemd-network"); gerr == nil && os.Geteuid() == 0 {
+			gid, _ := strconv.Atoi(g.Gid)
+			if err := os.Chown(p, 0, gid); err != nil {
+				return "", err
+			}
 		}
 	}
 	return PublicKey(strings.TrimSpace(string(raw)))
