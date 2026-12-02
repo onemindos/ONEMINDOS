@@ -1,5 +1,5 @@
 ---
-pr: pending
+pr: 1556
 branch: codex/p3-brief-moments
 ---
 The phone gets "Your brief": the rule-made brief from the box as short cards, each with its state in words, its age and a link to the phone screen that shows the same thing (links the phone has no screen for stay plain text). When the box has no on-box model it says the brief is the plain facts; when it has one, "Word it with Legacy" asks only on a tap. Under it, the OneMind rail shows at most five moments chosen by the box and its mode, says what the mode is holding back, and opens things only: holding a card (or the screen-reader actions) explains why it is there and hides it, mutes its kind or mutes its app for this person. A local morning and evening brief notification (7:30 and 18:30) is on by default with one switch off; it needs no server, never asks for permission by itself, and the lock screen shows only that the brief is ready. The Ask tab and the notification open it until the OneMind sheet (G1l, after #1531) hosts the same components (tasks X2 and X3a client side, P3 in ONEMIND-EXPERIENCE).
