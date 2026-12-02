@@ -1,5 +1,5 @@
 ---
-pr: pending
+pr: 1486
 branch: codex/m2-1-box-scan-at-install
 status_rows:
   - CORE-DEPLOY-2 | in-progress | Market 2.0 task 1, catalogue apps scanned on the box at install time
