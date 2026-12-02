@@ -15,6 +15,8 @@ from __future__ import annotations
 import re
 from collections.abc import Iterable
 
+from ..auth import MCP_SCOPES
+
 ALL = "*"  # the owner role: every scope, including those of routes added later
 
 BASE_SCOPES = frozenset({
@@ -173,9 +175,9 @@ _R("POST", r"/v1/actions/[^/]+/(approve|deny|approve-options)", ("actions:approv
 _R("POST", r"/v1/plans", ("actions:request",))  # a plan preview files nothing (contract §12.4)
 # An app's generated login: owner only (PD-07). The handler also checks, this keeps scoped tokens out.
 _R("GET,HEAD", r"/v1/apps/[^/]+/credentials", ("actions:approve",))
-# An identity-issued Work reader reaches only Work tools and instance discovery through /mcp.
-# The MCP door passes that explicit scope ceiling to the catalogue before dispatch.
-_R("POST", r"/mcp", ("actions:request", "work:read"))
+# Read-only agents also enter MCP. The catalogue still checks the exact tool scope on every call.
+_MCP_READ_SCOPES = tuple(scope for scope in MCP_SCOPES if ":read" in scope)
+_R("POST", r"/mcp", ("actions:request", *_MCP_READ_SCOPES))
 _R("GET,DELETE", r"/mcp", ("actions:request",))
 # D-028: the verification table is the owner's; changes are verification.requirement.set actions.
 _R("GET,HEAD", r"/v1/verification-requirements", ("actions:approve",))
