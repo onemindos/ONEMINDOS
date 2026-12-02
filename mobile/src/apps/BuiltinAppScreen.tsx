@@ -19,6 +19,9 @@ import { Records } from './records/RecordsApp';
 import { CamerasApp } from './cameras/CamerasApp';
 import { ProjectsApp } from './projects/ProjectsApp';
 import { VaultApp } from './vault/VaultApp';
+import { TakApp } from './tak/TakApp';
+import { FabricApp } from './fabric/FabricApp';
+import { StudioApp } from './studio/StudioApp';
 
 /** The list reads the phone's local copy when there is one (works offline); a single record and the fallback read the box. */
 function RecordsOrLocal({ appId, recordId }: { appId: string; recordId?: string }) {
@@ -44,6 +47,9 @@ export function BuiltinAppScreen() {
         : app?.state === 'existing' && id === 'cameras' ? <CamerasApp />
         : app?.state === 'existing' && id === 'projects' ? <ProjectsApp />
         : app?.state === 'existing' && id === 'vault' ? <VaultApp />
+        : app?.state === 'existing' && id === 'tak' ? <TakApp />
+        : app?.state === 'existing' && id === 'fabric' ? <FabricApp />
+        : app?.state === 'existing' && id === 'studio' ? <StudioApp />
         : app?.state === 'existing' && id === 'weather' ? <WeatherApp />
         : app?.state === 'existing' && id === 'market' ? <MarketApps />
         : app?.state === 'existing' && id === 'messages' ? <Messages />
