@@ -8,8 +8,9 @@ A self-hostable bookmark-everything app (links, notes and images) with AI-based 
 | | |
 |---|---|
 | Version | 0.35.0 (upstream release `v0.35.0`, published 2026-11-15) |
-| Licence | `AGPL-3.0`, Market class **L2** (licence gate, scan of 2026-11-21) |
+| Licence | `AGPL-3.0`, Market class **L2** (licence gate, scan of 2026-12-02) |
 | Tier | `blocked` (set by CI: sdk/tools/app-gate) |
+| Quality | `none` (computed by the gate from its evidence, never set by hand) |
 | Category | notes |
 | GitHub | <https://github.com/karakeep-app/karakeep> |
 | Website | <https://karakeep.com> |
@@ -88,11 +89,11 @@ To unblock: move the pins to upstream releases that fix these findings (tags tha
 
 ## Latest security scan
 
-Scanned 2026-11-21T14:20:13Z by `sdk/tools/app-gate`: **fail**. Licence `AGPL-3.0` class L2; smoke test pass.
+Scanned 2026-12-02T10:41:36Z by `sdk/tools/app-gate`: **fail**. Licence `AGPL-3.0` class L2; smoke test pass.
 
 | Image | Archs | CRITICAL (with fix) | HIGH | ClamAV | Secrets | cosign |
 |---|---|---|---|---|---|---|
-| `ghcr.io/karakeep-app/karakeep:0.34.1@sha256:69ae5315c618b7c14c1af3e34c6e211acdb231793af424ecd1cab0b70691d987` | amd64, arm64 | 11 (4) | 501 | 0 infected (daily-28190) | 0 | unsigned |
-| `docker.io/getmeili/meilisearch:v1.41.0@sha256:860fa4baed04ae1c235de870edab0c8006227546dea1bbb6411fbfc5e27cf1db` | amd64, arm64 | 2 (2) | 30 | 0 infected (daily-28190) | 0 | failed |
+| `ghcr.io/karakeep-app/karakeep:0.35.0@sha256:6f7d32ef296ddf1fc7c67ff56b8a201b7006a6a47b92b202afee1338841b353d` | amd64, arm64 | 20 (4) | 580 | 0 infected (daily-28199) | 0 | unsigned |
+| `docker.io/getmeili/meilisearch:v1.41.0@sha256:860fa4baed04ae1c235de870edab0c8006227546dea1bbb6411fbfc5e27cf1db` | amd64, arm64 | 2 (2) | 37 | 0 infected (daily-28199) | 0 | failed |
 
 Trivy 0.76.2. A CRITICAL with a fix available fails the gate; other findings are recorded.

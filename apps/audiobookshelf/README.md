@@ -8,7 +8,7 @@ Self-hosted audiobook and podcast server
 | | |
 |---|---|
 | Version | 2.38.0 (upstream release `v2.38.0`, published 2026-11-17) |
-| Licence | `GPL-3.0`, Market class **L2** (licence gate, scan of 2026-11-23) |
+| Licence | `GPL-3.0`, Market class **L2** (licence gate, scan of 2026-12-02) |
 | Tier | `blocked` (set by CI: sdk/tools/app-gate) |
 | Quality | `none` (computed by the gate from its evidence, never set by hand) |
 | Category | media |
@@ -79,10 +79,10 @@ To unblock: move the pins to upstream releases that fix these findings (tags tha
 
 ## Latest security scan
 
-Scanned 2026-11-23T09:44:05Z by `sdk/tools/app-gate`: **fail**. Licence `GPL-3.0` class L2; smoke test pass.
+Scanned 2026-12-02T08:57:50Z by `sdk/tools/app-gate`: **fail**. Licence `GPL-3.0` class L2; smoke test pass.
 
 | Image | Archs | CRITICAL (with fix) | HIGH | ClamAV | Secrets | cosign |
 |---|---|---|---|---|---|---|
-| `ghcr.io/advplyr/audiobookshelf:2.38.0@sha256:60064c23f32fd9099fd39e82c5132c51701d1221135bbca04cd099b589e1edc3` | amd64, arm64 | 4 (4) | 54 | 0 infected (daily-28192) | 0 | unsigned |
+| `ghcr.io/advplyr/audiobookshelf:2.38.0@sha256:60064c23f32fd9099fd39e82c5132c51701d1221135bbca04cd099b589e1edc3` | amd64, arm64 | 4 (4) | 94 | 0 infected (daily-28199) | 0 | unsigned |
 
 Trivy 0.76.2. A CRITICAL with a fix available fails the gate; other findings are recorded.

@@ -8,8 +8,9 @@ Team Awareness Kit server: shares map positions, chat, missions and files betwee
 | | |
 |---|---|
 | Version | 5.7-RELEASE-14 (upstream release `5.7-RELEASE-14`, published 2026-04-03) |
-| Licence | `GPL-3.0`, Market class L2 by SPDX id; not yet confirmed by the licence gate |
+| Licence | `GPL-3.0`, Market class **L2** (licence gate, scan of 2026-12-02) |
 | Tier | `blocked` (set by CI: sdk/tools/app-gate) |
+| Quality | `none` (computed by the gate from its evidence, never set by hand) |
 | Category | field |
 | GitHub | <https://github.com/TAK-Product-Center/Server> |
 | Website | <https://tak.gov> |
@@ -106,4 +107,10 @@ TAK clients prove who they are with client certificates signed by the server's o
 
 ## Latest security scan
 
-No scan yet. `sdk/tools/app-gate` writes `scan.json` (contract §9.4, §11.1).
+Scanned 2026-12-02T11:27:21Z by `sdk/tools/app-gate`: **fail**. Licence `GPL-3.0` class L2; smoke test fail.
+
+| Image | Archs | CRITICAL (with fix) | HIGH | ClamAV | Secrets | cosign |
+|---|---|---|---|---|---|---|
+| `docker.io/postgis/postgis:15-3.7@sha256:e92057473639cafa4186f1a498989e5267a1455fa33a9ca8e8af7afce88c89d3` | amd64 | 2 (1) | 119 | 0 infected (daily-28199) | 0 | unsigned |
+
+Trivy 0.76.2. A CRITICAL with a fix available fails the gate; other findings are recorded.

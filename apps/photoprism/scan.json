@@ -1,5 +1,5 @@
 {
-  "scanned_at": "2026-11-21T15:40:53Z",
+  "scanned_at": "2026-12-02T11:19:25Z",
   "result": "fail",
   "images": [
     {
@@ -11,18 +11,18 @@
       "trivy": {
         "version": "0.76.2",
         "critical_fixable": 5,
-        "critical": 8,
-        "high": 132
+        "critical": 18,
+        "high": 245
       },
       "clamav": {
-        "signatures": "daily-28190",
+        "signatures": "daily-28199",
         "infected": 0
       },
       "secrets": 0,
       "cosign": "unsigned"
     },
     {
-      "ref": "docker.io/library/mariadb:12.3.3@sha256:4ebbcf100a3ba320766dfa0e1af008df12261301db6ef72798c7650f70794aed",
+      "ref": "docker.io/library/mariadb:12.3.3@sha256:4aaf88b3106382c8c18e49f0cec60267be618fc22f858c4503afb2a2555afed3",
       "archs": [
         "amd64",
         "arm64"
@@ -31,10 +31,10 @@
         "version": "0.76.2",
         "critical_fixable": 1,
         "critical": 1,
-        "high": 26
+        "high": 25
       },
       "clamav": {
-        "signatures": "daily-28190",
+        "signatures": "daily-28199",
         "infected": 0
       },
       "secrets": 0,
@@ -45,5 +45,29 @@
     "spdx": "AGPL-3.0",
     "class": "L2"
   },
-  "smoke": "pass"
+  "smoke": "pass",
+  "quality": {
+    "tier": "none",
+    "evidence": {
+      "bronze": {
+        "gate_pass": false,
+        "licence_green": true,
+        "images_clean": false,
+        "upstream_alive": true,
+        "nothing_unverified": true
+      },
+      "silver": {
+        "smoke_pass": true,
+        "non_root": true,
+        "support_links": true,
+        "security_updates": false
+      },
+      "gold": {
+        "images_signed": false,
+        "no_critical": false,
+        "patch_automerge": false,
+        "backup_declared": false
+      }
+    }
+  }
 }

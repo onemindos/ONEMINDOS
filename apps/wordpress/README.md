@@ -8,8 +8,9 @@ Website and blog publishing software.
 | | |
 |---|---|
 | Version | 7.1.5 (upstream release `7.1.5`, published 2026-11-18) |
-| Licence | `GPL-2.0-or-later`, Market class **L2** (licence gate, scan of 2026-11-21) |
+| Licence | `GPL-2.0-or-later`, Market class **L2** (licence gate, scan of 2026-12-02) |
 | Tier | `blocked` (set by CI: sdk/tools/app-gate) |
+| Quality | `none` (computed by the gate from its evidence, never set by hand) |
 | Category | productivity |
 | GitHub | <https://github.com/WordPress/WordPress> |
 | Website | <https://wordpress.org> |
@@ -97,11 +98,11 @@ To unblock: move the pins to upstream releases that fix these findings (tags tha
 
 ## Latest security scan
 
-Scanned 2026-11-21T16:08:35Z by `sdk/tools/app-gate`: **fail**. Licence `GPL-2.0-or-later` class L2; smoke test pass.
+Scanned 2026-12-02T11:45:06Z by `sdk/tools/app-gate`: **fail**. Licence `GPL-2.0-or-later` class L2; smoke test pass.
 
 | Image | Archs | CRITICAL (with fix) | HIGH | ClamAV | Secrets | cosign |
 |---|---|---|---|---|---|---|
-| `docker.io/library/wordpress:7.1.4-php8.4-apache@sha256:63dbbdf2c9ea29a2e4f417c0d4e7c4b821725d115127f70838dbbc5051ee4db0` | amd64, arm64 | 6 (5) | 207 | 0 infected (daily-28190) | 0 | unsigned |
-| `docker.io/library/mariadb:11.8.9-noble@sha256:d36f18d65a0459510b8b0f643b226a6d299e3206486e2b64ff20754a6d291707` | amd64, arm64 | 1 (1) | 26 | 0 infected (daily-28190) | 0 | unsigned |
+| `docker.io/library/wordpress:7.1.5-php8.4-apache@sha256:98a3fba3639b89fe1ade0cf6d37e61bc8934de872cf26d9dc5286962b554e3d1` | amd64, arm64 | 3 (0) | 147 | 0 infected (daily-28199) | 0 | unsigned |
+| `docker.io/library/mariadb:11.8.9-noble@sha256:e1d5495f445654134f226f55a41ce0da227116f6f27f283101f405c794d841fc` | amd64, arm64 | 1 (1) | 25 | 0 infected (daily-28199) | 0 | unsigned |
 
 Trivy 0.76.2. A CRITICAL with a fix available fails the gate; other findings are recorded.

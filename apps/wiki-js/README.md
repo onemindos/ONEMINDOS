@@ -8,8 +8,9 @@ Wiki.js is a modern, powerful wiki engine: Markdown and visual editing, a page t
 | | |
 |---|---|
 | Version | 3.6.1 (upstream release `3.6.1`, published 2026-11-23) |
-| Licence | `AGPL-3.0`, Market class **L2** (licence gate, scan of 2026-11-21) |
+| Licence | `AGPL-3.0`, Market class **L2** (licence gate, scan of 2026-12-02) |
 | Tier | `blocked` (set by CI: sdk/tools/app-gate) |
+| Quality | `none` (computed by the gate from its evidence, never set by hand) |
 | Category | notes |
 | GitHub | <https://github.com/requarks/wiki> |
 | Website | <https://js.wiki> |
@@ -82,11 +83,11 @@ The CI app gate (`sdk/tools/app-gate`, contract §9.4) computed tier **blocked**
 
 ## Latest security scan
 
-Scanned 2026-11-21T16:23:18Z by `sdk/tools/app-gate`: **fail**. Licence `AGPL-3.0` class L2; smoke test pass.
+Scanned 2026-12-02T12:01:15Z by `sdk/tools/app-gate`: **fail**. Licence `AGPL-3.0` class L2; smoke test pass.
 
 | Image | Archs | CRITICAL (with fix) | HIGH | ClamAV | Secrets | cosign |
 |---|---|---|---|---|---|---|
-| `docker.io/library/postgres:18.6-alpine@sha256:9ba53c7d41ea093baf5c1ba635ba5434c4f979880527d49bb7d9237d3193085b` | amd64, arm64 | 1 (1) | 46 | 0 infected (daily-28190) | 0 | unsigned |
-| `ghcr.io/requarks/wiki:3.3.1@sha256:2bdfa19d02d3f0ce18020648cc38ca138c5467fe1cfc4765d4b5f2a59c8efcad` | amd64, arm64 | 16 (13) | 563 | 0 infected (daily-28190) | 0 | unsigned |
+| `docker.io/library/postgres:18.7-alpine@sha256:0115267ab5a509022df9319c77be365cef335adb71556c75f60f5360ee247e71` | amd64, arm64 | 1 (1) | 39 | 0 infected (daily-28199) | 0 | unsigned |
+| `ghcr.io/requarks/wiki:3.6.1@sha256:bd4819960f2f9d35ef016653b97abf5fc0cd93a941d3baf34d2e79e4c9059169` | amd64, arm64 | 18 (13) | 644 | 0 infected (daily-28199) | 0 | unsigned |
 
 Trivy 0.76.2. A CRITICAL with a fix available fails the gate; other findings are recorded.

@@ -1,9 +1,9 @@
 {
-  "scanned_at": "2026-11-21T14:17:16Z",
+  "scanned_at": "2026-12-02T10:44:20Z",
   "result": "fail",
   "images": [
     {
-      "ref": "docker.io/gotson/komga:1.30.1@sha256:d43bb3b57aeeafd274ea805214f5da71ff9306accf012fb14cc13dedc3307212",
+      "ref": "docker.io/gotson/komga:1.30.2@sha256:e4198a0d529d2be70bee5012484538154897c2d3071043b133bdaeacb806444e",
       "archs": [
         "amd64",
         "arm64"
@@ -11,11 +11,11 @@
       "trivy": {
         "version": "0.76.2",
         "critical_fixable": 10,
-        "critical": 13,
-        "high": 66
+        "critical": 23,
+        "high": 151
       },
       "clamav": {
-        "signatures": "daily-28190",
+        "signatures": "daily-28199",
         "infected": 0
       },
       "secrets": 0,
@@ -26,5 +26,29 @@
     "spdx": "MIT",
     "class": "L1"
   },
-  "smoke": "pass"
+  "smoke": "pass",
+  "quality": {
+    "tier": "none",
+    "evidence": {
+      "bronze": {
+        "gate_pass": false,
+        "licence_green": true,
+        "images_clean": false,
+        "upstream_alive": true,
+        "nothing_unverified": true
+      },
+      "silver": {
+        "smoke_pass": true,
+        "non_root": true,
+        "support_links": true,
+        "security_updates": false
+      },
+      "gold": {
+        "images_signed": false,
+        "no_critical": false,
+        "patch_automerge": false,
+        "backup_declared": false
+      }
+    }
+  }
 }

@@ -8,8 +8,9 @@ Chat with your documents using a local or hosted language model, with agents and
 | | |
 |---|---|
 | Version | 1.20.0 (upstream release `v1.20.0`, published 2026-11-17) |
-| Licence | `MIT`, Market class **L1** (licence gate, scan of 2026-11-21) |
+| Licence | `MIT`, Market class **L1** (licence gate, scan of 2026-12-02) |
 | Tier | `blocked` (set by CI: sdk/tools/app-gate) |
+| Quality | `none` (computed by the gate from its evidence, never set by hand) |
 | Category | ai |
 | GitHub | <https://github.com/Mintplex-Labs/anything-llm> |
 | Website | <https://anythingllm.com> |
@@ -96,10 +97,10 @@ To unblock: move the pins to upstream releases that fix these findings (tags tha
 
 ## Latest security scan
 
-Scanned 2026-11-21T13:49:42Z by `sdk/tools/app-gate`: **fail**. Licence `MIT` class L1; smoke test pass.
+Scanned 2026-12-02T09:21:28Z by `sdk/tools/app-gate`: **fail**. Licence `MIT` class L1; smoke test pass.
 
 | Image | Archs | CRITICAL (with fix) | HIGH | ClamAV | Secrets | cosign |
 |---|---|---|---|---|---|---|
-| `docker.io/mintplexlabs/anythingllm:1.19.0@sha256:daf5a6ae9d363ed578e7d41e2d0668c7eaa604bd90b0ff27435f893b0906833e` | amd64, arm64 | 52 (46) | 954 | 0 infected (daily-28190) | 1 | unsigned |
+| `docker.io/mintplexlabs/anythingllm:1.20.0@sha256:3e2b7bc8eb0f73a130fc575f1372bd4e7189e399a63c037497fc183c141fc0ae` | amd64, arm64 | 28 (12) | 526 | 0 infected (daily-28199) | 1 | unsigned |
 
 Trivy 0.76.2. A CRITICAL with a fix available fails the gate; other findings are recorded.

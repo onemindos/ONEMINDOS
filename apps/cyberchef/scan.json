@@ -1,21 +1,21 @@
 {
-  "scanned_at": "2026-11-25T05:02:14Z",
-  "result": "fail",
+  "scanned_at": "2026-12-02T09:41:32Z",
+  "result": "pass",
   "images": [
     {
-      "ref": "ghcr.io/gchq/cyberchef:11.5.0@sha256:f04a39926344faf8e4cbbc8c92fb125d2b466f9be62db09aff23c7c406101a51",
+      "ref": "ghcr.io/gchq/cyberchef:11.6.0@sha256:847b3a20804815014babe9cfa628a1fd1980d92f98240f48cfc6c8e2f5ff7a14",
       "archs": [
         "amd64",
         "arm64"
       ],
       "trivy": {
         "version": "0.76.2",
-        "critical_fixable": 6,
-        "critical": 6,
-        "high": 29
+        "critical_fixable": 0,
+        "critical": 0,
+        "high": 14
       },
       "clamav": {
-        "signatures": "daily-28193",
+        "signatures": "daily-28199",
         "infected": 0
       },
       "secrets": 0,
@@ -26,26 +26,26 @@
     "spdx": "Apache-2.0",
     "class": "L1"
   },
-  "smoke": "skipped",
+  "smoke": "pass",
   "quality": {
-    "tier": "none",
+    "tier": "bronze",
     "evidence": {
       "bronze": {
-        "gate_pass": false,
+        "gate_pass": true,
         "licence_green": true,
-        "images_clean": false,
+        "images_clean": true,
         "upstream_alive": true,
         "nothing_unverified": true
       },
       "silver": {
-        "smoke_pass": false,
+        "smoke_pass": true,
         "non_root": true,
         "support_links": true,
         "security_updates": false
       },
       "gold": {
         "images_signed": false,
-        "no_critical": false,
+        "no_critical": true,
         "patch_automerge": false,
         "backup_declared": false
       }

@@ -1,5 +1,5 @@
 {
-  "scanned_at": "2026-11-21T14:08:08Z",
+  "scanned_at": "2026-12-02T10:34:53Z",
   "result": "fail",
   "images": [
     {
@@ -12,10 +12,10 @@
         "version": "0.76.2",
         "critical_fixable": 20,
         "critical": 23,
-        "high": 232
+        "high": 234
       },
       "clamav": {
-        "signatures": "daily-28190",
+        "signatures": "daily-28199",
         "infected": 0
       },
       "secrets": 0,
@@ -31,17 +31,17 @@
         "version": "0.76.2",
         "critical_fixable": 0,
         "critical": 0,
-        "high": 51
+        "high": 54
       },
       "clamav": {
-        "signatures": "daily-28190",
+        "signatures": "daily-28199",
         "infected": 0
       },
       "secrets": 0,
       "cosign": "unsigned"
     },
     {
-      "ref": "ghcr.io/immich-app/immich-server:v3.4.1@sha256:7c489add298fc2f92cda4c777de6462aa206877e04087b815f62c7664af0b53b",
+      "ref": "ghcr.io/immich-app/immich-server:v3.4.2@sha256:fc880c1bf665b4aab1e74c15e56ab871225989cd546536e6b77e771869af06bd",
       "archs": [
         "amd64",
         "arm64"
@@ -50,10 +50,10 @@
         "version": "0.76.2",
         "critical_fixable": 2,
         "critical": 3,
-        "high": 213
+        "high": 234
       },
       "clamav": {
-        "signatures": "daily-28190",
+        "signatures": "daily-28199",
         "infected": 0
       },
       "secrets": 0,
@@ -64,5 +64,29 @@
     "spdx": "AGPL-3.0",
     "class": "L2"
   },
-  "smoke": "pass"
+  "smoke": "pass",
+  "quality": {
+    "tier": "none",
+    "evidence": {
+      "bronze": {
+        "gate_pass": false,
+        "licence_green": true,
+        "images_clean": false,
+        "upstream_alive": true,
+        "nothing_unverified": true
+      },
+      "silver": {
+        "smoke_pass": true,
+        "non_root": true,
+        "support_links": true,
+        "security_updates": false
+      },
+      "gold": {
+        "images_signed": false,
+        "no_critical": false,
+        "patch_automerge": false,
+        "backup_declared": false
+      }
+    }
+  }
 }

@@ -23,7 +23,7 @@ metadata:
     website: "https://actualbudget.org"
     support: "https://github.com/actualbudget/actual/issues"
   upstream: {release: "v26.11.0", released_at: "2026-11-02T01:54:02Z", archived: false}
-  tier: verified   # set by CI (sdk/tools/app-gate --tier write), not by hand
+  tier: blocked   # set by CI (sdk/tools/app-gate --tier write), not by hand
 spec:
   archs: [amd64, arm64]
   requires: {gpu: false, minMemoryMb: 512}   # the container's memory limit; upstream publishes no sizing

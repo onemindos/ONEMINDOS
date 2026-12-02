@@ -8,8 +8,8 @@ File server in one program: browse, upload, download and share files from a brow
 | | |
 |---|---|
 | Version | 1.20.27 (upstream release `v1.20.27`, published 2026-11-22) |
-| Licence | `MIT`, Market class **L1** (licence gate, scan of 2026-11-23) |
-| Tier | `community` (set by CI: sdk/tools/app-gate) |
+| Licence | `MIT`, Market class **L1** (licence gate, scan of 2026-12-02) |
+| Tier | `verified` (set by CI: sdk/tools/app-gate) |
 | Quality | `bronze` (computed by the gate from its evidence, never set by hand) |
 | Category | files |
 | GitHub | <https://github.com/9001/copyparty> |
@@ -89,10 +89,10 @@ Tier was **blocked** from 2026-11-12 (ci-apps run 43212771377, job `gate (copypa
 
 ## Latest security scan
 
-Scanned 2026-11-23T09:40:53Z by `sdk/tools/app-gate`: **pass**. Licence `MIT` class L1; smoke test pass.
+Scanned 2026-12-02T09:37:28Z by `sdk/tools/app-gate`: **pass**. Licence `MIT` class L1; smoke test pass.
 
 | Image | Archs | CRITICAL (with fix) | HIGH | ClamAV | Secrets | cosign |
 |---|---|---|---|---|---|---|
-| `docker.io/copyparty/ac:1.20.27@sha256:a49363016be176a6eaaa78c6bb6af04ca22a4dd43806da8f9421c9336b92c8f4` | amd64, arm64 | 0 (0) | 0 | 0 infected (daily-28192) | 0 | unsigned |
+| `docker.io/copyparty/ac:1.20.27@sha256:a49363016be176a6eaaa78c6bb6af04ca22a4dd43806da8f9421c9336b92c8f4` | amd64, arm64 | 0 (0) | 7 | 0 infected (daily-28199) | 0 | unsigned |
 
 Trivy 0.76.2. A CRITICAL with a fix available fails the gate; other findings are recorded.

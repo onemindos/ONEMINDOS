@@ -1,5 +1,5 @@
 {
-  "scanned_at": "2026-11-25T05:28:32Z",
+  "scanned_at": "2026-12-02T09:34:15Z",
   "result": "fail",
   "images": [
     {
@@ -10,12 +10,12 @@
       ],
       "trivy": {
         "version": "0.76.2",
-        "critical_fixable": 11,
-        "critical": 21,
-        "high": 618
+        "critical_fixable": 12,
+        "critical": 22,
+        "high": 708
       },
       "clamav": {
-        "signatures": "daily-28193",
+        "signatures": "daily-28199",
         "infected": 0
       },
       "secrets": 2,
@@ -26,7 +26,7 @@
     "spdx": "MIT",
     "class": "L1"
   },
-  "smoke": "skipped",
+  "smoke": "fail",
   "quality": {
     "tier": "none",
     "evidence": {

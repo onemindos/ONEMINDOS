@@ -8,8 +8,9 @@ Online office suite for documents, spreadsheets and presentations, opened from a
 | | |
 |---|---|
 | Version | 26.04.6.1.1 (upstream release `26.04.6.1.1`, published 2026-11-07) |
-| Licence | `MPL-2.0`, Market class L1 by SPDX id; not yet confirmed by the licence gate |
+| Licence | `MPL-2.0`, Market class **blocked** (licence gate, scan of 2026-12-02) |
 | Tier | `blocked` (set by CI: sdk/tools/app-gate) |
+| Quality | `none` (computed by the gate from its evidence, never set by hand) |
 | Category | productivity |
 | GitHub | <https://github.com/CollaboraOnline/online> |
 | Website | <https://www.collaboraonline.com/code/> |
@@ -78,4 +79,10 @@ The licence gate (`sdk/tools/app-gate` check 2, contract §9.4) accepts a licenc
 
 ## Latest security scan
 
-No scan yet. `sdk/tools/app-gate` writes `scan.json` (contract §9.4, §11.1).
+Scanned 2026-12-02T09:36:00Z by `sdk/tools/app-gate`: **fail**. Licence `MPL-2.0` class blocked; smoke test pass.
+
+| Image | Archs | CRITICAL (with fix) | HIGH | ClamAV | Secrets | cosign |
+|---|---|---|---|---|---|---|
+| `docker.io/collabora/code:26.04.6.1.1@sha256:95f29f1c0a1778999125f53f058d968fe0afb37c95e32ebfb9f3444140faebd2` | amd64, arm64 | 0 (0) | 0 | 0 infected (daily-28199) | 0 | failed |
+
+Trivy 0.76.2. A CRITICAL with a fix available fails the gate; other findings are recorded.

@@ -8,8 +8,9 @@ Eclipse Mosquitto - An open source MQTT broker
 | | |
 |---|---|
 | Version | 2.1.2 (upstream release `v2.1.2`, published 2026-02-09) |
-| Licence | `EPL-2.0 OR BSD-3-Clause`, Market class **L1** (licence gate, scan of 2026-11-21) |
+| Licence | `EPL-2.0 OR BSD-3-Clause`, Market class **L1** (licence gate, scan of 2026-12-02) |
 | Tier | `verified` (set by CI: sdk/tools/app-gate) |
+| Quality | `bronze` (computed by the gate from its evidence, never set by hand) |
 | Category | iot |
 | GitHub | <https://github.com/eclipse-mosquitto/mosquitto> |
 | Website | <https://mosquitto.org> |
@@ -136,10 +137,10 @@ The NATS password is a secret, not a setting (settings are written to the audit 
 
 ## Latest security scan
 
-Scanned 2026-11-21T15:02:40Z by `sdk/tools/app-gate`: **pass**. Licence `EPL-2.0 OR BSD-3-Clause` class L1; smoke test skipped.
+Scanned 2026-12-02T10:46:46Z by `sdk/tools/app-gate`: **pass**. Licence `EPL-2.0 OR BSD-3-Clause` class L1; smoke test skipped.
 
 | Image | Archs | CRITICAL (with fix) | HIGH | ClamAV | Secrets | cosign |
 |---|---|---|---|---|---|---|
-| `docker.io/library/eclipse-mosquitto:2.1.2-alpine@sha256:75d6662dee52c947dc9dd9c29f1d8d7ffef78ddaf38001caa09755681e8bbc98` | amd64, arm64 | 0 (0) | 0 | 0 infected (daily-28190) | 0 | unsigned |
+| `docker.io/library/eclipse-mosquitto:2.1.2-alpine@sha256:75d6662dee52c947dc9dd9c29f1d8d7ffef78ddaf38001caa09755681e8bbc98` | amd64, arm64 | 0 (0) | 7 | 0 infected (daily-28199) | 0 | unsigned |
 
 Trivy 0.76.2. A CRITICAL with a fix available fails the gate; other findings are recorded.

@@ -8,8 +8,9 @@ Personal finance manager: accounts, budgets, categories and reports.
 | | |
 |---|---|
 | Version | 6.7.12 (upstream release `v6.7.12`, published 2026-11-27) |
-| Licence | `AGPL-3.0`, Market class **L2** (licence gate, scan of 2026-11-21) |
+| Licence | `AGPL-3.0`, Market class **L2** (licence gate, scan of 2026-12-02) |
 | Tier | `blocked` (set by CI: sdk/tools/app-gate) |
+| Quality | `none` (computed by the gate from its evidence, never set by hand) |
 | Category | finance |
 | GitHub | <https://github.com/firefly-iii/firefly-iii> |
 | Website | <https://firefly-iii.org> |
@@ -99,11 +100,11 @@ To unblock: move the pins to upstream releases that fix these findings (tags tha
 
 ## Latest security scan
 
-Scanned 2026-11-21T13:50:39Z by `sdk/tools/app-gate`: **fail**. Licence `AGPL-3.0` class L2; smoke test pass.
+Scanned 2026-12-02T09:55:32Z by `sdk/tools/app-gate`: **fail**. Licence `AGPL-3.0` class L2; smoke test pass.
 
 | Image | Archs | CRITICAL (with fix) | HIGH | ClamAV | Secrets | cosign |
 |---|---|---|---|---|---|---|
-| `docker.io/fireflyiii/core:version-6.7.9@sha256:d51ab6a3a7b91a5c892441578e0da7f2935f84f36bd1151fc3833acc6e060871` | amd64, arm64 | 4 (3) | 286 | 0 infected (daily-28190) | 0 | unsigned |
-| `docker.io/library/postgres:18.6-trixie@sha256:e3d24f6906d0760bf4da0dae872415391ededefad23fd471c47dc53b0ddf3c42` | amd64, arm64 | 2 (1) | 149 | 0 infected (daily-28190) | 1 | unsigned |
+| `docker.io/fireflyiii/core:version-6.7.12@sha256:99319a6ce1370eba9e85f78e4d506e76267af0e7acc40fb4189b34d5fe83c874` | amd64, arm64 | 3 (0) | 228 | 0 infected (daily-28199) | 0 | unsigned |
+| `docker.io/library/postgres:18.7-trixie@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328` | amd64, arm64 | 2 (1) | 98 | 0 infected (daily-28199) | 1 | unsigned |
 
 Trivy 0.76.2. A CRITICAL with a fix available fails the gate; other findings are recorded.

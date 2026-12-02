@@ -8,8 +8,9 @@ A continuation of HomeBox the inventory and organization system built for the Ho
 | | |
 |---|---|
 | Version | 0.27.1 (upstream release `v0.27.1`, published 2026-10-23) |
-| Licence | `AGPL-3.0`, Market class **L2** (licence gate, scan of 2026-11-21) |
+| Licence | `AGPL-3.0`, Market class **L2** (licence gate, scan of 2026-12-02) |
 | Tier | `verified` (set by CI: sdk/tools/app-gate) |
+| Quality | `bronze` (computed by the gate from its evidence, never set by hand) |
 | Category | family |
 | GitHub | <https://github.com/sysadminsmedia/homebox> |
 | Website | <https://homebox.software> |
@@ -67,10 +68,10 @@ From the upstream documentation, https://homebox.software/en/quick-start/:
 
 ## Latest security scan
 
-Scanned 2026-11-21T13:53:01Z by `sdk/tools/app-gate`: **pass**. Licence `AGPL-3.0` class L2; smoke test pass.
+Scanned 2026-12-02T10:13:02Z by `sdk/tools/app-gate`: **pass**. Licence `AGPL-3.0` class L2; smoke test pass.
 
 | Image | Archs | CRITICAL (with fix) | HIGH | ClamAV | Secrets | cosign |
 |---|---|---|---|---|---|---|
-| `ghcr.io/sysadminsmedia/homebox:0.27.1-rootless@sha256:6bb4472e91d3084d292ce654772e26df765d01aa0d38aa7077a7bb07b7d44ac7` | amd64, arm64 | 0 (0) | 2 | 0 infected (daily-28190) | 0 | unsigned |
+| `ghcr.io/sysadminsmedia/homebox:0.27.1-rootless@sha256:6bb4472e91d3084d292ce654772e26df765d01aa0d38aa7077a7bb07b7d44ac7` | amd64, arm64 | 0 (0) | 9 | 0 infected (daily-28199) | 0 | unsigned |
 
 Trivy 0.76.2. A CRITICAL with a fix available fails the gate; other findings are recorded.

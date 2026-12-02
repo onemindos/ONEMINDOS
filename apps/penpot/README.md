@@ -8,8 +8,9 @@ Design and prototyping platform for teams, working with open standards (SVG, CSS
 | | |
 |---|---|
 | Version | 2.19.5 (upstream release `2.19.5`, published 2026-11-24) |
-| Licence | `MPL-2.0`, Market class **L1** (licence gate, scan of 2026-11-21) |
+| Licence | `MPL-2.0`, Market class **L1** (licence gate, scan of 2026-12-02) |
 | Tier | `blocked` (set by CI: sdk/tools/app-gate) |
+| Quality | `none` (computed by the gate from its evidence, never set by hand) |
 | Category | developer |
 | GitHub | <https://github.com/penpot/penpot> |
 | Website | <https://penpot.app> |
@@ -109,14 +110,14 @@ To unblock: move the pins to upstream releases that fix these findings (tags tha
 
 ## Latest security scan
 
-Scanned 2026-11-21T15:51:09Z by `sdk/tools/app-gate`: **fail**. Licence `MPL-2.0` class L1; smoke test pass.
+Scanned 2026-12-02T11:39:24Z by `sdk/tools/app-gate`: **fail**. Licence `MPL-2.0` class L1; smoke test pass.
 
 | Image | Archs | CRITICAL (with fix) | HIGH | ClamAV | Secrets | cosign |
 |---|---|---|---|---|---|---|
-| `docker.io/penpotapp/backend:2.19.1@sha256:bc26c263b33f107a63868ed298bebd9089f252c3799872c31ec1266fef321d29` | amd64, arm64 | 0 (0) | 1 | 0 infected (daily-28190) | 0 | unsigned |
-| `docker.io/library/postgres:15.19-alpine@sha256:eab009ce9447a891d9482702d370bbf132c18563bb87cfdcc2b815c6d3b0372f` | amd64, arm64 | 1 (1) | 46 | 0 infected (daily-28190) | 0 | unsigned |
-| `docker.io/valkey/valkey:8.1.11-trixie@sha256:8f836008e0986c36adf50da714c7060cf689dbb335f61fe077939d90fa650809` | amd64, arm64 | 0 (0) | 51 | 0 infected (daily-28190) | 0 | unsigned |
-| `docker.io/penpotapp/frontend:2.19.1@sha256:b5b363a4bd38bf2aa781c6255e5208b4b305fa3f12fae1170abeb705ce510032` | amd64, arm64 | 2 (0) | 41 | 0 infected (daily-28190) | 0 | unsigned |
-| `docker.io/penpotapp/exporter:2.19.1@sha256:bb25e0ee63ec37228848c714c7b60998d9c9d07f998ab7aebe2e3281d39b2962` | amd64, arm64 | 1 (0) | 158 | 0 infected (daily-28190) | 0 | unsigned |
+| `docker.io/penpotapp/backend:2.19.5@sha256:6bb018a295812ed1a7f0b996079187a72c314feeab1aa7ea65b5b0dc35aad341` | amd64, arm64 | 0 (0) | 1 | 0 infected (daily-28199) | 0 | unsigned |
+| `docker.io/library/postgres:15.20-alpine@sha256:e18480a22d6e48f4d816a6696769b1ec09ac73a824c5649e49c7d8b684913f3d` | amd64, arm64 | 1 (1) | 39 | 0 infected (daily-28199) | 0 | unsigned |
+| `docker.io/valkey/valkey:8.1.11-trixie@sha256:8f836008e0986c36adf50da714c7060cf689dbb335f61fe077939d90fa650809` | amd64, arm64 | 0 (0) | 54 | 0 infected (daily-28199) | 0 | unsigned |
+| `docker.io/penpotapp/frontend:2.19.5@sha256:5b7ad570f137162b0c4cae300e42a376c15e05cb6ec89404f67e43a0996d0107` | amd64, arm64 | 2 (0) | 42 | 0 infected (daily-28199) | 0 | unsigned |
+| `docker.io/penpotapp/exporter:2.19.5@sha256:30eb19b6d86daa9f36fbfcbf3284835ae9da9cbe03ca2eab472bd1b8a6054e95` | amd64, arm64 | 1 (0) | 172 | 0 infected (daily-28199) | 0 | unsigned |
 
 Trivy 0.76.2. A CRITICAL with a fix available fails the gate; other findings are recorded.

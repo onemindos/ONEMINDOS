@@ -1,21 +1,21 @@
 {
-  "scanned_at": "2026-11-21T13:37:07Z",
+  "scanned_at": "2026-12-02T09:48:11Z",
   "result": "fail",
   "images": [
     {
-      "ref": "ghcr.io/esphome/esphome:2026.10.2@sha256:4a918585150e95e7675be84a347384ff308fde1bd32d0e4472666e1252cc0e8f",
+      "ref": "ghcr.io/esphome/esphome:2026.11.1@sha256:eb1a5383cb1ce62df8683d7d728deaa5d8d78f0de0c6dccc9e3215cda53a1c6f",
       "archs": [
         "amd64",
         "arm64"
       ],
       "trivy": {
         "version": "0.76.2",
-        "critical_fixable": 22,
-        "critical": 23,
-        "high": 665
+        "critical_fixable": 2,
+        "critical": 5,
+        "high": 287
       },
       "clamav": {
-        "signatures": "daily-28190",
+        "signatures": "daily-28199",
         "infected": 0
       },
       "secrets": 0,
@@ -26,5 +26,29 @@
     "spdx": "MIT AND GPL-3.0",
     "class": "blocked"
   },
-  "smoke": "pass"
+  "smoke": "pass",
+  "quality": {
+    "tier": "none",
+    "evidence": {
+      "bronze": {
+        "gate_pass": false,
+        "licence_green": false,
+        "images_clean": false,
+        "upstream_alive": true,
+        "nothing_unverified": true
+      },
+      "silver": {
+        "smoke_pass": true,
+        "non_root": true,
+        "support_links": true,
+        "security_updates": false
+      },
+      "gold": {
+        "images_signed": false,
+        "no_critical": false,
+        "patch_automerge": false,
+        "backup_declared": false
+      }
+    }
+  }
 }

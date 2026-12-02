@@ -8,8 +8,9 @@ VS Code in the browser
 | | |
 |---|---|
 | Version | 4.146.0 (upstream release `v4.146.0`, published 2026-11-20) |
-| Licence | `MIT`, Market class **L1** (licence gate, scan of 2026-11-21) |
+| Licence | `MIT`, Market class **L1** (licence gate, scan of 2026-12-02) |
 | Tier | `blocked` (set by CI: sdk/tools/app-gate) |
+| Quality | `none` (computed by the gate from its evidence, never set by hand) |
 | Category | developer |
 | GitHub | <https://github.com/coder/code-server> |
 | Website | <https://coder.com> |
@@ -79,10 +80,10 @@ To unblock: move the pins to upstream releases that fix these findings (tags tha
 
 ## Latest security scan
 
-Scanned 2026-11-21T13:43:30Z by `sdk/tools/app-gate`: **fail**. Licence `MIT` class L1; smoke test fail.
+Scanned 2026-12-02T09:27:42Z by `sdk/tools/app-gate`: **fail**. Licence `MIT` class L1; smoke test pass.
 
 | Image | Archs | CRITICAL (with fix) | HIGH | ClamAV | Secrets | cosign |
 |---|---|---|---|---|---|---|
-| `docker.io/codercom/code-server:4.145.2@sha256:09565f9e07f5624554e295e8bab0e2fec4a7c533eb3cff459ed6596a4d3d7c1c` | amd64, arm64 | 3 (2) | 190 | 0 infected (daily-28190) | 0 | unsigned |
+| `docker.io/codercom/code-server:4.146.0@sha256:fc708b18f6c613b5a9d00f1d1801e58376d3df9c5b5de77f5c02d67b711f99c9` | amd64, arm64 | 4 (3) | 211 | 0 infected (daily-28199) | 0 | unsigned |
 
 Trivy 0.76.2. A CRITICAL with a fix available fails the gate; other findings are recorded.
