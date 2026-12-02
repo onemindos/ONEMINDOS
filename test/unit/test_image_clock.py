@@ -38,6 +38,28 @@ class Clock(unittest.TestCase):
             self.assertIn(f"RequiresMountsFor=/var/lib/{name}", unit)
             self.assertIn("ProtectSystem=strict", unit)
 
+    def test_chronyd_can_start_under_its_sandbox(self):
+        # F17 failed on first boot (CI run 46914733594): chronyd started as root ("!" prefix) under a bounding set
+        # without CAP_DAC_OVERRIDE, so it could not write its pidfile into the _chrony-owned 0700 /run/chrony, and
+        # -F 1's seccomp(2) call is outside @system-service. It now runs as _chrony from the start (-U) with only
+        # the capabilities it keeps after dropping root, and the allow-list admits seccomp.
+        unit = rd("os/rootfs/layers/debian-services/usr/lib/systemd/system/chrony.service")
+        directives = dict(re.findall(r"^(\w+)=(.*)$", unit, re.M))
+        execstart = directives["ExecStart"]
+        self.assertFalse(execstart[:1] in "!+", "chronyd must not start as root under a reduced bounding set")
+        self.assertEqual(directives["User"], "_chrony")
+        self.assertIn(" -U", execstart)
+        # The LAN NTP server binds UDP 123 (conf.d "allow"), and chronyd steers the clock.
+        needed = {"CAP_SYS_TIME", "CAP_NET_BIND_SERVICE"}
+        self.assertEqual(set(directives["AmbientCapabilities"].split()), needed)
+        self.assertEqual(set(directives["CapabilityBoundingSet"].split()), needed)
+        self.assertIn("RuntimeDirectory", directives)
+        if re.search(r"(^|\s)-F\s*[1-9]", execstart):
+            allowed = directives["SystemCallFilter"].split()
+            self.assertFalse(allowed[0].startswith("~"))
+            self.assertTrue({"seccomp", "@sandbox"} & set(allowed), "chronyd -F loads seccomp rules itself")
+        self.assertIn("NoNewPrivileges=yes", unit)
+
     def test_dns_and_ntp_are_bound_to_their_intended_clients(self):
         layer = "os/rootfs/layers/debian-services/etc"
         resolver = rd(layer, "unbound/unbound.conf.d/zz-onemind.conf")

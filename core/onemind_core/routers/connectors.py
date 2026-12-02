@@ -6,6 +6,7 @@ from typing import Annotated
 from fastapi import Depends, FastAPI, Header, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
 
+from ..jsonbody import JsonBody
 from ..appsecrets.api import SealedInput
 from ..auth import Principal
 from ..connectors.drive_service import CALENDAR_BLOCKED, DriveConnector
@@ -60,7 +61,7 @@ class ConnectorStatus(BaseModel):
     unavailable_reason: str | None = None
 
 
-class GithubBackupSettings(BaseModel):
+class GithubBackupSettings(JsonBody):
     model_config = ConfigDict(extra="forbid")
     enabled: bool
     repository: str | None = Field(default=None, max_length=140, description="The repository shown in status, required to enable the schedule")

@@ -1,6 +1,6 @@
 {
-  "scanned_at": "2026-11-21T13:09:33Z",
-  "result": "pass",
+  "scanned_at": "2026-12-02T13:29:04Z",
+  "result": "fail",
   "images": [
     {
       "ref": "docker.io/actualbudget/actual-server:26.11.0@sha256:06cf186569cf58d93e12659ff1a517b65b5b0ebee7050a3991d4bd8a1d398da6",
@@ -10,12 +10,12 @@
       ],
       "trivy": {
         "version": "0.76.2",
-        "critical_fixable": 0,
-        "critical": 1,
-        "high": 47
+        "critical_fixable": 1,
+        "critical": 2,
+        "high": 65
       },
       "clamav": {
-        "signatures": "daily-28190",
+        "signatures": "daily-28199",
         "infected": 0
       },
       "secrets": 0,
@@ -26,5 +26,29 @@
     "spdx": "MIT",
     "class": "L1"
   },
-  "smoke": "pass"
+  "smoke": "skipped",
+  "quality": {
+    "tier": "none",
+    "evidence": {
+      "bronze": {
+        "gate_pass": false,
+        "licence_green": true,
+        "images_clean": false,
+        "upstream_alive": true,
+        "nothing_unverified": true
+      },
+      "silver": {
+        "smoke_pass": false,
+        "non_root": true,
+        "support_links": true,
+        "security_updates": false
+      },
+      "gold": {
+        "images_signed": false,
+        "no_critical": false,
+        "patch_automerge": false,
+        "backup_declared": false
+      }
+    }
+  }
 }

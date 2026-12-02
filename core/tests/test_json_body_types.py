@@ -126,14 +126,17 @@ def _submodel(annotation):
 
 def _wrong_bodies(model, depth=0):
     """(JSON fragment, field name, wrong value) for every bool/int/float field of a JsonBody, nested ones too."""
+    # A member of a discriminated union only validates when the body carries its tag (`change: "share"`).
+    tags = {(f.alias or n): typing.get_args(f.annotation)[0] for n, f in model.model_fields.items()
+            if typing.get_origin(f.annotation) is typing.Literal and len(typing.get_args(f.annotation)) == 1}
     for name, f in model.model_fields.items():
         key = f.alias or name
         if issubclass(model, JsonBody) and (kind := _kind(f.annotation)):
             for wrong in WRONG[kind]:
-                yield {key: wrong}, name, wrong
+                yield {**tags, key: wrong}, name, wrong
         elif issubclass(model, JsonBody) and (item := _list_item(f.annotation)) is not None and _kind(item):
             for wrong in WRONG[_kind(item)]:
-                yield {key: [wrong]}, name, wrong
+                yield {**tags, key: [wrong]}, name, wrong
         elif depth < 3:
             for sub, wrap in ((_submodel(f.annotation), dict), (_submodel(_list_item(f.annotation)), list)):
                 if sub is not None:

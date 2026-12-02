@@ -51,6 +51,7 @@ PUBLIC = {
     ("POST", "/v1/auth/refresh"),              # refresh token in the body; rate limited
     ("GET", "/signin"),                        # static sign-in page
     ("POST", "/v1/fabric/join-requests"),      # a joining node: the one-time join code authenticates; files node.join only; rate limited
+    ("POST", "/v1/fabric/phone-pairings/claim"),  # a phone's one-time code in the body is the only credential; unknown code is 401; grants no session; rate limited
     ("GET", "/v1/fabric/join-requests/{request_id}"),  # the node polls with its code and a proof signed by its own key
     ("GET", "/v1/tls/ca.crt"),                 # the box CA is public data; a phone or node needs it before sign-in
     ("GET", "/v1/tls/onemind.mobileconfig"),   # the same public CA as ca.crt, as an Apple profile; no secret

@@ -102,7 +102,7 @@ class RuleBody(BaseModel):
     approval_policy_id: str | None = Field(default=None, max_length=40)
 
 
-class RuleRevision(BaseModel):
+class RuleRevision(JsonBody):
     model_config = ConfigDict(extra="forbid")
     expected_revision: int | None = Field(default=None, ge=1)
 
