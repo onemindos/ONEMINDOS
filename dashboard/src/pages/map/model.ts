@@ -7,6 +7,7 @@
 import { freshness, type Freshness, type FreshnessLimits } from '@onemind/ui';
 import type { components } from '@onemind/sdk';
 import type { MachineRecord, NodeRecord, NodeStatus } from '../../api/types';
+import { DEVICE_TYPE_NAME, motionText, type DeviceType, type IntegrationDevice } from './devices';
 
 export type GeoSite = components['schemas']['GeoSite'];
 type Anchor = components['schemas']['Anchor'];
@@ -165,6 +166,12 @@ export interface MapItem {
   coordinate?: [lon: number, lat: number];
   /** Why it is not on this plan, in plain words. */
   unplaced?: string;
+  /** An integration device (J3): its type picks the icon, its heading turns the arrow, its trail is drawn. */
+  deviceType?: DeviceType;
+  heading?: number;
+  trail?: [lon: number, lat: number][];
+  /** The trail in metres on this site's plan, when the site can place it. */
+  trailPlan?: { x: number; y: number }[];
   link?: string;
 }
 
@@ -247,6 +254,7 @@ export interface MapInputs {
   assets: AssetValues;
   site?: GeoSite;
   devices?: readonly components['schemas']['FindDevice'][];
+  integrationDevices?: readonly IntegrationDevice[];
 }
 
 /** Every item the Map knows about: the box and its nodes, the machines on them, and each asset with values. */
@@ -309,6 +317,25 @@ export function mapItems(i: MapInputs): MapItem[] {
       ...placeOf({ position: { lat: loc.latitude, lon: loc.longitude } }, at),
     });
   }
+  for (const d of i.integrationDevices ?? []) {
+    const age = ageOf(d.fix?.at ?? d.updated_at, i.now);
+    const state: Freshness = d.health === 'offline' ? 'offline' : !d.fix ? 'unknown' : freshness(age ?? Number.NaN, ASSET_LIMITS);
+    const trail = d.trail.flatMap(([lat, lon]) => { const c = coordinate(lon!, lat!); return c ? [c] : []; });
+    items.push({
+      key: `device:${d.id}`, kind: 'asset', layer: 'device', id: d.id, name: d.name, state, age, simulated: d.simulated,
+      value: d.fix ? motionText(d) : undefined, link: '/devices', deviceType: d.type, heading: d.fix?.heading ?? undefined,
+      fields: [
+        { field: 'type', value: DEVICE_TYPE_NAME[d.type], age },
+        { field: 'integration', value: d.integration_id, age },
+        ...(d.battery != null ? [{ field: 'battery', value: `${d.battery}%`, age }] : []),
+        ...(d.health ? [{ field: 'health', value: d.health, age }] : []),
+      ],
+      unplaced: d.fix ? undefined : NO_POSITION,
+      ...(d.fix ? placeOf({ position: { lat: d.fix.lat, lon: d.fix.lon } }, at) : {}),
+      trail, trailPlan: trail.length && at.frame ? trail.map(([lon, lat]) => at.frame!.toLocal(lat, lon)) : undefined,
+      coordinate: d.fix ? coordinate(d.fix.lon, d.fix.lat) : undefined,
+    });
+  }
   return items;
 }
 
@@ -326,7 +353,7 @@ export const VALUE_RE = /\d|%|°|km\/h|\b(locked|unlocked|open|closed|armed|disa
 export const AGE_RE = /\b\d+(\.\d+)?\s?(s|min|h|d)\b|\bnow\b|\blive\b|\bno time\b/i;
 export const labelHasAge = (text: string) => !VALUE_RE.test(text) || AGE_RE.test(text);
 
-export const LAYER_NAMES: Record<string, string> = { node: 'Box and nodes', machine: 'Machines', find: 'My devices' };
+export const LAYER_NAMES: Record<string, string> = { node: 'Box and nodes', machine: 'Machines', find: 'My devices', device: 'Integration devices' };
 export const layerName = (layer: string) => LAYER_NAMES[layer] ?? `${layer.charAt(0).toUpperCase()}${layer.slice(1)}`;
 
 export type StateCounts = Record<Freshness, number>;

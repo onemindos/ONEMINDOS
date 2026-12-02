@@ -89,6 +89,20 @@ function AskForm({ focus, onOpened }: { focus?: RefObject<HTMLInputElement | nul
       }
       return;
     }
+    // "send stop to rover": files a device.command, a physical action a person approves in Approvals.
+    const send = /^send ([a-z][a-z0-9._-]{0,39}) to (.+)$/i.exec(value.trim());
+    if (send && !mock) {
+      const devices = await gateway.integrationDevices.list().catch(() => []);
+      const device = devices.find(item => [item.name, item.id].some(label => normalize(label) === normalize(send[2]!)));
+      if (!device) { setError('No joined device has that name.'); return; }
+      try {
+        await gateway.integrationDevices.requestCommand(device.id, send[1]!.toLowerCase());
+        open('/approvals');
+      } catch (err) {
+        setError(err instanceof Error ? err.message : 'Could not file that request.');
+      }
+      return;
+    }
     const action = /^(start|stop|restart) (.+)$/i.exec(value.trim());
     if (action) {
       const app = installed.find(item => [item.name ?? '', item.id].some(label => normalize(label) === normalize(action[2]!)));

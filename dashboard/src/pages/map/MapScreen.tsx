@@ -15,6 +15,7 @@ import { useGateway, viaSdk } from '../../lib/gateway';
 import { usePoll, type Polled } from '../../lib/hooks';
 import { useSignedIn } from '../../session';
 import { counts, gridStep, labelOf, layerName, mapItems, planBounds, shortAge, type GeoSite, type MapItem } from './model';
+import { DEVICE_ICON, useIntegrationDevices } from './devices';
 import { useAssetStream, type AssetsState, type FeedState } from './useAssetStream';
 import { useShell } from '../../shell/Shell';
 import './map.css';
@@ -63,6 +64,7 @@ export function OneMap({ sites, initialSite, compact = false }: { sites: Polled<
   const packs = usePoll(() => (mock ? Promise.resolve(undefined) : viaSdk(() => sdk.call<Packs>({ method: 'GET', path: '/v1/map/packs' }))), 300_000);
   const machines = usePoll(async () => (api.machines ? api.machines() : ([] as MachineRecord[])), 15_000);
   const { values, feed, assets } = useAssetStream(sdk, !mock);
+  const joined = useIntegrationDevices();
   const find = useFindDevices();
   const devices = find.enabled && !find.view.error ? find.view.data?.devices : undefined;
   const pro = useShell().view === 'pro';
@@ -87,8 +89,8 @@ export function OneMap({ sites, initialSite, compact = false }: { sites: Polled<
   }
   const all = useMemo(() => mapItems({
     now: hub.now, nodes: hub.nodes.data ?? [], nodeStatus: hub.nodeStatus, hubNodeId: hub.instance.data?.hub_node_id,
-    machines: machines.data ?? [], assets: values, site, devices,
-  }), [hub.now, hub.nodes.data, hub.nodeStatus, hub.instance.data, machines.data, values, site, devices]);
+    machines: machines.data ?? [], assets: values, site, devices, integrationDevices: joined.data,
+  }), [hub.now, hub.nodes.data, hub.nodeStatus, hub.instance.data, machines.data, values, site, devices, joined.data]);
 
   const layers = useMemo(() => {
     const byLayer = new Map<string, number>();
@@ -114,6 +116,7 @@ export function OneMap({ sites, initialSite, compact = false }: { sites: Polled<
       label: <Marker item={item} selected={selected === item.key} onSelect={setSelected} />,
     }] : []),
   ] : [];
+  const trails = view === 'street' ? shown.flatMap((item) => item.trail && item.trail.length > 1 ? [{ id: item.key, line: item.trail }] : []) : [];
   const filteredOut = all.length - shown.length;
   const otherFloors = floor ? shown.filter((it) => it.place && it.place.frame !== floor).length : 0;
   const tally = counts(all);
@@ -236,7 +239,7 @@ export function OneMap({ sites, initialSite, compact = false }: { sites: Polled<
               {view === 'street' && archive ? (
                 <Suspense fallback={plan}>
                   <StreetMap key={`${archive.id}:${archive.sha256}:${center?.join(',') ?? ''}`}
-                    sdk={sdk} packId={archive.id} sha256={archive.sha256} center={center} points={points} fallback={plan} scrollZoom={!compact} />
+                    sdk={sdk} packId={archive.id} sha256={archive.sha256} center={center} points={points} trails={trails} fallback={plan} scrollZoom={!compact} />
                 </Suspense>
               ) : plan}
               {(filteredOut > 0 || otherFloors > 0) && (
@@ -276,6 +279,10 @@ function Marker({ item, selected, onSelect, style }: { item: MapItem; selected: 
     <button type="button" className={`dash-map-marker is-${item.state}${item.simulated ? ' is-simulated' : ''}${item.box ? ' is-box' : ''}`}
       aria-pressed={selected} style={style} onClick={() => onSelect(item.key)}>
       <StatusGlyph kind={FRESHNESS_GLYPH[item.state]} size={14} />
+      {item.deviceType && <span className="dash-map-device" aria-hidden="true" data-no-value="">
+        {DEVICE_ICON[item.deviceType]}
+        {item.heading != null && <span className="dash-map-heading" data-heading={Math.round(item.heading)} style={{ transform: `rotate(${item.heading}deg)` }}>↑</span>}
+      </span>}
       <span className="dash-map-label" data-map-label="">{labelOf(item)}</span>
       {item.simulated && <span className="dash-map-tag">simulated</span>}
       <span className="om-visually-hidden">, {STATE_WORD[item.state]}</span>
@@ -297,6 +304,10 @@ function Plan({ site, items, selected, onSelect }: { site: GeoSite; items: MapIt
   return (
     <div className="dash-map-plan" role="region" aria-label={`Plan of ${site.name}`}>
       <svg viewBox={`0 0 ${w} ${h}`} preserveAspectRatio="none" aria-hidden="true">
+        {items.map((it) => it.trailPlan && it.trailPlan.length > 1 && (
+          <polyline key={`trail${it.key}`} className="dash-map-trail" data-trail={it.key}
+            points={it.trailPlan.map((p) => `${p.x - b.minX},${b.maxY - p.y}`).join(' ')} />
+        ))}
         {lines.map((x) => <line key={`x${x}`} x1={x - b.minX} x2={x - b.minX} y1={0} y2={h} />)}
         {rows.map((y) => <line key={`y${y}`} y1={b.maxY - y} y2={b.maxY - y} x1={0} x2={w} />)}
       </svg>

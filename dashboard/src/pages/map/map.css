@@ -90,3 +90,6 @@ button.dash-map-state { cursor: pointer; }
 .dash-map-compact .dash-map-main { overflow-x: auto; }
 .dash-map-compact .dash-map-plan { max-height: 20rem; }
 .dash-map-compact .dash-map-streets { height: clamp(12rem, 36vh, 20rem); }
+.dash-map-device { display: inline-flex; align-items: center; gap: 2px; font-size: var(--om-font-size-sm); }
+.dash-map-heading { display: inline-block; font-weight: var(--om-font-weight-semibold); }
+.dash-map-trail { fill: none; stroke: var(--om-color-accent); stroke-width: 2; stroke-dasharray: 6 3; vector-effect: non-scaling-stroke; }

@@ -52,6 +52,16 @@ class Context:
             ],
         }
 
+    async def devices(self):
+        """Joined integration devices (J3), read only. A simulator says so; a command is never filed from here:
+        a person requests it from the Devices panel and approves it (device.command is a physical action)."""
+        rows = await self.read("devices", "/v1/integration-devices")
+        return {"devices": None if rows is None else [
+            {**pick(d, "id", "name", "type", "integration_id", "simulated", "health", "battery", "updated_at"),
+             "position": pick(d["fix"], "lat", "lon", "heading", "speed", "at") if d.get("fix") else None}
+            for d in rows
+        ], "requests": "Commands are requested from the Devices panel and need a person's approval."}
+
     async def overnight(self, zone: ZoneInfo):
         now = self.gw.clock().astimezone(zone)
         morning = min(now, datetime.combine(now.date(), time(8), zone))
