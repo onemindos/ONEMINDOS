@@ -7,4 +7,5 @@ export * from "./events.js";
 export * from "./protocol.js";
 export * from "./joinqr.js";
 export * from "./contact.js";
+export * from "./wellness.js";
 export type { components, paths, operations } from "./gen/schema.js";

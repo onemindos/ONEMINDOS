@@ -11,6 +11,7 @@ import { useSignedIn } from '../session';
 import { Button, Card, H1, H2, Loading, P, Screen, s } from '../ui/bits';
 import { CalendarRecordDetails } from './calendar/Details';
 import { ContactDetails } from './contacts/ContactDetails';
+import { WellnessDetails } from './wellness/WellnessDetails';
 
 function Records({ appId, recordId }: { appId: string; recordId?: string }) {
   const { api } = useSignedIn();
@@ -36,6 +37,7 @@ function Records({ appId, recordId }: { appId: string; recordId?: string }) {
     <H2>{data.title}</H2>
     {appId === 'contacts' ? <ContactDetails record={data} />
       : appId === 'calendar' ? <CalendarRecordDetails record={data} />
+      : appId === 'wellness' ? <WellnessDetails record={data} />
       : <P>{data.body}</P>}
   </Card>;
   const { records, next } = data;
