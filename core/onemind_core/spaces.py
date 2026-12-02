@@ -9,6 +9,7 @@ from sqlalchemy import JSON, DateTime, Integer, String, select, update
 from sqlalchemy.orm import Mapped, mapped_column
 
 from .geo.sites import FrameId
+from .jsonbody import JsonBody
 from .ledger import Base, iso
 from .store import FeatureSchema, SqlRepository
 
@@ -23,7 +24,7 @@ WINDOW_PATH = r"^/[A-Za-z0-9._~-]+(?:/[A-Za-z0-9._~-]+)*/?$"
 RESERVED_PATHS = {"api", "action", "actions", "auth", "healthz", "openapi.json"}
 
 
-class SpaceSlot(BaseModel):
+class SpaceSlot(JsonBody):
     model_config = ConfigDict(extra="forbid", strict=True)
     tabs: list[SpaceID] = Field(min_length=1, max_length=12)
     active_tab: int = Field(ge=0)
@@ -35,7 +36,7 @@ class SpaceSlot(BaseModel):
         return self
 
 
-class NamedLayout(BaseModel):
+class NamedLayout(JsonBody):
     model_config = ConfigDict(extra="forbid", strict=True, allow_inf_nan=False)
     id: SpaceID
     name: str = Field(min_length=1, max_length=80)
@@ -59,7 +60,7 @@ class NamedLayout(BaseModel):
         return self
 
 
-class SpaceWindowRect(BaseModel):
+class SpaceWindowRect(JsonBody):
     """A window rectangle in percentages of the usable desktop stage."""
     model_config = ConfigDict(extra="forbid", strict=True, allow_inf_nan=False)
     x: float = Field(ge=0, le=100)
@@ -75,7 +76,7 @@ class SpaceWindowRect(BaseModel):
         return self
 
 
-class SpaceWindow(BaseModel):
+class SpaceWindow(JsonBody):
     model_config = ConfigDict(extra="forbid", strict=True)
     path: str = Field(max_length=512, pattern=WINDOW_PATH)
     rect: SpaceWindowRect
