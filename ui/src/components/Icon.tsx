@@ -3,7 +3,7 @@ import {
   Activity, Bell, Check, ChevronRight, Clock, DatabaseBackup, ExternalLink, Gauge, Globe,
   Grid2x2, HardDrive, House, Info, Link2, Lock, Map, Menu, Monitor, Moon, Network, Plus,
   QrCode, RefreshCw, Search, Server, ShieldCheck, SlidersHorizontal, Sparkles, Sun,
-  TriangleAlert, UserRound, X, type LucideIcon,
+  Trash2, TriangleAlert, UserRound, X, type LucideIcon,
 } from 'lucide-react';
 
 const ICONS = {
@@ -38,6 +38,7 @@ const ICONS = {
   monitor: Monitor,
   storage: HardDrive,
   gauge: Gauge,
+  trash: Trash2,
   hub: Network,
 } as const;
 
