@@ -5,7 +5,7 @@ import { useCallback, useMemo, useState } from 'react';
 import { PanResponder, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useHubData } from '../data';
-import type { RootParams } from '../nav';
+import type { TabParams } from '../nav';
 import { HomeScreenActions } from './HomeScreenActions';
 import { useSignedIn } from '../session';
 import { Button, Card, H1, H2, P, Screen } from '../ui/bits';
@@ -65,7 +65,7 @@ function VisiblePanel({ panel }: { panel: Panel }) {
 /** Space by Space: swipe (or use the buttons) between the person's Spaces; each Space shows its panels as cards. */
 export function SpacesScreen() {
   const { api } = useSignedIn();
-  const wanted = useRoute<RouteProp<RootParams, 'Spaces'>>().params?.space;
+  const wanted = useRoute<RouteProp<TabParams, 'Home'>>().params?.space;
   const [state, setState] = useState<{ doc?: SpacesDocument; error?: string }>({});
   const [readVersion, setReadVersion] = useState(0);
   const [position, setPosition] = useState<number>();

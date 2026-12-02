@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { fireEvent, render, screen } from '@testing-library/react-native';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react-native';
 import type { ReactNode } from 'react';
 import { HubDataProvider } from '../data';
 import { Features, OP } from '../api/client';
@@ -10,7 +10,11 @@ import { v0Api } from '../test/fakes';
 import { PhoneNodeScreen } from './PhoneNodeScreen';
 
 let mockSaved: string | null = null;
-jest.mock('../storage', () => ({ ...jest.requireActual('../storage'), loadSecret: async () => mockSaved, saveSecret: async (_k: string, v: string) => { mockSaved = v; } }));
+// Only this screen's own key is kept: the box record that sign-in saves (G5) must not overwrite what the test reads back.
+const PHONE_NODE_KEY = 'onemind.phonenode.v1';
+jest.mock('../storage', () => ({ ...jest.requireActual('../storage'),
+  loadSecret: async (k: string) => (k === PHONE_NODE_KEY ? mockSaved : null),
+  saveSecret: async (k: string, v: string) => { if (k === PHONE_NODE_KEY) mockSaved = v; } }));
 jest.mock('../lib/install', () => ({ loadThisPhone: async () => ({ installId: 'i'.repeat(22), name: 'Pixel 9' }) }));
 
 const LIVE: Connection = { mode: 'live', hubUrl: 'https://hub.example', token: 't' };
@@ -51,9 +55,10 @@ it('turning reporting off also switches off position and every sensor', async ()
 it('lending a sensor is saved per sensor', async () => {
   mockSaved = JSON.stringify({ report: true, sharePosition: false, lends: [] });
   await mount(ON, { phoneNodes: async () => [], phoneNodeRequests: async () => [] });
-  fireEvent(await screen.findByTestId('phonenode-microphone'), 'valueChange', true);
+  await fireEvent(await screen.findByTestId('phonenode-microphone'), 'valueChange', true);
   await screen.findByText('Sensors this phone may lend');
-  expect(JSON.parse(mockSaved!).lends).toEqual(['microphone']);
+  // The save is asynchronous; wait for it rather than relying on how many ticks the screen took to settle.
+  await waitFor(() => expect(JSON.parse(mockSaved!).lends).toEqual(['microphone']));
 });
 
 it('says plainly when the box has no phone nodes', async () => {

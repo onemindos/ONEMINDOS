@@ -83,7 +83,7 @@ describe('mesh-only rule', () => {
 
 describe('opening a session', () => {
   const rec = { hubUrl: 'https://hub.example', line: LINE, fingerprint: FP, label: 'vec' };
-  const api = () => ({ reportSshSession: jest.fn(async () => ({ recorded: true })) });
+  const api = () => ({ reportSshSession: jest.fn(async (_report: { event: string }) => ({ recorded: true })) });
   afterEach(() => setSshEngine(null));
 
   it('without a mesh name connects to nothing and reports nothing', async () => {
@@ -117,7 +117,7 @@ describe('opening a session', () => {
     expect(a.reportSshSession).toHaveBeenLastCalledWith(expect.objectContaining({ event: 'opened', host: 'home.mesh.example', fingerprint: FP }));
     await s.close();
     sess.fireClose('bye');
-    const events = a.reportSshSession.mock.calls.map((c) => (c[0] as { event: string }).event);
+    const events = a.reportSshSession.mock.calls.map((c) => c[0].event);
     expect(events).toEqual(['opened', 'closed']);
   });
 
