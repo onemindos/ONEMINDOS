@@ -29,8 +29,8 @@ LINK_PORT = int(os.environ.get("ONEMIND_QEMU_LINK_PORT", "18770"))
 MAC = {"box": "52:54:00:fe:00:01", "scan": "52:54:00:fe:00:02"}
 ADDR = {"lan": {"box": "192.168.77.1", "scan": "192.168.77.2"}, "pub": {"box": "198.51.100.1", "scan": "198.51.100.2"}}
 TCP = [22, 80, 443, 445, 631, 4222, 6443, 7422, 7443, 8080, 8443, 8444, 10250]
-UDP = [3478, 5353, 8472, 9999, 41641, 51820]
-WANT_LAN = {("tcp", p) for p in (443, 631, 7443, 8443, 8444)} | {("udp", p) for p in (3478, 5353, 41641)}
+UDP = [123, 3478, 5353, 8472, 9999, 41641, 51820]
+WANT_LAN = {("tcp", p) for p in (443, 631, 7443, 8443, 8444)} | {("udp", p) for p in (123, 3478, 5353, 41641)}
 PROBE_PY = r'''
 import socket, sys, threading
 src, dst, tcp, udp = sys.argv[1], sys.argv[2], [int(x) for x in sys.argv[3].split(",") if x], [int(x) for x in sys.argv[4].split(",") if x]

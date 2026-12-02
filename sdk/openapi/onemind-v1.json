@@ -21788,7 +21788,7 @@
                 "type": "null"
               }
             ],
-            "description": "When systemd-timesyncd last set the clock",
+            "description": "Time of the last synchronisation or reference sample reported by the provider",
             "title": "Last Sync At"
           },
           "message": {
@@ -21863,7 +21863,7 @@
                 "type": "null"
               }
             ],
-            "description": "The time server systemd-timesyncd talked to last; null before it reached one",
+            "description": "The selected time source reported by the active clock provider",
             "title": "Server"
           },
           "stratum": {

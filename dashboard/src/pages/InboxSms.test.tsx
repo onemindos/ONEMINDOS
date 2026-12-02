@@ -3,7 +3,7 @@
 // token and a daily cap; the cap shows on the channel; a test shows the provider's receipt.
 import { screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { renderApp } from '../test/helpers';
 
 const T = { timeout: 4000 };
@@ -41,5 +41,36 @@ describe('SMS channel', () => {
     await u.type(screen.getByLabelText('Provider send URL (https)'), 'https://sms.example/v1/messages');
     await u.type(screen.getByLabelText('Your phone number (+ and country code)'), '5550100');
     expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
+  });
+});
+
+describe('Notification settings mail account', () => {
+  it('opens the SMTP form and sends the password only to the existing gateway channel', async () => {
+    const u = userEvent.setup();
+    const before = globalThis.fetch;
+    const create = vi.fn(async (_init?: RequestInit) => Response.json({ id: 'chn-test' }, { status: 201 }));
+    vi.stubGlobal('fetch', (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).endsWith('/v1/notifications/channels') && init?.method === 'POST') return create(init);
+      return before(input, init);
+    });
+    try {
+      renderApp({ token: 'owner-demo', route: '/settings/notifications' });
+      await u.click(await screen.findByRole('button', { name: 'Set up email' }, T));
+      expect(screen.getByLabelText('Kind')).toHaveValue('email');
+      await u.type(screen.getByLabelText('Label'), 'Mailbox');
+      await u.type(screen.getByLabelText('SMTP host (STARTTLS)'), 'smtp.example.test');
+      await u.type(screen.getByLabelText('Sender address'), 'sender' + '@' + 'example.test');
+      await u.type(screen.getByLabelText('Recipient address'), 'recipient' + '@' + 'example.test');
+      await u.type(screen.getByLabelText('SMTP username'), 'mailbox-fixture');
+      await u.type(screen.getByLabelText('SMTP password'), 'sample-for-test');
+      await u.click(screen.getByRole('button', { name: 'Save' }));
+      expect(create).toHaveBeenCalledOnce();
+      expect(JSON.parse(String(create.mock.calls[0]?.[0]?.body))).toMatchObject({
+        kind: 'email', secret: 'sample-for-test', config: { host: 'smtp.example.test', security: 'starttls' },
+      });
+      expect(screen.queryByDisplayValue('sample-for-test')).toBeNull();
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

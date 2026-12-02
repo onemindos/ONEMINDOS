@@ -5,7 +5,9 @@
 systemd systemd-sysv systemd-resolved udev dbus login passwd
 # Clock: recommends are off (configure-apt), so the NTP client and the zone database are listed by name. node-check.sh reads
 # NTPSynchronized; snapper and the update gate need a correct clock (Step 2, PR 1).
-systemd-timesyncd tzdata
+chrony tzdata
+# Loopback DNS resolver and owner-invoked SMTP client. The gateway keeps credentials in its encrypted store.
+unbound dns-root-data msmtp
 # Compressed RAM swap (zram) so one big app cannot push the control plane into the OOM killer
 systemd-zram-generator
 kmod iproute2 iptables nftables procps util-linux mount e2fsprogs dosfstools

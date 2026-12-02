@@ -276,6 +276,7 @@ COPY os/rootfs/layers/onemind/ /
 COPY os/rootfs/layers/machines/ /
 COPY --from=machines-fetch /opt/machines/ /usr/lib/onemind/extensions/machines/
 COPY os/boards/${BOARD}/rootfs/ /
+COPY os/rootfs/layers/debian-services/ /tmp/onemind/debian-services/
 # Printing (Step 3, docs/learning/printing.md): the OneMind cupsd.conf is the image default and the seed for the copy on
 # /data; the bind-mount points exist; cupsd runs from boot; cups-browsed is not installed (checked), so no queue is
 # ever added without the owner.
@@ -363,7 +364,17 @@ RUN set -eu; \
       sed -i '/^admin:/d' /etc/shadow; chmod 0440 /etc/sudoers.d/admin; \
       systemctl enable ssh.service onemind-ssh-owner-key.path getty@tty2.service >/dev/null; \
     fi; \
-    systemctl enable systemd-timesyncd.service onemind-data-layout.service onemind-update-jobs.service \
+    if [ "${LEG}" = debian ]; then \
+      cp -a /tmp/onemind/debian-services/. /; \
+      mkdir -p /var/lib/chrony /var/lib/unbound; \
+      printf '%s\n' \
+        '/data/state/var-lib-chrony /var/lib/chrony none bind,nofail,x-systemd.requires=onemind-data-layout.service 0 0' \
+        '/data/state/var-lib-unbound /var/lib/unbound none bind,nofail,x-systemd.requires=onemind-data-layout.service 0 0' >> /etc/fstab; \
+      chmod 0644 /etc/unbound/unbound.conf.d/zz-onemind.conf; \
+      systemctl mask unbound-resolvconf.service >/dev/null; \
+      systemctl enable chrony.service unbound.service >/dev/null; \
+    else systemctl enable systemd-timesyncd.service >/dev/null; fi; \
+    systemctl enable onemind-data-layout.service onemind-update-jobs.service \
       k3s.service onemind-offline-maps-rebind.timer onemind-local-api.service onemind-health-gate.service onemind-data-check.service onemind-leaf-local.service \
       onemind-factory-reset.service systemd-sysext.service systemd-confext.service >/dev/null; \
     systemctl mask systemd-firstboot.service >/dev/null 2>&1 || true; \

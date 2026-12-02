@@ -40,3 +40,7 @@ The box's `cupsd` listens on every address (`Listen *:631`), so the firewall and
 | FWP1 | CUPS answers the LAN, never the public address, and never lets the LAN administer | From the LAN address `GET http://<box>:631/` returns HTTP 200 (a LAN client can reach the print service); from the LAN address `GET /admin`, `/admin/conf` and `/admin/log` each return HTTP 403 (remote administration is off); from the public address a connect to 631 does not open (no HTTP status, curl code 000); and the box's counters show 631 accepted from the LAN address and dropped from the public address (FW1 and FW2 judge the same counters) | 631 unreachable from the LAN, an admin page other than 403 from the LAN, any answer from the public address |
 
 Required for this task's "done": FW1 to FWP1 PASS on x86_64-efi. It is written without having run QEMU on this lane's machine; a harness bug found on the first run may be fixed and re-run once, named as such, under section 1's rule.
+
+## 5. Amendment (2026-12-01): chrony UDP 123 stays on the LAN (Lane B6)
+
+**Status:** PRE-REGISTERED before the firewall or image changes. On Debian x86_64-efi, FW1 and FW2 also probe UDP 123. The packet must reach the LAN NTP port and must be dropped from the public source. Existing TCP/UDP expectations and all later checks are unchanged. The port classification check uses the firewall counters and does not assume that restricted QEMU networking provides an upstream time server.

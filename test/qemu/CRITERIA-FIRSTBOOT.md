@@ -420,3 +420,7 @@ On the working x86 hub from F26, use the gateway's Files upload protocol to publ
 | F35 | After booting the same disk, the signed-in person can list their Files space and download the intact control file. The interrupted upload's name is absent from the listing and its stat and download endpoints both return HTTP 404. | No confirmed in-flight cut, unsuccessful gateway read, missing or different control bytes, or any partial entry or download exposed as a completed file. |
 
 This exercises loss of guest power and memory under QEMU's writeback model, as in F26. Run the power-cut battery on x86_64-efi with KVM.
+
+## 31. Amendment (2026-12-01): Debian clock, recursive DNS and mail tools (Lane B6)
+
+**Status:** PRE-REGISTERED before the image change or run. **Serves:** D-007 and the Debian-bones F17 clock proof. On Debian, F17 checks that chrony is enabled and active and that the clock reports synchronised if chrony reached an NTP source. It still checks readable UTC zone data and `LANG=C.UTF-8`, and still distinguishes a QEMU network without a reachable NTP source. On the Ubuntu CI hedge it continues to check timesyncd under section 12. Debian also requires an active Unbound resolver with DNS served on loopback and the msmtp executable present. Restricted QEMU networking proves service startup and binding. DNS recursion and delivery through a configured mail provider require network access.

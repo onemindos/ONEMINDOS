@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -141,6 +142,9 @@ func TestStatusReadsTheClock(t *testing.T) {
 		t.Fatal(err)
 	}
 	z.Run = func(_ context.Context, name string, args ...string) ([]byte, error) {
+		if name == "chronyc" {
+			return nil, errors.New("chrony is unavailable on this image")
+		}
 		if name != "timedatectl" {
 			t.Fatalf("ran %s", name)
 		}
@@ -166,7 +170,10 @@ func TestStatusNeverInventsWhatTheClockDidNotSay(t *testing.T) {
 		t.Fatalf("%+v", st)
 	}
 	// Before timesyncd reaches a server: synchronised no, and no server named.
-	z.Run = func(_ context.Context, _ string, args ...string) ([]byte, error) {
+	z.Run = func(_ context.Context, name string, args ...string) ([]byte, error) {
+		if name == "chronyc" {
+			return nil, errors.New("chrony is unavailable on this image")
+		}
 		if args[0] == "show-timesync" {
 			return []byte("ServerName=\nNTPMessage=\n"), nil
 		}
@@ -175,6 +182,36 @@ func TestStatusNeverInventsWhatTheClockDidNotSay(t *testing.T) {
 	st = z.Status(context.Background())
 	if st.NTPSynchronized == nil || *st.NTPSynchronized || st.Server != nil || st.Stratum != nil {
 		t.Fatalf("%+v", st)
+	}
+}
+
+func TestStatusReadsChronyReferenceAndKernelVerdict(t *testing.T) {
+	z := zoneBox(t)
+	const tracking = "CB00710F,203.0.113.15,3,1485510557.25,0.000006523,-0.000006747,0.000035822,3.225,0.000,0.129,0.013639022,0.001100737,64.2,Normal\n"
+	z.Run = func(_ context.Context, name string, args ...string) ([]byte, error) {
+		switch name {
+		case "timedatectl":
+			if args[0] == "show" {
+				return []byte(showOut), nil
+			}
+		case "chronyc":
+			if strings.Join(args, " ") == "-n -c tracking" {
+				return []byte(tracking), nil
+			}
+		}
+		t.Fatalf("unexpected command %s %v", name, args)
+		return nil, nil
+	}
+	st := z.Status(context.Background())
+	if st.Server == nil || *st.Server != "203.0.113.15" || st.Stratum == nil || *st.Stratum != 3 ||
+		st.LastSyncAt == nil || !st.LastSyncAt.Equal(time.Unix(1485510557, 250000000)) ||
+		st.NTPSynchronized == nil || !*st.NTPSynchronized {
+		t.Fatalf("%+v", st)
+	}
+	var cold TimeStatus
+	readChronyTracking([]byte("00000000,0.0.0.0,0,0,0,0,0,0,0,0,0,0,0,Not synchronised\n"), &cold)
+	if cold.Server != nil || cold.Stratum != nil || cold.LastSyncAt != nil {
+		t.Fatalf("invented an NTP sample: %+v", cold)
 	}
 }
 
