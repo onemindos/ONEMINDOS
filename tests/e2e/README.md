@@ -45,6 +45,21 @@ owning stream then deepens the step.
 | Backup status | CORE-BACKUP-2, CORE-BACKUP-8 | `/v1/backups/status` |
 | `GET /v1/audit/verify` agrees | CORE-SEC-6, DEV-API-9 | `/v1/audit/verify` |
 
+### D8 feature map checks
+
+The normal installer harness opts its disposable guest into these tests. The tests create and
+revoke short-lived test links and credentials in that guest. Browser videos, screenshots and
+traces are off for tests that show those values.
+
+| Feature | Evidence | Fixture |
+|---|---|---|
+| Dashboard onboarding | Walk through the browser wizard, verify the saved settings and reload into the dashboard | Fresh disposable installer VM |
+| Files upload and sharing | Upload bytes, prove the link is closed until approval, download the same bytes anonymously and revoke the link | Real Files directory in the gateway's writable state directory |
+| Agent token and kill switch | Mint a reader credential, use it and see revoke take effect. Stop a live agent, keep owner access and resume the agent | Disposable owner and agent on the installer VM |
+| Add a machine | Issue a live one-time worker ticket, verify it names this box and revoke it | Actual enrollment also needs a second disposable machine and working mesh connectivity |
+| Backup run | Approve the run and find a successful snapshot ID in its recorded units | Set `E2E_BACKUP_DESTINATION_ID` only for a verified disposable primary Restic destination with a confirmed backup recovery kit. The standard installer VM has no such destination |
+| First boot and physical box code | Appliance first-boot evidence comes from [the image battery](../../test/qemu/CRITERIA-FIRSTBOOT.md). Verifying a code from the physical screen also needs the appliance fixture | The installer VM cannot supply physical box evidence |
+
 ## Run it
 
 ```sh
@@ -70,7 +85,9 @@ the working tree in. Run `install.sh --role hub`. Keep the owner token it prints
 principal `e2e-agent` the way an owner adds one by hand (a `sha256:` line in `/etc/onemind/tokens.yaml`).
 Give the test app a scan record (below). Run `verify.sh` on the unclaimed hub, then Playwright from the host.
 First-owner setup changes the gateway's approval requirements, so run the full golden path on a fresh hub.
-Save the evidence and delete the VM.
+Save the evidence and delete the VM. To recover from a CDN error, `E2E_INSTALL_CACHE` can point to
+a directory of public pinned release files with their original names. The installer still verifies
+its expected SHA-256 before accepting each cached file.
 
 **The scan record is a stand-in.** The hub refuses to install an app without a passing scan from
 the last 7 days (§10.3, F-7). The §9.4 app-gate that writes `scan.json` (PR #25) does not run on the
@@ -90,6 +107,15 @@ step titles. Traces record every Authorization header, so CI does not keep them 
 `install.log`, `verify.txt`, `playwright-report/` (HTML), `test-results/` (a screenshot and a video
 per browser test; a trace on failure, locally only), `junit.xml`, `audit.jsonl`, `journal.txt` (gateway, onemindd,
 NATS), `k8s.txt`.
+
+## First boot on an appliance
+
+The `appliance` project claims a fresh disposable appliance with the six-digit code displayed on
+its screen. Set `E2E_APPLIANCE_DISPOSABLE=1`, `E2E_APPLIANCE_URL` to the trusted HTTPS test URL and
+`E2E_APPLIANCE_CODE_FETCH` to a local executable. After the browser requests setup, the executable
+must read the appliance's screen and write only the six digits to stdout. Run `npx playwright test
+--project=appliance` from `tests/e2e`. Screenshots, videos and traces are disabled for this project.
+The installer VM's golden project tests dashboard onboarding with its install credential.
 
 ## Spatial: WebXR without a headset (issue #813)
 

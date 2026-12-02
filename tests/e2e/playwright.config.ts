@@ -22,6 +22,18 @@ export default defineConfig({
   projects: [
     { name: 'unit', testDir: 'unit' },
     {
+      name: 'appliance',
+      testDir: 'appliance',
+      use: {
+        ...devices['Desktop Chrome'],
+        baseURL: process.env.E2E_APPLIANCE_URL,
+        launchOptions: { args: hubArgs },
+        screenshot: 'off',
+        video: 'off',
+        trace: 'off',
+      },
+    },
+    {
       name: 'golden',
       testDir: 'specs',
       use: {
