@@ -243,3 +243,19 @@ machines_extension:   # optional machines layer (MACH-2, #281): os/rootfs/fetch-
   source: GitHub release assets, re-downloaded and hashed 2026-11-21; same hashes as the spike (research-output/evidence/lab/machines-spike/scripts/fetch.sh)
   images: tags only (quay.io/kubevirt/*:v1.9.1 and :v1.66.1), digests UNVERIFIED; offline use needs them preloaded (left for LT-MACH-2). Until the digests are recorded here, the gateway refuses Turn on unless ONEMIND_MACHINES_ALLOW_TAG_IMAGES=1 (lab only)
   licence_note: virt-launcher bundles QEMU (GPL-2.0) and libvirt (LGPL-2.1+); OneMind pulls the upstream image and does not rebuild or mirror it, so no source-offer duty arises. Mirroring it would create one.
+map_builder:          # offline map builder kit: tools/maps/ (MAP-3, I4). Runs on the R530 or a droplet only.
+  go_pmtiles:
+    version: v1.31.2
+    commit: a3e4951ea6a0477b784c27c1dcbfd9c130878c5a
+    toolchain: go1.26.4
+    build: CGO_ENABLED=0 go build -trimpath -buildvcs=false (tools/maps/build-pmtiles.sh)
+    sha256:
+      linux_amd64: 1e856d3cc93a8a34b511f755e43d7da795e5f9c33cc6872dc404f55e644ace4c
+      linux_arm64: 3f133efeb26f8a0a304950d5185936eefeaab6729a78af2f39da3d9be7083b23
+    source: built from the tag on 2026-12-02 (the release publishes no checksums); two builds gave the same hash
+  planetiler:
+    version: v0.10.2   # v0.11.x needs Java 25 and is under two weeks old
+    sha256: f310bd0413e2e4512b27f4046d418664e8e1d3bf31603c2a70e23de06c167e4d   # planetiler.jar, matches the upstream .sha256 (dive-maps §4.5)
+    source: github.com/onthegomap/planetiler release v0.10.2
+  protomaps_basemaps:
+    commit: 42ffaaa4a85a41bfcb23e43cc0f5b492a5eca123   # tiles/ profile, Protomaps schema (dive-maps §4.5)
