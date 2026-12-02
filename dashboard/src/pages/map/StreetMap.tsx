@@ -61,13 +61,14 @@ function streetStyle(key: string): StyleSpecification {
   };
 }
 
-export default function StreetMap({ sdk, packId, sha256, center, points, fallback }: {
+export default function StreetMap({ sdk, packId, sha256, center, points, fallback, scrollZoom }: {
   sdk: OneMind;
   packId: string;
   sha256: string;
   center?: Coordinate;
   points: Point[];
   fallback: ReactNode;
+  scrollZoom: boolean;
 }) {
   const container = useRef<HTMLDivElement>(null);
   const [map, setMap] = useState<Map>();
@@ -94,6 +95,7 @@ export default function StreetMap({ sdk, packId, sha256, center, points, fallbac
         style: streetStyle(key),
         ...(siteInPack ? { center: [lon, lat], zoom: Math.min(15, header.maxZoom + 2) } : { bounds: [minLon, minLat, maxLon, maxLat], fitBoundsOptions: { padding: 20 } }),
         renderWorldCopies: false,
+        scrollZoom,
       });
       instance.addControl(new NavigationControl(), 'top-right');
       instance.addControl(new ScaleControl(), 'bottom-left');
@@ -106,7 +108,7 @@ export default function StreetMap({ sdk, packId, sha256, center, points, fallbac
       instance?.remove();
       protocol.tiles.delete(key);
     };
-  }, [sdk, packId, sha256, lon, lat]);
+  }, [sdk, packId, sha256, lon, lat, scrollZoom]);
 
   return (
     <>

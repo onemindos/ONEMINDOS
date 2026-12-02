@@ -12,35 +12,15 @@ import { useSignedIn } from '../../session';
 import { useShell } from '../../shell/Shell';
 import { useSpacesPreview } from '../../shell/spacesPreview';
 import { routeFor } from '../../shell/wm/ScreenRoutes';
+import { OneMap } from '../map/MapScreen';
 import './overview.css';
 
-type Site = components['schemas']['GeoSite'];
 const FEED_LIMIT = 6;
-const NODE_TONES = { online: 'ok', stale: 'warn', offline: 'bad' } as const;
 const count = (n: number, label: string, plural = `${label}s`) => `${n} ${n === 1 ? label : plural}`;
 
 function placeHref(id: string) {
   // TODO(spaces): The place-space route arrives in D4. Until then, open this place on OneMap.
   return `${routeFor('/spaces') ? '/spaces?place=' : '/map?site='}${encodeURIComponent(id)}`;
-}
-
-/** Surveyed anchor centroids projected to the extent of the places on this hub. */
-function markers(sites: Site[]) {
-  const points = sites.flatMap(site => {
-    if (!site.anchors.length) return [];
-    const origin = site.anchors[0]!.lon;
-    const lat = site.anchors.reduce((n, a) => n + a.lat, 0) / site.anchors.length;
-    const lon = origin + site.anchors.reduce((n, a) => n + ((a.lon - origin + 540) % 360 - 180), 0) / site.anchors.length;
-    return [{ id: site.id, name: site.name, lat, lon }];
-  });
-  if (!points.length) return [];
-  const origin = points[0]!.lon;
-  const unwrapped = points.map(p => ({ ...p, lon: (p.lon - origin + 540) % 360 - 180 }));
-  const xs = unwrapped.map(p => p.lon);
-  const ys = unwrapped.map(p => p.lat);
-  const minX = Math.min(...xs), maxX = Math.max(...xs), minY = Math.min(...ys), maxY = Math.max(...ys);
-  const position = (value: number, min: number, max: number) => min === max ? 50 : 15 + (value - min) / (max - min) * 70;
-  return unwrapped.map(p => ({ ...p, left: position(p.lon, minX, maxX), top: 100 - position(p.lat, minY, maxY) }));
 }
 
 function OverviewData<T>({ source, name, children }: { source: Polled<T>; name: string; children: (data: T) => ReactNode }) {
@@ -107,23 +87,7 @@ function LiveOverview() {
     </Card>
     <div className="om-overview-grid">
       <Card className="om-overview-map" title="OneMap">
-        <OverviewData source={sites} name="places">{rows => {
-          const points = markers(rows);
-          return rows.length ? <>
-            {points.length > 0 && <div className="om-overview-plan" role="group" aria-label="Surveyed places">
-              {points.map(point => <Link key={point.id} className="om-overview-marker" to={placeHref(point.id)} style={{ left: `${point.left}%`, top: `${point.top}%` }}>
-                <Icon name="map" size={16} /> {point.name}
-              </Link>)}
-            </div>}
-            <p className="om-hint">{count(rows.length, 'place')}{hub.nodes.data ? ` · ${count(hub.nodes.data.length, 'node')}` : ''}</p>
-          </> : <p className="om-hint">No places have been mapped.</p>;
-        }}</OverviewData>
-        <OverviewData source={hub.nodes} name="nodes">{nodes => nodes.length ? <ul className="om-overview-nodes" aria-label="Nodes">
-          {/* TODO(spaces): Position nodes when the gateway provides a site or a pose for each node. */}
-          {nodes.map(node => <li key={node.node_id}>
-            {node.hostname || node.node_id} <StatusPill tone={NODE_TONES[hub.nodeStatus(node)]} label={hub.nodeStatus(node)} />
-          </li>)}
-        </ul> : <p className="om-hint">No nodes have reported.</p>}</OverviewData>
+        <OneMap sites={sites} compact />
       </Card>
       <Card title="AI is working on">
         <OverviewData source={agents} name="agents">{rows => rows.length ? <ul className="om-overview-rows">

@@ -22,39 +22,8 @@
   gap: var(--om-space-3);
 }
 .om-overview-map { grid-row: span 2; }
-.om-overview-plan {
-  position: relative;
-  min-height: 14rem;
-  isolation: isolate;
-  border: 1px solid var(--overview-border);
-  border-radius: var(--om-radius-sm);
-  background-color: var(--om-color-surface);
-  background-image:
-    linear-gradient(to right, var(--overview-border) 1px, transparent 1px),
-    linear-gradient(to bottom, var(--overview-border) 1px, transparent 1px);
-  background-size: 24px 24px;
-}
-.om-overview-marker {
-  position: absolute;
-  translate: -50% -50%;
-  display: flex;
-  align-items: center;
-  gap: var(--om-space-1);
-  max-width: 30%;
-  overflow-wrap: anywhere;
-  padding: var(--om-space-1) var(--om-space-2);
-  border: 1px solid var(--overview-border);
-  border-radius: var(--om-radius-sm);
-  background: var(--om-color-surface-raised);
-  color: var(--om-color-text);
-  font-size: var(--om-font-size-xs);
-}
-.om-overview-marker:is(:focus-visible, :hover) { z-index: 1; }
-.om-overview-nodes,
 .om-overview-rows,
 .om-overview-places { list-style: none; margin: 0; padding: 0; }
-.om-overview-nodes { display: flex; flex-wrap: wrap; gap: var(--om-space-2); }
-.om-overview-nodes li { display: flex; align-items: center; gap: var(--om-space-1); overflow-wrap: anywhere; }
 .om-overview-rows li {
   display: flex;
   flex-wrap: wrap;

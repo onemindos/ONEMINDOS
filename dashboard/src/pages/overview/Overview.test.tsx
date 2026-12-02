@@ -16,11 +16,13 @@ const state = vi.hoisted(() => ({
 vi.mock('../../shell/spacesPreview', () => ({ useSpacesPreview: () => ({ enabled: state.enabled }) }));
 vi.mock('../../shell/Shell', () => ({ useShell: () => ({ openPalette: state.openPalette }) }));
 vi.mock('../../session', () => ({
-  useSignedIn: () => ({ token: 'fixture', mock: state.mock }),
+  useSignedIn: () => ({ token: 'fixture', mock: state.mock, api: {} }),
   useSession: () => ({ signOut: state.signOut }),
 }));
 vi.mock('../../data/hub', () => ({ useHub: () => ({
-  nodes: { data: [{ node_id: 'hub', hostname: 'Home hub', status: 'online' }] },
+  now: Date.parse(NOW),
+  instance: { data: { hub_node_id: 'hub' } },
+  nodes: { data: [{ node_id: 'hub', hostname: 'Home hub', status: 'online', last_seen: NOW }] },
   actions: { data: [] },
   actionList: [{ state: 'awaiting_approval' }, { state: 'denied' }],
   nodeStatus: () => 'online',
@@ -33,7 +35,7 @@ const NOW = '2026-11-28T12:00:00Z';
 beforeEach(() => {
   Object.assign(state, { enabled: true, mock: false, unavailable: false, paths: [] });
   state.openPalette.mockClear();
-  vi.stubGlobal('fetch', vi.fn(async (input: string) => {
+  vi.stubGlobal('fetch', vi.fn(async (input: string, init?: RequestInit) => {
     const url = new URL(input);
     state.paths.push(url.pathname + url.search);
     if (state.unavailable && url.pathname === '/v1/agents') {
@@ -43,6 +45,14 @@ beforeEach(() => {
       { id: 'home', name: 'Home', anchors: anchor(1, 2), floors: [], areas: [] },
       { id: 'shed', name: 'Workshop', anchors: anchor(2, 3), floors: [], areas: [] },
     ]);
+    if (url.pathname === '/v1/map/packs') return Response.json({ packs: [], free_bytes: null });
+    if (url.pathname === '/v1/events') {
+      const body = new ReadableStream<Uint8Array>({ start(controller) {
+        controller.enqueue(new TextEncoder().encode('data: {"type":"stream.snapshot","data":{"count":0,"state":"ready"}}\n\n'));
+        init?.signal?.addEventListener('abort', () => controller.close(), { once: true });
+      } });
+      return new Response(body, { headers: { 'content-type': 'text/event-stream' } });
+    }
     if (url.pathname === '/v1/agents') return Response.json([{ id: 'planner', pending_approvals: 3, cancelled: false }]);
     if (url.pathname === '/v1/alerts') return Response.json([{ id: 'a1', title: 'Disk pressure', subject: { site_id: 'home' } }]);
     if (url.pathname === '/v1/audit/verify') return Response.json({ head: { seq: 17 } });
@@ -71,8 +81,13 @@ it('shows live gateway alerts, approvals, places, nodes, agent queue and newest 
   expect(screen.getByRole('heading', { name: 'This is your OneMind' })).toBeVisible();
   expect(await screen.findByText('1 open alert · 1 approval waiting')).toBeVisible();
   const map = screen.getByRole('region', { name: 'OneMap' });
-  expect(await within(map).findByRole('link', { name: 'Workshop' })).toHaveAttribute('href', '/map?site=shed');
-  expect(within(map).getByRole('list', { name: 'Nodes' })).toHaveTextContent('Home hub online');
+  expect(await within(map).findByRole('region', { name: 'Plan of Home' })).toBeVisible();
+  expect(within(map).getByRole('link', { name: 'Open full map' })).toHaveAttribute('href', '/map?site=home');
+  expect(within(map).getByRole('button', { name: /Home hub · online/ })).toBeVisible();
+  await user.selectOptions(within(map).getByRole('combobox', { name: 'Place' }), 'shed');
+  expect(within(map).getByRole('region', { name: 'Plan of Workshop' })).toBeVisible();
+  expect(within(map).getByRole('link', { name: 'Open full map' })).toHaveAttribute('href', '/map?site=shed');
+  expect(state.paths.filter(path => path === '/v1/sites')).toHaveLength(1);
   const places = screen.getByRole('region', { name: 'Places' });
   expect(within(places).getAllByRole('link')).toHaveLength(2);
   expect(within(places).getByRole('link', { name: 'Home 1 open alert' })).toBeVisible();
