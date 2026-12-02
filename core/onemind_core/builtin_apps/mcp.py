@@ -13,6 +13,7 @@ from ..mcp.read_tools import redact
 from ..mcp.tools import INVALID_PARAMS, RpcError, refusal, result
 from ..surfaces.core import obj
 from . import READ_SCOPE, REQUEST_SCOPE
+from .records import managed_records
 
 current_request: ContextVar[Request | None] = ContextVar("builtin_app_mcp_request", default=None)
 
@@ -29,6 +30,8 @@ class RecordTools:
         }
 
     def _allowed(self, p, entry, verb):
+        if verb == "request" and managed_records(entry):
+            return False
         request = current_request.get()
         scope = REQUEST_SCOPE if verb == "request" else READ_SCOPE
         return request is not None and self.service.allows(entry, request, p, scope=scope)

@@ -18,7 +18,7 @@ from ..builtin_apps import READ_SCOPE, REQUEST_SCOPE, BuiltinAppEntry, load_regi
 from ..builtin_apps.notes.attachments import NoteAttachment, NoteAttachmentData, NoteUpload, load_attachment, save_attachment
 from ..builtin_apps.records import (
     BuiltinRecord, CreateRecordRequest, DeleteRecordRequest, LinkID, RecordChange, SmallText,
-    RecordInput, RecordSettings, RecordUpdate, Records, UpdateRecordRequest, atomic_write, missing, validate_record,
+    RecordInput, RecordSettings, RecordUpdate, Records, UpdateRecordRequest, atomic_write, managed_records, missing, private_records, validate_record,
 )
 from ..context import Gateway
 from ..errors import ApiError, error_responses
@@ -83,6 +83,12 @@ class BuiltinApps:
             raise ApiError(409, "stale_precondition", f"{entry.name} does not use this record store", reason="engine_unavailable")
         return entry
 
+    def writable(self, id: str, request: Request, p: Principal) -> BuiltinAppEntry:
+        entry = self.entry(id, request, p)
+        if managed_records(entry):
+            raise ApiError(403, "permission_denied", "this app's records are managed by its engine")
+        return entry
+
     def draft_path(self, params):
         return self.pending / f"{params['proposal']}.{params['draft']}"
 
@@ -96,6 +102,8 @@ class BuiltinApps:
         return CHANGE.validate_json(draft)
 
     def request_change(self, entry: BuiltinAppEntry, p: Principal, change: RecordChange, key: str) -> tuple[dict, bool]:
+        if managed_records(entry):
+            raise ApiError(403, "permission_denied", "this app's records are managed by its engine")
         if not p.is_owner and p.kind != "agent":
             raise ApiError(403, "permission_denied", "an owner or a scoped agent may request record changes")
         draft = change.model_dump_json()
@@ -188,6 +196,8 @@ def register(app: FastAPI, gw: Gateway) -> None:
                      q: str = Query("", max_length=200), limit: int = Query(50, ge=1, le=100), cursor: UUID | None = None,
                      place_id: LinkID | None = None, tag: SmallText | None = None):
         entry = svc.entry(app_id, request, p)
+        if private_records(entry):
+            response.headers["Cache-Control"] = "no-store"
         rows = svc.records.list(entry, p, q, str(cursor or ""), place_id=place_id, tag=tag)
         return page(request, response, rows, limit, lambda r: str(r.id))
 
@@ -195,32 +205,38 @@ def register(app: FastAPI, gw: Gateway) -> None:
               status_code=201, responses={200: {"model": BuiltinRecord}, **errors})
     def create_record(app_id: str, request: Request, response: Response, body: RecordInput,
                       idempotency_key: IdempotencyKey, p: Principal = principal):
-        row, created = svc.records.change(svc.entry(app_id, request, p), p,
+        row, created = svc.records.change(svc.writable(app_id, request, p), p,
                                           CreateRecordRequest(change="create", record=body), idempotency_key)
         if not created:
             response.status_code = status.HTTP_200_OK
         return row
 
     @app.get(ITEM, operation_id="builtinapps.get_record", tags=["apps"], openapi_extra=SECURITY, response_model=BuiltinRecord, responses=errors)
-    def get_record(app_id: str, record_id: UUID, request: Request, p: Principal = principal):
-        return svc.records.current(svc.entry(app_id, request, p), record_id, p)
+    def get_record(app_id: str, record_id: UUID, request: Request, response: Response, p: Principal = principal):
+        entry = svc.entry(app_id, request, p)
+        if private_records(entry):
+            response.headers["Cache-Control"] = "no-store"
+        return svc.records.current(entry, record_id, p)
 
     @app.put(ITEM, operation_id="builtinapps.update_record", tags=["apps"], openapi_extra=WRITE_SECURITY, response_model=BuiltinRecord, responses=errors)
     def update_record(app_id: str, record_id: UUID, request: Request, body: RecordUpdate, p: Principal = principal):
-        return svc.records.change(svc.entry(app_id, request, p), p,
+        return svc.records.change(svc.writable(app_id, request, p), p,
                                   UpdateRecordRequest(change="update", record_id=record_id, record=body))[0]
 
     @app.delete(ITEM, operation_id="builtinapps.delete_record", tags=["apps"], openapi_extra=WRITE_SECURITY, status_code=204, responses=errors)
     def delete_record(app_id: str, record_id: UUID, request: Request, version: Annotated[int, Query(ge=1)],
                       p: Principal = principal):
-        svc.records.change(svc.entry(app_id, request, p), p,
+        svc.records.change(svc.writable(app_id, request, p), p,
                            DeleteRecordRequest(change="delete", record_id=record_id, version=version))
 
     @app.get(ITEM + "/history", operation_id="builtinapps.record_history", tags=["apps"], openapi_extra=SECURITY,
              response_model=list[BuiltinRecord], responses=paging)
     def history(app_id: str, record_id: UUID, request: Request, response: Response, p: Principal = principal,
                 limit: int = Query(50, ge=1, le=100), cursor: int = Query(0, ge=0)):
-        rows = svc.records.history(svc.entry(app_id, request, p), record_id, p)
+        entry = svc.entry(app_id, request, p)
+        if private_records(entry):
+            response.headers["Cache-Control"] = "no-store"
+        rows = svc.records.history(entry, record_id, p)
         return page(request, response, (r for r in rows if r.version > cursor), limit, lambda r: r.version)
 
     @app.get(NOTE_ATTACHMENTS, operation_id="notes.listAttachments", tags=["apps"], openapi_extra=SECURITY,
