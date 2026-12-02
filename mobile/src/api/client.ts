@@ -44,6 +44,10 @@ import {
   type LoginResult,
   type MeshView,
   type SshView,
+  type ModeChange,
+  type ModeState,
+  type StopRequest,
+  type StopView,
   type StatusView,
   type MonitoringSummary,
   type MyDeviceRemoved,
@@ -159,6 +163,13 @@ export const OP = {
   ssh: 'GET /v1/ssh',
   sshKeyAdd: 'POST /v1/ssh/keys',
   sshSessions: 'POST /v1/ssh/sessions',
+  /** C9 scoped Stop (owner only): list, apply, and resume (the hub asks for a passkey to resume). */
+  stopList: 'GET /v1/stop',
+  stopApply: 'POST /v1/stop',
+  stopResume: 'DELETE /v1/stop/{}',
+  /** C10 hub mode: read by anyone signed in, set by the owner (Omni asks for a passkey). */
+  mode: 'GET /v1/instance/mode',
+  modeSet: 'PUT /v1/instance/mode',
 } as const;
 
 export type Op = (typeof OP)[keyof typeof OP];
@@ -321,6 +332,15 @@ export interface OneMindApi {
   backupStatus(): Promise<BackupStatus>;
   /** G9 (owner only; feature-detect with OP.ssh). */
   sshState(): Promise<SshView>;
+  /** C9 (optional: feature-detect with OP.stopList, OP.stopApply, OP.stopResume). Owner only on the hub. */
+  stops?(): Promise<StopView[]>;
+  /** Applies a Stop. The key names this one Stop: a retry with the same key never applies a second one. */
+  applyStop?(body: StopRequest, idempotencyKey: string): Promise<StopView>;
+  /** Releases a Stop. The hub asks the owner for a fresh passkey first (`step_up_required`). */
+  resumeStop?(id: string, idempotencyKey: string): Promise<StopView>;
+  /** C10 (optional: feature-detect with OP.mode and OP.modeSet). */
+  mode?(): Promise<ModeState>;
+  setMode?(mode: ModeChange): Promise<ModeState>;
   /** Files an `ssh.key.add` request; it waits for an owner's approval (never approves itself). */
   requestSshKey(body: { publicKey: string; label?: string; reason?: string; idempotencyKey: string }): Promise<Action>;
   reportSshSession(body: { event: 'opened' | 'closed' | 'refused'; fingerprint: string; host: string; detail?: string }): Promise<{ recorded: boolean }>;
@@ -864,6 +884,21 @@ export class HttpApi implements OneMindApi {
   // `approve: false` is spelled out: a request from the phone never approves itself (§12.12).
   sshState() {
     return this.req<SshView>('GET', '/v1/ssh');
+  }
+  stops() {
+    return this.req<StopView[]>('GET', '/v1/stop', undefined, 'array');
+  }
+  applyStop(body: StopRequest, idempotencyKey: string) {
+    return this.req<StopView>('POST', '/v1/stop', body, 'object', { headers: { 'Idempotency-Key': idempotencyKey } });
+  }
+  resumeStop(id: string, idempotencyKey: string) {
+    return this.req<StopView>('DELETE', `/v1/stop/${enc(id)}`, undefined, 'object', { headers: { 'Idempotency-Key': idempotencyKey } });
+  }
+  mode() {
+    return this.req<ModeState>('GET', '/v1/instance/mode');
+  }
+  setMode(mode: ModeChange) {
+    return this.req<ModeState>('PUT', '/v1/instance/mode', { mode });
   }
   requestSshKey(body: { publicKey: string; label?: string; reason?: string; idempotencyKey: string }) {
     return this.req<Action>('POST', '/v1/ssh/keys', { public_key: body.publicKey, label: body.label, reason: body.reason }, 'object', {

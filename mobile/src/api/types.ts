@@ -864,6 +864,17 @@ export type GeoSite = components['schemas']['GeoSite'];
 export type MapPacks = components['schemas']['Packs'];
 export type MapPack = components['schemas']['InstalledPack'];
 
+/** C9 scoped software Stop (`GET`/`POST /v1/stop`, `DELETE /v1/stop/{id}`): owner only; releasing asks for a passkey. */
+export type StopView = components['schemas']['StopView'];
+export type StopRequest = components['schemas']['StopRequest'];
+export type StopScope = components['schemas']['StopScope'];
+export type StopLevel = StopRequest['level'];
+export type StopDuration = StopRequest['duration'];
+/** C10 hub mode (`GET`/`PUT /v1/instance/mode`): anyone signed in reads it, only the owner sets it; Omni asks for a passkey. */
+export type ModeState = components['schemas']['DesktopModeState'];
+export type HubMode = ModeState['mode'];
+export type ModeChange = components['schemas']['DesktopModeChange']['mode'];
+
 /** G8: the sensors a phone may lend to its box, one approval at a time. */
 export type PhoneSensor = 'camera' | 'microphone' | 'gps' | 'notifications';
 export type PhoneNetwork = 'wifi' | 'cellular' | 'ethernet' | 'offline' | 'other';
