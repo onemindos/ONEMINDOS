@@ -7826,6 +7826,40 @@
         "title": "DestinationBody",
         "type": "object"
       },
+      "Device": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$",
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "default": "other",
+            "enum": [
+              "phone",
+              "mac",
+              "windows",
+              "hub",
+              "other"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "label": {
+            "maxLength": 60,
+            "minLength": 1,
+            "title": "Label",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "label"
+        ],
+        "title": "Device",
+        "type": "object"
+      },
       "DeviceAuthorization": {
         "properties": {
           "interval": {
@@ -17596,6 +17630,48 @@
         "title": "PhoneReport",
         "type": "object"
       },
+      "PickUp": {
+        "properties": {
+          "device": {
+            "$ref": "#/components/schemas/Device"
+          },
+          "expires_at": {
+            "title": "Expires At",
+            "type": "string"
+          },
+          "pointer": {
+            "$ref": "#/components/schemas/Pointer"
+          },
+          "updated_at": {
+            "title": "Updated At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "device",
+          "pointer",
+          "updated_at",
+          "expires_at"
+        ],
+        "title": "PickUp",
+        "type": "object"
+      },
+      "PickUps": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/PickUp"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "PickUps",
+        "type": "object"
+      },
       "PlacementReason": {
         "description": "Why a node cannot run an app (`blocking`), or runs it with a warning.",
         "properties": {
@@ -17933,6 +18009,41 @@
         "title": "PluginSummary",
         "type": "object"
       },
+      "Pointer": {
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "enum": [
+              "space",
+              "record",
+              "legacy",
+              "search",
+              "map",
+              "move"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "link": {
+            "maxLength": 400,
+            "title": "Link",
+            "type": "string"
+          },
+          "title": {
+            "maxLength": 120,
+            "minLength": 1,
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "link",
+          "title"
+        ],
+        "title": "Pointer",
+        "type": "object"
+      },
       "PolicyBody": {
         "additionalProperties": false,
         "properties": {
@@ -18219,6 +18330,23 @@
           "supported_until"
         ],
         "title": "ProtocolVersionInfo",
+        "type": "object"
+      },
+      "Publish": {
+        "additionalProperties": false,
+        "properties": {
+          "device": {
+            "$ref": "#/components/schemas/Device"
+          },
+          "pointer": {
+            "$ref": "#/components/schemas/Pointer"
+          }
+        },
+        "required": [
+          "device",
+          "pointer"
+        ],
+        "title": "Publish",
         "type": "object"
       },
       "PushIn": {
@@ -52376,6 +52504,219 @@
         "summary": "Update Me",
         "tags": [
           "auth"
+        ]
+      }
+    },
+    "/v1/me/continuity": {
+      "delete": {
+        "operationId": "me.continuity.stop",
+        "parameters": [
+          {
+            "description": "the device that stops sharing; its pointer is deleted now",
+            "in": "query",
+            "name": "device",
+            "required": true,
+            "schema": {
+              "description": "the device that stops sharing; its pointer is deleted now",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$",
+              "title": "Device",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request failed validation (conflict, with the bad fields in message)"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "*"
+            ]
+          }
+        ],
+        "summary": "Stop",
+        "tags": [
+          "me"
+        ]
+      },
+      "get": {
+        "description": "What the person's other devices have open now, newest first. Only the caller's own, never anyone else's.",
+        "operationId": "me.continuity.list",
+        "parameters": [
+          {
+            "description": "this device's id; its own pointer is left out",
+            "in": "query",
+            "name": "device",
+            "required": true,
+            "schema": {
+              "description": "this device's id; its own pointer is left out",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$",
+              "title": "Device",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PickUps"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request failed validation (conflict, with the bad fields in message)"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "*"
+            ]
+          }
+        ],
+        "summary": "Pick Up",
+        "tags": [
+          "me"
+        ]
+      },
+      "put": {
+        "description": "Tell the box what this device has open (a pointer only). Kept for 12 hours, one per device.",
+        "operationId": "me.continuity.publish",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Publish"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PickUp"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request body over its limit (payload_too_large)"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request failed validation (conflict, with the bad fields in message)"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "*"
+            ]
+          }
+        ],
+        "summary": "Publish",
+        "tags": [
+          "me"
         ]
       }
     },
