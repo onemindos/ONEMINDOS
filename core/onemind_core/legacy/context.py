@@ -15,6 +15,12 @@ AUDIT_EVENTS = "action.approved,action.failed,action.rolled_back,app.status,app.
 MAX_ROWS = 12
 
 
+def overnight_bounds(now: datetime, zone: ZoneInfo) -> tuple[datetime, datetime]:
+    """18:00 yesterday until 08:00 today (or until now, before eight)."""
+    morning = min(now, datetime.combine(now.date(), time(8), zone))
+    return datetime.combine(morning.date() - timedelta(days=1), time(18), zone), morning
+
+
 def pick(row, *keys):
     return {key: row[key] for key in keys if key in row}
 
@@ -30,14 +36,18 @@ class Context:
         )
         self.sources = []
 
-    async def read(self, source, path, **params):
+    async def fetch(self, source, path, **params):
+        """(status, JSON body or None): the brief tells a view the person may not open from one that failed."""
         response = await self.http.get(path, params=params)
         self.gw.audit.append("legacy.read", self.principal.as_dict(), None,
                              {"source": source, "status": response.status_code})
         if response.is_success:
             self.sources.append(source)
-            return response.json()
-        return None
+            return response.status_code, response.json()
+        return response.status_code, None
+
+    async def read(self, source, path, **params):
+        return (await self.fetch(source, path, **params))[1]
 
     async def attention(self):
         actions = await self.read("approvals", "/v1/actions")
@@ -52,15 +62,20 @@ class Context:
             ],
         }
 
-    async def overnight(self, zone: ZoneInfo):
-        now = self.gw.clock().astimezone(zone)
-        morning = min(now, datetime.combine(now.date(), time(8), zone))
-        night = datetime.combine(morning.date() - timedelta(days=1), time(18), zone)
-        events = await self.read("feed", "/v1/audit/events", event=AUDIT_EVENTS,
-                                 since=night.isoformat(), until=morning.isoformat(), limit=100)
-        return {"start": night.isoformat(), "end": morning.isoformat(),
+    async def window(self, start: datetime, end: datetime):
+        """Box activity between two times; None when the person may not read the activity feed."""
+        code, events = await self.fetch("feed", "/v1/audit/events", event=AUDIT_EVENTS,
+                                        since=start.isoformat(), until=end.isoformat(), limit=100)
+        if code in (403, 404):
+            return None
+        return {"start": start.isoformat(), "end": end.isoformat(),
                 "events": None if events is None else [pick(e, "seq", "ts", "event", "action_id") for e in events],
                 "window_full": events is not None and len(events) == 100}
+
+    async def overnight(self, zone: ZoneInfo):
+        night, morning = overnight_bounds(self.gw.clock().astimezone(zone), zone)
+        found = await self.window(night, morning)
+        return found or {"start": night.isoformat(), "end": morning.isoformat(), "events": None, "window_full": False}
 
     async def place(self, place_id):
         sites = await self.read("places", "/v1/sites")

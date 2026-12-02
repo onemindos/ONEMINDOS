@@ -303,6 +303,16 @@ describe("legacy", () => {
     expect(await om.legacy.briefing("America/New_York")).toEqual({ text: "Good morning" });
     expect(calls[0]?.url).toBe("http://localhost:8080/v1/legacy/briefing?timezone=America%2FNew_York");
   });
+
+  it("asks Legacy to word the brief only when the caller says so", async () => {
+    const { om, calls } = client(() => json(200, { text: "Good evening" }));
+    await om.legacy.briefing(undefined, { words: "legacy" });
+    await om.legacy.briefing();
+    expect(calls.map(({ url }) => url)).toEqual([
+      "http://localhost:8080/v1/legacy/briefing?words=legacy",
+      "http://localhost:8080/v1/legacy/briefing",
+    ]);
+  });
 });
 
 describe("fromEnv", () => {
