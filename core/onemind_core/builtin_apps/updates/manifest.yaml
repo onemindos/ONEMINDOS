@@ -9,3 +9,5 @@ cli_group: updates
 state: existing
 kinds: []
 roles: [owner, adult]
+moments:
+  - {kind: update_ready, class: timely, title: Update ready}

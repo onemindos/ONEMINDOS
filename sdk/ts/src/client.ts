@@ -21,6 +21,13 @@ export type AgentBrowserSiteRemoved = components["schemas"]["SiteRemoved"];
 export type AuditRecord = components["schemas"]["AuditRecord"];
 export type AuditVerify = components["schemas"]["AuditVerify"];
 export type LegacyTurnEvent = paths["/v1/legacy/turns"]["post"]["responses"][200]["content"]["application/x-ndjson"];
+/** The caller's OneMind rail: at most five moments, filtered by the mode (`GET /v1/me/moments`). */
+export type MomentList = components["schemas"]["MomentList"];
+/** One moment: a short card an app offers about one real record, request or machine; it always expires. */
+export type Moment = components["schemas"]["Moment"];
+/** The caller's push budget (at most three a day) and the apps and kinds they muted. */
+export type MomentSettingsView = components["schemas"]["MomentSettingsView"];
+export type MomentMode = NonNullable<MomentList["mode"]>;
 export type LegacyBriefing = paths["/v1/legacy/briefing"]["get"]["responses"][200]["content"]["application/json"];
 /** One section of the brief: its state, source and the lines (each with an in-app link and an age). */
 export type BriefSection = components["schemas"]["BriefSection"];
@@ -438,6 +445,20 @@ export class OneMind {
   };
 
   readonly me = {
+    moments: {
+      /** The rail: at most five, attention first; `mode` previews another mode instead of the box's. */
+      list: (mode?: MomentMode) =>
+        this.call<MomentList>({ method: "GET", path: `/v1/me/moments${mode ? `?mode=${encodeURIComponent(mode)}` : ""}`, retry: true }),
+      /** Hide one card ("this"), Fewer like this ("kind") or Not from this app ("app"), for the caller only. */
+      dismiss: (id: string, scope: "this" | "kind" | "app" = "this") =>
+        this.call<MomentSettingsView>({ method: "POST", path: `/v1/me/moments/${encodeURIComponent(id)}/dismiss`, body: { scope } }),
+      settings: {
+        get: () => this.call<MomentSettingsView>({ method: "GET", path: "/v1/me/moments/settings", retry: true }),
+        /** Replace the caller's choices; the push budget can be lowered, never raised above three. */
+        save: (body: { push_limit: number; muted: string[] }) =>
+          this.call<MomentSettingsView>({ method: "PUT", path: "/v1/me/moments/settings", body }),
+      },
+    },
     spaces: {
       get: async (): Promise<SpacesWithEtag> => {
         const { body, headers } = await this.raw<SpacesDocument>({ method: "GET", path: "/v1/me/spaces", retry: true });

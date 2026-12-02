@@ -18,7 +18,11 @@
     "roles": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"enum": ["owner", "adult", "teen", "child", "guest"]}},
     "mcp_tools": {"$ref": "#/$defs/slugs"},
     "nats_subjects": {"type": "array", "uniqueItems": true, "items": {"type": "string", "pattern": "^onemind\\.event\\.[a-z0-9_]+(\\.[a-z0-9_]+)+$"}},
-    "description": {"type": "string", "minLength": 1, "maxLength": 300}
+    "description": {"type": "string", "minLength": 1, "maxLength": 300},
+    "moments": {"type": "array", "maxItems": 8, "items": {
+      "type": "object", "additionalProperties": false, "required": ["kind", "class", "title"],
+      "properties": {"kind": {"$ref": "#/$defs/slug"}, "class": {"enum": ["info", "timely", "attention"]},
+                     "title": {"type": "string", "minLength": 1, "maxLength": 60}}}}
   },
   "allOf": [
     {"if": {"properties": {"state": {"enum": ["records", "unavailable"]}}},
