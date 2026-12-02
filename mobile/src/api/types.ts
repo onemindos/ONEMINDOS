@@ -825,6 +825,11 @@ export interface AppMetrics {
   at: string;
   components: Array<{ name: string; cpu_millicores: number | null; mem_mb: number | null; restarts: number }>;
 }
+/** `GET /v1/ssh` (owner only): the box's SSH switch, its rules and the keys that may log in. */
+export interface SshView {
+  service: { available: boolean; reason: string | null; message: string | null; state: string; enabled: boolean; running: boolean; port: number; user: string; reach: string[]; password_login: boolean };
+  keys: Array<{ id: string; fingerprint: string; type: string; bits: number | null; comment: string }>;
+}
 /** `GET /v1/mesh` (the names and mode only; addresses are never asked for). */
 export interface MeshView {
   mode: string;

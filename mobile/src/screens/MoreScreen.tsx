@@ -39,7 +39,7 @@ function Item({ label, detail, to, badge }: { label: string; detail: string; to:
 export function MoreScreen() {
   const { unreadCount, alerts } = useHubData();
   const open = (alerts ?? []).filter((a) => a.state === 'open').length;
-  const { features } = useSignedIn();
+  const { features, principal } = useSignedIn();
   return (
     <SafeAreaView edges={['top']} style={{ flex: 1 }}>
       <Screen testID="more">
@@ -51,6 +51,7 @@ export function MoreScreen() {
         <Item to="Inbox" label="Inbox" detail="Alerts and notifications from your box" badge={unreadCount + open || undefined} />
         <Item to="Nodes" label="Nodes" detail="Every machine in your OneMind, and whether it is live" />
         {features.has(OP.backupStatus) && <Item to="Backups" label="Backups" detail="Is your box protected, and ask for a backup" />}
+        {principal?.role === 'owner' && features.has(OP.ssh) && <Item to="Terminal" label="Terminal" detail="A shell on your box, over the mesh, behind your fingerprint" />}
         {features.has(OP.automationRules) && <Item to="Automation" label="Automation" detail="Rules, pause and what fired" />}
         {features.has(OP.filesRoots) && <Item to="Files" label="Files" detail="Browse what the box shares with you" />}
         {features.has(OP.migratePlans) && <Item to="Migrate" label="Migration" detail="Plans to move apps from another cluster" />}

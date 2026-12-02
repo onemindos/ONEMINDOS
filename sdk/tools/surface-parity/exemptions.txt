@@ -238,6 +238,9 @@ dashboard push.vapid_key door
 dashboard surfaces.list door
 group dashboard-wider-read issue=#1232 The dashboard screen shows this same list through a wider read, so a second request would only repeat it: Settings > SSH keys (SshKeys.tsx) reads GET /v1/ssh (ssh.get), which returns the service state plus the same SshKey list from the same call (core/onemind_core/routers/ssh.py svc.view()); `onemind ssh-key list` calls the narrower read. test_surface_parity and core test_ssh_access check both halves. Founder to confirm.
 dashboard ssh.keys.list dashboard-wider-read
+group phone-session-report issue=#1232 G9: the owner's phone terminal tells the audit log when a session opens, closes or is refused. Only the phone sends it (the session lives there), so a dashboard screen or an `onemind` command for it would be a button that writes false audit rows. The box's sshd journal stays the record of real logins. Founder to confirm.
+dashboard ssh.sessions.report phone-session-report
+cli ssh.sessions.report phone-session-report
 group outsider-share-link issue=#1232 The page an outsider opens from a share link is served by the gateway itself, not the signed-in dashboard.
 dashboard share.download outsider-share-link
 dashboard share.open outsider-share-link

@@ -253,6 +253,9 @@ export class MockApi implements OneMindApi {
   backupDestinations = unsupported('Backups');
   backupRuns = unsupported('Backups');
   requestBackupRun = unsupported('Backups');
+  sshState = unsupported('The terminal');
+  requestSshKey = unsupported('The terminal');
+  reportSshSession = unsupported('The terminal');
   requestBackupVerify = unsupported('Backups');
   automationState = unsupported('Automation');
   automationRules = unsupported('Automation');

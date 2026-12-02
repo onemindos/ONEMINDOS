@@ -43,6 +43,7 @@ import {
   type LifecycleType,
   type LoginResult,
   type MeshView,
+  type SshView,
   type StatusView,
   type MonitoringSummary,
   type MyDeviceRemoved,
@@ -143,6 +144,10 @@ export const OP = {
   /** #528: an install's declared secrets (names and set flags only) and the box key the form is sealed to. */
   appSecrets: 'GET /v1/apps/{}/secrets',
   secretsPublicKey: 'GET /v1/secrets/public-key',
+  /** G9 owner terminal: the box's SSH state and keys, asking to enrol a key, and the phone's session report. */
+  ssh: 'GET /v1/ssh',
+  sshKeyAdd: 'POST /v1/ssh/keys',
+  sshSessions: 'POST /v1/ssh/sessions',
 } as const;
 
 export type Op = (typeof OP)[keyof typeof OP];
@@ -299,6 +304,11 @@ export interface OneMindApi {
   appPlan(appId: string, type: LifecycleType | 'app.install'): Promise<PlanPreview>;
   // §12.12 backups. Both writes only FILE a request (`approve: false` is always sent); an owner approves it.
   backupStatus(): Promise<BackupStatus>;
+  /** G9 (owner only; feature-detect with OP.ssh). */
+  sshState(): Promise<SshView>;
+  /** Files an `ssh.key.add` request; it waits for an owner's approval (never approves itself). */
+  requestSshKey(body: { publicKey: string; label?: string; reason?: string; idempotencyKey: string }): Promise<Action>;
+  reportSshSession(body: { event: 'opened' | 'closed' | 'refused'; fingerprint: string; host: string; detail?: string }): Promise<{ recorded: boolean }>;
   backupDestinations(): Promise<BackupDestination[]>;
   backupRuns(): Promise<BackupRun[]>;
   requestBackupRun(body: { reason?: string; destination_id?: string; idempotencyKey: string }): Promise<Action>;
@@ -825,6 +835,17 @@ export class HttpApi implements OneMindApi {
     return this.req<BackupRun[]>('GET', '/v1/backups/runs', undefined, 'array');
   }
   // `approve: false` is spelled out: a request from the phone never approves itself (§12.12).
+  sshState() {
+    return this.req<SshView>('GET', '/v1/ssh');
+  }
+  requestSshKey(body: { publicKey: string; label?: string; reason?: string; idempotencyKey: string }) {
+    return this.req<Action>('POST', '/v1/ssh/keys', { public_key: body.publicKey, label: body.label, reason: body.reason }, 'object', {
+      headers: { 'Idempotency-Key': body.idempotencyKey },
+    });
+  }
+  reportSshSession(body: { event: 'opened' | 'closed' | 'refused'; fingerprint: string; host: string; detail?: string }) {
+    return this.req<{ recorded: boolean }>('POST', '/v1/ssh/sessions', body);
+  }
   requestBackupRun(body: { reason?: string; destination_id?: string; idempotencyKey: string }) {
     const { idempotencyKey, ...rest } = body;
     return this.req<Action>('POST', '/v1/backups/runs', { scope: 'box', ...rest, approve: false }, 'object', {
