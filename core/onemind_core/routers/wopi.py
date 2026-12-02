@@ -1,9 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 """WOPI host routes: /v1/files/wopi/* (issue #675; files/wopi.py holds the rules).
 
-POST /v1/files/wopi/tokens is the only route a signed-in person calls: it mints a short-lived token
-for one file. Like every /v1/files/* route it needs the "*" scope (today the owner role). The rest
-are the WOPI protocol an office engine calls with that token (`access_token` query parameter), never
+The editor status and token routes serve signed-in people. A short-lived token opens just one file
+and an opted-in office engine supplies the launch URL. The other WOPI operations accept that token (`access_token` query parameter), never
 with a bearer token:
 
     GET  /v1/files/wopi/files/{file_id}            CheckFileInfo
@@ -27,6 +26,7 @@ from ..auth import Principal
 from ..context import Gateway
 from ..errors import ErrorBody
 from ..files.errors import FilesError
+from ..files.office import OfficeEditor, OfficeSettings
 from ..files.service import FilesService
 from ..files.wopi import TOKEN_ROUTE, WopiHost
 from ..guard import reads_body
@@ -35,6 +35,7 @@ from ..identity.service import ctx_of
 from .files import Root
 
 TAG = ["files"]
+EDITOR_ROUTE = "/v1/files/wopi/editor"
 # Route order in the app and in /openapi.json (routers/__init__.py): right after files (300), whose service it shares.
 ORDER = 305
 
@@ -42,6 +43,7 @@ ORDER = 305
 # The handler then also needs a person with a live session and access to the path; resolve() re-checks
 # the role on every WOPI call (files/wopi.py role_may_edit).
 register_route_scope("POST", TOKEN_ROUTE, (ALL,))
+register_route_scope("GET", EDITOR_ROUTE, (ALL,))
 # The WOPI operations take only the file token (access_token), never a sign-in credential: no scope applies.
 register_route_scope("GET,POST", r"/v1/files/wopi/files/[^/]+(/contents)?", None)
 
@@ -66,6 +68,22 @@ class WopiTokenBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
     root: Root
     path: str = Field(min_length=1, max_length=4096)
+    editor: bool = False
+
+
+class WopiTokenGrant(BaseModel):
+    access_token: str
+    access_token_ttl: int
+    expires_at: str
+    file_id: str
+    wopi_src: str
+    can_write: bool
+    launch_url: str | None = None
+
+
+class OfficeEngineView(BaseModel):
+    origin: str | None
+    extensions: list[str]
 
 
 AccessToken = Annotated[str | None, Query(max_length=200, description="The WOPI access token from POST /v1/files/wopi/tokens")]
@@ -83,14 +101,24 @@ def register(app: FastAPI, gw: Gateway) -> None:
     watcher = getattr(app.state, "files_index_watcher", None)
     host = WopiHost(watcher.files if watcher is not None else FilesService(gw))
     principal = gw.principal
+    editor = OfficeEditor(gw.settings.section(OfficeSettings))
+
+    @app.get(EDITOR_ROUTE, operation_id="files.wopi.editor", tags=TAG, response_model=OfficeEngineView,
+             responses=errs(401, 403, 503), openapi_extra={"security": [{"bearer": ["*"]}]})
+    def editor_status(p: Principal = Depends(principal)):
+        if not p.is_owner:
+            raise gw.actions._deny(p, "open Documents")
+        return {"origin": editor.origin, "extensions": sorted({ext for ext, _ in editor.actions()})}
 
     @app.post(TOKEN_ROUTE, operation_id="files.wopi.tokens.create", tags=TAG, status_code=201,
+              response_model=WopiTokenGrant, response_model_exclude_none=True,
               responses=errs(401, 403, 404, 409, 422, 503))
-    def create_token(request: Request, body: WopiTokenBody, p: Principal = Depends(principal)):
+    def create_token(request: Request, response: Response, body: WopiTokenBody, p: Principal = Depends(principal)):
         """A token for one file, for the signed-in person's editor. Expires in minutes; agents and API tokens are refused."""
         ctx = ctx_of(request)
         session_id = ctx.session.id if ctx is not None and ctx.session is not None else None
-        return host.issue(p, session_id, body.root, body.path)
+        response.headers["Cache-Control"] = "no-store"
+        return host.issue(p, session_id, body.root, body.path, editor=editor if body.editor else None)
 
     @app.get("/v1/files/wopi/files/{file_id}", operation_id="files.wopi.check_file_info", tags=TAG,
              responses=errs(401, 404, 409, 503))

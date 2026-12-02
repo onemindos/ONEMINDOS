@@ -13860,6 +13860,34 @@
         "title": "NotificationSummary",
         "type": "object"
       },
+      "OfficeEngineView": {
+        "properties": {
+          "extensions": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Extensions",
+            "type": "array"
+          },
+          "origin": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Origin"
+          }
+        },
+        "required": [
+          "origin",
+          "extensions"
+        ],
+        "title": "OfficeEngineView",
+        "type": "object"
+      },
       "OnboardingKit": {
         "properties": {
           "confirmed_at": {
@@ -23674,6 +23702,11 @@
       "WopiTokenBody": {
         "additionalProperties": false,
         "properties": {
+          "editor": {
+            "default": false,
+            "title": "Editor",
+            "type": "boolean"
+          },
           "path": {
             "maxLength": 4096,
             "minLength": 1,
@@ -23692,6 +23725,55 @@
           "path"
         ],
         "title": "WopiTokenBody",
+        "type": "object"
+      },
+      "WopiTokenGrant": {
+        "properties": {
+          "access_token": {
+            "title": "Access Token",
+            "type": "string"
+          },
+          "access_token_ttl": {
+            "title": "Access Token Ttl",
+            "type": "integer"
+          },
+          "can_write": {
+            "title": "Can Write",
+            "type": "boolean"
+          },
+          "expires_at": {
+            "title": "Expires At",
+            "type": "string"
+          },
+          "file_id": {
+            "title": "File Id",
+            "type": "string"
+          },
+          "launch_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Launch Url"
+          },
+          "wopi_src": {
+            "title": "Wopi Src",
+            "type": "string"
+          }
+        },
+        "required": [
+          "access_token",
+          "access_token_ttl",
+          "expires_at",
+          "file_id",
+          "wopi_src",
+          "can_write"
+        ],
+        "title": "WopiTokenGrant",
         "type": "object"
       },
       "onemind_core__routers__actions__ApproveBody": {
@@ -41373,6 +41455,64 @@
         ]
       }
     },
+    "/v1/files/wopi/editor": {
+      "get": {
+        "operationId": "files.wopi.editor",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OfficeEngineView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing, unknown or expired token, or the session behind it ended (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Not a signed-in person, no access to the path, or the document is read-only (permission_denied)"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "unavailable: the files storage is not usable"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "*"
+            ]
+          }
+        ],
+        "summary": "Editor Status",
+        "tags": [
+          "files"
+        ]
+      }
+    },
     "/v1/files/wopi/files/{file_id}": {
       "get": {
         "operationId": "files.wopi.check_file_info",
@@ -41925,7 +42065,9 @@
           "201": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/WopiTokenGrant"
+                }
               }
             },
             "description": "Successful Response"

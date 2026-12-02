@@ -8,6 +8,7 @@ import { MockApi } from '../api/mock';
 import * as webauthn from '../lib/webauthn';
 import { SessionProvider } from '../session';
 import { seriousViolations } from '../test/helpers';
+import { postDocument } from '../files/office';
 
 const roots = [{ root: 'home:owner', kind: 'home', name: 'My files', path: '/', access: 'read-write', writable: true, used_bytes: 2000, quota_bytes: null, free_bytes: 5_000_000 }];
 const entries = [
@@ -555,4 +556,65 @@ it.each(['adult-demo', 'teen-demo', 'child-demo', 'guest-demo'])('shows only the
   } else {
     expect(shared).not.toBeInTheDocument();
   }
+});
+
+it('offers Documents only for the configured engine and launches through a POST into the editor frame', async () => {
+  const origin = 'https://office.example.test';
+  const wopiSrc = '/v1/files/wopi/files/wf_abc';
+  const src = new URL(origin + '/browser/testbuild/cool.html');
+  src.searchParams.set('WOPISrc', 'https://hub.example.test' + wopiSrc);
+  const fixtureToken = 'temporary-fixture';
+  const submitted: { action: string; method: string; target: string; fields: Record<string, FormDataEntryValue> }[] = [];
+  vi.spyOn(HTMLFormElement.prototype, 'submit').mockImplementation(function (this: HTMLFormElement) {
+    submitted.push({ action: this.action, method: this.method, target: this.target, fields: Object.fromEntries(new FormData(this)) });
+  });
+  const doc = { name: 'Budget.DOCX', path: '/Budget.DOCX', type: 'file', size: 100, mtime: '2026-11-20T10:00:00Z' };
+  const calls = mount((c) => {
+    if (c.path === '/v1/files/wopi/editor') return json({ origin, extensions: ['docx'] });
+    if (c.path === '/v1/files/list') return json([...entries, doc]);
+    if (c.path === '/v1/files/wopi/tokens') {
+      return json({ access_token: fixtureToken, access_token_ttl: 1790000000000, wopi_src: wopiSrc, launch_url: src.href }, 201);
+    }
+  });
+  const u = userEvent.setup();
+  await u.click(await screen.findByRole('button', { name: 'Documents' }));
+  await u.click(await screen.findByRole('button', { name: 'Open document Budget.DOCX' }));
+  const frame = await screen.findByTitle('Office editor: Budget.DOCX') as HTMLIFrameElement;
+  expect(frame).toBeVisible();
+  expect(screen.queryByText('notes.txt')).not.toBeInTheDocument();
+  expect(submitted).toEqual([{
+    action: src.href, method: 'post', target: frame.name,
+    fields: { access_token: fixtureToken, access_token_ttl: '1790000000000' },
+  }]);
+  expect(calls.find(({ path }) => path === '/v1/files/wopi/tokens')).toMatchObject({
+    method: 'POST', body: JSON.stringify({ root: 'home:owner', path: '/Budget.DOCX', editor: true }),
+  });
+  expect(document.body.innerHTML).not.toContain(fixtureToken);
+  expect(new URL(submitted[0]!.action).searchParams.has('access_token')).toBe(false);
+  await u.click(screen.getByRole('button', { name: 'Close editor' }));
+  expect(await screen.findByTitle('Office editor')).not.toBeVisible();
+});
+
+it('hides Documents when the office engine is off', async () => {
+  const calls = mount((c) => c.path === '/v1/files/wopi/editor' ? json({ origin: null, extensions: [] }) : undefined);
+  await screen.findByRole('button', { name: 'Preview notes.txt' });
+  await waitFor(() => expect(calls.some(({ path }) => path === '/v1/files/wopi/editor')).toBe(true));
+  expect(screen.queryByRole('button', { name: 'Documents' })).not.toBeInTheDocument();
+});
+
+it('refuses to submit a WOPI token to an unconfigured launch origin', () => {
+  const submit = vi.spyOn(HTMLFormElement.prototype, 'submit');
+  const frame = document.createElement('iframe');
+  frame.name = 'test-office';
+  document.body.append(frame);
+  const wopiSrc = '/v1/files/wopi/files/wf_abc';
+  const url = new URL('https://other.example.test/browser/testbuild/cool.html');
+  url.searchParams.set('WOPISrc', 'https://hub.example.test' + wopiSrc);
+  try {
+    expect(() => postDocument('https://office.example.test', frame, {
+      access_token: 'temporary-fixture', access_token_ttl: 1790000000000, expires_at: '', file_id: 'wf_abc',
+      wopi_src: wopiSrc, can_write: false, launch_url: url.href,
+    })).toThrow('invalid office launch address');
+    expect(submit).not.toHaveBeenCalled();
+  } finally { frame.remove(); }
 });
