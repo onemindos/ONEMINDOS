@@ -91,6 +91,8 @@ export interface PhonePairing {
   payload: string;
   code: string;
   expiresAt: string;
+  /** The ticket's ID, so the wizard can ask the box whether this very code was used. */
+  ticketId?: string;
 }
 
 /** How a panel receives data: honest loading, error and stale states (PRINCIPLES P2). */

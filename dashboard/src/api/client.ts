@@ -88,6 +88,8 @@ export interface OneMindApi extends WiringApi {
   tlsInfo?(): Promise<TlsInfo>;
   createJoinTicket?(role: 'worker' | 'leaf'): Promise<JoinTicket>;
   createPhoneJoinTicket?(): Promise<PhonePairing | undefined>;
+  /** True once the box has seen this phone pairing code used (GET /v1/fabric/join-tickets, owner only). */
+  phonePaired?(pairing: PhonePairing): Promise<boolean>;
   /** Where the open box CA certificate is served (GET /v1/tls/ca.crt); a plain link, no token needed. */
   caCertUrl?(format: 'der' | 'pem'): string;
   machineSnapshots?(name: string): Promise<MachineSnapshot[]>;
@@ -409,7 +411,12 @@ export class HttpApi implements OneMindApi {
     if (qr.version !== 2 || qr.kind !== 'phone' || qr.code !== ticket.one_time?.join_code || !Number.isFinite(Date.parse(ticket.expires_at))) {
       throw new ApiError(201, 'unknown', 'Invalid gateway phone pairing ticket');
     }
-    return { payload: ticket.qr_payload_v2, code: qr.code, expiresAt: ticket.expires_at };
+    return { payload: ticket.qr_payload_v2, code: qr.code, expiresAt: ticket.expires_at, ticketId: ticket.ticket_id };
+  }
+  async phonePaired(pairing: PhonePairing): Promise<boolean> {
+    const tickets = await this.sdkCall<Array<{ ticket_id: string; role: string; expires_at: string; used_at: string | null; revoked: boolean }>>('GET', '/v1/fabric/join-tickets', undefined, true);
+    return tickets.some((t) => t.role === 'phone' && !t.revoked && !!t.used_at
+      && (pairing.ticketId ? t.ticket_id === pairing.ticketId : t.expires_at === pairing.expiresAt));
   }
   watchEvents(onEvent: (type: string) => void, signal: AbortSignal) {
     return this.sdk.events.subscribe({ signal }, (e) => onEvent(e.type)).catch((e: unknown) => {

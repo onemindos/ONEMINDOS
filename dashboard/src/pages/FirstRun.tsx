@@ -18,7 +18,7 @@
 // Software settings persist through §12.41. Backup configuration stays in §12.12.
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router';
-import { Onboarding, applyTheme, cleanAddress, siteAnchors, siteIdFor, useToast, type OnboardingDraft, type SavedPlace, type StarterApp } from '@onemind/ui';
+import { Onboarding, applyTheme, cleanAddress, siteAnchors, siteIdFor, useToast, type OnboardingDraft, type SavedPlace, type StarterApp, type SetupBasemap, type ReachStatus } from '@onemind/ui';
 import type { components } from '@onemind/sdk';
 import { ApiError, type CatalogApp } from '../api/types';
 import type { BackupDestinationRecord, FirstRunSettings, FirstRunSettingsBody, FirstRunState } from '../api/client';
@@ -29,6 +29,7 @@ import { useGateway, viaSdk } from '../lib/gateway';
 import { SCREENS } from '../screens/registry';
 import { useSignedIn } from '../session';
 import { RecoverRemoteApprovals } from './SignInKeys';
+import { SetupBasemapHost } from './map/SetupBasemap';
 import { saveHomePrefs } from '../data/brief';
 import { SPACE_KITS, fromKit, kitId } from '../shell/spaces/kits';
 import { MAX_SPACES, type SpacesDocument } from '../shell/spaces/model';
@@ -122,6 +123,11 @@ export function FirstRun({ onDone }: { onDone: () => void }) {
     return plan.plan.summary;
   } : undefined;
   const landing = landingAfterSetup(0);
+  const basemap: SetupBasemap = (p) => <SetupBasemapHost sdk={sdk} {...p} />;
+  const reachState = async (): Promise<ReachStatus> => {
+    const m = await api.meshView!();
+    return { mode: m.mode, control: m.control.state };
+  };
   // No mock backend: the demo gateway has no sites, so the place stays on the setup map only.
   const onSaveLocation = mock ? undefined : async (draft: OnboardingDraft): Promise<SavedPlace> => {
     const body = firstSite(draft);
@@ -158,6 +164,9 @@ export function FirstRun({ onDone }: { onDone: () => void }) {
       spaceKits={FIRST_RUN_KITS}
       onSaveSpace={onSaveSpace}
       onPairPhone={mock ? undefined : api.createPhoneJoinTicket?.bind(api)}
+      onCheckPhone={mock ? undefined : api.phonePaired?.bind(api)}
+      onReachState={mock || !api.meshView ? undefined : reachState}
+      basemap={mock ? undefined : basemap}
       networkHref="/network"
       onSaveFeatures={onSaveFeatures}
       finishLabel={landing === '/map' ? 'Open my map' : undefined}

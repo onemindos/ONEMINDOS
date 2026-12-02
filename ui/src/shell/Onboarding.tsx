@@ -44,7 +44,8 @@ import { animate, useReducedMotion } from '../motion';
 import { SetupMap } from './onboarding/SetupMap';
 import { AddressStep, browserLocation } from './onboarding/AddressStep';
 import { DecideStep } from './onboarding/DecideStep';
-import { SetupDock } from './onboarding/SetupDock';
+import { SetupDesktop } from './onboarding/SetupDesktop';
+import type { ReachStatus, SetupBasemap } from './onboarding/live';
 import { formatLocation } from './onboarding/location';
 import { FeaturesStep } from './onboarding/FeaturesStep';
 import { SpacesStep, type SpaceKitChoice } from './onboarding/SpacesStep';
@@ -101,6 +102,12 @@ export interface OnboardingProps {
   onSaveSpace?: (kitId: string, place?: SavedPlace) => Promise<{ name: string; placed: boolean }>;
   /** Makes a one-time phone pairing code (POST /v1/fabric/join-tickets, role phone); undefined when the hub cannot. */
   onPairPhone?: () => Promise<PhonePairing | undefined>;
+  /** Asks the box whether a pairing code was used by a phone (the dashboard reads the join tickets). Polled while the QR shows. */
+  onCheckPhone?: (pairing: PhonePairing) => Promise<boolean>;
+  /** Reads reach from anywhere as the box reports it (GET /v1/mesh). */
+  onReachState?: () => Promise<ReachStatus>;
+  /** The real map for the setup pane (MapLibre over the box's PMTiles). Without tiles the drawn map is the stand-in. */
+  basemap?: SetupBasemap;
   /** Where "Reach from anywhere" is switched on (the Network screen). */
   networkHref?: string;
   /** Saves the brief switch and the theme on the box (the person's Home document). */
@@ -234,6 +241,9 @@ export function Onboarding({
   spaceKits = [],
   onSaveSpace,
   onPairPhone,
+  onCheckPhone,
+  onReachState,
+  basemap,
   networkHref,
   onSaveFeatures,
   onFinish,
@@ -252,6 +262,8 @@ export function Onboarding({
   const [kitDownloaded, setKitDownloaded] = useState(!!initial?.backup?.kitSaved);
   const [cat, setCat] = useState<CategorySlug | 'all'>('all');
   const [site, setSite] = useState<SavedPlace>();
+  const [phonePaired, setPhonePaired] = useState(false);
+  const [reachNow, setReachNow] = useState<ReachStatus>();
   const [mapPlay, setMapPlay] = useState(0);
   const [drawing, setDrawing] = useState(false);
   // The "drawing" announcement lasts as long as the beat (motion.signature, 1.6 s) or until Escape.
@@ -280,6 +292,14 @@ export function Onboarding({
   const offer = useMemo(() => offerable(apps), [apps]);
 
   const s = steps[step]!;
+  // Reach from anywhere is read from the box when the owner gets to "A few new things"; if it cannot be read, nothing is shown.
+  const onFeatures = s.id === 'features';
+  useEffect(() => {
+    if (!onFeatures || !onReachState) return;
+    let live = true;
+    onReachState().then((r) => { if (live) setReachNow(r); }, () => undefined);
+    return () => { live = false; };
+  }, [onFeatures, onReachState]);
   // The connected settings flow cannot issue a kit; it never fabricates kitSaved.
   const issues = onSaveSettings && s.id === 'backups'
     ? (kit && !kitConfirmed && !kitSkipped ? ['Create and confirm your emergency kit first. Without it nobody can recover this box.'] : [])
@@ -313,7 +333,8 @@ export function Onboarding({
     if (!card) return;
     exiting.current?.cancel();
     exiting.current = undefined;
-    const enter = animate(card, [{ opacity: 0, transform: 'translateY(6px)' }, { opacity: 1, transform: 'none' }],
+    // Forward steps arrive from the right, going back from the left (motion.scene), a short 12 px slide.
+    const enter = animate(card, [{ opacity: 0, transform: `translate(${direction.current * 12}px, 6px)` }, { opacity: 1, transform: 'none' }],
       { duration: 240, fill: 'backwards', easing: 'ease-out' }, reduced);
     const content = card.querySelector('.oms-onb-body');
     const stagger = content && !reduced ? animate(content, [{ opacity: 0 }, { opacity: 1 }],
@@ -322,8 +343,10 @@ export function Onboarding({
   }, [s.id, reduced, beat]);
 
   const exiting = useRef<Animation | undefined>(undefined);
+  const direction = useRef(1);
   const moveTo = async (target: number, arrived?: () => void) => {
     if (target === step || changingStep.current) return;
+    direction.current = target > step ? 1 : -1;
     changingStep.current = true;
     const card = form.current;
     const exit = card && animate(card, [{ opacity: 1 }, { opacity: 0 }],
@@ -352,14 +375,27 @@ export function Onboarding({
     if (!wizard) return;
     wizard.inert = true;
     const steps = wizard.querySelector<HTMLElement>('.oms-onb-main');
-    const mapFigure = wizard.querySelector<HTMLElement>('.oms-setup-map');
+    const bar = wizard.querySelector<HTMLElement>('.oms-onb-bar');
+    const desk = wizard.querySelector<HTMLElement>('.oms-onb-side');
+    // The desktop built beside the setup grows to fill the screen, so the real desktop behind it is
+    // reached without a cut: transform and opacity only, 480 ms. With reduced motion it is a fade.
+    let zoom = 'none';
+    if (desk) {
+      const r = desk.getBoundingClientRect();
+      if (r.width > 0 && r.height > 0) {
+        const k = Math.max(window.innerWidth / r.width, window.innerHeight / r.height);
+        zoom = `translate(${Math.round(window.innerWidth / 2 - (r.left + r.width / 2))}px, ${Math.round(window.innerHeight / 2 - (r.top + r.height / 2))}px) scale(${k.toFixed(3)})`;
+      }
+    }
     const run = [
       steps && animate(steps, [{ opacity: 1 }, { opacity: 0 }], { duration: 320, easing: 'linear', fill: 'forwards' }, reduced),
-      mapFigure && !reduced ? animate(mapFigure, [{ transform: 'none' }, { transform: 'scale(1.06)' }], { duration: 320, easing: 'cubic-bezier(.2,0,0,1)', fill: 'forwards' }, reduced) : undefined,
+      bar && animate(bar, [{ opacity: 1 }, { opacity: 0 }], { duration: 320, easing: 'linear', fill: 'forwards' }, reduced),
+      desk && !reduced ? animate(desk, [{ transform: 'none', opacity: 1 }, { transform: zoom, opacity: 0.0 }], { duration: 480, easing: 'cubic-bezier(.45,0,.2,1)', fill: 'forwards' }, reduced) : undefined,
     ];
     await Promise.all(run.map((a) => a?.finished.catch(() => undefined)));
     if (steps) steps.style.opacity = '0';
-    if (mapFigure && !reduced) mapFigure.style.transform = 'scale(1.06)';
+    if (bar) bar.style.opacity = '0';
+    if (desk && !reduced) { desk.style.transform = zoom; desk.style.opacity = '0'; }
   };
 
   const next = async (e?: FormEvent, skip = false) => {
@@ -479,6 +515,7 @@ export function Onboarding({
         return <SpacesStep kits={spaceKits} value={d.spaceKit} placeName={site?.name ?? (d.location ? d.placeName.trim() || 'Home' : undefined)} placeSaved={!!site} saved={space} onChange={(spaceKit) => set({ spaceKit })} />;
       case 'features':
         return <FeaturesStep theme={d.theme} brief={d.brief} canSaveBrief={!!onSaveFeatures} networkHref={networkHref} onPairPhone={onPairPhone}
+          onCheckPhone={onCheckPhone} onPaired={() => setPhonePaired(true)} alreadyPaired={phonePaired} reach={reachNow}
           onTheme={(theme) => { set({ theme }); onThemeChange(theme); }} onBrief={(brief) => set({ brief })} />;
       case 'address':
         return site ? (
@@ -901,23 +938,33 @@ export function Onboarding({
         </nav>
       </div>
       <aside className="oms-onb-side" aria-label="Your map">
-        <SetupMap
+        <SetupDesktop
           boxName={d.boxName}
-          timeZone={d.timeZone}
           placeName={d.placeName}
-          address={d.address}
           location={d.location}
-          drawn={step > at('box')}
-          play={mapPlay}
           space={space?.placed ? space.name : undefined}
-          approvals={step > at('decide') || d.practice !== 'none'}
-          waiting={step >= at('apps') ? d.starterApps.length : 0}
-          backup={step > at('backups') && d.backup.destination !== 'later'}
-          ready={step > at('box')}
-        />
-        {step >= at('apps') && (
-          <SetupDock apps={d.starterApps.map((id) => offer.find((a) => a.id === id)).filter((a): a is StarterApp => !!a).map(({ id, name, category }) => ({ id, name, category }))} />
-        )}
+          stage={{ spaces: step > at('box'), place: !!d.location && step > at('box'), approvals: step >= at('apps'), dock: step >= at('apps') || phonePaired }}
+          apps={step >= at('apps') ? d.starterApps.map((id) => offer.find((x) => x.id === id)).filter((x): x is StarterApp => !!x).map(({ id, name, category }) => ({ id, name, category })) : []}
+          phone={phonePaired}
+        >
+          <SetupMap
+            boxName={d.boxName}
+            timeZone={d.timeZone}
+            placeName={d.placeName}
+            address={d.address}
+            location={d.location}
+            drawn={step > at('box')}
+            play={mapPlay}
+            space={space?.placed ? space.name : undefined}
+            approvals={step > at('decide') || d.practice !== 'none'}
+            waiting={step >= at('apps') ? d.starterApps.length : 0}
+            backup={step > at('backups') && d.backup.destination !== 'later'}
+            ready={step > at('box')}
+            phone={phonePaired}
+            reach={step >= at('features') ? reachNow : undefined}
+            basemap={basemap}
+          />
+        </SetupDesktop>
         <p className="om-visually-hidden" role="status">{drawing ? 'Your map is drawing itself. Press Escape to skip the animation.' : ''}</p>
         {!ownerConfigured && <p className="oms-onb-side-foot">Everything here can also be done with <code>onemind init</code>.</p>}
       </aside>

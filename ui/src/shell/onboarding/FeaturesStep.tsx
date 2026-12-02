@@ -13,6 +13,7 @@ import { QrSvg } from '../../network/AddDevice';
 import { secondsLeft } from '../../network/logic';
 import type { PhonePairing } from '../../network/types';
 import { ShellIcon } from '../icons';
+import { reachSentence, type ReachStatus } from './live';
 
 export interface FeaturesStepProps {
   theme: ThemeChoice;
@@ -22,6 +23,16 @@ export interface FeaturesStepProps {
   onPairPhone?: () => Promise<PhonePairing | undefined>;
   onTheme: (t: ThemeChoice) => void;
   onBrief: (on: boolean) => void;
+  /** Asks the box whether this pairing code has been used by a phone. Polled while the code is showing. */
+  onCheckPhone?: (pairing: PhonePairing) => Promise<boolean>;
+  /** A phone really paired: the wizard puts it on the map and in the dock. */
+  onPaired?: () => void;
+  /** A phone already paired earlier in this setup (the step remounts when the owner comes back). */
+  alreadyPaired?: boolean;
+  /** Reach from anywhere as the box reports it (undefined while unknown). */
+  reach?: ReachStatus;
+  /** For tests: how often to ask the box, in ms. */
+  pollMs?: number;
   /** For tests: the clock used to expire the pairing code. */
   now?: () => number;
 }
@@ -34,7 +45,8 @@ const THEMES: Array<{ id: ThemeChoice; label: string }> = [
   { id: 'dark', label: 'Dark' },
 ];
 
-export function FeaturesStep({ theme, brief, canSaveBrief, networkHref, onPairPhone, onTheme, onBrief, now = Date.now }: FeaturesStepProps) {
+export function FeaturesStep({ theme, brief, canSaveBrief, networkHref, onPairPhone, onCheckPhone, onPaired, alreadyPaired = false, reach, pollMs = 3000, onTheme, onBrief, now = Date.now }: FeaturesStepProps) {
+  const [paired, setPaired] = useState(alreadyPaired);
   const [phone, setPhone] = useState<Phone>({ kind: 'idle' });
   const live = useRef(true);
   const ids = { phone: useId(), reach: useId(), brief: useId(), theme: useId() };
@@ -55,6 +67,22 @@ export function FeaturesStep({ theme, brief, canSaveBrief, networkHref, onPairPh
   };
   const expired = phone.kind === 'shown' && secondsLeft(phone.pairing.expiresAt, now()) === 0;
 
+  // A phone appears the moment the box sees its one-time code used: the box is asked, nothing is assumed.
+  // A failed check just waits for the next one; it never reports a pairing that did not happen.
+  const shown = phone.kind === 'shown' && !expired && !paired ? phone.pairing : undefined;
+  useEffect(() => {
+    if (!shown || !onCheckPhone) return;
+    let busy = false;
+    const timer = setInterval(() => {
+      if (busy) return;
+      busy = true;
+      onCheckPhone(shown).then((yes) => {
+        if (yes && live.current) { setPaired(true); onPaired?.(); }
+      }, () => undefined).finally(() => { busy = false; });
+    }, pollMs);
+    return () => clearInterval(timer);
+  }, [shown, onCheckPhone, onPaired, pollMs]);
+
   return (
     <div className="oms-features">
       <section className="oms-feature" aria-labelledby={ids.phone}>
@@ -69,7 +97,8 @@ export function FeaturesStep({ theme, brief, canSaveBrief, networkHref, onPairPh
             </button>
           )}
           {phone.kind === 'busy' && <p role="status">Making a one-time code…</p>}
-          {(phone.kind === 'shown' || phone.kind === 'none' || phone.kind === 'error') && (
+          {paired && <p role="status" className="oms-feature-paired"><ShellIcon name="check" size={16} /> Your phone paired with this box. It is on your map and in your dock.</p>}
+          {!paired && (phone.kind === 'shown' || phone.kind === 'none' || phone.kind === 'error') && (
             <div ref={result} tabIndex={-1} className="oms-feature-result">
               {phone.kind === 'shown' && !expired && (
                 <div className="oms-feature-qr">
@@ -95,6 +124,7 @@ export function FeaturesStep({ theme, brief, canSaveBrief, networkHref, onPairPh
           <p className="om-hint">
             Away from home, your phone and Mac reach this box through its own private mesh, with no outside account. One switch in Network turns it on and tests it live.
           </p>
+          {reachSentence(reach) && <p role="status" className="om-hint">{reachSentence(reach)}</p>}
           {networkHref && <a className="oms-linkbtn" href={networkHref} target="_blank" rel="noopener">Open Network in a new tab</a>}
         </div>
       </section>
