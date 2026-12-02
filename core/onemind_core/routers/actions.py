@@ -3,7 +3,13 @@
 
 from __future__ import annotations
 
-from fastapi import Depends, FastAPI, Request
+import asyncio
+import logging
+from contextlib import suppress
+from typing import Literal
+from urllib.parse import urlencode
+
+from fastapi import Depends, FastAPI, Query, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
@@ -22,6 +28,13 @@ from .identity import PasswordTotpProof
 from ..plugins.actions import own_actions, own_action
 from ..taint import agent_answer, answer_source, rest_source
 from .apps import app_rows
+
+
+log = logging.getLogger(__name__)
+DEFAULT_LIMIT, MAX_LIMIT = 100, 500
+SWEEP_EVERY, SWEEP_BATCH = 60.0, 500  # seconds between passes; list_due's batch size
+ActionState = Literal["requested", "awaiting_approval", "accepted", "dispatched", "succeeded", "failed",
+                      "outcome_unknown", "expired", "cancelled"]
 
 
 class OverrideInput(BaseModel):
@@ -134,12 +147,46 @@ def register(app: FastAPI, gw: Gateway) -> None:
 
     @app.get(
         "/v1/actions", tags=["actions"], operation_id="actions.list",
-        responses={200: {"model": list[Action]}, **error_responses(401)},
+        responses={200: {"model": list[Action], "headers": {"Link": {"description": "rel=next when more pages follow", "schema": {"type": "string"}}}}, **error_responses(401, 422)},
     )
-    def list_actions(p: Principal = Depends(principal)):
+    def list_actions(
+        p: Principal = Depends(principal),
+        limit: int = Query(DEFAULT_LIMIT, ge=1, le=MAX_LIMIT, description="Page size, newest first"),
+        cursor: str | None = Query(None, max_length=200, description="Opaque; from the Link rel=next of the previous page"),
+        state: ActionState | None = Query(None, description="Only actions in this state"),
+    ):
         if p.kind == "plugin":
             return own_actions(gw, p)
-        return seen_by(p, actions.list())
+        rows, nxt = actions.page(limit, cursor, state)
+        headers = {}
+        if nxt:
+            q = {"limit": str(limit), "cursor": nxt, **({"state": state} if state else {})}
+            headers["Link"] = f'</v1/actions?{urlencode(q)}>; rel="next"'
+        return JSONResponse(seen_by(p, rows), headers=headers)
+
+    # Undecided actions past expires_at are expired by a sweep too, so a listing never has to do it.
+    sweeper: dict[str, asyncio.Task] = {}
+
+    async def sweep_loop():
+        while True:
+            try:
+                if await asyncio.to_thread(actions.sweep_expired) >= SWEEP_BATCH:
+                    continue  # a full batch: more may be due, go again at once
+            except Exception:  # one failed pass must not end the sweep
+                log.exception("action expiry sweep failed")
+            await asyncio.sleep(SWEEP_EVERY)
+
+    async def sweep_start():
+        sweeper["task"] = asyncio.create_task(sweep_loop())
+
+    async def sweep_stop():
+        if task := sweeper.pop("task", None):
+            task.cancel()
+            with suppress(asyncio.CancelledError):
+                await task
+
+    gw.on_startup(sweep_start)
+    gw.on_shutdown(sweep_stop)
 
     @app.get(
         "/v1/actions/{action_id}", tags=["actions"], operation_id="actions.get",

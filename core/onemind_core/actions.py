@@ -738,6 +738,34 @@ class ActionService:
     def list(self) -> list[dict]:
         return [self.expire_if_due(a).to_json() for a in self.repo.list()]
 
+    def page(self, limit: int, cursor: str | None = None, state: str | None = None) -> tuple[list[dict], str | None]:
+        """One page of actions, newest first, and the cursor of the next page (None at the end).
+
+        Lazy expiry runs on the returned page only. The cursor is opaque to clients: "<created_at>|<id>".
+        """
+        before = None
+        if cursor is not None:
+            at, _, last_id = cursor.partition("|")
+            try:
+                before = (datetime.fromisoformat(at), last_id) if last_id else None
+            except ValueError:
+                before = None
+            if before is None:
+                raise ApiError(422, "conflict", "cursor is not one this gateway issued")
+        rows = self.repo.page(limit + 1, before, {state} if state else None)
+        more = len(rows) > limit
+        rows = rows[:limit]
+        nxt = f"{iso(rows[-1].created_at)}|{rows[-1].id}" if more else None
+        return [self.expire_if_due(a).to_json() for a in rows], nxt
+
+    def sweep_expired(self) -> int:
+        """Expire every undecided action past its expires_at (the periodic sweep); returns how many moved."""
+        n = 0
+        for a in self.repo.list_due(self.clock()):
+            if self.expire_if_due(a).state == "expired":
+                n += 1
+        return n
+
     def get(self, action_id: str) -> dict:
         return self.expire_if_due(self._get(action_id)).to_json()
 

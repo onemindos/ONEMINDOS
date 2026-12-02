@@ -61,6 +61,8 @@ def register(app: FastAPI, gw: Gateway) -> None:
             raise HTTPException(405)
         if is_api_path(full_path) or dist is None or not dist.is_dir():
             raise ApiError(404, "not_found", "no such resource")
+        if "\x00" in full_path:  # Path.resolve() raises ValueError on a NUL byte: a clean 404, never a 500
+            raise ApiError(404, "not_found", "no such file")
         candidate = (dist / full_path).resolve()
         if full_path and candidate.is_relative_to(dist) and candidate.is_file():
             return FileResponse(candidate)

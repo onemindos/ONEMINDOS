@@ -106,11 +106,51 @@ def test_any_principal_can_read_actions(client, clock, headers):
     assert r.status_code == 200 and r.json()["id"] == aid
 
 
-def test_list_returns_every_action(client, clock):
+def test_list_is_paged_and_following_the_links_returns_every_action(client, clock):
     for i in range(205):
         assert create(client, clock, key=f"k{i}", app_id="whoami").status_code == 201
         clock.advance(0.001)
-    assert len(client.get("/v1/actions", headers=OWNER).json()) == 205
+    first = client.get("/v1/actions", headers=OWNER)
+    assert len(first.json()) == 100  # the default page
+    seen, r, pages = [], first, 0
+    while True:
+        seen += [a["id"] for a in r.json()]
+        pages += 1
+        link = r.headers.get("Link")
+        if not link:
+            break
+        assert 'rel="next"' in link
+        r = client.get(link[1:link.index(">")], headers=OWNER)
+        assert r.status_code == 200
+    assert pages == 3 and len(seen) == 205 and len(set(seen)) == 205
+
+
+def test_list_limit_state_and_bad_cursor(client, clock):
+    for i in range(3):
+        assert create(client, clock, key=f"p{i}", app_id="whoami").status_code == 201
+        clock.advance(1)
+    page = client.get("/v1/actions?limit=2", headers=OWNER)
+    assert [a["idempotency_key"] for a in page.json()] == ["p2", "p1"]  # newest first
+    assert "Link" in page.headers
+    assert client.get("/v1/actions?state=awaiting_approval&limit=500", headers=OWNER).json().__len__() == 3
+    assert client.get("/v1/actions?state=succeeded", headers=OWNER).json() == []
+    assert "Link" not in client.get("/v1/actions?limit=3", headers=OWNER).headers
+    for bad in ("limit=0", "limit=501", "state=nope", "cursor=garbage"):
+        assert client.get(f"/v1/actions?{bad}", headers=OWNER).status_code == 422, bad
+
+
+def test_list_expires_only_the_returned_page_and_the_sweep_expires_the_rest(client, clock):
+    for i in range(3):
+        assert create(client, clock, key=f"e{i}", app_id="whoami").status_code == 201
+        clock.advance(1)
+    clock.advance(10 * 24 * 3600)  # every request is past its expires_at
+    page = client.get("/v1/actions?limit=1", headers=OWNER).json()
+    assert [a["state"] for a in page] == ["expired"]
+    repo, actions = client.app.state.repo, client.app.state.actions
+    assert sorted(a.state for a in repo.list()) == ["awaiting_approval", "awaiting_approval", "expired"]
+    assert actions.sweep_expired() == 2
+    assert {a.state for a in repo.list()} == {"expired"}
+    assert actions.sweep_expired() == 0
 
 
 def test_get_unknown_action_404(client):

@@ -119,6 +119,10 @@ class ActionRepository(Protocol):
     def get(self, action_id: str) -> Action | None: ...
     def get_by_idempotency_key(self, key: str) -> Action | None: ...
     def list(self, states: set[str] | None = None) -> list[Action]: ...
+    def page(
+        self, limit: int, before: tuple[datetime, str] | None = None, states: set[str] | None = None
+    ) -> list[Action]: ...
+    def list_due(self, now: datetime, limit: int = 500) -> list[Action]: ...
     def transition(
         self, action_id: str, from_states: set[str], to_state: str, now: datetime, **fields
     ) -> Action | None: ...
@@ -316,6 +320,26 @@ class SqlActionRepository:
         with self._session() as s:
             rows = s.scalars(q)
             return [_to_action(r) for r in rows]
+
+    def page(
+        self, limit: int, before: tuple[datetime, str] | None = None, states: set[str] | None = None
+    ) -> list[Action]:
+        """Up to limit actions, newest first, strictly after the (created_at, id) keyset position `before`."""
+        q = select(ActionRow).order_by(ActionRow.created_at.desc(), ActionRow.id.desc()).limit(limit)
+        if states is not None:
+            q = q.where(ActionRow.state.in_(states))
+        if before is not None:
+            at, last_id = utc(before[0]), before[1]
+            q = q.where((ActionRow.created_at < at) | ((ActionRow.created_at == at) & (ActionRow.id < last_id)))
+        with self._session() as s:
+            return [_to_action(r) for r in s.scalars(q)]
+
+    def list_due(self, now: datetime, limit: int = 500) -> list[Action]:
+        """Undecided actions whose expires_at has passed (the expiry sweep's work list)."""
+        q = (select(ActionRow).where(ActionRow.state.in_(("requested", "awaiting_approval")),
+                                     ActionRow.expires_at <= utc(now)).limit(limit))
+        with self._session() as s:
+            return [_to_action(r) for r in s.scalars(q)]
 
     def transition(
         self, action_id: str, from_states: set[str], to_state: str, now: datetime, **fields
