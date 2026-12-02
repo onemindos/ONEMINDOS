@@ -432,3 +432,17 @@ This exercises loss of guest power and memory under QEMU's writeback model, as i
 **Status:** PRE-REGISTERED in its own commit before the session or check is implemented. F34 still runs on its existing no-display fixture. **Serves:** Lane B3, D-016/D-018, UX-07 (#242). **First run:** R530 build worker through `om-remote`.
 
 F36 uses a fresh x86_64-efi first-boot fixture with a QEMU display device and local QMP socket. It boots to the OneMind Desktop through greetd without entering a dashboard credential. The serial shell confirms an active greetd service, a running labwc process owned by the unprivileged screen-session account, and Chromium in dashboard app mode in that session. The installed session choices must include OneMind Desktop and OneMind Kiosk. After the desktop starts, QEMU captures the guest display. The screenshot must be a valid, non-uniform image and is retained as evidence. F36 fails if any required fact or the screenshot is missing. This proves the PC display path in a VM. Physical screen and input compatibility are separate hardware checks.
+
+## 33. Amendment (2026-12-02): F37, the OneMind AppArmor profiles load in enforce mode (Lane I I28)
+
+**Status:** PRE-REGISTERED in its own commit, before the profiles, the units' `AppArmorProfile=` lines and the check in `firstboot.py`. Sections 1-32 are unchanged. **Serves:** Lane I I28 (AppArmor is installed and named on the kernel command line, but no OneMind service was confined), D-007. **First run:** CI's image workflow (no KVM where it was written).
+
+F37 runs on the slot-A boot from F1, after F13 and before F34, from the hub's shell, on every board. It changes nothing on the box.
+
+| ID | Test | PASS if | FAIL if |
+|---|---|---|---|
+| F37 | The five OneMind profiles are loaded in enforce mode and confine the running services | (a) `/sys/module/apparmor/parameters/enabled` reads `Y`; (b) `/sys/kernel/security/apparmor/profiles` lists each of `onemind-gateway`, `onemindd`, `onemind-host`, `onemind-firewall-read` and `onemind-setup-helper` with the mode `(enforce)`; (c) `onemind-gateway.service`, `onemindd.service` and `onemind-host.service` are `active` and the main process of each runs under its own profile in enforce mode (its AppArmor label, read from `/proc/<MainPID>/attr/apparmor/current` or else `/proc/<MainPID>/attr/current`, is `<profile> (enforce)`); (d) one connection to `/run/onemind/firewall-read.sock` returns JSON whose top-level `nftables` is a list (the confined reader still prints the ruleset); (e) after (a)-(d), `GET /healthz` on :8080 returns HTTP 200 | AppArmor off, any profile missing or in another mode, any of the three units not active or its main process unconfined or under another label, no JSON ruleset from the reader, or the gateway not answering |
+
+The number of this boot's kernel log lines with `apparmor="DENIED"` that name a `onemind-` profile is recorded with the verdict as information, not as a criterion: the first CI runs show the profiles' real footprint, and a later amendment may turn it into one.
+
+What this does not prove, stated up front: that every feature of the gateway, the agent and the host helper works under its profile. The rest of this battery (F1-F36, which run with the profiles loaded) is that proof for the paths it exercises.
