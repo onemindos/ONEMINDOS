@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
-import { useFocusEffect, useNavigation } from '@react-navigation/native';
+import { useFocusEffect, useNavigation, useRoute, type RouteProp } from '@react-navigation/native';
 import type { SpacesDocument } from '@onemind/sdk';
 import { useCallback, useMemo, useState } from 'react';
 import { PanResponder, View } from 'react-native';
 import { useHubData } from '../data';
+import type { RootParams } from '../nav';
+import { HomeScreenActions } from './HomeScreenActions';
 import { useSignedIn } from '../session';
 import { Button, Card, H1, H2, P, Screen } from '../ui/bits';
 import { HealthCard } from './HomeScreen';
@@ -61,6 +63,7 @@ function VisiblePanel({ panel }: { panel: Panel }) {
 
 export function SpacesScreen() {
   const { api } = useSignedIn();
+  const wanted = useRoute<RouteProp<RootParams, 'Spaces'>>().params?.space;
   const [state, setState] = useState<{ doc?: SpacesDocument; error?: string }>({});
   const [readVersion, setReadVersion] = useState(0);
   const [position, setPosition] = useState<number>();
@@ -75,7 +78,8 @@ export function SpacesScreen() {
 
   const { doc, error } = state;
   const panels = useMemo(() => doc ? spacePanels(doc) : [], [doc]);
-  const initial = Math.max(0, panels.findIndex(panel => panel.space.id === doc?.active_space_id));
+  const pinned = wanted ? panels.findIndex(panel => panel.space.id === wanted) : -1; // a pinned Space icon opens that Space
+  const initial = pinned >= 0 ? pinned : Math.max(0, panels.findIndex(panel => panel.space.id === doc?.active_space_id));
   const shown = Math.min(position ?? initial, panels.length - 1);
   const panel = panels[shown];
   const move = useCallback((delta: number) => {
@@ -98,6 +102,8 @@ export function SpacesScreen() {
         <H1>{panel.space.name}</H1>
         {panel.slot && <P muted>{`Panel ${panel.index + 1} of ${panel.space.slots.length}`}</P>}
         <VisiblePanel key={`${panel.space.id}:${panel.index}`} panel={panel} />
+        <HomeScreenActions kind="space" id={panel.space.id} name={panel.space.name}
+          panelLine={panel.slot ? label(panel.slot.tabs[panel.slot.active_tab] ?? '') : undefined} />
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
           <Button label="Previous panel or Space" variant="secondary" disabled={shown <= 0} onPress={() => move(-1)} />
           <Button label="Next panel or Space" variant="secondary" disabled={shown >= panels.length - 1} onPress={() => move(1)} />

@@ -17,7 +17,8 @@ export type RootParams = {
   BuiltinApp: { id: string; recordId?: string };
   Tips: { id?: string } | undefined;
   Settings: undefined;
-  Spaces: undefined;
+  /** `space` opens that Space first (a pinned Space icon). */
+  Spaces: { space?: string } | undefined;
   Permissions: undefined;
   PhotoBackup: undefined;
   PhotoAlbums: undefined;

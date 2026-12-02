@@ -26,6 +26,8 @@ import { PhotoBackupProvider } from './src/photos/controller';
 import { PhotoAlbumsScreen } from './src/photos/PhotoAlbumsScreen';
 import { PhotoBackupScreen } from './src/photos/PhotoBackupScreen';
 import { usePushPings } from './src/pushPings';
+import { clearWidgets, saveNeedsYou, type Target } from './src/lib/homeScreen';
+import { useHomeShortcuts } from './src/lib/useHomeShortcuts';
 import { IncomingFiles } from './src/files/IncomingFiles';
 import { allowNavigationLink, isRequestId } from './src/lock/actions';
 import { LockProvider } from './src/lock/LockProvider';
@@ -68,6 +70,7 @@ const SESSION_DEPS: SessionDeps = { renewWithDevice };
 onForgetHub(async (api, hubUrl) => {
   await disablePush(api, platformTransport(), await loadPushRecord(hubUrl));
   await forgetDevice();
+  clearWidgets(); // the home-screen widgets hold this box's numbers: forget them with it
 });
 
 const linking: LinkingOptions<RootParams> = {
@@ -82,6 +85,7 @@ const linking: LinkingOptions<RootParams> = {
       BuiltinApp: 'builtins/:id/:recordId?',
       Tips: 'tips/:id?',
       Settings: 'settings',
+      Spaces: { path: 'spaces', parse: { space: String } },
       PhotoBackup: 'photos',
       PhotoAlbums: 'photos/albums',
       Inbox: 'inbox',
@@ -103,11 +107,13 @@ const linking: LinkingOptions<RootParams> = {
 
 function Tabs() {
   const t = useTheme();
-  const { pendingCount } = useHubData();
+  const { pendingCount, actions } = useHubData();
   const moreBadge = useMoreBadge();
   useEffect(() => {
     void setBadge(pendingCount);
-  }, [pendingCount]);
+    // The Needs you widget shows this same count, but never a zero the app has not read yet.
+    if (actions !== undefined) saveNeedsYou(pendingCount);
+  }, [pendingCount, actions]);
   return (
     <Tab.Navigator
       screenOptions={({ route }) => ({
@@ -164,11 +170,25 @@ function SignedIn() {
       navRef.navigate('Inbox', { id });
     }
   }, [navRef]);
+  // A tapped app shortcut (long-press the icon, or an iPhone quick action) opens one fixed place.
+  const pendingTarget = useRef<Target | undefined>(undefined);
+  const openTarget = useCallback((t: Target) => {
+    if (!navRef.isReady()) {
+      pendingTarget.current = t;
+      return;
+    }
+    if (t.name === 'Tabs') navRef.navigate('Tabs', t.params);
+    else navRef.navigate(t.name, t.params);
+  }, [navRef]);
+  useHomeShortcuts(openTarget);
   const onNavReady = useCallback(() => {
     const target = pendingOpen.current;
     pendingOpen.current = undefined;
     open(target);
-  }, [open]);
+    const shortcut = pendingTarget.current;
+    pendingTarget.current = undefined;
+    if (shortcut) openTarget(shortcut);
+  }, [open, openTarget]);
 
   const dark = useIsDark();
   const t = useTheme();

@@ -4,8 +4,10 @@ import { fireEvent, render, screen } from '@testing-library/react-native';
 import { useSignedIn } from '../session';
 import { SpacesScreen, spacePanels } from './SpacesScreen';
 
+let mockSpace: string | undefined;
 jest.mock('@react-navigation/native', () => ({
   useNavigation: () => ({ navigate: jest.fn() }),
+  useRoute: () => ({ params: mockSpace ? { space: mockSpace } : undefined }),
   useFocusEffect: (callback: () => void) => jest.requireActual('react').useEffect(callback, [callback]),
 }));
 jest.mock('../session', () => ({ useSignedIn: jest.fn() }));
@@ -46,6 +48,19 @@ it('loads the active Space and moves one panel or Space at a time', async () => 
   expect(screen.getByText('Tools')).toBeTruthy();
   expect(screen.getByRole('button', { name: 'Open Backups' })).toBeTruthy();
   expect(spaces).toHaveBeenCalledTimes(1);
+});
+
+it('opens the Space a pinned home-screen icon names, not the active one', async () => {
+  mockSpace = 'tools';
+  try {
+    const spaces = jest.fn().mockResolvedValue(doc);
+    jest.mocked(useSignedIn).mockReturnValue({ api: { spaces } } as unknown as ReturnType<typeof useSignedIn>);
+    await render(<SpacesScreen />);
+    expect(await screen.findByText('Tools')).toBeTruthy();
+    expect(screen.queryByText('Daily')).toBeNull();
+  } finally {
+    mockSpace = undefined;
+  }
 });
 
 it('shows a connection error and retries the same hub without sample Spaces', async () => {

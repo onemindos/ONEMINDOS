@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<resources>
+  <color name="onemind_widget_bg">#FFFFFF</color>
+  <color name="onemind_widget_text">#1A1A1A</color>
+  <color name="onemind_widget_muted">#5C5C5C</color>
+</resources>
