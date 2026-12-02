@@ -11,6 +11,10 @@ unbound dns-root-data msmtp
 # Compressed RAM swap (zram) so one big app cannot push the control plane into the OOM killer
 systemd-zram-generator
 kmod iproute2 iptables nftables procps util-linux mount e2fsprogs dosfstools
+# Fixed WireGuard links (the hub's link to the owner's relay, site to site; NETWORKING.md §4.4): the kernel module is in
+# linux-image and systemd-networkd sets the link up; wireguard-tools (0.32 MB, GPL-2.0, run as a separate process) only
+# gives `wg show`, which `onemindd relay status` reads for the handshake age (TASKS-I I25, DEBIAN-PACKAGES DP7).
+wireguard-tools
 # sfdisk (data_extend.py) is in its own package on Debian 13, not in util-linux
 fdisk
 # backups: online copies of the gateway and k3s SQLite databases (internal/backup, IMG-BACKUP-01)
