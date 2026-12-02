@@ -214,7 +214,8 @@ function boxCard(b) {
     h(
       'div',
       { class: 'actions' },
-      h('button', { class: 'btn primary', onclick: () => run('open_dashboard', { id: b.id }) }, icon('globe'), 'Open dashboard'),
+      h('button', { class: 'btn primary', title: 'The dashboard in its own window, over the pinned connection (Option+Space asks, Command+K opens the command bar)', onclick: () => run('open_hub', { id: b.id }) }, icon('globe'), 'Open hub'),
+      h('button', { class: 'btn', title: 'The dashboard in your browser. Passkey approvals always happen there.', onclick: () => run('open_dashboard', { id: b.id }) }, 'In browser'),
       h('button', { class: 'btn', title: filesLabel(navigator.platform).title, onclick: () => run('open_files', { id: b.id }) }, icon('folder'), filesLabel(navigator.platform).text),
     ),
   );

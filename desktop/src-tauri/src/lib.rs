@@ -11,6 +11,7 @@ mod approvals;
 mod discovery;
 mod events;
 mod files;
+mod hub;
 mod inbox;
 mod join;
 mod joinlink;
@@ -24,10 +25,10 @@ use serde_json::json;
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
-use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
+use tauri::menu::{Menu, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::Wry;
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, Rect, State, WebviewWindow, WindowEvent};
+use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, Rect, State, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent};
 use tauri_plugin_autostart::ManagerExt as AutostartExt;
 use tauri_plugin_notification::NotificationExt;
 use tauri_plugin_opener::OpenerExt;
@@ -58,6 +59,9 @@ struct App {
     refreshing: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
     /// The path each box is reached over right now (path.rs). Absent: not decided yet (home).
     route: Mutex<HashMap<String, path::Route>>,
+    /// The box the hub window shows, and that window's cookies (hub.rs).
+    hub_box: Mutex<Option<String>>,
+    hub_jar: hub::Jar,
 }
 
 #[derive(Serialize)]
@@ -257,6 +261,93 @@ async fn refresh(app_handle: AppHandle, app: State<'_, App>) -> Result<(), Strin
 fn open_dashboard(app_handle: AppHandle, app: State<'_, App>, id: String) -> Result<(), String> {
     let b = current(&app, &app.store.get(&id).ok_or("unknown_box")?);
     app_handle.opener().open_url(&b.url, None::<&str>).map_err(|_| "open_failed".to_string())
+}
+
+// ---- the hub window (hub.rs, Lane H2) ----
+
+/// Only a box joined by link or code has a pinned CA; the hub window refuses any other box rather
+/// than load it without the pin.
+fn hub_ready(b: &store::SavedBox) -> bool {
+    b.ca_der.is_some() && b.url.starts_with("https://")
+}
+
+/// Answers one request of the hub window's scheme over the pinned connection of the box shown.
+async fn hub_answer(app_handle: &AppHandle, req: tauri::http::Request<Vec<u8>>) -> tauri::http::Response<Vec<u8>> {
+    let app = app_handle.state::<App>();
+    let Some(id) = app.hub_box.lock().unwrap().clone() else { return hub::plain(404, "no_box") };
+    let Some(saved) = app.store.get(&id) else { return hub::plain(404, "unknown_box") };
+    let b = current(&app, &saved);
+    if !hub_ready(&b) {
+        return hub::plain(403, "needs_pinned_box");
+    }
+    match http_for(&app, &b, false) {
+        Ok(http) => hub::forward(&http, &b.url, &app.hub_jar, req).await,
+        Err(_) => hub::plain(503, "ca_invalid"),
+    }
+}
+
+/// Show the hub window for a box, creating it on first use. The window has no Tauri permissions.
+fn open_hub_for(app_handle: &AppHandle, id: &str) -> Result<(), String> {
+    let app = app_handle.state::<App>();
+    let b = app.store.get(id).ok_or("unknown_box")?;
+    if !hub_ready(&b) {
+        return Err("hub_needs_join".into());
+    }
+    let changed = {
+        let mut cur = app.hub_box.lock().unwrap();
+        let changed = cur.as_deref() != Some(id);
+        *cur = Some(id.to_string());
+        changed
+    };
+    if changed {
+        app.hub_jar.clear();
+    }
+    let url: tauri::Url = hub::window_url().parse().map_err(|_| "open_failed".to_string())?;
+    if let Some(w) = app_handle.get_webview_window(hub::LABEL) {
+        if changed {
+            w.navigate(url).map_err(|_| "open_failed".to_string())?;
+        }
+        let _ = w.show();
+        let _ = w.set_focus();
+        return Ok(());
+    }
+    WebviewWindowBuilder::new(app_handle, hub::LABEL, WebviewUrl::External(url))
+        .title("OneMind")
+        .inner_size(1280.0, 820.0)
+        .min_inner_size(640.0, 480.0)
+        .on_navigation(hub::allowed_navigation)
+        .build()
+        .map(|_| ())
+        .map_err(|_| "open_failed".to_string())
+}
+
+/// Open the dashboard inside the app (passkey approvals stay in the browser: `open_approvals`).
+#[tauri::command]
+fn open_hub(app_handle: AppHandle, id: String) -> Result<(), String> {
+    open_hub_for(&app_handle, &id)
+}
+
+/// The shortcut for the dashboard's run bar (⌥Space, ⌘K): show the hub window of the box in use,
+/// then focus the bar. Without a joined box it opens the popover so the person can join one.
+fn focus_runbar(app_handle: &AppHandle) {
+    let app = app_handle.state::<App>();
+    let shown = app.hub_box.lock().unwrap().clone();
+    let id = shown.or_else(|| app.store.list().into_iter().find(hub_ready).map(|b| b.id));
+    let fresh = app_handle.get_webview_window(hub::LABEL).is_none();
+    match id.map(|i| open_hub_for(app_handle, &i)) {
+        Some(Ok(())) => {
+            let h = app_handle.clone();
+            tauri::async_runtime::spawn(async move {
+                if fresh {
+                    tokio::time::sleep(Duration::from_millis(1500)).await;
+                }
+                if let Some(w) = h.get_webview_window(hub::LABEL) {
+                    let _ = w.eval("document.getElementById('dsk-runbar-input')?.focus()");
+                }
+            });
+        }
+        _ => toggle_popover(app_handle, None),
+    }
 }
 
 /// Opens a link that came from the box (an inbox item), only if it stays on the box's origin.
@@ -706,6 +797,8 @@ pub fn run() {
                 followers: Mutex::new(HashMap::new()),
                 refreshing: Mutex::new(HashMap::new()),
                 route: Mutex::new(HashMap::new()),
+                hub_box: Mutex::new(None),
+                hub_jar: hub::Jar::default(),
             });
 
             let needs = MenuItem::with_id(app, "needs", "Nothing needs you", true, None::<&str>)?;
@@ -719,6 +812,28 @@ pub fn run() {
             let sep = PredefinedMenuItem::separator(app)?;
             let quit = MenuItem::with_id(app, "quit", "Quit OneMind", true, None::<&str>)?;
             let menu = Menu::with_items(app, &[&needs, &state, &show, &dash, &files, &sep, &quit])?;
+
+            // Application menu: the hub shortcuts, and the Edit items a web view needs for copy and paste.
+            let hub_open = MenuItem::with_id(app, "hub", "Open hub", true, Some("CmdOrCtrl+Shift+H"))?;
+            let ask = MenuItem::with_id(app, "ask", "Ask or search", true, Some("Alt+Space"))?;
+            let cmdbar = MenuItem::with_id(app, "cmdbar", "Command bar", true, Some("CmdOrCtrl+K"))?;
+            let (msep, hide, appquit) = (PredefinedMenuItem::separator(app)?, PredefinedMenuItem::hide(app, None)?, PredefinedMenuItem::quit(app, None)?);
+            let app_menu = Submenu::with_items(app, "OneMind", true, &[&hub_open, &ask, &cmdbar, &msep, &hide, &appquit])?;
+            let (undo, redo, esep) = (PredefinedMenuItem::undo(app, None)?, PredefinedMenuItem::redo(app, None)?, PredefinedMenuItem::separator(app)?);
+            let (cut, copy, paste, all) = (
+                PredefinedMenuItem::cut(app, None)?,
+                PredefinedMenuItem::copy(app, None)?,
+                PredefinedMenuItem::paste(app, None)?,
+                PredefinedMenuItem::select_all(app, None)?,
+            );
+            let edit_menu = Submenu::with_items(app, "Edit", true, &[&undo, &redo, &esep, &cut, &copy, &paste, &all])?;
+            let (minimize, close) = (PredefinedMenuItem::minimize(app, None)?, PredefinedMenuItem::close_window(app, None)?);
+            let window_menu = Submenu::with_items(app, "Window", true, &[&minimize, &close])?;
+            app.set_menu(Menu::with_items(app, &[&app_menu, &edit_menu, &window_menu])?)?;
+            app.on_menu_event(|app, ev| match ev.id().as_ref() {
+                "hub" | "ask" | "cmdbar" => focus_runbar(app),
+                _ => {}
+            });
 
             let icon = tauri::image::Image::from_bytes(include_bytes!("../icons/tray/44x44.png"))?;
             TrayIconBuilder::with_id("main")
@@ -777,6 +892,13 @@ pub fn run() {
             updates::spawn_checker(app.handle().clone());
             Ok(())
         })
+        .register_asynchronous_uri_scheme_protocol(hub::SCHEME, |ctx, request, responder| {
+            let handle = ctx.app_handle().clone();
+            tauri::async_runtime::spawn(async move {
+                let resp = hub_answer(&handle, request).await;
+                responder.respond(resp.map(std::borrow::Cow::Owned));
+            });
+        })
         .invoke_handler(tauri::generate_handler![
             list_boxes,
             discover,
@@ -784,6 +906,7 @@ pub fn run() {
             join_box,
             remove_box,
             set_path,
+            open_hub,
             refresh,
             open_dashboard,
             open_link,

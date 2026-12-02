@@ -3,6 +3,9 @@
 // No DOM and no Tauri here, so `node --test` can check them.
 
 const ERRORS = {
+  hub_needs_join:
+    'The hub window opens only for a box joined with its join link or code, because that is what pins its certificate. Join it again that way.',
+  needs_pinned_box: 'This box has no pinned certificate, so the hub window will not load it.',
   no_update_pending: 'That update is no longer ready. It will be checked again shortly.',
   update_endpoint_refused: 'The update address was refused because it is not HTTPS.',
   unauthorized: 'The box did not accept this token. Create a new one on the box and try again.',

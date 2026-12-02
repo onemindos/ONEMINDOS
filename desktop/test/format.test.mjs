@@ -239,3 +239,8 @@ test('path errors have plain words', () => {
   assert.match(errorText('invalid_path'), /Auto/);
   assert.match(errorText('no_mesh_address'), /mesh address/);
 });
+
+test('hub window errors have plain words', () => {
+  assert.match(errorText('hub_needs_join'), /join link or code/);
+  assert.match(errorText('needs_pinned_box'), /pinned certificate/);
+});
