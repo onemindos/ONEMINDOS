@@ -80,7 +80,7 @@ describe('built-in apps', () => {
   const box: Connection = { mode: 'live', hubUrl: 'https://hub.example', token: 'test' };
   const app = (id: string, name: string, state: BuiltinApp['state']): BuiltinApp => ({
     id, name, state, color: '#12ab34', icon: 'circle', route: `/apps/${id}`, description: null, panels: [],
-    mcp_tools: [], cli_group: id, nats_subjects: [], kinds: [], roles: ['owner'],
+    mcp_tools: [], cli_group: id, nats_subjects: [], kinds: [], roles: ['owner'], moments: [],
   });
 
   it('opens a record from the live registry and keeps Market apps visible', async () => {
