@@ -1014,6 +1014,8 @@ POLICY |= {
 # The owner passes authorization and gets 404 for these deliberately missing targets.
 # Other people and service identities are refused before target lookup.
 POLICY |= {
+    ("GET", "/v1/family/editor"): Row(OWNER_ONLY, w.p_static("/v1/family/editor"),
+                                         "FAM-01: the family editor contains owner-only policy"),
     ("GET", "/v1/family/profiles/{user_id}"): Row(
         OWNER_ONLY_404, w.p_static("/v1/family/profiles/missing"), "FAM-01: private profiles are owner only"),
     ("PUT", "/v1/family/profiles/{user_id}"): Row(

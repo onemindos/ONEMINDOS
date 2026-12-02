@@ -389,6 +389,7 @@ HUMAN_ONLY: dict[str, str] = {
     "DELETE /v1/domains/{domain}": WRITE,
     "POST /v1/domains/{domain}/check": WRITE,
     "POST /v1/domains/{domain}/hosts": WRITE,
+    "GET /v1/family/editor": OVERSIGHT,
     "PUT /v1/family/apps/{app_id}": WRITE,
     "PUT /v1/family/profiles/{user_id}": WRITE,
     "POST /v1/files/grants": WRITE,

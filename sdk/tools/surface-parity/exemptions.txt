@@ -206,6 +206,7 @@ dashboard bridges.resume found-owner-screens
 dashboard customapps.get found-owner-screens
 dashboard fabric.ticket_list found-owner-screens
 dashboard fabric.ticket_revoke found-owner-screens
+dashboard family.editor found-owner-screens
 dashboard family.apps.get found-owner-screens
 dashboard family.apps.set found-owner-screens
 dashboard family.profiles.set found-owner-screens
