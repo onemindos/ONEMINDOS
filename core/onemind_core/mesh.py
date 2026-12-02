@@ -50,9 +50,10 @@ from .store import FeatureSchema, SqlRepository
 log = logging.getLogger("onemind.mesh")
 
 # ---- pinned coordinator API ------------------------------------------------------------------
-HEADSCALE_VERSION = "0.29.7"
+HEADSCALE_VERSION = "0.29.8"
 HEADSCALE_API_PREFIX = "/api/v1"
-# sha256 of gen/openapiv2/headscale/v1/headscale.swagger.json at tag v0.29.7 (read 2026-11-12).
+# sha256 of gen/openapiv2/headscale/v1/headscale.swagger.json at tag v0.29.8 (read 2026-12-02): byte for byte
+# the same file as at v0.29.7, so every endpoint and field name below is unchanged by the bump.
 HEADSCALE_SWAGGER_SHA256 = "08f9b761ef4bf8ed763c13d7962a86025d43f53aecae164b1c35377f7bd630b7"
 
 # ---- OneMind roles on the mesh (NETWORKING §6.1) ----------------------------------------------
@@ -277,7 +278,7 @@ def read_api_key_file(path: Path) -> str:
 
 
 class HeadscaleClient:
-    """Headscale REST client, API v1 as served by Headscale v0.29.7. Loopback only."""
+    """Headscale REST client, API v1 as served by Headscale v0.29.8. Loopback only."""
 
     def __init__(self, base_url: str, api_key: str, *, transport: Transport = urllib_transport, timeout: float = 10.0):
         parts = urlsplit(base_url)
@@ -353,6 +354,9 @@ class HeadscaleClient:
             return str(user["id"]), False
         return str(self.create_user(name)["id"]), True
 
+    def list_users(self) -> list[dict]:
+        return list(self._call("GET", "/user").get("users") or [])
+
     # ---- pre-auth keys -------------------------------------------------------------------------
     def create_preauth_key(self, user_id: str, *, tags: Iterable[str], expiration: datetime,
                            reusable: bool = False, ephemeral: bool = False) -> PreAuthKey:
@@ -427,9 +431,12 @@ class MeshPerson:
 
 
 def person_user(person_id: str) -> str:
-    if not PERSON_ID_RE.match(person_id):
-        raise MeshRefused("person id must be a lowercase DNS label")
-    return f"person-{person_id}"
+    """The Headscale user of a OneMind person. Identity ids are upper-case ULIDs (usr01J...), and Headscale
+    user names are kept lowercase, so the id is lowercased; ULIDs never differ by case alone."""
+    pid = person_id.lower()
+    if not PERSON_ID_RE.match(pid):
+        raise MeshRefused("person id must be a DNS label")
+    return f"person-{pid}"
 
 
 def render_policy(people: Iterable[MeshPerson], *, owner_ssh: bool = False) -> str:

@@ -168,7 +168,6 @@ AWAITING_TOOL_SNAPSHOT = frozenset({
     "GET /v1/machines/capabilities",
     "GET /v1/machines/{name}",
     "GET /v1/machines/{name}/snapshots",
-    "GET /v1/mesh",
     "GET /v1/migrate/plans",
     "GET /v1/migrate/plans/{plan_id}",
     "GET /v1/migrate/plans/{plan_id}/helper",

@@ -44,8 +44,9 @@ function response(value: unknown, code = 200) { return new Response(JSON.stringi
 function mount(answer: () => Response, token = 'owner-demo', firewall: () => Response = () => response(fwView)) {
   const fetch = vi.fn(async (url: string | URL | Request) => {
     const path = new URL(String(url)).pathname;
-    expect(['/v1/network', '/v1/domains', '/v1/network/firewall']).toContain(path); // the screen reads only these routes
+    expect(['/v1/network', '/v1/domains', '/v1/network/firewall', '/v1/mesh/devices']).toContain(path); // the screen reads only these routes
     if (path === '/v1/domains') return response({ enabled: false, acme: { account_thumbprint: null, issuance: 'not_available_yet' }, domains: [] });
+    if (path === '/v1/mesh/devices') return response({ mesh: 'off', control: 'off', devices: [], pending_keys: [] });
     return path === '/v1/network/firewall' ? firewall() : answer();
   });
   vi.stubGlobal('fetch', fetch);
@@ -165,6 +166,7 @@ function mountWithWrites(fw: unknown, write: (path: string, method: string, body
     if (path === '/v1/network') return response(view);
     if (path === '/v1/network/firewall' && method === 'GET') return response(fw);
     if (path === '/v1/domains' && method === 'GET') return response({ enabled: false, acme: { account_thumbprint: null, issuance: 'not_available_yet' }, domains: [] }); // DomainsCard (release/next)
+    if (path === '/v1/mesh/devices' && method === 'GET') return response({ mesh: 'off', control: 'off', devices: [], pending_keys: [] }); // MeshDevicesCard
     const body = init?.body ? JSON.parse(String(init.body)) : null;
     calls.push({ path, method, body });
     return write(path, method, body);

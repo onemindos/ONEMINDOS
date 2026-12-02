@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""mesh.py against a fake Headscale that speaks the v0.29.7 REST shapes (no real coordinator)."""
+"""mesh.py against a fake Headscale that speaks the v0.29.8 REST shapes (no real coordinator)."""
 
 from __future__ import annotations
 
@@ -154,7 +154,7 @@ def audit_text(tmp_path) -> str:
 
 # ---- client ------------------------------------------------------------------------------------
 def test_client_pins_version_and_refuses_non_loopback(api_key, hs):
-    assert mesh.HEADSCALE_VERSION == "0.29.7" and mesh.HEADSCALE_API_PREFIX == "/api/v1"
+    assert mesh.HEADSCALE_VERSION == "0.29.8" and mesh.HEADSCALE_API_PREFIX == "/api/v1"
     for url in ("http://192.0.2.10:8085", "https://control.onemind.internal", "ftp://127.0.0.1"):
         with pytest.raises(ValueError):
             HeadscaleClient(url, api_key, transport=hs)

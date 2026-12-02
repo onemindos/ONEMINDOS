@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-# OneMind mesh coordinator on the hub: Headscale v0.29.7 (BSD-3) with its embedded DERP relay and STUN
+# OneMind mesh coordinator on the hub: Headscale v0.29.8 (BSD-3) with its embedded DERP relay and STUN
 # (docs/architecture/NETWORKING.md §4; IMG-MESH-01). Image version of deploy/systemd/onemind-headscale.service:
 # a static user (onemind-headscale, uid 963, made at build time because /etc/passwd is read-only) instead
 # of DynamicUser, and its state is the bind mount /var/lib/onemind-headscale (no StateDirectory).
