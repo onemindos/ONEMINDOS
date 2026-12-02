@@ -986,7 +986,7 @@ onemindd_install() {
       if [ -n "$recovery_bin" ]; then
         plan "install -m0755 $recovery_bin -> $BIN/onemind-box-recovery"
       elif [ -z "$ONEMINDD_BIN" ]; then
-        plan "build ./internal/backup/cmd/box-recovery -> $BIN/onemind-box-recovery"
+        plan "build ./cmd/onemind-box-recovery -> $BIN/onemind-box-recovery"
       else
         plan "prebuilt hub install can omit box recovery; pass --box-recovery-bin FILE to install it"
       fi
@@ -1024,7 +1024,6 @@ onemindd_install() {
       > "$gen/overlay.json"
     for bin in "${binaries[@]}"; do
       package="./cmd/$bin"
-      if [ "$bin" = onemind-box-recovery ]; then package=./internal/backup/cmd/box-recovery; fi
       (cd "$SRC" && env CGO_ENABLED=0 GOTOOLCHAIN=local GOFLAGS=-mod=readonly \
         GOCACHE="$CACHE/go-build" GOMODCACHE="$CACHE/go-mod" GOPATH="$CACHE/go" HOME="$CACHE" \
         "$GO_DIR/bin/go" build -trimpath -buildvcs=false -overlay "$gen/overlay.json" \

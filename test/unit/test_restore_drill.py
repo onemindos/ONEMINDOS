@@ -151,7 +151,7 @@ class Wiring(unittest.TestCase):
         # Fixture-specific restoration would test the harness instead of the product.
         self.assertIn('/usr/local/bin/onemind-box-recovery --usb-mount "$MNT"', sh)
         self.assertIn('--box-recovery-bin "$REPO/onemind-box-recovery-linux-amd64"', sh)
-        self.assertIn('("onemind-box-recovery-linux-amd64", "./internal/backup/cmd/box-recovery")',
+        self.assertIn('("onemind-box-recovery-linux-amd64", "./cmd/onemind-box-recovery")',
                       (DRILL / "drill.py").read_text())
         self.assertIn('--box "$RECOVERY_BOX" --run "$RECOVERY_RUN" --confirm "$RECOVERY_BOX"', sh)
         self.assertNotIn("restore_system() {", sh)

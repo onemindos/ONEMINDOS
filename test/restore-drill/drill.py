@@ -178,7 +178,7 @@ def main():
     try:
         tgz, _src = net.build_tree(
             work, os.environ.get("ONEMIND_DRILL_SRC_REF"),
-            extra_binaries=(("onemind-box-recovery-linux-amd64", "./internal/backup/cmd/box-recovery"),),
+            extra_binaries=(("onemind-box-recovery-linux-amd64", "./cmd/onemind-box-recovery"),),
         )
         img, pin = net.fetch_image(a.cache)
         key = os.path.join(work, "ssh_key")

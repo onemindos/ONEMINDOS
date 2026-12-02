@@ -146,7 +146,6 @@ if [ "$GO_MODE" = local ]; then
   log "onemindd + onemind for linux/$ARCH with the local $(go version | awk '{print $3}')"
   for b in "${GO_BINARIES[@]}"; do
     pkg="./cmd/$b"
-    if [ "$b" = onemind-box-recovery ]; then pkg=./internal/backup/cmd/box-recovery; fi
     (cd "$REPO" && CGO_ENABLED=0 GOOS=linux GOARCH="$ARCH" GOFLAGS=-mod=readonly \
       go build -trimpath -buildvcs=false -ldflags "$LDFLAGS" -o "$OUT/$b-linux-$ARCH" "$pkg")
   done
@@ -160,7 +159,6 @@ else
       ldflags=$1 arch=$2; shift 2
       for b do
         pkg="./cmd/$b"
-        if [ "$b" = onemind-box-recovery ]; then pkg=./internal/backup/cmd/box-recovery; fi
         go build -trimpath -ldflags "$ldflags" -o "/out/$b-linux-$arch" "$pkg"
       done
     ' sh "$LDFLAGS" "$ARCH" "${GO_BINARIES[@]}"
