@@ -444,14 +444,19 @@ export class OneMind {
 
   /** One API call; returns the parsed JSON body. */
   async call<T>(r: Req): Promise<T> {
+    return (await this.callWithHeaders<T>(r)).body;
+  }
+
+  /** One API call with its response headers, for paginated lists and other protocol metadata. */
+  async callWithHeaders<T>(r: Req): Promise<{ body: T; headers: Headers }> {
     const req = { ...r, retry: r.retry ?? r.method === "GET" };
     try {
-      return (await this.raw<T>(req)).body;
+      return await this.raw<T>(req);
     } catch (e) {
       const s = (this.signer || this.verification) && !req.headers?.[STEP_UP_HEADER] ? stepUpOf(e) : undefined;
       if (!s) throw e;
       const grant = await completeStepUp(this, s, this.signer, { boxCode: this.boxCode, verification: this.verification });
-      return (await this.raw<T>({ ...req, retry: false, headers: { ...req.headers, [STEP_UP_HEADER]: grant } })).body;
+      return await this.raw<T>({ ...req, retry: false, headers: { ...req.headers, [STEP_UP_HEADER]: grant } });
     }
   }
 
@@ -560,6 +565,13 @@ export function normalizeHubUrl(input: string): string {
   const u = new URL(s);
   if (u.protocol !== "http:" && u.protocol !== "https:") throw new Error(`onemind: hub URL must be http(s), got ${input}`);
   return `${u.protocol}//${u.host}${u.pathname.replace(/\/+$/, "")}`;
+}
+
+/** Read the opaque cursor from the hub's RFC 8288 next Link. Never follow the URL itself. */
+export function nextCursor(headers: Headers): string | undefined {
+  const match = /<([^>]+)>;\s*rel="next"/i.exec(headers.get("Link") ?? "");
+  const query = match?.[1]?.split("?")[1]?.split("#")[0];
+  return query ? new URLSearchParams(query).get("cursor") || undefined : undefined;
 }
 
 export function uuid4(): string {

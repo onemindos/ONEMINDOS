@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+id: updates
+name: Updates
+icon: ArrowCircleUp
+color: '#4562A9'
+route: /updates
+panels: [updates]
+cli_group: updates
+state: existing
+kinds: []
+roles: [owner, adult]

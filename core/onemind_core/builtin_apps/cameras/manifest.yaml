@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: Apache-2.0
+id: cameras
+name: Cameras
+icon: VideoCamera
+color: '#267686'
+route: /apps/cameras
+panels: [cameras]
+cli_group: cameras
+state: unavailable
+kinds: [camera]
+roles: [owner, adult]
+description: Install Frigate to connect cameras.

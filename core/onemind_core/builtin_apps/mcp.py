@@ -1,0 +1,81 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Scoped per-app MCP tools. Reads reuse the record ACL and writes file proposals."""
+
+from contextvars import ContextVar
+from itertools import islice
+from uuid import UUID, uuid4
+
+from fastapi import Request
+from pydantic import ValidationError
+
+from ..errors import ApiError
+from ..mcp.read_tools import redact
+from ..mcp.tools import INVALID_PARAMS, RpcError, refusal, result
+from ..surfaces.core import obj
+from . import READ_SCOPE, REQUEST_SCOPE
+
+current_request: ContextVar[Request | None] = ContextVar("builtin_app_mcp_request", default=None)
+
+
+class RecordTools:
+    def __init__(self, service, change_type):
+        self.service = service
+        self.change_type = change_type
+        self.names = {
+            name: (entry, verb)
+            for entry in service.registry.values()
+            if entry.state == "records"
+            for name, verb in zip(entry.mcp_tools, ("list", "get", "request"))
+        }
+
+    def _allowed(self, p, entry, verb):
+        request = current_request.get()
+        scope = REQUEST_SCOPE if verb == "request" else READ_SCOPE
+        return request is not None and self.service.allows(entry, request, p, scope=scope)
+
+    def list(self, p):
+        for name, (entry, verb) in self.names.items():
+            if not self._allowed(p, entry, verb):
+                continue
+            args = {
+                "list": obj({"q": {"type": "string", "maxLength": 200},
+                             "after": {"type": "string", "format": "uuid"}}),
+                "get": obj({"id": {"type": "string", "format": "uuid"}}, ["id"]),
+                "request": {"type": "object", **self.change_type.json_schema()},
+            }
+            yield {"name": name, "title": f"{verb.title()} {entry.name} records",
+                   "description": f"{verb.title()} {entry.name} records" if verb != "request" else
+                                  f"Propose a change to {entry.name}; an owner must approve it.",
+                   "inputSchema": args[verb],
+                   "annotations": {"readOnlyHint": verb != "request", "destructiveHint": verb == "request",
+                                   "openWorldHint": False}}
+
+    def call(self, p, name, args, limits):
+        entry, verb = self.names[name]
+        if not self._allowed(p, entry, verb):
+            return refusal("permission_denied", "this token cannot use the tool")
+        wait = (limits.requests if verb == "request" else limits.reads).hit(p.id)
+        if wait:
+            return refusal("rate_limited", "too many calls; slow down", retry_after_s=wait)
+        records = self.service.records
+        try:
+            if verb == "request":
+                change = self.change_type.validate_python(args)
+                action, _ = self.service.request_change(entry, p, change, str(uuid4()))
+                return result({"action_id": action["id"], "state": action["state"]})
+            if verb == "get":
+                row = records.current(entry, UUID(args["id"]), p)
+                return result(redact(row.model_dump(mode="json", exclude={"shared_roles", "shared_agents"})),
+                              ["title", "body", "tags.*"])
+            q = args.get("q", "")
+            if not isinstance(q, str) or len(q) > 200:
+                raise ValueError
+            after = str(UUID(args["after"])) if "after" in args else ""
+            rows = list(islice(records.list(entry, p, q, after), 21))
+            items = [row.model_dump(mode="json", exclude={"body", "shared_roles", "shared_agents"}) for row in rows[:20]]
+            return result({"items": redact(items), "after": str(rows[19].id) if len(rows) > 20 else None},
+                          ["items.*.title", "items.*.tags.*"])
+        except ApiError as exc:
+            return refusal(exc.error, exc.message)
+        except (ValidationError, AttributeError, ValueError, KeyError, TypeError):
+            raise RpcError(INVALID_PARAMS, "invalid record tool arguments") from None

@@ -627,9 +627,8 @@ K3S_BACKUP_VERSION = "v1.37.2-k3s1"     # os/versions.lock.yaml k3s.version, "+"
 
 def backup_system_paths(p: Paths, has_storage: bool | None = None) -> list[str]:
     """What the agent's `system` unit copies as files: settings, the box CA, NATS keys, and (#616) the
-    built-ins' table export the gateway writes before each run plus the built-in folders on this box, and (#1148) the
-    @storage mount (/data/storage) on a box that has one. Only then: the agent fails the whole unit when a source is
-    missing, and an ext4 box installed before #152 has no /data/storage. upgrade_agent_conf adds it on a later boot."""
+    built-ins' table export the gateway writes before each run, and /data/storage, including built-in app records.
+    Add the path only after it exists because restic fails the unit on a missing source."""
     if has_storage is None:
         has_storage = os.path.isdir(p.storage)
     return [p.etc, p.tls, p.nats_keys, p.backup_export, p.files] + ([p.storage] if has_storage else [])
@@ -1042,6 +1041,25 @@ def ensure_files_root(p: Paths) -> None:
         os.chown(p.files, *ids)
 
 
+def ensure_builtin_app_storage(p: Paths, ids: tuple[int, int] | None) -> None:
+    apps = os.path.join(p.storage, "apps")
+    plain = os.path.join(p.storage, ".onemind-plain-storage")
+    if any(os.path.islink(path) for path in (p.storage, apps, plain)):
+        log("ONEMIND-FIRSTBOOT: refusing symlink at the built-in app storage path")
+        return
+    if not os.path.exists(p.storage):
+        # Older ext4 images have no @storage mount point. Keep the same data layout on ext4.
+        os.makedirs(p.storage, mode=0o755)
+        with open(plain, "x", encoding="utf-8"):
+            pass
+    if not (os.path.isdir(os.path.join(p.storage, ".snapshots")) or os.path.isfile(plain)):
+        log("ONEMIND-FIRSTBOOT: built-in apps are waiting for the storage subvolume")
+        return
+    os.makedirs(apps, mode=0o700, exist_ok=True)
+    if ids:
+        os.chown(apps, *ids, follow_symlinks=False)
+
+
 def ensure_map_storage(p: Paths, ids: tuple[int, int] | None) -> None:
     os.makedirs(p.map_packs, mode=0o755, exist_ok=True)
     os.chmod(p.map_packs, 0o755)
@@ -1094,6 +1112,7 @@ def start_units(p: Paths, st: dict) -> None:
     if role == "hub":
         ensure_files_root(p)               # before the gateway: its sandbox needs the folder to exist
         ids = onemind_ids()
+        ensure_builtin_app_storage(p, ids)
         ensure_map_storage(p, ids)
         ensure_rescue_tls(p)               # boxes configured before CORE-UPDATE-9 get their pair now
         # uid of "onemind" is fixed in the image (961), but re-own after an update anyway.

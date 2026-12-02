@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+id: settings
+name: Settings
+icon: GearSix
+color: '#566577'
+route: /settings
+panels: [settings]
+cli_group: settings
+state: existing
+kinds: []
+roles: [owner, adult, teen, child, guest]

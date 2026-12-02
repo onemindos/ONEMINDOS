@@ -5,8 +5,10 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-
 import * as Notifications from 'expo-notifications';
 import { Linking } from 'react-native';
 import App, { AppRoot } from './App';
+import { Features, OP, type BuiltinApp, type BuiltinRecord } from './src/api/client';
 import { makeActions, makeInbox } from './src/api/fixtures';
 import type { Connection } from './src/storage';
+import { v0Api } from './src/test/fakes';
 import { mockApi } from './src/test/mockHub';
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -66,6 +68,56 @@ describe('app shell', () => {
     expect(save).not.toHaveBeenCalled();
     expect(screen.queryByText('Home OneMind')).toBeNull();
     expect(screen.getByTestId('passkey-sign-in')).toBeTruthy();
+  });
+});
+
+describe('built-in apps', () => {
+  const box: Connection = { mode: 'live', hubUrl: 'https://hub.example', token: 'test' };
+  const app = (id: string, name: string, state: BuiltinApp['state']): BuiltinApp => ({
+    id, name, state, color: '#12ab34', icon: 'circle', route: `/apps/${id}`, description: null, panels: [],
+    mcp_tools: [], cli_group: id, nats_subjects: [], kinds: [], roles: ['owner'],
+  });
+
+  it('opens a record from the live registry and keeps Market apps visible', async () => {
+    const record: BuiltinRecord = {
+      id: 'record1', kind: 'note', title: 'Field notes', body: 'The box sent this record.', tags: ['field'],
+      place_id: null, node_id: null, author: 'owner', shared_roles: [], version: 1, deleted: false,
+      created_at: '2026-12-01T12:00:00Z', updated_at: '2026-12-01T12:00:00Z',
+    };
+    const builtinRecords = jest.fn(async (_appId: string, cursor?: string) => cursor
+      ? { records: [record] } : { records: [{ ...record, id: 'earlier', title: 'Earlier note' }], next: 'after-one' });
+    const builtinRecord = jest.fn(async () => record);
+    const api = v0Api({
+      features: async () => new Features([OP.builtinApps], 'openapi'),
+      builtinApps: async () => [app('notes', 'Notes', 'records')],
+      builtinRecords, builtinRecord,
+    });
+    await render(<AppRoot deps={{ ...deps(), load: async () => box, makeApi: () => api }} />);
+    await screen.findByTestId('home');
+    await fireEvent.press(screen.getByText('Apps'));
+    expect(await screen.findByTestId('app-uptime-kuma')).toBeTruthy();
+    await fireEvent.press(await screen.findByRole('button', { name: 'Notes' }));
+    expect(await screen.findByText('Earlier note')).toBeTruthy();
+    await fireEvent.press(screen.getByText('Next page'));
+    await fireEvent.press(await screen.findByRole('button', { name: 'Field notes' }));
+    expect(await screen.findByText('The box sent this record.')).toBeTruthy();
+    expect(builtinRecords).toHaveBeenCalledWith('notes', 'after-one');
+    expect(builtinRecord).toHaveBeenCalledWith('notes', 'record1');
+  });
+
+  it('displays the unavailable state without making up records', async () => {
+    const builtinRecords = jest.fn();
+    const api = v0Api({
+      features: async () => new Features([OP.builtinApps], 'openapi'),
+      builtinApps: async () => [app('cameras', 'Cameras', 'unavailable')],
+      builtinRecords,
+    });
+    await render(<AppRoot deps={{ ...deps(), load: async () => box, makeApi: () => api }} />);
+    await screen.findByTestId('home');
+    await fireEvent.press(screen.getByText('Apps'));
+    await fireEvent.press(await screen.findByRole('button', { name: 'Cameras' }));
+    expect(await screen.findByText('This app is unavailable on this box.')).toBeTruthy();
+    expect(builtinRecords).not.toHaveBeenCalled();
   });
 });
 

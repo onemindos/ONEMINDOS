@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+id: network
+name: Network
+icon: WifiHigh
+color: '#36758E'
+route: /network
+panels: [network]
+cli_group: network
+state: existing
+kinds: []
+roles: [owner, adult]

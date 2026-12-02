@@ -173,7 +173,8 @@ class McpEndpoint:
         if method == "tools/list":
             builtin = [t for t, typ in self.catalogue.builtin_tools() if authz.may_request(principal, typ)]
             return {"tools": [t for t in TOOLS if authz.may_call(principal, t["name"])
-                              and self.catalogue.core_tool_enabled(t["name"])] + builtin}
+                              and self.catalogue.core_tool_enabled(t["name"])] + builtin
+                    + (list(self.catalogue.svc.record_tools.list(principal)) if self.catalogue.svc.record_tools else [])}
         if method == "tools/call":
             name = params.get("name")
             targs = params.get("arguments")
@@ -185,6 +186,11 @@ class McpEndpoint:
                     t = authz.request_scope(targs.get("type"))
                     need = t if t in MCP_SCOPES else "actions:request:<type>"
                 return refusal("permission_denied", f"this token's scopes do not include tool {name}", scope=need)
+            records = self.catalogue.svc.record_tools
+            if records and isinstance(name, str) and name in records.names:
+                out = records.call(principal, name, targs, self.catalogue.limits)
+                self.catalogue._taint(principal, out, f"mcp:{name}")
+                return out
             builtin = self.catalogue.builtin_type(name)
             if builtin is not None and not authz.may_request(principal, builtin):
                 self.refuse(principal, f"call tool {name}")  # audited authz.denied
