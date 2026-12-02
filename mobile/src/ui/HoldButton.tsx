@@ -12,11 +12,13 @@ export function requiresHold(a: Pick<Action, 'risk' | 'approval'>): boolean {
   return a.risk === 'actuate' || a.risk === 'destructive' || (typeof a.approval === 'object' && a.approval?.physical === true);
 }
 
-export function HoldButton({ label, onComplete, disabled, testID }: {
+export function HoldButton({ label, onComplete, disabled, testID, hint = 'Hold for two seconds, then sign the approval. With a screen reader, double-tap and hold.' }: {
   label: string;
   onComplete: (holdMs: number) => void;
   disabled: boolean;
   testID: string;
+  /** What the screen reader says the hold does (Stop has no approval to sign). */
+  hint?: string;
 }) {
   const t = useTheme();
   const nav = useContext(NavigationContext);
@@ -63,7 +65,7 @@ export function HoldButton({ label, onComplete, disabled, testID }: {
       testID={testID}
       accessibilityRole="button"
       accessibilityLabel={label}
-      accessibilityHint="Hold for two seconds, then sign the approval. With a screen reader, double-tap and hold."
+      accessibilityHint={hint}
       accessibilityState={{ disabled }}
       disabled={disabled}
       delayLongPress={HOLD_MS}

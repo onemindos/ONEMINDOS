@@ -187,10 +187,10 @@ export function LinkChip({ label, url }: { label: string; url: string | null | u
   );
 }
 
-export function Notice({ text, tone: x = 'info' }: { text: string; tone?: Tone }) {
+export function Notice({ text, tone: x = 'info', testID }: { text: string; tone?: Tone; testID?: string }) {
   const c = tone(useTheme(), x);
   return (
-    <View style={[s.note, { backgroundColor: c.bg, borderColor: c.border }]} accessibilityLiveRegion="polite">
+    <View testID={testID} style={[s.note, { backgroundColor: c.bg, borderColor: c.border }]} accessibilityLiveRegion="polite">
       <Text style={{ color: c.fg }}>{text}</Text>
     </View>
   );
