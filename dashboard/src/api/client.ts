@@ -7,8 +7,8 @@ import { askVerification } from '../lib/verification';
 import { withProtocol } from '../lib/protocol';
 import { uuidv4 } from '../lib/uuid';
 import type * as W from './wiring';
-import { completeStepUp, OneMind, OneMindError, STEP_UP_HEADER, stepUpOf, type components, type operations, type StepUpRequest } from '@onemind/sdk';
-import type { FabricSummary, JoinTicket, MeshView } from '@onemind/ui';
+import { completeStepUp, OneMind, OneMindError, parseJoinQR, STEP_UP_HEADER, stepUpOf, type components, type operations, type StepUpRequest } from '@onemind/sdk';
+import type { FabricSummary, JoinTicket, MeshView, PhonePairing } from '@onemind/ui';
 import type { AppSecrets, SealedInput, SecretsPublicKey } from '@onemind/ui';
 
 /** `POST /v1/browsers/{app_id}/session` (#692): the person's own browser host and profile. */
@@ -86,6 +86,7 @@ export interface OneMindApi extends WiringApi {
   fabricSummary?(): Promise<FabricSummary>;
   tlsInfo?(): Promise<TlsInfo>;
   createJoinTicket?(role: 'worker' | 'leaf'): Promise<JoinTicket>;
+  createPhoneJoinTicket?(): Promise<PhonePairing | undefined>;
   /** Where the open box CA certificate is served (GET /v1/tls/ca.crt); a plain link, no token needed. */
   caCertUrl?(format: 'der' | 'pem'): string;
   machineSnapshots?(name: string): Promise<MachineSnapshot[]>;
@@ -374,6 +375,22 @@ export class HttpApi implements OneMindApi {
     const t = await this.sdkCall<JoinTicket>('POST', '/v1/fabric/join-tickets', { role });
     if (typeof t.ticket_id !== 'string' || t.role !== role || typeof t.qr_payload !== 'string' || typeof t.hub_ca_sha256 !== 'string' || !Number.isFinite(Date.parse(t.expires_at)) || typeof t.one_time?.join_code !== 'string') throw new ApiError(201, 'unknown', 'Invalid gateway join ticket');
     return t;
+  }
+  /** The declared v2 phone payload is used as returned, after checking its kind and expiry. */
+  async createPhoneJoinTicket(): Promise<PhonePairing | undefined> {
+    let ticket: components['schemas']['JoinTicketIssued'];
+    try {
+      ticket = await this.sdkCall('POST', '/v1/fabric/join-tickets', { role: 'phone' } satisfies Pick<components['schemas']['TicketRequest'], 'role'>);
+    } catch (e) {
+      if (e instanceof ApiError && (e.status === 404 || e.status === 422)) return undefined;
+      throw e;
+    }
+    if (typeof ticket.qr_payload_v2 !== 'string' || ticket.role !== 'phone') return undefined;
+    const qr = parseJoinQR(ticket.qr_payload_v2);
+    if (qr.version !== 2 || qr.kind !== 'phone' || qr.code !== ticket.one_time?.join_code || !Number.isFinite(Date.parse(ticket.expires_at))) {
+      throw new ApiError(201, 'unknown', 'Invalid gateway phone pairing ticket');
+    }
+    return { payload: ticket.qr_payload_v2, code: qr.code, expiresAt: ticket.expires_at };
   }
   watchEvents(onEvent: (type: string) => void, signal: AbortSignal) {
     return this.sdk.events.subscribe({ signal }, (e) => onEvent(e.type)).catch((e: unknown) => {

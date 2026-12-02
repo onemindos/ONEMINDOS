@@ -35,7 +35,7 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
-from typing import Any
+from typing import Any, Literal
 from urllib.parse import quote
 
 import subprocess
@@ -447,9 +447,21 @@ class FabricRepository(SqlRepository):
 # ---- request bodies -----------------------------------------------------------------------------------
 class TicketRequest(JsonBody):
     model_config = ConfigDict(extra="forbid")
-    role: str = Field(default="worker", pattern="^(worker|leaf|node)$")
+    role: Literal["worker", "leaf", "node", "phone"] = "worker"
     expires_in_s: int = Field(default=TICKET_DEFAULT_S, ge=60, le=TICKET_MAX_S)
     labels: dict[str, str] = Field(default_factory=dict, max_length=16)
+
+
+class JoinTicketIssued(BaseModel):
+    ticket_id: str
+    role: Literal["worker", "leaf", "phone"]
+    labels: dict[str, str]
+    expires_at: datetime
+    hub_ca_sha256: str
+    hub_url: str
+    qr_payload: str | None = None
+    qr_payload_v2: str
+    one_time: dict[str, str]
 
 
 class JoinOS(BaseModel):
@@ -672,7 +684,7 @@ class FabricService:
         hub = self.hub_url()
         mdns = f"{self.d.net.box()}.local"
         try:  # v1 for OS images and install.sh that read only v1; v2 (FABRIC §4.3) for new clients
-            payload = build_join_qr(version=1, hub=hub, ca=ca, code=code, kind=role)
+            payload = build_join_qr(version=1, hub=hub, ca=ca, code=code, kind=role) if role in JOIN_MACHINE_KINDS else None
             payload_v2 = build_join_qr(hub=hub, ca=ca, code=code, kind=role,
                                        mdns=mdns if _QR_MDNS_RE.fullmatch(mdns) else "")
         except JoinQRError as exc:  # a misconfigured hub URL: refuse before any ticket exists
@@ -715,6 +727,8 @@ class FabricService:
             raise ApiError(401, "unauthenticated", "this join code was already used", reason="code_used")
         if ticket["expires_at"] <= now:
             raise ApiError(409, "expired", "the join code has expired; make a new one")
+        if ticket["role"] not in JOIN_MACHINE_KINDS:
+            raise ApiError(409, "conflict", "this code pairs a phone, not a machine", reason="wrong_ticket_role")
         n = body.node
         if n.node_id == self.d.hub_node_id or self.repo.node(n.node_id) or self.repo.active_for_node(n.node_id):
             raise ApiError(409, "conflict", f"node {n.node_id} has already joined or is joining",

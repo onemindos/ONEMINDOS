@@ -9368,6 +9368,77 @@
         "title": "JoinRequestBody",
         "type": "object"
       },
+      "JoinTicketIssued": {
+        "properties": {
+          "expires_at": {
+            "format": "date-time",
+            "title": "Expires At",
+            "type": "string"
+          },
+          "hub_ca_sha256": {
+            "title": "Hub Ca Sha256",
+            "type": "string"
+          },
+          "hub_url": {
+            "title": "Hub Url",
+            "type": "string"
+          },
+          "labels": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Labels",
+            "type": "object"
+          },
+          "one_time": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "One Time",
+            "type": "object"
+          },
+          "qr_payload": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Qr Payload"
+          },
+          "qr_payload_v2": {
+            "title": "Qr Payload V2",
+            "type": "string"
+          },
+          "role": {
+            "enum": [
+              "worker",
+              "leaf",
+              "phone"
+            ],
+            "title": "Role",
+            "type": "string"
+          },
+          "ticket_id": {
+            "title": "Ticket Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "ticket_id",
+          "role",
+          "labels",
+          "expires_at",
+          "hub_ca_sha256",
+          "hub_url",
+          "qr_payload_v2",
+          "one_time"
+        ],
+        "title": "JoinTicketIssued",
+        "type": "object"
+      },
       "KeyAddRequest": {
         "additionalProperties": false,
         "properties": {
@@ -21368,7 +21439,12 @@
           },
           "role": {
             "default": "worker",
-            "pattern": "^(worker|leaf|node)$",
+            "enum": [
+              "worker",
+              "leaf",
+              "node",
+              "phone"
+            ],
             "title": "Role",
             "type": "string"
           }
@@ -38236,7 +38312,9 @@
           "201": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/JoinTicketIssued"
+                }
               }
             },
             "description": "Successful Response"
