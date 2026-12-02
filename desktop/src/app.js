@@ -13,9 +13,11 @@ import {
   filesLabel,
   expiresText,
   footText,
+  hasAwayPath,
   healthRows,
   isInsecureAddress,
   itemAge,
+  meshSteps,
   needsYou,
   nodesTile,
   outcomeText,
@@ -57,6 +59,8 @@ let card = null;
 let inbox = null;
 // Manage: { boxId, tab, data: {apps, backups, settings}, plan, form, notice, error, busy, denied }
 let manage = null;
+// Away from home, per box id: { open, info, error, busy, label } (src-tauri/src/meshjoin.rs).
+const away = {};
 
 function h(tag, attrs = {}, ...kids) {
   const el = document.createElement(tag);
@@ -178,7 +182,7 @@ function pathBadgeEl(b) {
 }
 
 function pathPicker(b) {
-  if (!b.mesh_url) return null;
+  if (!hasAwayPath(b)) return null;
   return h(
     'div',
     { class: 'actions', style: 'margin-top:8px' },
@@ -186,6 +190,78 @@ function pathPicker(b) {
       h('button', { class: c.selected ? 'btn primary' : 'btn', title: c.title, 'aria-pressed': String(c.selected), onclick: async () => { await run('set_path', { id: b.id, pref: c.id }); await load(); } }, c.text),
     ),
   );
+}
+
+async function loadMesh(id) {
+  const a = away[id];
+  a.busy = true;
+  a.error = '';
+  render();
+  try {
+    a.info = await invoke('mesh_info', { id });
+  } catch (e) {
+    a.error = errorText(String(e));
+  }
+  a.busy = false;
+  render();
+}
+
+async function meshDo(id, cmd, args, after) {
+  const a = away[id];
+  a.busy = true;
+  a.error = '';
+  render();
+  try {
+    await invoke(cmd, { id, ...args });
+    if (after) toast(after);
+  } catch (e) {
+    a.error = errorText(String(e));
+  }
+  a.busy = false;
+  await loadMesh(id);
+}
+
+// Away from home: the box's own mesh, joined with the Tailscale app pointed at the box (no Tailscale account).
+function awaySection(b) {
+  if (!b.ca_der) return null;
+  const a = away[b.id];
+  if (!a || !a.open) {
+    return h('button', {
+      class: 'btn',
+      style: 'margin-top:8px;width:100%',
+      title: "Keep using this box when you leave home: join your box's own mesh",
+      text: 'Away from home…',
+      onclick: () => {
+        away[b.id] = { open: true, info: null, error: '', busy: false, label: 'My computer' };
+        loadMesh(b.id);
+      },
+    });
+  }
+  const m = meshSteps(a.info);
+  const el = h('div', { class: 'pending', 'aria-label': 'Away from home' }, h('div', { class: 'section-title', text: 'Away from home' }));
+  el.append(h('div', { class: 'who', text: 'Paths, tried in order: home network, then your box\'s own mesh, then your domain, then your relay. Every path checks your box\'s certificate.' }));
+  if (a.busy && !a.info) el.append(h('div', { class: 'who', text: 'Checking…' }));
+  if (a.error) el.append(h('div', { class: 'error', role: 'alert', text: a.error }));
+  if (m && m.off) el.append(h('div', { class: 'who', text: m.text }));
+  if (m && !m.off) {
+    if (m.onMesh) el.append(h('div', { class: 'what', text: `This computer is on your box's mesh (${m.devices.filter((d) => d.online).map((d) => d.label).join(', ')}).` }));
+    if (m.controlDown) el.append(h('div', { class: 'who', text: "Your box's mesh coordinator is not answering right now. Joining waits until it does." }));
+    for (const st of m.steps) {
+      el.append(h('div', { class: 'pending-item' }, h('div', {}, h('div', { class: 'what', text: st.text }), h('div', { class: 'who', text: st.detail })), h('span', { class: `dot ${st.done ? 'ok' : ''}` })));
+    }
+    const row = h('div', { class: 'row' });
+    row.append(h('button', { class: 'btn', text: 'Trust your box', disabled: a.busy, onclick: () => meshDo(b.id, 'mesh_trust', {}, 'Opened. Install it in System Settings, then come back.') }));
+    if (m.next === 'ask' || m.next === 'client') {
+      const label = h('input', { type: 'text', value: a.label, maxlength: '40', 'aria-label': 'Name for this computer', oninput: (ev) => { a.label = ev.target.value; } });
+      row.append(label, h('button', { class: 'btn primary', text: 'Ask your box', disabled: a.busy || m.next === 'client', onclick: () => meshDo(b.id, 'mesh_request', { label: a.label }, 'Asked. An owner approves it; then press Connect here.') }));
+    }
+    if (m.next === 'connect') {
+      row.append(h('button', { class: 'btn primary', text: `Connect ${m.ready.label}`, disabled: a.busy, onclick: () => meshDo(b.id, 'mesh_connect', { actionId: m.ready.action_id }, "Connected. This computer now reaches your box through your box's own mesh.") }));
+    }
+    el.append(row);
+  }
+  el.append(h('button', { class: 'link small', text: 'Close', onclick: () => { away[b.id].open = false; render(); } }));
+  return el;
 }
 
 function boxCard(b) {
@@ -232,6 +308,7 @@ function boxCard(b) {
     );
   }
   if (online) el.append(h('button', { class: 'btn', style: 'margin-top:8px;width:100%', title: 'Apps, backups and box settings. Every change is a request an owner approves.', text: 'Manage…', onclick: () => openManage(b.id) }));
+  if (online) el.append(awaySection(b) || '');
   el.append(
     h(
       'div',

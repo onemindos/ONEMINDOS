@@ -15,6 +15,7 @@ import {
   outcomeText,
   outcomeTone,
   passkeyNote,
+  meshSteps,
   pathBadge,
   pathChoices,
   reasonLabel,
@@ -235,6 +236,33 @@ test('path choices mark the saved preference, auto by default', () => {
   assert.deepEqual(pathChoices({}).filter((c) => c.selected).map((c) => c.id), ['auto']);
   assert.deepEqual(pathChoices({ path_pref: 'mesh' }).filter((c) => c.selected).map((c) => c.id), ['mesh']);
   assert.deepEqual(pathChoices({}).map((c) => c.id), ['auto', 'lan', 'mesh']);
+});
+
+test('four paths: badges for domain and relay, choices only for paths the box has', () => {
+  const b = { mesh_url: 'https://hub.onemind.internal:8443', domain_url: 'https://box.example.org:8443', relay_url: 'https://relay.example.net' };
+  assert.equal(pathBadge({ ...b, route: 'domain' }).text, 'Your domain');
+  assert.equal(pathBadge({ ...b, route: 'relay' }).text, 'Relay');
+  assert.match(pathBadge({ ...b, route: 'relay' }).title, /own certificate/);
+  assert.equal(pathBadge({ domain_url: b.domain_url, route: 'lan' }).text, 'Home network', 'a domain alone is an away path');
+  assert.deepEqual(pathChoices(b).map((c) => c.id), ['auto', 'lan', 'mesh', 'domain', 'relay']);
+  assert.deepEqual(pathChoices({ ...b, relay_url: undefined, path_pref: 'domain' }).filter((c) => c.selected).map((c) => c.id), ['domain']);
+  assert.match(errorText('away_use_hub'), /Open hub/);
+  assert.match(errorText('no_domain_address'), /Reach from anywhere/);
+});
+
+test('mesh join steps follow what the box reports', () => {
+  assert.equal(meshSteps(null), null);
+  assert.equal(meshSteps({ mesh: 'off' }).off, true);
+  const base = { mesh: 'on', control: 'up', devices: [], ready: [] };
+  assert.equal(meshSteps({ ...base, client_found: false }).next, 'client');
+  assert.equal(meshSteps({ ...base, client_found: true }).next, 'ask');
+  const ready = meshSteps({ ...base, client_found: true, ready: [{ action_id: 'a1', label: 'Mac', expires_at: '' }] });
+  assert.equal(ready.next, 'connect');
+  assert.equal(ready.ready.action_id, 'a1');
+  assert.equal(meshSteps({ ...base, client_found: true, devices: [{ label: 'Mac', online: true }] }).onMesh, true);
+  assert.equal(meshSteps({ ...base, control: 'down', client_found: true }).controlDown, true);
+  assert.match(errorText('mesh_client_missing'), /no Tailscale account/);
+  assert.match(errorText('mesh_untrusted_ca'), /Trust your box/);
 });
 
 test('path errors have plain words', () => {
