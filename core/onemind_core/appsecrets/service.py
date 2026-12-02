@@ -407,6 +407,20 @@ class AppSecretsService:
             )
         return self.materialize(app)
 
+    def connector_profile(self, namespace: str) -> str | None:
+        ref = ("connector", "profile")
+        row = self.repo.current(namespace).get(ref)
+        return self.key.decrypt(row.nonce, row.ciphertext, _aad(namespace, ref, row.version)).decode() if row else None
+
+    def store_connector_profile(self, namespace: str, person: Principal, profile: str) -> None:
+        """Store gateway-only connector data. Internal namespaces cannot be catalog app IDs."""
+        ref = ("connector", "profile")
+        current = self.repo.current(namespace).get(ref)
+        version = current.version + 1 if current else 1
+        nonce, enc = self.key.encrypt(profile.encode(), _aad(namespace, ref, version))
+        row = NewValue(*ref, enc, nonce, self.key.key_id, version, "owner", self._fp(namespace, ref, profile))
+        self.repo.commit(namespace, [row], [], None, person.id, self.clock())
+
     def materialize(self, app: AppEntry) -> list[AppSecret]:
         """One AppSecret per declared Secret, holding every key that has a value."""
         current = self.repo.current(app.id)

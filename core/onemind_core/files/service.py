@@ -23,6 +23,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from functools import cached_property
 from typing import Any
+from uuid import uuid4
 
 from ..auth import Principal
 from ..ledger import iso, utc
@@ -385,6 +386,52 @@ class FilesService:
         self.reindex(t.root, t.parts, depth=0)
         self.event("folder.created", p, {"root": t.root.id, "path": t.path})
         return entry
+
+    def publish_import(self, p: Principal, provider: str, entries: dict[str, bytes], *, snapshot_id: str | None = None) -> str:
+        """Publish one private snapshot as a directory under the importing person's Home."""
+        target = self.target(p, Root("home", p.id).id, "/", "write")
+        filename = paths.validate_name(snapshot_id) if snapshot_id else self.clock().strftime("%Y%m%dT%H%M%S") + "-" + uuid4().hex[:12]
+        parts = ("Imports", paths.validate_name(provider), filename)
+        staging = "." + uuid4().hex
+        for name in entries:
+            paths.validate_name(name)
+        with self._lock, self._space(target.root) as space:
+            self.check_space(target.root, sum(len(content) for content in entries.values()))
+            imports = _ensure_dir(space, parts[0])
+            try:
+                directory = _ensure_dir(imports, parts[1])
+                try:
+                    if paths.exists_at(directory, filename):
+                        raise conflict("An import already occupies this snapshot folder", "exists")
+                    os.mkdir(staging, 0o700, dir_fd=directory)
+                    with paths.dir_at(directory, (staging,)) as tmp:
+                        try:
+                            for name, content in entries.items():
+                                fd = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=tmp)
+                                with os.fdopen(fd, "wb") as stream:
+                                    stream.write(content)
+                                    stream.flush()
+                                    os.fsync(stream.fileno())
+                            os.fsync(tmp)
+                            os.rename(staging, filename, src_dir_fd=directory, dst_dir_fd=directory)
+                        except OSError:
+                            for name in os.listdir(tmp):
+                                os.unlink(name, dir_fd=tmp)
+                            os.rmdir(staging, dir_fd=directory)
+                            raise
+                    os.fsync(directory)
+                    os.fsync(imports)
+                    os.fsync(space)
+                except OSError as exc:
+                    raise paths.os_error(exc) from None
+                finally:
+                    os.close(directory)
+            finally:
+                os.close(imports)
+        self.reindex(target.root, parts)
+        path = paths.join(parts)
+        self.event("import.published", p, {"root": target.root.id, "path": path, "count": len(entries)})
+        return path
 
     def move(self, p: Principal, root: str | None, path: str | None, to_root: str | None, to_path: str | None,
              *, op: str = "move", identity: list[int] | None = None) -> dict:
