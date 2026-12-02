@@ -41,6 +41,7 @@ from ..sections import config_section
 from .. import systemlist
 from . import appsettings, compose, deps, exposure, hostports
 from .boxscan import BoxScans
+from .bringany import BringAny
 from .custom import CustomApps
 from .system import SystemApps
 from .sources import (
@@ -124,6 +125,7 @@ class AppStore:
         self.sources = SourceCatalog(self.repo, self.fetcher, gw.catalog.validate)
         self.custom = CustomApps(self)  # PLG-GIT-01: apps linked from a Git repository
         self.box = BoxScans(self, self.repo)  # Market 3.0 task 3: scan official apps on the box when stale
+        self.bring = BringAny(self)  # Market 2.0 task 7: Compose files and Helm charts planned like a Git repo
         self.reserved = hostports.load_reserved()
         # Built-in apps: the signed list is the only authority (systemlist.py).
         self.system = SystemApps(self, systemlist.load(cfg.system_apps_file))
