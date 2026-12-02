@@ -113,7 +113,7 @@ def searchable_body(app_id: str, body: str) -> str:
 
 def atomic_write(path: Path, content: str) -> None:
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-    with NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete=False) as tmp:
+    with NamedTemporaryFile(mode="w", encoding="utf-8", newline="", dir=path.parent, delete=False) as tmp:
         pending = Path(tmp.name)
         try:
             tmp.write(content)
@@ -162,17 +162,35 @@ class Records:
         finally:
             os.close(fd)
 
+    def path(self, app: BuiltinAppEntry, id: UUID | str) -> Path:
+        suffix = getattr(_extension(app.id), "STORAGE_SUFFIX", ".json")
+        return self.app_dir(app) / f"{id}{suffix}"
+
     def paths(self, app: BuiltinAppEntry) -> list[Path]:
         self.available()
-        return sorted(self.app_dir(app).glob("[0-9a-f]*.json"))
+        suffix = self.path(app, "record").suffix
+        folder = self.app_dir(app)
+        paths = {path.stem: path for path in folder.glob("[0-9a-f]*.json")}
+        if suffix != ".json":
+            paths.update((path.stem, path) for path in folder.glob(f"[0-9a-f]*{suffix}"))
+        return [paths[key] for key in sorted(paths)]
 
     def revisions(self, path: Path) -> list[BuiltinRecord]:
         try:
             fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
         except FileNotFoundError:
             return []
-        with os.fdopen(fd, encoding="utf-8") as stream:
+        with os.fdopen(fd, encoding="utf-8", newline="") as stream:
+            if path.suffix != ".json":
+                return _extension(path.parent.name).decode_revisions(stream.read())
             return [BuiltinRecord.model_validate(row) for row in json.load(stream)]
+
+    def read_revisions(self, path: Path) -> list[BuiltinRecord]:
+        rows = self.revisions(path)
+        if rows or path.suffix == ".json":
+            return rows
+        # A concurrent first Markdown write may already have removed the old JSON.
+        return self.revisions(path.with_suffix(".json")) or self.revisions(path)
 
     def current(self, app: BuiltinAppEntry, id: UUID, p: Principal) -> BuiltinRecord:
         history = self.history(app, id, p)
@@ -182,7 +200,7 @@ class Records:
 
     def history(self, app: BuiltinAppEntry, id: UUID, p: Principal) -> list[BuiltinRecord]:
         self.available()
-        rows = self.revisions(self.app_dir(app) / f"{id}.json")
+        rows = self.read_revisions(self.path(app, id))
         if not rows or not may_read(p, rows[-1]):
             raise missing()
         if p.kind == "person" and p.id == rows[-1].author:
@@ -191,13 +209,18 @@ class Records:
             raise missing()
         return [row for row in rows if may_read(p, row)]
 
-    def list(self, app: BuiltinAppEntry, p: Principal, q: str, after: str) -> Iterator[BuiltinRecord]:
+    def list(self, app: BuiltinAppEntry, p: Principal, q: str, after: str, *,
+             place_id: str | None = None, tag: str | None = None) -> Iterator[BuiltinRecord]:
         terms = q.casefold().split()
         for path in self.paths(app):
-            if path.stem <= after or not (rows := self.revisions(path)):
+            if path.stem <= after or not (rows := self.read_revisions(self.path(app, path.stem))):
                 continue
             row = rows[-1]
             if row.deleted or not may_read(p, row):
+                continue
+            if place_id is not None and row.place_id != place_id:
+                continue
+            if tag is not None and all(value.casefold() != tag.casefold() for value in row.tags):
                 continue
             content = " ".join([row.title, searchable_body(app.id, row.body), *row.tags]).casefold()
             if all(term in content for term in terms):
@@ -212,10 +235,10 @@ class Records:
         data = change.record.model_dump(exclude={"version"}) if change.change != "delete" else None
         if change.change != "delete":
             validate_record(app, change.record)
-        path = self.app_dir(app) / f"{id}.json"
+        path = self.path(app, id)
         now = self.gw.clock()
         with self.locked(app):
-            history = self.revisions(path)
+            history = self.read_revisions(path)
             if create:
                 if history:
                     original = history[0]
@@ -234,7 +257,12 @@ class Records:
                     raise ApiError(409, "stale_precondition", "record changed; reload it and try again")
                 row = current.model_copy(update={**(data or {}), "updated_at": now,
                                                  "version": version + 1, "deleted": change.change == "delete"})
-            atomic_write(path, json.dumps([r.model_dump(mode="json") for r in [*history, row]], ensure_ascii=False))
+            history.append(row)
+            encoder = getattr(_extension(app.id), "encode_revisions", None)
+            data = encoder(history) if encoder else json.dumps([r.model_dump(mode="json") for r in history], ensure_ascii=False)
+            atomic_write(path, data)
+            if encoder:
+                path.with_suffix(".json").unlink(missing_ok=True)
             verb = {"create": "created", "update": "updated", "delete": "deleted"}[change.change]
             self.gw.events.publish_event(app.id, verb, {"record_id": str(id), "version": row.version},
                                          principal=p.as_dict(), resource={"kind": "record", "id": str(id)})
