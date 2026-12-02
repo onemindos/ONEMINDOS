@@ -52,6 +52,7 @@ nav:
       - Documents: guide/documents.md
       - Offline content: guide/offline-content.md
       - Connectors: guide/connectors.md
+      - Try OneMind: guide/try-onemind.md
 
   - Feature map:
       - Summary: map/index.md
@@ -74,6 +75,7 @@ nav:
       - Terminal (K): roadmap/terminal.md
       - Market 2.0: roadmap/market-2.md
       - Map data: roadmap/map-data.md
+      - Surfaces: roadmap/surfaces.md
 validation:
   omitted_files: ignore
   unrecognized_links: ignore
