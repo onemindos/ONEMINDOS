@@ -1256,11 +1256,16 @@ EOF
 # https://github.com/k3s-io/k3s/blob/master/manifests/coredns.yaml, "import /etc/coredns/custom/*.server",
 # volume coredns-custom with optional: true; docs https://docs.k3s.io/advanced#coredns-custom-configuration-imports).
 # The server block answers only this one name, so nothing else in cluster DNS changes.
+# CoreDNS is usually running already when the ConfigMap lands, and its reload plugin does not always
+# pick up a new *.server file: net-2vm N2-8 saw CoreDNS still serving only ".:53" four minutes after
+# the ConfigMap was created, so pods on the joined node got "Could not resolve host". A new CoreDNS
+# pod reads the mounted ConfigMap when it starts, so the installer restarts it and waits for it.
 coredns_hub_name() {
   local k="$BIN/k3s kubectl" ip=${HUB_MESH_IP:-<the hub mesh address>}
   if [ "$DRY_RUN" = 1 ]; then
     step "Cluster DNS: hub.onemind.internal for app pods"
     plan "kubectl apply the coredns-custom ConfigMap (kube-system): hub.onemind.internal -> $ip (pods reach the gateway on https://hub.onemind.internal:8443)"
+    plan "kubectl -n kube-system rollout restart deployment/coredns, then wait for it (up to 120 s), so CoreDNS loads the block now"
     return 0
   fi
   # A placeholder here would be a CoreDNS parse error, which takes down all cluster DNS.
@@ -1279,6 +1284,13 @@ data:
         }
     }
 EOF
+  # No CoreDNS deployment yet: its first pod mounts the ConfigMap as it starts, nothing to restart.
+  $k -n kube-system get deployment coredns >/dev/null 2>&1 || return 0
+  if $k -n kube-system rollout restart deployment/coredns >/dev/null \
+     && $k -n kube-system rollout status deployment/coredns --timeout=120s >/dev/null; then
+    return 0
+  fi
+  warn "CoreDNS did not restart with the hub.onemind.internal block; app pods may not resolve it until CoreDNS restarts (k3s kubectl -n kube-system rollout restart deployment/coredns)"
 }
 
 # API tokens (contract §3): 256 random bits each, printed once at the end, and only their sha256
