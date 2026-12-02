@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-# OneMind mesh coordinator on the hub: Headscale v0.29.7 (BSD-3) with its embedded DERP relay and
+# OneMind mesh coordinator on the hub: Headscale v0.29.8 (BSD-3) with its embedded DERP relay and
 # STUN (docs/architecture/NETWORKING.md §4). Installed by deploy/install.sh --role hub; its config
 # is generated there. Until onemind-edge (CORE-NET-5) fronts it on :443, Headscale terminates TLS
 # itself on :8444 with a box-CA certificate the gateway issues. A root ExecStartPre (the "+" prefix) copies it

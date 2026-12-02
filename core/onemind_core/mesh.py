@@ -50,9 +50,10 @@ from .store import FeatureSchema, SqlRepository
 log = logging.getLogger("onemind.mesh")
 
 # ---- pinned coordinator API ------------------------------------------------------------------
-HEADSCALE_VERSION = "0.29.7"
+HEADSCALE_VERSION = "0.29.8"
 HEADSCALE_API_PREFIX = "/api/v1"
-# sha256 of gen/openapiv2/headscale/v1/headscale.swagger.json at tag v0.29.7 (read 2026-11-12).
+# sha256 of gen/openapiv2/headscale/v1/headscale.swagger.json at tag v0.29.8 (read 2026-12-02): byte for byte
+# the same file as at v0.29.7, so every endpoint and field name below is unchanged by the bump.
 HEADSCALE_SWAGGER_SHA256 = "08f9b761ef4bf8ed763c13d7962a86025d43f53aecae164b1c35377f7bd630b7"
 
 # ---- OneMind roles on the mesh (NETWORKING §6.1) ----------------------------------------------
@@ -277,7 +278,7 @@ def read_api_key_file(path: Path) -> str:
 
 
 class HeadscaleClient:
-    """Headscale REST client, API v1 as served by Headscale v0.29.7. Loopback only."""
+    """Headscale REST client, API v1 as served by Headscale v0.29.8. Loopback only."""
 
     def __init__(self, base_url: str, api_key: str, *, transport: Transport = urllib_transport, timeout: float = 10.0):
         parts = urlsplit(base_url)
