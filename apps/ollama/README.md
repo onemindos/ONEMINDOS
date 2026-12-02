@@ -7,7 +7,7 @@ Get up and running with Kimi, GLM, MiniMax, DeepSeek, gpt-oss, Qwen, Gemma and o
 
 | | |
 |---|---|
-| Version | 0.40.16 (upstream release `v0.40.16`, published 2026-11-09) |
+| Version | 0.40.19 (upstream release `v0.40.19`, published 2026-11-26) |
 | Licence | `MIT`, Market class **L1** (licence gate, scan of 2026-11-21) |
 | Tier | `verified` (set by CI: sdk/tools/app-gate) |
 | Category | ai |
@@ -32,7 +32,7 @@ Storage: PVC `ollama-data` 50Gi.
 
 Images:
 
-- `docker.io/ollama/ollama:0.40.16@sha256:910d0d8107b538fb0894e63163eb195de0cc7aefcbc666dc62d3b18f71124592`
+- `docker.io/ollama/ollama:0.40.19@sha256:7e8c7ba387b11b09dcce1eff1118b1ab433564ed263434a7730c209f2ee346f4`
 
 <!-- onemind:notes:begin -->
 ## What it is
@@ -77,6 +77,10 @@ Source: [docs.ollama.com](https://docs.ollama.com/) and docs/docker.mdx ("Run mo
 - `readOnlyRootFilesystem` is not set: it has not been tested against this image.
 - Resource figures are OneMind choices where upstream gives none; they are checked against real use when the CI smoke test (contract §9.4 check 9) runs.
 - `metadata.tier` stays `community` until `sdk/tools/app-gate` in CI writes a passing `scan.json`. `spec.updates.automerge` is `none` until `renovate.json` lists the app.
+
+## Offline model kit (Legacy and search)
+
+`models/models.yaml` pins three GGUF files by size and sha256: Qwen3-4B-Instruct-2507 Q4_K_M (Legacy default), Qwen3-1.7B Q4_K_M (fallback for slow CPUs) and nomic-embed-text-v1.5 Q8_0 (search re-rank). Put the files in a kit folder next to `models.yaml` and run `python -m onemind_core.legacy.modelkit --models-dir <folder>` on the box. It hashes every file first (one bad file refuses the whole load), then uploads them to the local Ollama and creates `onemind/legacy-qwen3-4b`, `onemind/legacy-qwen3-1.7b` and `onemind/embed-nomic` from those local blobs. Nothing is pulled from a registry. Legacy reads `ONEMIND_LEGACY_NUM_CTX` (8192), `ONEMIND_LEGACY_KEEP_ALIVE` (5m) and `ONEMIND_LEGACY_NUM_THREAD` (set to the physical core count). The image pin moved to v0.40.19 here; the scan table below is from the previous pin until the daily rescan runs.
 <!-- onemind:notes:end -->
 
 ## Latest security scan

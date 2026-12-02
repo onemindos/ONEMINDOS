@@ -1,0 +1,39 @@
+# SPDX-License-Identifier: Apache-2.0
+# Offline model kit for the Ollama Market app (task I11, AI T1; research dive-ai.md section 3).
+# Every file is loaded from local disk by core/onemind_core/legacy/modelkit.py (blob upload + /api/create);
+# Ollama never pulls from a registry. A file whose size or sha256 differs refuses the whole load.
+# sha256 and size come from the Hugging Face LFS listing read on 2026-12-02. The files themselves were not
+# downloaded on the Mac: the loader hashes each one again on the box before it uses it.
+format: onemind.model-kit/v1
+template_file: qwen3-instruct.tmpl      # Ollama chat template for the two Qwen3 chat models (tool calls)
+models:
+  - id: legacy-qwen3-4b
+    role: legacy-default                # Legacy's default: 6 tok/s on 4 droplet threads (dive-ai.md)
+    tag: onemind/legacy-qwen3-4b
+    file: Qwen3-4B-Instruct-2507-Q4_K_M.gguf
+    sha256: 3605803b982cb64aead44f6c1b2ae36e3acdb41d8e46c8a94c6533bc4c67e597
+    size: 2497281120
+    spdx: Apache-2.0
+    card_url: https://huggingface.co/Qwen/Qwen3-4B-Instruct-2507
+    source_url: https://huggingface.co/unsloth/Qwen3-4B-Instruct-2507-GGUF
+    parameters: {num_ctx: 8192}
+  - id: legacy-qwen3-1.7b
+    role: legacy-fallback               # for slow CPUs: 14 tok/s on 4 droplet threads
+    tag: onemind/legacy-qwen3-1.7b
+    file: Qwen3-1.7B-Q4_K_M.gguf
+    sha256: b139949c5bd74937ad8ed8c8cf3d9ffb1e99c866c823204dc42c0d91fa181897
+    size: 1107409472
+    spdx: Apache-2.0
+    card_url: https://huggingface.co/Qwen/Qwen3-1.7B
+    source_url: https://huggingface.co/unsloth/Qwen3-1.7B-GGUF
+    parameters: {num_ctx: 8192}
+  - id: embed-nomic
+    role: embed                         # search re-rank (task I12); English; needs search_query/search_document prefixes
+    tag: onemind/embed-nomic
+    file: nomic-embed-text-v1.5.Q8_0.gguf
+    sha256: 3e24342164b3d94991ba9692fdc0dd08e3fd7362e0aacc396a9a5c54a544c3b7
+    size: 146146432
+    spdx: Apache-2.0
+    card_url: https://huggingface.co/nomic-ai/nomic-embed-text-v1.5
+    source_url: https://huggingface.co/nomic-ai/nomic-embed-text-v1.5-GGUF
+    parameters: {}
