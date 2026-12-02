@@ -1299,6 +1299,63 @@ class TrialBox(Box):
         self.assertIn(f"ONEMIND_TRIAL_FILE={self.p.trial_flag}\n", self.etc("gateway.env"))
 
 
+class TrialLightProfile(Box):
+    """L5: a trial box starts light (heavy optional services off until the owner asks); a real box never does."""
+    SYSTEM = os.path.join(ROOT, "os", "rootfs", "layers", "onemind", "usr", "lib", "systemd", "system")
+
+    def light(self):
+        return os.path.exists(self.p.trial_light)
+
+    def test_a_trial_box_runs_light_from_its_first_boot_and_says_so(self):
+        self.put("boot/efi/onemind.conf", "role = hub\ntrial = yes\n")
+        fb.apply(self.p)
+        self.assertTrue(self.light())
+        self.assertIn("runs light", self.console())
+        self.assertIn(("start", "--no-block", *fb.ROLE_UNITS["hub"]), self.started)  # core, gateway, mesh still start
+
+    def test_a_trial_box_stays_light_on_later_boots(self):
+        self.put("boot/efi/onemind.conf", "role = hub\ntrial = yes\n")
+        fb.apply(self.p)
+        os.unlink(self.p.trial_light)
+        fb.apply(self.p)                                       # configured branch
+        self.assertTrue(self.light())
+
+    def test_a_real_box_never_runs_light(self):
+        self.put("boot/efi/onemind.conf", "role = hub\n")
+        fb.apply(self.p)
+        fb.apply(self.p)
+        self.assertFalse(self.light())
+        self.assertNotIn("runs light", self.console())
+
+    def test_trial_full_turns_everything_on_and_removes_the_light_file(self):
+        self.put("boot/efi/onemind.conf", "role = hub\ntrial = yes\n")
+        fb.apply(self.p)
+        self.put("data/onemind/firstboot/trial-full", "")
+        fb.apply(self.p)
+        self.assertFalse(self.light())
+        self.assertEqual(fb.trial_profile(self.p), "full")
+
+    def test_a_stale_light_file_on_a_real_box_is_removed(self):
+        self.put("data/onemind/firstboot/trial-light", "x")
+        self.assertIsNone(fb.trial_profile(self.p))
+        self.assertFalse(self.light())
+
+    def test_an_unwritable_folder_never_blocks_boot(self):
+        self.put("data/onemind/firstboot/trial.json", "{}")
+        with mock.patch.object(fb, "write", side_effect=OSError("ro")):
+            self.assertIsNone(fb.trial_profile(self.p))
+
+    def test_every_light_unit_has_a_drop_in_that_tests_the_same_file(self):
+        flag = "ConditionPathExists=!/data/onemind/firstboot/trial-light"
+        self.assertTrue(fb.Paths("/").trial_light.endswith("data/onemind/firstboot/trial-light"))
+        for unit in fb.TRIAL_LIGHT_UNITS:
+            text = open(os.path.join(self.SYSTEM, f"{unit}.d", "20-onemind-trial-light.conf")).read()
+            self.assertIn(flag, text, unit)
+        for core in ("onemind-gateway.service", "onemind-nats.service", "onemindd.service", "onemind-mesh-setup.service"):
+            self.assertNotIn(core, fb.TRIAL_LIGHT_UNITS)
+            self.assertFalse(os.path.exists(os.path.join(self.SYSTEM, f"{core}.d", "20-onemind-trial-light.conf")), core)
+
+
 class WizardOnTheBoxScreen(Box):
     """The box's own monitor opens the wizard on loopback: it gets the phone panel (address, QR, setup code) and the
     monitor question; the LAN never gets the code."""
