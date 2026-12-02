@@ -30,7 +30,7 @@ d('the app on a real hub', () => {
     await fireEvent.press(screen.getByTestId('use-token'));
     await fireEvent.changeText(screen.getByTestId('token'), token);
     await fireEvent.press(screen.getByTestId('connect'));
-    expect(await screen.findByTestId('home', {}, { timeout: 8000 })).toBeTruthy();
+    expect(await screen.findByTestId(/^(home|spaces-screen)$/, {}, { timeout: 8000 })).toBeTruthy();
     // Real data, not the demo's.
     expect(screen.queryByText('Home OneMind')).toBeNull();
 
@@ -41,6 +41,7 @@ d('the app on a real hub', () => {
     await waitFor(() => expect(screen.queryByText(/Could not read/)).toBeNull());
 
     await fireEvent.press(screen.getByTestId('tab-needs-you'));
+    await fireEvent.press(await screen.findByTestId('needs-you-open'));
     expect(await screen.findByTestId('approvals')).toBeTruthy();
     await waitFor(() => expect(screen.queryByText(/Could not read/)).toBeNull());
 

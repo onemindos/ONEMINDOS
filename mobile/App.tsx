@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
+import { BottomTabBar, createBottomTabNavigator, type BottomTabBarProps } from '@react-navigation/bottom-tabs';
 import {
   createNavigationContainerRef,
   DarkTheme,
@@ -41,8 +41,9 @@ import { MigrateScreen } from './src/screens/MigrateScreen';
 import { AppsScreen } from './src/screens/AppsScreen';
 import { ApprovalsScreen } from './src/screens/ApprovalsScreen';
 import { ConnectScreen } from './src/screens/ConnectScreen';
-import { HomeScreen } from './src/screens/HomeScreen';
-import { SpacesScreen } from './src/screens/SpacesScreen';
+import { AskScreen } from './src/screens/AskScreen';
+import { NeedsYouBar } from './src/needs/NeedsYou';
+import { SpacesTab } from './src/screens/SpacesScreen';
 import { InboxScreen } from './src/screens/InboxScreen';
 import { MapScreen } from './src/screens/MapScreen';
 import { MoreScreen, useMoreBadge } from './src/screens/MoreScreen';
@@ -76,7 +77,7 @@ const linking: LinkingOptions<RootParams> = {
   config: {
     initialRouteName: 'Tabs',
     screens: {
-      Tabs: { screens: { Home: 'home', Map: 'map', Approvals: 'approvals', Apps: 'apps', Me: { path: 'me', alias: ['more'] } } },
+      Tabs: { screens: { Home: { path: 'home', alias: ['spaces'] }, Map: 'map', Ask: 'ask', Approvals: 'approvals', Apps: 'apps', Me: { path: 'me', alias: ['more'] } } },
       Activity: 'activity',
       AppDetail: 'apps/:id',
       BuiltinApp: 'builtins/:id/:recordId?',
@@ -101,6 +102,19 @@ const linking: LinkingOptions<RootParams> = {
   },
 };
 
+/** The bottom bar with the Needs you bar above it, so Needs you is one tap away from every tab. */
+function TabBarWithNeedsYou(props: BottomTabBarProps) {
+  const review = useCallback((id?: string) => {
+    props.navigation.navigate('Approvals', id ? { id, reviewKey: Date.now() } : undefined);
+  }, [props.navigation]);
+  return (
+    <>
+      <NeedsYouBar review={review} />
+      <BottomTabBar {...props} />
+    </>
+  );
+}
+
 function Tabs() {
   const t = useTheme();
   const { pendingCount } = useHubData();
@@ -110,6 +124,7 @@ function Tabs() {
   }, [pendingCount]);
   return (
     <Tab.Navigator
+      tabBar={(props) => <TabBarWithNeedsYou {...props} />}
       screenOptions={({ route }) => ({
         tabBarActiveTintColor: t.accent,
         tabBarInactiveTintColor: t.muted,
@@ -122,11 +137,12 @@ function Tabs() {
         tabBarIcon: ({ color }) => <TabIcon name={route.name} color={color} />,
       })}
     >
-      <Tab.Screen name="Home" component={HomeScreen} options={{ headerShown: false }} />
+      <Tab.Screen name="Home" component={SpacesTab} options={{ title: 'Spaces', headerShown: false, tabBarButtonTestID: 'tab-spaces' }} />
       <Tab.Screen name="Map" component={MapScreen} options={{ headerShown: false, tabBarButtonTestID: 'tab-map' }} />
-      <Tab.Screen name="Approvals" component={ApprovalsScreen}
-        options={{ title: 'Needs you', tabBarBadge: pendingCount || undefined, tabBarButtonTestID: 'tab-needs-you' }} />
+      <Tab.Screen name="Ask" component={AskScreen} options={{ headerShown: false, tabBarButtonTestID: 'tab-ask' }} />
       <Tab.Screen name="Apps" component={AppsScreen} />
+      {/* The full review behind the Needs you sheet; not a tab of its own. */}
+      <Tab.Screen name="Approvals" component={ApprovalsScreen} options={{ title: 'Needs you', tabBarItemStyle: { display: 'none' } }} />
       <Tab.Screen name="Me" component={MoreScreen} options={{ headerShown: false, tabBarBadge: moreBadge, tabBarButtonTestID: 'tab-me' }} />
     </Tab.Navigator>
   );
@@ -200,7 +216,6 @@ function SignedIn() {
             <Stack.Screen name="AppDetail" component={AppDetailScreen} options={{ title: 'App' }} />
             <Stack.Screen name="Tips" component={TipsScreen} />
             <Stack.Screen name="Settings" component={SettingsScreen} />
-            <Stack.Screen name="Spaces" component={SpacesScreen} />
             <Stack.Screen name="Permissions" component={PermissionsScreen} />
             <Stack.Screen name="Inbox" component={InboxScreen} />
             <Stack.Screen name="Nodes" component={NodesScreen} />
