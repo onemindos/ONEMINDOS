@@ -23,7 +23,7 @@ const createdShare = {
   one_time: { token: 'oms_x', path: '/v1/share/oms_x', url: 'https://hub.test/v1/share/oms_x' },
 };
 
-function mount(handler: (c: Call) => Response | Promise<Response> | undefined = () => undefined, who = 'owner-demo', meReady?: Promise<void>) {
+function mount(handler: (c: Call) => Response | Promise<Response> | undefined = () => undefined, who = 'owner-demo', meReady?: Promise<void>, route = '/files') {
   const calls: Call[] = [];
   const fetch = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
     const u = new URL(String(url), 'http://hub.test');
@@ -49,7 +49,7 @@ function mount(handler: (c: Call) => Response | Promise<Response> | undefined = 
       return me();
     });
   }
-  render(<MemoryRouter initialEntries={['/files']}><SessionProvider deps={{ mock: false, makeApi: () => api }}><App mock={false} /></SessionProvider></MemoryRouter>);
+  render(<MemoryRouter initialEntries={[route]}><SessionProvider deps={{ mock: false, makeApi: () => api }}><App mock={false} /></SessionProvider></MemoryRouter>);
   return calls;
 }
 afterEach(() => {
@@ -654,4 +654,19 @@ it('shows the hub error when the history cannot be read', async () => {
   const u = userEvent.setup();
   await u.click(await screen.findByRole('button', { name: 'History of notes.txt' }));
   expect(await screen.findByRole('alert')).toHaveTextContent(/history is busy/);
+});
+
+it('opens a folder from its verified Files address', async () => {
+  const calls = mount(c => c.path === '/v1/files/stat' ? json({ ...entries[0], root: roots[0]!.root }) : undefined,
+    'owner-demo', undefined, '/files?root=home%3Aowner&path=%2FDocs');
+  expect(await screen.findByText('This folder is empty.')).toBeVisible();
+  expect(within(screen.getByRole('navigation', { name: 'Folder path' })).getByRole('button', { name: 'Docs' })).toBeVisible();
+  expect(calls.filter(c => c.path === '/v1/files/list').every(c => c.search.get('path') === '/Docs')).toBe(true);
+});
+
+it('does not look up a linked path outside the roots or prefixes the hub granted', async () => {
+  const calls = mount(c => c.path === '/v1/files/roots' ? json([{ ...roots[0], root: 'shared', path: '/Team' }]) : undefined,
+    'owner-demo', undefined, '/files?root=shared&path=%2FTeam-private%2Fnotes.txt');
+  expect(await screen.findByText('That file location is unavailable to this account.')).toBeVisible();
+  expect(calls.some(c => ['/v1/files/stat', '/v1/files/list', '/v1/files/preview'].includes(c.path))).toBe(false);
 });

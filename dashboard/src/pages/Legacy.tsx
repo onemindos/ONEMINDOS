@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { useState } from 'react';
+import { useLocation } from 'react-router';
 import type { components } from '@onemind/sdk';
 import { Button, Card, Dialog, LegacyMark, PageHeader } from '@onemind/ui';
 import { useGateway, viaSdk } from '../lib/gateway';
@@ -26,12 +27,15 @@ export function Legacy() {
   const { mock } = useSignedIn();
   const { role } = useShell();
   const [discover, setDiscover] = useState(false);
+  const { state } = useLocation();
+  const draft = typeof state?.askDraft === 'string' ? state.askDraft : '';
   return <div className="dash-stack">
     <LegacyMark size={40} />
     <PageHeader title="Legacy" />
     <Card title="Chat">
       {/* TODO(spaces): Connect this chat when the gateway exposes Legacy's request and reply API. */}
       <p role="status">Legacy is not connected yet.</p>
+      {draft && <div><h3>Draft from Ask</h3><p>{draft}</p></div>}
     </Card>
     <Card title="Agents plugged into Legacy">
       {mock ? <p>Hub agent discovery is not connected yet.</p>

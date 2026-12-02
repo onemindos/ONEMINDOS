@@ -2,10 +2,12 @@
 // The Files window (FILES-01, D-016): browse, upload over tus, download, preview, trash, and ask for
 // folder access. The owner reviews rename, share link, folder grant and permanent trash requests in
 // Sharing. Approvals are bound to the reviewed plan.
-import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useLocation } from 'react-router';
 import { uuid4, type components } from '@onemind/sdk';
 import { Button, Card, Dialog, PageHeader, StatusPill } from '@onemind/ui';
 import { FilesApi, human, type CreatedShare, type Entry, type FileRequest, type FileRoot, type Preview, type ShareLink, type TrashItem } from '../files/api';
+import { fileLocation, fileLocationRoot, type FileLocation } from '../files/location';
 import { SendToButton } from './FilesSendTo';
 import { postDocument } from '../files/office';
 import { usePoll } from '../lib/hooks';
@@ -27,8 +29,12 @@ const when = (iso: string) => (Number.isNaN(Date.parse(iso)) ? iso : new Date(is
 export function Files() {
   const { token, person, mock, account, principal } = useSignedIn();
   const { role } = useShell();
+  const { search } = useLocation();
   if (mock) return <><PageHeader title="Files" /><p role="status">Connect to a real hub to browse files. Demo mode has no file storage.</p></>;
-  return <LiveFiles key={person} token={token} person={account?.id ?? principal?.id} role={role} />;
+  const query = new URLSearchParams(search);
+  const linked = query.has('root') || query.has('path');
+  const target = linked ? fileLocation(query) ?? null : undefined;
+  return <LiveFiles key={`${person}:${linked ? search : ''}`} token={token} person={account?.id ?? principal?.id} role={role} target={target} />;
 }
 
 export function FilesTrash() {
@@ -47,7 +53,9 @@ export function FilesTrash() {
 
 // #1232: every person role uses Files for their own data. A guest has no Home (so no trash of their own) and
 // only an owner stores limits or decides a request; the hub enforces all of it, this only decides what is offered.
-function LiveFiles({ token, person, role }: { token: string; person?: string; role: string | null | undefined }) {
+function LiveFiles({ token, person, role, target }: {
+  token: string; person?: string; role: string | null | undefined; target?: FileLocation | null;
+}) {
   const owner = role === 'owner';
   const canUseSharedTrash = owner || role === 'adult';
   const canUseTrash = canUseSharedTrash || role === 'teen' || role === 'child';
@@ -59,7 +67,8 @@ function LiveFiles({ token, person, role }: { token: string; person?: string; ro
   const office = owner && engine.data?.origin ? engine.data : undefined;
   const [tab, setTab] = useState<Tab>('files');
   const [root, setRoot] = useState<FileRoot>();
-  const current = root ?? roots.data?.[0];
+  const current = root ?? (target ? fileLocationRoot(target, roots.data ?? []) : target === null ? undefined : roots.data?.[0]);
+  const showTarget = !root && target !== undefined;
   const active = tab === 'documents' && !office ? 'files' : tab;
   return <div className="dash-stack">
     <PageHeader title="Files" lede="Your files on your box. The owner reviews rename and sharing requests, folder access and permanent trash deletion in Sharing." />
@@ -69,8 +78,11 @@ function LiveFiles({ token, person, role }: { token: string; person?: string; ro
     {owner && engine.error?.reason === 'office_engine_unavailable' && <p role="status">The configured office engine is unavailable.</p>}
     <Load res={roots} what="Loading your spaces">{(rs) => rs.length === 0 ? <p>No space is available to this account.</p> : <>
       {(active === 'files' || active === 'documents') && <FilesLayout roots={rs} current={current} onPick={setRoot}>
-        {current && <Browser key={`${active}:${current.root}`} api={api} space={current} run={run} canShare={canShare}
-          office={active === 'documents' ? office : undefined} onChanged={() => void roots.reload()} />}
+        {current ? (showTarget && target && active === 'files'
+          ? <FileLinkBrowser api={api} space={current} run={run} canShare={canShare} onChanged={() => void roots.reload()} path={target.path} />
+          : <Browser key={`${active}:${current.root}:${current.path}`} api={api} space={current} run={run} canShare={canShare}
+            office={active === 'documents' ? office : undefined} onChanged={() => void roots.reload()} />)
+          : showTarget && <p role="status">{target === null ? 'This file link is invalid.' : 'That file location is unavailable to this account.'}</p>}
       </FilesLayout>}
       {tab === 'trash' && canUseTrash && <TrashTab api={api} run={run} canUseSharedTrash={canUseSharedTrash} owner={owner} />}
       {tab === 'quotas' && owner && <FilesQuotas api={api} run={run} />}
@@ -81,10 +93,21 @@ function LiveFiles({ token, person, role }: { token: string; person?: string; ro
 
 type Run = ReturnType<typeof useRun>;
 
-function Browser({ api, space, run, canShare, onChanged, office }: {
-  api: FilesApi; space: FileRoot; run: Run; canShare: boolean; onChanged: () => void; office?: Office;
+interface BrowserProps { api: FilesApi; space: FileRoot; run: Run; canShare: boolean; onChanged: () => void; office?: Office }
+
+function FileLinkBrowser({ path, ...props }: BrowserProps & { path: string }) {
+  const entry = usePoll(() => props.api.stat(props.space.root, path), 0);
+  return <Load res={entry} what="Opening the file location">{(item) => item.type === 'dir'
+    ? <Browser {...props} initialDir={item.path} />
+    : item.type === 'file'
+      ? <Browser {...props} initialDir={parent(item.path)} initialPreview={item} />
+      : <p role="status">This file type cannot be opened.</p>}</Load>;
+}
+
+function Browser({ api, space, run, canShare, onChanged, office, initialDir = space.path, initialPreview }: BrowserProps & {
+  initialDir?: string; initialPreview?: Entry;
 }) {
-  const [dir, setDir] = useState(space.path);
+  const [dir, setDir] = useState(initialDir);
   const entries = usePoll(() => api.list(space.root, dir), 30_000);
   const [seen, setSeen] = useState<{ entry: Entry; preview?: Preview; image?: string; error?: string }>();
   const [folderOpen, setFolderOpen] = useState(false);
@@ -106,8 +129,13 @@ function Browser({ api, space, run, canShare, onChanged, office }: {
   const [edited, setEdited] = useState<Entry>();
   const [opening, setOpening] = useState(false);
   const [officeError, setOfficeError] = useState('');
+  const previewRequest = useRef(0);
   useEffect(() => { void entries.reload(); }, [dir]); // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => () => { if (imageUrl.current) URL.revokeObjectURL(imageUrl.current); }, []);
+  useEffect(() => () => {
+    previewRequest.current++;
+    if (imageUrl.current) URL.revokeObjectURL(imageUrl.current);
+  }, []);
+  const closePreview = () => { previewRequest.current++; setSeen(undefined); };
 
   const edit = async (entry: Entry, origin: string) => {
     const target = frame.current;
@@ -123,22 +151,31 @@ function Browser({ api, space, run, canShare, onChanged, office }: {
       setOfficeError(e instanceof Error ? e.message : 'Could not open this document.');
     } finally { setOpening(false); }
   };
-  const open = (e: Entry) => {
-    if (e.type === 'dir') { setDir(e.path); setSeen(undefined); }
-    else if (office?.origin) void edit(e, office.origin);
-    else void look(e);
-  };
-  const look = async (entry: Entry) => {
+  const look = useCallback(async (entry: Entry) => {
+    const request = ++previewRequest.current;
     setSeen({ entry });
     try {
       const preview = await api.preview(space.root, entry.path);
       let image: string | undefined;
       if (preview.kind === 'image' && preview.inline_safe && preview.size <= 10_000_000) {
+        if (request !== previewRequest.current) return;
+        const blob = await api.fetchBlob(space.root, entry.path, true);
+        if (request !== previewRequest.current) return;
         if (imageUrl.current) URL.revokeObjectURL(imageUrl.current);
-        image = imageUrl.current = URL.createObjectURL(await api.fetchBlob(space.root, entry.path, true));
+        image = imageUrl.current = URL.createObjectURL(blob);
       }
-      setSeen({ entry, preview, image });
-    } catch (e) { setSeen({ entry, error: e instanceof Error ? e.message : String(e) }); }
+      if (request === previewRequest.current) setSeen({ entry, preview, image });
+    } catch (error) {
+      if (request === previewRequest.current) setSeen({ entry, error: error instanceof Error ? error.message : String(error) });
+    }
+  }, [api, space.root]);
+  useEffect(() => {
+    if (initialPreview) void look(initialPreview);
+  }, [initialPreview, look]);
+  const open = (entry: Entry) => {
+    if (entry.type === 'dir') { setDir(entry.path); closePreview(); }
+    else if (office?.origin) void edit(entry, office.origin);
+    else void look(entry);
   };
   const download = (e: Entry) => void run(async () => {
     const url = URL.createObjectURL(await api.fetchBlob(space.root, e.path));
@@ -201,7 +238,7 @@ function Browser({ api, space, run, canShare, onChanged, office }: {
     </table>}</Load>
     {files.length > 0 && <FilesFooter entries={files} />}
     {space.writable && <FilesDropZone busy={!!progress} onFiles={(f) => void upload(f)} />}
-    {seen && <Card as="article" title={`Preview: ${seen.entry.name}`} variant="sunken" aside={<Button size="sm" variant="ghost" onClick={() => setSeen(undefined)}>Close preview</Button>}>
+    {seen && <Card as="article" title={`Preview: ${seen.entry.name}`} variant="sunken" aside={<Button size="sm" variant="ghost" onClick={closePreview}>Close preview</Button>}>
       {seen.error ? <p role="alert">{seen.error}</p> : !seen.preview ? <p role="status">Loading preview…</p> : <>
         <dl className="om-facts"><div><dt>Type</dt><dd>{seen.preview.mime}</dd></div><div><dt>Size</dt><dd>{human(seen.preview.size)}</dd></div>
           {seen.preview.image && <div><dt>Dimensions</dt><dd>{seen.preview.image.width} × {seen.preview.image.height}</dd></div>}</dl>
