@@ -89,3 +89,12 @@ it('opens the exact returned file in Files after checking the signed-in account 
   expect(calls.find(url => url.pathname === '/v1/files/stat')?.searchParams.get('root')).toBe('shared');
   expect(calls.find(url => url.pathname === '/v1/files/list')?.searchParams.get('path')).toBe('/Docs');
 });
+
+it('offers Show links on every hit, opening that item in the Links screen', async () => {
+  gateway(() => json([{ provider: 'builtin_notes', app_id: 'notes', type: 'note', id: 'n1', title: 'Garage shelf', subtitle: null, link: 'onemind://app/notes/records/n1' }]));
+  mount();
+  const u = userEvent.setup();
+  await u.type(await screen.findByRole('searchbox', { name: 'What are you looking for?' }), 'garage');
+  await u.click(screen.getByRole('button', { name: 'Search' }));
+  expect(await screen.findByRole('link', { name: 'Show links for Garage shelf' })).toHaveAttribute('href', '/graph?item=builtin_notes%3An1');
+});

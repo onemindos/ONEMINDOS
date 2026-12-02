@@ -72,7 +72,7 @@ function LiveSearch({ token }: { token: string }) {
     {groups.map(([type, items]) => <Card key={type} title={kindLabel(type)} as="section">
       <ul>{items.map((h) => {
         const to = searchHitPath(h.link);
-        return <li key={`${h.provider}:${h.id}`}>{to ? <Link to={to}>{h.title || 'Untitled'}</Link> : <strong>{h.title || 'Untitled'}</strong>}{h.subtitle ? <> · <span>{h.subtitle}</span></> : null}</li>;
+        return <li key={`${h.provider}:${h.id}`}>{to ? <Link to={to}>{h.title || 'Untitled'}</Link> : <strong>{h.title || 'Untitled'}</strong>}{h.subtitle ? <> · <span>{h.subtitle}</span></> : null} · <Link to={`/graph?item=${encodeURIComponent(`${h.provider}:${h.id}`)}`} aria-label={`Show links for ${h.title || 'Untitled'}`}>Show links</Link></li>;
       })}</ul>
     </Card>)}
   </div>;

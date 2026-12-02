@@ -168,7 +168,8 @@ function AskForm({ focus, onOpened }: { focus?: RefObject<HTMLInputElement | nul
       }}>{panel.label}<span>{panel.space.name} · Panel {panel.index + 1}</span></button></li>)}
       {results.map(result => <li key={result.id}>{result.path
         ? <button type="button" onClick={() => open(result.path!)}>{result.label}<span>{result.detail}</span></button>
-        : <p>{result.label} · {result.detail}</p>}</li>)}
+        : <p>{result.label} · {result.detail}</p>}
+        <button type="button" onClick={() => open(`/graph?item=${encodeURIComponent(result.id)}`)}>Show links</button></li>)}
     </ul>}
     {!mock && name && (error || results.length > 0) && <Button type="button" variant="ghost" size="sm" onClick={handToLegacy}>Ask Legacy</Button>}
   </form>;

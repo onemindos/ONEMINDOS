@@ -138,3 +138,6 @@
 .dash-plugins-actions { display: flex; flex-wrap: wrap; gap: var(--om-space-2); margin: var(--om-space-3) 0; }
 .dash-plugins-cmd { display: block; overflow-wrap: anywhere; }
 .dash-plugins-never { margin: 0; padding-inline-start: var(--om-space-4); }
+
+/* Links screen (pages/Graph.tsx): the picture is decoration over the list. */
+.graph-canvas { width: 100%; height: min(60vh, 28rem); border-radius: var(--om-radius-md); background: var(--om-color-surface); }
