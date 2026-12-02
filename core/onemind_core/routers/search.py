@@ -26,6 +26,7 @@ from ..context import Gateway
 from ..errors import ApiError, error_responses
 from ..identity.scopes import register_route_scope
 from ..identity.service import ctx_of
+from ..search.actions import ActionsProvider
 from ..search import Asker, SearchIndex, SearchService, SearchSettings, SearchUnavailable
 from ..search.service import MAX_SKIP
 from ..search import providers as _providers  # noqa: F401  (registers the search providers)
@@ -81,7 +82,7 @@ def register(app: FastAPI, gw: Gateway) -> None:
     builtins = app.state.builtin_apps
     extra = tuple(RecordProvider(entry, builtins.records) for entry in builtins.registry.values()
                   if entry.state == "records")
-    svc = SearchService(index, app.state.builtins, app, extra)
+    svc = SearchService(index, app.state.builtins, app, (*extra, ActionsProvider(builtins.registry)))
     app.state.search = svc
     gw.on_shutdown(index.close)
 

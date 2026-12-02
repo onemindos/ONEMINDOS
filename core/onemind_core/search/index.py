@@ -10,6 +10,8 @@ items      one row per searchable thing: (provider, item_id) is unique; `app_id`
            belongs to (a disabled app's items are dropped at query time); `scope` and `key` are what
            the provider needs to decide who may see it (a Files root and path, an app and a route).
 items_fts  the FTS5 index over title and body (external content: the text lives in `items`).
+titles_tri the FTS5 trigram index over titles only, tried when a word match finds nothing, so a part of a
+           word ("frig") finds "Fridge" (I8; the trigram tokenizer is built into the box's SQLite).
 meta       the format version and each provider's cursors (where its last refresh stopped).
 """
 
@@ -27,7 +29,7 @@ from pathlib import Path
 
 log = logging.getLogger("onemind.search")
 
-FORMAT = "1"
+FORMAT = "3"
 TOKEN_RE = re.compile(r"\w+")
 MAX_TOKENS = 12
 PAGE = 200          # rows read from the index per step while filtering by the asker's grants
@@ -43,13 +45,18 @@ CREATE TABLE items(
 CREATE INDEX items_scope ON items(provider, scope);
 CREATE VIRTUAL TABLE items_fts USING fts5(title, body, content='items', content_rowid='rowid',
   tokenize='unicode61 remove_diacritics 2');
+CREATE VIRTUAL TABLE titles_tri USING fts5(title, content='items', content_rowid='rowid', tokenize='trigram');
 CREATE TRIGGER items_ai AFTER INSERT ON items BEGIN
-  INSERT INTO items_fts(rowid, title, body) VALUES (new.rowid, new.title, new.body); END;
+  INSERT INTO items_fts(rowid, title, body) VALUES (new.rowid, new.title, new.body);
+  INSERT INTO titles_tri(rowid, title) VALUES (new.rowid, new.title); END;
 CREATE TRIGGER items_ad AFTER DELETE ON items BEGIN
-  INSERT INTO items_fts(items_fts, rowid, title, body) VALUES ('delete', old.rowid, old.title, old.body); END;
+  INSERT INTO items_fts(items_fts, rowid, title, body) VALUES ('delete', old.rowid, old.title, old.body);
+  INSERT INTO titles_tri(titles_tri, rowid, title) VALUES ('delete', old.rowid, old.title); END;
 CREATE TRIGGER items_au AFTER UPDATE ON items BEGIN
   INSERT INTO items_fts(items_fts, rowid, title, body) VALUES ('delete', old.rowid, old.title, old.body);
-  INSERT INTO items_fts(rowid, title, body) VALUES (new.rowid, new.title, new.body); END;
+  INSERT INTO titles_tri(titles_tri, rowid, title) VALUES ('delete', old.rowid, old.title);
+  INSERT INTO items_fts(rowid, title, body) VALUES (new.rowid, new.title, new.body);
+  INSERT INTO titles_tri(rowid, title) VALUES (new.rowid, new.title); END;
 """
 _COLS = ("item_id", "type", "app_id", "scope", "key", "title", "subtitle", "body", "link")
 
@@ -78,6 +85,14 @@ def match_expression(q: str) -> str | None:
     """A safe FTS5 query from free text: each word must appear, as a word or a word prefix."""
     tokens = TOKEN_RE.findall(q)[:MAX_TOKENS]
     return " ".join(f'"{t}"*' for t in tokens) or None
+
+
+def trigram_expression(q: str) -> str | None:
+    """A safe trigram query: every word of three or more characters must appear inside a title.
+
+    Shorter words are left out (a trigram index cannot match them); none left means no query."""
+    tokens = [t for t in TOKEN_RE.findall(q)[:MAX_TOKENS] if len(t) >= 3]
+    return " ".join(f'"{t}"' for t in tokens) or None
 
 
 class Writer:
@@ -195,14 +210,17 @@ class SearchIndex:
                 raise
             c.execute("COMMIT")
 
-    def matches(self, expr: str, providers: list[str]) -> Iterator[Item]:
-        """Items matching `expr` from these providers, best first, read a page at a time."""
+    def matches(self, expr: str, providers: list[str], *, trigram: bool = False) -> Iterator[Item]:
+        """Items matching `expr` from these providers, best first, read a page at a time.
+
+        `trigram`: `expr` is a trigram_expression and is matched against titles only."""
         if not providers:
             return
         marks = ",".join("?" * len(providers))
-        sql = (f"SELECT i.provider, {', '.join('i.' + c for c in _COLS)} FROM items_fts JOIN items i "
-               f"ON i.rowid = items_fts.rowid WHERE items_fts MATCH ? AND i.provider IN ({marks}) "
-               "ORDER BY bm25(items_fts, 10.0, 1.0), i.rowid LIMIT ? OFFSET ?")
+        table, rank = ("titles_tri", "bm25(titles_tri)") if trigram else ("items_fts", "bm25(items_fts, 10.0, 1.0)")
+        sql = (f"SELECT i.provider, {', '.join('i.' + c for c in _COLS)} FROM {table} JOIN items i "
+               f"ON i.rowid = {table}.rowid WHERE {table} MATCH ? AND i.provider IN ({marks}) "
+               f"ORDER BY {rank}, i.rowid LIMIT ? OFFSET ?")
         offset = 0
         while offset < SCAN_MAX:
             with self.lock:

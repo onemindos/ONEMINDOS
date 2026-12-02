@@ -11,7 +11,8 @@ import { useShell } from '../Shell';
 import { href } from '../routes';
 import { SpacesInfoContext } from '../spacesInfo';
 import { useOptionalSpacesController } from '../spaces/SpacesController';
-import { searchHub, type HubSearchResult } from './hubSearch';
+import { getJson } from '../../pages/records';
+import { searchHub, type HubAction, type HubSearchResult } from './hubSearch';
 import { findPanels, layoutCommand, normalize, openPanel, runLayoutCommand } from './layoutCommands';
 import './ask.css';
 
@@ -60,6 +61,23 @@ function AskForm({ focus, onOpened }: { focus?: RefObject<HTMLInputElement | nul
         openAppOrSay(api, app.name ?? app.id, url);
         onOpened?.();
       } else open(href.manage(app.id));
+    }
+  }
+
+  // A read runs now; anything that changes something is never run from here: the person names the app
+  // ("start <app>") and the request goes to the approval queue like every other change.
+  async function runAction(label: string, action: HubAction) {
+    if (action.effect !== 'read') {
+      setError(`${label} needs your approval. Say which app, for example "restart <app>", and it is sent for approval.`);
+      return;
+    }
+    setError('');
+    try {
+      const body = await getJson<unknown>(gateway, action.route.slice('GET '.length) as Parameters<typeof getJson>[1]);
+      const count = Array.isArray(body) ? body.length : body && typeof body === 'object' ? Object.keys(body).length : 0;
+      setError(`${label}: the hub answered with ${count} ${Array.isArray(body) ? 'items' : 'fields'}.`);
+    } catch {
+      setError(`${label} could not run.`);
     }
   }
 
@@ -166,7 +184,9 @@ function AskForm({ focus, onOpened }: { focus?: RefObject<HTMLInputElement | nul
         store?.update(current => openPanel(current, panel.space.id, panel.index, panel.tab, panel.id));
         open('/');
       }}>{panel.label}<span>{panel.space.name} · Panel {panel.index + 1}</span></button></li>)}
-      {results.map(result => <li key={result.id}>{result.path
+      {results.map(result => <li key={result.id}>{result.action
+        ? <button type="button" onClick={() => void runAction(result.label, result.action!)}>{result.label}<span>{result.detail}</span></button>
+        : result.path
         ? <button type="button" onClick={() => open(result.path!)}>{result.label}<span>{result.detail}</span></button>
         : <p>{result.label} · {result.detail}</p>}</li>)}
     </ul>}

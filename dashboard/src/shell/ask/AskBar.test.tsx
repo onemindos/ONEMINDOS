@@ -167,3 +167,31 @@ it('reviews a supported app change before sending an approval request', async ()
     expect.objectContaining({ type: 'app.restart', state: 'awaiting_approval' }),
   ])));
 });
+
+it('runs a read action hit and never files anything for a write action hit', async () => {
+  const user = userEvent.setup();
+  const calls: string[] = [];
+  const link = (name: string, effect: string, route: string) => `onemind://action/${name}?effect=${effect}&route=${encodeURIComponent(route)}`;
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = new URL(String(input), 'https://box.invalid');
+    calls.push(`${init?.method ?? 'GET'} ${url.pathname}`);
+    if (url.pathname === '/v1/search') return Response.json([
+      { id: 'list_nodes', type: 'action', provider: 'actions', app_id: 'search', title: 'List nodes', subtitle: 'Action, runs now', link: link('list_nodes', 'read', 'GET /v1/nodes') },
+      { id: 'request_action', type: 'action', provider: 'actions', app_id: 'search', title: 'Request an app change', subtitle: 'Action, needs your approval', link: link('request_action', 'write', 'POST /v1/actions') },
+    ]);
+    if (url.pathname === '/v1/nodes') return Response.json([{ node_id: 'hub' }]);
+    return Response.json({}, { status: 404 });
+  }));
+  const { getApi } = renderApp({ token: 'owner-demo', route: '/settings/desktop', mock: false });
+  await enablePreview(user);
+  const before = await getApi().actions();
+  const { dialog, field } = await ask();
+  await user.type(field, 'zzaction{Enter}');
+  await user.click(await within(dialog).findByRole('button', { name: /Request an app change/ }));
+  expect(await within(dialog).findByRole('status')).toHaveTextContent('needs your approval. Say which app');
+  expect(calls).not.toContain('POST /v1/actions');
+  expect(await getApi().actions()).toEqual(before);
+  await user.click(within(dialog).getByRole('button', { name: /List nodes/ }));
+  await waitFor(() => expect(within(dialog).getByRole('status')).toHaveTextContent('the hub answered with 1 items'));
+  expect(calls).toContain('GET /v1/nodes');
+});
