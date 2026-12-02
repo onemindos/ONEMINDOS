@@ -1,0 +1,5 @@
+---
+pr: pending
+branch: ma/fx-signing
+---
+Makes the first signed release possible (reviewer 8 F1, F3, F4, F5, F11, F12). scripts/rauc-ca.sh makes the RAUC CA as an encrypted offline key file and the yearly signer (KEYS.md decision 1 recorded as option B now, a YubiKey slot later), with a throwaway rehearsal; real runs refuse CI and a networked machine. os/update/check-rauc-keys.sh is the release check: the keyring must be the CA, never the signer, and the signer must chain to it with 30+ days left; security-nightly's new rauc-keys job and build-release.sh enforce it and decide refuses a publishing run otherwise. The RAUC secrets move to the main-only Environment rauc-signing, declared only by rauc-keys and build and pinned by test_tuf_secrets.py. tuf-bootstrap-root.sh test-sign makes YubiKey C sign once into a scratch directory that is destroyed. CEREMONY.md steps 5 to 8 are unblocked, the checklist gains Y7b, Y7c, Y12b and part C (signer renewal), CEREMONY-RUNBOOK.md gives the order of the day, and STEP5 and the guide's real --yubikey run are marked superseded.

@@ -314,6 +314,8 @@ class Rehearsal(unittest.TestCase):
         renewed = json.load(open(os.path.join(D, "renewed", "root.json")))["signed"]
         self.assertEqual((renewed["version"], renewed["roles"]["root"]["keyids"]), (2, signed["roles"]["root"]["keyids"]))
         self.assertFalse(os.path.exists(os.path.join(D, "refused", "root.json")))
+        self.assertIn("a test-sign by token c", r.stderr)                   # rv8 F5: the third key signs once
+        self.assertFalse(os.path.exists(os.path.join(D, "test-sign")))      # and its scratch copy is gone
         self.go_box_check(os.path.join(D, "channel"), os.path.join(D, "out", "root.json"))
         again = run_script("rehearse-tokens", D)
         self.assertEqual(again.returncode, 2)

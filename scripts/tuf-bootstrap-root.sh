@@ -60,6 +60,10 @@
 #       N+1 with the same keys and a new expiry, signed by the private root keys you give (at least the
 #       threshold, each one a different holder; you type each passphrase). Checks that a box holding
 #       version N accepts it, then prints the same sheet as check. Refuses to overwrite.
+#   scripts/tuf-bootstrap-root.sh test-sign <root.json> <scratch-dir> <root-key>...
+#       PROVE that these keys can sign (rv8 F5: at the ceremony, YubiKey C with B, the pair a renewal would use):
+#       a throwaway renewal of <root.json> into <scratch-dir>, checked as a box would, then DESTROYED (nothing is
+#       kept or committed). Needs at least the threshold of keys; refuses an existing <scratch-dir>.
 #   scripts/tuf-bootstrap-root.sh rehearse-renewal <dir>
 #       The ceremony AND a renewal on throwaway keys in <dir> (networking off): a different pair of
 #       holders signs the renewal, one holder alone is refused, and a box that trusts only version 1
@@ -141,6 +145,15 @@ rehearse-renewal)
   cp -R "$D/first/channel" "$D/channel"; cp "$D/renewed/2.root.json" "$D/channel/2.root.json"
   tuf verify --repo "$D/channel" --root "$D/first/out/root.json"
   echo "== REHEARSAL PASSED: root v2 signed by B and C, one holder refused, a box on v1 follows the chain. Throwaway keys are in $D: delete it." >&2
+  exit 0
+  ;;
+test-sign)
+  CUR=$1; S=$2; shift 2
+  [ $# -ge 1 ] || { echo "give the root keys to test, at least the threshold (e.g. YubiKeys B and C)" >&2; exit 2; }
+  [ ! -e "$S" ] || { echo "refusing: $S exists; test-sign into a new scratch directory" >&2; exit 2; }
+  trap 'rm -rf "$S"' EXIT    # the throwaway renewal is validly signed: it never outlives this command
+  sh "$0" renew "$CUR" "$S" "$@" >/dev/null || { echo "TEST-SIGN FAILED: see the message above; the scratch copy is destroyed" >&2; exit 1; }
+  echo "TEST-SIGN PASSED: $# key(s) signed a throwaway renewal of $CUR that a box would accept; $S destroyed, nothing to keep" >&2
   exit 0
   ;;
 renew)
@@ -288,10 +301,12 @@ rehearse-tokens)
     echo "FAIL: a renewal signed by one token was accepted" >&2; exit 1
   fi
   [ ! -e "$D/refused/root.json" ] || { echo "FAIL: a refused renewal left a file" >&2; exit 1; }
+  sh "$0" test-sign "$D/out/root.json" "$D/test-sign" "hsm:2?label=onemind-rehearsal-b" "hsm:2?label=onemind-rehearsal-c" 2>/dev/null
+  [ ! -e "$D/test-sign" ] || { echo "FAIL: test-sign left its scratch copy" >&2; exit 1; }
   sh "$0" renew "$D/out/root.json" "$D/renewed" "hsm:2?label=onemind-rehearsal-b" "hsm:2?label=onemind-rehearsal-c" >/dev/null
   cp -R "$D/channel" "$D/channel2"; cp "$D/renewed/2.root.json" "$D/channel2/2.root.json"
   tuf verify --repo "$D/channel2" --root "$D/out/root.json" >/dev/null
-  echo "== REHEARSAL PASSED: keys made on 3 tokens, a 2-of-3 root signed by two of them, a signed release verified, a renewal by the other two (one alone refused) followed by a box on v1. Delete $D." >&2
+  echo "== REHEARSAL PASSED: keys made on 3 tokens, a 2-of-3 root signed by two of them, a signed release verified, a test-sign by token c (scratch destroyed), a renewal by the other two (one alone refused) followed by a box on v1. Delete $D." >&2
   exit 0
   ;;
 rotate-root)

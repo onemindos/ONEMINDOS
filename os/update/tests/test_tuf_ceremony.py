@@ -17,6 +17,7 @@ except ImportError as e:          # pragma: no cover
 SCRIPT = os.path.join(os.path.dirname(UPDATE), "..", "scripts", "tuf-bootstrap-root.sh")
 SCRIPT = os.path.normpath(SCRIPT)
 PASS = "throwaway-test-passphrase"
+REHEARSED = "rehearsal-throwaway-passphrase"     # the fixed throwaway one `rehearse` sets for its keys
 
 
 def script_env(**extra):
@@ -153,6 +154,28 @@ class Ceremony(unittest.TestCase):
         self.assertEqual(tr.inspect_root(self.p("run", "out", "root.json"), 2, 3)[1], [])
         again = run_script("rehearse", self.p("run"))               # never reuse a rehearsal directory
         self.assertEqual(again.returncode, 2)
+
+    def test_test_sign_proves_a_key_signs_and_keeps_nothing(self):
+        # rv8 F5: at the ceremony YubiKey C signs once (with B) into a scratch directory that is destroyed.
+        r = run_script("rehearse", self.p("run"))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        root, keys = self.p("run", "out", "root.json"), [self.p("run", "sticks", h, "root.key") for h in ("holder-b", "holder-c")]
+        with open(root, "rb") as f:
+            before = f.read()
+        ok = run_script("test-sign", root, self.p("scratch"), *keys, **{tr.PASSPHRASE_ENV: REHEARSED})
+        self.assertEqual(ok.returncode, 0, ok.stderr)
+        self.assertIn("TEST-SIGN PASSED: 2 key(s)", ok.stderr)
+        self.assertFalse(os.path.exists(self.p("scratch")))              # the validly signed throwaway never survives
+        with open(root, "rb") as f:
+            self.assertEqual(f.read(), before)                            # the real root is untouched
+        alone = run_script("test-sign", root, self.p("scratch"), keys[1], **{tr.PASSPHRASE_ENV: REHEARSED})
+        self.assertEqual(alone.returncode, 1)                             # below the threshold: refused
+        self.assertIn("TEST-SIGN FAILED", alone.stderr)
+        self.assertFalse(os.path.exists(self.p("scratch")))
+        os.makedirs(self.p("taken"))
+        again = run_script("test-sign", root, self.p("taken"), *keys, **{tr.PASSPHRASE_ENV: REHEARSED})
+        self.assertEqual(again.returncode, 2)
+        self.assertTrue(os.path.isdir(self.p("taken")))                   # an existing directory is never removed
 
     def test_the_real_steps_in_order_with_a_holder_absent(self):
         for h in "abc":

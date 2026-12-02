@@ -18,6 +18,10 @@
 # (D-010), which only `main` may deploy to: the jobs that read them (decide, tuf, timestamp) declare
 # it, and test/unit/test_tuf_secrets.py fails if any other job or workflow reads them. So a manual
 # dispatch from another branch stops at `decide`; use a dry run on main.
+# The RAUC release keys (ONEMIND_RAUC_*) are secrets of the GitHub Environment `rauc-signing` (main only; rv8 F3).
+# Only `rauc-keys` and `build` declare it (a job has one environment, so `decide` gets rauc-keys' verdict as an
+# output), and test/unit/test_tuf_secrets.py pins that. Publishing needs ONEMIND_RAUC_KEYRING_CERT = the RAUC CA,
+# never the signer (rv8 F4, os/update/check-rauc-keys.sh): `decide` refuses a publishing run otherwise.
 name: security-nightly
 on:
   schedule:
@@ -114,8 +118,40 @@ jobs:
           path: pk/
           retention-days: 7
 
-  decide:
+  # Are the RAUC release keys usable? Certificates are checked (os/update/check-rauc-keys.sh); the private key only for
+  # presence. state: ok | absent (no signer: a dry run) | no-keyring | bad. The signer's expiry warns 60 days ahead.
+  rauc-keys:
     needs: check
+    runs-on: ubuntu-24.04
+    environment: rauc-signing   # rv8 F3: the RAUC signing secrets are Environment secrets, main only
+    timeout-minutes: 10
+    outputs:
+      state: ${{ steps.k.outputs.state }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - name: RAUC keyring is the CA, the signer chains to it (public certificates only)
+        id: k
+        env:
+          HAVE_KEY: ${{ secrets.ONEMIND_RAUC_SIGNING_KEY != '' }}
+          RAUC_CERT: ${{ secrets.ONEMIND_RAUC_SIGNING_CERT }}
+          RAUC_KEYRING: ${{ secrets.ONEMIND_RAUC_KEYRING_CERT }}
+        run: |
+          d=$(mktemp -d); state=bad
+          if [ "$HAVE_KEY" != true ] || [ -z "$RAUC_CERT" ]; then state=absent
+          elif [ -z "$RAUC_KEYRING" ]; then state=no-keyring
+          else
+            printf '%s\n' "$RAUC_CERT" > "$d/signer.pem"; printf '%s\n' "$RAUC_KEYRING" > "$d/keyring.pem"
+            if os/update/check-rauc-keys.sh "$d/keyring.pem" "$d/signer.pem"; then
+              state=ok
+              os/update/check-rauc-keys.sh "$d/keyring.pem" "$d/signer.pem" 60 >/dev/null 2>&1 \
+                || echo "::warning::the RAUC signer expires within 60 days: renew it (CEREMONY-CHECKLIST.md part C)"
+            fi
+          fi
+          rm -rf "$d"
+          echo "state=$state" >> "$GITHUB_OUTPUT"; echo "RAUC release keys: $state" | tee -a "$GITHUB_STEP_SUMMARY"
+
+  decide:
+    needs: [check, rauc-keys]
     runs-on: ubuntu-24.04
     environment: tuf-signing   # D-010: the online TUF keys are Environment secrets, main only
     timeout-minutes: 30
@@ -158,15 +194,21 @@ jobs:
           { echo "snapshot=$snap"; echo "version=$ver"; echo "rebuild=$rebuild"; } >> "$GITHUB_OUTPUT"
           { echo "### Security check"; echo; echo "snapshot \`$cur\` -> \`$snap\`, version \`$ver\`, rebuild: **$rebuild**"; echo;
             echo '```json'; python3 -I -c 'import json;r=json.load(open("decide/pick.json"));print(json.dumps({k:r[k] for k in ("new_fixes","not_picked_by_build","missing","rebuild_useful")},indent=1))'; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
-      - name: Publish switch (all keys present + ONEMIND_SECURITY_PUBLISH + not a dry run)
+      - name: Publish switch (all keys present + RAUC CA keyring + ONEMIND_SECURITY_PUBLISH + not a dry run)
         id: switch
         env:
           SW: ${{ vars.ONEMIND_SECURITY_PUBLISH }}
           DRY: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run && 'true' || 'false' }}
           # presence only: the secret values never enter this job
-          KEYS: ${{ secrets.ONEMIND_RAUC_SIGNING_KEY != '' && secrets.ONEMIND_RAUC_SIGNING_CERT != '' && secrets.ONEMIND_TUF_TARGETS_KEY != '' && secrets.ONEMIND_TUF_SNAPSHOT_KEY != '' && secrets.ONEMIND_TUF_TIMESTAMP_KEY != '' }}
+          KEYS: ${{ secrets.ONEMIND_TUF_TARGETS_KEY != '' && secrets.ONEMIND_TUF_SNAPSHOT_KEY != '' && secrets.ONEMIND_TUF_TIMESTAMP_KEY != '' }}
+          RAUC: ${{ needs.rauc-keys.outputs.state }}
         run: |
-          keys=false; [ "$KEYS" = true ] && keys=true
+          # rv8 F4: with the switch on, a signer without the RAUC CA as keyring (or one that fails the check) is refused.
+          if [ "$SW" = true ] && [ "$DRY" != true ] && [ "$RAUC" != ok ] && [ "$RAUC" != absent ]; then
+            echo "::error::refusing to publish: RAUC keys '$RAUC'; ONEMIND_RAUC_KEYRING_CERT must be the RAUC CA, never the signer (rauc-keys log)"
+            exit 1
+          fi
+          keys=false; [ "$KEYS" = true ] && [ "$RAUC" = ok ] && keys=true
           root=false; [ -s "os/rootfs/layers/base/usr/lib/onemind/tuf/$CHANNEL/root.json" ] && root=true
           publish=false
           [ "$keys" = true ] && [ "$root" = true ] && [ "$SW" = true ] && [ "$DRY" != true ] && publish=true
@@ -190,6 +232,7 @@ jobs:
           - {board: vm-do,      runner: ubuntu-24.04}
           - {board: arm64-efi,  runner: ubuntu-24.04-arm}
     runs-on: ${{ matrix.runner }}
+    environment: rauc-signing   # rv8 F3: reads the RAUC signing secrets (only when publishing)
     timeout-minutes: 120
     env:
       BOARD: ${{ matrix.board }}
@@ -237,7 +280,8 @@ jobs:
           umask 077; mkdir -p "$RUNNER_TEMP/keys"
           printf '%s\n' "$RAUC_KEY" > "$RUNNER_TEMP/keys/signer.key"
           printf '%s\n' "$RAUC_CERT" > "$RUNNER_TEMP/keys/signer.pem"
-          if [ -n "$RAUC_KEYRING" ]; then printf '%s\n' "$RAUC_KEYRING" > "$RUNNER_TEMP/keys/keyring.pem"; fi
+          printf '%s\n' "$RAUC_KEYRING" > "$RUNNER_TEMP/keys/keyring.pem"
+          os/update/check-rauc-keys.sh "$RUNNER_TEMP/keys/keyring.pem" "$RUNNER_TEMP/keys/signer.pem"   # rv8 F4, again
       - name: Assemble and sign the RAUC bundle
         run: |
           k=(); [ -d "$RUNNER_TEMP/keys" ] && k=(-v "$RUNNER_TEMP/keys:/keys:ro" -e KEYDIR=/keys)

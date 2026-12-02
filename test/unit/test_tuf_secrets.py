@@ -1,10 +1,15 @@
 # SPDX-License-Identifier: Apache-2.0
 """D-010: the online TUF keys are secrets of the GitHub Environment `tuf-signing`, and nothing else reads them.
+rv8 F3/F4: the RAUC signing secrets are secrets of the Environment `rauc-signing` (main only), read only by the jobs
+`rauc-keys` and `build`; `decide` refuses a publishing run unless rauc-keys found the RAUC CA as keyring.
 
 Run: python3 -I -m unittest test/unit/test_tuf_secrets.py (stdlib only, runs on every PR).
 """
 import os
 import re
+import subprocess
+import tempfile
+import textwrap
 import unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -12,6 +17,8 @@ WORKFLOWS = os.path.join(ROOT, ".github", "workflows")
 NIGHTLY = "security-nightly.yml"
 ENVIRONMENT = "tuf-signing"
 TUF_SECRET = re.compile(r"ONEMIND_TUF_[A-Z_]*KEY")
+RAUC_ENVIRONMENT = "rauc-signing"
+RAUC_SECRET = re.compile(r"secrets\.ONEMIND_RAUC_[A-Z_]+")
 
 
 def jobs(text):
@@ -47,6 +54,63 @@ class TufSecrets(unittest.TestCase):
     def test_the_job_splitter_finds_the_nightly_jobs(self):
         with open(os.path.join(WORKFLOWS, NIGHTLY)) as f:
             self.assertTrue({"update-unit", "check", "decide", "build", "tuf", "publish", "timestamp"} <= set(jobs(f.read())))
+
+    def test_the_rauc_secrets_are_read_only_in_the_rauc_environment(self):
+        for name in sorted(os.listdir(WORKFLOWS)):
+            if name == NIGHTLY or not name.endswith((".yml", ".yaml")):
+                continue
+            with open(os.path.join(WORKFLOWS, name)) as f:
+                self.assertNotRegex(f.read(), RAUC_SECRET, f"{name} reads a RAUC signing secret: only {NIGHTLY} may (rv8 F3)")
+        with open(os.path.join(WORKFLOWS, NIGHTLY)) as f:
+            found = jobs(f.read())
+        readers = {j for j, t in found.items() if RAUC_SECRET.search(t)}
+        self.assertEqual(readers, {"rauc-keys", "build"}, "a job started or stopped reading the RAUC keys: review it")
+        for job in sorted(readers):
+            self.assertRegex(found[job], rf"(?m)^    environment: {RAUC_ENVIRONMENT}\b", f"job {job} reads the RAUC keys outside {RAUC_ENVIRONMENT}")
+        self.assertIn("rauc-keys", re.search(r"(?m)^    needs: (.*)$", found["decide"]).group(1))
+
+
+class PublishSwitch(unittest.TestCase):
+    """decide's switch step, run as written in the workflow (bash), for each RAUC keys state (rv8 F4)."""
+
+    def switch(self, rauc, sw="true", dry="false", keys="true", root=True):
+        with open(os.path.join(WORKFLOWS, NIGHTLY)) as f:
+            decide = jobs(f.read())["decide"]
+        step = decide.split("        id: switch\n", 1)[1].split("        run: |\n", 1)[1]
+        script = textwrap.dedent("".join(re.match(r"((?:(?: {10}.*)?\n)*)", step).group(1)))
+        with tempfile.TemporaryDirectory() as d:
+            if root:
+                os.makedirs(os.path.join(d, "os/rootfs/layers/base/usr/lib/onemind/tuf/security"))
+                with open(os.path.join(d, "os/rootfs/layers/base/usr/lib/onemind/tuf/security/root.json"), "w") as f:
+                    f.write("{}")
+            env = dict(os.environ, SW=sw, DRY=dry, KEYS=keys, RAUC=rauc, CHANNEL="security",
+                       GITHUB_OUTPUT=os.path.join(d, "out"), GITHUB_STEP_SUMMARY=os.path.join(d, "summary"))
+            r = subprocess.run(["bash", "-e", "-c", script], cwd=d, env=env, capture_output=True, text=True)
+            out = ""
+            if os.path.exists(env["GITHUB_OUTPUT"]):
+                with open(env["GITHUB_OUTPUT"]) as f:
+                    out = f.read()
+        return r, out
+
+    def test_the_step_is_found(self):
+        r, _ = self.switch("ok")
+        self.assertIn("committed_root=true", r.stdout)
+
+    def test_publishes_only_with_the_ca_keyring(self):
+        r, out = self.switch("ok")
+        self.assertEqual((r.returncode, out.strip()), (0, "publish=true"), r.stdout + r.stderr)
+
+    def test_a_publishing_run_refuses_a_missing_or_bad_keyring(self):
+        for state in ("no-keyring", "bad", ""):
+            r, out = self.switch(state)
+            self.assertEqual(r.returncode, 1, state)
+            self.assertIn("refusing to publish", r.stdout)
+            self.assertNotIn("publish=true", out)
+
+    def test_without_the_switch_or_on_a_dry_run_nothing_publishes_and_nothing_fails(self):
+        for kw in ({"rauc": "absent"}, {"rauc": "no-keyring", "sw": ""}, {"rauc": "bad", "dry": "true"}, {"rauc": "ok", "root": False}):
+            r, out = self.switch(**kw)
+            self.assertEqual((r.returncode, out.strip()), (0, "publish=false"), kw)
 
 
 if __name__ == "__main__":
