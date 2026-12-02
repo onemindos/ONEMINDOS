@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
-import { Map, Marker, NavigationControl, ScaleControl, addProtocol, setWorkerUrl, type StyleSpecification } from 'maplibre-gl';
+import { Map, Marker, NavigationControl, ScaleControl, addProtocol, setWorkerUrl } from 'maplibre-gl';
 import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url';
 import { EtagMismatch, PMTiles, Protocol, TileType, type Source } from 'pmtiles';
 import type { OneMind } from '@onemind/sdk';
+import { styleForArchive } from './streetStyle';
 import 'maplibre-gl/dist/maplibre-gl.css';
 
 export type Coordinate = [lon: number, lat: number];
@@ -42,25 +43,6 @@ export function packSource(sdk: OneMind, packId: string, sha256: string, key: st
   };
 }
 
-function streetStyle(key: string): StyleSpecification {
-  return {
-    version: 8,
-    sources: {
-      streets: {
-        type: 'vector', url: `pmtiles://${key}`,
-        attribution: '<a href="https://www.openstreetmap.org/copyright">© OpenStreetMap contributors</a> · Protomaps',
-      },
-    },
-    layers: [
-      { id: 'ground', type: 'background', paint: { 'background-color': '#edf0e8' } },
-      { id: 'water', type: 'fill', source: 'streets', 'source-layer': 'water', paint: { 'fill-color': '#a9c9da' } },
-      { id: 'buildings', type: 'fill', source: 'streets', 'source-layer': 'buildings', paint: { 'fill-color': '#cdc6b6' } },
-      { id: 'roads', type: 'line', source: 'streets', 'source-layer': 'roads', layout: { 'line-cap': 'round' },
-        paint: { 'line-color': '#8b7659', 'line-width': ['interpolate', ['linear'], ['zoom'], 0, 0.75, 16, 3] } },
-    ],
-  };
-}
-
 export default function StreetMap({ sdk, packId, sha256, center, points, fallback, scrollZoom }: {
   sdk: OneMind;
   packId: string;
@@ -85,14 +67,17 @@ export default function StreetMap({ sdk, packId, sha256, center, points, fallbac
     let instance: Map | undefined;
     const unavailable = () => { if (!lifetime.signal.aborted) setFailed(true); };
 
-    void archive.getHeader().then((header) => {
-      if (lifetime.signal.aborted) return;
+    void archive.getHeader().then(async (header) => {
       if (header.tileType !== TileType.Mvt) throw new Error('The installed pack contains no vector tiles');
+      // The pack's metadata says which layer names it uses (OpenMapTiles or Protomaps); an unknown schema shows the site plan.
+      const style = await styleForArchive(archive, key);
+      if (lifetime.signal.aborted) return;
+      if (!style) throw new Error('The installed pack uses an unknown map schema');
       const { minLon, minLat, maxLon, maxLat } = header;
       const siteInPack = lon !== undefined && lat !== undefined && lon >= minLon && lon <= maxLon && lat >= minLat && lat <= maxLat;
       instance = new Map({
         container: element,
-        style: streetStyle(key),
+        style,
         ...(siteInPack ? { center: [lon, lat], zoom: Math.min(15, header.maxZoom + 2) } : { bounds: [minLon, minLat, maxLon, maxLat], fitBoundsOptions: { padding: 20 } }),
         renderWorldCopies: false,
         scrollZoom,
