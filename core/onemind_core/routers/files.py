@@ -20,6 +20,7 @@ from starlette.requests import ClientDisconnect
 
 from ..auth import Principal
 from ..context import Gateway
+from ..errors import error_responses
 from ..guard import reads_body
 from ..identity.scopes import ALL, register_route_scope
 from ..files import errors as ferrors, paths
@@ -28,6 +29,7 @@ from ..files.preview import INLINE_SAFE, guess_mime
 from ..files.service import FilesService
 from ..files.store import aware
 from ..files.uploads import TUS_EXTENSIONS, TUS_VERSION, Uploads, parse_metadata, parse_repr_digest
+from ..files.versions import VERSION_PATTERN
 from ..files.watch import IndexWatcher
 from .identity import PasswordTotpProof
 
@@ -113,8 +115,35 @@ class RestoreTrashOp(_Op):
     to_path: str | None = Field(default=None, max_length=4096)
 
 
+class RestoreVersionOp(_Op):
+    """Restore a local Files version as a new entry in the same space."""
+
+    op: Literal["restore_version"]
+    root: Root
+    path: str = Field(max_length=4096)
+    version: str = Field(max_length=52, json_schema_extra={"pattern": VERSION_PATTERN})
+    to_path: str | None = Field(default=None, max_length=4096,
+                                description="Choose a path in an existing folder if the original folder is gone.")
+
+
+class FileVersion(BaseModel):
+    version: str
+    cadence: Literal["timeline"]
+    taken_at: str
+    size: int
+    mtime: str
+
+
+class FileVersions(BaseModel):
+    root: str
+    path: str
+    enabled: bool
+    exists: bool
+    versions: list[FileVersion]
+
+
 # One variant per op, each with the fields that op needs: the schema cannot offer a body the server refuses.
-OpBody = Annotated[MkdirOp | MoveOp | RenameOp | TrashOp | RestoreTrashOp, Field(discriminator="op")]
+OpBody = Annotated[MkdirOp | MoveOp | RenameOp | TrashOp | RestoreTrashOp | RestoreVersionOp, Field(discriminator="op")]
 
 
 class Subject(BaseModel):
@@ -292,7 +321,7 @@ def http_date(dt: datetime | None) -> str:
 # #1232: every person role reaches Files for their own data. The scope only opens the route: the handlers
 # (files/access.py) give a person their own Home, the household folder by role, and never another Home.
 # Owner-only routes (quota set, approve, deny) stay unregistered, so they ask for every scope.
-register_route_scope("GET,HEAD", r"/v1/files/(roots|list|stat|preview|download|trash|requests|grants)", ("files:use",))
+register_route_scope("GET,HEAD", r"/v1/files/(roots|list|stat|preview|download|versions|trash|requests|grants)", ("files:use",))
 register_route_scope("GET,HEAD", r"/v1/files/requests/[^/]+", ("files:use",))
 register_route_scope("POST", r"/v1/files/(ops|grants|requests/[^/]+/cancel)", ("files:use",))
 # Keep filing owner-scoped until owner passkey approval works for Files requests.
@@ -333,6 +362,11 @@ def register(app: FastAPI, gw: Gateway) -> None:
 
     def housekeeping() -> None:
         try:
+            svc.versions.recover_stages()
+        except FilesError as exc:
+            svc.gw.audit.append("files.housekeeping.skipped", None, None,
+                                {"reason": exc.reason or exc.error, "operation": "recover_version_stages"})
+        try:
             svc.purge_expired()
             uploads.expire_due()
         except FilesError as exc:  # storage not mounted yet: the routes answer 503 until it is
@@ -370,6 +404,13 @@ def register(app: FastAPI, gw: Gateway) -> None:
                  inline: bool = False, p: Principal = Depends(principal)):
         return file_response(request, svc.open_file(p, root, path), inline)
 
+    @app.get("/v1/files/versions", operation_id="files.versions.list", tags=TAG,
+             response_model=FileVersions, responses=error_responses(401, 403, 404, 409, 422, 503),
+             openapi_extra={"security": [{"bearer": ["files:use"]}]})
+    def versions(root: RootQ, path: str = Query(max_length=4096), p: Principal = Depends(principal)):
+        """List earlier copies of a file from local snapshots on the same disk (BAK-04)."""
+        return svc.versions.list(p, root, path)
+
     # -- data-plane writes --
     @app.post("/v1/files/ops", operation_id="files.ops", tags=TAG,
               responses={202: {"description": "Person's rename awaiting owner approval"},
@@ -389,6 +430,8 @@ def register(app: FastAPI, gw: Gateway) -> None:
             return filed(svc.request_rename(p, body.root, body.path, body.name))
         if isinstance(body, TrashOp):
             return svc.trash(p, body.root, body.path)
+        if isinstance(body, RestoreVersionOp):
+            return svc.versions.restore(p, body.root, body.path, body.version, body.to_path)
         return svc.restore_trash(p, body.trash_id, body.to_root, body.to_path)
 
     @app.get("/v1/files/trash", operation_id="files.trash.list", tags=TAG, responses=errs(401, 403, 503))

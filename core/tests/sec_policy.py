@@ -770,6 +770,8 @@ POLICY |= {
                                       f"{_FILES}: people browse; an agent needs a grant"),
     ("GET", "/v1/files/download"): Row(grid(404, 404, 404, 404, 403), w.p_static("/v1/files/download?root=shared&path=/a"),
                                        f"{_FILES}: people browse; an agent needs a grant"),
+    ("GET", "/v1/files/versions"): Row(grid(200, 200, 200, 200, 403), w.p_static("/v1/files/versions?root=shared&path=/a"),
+                                       "BAK-04: a person can read local history within their Files access"),
     ("POST", "/v1/files/ops"): Row(grid(200, 200, 403, 403, 403), w.p_missing("/v1/files/ops", json={"op": "mkdir", "root": "shared", "path": "/probe"}),
                                    f"{_FILES}: owner and adult write; guests read only; an agent needs a grant"),
     ("GET", "/v1/files/trash"): Row(grid(200, 200, 403, 200, 403), w.p_static("/v1/files/trash"), f"{_FILES}: each person with a Home can read their trash"),
