@@ -151,7 +151,7 @@ describe('Approvals screen', () => {
 
   it('an adult sees the request but the buttons are off', async () => {
     await renderApprovals(deps(mockConnection('adult-demo'), mockApi));
-    expect(screen.getByText(/only an owner can approve or deny/)).toBeTruthy();
+    expect(screen.getByText(/Only an owner can approve or refuse/)).toBeTruthy();
     expect(screen.getByTestId('approve-act-0001')).toBeDisabled();
     expect(screen.getByTestId('deny-act-0001')).toBeDisabled();
   });

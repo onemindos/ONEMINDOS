@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Start, stop, restart, update and remove for an installed app (contract §12.40). Each one is a REQUEST:
 // the phone shows the plan the hub would run (files nothing), sends the request bound to that plan's hash,
-// and the request waits in Approvals for an owner. Nothing here changes the box by itself.
+// and the request waits in Needs you for an owner. Nothing here changes the box by itself.
 import { useNavigation } from '@react-navigation/native';
 import { useState } from 'react';
 import { Text, View } from 'react-native';
@@ -51,7 +51,7 @@ export function AppLifecycle({ app }: { app: CatalogApp }) {
       const a = await requestLifecycle(api, app.id, pick.type, pick.p.preview.plan_sha256);
       setFiled(a);
       setPick(undefined);
-      setMsg({ text: 'Request sent. Nothing has changed yet: it waits in Approvals until an owner decides.', tone: 'ok' });
+      setMsg({ text: 'Request sent. Nothing has changed yet: it waits in Needs you until an owner decides.', tone: 'ok' });
       await reload();
     } catch (e) {
       setMsg({ text: requestError(e, `the ${LIFECYCLE_LABEL[pick.type].toLowerCase()}`).text, tone: 'bad' });
@@ -97,7 +97,7 @@ export function AppLifecycle({ app }: { app: CatalogApp }) {
           {(plan.warnings ?? []).map((w, i) => (
             <Notice key={i} tone="warn" text={w} />
           ))}
-          <P muted small>Sending this only asks. An owner sees this same plan in Approvals and decides.</P>
+          <P muted small>Sending this only asks. An owner sees this same plan in Needs you and decides.</P>
           <View style={s.wrap}>
             <Button testID="lifecycle-cancel" variant="secondary" label="Cancel" onPress={() => setPick(undefined)} />
             <Button testID="lifecycle-send" label={busy ? 'Sending…' : 'Send request'} disabled={busy} onPress={() => void send()} />
@@ -108,7 +108,7 @@ export function AppLifecycle({ app }: { app: CatalogApp }) {
       {filed && (
         <View style={s.wrap}>
           <Badge label={filed.state.replace(/_/g, ' ')} tone="info" />
-          <Button variant="secondary" label="Open Approvals" onPress={() => nav.navigate('Tabs', { screen: 'Approvals' })} />
+          <Button variant="secondary" label="Open Needs you" onPress={() => nav.navigate('Tabs', { screen: 'Approvals' })} />
         </View>
       )}
     </>

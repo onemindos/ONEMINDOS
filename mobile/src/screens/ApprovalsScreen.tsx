@@ -231,7 +231,7 @@ function PendingCard({
           <Button testID={`approve-${a.id}`} label={keyed && keyCovers(a) ? 'Approve with biometrics' : 'Approve with passkey'}
             disabled={off || !canSign || !hasCredential} onPress={() => onDecide(a, 'approve')} />
         )}
-        <Button testID={`deny-${a.id}`} label="Deny" variant="secondary" disabled={off} onPress={() => onDecide(a, 'deny')} />
+        <Button testID={`deny-${a.id}`} label="Refuse" variant="secondary" disabled={off} onPress={() => onDecide(a, 'deny')} />
       </View>
       <P muted small>{expiryText(a.expires_at, now)}</P>
     </Card>
@@ -242,7 +242,7 @@ export function ApprovalsScreen({ keyNative = approvalKeyNative }: { keyNative?:
   const now = useNow();
   const t = useTheme();
   const { api, canDecide, markForbidden, features, me, connection } = useSignedIn();
-  const { actions, hubOffsetMs, loading, reload, error } = useHubData();
+  const { actions, hubOffsetMs, loading, reload, error, live } = useHubData();
   const nav = useContext(NavigationContext);
   useLayoutEffect(() => nav?.setOptions({ headerShown: false }), [nav]);
   const route = useContext(NavigationRouteContext);
@@ -343,7 +343,14 @@ export function ApprovalsScreen({ keyNative = approvalKeyNative }: { keyNative?:
   return (
     <SafeAreaView edges={['top']} style={{ flex: 1 }}>
       <Screen key={reviewKey ?? reviewId} testID="approvals">
-        <H1>Approvals</H1>
+        <H1>Needs you</H1>
+        {error ? (
+          <Notice tone="warn" text="Could not refresh requests. Approve and Refuse are disabled until the next successful refresh." />
+        ) : actions === undefined ? (
+          <Notice text="This account cannot read approval requests." />
+        ) : connection.mode === 'live' ? (
+          <P muted small>{live === 'open' ? 'Live updates' : 'Checking for requests while the app is open'}</P>
+        ) : null}
         <View accessibilityRole="tablist" style={{
           flexDirection: 'row', padding: 2, borderRadius: 12, borderWidth: 1, borderColor: t.border, backgroundColor: t.sunken,
         }}>
@@ -362,12 +369,11 @@ export function ApprovalsScreen({ keyNative = approvalKeyNative }: { keyNative?:
         {msg && <Notice tone={msg.ok ? 'ok' : 'bad'} text={msg.text} />}
         {selectedSegment === 'Waiting' && (
           <>
-            {reviewId && !review && <Notice text="This request is no longer waiting for approval." />}
-            {canDecide === 'no' && <Notice tone="warn" text="You can see requests, but only an owner can approve or deny them." />}
-            {canDecide === 'unknown' && <Notice text="The hub checks that you are an owner when you approve or deny." />}
-            {error && <Notice tone="warn" text="The hub is unreachable. Approvals and denials are disabled." />}
+            {reviewId && !review && actions !== undefined && !error && <Notice text="This request is no longer waiting for approval." />}
+            {canDecide === 'no' && actions !== undefined && <Notice tone="warn" text="Only an owner can approve or refuse requests." />}
+            {canDecide === 'unknown' && actions !== undefined && <Notice text="The hub checks that you are an owner when you approve or refuse." />}
             {canDecide !== 'no' && !canSign && !!pending.length && <Notice text="This hub cannot sign phone approvals." />}
-            {!visible.length && <P muted>Nothing is waiting.</P>}
+            {!visible.length && actions !== undefined && !error && <P muted>Nothing is waiting.</P>}
             {visible.map((a) => (
               <Fragment key={a.id}>
                 <PendingCard a={a} now={hubNow} canDecide={canDecide} busy={busy !== undefined || !!openForm} offline={!!error}
@@ -382,6 +388,7 @@ export function ApprovalsScreen({ keyNative = approvalKeyNative }: { keyNative?:
               </Fragment>
             ))}
             <ApprovalKeySection api={api} features={features} native={keyNative} hubUrl={hubUrl} state={key} owner={canDecide !== 'no'} />
+            {hubUrl && nav && <Button label="Notification settings" variant="secondary" onPress={() => nav.navigate('Settings')} />}
           </>
         )}
         {selectedSegment === 'Decided' && (

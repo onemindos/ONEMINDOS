@@ -58,14 +58,14 @@ internal object Notices {
   /** App closed: say only that something is new, with Review and Deny (the app checks it is a request). */
   fun showOpaque(context: Context, id: String?) {
     val nm = manager(context) ?: return
-    val open = if (id != null) "onemind://inbox?id=$id" else "onemind://inbox"
+    val open = if (id != null) "onemind://approvals?review_notification=$id" else "onemind://inbox"
     val b = builder(context).setSmallIcon(R.drawable.onemind_notification)
       .setContentTitle("OneMind")
       .setContentText("Something new on your box. Open the app to see it.")
       .setContentIntent(link(context, open))
       .setAutoCancel(true)
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && id != null) {
-      b.addAction(lockedAction(context, "Review", "onemind://approvals?review_notification=$id"))
+      b.addAction(lockedAction(context, "Review", open))
       b.addAction(lockedAction(context, "Deny", "onemind://approvals?deny_notification=$id"))
     }
     nm.notify(id ?: "onemind", 1, b.build())
