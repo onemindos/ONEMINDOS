@@ -13,18 +13,15 @@ CI = ROOT / "deploy" / "ci"
 
 
 class R530Runner(unittest.TestCase):
-    def test_x86_main_routes_to_opt_in_label_and_arm_stays_hosted(self):
+    def test_x86_routes_to_the_kvm_pool_and_arm_stays_hosted(self):
         image = yaml.safe_load((WORKFLOWS / "image.yml").read_text())["jobs"]
         battery = yaml.safe_load((WORKFLOWS / "battery.yml").read_text())["jobs"]["battery"]
-        self.assertEqual(image["scope"]["runs-on"], "ubuntu-24.04")
-        for job in [image[name] for name in ("image", "smoke", "dataenc", "cloud", "installer")] + [battery]:
+        for job in [image[name] for name in ("scope", "image", "smoke", "dataenc", "cloud", "installer")] + [battery]:
             on = job["runs-on"]
-            self.assertIn('"self-hosted","r530-kvm"', on)
-            self.assertIn("vars.KVM_RUNNER == 'r530'", on)
-            self.assertIn("github.ref == 'refs/heads/main'", on)
-            self.assertIn("github.repository == 'onemindos/ONEMINDOS'", on)
-            self.assertIn('"push","schedule","workflow_dispatch"', on)
-            self.assertNotIn("pull_request", on)
+            self.assertIn('"self-hosted","onemind-kvm"', on)   # the pool (R530 VMs and droplets), never one machine
+            self.assertNotIn("r530-kvm", on)
+            self.assertIn("vars.KVM_RUNNER == 'on'", on)
+            self.assertIn("github.event.pull_request.head.repo.full_name == github.repository", on)  # no fork PRs
             for step in job["steps"]:
                 if step.get("name") == "Free disk space":
                     self.assertEqual(step["if"], "runner.environment == 'github-hosted'")
