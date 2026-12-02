@@ -24,6 +24,7 @@ from fastapi.testclient import TestClient
 from conftest import ADULT, AGENT, OWNER
 from onemind_core.app import create_app
 from onemind_core.hostlink import HostLinkSettings
+from onemind_core.osupdate import OsUpdateSettings
 from test_os_updates import HB
 
 NODE = "abc123def456"  # settings.node_id: the hub itself
@@ -36,6 +37,7 @@ class FakeHost:
         self.dir = tempfile.mkdtemp(prefix="hl")  # short: AF_UNIX paths are limited to about 100 bytes
         self.path = os.path.join(self.dir, "host.sock")
         self.posts: list[dict] = []
+        self.status_reads = 0
         self.ops: dict[str, dict] = {}
         self.journal = True
         self.available = {"restart": True, "shutdown": True, "factory-reset": False, "os-install": True}
@@ -61,6 +63,7 @@ class FakeHost:
 
             def do_GET(self):
                 if self.path == "/v1/status":
+                    host.status_reads += 1
                     ops = [{"kind": k, "available": v, "unavailable_reason": None if v else f"{k} is off here"}
                            for k, v in host.available.items()]
                     st = {"schema": "onemind.host/v1", "journal": host.journal, "operations": ops, "active_operation": None}
@@ -146,6 +149,38 @@ def state(c, action_id) -> dict:
 def test_status_says_install_is_ready_when_the_host_offers_it(box):
     inst = box.get("/v1/os/updates", headers=OWNER).json()["install"]
     assert inst["available"] is True and inst["reason"] is None
+
+
+def test_updates_read_both_capabilities_in_one_socket_roundtrip(box, host):
+    host.available["os-rollback"] = True
+    before = host.status_reads
+    status = box.get("/v1/os/updates", headers=OWNER).json()
+    assert status["install"]["available"] is True
+    assert status["rollback"]["available"] is True
+    assert host.status_reads == before + 1
+    assert status["nodes"][0]["current_version"] == HB["update"]["current_version"]
+    assert not host.posts
+
+
+def test_host_managed_deployments_report_unsupported_without_using_a_socket(settings, clock, executor, host):
+    cfg = link_settings(settings, host.path)
+    cfg = replace(cfg, sections={**cfg.sections, "osupdate": OsUpdateSettings(managed=False)})
+    app = create_app(cfg, clock=clock, executor=executor)
+    with TestClient(app) as c:
+        c.clock, c.n = clock, 0
+        hb = {**HB, "node_id": NODE}
+        assert app.state.registry.ingest(f"onemind.node.{NODE}.status", json.dumps(hb).encode())
+        before = host.status_reads
+        status = c.get("/v1/os/updates", headers=OWNER).json()
+        assert status["install"] == status["rollback"]
+        assert status["install"]["reason"] == "unsupported"
+        assert status["install"]["available"] is False
+        assert status["nodes"][0]["current_version"] == HB["update"]["current_version"]
+        response = ask(c)
+        assert response.status_code == 409, response.text
+        assert response.json()["reason"] == "unsupported"
+        assert host.status_reads == before
+        assert not host.posts
 
 
 def test_status_reports_the_hosts_own_reason(box, host):

@@ -1358,6 +1358,7 @@ ONEMIND_APPS_DIR=$PREFIX/apps
 ONEMIND_APP_SCHEMA=$PREFIX/sdk/schema/onemind.app.schema.json
 ONEMIND_DASHBOARD_DIST=$PREFIX/dashboard
 ONEMIND_EXECUTOR=kubernetes
+ONEMIND_OSUPDATE_MANAGED=0
 ONEMIND_KUBECTL=$PREFIX/bin/kubectl
 KUBECONFIG=$ETC/gateway.kubeconfig
 # Install sandbox (H-02, H-03): the rule file, and the ServiceAccount bound in each app-<id>.
