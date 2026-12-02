@@ -155,6 +155,7 @@ Actions are pinned by commit, as listed in `os/versions.lock.yaml`. Tauri's bund
 | tokio | 1.54.1 | MIT | linked |
 | serde, serde_json, url | 1.0.229, 1.0.154, 2.5.8 | MIT OR Apache-2.0 | linked |
 | sha2 | 0.10.9 (already in the lock file through tauri) | MIT OR Apache-2.0 | linked |
+| objc2, block2 (macOS only, Touch ID) | 0.6.5, 0.6.2 (already in the lock file through tauri) | MIT | linked |
 | WKWebView / WebView2 | OS component | Apple / Microsoft terms | part of the OS, not shipped by us |
 
 The 313 crates in the macOS dependency graph are all permissive licences (MIT, Apache-2.0, BSD, ISC, Zlib, Unicode-3.0, Unlicense, CC0, 0BSD), except five under **MPL-2.0** that Tauri brings in (`cssparser`, `cssparser-macros`, `dtoa-short`, `option-ext`, `selectors`). MPL-2.0 is file-level copyleft. Shipping them unmodified inside a commercial app is allowed, as long as we point to their source. A generated third-party notices file (`cargo about`) is part of CLIENT-12.

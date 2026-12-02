@@ -44,6 +44,12 @@ const ERRORS = {
   ca_invalid: 'The saved box certificate cannot be read. Remove the box and join it again.',
   password_missing: 'Enter your password.',
   invalid_path: 'Pick Auto, Home network or Mesh.',
+  touch_id_cancelled: 'Cancelled. Nothing was approved.',
+  touch_id_unavailable:
+    'This Mac cannot use Touch ID right now, and OneMind asks for it here. Nothing was approved. Turn on "Allow my Mac password" below if you want the password to stand in.',
+  touch_id_not_enrolled: 'No fingerprint is set up on this Mac. Add one in System Settings, then approve again. Nothing was approved.',
+  touch_id_lockout: 'Too many tries. Unlock the Mac with its password once, then approve again. Nothing was approved.',
+  touch_id_failed: 'The Mac could not confirm it is you. Nothing was approved.',
   no_mesh_address: 'This box has no mesh address yet. Join it again with a link that includes one.',
 };
 
@@ -339,4 +345,12 @@ export function pathChoices(b) {
     { id: 'lan', text: 'Home', title: 'Only the home network.' },
     { id: 'mesh', text: 'Mesh', title: 'Only the mesh.' },
   ].map((c) => ({ ...c, selected: c.id === now }));
+}
+
+/** What the approve step tells the person about the Mac check, from `deep_get`. null: nothing to say (an older build, or no check on this system). */
+export function touchIdNote(deep) {
+  if (!deep || !deep.touch_id) return null;
+  return deep.allow_password
+    ? 'When you confirm, your Mac will ask for Touch ID (or your Mac password). Nothing is sent before that.'
+    : 'When you confirm, your Mac will ask for Touch ID. Nothing is sent before that.';
 }

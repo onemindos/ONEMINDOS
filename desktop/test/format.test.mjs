@@ -7,6 +7,7 @@ import {
   backupsTile,
   confirmText,
   errorText,
+  touchIdNote,
   filesLabel,
   expiresText,
   footText,
@@ -245,4 +246,18 @@ test('path errors have plain words', () => {
 test('hub window errors have plain words', () => {
   assert.match(errorText('hub_needs_join'), /join link or code/);
   assert.match(errorText('needs_pinned_box'), /pinned certificate/);
+});
+
+test('Touch ID refusals say that nothing was approved', () => {
+  for (const code of ['touch_id_cancelled', 'touch_id_unavailable', 'touch_id_not_enrolled', 'touch_id_lockout', 'touch_id_failed']) {
+    assert.match(errorText(code), /Nothing was approved/, code);
+  }
+  assert.match(errorText('touch_id_unavailable'), /Allow my Mac password/);
+});
+
+test('the approve step says a Touch ID check comes first, and only where this build has one', () => {
+  assert.match(touchIdNote({ touch_id: true, allow_password: false }), /ask for Touch ID\. Nothing is sent before that/);
+  assert.match(touchIdNote({ touch_id: true, allow_password: true }), /Mac password/);
+  assert.equal(touchIdNote({ touch_id: false, allow_password: false }), null);
+  assert.equal(touchIdNote(null), null);
 });

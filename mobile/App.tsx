@@ -32,6 +32,7 @@ import { clearWidgets, saveNeedsYou, type Target } from './src/lib/homeScreen';
 import { useHomeShortcuts } from './src/lib/useHomeShortcuts';
 import { IncomingFiles } from './src/files/IncomingFiles';
 import { allowNavigationLink, isRequestId } from './src/lock/actions';
+import { DeepGateProvider } from './src/lock/deepAction';
 import { LockProvider } from './src/lock/LockProvider';
 import { NotificationActions } from './src/lock/NotificationActions';
 import { ActivityScreen } from './src/screens/ActivityScreen';
@@ -229,6 +230,7 @@ function SignedIn() {
 
   return (
     <LockProvider>
+    <DeepGateProvider>
     <HubDataProvider onAlerts={onAlerts}>
       <NotificationActions open={open} />
       <PushPings />
@@ -269,6 +271,7 @@ function SignedIn() {
       </PrefsProvider>
       </SyncProvider>
     </HubDataProvider>
+    </DeepGateProvider>
     </LockProvider>
   );
 }
