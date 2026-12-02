@@ -190,6 +190,9 @@ function stepUpIn(status: number, data: unknown): StepUpRequest | undefined {
 
 export type FetchLike = (input: string, init?: RequestInit) => Promise<Response>;
 
+/** Anything but a read (GET, HEAD, OPTIONS) may change what a shared read returns. */
+const isWrite = (method: string | undefined) => !['GET', 'HEAD', 'OPTIONS'].includes((method ?? 'GET').toUpperCase());
+
 /** Real client: talks to the gateway over HTTP with a bearer token. */
 export class HttpApi implements OneMindApi {
   private readonly sdk: OneMind;
@@ -238,7 +241,15 @@ export class HttpApi implements OneMindApi {
     this.token = opts.token;
     // Declares this build's protocol generation and watches the hub's range (lib/protocol.ts).
     // A read refused only for pace (429 with a short Retry-After) is sent again, at most twice (lib/rateLimit.ts).
-    this.fetchFn = withProtocol(withRateLimitRetry(opts.fetchFn ?? ((input, init) => fetch(input, init))));
+    const transport = withProtocol(withRateLimitRetry(opts.fetchFn ?? ((input, init) => fetch(input, init))));
+    // Every request leaves through here (req, sdkCall and the SDK's own calls), so this is where a
+    // write drops the shared reads: before it is sent, and again once it settles, so a read that
+    // started while the write was in flight is not reused afterwards.
+    this.fetchFn = (input, init) => {
+      if (!isWrite(init?.method)) return transport(input, init);
+      this.dropShared();
+      return transport(input, init).finally(() => this.dropShared());
+    };
     this.sdk = new OneMind({ baseUrl: new URL(this.base || '/', globalThis.location?.origin ?? 'http://localhost').href, token: opts.token, fetch: (input, init) => this.fetchFn(String(input), init), retries: 1, stepUp: getPasskey, stepUpVerification: askVerification, boxCode: askBoxCode });
   }
 
@@ -247,7 +258,6 @@ export class HttpApi implements OneMindApi {
    * or SPA fallback, an empty body, the wrong JSON type) is an error, not data.
    */
   private async req<T>(method: string, path: string, body?: unknown, shape: 'object' | 'array' | 'text' = 'object', stepUpGrant?: string): Promise<T> {
-    if (method !== 'GET') this.dropShared();
     let res: Response;
     try {
       // The SDK's JSON-only call cannot decode text/plain logs; reuse its authenticated
@@ -372,10 +382,8 @@ export class HttpApi implements OneMindApi {
     });
   }
   private async sdkCall<T>(method: 'GET' | 'POST' | 'PUT' | 'PATCH', path: string, body?: unknown, shape: boolean | 'empty' = false, headers?: Record<string, string>, retry?: boolean): Promise<T> {
-    if (method !== 'GET') this.dropShared();
     try {
       const value = await this.sdk.call<T>({ method, path, body, ...(headers ? { headers } : {}), ...(retry !== undefined ? { retry } : {}) });
-      if (method !== 'GET') this.dropShared();
       const valid = shape === 'empty' ? value === undefined : !!value && typeof value === 'object' && Array.isArray(value) === shape;
       if (!valid) throw new ApiError(200, 'unknown', 'Unexpected response from the hub');
       return value;
