@@ -21482,6 +21482,63 @@
         "title": "SessionBody",
         "type": "object"
       },
+      "SessionRecorded": {
+        "properties": {
+          "recorded": {
+            "title": "Recorded",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "recorded"
+        ],
+        "title": "SessionRecorded",
+        "type": "object"
+      },
+      "SessionReport": {
+        "additionalProperties": false,
+        "description": "What the owner's phone says about a terminal session it opened or closed (G9).",
+        "properties": {
+          "detail": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Detail"
+          },
+          "event": {
+            "pattern": "^(opened|closed|refused)$",
+            "title": "Event",
+            "type": "string"
+          },
+          "fingerprint": {
+            "description": "The key the phone used.",
+            "pattern": "^SHA256:[A-Za-z0-9+/]{43}$",
+            "title": "Fingerprint",
+            "type": "string"
+          },
+          "host": {
+            "description": "The mesh name it dialled.",
+            "maxLength": 253,
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9.-]+$",
+            "title": "Host",
+            "type": "string"
+          }
+        },
+        "required": [
+          "event",
+          "fingerprint",
+          "host"
+        ],
+        "title": "SessionReport",
+        "type": "object"
+      },
       "SetZoneRequest": {
         "additionalProperties": false,
         "description": "POST /v1/system/time/zone.",
@@ -63348,6 +63405,85 @@
           }
         ],
         "summary": "Ssh Key Remove",
+        "tags": [
+          "system"
+        ]
+      }
+    },
+    "/v1/ssh/sessions": {
+      "post": {
+        "description": "Write one phone terminal session event to the audit log (owner only). It is the phone's own account: the box's\nsshd journal remains the record of what actually logged in. Nothing here changes any access.",
+        "operationId": "ssh.sessions.report",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SessionReport"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionRecorded"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request body over its limit (payload_too_large)"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request failed validation (conflict, with the bad fields in message)"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "actions:request"
+            ]
+          }
+        ],
+        "summary": "Ssh Session Report",
         "tags": [
           "system"
         ]

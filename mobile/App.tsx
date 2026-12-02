@@ -40,6 +40,7 @@ import { AgentsScreen } from './src/screens/AgentsScreen';
 import { PeopleScreen } from './src/screens/PeopleScreen';
 import { AutomationScreen } from './src/screens/AutomationScreen';
 import { BackupsScreen } from './src/screens/BackupsScreen';
+import { TerminalScreen } from './src/screens/TerminalScreen';
 import { FilesScreen } from './src/screens/FilesScreen';
 import { MigrateScreen } from './src/screens/MigrateScreen';
 import { AppsScreen } from './src/screens/AppsScreen';
@@ -96,6 +97,7 @@ const linking: LinkingOptions<RootParams> = {
       Nodes: 'nodes',
       PhoneNode: 'phone-node',
       Backups: 'backups',
+      Terminal: 'terminal',
       OsUpdates: 'os-updates',
       SystemControls: 'system-controls',
       DeviceInfo: 'device-info',
@@ -248,6 +250,7 @@ function SignedIn() {
             <Stack.Screen name="PhoneNode" component={PhoneNodeScreen} options={{ title: 'This phone as a node' }} />
             <Stack.Screen name="Backups" component={BackupsScreen} />
             <Stack.Screen name="Sync" component={SyncScreen} />
+            <Stack.Screen name="Terminal" component={TerminalScreen} />
             <Stack.Screen name="OsUpdates" component={OsUpdatesScreen} options={{ title: 'OS updates' }} />
             <Stack.Screen name="SystemControls" component={SystemControlsScreen} options={{ title: 'System controls' }} />
             <Stack.Screen name="DeviceInfo" component={DeviceInfoScreen} options={{ title: 'About this box' }} />

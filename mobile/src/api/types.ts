@@ -825,6 +825,11 @@ export interface AppMetrics {
   at: string;
   components: Array<{ name: string; cpu_millicores: number | null; mem_mb: number | null; restarts: number }>;
 }
+/** `GET /v1/ssh` (owner only): the box's SSH switch, its rules and the keys that may log in. */
+export interface SshView {
+  service: { available: boolean; reason: string | null; message: string | null; state: string; enabled: boolean; running: boolean; port: number; user: string; reach: string[]; password_login: boolean };
+  keys: Array<{ id: string; fingerprint: string; type: string; bits: number | null; comment: string }>;
+}
 /** `GET /v1/mesh` (the names and mode only; addresses are never asked for). */
 export interface MeshView {
   mode: string;
@@ -855,11 +860,9 @@ export type HealthState = SdkStatusView['state'];
 
 /** `GET /v1/sites`: a site's reference anchors (plan x,y in metres with their WGS-84 place), floors and areas. */
 export type GeoSite = components['schemas']['GeoSite'];
-<<<<<<< HEAD
 /** `GET /v1/map/packs`: the PMTiles packs installed on the box (id, region, bytes, sha256) and its free bytes. */
 export type MapPacks = components['schemas']['Packs'];
 export type MapPack = components['schemas']['InstalledPack'];
-=======
 
 /** G8: the sensors a phone may lend to its box, one approval at a time. */
 export type PhoneSensor = 'camera' | 'microphone' | 'gps' | 'notifications';
@@ -904,4 +907,3 @@ export interface PhoneSensorRequest {
   expires_at: string;
   state: 'pending' | 'allowed' | 'denied' | 'expired';
 }
->>>>>>> pr/1505

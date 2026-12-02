@@ -31,6 +31,7 @@ export type RootParams = {
   PhoneNode: undefined;
   Backups: undefined;
   Sync: undefined;
+  Terminal: undefined;
   Automation: undefined;
   Files: undefined;
   Migrate: undefined;
