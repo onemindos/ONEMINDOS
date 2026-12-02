@@ -3,10 +3,11 @@ id: feed
 name: Feed
 icon: Rss
 color: '#9D4F25'
-route: /apps/feed
+route: /feed
 panels: [feed]
 cli_group: feed
-state: unavailable
+state: existing
 kinds: [event]
-roles: [owner, adult, teen, child, guest]
-description: The built-in Feed is not connected to the event stream.
+roles: [owner, adult]
+mcp_tools: [search_audit]
+description: Recent events from this box's audit log.

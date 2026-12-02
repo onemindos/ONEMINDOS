@@ -49,6 +49,10 @@ func addBuiltinAppCommands(root *cobra.Command, a *App) {
 			group = &cobra.Command{Use: id, Short: "Built-in app: " + id}
 			root.AddCommand(group)
 		}
+		if id == "feed" {
+			group.AddCommand(feedList(a))
+			continue
+		}
 		group.AddCommand(builtinRecordsCommand(a, id))
 	}
 }
