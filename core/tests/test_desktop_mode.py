@@ -15,26 +15,48 @@ def set_mode(c, mode, headers=OWNER):
 
 
 def test_modes_are_persisted_and_omni_restores_the_previous_mode(settings, clock):
-    with make_client(settings, clock) as c:
+    # Omni needs a claimed hub and the owner's step-up (#1409: the setup token cannot activate it), so
+    # the owner claims the box and confirms each activation with a passkey.
+    claimed, key = id_settings(settings), SoftAuthenticator()
+
+    def omni(c):
+        return stepped(c, "PUT", PATH, key, json={"mode": "omni"})
+
+    with TestClient(create_app(claimed, clock=clock), client=LOCAL_PEER) as c:
+        setup_owner(c)
+        register_passkey(c, key)
+        owner = csrf(c)
         assert c.get(PATH, headers=GUEST).json()["mode"] == "calm"
-        assert set_mode(c, "night").json()["mode"] == "night"
+        assert set_mode(c, "night", owner).json()["mode"] == "night"
         received = []
         c.app.state.gateway.events.subscribe("system.mode", received.append)
-        active = set_mode(c, "omni").json()
+        active = omni(c).json()
         expires = datetime.fromisoformat(active["expires_at"])
         assert expires == clock() + timedelta(minutes=30)
         assert active["mode"] == "omni" and active["previous_mode"] == "night"
         clock.advance(60)
-        assert set_mode(c, "omni").json()["expires_at"] == active["expires_at"]
+        assert omni(c).json()["expires_at"] == active["expires_at"]
         assert len(received) == 1
-    with make_client(settings, clock) as c:
+    with TestClient(create_app(claimed, clock=clock), client=LOCAL_PEER) as c:
         assert c.get(PATH, headers=ADULT).json()["mode"] == "omni"
         clock.advance(1740)
         state = c.get(PATH, headers=OWNER).json()
         assert state["mode"] == "night" and state["expires_at"] is None
-        assert set_mode(c, "omni").json()["previous_mode"] == "night"
-        assert set_mode(c, "end-omni").json()["mode"] == "night"
-        assert set_mode(c, "end-omni").json()["mode"] == "night"
+        options = c.post("/v1/auth/login/options").json()
+        signed_in = c.post("/v1/auth/login", json={"passkey": key.assert_(options["publicKey"]["challenge"])})
+        assert signed_in.status_code == 200, signed_in.text
+        owner = csrf(c)
+        assert omni(c).json()["previous_mode"] == "night"
+        assert set_mode(c, "end-omni", owner).json()["mode"] == "night"
+        assert set_mode(c, "end-omni", owner).json()["mode"] == "night"
+
+
+def test_the_setup_token_cannot_activate_omni_before_the_hub_is_claimed(settings, clock):
+    with make_client(settings, clock) as c:
+        assert set_mode(c, "night").json()["mode"] == "night"
+        refused = set_mode(c, "omni")
+        assert (refused.status_code, refused.json()["reason"]) == (401, "step_up_required")
+        assert c.get(PATH, headers=OWNER).json()["mode"] == "night"
 
 
 def test_modes_refuse_invalid_requests_and_non_owner_writes(client):
