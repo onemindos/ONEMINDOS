@@ -15,11 +15,19 @@ export function useSpacesController() {
   return value;
 }
 
+/** The desktop's Spaces document, or null on a screen outside the desktop shell. */
+export function useOptionalSpacesController() {
+  return useContext(Context);
+}
+
 export function SpacesController({ children }: { children: ReactNode }) {
   const { enabled } = useSpacesPreview();
   const { token, mock } = useSignedIn();
   const sdk = useGateway(token);
   const store = useSpaces(enabled && !mock ? sdk.me.spaces : undefined);
+  // Without a hub document (preview off, or no hub storage) an enclosing provider keeps its say.
+  const outerName = useContext(SpaceDisplayContext);
+  const outerInfo = useContext(SpacesInfoContext);
   const space = store.doc?.spaces.find(item => item.id === store.doc?.active_space_id);
   const info = space && store.doc ? {
     name: space.name,
@@ -30,8 +38,8 @@ export function SpacesController({ children }: { children: ReactNode }) {
     spaces: store.doc.spaces.map(({ id, name }) => ({ id, name })),
   } : null;
   return <Context.Provider value={store}>
-    <SpaceDisplayContext.Provider value={info?.name ?? null}>
-      <SpacesInfoContext.Provider value={info}>{children}</SpacesInfoContext.Provider>
+    <SpaceDisplayContext.Provider value={info?.name ?? outerName}>
+      <SpacesInfoContext.Provider value={info ?? outerInfo}>{children}</SpacesInfoContext.Provider>
     </SpaceDisplayContext.Provider>
   </Context.Provider>;
 }
