@@ -1,0 +1,7 @@
+---
+pr: pending
+branch: ma/n4-risk-card
+status_rows:
+  - CORE-DEPLOY-2 | in-review | Market 3.0 task 4, risk level (Green, Amber, Red, Blocked) and approval card per app
+---
+Market 3.0 task 4 (MARKET-3.md section 4.4): every app now has a risk level, computed on the box from its scan record, tier and licence class, and shown with plain reasons on a card. New route `GET /v1/apps/{id}/risk`, shown on the dashboard app page (Trust tab) and on the phone app screen. Green is a verified publisher with no finding; Amber lists findings an owner can judge (unverified publisher, bring-your-own source, fixable HIGH, unpatched CRITICAL, licence to review, no malware result); Blocked is proof of harm or no usable scan (malware, a secret, a failed gate that is not a CVE, a human-blocked tier, a never-allowed licence, a missing or stale scan) and says what would fix it. A CVE alone never blocks: a fixable CRITICAL is Red, which needs the owner in person with L2 proof, never an agent or a standing rule, and is audited as `app.risk_accepted`. The Red install row is off by default (`ONEMIND_RISK_ALLOW_RED=1` turns it on, until MARKET-Z1); with it off a Red app still shows Red and the gate refuses it exactly as before. The scan record now carries the finding counts. Not computed yet because the box holds no such data (the card lists them as not checked): signature and provenance classes, the CISA KEV list, digest-versus-catalogue, withdrawn, and sandbox violations (the install gate still refuses sandbox violations at approval).

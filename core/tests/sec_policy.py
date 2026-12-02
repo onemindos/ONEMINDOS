@@ -755,6 +755,8 @@ POLICY |= {
                                                "owner only (409: this fixture app declares no secrets); nobody else"),
     ("GET", "/v1/apps/{app_id}/owner-override"): Row(grid(200, 403, 403, 403, 403), w.p_static(f"/v1/apps/{w.TARGET_APP}/owner-override"),
                                                      "F-7 approval-card info: owner only"),
+    ("GET", "/v1/apps/{app_id}/risk"): Row(grid(200, 200, 200, 404, 200), w.p_static(f"/v1/apps/{w.TARGET_APP}/risk"),
+                                           "the app's risk level: any reader; a child sees only shared apps (404)"),
     ("GET", "/v1/apps/{app_id}/plan"): Row(grid(200, 200, 200, 404, 200), w.p_static(f"/v1/apps/{w.TARGET_APP}/plan"),
                                            "a preview of an install: any reader; a child sees only shared apps (404)"),
     ("POST", "/v1/plans"): Row(grid(200, 403, 403, 403, 200), w.p_missing("/v1/plans", json={"type": "app.install", "params": {"app_id": w.TARGET_APP}}),

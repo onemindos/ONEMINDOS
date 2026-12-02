@@ -60,12 +60,24 @@ def app_record(rows: list[ImageScan]) -> ScanRecord:
     """One app's box record from the records of the digests it runs: any fail fails it, and a pass is
     as old as its oldest image scan. ClamAV ran on every image, so the malware count is known."""
     infected = sum(int((r.entry.get("clamav") or {}).get("infected") or 0) for r in rows)
+    tri = [(r.entry.get("trivy") or {}) for r in rows]
+
+    def n(t: dict, k: str) -> int:
+        return int(t.get(k) or 0)
+
+    findings = {
+        "critical_fixable": sum(n(t, "critical_fixable") for t in tri), "critical": sum(n(t, "critical") for t in tri),
+        "high": sum(n(t, "high") for t in tri),
+        "high_fixable": sum(n(t, "high_fixable") for t in tri) if all("high_fixable" in t for t in tri) else None,
+        "secrets": sum(int(r.entry.get("secrets") or 0) for r in rows), "other_fail": False,
+    }
     failed = [r for r in rows if r.result == "fail"]
     if failed:
         reason = "; ".join(r.reason or f"{r.ref.split('@')[0]}: failed" for r in failed)[:600]
         return ScanRecord(scanned_at=max(r.scanned_at for r in failed), result="fail", reason=reason,
-                          malware=infected, origin="box")
-    return ScanRecord(scanned_at=min(r.scanned_at for r in rows), result="pass", malware=infected, origin="box")
+                          malware=infected, origin="box", findings=findings)
+    return ScanRecord(scanned_at=min(r.scanned_at for r in rows), result="pass", malware=infected, origin="box",
+                      findings=findings)
 
 
 class BoxScans:

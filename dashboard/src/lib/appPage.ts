@@ -4,6 +4,7 @@
 // Paths are the SDK's generated route templates (`keyof paths`), filled in with the app id.
 import { OneMind, OneMindError, type paths } from '@onemind/sdk';
 import { ApiError } from '../api/types';
+import type { RiskCard } from './risk';
 
 type Route = keyof paths;
 type Rec = Record<string, unknown>;
@@ -94,3 +95,21 @@ export async function readSnapshots(sdk: OneMind, appId: string): Promise<Snapsh
 
 /** The page's own path. The gateway already links its app notifications to `/apps/<id>`. */
 export const appPageHref = (id: string) => `/apps/${encodeURIComponent(id)}`;
+
+const LEVELS = ['green', 'amber', 'red', 'blocked'];
+/** GET /v1/apps/{app_id}/risk: Green, Amber, Red or Blocked with the gateway's plain reasons (Market 3.0 task 4). */
+export async function readRisk(sdk: OneMind, appId: string): Promise<RiskCard> {
+  const b = rec(await get(sdk, route('/v1/apps/{app_id}/risk', { app_id: appId })), 'risk card');
+  if (typeof b.level !== 'string' || !LEVELS.includes(b.level) || typeof b.approvable !== 'boolean') throw bad('risk card');
+  const reasons = arr(b.reasons, 'risk reasons').map((r) => {
+    const x = rec(r, 'risk reason');
+    if (typeof x.code !== 'string' || typeof x.text !== 'string') throw bad('risk reason');
+    return { code: x.code, text: x.text };
+  });
+  return {
+    app_id: String(b.app_id ?? appId), level: b.level as RiskCard['level'], approvable: b.approvable,
+    approval: b.approval === 'L1' || b.approval === 'L2' ? b.approval : null,
+    standing_rule_allowed: b.standing_rule_allowed === true, red_enabled: b.red_enabled === true, reasons,
+    fix: str(b.fix), scan: null, unchecked: arr(b.unchecked ?? [], 'unchecked list').filter((k): k is string => typeof k === 'string'),
+  };
+}
