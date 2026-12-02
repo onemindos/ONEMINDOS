@@ -18,6 +18,7 @@ export function SettingsDesktop() {
       </label>
       <p className="om-hint" id="spaces-preview-hint">Try the Spaces desktop in this browser.</p>
       {enabled && <Link to="/overview">Open OneMind overview</Link>}
+      {enabled && <a href="/stop">Open Stop</a>}
     </Card>
     {enabled && (layout === 'desktop' ? <Link to="/spaces?chooser=1">Open saved spaces</Link> : <SpacesHubSettings />)}
   </div>;

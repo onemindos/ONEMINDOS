@@ -43,6 +43,7 @@ import { addPanel, editSpace } from './spaces/model';
 import { ModeChip, ModeEffects } from './modes/ModeControls';
 import { PreviewMenuBar } from './PreviewMenuBar';
 import { AskBar } from './ask/AskBar';
+import { StopNotice } from './stop/StopControls';
 
 const SpacesWorkspace = lazy(() => import('./spaces/SpacesWorkspace').then(module => ({ default: module.SpacesWorkspace })));
 
@@ -229,7 +230,7 @@ function DesktopShellContent(props: DesktopShellProps) {
     } else wm.dismiss(id);
   }
   const rootRef = useRef<HTMLDivElement>(null);
-  const barRef = useRef<HTMLElement>(null);
+  const barRef = useRef<HTMLDivElement>(null);
   const [launchpad, setLaunchpad] = useState(false);
   const { enabled: spacesPreview } = useSpacesPreview();
   const dockPreference = useOptionalCustomize()?.prefs.dockOrder;
@@ -275,7 +276,8 @@ function DesktopShellContent(props: DesktopShellProps) {
       <a href="#om-main" className="om-skip">
         Skip to content
       </a>
-      <header ref={barRef} className={props.previewMenuBar ? 'dsk-bar dsk-preview-bar' : 'dsk-bar'}>
+      <div ref={barRef} className="dsk-stop-header">
+      <header className={props.previewMenuBar ? 'dsk-bar dsk-preview-bar' : 'dsk-bar'}>
         {props.previewMenuBar ? (
           <PreviewMenuBar
             workspace={wm.workspace}
@@ -344,6 +346,8 @@ function DesktopShellContent(props: DesktopShellProps) {
         </div>
         </>}
       </header>
+      {current !== 'stop' && <StopNotice />}
+      </div>
 
       {/* The desktop (Home) stays painted under the windows, so a window opens over the wallpaper and the
           tile column instead of replacing them. While a window has focus the desktop is inert, and a click on
