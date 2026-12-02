@@ -9,7 +9,7 @@
 // docs/learning/umbrelos-2-teardown.md). OneMind's own look (founder picks 2026-11-21): today's logo, Atlas's
 // muted tiles, status first, approvals one click away.
 // Links are plain anchors: Shell's click handler routes them without a page reload.
-import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
+import { lazy, Suspense, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useLocation, useNavigate } from 'react-router';
 import { flushSync } from 'react-dom';
 import { WindowFrame } from './wm/WindowFrame';
@@ -34,6 +34,11 @@ export { dockSplit } from './dock';
 import { formatDate } from '../i18n';
 import './desktop.css';
 import { trackBarHeight } from './trackBarHeight';
+import { useSpacesPreview } from './spacesPreview';
+import { SpacesController, useSpacesController } from './spaces/SpacesController';
+import { addPanel, editSpace } from './spaces/model';
+
+const SpacesWorkspace = lazy(() => import('./spaces/SpacesWorkspace').then(module => ({ default: module.SpacesWorkspace })));
 
 export interface DockApp {
   id: string;
@@ -185,13 +190,20 @@ function PersonMenu({ person, displayName, demo, onConsoleView, onSignOut, onLoc
 }
 
 export function DesktopShell(props: DesktopShellProps) {
+  return <SpacesController><DesktopShellContent {...props} /></SpacesController>;
+}
+
+function DesktopShellContent(props: DesktopShellProps) {
   const { boxName, status, bell, nav, current, pinned = [], apps = [], now, timeZone, person, displayName, demo, onSearch, onConsoleView, onSignOut, onLock, children } = props;
   const { fleet, waiting, machines = [], commands = [], onRunCommand, onOpen, runBar = false, waitingRequests = [] } = props;
   const location = useLocation();
   const navigate = useNavigate();
-  const atHome = current === 'home';
+  const { enabled: spacesPreview } = useSpacesPreview();
+  const atHome = current === 'home' || (spacesPreview && current === 'spaces');
+  const { doc: spacesDoc, update: updateSpaces } = useSpacesController();
+  const activeSpace = spacesPreview ? spacesDoc?.spaces.find(space => space.id === spacesDoc?.active_space_id) : undefined;
   const wm = useWindows();
-  const managed = !!routeFor(location.pathname);
+  const managed = current !== 'spaces' && !!routeFor(location.pathname);
   // Home loads once the person has been on the desktop: a deep link opens just its window over the
   // wallpaper, and a phone (every window full screen) never pays for a Home nobody can see.
   const [desktopSeen, setDesktopSeen] = useState(atHome);
@@ -296,13 +308,21 @@ export function DesktopShell(props: DesktopShellProps) {
           tile column instead of replacing them. While a window has focus the desktop is inert, and a click on
           the bare wallpaper comes back to it. One element in both cases, so Home never remounts. */}
       {atHome || managed ? (
-        <div id={managed ? undefined : 'om-main'} role={managed ? undefined : 'main'} tabIndex={-1} className="dsk-desktop" inert={managed} aria-hidden={managed || undefined}>
-          {(atHome || (desktopSeen && !wm.narrow)) && <ScreenRoutes location="/" />}
+        <div id={managed ? undefined : 'om-main'} role={managed ? undefined : 'main'} tabIndex={-1} className={`dsk-desktop${spacesPreview ? ' dsk-spaces-desktop' : ''}`} inert={managed} aria-hidden={managed || undefined}>
+          {spacesPreview ? <Suspense fallback={<p role="status">Opening Spaces…</p>}><SpacesWorkspace nav={nav} /></Suspense>
+            : (atHome || (desktopSeen && !wm.narrow)) && <ScreenRoutes location="/" />}
         </div>
       ) : <main id="om-main" tabIndex={-1} className="dsk-desktop">{children}</main>}
       <div id={managed ? 'om-main' : undefined} role={managed ? 'main' : undefined} tabIndex={-1} className="dsk-stage wm-stage" hidden={!atHome && !managed}
         onClick={(e) => { if (managed && e.target === e.currentTarget) navigate('/'); }}>
         {[...wm.windows].reverse().map((item, index) => <WindowFrame z={wm.windows.length - index} key={item.id} item={item} active={wm.active === item.id} narrow={wm.narrow} here={item.ws === wm.workspace} tile={wm.tiles[item.id]}
+          onMakePanel={activeSpace?.kind === 'panels' && activeSpace.id !== 'overview' && item.id !== 'spaces' ? () => {
+            const next = addPanel(activeSpace, item.id);
+            if (!next) return;
+            updateSpaces(doc => editSpace(doc, next));
+            wm.dismiss(item.id);
+            navigate('/');
+          } : undefined}
           onSend={n => wm.sendWindow(item.id, n)}
           onPosition={rect => wm.update(position(wm.windows, item.id, rect))}
           onMax={() => wm.update(toggleMax(wm.windows, item.id))}
