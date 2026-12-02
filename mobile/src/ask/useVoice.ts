@@ -69,5 +69,13 @@ export function useVoice(onWords: (text: string) => void) {
     finally { if (alive.current) setState('idle'); }
   }
 
-  return { state, message, begin, end };
+  /** Slide to cancel: stop the microphone and throw the clip away. Nothing is uploaded. */
+  async function cancel() {
+    if (!live.current) return;
+    live.current = false;
+    try { await recorder.stop(); } catch { /* the clip is discarded either way */ }
+    if (alive.current) { setState('idle'); setMessage('Cancelled. Nothing was sent.'); }
+  }
+
+  return { state, message, begin, end, cancel };
 }

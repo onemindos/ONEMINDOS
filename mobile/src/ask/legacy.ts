@@ -21,6 +21,10 @@ export interface ChatMessage {
   approvals: LegacyApproval[];
   error?: string;
   streaming?: boolean;
+  /** Set on the first answer of a carried-over conversation: the box's recap of the earlier one. */
+  carriedRecap?: string;
+  /** The question was spoken, so the answer may be read aloud. */
+  spoken?: boolean;
 }
 
 export function userMessage(id: string, text: string): ChatMessage {
@@ -38,6 +42,8 @@ export function applyEvent(msg: ChatMessage, e: LegacyEvent): ChatMessage {
       return { ...msg, sources: e.sources ?? [], references: e.references ?? [] };
     case 'text':
       return { ...msg, text: msg.text + (e.text ?? '') };
+    case 'carried':
+      return { ...msg, carriedRecap: e.text ?? '' };
     case 'approval':
       return e.action_id ? { ...msg, approvals: [...msg.approvals, { actionId: e.action_id, state: e.state ?? 'awaiting_approval' }] } : msg;
     case 'error':
