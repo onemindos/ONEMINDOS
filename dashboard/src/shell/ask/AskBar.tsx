@@ -13,6 +13,7 @@ import { SpacesInfoContext } from '../spacesInfo';
 import { useOptionalSpacesController } from '../spaces/SpacesController';
 import { searchHub, type HubSearchResult } from './hubSearch';
 import { findPanels, layoutCommand, normalize, openPanel, runLayoutCommand } from './layoutCommands';
+import { applyVoiceAction, previewVoiceAction, resolveVoicePanels, type VoiceAction } from './voicePanels';
 import './ask.css';
 
 function askIntent(value: string) {
@@ -35,6 +36,7 @@ function AskForm({ focus, onOpened }: { focus?: RefObject<HTMLInputElement | nul
   const [error, setError] = useState('');
   const [results, setResults] = useState<HubSearchResult[]>([]);
   const [searching, setSearching] = useState(false);
+  const [pending, setPending] = useState<{ action: VoiceAction; preview: string } | undefined>();
   const request = useRef<AbortController | undefined>(undefined);
   const { name, scope } = askIntent(value);
   const spaces = info?.spaces ?? [];
@@ -76,6 +78,13 @@ function AskForm({ focus, onOpened }: { focus?: RefObject<HTMLInputElement | nul
     event.preventDefault();
     if (!name || searching) return;
 
+    const voice = resolveVoicePanels(store?.doc, value);
+    if (voice) {
+      // Preview first; showing panels is a view change, so it needs a click but no approval.
+      if (voice.kind === 'ask') setError(voice.question);
+      else setPending({ action: voice.action, preview: previewVoiceAction(voice.action) });
+      return;
+    }
     const command = layoutCommand(value);
     if (command) {
       const result = runLayoutCommand(store?.doc, command);
@@ -153,11 +162,16 @@ function AskForm({ focus, onOpened }: { focus?: RefObject<HTMLInputElement | nul
       <LegacyMark size={24} />
       <label className="om-visually-hidden" htmlFor={fieldId}>Ask Legacy or open anything</label>
       <input id={fieldId} ref={focus} type="search" value={value} placeholder="Ask Legacy or open anything" maxLength={200}
-        onChange={event => { request.current?.abort(); setSearching(false); setResults([]); setValue(event.currentTarget.value); setError(''); }} />
+        onChange={event => { request.current?.abort(); setSearching(false); setResults([]); setValue(event.currentTarget.value); setError(''); setPending(undefined); }} />
       <Button type="submit" size="sm" disabled={searching}>{searching ? 'Searching…' : 'Search'}</Button>
     </div>
     <p className="om-hint"><strong>Legacy sees:</strong> {info?.name ?? 'Desktop'}, panels {info?.panels.length ? info.panels.join(', ') : 'none'}</p>
     {error && <p role="status">{error}</p>}
+    {pending && <p role="status" aria-label="Panel preview">{pending.preview}{' '}<Button type="button" size="sm" onClick={() => {
+      store?.update(current => applyVoiceAction(current, pending.action));
+      setPending(undefined);
+      open('/');
+    }}>Show</Button> <Button type="button" variant="ghost" size="sm" onClick={() => setPending(undefined)}>Cancel</Button></p>}
     {!!(matchingScreens.length + matchingSpaces.length + matchingApps.length + panels.length + results.length) && <ul className="ask-results" aria-label="Ask results">
       {matchingApps.map(app => <li key={`app:${app.id}`}><button type="button" onClick={() => openApp(app)}>{app.name ?? app.id}<span>Installed app</span></button></li>)}
       {matchingScreens.map(item => <li key={`screen:${item.id}`}><button type="button" onClick={() => open(item.href)}>{item.label}<span>App</span></button></li>)}
