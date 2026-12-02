@@ -124,6 +124,10 @@ HUMAN_ONLY: dict[str, str] = {
     "POST /v1/builtin-apps/{app_id}/records": WRITE,
     "PUT /v1/builtin-apps/{app_id}/records/{record_id}": WRITE,
     "DELETE /v1/builtin-apps/{app_id}/records/{record_id}": WRITE,
+    # Notes attachments (#1426) follow the record rules: a person reads their own note's files, and adding one is a direct write.
+    "GET /v1/builtin-apps/notes/records/{record_id}/attachments": PERSON,
+    "GET /v1/builtin-apps/notes/records/{record_id}/attachments/{attachment_id}": PERSON,
+    "POST /v1/builtin-apps/notes/records/{record_id}/attachments": WRITE,
     "POST /v1/work/projects": WRITE,
     "POST /v1/work/capture": WRITE,
     # ---- offline content manager (NMD-02 #127): owner-only reads, and changes that wait for the owner's approval
@@ -415,6 +419,9 @@ HUMAN_ONLY: dict[str, str] = {
     "GET /v1/connectors/{provider}": OVERSIGHT,
     "POST /v1/connectors/{provider}/start": OVERSIGHT,
     "POST /v1/connectors/{provider}/sync": OVERSIGHT,
+    # The scheduled GitHub Issues archive (#1432) is the same owner-only connector console (actions:approve).
+    "GET /v1/connectors/github/offline-backup": OVERSIGHT,
+    "PUT /v1/connectors/github/offline-backup": OVERSIGHT,
     "GET /v1/custom-apps": OVERSIGHT,  # repository URLs and deploy history are the owner's; an agent requests app.install
     "GET /v1/custom-apps/{app_id}": OVERSIGHT,
     "POST /v1/custom-apps/plan": OVERSIGHT,  # fetches a repository: an owner act, an agent only requests the install
