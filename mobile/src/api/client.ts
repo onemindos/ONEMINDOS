@@ -5,7 +5,9 @@
 // its own error mapping (ApiError), session renewal and response-shape checks on top. Binary transfers
 // (tus uploads, downloads) stay on fetch: the JSON client cannot carry them.
 // contract.ts checks the hand-written types in types.ts against the generated schema at compile time.
-import { completeStepUp, nextCursor, OneMind, OneMindError, NetworkError, STEP_UP_HEADER, stepUpOf, type StepUpRequest, type SpacesDocument, type operations } from '@onemind/sdk';
+import { completeStepUp, nextCursor, OneMind, OneMindError, NetworkError, STEP_UP_HEADER, stepUpOf, type StepUpRequest, type SpacesDocument, type components, type operations } from '@onemind/sdk';
+import { fetch as expoFetch } from 'expo/fetch';
+import { takeLines, type LegacyEvent } from '../ask/legacy';
 import { PasskeyError, type Passkeys } from '../lib/webauthn';
 import { noteProtocol, PROTOCOL_HEADER, PROTOCOL_VERSION } from '../lib/protocol';
 import {
@@ -44,6 +46,10 @@ import {
   type LoginResult,
   type MeshView,
   type SshView,
+  type ModeChange,
+  type ModeState,
+  type StopRequest,
+  type StopView,
   type StatusView,
   type MonitoringSummary,
   type MyDeviceRemoved,
@@ -159,6 +165,20 @@ export const OP = {
   ssh: 'GET /v1/ssh',
   sshKeyAdd: 'POST /v1/ssh/keys',
   sshSessions: 'POST /v1/ssh/sessions',
+  /** E5: the Ask tab. Legacy's chat stream and briefing, the box search, and the speech engine's status. */
+  legacyTurn: 'POST /v1/legacy/turns',
+  legacyBriefing: 'GET /v1/legacy/briefing',
+  /** P4: read an answer aloud with the box's own voice (espeak-ng). */
+  legacySpeak: 'POST /v1/legacy/speak',
+  search: 'GET /v1/search',
+  recorder: 'GET /v1/recorder',
+  /** C9 scoped Stop (owner only): list, apply, and resume (the hub asks for a passkey to resume). */
+  stopList: 'GET /v1/stop',
+  stopApply: 'POST /v1/stop',
+  stopResume: 'DELETE /v1/stop/{}',
+  /** C10 hub mode: read by anyone signed in, set by the owner (Omni asks for a passkey). */
+  mode: 'GET /v1/instance/mode',
+  modeSet: 'PUT /v1/instance/mode',
 } as const;
 
 export type Op = (typeof OP)[keyof typeof OP];
@@ -225,6 +245,8 @@ function readUploadOffset(res: Response): number {
 /** A file-backed PATCH handed to the OS, with the same origin check and token renewal as fetch. */
 export type TusTransport = (url: string, headers: Record<string, string>, bytes: Uint8Array) => Promise<Response>;
 
+export type LegacyTurnBody = components['schemas']['Turn'];
+export type SearchHit = components['schemas']['SearchHit'];
 export type RecorderStatus = operations['recorder.status']['responses'][200]['content']['application/json'];
 export type SaveRecording = operations['recorder.save']['requestBody']['content']['application/json'];
 export type SavedRecording = operations['recorder.save']['responses'][200]['content']['application/json'];
@@ -255,6 +277,13 @@ export interface OneMindApi {
   messagesChat?(room?: string, before?: string): Promise<MessagesChat>;
   submitMessagesChat?(body: MessagesCommand, key: string): Promise<MessagesReceipt>;
   recorderStatus?(): Promise<RecorderStatus>;
+  /** E5: one Legacy question; events arrive as the box writes them (sources first, then text). */
+  legacyTurn?(body: LegacyTurnBody, key: string, signal?: AbortSignal): AsyncIterable<LegacyEvent>;
+  legacyBriefing?(): Promise<{ text: string }>;
+  /** P4: the box's voice reading `text` as WAV bytes. 503 `unavailable` when the box has no voice engine. */
+  legacySpeak?(text: string, signal?: AbortSignal): Promise<Uint8Array>;
+  /** G1g: the box's own search across apps, pages, files and tips. */
+  search?(query: string): Promise<SearchHit[]>;
   saveRecording?(body: SaveRecording, key: string): Promise<SavedRecording>;
   createBuiltinRecord?(appId: string, body: BuiltinRecordInput, key: string): Promise<BuiltinRecord>;
   /** PUT with the version the edit started from; the box answers 409 `stale_precondition` when the record moved on. */
@@ -321,6 +350,15 @@ export interface OneMindApi {
   backupStatus(): Promise<BackupStatus>;
   /** G9 (owner only; feature-detect with OP.ssh). */
   sshState(): Promise<SshView>;
+  /** C9 (optional: feature-detect with OP.stopList, OP.stopApply, OP.stopResume). Owner only on the hub. */
+  stops?(): Promise<StopView[]>;
+  /** Applies a Stop. The key names this one Stop: a retry with the same key never applies a second one. */
+  applyStop?(body: StopRequest, idempotencyKey: string): Promise<StopView>;
+  /** Releases a Stop. The hub asks the owner for a fresh passkey first (`step_up_required`). */
+  resumeStop?(id: string, idempotencyKey: string): Promise<StopView>;
+  /** C10 (optional: feature-detect with OP.mode and OP.modeSet). */
+  mode?(): Promise<ModeState>;
+  setMode?(mode: ModeChange): Promise<ModeState>;
   /** Files an `ssh.key.add` request; it waits for an owner's approval (never approves itself). */
   requestSshKey(body: { publicKey: string; label?: string; reason?: string; idempotencyKey: string }): Promise<Action>;
   reportSshSession(body: { event: 'opened' | 'closed' | 'refused'; fingerprint: string; host: string; detail?: string }): Promise<{ recorded: boolean }>;
@@ -498,6 +536,8 @@ export class HttpApi implements OneMindApi {
   private readonly base: string;
   private readonly tokens: TokenSource;
   private readonly fetchFn: FetchLike;
+  /** A fetch that hands the body over as it arrives (the plain RN fetch holds it until the end). */
+  private readonly streamFn: FetchLike;
   private readonly timeoutMs: number;
   private offsetMs: number | undefined;
   private renewing: Promise<string | undefined> | undefined;
@@ -511,12 +551,13 @@ export class HttpApi implements OneMindApi {
   /** The phone's passkeys: a change the hub wants confirmed in place (D-028) is confirmed with them. */
   private readonly passkeys: Passkeys | undefined;
 
-  constructor(opts: { token?: string; tokens?: TokenSource; baseUrl: string; fetchFn?: FetchLike; timeoutMs?: number; passkeys?: Passkeys }) {
+  constructor(opts: { token?: string; tokens?: TokenSource; baseUrl: string; fetchFn?: FetchLike; streamFn?: FetchLike; timeoutMs?: number; passkeys?: Passkeys }) {
     this.base = normalizeHubUrl(opts.baseUrl);
     this.passkeys = opts.passkeys;
     const fixed = opts.token;
     this.tokens = opts.tokens ?? { current: () => fixed };
     this.fetchFn = opts.fetchFn ?? ((input, init) => fetch(input, init));
+    this.streamFn = opts.streamFn ?? opts.fetchFn ?? ((input, init) => expoFetch(input, init as never) as unknown as Promise<Response>);
     this.timeoutMs = opts.timeoutMs ?? 10_000;
     this.sdk = new OneMind({
       baseUrl: this.base,
@@ -705,6 +746,68 @@ export class HttpApi implements OneMindApi {
   submitMessagesChat(body: MessagesCommand, key: string) {
     return this.req<MessagesReceipt>('POST', '/v1/messages/chat', body, 'object', { headers: { 'Idempotency-Key': key } });
   }
+  search(query: string) {
+    return this.req<SearchHit[]>('GET', `/v1/search?q=${enc(query)}&limit=20`, undefined, 'array');
+  }
+  legacyBriefing() {
+    return this.req<{ text: string }>('GET', `/v1/legacy/briefing?timezone=${enc(Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC')}`);
+  }
+  async legacySpeak(text: string, signal?: AbortSignal): Promise<Uint8Array> {
+    const bearer = this.tokens.current();
+    const res = await this.fetchFn(`${this.base}/v1/legacy/speak`, {
+      method: 'POST', signal,
+      headers: {
+        Accept: 'audio/wav', 'Content-Type': 'application/json', 'OneMind-API-Version': '1',
+        [PROTOCOL_HEADER]: String(PROTOCOL_VERSION), ...(bearer ? { Authorization: `Bearer ${bearer}` } : {}),
+      },
+      body: JSON.stringify({ text }),
+    }).catch((e: unknown) => { throw new ApiError(0, 'network', e instanceof Error ? e.message : 'Network error'); });
+    if (!res.ok) {
+      let data: unknown;
+      try { data = JSON.parse(await res.text()); } catch { data = undefined; }
+      throw errorFrom(res.status, data, res.headers.get('Retry-After'), res.headers.get('DPoP-Nonce'));
+    }
+    return new Uint8Array(await res.arrayBuffer());
+  }
+  /** The chat stream: one JSON object per line. Errors before the stream opens are ApiErrors like any other call. */
+  async *legacyTurn(body: LegacyTurnBody, key: string, signal?: AbortSignal, retried = false): AsyncIterable<LegacyEvent> {
+    const bearer = this.tokens.current();
+    const res = await this.streamFn(`${this.base}/v1/legacy/turns`, {
+      method: 'POST', signal,
+      headers: {
+        Accept: 'application/x-ndjson', 'Content-Type': 'application/json', 'Idempotency-Key': key,
+        'OneMind-API-Version': '1', [PROTOCOL_HEADER]: String(PROTOCOL_VERSION), ...(bearer ? { Authorization: `Bearer ${bearer}` } : {}),
+      },
+      body: JSON.stringify(body),
+    }).catch((e: unknown) => { throw new ApiError(0, 'network', e instanceof Error ? e.message : 'Network error'); });
+    if (!res.ok) {
+      let data: unknown;
+      try { data = JSON.parse(await res.text()); } catch { data = undefined; }
+      const err = errorFrom(res.status, data, res.headers.get('Retry-After'), res.headers.get('DPoP-Nonce'));
+      if (err.code === 'unauthenticated' && err.reason !== 'step_up_required' && bearer && !retried && this.tokens.refresh && (await this.renew())) {
+        yield* this.legacyTurn(body, key, signal, true);
+        return;
+      }
+      throw err;
+    }
+    let pending = '';
+    if (res.body && typeof res.body.getReader === 'function') {
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      try {
+        for (;;) {
+          const { done, value } = await reader.read();
+          const got = takeLines(pending, decoder.decode(value, { stream: !done }) + (done ? '\n' : ''));
+          pending = got.pending;
+          for (const e of got.events) yield e;
+          if (done) return;
+        }
+      } finally {
+        void reader.cancel().catch(() => undefined);
+      }
+    }
+    for (const e of takeLines('', (await res.text()) + '\n').events) yield e;
+  }
   recorderStatus() {
     return this.req<RecorderStatus>('GET', '/v1/recorder');
   }
@@ -864,6 +967,21 @@ export class HttpApi implements OneMindApi {
   // `approve: false` is spelled out: a request from the phone never approves itself (§12.12).
   sshState() {
     return this.req<SshView>('GET', '/v1/ssh');
+  }
+  stops() {
+    return this.req<StopView[]>('GET', '/v1/stop', undefined, 'array');
+  }
+  applyStop(body: StopRequest, idempotencyKey: string) {
+    return this.req<StopView>('POST', '/v1/stop', body, 'object', { headers: { 'Idempotency-Key': idempotencyKey } });
+  }
+  resumeStop(id: string, idempotencyKey: string) {
+    return this.req<StopView>('DELETE', `/v1/stop/${enc(id)}`, undefined, 'object', { headers: { 'Idempotency-Key': idempotencyKey } });
+  }
+  mode() {
+    return this.req<ModeState>('GET', '/v1/instance/mode');
+  }
+  setMode(mode: ModeChange) {
+    return this.req<ModeState>('PUT', '/v1/instance/mode', { mode });
   }
   requestSshKey(body: { publicKey: string; label?: string; reason?: string; idempotencyKey: string }) {
     return this.req<Action>('POST', '/v1/ssh/keys', { public_key: body.publicKey, label: body.label, reason: body.reason }, 'object', {

@@ -20,6 +20,8 @@ MAX_TOOL_CALLS = 4
 class LegacySettings:
     model: str | None = None
     ollama_url: str = "http://127.0.0.1:11434"
+    # The box's voice for read-aloud (the image sets "espeak-ng"). Unset means the box says it has no voice.
+    speech_engine: str | None = None
 
     def validate(self) -> None:
         url = urlsplit(self.ollama_url)
@@ -27,6 +29,8 @@ class LegacySettings:
         if port == 0 or (url.scheme != "http" or url.hostname not in {"127.0.0.1", "::1", "ollama.app-ollama.svc.cluster.local"}
                 or url.username is not None or url.path not in {"", "/"} or url.query or url.fragment):
             raise ValueError("Legacy needs a local Ollama endpoint")
+        if self.speech_engine and self.speech_engine != "espeak-ng" and not self.speech_engine.startswith("/"):
+            raise ValueError("Legacy speaks with espeak-ng or an absolute path to a speech engine")
         if self.model and (not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,127}", self.model)
                            or "cloud" in self.model.lower()):
             raise ValueError("Legacy needs a local Ollama model tag")

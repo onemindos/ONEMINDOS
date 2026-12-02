@@ -48,6 +48,8 @@ import { ApprovalsScreen } from './src/screens/ApprovalsScreen';
 import { ConnectScreen } from './src/screens/ConnectScreen';
 import { AskScreen } from './src/screens/AskScreen';
 import { NeedsYouBar } from './src/needs/NeedsYou';
+import { ControlsProvider } from './src/control/Controls';
+import { ControlSheets, TopBar } from './src/control/TopBar';
 import { SpacesTab } from './src/screens/SpacesScreen';
 import { InboxScreen } from './src/screens/InboxScreen';
 import { MapScreen } from './src/screens/MapScreen';
@@ -135,9 +137,12 @@ function Tabs() {
     if (actions !== undefined) saveNeedsYou(pendingCount);
   }, [pendingCount, actions]);
   return (
+    <ControlsProvider>
     <Tab.Navigator
       tabBar={(props) => <TabBarWithNeedsYou {...props} />}
       screenOptions={({ route }) => ({
+        // Every tab root carries the top bar: mode chip and the red Stop, one tap away (G1c, G1d).
+        header: () => <TopBar />,
         tabBarActiveTintColor: t.accent,
         tabBarInactiveTintColor: t.muted,
         tabBarLabelStyle: { fontSize: 12 },
@@ -149,14 +154,16 @@ function Tabs() {
         tabBarIcon: ({ color }) => <TabIcon name={route.name} color={color} />,
       })}
     >
-      <Tab.Screen name="Home" component={SpacesTab} options={{ title: 'Spaces', headerShown: false, tabBarButtonTestID: 'tab-spaces' }} />
-      <Tab.Screen name="Map" component={MapScreen} options={{ headerShown: false, tabBarButtonTestID: 'tab-map' }} />
-      <Tab.Screen name="Ask" component={AskScreen} options={{ headerShown: false, tabBarButtonTestID: 'tab-ask' }} />
+      <Tab.Screen name="Home" component={SpacesTab} options={{ title: 'Spaces', tabBarButtonTestID: 'tab-spaces' }} />
+      <Tab.Screen name="Map" component={MapScreen} options={{ tabBarButtonTestID: 'tab-map' }} />
+      <Tab.Screen name="Ask" component={AskScreen} options={{ tabBarButtonTestID: 'tab-ask' }} />
       <Tab.Screen name="Apps" component={AppsScreen} />
       {/* The full review behind the Needs you sheet; not a tab of its own. */}
       <Tab.Screen name="Approvals" component={ApprovalsScreen} options={{ title: 'Needs you', tabBarItemStyle: { display: 'none' } }} />
-      <Tab.Screen name="Me" component={MoreScreen} options={{ headerShown: false, tabBarBadge: moreBadge, tabBarButtonTestID: 'tab-me' }} />
+      <Tab.Screen name="Me" component={MoreScreen} options={{ tabBarBadge: moreBadge, tabBarButtonTestID: 'tab-me' }} />
     </Tab.Navigator>
+    <ControlSheets />
+    </ControlsProvider>
   );
 }
 

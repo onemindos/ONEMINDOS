@@ -20,8 +20,12 @@ type Exchange = {
   sources: string[];
   references: Reference[];
   approvals: string[];
+  carried?: boolean;
   error?: string;
 };
+
+/** The box keeps 5 turns per conversation; the 6th starts a linked one with a recap the box writes. */
+const TURN_CAP = 5;
 
 const SOURCE_NAMES: Record<string, string> = {
   alerts: 'Alerts', approvals: 'Approvals', calendar: 'Calendar', feed: 'Feed',
@@ -72,7 +76,8 @@ export function LegacyChat({ initialPrompt, initialPlaceId }: { initialPrompt?: 
   const [retry, setRetry] = useState<Attempt>();
   const [running, setRunning] = useState(false);
   const active = useRef<AbortController | null>(null);
-  const conversation = useRef<{ id: string; place: string } | undefined>(undefined);
+  // `turns` counts the turns the box holds for this conversation; at the box's cap (5) the next one carries on in a linked conversation.
+  const conversation = useRef<{ id: string; place: string; turns: number } | undefined>(undefined);
   const mayPropose = canDecide === 'yes' && canRequest === 'yes';
 
   useEffect(() => { if (initialPrompt !== undefined) setPrompt(initialPrompt); }, [initialPrompt]);
@@ -101,6 +106,9 @@ export function LegacyChat({ initialPrompt, initialPlaceId }: { initialPrompt?: 
           case 'text':
             update(row => ({ ...row, reply: row.reply + (event.text ?? '') }));
             break;
+          case 'carried':
+            update(row => ({ ...row, carried: true }));
+            break;
           case 'approval': {
             const id = event.action_id;
             if (id) update(row => ({ ...row, approvals: [...new Set([...row.approvals, id])] }));
@@ -108,7 +116,7 @@ export function LegacyChat({ initialPrompt, initialPlaceId }: { initialPrompt?: 
           }
           case 'done':
             if (!event.conversation_id) throw new Error('Legacy could not confirm that this conversation was saved.');
-            conversation.current = { id: event.conversation_id, place: attempt.body.place_id ?? '' };
+            conversation.current = { id: event.conversation_id, place: attempt.body.place_id ?? '', turns: attempt.body.continue_from ? 1 : (conversation.current?.turns ?? 0) + 1 };
             return;
           case 'error':
             throw new Error(event.message || 'Legacy could not finish this reply.');
@@ -137,9 +145,11 @@ export function LegacyChat({ initialPrompt, initialPlaceId }: { initialPrompt?: 
     const body: Turn = {
       prompt: text, intent: intentFor(text, place),
       place_id: place || null, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
-      conversation_id: conversation.current?.place === place ? conversation.current.id : undefined,
       allow_action_request: mayPropose && allowsProposal,
     };
+    const earlier = conversation.current?.place === place ? conversation.current : undefined;
+    if (earlier && earlier.turns >= TURN_CAP) body.continue_from = earlier.id;
+    else if (earlier) body.conversation_id = earlier.id;
     void stream({ key: uuidv4(), body });
   }
 
@@ -148,6 +158,7 @@ export function LegacyChat({ initialPrompt, initialPlaceId }: { initialPrompt?: 
       {rows.map(row => <li key={row.key}>
         <p className="om-legacy-bubble om-legacy-bubble-user"><strong>You</strong><span>{row.prompt}</span></p>
         {row.reply && <p className="om-legacy-bubble"><strong>Legacy</strong><span>{row.reply}</span></p>}
+        {row.carried && <p role="note" className="om-hint">Continued from your earlier conversation. Legacy kept a short recap, and nothing was lost.</p>}
         <SourceList sources={row.sources} references={row.references} />
         {row.approvals.map(id => <Link key={id} to={`/approvals?highlight=${encodeURIComponent(id)}`}>Review approval {id}</Link>)}
         {row.error && <p role="alert" className="om-legacy-error">{row.error}</p>}

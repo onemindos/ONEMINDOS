@@ -22821,6 +22821,22 @@
         "title": "SpacesDocument",
         "type": "object"
       },
+      "Speak": {
+        "additionalProperties": false,
+        "properties": {
+          "text": {
+            "maxLength": 2000,
+            "minLength": 1,
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "text"
+        ],
+        "title": "Speak",
+        "type": "object"
+      },
       "SshKey": {
         "properties": {
           "bits": {
@@ -26663,6 +26679,18 @@
             "default": false,
             "title": "Allow Action Request",
             "type": "boolean"
+          },
+          "continue_from": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Continue From"
           },
           "conversation_id": {
             "anyOf": [
@@ -50810,6 +50838,106 @@
         ]
       }
     },
+    "/v1/legacy/speak": {
+      "post": {
+        "description": "Read an answer aloud with the box's own voice (espeak-ng). The audio is made here and never stored.",
+        "operationId": "legacy.speak",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Speak"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "audio/wav": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "No such resource (not_found)"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request body over its limit (payload_too_large)"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request failed validation (conflict, with the bad fields in message)"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "unavailable: a feature is switched off or the service behind it cannot be used right now (see `reason` and Retry-After)"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "builtin-records:read"
+            ]
+          }
+        ],
+        "summary": "Speak",
+        "tags": [
+          "legacy"
+        ]
+      }
+    },
     "/v1/legacy/turns": {
       "post": {
         "operationId": "legacy.turn",
@@ -50853,6 +50981,17 @@
                         }
                       ],
                       "title": "Action Id"
+                    },
+                    "carried_from": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "title": "Carried From"
                     },
                     "conversation_id": {
                       "anyOf": [
@@ -50945,6 +51084,7 @@
                         "sources",
                         "text",
                         "approval",
+                        "carried",
                         "done",
                         "error"
                       ],
