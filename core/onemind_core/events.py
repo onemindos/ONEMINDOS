@@ -21,6 +21,7 @@ import threading
 import uuid
 from collections.abc import Callable
 from datetime import datetime
+from typing import Literal, get_args
 
 from .audit import AuditLog, canonical_json
 
@@ -28,7 +29,9 @@ log = logging.getLogger("onemind.events")
 
 EVENT_SCHEMA = "onemind.event/v1"  # contract 12.8 (a slash, not a dot)
 SUBJECT_PREFIX = "onemind.event."
-SEVERITIES = ("critical", "warning", "info")  # contract 12.8
+Severity = Literal["info", "notice", "warning", "critical", "emergency"]
+SEVERITIES = get_args(Severity)
+URGENT_SEVERITIES = ("critical", "emergency")
 # Draft-era names callers may still pass (notify's catalogue maps "error" to warning the same way).
 LEGACY_SEVERITIES = {"error": "warning", "debug": "info"}
 MAX_PAYLOAD_BYTES = 16 * 1024

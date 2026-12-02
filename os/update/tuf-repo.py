@@ -66,8 +66,9 @@ EXPIRY = CONF["expiry_days"]
 REFRESH = CONF["refresh_within_days"]
 SER = JSONSerializer(compact=False)
 SPEC = "1.0.31"
-BUNDLE_FIELDS = ("board", "version", "compatible", "min_from_version", "security",
-                 "built_from_snapshot", "sbom", "cve_report")
+DEV_COMPAT = "onemind-x86_64-efi-dev"
+DEV_BUNDLE_FIELDS = ("board", "version", "compatible", "min_from_version", "security", "built_from_snapshot")
+BUNDLE_FIELDS = DEV_BUNDLE_FIELDS + ("sbom", "cve_report")
 
 
 def now():
@@ -536,7 +537,7 @@ def copy_roots(src, dst, root_md):
 
 
 # ------------------------------------------------------------------ build
-def build(repo, root_path, prev, releases, tk, sk, xk, keep=None, allow_dry_run=False):
+def build(repo, root_path, prev, releases, tk, sk, xk, keep=None, allow_dry_run=False, dev_only=False):
     keep = keep or CONF["keep_versions_per_board"]
     os.makedirs(repo, exist_ok=True)
     root_md = Metadata[Root].from_file(root_path)
@@ -552,8 +553,17 @@ def build(repo, root_path, prev, releases, tk, sk, xk, keep=None, allow_dry_run=
         if not (old_t and old_s and old_x):
             raise SystemExit(f"{prev}: incomplete channel metadata (need targets, snapshot and timestamp.json)")
         verify_existing(root_md, old_t, old_s, old_x, os.path.join(prev, "snapshot.json"))
+        for path, target in old_t.signed.targets.items():
+            if path.endswith(".raucb") and dev_only != ((target.custom or {}).get("compatible") == DEV_COMPAT):
+                raise SystemExit("previous metadata contains a bundle from a different trust channel")
     for rel_path in releases:
-        if json.load(open(rel_path)).get("dry_run") is not False and not allow_dry_run:
+        record = json.load(open(rel_path))
+        dev_bundle = record.get("compatible") == DEV_COMPAT
+        dev_channel = record.get("channel") == "dev"
+        if (dev_only != dev_bundle or dev_only != dev_channel or
+                (dev_only and (record.get("board") != "x86_64-efi" or record.get("security") is not False))):
+            raise SystemExit(f"{rel_path}: dev lab releases need the dedicated dev channel")
+        if record.get("dry_run") is not False and not allow_dry_run:
             raise SystemExit(f"{rel_path}: a dry-run (throwaway-key) bundle or no dry_run field; "
                              f"only --allow-dry-run (throwaway TUF keys) may list it")
     t = Targets(version=(old_t.signed.version + 1) if old_t else 1, spec_version=SPEC, expires=expires("targets"),
@@ -568,7 +578,9 @@ def build(repo, root_path, prev, releases, tk, sk, xk, keep=None, allow_dry_run=
         if newer:
             raise SystemExit(f"{board} {ver}: the channel already lists {newer}; versions must increase (anti-rollback)")
         files = rel["files"]
-        paths = {k: prefix + os.path.basename(files[k]) for k in ("bundle", "sbom", "cve_report")}
+        reports = {} if dev_only else {
+            k: prefix + os.path.basename(files[k]) for k in ("sbom", "cve_report")
+        }
         for kind, fname in files.items():
             local = os.path.join(d, fname)
             tpath = prefix + os.path.basename(fname)
@@ -578,7 +590,7 @@ def build(repo, root_path, prev, releases, tk, sk, xk, keep=None, allow_dry_run=
                     "board": board, "version": ver, "compatible": rel["compatible"],
                     "min_from_version": rel.get("min_from_version", CONF["min_from_version"]),
                     "security": bool(rel.get("security", True)), "built_from_snapshot": rel["snapshot"],
-                    "sbom": paths["sbom"], "cve_report": paths["cve_report"]}
+                    **reports}
             else:
                 tf.unrecognized_fields["custom"] = {"board": board, "version": ver, "kind": kind}
             t.targets[tpath] = tf
@@ -642,7 +654,7 @@ class _Quiet(http.server.SimpleHTTPRequestHandler):
         pass
 
 
-def verify(repo, root_path, metadata_only=False, allow_absent=False):
+def verify(repo, root_path, metadata_only=False, allow_absent=False, dev_only=False):
     from tuf.ngclient import Updater
     import urllib.request
     srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(_Quiet, directory=repo))
@@ -663,16 +675,21 @@ def verify(repo, root_path, metadata_only=False, allow_absent=False):
                 problems.append(f"{path}: not resolvable")
                 continue
             if path.endswith(".raucb"):
-                c = info.custom
-                miss = [f for f in BUNDLE_FIELDS if f not in c]
+                c = info.custom or {}
+                fields = DEV_BUNDLE_FIELDS if dev_only else BUNDLE_FIELDS
+                miss = [f for f in fields if f not in c]
                 if miss:
                     problems.append(f"{path}: custom metadata lacks {miss}")
                 b, v = c.get("board"), c.get("version")
+                if (dev_only != (c.get("compatible") == DEV_COMPAT) or
+                        (dev_only and (b != "x86_64-efi" or c.get("security") is not False))):
+                    problems.append(f"{path}: bundle is from a different trust channel")
                 if path != f"{b}/{v}/onemind-{b}-{v}.raucb":
                     problems.append(f"{path}: path does not match board/version {b}/{v}")
-                for ref in ("sbom", "cve_report"):
-                    if c.get(ref) not in targets:
-                        problems.append(f"{path}: {ref} {c.get(ref)} is not a target")
+                if not dev_only:
+                    for ref in ("sbom", "cve_report"):
+                        if c.get(ref) not in targets:
+                            problems.append(f"{path}: {ref} {c.get(ref)} is not a target")
             local = os.path.join(repo, os.path.basename(path))
             if allow_absent and not os.path.exists(local):
                 continue                               # an older build's file, already on the channel
@@ -727,6 +744,7 @@ def main(argv=None):
         b.add_argument(f"--{role}-key", required=True)
     b.add_argument("--keep", type=int)
     b.add_argument("--allow-dry-run", action="store_true", help="accept dry_run releases (throwaway keys only)")
+    b.add_argument("--dev-only", action="store_true", help="only x86_64 lab dev releases")
     f = sub.add_parser("refresh"); f.add_argument("--repo", required=True)
     f.add_argument("--root", help="trusted root.json (default: the repo's copy)")
     f.add_argument("--timestamp-key", required=True); f.add_argument("--snapshot-key"); f.add_argument("--targets-key")
@@ -734,6 +752,7 @@ def main(argv=None):
     v = sub.add_parser("verify"); v.add_argument("--repo", required=True); v.add_argument("--root", required=True)
     v.add_argument("--metadata-only", action="store_true")
     v.add_argument("--allow-absent", action="store_true", help="skip targets whose file is not in --repo")
+    v.add_argument("--dev-only", action="store_true", help="only x86_64 lab dev releases")
     a = ap.parse_args(argv)
     if os.environ.get("GITHUB_ACTIONS") == "true" and a.cmd in ("init-root", "renew-root", "rotate-root") and not os.environ.get("ONEMIND_TUF_EPHEMERAL"):
         raise SystemExit(f"{a.cmd} makes a ROOT of trust: run it offline (scripts/tuf-bootstrap-root.sh), never in CI")
@@ -767,13 +786,13 @@ def main(argv=None):
               f"{md.signed.expires.isoformat()}; a box holding v{md.signed.version - 1} accepts it", file=sys.stderr)
     elif a.cmd == "build":
         res = build(a.repo, a.root, a.prev, a.release, a.targets_key, a.snapshot_key, a.timestamp_key, a.keep,
-                    a.allow_dry_run)
+                    a.allow_dry_run, a.dev_only)
         print(json.dumps(res, indent=1))
     elif a.cmd == "refresh":
         print("re-signed: " + ", ".join(refresh(a.repo, a.timestamp_key, a.snapshot_key, a.targets_key, a.force,
                                                 a.root)))
     elif a.cmd == "verify":
-        checked, problems = verify(a.repo, a.root, a.metadata_only, a.allow_absent)
+        checked, problems = verify(a.repo, a.root, a.metadata_only, a.allow_absent, a.dev_only)
         for p in problems:
             print("FAIL " + p)
         print(f"tuf verify: {len(checked)} target(s) checked, {len(problems)} problem(s)")

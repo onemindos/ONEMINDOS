@@ -4,7 +4,10 @@
 
 package update
 
-import "errors"
+import (
+	"errors"
+	"os"
+)
 
 func freeBytes(string) (uint64, error) { return 0, errors.New("unsupported") }
 
@@ -13,3 +16,5 @@ var ErrBusy = errors.New("another update run is in progress")
 
 // lock is a no-op where flock does not exist (OneMind boxes are Linux).
 func lock(string) (func(), error) { return func() {}, nil }
+
+func devFileOwner(os.FileInfo) bool { return false }

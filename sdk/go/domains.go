@@ -8,8 +8,8 @@ import (
 	"net/url"
 )
 
-// DomainHost is one name an owner asked for under their own domain (<app>.<domain>). State "approved"
-// records a decision only: nothing is served from the name yet.
+// DomainHost is one name an owner asked for under their own domain (<app>.<domain>).
+// Public reports that the approved name is configured for HTTPS on the hub.
 type DomainHost struct {
 	Hostname    string  `json:"hostname"`
 	AppID       string  `json:"app_id"`
@@ -68,8 +68,7 @@ func (s *DomainsService) RequestHost(ctx context.Context, domain, appID string) 
 	return &v, s.c.Do(ctx, http.MethodPost, "/v1/domains/"+url.PathEscape(domain)+"/hosts", map[string]string{"app_id": appID}, &v)
 }
 
-// ApproveHost is operation domains.host_approve. confirm must be the hostname typed in full; approving
-// records a decision only, nothing is served yet.
+// ApproveHost is operation domains.host_approve. confirm must be the hostname typed in full.
 func (s *DomainsService) ApproveHost(ctx context.Context, hostname, confirm string) (*DomainHost, error) {
 	var v DomainHost
 	return &v, s.c.Do(ctx, http.MethodPost, "/v1/domains/hosts/"+url.PathEscape(hostname)+"/approve", map[string]string{"confirm": confirm}, &v)

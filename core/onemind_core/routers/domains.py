@@ -8,17 +8,20 @@ POST   /v1/domains/{domain}/check               ask DNS for the proof record
 POST   /v1/domains/{domain}/hosts               request <app>.<domain>
 POST   /v1/domains/hosts/{hostname}/approve     the owner approves one name (typed in full)
 DELETE /v1/domains/hosts/{hostname}             withdraw a name
-Approving records a decision only: no certificate is issued and nothing is served yet.
+Serving the name also requires an operator-provisioned certificate and public app exposure.
 """
 
 from __future__ import annotations
+
+from urllib.parse import urlsplit
 
 from fastapi import Depends, FastAPI, Response
 from pydantic import BaseModel, ConfigDict, Field
 
 from ..auth import Principal
 from ..context import Gateway
-from ..domains import AcmeAccount, DnsResolver, DomainError, DomainService, DomainSettings
+from ..domain_tls import DomainCertificates
+from ..domains import AcmeAccount, DnsResolver, DomainError, DomainService, DomainSettings, public_hostname
 from ..errors import ApiError, error_responses
 from ..identity.scopes import register_route_scope
 from ..netconf import NetSettings
@@ -49,9 +52,21 @@ def register(app: FastAPI, gw: Gateway) -> None:
     cfg = gw.settings.section(DomainSettings)
     net = gw.settings.section(NetSettings)
     tls_dir = net.tls_dir or gw.settings.audit_path.parent / "tls"
+    certificates = DomainCertificates(cfg.cert_dir, gw.clock) if cfg.enabled and net.tls and cfg.cert_dir else None
+    configured_urls = (gw.settings.public_url, gw.settings.agent_url)
+    aliases = (gw.settings.host, net.https_host, *(urlsplit(url).hostname or "" for url in configured_urls if url))
+    gateway_names = frozenset(name for alias in aliases if (name := public_hostname(alias)) is not None)
+
+    def exposed(app_id: str) -> bool:
+        state = gw.repo.get_app_state(app_id)
+        return bool(state and state.status == "installed" and app.state.appstore.repo.get_exposure(app_id)[0] == "public")
+
     svc = DomainService(gw.db, AcmeAccount(tls_dir), DnsResolver(cfg.resolver, cfg.timeout_s), gw.clock,
-                        lambda: web_apps(gw), cfg.enabled)
+                        lambda: web_apps(gw), cfg.enabled, certificates=certificates, exposed=exposed,
+                        gateway_names=gateway_names)
     app.state.domains = svc
+    if cfg.enabled and cfg.cert_dir:
+        app.state.app_proxy.public_domains = svc
 
     def owner(p: Principal = Depends(gw.principal)) -> Principal:
         if not p.is_owner:

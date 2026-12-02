@@ -63,6 +63,44 @@ func TestVerifyRestoreDetectsBadRestore(t *testing.T) {
 	}
 }
 
+func TestDestinationStatusReportsIndependentHistoryAndFailedChecks(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	first := f.run(ReasonScheduled)
+	f.clock = f.clock.Add(24 * time.Hour)
+	peer, err := f.agent.Run(ctx, RunRequest{Reason: ReasonScheduled, TargetID: "peer"})
+	if err != nil || peer.State != StateSucceeded {
+		t.Fatalf("peer run: %+v %v", peer, err)
+	}
+	f.repo.checkErrs = []error{&ResticError{Op: "check", ExitCode: 1}, &ResticError{Op: "check", ExitCode: 1}}
+	failed, err := f.agent.CheckRepo(ctx, "usb1")
+	if err != nil || failed.Verdict != VerdictFailed {
+		t.Fatalf("check: %+v %v", failed, err)
+	}
+	if err := f.agent.Store.Update(func(s *State) {
+		// Simulate the old success aging out of the rolling run ledger.
+		s.Runs = []Run{peer}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	restarted := f.newAgent(f.cfg)
+	s, err := restarted.Status(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	usb := s.Destinations["usb1"]
+	if usb.Status != StateFailed || usb.LastSuccessAt == nil || !usb.LastSuccessAt.Equal(*first.FinishedAt) {
+		t.Fatalf("USB status: %+v", usb)
+	}
+	remote := s.Destinations["peer"]
+	if remote.Status != StateSucceeded || remote.LastSuccessAt == nil || !remote.LastSuccessAt.Equal(*peer.FinishedAt) {
+		t.Fatalf("peer status: %+v", remote)
+	}
+	if len(s.VerificationHealth) != 1 || s.VerificationHealth[0].ID != failed.ID || s.VerificationHealth[0].Details != nil {
+		t.Fatalf("health: %+v", s.VerificationHealth)
+	}
+}
+
 func TestVerifyRestoreRunsHookChecks(t *testing.T) {
 	f := newFixture(t)
 	f.run(ReasonScheduled)

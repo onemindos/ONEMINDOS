@@ -148,16 +148,32 @@ class HostLink:
         kind = KINDS.get(action_type)
         if kind is None:
             return "unavailable", f"{action_type} is not a host action"
+        st, problem = self._operation_status(self.client)
+        return problem if problem is not None else self._operation_problem(st, kind)
+
+    def read_problems(self, *action_types: str) -> dict[str, tuple[str, str] | None]:
+        """Read several capabilities from a single bounded host status request."""
+        st, problem = self._operation_status(self._probe)
+        return {
+            action_type: problem if problem is not None else self._operation_problem(st, KINDS[action_type])
+            for action_type in action_types
+        }
+
+    def _operation_status(self, client: StorageClient) -> tuple[dict, tuple[str, str] | None]:
         if not self.present():
-            return UNREACHABLE, NO_HOST
+            return {}, (UNREACHABLE, NO_HOST)
         try:
-            status, st = self.client.call("GET", "/v1/status")
+            status, st = client.call("GET", "/v1/status")
         except (StorageUnavailable, StorageTimeout) as exc:
-            return UNREACHABLE, f"{NO_HOST} ({exc})"
+            return {}, (UNREACHABLE, f"{NO_HOST} ({exc})")
         if status != 200 or not isinstance(st, dict):
-            return "host_error", f"The host service answered {status} to its status request."
+            return {}, ("host_error", f"The host service answered {status} to its status request.")
         if st.get("journal") is False:
-            return "no_journal", "The host service cannot write its journal (is /data mounted?), so it will not act."
+            return {}, ("no_journal", "The host service cannot write its journal (is /data mounted?), so it will not act.")
+        return st, None
+
+    @staticmethod
+    def _operation_problem(st: dict, kind: str) -> tuple[str, str] | None:
         for op in st.get("operations") or []:
             if isinstance(op, dict) and op.get("kind") == kind:
                 if op.get("available") is True:

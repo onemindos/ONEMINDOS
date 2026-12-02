@@ -273,11 +273,7 @@ jobs:
           sdk/tools/ci/install-tools.sh "$RUNNER_TEMP/bin" trivy crane cosign k3d kubectl kustomize kubeconform
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
           # ClamAV from the Ubuntu archive (apt-verified); signatures are updated in this job (§9.4 check 5).
-          sudo apt-get update -qq
-          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq clamav clamav-freshclam
-          sudo systemctl stop clamav-freshclam || true
-          for i in 1 2 3; do sudo freshclam --stdout && break; sleep $((i * 20)); done
-          clamscan --version
+          bash sdk/tools/ci/install-clamav-ubuntu.sh
 
       - name: Throwaway k3s cluster (k3d)
         env:
@@ -372,11 +368,7 @@ jobs:
           sdk/tools/ci/install-tools.sh "$RUNNER_TEMP/bin" trivy crane cosign k3d kubectl kustomize kubeconform
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
           # ClamAV from the Ubuntu archive (apt-verified); signatures are updated in this job (§9.4 check 5).
-          sudo apt-get update -qq
-          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq clamav clamav-freshclam
-          sudo systemctl stop clamav-freshclam || true
-          for i in 1 2 3; do sudo freshclam --stdout && break; sleep $((i * 20)); done
-          clamscan --version
+          bash sdk/tools/ci/install-clamav-ubuntu.sh
 
       - name: Throwaway k3s cluster (k3d)
         env:

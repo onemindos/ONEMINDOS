@@ -239,7 +239,7 @@ export class OneMind {
     },
   };
 
-  /** Bring your own domain (NET-DOM-01, owner only). A domain is proved with a TXT record; approving a name records a decision only. */
+  /** Bring your own domain (NET-DOM-01, owner only). A domain is proved with a TXT record. Public host status reports HTTPS configuration on the hub. */
   readonly domains = {
     list: () => this.call<DomainsSummary>({ method: "GET", path: "/v1/domains" }),
     add: (domain: string) => this.call<DomainView>({ method: "POST", path: "/v1/domains", body: { domain } }),

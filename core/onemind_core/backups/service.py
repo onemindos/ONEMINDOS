@@ -156,6 +156,7 @@ class BackupService:
         self._pending_keys: dict[str, tuple[str, datetime]] = {}
         self._stop = threading.Event()
         self._last_slot: datetime | None = None
+        self._reported_verifications: set[str] = set()
         acts = gw.actions
         acts.register_type("backup.run", FeatureAction("write", self._act_run, frozenset({"person", "agent"})))
         acts.register_type("backup.verify", FeatureAction("write", self._act_verify, frozenset({"person", "agent"})))
@@ -176,9 +177,9 @@ class BackupService:
             raise Unavailable("backups are not switched on (ONEMIND_BACKUPS_ENABLED=1)", "backups_disabled")
         return self.agent
 
-    def _job(self, kind: str, params: dict, action_id: str | None = None) -> object:
+    def _job(self, kind: str, params: dict, action_id: str | None = None, *, timeout: float | None = None) -> object:
         try:
-            return self._agent().job(kind, params, action_id=action_id)
+            return self._agent().job(kind, params, action_id=action_id, timeout=timeout)
         except AgentError as e:
             if e.reason == "agent_unreachable":
                 raise Unavailable(str(e), "target_unreachable") from None
@@ -198,7 +199,7 @@ class BackupService:
             if r.state == "running":
                 self.repo.update_restore(r.id, state="outcome_unknown", finished_at=utc(now),
                                          error="the gateway restarted during the restore; check the app and its data")
-        if self.enabled and self.s.schedule:
+        if self.enabled:
             threading.Thread(target=self._schedule_loop, name="onemind-backup-schedule", daemon=True).start()
 
     def shutdown(self) -> None:
@@ -246,9 +247,35 @@ class BackupService:
     def _schedule_loop(self) -> None:
         while not self._stop.wait(30):
             try:
-                self.schedule_tick()
+                if self.s.schedule:
+                    self.schedule_tick()
             except Exception:
                 log.exception("backup schedule tick failed")
+            try:
+                self.maintenance_tick()
+            except (AgentError, Unavailable):
+                continue  # keep polling when the backup agent is reachable again
+            except Exception:
+                log.exception("could not report backup verification")
+
+    def maintenance_tick(self) -> None:
+        """Deliver the agent's persisted verification results independently of dashboard reads."""
+        status = self._agent_status(timeout=5).get("status") or {}
+        records = status.get("verification_health") or []
+        labels = {d.id: d.label for d in self.repo.destinations()}
+        for v in records:
+            if v["id"] in self._reported_verifications:
+                continue
+            target, kind, unit = v["target_id"], v["kind"], v["unit"]
+            passed = v["verdict"] == "passed"
+            self.gw.events.publish_event(
+                "backup", "maintenance_passed" if passed else "maintenance_failed",
+                {"target_id": target, "target": labels.get(target, target), "kind": kind, "unit": unit,
+                 "operation": "Repository check" if kind == "check" else f"Test restore of {unit}"},
+                severity="info" if passed else "critical", require_subscribers=True,
+            )
+            self._reported_verifications.add(v["id"])
+        self._reported_verifications.intersection_update(v["id"] for v in records)
 
     # ---- runs -------------------------------------------------------------------------------
     def _app_volumes(self, app: AppEntry, spec: BackupSpec) -> tuple[dict | None, str | None]:
@@ -466,12 +493,12 @@ class BackupService:
                            for h in r.hooks or [])
         return False
 
-    def _agent_status(self) -> dict:
-        return self._job("backup.status", {}) or {}
+    def _agent_status(self, *, timeout: float | None = None) -> dict:
+        return self._job("backup.status", {}, timeout=timeout) or {}
 
     def status(self) -> dict:
         now = self.gw.clock()
-        dests = [destination_json(d) for d in self.repo.destinations()]
+        dests = [dict(destination_json(d), status="unavailable", last_success_at=None) for d in self.repo.destinations()]
         kit = self.kit_state()
         out = {"health": "not_configured", "reason": None, "last_success_at": None, "last_verified_restore_at": None,
                "next_run_at": iso(self.next_run_at(now)), "copies": len(dests),
@@ -492,6 +519,10 @@ class BackupService:
             return out
         out["agent"] = "ok"
         s = st.get("status") or {}
+        reports = s.get("destinations") or {}
+        for dest in dests:
+            if report := reports.get(dest["id"]):
+                dest.update(status=report["status"], last_success_at=report["last_success_at"])
         units = s.get("units") or {}
         apps = {}
         for name, b in units.items():

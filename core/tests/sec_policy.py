@@ -806,6 +806,8 @@ POLICY |= {
     ("DELETE", "/v1/files/uploads/{upload_id}"): Row(grid(404, 404, 404, 404, 404), w.p_missing("/v1/files/uploads/{upload}", headers=w.TUS), f"{_FILES}: your own upload"),
     # ---- WOPI host (#675): minting still needs a signed-in owner session, so none of these callers can
     # mint a file token. WOPI operations use that file token (access_token) and return 401 without it.
+    ("GET", "/v1/files/wopi/editor"): Row(grid(200, 403, 403, 403, 403), w.p_static("/v1/files/wopi/editor"),
+                                            f"{_WOPI}: the owner discovers the configured editor"),
     ("POST", "/v1/files/wopi/tokens"): Row(grid(403, 403, 403, 403, 403), w.p_missing(
         "/v1/files/wopi/tokens", json={"root": "shared", "path": "/probe.docx"}), f"{_WOPI}: the owner's own signed-in editor only"),
     ("GET", "/v1/files/wopi/files/{file_id}"): Row(cells(401), w.p_static(_WOPI_FILE), f"{_WOPI}: CheckFileInfo takes the file token"),
@@ -1014,6 +1016,8 @@ POLICY |= {
 # The owner passes authorization and gets 404 for these deliberately missing targets.
 # Other people and service identities are refused before target lookup.
 POLICY |= {
+    ("GET", "/v1/family/editor"): Row(OWNER_ONLY, w.p_static("/v1/family/editor"),
+                                         "FAM-01: the family editor contains owner-only policy"),
     ("GET", "/v1/family/profiles/{user_id}"): Row(
         OWNER_ONLY_404, w.p_static("/v1/family/profiles/missing"), "FAM-01: private profiles are owner only"),
     ("PUT", "/v1/family/profiles/{user_id}"): Row(

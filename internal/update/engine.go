@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/onemindos/onemindos/internal/backup"
 	"github.com/onemindos/onemindos/internal/heartbeat"
 )
 
@@ -91,6 +92,8 @@ func New(c *Config, log *slog.Logger) *Engine {
 	if c.ResticConfigured() {
 		e.Snapshotter = Restic{Binary: c.ResticBinary, Repository: c.ResticRepository, PasswordFile: c.ResticPasswordFile,
 			Paths: []string{"/data"}, Excludes: snapshotExcludes(c)}
+	} else {
+		e.Snapshotter = managedRestic{ConfigPath: backup.ConfigPath(), Excludes: snapshotExcludes(c)}
 	}
 	return e
 }
@@ -120,6 +123,23 @@ type Result struct {
 
 // Run performs one update cycle. noReboot applies to ModeApply only.
 func (e *Engine) Run(ctx context.Context, mode Mode, noReboot bool) (*Result, error) {
+	return e.run(ctx, mode, noReboot, "")
+}
+
+// RunTarget explicitly applies only the exact version named in an approved job.
+func (e *Engine) RunTarget(ctx context.Context, version string) (*Result, error) {
+	if !jobVersionRE.MatchString(version) {
+		return nil, errors.New("invalid approved update version")
+	}
+	return e.run(ctx, ModeApply, false, version)
+}
+
+func (e *Engine) run(ctx context.Context, mode Mode, noReboot bool, version string) (*Result, error) {
+	if e.Cfg.Channel == ChannelDev {
+		if err := devUpdateAllowed(); err != nil {
+			return nil, err
+		}
+	}
 	unlock, err := lock(e.Cfg.StateDir)
 	if err != nil {
 		return nil, err
@@ -151,6 +171,17 @@ func (e *Engine) Run(ctx context.Context, mode Mode, noReboot bool) (*Result, er
 		return res, e.fail(st, "", "bad-releases: "+err.Error())
 	}
 	e.reconcile(st, box, bad, prev)
+	if version != "" {
+		if box.MarkerPresent && box.MarkerVersion != version {
+			return res, errors.Join(errors.New("another OS update is waiting for its boot verdict"), st.Save(e.Cfg))
+		}
+		if box.Version == version && !box.MarkerPresent {
+			return res, st.Save(e.Cfg)
+		}
+		if box.TrialPending() {
+			return res, errors.Join(errors.New("the health gate is still deciding the approved update"), st.Save(e.Cfg))
+		}
+	}
 
 	// Installed but not yet rebooted: finish that before anything else.
 	if st.State == heartbeat.UpdatePendingReboot && mode != ModeCheck {
@@ -175,8 +206,11 @@ func (e *Engine) Run(ctx context.Context, mode Mode, noReboot bool) (*Result, er
 		}
 		return res, errors.Join(err, st.Save(e.Cfg))
 	}
-	cand, skips := Select(e.Cfg, idx, box, bad)
+	cand, skips := selectTarget(e.Cfg, idx, box, bad, version)
 	res.Candidate, res.Skips = cand, skips
+	if version != "" && cand == nil {
+		return res, e.fail(st, box.Version, "approved OS version "+version+" is unavailable or ineligible")
+	}
 	for _, s := range skips {
 		e.Log.Debug("target skipped", "path", s.Path, "why", s.Why)
 	}
@@ -296,23 +330,17 @@ func (e *Engine) install(ctx context.Context, st *Status, src source, idx *Index
 	}
 
 	// Pre-update snapshot of /data (B4.2, D-B7.5).
-	switch {
-	case e.Snapshotter != nil:
-		id, err := e.Snapshotter.Snapshot(ctx, from, to)
-		if err != nil {
-			if e.Cfg.RequireSnapshot {
-				return e.fail(st, from, "pre-update snapshot: "+err.Error())
-			}
-			st.Snapshot = "none"
-			st.Warnings = append(st.Warnings, "pre-update snapshot failed, installing anyway (require_snapshot=false): "+err.Error())
-		} else {
-			st.Snapshot = id
-		}
-	case e.Cfg.RequireSnapshot:
-		return e.fail(st, from, "no pre-update snapshot: restic is not configured and require_snapshot=true")
-	default:
+	id, snapshotErr := "", errNoBackupDestination
+	if e.Snapshotter != nil {
+		id, snapshotErr = e.Snapshotter.Snapshot(ctx, from, to)
+	}
+	if errors.Is(snapshotErr, errNoBackupDestination) && !e.Cfg.RequireSnapshot {
 		st.Snapshot = "none"
-		st.Warnings = append(st.Warnings, "no pre-update snapshot: restic is not configured")
+		st.Warnings = append(st.Warnings, noBackupDestinationWarning)
+	} else if snapshotErr != nil {
+		return e.fail(st, from, "pre-update snapshot: "+snapshotErr.Error())
+	} else {
+		st.Snapshot = id
 	}
 	for _, w := range st.Warnings {
 		e.Log.Warn(w)

@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """apps-rescan.yml: plan -> one matrix job per app -> publish. Checks the shape and runs the publish job's
 "Collect" step against fixture artifacts (allow-list, regular-file check, newly-blocked, tool errors).
-No network and no git; the step runs in a temporary directory."""
+All artifacts and repository refs are local fixtures."""
 from __future__ import annotations
 
 import io
@@ -9,6 +9,7 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 import tarfile
 import tempfile
 import unittest
@@ -41,7 +42,7 @@ class ShapeTests(unittest.TestCase):
 
 
 class CollectTests(unittest.TestCase):
-    def collect(self, apps: dict[str, dict], blocked_after: dict[str, str] | None = None):
+    def collect(self, apps: dict[str, dict], *, moved_app: str | None = None):
         """apps: id -> {status, files:{path: bytes|None}, tier_before}. Returns (outputs, exit code, stderr, root)."""
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
@@ -72,7 +73,20 @@ class CollectTests(unittest.TestCase):
                             tar.addfile(info, io.BytesIO(data))
         out = root / "gh-output"
         env = dict(os.environ, RUNNER_TEMP=str(root / "tmp"), GITHUB_OUTPUT=str(out),
-                   PLANNED=json.dumps(list(apps)))
+                   PLANNED=json.dumps(list(apps)), PATH=str(Path(sys.executable).parent) + os.pathsep + os.environ["PATH"])
+        if moved_app:
+            def git(*args):
+                return subprocess.check_output(["git", *args], cwd=root, text=True, stderr=subprocess.DEVNULL).strip()
+
+            git("init", "-q")
+            git("config", "user.email", "rescan-test@localhost")
+            git("config", "user.name", "Rescan Test")
+            git("add", "apps")
+            git("commit", "-qm", "planned release")
+            env["SCAN_REV"] = git("rev-parse", "HEAD")
+            (root / "apps" / moved_app / "README.md").write_text("newer release content\n")
+            git("add", "apps")
+            git("commit", "-qm", "new release content")
         proc = subprocess.run(["bash", "-c", COLLECT], cwd=root, env=env, text=True, capture_output=True)
         outputs = dict(ln.split("=", 1) for ln in out.read_text().splitlines()) if out.exists() else {}
         return outputs, proc.returncode, proc.stderr, root
@@ -111,13 +125,25 @@ class CollectTests(unittest.TestCase):
         self.assertFalse((root / "apps/aaa/scan.json").exists())
 
     def test_tool_errors_and_missing_results_are_reported(self):
-        out, rc, _, _ = self.collect({
-            "aaa": {"status": 2, "tier_before": "verified"},
+        out, rc, _, root = self.collect({
+            "aaa": {"status": 2, "tier_before": "verified", "files": self.files_for("aaa", "blocked")},
             "bbb": {"status": None, "tier_before": "verified"},
             "ccc": {"status": 0, "tier_before": "verified"},
         })
         self.assertEqual(rc, 0)
         self.assertEqual(out["errors"].split(), ["aaa", "bbb"])
+        self.assertFalse((root / "apps/aaa/scan.json").exists())
+
+    def test_does_not_replace_newer_release_content(self):
+        out, rc, err, root = self.collect({
+            "aaa": {"status": 1, "tier_before": "verified", "files": self.files_for("aaa", "blocked")},
+            "bbb": {"status": 0, "tier_before": "verified", "files": self.files_for("bbb", "verified")},
+        }, moved_app="aaa")
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(out["errors"], "aaa")
+        self.assertEqual(out["newly_blocked"], "")
+        self.assertEqual((root / "apps/aaa/README.md").read_text(), "newer release content\n")
+        self.assertTrue((root / "apps/bbb/scan.json").exists())
 
     def test_files_outside_the_apps_own_allow_list_are_refused(self):
         for bad in ("apps/bbb/scan.json", "apps/aaa/manifests/x.yaml", "core/app.py", "apps/aaa/scan.json.sh"):
@@ -133,6 +159,40 @@ class CollectTests(unittest.TestCase):
                                               "files": {"apps/aaa/scan.json": None}}})
         self.assertNotEqual(rc, 0)
         self.assertIn("not a regular file", err)
+
+
+class PublishTests(unittest.TestCase):
+    def test_can_refresh_existing_bot_branch_with_normal_push(self):
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+
+            def git(*args):
+                return subprocess.check_output(["git", *args], cwd=root, text=True, stderr=subprocess.DEVNULL).strip()
+
+            remote = root / "remote.git"
+            git("init", "-q", "--bare", str(remote))
+            git("init", "-q", "-b", "release/next")
+            git("config", "user.email", "rescan-test@localhost")
+            git("config", "user.name", "Rescan Test")
+            git("remote", "add", "origin", str(remote))
+            data = root / "scan.json"
+            data.write_text("base")
+            git("add", "scan.json")
+            git("commit", "-qm", "planned release")
+            git("switch", "-qc", "bot/apps-rescan")
+            data.write_text("previous refresh")
+            git("commit", "-qam", "previous refresh")
+            old = git("rev-parse", "HEAD")
+            git("push", "-q", "origin", "bot/apps-rescan")
+            git("switch", "-q", "release/next")
+            data.write_text("current refresh")
+            git("commit", "-qam", "current refresh")
+            prepare = ROOT / "sdk/tools/ci/prepare-rescan-branch.sh"
+            subprocess.run(["bash", str(prepare), "bot/apps-rescan"], cwd=root, check=True, capture_output=True)
+            git("push", "-q", "origin", "HEAD:refs/heads/bot/apps-rescan")
+            git("merge-base", "--is-ancestor", old, "HEAD")
+            self.assertEqual(git("show", "HEAD:scan.json"), "current refresh")
+            self.assertIn("Signed-off-by: Rescan Test", git("log", "-1", "--format=%B"))
 
 
 if __name__ == "__main__":

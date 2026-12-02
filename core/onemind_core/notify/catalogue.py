@@ -10,8 +10,7 @@ NATS, or an action-ledger audit line mapped by `from_audit`) is looked up here b
 - `notify`:  a one-off inbox item (and may also resolve alerts);
 - `inbox`:   a one-off inbox item that is never pushed to a channel (in-app only).
 
-Types not listed are ignored. Severity is the contract's three levels: info, warning, critical
-(docs/architecture/NOTIFICATIONS.md §3 "error" maps to warning; DECISIONS-NEEDED §5 N-3).
+Types not listed are ignored. The gateway orders its five alert levels from info to emergency.
 Topics are the fixed tree of contract §12.14.
 """
 
@@ -21,8 +20,10 @@ import string
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
-SEVERITIES = ("info", "warning", "critical")
-RANK = {s: i for i, s in enumerate(SEVERITIES)}
+if __package__:  # Runtime imports only. `make lint` also runs this file with the standard library alone.
+    from ..events import SEVERITIES
+
+    RANK = {s: i for i, s in enumerate(SEVERITIES)}
 TOPICS = ("approvals", "backups", "updates", "nodes", "apps", "storage", "security", "automation")
 
 # Audiences: who receives it (resolved to people by role; contract §12.14 / N-R9).
@@ -138,6 +139,26 @@ _SPECS = [
          "{temp_c} °C (limit {limit_c} °C).", dedupe="node:{node_id}:temperature",
          link="/nodes/{node_id}", notify_resolve=True, learn_more=_NODE_HELP),
     Spec("temperature.ok", "resolve", "nodes", resolves=("node:{node_id}:temperature",)),
+    Spec("hardware.corrected", "open", "nodes", "warning", "Corrected memory errors on {hostname}",
+         "The memory controller has recorded {count} corrected errors since reset.", dedupe="node:{node_id}:edac:corrected",
+         link="/nodes/{node_id}", learn_more=f"{_DOCS}/learning/box-care.md"),
+    Spec("hardware.corrected_clear", "resolve", "nodes", resolves=("node:{node_id}:edac:corrected",)),
+    Spec("hardware.uncorrected", "open", "nodes", "critical", "Uncorrected memory errors on {hostname}",
+         "The memory controller has recorded {count} uncorrected errors since reset.", dedupe="node:{node_id}:edac:uncorrected",
+         link="/nodes/{node_id}", learn_more=f"{_DOCS}/learning/box-care.md"),
+    Spec("hardware.uncorrected_clear", "resolve", "nodes", resolves=("node:{node_id}:edac:uncorrected",)),
+    Spec("hardware.pcie_errors", "open", "nodes", "warning", "PCIe errors on {hostname}",
+         "rasdaemon counted {count} PCIe errors in the last day, among its newest 4096 PCIe records.",
+         dedupe="node:{node_id}:ras:pcie_errors", link="/nodes/{node_id}", learn_more=f"{_DOCS}/learning/box-care.md"),
+    Spec("hardware.pcie_errors_clear", "resolve", "nodes", resolves=("node:{node_id}:ras:pcie_errors",)),
+    Spec("hardware.machine_checks", "open", "nodes", "warning", "CPU machine checks on {hostname}",
+         "rasdaemon counted {count} machine checks in the last day, among its newest 4096 machine-check records.",
+         dedupe="node:{node_id}:ras:machine_checks", link="/nodes/{node_id}", learn_more=f"{_DOCS}/learning/box-care.md"),
+    Spec("hardware.machine_checks_clear", "resolve", "nodes", resolves=("node:{node_id}:ras:machine_checks",)),
+    Spec("power.on_battery", "open", "nodes", "warning", "{hostname} is running on battery",
+         "Check the power supply.", dedupe="node:{node_id}:on_battery", link="/nodes/{node_id}",
+         notify_resolve=True, learn_more=f"{_DOCS}/HARDWARE.md"),
+    Spec("power.on_mains", "resolve", "nodes", resolves=("node:{node_id}:on_battery",)),
     Spec("cpu.high", "open", "nodes", "warning", "{hostname} is overloaded",
          "CPU at {cpu_pct}% for {minutes} minutes.", dedupe="node:{node_id}:cpu", link="/nodes/{node_id}", learn_more=_NODE_HELP),
     Spec("cpu.ok", "resolve", "nodes", resolves=("node:{node_id}:cpu",)),
@@ -200,7 +221,7 @@ _SPECS = [
          learn_more="https://github.com/onemindos/ONEMINDOS/blob/release/next/sdk/contracts/connectors.md#the-intake-post-v1bridgesidevents-610"),
     Spec("bridge.resumed", "resolve", "apps", resolves=("bridge:{app_id}:paused",)),
     # ---- OS updates ----------------------------------------------------------------------
-    Spec("update.available", "open", "updates", "info", "Update {version} available for {hostname}",
+    Spec("update.available", "open", "updates", "notice", "Update {version} available for {hostname}",
          "", dedupe="os:{node_id}:available", link="/updates",
          fix=_fix("os.update.apply", "node_id", "version"), learn_more=f"{_DOCS}/leap/core/UPDATES.md"),
     Spec("update.applied", "notify", "updates", "info", "{hostname} updated to {version}", "",
@@ -218,6 +239,10 @@ _SPECS = [
          aliases=("backup.verify.failed",)),
     Spec("backup.verified", "notify", "backups", "info", "Test restore of {unit} passed", "",
          link="/backups", resolves=("verify:{unit}",), aliases=("backup.verify.succeeded",)),
+    Spec("backup.maintenance_failed", "open", "backups", "critical", "{operation} failed for {target}",
+         "Open Backups and review the verification result.", dedupe="backup:verify:{target_id}:{kind}:{unit}",
+         link="/backups", learn_more=f"{_DOCS}/leap/core/BACKUPS.md", auto_resolve=False),
+    Spec("backup.maintenance_passed", "resolve", "backups", resolves=("backup:verify:{target_id}:{kind}:{unit}",)),
     # ---- browser downloads (#693; files/downloads.py) ---------------------------------------
     # A held file is an owner's alert; it clears when the file is released to Files (by a clean
     # rescan or an owner's approval of the fix) or discarded. Nothing in quarantine is ever opened.

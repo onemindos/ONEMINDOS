@@ -5,7 +5,9 @@
 systemd systemd-sysv systemd-resolved udev dbus login passwd
 # Clock: recommends are off (configure-apt), so the NTP client and the zone database are listed by name. node-check.sh reads
 # NTPSynchronized; snapper and the update gate need a correct clock (Step 2, PR 1).
-systemd-timesyncd tzdata
+chrony tzdata
+# Loopback DNS resolver and owner-invoked SMTP client. The gateway keeps credentials in its encrypted store.
+unbound dns-root-data msmtp
 # Compressed RAM swap (zram) so one big app cannot push the control plane into the OOM killer
 systemd-zram-generator
 kmod iproute2 iptables nftables procps util-linux mount e2fsprogs dosfstools
@@ -63,6 +65,8 @@ man-db
 # on /data), udisks2 (USB drives: detect only, never auto-mounted, os/rootfs/layers/base/usr/lib/udev). fstrim.timer
 # comes with util-linux; polkitd is not installed, so only root (the host helper) may mount or flash. Proof: first-boot check F24.
 fwupd lm-sensors rasdaemon udisks2
+# B5: local Linux metrics. The image masks the package's public listener.
+prometheus-node-exporter
 # Printing (Step 3): CUPS with driverless (IPP Everywhere) printing. No cups-browsed: it would add queues by itself,
 # and adding a printer is an owner action. ipp-usb lets a USB printer speak IPP; avahi (above) announces it. "cups" brings
 # the web admin (the CGI programs) and cups-ppdc (the generic PPDs); the rest are named so a dependency change shows.

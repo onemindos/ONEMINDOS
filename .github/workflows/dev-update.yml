@@ -1,0 +1,105 @@
+# SPDX-License-Identifier: Apache-2.0
+name: OS dev update channel
+on:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+concurrency:
+  group: os-channel-dev
+  cancel-in-progress: false
+jobs:
+  publish:
+    if: github.repository == 'onemindos/ONEMINDOS' && github.ref == 'refs/heads/main' && vars.ONEMIND_DEV_PUBLISH == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    environment: os-dev-signing
+    permissions:
+      contents: write
+    env:
+      CHANNEL_TAG: os-channel-dev
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Free disk
+        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+      - name: Build x86 lab root filesystem
+        run: make tools rootfs BOARD=x86_64-efi TOOLS=onemind-tools:dev-channel
+      - name: Prepare the dev system with public trust
+        env:
+          DEV_CA: ${{ vars.ONEMIND_DEV_RAUC_CA_PEM }}
+          DEV_ROOT: ${{ vars.ONEMIND_DEV_TUF_ROOT }}
+        run: |
+          set -eu
+          : "${DEV_CA:?}" "${DEV_ROOT:?}"
+          trust=$(mktemp -d "$RUNNER_TEMP/dev-trust.XXXXXX")
+          printf '%s\n' "$DEV_CA" > "$trust/keyring.pem"
+          printf '%s\n' "$DEV_ROOT" > "$trust/root.json"
+          printf 'DEV_TRUST_DIR=%s\n' "$trust" >> "$GITHUB_ENV"
+          mkdir -p out/dev-stage out/dev
+          docker run --rm --platform linux/amd64 -v "$PWD":/src:ro -v "$PWD/out":/out -v "$trust":/devtrust:ro \
+            -e VERSION="0.1.${GITHUB_RUN_NUMBER}-dev" -e ROOTFS=/out/rootfs-debian-x86_64-efi.tar -e DEV_TRUST=/devtrust \
+            onemind-tools:dev-channel sh /src/os/update/build-dev-release.sh prepare /out/dev-stage
+      - name: Sign the prepared dev system
+        env:
+          DEV_CERT: ${{ secrets.ONEMIND_DEV_RAUC_SIGNER_PEM }}
+          DEV_KEY: ${{ secrets.ONEMIND_DEV_RAUC_SIGNER_KEY }}
+        run: |
+          set -eu
+          : "${DEV_CERT:?}" "${DEV_KEY:?}"
+          umask 077
+          keys=$(mktemp -d "$RUNNER_TEMP/dev-rauc.XXXXXX")
+          trap 'rm -rf "$keys"' EXIT
+          printf '%s\n' "$DEV_CERT" > "$keys/signer.pem"
+          printf '%s\n' "$DEV_KEY" > "$keys/signer.key"
+          unset DEV_CERT DEV_KEY
+          snapshot=$(sed -n 's/^SNAPSHOT=//p' os/rootfs/debian.args)
+          docker run --rm --network=none --platform linux/amd64 -v "$PWD":/src:ro -v "$PWD/out/dev-stage":/stage:ro \
+            -v "$PWD/out/dev":/out -v "$DEV_TRUST_DIR":/devtrust:ro -v "$keys":/signer:ro \
+            -e VERSION="0.1.${GITHUB_RUN_NUMBER}-dev" -e SNAPSHOT="$snapshot" -e DEV_TRUST=/devtrust -e SIGNER=/signer \
+            onemind-tools:dev-channel sh /src/os/update/build-dev-release.sh sign /stage /out
+      - name: Read prior dev metadata
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p out/dev-prev
+          if gh release view "$CHANNEL_TAG" >/dev/null; then
+            gh release download "$CHANNEL_TAG" -D out/dev-prev -p '*root.json' -p 'targets.json' -p 'snapshot.json' -p 'timestamp.json'
+          else
+            touch out/dev-prev/initial
+          fi
+      - name: Install the pinned TUF publisher
+        run: |
+          python3 -m venv "$RUNNER_TEMP/tuf"
+          "$RUNNER_TEMP/tuf/bin/pip" install -q --require-hashes --only-binary :all: -r os/update/requirements-tuf.txt
+      - name: Assemble and verify dev TUF metadata
+        env:
+          DEV_TK: ${{ secrets.ONEMIND_DEV_TUF_TARGETS_KEY }}
+          DEV_SK: ${{ secrets.ONEMIND_DEV_TUF_SNAPSHOT_KEY }}
+          DEV_XK: ${{ secrets.ONEMIND_DEV_TUF_TIMESTAMP_KEY }}
+        run: |
+          set -eu
+          : "${DEV_TK:?}" "${DEV_SK:?}" "${DEV_XK:?}"
+          umask 077
+          root="$DEV_TRUST_DIR/root.json"
+          py="$RUNNER_TEMP/tuf/bin/python"
+          "$py" -I os/update/tuf-repo.py build --dev-only --repo out/dev-channel --root "$root" \
+            --prev out/dev-prev --release out/dev/release-x86_64-efi.json \
+            --targets-key env:DEV_TK --snapshot-key env:DEV_SK --timestamp-key env:DEV_XK
+          unset DEV_TK DEV_SK DEV_XK
+          "$py" -I os/update/tuf-repo.py verify --dev-only --repo out/dev-channel --root "$root" --allow-absent
+      - name: Publish dev assets and advance the timestamp last
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          if [ -f out/dev-prev/initial ]; then
+            # This must create a new tag. Refuse to reset a channel after a failed metadata lookup.
+            gh release create "$CHANNEL_TAG" --target "$GITHUB_SHA" --prerelease --latest=false \
+              --title 'OneMind OS DEV lab channel' --notes 'Lab-only signed x86 updates. Production boxes cannot use these bundles.'
+          fi
+          gh release upload "$CHANNEL_TAG" out/dev/*.raucb out/dev/*.packages.txt out/dev/*.keyring.pem
+          gh release upload "$CHANNEL_TAG" --clobber out/dev-channel/*root.json out/dev-channel/targets.json
+          gh release upload "$CHANNEL_TAG" --clobber out/dev-channel/snapshot.json
+          gh release upload "$CHANNEL_TAG" --clobber out/dev-channel/timestamp.json

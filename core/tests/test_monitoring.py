@@ -194,6 +194,47 @@ def test_temperature_escalates_then_clears(mclient, clock):
     assert "node:n1:temperature" not in alerts(mclient)
 
 
+def test_hardware_readings_and_alerts_follow_each_nodes_heartbeat(mclient, clock):
+    hardware = {"temp_c": 55, "fan_rpm": 1098, "edac_corrected": 1, "edac_uncorrected": 5}
+    minute(mclient, clock, metrics={**hardware, "ups_on_battery": True})
+    beat(mclient, "n2", metrics={"fan_rpm": 0, "edac_corrected": 0})
+    mon(mclient).tick()
+
+    sample = mclient.get("/v1/nodes/n1/metrics", headers=OWNER).json()["samples"][0]
+    assert (sample["temp_c"], sample["fan_rpm"], sample["edac_corrected"], sample["edac_uncorrected"]) == (55, 1098, 1, 5)
+    usage = {row["node_id"]: row for row in mclient.get("/v1/usage", headers=OWNER).json()["nodes"]}
+    assert usage["n1"]["on_battery"] is True and usage["n1"]["fan_rpm"] == 1098
+    assert usage["n2"]["on_battery"] is None and usage["n2"]["fan_rpm"] == 0
+    assert 'onemind_node_fan_rpm{node="n1"} 1098' in mclient.get("/v1/metrics", headers=OWNER).text
+    active = alerts(mclient)
+    assert active["node:n1:edac:corrected"]["severity"] == "warning"
+    assert active["node:n1:edac:uncorrected"]["severity"] == "critical"
+    assert active["node:n1:on_battery"]["type"] == "power.on_battery"
+
+    minute(mclient, clock, metrics={"edac_corrected": True, "edac_uncorrected": -1, "ups_on_battery": "unknown"})
+    assert alerts(mclient).keys() == active.keys()
+    minute(mclient, clock, metrics={"edac_corrected": 0, "edac_uncorrected": 0, "ups_on_battery": False})
+    assert not active.keys() & alerts(mclient).keys()
+
+
+def test_rasdaemon_counts_reach_usage_history_and_alerts(mclient, clock):
+    minute(mclient, clock, metrics={"ras_pcie_errors": 2, "ras_machine_checks": 1})
+    row = mclient.get("/v1/usage", headers=OWNER).json()["nodes"][0]
+    assert (row["ras_pcie_errors"], row["ras_machine_checks"]) == (2, 1)
+    sample = mclient.get("/v1/nodes/n1/metrics", headers=OWNER).json()["samples"][0]
+    assert (sample["ras_pcie_errors"], sample["ras_machine_checks"]) == (2, 1)
+    exposed = mclient.get("/v1/metrics", headers=OWNER).text
+    assert 'onemind_node_ras_pcie_errors{node="n1"} 2' in exposed
+    assert 'onemind_node_ras_machine_checks{node="n1"} 1' in exposed
+    pcie, mce = "node:n1:ras:pcie_errors", "node:n1:ras:machine_checks"
+    assert alerts(mclient)[pcie]["type"] == "hardware.pcie_errors"
+    assert alerts(mclient)[mce]["type"] == "hardware.machine_checks"
+    minute(mclient, clock, metrics={"ras_pcie_errors": 4097, "ras_machine_checks": True})
+    assert {pcie, mce} <= alerts(mclient).keys()
+    minute(mclient, clock, metrics={"ras_pcie_errors": 0, "ras_machine_checks": 0})
+    assert not {pcie, mce} & alerts(mclient).keys()
+
+
 def test_cpu_must_be_sustained_and_memory_three_samples(mclient, clock):
     for _ in range(4):
         minute(mclient, clock, metrics={"cpu_pct": 99.0}, mem_available_mb=400)

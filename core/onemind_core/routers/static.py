@@ -12,6 +12,7 @@ from starlette.exceptions import HTTPException
 from ..browsers import browser_spec
 from ..context import Gateway
 from ..errors import ApiError, allowed_methods
+from ..files.office import OfficeSettings
 from ..guard import csp_with_frames
 from ..netconf import NetSettings
 
@@ -32,13 +33,17 @@ def register(app: FastAPI, gw: Gateway) -> None:
     settings = gw.settings
     dist = settings.dashboard_dist.resolve() if settings.dashboard_dist else None
     net = settings.section(NetSettings)
+    office = settings.section(OfficeSettings).origin
 
     def index_headers() -> dict[str, str]:
         """The dashboard page may frame a person's browser host (<app>--<key>.<box domain>, #692)."""
         headers = {"Cache-Control": "no-cache"}
+        frame_sources = [office] if office else []
         if any(browser_spec(e.manifest) is not None for e in gw.catalog.load().values()):
             scheme = "https" if net.tls else "http"
-            headers["Content-Security-Policy"] = csp_with_frames(tuple(f"{scheme}://*.{d}" for d in net.box_domains()))
+            frame_sources.extend(f"{scheme}://*.{domain}" for domain in net.box_domains())
+        if frame_sources:
+            headers["Content-Security-Policy"] = csp_with_frames(tuple(frame_sources), form_origin=office)
         return headers
 
     @app.get("/{full_path:path}", include_in_schema=False)

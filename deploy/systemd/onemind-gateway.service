@@ -18,6 +18,8 @@ EnvironmentFile=/etc/onemind/gateway.env
 # keeps the idle gateway under its 100 MiB budget (test/perf/budget.json, issue #849). Same in the image unit.
 Environment=HOME=/var/lib/onemind PYTHONUNBUFFERED=1 MALLOC_ARENA_MAX=2
 WorkingDirectory=/var/lib/onemind
+# Fail before serving Approvals if the scoped cluster credential is missing or cannot deploy apps.
+ExecStartPre=/opt/onemind/bin/kubectl --request-timeout=5s auth can-i create namespaces --quiet
 ExecStart=/opt/onemind/venv/bin/python -m onemind_core
 Restart=always
 RestartSec=3s

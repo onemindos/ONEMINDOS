@@ -39,7 +39,7 @@ class Wiring(unittest.TestCase):
     def test_fixtures_keep_the_signed_bundles_off_bundles_img_and_t0(self):
         fx = rd("test/qemu/mkfixtures.sh")
         self.assertIn('rm -rf "$W" "$OUT/us"', fx)                    # never stale: remade or removed every run
-        self.assertIn("--overlay ${US_OVERLAY:?", fx)
+        self.assertIn('--overlay "${US_OVERLAY:?', fx)
         block = fx[fx.index('if [ "${SIGNED:-0}" = 1 ]; then'):fx.index('log "T0 checks"')]
         self.assertIn("bundle v 3 us-wrongca wrong", block)
         self.assertIn("bundle v 1 us-old dev", block)

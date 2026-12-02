@@ -60,7 +60,7 @@ def create_app(
     registry = NodeRegistry(clock)
     bus = NatsBus(settings.nats_url, registry, nkey_seed=settings.section(FabricSettings).nats_nkey_seed)
     audit = AuditLog(
-        settings.audit_path, clock, publish=bus.publish_threadsafe,
+        settings.audit_path, clock, publish=bus.publish_event_copy,
         max_bytes=settings.audit_max_bytes or None, keep_segments=settings.audit_keep_segments,
     )
     catalog = Catalog(settings.apps_dir, settings.app_schema_path, settings.catalog_dir)
@@ -94,7 +94,7 @@ def create_app(
     )
     gw = Gateway(
         settings=settings, clock=clock, tokens=tokens, registry=registry, bus=bus, audit=audit,
-        events=EventHub(audit, clock, publish=bus.publish_threadsafe, instance_id=settings.node_id),
+        events=EventHub(audit, clock, publish=bus.publish_event_copy, instance_id=settings.node_id),
         catalog=catalog, repo=repo, db=db, executor=executor, actions=actions, skip_scan=skip_scan,
     )
     from .appstore.imagescan import make_image_scanner

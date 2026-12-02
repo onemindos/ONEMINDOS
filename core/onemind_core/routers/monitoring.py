@@ -23,6 +23,7 @@ from ..auth import Principal
 from ..catalog import APP_ID_RE
 from ..context import Gateway
 from ..errors import ApiError, error_responses
+from ..events import SEVERITIES
 from ..ledger import iso, utc
 from ..monitoring import MonitoringService
 from ..monitoring import health as H
@@ -273,7 +274,7 @@ def register(app: FastAPI, gw: Gateway) -> None:
         sev = alerts.open_alert_counts()
         return {
             "nodes": counts, "apps": apps,
-            "open_alerts": {"info": sev.get("info", 0), "warning": sev.get("warning", 0), "critical": sev.get("critical", 0)},
+            "open_alerts": {level: sev.get(level, 0) for level in SEVERITIES},
             "storage": [{"node_id": n["node_id"], "state": n["storage"].get("state")}
                         for n in nodes if isinstance(n.get("storage"), dict)],
             "at": iso(gw.clock()),

@@ -1251,6 +1251,199 @@
         "title": "AiSchedule",
         "type": "object"
       },
+      "AlertView": {
+        "properties": {
+          "acked_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Acked At"
+          },
+          "acked_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Acked By"
+          },
+          "body": {
+            "title": "Body",
+            "type": "string"
+          },
+          "dedupe_key": {
+            "title": "Dedupe Key",
+            "type": "string"
+          },
+          "escalation_owner_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Escalation Owner Id"
+          },
+          "fix": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fix"
+          },
+          "flapping": {
+            "title": "Flapping",
+            "type": "boolean"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "learn_more_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Learn More Url"
+          },
+          "link": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Link"
+          },
+          "noisy": {
+            "title": "Noisy",
+            "type": "boolean"
+          },
+          "occurrences": {
+            "title": "Occurrences",
+            "type": "integer"
+          },
+          "omni_offer": {
+            "description": "An owner can open Omni confirmation. The alert does not activate a mode.",
+            "title": "Omni Offer",
+            "type": "boolean"
+          },
+          "opened_at": {
+            "title": "Opened At",
+            "type": "string"
+          },
+          "resolved_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resolved At"
+          },
+          "schema": {
+            "const": "onemind.alert/v1",
+            "title": "Schema",
+            "type": "string"
+          },
+          "severity": {
+            "enum": [
+              "info",
+              "notice",
+              "warning",
+              "critical",
+              "emergency"
+            ],
+            "title": "Severity",
+            "type": "string"
+          },
+          "source_id": {
+            "title": "Source Id",
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "open",
+              "acknowledged",
+              "resolved"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "subject": {
+            "additionalProperties": true,
+            "title": "Subject",
+            "type": "object"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "topic": {
+            "title": "Topic",
+            "type": "string"
+          },
+          "type": {
+            "title": "Type",
+            "type": "string"
+          },
+          "updated_at": {
+            "title": "Updated At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "schema",
+          "id",
+          "type",
+          "severity",
+          "title",
+          "body",
+          "subject",
+          "source_id",
+          "state",
+          "dedupe_key",
+          "opened_at",
+          "updated_at",
+          "resolved_at",
+          "occurrences",
+          "flapping",
+          "noisy",
+          "fix",
+          "learn_more_url",
+          "topic",
+          "link",
+          "acked_by",
+          "acked_at",
+          "escalation_owner_id",
+          "omni_offer"
+        ],
+        "title": "AlertView",
+        "type": "object"
+      },
       "Allow": {
         "additionalProperties": false,
         "properties": {
@@ -2578,6 +2771,111 @@
           "created_at"
         ],
         "title": "BackupDestination",
+        "type": "object"
+      },
+      "BackupDestinationStatus": {
+        "properties": {
+          "action_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Action Id"
+          },
+          "append_only": {
+            "title": "Append Only",
+            "type": "boolean"
+          },
+          "config": {
+            "additionalProperties": true,
+            "title": "Config",
+            "type": "object"
+          },
+          "created_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "last_success_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Success At"
+          },
+          "primary": {
+            "title": "Primary",
+            "type": "boolean"
+          },
+          "status": {
+            "enum": [
+              "none",
+              "succeeded",
+              "partial",
+              "failed",
+              "refused",
+              "unavailable"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "label",
+          "primary",
+          "append_only",
+          "config",
+          "action_id",
+          "created_at",
+          "status",
+          "last_success_at"
+        ],
+        "title": "BackupDestinationStatus",
+        "type": "object"
+      },
+      "BackupStatus": {
+        "additionalProperties": true,
+        "properties": {
+          "destinations": {
+            "items": {
+              "$ref": "#/components/schemas/BackupDestinationStatus"
+            },
+            "title": "Destinations",
+            "type": "array"
+          }
+        },
+        "required": [
+          "destinations"
+        ],
+        "title": "BackupStatus",
         "type": "object"
       },
       "BookRef": {
@@ -7336,6 +7634,102 @@
           "events"
         ],
         "title": "FabricEvents",
+        "type": "object"
+      },
+      "FamilyEditor": {
+        "properties": {
+          "apps": {
+            "items": {
+              "$ref": "#/components/schemas/FamilyEditorApp"
+            },
+            "title": "Apps",
+            "type": "array"
+          },
+          "people": {
+            "items": {
+              "$ref": "#/components/schemas/FamilyEditorPerson"
+            },
+            "title": "People",
+            "type": "array"
+          }
+        },
+        "required": [
+          "people",
+          "apps"
+        ],
+        "title": "FamilyEditor",
+        "type": "object"
+      },
+      "FamilyEditorApp": {
+        "properties": {
+          "classification": {
+            "$ref": "#/components/schemas/AppClassification"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "manifest_min_age": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Manifest Min Age"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "classification",
+          "manifest_min_age"
+        ],
+        "title": "FamilyEditorApp",
+        "type": "object"
+      },
+      "FamilyEditorPerson": {
+        "properties": {
+          "disabled": {
+            "title": "Disabled",
+            "type": "boolean"
+          },
+          "display_name": {
+            "title": "Display Name",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "profile": {
+            "$ref": "#/components/schemas/FamilyProfile"
+          },
+          "role": {
+            "enum": [
+              "adult",
+              "guest",
+              "child",
+              "teen"
+            ],
+            "title": "Role",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "display_name",
+          "role",
+          "disabled",
+          "profile"
+        ],
+        "title": "FamilyEditorPerson",
         "type": "object"
       },
       "FamilyProfile": {
@@ -13257,8 +13651,16 @@
             "title": "Critical",
             "type": "integer"
           },
+          "emergency": {
+            "title": "Emergency",
+            "type": "integer"
+          },
           "info": {
             "title": "Info",
+            "type": "integer"
+          },
+          "notice": {
+            "title": "Notice",
             "type": "integer"
           },
           "warning": {
@@ -13456,6 +13858,34 @@
           "last_read_at"
         ],
         "title": "NotificationSummary",
+        "type": "object"
+      },
+      "OfficeEngineView": {
+        "properties": {
+          "extensions": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Extensions",
+            "type": "array"
+          },
+          "origin": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Origin"
+          }
+        },
+        "required": [
+          "origin",
+          "extensions"
+        ],
+        "title": "OfficeEngineView",
         "type": "object"
       },
       "OnboardingKit": {
@@ -16645,6 +17075,18 @@
             ],
             "title": "Conditions"
           },
+          "expected_revision": {
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Revision"
+          },
           "name": {
             "anyOf": [
               {
@@ -16682,6 +17124,25 @@
           }
         },
         "title": "RulePatch",
+        "type": "object"
+      },
+      "RuleRevision": {
+        "additionalProperties": false,
+        "properties": {
+          "expected_revision": {
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Revision"
+          }
+        },
+        "title": "RuleRevision",
         "type": "object"
       },
       "RunBody": {
@@ -21327,7 +21788,7 @@
                 "type": "null"
               }
             ],
-            "description": "When systemd-timesyncd last set the clock",
+            "description": "Time of the last synchronisation or reference sample reported by the provider",
             "title": "Last Sync At"
           },
           "message": {
@@ -21402,7 +21863,7 @@
                 "type": "null"
               }
             ],
-            "description": "The time server systemd-timesyncd talked to last; null before it reached one",
+            "description": "The selected time source reported by the active clock provider",
             "title": "Server"
           },
           "stratum": {
@@ -22402,6 +22863,42 @@
             ],
             "title": "Disk Used Gb"
           },
+          "edac_corrected": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Corrected memory controller errors since reset",
+            "title": "Edac Corrected"
+          },
+          "edac_uncorrected": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Uncorrected memory controller errors since reset",
+            "title": "Edac Uncorrected"
+          },
+          "fan_rpm": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Fastest reported fan in RPM; null when no fan reports speed",
+            "title": "Fan Rpm"
+          },
           "hostname": {
             "anyOf": [
               {
@@ -22453,6 +22950,42 @@
           "node_id": {
             "title": "Node Id",
             "type": "string"
+          },
+          "on_battery": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Running on UPS or system battery; null when unknown",
+            "title": "On Battery"
+          },
+          "ras_machine_checks": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Recorded CPU machine checks in the last 24 hours, among the newest 4096 machine-check records",
+            "title": "Ras Machine Checks"
+          },
+          "ras_pcie_errors": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Recorded PCIe errors in the last 24 hours, among the newest 4096 PCIe records",
+            "title": "Ras Pcie Errors"
           },
           "stale": {
             "description": "True when the last heartbeat is older than 30 s: the numbers are not current",
@@ -23200,6 +23733,11 @@
       "WopiTokenBody": {
         "additionalProperties": false,
         "properties": {
+          "editor": {
+            "default": false,
+            "title": "Editor",
+            "type": "boolean"
+          },
           "path": {
             "maxLength": 4096,
             "minLength": 1,
@@ -23218,6 +23756,55 @@
           "path"
         ],
         "title": "WopiTokenBody",
+        "type": "object"
+      },
+      "WopiTokenGrant": {
+        "properties": {
+          "access_token": {
+            "title": "Access Token",
+            "type": "string"
+          },
+          "access_token_ttl": {
+            "title": "Access Token Ttl",
+            "type": "integer"
+          },
+          "can_write": {
+            "title": "Can Write",
+            "type": "boolean"
+          },
+          "expires_at": {
+            "title": "Expires At",
+            "type": "string"
+          },
+          "file_id": {
+            "title": "File Id",
+            "type": "string"
+          },
+          "launch_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Launch Url"
+          },
+          "wopi_src": {
+            "title": "Wopi Src",
+            "type": "string"
+          }
+        },
+        "required": [
+          "access_token",
+          "access_token_ttl",
+          "expires_at",
+          "file_id",
+          "wopi_src",
+          "can_write"
+        ],
+        "title": "WopiTokenGrant",
         "type": "object"
       },
       "onemind_core__routers__actions__ApproveBody": {
@@ -25515,13 +26102,58 @@
               "description": "open (open + acknowledged), acknowledged, resolved; comma = OR",
               "title": "State"
             }
+          },
+          {
+            "in": "query",
+            "name": "severity",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "info",
+                    "notice",
+                    "warning",
+                    "critical",
+                    "emergency"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Severity"
+            }
+          },
+          {
+            "in": "query",
+            "name": "noisy",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Noisy"
+            }
           }
         ],
         "responses": {
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/AlertView"
+                  },
+                  "title": "Response Alerts.List",
+                  "type": "array"
+                }
               }
             },
             "description": "Successful Response"
@@ -25571,7 +26203,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/AlertView"
+                }
               }
             },
             "description": "Successful Response"
@@ -25631,7 +26265,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/AlertView"
+                }
               }
             },
             "description": "Successful Response"
@@ -25818,7 +26454,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/AlertView"
+                }
               }
             },
             "description": "Successful Response"
@@ -32456,6 +33094,23 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/RuleRevision"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "content": {
@@ -32504,6 +33159,16 @@
               }
             },
             "description": "stale_precondition, expired, conflict or policy_refused"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request body over its limit (payload_too_large)"
           },
           "422": {
             "content": {
@@ -34171,7 +34836,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/BackupStatus"
+                }
               }
             },
             "description": "Successful Response"
@@ -38452,6 +39119,55 @@
         ]
       }
     },
+    "/v1/family/editor": {
+      "get": {
+        "description": "The owner's private edit targets and their current controls.",
+        "operationId": "family.editor",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FamilyEditor"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "users:admin"
+            ]
+          }
+        ],
+        "summary": "Editor",
+        "tags": [
+          "family"
+        ]
+      }
+    },
     "/v1/family/profiles/{user_id}": {
       "get": {
         "operationId": "family.profiles.get",
@@ -40797,6 +41513,64 @@
         ]
       }
     },
+    "/v1/files/wopi/editor": {
+      "get": {
+        "operationId": "files.wopi.editor",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OfficeEngineView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing, unknown or expired token, or the session behind it ended (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Not a signed-in person, no access to the path, or the document is read-only (permission_denied)"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "unavailable: the files storage is not usable"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "*"
+            ]
+          }
+        ],
+        "summary": "Editor Status",
+        "tags": [
+          "files"
+        ]
+      }
+    },
     "/v1/files/wopi/files/{file_id}": {
       "get": {
         "operationId": "files.wopi.check_file_info",
@@ -41349,7 +42123,9 @@
           "201": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/WopiTokenGrant"
+                }
               }
             },
             "description": "Successful Response"

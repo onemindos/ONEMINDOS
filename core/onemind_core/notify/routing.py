@@ -90,8 +90,8 @@ def validate(doc: object) -> dict:
             "tz": _tz(qh.get("tz", "UTC"), "quiet_hours.tz"),
             "from": _hhmm(qh.get("from"), "quiet_hours.from"),
             "to": _hhmm(qh.get("to"), "quiet_hours.to"),
-            "except_severity": [] if qh.get("except_severity", ["critical"]) == [] else
-            _severity_list(qh.get("except_severity", ["critical"]), "quiet_hours.except_severity"),
+            "except_severity": [] if qh.get("except_severity", ["critical", "emergency"]) == [] else
+            _severity_list(qh.get("except_severity", ["critical", "emergency"]), "quiet_hours.except_severity"),
             "except_topics": _topics(qh.get("except_topics", ["approvals"]), "quiet_hours.except_topics"),
         }
     routes = doc.get("routes", [])

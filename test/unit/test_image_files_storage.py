@@ -41,6 +41,16 @@ class FilesAndStorageOnTheImage(unittest.TestCase):
             fb.ensure_files_root(p)          # idempotent: every boot, contents untouched
             self.assertTrue(os.path.exists(os.path.join(p.files, "keep.txt")))
 
+    def test_files_alias_is_a_static_mount_ordered_after_the_storage_subvolume(self):
+        alias = unit("data-onemind-files.mount")
+        for declaration in ("DefaultDependencies=no", "Requires=data-storage.mount", "After=data-storage.mount",
+                            "ConditionPathIsMountPoint=/data/storage", "What=/data/storage/files",
+                            "Where=/data/onemind/files", "Options=bind"):
+            self.assertIn(declaration, alias.splitlines())
+        self.assertNotIn("[Install]", alias)
+        self.assertNotRegex(alias, r"(?m)^(?:After|Requires|Wants)=.*(?:firstboot|local-fs)")
+        self.assertNotIn("data-onemind-files.mount", unit("onemind-firstboot.service"))
+
     def test_storage_service_runs_on_the_hub_only_and_is_not_enabled_at_build(self):
         self.assertIn("onemind-storage.service", fb.ROLE_UNITS["hub"])
         for role in ("worker", "leaf"):

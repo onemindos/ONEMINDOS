@@ -45,13 +45,14 @@ CSP = (
     "frame-ancestors 'none'; form-action 'self'"
 )
 
-def csp_with_frames(frame_src: tuple[str, ...]) -> str:
+def csp_with_frames(frame_src: tuple[str, ...], *, form_origin: str | None = None) -> str:
     """CSP plus a frame-src that admits only `frame_src` (the dashboard's browser windows, #692).
 
-    Without it frame-src falls back to default-src 'self' and no other origin can be framed. Only the
-    dashboard page carries this (routers/static.py), and only while a browser app is in the catalog.
+    Without frame-src, framing is same-origin. Only the dashboard lists configured browser and office
+    origins. The optional form destination is the exact office origin for a WOPI token POST.
     """
-    return CSP + "; frame-src " + " ".join(frame_src) if frame_src else CSP
+    policy = CSP + (f" {form_origin}" if form_origin else "")
+    return policy + "; frame-src " + " ".join(frame_src) if frame_src else policy
 
 
 SECURITY_HEADERS: tuple[tuple[bytes, bytes], ...] = (

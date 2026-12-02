@@ -5,11 +5,10 @@ Before this, every open stream read the audit file on its own every half second.
 has ONE ordered reader for the whole gateway, and each open stream (a *subscriber*) gets its own
 small queue that the reader fills:
 
-- **Facts** (the audit log, contract §3): `AuditPump` reads new lines right after `AuditLog.append`
-  writes them (the log calls `kick`), in file order, so they reach every stream in seq order. A
-  stream never reads the file again except for a replay on connect. Facts are never dropped or
-  merged: when a stream's fact queue is full the stream gets `stream.reset` (reason slow_client) and
-  ends; the client reconnects with Last-Event-ID and replays from the file.
+- **Facts** (contract §3): the shared JetStream readers deliver authenticated broker records to
+  `AuditPump` in audit sequence order. Without the broker the pump follows the audit file. Facts
+  are never merged: a full queue resets the stream (slow_client), so the client can replay from its
+  last event ID.
 - **Asset values** (the `asset` kind of the subject tree, #600): `AssetState` is one NATS JetStream
   *ordered consumer* on the hub's `asset-state` KV bucket (#601). It starts with the last value of
   every key, so it always holds the current state of every asset: that is the snapshot a stream gets
@@ -39,7 +38,7 @@ from typing import IO
 
 from . import audit as auditlog
 from . import subjects
-from .auditread import iter_records
+from .auditread import iter_all_records, iter_records
 
 log = logging.getLogger("onemind.fanout")
 
@@ -98,7 +97,16 @@ class Subscriber:
         self._wake()
 
     def _overflow(self) -> None:
-        self.reset = "slow_client"
+        self._reset_locked("slow_client")
+
+    def invalidate(self, reason: str) -> None:
+        with self._lock:
+            if not self.reset:
+                self._reset_locked(reason)
+        self._wake()
+
+    def _reset_locked(self, reason: str) -> None:
+        self.reset = reason
         self._facts.clear()
         self._values.clear()
 
@@ -178,22 +186,27 @@ def _end_of_lines(path: Path) -> int:
 
 
 class AuditPump:
-    """The one ordered reader of the audit log for every open stream.
+    """Fan out the ordered facts to every open stream.
 
-    `kick()` (called by AuditLog after each append, from whichever thread wrote) reads the new lines
-    and hands each to every subscriber, in file order. Nothing reads while no stream is open."""
+    `kick()` follows the audit file while the broker is unavailable. With healthy consumers it
+    does no file I/O, and `broker_fact()` forwards the next signed copy."""
 
-    def __init__(self, path: Path):
+    def __init__(self, path: Path, audit_head: Callable[[], int] | None = None):
         self.path = path
+        self.audit_head = audit_head
         self.reads = 0                # how often the file was read (idle streams cost none)
         self._subs: set[Subscriber] = set()
         self._offset = 0
         self._last_poll = 0.0
         self._lock = threading.Lock()
+        self._broker = False
+        self._seq = 0
 
     def attach(self, sub: Subscriber) -> None:
         with self._lock:
-            if not self._subs:  # nobody was listening: start at the end of what is written now
+            if not self._subs and not self._broker:  # no fallback subscriber: start at the end
+                if self.audit_head is not None:
+                    self._seq = self.audit_head()
                 self._offset = _end_of_lines(self.path)
             self._subs.add(sub)
 
@@ -207,8 +220,60 @@ class AuditPump:
 
     def kick(self) -> None:
         with self._lock:
-            if self._subs:
+            if self._subs and not self._broker:
                 self._read_locked()
+
+    @property
+    def sequence(self) -> int:
+        with self._lock:
+            return self._seq
+
+    def start_broker(self, head: int) -> None:
+        with self._lock:
+            if self._subs:
+                self._recover_locked()
+            self._seq = max(self._seq, head)
+            self._broker = True
+
+    def stop_broker(self) -> None:
+        with self._lock:
+            active, self._broker = self._broker, False
+            if active:
+                self._recover_locked()
+
+    def recover(self, head: int) -> None:
+        with self._lock:
+            if self._broker:
+                if self._subs:
+                    self._recover_locked()
+                else:
+                    self._seq = max(self._seq, head)
+
+    def broker_fact(self, rec: dict) -> None:
+        with self._lock:
+            if self._broker and rec["seq"] == self._seq + 1:
+                self._send_locked(rec)
+
+    def _recover_locked(self) -> None:
+        # Capture the new fallback offset first. A concurrent append is seen either by this
+        # scan or by the next fallback read. Sequence deduplication covers the overlap.
+        self._offset = _end_of_lines(self.path)
+        if self._subs:
+            self.reads += 1
+            try:
+                for rec in iter_all_records(self.path, self._seq + 1):
+                    if rec["seq"] > self._seq + 1:
+                        for sub in self._subs:
+                            sub.invalidate("replay_unavailable")
+                    self._send_locked(rec)
+            except (OSError, EOFError):
+                log.warning("audit log could not be read while recovering live events")
+
+    def _send_locked(self, rec: dict) -> None:
+        if rec["seq"] > self._seq:
+            self._seq = rec["seq"]
+            for sub in self._subs:
+                sub.push_fact(rec)
 
     def poll(self) -> None:
         """Catch a write made outside this process: at most one look per PUMP_POLL_S for all streams."""
@@ -239,8 +304,7 @@ class AuditPump:
             self._offset = pos
             recs.append(rec)
         for rec in recs:
-            for sub in self._subs:
-                sub.push_fact(rec)
+            self._send_locked(rec)
 
 
 # ---------------------------------------------------------------- asset values: the asset-state KV bucket

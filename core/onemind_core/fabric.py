@@ -613,6 +613,7 @@ class FabricDeps:
     mesh: MeshService | None = None
     k3s: K3sBootstrapTokens | None = None
     hub_node_id: str | None = None
+    job_pubkey: Callable[[], str] | None = None
 
 
 class FabricService:
@@ -821,6 +822,7 @@ class FabricService:
         # Read once: the owner may turn the mesh off or on while this runs (PUT /v1/mesh/settings).
         mesh_cfg, mesh_svc = self.d.mesh_settings, self.d.mesh
         try:
+            job_pubkey = self.d.job_pubkey() if self.d.job_pubkey is not None else None
             if req["role"] == "worker" and self.d.fabric.k3s and self.d.k3s is not None:
                 k3s_id, k3s_token = self.d.k3s.create(req["node_id"], now + K3S_TOKEN_TTL)
             if mesh_cfg.enabled and mesh_svc is not None:
@@ -838,7 +840,7 @@ class FabricService:
             "node_cert": req["node_cert_pem"],
             "ca_cert": self.d.box_ca.ca_pem().decode(),
             "nats": {"url": self.nats_url(), "account": f"NODE_{req['node_id']}", "user_pubkey": req["nats_pubkey"]},
-            "job_pubkey": None,  # signed jobs (§12.11) are a later step
+            "job_pubkey": job_pubkey,
         }
         if mesh_key is not None and mesh_svc is not None:
             creds["mesh"] = {

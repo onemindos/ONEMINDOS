@@ -225,6 +225,22 @@ class Files(unittest.TestCase):
         self.assertIn(f"ONEMIND_FABRIC_JETSTREAM_MAX_BYTES={cap}", env)
         self.assertIn("ONEMIND_FABRIC_JETSTREAM_PATH=/var/lib/onemind-nats\n", env)
 
+    def test_installer_enables_the_same_capped_file_store(self):
+        with open(os.path.join(ROOT, "deploy", "install.sh")) as file:
+            installer = file.read()
+        extract = lambda name: re.search(rf"^{name}\(\) \{{\n.*?^\}}", installer, re.M | re.S).group()
+        cap = 3 << 30
+        env = subprocess.check_output(["bash", "-c", extract("gateway_env") +
+            "\nNATS_STATE=/var/lib/onemind-nats NATS_JS_CAP=$1 gateway_env ''", "test", str(cap)], text=True)
+        native_env = fb.gateway_env(fb.Paths("/x"), {"box": "b", "node_id": "n1", "name": "n"}, js_max_bytes=cap)
+        values = lambda text: [line for line in text.splitlines() if line.startswith("ONEMIND_FABRIC_JETSTREAM_")]
+        self.assertEqual(values(env), values(native_env))
+        nats = extract("nats_install")
+        self.assertIn("cap_for_path", nats)
+        self.assertIn("ONEMIND_FABRIC_JETSTREAM_MAX_BYTES=\"$NATS_JS_CAP\"", nats)
+        self.assertIn("  max_file_store: $NATS_JS_CAP", installer)
+        self.assertIn("  max_memory_store: 0", installer)
+
     def test_jetstream_cap_is_a_share_of_the_data_disk_and_never_missing(self):
         # #601: the cap follows /data (10 %, clamped), not a fixed 4 GiB; nats.conf and gateway.env agree.
         GIB = 1 << 30

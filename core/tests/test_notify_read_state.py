@@ -36,14 +36,14 @@ def summary(c, headers):
 
 def test_summary_is_the_callers_unread_state_on_the_hub(nclient, clock):
     assert summary(nclient, OWNER) == {
-        'unread': 0, 'by_severity': {'info': 0, 'warning': 0, 'critical': 0},
+        'unread': 0, 'by_severity': {'info': 0, 'notice': 0, 'warning': 0, 'critical': 0, 'emergency': 0},
         'latest_created_at': None, 'last_read_at': None}
     owner = notes_for(nclient, ['owner'], 'warning', n=2)['owner'] + notes_for(nclient, ['owner'], 'critical')['owner']
     notes_for(nclient, ['adult'], 'info', n=3)
     first = summary(nclient, OWNER)
-    assert first['unread'] == 3 and first['by_severity'] == {'info': 0, 'warning': 2, 'critical': 1}
+    assert first['unread'] == 3 and first['by_severity'] == {'info': 0, 'notice': 0, 'warning': 2, 'critical': 1, 'emergency': 0}
     assert first['latest_created_at'] and first['last_read_at'] is None
-    assert summary(nclient, ADULT)['by_severity'] == {'info': 3, 'warning': 0, 'critical': 0}
+    assert summary(nclient, ADULT)['by_severity'] == {'info': 3, 'notice': 0, 'warning': 0, 'critical': 0, 'emergency': 0}
     clock.advance(5)
     assert nclient.post(f'/v1/notifications/{owner[0]}/read', headers=OWNER).status_code == 200
     after = summary(nclient, OWNER)
