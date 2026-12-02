@@ -493,9 +493,6 @@ function controlsBar() {
   return h('div', { class: 'bar-wrap' }, row, open, bar.notice ? h('div', { class: 'error', role: 'alert', text: bar.notice }) : null);
 }
 
-function homeView() {
-  if (!boxes.length) return addView(true);
-  return [controlsBar(), updateCard(), ...boxes.map(boxCard), autostartRow()].filter(Boolean);
 // The global key (shortcut.js, H2d): opens OneMind from any app. Change it by pressing the new keys.
 let shortcut = null; // { key, active }; null until read
 let shortcutCapture = false;
@@ -559,7 +556,7 @@ document.addEventListener(
 
 function homeView() {
   if (!boxes.length) return addView(true);
-  return [updateCard(), ...boxes.map(boxCard), autostartRow(), shortcutRow()].filter(Boolean);
+  return [controlsBar(), updateCard(), ...boxes.map(boxCard), autostartRow(), shortcutRow()].filter(Boolean);
 }
 
 // ---- approval card ----
@@ -1236,6 +1233,17 @@ tauri.event.listen('update', (ev) => {
   if (mode === 'home') render();
 });
 tauri.event.listen('shown', () => load());
+// A banner click or an onemind://approve/<id> link: show that request's plan card. Nothing is approved.
+tauri.event.listen('open-approval', async (ev) => {
+  boxes = (await invoke('list_boxes')) || boxes;
+  openApproval(ev.payload.box_id, ev.payload.action_id);
+});
+// An onemind-join: link opened from Mail or Messages: fill the join form; the person still presses Join.
+tauri.event.listen('join-link', (ev) => {
+  joining = { ...JOIN_EMPTY, link: ev.payload.link };
+  mode = 'add';
+  render();
+});
 // The tray's "Stop…" line: open the sheet. Nothing is stopped until "Stop now" is clicked.
 tauri.event.listen('open-stop', () => {
   mode = 'home';
