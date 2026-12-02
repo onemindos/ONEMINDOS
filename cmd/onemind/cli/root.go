@@ -184,6 +184,7 @@ func NewRoot(env Env) (*cobra.Command, *App) {
 	addBuiltinAppCommands(root, a)
 	root.AddCommand(messagesCommand(a))
 	root.AddCommand(callsCommand(a))
+	root.AddCommand(nearbyCommand(a))
 	setUsageOnGroups(root)
 	return root, a
 }

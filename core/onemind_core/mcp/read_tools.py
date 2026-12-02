@@ -133,6 +133,8 @@ class AreaReads:
     def get_calls_status(self, p: Principal, a: dict):
         return {"configured": self.svc("calls").configured()}
 
+    def get_nearby_status(self, p: Principal, a: dict):
+        return {"enabled": self.svc("nearby").entry is not None and "nearby" not in self.gw.disabled_apps()}
     def work_tasks_list(self, p: Principal, a: dict):
         rows = self.svc("work").list_tasks(p, limit=AREA_PAGE_MAX + 1, delegated=current_delegated_reader(p))
         return {"tasks": [row.model_dump(mode="json") for row in rows]}
@@ -267,6 +269,7 @@ SHAPES: dict[str, Shape] = {
     "list_studio_templates": Shape(),
     "get_calls_status": Shape(),
     "get_weather": Shape(),
+    "get_nearby_status": Shape(),
     "map_packs_list": Shape(("packs.*.region",)),
     "work_tasks_list": Shape(("tasks.*.title", "tasks.*.body", "tasks.*.labels.*")),
     "work_task_get": Shape(("title", "body", "labels.*")),

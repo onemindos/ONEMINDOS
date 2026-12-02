@@ -18,6 +18,8 @@ import { FindApp } from './find/FindApp';
 import { CallsApp } from './calls/CallsApp';
 import { BoardPreview } from './boards/BoardPreview';
 
+import { NearbyApp } from './nearby/NearbyApp';
+
 function Records({ appId, recordId }: { appId: string; recordId?: string }) {
   const { api } = useSignedIn();
   const nav = useNavigation<NativeStackNavigationProp<RootParams>>();
@@ -74,6 +76,7 @@ export function BuiltinAppScreen() {
       {app?.description && <P muted>{app.description}</P>}
       {app?.state === 'existing' && id === 'find' ? <FindApp />
         : app?.state === 'existing' && id === 'calls' ? <CallsApp />
+        : app?.state === 'existing' && id === 'nearby' ? <NearbyApp />
         : app?.state === 'records' ? <Records key={`${id}/${recordId ?? ''}`} appId={id} recordId={recordId} />
         : app?.state === 'existing' && id === 'weather' ? <WeatherApp />
         : app?.state === 'existing' && id === 'market' ? <MarketApps />

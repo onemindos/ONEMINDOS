@@ -7,6 +7,7 @@ import { BuiltinAppScreen, type BuiltinRecordPresentation } from '../apps/Builti
 import FindScreen from '../apps/find/FindScreen';
 import { CallsScreen } from '../apps/calls/CallsScreen';
 import WeatherScreen from '../apps/weather/WeatherScreen';
+import { NearbyScreen } from '../apps/nearby/NearbyScreen';
 import { useBuiltinApps } from '../apps/registry';
 import { builtInScreenPath } from '../lib/appLinks';
 import { SCREENS } from '../screens/registry';
@@ -40,6 +41,7 @@ function RegisteredApp({ appId, route }: { appId: string; route: string }) {
     if (route === 'live' && documentUrl && new URL(documentUrl).pathname === '/apps/calls/live') return <CallsScreen />;
     return <><PageHeader title="Calls" /><a href="/apps/calls/live" target="_self">Open Calls</a></>;
   }
+  if (app.id === 'nearby' && app.state === 'existing') return <NearbyScreen />;
   const recordId = /^records\/([^/]+)$/.exec(route)?.[1] ?? search.get('record') ?? undefined;
   return <BuiltinAppScreen key={app.id} app={app} recordId={recordId}
     presentation={PRESENTATIONS[`../apps/${app.id}/presentation.tsx`]} />;
