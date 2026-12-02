@@ -53,6 +53,7 @@ from ..mesh_devices import (
 )
 from ..netconf import FabricSettings, MeshSettings, NetSettings
 from ..phonepair import PhoneDisplay
+from ..reach import ReachBody, ReachParams, ReachService
 from ..netpath import PathClassifier, parse_networks
 from ..proxy import (
     SESSION_COOKIE, AppProxy, AppProxyMiddleware, KubectlServiceResolver, gateway_session_resolver, sharing_check,
@@ -144,6 +145,10 @@ register_route_scope("POST", r"/v1/mesh/devices", ("actions:request",))
 register_route_scope("DELETE", r"/v1/mesh/devices/[^/]+", ("actions:request",))
 register_route_scope("POST", r"/v1/mesh/devices/key", ("actions:request",))
 register_route_scope("DELETE", r"/v1/mesh/devices/key/[^/]+", ("actions:request",))
+# Reach from anywhere (reach.py): anyone signed in reads where the apps may dial; only an owner changes or tests it.
+register_route_scope("GET,HEAD", r"/v1/mesh/reach", ("fabric:read",))
+register_route_scope("POST", r"/v1/mesh/reach", ("fabric:admin",))
+register_route_scope("POST", r"/v1/mesh/reach/test", ("fabric:admin",))
 DEVICE_REQUEST_TTL = timedelta(hours=24)
 
 
@@ -244,6 +249,9 @@ def register(app: FastAPI, gw: Gateway) -> None:
 
     devices = MeshDevices(gw, lambda: mesh, lambda: mesh_cfg.control_url, people)
     app.state.mesh_devices = devices
+    reach = ReachService(gw, lan_ip=net.lan_addr, control_url=lambda: mesh_cfg.control_url,
+                         mesh_on=lambda: mesh is not None, ca_file=lambda: box_ca.dir / "ca.crt")
+    app.state.reach = reach
 
     def mesh_settings_json() -> dict:
         state = mesh_state()
@@ -305,10 +313,17 @@ def register(app: FastAPI, gw: Gateway) -> None:
         if digest is not None:
             log.info("mesh policy applied (%s)", digest[:12])
 
+    async def reach_loop() -> None:
+        while True:  # NAT-PMP forwards last two hours; renew them while Reach from anywhere is on
+            await asyncio.sleep(1800)
+            with contextlib.suppress(Exception):
+                await asyncio.to_thread(reach.renew)
+
     def start() -> None:
         nonlocal publisher
         fabric.reconcile()
         tasks.append(asyncio.ensure_future(fabric_loop()))
+        tasks.append(asyncio.ensure_future(reach_loop()))
         if mesh is not None:
             tasks.append(asyncio.ensure_future(asyncio.to_thread(push_policy)))
         if net.mdns and net.lan_addr:
@@ -520,6 +535,40 @@ def register(app: FastAPI, gw: Gateway) -> None:
         the same Idempotency-Key answers 204 again."""
         devices.revoke_key(p, action_id, idem)
         return Response(status_code=204)
+
+    # ---- Reach from anywhere (reach.py; TASKS-I I23 follow-up) ------------------------------------
+    @app.get("/v1/mesh/reach", operation_id="mesh.reach_get", tags=["mesh"], responses=error_responses(401, 403),
+             openapi_extra={"security": [{"bearer": ["fabric:read"]}]})
+    def reach_view(p: Principal = Depends(principal)):
+        """How this box is reached away from home: the mode, and `away` (domain, relay) that the desktop and phone apps
+        dial while still checking the box's own certificate. An owner also sees the router's answer and the last test."""
+        return reach.view(p)
+
+    @app.post("/v1/mesh/reach", operation_id="mesh.reach_set", tags=["mesh"],
+              responses={202: {"model": Action, "description": "mesh.reach.set filed; an owner approves it"},
+                         **error_responses(401, 403, 409, 422)},
+              openapi_extra={"security": [{"bearer": ["fabric:admin"]}]})
+    def reach_set(body: ReachBody, p: Principal = Depends(principal),
+                  idem_header: str | None = Header(default=None, alias="Idempotency-Key", min_length=1, max_length=200)):
+        """The Reach from anywhere switch (owner only). Off applies at once (it only takes reach away). Any other mode
+        files mesh.reach.set: it adds exposure, so it waits for an owner's approval with step-up."""
+        if body.mode == "off":
+            return reach.turn_off(p)
+        try:
+            params = ReachParams.model_validate(body.model_dump(exclude={"idempotency_key"}, exclude_none=True)).model_dump(exclude_none=True)
+        except ValueError as exc:
+            raise ApiError(422, "conflict", f"request failed validation: {exc}"[:500]) from None
+        reach.check_request(params, p)
+        out, created = gw.actions.request_feature(
+            p, "mesh.reach.set", params, idempotency_key=idem_header or body.idempotency_key or f"mesh-reach:{uuid.uuid4()}",
+            expires_at=gw.clock() + DEVICE_REQUEST_TTL, pending_cap=True)
+        return JSONResponse(status_code=202 if created else 200, content=out, headers={"Location": f"/v1/actions/{out['id']}"})
+
+    @app.post("/v1/mesh/reach/test", operation_id="mesh.reach_test", tags=["mesh"], responses=error_responses(401, 403),
+              openapi_extra={"security": [{"bearer": ["fabric:admin"]}]})
+    def reach_test(p: Principal = Depends(principal)):
+        """The live test (owner only): each piece of the way in as this box sees it, and what the final proof is."""
+        return reach.test(p)
 
     @app.put("/v1/mesh/settings", operation_id="mesh.settings_update", tags=["mesh"],
              responses=error_responses(401, 403, 409, 422))

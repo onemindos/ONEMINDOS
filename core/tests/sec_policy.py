@@ -991,6 +991,14 @@ POLICY |= {
                              f"{_NET}: the mesh view (nodes, devices, app URLs); a child has no nodes:read; mesh addresses are owner only (?addresses)"),
     ("PUT", "/v1/mesh/settings"): Row(ONLY_OWNER, w.p_missing("/v1/mesh/settings", json={}),
                                       f"{_NET}: CORE-NET-8, only the owner turns the mesh on or off or picks its provider (refusals audited)"),
+    ("GET", "/v1/mesh/reach"): Row(CHILD_CANNOT, w.p_static("/v1/mesh/reach"),
+                                   f"{_NET}: Reach from anywhere (reach.py): where the apps may dial away from home, to anyone "
+                                   "with fabric:read; the router answer and the live test are owner only inside the body"),
+    ("POST", "/v1/mesh/reach"): Row(ONLY_OWNER, w.p_missing("/v1/mesh/reach", json={"mode": "off"}),
+                                    f"{_NET}: only the owner flips the switch; off applies at once, any other mode files "
+                                    "mesh.reach.set for the owner's approval"),
+    ("POST", "/v1/mesh/reach/test"): Row(ONLY_OWNER, w.p_missing("/v1/mesh/reach/test"),
+                                         f"{_NET}: the live reach test probes the router and the box from inside, owner only"),
     ("GET", "/v1/tls"): Row(CHILD_CANNOT, w.p_static("/v1/tls"),
                             "contract §12.7: CA fingerprint and names to any signed-in caller; a child's role defaults do not cover it"),
     ("GET", "/v1/tls/ca.crt"): Row(cells(200), w.p_static("/v1/tls/ca.crt"),

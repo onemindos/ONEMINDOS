@@ -9208,6 +9208,7 @@
               "map.pack.add",
               "map.pack.remove",
               "mesh.device.add",
+              "mesh.reach.set",
               "node.wake",
               "os.rollback",
               "os.rollout.resume",
@@ -18621,6 +18622,76 @@
           "confirmed"
         ],
         "title": "RadioConfirmation",
+        "type": "object"
+      },
+      "ReachBody": {
+        "additionalProperties": false,
+        "description": "POST /v1/mesh/reach. Mode off applies at once; any other mode files mesh.reach.set.",
+        "properties": {
+          "domain_url": {
+            "anyOf": [
+              {
+                "maxLength": 300,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Domain Url"
+          },
+          "idempotency_key": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Idempotency Key"
+          },
+          "mode": {
+            "enum": [
+              "off",
+              "port_forward",
+              "domain",
+              "relay"
+            ],
+            "title": "Mode",
+            "type": "string"
+          },
+          "public_name": {
+            "anyOf": [
+              {
+                "maxLength": 253,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Public Name"
+          },
+          "relay_url": {
+            "anyOf": [
+              {
+                "maxLength": 300,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Relay Url"
+          }
+        },
+        "required": [
+          "mode"
+        ],
+        "title": "ReachBody",
         "type": "object"
       },
       "Receipt": {
@@ -53902,6 +53973,215 @@
           }
         ],
         "summary": "Remove Mesh Device",
+        "tags": [
+          "mesh"
+        ]
+      }
+    },
+    "/v1/mesh/reach": {
+      "get": {
+        "description": "How this box is reached away from home: the mode, and `away` (domain, relay) that the desktop and phone apps\ndial while still checking the box's own certificate. An owner also sees the router's answer and the last test.",
+        "operationId": "mesh.reach_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "fabric:read"
+            ]
+          }
+        ],
+        "summary": "Reach View",
+        "tags": [
+          "mesh"
+        ]
+      },
+      "post": {
+        "description": "The Reach from anywhere switch (owner only). Off applies at once (it only takes reach away). Any other mode\nfiles mesh.reach.set: it adds exposure, so it waits for an owner's approval with step-up.",
+        "operationId": "mesh.reach_set",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Idempotency-Key"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReachBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Action"
+                }
+              }
+            },
+            "description": "mesh.reach.set filed; an owner approves it"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "stale_precondition, expired, conflict or policy_refused"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request body over its limit (payload_too_large)"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request failed validation (conflict, with the bad fields in message)"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "fabric:admin"
+            ]
+          }
+        ],
+        "summary": "Reach Set",
+        "tags": [
+          "mesh"
+        ]
+      }
+    },
+    "/v1/mesh/reach/test": {
+      "post": {
+        "description": "The live test (owner only): each piece of the way in as this box sees it, and what the final proof is.",
+        "operationId": "mesh.reach_test",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "fabric:admin"
+            ]
+          }
+        ],
+        "summary": "Reach Test",
         "tags": [
           "mesh"
         ]
