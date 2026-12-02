@@ -1373,6 +1373,12 @@ POLICY |= {
                                       "only the owner changes modes; Omni specifically also needs step-up"),
 }
 
+# ---- glance for small surfaces (watch, car) ---------------------------------------------------------------
+POLICY |= {
+    ("GET", "/v1/glance"): Row(grid(200, 200, 200, 200, 403), w.p_static("/v1/glance"),
+                               "people read their own role-filtered glance; machine and agent tokens cannot"),
+}
+
 # ---- rename the box (P-05: core/onemind_core/routers/instance_name.py) ---------------------------------------------
 POLICY |= {
     # The owner and agents pass authorization and get 409 (first-run setup not saved in this world, so nothing is
