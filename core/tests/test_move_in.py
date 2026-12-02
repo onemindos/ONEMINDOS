@@ -113,7 +113,11 @@ def test_export_file_import_counts_only_what_was_read_back_and_never_copies_twic
     reasons = {p["label"]: p for p in c["problems"]}
     assert reasons["Unnamed contact"]["problem"].startswith("This card has no name")
     assert "did not come over" in reasons["José Muñoz"]["note"]
-    assert c["cleanup"]["locked"] and "does not include" in c["cleanup"]["reason"]  # no unit copies the records
+    assert c["cleanup"]["locked"] and c["cleanup"]["reason"] == "4 of 4 are not in a verified backup yet."
+    svc = client.app.state.move_in
+    svc.s = replace(svc.s, records_unit="")  # a box whose backup copies no records folder says so
+    plain = kind(client.get(f"/v1/move/jobs/{job['id']}", headers=OWNER).json(), "contacts")
+    assert plain["cleanup"]["locked"] and "does not include" in plain["cleanup"]["reason"]
     listed = client.get("/v1/builtin-apps/contacts/records", headers=OWNER).json()
     assert sorted(x["title"] for x in listed) == ["Ana Lee", "José Muñoz", "Sam Ortiz"]
     again = client.post(f"/v1/move/jobs/{job['id']}/files", headers=OWNER, json={"kind": "contacts", "text": VCF})
@@ -172,7 +176,7 @@ def test_a_copy_changed_on_the_box_is_not_counted_as_the_sources(client):
 
 def test_only_a_verified_snapshot_taken_after_the_import_unlocks_clean_up(client, bk, clock):  # noqa: F811
     svc = client.app.state.move_in
-    svc.s = replace(svc.s, records_unit="system")
+    assert svc.s.records_unit == "system"  # the image's system unit copies /data/storage (firstboot)
     job = start(client)
     client.post(f"/v1/move/jobs/{job['id']}/files", headers=OWNER, json={"kind": "contacts", "text": VCF})
     view = lambda: kind(client.get(f"/v1/move/jobs/{job['id']}", headers=OWNER).json(), "contacts")  # noqa: E731
@@ -200,7 +204,6 @@ def test_only_a_verified_snapshot_taken_after_the_import_unlocks_clean_up(client
 
 def test_clean_up_unlocks_only_when_all_are_safe_and_never_in_a_trial(client, bk, clock):  # noqa: F811
     svc = client.app.state.move_in
-    svc.s = replace(svc.s, records_unit="system")
     job = start(client)
     good = {"kind": "contacts", "found": 1, "contacts": [{"source_id": "p:1", "name": "Ana Lee"}]}
     client.post(f"/v1/move/jobs/{job['id']}/items", headers=OWNER, json=good)

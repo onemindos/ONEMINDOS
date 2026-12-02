@@ -16,11 +16,13 @@ UNIT_RE = re.compile(r"^[a-z0-9][a-z0-9:_-]{0,63}$")
 class MoveInSettings:
     # Lane L3 sets this on a trial box: a banner shows and clean-up at the source stays locked.
     trial_box: bool = False
-    # The agent backup unit that copies ONEMIND_BUILTIN_RECORDS_ROOT. Empty: no unit does (the shipped
-    # image's `system` unit copies /data/onemind, not /data/storage/apps), so imported contacts, events
-    # and notes can never read as "in a verified backup", and clean-up stays locked with that reason.
-    records_unit: str = ""
-    photos_unit: str = "photos"  # the unit that holds ONEMIND_PHOTOS_DIR (photos/service.py PHOTOS_UNIT)
+    # The agent backup unit that copies ONEMIND_BUILTIN_RECORDS_ROOT (/data/storage/apps on the image):
+    # firstboot's backup_system_paths() puts /data/storage in the `system` unit. Empty: no unit copies the
+    # records, so they never read as "in a verified backup" and clean-up stays locked with that reason.
+    records_unit: str = "system"
+    # The unit that holds ONEMIND_PHOTOS_DIR (photos/service.py PHOTOS_UNIT). Photos is off on the image
+    # today; a library placed under /data/storage is in the `system` unit, so set this to "system" then.
+    photos_unit: str = "photos"
     max_file_bytes: int = 16 * 1024**2  # largest export file read in one request
 
     def validate(self) -> None:
