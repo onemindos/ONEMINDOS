@@ -25,5 +25,6 @@ user-data, so it carries your SSH key too: see docs/leap/core/CLOUD-IMAGES.md §
   qm clone $ID 200 --name onemind-hub --full
   qm set 200 --cicustom user=local:snippets/onemind-hub.yaml --ipconfig0 ip=dhcp
   qm resize 200 scsi0 +24G && qm start 200
-Owner token: qm terminal 200   (or ssh admin@<ip> sudo cat /run/onemind/owner-token until the first reboot)
+Owner token: on the VM's display (noVNC console) once, never on its serial port (qm terminal);
+  or ssh admin@<ip> sudo cat /run/onemind/owner-token until the first reboot
 HINT

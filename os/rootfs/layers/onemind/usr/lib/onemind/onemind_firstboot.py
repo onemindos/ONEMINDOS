@@ -25,8 +25,9 @@ Where the settings come from, first match wins:
   3. none: start the local setup wizard (onemind-setup.service, http://onemind.local:8080/)
 
 The root filesystem is read-only, so all state is under /data/onemind and every unit is started
-at runtime (`systemctl start`), never enabled in /etc. The owner token is printed once on the
-console (never into the journal) and handed to the wizard through /run (tmpfs). The mesh keys
+at runtime (`systemctl start`), never enabled in /etc. The owner token and the boot menu password are shown
+once on the box's screen (never in the journal, never on a serial console: see show_secret) and kept in /run
+(tmpfs) for the wizard and the recovery kit. The mesh keys
 (Headscale pre-auth key, Headscale API key) never reach the journal or the console either.
 """
 from __future__ import annotations
@@ -139,6 +140,9 @@ class Paths:
         self.seed_mnt = j("run", "onemind", "seed")
         self.run = j("run", "onemind")
         self.console = j("dev", "console")
+        self.dev = j("dev")
+        self.console_active = j("sys", "class", "tty", "console", "active")    # the kernel console's terminals
+        self.secrets_serial = j("run", "credentials", "@system", SECRETS_SERIAL_CREDENTIAL)
         self.lib = j("usr", "lib", "onemind")
         self.custodian = j("data", "onemind", "custodian")              # the gateway's backup job key (IMG-BACKUP-01)
         self.job_key = j("data", "onemind", "custodian", "job.key")
@@ -1029,6 +1033,46 @@ def console(p: Paths, msg: str) -> None:
         pass
 
 
+# The owner token and the boot menu password (rv7 OS-03). With `console=tty0 console=ttyS0,115200` (every x86 and
+# cloud board) /dev/console IS the serial port, and serial logs are stored where others read them (AWS
+# get-console-output, Azure boot diagnostics, Proxmox, QEMU `-serial file:`): the same leak #1118 closed for the disk
+# recovery key (data_encrypt.key_terminals). So secrets go only to the screen's own terminals of the kernel console,
+# and to /run/onemind (the setup page and the recovery kit read them there). A serial port gets them only when the
+# machine booted with the system credential onemind.secrets-serial=yes (SMBIOS type 11 or systemd.set_credential= on
+# the kernel command line): set by whoever runs the machine or owns its locked boot menu, never by someone who can
+# only read the log. The QEMU battery sets it (test/qemu/CRITERIA-FIRSTBOOT.md section 33); no image does.
+SECRETS_SERIAL_CREDENTIAL = "onemind.secrets-serial"
+SCREEN_TTY = re.compile(r"^tty\d+$")                          # the screen's virtual terminals (tty0 = the one in front)
+SERIAL_TTY = re.compile(r"^(ttyS|ttyAMA|ttyUSB|ttyGS)\d+$")
+
+
+def secret_terminals(p: Paths) -> list[str]:
+    """The terminals a secret may be shown on: the kernel console's screen terminals, plus its serial ports only with
+    the opt-in credential. Never /dev/console, and nothing (the secret is then only in /run) when unknown."""
+    names = (_read(p.console_active) or "").split()
+    serial_ok = (_read(p.secrets_serial) or "").strip().lower() in ("yes", "true", "1", "on")
+    return [os.path.join(p.dev, n) for n in names if SCREEN_TTY.match(n) or (serial_ok and SERIAL_TTY.match(n))]
+
+
+def show_secret(p: Paths, msg: str) -> int:
+    """Write one line to every terminal secret_terminals allows; returns how many took it. Never raises, never
+    blocks (O_NONBLOCK: a serial port nobody listens on must not hang first boot), never creates a file."""
+    n = 0
+    for dev in secret_terminals(p):
+        try:
+            fd = os.open(dev, os.O_WRONLY | os.O_APPEND | os.O_NOCTTY | os.O_NONBLOCK)
+        except OSError:
+            continue
+        try:
+            os.write(fd, (msg + "\n").encode("utf-8", "replace"))
+            n += 1
+        except OSError:
+            pass
+        finally:
+            os.close(fd)
+    return n
+
+
 def log(msg: str) -> None:
     print(f"onemind-firstboot: {msg}", flush=True)
 
@@ -1242,14 +1286,18 @@ def finish(p: Paths, cfg: dict, source: str) -> int:
     log(msg); console(p, msg)
     boot_pw = ensure_boot_lock(p)
     if boot_pw:
-        console(p, f"ONEMIND BOOT MENU PASSWORD (user {BOOT_USER}, shown once, only its hash is stored): {boot_pw}")
         run_dir(p)
         write(os.path.join(p.run, "boot-menu-password"), boot_pw + "\n")   # tmpfs: for the recovery kit, gone at reboot
+        show_secret(p, f"ONEMIND BOOT MENU PASSWORD (user {BOOT_USER}, shown once, only its hash is stored): {boot_pw}")
+        console(p, "ONEMIND-FIRSTBOOT: the boot menu password is shown once on this box's screen, never on a serial "
+                   "console; until the next reboot it is also in /run/onemind/boot-menu-password")
     if owner:
-        console(p, "ONEMIND-FIRSTBOOT: the owner token below is shown once; only its sha256 is stored.")
-        console(p, f"ONEMIND OWNER TOKEN: {owner}")
         run_dir(p)
         write(os.path.join(p.run, "owner-token"), owner + "\n")  # tmpfs: for the wizard, gone at reboot
+        show_secret(p, "ONEMIND-FIRSTBOOT: the owner token below is shown once; only its sha256 is stored.")
+        show_secret(p, f"ONEMIND OWNER TOKEN: {owner}")
+        console(p, "ONEMIND-FIRSTBOOT: the owner token is shown once on this box's screen or setup page, never on a "
+                   "serial console; without a screen read it over SSH: sudo cat /run/onemind/owner-token (gone at reboot)")
         ca = f"ONEMIND-FIRSTBOOT: box CA sha256 {st.get('ca_sha256', '?')} (https://{st.get('box')}.local/v1/tls/ca.crt)"
         log(ca); console(p, ca)
         hint = join_hint(p)
