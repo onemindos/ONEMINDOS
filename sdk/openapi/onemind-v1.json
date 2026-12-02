@@ -13679,6 +13679,37 @@
         "title": "NotificationSummary",
         "type": "object"
       },
+      "OnboardingBackup": {
+        "properties": {
+          "next_reminder_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Reminder At"
+          },
+          "state": {
+            "enum": [
+              "required",
+              "configured",
+              "skipped",
+              "removed"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "state",
+          "next_reminder_at"
+        ],
+        "title": "OnboardingBackup",
+        "type": "object"
+      },
       "OnboardingKit": {
         "properties": {
           "confirmed_at": {
@@ -13733,6 +13764,7 @@
         "additionalProperties": false,
         "properties": {
           "backup_choice": {
+            "description": "Choose an existing destination, or explicitly skip with 'later'.",
             "enum": [
               "usb",
               "peer",
@@ -13752,6 +13784,7 @@
                 "type": "null"
               }
             ],
+            "description": "Required for usb, peer and s3. Omit for 'later'.",
             "title": "Backup Destination Id"
           },
           "box_name": {
@@ -13839,6 +13872,17 @@
       "OnboardingStateView": {
         "description": "What the first-run wizard needs to decide whether to open: no browser flag involved.",
         "properties": {
+          "backup": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/OnboardingBackup"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The backup destination step and its next inbox reminder."
+          },
           "backups_enabled": {
             "title": "Backups Enabled",
             "type": "boolean"
@@ -47626,7 +47670,7 @@
     },
     "/v1/onboarding/state": {
       "get": {
-        "description": "The wizard is complete once the first-run settings are saved and, when a backup destination exists,\nthe emergency kit is typed back (confirmed). Read-only; the recovery key is never part of this answer.",
+        "description": "Completion requires saved settings and a backup destination or an explicit skip. With a destination,\ncompletion also requires the confirmed emergency kit. The response contains no recovery key.",
         "operationId": "onboarding.state",
         "responses": {
           "200": {

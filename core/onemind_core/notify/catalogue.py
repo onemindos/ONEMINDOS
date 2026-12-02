@@ -208,6 +208,9 @@ _SPECS = [
     Spec("update.rolled_back", "open", "updates", "warning", "Update on {hostname} was rolled back",
          "{reason}", dedupe="os:{node_id}:rollback", link="/updates", auto_resolve=False, learn_more=f"{_DOCS}/leap/core/UPDATES.md"),
     # ---- backups -------------------------------------------------------------------------
+    Spec("backup.destination.reminder", "inbox", "backups", "info", "Choose a backup destination",
+         "You skipped backup setup. Choose a destination in Backups to protect your files and settings.",
+         link="/backups"),
     Spec("backup.failed", "open", "backups", "warning", "Backup to {target} failed", "{reason}",
          dedupe="backup:{target}", link="/backups", fix=lambda _d: {"type": "backup.run", "params": {"scope": "box"}},
          notify_resolve=True, aliases=("backup.run.failed",)),
