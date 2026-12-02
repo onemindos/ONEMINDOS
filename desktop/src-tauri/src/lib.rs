@@ -425,12 +425,31 @@ async fn inbox_read(app_handle: AppHandle, app: State<'_, App>, id: String, item
     Ok(())
 }
 
-/// Open in Finder / Explorer / Files (files.rs, #722): Finder mounts the box's WebDAV door, a Linux
-/// file manager opens davs://, Windows opens the SMB share. The person signs in with an app password.
+/// Open in Finder / Explorer / Files (files.rs, #722; H3): on a Mac Finder mounts the person's own Samba
+/// share (so it shows in the sidebar under Locations while mounted), falling back to the WebDAV door when
+/// the box has no active home share; a Linux file manager opens davs://, Windows opens the SMB share.
 #[tauri::command]
-fn open_files(app_handle: AppHandle, app: State<'_, App>, id: String) -> Result<(), String> {
-    let b = current(&app, &app.store.get(&id).ok_or("unknown_box")?);
-    match files::target(std::env::consts::OS, &b.url).ok_or("invalid_address")? {
+async fn open_files(app_handle: AppHandle, id: String) -> Result<(), String> {
+    open_files_for(&app_handle, &id).await
+}
+
+async fn open_files_for(app_handle: &AppHandle, id: &str) -> Result<(), String> {
+    let app = app_handle.state::<App>();
+    let b = current(&app, &app.store.get(id).ok_or("unknown_box")?); // the path in use now (H3 + mesh paths)
+    let os = std::env::consts::OS;
+    let mut target = files::target(os, &b.url).ok_or("invalid_address")?;
+    if os == "macos" {
+        // The share list needs the sign-in; any failure keeps the WebDAV door rather than blocking Files.
+        if let (Ok((_, t)), Ok(http)) = (box_and_token(&app, id), http_for(&app, &b, false)) {
+            if let Ok(Some(v)) = api::get(&http, &b.url, Some(&t), files::SHARES_PATH).await {
+                let me = me_of(&app, id).and_then(|m| m.id);
+                if let Some(smb) = files::home_share(&v, me.as_deref()).and_then(|n| files::smb_url(&b.url, &n)) {
+                    target = files::Target::Mount(smb);
+                }
+            }
+        }
+    }
+    match target {
         files::Target::Mount(url) => {
             let script = files::mount_script(&url).ok_or("invalid_address")?;
             std::process::Command::new("/usr/bin/osascript").args(["-e", &script]).spawn().map(|_| ()).map_err(|_| "open_failed".to_string())
@@ -857,7 +876,10 @@ pub fn run() {
                         }
                         "files" => {
                             if let Some(b) = first {
-                                let _ = open_files(app.clone(), app.state::<App>(), b.id);
+                                let handle = app.clone();
+                                tauri::async_runtime::spawn(async move {
+                                    let _ = open_files_for(&handle, &b.id).await;
+                                });
                             } else {
                                 toggle_popover(app, None);
                             }
