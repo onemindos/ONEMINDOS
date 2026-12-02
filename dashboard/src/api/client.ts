@@ -218,6 +218,20 @@ export class HttpApi implements OneMindApi {
   private readonly token: string;
   private readonly fetchFn: FetchLike;
   private offsetMs: number | undefined;
+  /** Identical reads asked together share one request; an answer is reused for a few seconds (this client holds one token). */
+  private readonly shared = new Map<string, { at: number; value: Promise<unknown> }>();
+  private sharedRead<T>(key: string, ttlMs: number, read: () => Promise<T>): Promise<T> {
+    const hit = this.shared.get(key);
+    if (hit && Date.now() - hit.at < ttlMs) return hit.value as Promise<T>;
+    const value = read();
+    const entry = { at: Date.now(), value };
+    this.shared.set(key, entry);
+    // A failed read is never reused: the next caller asks again.
+    value.catch(() => { if (this.shared.get(key) === entry) this.shared.delete(key); });
+    return value;
+  }
+  /** Any write may change what a shared read returns, so the next read goes to the hub. */
+  private dropShared() { this.shared.clear(); }
 
   constructor(opts: { token: string; baseUrl?: string; fetchFn?: FetchLike }) {
     this.base = (opts.baseUrl ?? '').replace(/\/$/, '');
@@ -233,6 +247,7 @@ export class HttpApi implements OneMindApi {
    * or SPA fallback, an empty body, the wrong JSON type) is an error, not data.
    */
   private async req<T>(method: string, path: string, body?: unknown, shape: 'object' | 'array' | 'text' = 'object', stepUpGrant?: string): Promise<T> {
+    if (method !== 'GET') this.dropShared();
     let res: Response;
     try {
       // The SDK's JSON-only call cannot decode text/plain logs; reuse its authenticated
@@ -357,8 +372,10 @@ export class HttpApi implements OneMindApi {
     });
   }
   private async sdkCall<T>(method: 'GET' | 'POST' | 'PUT' | 'PATCH', path: string, body?: unknown, shape: boolean | 'empty' = false, headers?: Record<string, string>, retry?: boolean): Promise<T> {
+    if (method !== 'GET') this.dropShared();
     try {
       const value = await this.sdk.call<T>({ method, path, body, ...(headers ? { headers } : {}), ...(retry !== undefined ? { retry } : {}) });
+      if (method !== 'GET') this.dropShared();
       const valid = shape === 'empty' ? value === undefined : !!value && typeof value === 'object' && Array.isArray(value) === shape;
       if (!valid) throw new ApiError(200, 'unknown', 'Unexpected response from the hub');
       return value;
@@ -546,7 +563,7 @@ export class HttpApi implements OneMindApi {
     return this.sdkCall<W.LoginResult>('POST', '/v1/auth/enrol', { ...b, client: 'app' } satisfies components['schemas']['EnrolBody']);
   }
   me() {
-    return this.sdkCall<W.Me>('GET', '/v1/me');
+    return this.sharedRead('me', 3000, () => this.sdkCall<W.Me>('GET', '/v1/me'));
   }
   updateIdentityEmail = async (email: string | null) => { await this.sdkCall<unknown>('PATCH', '/v1/me', { email } satisfies components['schemas']['MePatchBody']); };
   emailOptions = () => this.sdkCall<components['schemas']['BoxChallenge']>('POST', '/v1/auth/email/options', {});
@@ -612,7 +629,7 @@ export class HttpApi implements OneMindApi {
     const q = new URLSearchParams();
     if (o.unread) q.set('unread', 'true');
     q.set('limit', String(o.limit ?? 100));
-    return this.req<W.NotificationItem[]>('GET', `/v1/notifications?${q}`, undefined, 'array');
+    return this.sharedRead(`notifications?${q}`, 2000, () => this.req<W.NotificationItem[]>('GET', `/v1/notifications?${q}`, undefined, 'array'));
   }
   markRead(id: string) {
     return this.req<W.NotificationItem>('POST', `/v1/notifications/${encodeURIComponent(id)}/read`, {});

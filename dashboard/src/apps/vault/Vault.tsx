@@ -31,7 +31,7 @@ function Credentials({ client }: { client: OneMind }) {
   const [actionId, setActionId] = useState('');
   const list = usePoll(async () => {
     const query = cursor ? `?cursor=${encodeURIComponent(cursor)}` : '';
-    const result = await viaSdk(() => client.callWithHeaders<Credential[]>({ method: 'GET', path: `/v1/vault/credentials${query}` }));
+    const result = await viaSdk(() => client.callWithHeaders<Credential[]>({ method: 'GET', path: '/v1/vault/credentials' + query }));
     return { rows: result.body, cursor, next: nextCursor(result.headers) };
   }, 10_000);
   const reload = list.reload;
