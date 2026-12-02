@@ -13,6 +13,7 @@
 #   make dataenc BOARD=x86_64-efi                       -> out/dataenc-<board>/ (E1-E7 and the reset tests R1-R2; DATAENC_ARGS='--only reset' runs just R1-R2)
 #   make battery BOARD=x86_64-efi [UPTO=T5]             -> out/battery-<board>/ (serial log, results.json)
 #   make firstboot BOARD=x86_64-efi [FUPTO=F4]          -> out/firstboot-<board>/ (F0-F4, CRITERIA-FIRSTBOOT.md)
+#   make realtime BOARD=x86_64-efi-rt                  -> out/realtime-<board>/ (RT1-RT3, CRITERIA-REALTIME.md)
 #   make secureboot-test                                -> out/secureboot-x86_64-efi/ (SB1-SB7, CRITERIA-SECUREBOOT.md)
 #   make bootlock  BOARD=x86_64-efi                     -> out/bootlock-<board>/ (B1-B6, CRITERIA-BOOTLOCK.md)
 #   make rollback  BOARD=x86_64-efi                     -> out/rollback-<board>/ (RB0-RB4, CRITERIA-ROLLBACK.md)
@@ -108,6 +109,16 @@ battery:
 	$(DOCKER_RUN) $(KVM) $(TOOLS) python3 -I /src/test/qemu/run-tests.py --board $(BOARD) \
 	  --fixtures /out/fx-$(BOARD) --log /out/battery-$(BOARD)/serial.log --upto $(UPTO) \
 	  --results /out/battery-$(BOARD)/results.json
+
+# Real-time runtime checks for the opt-in Debian site board. Uses a copy of the fixture disk.
+.PHONY: realtime
+realtime:
+	@test "$(BOARD)/$(LEG)" = x86_64-efi-rt/debian || { echo "usage: make realtime BOARD=x86_64-efi-rt LEG=debian" >&2; exit 1; }
+	@test -f $(OUT)/fx-$(BOARD)/disk.img || $(MAKE) fixtures BOARD=$(BOARD) LEG=$(LEG) UPTO=T5
+	mkdir -p $(OUT)/realtime-$(BOARD)
+	$(DOCKER_RUN) $(KVM) $(TOOLS) python3 -I /src/test/qemu/realtime.py \
+	  --fixtures /out/fx-$(BOARD) --log /out/realtime-$(BOARD)/serial.log \
+	  --results /out/realtime-$(BOARD)/results.json
 
 # First boot into OneMind (test/qemu/firstboot.py). Copies the fixture disk, so run it before
 # `make battery` (which boots the fixture disk itself) or after a fresh `make fixtures`.

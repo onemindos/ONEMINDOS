@@ -1649,7 +1649,7 @@ def desktop_firstboot(vm, args, env):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--board", required=True, choices=sorted(battery.BOARDS))
+    ap.add_argument("--board", required=True, choices=sorted(ARCH))
     ap.add_argument("--fixtures", required=True)
     ap.add_argument("--work", required=True)
     ap.add_argument("--log", required=True)
