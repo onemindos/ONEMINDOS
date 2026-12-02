@@ -38,13 +38,13 @@ def register(app: FastAPI, gw: Gateway) -> None:
         response.headers["Cache-Control"] = "no-store"
         return find.view(find.session(request, p))
 
-    @app.put(DEVICE, operation_id="find.updateDevice", tags=["find"], openapi_extra=SECURITY, response_model=FindConsent, responses=errors)
+    @app.put(DEVICE, operation_id="find.update_device", tags=["find"], openapi_extra=SECURITY, response_model=FindConsent, responses=errors)
     def update_device(body: FindUpdate, request: Request, response: Response, key: Key, p: Principal = principal):
         """Change this install's consent, share one fix, or accept a pending sound request."""
         response.headers["Cache-Control"] = "no-store"
         return find.update(find.session(request, p), body, p, key)
 
-    @app.post(RING_REQUEST, operation_id="find.requestRing", tags=["find"], openapi_extra=SECURITY, response_model=Action, responses=errors)
+    @app.post(RING_REQUEST, operation_id="find.request_ring", tags=["find"], openapi_extra=SECURITY, response_model=Action, responses=errors)
     def request_ring(request: Request, device_id: Annotated[str, Path(pattern=r"^mdv_[a-f0-9]{24}$")],
                      key: Key,
                      p: Principal = principal):

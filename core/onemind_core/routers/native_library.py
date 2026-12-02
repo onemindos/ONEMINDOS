@@ -18,7 +18,7 @@ def register(app: FastAPI, gw: Gateway):
     catalogue = Catalogue(gw)
     app.state.native_library = catalogue
 
-    @app.get(ROUTE, operation_id="nativeLibrary.list", response_model=CatalogueView, tags=["native-library"],
+    @app.get(ROUTE, operation_id="nativelibrary.list", response_model=CatalogueView, tags=["native-library"],
              openapi_extra={"security": [{"bearer": ["apps:read"]}]}, responses=error_responses(401, 403, 422))
     def list_items(kind: CatalogKind, request: Request, response: Response, p: Principal = Depends(gw.principal)):
         """Read the selected installed Market engine for the signed-in owner."""

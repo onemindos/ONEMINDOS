@@ -47,7 +47,7 @@ def register(app: FastAPI, gw: Gateway) -> None:
                 for name, version, at in service.repo.metadata(VAULT_NAMESPACE, KEY, cursor or "", limit + 1))
         return page(request, response, rows, limit, lambda credential: credential.name)
 
-    @app.post(PATH, operation_id="vault.requestChange", tags=["secrets"], openapi_extra=SECURITY, status_code=202,
+    @app.post(PATH, operation_id="vault.request_change", tags=["secrets"], openapi_extra=SECURITY, status_code=202,
               response_model=Action, responses={200: {"model": Action}, **error_responses(401, 403, 409, 422)})
     def request_change(body: CredentialChange, response: Response,
                        key: Annotated[str, Header(alias="Idempotency-Key", min_length=1, max_length=200)],

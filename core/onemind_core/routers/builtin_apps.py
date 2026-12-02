@@ -239,7 +239,7 @@ def register(app: FastAPI, gw: Gateway) -> None:
         rows = svc.records.history(entry, record_id, p)
         return page(request, response, (r for r in rows if r.version > cursor), limit, lambda r: r.version)
 
-    @app.get(NOTE_ATTACHMENTS, operation_id="notes.listAttachments", tags=["apps"], openapi_extra=SECURITY,
+    @app.get(NOTE_ATTACHMENTS, operation_id="notes.list_attachments", tags=["apps"], openapi_extra=SECURITY,
              response_model=list[NoteAttachment], responses=errors)
     def note_attachments(record_id: UUID, request: Request, p: Principal = principal):
         entry = svc.entry("notes", request, p)
@@ -247,7 +247,7 @@ def register(app: FastAPI, gw: Gateway) -> None:
         folder = svc.records.app_dir(entry) / "attachments" / str(record_id)
         return [load_attachment(path).metadata() for path in sorted(folder.glob("*.json"))]
 
-    @app.get(NOTE_ATTACHMENTS + "/{attachment_id}", operation_id="notes.getAttachment", tags=["apps"],
+    @app.get(NOTE_ATTACHMENTS + "/{attachment_id}", operation_id="notes.get_attachment", tags=["apps"],
              openapi_extra=SECURITY, response_model=NoteAttachmentData, responses=errors)
     def note_attachment(record_id: UUID, attachment_id: UUID, request: Request, response: Response, p: Principal = principal):
         entry = svc.entry("notes", request, p)
@@ -255,7 +255,7 @@ def register(app: FastAPI, gw: Gateway) -> None:
         response.headers["Cache-Control"] = "no-store"
         return load_attachment(svc.records.app_dir(entry) / "attachments" / str(record_id) / f"{attachment_id}.json")
 
-    @app.post(NOTE_ATTACHMENTS, operation_id="notes.addAttachment", tags=["apps"], openapi_extra=WRITE_SECURITY,
+    @app.post(NOTE_ATTACHMENTS, operation_id="notes.add_attachment", tags=["apps"], openapi_extra=WRITE_SECURITY,
               status_code=201, response_model=NoteAttachment, responses={200: {"model": NoteAttachment}, **errors})
     def add_note_attachment(record_id: UUID, request: Request, response: Response, body: NoteUpload,
                             idempotency_key: IdempotencyKey, p: Principal = principal):

@@ -39,8 +39,8 @@ mobile-scope calculator
 mobile-scope native-library
 
 group find-install-consent issue=#889 Only the paired phone can choose location sharing, send a local GPS fix or accept a sound. Its bound bearer install authenticates the update.
-dashboard find.updateDevice find-install-consent
-cli find.updateDevice find-install-consent
+dashboard find.update_device find-install-consent
+cli find.update_device find-install-consent
 
 
 # ---- must-have gaps: the #1232 checklist -------------------------------------------------------------
