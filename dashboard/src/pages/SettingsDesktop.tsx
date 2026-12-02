@@ -20,6 +20,9 @@ export function SettingsDesktop() {
       {enabled && <Link to="/overview">Open OneMind overview</Link>}
       {enabled && <a href="/stop">Open Stop</a>}
     </Card>
+    {enabled && <Card title="Preview spaces">
+      <div className="dash-actions"><Link to="/spaces-apps">Open Apps</Link><Link to="/health">Open Health</Link></div>
+    </Card>}
     {enabled && (layout === 'desktop' ? <Link to="/spaces?chooser=1">Open saved spaces</Link> : <SpacesHubSettings />)}
   </div>;
 }

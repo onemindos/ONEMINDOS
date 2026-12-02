@@ -7,10 +7,11 @@
 // no switch at all.
 import { useMemo, useState } from 'react';
 import { useNavigate } from 'react-router';
-import { OneMind, OneMindError, type components } from '@onemind/sdk';
+import { OneMind, OneMindError } from '@onemind/sdk';
 import { Button, Card, Dialog, PageHeader, StatusPill, useToast } from '@onemind/ui';
 import { ApiError } from '../api/types';
 import { useHub } from '../data/hub';
+import { readSystemApps, type SystemAppRow } from '../data/systemApps';
 import { appDeepLink, appWebPath } from '../lib/appLinks';
 import { usePoll } from '../lib/hooks';
 import { useSignedIn } from '../session';
@@ -18,7 +19,6 @@ import { href } from '../shell/routes';
 import { StoreTabs } from './Market';
 import { Load, useRun } from './parts';
 
-export type SystemAppRow = components['schemas']['SystemAppRow'];
 interface Dependent { id: string; name: string | null }
 /** What else stops when an app is switched off, read before anything is filed. */
 interface Stops { row: SystemAppRow; dependents: Dependent[] | null }
@@ -27,19 +27,6 @@ function fail(status: number, e: unknown): never {
   if (e instanceof OneMindError) throw new ApiError(e.status, e.status === 401 ? 'unauthenticated' : e.status === 403 ? 'permission_denied' : e.status === 404 ? 'not_found' : 'unknown', e.message, e.reason);
   if (e instanceof ApiError) throw e;
   throw new ApiError(status, 'unknown', String(e));
-}
-
-/** GET /v1/system-apps, checked row by row: a malformed answer is an error, never a half-drawn list. */
-export async function readSystemApps(client: OneMind): Promise<SystemAppRow[]> {
-  let value: unknown;
-  try { value = await client.call<unknown>({ method: 'GET', path: '/v1/system-apps' }); } catch (e) { fail(0, e); }
-  const ok = (r: unknown): r is SystemAppRow => {
-    const x = r as Record<string, unknown> | null;
-    return !!x && typeof x.id === 'string' && typeof x.name === 'string' && (x.kind === 'container' || x.kind === 'native')
-      && (x.disable === 'allowed' || x.disable === 'never') && typeof x.enabled === 'boolean' && typeof x.can_disable === 'boolean';
-  };
-  if (!Array.isArray(value) || !value.every(ok)) throw new ApiError(200, 'unknown', 'The hub returned an invalid list of built-in apps.');
-  return value;
 }
 
 /**
