@@ -247,10 +247,21 @@ def render_plan(action_type: str, params: dict, app: AppEntry, runtime: AppRunti
                             f"for {s['max_age_s']} seconds on {', '.join(s['subjects'])}; the oldest events are dropped at the limit.")
     nodes: list[dict] = []
     if sched and action_type in ("app.install", "app.update"):
-        obj["placement"] = sched  # hashed: another machine or GPU request is a different plan
+        # hashed: another machine, GPU request or data disk is a different plan; free space is shown, not hashed
+        obj["placement"] = {k: v for k, v in sched.items() if k != "free_gb"}
         nodes.append({"node_id": sched["node_id"], "pinned": sched["pin"], "gpu": sched["gpu"]})
+        disk = sched.get("storage")  # only when the owner chose the machine (placement.target)
+        if disk is not None:
+            free = f"{sched['free_gb']:g} GB free" if sched.get("free_gb") is not None else "free space not reported"
+            warnings.append(f"{name}'s data will live on machine {sched['node_id']} ({free}, "
+                            f"{disk['kind'] or 'disk kind not reported'}).")
+            if disk["allow_sd"] and disk["kind"] in ("sd", "emmc"):
+                warnings.append(f"You chose to keep the data on machine {sched['node_id']}'s {disk['kind']} storage, "
+                                "which wears out under steady writes.")
         if sched["pin"]:
             warnings.append(f"Runs on machine {sched['node_id']}, not the hub: the pods are pinned to it.")
+        elif disk is not None:
+            warnings.append(f"Runs on the hub ({sched['node_id']}), the machine you chose.")
         elif sched["node_id"] and sched["gpu"] is None:
             warnings.append(f"Best machine is {sched['node_id']}, but it reported no hostname, so the pods are not pinned.")
         if sched["gpu"]:

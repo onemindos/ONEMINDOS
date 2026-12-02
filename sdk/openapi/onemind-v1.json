@@ -17098,12 +17098,35 @@
       "PlainActionParams": {
         "additionalProperties": false,
         "properties": {
+          "allow_sd_storage": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Allow Sd Storage"
+          },
           "app_id": {
             "maxLength": 59,
             "minLength": 1,
             "pattern": "^[a-z0-9]([a-z0-9-]{0,57}[a-z0-9])?$",
             "title": "App Id",
             "type": "string"
+          },
+          "target_node": {
+            "anyOf": [
+              {
+                "pattern": "^[a-z0-9]{1,32}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Node"
           }
         },
         "required": [

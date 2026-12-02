@@ -23,6 +23,11 @@ type ActionsService struct{ c *Client }
 type ActionRequest struct {
 	Type  string
 	AppID string
+	// TargetNode is the machine the owner picked for app.install or app.update ("Run on…", Market 3.0
+	// task 9); empty lets the hub choose. AllowSDStorage is the owner's yes to app data on that machine's
+	// SD card or eMMC, which the hub refuses by default.
+	TargetNode     string
+	AllowSDStorage bool
 	// ExpiresIn defaults to 24 h and is counted on the hub's clock.
 	ExpiresIn time.Duration
 	// IdempotencyKey defaults to a fresh UUIDv4, reused on every retry of this one call.
@@ -30,10 +35,10 @@ type ActionRequest struct {
 }
 
 type actionBody struct {
-	Type           string            `json:"type"`
-	Params         map[string]string `json:"params"`
-	IdempotencyKey string            `json:"idempotency_key"`
-	ExpiresAt      string            `json:"expires_at"`
+	Type           string         `json:"type"`
+	Params         map[string]any `json:"params"`
+	IdempotencyKey string         `json:"idempotency_key"`
+	ExpiresAt      string         `json:"expires_at"`
 }
 
 // maxExpiries bounds expiryMemo.
@@ -105,7 +110,13 @@ func (s *ActionsService) Request(ctx context.Context, r ActionRequest) (*Action,
 	if _, err := s.c.Instance.Get(ctx); err != nil { // learn the hub clock first (and fail fast)
 		return nil, err
 	}
-	body := actionBody{Type: r.Type, Params: map[string]string{"app_id": r.AppID}, IdempotencyKey: r.IdempotencyKey}
+	body := actionBody{Type: r.Type, Params: map[string]any{"app_id": r.AppID}, IdempotencyKey: r.IdempotencyKey}
+	if r.TargetNode != "" {
+		body.Params["target_node"] = r.TargetNode
+	}
+	if r.AllowSDStorage {
+		body.Params["allow_sd_storage"] = true
+	}
 	if fresh {
 		body.ExpiresAt = s.c.HubNow().Add(r.ExpiresIn).UTC().Format(time.RFC3339)
 	} else { // the caller's key may be replayed: keep expires_at identical (the hub compares the body)

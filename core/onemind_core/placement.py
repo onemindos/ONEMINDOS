@@ -27,6 +27,14 @@ install or update the chosen machine and the GPU request are written into the ap
 before the sandbox check: `nodeSelector kubernetes.io/hostname` when the app runs on another
 machine than the hub, and `runtimeClassName: nvidia` plus an `nvidia.com/gpu` limit when it needs a
 GPU. The same facts go into the plan, so they are part of what the owner approves.
+
+5. **The owner's machine** (`target`, Market 3.0 task 9, "Run on…"). When the owner names a machine
+(`params.target_node` of app.install or app.update), only that machine is assessed: a blocking reason
+(no build for its CPU, too little memory, offline, not in the cluster) refuses the request with that
+machine's own sentence, and nothing falls back to another machine. App data stays on the machine that
+runs the app (k3s local-path volumes are node-local), so its data disk is checked too: an SD card or
+eMMC is refused unless the owner says yes (`allow_sd_storage`), because k3s warns that they cannot take
+heavy writes (docs.k3s.io/installation/requirements). The disk kind and free space go into the plan.
 """
 
 from __future__ import annotations
@@ -47,6 +55,7 @@ HUB_HEAVY_FRACTION = 0.25
 GPU_RUNTIME_CLASS = "nvidia"
 GPU_RESOURCE = "nvidia.com/gpu"
 HOSTNAME_LABEL = "kubernetes.io/hostname"
+SLOW_DISKS = {"sd": "an SD card", "emmc": "eMMC storage"}  # heartbeat capabilities.data_disk.kind
 
 
 def labels(node: dict) -> dict[str, str]:
@@ -219,6 +228,48 @@ def schedule(manifest: dict, nodes: list[dict]) -> dict | None:
         return None
     return {"node_id": where["node_id"], "hostname": hostname.lower() if hostname else None, "pin": pin,
             "gpu": {"count": want["count"]} if want else None}
+
+
+def storage(node: dict) -> dict:
+    """The machine's data disk: {kind, free_gb}, each None when the node did not report it."""
+    caps = node.get("capabilities") if isinstance(node.get("capabilities"), dict) else {}
+    disk = caps.get("data_disk") if isinstance(caps.get("data_disk"), dict) else {}
+    kind = disk.get("kind") if isinstance(disk.get("kind"), str) else None
+    return {"kind": kind, "free_gb": _number(node.get("disk_free_gb"))}
+
+
+def target(manifest: dict, nodes: list[dict], node_id: str,
+           allow_sd: bool = False) -> tuple[dict | None, tuple[str, str, list[dict]] | None]:
+    """The owner's chosen machine: (schedule, None), or (None, (reason code, message, details)).
+
+    Pure over the registry. The schedule has the keys of `schedule` plus `storage` {kind, allow_sd},
+    hashed into the plan like any other schedule, and `free_gb`, which the plan shows but never hashes
+    (it moves with every heartbeat, and an approval must not fail for a few megabytes).
+    """
+    name = _app_name(manifest)
+    node = next((n for n in nodes if n.get("node_id") == node_id), None)
+    if node is None:
+        return None, ("target_node_unknown", f"Machine {node_id} has not reported to this hub, so {name} cannot be placed on it.",
+                      [{"field": "params.target_node", "problem": "no heartbeat from this machine"}])
+    blocking = [r for r in assess(manifest, node)["reasons"] if r["blocking"]]
+    if blocking:
+        return None, (blocking[0]["code"], " ".join(r["message"] for r in blocking),
+                      [{"field": f"node:{node_id}", "problem": r["code"]} for r in blocking])
+    disk = storage(node)
+    if disk["kind"] in SLOW_DISKS and not allow_sd:
+        return None, ("storage_sd_card", (f"{name} keeps its data on the machine it runs on, and machine {node_id} keeps "
+                      f"its data on {SLOW_DISKS[disk['kind']]}, which wears out under an app's steady writes. Pick a "
+                      "machine with an SSD, or approve it anyway (allow_sd_storage)."),
+                      [{"field": "params.allow_sd_storage", "problem": f"data disk is {disk['kind']}"}])
+    hub = node.get("role") == "hub"
+    hostname = node.get("hostname") if isinstance(node.get("hostname"), str) and node.get("hostname") else None
+    if not hub and hostname is None:
+        return None, ("target_node_unnamed", f"Machine {node_id} did not report its hostname, so OneMind cannot pin {name} to it.",
+                      [{"field": "params.target_node", "problem": "no hostname in its heartbeat"}])
+    want = gpu_request(manifest)
+    return {"node_id": node_id, "hostname": hostname.lower() if hostname else None, "pin": not hub,
+            "gpu": {"count": want["count"]} if want else None, "storage": {"kind": disk["kind"], "allow_sd": allow_sd},
+            "free_gb": disk["free_gb"]}, None
 
 
 def apply(docs: list, sched: dict | None) -> list:

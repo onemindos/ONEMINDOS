@@ -115,6 +115,7 @@ func runUpdate(args []string) int {
 			key = "/data/onemind/backup/job.pub"
 		}
 		verifier := &backup.JobVerifier{PubKeyFile: key, DonePath: filepath.Join(c.StateDir, "update-jobs.json"), Now: time.Now}
+		go runImageFetch(ctx, key, c.StateDir, log)
 		err := update.ListenJobs(ctx, os.Getenv("ONEMIND_NATS_URL"), os.Getenv("ONEMIND_NATS_NKEY_SEED"),
 			os.Getenv("ONEMIND_NODE_ID"), verifier, update.New(c, log).RunTarget, log)
 		if err != nil && ctx.Err() == nil {
