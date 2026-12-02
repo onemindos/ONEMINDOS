@@ -187,6 +187,26 @@ pub struct StorageState {
     pub needs_scrub: bool,
 }
 
+/// The four accent colours of one theme from `GET /v1/appearance` (each already checked for contrast by the box).
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct AccentSet {
+    pub accent: String,
+    pub hover: String,
+    pub text: String,
+    pub soft: String,
+}
+
+/// How the box looks for this person (`GET /v1/appearance`, "theme from the box"): the tray applies it live.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct Appearance {
+    /// `system | light | dark`.
+    pub mode: String,
+    pub accent_id: String,
+    pub accent_name: String,
+    pub light: AccentSet,
+    pub dark: AccentSet,
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct Status {
     pub box_id: String,
@@ -211,6 +231,8 @@ pub struct Status {
     pub os: Option<OsState>,
     /// `None`: no `/v1/storage` on this box.
     pub storage: Option<StorageState>,
+    /// `None`: this box does not serve `/v1/appearance`; the tray keeps its own look.
+    pub appearance: Option<Appearance>,
     /// Unix seconds when this was read, so the UI can say "from 3 min ago".
     pub fetched_at: u64,
 }
@@ -373,6 +395,30 @@ pub fn parse_storage(v: &Value) -> StorageState {
     }
 }
 
+/// A colour the box sent: `#rrggbb` only, so nothing else ever reaches a style attribute.
+fn hex(v: &Value, k: &str) -> Option<String> {
+    let x = v.get(k)?.as_str()?;
+    let ok = x.len() == 7 && x.starts_with('#') && x[1..].chars().all(|c| c.is_ascii_hexdigit());
+    ok.then(|| x.to_ascii_lowercase())
+}
+
+fn accent_set(v: &Value) -> Option<AccentSet> {
+    Some(AccentSet { accent: hex(v, "accent")?, hover: hex(v, "hover")?, text: hex(v, "text")?, soft: hex(v, "soft")? })
+}
+
+/// `GET /v1/appearance`. A document that is not what the contract says is "no appearance", never a half look.
+pub fn parse_appearance(v: &Value) -> Option<Appearance> {
+    let mode = s(v, "mode").filter(|m| matches!(m.as_str(), "system" | "light" | "dark"))?;
+    let accent = v.get("accent")?;
+    Some(Appearance {
+        mode,
+        accent_id: clip(&s(accent, "id")?, 40),
+        accent_name: clip(&s(accent, "name")?, 40),
+        light: accent_set(accent.get("light")?)?,
+        dark: accent_set(accent.get("dark")?)?,
+    })
+}
+
 /// Pending approvals only (§12.4 filter; older gateways ignore the query and send everything,
 /// which `parse_pending` filters again).
 pub const PENDING_PATH: &str = "/v1/actions?state=awaiting_approval&limit=50";
@@ -400,6 +446,7 @@ impl Status {
             alerts: None,
             os: None,
             storage: None,
+            appearance: None,
             fetched_at: now(),
         }
     }
@@ -408,7 +455,7 @@ impl Status {
 pub async fn status(c: &reqwest::Client, box_id: &str, base: &str, token: &str) -> Status {
     let mut st = Status::unasked(box_id);
     let t = Some(token);
-    let (inst, nodes, actions, upd, bk, me, ntf, alr, osu, sto) = tokio::join!(
+    let (inst, nodes, actions, upd, bk, me, ntf, alr, osu, sto, look) = tokio::join!(
         get(c, base, t, "/v1/instance"),
         get(c, base, t, "/v1/nodes"),
         get(c, base, t, PENDING_PATH),
@@ -419,6 +466,7 @@ pub async fn status(c: &reqwest::Client, box_id: &str, base: &str, token: &str) 
         get(c, base, t, ALERTS_PATH),
         get(c, base, t, "/v1/os/updates"),
         get(c, base, t, "/v1/storage"),
+        get(c, base, t, "/v1/appearance"),
     );
     match inst {
         Ok(Some(i)) => {
@@ -464,6 +512,9 @@ pub async fn status(c: &reqwest::Client, box_id: &str, base: &str, token: &str) 
     if let Ok(Some(x)) = sto {
         st.storage = Some(parse_storage(&x));
     }
+    if let Ok(Some(a)) = look {
+        st.appearance = parse_appearance(&a);
+    }
     st
 }
 
@@ -471,6 +522,29 @@ pub async fn status(c: &reqwest::Client, box_id: &str, base: &str, token: &str) 
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn appearance_reads_the_box_look_and_refuses_anything_else() {
+        let set = |a: &str| json!({"accent": a, "hover": "#9c0916", "text": "#ffffff", "soft": "#F3E3E2"});
+        let good = json!({"version": 1, "mode": "dark",
+            "accent": {"id": "onemind", "name": "OneMind Red", "source": "chosen", "light": set("#b8141f"), "dark": set("#ff6a6f")}});
+        let a = parse_appearance(&good).expect("a well-formed look");
+        assert_eq!((a.mode.as_str(), a.accent_id.as_str()), ("dark", "onemind"));
+        assert_eq!(a.light.accent, "#b8141f");
+        assert_eq!(a.dark.soft, "#f3e3e2", "colours are normalised to lower case");
+
+        let mut bad_mode = good.clone();
+        bad_mode["mode"] = json!("neon");
+        assert!(parse_appearance(&bad_mode).is_none());
+        // A colour that is not #rrggbb could carry CSS into the page; the whole look is refused.
+        let mut bad_color = good.clone();
+        bad_color["accent"]["light"]["accent"] = json!("red;background:url(x)");
+        assert!(parse_appearance(&bad_color).is_none());
+        let mut short = good.clone();
+        short["accent"]["dark"]["text"] = json!("#fff");
+        assert!(parse_appearance(&short).is_none());
+        assert!(parse_appearance(&json!({"mode": "dark"})).is_none());
+    }
 
     #[test]
     fn pending_only_awaiting() {

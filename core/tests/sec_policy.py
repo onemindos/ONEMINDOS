@@ -689,6 +689,8 @@ POLICY |= {
                                 "desktop-ui.md 4.3: a person reads only their own Home; agents have none"),
     ("PUT", "/v1/me/home"): Row(grid(428, 428, 428, 428, 403), w.p_missing("/v1/me/home", json={}),
                                 "desktop-ui.md 4.3: a person writes only their own Home; If-Match is required"),
+    ("GET", "/v1/appearance"): Row(grid(200, 200, 200, 200, 403), w.p_static("/v1/appearance"),
+                                   "Theme from the box: a person reads their own look (Home appearance plus the box's accent and brand); agents have none"),
     ("GET", "/v1/me/spaces"): Row(grid(200, 200, 200, 200, 403), w.p_static("/v1/me/spaces"),
                                   "Spaces (B1): a person reads only their own Spaces; agents have none"),
     ("PUT", "/v1/me/spaces"): Row(grid(428, 428, 428, 428, 403),

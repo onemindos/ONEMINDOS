@@ -269,6 +269,79 @@
         "title": "AboutNode",
         "type": "object"
       },
+      "AccentSet": {
+        "additionalProperties": false,
+        "description": "The four accent roles of the design tokens for one theme.",
+        "properties": {
+          "accent": {
+            "pattern": "^#[0-9a-f]{6}$",
+            "title": "Accent",
+            "type": "string"
+          },
+          "hover": {
+            "pattern": "^#[0-9a-f]{6}$",
+            "title": "Hover",
+            "type": "string"
+          },
+          "soft": {
+            "description": "A quiet tint of the accent for backgrounds.",
+            "pattern": "^#[0-9a-f]{6}$",
+            "title": "Soft",
+            "type": "string"
+          },
+          "text": {
+            "description": "Text on top of the accent colour.",
+            "pattern": "^#[0-9a-f]{6}$",
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "accent",
+          "hover",
+          "text",
+          "soft"
+        ],
+        "title": "AccentSet",
+        "type": "object"
+      },
+      "AccentView": {
+        "additionalProperties": false,
+        "properties": {
+          "dark": {
+            "$ref": "#/components/schemas/AccentSet"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "light": {
+            "$ref": "#/components/schemas/AccentSet"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "source": {
+            "description": "`chosen` when the person picked this preset; `default` when they follow the wallpaper or an unknown name (the box has no wallpaper colour table yet).",
+            "enum": [
+              "chosen",
+              "default"
+            ],
+            "title": "Source",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "source",
+          "light",
+          "dark"
+        ],
+        "title": "AccentView",
+        "type": "object"
+      },
       "AcceptBody": {
         "additionalProperties": false,
         "properties": {
@@ -2287,6 +2360,75 @@
         "title": "Appearance",
         "type": "object"
       },
+      "AppearanceView": {
+        "additionalProperties": false,
+        "description": "The box's look as one person sees it.",
+        "properties": {
+          "accent": {
+            "$ref": "#/components/schemas/AccentView"
+          },
+          "brand": {
+            "$ref": "#/components/schemas/BrandView"
+          },
+          "density": {
+            "enum": [
+              "comfortable",
+              "compact"
+            ],
+            "title": "Density",
+            "type": "string"
+          },
+          "from_person": {
+            "description": "True when these are this person's own saved choices; false when nobody has chosen yet and these are the box defaults.",
+            "title": "From Person",
+            "type": "boolean"
+          },
+          "mode": {
+            "description": "`system` means follow the device; the device may override this.",
+            "enum": [
+              "system",
+              "light",
+              "dark"
+            ],
+            "title": "Mode",
+            "type": "string"
+          },
+          "reduce_motion": {
+            "enum": [
+              "system",
+              "on",
+              "off"
+            ],
+            "title": "Reduce Motion",
+            "type": "string"
+          },
+          "reduce_transparency": {
+            "title": "Reduce Transparency",
+            "type": "boolean"
+          },
+          "version": {
+            "const": 1,
+            "default": 1,
+            "title": "Version",
+            "type": "integer"
+          },
+          "wallpaper": {
+            "$ref": "#/components/schemas/WallpaperView"
+          }
+        },
+        "required": [
+          "mode",
+          "accent",
+          "wallpaper",
+          "density",
+          "reduce_transparency",
+          "reduce_motion",
+          "brand",
+          "from_person"
+        ],
+        "title": "AppearanceView",
+        "type": "object"
+      },
       "ApprovalCard": {
         "description": "The approval card of every action (#723). The host draws it, never an app.\n\nhold is true for an action that cannot be undone (risk destructive) or that moves something\nphysical; physical says which. A physical card also carries limits and a preview and is part of\nplan_sha256.",
         "properties": {
@@ -3185,6 +3327,49 @@
           "expires_at"
         ],
         "title": "BoxChallenge",
+        "type": "object"
+      },
+      "BrandView": {
+        "additionalProperties": false,
+        "properties": {
+          "box_name": {
+            "description": "The name the owner gave this box.",
+            "title": "Box Name",
+            "type": "string"
+          },
+          "logo_dark": {
+            "const": "on-dark",
+            "default": "on-dark",
+            "title": "Logo Dark",
+            "type": "string"
+          },
+          "logo_light": {
+            "const": "color",
+            "default": "color",
+            "title": "Logo Light",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "red": {
+            "description": "OneMind Red exactly as the logo draws it.",
+            "title": "Red",
+            "type": "string"
+          },
+          "short_name": {
+            "title": "Short Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "short_name",
+          "box_name",
+          "red"
+        ],
+        "title": "BrandView",
         "type": "object"
       },
       "BridgeStatus": {
@@ -27824,6 +28009,21 @@
         "title": "WakeParams",
         "type": "object"
       },
+      "WallpaperView": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "description": "The wallpaper's catalogue id. A client that does not ship it keeps its plain background.",
+            "title": "Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "title": "WallpaperView",
+        "type": "object"
+      },
       "WeatherView": {
         "properties": {
           "forecast": {
@@ -30835,6 +31035,50 @@
         "summary": "Resolve Alert",
         "tags": [
           "alerts"
+        ]
+      }
+    },
+    "/v1/appearance": {
+      "get": {
+        "operationId": "appearance.get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppearanceView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "304": {
+            "description": "The ETag still matches."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          }
+        },
+        "summary": "Read",
+        "tags": [
+          "me"
         ]
       }
     },
