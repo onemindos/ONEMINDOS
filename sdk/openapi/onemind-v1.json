@@ -3496,6 +3496,14 @@
             "title": "Mcp Tools",
             "type": "array"
           },
+          "moments": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/MomentKind"
+            },
+            "title": "Moments",
+            "type": "array"
+          },
           "name": {
             "title": "Name",
             "type": "string"
@@ -7982,6 +7990,24 @@
           "issued_at"
         ],
         "title": "DiskKeyKit",
+        "type": "object"
+      },
+      "Dismiss": {
+        "additionalProperties": false,
+        "properties": {
+          "scope": {
+            "default": "this",
+            "description": "this: hide this card; kind: Fewer like this; app: Not from this app",
+            "enum": [
+              "this",
+              "kind",
+              "app"
+            ],
+            "title": "Scope",
+            "type": "string"
+          }
+        },
+        "title": "Dismiss",
         "type": "object"
       },
       "DomainBody": {
@@ -13961,6 +13987,280 @@
           "path"
         ],
         "title": "MkdirOp",
+        "type": "object"
+      },
+      "Moment": {
+        "properties": {
+          "actions": {
+            "description": "Open first, then at most one app action (a link, never a write)",
+            "items": {
+              "$ref": "#/components/schemas/MomentAction"
+            },
+            "title": "Actions",
+            "type": "array"
+          },
+          "app": {
+            "title": "App",
+            "type": "string"
+          },
+          "class": {
+            "enum": [
+              "info",
+              "timely",
+              "attention"
+            ],
+            "title": "Class",
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "expires_at": {
+            "format": "date-time",
+            "title": "Expires At",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "line": {
+            "title": "Line",
+            "type": "string"
+          },
+          "place": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Place"
+          },
+          "ref": {
+            "$ref": "#/components/schemas/MomentRef"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "why": {
+            "description": "The written rule that put this card here",
+            "title": "Why",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "app",
+          "kind",
+          "ref",
+          "title",
+          "line",
+          "place",
+          "class",
+          "actions",
+          "created_at",
+          "expires_at",
+          "why"
+        ],
+        "title": "Moment",
+        "type": "object"
+      },
+      "MomentAction": {
+        "additionalProperties": false,
+        "properties": {
+          "href": {
+            "description": "An in-app path",
+            "pattern": "^/([A-Za-z0-9_.=&%-][A-Za-z0-9/_.=&%-]{0,198})?$",
+            "title": "Href",
+            "type": "string"
+          },
+          "label": {
+            "maxLength": 40,
+            "minLength": 1,
+            "title": "Label",
+            "type": "string"
+          }
+        },
+        "required": [
+          "label",
+          "href"
+        ],
+        "title": "MomentAction",
+        "type": "object"
+      },
+      "MomentKind": {
+        "description": "A moment an app may offer to OneMind (ONEMIND-EXPERIENCE §2.8): its kind, class and plain name.",
+        "properties": {
+          "class": {
+            "enum": [
+              "info",
+              "timely",
+              "attention"
+            ],
+            "title": "Class",
+            "type": "string"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "class",
+          "title"
+        ],
+        "title": "MomentKind",
+        "type": "object"
+      },
+      "MomentList": {
+        "properties": {
+          "held": {
+            "description": "Moments the mode holds back for now",
+            "title": "Held",
+            "type": "integer"
+          },
+          "mode": {
+            "enum": [
+              "calm",
+              "focus",
+              "away",
+              "night",
+              "ops",
+              "omni"
+            ],
+            "title": "Mode",
+            "type": "string"
+          },
+          "moments": {
+            "items": {
+              "$ref": "#/components/schemas/Moment"
+            },
+            "maxItems": 5,
+            "title": "Moments",
+            "type": "array"
+          },
+          "more": {
+            "description": "Moments beyond the five shown",
+            "title": "More",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "mode",
+          "moments",
+          "held",
+          "more"
+        ],
+        "title": "MomentList",
+        "type": "object"
+      },
+      "MomentRef": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "record",
+              "action",
+              "node"
+            ],
+            "title": "Kind",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "id"
+        ],
+        "title": "MomentRef",
+        "type": "object"
+      },
+      "MomentSettings": {
+        "additionalProperties": false,
+        "properties": {
+          "muted": {
+            "description": "'<app>' mutes an app, '<app>:<kind>' one kind (Fewer like this)",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 200,
+            "title": "Muted",
+            "type": "array"
+          },
+          "push_limit": {
+            "default": 3,
+            "description": "Pushes a day from attention moments; never more than three",
+            "maximum": 3.0,
+            "minimum": 0.0,
+            "title": "Push Limit",
+            "type": "integer"
+          }
+        },
+        "title": "MomentSettings",
+        "type": "object"
+      },
+      "MomentSettingsView": {
+        "additionalProperties": false,
+        "properties": {
+          "muted": {
+            "description": "'<app>' mutes an app, '<app>:<kind>' one kind (Fewer like this)",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 200,
+            "title": "Muted",
+            "type": "array"
+          },
+          "push_limit": {
+            "default": 3,
+            "description": "Pushes a day from attention moments; never more than three",
+            "maximum": 3.0,
+            "minimum": 0.0,
+            "title": "Push Limit",
+            "type": "integer"
+          },
+          "push_window_resets_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Push Window Resets At"
+          },
+          "pushes_used": {
+            "title": "Pushes Used",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "pushes_used",
+          "push_window_resets_at"
+        ],
+        "title": "MomentSettingsView",
         "type": "object"
       },
       "MotionLockoutChange": {
@@ -52898,6 +53198,320 @@
         "summary": "Save",
         "tags": [
           "me"
+        ]
+      }
+    },
+    "/v1/me/moments": {
+      "get": {
+        "description": "The caller's moments: at most five, attention first, filtered by the mode, with the reason for each.",
+        "operationId": "moments.list",
+        "parameters": [
+          {
+            "description": "Preview another mode; default: the box's mode",
+            "in": "query",
+            "name": "mode",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "calm",
+                    "focus",
+                    "away",
+                    "night",
+                    "ops",
+                    "omni"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Preview another mode; default: the box's mode",
+              "title": "Mode"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MomentList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request failed validation (conflict, with the bad fields in message)"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "notifications:read"
+            ]
+          }
+        ],
+        "summary": "List Moments",
+        "tags": [
+          "moments"
+        ]
+      }
+    },
+    "/v1/me/moments/settings": {
+      "get": {
+        "description": "The caller's push budget (at most three a day), what it used, and the apps and kinds they muted.",
+        "operationId": "moments.settings.get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MomentSettingsView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "notifications:read"
+            ]
+          }
+        ],
+        "summary": "Get Settings",
+        "tags": [
+          "moments"
+        ]
+      },
+      "put": {
+        "description": "Replace the caller's own choices. The budget can be lowered, never raised above three.",
+        "operationId": "moments.settings.put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MomentSettings"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MomentSettingsView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request body over its limit (payload_too_large)"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request failed validation (conflict, with the bad fields in message)"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "notifications:write"
+            ]
+          }
+        ],
+        "summary": "Put Settings",
+        "tags": [
+          "moments"
+        ]
+      }
+    },
+    "/v1/me/moments/{moment_id}/dismiss": {
+      "post": {
+        "description": "Hide one card for the caller, or mute its kind (Fewer like this) or its app (Not from this app).",
+        "operationId": "moments.dismiss",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "moment_id",
+            "required": true,
+            "schema": {
+              "title": "Moment Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Dismiss"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MomentSettingsView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "No such resource (not_found)"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request body over its limit (payload_too_large)"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request failed validation (conflict, with the bad fields in message)"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "notifications:read",
+              "notifications:write"
+            ]
+          }
+        ],
+        "summary": "Dismiss",
+        "tags": [
+          "moments"
         ]
       }
     },
