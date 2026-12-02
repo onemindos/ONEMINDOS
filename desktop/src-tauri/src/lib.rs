@@ -18,6 +18,7 @@ mod join;
 mod joinlink;
 mod manage;
 mod path;
+mod shortcut;
 mod store;
 mod updates;
 
@@ -31,6 +32,7 @@ use tauri::Wry;
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, Rect, State, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent};
 use tauri_plugin_autostart::ManagerExt as AutostartExt;
+use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
 use tauri_plugin_notification::NotificationExt;
 use tauri_plugin_opener::OpenerExt;
 
@@ -63,6 +65,9 @@ struct App {
     /// The box the hub window shows, and that window's cookies (hub.rs).
     hub_box: Mutex<Option<String>>,
     hub_jar: hub::Jar,
+    /// Choices that belong to this computer (the global key), and where they are saved.
+    prefs: Mutex<shortcut::Prefs>,
+    config_dir: std::path::PathBuf,
 }
 
 #[derive(Serialize)]
@@ -322,14 +327,21 @@ fn open_hub_at(app_handle: &AppHandle, id: &str, path: Option<&str>) -> Result<(
         let _ = w.set_focus();
         return Ok(());
     }
-    WebviewWindowBuilder::new(app_handle, hub::LABEL, WebviewUrl::External(url))
+    let w = WebviewWindowBuilder::new(app_handle, hub::LABEL, WebviewUrl::External(url))
         .title("OneMind")
         .inner_size(1280.0, 820.0)
         .min_inner_size(640.0, 480.0)
         .on_navigation(hub::allowed_navigation)
         .build()
-        .map(|_| ())
-        .map_err(|_| "open_failed".to_string())
+        .map_err(|_| "open_failed".to_string())?;
+    hub_presence(app_handle, true);
+    let h = app_handle.clone();
+    w.on_window_event(move |e| {
+        if matches!(e, WindowEvent::Destroyed) {
+            hub_presence(&h, false);
+        }
+    });
+    Ok(())
 }
 
 /// Open the dashboard inside the app (passkey approvals stay in the browser: `open_approvals`).
@@ -346,9 +358,10 @@ fn open_hub_link(app_handle: AppHandle, id: String, link: String) -> Result<(), 
     open_hub_at(&app_handle, &id, Some(&path))
 }
 
-/// The shortcut for the dashboard's run bar (⌥Space, ⌘K): show the hub window of the box in use,
-/// then focus the bar. Without a joined box it opens the popover so the person can join one.
-fn focus_runbar(app_handle: &AppHandle) {
+/// Run a script in the hub window of the box in use, opening the window first if it is closed (the
+/// page needs a moment to load, so a fresh window gets the script after a short wait). Without a joined
+/// box it opens the popover so the person can join one.
+fn with_hub(app_handle: &AppHandle, script: String) {
     let app = app_handle.state::<App>();
     let shown = app.hub_box.lock().unwrap().clone();
     let id = shown.or_else(|| app.store.list().into_iter().find(hub_ready).map(|b| b.id));
@@ -361,13 +374,81 @@ fn focus_runbar(app_handle: &AppHandle) {
                     tokio::time::sleep(Duration::from_millis(1500)).await;
                 }
                 if let Some(w) = h.get_webview_window(hub::LABEL) {
-                    let _ = w.eval("document.getElementById('dsk-runbar-input')?.focus()");
+                    let _ = w.eval(script);
                 }
             });
         }
         _ => toggle_popover(app_handle, None),
     }
 }
+
+/// The shortcut for the dashboard's run bar (the global key, Option+Space, Command+K): show the hub
+/// window of the box in use, then focus the bar.
+fn focus_runbar(app_handle: &AppHandle) {
+    with_hub(app_handle, hub::RUNBAR_SCRIPT.to_string());
+}
+
+// ---- the global key (shortcut.rs) ----
+
+#[derive(Serialize)]
+struct ShortcutView {
+    /// The saved key (`Control+Space`), empty when off.
+    key: String,
+    /// True when the OS accepted it. False: off, or another app holds it.
+    active: bool,
+}
+
+fn shortcut_view(app_handle: &AppHandle) -> ShortcutView {
+    let key = app_handle.state::<App>().prefs.lock().unwrap().global_key.clone();
+    let active = !key.is_empty() && app_handle.global_shortcut().is_registered(key.as_str());
+    ShortcutView { key, active }
+}
+
+#[tauri::command]
+fn shortcut_get(app_handle: AppHandle) -> ShortcutView {
+    shortcut_view(&app_handle)
+}
+
+/// Change the global key, or turn it off with an empty string. The new key is registered before the old
+/// one is released, so a key the OS refuses leaves the old one working.
+#[tauri::command]
+fn shortcut_set(app_handle: AppHandle, key: String) -> Result<ShortcutView, String> {
+    let app = app_handle.state::<App>();
+    let want = if key.trim().is_empty() { String::new() } else { shortcut::normalize(&key).ok_or("invalid_shortcut")? };
+    let old = app.prefs.lock().unwrap().global_key.clone();
+    if want != old {
+        let gs = app_handle.global_shortcut();
+        if !want.is_empty() {
+            gs.register(want.as_str()).map_err(|_| "shortcut_taken".to_string())?;
+        }
+        if !old.is_empty() {
+            let _ = gs.unregister(old.as_str());
+        }
+        let mut p = app.prefs.lock().unwrap();
+        p.global_key = want;
+        if let Err(e) = p.save(app.config_dir.clone()) {
+            return Err(e);
+        }
+    }
+    Ok(shortcut_view(&app_handle))
+}
+
+/// The hub menu's Space 1 to 9: the dashboard's own Option+digit action, run by id so the menu and the
+/// key do the same thing (dashboard shell/keys/keymap.ts).
+fn go_space(app_handle: &AppHandle, n: u8) {
+    if let Some(script) = hub::space_script(n) {
+        with_hub(app_handle, script);
+    }
+}
+
+/// While the hub window is open the app is an ordinary Mac app (Dock icon, Command+Tab, its own menu bar);
+/// when it closes the app goes back to the menu bar only. Other systems have no such switch.
+#[cfg(target_os = "macos")]
+fn hub_presence(app_handle: &AppHandle, open: bool) {
+    let _ = app_handle.set_activation_policy(if open { tauri::ActivationPolicy::Regular } else { tauri::ActivationPolicy::Accessory });
+}
+#[cfg(not(target_os = "macos"))]
+fn hub_presence(_: &AppHandle, _: bool) {}
 
 /// Opens a link that came from the box (an inbox item), only if it stays on the box's origin.
 #[tauri::command]
@@ -867,6 +948,15 @@ pub fn run() {
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(
+            tauri_plugin_global_shortcut::Builder::new()
+                .with_handler(|app, _key, ev| {
+                    if ev.state() == ShortcutState::Pressed {
+                        focus_runbar(app);
+                    }
+                })
+                .build(),
+        )
         .plugin(tauri_plugin_autostart::init(tauri_plugin_autostart::MacosLauncher::LaunchAgent, None))
         .setup(|app| {
             #[cfg(target_os = "macos")]
@@ -874,8 +964,11 @@ pub fn run() {
 
             app.manage(updates::Pending::default());
             let dir = app.path().app_config_dir().expect("config dir");
+            let prefs = shortcut::Prefs::load(&dir);
             app.manage(App {
-                store: store::Store::load(dir),
+                store: store::Store::load(dir.clone()),
+                prefs: Mutex::new(prefs.clone()),
+                config_dir: dir,
                 http: api::client(),
                 last: Mutex::new(HashMap::new()),
                 notified: Mutex::new(HashSet::new()),
@@ -907,6 +1000,12 @@ pub fn run() {
             let cmdbar = MenuItem::with_id(app, "cmdbar", "Command bar", true, Some("CmdOrCtrl+K"))?;
             let (msep, hide, appquit) = (PredefinedMenuItem::separator(app)?, PredefinedMenuItem::hide(app, None)?, PredefinedMenuItem::quit(app, None)?);
             let app_menu = Submenu::with_items(app, "OneMind", true, &[&hub_open, &ask, &cmdbar, &msep, &hide, &appquit])?;
+            // Go: Space 1 to 9 on Option+1 to 9, the same keys the dashboard answers inside the window.
+            let spaces = (1..=9u8)
+                .map(|n| MenuItem::with_id(app, format!("space-{n}"), format!("Space {n}"), true, Some(format!("Alt+{n}"))))
+                .collect::<Result<Vec<_>, _>>()?;
+            let go_items: Vec<&dyn tauri::menu::IsMenuItem<Wry>> = spaces.iter().map(|i| i as &dyn tauri::menu::IsMenuItem<Wry>).collect();
+            let go_menu = Submenu::with_items(app, "Go", true, &go_items)?;
             let (undo, redo, esep) = (PredefinedMenuItem::undo(app, None)?, PredefinedMenuItem::redo(app, None)?, PredefinedMenuItem::separator(app)?);
             let (cut, copy, paste, all) = (
                 PredefinedMenuItem::cut(app, None)?,
@@ -917,10 +1016,14 @@ pub fn run() {
             let edit_menu = Submenu::with_items(app, "Edit", true, &[&undo, &redo, &esep, &cut, &copy, &paste, &all])?;
             let (minimize, close) = (PredefinedMenuItem::minimize(app, None)?, PredefinedMenuItem::close_window(app, None)?);
             let window_menu = Submenu::with_items(app, "Window", true, &[&minimize, &close])?;
-            app.set_menu(Menu::with_items(app, &[&app_menu, &edit_menu, &window_menu])?)?;
+            app.set_menu(Menu::with_items(app, &[&app_menu, &edit_menu, &go_menu, &window_menu])?)?;
             app.on_menu_event(|app, ev| match ev.id().as_ref() {
                 "hub" | "ask" | "cmdbar" => focus_runbar(app),
-                _ => {}
+                id => {
+                    if let Some(n) = id.strip_prefix("space-").and_then(|n| n.parse::<u8>().ok()) {
+                        go_space(app, n);
+                    }
+                }
             });
 
             let icon = tauri::image::Image::from_bytes(include_bytes!("../icons/tray/44x44.png"))?;
@@ -984,6 +1087,10 @@ pub fn run() {
                     let _ = w.show();
                 }
             }
+            // The system-wide key. A key the OS refuses is reported in the popover (shortcut_get: active=false).
+            if !prefs.global_key.is_empty() {
+                let _ = app.global_shortcut().register(prefs.global_key.as_str());
+            }
             spawn_poller(app.handle().clone());
             updates::spawn_checker(app.handle().clone());
             Ok(())
@@ -1027,6 +1134,8 @@ pub fn run() {
             updates::update_install,
             autostart_get,
             autostart_set,
+            shortcut_get,
+            shortcut_set,
             hide,
             quit
         ])
