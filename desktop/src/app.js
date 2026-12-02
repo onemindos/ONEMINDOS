@@ -32,6 +32,7 @@ import {
   updatesTile,
 } from './format.js';
 import { backupHealth, backupPlan, CHOICES, destinationsFor, filedText, isOwner, lifecycleLabel, planCard, settingsProblem } from './manage.js';
+import { dictationCard } from './dictation.js';
 
 const tauri = window.__TAURI__;
 const invoke = (cmd, args) => tauri.core.invoke(cmd, args);
@@ -308,6 +309,66 @@ async function loadAutostart() {
   if (mode === 'home') render();
 }
 
+// Dictation anywhere: off until the person turns it on. The card shows only what this Mac and the box report.
+let dictation = null; // null until read; the card stays hidden if the call fails
+let dictationError = '';
+async function loadDictation() {
+  try {
+    dictation = await invoke('dictation_state');
+  } catch {
+    dictation = null;
+  }
+  if (mode === 'home') render();
+}
+
+function dictationCardView() {
+  if (dictation === null || !boxes.length) return null;
+  const c = dictationCard(dictation);
+  const set = async (enabled) => {
+    dictationError = '';
+    try {
+      await invoke('dictation_set', { enabled, shortcut: dictation.shortcut });
+    } catch (e) {
+      dictationError = e === 'shortcut_unavailable' ? 'Another app already uses that key.' : errorText(String(e));
+    }
+    await loadDictation();
+    render();
+  };
+  return h(
+    'section',
+    { class: 'card', 'aria-label': 'Dictation' },
+    h('div', { class: 'box-name', text: 'Dictation' }),
+    h('div', { class: 'box-sub', text: c.status }),
+    h(
+      'label',
+      { class: 'check', style: 'display:flex;gap:8px;align-items:center;margin:8px 0' },
+      h('input', { type: 'checkbox', checked: dictation.enabled, onchange: (ev) => set(ev.currentTarget.checked) }),
+      h('span', { class: 'note', text: 'Type with my voice in any app' }),
+    ),
+    dictation.enabled ? h('div', { class: 'box-sub', text: c.howTo }) : null,
+    c.needsAccessibility
+      ? h(
+          'div',
+          { class: 'note' },
+          h('div', { text: c.accessibilityWhy }),
+          h('button', { class: 'btn small', text: 'Open Accessibility settings', onclick: () => run('dictation_open_accessibility') }),
+        )
+      : null,
+    dictationError ? h('div', { class: 'error', role: 'alert', text: dictationError }) : null,
+    ...c.models.map((m) =>
+      h(
+        'div',
+        { class: 'box-sub', style: 'display:flex;justify-content:space-between;gap:8px;align-items:center' },
+        h('span', { text: `${m.label} · ${m.detail}` }),
+        m.canUse ? h('button', { class: 'btn small', text: 'Use', onclick: async () => { await run('dictation_model', { id: m.id }); await loadDictation(); render(); } }) : null,
+      ),
+    ),
+    c.kit && c.models.some((m) => m.detail.includes('not installed'))
+      ? h('div', { class: 'note', text: `Models come in the ${c.kit} from Market on your box, not with the base system.` })
+      : null,
+  );
+}
+
 function autostartRow() {
   if (autostart === null) return '';
   return h(
@@ -329,7 +390,7 @@ function autostartRow() {
 
 function homeView() {
   if (!boxes.length) return addView(true);
-  return [updateCard(), ...boxes.map(boxCard), autostartRow()].filter(Boolean);
+  return [updateCard(), ...boxes.map(boxCard), dictationCardView(), autostartRow()].filter(Boolean);
 }
 
 // ---- approval card ----
@@ -931,6 +992,7 @@ function toast(text) {
 
 async function load() {
   if (autostart === null) loadAutostart();
+  loadDictation();
   boxes = (await invoke('list_boxes')) || [];
   if (!boxes.length && !found.length && !searching) search();
   if (mode === 'home' || mode === 'add') render();

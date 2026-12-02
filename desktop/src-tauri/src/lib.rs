@@ -8,6 +8,7 @@
 mod address;
 mod api;
 mod approvals;
+mod dictation;
 mod discovery;
 mod events;
 mod files;
@@ -30,6 +31,7 @@ use tauri::Wry;
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, Rect, State, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent};
 use tauri_plugin_autostart::ManagerExt as AutostartExt;
+use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
 use tauri_plugin_notification::NotificationExt;
 use tauri_plugin_opener::OpenerExt;
 
@@ -348,6 +350,166 @@ fn focus_runbar(app_handle: &AppHandle) {
         }
         _ => toggle_popover(app_handle, None),
     }
+}
+
+// ---- dictation anywhere (dictation.rs) ----
+
+/// The box dictation talks to: the one shown in the hub, else the first paired box.
+fn dictation_box(app_handle: &AppHandle) -> Option<String> {
+    let app = app_handle.state::<App>();
+    let shown = app.hub_box.lock().unwrap().clone();
+    shown.or_else(|| app.store.list().into_iter().next().map(|b| b.id))
+}
+
+fn dictation_banner(app_handle: &AppHandle, body: &str) {
+    let _ = app_handle.notification().builder().title("OneMind dictation").body(plain(body)).show();
+}
+
+/// The global key went down or up. Down starts the microphone, up sends the clip to the box and types the answer.
+fn dictation_key(app_handle: &AppHandle, state: ShortcutState) {
+    let live = app_handle.state::<dictation::Live>();
+    match state {
+        ShortcutState::Pressed => {
+            let mut held = live.capture.lock().unwrap();
+            if held.is_some() {
+                return;
+            }
+            match dictation::start_capture() {
+                Ok(c) => *held = Some((c, Instant::now())),
+                Err(code) => dictation_banner(app_handle, &dictation::failure_text(&code)),
+            }
+        }
+        ShortcutState::Released => {
+            let Some((capture, since)) = live.capture.lock().unwrap().take() else { return };
+            let held = since.elapsed();
+            let handle = app_handle.clone();
+            std::thread::spawn(move || {
+                let (samples, rate) = capture.finish();
+                if dictation::judge(held) == dictation::Hold::TooShort || samples.is_empty() {
+                    return;
+                }
+                let wav = dictation::wav_16k(&samples, rate);
+                tauri::async_runtime::spawn(async move { dictation_finish(handle, wav).await });
+            });
+        }
+    }
+}
+
+async fn dictation_finish(app_handle: AppHandle, wav: Vec<u8>) {
+    let app = app_handle.state::<App>();
+    let Some(id) = dictation_box(&app_handle) else {
+        return dictation_banner(&app_handle, &dictation::failure_text("no_box"));
+    };
+    let sent = async {
+        let (b, t) = box_and_token(&app, &id).map_err(|_| "unauthorized".to_string())?;
+        let http = http_for(&app, &b, false)?;
+        dictation::call(&http, reqwest::Method::POST, &b.url, &t, "/v1/dictation/transcribe", Some(&dictation::clip_body(&wav)))
+            .await
+            .map_err(|e| dictation::code_of(&e))
+    }
+    .await;
+    let text = match sent {
+        Ok(v) => v.get("text").and_then(|t| t.as_str()).unwrap_or("").trim().to_string(),
+        Err(code) => return dictation_banner(&app_handle, &dictation::failure_text(&code)),
+    };
+    if text.is_empty() {
+        return dictation_banner(&app_handle, "No speech was heard. Hold the key and try again.");
+    }
+    if !dictation::accessibility_trusted() {
+        // No typing without the system's permission: show the words so nothing is lost.
+        return dictation_banner(&app_handle, &format!("{text}\n\nAllow OneMind under Accessibility to type this for you."));
+    }
+    let _ = app_handle.run_on_main_thread(move || {
+        let _ = dictation::type_text(&text);
+    });
+}
+
+/// (Re)register the global key from the saved settings: nothing is registered while dictation is off.
+fn dictation_apply(app_handle: &AppHandle) -> Result<(), String> {
+    let gs = app_handle.global_shortcut();
+    let _ = gs.unregister_all();
+    let s = app_handle.state::<dictation::Live>().settings.lock().unwrap().clone();
+    if s.enabled {
+        gs.register(s.shortcut.as_str()).map_err(|_| "shortcut_unavailable".to_string())?;
+    }
+    Ok(())
+}
+
+#[derive(Serialize)]
+struct DictationState {
+    enabled: bool,
+    shortcut: String,
+    accessibility: bool,
+    /// macOS only: the pane to open, so the person can allow typing into other apps.
+    can_open_accessibility: bool,
+    /// The box's own answer (`GET /v1/dictation`), or why there is none.
+    box_status: Option<serde_json::Value>,
+    box_error: Option<String>,
+}
+
+/// What the Dictation card shows: this Mac's settings and permission, and the box's real engine and models.
+#[tauri::command]
+async fn dictation_state(app_handle: AppHandle) -> DictationState {
+    let s = app_handle.state::<dictation::Live>().settings.lock().unwrap().clone();
+    let app = app_handle.state::<App>();
+    let (box_status, box_error) = match dictation_box(&app_handle) {
+        None => (None, Some("no_box".to_string())),
+        Some(id) => match box_and_token(&app, &id).and_then(|(b, t)| http_for(&app, &b, false).map(|h| (h, b, t))) {
+            Err(_) => (None, Some("unauthorized".to_string())),
+            Ok((h, b, t)) => match dictation::call(&h, reqwest::Method::GET, &b.url, &t, "/v1/dictation", None).await {
+                Ok(v) => (Some(v), None),
+                Err(e) => (None, Some(dictation::code_of(&e))),
+            },
+        },
+    };
+    DictationState {
+        enabled: s.enabled,
+        shortcut: s.shortcut,
+        accessibility: dictation::accessibility_trusted(),
+        can_open_accessibility: cfg!(target_os = "macos"),
+        box_status,
+        box_error,
+    }
+}
+
+#[tauri::command]
+fn dictation_set(app_handle: AppHandle, enabled: bool, shortcut: String) -> Result<(), String> {
+    if !dictation::valid_shortcut(&shortcut) {
+        return Err("shortcut_invalid".into());
+    }
+    let live = app_handle.state::<dictation::Live>();
+    let next = dictation::Settings { enabled, shortcut };
+    let previous = std::mem::replace(&mut *live.settings.lock().unwrap(), next.clone());
+    if let Err(e) = dictation_apply(&app_handle) {
+        // The key is taken by another app: keep what worked before.
+        *live.settings.lock().unwrap() = previous;
+        let _ = dictation_apply(&app_handle);
+        return Err(e);
+    }
+    let dir = app_handle.path().app_data_dir().map_err(|_| "config_write_failed".to_string())?;
+    dictation::save(&dir, &next)
+}
+
+/// Opens the System Settings pane where the person allows OneMind to type into other apps (macOS).
+#[tauri::command]
+fn dictation_open_accessibility(app_handle: AppHandle) -> Result<(), String> {
+    if !cfg!(target_os = "macos") {
+        return Err("not_needed".into());
+    }
+    app_handle.opener().open_url(dictation::ACCESSIBILITY_PANE, None::<&str>).map_err(|_| "open_failed".to_string())
+}
+
+/// Owner: choose which installed model the box's speech engine uses.
+#[tauri::command]
+async fn dictation_model(app_handle: AppHandle, id: String) -> Result<(), String> {
+    let app = app_handle.state::<App>();
+    let bx = dictation_box(&app_handle).ok_or("no_box")?;
+    let (b, t) = box_and_token(&app, &bx)?;
+    let http = http_for(&app, &b, false)?;
+    dictation::call(&http, reqwest::Method::PUT, &b.url, &t, "/v1/dictation/model", Some(&json!({ "id": id })))
+        .await
+        .map(|_| ())
+        .map_err(|e| dictation::code_of(&e))
 }
 
 /// Opens a link that came from the box (an inbox item), only if it stays on the box's origin.
@@ -799,12 +961,18 @@ pub fn run() {
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(
+            tauri_plugin_global_shortcut::Builder::new()
+                .with_handler(|app, _shortcut, event| dictation_key(app, event.state()))
+                .build(),
+        )
         .plugin(tauri_plugin_autostart::init(tauri_plugin_autostart::MacosLauncher::LaunchAgent, None))
         .setup(|app| {
             #[cfg(target_os = "macos")]
             app.set_activation_policy(tauri::ActivationPolicy::Accessory);
 
             app.manage(updates::Pending::default());
+            app.manage(dictation::Live::default());
             let dir = app.path().app_config_dir().expect("config dir");
             app.manage(App {
                 store: store::Store::load(dir),
@@ -910,6 +1078,12 @@ pub fn run() {
                     let _ = w.show();
                 }
             }
+            {
+                let dir = app.path().app_data_dir().unwrap_or_default();
+                *app.state::<dictation::Live>().settings.lock().unwrap() = dictation::load(&dir);
+                // A key another app already owns leaves dictation off; the card says so when asked.
+                let _ = dictation_apply(app.handle());
+            }
             spawn_poller(app.handle().clone());
             updates::spawn_checker(app.handle().clone());
             Ok(())
@@ -947,6 +1121,10 @@ pub fn run() {
             manage_settings_save,
             updates::update_check,
             updates::update_install,
+            dictation_state,
+            dictation_set,
+            dictation_open_accessibility,
+            dictation_model,
             autostart_get,
             autostart_set,
             hide,

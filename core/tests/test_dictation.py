@@ -1,0 +1,63 @@
+# SPDX-License-Identifier: Apache-2.0
+from base64 import b64encode
+from io import BytesIO
+import wave
+
+from files_support import ADULT, AGENT, OWNER, fc, files_root, files_settings  # noqa: F401
+
+PATH = "/v1/dictation"
+
+
+def clip():
+    out = BytesIO()
+    with wave.open(out, "wb") as stream:
+        stream.setparams((1, 2, 16000, 0, "NONE", "not compressed"))
+        stream.writeframes(bytes(3200))
+    return b64encode(out.getvalue()).decode()
+
+
+def test_status_is_honest_when_the_box_has_no_speech_engine(fc):
+    body = fc.get(PATH, headers=OWNER).json()
+    assert body["state"] == "not_set_up" and body["engine_configured"] is False
+    assert body["active_model"] is None and body["kit"] == "speech-kit"
+    assert body["models"] and all(not m["installed"] and not m["active"] for m in body["models"])
+    assert all(m["size_mb"] > 0 for m in body["models"])
+    assert fc.get(PATH, headers=AGENT).status_code == 403
+    refused = fc.post(PATH + "/transcribe", headers=OWNER, json={"audio": clip()})
+    assert refused.status_code == 503 and refused.json()["reason"] == "engine_unavailable"
+    assert fc.get(PATH + "/history", headers=OWNER).json() == []
+
+
+def test_bad_clips_are_refused_before_the_engine(fc):
+    assert fc.post(PATH + "/transcribe", headers=OWNER, json={"audio": ""}).status_code == 422
+    bad = fc.post(PATH + "/transcribe", headers=OWNER, json={"audio": b64encode(b"not audio at all").decode()})
+    assert bad.status_code == 422 and bad.json()["reason"] == "invalid_audio"
+
+
+def test_dictation_is_saved_as_a_private_record_and_listed_newest_first(fc, monkeypatch):
+    monkeypatch.setattr(fc.app.state.dictation_transcriber, "origin", "http://127.0.0.1:1")
+    spoken = iter(["First [thought]", "Second thought"])
+    monkeypatch.setattr(fc.app.state.dictation_transcriber, "transcript", lambda name, file: next(spoken))
+    first = fc.post(PATH + "/transcribe", headers=OWNER, json={"audio": clip()})
+    assert first.status_code == 200, first.text
+    assert first.json()["text"] == "First [thought]" and first.json()["record_id"]
+    unsaved = fc.post(PATH + "/transcribe", headers=OWNER, json={"audio": clip(), "save": False})
+    assert unsaved.json() == {"text": "Second thought", "record_id": None}
+    history = fc.get(PATH + "/history", headers=OWNER).json()
+    assert [row["text"] for row in history] == ["First [thought]"]
+    note = fc.get(f"/v1/builtin-apps/notes/records/{first.json()['record_id']}", headers=OWNER).json()
+    assert note["tags"] == ["dictation"]
+    assert fc.get(PATH + "/history", headers=ADULT).json() == []
+    assert "First" not in fc.app.state.gateway.settings.audit_path.read_text()
+
+
+def test_only_installed_models_can_be_chosen_and_only_by_the_owner(fc):
+    missing = fc.put(PATH + "/model", headers=OWNER, json={"id": "whisper-base.en"})
+    assert missing.status_code == 409 and missing.json()["reason"] == "model_not_installed"
+    assert fc.put(PATH + "/model", headers=OWNER, json={"id": "nope"}).status_code == 404
+    assert fc.put(PATH + "/model", headers=ADULT, json={"id": "whisper-base.en"}).status_code == 403
+
+
+def test_a_clip_that_claims_another_format_is_refused(fc):
+    wrong = fc.post(PATH + "/transcribe", headers=OWNER, json={"audio": clip(), "format": "m4a"})
+    assert wrong.status_code == 422 and wrong.json()["reason"] == "invalid_audio"

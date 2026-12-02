@@ -149,6 +149,9 @@ Actions are pinned by commit, as listed in `os/versions.lock.yaml`. Tauri's bund
 | @tauri-apps/cli | 2.12.4 | Apache-2.0 OR MIT | build tool only |
 | tauri-plugin-notification, -opener, -single-instance, -autostart | 2.8.0, 2.7.2, 2.5.5, 2.7.0 | Apache-2.0 OR MIT | linked |
 | tauri-plugin-updater | 2.14.1 (released 2026-10-28) | Apache-2.0 OR MIT | linked |
+| tauri-plugin-global-shortcut | 2.4.1 (released 2026-10-10) | Apache-2.0 OR MIT | linked |
+| cpal (microphone, dictation) | 0.18.2 (released 2026-08-16) | Apache-2.0 | linked |
+| enigo (typing into the focused app, dictation) | 0.6.1 (released 2025-08-28) | MIT | linked |
 | mdns-sd | 0.21.6 | Apache-2.0 OR MIT | linked |
 | reqwest (rustls) | 0.13.5 | MIT OR Apache-2.0 | linked |
 | keyring | 3.6.3 | MIT OR Apache-2.0 | linked |

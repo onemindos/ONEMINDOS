@@ -22,6 +22,7 @@ export type RootParams = {
   BuiltinApp: { id: string; recordId?: string };
   Tips: { id?: string } | undefined;
   Settings: undefined;
+  DictationModels: undefined;
   Permissions: undefined;
   PhotoBackup: undefined;
   PhotoAlbums: undefined;

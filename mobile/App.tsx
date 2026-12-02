@@ -58,6 +58,7 @@ import { usePhoneNodeSync } from './src/lib/usePhoneNode';
 import { DeviceInfoScreen, LiveUsageScreen, NetworkScreen, OsUpdatesScreen, SystemControlsScreen } from './src/screens/SystemScreens';
 import { TipsScreen } from './src/screens/TipsScreen';
 import { SettingsScreen } from './src/screens/SettingsScreen';
+import { DictationModelsScreen } from './src/screens/DictationModelsScreen';
 import { PermissionsScreen } from './src/screens/PermissionsScreen';
 import { useUpdateNeeded } from './src/lib/protocol';
 import { UpdateNeededScreen } from './src/screens/UpdateNeededScreen';
@@ -91,6 +92,7 @@ const linking: LinkingOptions<RootParams> = {
       BuiltinApp: 'builtins/:id/:recordId?',
       Tips: 'tips/:id?',
       Settings: 'settings',
+      DictationModels: 'settings/dictation',
       PhotoBackup: 'photos',
       PhotoAlbums: 'photos/albums',
       Inbox: 'inbox',
@@ -244,6 +246,7 @@ function SignedIn() {
             <Stack.Screen name="AppDetail" component={AppDetailScreen} options={{ title: 'App' }} />
             <Stack.Screen name="Tips" component={TipsScreen} />
             <Stack.Screen name="Settings" component={SettingsScreen} />
+            <Stack.Screen name="DictationModels" component={DictationModelsScreen} options={{ title: 'Dictation' }} />
             <Stack.Screen name="Permissions" component={PermissionsScreen} />
             <Stack.Screen name="Inbox" component={InboxScreen} />
             <Stack.Screen name="Nodes" component={NodesScreen} />

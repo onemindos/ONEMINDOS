@@ -34,6 +34,8 @@ it('calls only routes the hub serves (or feature-detected ones it does not ship 
     () => api.builtinApps(), () => api.builtinRecords(id), () => api.builtinRecord(id, id),
     () => api.updateBuiltinRecord(id, id, { kind: 'note', title: 'T', body: '', version: 1 }),
     () => api.messagesChat(id), () => api.submitMessagesChat({ action: 'activate' }, id),
+    () => api.dictationStatus(), () => api.dictationChooseModel('whisper-base.en'), () => api.dictationHistory(),
+    () => api.dictationTranscribe({ audio: 'AAAA' }),
     () => api.recorderStatus(), () => api.saveRecording({ title: 'Note', filename: id, transcribe: false }, id),
     () => api.createAction({ type: 'app.install', params: {}, idempotency_key: 'k', expires_at: '' }),
     () => api.actions(), () => api.action(id), () => api.approve(id, { plan_sha256: 'p' }), () => api.deny(id),
