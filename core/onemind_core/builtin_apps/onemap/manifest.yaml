@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+id: onemap
+name: OneMap
+icon: MapTrifold
+color: '#237965'
+route: /map
+panels: [onemap]
+cli_group: onemap
+state: existing
+kinds: []
+roles: [owner, adult, teen, child, guest]

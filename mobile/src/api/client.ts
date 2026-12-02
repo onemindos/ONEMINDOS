@@ -5,7 +5,7 @@
 // its own error mapping (ApiError), session renewal and response-shape checks on top. Binary transfers
 // (tus uploads, downloads) stay on fetch: the JSON client cannot carry them.
 // contract.ts checks the hand-written types in types.ts against the generated schema at compile time.
-import { completeStepUp, OneMind, OneMindError, NetworkError, STEP_UP_HEADER, stepUpOf, type StepUpRequest } from '@onemind/sdk';
+import { completeStepUp, nextCursor, OneMind, OneMindError, NetworkError, STEP_UP_HEADER, stepUpOf, type StepUpRequest, type operations } from '@onemind/sdk';
 import { PasskeyError, type Passkeys } from '../lib/webauthn';
 import { noteProtocol, PROTOCOL_HEADER, PROTOCOL_VERSION } from '../lib/protocol';
 import {
@@ -74,6 +74,7 @@ import {
  */
 export const OP = {
   me: 'GET /v1/me',
+  builtinApps: 'GET /v1/builtin-apps',
   events: 'GET /v1/events',
   approveOptions: 'POST /v1/actions/{}/approve-options',
   preview: 'GET /v1/actions/{}/preview',
@@ -205,12 +206,22 @@ function readUploadOffset(res: Response): number {
 /** A file-backed PATCH handed to the OS, with the same origin check and token renewal as fetch. */
 export type TusTransport = (url: string, headers: Record<string, string>, bytes: Uint8Array) => Promise<Response>;
 
+export type BuiltinApp = operations['builtinApps.list']['responses'][200]['content']['application/json'][number];
+export type BuiltinRecord = operations['builtinApps.getRecord']['responses'][200]['content']['application/json'];
+export type BuiltinRecordPage = {
+  records: operations['builtinApps.listRecords']['responses'][200]['content']['application/json'];
+  next?: string;
+};
+
 export interface OneMindApi {
   healthz(): Promise<{ ok: boolean }>;
   instance(): Promise<Instance>;
   nodes(): Promise<NodeRecord[]>;
   node(nodeId: string): Promise<NodeRecord>;
   apps(): Promise<CatalogApp[]>;
+  builtinApps?(): Promise<BuiltinApp[]>;
+  builtinRecords?(appId: string, cursor?: string): Promise<BuiltinRecordPage>;
+  builtinRecord?(appId: string, recordId: string): Promise<BuiltinRecord>;
   createAction(req: ActionRequest): Promise<Action>;
   actions(): Promise<Action[]>;
   action(id: string): Promise<Action>;
@@ -602,6 +613,21 @@ export class HttpApi implements OneMindApi {
   }
   apps() {
     return this.req<CatalogApp[]>('GET', '/v1/apps', undefined, 'array');
+  }
+  builtinApps() {
+    return this.req<BuiltinApp[]>('GET', '/v1/builtin-apps', undefined, 'array');
+  }
+  async builtinRecords(appId: string, cursor?: string): Promise<BuiltinRecordPage> {
+    const query = cursor ? `?cursor=${enc(cursor)}` : '';
+    let next: string | undefined;
+    const records = await this.req<BuiltinRecordPage['records']>(
+      'GET', `/v1/builtin-apps/${enc(appId)}/records${query}`, undefined, 'array',
+      { onHeaders: (headers) => { next = nextCursor(headers); } },
+    );
+    return { records, next };
+  }
+  builtinRecord(appId: string, recordId: string) {
+    return this.req<BuiltinRecord>('GET', `/v1/builtin-apps/${enc(appId)}/records/${enc(recordId)}`);
   }
   createAction(req: ActionRequest) {
     return this.req<Action>('POST', '/v1/actions', req);

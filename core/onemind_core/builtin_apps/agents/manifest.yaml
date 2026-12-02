@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+id: agents
+name: Agents
+icon: Robot
+color: '#784183'
+route: /agents
+panels: [agents]
+cli_group: agents
+state: existing
+kinds: []
+roles: [owner, adult]

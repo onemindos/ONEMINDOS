@@ -110,10 +110,11 @@ def register_provider(provider_id: str, factory: ProviderFactory) -> None:
 
 
 class SearchService:
-    def __init__(self, index: SearchIndex, builtins: Builtins, app: Any):
+    def __init__(self, index: SearchIndex, builtins: Builtins, app: Any, extra: tuple[Provider, ...] = ()):
         self.index = index
         self.builtins = builtins
         self.app = app
+        self.extra = extra
         self._built: dict[tuple[str, str], Provider | None] = {}
 
     def providers(self) -> list[Provider]:
@@ -134,7 +135,7 @@ class SearchService:
                     log.info("search: no provider %r for %s yet; its items are not searchable", *k)
             if self._built[k] is not None:
                 out.append(self._built[k])
-        return out
+        return [*out, *self.extra]
 
     def refresh(self, providers: list[Provider]) -> None:
         for prov in providers:
@@ -150,7 +151,7 @@ class SearchService:
         limit = max(1, min(limit, MAX_LIMIT))
         skip = max(0, min(skip, MAX_SKIP))
         providers = self.providers()
-        enabled = {d.id for d in self.builtins.enabled()}
+        enabled = ({d.id for d in self.builtins.enabled()} | {p.app_id for p in self.extra}) - self.builtins.disabled()
         visible_app: dict[str, bool] = {}
 
         def app_ok(app_id: str) -> bool:

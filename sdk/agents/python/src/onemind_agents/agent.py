@@ -14,7 +14,7 @@ from uuid import uuid4
 import nats
 import nkeys
 
-from .tools import CredentialProvider, Tools, wait_for_approval
+from .tools import CredentialProvider, NatsTools, Tools, wait_for_approval, wait_for_nats_approval
 
 INTERVAL_S = 30
 PROMPT_BYTES = 16_384
@@ -63,9 +63,12 @@ class Agent:
         self.instance_id = uuid4().hex
         self.capabilities = ()
         self._heartbeat = None
-        self._subscriptions = []
         self._serving = False
-        self._tools: Tools | None = None
+        self._announced = False
+        self._tools: Tools | NatsTools | None = None
+        self._prompt = None
+        self._prompt_subscription = None
+        self._activation_lock = asyncio.Lock()
 
     @classmethod
     async def connect(cls, url: str, *, seed: Path, identity: Identity, tls=None) -> "Agent":
@@ -73,10 +76,33 @@ class Agent:
                                 name=identity.agent, tls=tls, connect_timeout=3)
         return cls(nc, identity)
 
-    async def wait_for_approval(self, gateway_url: str, provider: CredentialProvider, **options) -> Tools:
-        """Verify an approved scoped credential before running prompt handlers."""
-        self._tools = await wait_for_approval(gateway_url, provider, **options)
-        return self._tools
+    async def wait_for_approval(
+        self, gateway_url: str | None = None, provider: CredentialProvider | None = None, **options
+    ) -> Tools | NatsTools:
+        """Wait on the broker, or verify a legacy scoped HTTP credential if supplied."""
+        if gateway_url is None and provider is None:
+            if not self._announced:
+                await self.ask_to_join()
+            tools = await wait_for_nats_approval(
+                self.nc, f"onemind.request.agent.{self.identity.agent}.mcp", **options,
+            )
+        elif gateway_url is not None and provider is not None:
+            tools = await wait_for_approval(gateway_url, provider, **options)
+        else:
+            raise ValueError("Provide both the gateway URL and the credential provider for HTTP approval")
+        async with self._activation_lock:
+            previous = self._tools
+            self._tools = tools
+            try:
+                await self._register_prompt()
+            except BaseException:
+                self._tools = previous
+                if isinstance(tools, Tools):
+                    await tools.close()
+                raise
+            if isinstance(previous, Tools):
+                await previous.close()
+        return tools
 
     async def __aenter__(self):
         return self
@@ -85,21 +111,22 @@ class Agent:
         await self.close()
 
     def _beacon(self) -> bytes:
+        endpoints = {"status": {"subject": self.identity.subject("status")}}
+        if self._prompt_subscription:
+            endpoints["prompt"] = {"subject": self.identity.subject("prompt"),
+                                   "metadata": {"max_payload": str(PROMPT_BYTES), "attachments_ok": "false"}}
         return _json({
             "agent": self.identity.agent, "owner": self.identity.owner, "session": self.identity.session,
             "instance_id": self.instance_id, "interval_s": INTERVAL_S, "protocol_version": "0.3",
             "ts": datetime.now(UTC).isoformat(), "capabilities": self.capabilities,
-            "endpoints": {
-                "prompt": {"subject": self.identity.subject("prompt"),
-                           "metadata": {"max_payload": str(PROMPT_BYTES), "attachments_ok": "false"}},
-                "status": {"subject": self.identity.subject("status")},
-            },
+            "endpoints": endpoints,
         })
 
     async def ask_to_join(self):
         """Publish the beacon that makes a pre-registered key appear in B9's join queue."""
         await self.nc.publish(self.identity.subject("hb"), self._beacon())
         await self.nc.flush(timeout=3)
+        self._announced = True
 
     async def _announce_periodically(self):
         while True:
@@ -107,8 +134,21 @@ class Agent:
             if self.nc.is_connected:
                 await self.nc.publish(self.identity.subject("hb"), self._beacon())
 
+    async def _register_prompt(self):
+        if self._prompt is None or self._tools is None or self._prompt_subscription is not None:
+            return
+        sub = await self.nc.subscribe(self.identity.subject("prompt"), queue="agents", cb=self._prompt,
+                                      pending_msgs_limit=32, pending_bytes_limit=524_288)
+        self._prompt_subscription = sub
+        try:
+            await self.ask_to_join()
+        except BaseException:
+            self._prompt_subscription = None
+            await sub.unsubscribe()
+            raise
+
     async def serve(self, handler: Handler, *, capabilities: Sequence[str] = ()):
-        """Register the status and prompt handlers and advertise immediately."""
+        """Advertise immediately and start handling prompts once approved."""
         if self._serving:
             raise RuntimeError("This agent is already serving")
         if len(capabilities) > 16 or any(not isinstance(c, str) or not c or len(c) > 64 for c in capabilities):
@@ -148,11 +188,12 @@ class Agent:
                     await self.nc.publish(msg.reply, b"")
 
         try:
-            self._subscriptions.append(await self.nc.subscribe(self.identity.subject("prompt"), queue="agents", cb=prompt,
-                                                                pending_msgs_limit=32, pending_bytes_limit=524_288))
-            self._subscriptions.append(await self.nc.subscribe(self.identity.subject("status"), cb=status))
+            await self.nc.subscribe(self.identity.subject("status"), cb=status)
             await self.ask_to_join()
             self._heartbeat = asyncio.create_task(self._announce_periodically())
+            async with self._activation_lock:
+                self._prompt = prompt
+                await self._register_prompt()
         except BaseException:
             await self.close()
             raise
@@ -167,9 +208,9 @@ class Agent:
                 await self._heartbeat
             self._heartbeat = None
         await self.nc.close()
-        if self._tools:
+        if isinstance(self._tools, Tools):
             await self._tools.close()
-            self._tools = None
+        self._tools = None
 
 
 def public_key(seed: Path) -> str:

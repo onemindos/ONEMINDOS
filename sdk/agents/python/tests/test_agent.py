@@ -37,7 +37,7 @@ authorization {{
  users: [
    {{nkey: "{public_key(hub_seed)}"}}
    {{nkey: "{public_key(agent_seed)}", permissions: {{
-     publish: {{allow: ["agents.hb.test.*.*", "_INBOX_test.>"]}},
+     publish: {{allow: ["agents.hb.test.*.*", "onemind.request.agent.test.mcp", "_INBOX_test.>"]}},
      subscribe: {{allow: ["agents.prompt.test.*.*", "agents.status.test.*.*", "_INBOX_test.>"]}},
      allow_responses: {{max: 1000, expires: "10m"}}
    }}}}
@@ -97,7 +97,8 @@ def gateway():
 
 
 @pytest.mark.skipif(NATS_SERVER is None, reason="nats-server is not installed")
-def test_scoped_approval_and_live_stream(broker, gateway):
+@pytest.mark.parametrize("transport", ["http", "nats"])
+def test_scoped_approval_and_live_stream(broker, gateway, transport):
     url, seed, hub_seed = broker
     gateway_url, calls = gateway
     identity = Identity("test", "household", "default")
@@ -105,6 +106,25 @@ def test_scoped_approval_and_live_stream(broker, gateway):
     async def scenario():
         hub = await nats.connect(url, nkeys_seed=str(hub_seed))
         try:
+            attempts = 0
+
+            async def mcp(msg):
+                nonlocal attempts
+                request = json.loads(msg.data)
+                calls.append(request)
+                response = {"jsonrpc": "2.0", "id": request["id"]}
+                if request["method"] == "tools/list":
+                    attempts += 1
+                    if attempts == 1:
+                        response["error"] = {"code": -32003, "message": "Agent is awaiting approval"}
+                    else:
+                        response["result"] = {"tools": [{"name": "request_action"}]}
+                else:
+                    response["result"] = {"structuredContent": {"state": "awaiting_approval"}}
+                await msg.respond(json.dumps(response).encode())
+
+            if transport == "nats":
+                await hub.subscribe("onemind.request.agent.test.mcp", cb=mcp)
             heartbeat = await hub.subscribe(identity.subject("hb"))
             await hub.flush()
             async with await Agent.connect(url, seed=seed, identity=identity) as agent:
@@ -117,18 +137,23 @@ def test_scoped_approval_and_live_stream(broker, gateway):
                 status = json.loads((await hub.request(identity.subject("status"), b"", timeout=2)).data)
                 assert packet["instance_id"] == status["instance_id"]
                 assert packet["interval_s"] == 30 and packet["capabilities"] == ["echo"]
+                assert "prompt" not in packet["endpoints"]
                 assert agent.nc.new_inbox().startswith("_INBOX_test.")
                 inbox = hub.new_inbox()
                 replies = await hub.subscribe(inbox)
-                await hub.publish(identity.subject("prompt"), b"Example", reply=inbox)
-                message = await replies.next_msg(timeout=2)
-                assert message.headers["Nats-Service-Error-Code"] == "403"
-                assert (await replies.next_msg(timeout=2)).data == b""
+                with pytest.raises(nats.errors.NoRespondersError):
+                    await hub.request(identity.subject("prompt"), b"Example", timeout=2)
 
                 async def credential():
                     return "fixture-approved"
 
-                tools = await agent.wait_for_approval(gateway_url, credential)
+                if transport == "nats":
+                    tools = await agent.wait_for_approval(poll_interval=0.01)
+                    assert attempts == 2
+                else:
+                    tools = await agent.wait_for_approval(gateway_url, credential)
+                ready = json.loads((await heartbeat.next_msg(timeout=2)).data)
+                assert ready["endpoints"]["prompt"]["subject"] == identity.subject("prompt")
                 result = await tools.request_action("app.start", "example", "Asked by the operator")
                 assert result["structuredContent"]["state"] == "awaiting_approval"
                 assert calls[-1]["params"]["arguments"]["app_id"] == "example"

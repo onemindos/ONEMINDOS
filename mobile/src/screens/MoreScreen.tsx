@@ -11,7 +11,7 @@ import { useSignedIn } from '../session';
 import { Badge, Card, H1, H2, Screen, s } from '../ui/bits';
 import { font, useTheme } from '../ui/theme';
 
-type Target = Exclude<keyof RootParams, 'Tabs' | 'AppDetail' | 'PhotoAlbums'>;
+type Target = Exclude<keyof RootParams, 'Tabs' | 'AppDetail' | 'BuiltinApp' | 'PhotoAlbums'>;
 
 function Item({ label, detail, to, badge }: { label: string; detail: string; to: Target; badge?: number }) {
   const t = useTheme();

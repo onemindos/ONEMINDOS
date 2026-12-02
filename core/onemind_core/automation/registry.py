@@ -121,7 +121,8 @@ def at_most(risk: str, ceiling: str) -> bool:
 # `write` types a standing approval still never covers: an agent proposes an automation and the
 # owner approves it; it never creates, edits or enables one itself (docs/leap/core/AUTOMATION.md
 # §1, §3). A policy here would also let an agent-made rule borrow an `automation:*` approval.
-NEVER_BY_POLICY = frozenset({"automation.rule.create", "automation.rule.update", "automation.rule.enable"})
+NEVER_BY_POLICY = frozenset({"automation.rule.create", "automation.rule.update", "automation.rule.enable",
+                             "builtin_record.change"})
 
 
 # #723: action types registered as physical (actions.FeatureAction.physical). Whatever their risk

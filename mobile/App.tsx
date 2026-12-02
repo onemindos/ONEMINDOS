@@ -14,6 +14,7 @@ import { StatusBar } from 'expo-status-bar';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, View } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
+import { BuiltinAppScreen } from './src/apps/BuiltinAppScreen';
 import { HubDataProvider, useHubData } from './src/data';
 import type { Alert } from './src/lib/alerts';
 import { deviceInfo, forgetDevice, renewWithDevice } from './src/lib/device';
@@ -77,6 +78,7 @@ const linking: LinkingOptions<RootParams> = {
       Tabs: { screens: { Home: 'home', Map: 'map', Approvals: 'approvals', Apps: 'apps', Me: { path: 'me', alias: ['more'] } } },
       Activity: 'activity',
       AppDetail: 'apps/:id',
+      BuiltinApp: 'builtins/:id/:recordId?',
       Tips: 'tips/:id?',
       Settings: 'settings',
       PhotoBackup: 'photos',
@@ -193,6 +195,7 @@ function SignedIn() {
           <Stack.Navigator screenOptions={{ headerBackTitle: 'Back', headerStyle: { backgroundColor: t.card }, headerTintColor: t.text }}>
             <Stack.Screen name="Tabs" component={Tabs} options={{ headerShown: false }} />
             <Stack.Screen name="Activity" component={ActivityScreen} />
+            <Stack.Screen name="BuiltinApp" component={BuiltinAppScreen} options={{ title: 'Built-in app' }} />
             <Stack.Screen name="AppDetail" component={AppDetailScreen} options={{ title: 'App' }} />
             <Stack.Screen name="Tips" component={TipsScreen} />
             <Stack.Screen name="Settings" component={SettingsScreen} />

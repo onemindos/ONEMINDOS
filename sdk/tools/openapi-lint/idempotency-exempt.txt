@@ -96,3 +96,5 @@ POST /v1/legacy/contact/resign  # resigning twice is the same as once: the token
 POST /v1/legacy/claims  # one open claim per owner: a retry answers 409 already_open and stores no second certificate
 POST /v1/legacy/claims/{claim_id}/confirm  # the first confirmation is recorded; a repeat changes nothing
 POST /v1/fabric/phone-pairings/claim  # an atomic claim consumes one pairing code and replay returns 409
+PUT /v1/builtin-apps/{app_id}/records/{record_id}  # compare-and-swap against the expected record version
+DELETE /v1/builtin-apps/{app_id}/records/{record_id}  # compare-and-swap against the expected record version

@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+id: backups
+name: Backups
+icon: Archive
+color: '#34736A'
+route: /backups
+panels: [backups]
+cli_group: backups
+state: existing
+kinds: []
+roles: [owner, adult]

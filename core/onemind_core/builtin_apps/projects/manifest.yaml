@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+id: projects
+name: Projects
+icon: Kanban
+color: '#2C7591'
+route: /work
+panels: [projects]
+cli_group: work
+state: existing
+kinds: [project, task]
+roles: [owner, adult, teen, child, guest]

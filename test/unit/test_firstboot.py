@@ -79,6 +79,25 @@ class Box(unittest.TestCase):
 
 
 class Parsing(unittest.TestCase):
+    def test_builtin_storage_uses_apps_directory_on_plain_and_snapshotted_disks(self):
+        for btrfs in (False, True):
+            with self.subTest(btrfs=btrfs), tempfile.TemporaryDirectory() as root:
+                p = fb.Paths(root)
+                if btrfs:
+                    os.makedirs(os.path.join(p.storage, ".snapshots"))
+                fb.ensure_builtin_app_storage(p, None)
+                fb.ensure_builtin_app_storage(p, None)
+                self.assertEqual(stat.S_IMODE(os.stat(os.path.join(p.storage, "apps")).st_mode), 0o700)
+                self.assertEqual(os.path.exists(os.path.join(p.storage, ".onemind-plain-storage")), not btrfs)
+                self.assertIn(p.storage, fb.backup_system_paths(p))
+
+    def test_builtin_storage_does_not_write_below_a_missing_subvolume_mount(self):
+        with tempfile.TemporaryDirectory() as root:
+            p = fb.Paths(root)
+            os.makedirs(p.storage)
+            fb.ensure_builtin_app_storage(p, None)
+            self.assertEqual(os.listdir(p.storage), [])
+
     def test_conf_lines_comments_quotes(self):
         self.assertEqual(fb.parse_conf("# c\nrole = hub  # inline\nname = \"My box\"\n\n"),
                          {"role": "hub", "name": "My box"})
@@ -495,7 +514,8 @@ class Hub(Box):
         # agent's system unit copies it with the files root, so photos and files reach restic.
         st = self.first_boot()
         system = json.load(open(self.p.backup_conf))["units"]["system"]
-        self.assertEqual(system["paths"][-2:], [self.p.backup_export, self.p.files])
+        self.assertEqual(system["paths"][-3:], [self.p.backup_export, self.p.files, self.p.storage])
+        self.assertTrue(os.path.isdir(os.path.join(self.p.storage, "apps")))
         self.assertEqual(self.mode(self.p.backup_export), 0o700)
         for gw in (self.etc("gateway.env"), fb.gateway_env(self.p, st, MESH_IP)):
             self.assertIn(f"ONEMIND_BACKUPS_EXPORT_DIR={self.p.backup_export}\n", gw)

@@ -328,6 +328,11 @@ class IdentityService:
                 return ctx.principal
             if not allows_read(**policy):
                 raise self.deny(ctx.principal, f"{request.method} {request.url.path}", reason="plugin_policy")
+        from ..agent_access import JoinedAgent
+
+        if isinstance(ctx.principal, JoinedAgent) and (ctx.principal.apps is not None or ctx.principal.places is not None):
+            if request.method != "POST" or request.url.path != "/mcp":
+                raise self.deny(ctx.principal, "use an unscoped gateway route", reason="agent_resource_scope")
         required = sc.required_scopes(request.method, request.url.path)
         if (required is not None and not sc.has_any(ctx.scopes, required)
                 and not sc.narrowed_mcp_access(request.method, request.url.path, ctx.scopes)):
@@ -427,6 +432,20 @@ class IdentityService:
         if owner is not None and self.cfg.enforce_role_scopes:  # never beyond the owning person today
             cap = sc.role_scopes(owner.role)
             granted = frozenset(s for s in granted if sc.within(s, cap) or (s == sc.ALL and sc.ALL in cap))
+        if t.kind == "agent":
+            from ..agent_access import JoinedAgent
+            from ..agent_discovery import active_join, token_join_scopes
+
+            try:
+                ceiling = token_join_scopes(self.repo.db, t.principal_id, now)
+            except ApiError:
+                return None
+            if ceiling is not None:
+                grant = active_join(self.repo.db, t.principal_id)
+                if grant is None:
+                    return None
+                granted = frozenset(scope for scope in granted if sc.within(scope, ceiling))
+                principal = JoinedAgent.from_grant(grant, granted)
         if t.last_used_at is None or now - utc(t.last_used_at) >= TOUCH_EVERY:
             self.repo.update(TokenRow, [TokenRow.id == t.id], {"last_used_at": now})
         return AuthContext(principal, granted, user=owner if t.kind == "person" else None, token=t)
@@ -1674,11 +1693,16 @@ class IdentityService:
 
     # ---- per-app sharing ---------------------------------------------------------------------------
     DEFAULT_ROLES = ("owner", "adult")
+    builtin_roles: dict[str, list[str]] | None = None
+
+    def _known_app(self, app_id: str) -> bool:
+        return app_id in (self.builtin_roles or {}) or app_id in self.gw.catalog.load()
 
     def _access(self, app_id: str) -> dict:
         row = self.repo.get(AppAccessRow, app_id)
         if row is None:
-            return {"app_id": app_id, "roles": list(self.DEFAULT_ROLES), "people": [], "auth": "onemind"}
+            return {"app_id": app_id, "roles": list((self.builtin_roles or {}).get(app_id, self.DEFAULT_ROLES)),
+                    "people": [], "auth": "onemind"}
         return {"app_id": app_id, "roles": list(row.roles), "people": list(row.people), "auth": row.auth}
 
     def _people(self, ids: list[str]) -> list[dict]:
@@ -1694,7 +1718,7 @@ class IdentityService:
         return self._access(app_id)["roles"]
 
     def get_access(self, p: Principal, app_id: str) -> dict:
-        if app_id not in self.gw.catalog.load():
+        if not self._known_app(app_id):
             raise ApiError(404, "not_found", f"no app {app_id!r}")
         a = self._access(app_id)
         if p.is_owner:
@@ -1707,7 +1731,7 @@ class IdentityService:
                    auth: str | None) -> dict:
         self._owner_only(p, "change app access")
         asked = {"roles": list(roles), "people": list(people), "auth": auth}  # what a step-up binds (design 3.11)
-        if app_id not in self.gw.catalog.load():
+        if not self._known_app(app_id):
             raise ApiError(404, "not_found", f"no app {app_id!r}")
         roles = sorted({self._role(r) for r in roles} | {"owner"}, key=PERSON_ROLES.index)
         people = sorted(set(people))
@@ -1715,6 +1739,8 @@ class IdentityService:
             if self.user(uid) is None:
                 raise ApiError(422, "conflict", f"no user {uid!r}")
         auth = auth or "onemind"
+        if auth == "app" and app_id in (self.builtin_roles or {}):
+            raise ApiError(422, "conflict", "built-in apps use OneMind sign-in")
         if auth not in ("onemind", "app"):
             raise ApiError(422, "conflict", 'auth must be "onemind" or "app"')
         before = self._access(app_id)

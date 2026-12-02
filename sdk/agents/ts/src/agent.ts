@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 import { randomUUID } from 'node:crypto';
-import { headers, nkeyAuthenticator, type Msg, type NatsConnection } from '@nats-io/nats-core';
+import { headers, nkeyAuthenticator, type Msg, type NatsConnection, type Subscription } from '@nats-io/nats-core';
 import { fromSeed } from '@nats-io/nkeys';
 import { connect, type NodeConnectionOptions } from '@nats-io/transport-node';
-import { McpClient, type ApprovalOptions } from './mcp.js';
+import { McpClient, type ApprovalOptions, type NatsApprovalOptions } from './mcp.js';
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder('utf-8', { fatal: true });
@@ -56,14 +56,21 @@ export class Agent {
   readonly #life = new AbortController();
   readonly #instance = randomUUID();
   #mcp?: McpClient;
+  #prompt?: Subscription;
   #busy = false;
+  readonly #suffix: string;
+  readonly #identity: Pick<AgentOptions, 'name' | 'owner' | 'session' | 'capabilities'>;
+  readonly #handler: AgentOptions['handler'];
 
-  private constructor(readonly connection: NatsConnection, private readonly handler: AgentOptions['handler']) {
+  private constructor(readonly connection: NatsConnection, { name, owner, session, capabilities, handler }: AgentOptions) {
+    this.#identity = { name, owner, session, capabilities };
+    this.#handler = handler;
+    this.#suffix = `${name}.${owner}.${session}`;
     void connection.closed().then(() => this.#life.abort());
   }
 
   static async connect(options: AgentOptions): Promise<Agent> {
-    const { name, owner, session, capabilities = [] } = options;
+    const { name, owner, session } = options;
     const label = /^[a-z0-9_-]{1,63}$/;
     if (!label.test(name) || !label.test(owner) || !label.test(session)) {
       throw new Error('Invalid agent, owner, or session subject token');
@@ -71,23 +78,14 @@ export class Agent {
     publicKey(options.seed);
     const connection = await connect({ servers: options.server, tls: options.tls,
       inboxPrefix: `_INBOX_${name}`, authenticator: nkeyAuthenticator(encoder.encode(options.seed.trim())) });
-    const agent = new Agent(connection, options.handler);
-    const suffix = `${name}.${owner}.${session}`;
-    const prompt = `agents.prompt.${suffix}`;
-    const status = () => json({ agent: name, owner, session, instance_id: agent.#instance,
-      ts: new Date().toISOString(), interval_s: HEARTBEAT_SECONDS, protocol_version: '0.3', capabilities,
-      endpoints: { prompt: { subject: prompt, metadata: { max_payload: String(MAX_PROMPT_BYTES), attachments_ok: 'false' } } } });
+    const agent = new Agent(connection, options);
     try {
-      connection.subscribe(prompt, { queue: 'agents', callback: (error, message) => {
-        if (!error) void agent.#reply(message).catch(() => connection.close());
+      connection.subscribe(`agents.status.${agent.#suffix}`, { callback: (error, message) => {
+        if (!error && !message.data.length) message.respond(agent.#beacon());
       } });
-      connection.subscribe(`agents.status.${suffix}`, { callback: (error, message) => {
-        if (!error && !message.data.length) message.respond(status());
-      } });
-      const heartbeat = () => connection.publish(`agents.hb.${suffix}`, status());
-      heartbeat();
+      agent.#announce();
       await connection.flush();
-      const interval = setInterval(heartbeat, HEARTBEAT_SECONDS * 1000);
+      const interval = setInterval(() => agent.#announce(), HEARTBEAT_SECONDS * 1000);
       void connection.closed().then(() => clearInterval(interval));
       return agent;
     } catch (error) {
@@ -96,11 +94,46 @@ export class Agent {
     }
   }
 
-  async waitForApproval(options: ApprovalOptions): Promise<McpClient> {
+  #beacon(): Uint8Array {
+    const { name, owner, session, capabilities = [] } = this.#identity;
+    const prompt = `agents.prompt.${this.#suffix}`;
+    const endpoints = {
+      status: { subject: `agents.status.${this.#suffix}` },
+      ...(this.#prompt ? {
+        prompt: { subject: prompt, metadata: { max_payload: String(MAX_PROMPT_BYTES), attachments_ok: 'false' } },
+      } : {}),
+    };
+    return json({ agent: name, owner, session, instance_id: this.#instance,
+      ts: new Date().toISOString(), interval_s: HEARTBEAT_SECONDS, protocol_version: '0.3', capabilities, endpoints });
+  }
+
+  #announce(): void {
+    this.connection.publish(`agents.hb.${this.#suffix}`, this.#beacon());
+  }
+
+  async waitForApproval(options: ApprovalOptions | NatsApprovalOptions = {}): Promise<McpClient> {
     const signals = [this.#life.signal];
     if (options.signal) signals.push(options.signal);
-    this.#mcp = await McpClient.waitForApproval({ ...options, signal: AbortSignal.any(signals) });
-    return this.#mcp;
+    if (options.timeoutMs !== undefined || !('gateway' in options)) {
+      signals.push(AbortSignal.timeout(options.timeoutMs ?? 300_000));
+    }
+    const signal = AbortSignal.any(signals);
+    const candidate = 'gateway' in options
+      ? await McpClient.waitForApproval({ ...options, signal })
+      : await McpClient.waitForNatsApproval(this.connection, `onemind.request.agent.${this.#identity.name}.mcp`,
+                                               { ...options, signal });
+    this.#mcp = candidate;
+    if (!this.#prompt) {
+      this.#prompt = this.connection.subscribe(`agents.prompt.${this.#suffix}`, {
+        queue: 'agents',
+        callback: (error, message) => {
+          if (!error) void this.#reply(message).catch(() => this.connection.close());
+        },
+      });
+      this.#announce();
+      await this.connection.flush();
+    }
+    return candidate;
   }
 
   close(): Promise<void> {
@@ -125,7 +158,7 @@ export class Agent {
       try {
         const signal = AbortSignal.any([this.#life.signal, AbortSignal.timeout(540_000)]);
         let chunks = 0;
-        for await (const text of this.handler(prompt, this.#mcp, signal)) {
+        for await (const text of this.#handler(prompt, this.#mcp, signal)) {
           signal.throwIfAborted();
           const frame = json({ type: 'response', data: { text } });
           if (++chunks > MAX_CHUNKS || frame.length > MAX_PROMPT_BYTES) throw new Error('Response limit exceeded');

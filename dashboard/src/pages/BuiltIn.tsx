@@ -10,6 +10,7 @@ import { useNavigate } from 'react-router';
 import { OneMind, OneMindError, type components } from '@onemind/sdk';
 import { Button, Card, Dialog, PageHeader, StatusPill, useToast } from '@onemind/ui';
 import { ApiError } from '../api/types';
+import { BuiltinAppDirectory } from '../apps/BuiltinAppDirectory';
 import { useHub } from '../data/hub';
 import { appDeepLink, appWebPath } from '../lib/appLinks';
 import { usePoll } from '../lib/hooks';
@@ -66,6 +67,7 @@ export function BuiltInTab() {
     <>
       <PageHeader title="Market" lede="Apps that come with OneMind OS. They are never uninstalled; some can be switched off, and an owner approves that first." />
       <StoreTabs current="builtin" />
+      <BuiltinAppDirectory />
       <BuiltInApps />
     </>
   );

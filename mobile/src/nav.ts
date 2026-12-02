@@ -14,6 +14,7 @@ export type RootParams = {
   Tabs: NavigatorScreenParams<TabParams> | undefined;
   Activity: undefined;
   AppDetail: { id: string };
+  BuiltinApp: { id: string; recordId?: string };
   Tips: { id?: string } | undefined;
   Settings: undefined;
   Permissions: undefined;

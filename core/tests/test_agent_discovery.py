@@ -1,13 +1,14 @@
 # SPDX-License-Identifier: Apache-2.0
 from dataclasses import replace
 import asyncio
+import json
 import shutil
 import time
 
 import pytest
 
 from conftest import ADULT, AGENT, OWNER, action_body, make_client
-from onemind_core.agent_discovery import MAX_OBSERVATIONS, MAX_SIGNAL_BYTES, OBSERVATION_TTL
+from onemind_core.agent_discovery import AgentJoinRow, MAX_OBSERVATIONS, MAX_SIGNAL_BYTES, OBSERVATION_TTL
 from onemind_core.bus import SeedClient
 from onemind_core.natsconf import AgentUser, ServiceKey, new_user_key, render_accounts
 from onemind_core.netconf import FabricSettings
@@ -70,7 +71,8 @@ def test_join_requires_a_proven_owner_approval_and_limits_new_credentials(lvc, r
     phone, bio = SoftAuthenticator(), AttestedAuthenticator(root)
     add_key(lvc, phone, "phone")
     add_key(lvc, bio, "proven")
-    assert lvc.put(KEY, headers=csrf(lvc), json={"nkey": new_user_key()[1]}).status_code == 200
+    public_key = new_user_key()[1]
+    assert lvc.put(KEY, headers=csrf(lvc), json={"nkey": public_key}).status_code == 200
     discovery = lvc.app.state.agent_discovery
     discovery.ingest(HB, b"{}")
     params = {"agent_id": PID, "registration": discovery.view("live").agents[0].registration,
@@ -95,10 +97,16 @@ def test_join_requires_a_proven_owner_approval_and_limits_new_credentials(lvc, r
     token = lvc.post("/v1/tokens", headers=csrf(lvc), json=TOKEN)
     assert token.status_code == 201 and token.json()["scopes"] == joined.scopes
     assert discovery.view("live").agents[0].credential_issued
+    first_registration = joined.registration
+    assert lvc.put(KEY, headers=csrf(lvc), json={"nkey": public_key}).status_code == 200
+    assert discovery.view("live").agents[0].registration == first_registration
+    bearer = {"Authorization": f"Bearer {token.json()['one_time']['token']}"}
+    assert lvc.get("/v1/nodes", headers=bearer).status_code == 200
 
     clock.advance(1)
     assert lvc.put(KEY, headers=csrf(lvc), json={"nkey": new_user_key()[1]}).status_code == 200
     assert discovery.view("live").agents == []
+    assert lvc.get("/v1/nodes", headers=bearer).status_code == 401
     discovery.ingest(HB, b"{}")
     assert discovery.view("live").agents[0].state == "asks_to_join"
     assert lvc.post("/v1/tokens", headers=csrf(lvc), json=TOKEN).status_code == 409
@@ -126,16 +134,18 @@ def test_registered_agent_signal_crosses_real_nats_account_import(settings, cloc
     agent_key.write_text(agent_seed)
     server = Server(tmp_path, 0)
     server.conf.write_text(f'listen: "127.0.0.1:{server.port}"\n' + render_accounts(
-        [], [ServiceKey("gateway", gw_public)], agents=[AgentUser("fixture-legacy", agent_public)]))
+        [], [ServiceKey("gateway", gw_public)], agents=[AgentUser("fixture-legacy", agent_public, admitted=False)]))
     fabric = replace(settings.section(FabricSettings), nats_nkey_seed=gateway_key)
     settings = replace(settings, sections={**settings.sections, "fabric": fabric})
 
-    async def publish():
+    async def agent_rpc(method, args=None):
         agent = SeedClient()
-        await agent.connect(server.url, nkeys_seed=str(agent_key))
+        await agent.connect(server.url, nkeys_seed=str(agent_key), inbox_prefix=b"_INBOX_fixture-legacy")
         try:
             await agent.publish(HB, b"{}")
-            await agent.flush()
+            payload = json.dumps({"jsonrpc": "2.0", "id": 7, "method": method, "params": args or {}}).encode()
+            reply = await agent.request("onemind.request.agent.fixture-legacy.mcp", payload, timeout=3)
+            return json.loads(reply.data)
         finally:
             await agent.close()
 
@@ -149,7 +159,8 @@ def test_registered_agent_signal_crosses_real_nats_account_import(settings, cloc
                 time.sleep(0.05)
             else:
                 pytest.fail("gateway never connected to NATS")
-            asyncio.run(publish())
+            pending = asyncio.run(agent_rpc("tools/list"))
+            assert pending["error"]["code"] == -32003
             for _ in range(60):
                 view = client.get(PATH, headers=OWNER).json()
                 if view["agents"]:
@@ -158,5 +169,34 @@ def test_registered_agent_signal_crosses_real_nats_account_import(settings, cloc
                 time.sleep(0.05)
             else:
                 pytest.fail("gateway did not observe the registered heartbeat")
+            discovery_row = view["agents"][0]
+            with client.app.state.gateway.db.session.begin() as session:
+                session.add(AgentJoinRow(principal_id=PID, registration=discovery_row["registration"],
+                                         scopes=["nodes:read"]))
+            reply = asyncio.run(agent_rpc("tools/list"))
+            names = {row["name"] for row in reply["result"]["tools"]}
+            assert "list_nodes" in names and "list_apps" not in names and "request_action" not in names
+            refused = asyncio.run(agent_rpc("tools/call", {"name": "list_apps"}))
+            assert refused["result"]["isError"]
+            assert client.delete(KEY, headers=OWNER).status_code == 200
+            assert asyncio.run(agent_rpc("tools/list"))["error"]["code"] == -32003
+
     finally:
         server.stop()
+
+
+def test_joined_http_credential_cannot_bypass_place_scope(client):
+    assert client.put(KEY, headers=OWNER, json={"nkey": new_user_key()[1]}).status_code == 200
+    discovery = client.app.state.agent_discovery
+    discovery.ingest(HB, b"{}")
+    grant = discovery.view("live").agents[0]
+    with client.app.state.gateway.db.session.begin() as session:
+        session.add(AgentJoinRow(principal_id=PID, registration=grant.registration,
+                                 scopes=["nodes:read", "builtin-records:read"], apps=["notes"], places=["yard"]))
+    issued = client.post("/v1/tokens", headers=OWNER, json=TOKEN)
+    assert issued.status_code == 201, issued.text
+    bearer = {"Authorization": f"Bearer {issued.json()['one_time']['token']}"}
+    assert client.get("/v1/nodes", headers=bearer).status_code == 403
+    tools = client.post("/mcp", headers=bearer, json={"jsonrpc": "2.0", "id": 1, "method": "tools/list"})
+    assert tools.status_code == 200, tools.text
+    assert {tool["name"] for tool in tools.json()["result"]["tools"]} == {"list_notes_records", "get_notes_records"}
