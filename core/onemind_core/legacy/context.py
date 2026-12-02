@@ -1,0 +1,100 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Read the same role- and scope-checked gateway views the person can open."""
+
+from datetime import datetime, time, timedelta
+from zoneinfo import ZoneInfo
+
+import httpx
+
+from ..mcp.read_tools import redact
+from ..protocol import PROTOCOL_CURRENT, PROTOCOL_HEADER
+
+RECORD_APPS = ("calendar", "notes", "projects")
+AUDIT_EVENTS = "action.approved,action.failed,action.rolled_back,app.status,app.healthy,app.unhealthy,node.status"
+MAX_ROWS = 12
+
+
+def pick(row, *keys):
+    return {key: row[key] for key in keys if key in row}
+
+
+class Context:
+    def __init__(self, app, gw, request, principal):
+        self.gw, self.principal = gw, principal
+        headers = {k: v for k, v in request.headers.items() if k in {"authorization", "cookie", "host"}}
+        headers[PROTOCOL_HEADER] = str(PROTOCOL_CURRENT)
+        self.http = httpx.AsyncClient(
+            base_url="http://legacy.internal", headers=headers,
+            transport=httpx.ASGITransport(app=app, client=(request.client.host, 0) if request.client else ("", 0)),
+        )
+        self.sources = []
+
+    async def read(self, source, path, **params):
+        response = await self.http.get(path, params=params)
+        self.gw.audit.append("legacy.read", self.principal.as_dict(), None,
+                             {"source": source, "status": response.status_code})
+        if response.is_success:
+            self.sources.append(source)
+            return response.json()
+        return None
+
+    async def attention(self):
+        actions = await self.read("approvals", "/v1/actions")
+        alerts = await self.read("alerts", "/v1/alerts", state="open")
+        return {
+            "approvals": None if actions is None else [
+                pick(a, "id", "type", "created_at") for a in actions if a["state"] == "awaiting_approval"
+            ],
+            "alerts": None if alerts is None else [
+                pick(a, "id", "type", "severity", "title", "state")
+                for a in alerts if a["type"] != "approval.requested"
+            ],
+        }
+
+    async def overnight(self, zone: ZoneInfo):
+        now = self.gw.clock().astimezone(zone)
+        morning = min(now, datetime.combine(now.date(), time(8), zone))
+        night = datetime.combine(morning.date() - timedelta(days=1), time(18), zone)
+        events = await self.read("feed", "/v1/audit/events", event=AUDIT_EVENTS,
+                                 since=night.isoformat(), until=morning.isoformat(), limit=100)
+        return {"start": night.isoformat(), "end": morning.isoformat(),
+                "events": None if events is None else [pick(e, "seq", "ts", "event", "action_id") for e in events],
+                "window_full": events is not None and len(events) == 100}
+
+    async def place(self, place_id):
+        sites = await self.read("places", "/v1/sites")
+        found = next((site for site in sites or [] if site["id"] == place_id), None)
+        if found is None:
+            return None
+        spaces = await self.read("spaces", "/v1/me/spaces")
+        nodes = await self.read("nodes", "/v1/nodes")
+        result = {
+            "site": pick(found, "id", "name", "label"),
+            "spaces": None if spaces is None else [
+                pick(space, "id", "name", "kind", "layout", "slots")
+                for space in spaces.get("spaces", []) if space.get("placeId", space.get("place_id")) == place_id
+            ],
+            "nodes": None if nodes is None else [
+                pick(node, "node_id", "hostname", "status", "presence") for node in nodes
+                if node.get("site_id", node.get("place_id")) == place_id
+            ],
+            "records": {},
+        }
+        for app_id in RECORD_APPS:
+            rows = await self.read(app_id, f"/v1/builtin-apps/{app_id}/records", limit=100)
+            if rows is not None:
+                matching = (row for row in rows if row.get("place_id") == place_id)
+                result["records"][app_id] = [pick(row, "id", "title", "kind", "updated_at") for row in matching][:MAX_ROWS]
+        return result
+
+
+def safe_context(data):
+    # Context is data rather than a system instruction. Strip secrets and keep its model cost bounded.
+    def cap(value):
+        if isinstance(value, dict):
+            return {k: cap(v) for k, v in value.items()}
+        if isinstance(value, list):
+            return [cap(v) for v in value[:MAX_ROWS]]
+        return value[:400] if isinstance(value, str) else value
+
+    return cap(redact(data))

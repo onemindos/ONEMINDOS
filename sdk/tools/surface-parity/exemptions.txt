@@ -477,3 +477,9 @@ indirect cli restores.request backup.go `restore` sends POST through backupReque
 group phone-pairing-handshake issue=#1292 The phone submits the one-use code only after verifying the hub. This protocol step establishes no dashboard session and is not an operator command.
 dashboard fabric.phone_claim phone-pairing-handshake
 cli fabric.phone_claim phone-pairing-handshake
+
+# ---- Lane E (Legacy, #778) ---------------------------------------------------------------
+group legacy-runtime-clients issue=#778 The E1 gateway endpoints serve authenticated clients. Lane A owns the Legacy shell and Overview; Lane E5 connects those screens. The turn returns an interactive NDJSON stream and does not use the existing JSON-only CLI action client.
+dashboard legacy.briefing legacy-runtime-clients
+dashboard legacy.turn legacy-runtime-clients
+cli legacy.turn legacy-runtime-clients

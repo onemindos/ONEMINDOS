@@ -270,6 +270,13 @@ POLICY |= {
         "/v1/recovery/requests/rr_none/vouch", json={"picked": "00", "signature": "AA"}), "25e the contact principal only", ID),
     ("POST", "/v1/recovery/requests/{request_id}/cancel"): Row(cells(403, **GONE, **PENDING_DENY), w.p_missing(
         "/v1/recovery/requests/rr_none/cancel"), "25e the contact principal only", ID),
+    # Lane E1: a signed-in person can use their scoped context and persist a private conversation.
+    ("GET", "/v1/legacy/briefing"): Row(cells(403, **GONE, owner=200, adult=200, child=404, **PENDING_DENY),
+                                        w.p_static("/v1/legacy/briefing"), "Legacy briefing is a person-only view", ID),
+    ("POST", "/v1/legacy/turns"): Row(cells(403, **GONE, owner=503, adult=503, child=404, **PENDING_DENY),
+                                      lambda world: w.Req("/v1/legacy/turns", json={"prompt": "What needs me?"},
+                                                           headers={"Idempotency-Key": "legacy-policy"}),
+                                      "Legacy chat is person-only and these fixtures have no configured model", ID),
     # 25f legacy: owner-session routes as 25d; the household's claim views for owners and adults (static tokens too);
     # the invite accept with no principal; the legacy principal alone on /v1/legacy/... (no column for it: all refused).
     ("GET", "/v1/auth/legacy/contacts"): Row(cells(403, **GONE, **PENDING_DENY), w.p_static("/v1/auth/legacy/contacts"),
