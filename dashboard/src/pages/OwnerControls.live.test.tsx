@@ -15,6 +15,7 @@ const CA = 'ab'.repeat(32);
 const T = { timeout: 5000 };
 const ME: Record<string, { id: string; role: string }> = {
   'owner-demo': { id: 'zed', role: 'owner' }, 'adult-demo': { id: 'alex', role: 'adult' }, 'child-demo': { id: 'kai', role: 'child' },
+  'teen-demo': { id: 'tess', role: 'teen' }, 'guest-demo': { id: 'sam', role: 'guest' },
 };
 const machine = { name: 'db', node_id: 'hub-1', ram_mb: 2048, cpus: 2, disk_gb: 20, state: 'needs_media', created_at: '2026-11-18T00:00:00Z', updated_at: '2026-11-18T00:00:00Z' };
 const caps = {
@@ -45,6 +46,9 @@ function mount(token: string, route: string, extra?: (p: string, init?: RequestI
     if (p === '/v1/os/updates/history') return Response.json({ events: [], requests: [] });
     if (p === '/v1/windows') return Response.json([{ id: 'win_night', name: 'Night', tz: 'box', open_now: false, ranges: [{ days: ['mon'], start: '22:00', end: '06:00' }] }]);
     if (p === '/v1/radios') return Response.json([{ id: 'rad_1', kind: 'lora', model: 'T-Beam', hostname: 'testbox', node_id: 'hub-1', node_status: 'online', confirm: { confirmed: false, profile: 'meshcore-companion-usb', label: 'MeshCore companion (USB)' } }]);
+    if (p === '/v1/ssh') return Response.json({ service: { available: true, message: null, state: 'on', port: 22, user: 'admin', reach: ['lan'], rate_limit: '6 new connections a minute per address', max_keys: 20 }, keys: [] });
+    if (p === '/v1/vault/credentials') return Response.json([]);
+    if (p === '/v1/agent-browser/sites' || p === '/v1/agent-browser/sessions') return Response.json([]);
     if (p === '/v1/tls') return Response.json({ ca_sha256: CA, names: ['testbox.local'], not_after: null, https: true, acme: null });
     return Response.json({ error: 'not_found', message: 'No route in test fixture' }, { status: 404 });
   });
@@ -52,7 +56,7 @@ function mount(token: string, route: string, extra?: (p: string, init?: RequestI
   const http = new HttpApi({ token, fetchFn });
   const api = Object.assign(new MockApi(token), {
     me: http.me.bind(http), machines: http.machines.bind(http), machineSnapshots: http.machineSnapshots.bind(http), machineCapabilities: http.machineCapabilities.bind(http),
-    meshView: http.meshView.bind(http), fabricSummary: http.fabricSummary.bind(http), tlsInfo: http.tlsInfo.bind(http), createJoinTicket: http.createJoinTicket.bind(http), caCertUrl: http.caCertUrl.bind(http),
+    renameInstance: http.renameInstance.bind(http), meshView: http.meshView.bind(http), fabricSummary: http.fabricSummary.bind(http), tlsInfo: http.tlsInfo.bind(http), createJoinTicket: http.createJoinTicket.bind(http), caCertUrl: http.caCertUrl.bind(http),
   });
   window.sessionStorage.setItem('onemind.token', token);
   // No knownPrincipal: this is what a real hub gets.
@@ -167,5 +171,82 @@ describe('owner controls on a real hub (no knownPrincipal)', () => {
     expect(metadata).toHaveLength(1);
     expect(metadata[0]).toContain(btoa('home:zed'));
     expect(metadata[0]).not.toContain(btoa('home:undefined'));
+  });
+});
+
+// #1284 at the source: the session fills `principal` from GET /v1/me, so the screens that gate on
+// `principal.role` (SSH keys, Rename this box, Agent browser, Vault, Backups, disk changes, ...) offer their
+// owner controls on a real hub too. Only the owner sees them; adult, teen and guest never do.
+const asked = (path: string) => vi.mocked(fetch).mock.calls.some(([u]) => new URL(String(u), window.location.origin).pathname === path);
+const meAnswered = () => waitFor(() => expect(asked('/v1/me')).toBe(true), T);
+
+describe('principal-gated owner controls on a real hub (session principal from GET /v1/me)', () => {
+  it.each([['owner-demo', true], ['adult-demo', false], ['teen-demo', false], ['guest-demo', false]] as const)('Vault for %s: owner %s', async (token, owner) => {
+    mount(token, '/vault');
+    if (owner) {
+      expect(await screen.findByText('No credentials saved.', undefined, T)).toBeVisible();
+      expect(screen.queryByText('Only an owner can open Vault.')).toBeNull();
+    } else {
+      expect(await screen.findByText('Only an owner can open Vault.', undefined, T)).toBeVisible();
+      await meAnswered();
+      await new Promise((r) => setTimeout(r, 300));
+      expect(screen.queryByText('Only an owner can open Vault.')).toBeVisible();
+      expect(asked('/v1/vault/credentials')).toBe(false);
+    }
+  });
+
+  it.each([['owner-demo', true], ['adult-demo', false], ['teen-demo', false], ['guest-demo', false]] as const)('SSH keys card for %s: %s', async (token, shown) => {
+    mount(token, '/settings/account');
+    if (shown) expect(await screen.findByText(/No SSH keys yet/, undefined, T)).toBeVisible();
+    else {
+      expect(await screen.findByText(new RegExp(`\\b${ME[token]!.id}\\b`), undefined, T)).toBeVisible();
+      await meAnswered();
+      await new Promise((r) => setTimeout(r, 300));
+      expect(screen.queryByText(/No SSH keys yet/)).toBeNull();
+      expect(asked('/v1/ssh')).toBe(false);
+    }
+  });
+
+  it.each([['owner-demo', true], ['adult-demo', false], ['teen-demo', false], ['guest-demo', false]] as const)('Rename this box for %s: %s', async (token, shown) => {
+    mount(token, '/settings/about');
+    expect(await screen.findByRole('heading', { name: 'About' }, T)).toBeVisible();
+    if (shown) expect(await screen.findByLabelText('Box name', undefined, T)).toBeVisible();
+    else {
+      await meAnswered();
+      await new Promise((r) => setTimeout(r, 300));
+      expect(screen.queryByText('Rename this box')).toBeNull();
+    }
+  });
+
+  it.each([['owner-demo', true], ['adult-demo', false]] as const)('Agent browser for %s: %s', async (token, shown) => {
+    mount(token, '/settings/agents');
+    expect(await screen.findByRole('article', { name: 'Agent kill switch' }, T)).toBeVisible();
+    if (shown) expect(await screen.findByRole('article', { name: 'Agent browser' }, T)).toBeVisible();
+    else {
+      await meAnswered();
+      await new Promise((r) => setTimeout(r, 300));
+      expect(screen.queryByRole('article', { name: 'Agent browser' })).toBeNull();
+      expect(asked('/v1/agent-browser/sites')).toBe(false);
+    }
+  });
+});
+
+describe('demo mode keeps its known principal', () => {
+  // main.tsx in demo: mock on, a MockApi, and no knownPrincipal; the demo token names the person at once.
+  function demo(token: string, route: string) {
+    window.sessionStorage.setItem('onemind.token', token);
+    render(<MemoryRouter initialEntries={[route]}><SessionProvider deps={{ mock: true, makeApi: (t) => new MockApi(t) }}><App mock /></SessionProvider></MemoryRouter>);
+  }
+
+  it('the demo owner sees the SSH keys card (demo notice), the demo adult does not', async () => {
+    demo('owner-demo', '/settings/account');
+    expect(await screen.findByText(/Connect to a real hub to manage SSH keys/, undefined, T)).toBeVisible();
+  });
+
+  it('the demo adult is not offered the SSH keys card', async () => {
+    demo('adult-demo', '/settings/account');
+    expect(await screen.findByText(/\balex\b/i, undefined, T)).toBeVisible();
+    await new Promise((r) => setTimeout(r, 300));
+    expect(screen.queryByText(/Connect to a real hub to manage SSH keys/)).toBeNull();
   });
 });
