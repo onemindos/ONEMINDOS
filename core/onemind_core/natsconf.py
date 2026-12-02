@@ -48,6 +48,9 @@ join and removal, and a systemd path unit reloads NATS):
   `observer.pub`: one nkey user, the gateway's read-only observer, allowed on STANDARD connections
   only, that may subscribe to exactly the connect, disconnect and auth-error events of the server and
   may publish nothing. No other user is in SYS, so no app, agent or machine can read or send `$SYS`.
+  MH-15: with the auth callout on, SYS also holds the gateway's kick user (a seed the gateway makes next to
+  the callout's), which may only send `$SYS.REQ.SERVER.*.KICK` and read the answer on `_INBOX_kick.>`, and
+  `system_account: SYS` is written even without an observer key.
   The server then announces every client and leaf connection and every refused sign-in there, and the
   gateway turns those into `fabric.*` audit lines and alerts (core/onemind_core/fabricwatch.py).
 
@@ -301,6 +304,11 @@ def agent_subjects_overlap(a: AgentUser, b: AgentUser) -> bool:
 AUTH_ACCOUNT = "AUTH"
 CALLOUT_SUBJECT = "$SYS.REQ.USER.AUTH"
 NOBODY = 'permissions: {publish: {deny: [">"]}, subscribe: {deny: [">"]}}'
+# MH-15: the gateway's kick user in the system account (only with the callout on). It may ask the server to close
+# one connection by id (nats-server v2.15.3 events.go clientKickReqSubj, KickClientReq {cid}) and read the answer
+# on its own inbox; nothing else. The gateway picks the AGENTS connections to close (stop.py).
+KICK_SUBJECT = "$SYS.REQ.SERVER.*.KICK"
+KICK_INBOX = "_INBOX_kick"
 
 
 @dataclass(frozen=True)
@@ -309,12 +317,15 @@ class Callout:
     issuer: str
     user: str
     lobby_open: bool = False  # MH-6: part of the epoch, so closing the lobby (a Stop) re-asks for every candidate
+    kick: str | None = None  # MH-15: the system-account user that closes AGENTS connections on Stop and revoke
 
     def __post_init__(self):
         if public_nkey_bytes(self.issuer, ACCOUNT_PREFIX) is None:
             raise ValueError("callout issuer: not a NATS account public nkey")
         if not is_user_public_nkey(self.user):
             raise ValueError("callout user: not a NATS user public nkey")
+        if self.kick is not None and not is_user_public_nkey(self.kick):
+            raise ValueError("callout kick user: not a NATS user public nkey")
 
 
 def render_agents_account(agents: list[AgentUser], callout: Callout | None = None) -> list[str]:
@@ -427,16 +438,20 @@ def render_accounts(nodes: Iterable[NodeAccount], services: Iterable[ServiceKey]
                 f'{{publish: {{deny: [">"]}}, subscribe: {{allow: ["{CALLOUT_SUBJECT}"]}}, '
                 f'allow_responses: {{max: 1, expires: "10s"}}}}}}]  # callout',
                 "  }"]
-    if observer is not None:
-        subs = ", ".join(f'"{x}"' for x in OBSERVER_SUBJECTS)
-        out += [
-            f"  {SYS_ACCOUNT}: {{",
-            f'    users: [{{nkey: "{observer.nkey}", allowed_connection_types: ["STANDARD"], '
-            f'permissions: {{publish: {{deny: [">"]}}, subscribe: {{allow: [{subs}]}}}}}}]  # {OBSERVER_SERVICE}',
-            "  }",
-        ]
+    kick = callout.kick if callout is not None else None
+    subs = ", ".join(f'"{x}"' for x in OBSERVER_SUBJECTS)
+    observer_user = (f'{{nkey: "{observer.nkey}", allowed_connection_types: ["STANDARD"], '
+                     f'permissions: {{publish: {{deny: [">"]}}, subscribe: {{allow: [{subs}]}}}}}}') if observer else None
+    if kick is None and observer_user is not None:  # byte for byte as before MH-15
+        out += [f"  {SYS_ACCOUNT}: {{", f"    users: [{observer_user}]  # {OBSERVER_SERVICE}", "  }"]
+    elif kick is not None:
+        out += [f"  {SYS_ACCOUNT}: {{", "    users: [",
+                *([f"      {observer_user}  # {OBSERVER_SERVICE}"] if observer_user else []),
+                (f'      {{nkey: "{kick}", allowed_connection_types: ["STANDARD"], permissions: '
+                 f'{{publish: {{allow: ["{KICK_SUBJECT}"]}}, subscribe: {{allow: ["{KICK_INBOX}.>"]}}}}}}  # kick'),
+                "    ]", "  }"]
     out.append("}")
-    if observer is not None:
+    if observer is not None or kick is not None:
         out.append(f"system_account: {SYS_ACCOUNT}")
     if callout is not None:  # one line: onemind-nats-reload restarts NATS when it changes (no reload for it)
         bypass = ", ".join(f'"{k}"' for k in [callout.user, *(n.nkey for n in nodes)])

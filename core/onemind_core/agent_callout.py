@@ -33,7 +33,7 @@ from .natsconf import (ACCOUNT_PREFIX, AGENTS_ACCOUNT, CALLOUT_SUBJECT, SERVER_P
 
 log = logging.getLogger("onemind.agent_callout")
 
-USER_SEED, ISSUER_SEED = "callout.nk", "callout-issuer.nk"
+USER_SEED, ISSUER_SEED, KICK_SEED = "callout.nk", "callout-issuer.nk", "callout-kick.nk"
 REQUEST_AUDIENCE = "nats-authorization-request"  # auth_callout.go AuthRequestSubject
 REFUSED = "not authorized"
 RETRY_S = 5.0
@@ -85,10 +85,13 @@ def _make_seed(path: Path, prefix: int) -> None:
 
 
 def callout_keys(directory: Path) -> Callout:
-    """The callout's public keys; both seeds are made in `directory` the first time."""
+    """The callout's public keys; the seeds are made in `directory` the first time. MH-15: the third is the
+    gateway's kick user in the system account (agent_kick.py)."""
     _make_seed(directory / USER_SEED, USER_PREFIX)
     _make_seed(directory / ISSUER_SEED, ACCOUNT_PREFIX)
-    return Callout(load_seed(directory / ISSUER_SEED, ACCOUNT_PREFIX)[0], load_seed(directory / USER_SEED)[0])
+    _make_seed(directory / KICK_SEED, USER_PREFIX)
+    return Callout(load_seed(directory / ISSUER_SEED, ACCOUNT_PREFIX)[0], load_seed(directory / USER_SEED)[0],
+                   kick=load_seed(directory / KICK_SEED)[0])
 
 
 class Issuer:
