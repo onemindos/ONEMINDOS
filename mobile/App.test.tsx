@@ -7,6 +7,7 @@ import { Linking } from 'react-native';
 import App, { AppRoot } from './App';
 import { Features, OP, type BuiltinApp, type BuiltinRecord } from './src/api/client';
 import { makeActions, makeInbox } from './src/api/fixtures';
+import { forgetBox, listBoxes } from './src/boxes/boxes';
 import type { Connection } from './src/storage';
 import { v0Api } from './src/test/fakes';
 import { mockApi } from './src/test/mockHub';
@@ -20,6 +21,10 @@ const deps = (save = jest.fn(async (_c: Connection) => undefined)) => ({ load: a
 
 describe('app shell', () => {
   afterEach(() => jest.restoreAllMocks());
+  // Boxes the phone remembers outlive a test (the secure store fake is shared by the file): start each one with none.
+  beforeEach(async () => {
+    for (const b of await listBoxes()) await forgetBox(b.hubUrl);
+  });
 
   it('starts at Connect with passkey sign-in first, signs in with a token, and reaches the Inbox through Me', async () => {
     await render(<AppRoot deps={deps()} />);
