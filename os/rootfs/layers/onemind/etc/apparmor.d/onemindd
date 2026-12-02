@@ -1,0 +1,73 @@
+# SPDX-License-Identifier: Apache-2.0
+# AppArmor profile for the OneMind node agent (onemindd.service and its drop-ins, Lane I I28). Enforce mode.
+# Attached by name only (AppArmorProfile=onemindd): `onemindd host serve` and the other onemindd units have their own.
+# Derived from the unit (root, the four backup capabilities, ReadWritePaths), the heartbeat collector
+# (internal/detect: /proc, /sys, rauc, k3s, nvidia-smi, radio-name) and the backup agent (internal/backup: restic,
+# cp, sync, sqlite3, systemctl, curl, k3s kubectl). Programs run under this profile (ix) and only from the read-only
+# slot or k3s's own root-owned binaries, never from a folder this profile can write.
+abi <abi/4.0>,
+include <tunables/global>
+
+profile onemindd {
+  include <abstractions/base>
+  include <abstractions/nameservice>
+  include <abstractions/ssl_certs>
+  include <abstractions/dbus-strict>
+
+  # onemindd.service.d/backup.conf: back up every app's files and restore them with their owners.
+  capability dac_read_search,
+  capability dac_override,
+  capability chown,
+  capability fowner,
+  # The local API on 127.0.0.1:7480, NATS, the backup destinations.
+  network inet stream,
+  network inet6 stream,
+  network inet dgram,
+  network inet6 dgram,
+  # AF_UNIX: the journal on stdout and stderr, D-Bus, the sockets named below (unix: for kernels that mediate it finely).
+  network unix,
+  unix,
+
+  # What the heartbeat reports on.
+  /usr/** mr,
+  /etc/** r,
+  deny /etc/{shadow,gshadow}* r,
+  @{PROC}/** r,
+  /sys/** r,
+  /run/** r,
+  /var/lib/rancher/{,**} r,
+  /dev/ r,
+  /dev/**/ r,
+  /dev/nvidia* rw,
+
+  # Programs: from the slot only (restic is /usr/lib/onemind/restic), plus k3s's extracted binaries for `k3s kubectl`.
+  /usr/** ix,
+  /var/lib/rancher/k3s/data/*/bin/* ix,
+  /data/k3s/data/*/bin/* ix,
+  dbus send bus=system peer=(name=de.pengutronix.rauc),
+  dbus send bus=system peer=(name=org.freedesktop.systemd1),
+  dbus receive bus=system,
+  /run/systemd/private rw,
+  /run/tailscale/tailscaled.sock rw,
+  /run/onemind/*.sock rw,
+  signal (send, receive) peer=onemindd,
+  signal (receive) peer=unconfined,
+  ptrace (read) peer=onemindd,
+
+  # /data: what backups read, and the unit's ReadWritePaths (backup.conf), nothing else.
+  /data/ r,
+  /data/onemind/ rw,
+  /data/onemind/** rwlk,
+  /data/k3s/ r,
+  /data/k3s/** r,
+  /data/k3s/storage/{,**} rwlk,
+  /data/k3s/server/db/{,**} rwk,
+  /data/storage/ rw,
+  /data/storage/** rwlk,
+  /run/onemind/backup/{,**} rwk,
+  /run/onemindd/{,**} rwk,
+
+  # PrivateTmp=yes.
+  owner /tmp/{,**} rwk,
+  owner /var/tmp/{,**} rwk,
+}
