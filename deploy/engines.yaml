@@ -34,6 +34,19 @@
       "planned": true
     },
     {
+      "id": "coturn",
+      "upstream": "https://github.com/coturn/coturn",
+      "spdx": "BSD-3-Clause",
+      "licence_url": "https://github.com/coturn/coturn/blob/4.6.1/LICENSE",
+      "pinned": null,
+      "runs_as": "debian-package",
+      "modified": false,
+      "used_by": ["calls"],
+      "adapter": "Local TURN relay with time-limited credentials. Appliance packaging is pending.",
+      "swap_plan": "Use a local TURN service that accepts coturn-compatible credentials and verify a relay-only call.",
+      "planned": true
+    },
+    {
       "id": "debian",
       "upstream": "https://www.debian.org",
       "spdx": "UNVERIFIED",

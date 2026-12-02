@@ -1,0 +1,241 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Private one-to-one signaling. Media travels through the local TURN relay."""
+
+import base64
+import hashlib
+import hmac
+import re
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta
+from pathlib import Path
+from threading import Lock
+from typing import Annotated, Literal
+from uuid import UUID
+
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+from sqlalchemy import select
+
+from ...errors import ApiError
+from ...identity import ctx_of
+from ...identity.models import UserRow
+from ...sections import config_section
+
+ROLES = ("owner", "adult")
+INVITATION_TTL = timedelta(minutes=2)
+CALL_TTL = timedelta(minutes=30)
+IDLE_TTL = timedelta(seconds=45)
+MAX_LIVE_CALLS = 16
+CallMode = Literal["voice", "video"]
+SDP = Annotated[str, Field(min_length=1, max_length=32000, pattern=r"^v=0[\r\n]")]
+
+
+@config_section("calls")
+@dataclass(frozen=True)
+class CallSettings:
+    turn_host: str = ""
+    turn_secret_file: Path | None = None
+
+
+class CallPerson(BaseModel):
+    id: str
+    name: str
+
+
+class CallIce(BaseModel):
+    urls: list[str]
+    username: str
+    credential: str
+
+
+class CallView(BaseModel):
+    id: UUID
+    peer: CallPerson
+    outgoing: bool
+    mode: CallMode
+    offer: str | None
+    answer: str | None
+    ice: CallIce
+
+
+class CallsView(BaseModel):
+    configured: bool
+    people: list[CallPerson]
+    call: CallView | None
+
+
+class CallSignal(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class CallDial(CallSignal):
+    action: Literal["dial"]
+    to: str = Field(min_length=1, max_length=40)
+    mode: CallMode
+
+
+class CallDescription(CallSignal):
+    action: Literal["offer", "answer"]
+    id: UUID
+    sdp: SDP
+
+    @field_validator("sdp")
+    @classmethod
+    def relay_candidates(cls, sdp: str) -> str:
+        candidates = [line for line in sdp.splitlines() if line.startswith("a=candidate:")]
+        if not candidates or any(not re.match(r"^a=candidate:\S+\s+(?:\S+\s+){5}typ relay(?:\s|$)", line)
+                                 for line in candidates):
+            raise ValueError("Calls uses relay-only ICE candidates")
+        return sdp
+
+
+class CallEnd(CallSignal):
+    action: Literal["end"]
+    id: UUID
+
+
+Signal = Annotated[CallDial | CallDescription | CallEnd, Field(discriminator="action")]
+
+
+@dataclass
+class LiveCall:
+    id: UUID
+    sender: str
+    sender_session: str
+    recipient: str
+    mode: CallMode
+    expires: datetime
+    turn_expires: datetime
+    offer: str | None = None
+    answer: str | None = None
+    recipient_session: str | None = None
+    seen: dict[str, datetime] = field(default_factory=dict)
+
+    def can_view(self, session) -> bool:
+        if session.user_id == self.sender:
+            return session.id == self.sender_session
+        return (session.user_id == self.recipient and self.offer is not None
+                and self.recipient_session in (None, session.id))
+
+
+def conflict(message: str):
+    return ApiError(409, "conflict", message)
+
+
+class Calls:
+    def __init__(self, app, gw):
+        self.gw = gw
+        self.app = app
+        self.settings = gw.settings.section(CallSettings)
+        self.registry = app.state.builtin_apps
+        self.entry = self.registry.registry.get("calls")
+        self.current: dict[UUID, LiveCall] = {}
+        self.lock = Lock()
+
+    def session(self, request, p):
+        ctx = ctx_of(request)
+        if not (ctx and ctx.user and ctx.session and self.entry and self.registry.allows(self.entry, request, p)):
+            raise self.app.state.identity.deny(p, "open Calls", reason="session_required", tell=True)
+        return ctx.session
+
+    def people(self) -> dict[str, CallPerson]:
+        identity = self.app.state.identity
+        people = identity.repo.all(select(UserRow).where(
+            UserRow.role.in_(ROLES), UserRow.disabled.is_(False), UserRow.enrol_hash.is_(None),
+        ).order_by(UserRow.display_name))
+        return {u.id: CallPerson(id=u.id, name=u.profile_name or u.display_name) for u in people}
+
+    def secret(self) -> str | None:
+        host = self.settings.turn_host
+        source = self.settings.turn_secret_file
+        if not source or not re.fullmatch(r"[A-Za-z0-9](?:[A-Za-z0-9.-]{0,251}[A-Za-z0-9])?", host):
+            return None
+        try:
+            with source.open("r", encoding="ascii") as f:
+                secret = f.read(128).strip()
+        except (OSError, UnicodeError):
+            return None
+        return secret if re.fullmatch(r"[0-9a-fA-F]{64}", secret) else None
+
+    def configured(self) -> bool:
+        return self.entry is not None and "calls" not in self.gw.disabled_apps() and self.secret() is not None
+
+    def prune(self, people, now):
+        for id, call in list(self.current.items()):
+            if (call.expires <= now or call.sender not in people or call.recipient not in people
+                    or any(seen + IDLE_TTL <= now for seen in call.seen.values())):
+                del self.current[id]
+
+    def view(self, session, summary=False):
+        secret = self.secret()
+        if not secret or summary:
+            return CallsView(configured=bool(secret), people=[], call=None)
+        now = self.gw.clock()
+        people = self.people()
+        with self.lock:
+            self.prune(people, now)
+            for call in self.current.values():
+                if call.can_view(session):
+                    if call.answer is not None:
+                        call.seen[session.user_id] = now
+                    outgoing = call.sender == session.user_id
+                    peer = people[call.recipient if outgoing else call.sender]
+                    username = f"{int(call.turn_expires.timestamp())}:{call.id}:{'dialer' if outgoing else 'answerer'}"
+                    credential = base64.b64encode(hmac.digest(secret.encode(), username.encode(), hashlib.sha1)).decode()
+                    urls = [f"turn:{self.settings.turn_host}:3478?transport={kind}" for kind in ("udp", "tcp")]
+                    ice = CallIce(urls=urls, username=username, credential=credential)
+                    selected = CallView(id=call.id, peer=peer, outgoing=outgoing, mode=call.mode,
+                                        offer=call.offer, answer=call.answer, ice=ice)
+                    return CallsView(configured=True, people=[], call=selected)
+        return CallsView(configured=True, people=[p for p in people.values() if p.id != session.user_id], call=None)
+
+    def signal(self, session, signal, key: UUID):
+        if not self.secret():
+            raise ApiError(503, "unavailable", "The box's local TURN relay is not set up")
+        now = self.gw.clock()
+        people = self.people()
+        with self.lock:
+            self.prune(people, now)
+            changed = (self.dial(session, signal, key, people, now) if isinstance(signal, CallDial)
+                       else self.update(session, signal, now))
+        if changed:
+            # The bus only invalidates Calls consumers. User identities, SDP and TURN credentials stay private.
+            self.gw.events.publish_event("calls", "changed", {}, principal={"id": "gateway", "kind": "system"})
+        return self.view(session)
+
+    def dial(self, session, signal, key, people, now):
+        user = session.user_id
+        if user == signal.to or signal.to not in people:
+            raise ApiError(404, "not_found", "This person cannot receive calls")
+        existing = self.current.get(key)
+        if existing and (existing.sender_session, existing.recipient, existing.mode) == (session.id, signal.to, signal.mode):
+            return False
+        if existing or any({user, signal.to} & {c.sender, c.recipient} for c in self.current.values()):
+            raise conflict("One of the participants is busy")
+        if len(self.current) >= MAX_LIVE_CALLS:
+            raise conflict("The box has reached its active call limit")
+        self.current[key] = LiveCall(key, user, session.id, signal.to, signal.mode, now + INVITATION_TTL,
+                                     now + INVITATION_TTL + CALL_TTL)
+        return True
+
+    def update(self, session, signal, now):
+        call = self.current.get(signal.id)
+        if call is None or not call.can_view(session):
+            raise ApiError(404, "not_found", "This call is no longer available")
+        if isinstance(signal, CallEnd):
+            del self.current[signal.id]
+            return True
+
+        outgoing = call.sender == session.user_id
+        if (signal.action == "offer") != outgoing:
+            raise ApiError(403, "permission_denied", "This participant cannot send that description")
+        previous = getattr(call, signal.action)
+        if previous == signal.sdp:
+            return False
+        if previous is not None:
+            raise conflict("The call already has that description")
+        setattr(call, signal.action, signal.sdp)
+        if signal.action == "answer":
+            call.recipient_session = session.id
+            call.expires = now + CALL_TTL
+            call.seen = {call.sender: now, call.recipient: now}
+        return True

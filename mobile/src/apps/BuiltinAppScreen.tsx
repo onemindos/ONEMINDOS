@@ -14,6 +14,7 @@ import { CalendarRecordDetails } from './calendar/Details';
 import { ContactDetails } from './contacts/ContactDetails';
 import { WellnessDetails } from './wellness/WellnessDetails';
 import { FindApp } from './find/FindApp';
+import { CallsApp } from './calls/CallsApp';
 
 function Records({ appId, recordId }: { appId: string; recordId?: string }) {
   const { api } = useSignedIn();
@@ -69,6 +70,7 @@ export function BuiltinAppScreen() {
       {app ? <H1>{app.name}</H1> : <H1>Built-in app</H1>}
       {app?.description && <P muted>{app.description}</P>}
       {app?.state === 'existing' && id === 'find' ? <FindApp />
+        : app?.state === 'existing' && id === 'calls' ? <CallsApp />
         : app?.state === 'records' ? <Records key={`${id}/${recordId ?? ''}`} appId={id} recordId={recordId} />
         : app?.state === 'existing' && id === 'market' ? <MarketApps />
         : app?.state === 'existing' && id === 'messages' ? <Messages />
