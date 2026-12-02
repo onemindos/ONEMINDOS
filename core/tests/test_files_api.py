@@ -3,7 +3,9 @@
 
 from __future__ import annotations
 
+import errno
 import os
+import stat
 import struct
 import sys
 from datetime import timedelta
@@ -11,6 +13,7 @@ from datetime import timedelta
 import pytest
 
 from onemind_core.auth import Principal
+from onemind_core.files import paths
 from onemind_core.files.access import READ, READ_WRITE, NONE, Root, person_access
 
 from files_support import ADULT, AGENT, GUEST, OWNER, audit_events, fc, files_root, files_settings, mkdir, ok, rename, upload  # noqa: F401
@@ -155,6 +158,58 @@ def test_trash_restore_and_shared_trash(fc, clock):
     # retention: purged after 30 days
     clock.advance(timedelta(days=31).total_seconds())
     assert ok(fc.get("/v1/files/trash", params={"trash": "shared"}, headers=ADULT)) == []
+
+
+def test_trash_fsyncs_both_directories_before_writing_ledger(fc, monkeypatch):
+    svc = fc.app.state.files_service
+    ok(upload(fc, OWNER, "home:owner", "/", "keep.txt", b"keep"), 204)
+    real_sync = os.fsync
+    real_add = svc.repo.add_trash
+    synced = set()
+
+    def observe_sync(fd):
+        st = os.fstat(fd)
+        synced.add((st.st_dev, st.st_ino))
+        real_sync(fd)
+
+    def verify_dirs(row):
+        with svc._space(Root("home", "owner")) as src, svc._trash("owner") as dst:
+            for fd in (src, dst):
+                st = os.fstat(fd)
+                assert (st.st_dev, st.st_ino) in synced
+            assert paths.exists_at(dst, row.id)
+        real_add(row)
+
+    with monkeypatch.context() as m:
+        m.setattr(os, "fsync", observe_sync)
+        m.setattr(svc.repo, "add_trash", verify_dirs)
+        ok(fc.post("/v1/files/ops", headers=OWNER, json={
+            "op": "trash", "root": "home:owner", "path": "/keep.txt",
+        }))
+
+
+def test_trash_fsync_error_returns_the_file_and_leaves_no_row(fc, monkeypatch):
+    ok(upload(fc, OWNER, "home:owner", "/", "keep.txt", b"keep"), 204)
+    real_sync = os.fsync
+    failed = False
+
+    def fail_once(fd):
+        nonlocal failed
+        if stat.S_ISDIR(os.fstat(fd).st_mode) and not failed:
+            failed = True
+            raise OSError(errno.EIO, "injected directory sync error")
+        real_sync(fd)
+
+    with monkeypatch.context() as m:
+        m.setattr(os, "fsync", fail_once)
+        result = fc.post("/v1/files/ops", headers=OWNER, json={
+            "op": "trash", "root": "home:owner", "path": "/keep.txt",
+        })
+    assert result.status_code == 503
+    assert failed
+    live = fc.get("/v1/files/download", headers=OWNER, params={"root": "home:owner", "path": "/keep.txt"})
+    assert live.content == b"keep"
+    assert ok(fc.get("/v1/files/trash", headers=OWNER)) == []
 
 
 def test_trash_empty_needs_owner_approval(fc):
