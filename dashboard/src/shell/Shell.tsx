@@ -10,6 +10,7 @@ import {
   Button,
   CommandPalette,
   FreshnessPill,
+  Icon,
 
   NotificationBell,
   PaletteTrigger,
@@ -22,7 +23,7 @@ import {
   type NavItem,
   type PaletteCommand,
 } from '@onemind/ui';
-import { isServerId, mergeNotifications, SERVER_PREFIX } from '../data/notificationFeed';
+import { countOpenAlerts, isServerId, mergeNotifications, SERVER_PREFIX } from '../data/notificationFeed';
 import { useNotificationFeed } from '../data/useNotificationFeed';
 import { useDownloadToasts } from '../data/useDownloadToasts';
 import { useTipSearch } from '../data/useTipSearch';
@@ -36,6 +37,10 @@ import { useKeymap } from './keys/useKeymap';
 import { DesktopShell, type DockApp } from './DesktopShell';
 import { fleetCounts } from './StatusStrip';
 import { useLayoutMode, type LayoutMode } from './layoutMode';
+import { SpacesPreviewProvider, useSpacesPreview } from './spacesPreview';
+import { HubModeProvider } from './modes/hubMode';
+import { overlayOpen } from './overlay';
+import { StopProvider } from './stop/StopControls';
 import { QuickSettings } from './quick/QuickSettings';
 import { effectiveView, useViewChoice } from './quick/viewPref';
 import { brand } from '../brand.generated';
@@ -46,8 +51,10 @@ import { decideState, meRetryDelay, roleOf, showsNav, viewFor, type View } from 
 import { usePoll } from '../lib/hooks';
 import { useDisplayName } from '../data/homeMe';
 import { useIdleLock, useIdleLockPreference } from './lock/state';
+import { routeFor, StandaloneScreen } from './wm/ScreenRoutes';
 
 interface ShellApi {
+  nav: NavItem[];
   openPalette: () => void;
   /** Request an app action from anywhere, with the toasts; resolves to the action id. */
   requestApp: ReturnType<typeof useAppRequest>['requestApp'];
@@ -69,12 +76,21 @@ export function useShell(): ShellApi {
 const CONTRACT_TYPES = new Set(['app.install', 'app.remove', 'app.start', 'app.stop', 'app.restart', 'app.update']);
 
 export function Shell({ children }: { children: ReactNode }) {
+  const { person } = useSignedIn();
+  return <SpacesPreviewProvider key={person} person={person}><HubModeProvider><ShellContent>{children}</ShellContent></HubModeProvider></SpacesPreviewProvider>;
+}
+
+function ShellContent({ children }: { children: ReactNode }) {
   const hub = useHub();
   const { principal, account: signedInAccount, person, signOut, lock, mock, api: client } = useSignedIn();
   const navigate = useNavigate();
   const location = useLocation();
+  const route = routeFor(location.pathname);
+  const display = route?.screen.id === 'display' ? route.screen : undefined;
   const { requestApp, reviewDialog } = useAppRequest();
   const [paletteOpen, setPaletteOpen] = useState(false);
+  const [askOpen, setAskOpen] = useState(false);
+  const { enabled: previewEnabled } = useSpacesPreview();
   const [tipQuery, setTipQuery] = useState('');
   const tipResults: PaletteCommand[] = useTipSearch(paletteOpen ? tipQuery : '').map(tip => ({
     ...tip, id: `tip:${tip.id}`, group: 'Tips', icon: 'info',
@@ -89,7 +105,20 @@ export function Shell({ children }: { children: ReactNode }) {
   // The run bar (final design 09) is the person's Appearance choice, off by default.
   const runBar = useOptionalCustomize()?.prefs.commandBar === true;
 
-  useKeymap({ palette: () => setPaletteOpen(true) });
+  const openPalette = () => { if (!display) setPaletteOpen(true); };
+  const spacesPreview = previewEnabled && layout === 'desktop';
+  useEffect(() => {
+    if (!spacesPreview && routeFor(location.pathname)?.screen.previewOnly) navigate('/', { replace: true });
+  }, [location.pathname, navigate, spacesPreview]);
+
+  // A wall display (the display screen) takes no shell shortcuts.
+  useKeymap(display ? {} : {
+    palette: openPalette,
+    ask: () => {
+      if (!spacesPreview || overlayOpen()) return false;
+      setAskOpen(true);
+    },
+  });
 
   // A real gateway session does not carry the role, so ask GET /v1/me once. If that fails the
   // view falls back to Simple (fail closed): the Pro screens are offered only to a known role.
@@ -116,6 +145,10 @@ export function Shell({ children }: { children: ReactNode }) {
   const go = (link: string) => {
     const to = toRoute(link);
     if (!to) return false;
+    if (to === '/ask' && spacesPreview) {
+      setAskOpen(true);
+      return true;
+    }
     recordVisit(to);
     navigate(to);
     return true;
@@ -205,10 +238,24 @@ export function Shell({ children }: { children: ReactNode }) {
   const lockNow = () => lock({ boxName, waiting, ...(displayName ? { person: displayName } : {}) });
   const idle = useIdleLockPreference(knownPerson?.kind === 'person' ? knownPerson.id : undefined, role === 'owner');
   useIdleLock(canLock && knownPerson ? idle : 0, lockNow);
+  const previewMenu = layout === 'desktop' && spacesPreview;
+  const openAlerts = feed.alertsKnown && feed.alerts ? countOpenAlerts(feed.alerts) : undefined;
+  const attention = !mock && ((!hub.actions.error && waiting > 0) || (openAlerts ?? 0) > 0);
+  const attentionCount = !mock && hub.actions.data !== undefined && !hub.actions.error && openAlerts !== undefined
+    ? waiting + openAlerts : undefined;
+  const needsYouText = attentionCount === undefined ? 'Needs you' : attentionCount === 0 ? 'All fine' : `${attentionCount} need${attentionCount === 1 ? 's' : ''} you`;
+  const controlCentre = <QuickSettings role={role} view={view} viewChoice={viewChoice} onViewChoice={setViewChoice} triggerLabel={previewMenu ? 'Control centre' : undefined} />;
   const bell = (
-    <>
-    <QuickSettings role={role} view={view} viewChoice={viewChoice} onViewChoice={setViewChoice} />
     <NotificationBell
+      trigger={previewMenu ? {
+        label: attentionCount === 0 ? 'Needs you: all fine' : needsYouText,
+        content: <>
+          <span className="dsk-preview-needs-text">{needsYouText}</span>
+          <span className="dsk-preview-needs-compact" aria-hidden="true">
+            <Icon name="bell" size={16} />{attentionCount ? Math.min(attentionCount, 99) + (attentionCount > 99 ? '+' : '') : ''}
+          </span>
+        </>,
+      } : undefined}
       items={notifications}
       now={hub.now}
       state={hub.freshness === 'stale' || hub.freshness === 'offline' ? hub.freshness : 'ready'}
@@ -223,13 +270,13 @@ export function Shell({ children }: { children: ReactNode }) {
       allHref={href.activity}
       settingsHref={href.setting('notifications')}
     />
-    </>
   );
   const account = (
     <>
       <span className="dash-hide-compact">
         <PaletteTrigger onOpen={() => setPaletteOpen(true)} label="Search" />
       </span>
+      {controlCentre}
       {bell}
       {mock && <span className="dash-demo-flag">Demo data</span>}
       {principal && (
@@ -246,7 +293,11 @@ export function Shell({ children }: { children: ReactNode }) {
       </Button>
     </>
   );
-  const api: ShellApi = { openPalette: () => setPaletteOpen(true), requestApp, view, role, layout };
+  const api: ShellApi = { openPalette, requestApp, view, role, layout, nav };
+
+  if (display) return <ShellCtx.Provider value={api}>
+    <main id="om-main"><StandaloneScreen load={display.load} /></main>
+  </ShellCtx.Provider>;
 
   // Apps pinned on Home go in the dock (Home hides its own dock on the desktop).
   const pinnedIds = layout === 'desktop' ? (homeLayoutStore().load(person)?.pinned ?? []) : [];
@@ -263,6 +314,7 @@ export function Shell({ children }: { children: ReactNode }) {
   const waitingRequests = pending.map((a) => ({ id: a.id, type: a.type, appId: appIdOf(a.params) }));
   return (
     <ShellCtx.Provider value={api}>
+      <StopProvider active={spacesPreview && !mock} owner={role === 'owner'} showing={location.pathname === '/stop'}>
       <div onClickCapture={onClickCapture} className={layout === 'desktop' ? 'dash-root dash-desktop' : 'dash-root'} data-jobs={jobsShown ? '' : undefined} style={jobsStackStyle(jobsShown)}>
         {layout === 'desktop' ? (
           <DesktopShell
@@ -271,10 +323,15 @@ export function Shell({ children }: { children: ReactNode }) {
             current={navId(location.pathname)}
             status={status}
             bell={bell}
+            previewMenuBar={previewMenu}
+            controlCentre={controlCentre}
+            knownAttention={attention}
+            canStop={role === 'owner' && !mock}
             pinned={pinned}
             apps={installedApps}
             fleet={fleet}
             waiting={waitingKnown}
+            canUseTrash={role === 'owner' || role === 'adult' || role === 'teen' || role === 'child'}
             machines={machines}
             commands={commands}
             onRunCommand={runCommand}
@@ -287,6 +344,8 @@ export function Shell({ children }: { children: ReactNode }) {
             displayName={displayName}
             demo={mock}
             onSearch={() => setPaletteOpen(true)}
+            askOpen={spacesPreview && askOpen}
+            onAskClose={() => setAskOpen(false)}
             onConsoleView={() => setLayout('console')}
             onSignOut={signOut}
             onLock={canLock ? lockNow : undefined}
@@ -313,6 +372,7 @@ export function Shell({ children }: { children: ReactNode }) {
         {view !== 'simple' && <ActionJobs onShown={setJobsShown} />}
         {reviewDialog}
       </div>
+      </StopProvider>
     </ShellCtx.Provider>
   );
 }

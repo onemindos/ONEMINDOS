@@ -529,6 +529,20 @@ def test_topic_mute_filters_queued_delivery_but_keeps_inbox_and_audit(nclient, h
     assert len(inbox(nclient, OWNER)) == 2
 
 
+def test_quiet_mode_defers_already_queued_delivery(nclient, clock, http):
+    add_channel(nclient, {"kind": "webhook", "label": "alerts", "config": {"url": http.url}})
+    service = svc(nclient)
+    publish(nclient, "node", "offline", {"node_id": "sample", "hostname": "sample", "age_s": 1}, "warning")
+    service.mode_allows_external = lambda severity, _: severity in ("critical", "emergency")
+    assert service.pump() == 0
+    assert len(inbox(nclient, OWNER)) == 1
+    assert http.requests == []
+    service.mode_allows_external = lambda *_: True
+    clock.advance(60)
+    assert service.pump() == 1
+    assert len(http.requests) == 1
+
+
 def test_retention_prunes_only_the_persons_inbox(nclient, clock, settings):
     service = svc(nclient)
     delivered = service._fanout(["owner", "adult"], severity="info", topic="nodes", title="Ready", body="",

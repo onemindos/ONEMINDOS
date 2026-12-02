@@ -44,6 +44,7 @@ export function MoreScreen() {
     <SafeAreaView edges={['top']} style={{ flex: 1 }}>
       <Screen testID="more">
         <H1>Me</H1>
+        {features.has(OP.spaces) && <Item to="Spaces" label="Spaces" detail="Read your Spaces one panel at a time" />}
         <Item to="Settings" label="Settings" detail="You, this phone, push, connection" />
         <Item to="Permissions" label="This phone" detail="Permissions and why OneMind asks for them" />
         <Item to="Activity" label="Activity" detail="Requests, decisions and results" />

@@ -4,27 +4,13 @@
 // gateway is the boundary (it refuses anyone else, and refuses every agent while the switch is
 // on); the page only avoids offering what would be refused.
 import { useMemo, useState } from 'react';
-import { OneMind, OneMindError, type components } from '@onemind/sdk';
+import { OneMind } from '@onemind/sdk';
 import { Button, Card, Dialog, StatusPill } from '@onemind/ui';
-import { ApiError } from '../api/types';
+import { agentKillSwitch } from '../data/agentStop';
 import { usePoll } from '../lib/hooks';
 import { useSignedIn } from '../session';
 import { useShell } from '../shell/Shell';
 import { Load, TextField, useRun } from './parts';
-
-type KillSwitch = components['schemas']['KillSwitch'];
-const PATH = '/v1/agents/kill-switch';
-
-async function call(sdk: OneMind, method: 'GET' | 'PUT', body?: components['schemas']['KillSwitchBody']): Promise<KillSwitch> {
-  try {
-    const v = await sdk.call<KillSwitch>({ method, path: PATH, body });
-    if (!v || typeof v.on !== 'boolean') throw new Error('The hub returned an invalid kill switch state.');
-    return v;
-  } catch (e) {
-    if (e instanceof OneMindError) throw new ApiError(e.status, e.status === 401 ? 'unauthenticated' : e.status === 403 ? 'permission_denied' : 'unknown', e.message, e.reason);
-    throw e;
-  }
-}
 
 export function AgentStop() {
   const { token, mock } = useSignedIn();
@@ -35,13 +21,13 @@ export function AgentStop() {
 
 function LiveAgentStop({ token, owner, roleKnown }: { token: string; owner: boolean; roleKnown: boolean }) {
   const sdk = useMemo(() => new OneMind({ baseUrl: window.location.origin, token, retries: 1 }), [token]);
-  const state = usePoll(() => call(sdk, 'GET'), 15_000);
+  const state = usePoll(() => agentKillSwitch(sdk, 'GET'), 15_000);
   const run = useRun();
   const [confirm, setConfirm] = useState<boolean>();
   const [reason, setReason] = useState('');
   const change = (on: boolean) =>
     void run(async () => {
-      await call(sdk, 'PUT', { on, ...(reason.trim() ? { reason: reason.trim() } : {}) });
+      await agentKillSwitch(sdk, 'PUT', { on, ...(reason.trim() ? { reason: reason.trim() } : {}) });
       setConfirm(undefined);
       setReason('');
       await state.reload();

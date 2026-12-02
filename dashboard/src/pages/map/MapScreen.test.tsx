@@ -13,6 +13,7 @@ const LAT = 45, LON = 10;
 const at = (x: number, y: number) => ({ x, y, lat: LAT + y / 110_574, lon: LON + x / (111_320 * Math.cos((LAT * Math.PI) / 180)) });
 
 const state = vi.hoisted(() => ({
+  signOut: vi.fn(),
   nodes: [] as NodeRecord[],
   machines: [] as MachineRecord[],
   sites: [] as unknown[],
@@ -26,7 +27,7 @@ const state = vi.hoisted(() => ({
 vi.mock('../../shell/Shell', () => ({ useShell: () => ({ view: state.view }) }));
 vi.mock('../../session', () => ({
   useSignedIn: () => ({ token: 'fixture', mock: false, api: { machines: async () => state.machines } }),
-  useSession: () => ({ signOut: vi.fn() }),
+  useSession: () => ({ signOut: state.signOut }),
 }));
 vi.mock('../../data/hub', () => ({
   useHub: () => ({
@@ -76,6 +77,16 @@ const show = () => render(<MemoryRouter><MapScreen /></MemoryRouter>);
 const asset = (cls: string, id: string, field: string, datapoint: Record<string, unknown>) => ({ type: 'asset.value', subject: { asset_class: cls, asset_id: id, field }, data: { snapshot: true, datapoint } });
 
 describe('Map', () => {
+  it('opens the place named in an overview link', async () => {
+    state.sites = [
+      { id: 'home', name: 'Home', anchors: [at(0, 0), at(40, 0), at(0, 30)] },
+      { id: 'shed', name: 'Workshop', anchors: [at(0, 0), at(40, 0), at(0, 30)] },
+    ];
+    render(<MemoryRouter initialEntries={['/map?site=shed']}><MapScreen /></MemoryRouter>);
+    expect(await screen.findByRole('region', { name: 'Plan of Workshop' })).toBeVisible();
+    expect(screen.getByRole('combobox', { name: 'Place' })).toHaveValue('shed');
+  });
+
   it('shows an empty state, never sample assets, when nothing has reported and no place exists', async () => {
     show();
     expect(await screen.findByText('Draw your first place')).toBeVisible();

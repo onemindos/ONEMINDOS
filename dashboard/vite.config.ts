@@ -4,7 +4,7 @@ import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 
 // @onemind/ui is consumed from source (../ui/src), so the dashboard needs no ui build step and
-// ui/ needs no npm install of its own. React is resolved once, from dashboard/node_modules.
+// ui/ needs no npm install of its own. Shared dependencies resolve from dashboard/node_modules.
 const uiSrc = decodeURIComponent(new URL('../ui/src', import.meta.url).pathname);
 const sdkSrc = decodeURIComponent(new URL('../sdk/ts/src', import.meta.url).pathname);
 const openapiDir = decodeURIComponent(new URL('../sdk/openapi', import.meta.url).pathname); // read by the CI-08 drift test
@@ -15,11 +15,19 @@ export default defineConfig({
   plugins: [react()],
   resolve: {
     alias: [{ find: /^@onemind\/ui$/, replacement: `${uiSrc}/index.ts` }, { find: /^@onemind\/sdk$/, replacement: `${sdkSrc}/index.ts` }],
-    dedupe: ['react', 'react-dom', 'uqr'],
+    dedupe: ['react', 'react-dom', 'uqr', 'lucide-react', '@phosphor-icons/react'],
   },
-  build: { outDir: 'dist', sourcemap: false },
+  build: {
+    outDir: 'dist',
+    sourcemap: false,
+    // The gateway rate-limits every unauthenticated GET from one address (core guard.py: reads 20/s, burst 60), and the
+    // dashboard's scripts and styles are such GETs. Left to split by import, a cold load fetched about 40 files, so a
+    // second page load a few seconds after the first got 429 on lazy chunks (Market, systemApps, MarketSidebar) and
+    // the screen fell to the error note (golden path, flow 01). Chunks under 20 kB merge into a neighbour: about 20 files.
+    rollupOptions: { output: { experimentalMinChunkSize: 20_000 } },
+  },
   server: {
-    fs: { allow: ['.', uiSrc, sdkSrc, openapiDir] },
+    fs: { allow: ['.', uiSrc, sdkSrc, openapiDir, '../brand/logo/png/color'] },
     proxy: {
       '/v1': { target: 'http://localhost:8080', ws: true },
       '/healthz': 'http://localhost:8080',

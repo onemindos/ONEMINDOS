@@ -745,6 +745,9 @@ class IdentityService:
         the 401 names the step-up in `details`, so a client can make it in place and repeat the request with
         the OneMind-Step-Up header (SDK `completeStepUp`). Returns how the caller proved presence."""
         if not self.account_setup_exists():
+            if op == "instance.mode.set":
+                raise ApiError(401, "unauthenticated", "finish owner setup before activating Omni",
+                               reason="step_up_required")
             return "token"  # installation and test fixtures before the household claims the box
         need, box, inplace = 1, "", op is not None and (p.is_owner or op in lv.FRESH_OPS)
         if inplace:

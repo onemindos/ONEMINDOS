@@ -71,3 +71,6 @@ prometheus-node-exporter
 # and adding a printer is an owner action. ipp-usb lets a USB printer speak IPP; avahi (above) announces it. "cups" brings
 # the web admin (the CGI programs) and cups-ppdc (the generic PPDs); the rest are named so a dependency change shows.
 cups cups-client cups-daemon cups-filters cups-ipp-utils ipp-usb
+
+# Host operating modes apply the system power profile through D-Bus.
+power-profiles-daemon

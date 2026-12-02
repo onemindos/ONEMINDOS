@@ -31,6 +31,20 @@ export function Files() {
   return <LiveFiles key={person} token={token} person={account?.id ?? principal?.id} role={role} />;
 }
 
+export function FilesTrash() {
+  const { token, mock } = useSignedIn();
+  const { role } = useShell();
+  const api = useMemo(() => new FilesApi(token), [token]);
+  const run = useRun();
+  const canUseTrash = role === 'owner' || role === 'adult' || role === 'teen' || role === 'child';
+  return <div className="dash-stack">
+    <PageHeader title="Trash" />
+    {mock ? <p role="status">Connect to a real hub to browse the trash.</p>
+      : canUseTrash ? <TrashTab api={api} run={run} owner={role === 'owner'} canUseSharedTrash={role === 'owner' || role === 'adult'} />
+      : <p>This account has no personal trash.</p>}
+  </div>;
+}
+
 // #1232: every person role uses Files for their own data. A guest has no Home (so no trash of their own) and
 // only an owner stores limits or decides a request; the hub enforces all of it, this only decides what is offered.
 function LiveFiles({ token, person, role }: { token: string; person?: string; role: string | null | undefined }) {

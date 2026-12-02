@@ -94,6 +94,7 @@ class NotifyService:
         self.gw = gw
         self.cfg: NotifySettings = gw.settings.section(NotifySettings)
         self.clock = gw.clock
+        self.mode_allows_external: Callable[[str, datetime], bool] = lambda _severity, _at: True
         self.repo = NotifyRepository(gw.db)
         key_dir = self.cfg.dir or (gw.settings.audit_path.parent / "notify")
         self.box = SecretBox(key_dir / "secret.key")
@@ -518,6 +519,18 @@ class NotifyService:
         self.repo.save_delivery(delivery)
         return True
 
+    def _defer_mode_delivery(self, delivery: DeliveryRow, notification: NotificationRow | None,
+                             now: datetime) -> bool:
+        if notification is None or self.mode_allows_external(notification.severity, now):
+            return False
+        check_again = now + timedelta(minutes=1)
+        if delivery.state == "held":
+            delivery.release_at = check_again
+        else:
+            delivery.next_attempt_at = check_again
+        self.repo.save_delivery(delivery)
+        return True
+
     def _channel_limits(self, person_id: str) -> dict[str, dict]:
         """channel id -> its config, for the per-channel limits (min_severity, per_hour)."""
         return {c.id: json.loads(c.config_json) for c in self.repo.list_channels(person_id)}
@@ -530,6 +543,7 @@ class NotifyService:
                 record: Callable[[Session], None] | None = None,
                 delivery_id: str | None = None) -> list[str]:
         now = self.clock()
+        inapp_only = inapp_only or not self.mode_allows_external(severity, now)
         created = []
         pending = []
         for pid in people:
@@ -594,6 +608,8 @@ class NotifyService:
                 n = self.repo.get_notification(d.notification_id)
                 if self._drop_suppressed(d, n):
                     continue
+                if self._defer_mode_delivery(d, n, now):
+                    continue
                 if n is None or not self._fold_outage(d, n, now):
                     groups[d.target_id].append(d)
             for rows in groups.values():
@@ -614,6 +630,8 @@ class NotifyService:
             for d in self.repo.due_deliveries(now):
                 n = self.repo.get_notification(d.notification_id)
                 if self._drop_suppressed(d, n):
+                    continue
+                if self._defer_mode_delivery(d, n, now):
                     continue
                 if n is not None and self._fold_outage(d, n, now):
                     continue

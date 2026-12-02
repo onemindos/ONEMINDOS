@@ -71,6 +71,15 @@ export interface HomeWithEtag {
   etag: string;
 }
 
+/** A person's own Spaces document and the validator needed to save it. */
+export type SpacesDocument = components["schemas"]["SpacesDocument"];
+export type Space = components["schemas"]["Space"];
+export type SpaceSlot = components["schemas"]["SpaceSlot"];
+export interface SpacesWithEtag {
+  spaces: SpacesDocument;
+  etag: string;
+}
+
 /** A person's notification routing document (GET /v1/notifications/preferences) with the ETag to send back. */
 export interface NotificationPreferencesWithEtag {
   prefs: Record<string, unknown>;
@@ -376,6 +385,16 @@ export class OneMind {
   };
 
   readonly me = {
+    spaces: {
+      get: async (): Promise<SpacesWithEtag> => {
+        const { body, headers } = await this.raw<SpacesDocument>({ method: "GET", path: "/v1/me/spaces", retry: true });
+        return { spaces: body, etag: headers.get("etag") ?? "" };
+      },
+      save: async (doc: SpacesDocument, etag: string): Promise<SpacesWithEtag> => {
+        const { body, headers } = await this.raw<SpacesDocument>({ method: "PUT", path: "/v1/me/spaces", body: doc, headers: { "If-Match": etag } });
+        return { spaces: body, etag: headers.get("etag") ?? "" };
+      },
+    },
     home: {
       /** The caller's resolved Home and its ETag. */
       get: async (): Promise<HomeWithEtag> => {

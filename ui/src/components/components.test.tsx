@@ -13,6 +13,7 @@ import { EmptyState } from './EmptyState';
 import { NodeCard, type NodeSummary } from './NodeCard';
 import { FreshnessPill, StatusPill } from './StatusPill';
 import { StatusGlyph } from './StatusGlyph';
+import componentStyles from '../styles/components.css?raw';
 import { Table } from './Table';
 import { ToastProvider, TOAST_MS, useToast } from './Toast';
 import { TrustCard, type AppTrust } from './TrustCard';
@@ -96,7 +97,8 @@ describe('status shapes', () => {
   });
   it('draws unknown as a dashed ring with a question mark', () => {
     const { container } = render(<StatusGlyph kind="unknown" />);
-    expect(container.querySelector('circle[stroke-dasharray]')).not.toBeNull();
+    expect(container.querySelector('.om-glyph-unknown circle')).not.toBeNull();
+    expect(componentStyles).toMatch(/\.om-glyph-unknown circle\s*\{\s*stroke-dasharray:\s*3 3/);
     expect(container.querySelector('svg')).toHaveAttribute('aria-hidden', 'true');
   });
   it('gives progress its own arc, spinning only when asked', () => {

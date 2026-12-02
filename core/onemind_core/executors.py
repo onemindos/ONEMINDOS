@@ -332,6 +332,7 @@ class KubernetesExecutor(Executor):
         self.hub_addresses = hub_addresses or (lambda: [])
         # #186 E2: the app's owner-approved host grants, asked at every render (hostgrants/broker.py sets it).
         self.host_grants: Callable[[str], HostAllowance] = lambda _app_id: NO_HOST
+        self.mode_profile = None
 
     # ---- the documents the gateway itself writes ---------------------------------------------
     def namespace_doc(self, app: AppEntry, level: str) -> str:
@@ -644,6 +645,10 @@ class KubernetesExecutor(Executor):
             docs = placement.apply(docs, sched)
             rendered = yaml.safe_dump_all(docs, sort_keys=False)
             plan["placement"] = sched
+        if self.mode_profile is not None:
+            from .mode_effects import workload_defaults
+            workload_defaults(docs, self.mode_profile())
+            rendered = yaml.safe_dump_all(docs, sort_keys=False)
         plan.update(summarize(docs))
         plan["rendered_sha256"] = rendered_sha256(rendered)
         violations = check_objects(docs, app.id, app.manifest, rules, host) + ev
