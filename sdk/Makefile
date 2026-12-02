@@ -71,6 +71,8 @@ test-agents:
 	npm --prefix agents/ts ci --ignore-scripts
 	npm --prefix agents/ts test
 
-# The integration conformance suite (lane J4) against its own fixture adapters, all on loopback.
+# The integration conformance suite (lane J4) against its own fixture adapters, and the reference
+# adapters (lane J5) against replayed device fixtures and that suite, all on loopback.
 test-integrations:
 	uv run --project integrations/conformance --python 3.12 --locked --extra test pytest -q integrations/conformance/tests
+	uv run --project integrations/adapters --python 3.12 --locked --extra test pytest -q integrations/adapters/tests
