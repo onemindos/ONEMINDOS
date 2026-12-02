@@ -75,15 +75,17 @@ it('keeps input focus on edits and moves focus to the next step heading with red
   reduce();
   render(<Onboarding apps={[]} onFinish={vi.fn()} deviceLocation={undefined} />);
   const user = userEvent.setup();
+  await user.click(screen.getByRole('button', { name: 'Start' }));
+  expect(screen.getByRole('heading', { level: 2, name: 'Name your place' })).toHaveFocus();
   const name = screen.getByLabelText('Box name');
   await user.type(name, 'hill-hub');
   expect(name).toHaveFocus();
-  await user.click(screen.getByRole('button', { name: 'Continue' }));
+  // With reduced motion there is no "Drawing your map" card: the map appears and the next step has focus.
+  await user.click(screen.getByRole('button', { name: 'Draw my map' }));
+  expect(screen.queryByRole('heading', { name: 'Drawing your map' })).toBeNull();
   expect(screen.getByRole('heading', { level: 2, name: 'Where is your place?' })).toHaveFocus();
   await user.click(screen.getByRole('button', { name: 'Skip' }));
-  expect(screen.getByRole('heading', { level: 2, name: 'AI can ask. Only you approve.' })).toHaveFocus();
-  await user.click(screen.getByRole('button', { name: 'Continue' }));
-  expect(screen.getByRole('heading', { level: 2, name: 'Create the owner' })).toHaveFocus();
+  expect(screen.getByRole('heading', { level: 2, name: 'Become the owner' })).toHaveFocus();
   expect(screen.getByRole('button', { name: 'Create passkey' })).toBeDisabled();
   expect(screen.queryByText('Passkey saved')).toBeNull();
 });

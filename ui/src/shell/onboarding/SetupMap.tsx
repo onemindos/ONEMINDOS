@@ -2,7 +2,8 @@
 // The setup map: it starts empty, and each answer adds one honest thing to it. Naming the place draws
 // the survey grid, contours and the box (the signature beat, once per visit; Replay plays it again,
 // Escape finishes it). Giving the place a position moves the map there. The approval rule puts a ring
-// around the box; picked apps wait under it; a backup choice draws a dashed line out.
+// around the box; the first Space, when its place is this site, outlines the place; picked apps wait
+// under it; a backup choice draws a dashed line out.
 // Everything is drawn from props first, then animated, so finishing or skipping a beat shows the same
 // picture (HANDBACK O3). Only transform, opacity and stroke-dashoffset move; at most 9 at once.
 import { useEffect, useId, useRef, useState } from 'react';
@@ -19,6 +20,8 @@ export interface SetupMapProps {
   drawn?: boolean;
   /** Bump to play the signature beat (the map draws itself). */
   play?: number;
+  /** The first Space's name, when its place is this site: a dashed outline around the place. */
+  space?: string;
   /** The approval rule has been seen: the ring around the box. */
   approvals?: boolean;
   /** Install requests waiting for the owner, one tile each (at most 6 drawn). */
@@ -38,7 +41,7 @@ const SOURCE: Record<PlaceLocation['source'], string> = {
 const EASE_DRAW = 'cubic-bezier(.45,0,.2,1)';
 const EASE_ENTER = 'cubic-bezier(.2,0,0,1)';
 
-export function SetupMap({ boxName, timeZone, placeName = '', address = '', location, drawn = true, play = 0, approvals = false, waiting = 0, backup = false, ready = false }: SetupMapProps) {
+export function SetupMap({ boxName, timeZone, placeName = '', address = '', location, drawn = true, play = 0, space, approvals = false, waiting = 0, backup = false, ready = false }: SetupMapProps) {
   const [replays, setReplays] = useState(0);
   const reduced = useReducedMotion();
   const map = useRef<SVGSVGElement>(null);
@@ -91,10 +94,20 @@ export function SetupMap({ boxName, timeZone, placeName = '', address = '', loca
     return () => run.forEach((a) => a?.cancel());
   }, [where, reduced]);
 
+  // The first Space arrives as one fade (motion.enter, opacity only), never during the signature beat.
+  const hasSpace = !!space;
+  useEffect(() => {
+    const outline = hasSpace && map.current?.querySelector('[data-map-space]');
+    if (!outline) return;
+    const run = animate(outline, [{ opacity: 0 }, { opacity: 1 }], { duration: 240, delay: 120, easing: 'linear', fill: 'backwards' }, reduced);
+    return () => run?.cancel();
+  }, [hasSpace, reduced]);
+
   const tiles = Math.min(waiting, 6);
   const facts = [
     drawn && `${boxName || 'Your box'}, this box`,
     location && `${placeName.trim() || 'Your place'} at ${formatLocation(location)}`,
+    space && `${space}, your first Space, covers this place`,
     approvals && 'A ring around the box: AI can ask, only you approve',
     waiting > 0 && `${waiting} install ${waiting === 1 ? 'request' : 'requests'} waiting for you`,
     backup && 'Backups: a destination chosen, not set up yet',
@@ -116,6 +129,7 @@ export function SetupMap({ boxName, timeZone, placeName = '', address = '', loca
                 <path data-map-draw="" pathLength="1" d="M-20 142C53 172 82 58 128 65s68 76 127 52 60-89 89-58" />
                 <path data-map-draw="" pathLength="1" d="M-24 155C52 185 93 74 128 79s66 69 131 50 62-87 85-62" />
               </g>
+              {space && <rect data-map-space="" className="oms-setup-map-space" x="116" y="50" width="92" height="66" rx="10" />}
               {backup && <g className="oms-setup-map-backup"><path d="M168 85H262" /><rect x="262" y="77" width="16" height="16" rx="3" /></g>}
               {approvals && <circle className="oms-setup-map-gate" cx="162" cy="85" r="32" />}
               <circle data-map-ring="" className="oms-setup-map-ring" cx="162" cy="85" r="20" />

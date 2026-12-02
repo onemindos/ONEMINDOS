@@ -11,6 +11,10 @@
 //    approval is bound to exactly what was shown.
 //  - The place (name, the owner's address text, a position given offline) is saved as the box's first
 //    site through POST /v1/sites, so the desktop Map opens on it. Setup ends on that Map when it exists.
+//  - Build the map (founder decision 2026-12-02): an optional first Space from a starter kit is added to the
+//    person's Spaces (PUT /v1/me/spaces) with that site as its place; "A few new things" shows a real phone
+//    pairing QR (POST /v1/fabric/join-tickets, role phone), links to Network for reach from anywhere, and
+//    saves the brief switch and the theme in the person's Home document (/v1/me/home).
 // Software settings persist through §12.41. Backup configuration stays in §12.12.
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router';
@@ -25,6 +29,9 @@ import { useGateway, viaSdk } from '../lib/gateway';
 import { SCREENS } from '../screens/registry';
 import { useSignedIn } from '../session';
 import { RecoverRemoteApprovals } from './SignInKeys';
+import { saveHomePrefs } from '../data/brief';
+import { SPACE_KITS, fromKit, kitId } from '../shell/spaces/kits';
+import { MAX_SPACES, type SpacesDocument } from '../shell/spaces/model';
 
 export function toStarterApp(a: CatalogApp): StarterApp | undefined {
   const category = categorySlug(a.category);
@@ -57,7 +64,19 @@ export function firstSite(d: Pick<OnboardingDraft, 'placeName' | 'address' | 'lo
 /** What the owner is shown after the save: the site as the gateway holds it. */
 export function placeOf(status: SavedPlace['status'], site: GeoSite): SavedPlace {
   const origin = site.anchors.find((a) => a.x === 0 && a.y === 0);
-  return { status, name: site.name, address: site.address ?? null, ...(origin ? { location: { lat: origin.lat, lon: origin.lon } } : {}) };
+  return { status, id: site.id, name: site.name, address: site.address ?? null, ...(origin ? { location: { lat: origin.lat, lon: origin.lon } } : {}) };
+}
+
+/** The starter kits the first run offers, by stable ID. */
+export const FIRST_RUN_KITS = SPACE_KITS.map((kit) => ({ id: kitId(kit), name: kit.name, description: kit.description }));
+
+/** The person's Spaces with the kit added as a new Space (its place the saved site) and made the active one. */
+export function withFirstSpace(doc: SpacesDocument, kit: string, placeId: string | null): { doc: SpacesDocument; name: string } {
+  const source = SPACE_KITS.find((k) => kitId(k) === kit);
+  if (!source) throw new Error('That starter Space is not offered on this box.');
+  if (doc.spaces.length >= MAX_SPACES) throw new Error(`You already have ${MAX_SPACES} Spaces, the most a person can keep.`);
+  const space = { ...fromKit(source), place_id: placeId };
+  return { doc: { ...doc, spaces: [...doc.spaces, space], active_space_id: space.id }, name: space.name };
 }
 
 /** Setup ends on the desktop Map when this build has it (#1340); Approvals or Home otherwise. */
@@ -120,6 +139,15 @@ export function FirstRun({ onDone }: { onDone: () => void }) {
       return placeOf('exists', existing);
     }
   };
+  const onSaveSpace = mock ? undefined : async (kit: string, place?: SavedPlace) => {
+    const { spaces, etag } = await viaSdk(() => sdk.me.spaces.get());
+    const next = withFirstSpace(spaces, kit, place?.id ?? null);
+    await viaSdk(() => sdk.me.spaces.save(next.doc, etag));
+    return { name: next.name, placed: !!place?.id };
+  };
+  const onSaveFeatures = mock ? undefined : async (draft: OnboardingDraft) => {
+    await viaSdk(() => saveHomePrefs(sdk.me.home, { brief: draft.brief, theme: draft.theme }));
+  };
   return (<>
     {recover && <WizardRecovery onBack={() => setRecover(false)} />}
     <div hidden={recover}>
@@ -127,6 +155,11 @@ export function FirstRun({ onDone }: { onDone: () => void }) {
       apps={apps}
       ownerConfigured
       onSaveLocation={onSaveLocation}
+      spaceKits={FIRST_RUN_KITS}
+      onSaveSpace={onSaveSpace}
+      onPairPhone={mock ? undefined : api.createPhoneJoinTicket?.bind(api)}
+      networkHref="/network"
+      onSaveFeatures={onSaveFeatures}
       finishLabel={landing === '/map' ? 'Open my map' : undefined}
       kit={kit}
       backupRecoveryAction={headless && state.destinations > 0 && state.kit.state !== 'confirmed' &&

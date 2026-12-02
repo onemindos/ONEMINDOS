@@ -3,10 +3,9 @@ import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
 import { Onboarding } from '../Onboarding';
-import { ONBOARDING_STEPS, emptyDraft, type StarterApp } from '../firstRun';
+import { emptyDraft, type StarterApp } from '../firstRun';
 import { SetupDock } from './SetupDock';
 
-const at = (id: string) => ONBOARDING_STEPS.findIndex((s) => s.id === id);
 const app = (id: string, name: string): StarterApp => ({ id, name, tagline: name, category: 'files', deployClass: 'market-verified', minMemoryMb: 256 });
 const animateCalls: Array<{ el: Element; frames: Keyframe[]; timing: KeyframeAnimationOptions; cancel: ReturnType<typeof vi.fn> }> = [];
 
@@ -52,7 +51,7 @@ it('never animates more than six tiles at once, and only opacity with reduced mo
 it('the desktop assembles on the apps step as the owner ticks apps', async () => {
   const user = userEvent.setup();
   const apps = [app('immich', 'Immich'), app('notes', 'Notes')];
-  const { container } = render(<Onboarding apps={apps} initialStep={at('apps')} initial={{ ...emptyDraft('UTC'), boxName: 'home-hub' }} onSaveSettings={vi.fn()} onFinish={vi.fn()} />);
+  const { container } = render(<Onboarding apps={apps} initialStep="apps" initial={{ ...emptyDraft('UTC'), boxName: 'home-hub' }} onSaveSettings={vi.fn()} onFinish={vi.fn()} />);
   expect(container.querySelectorAll('[data-dock-app]')).toHaveLength(0);
   await user.click(screen.getByRole('checkbox', { name: /Immich/ }));
   expect(container.querySelector('.oms-setup-dock [data-dock-app="immich"]')).not.toBeNull();
@@ -70,7 +69,7 @@ it('does the finish work first with Saving showing, then plays the hand-off, the
     .mockRejectedValueOnce(new Error('Hub unavailable'))
     .mockImplementationOnce(() => new Promise<void>((r) => { order.push('finish'); release = r; }));
   const leave = vi.fn(() => order.push('leave'));
-  const { container } = render(<Onboarding apps={[]} initialStep={at('done')} initial={{ ...emptyDraft('UTC'), boxName: 'home-hub' }} onSaveSettings={vi.fn()} finishLabel="Open my map" onFinish={finish} onLeave={leave} />);
+  const { container } = render(<Onboarding apps={[]} initialStep="done" initial={{ ...emptyDraft('UTC'), boxName: 'home-hub' }} onSaveSettings={vi.fn()} finishLabel="Open my map" onFinish={finish} onLeave={leave} />);
   const exitCalls = () => animateCalls.filter((c) => c.el.classList.contains('oms-onb-main') || c.el.classList.contains('oms-setup-map'));
   await user.click(screen.getByRole('button', { name: /Open my map/ }));
   expect(await screen.findByRole('alert')).toHaveTextContent('Hub unavailable');
@@ -96,7 +95,7 @@ it('keeps the end state in reduced motion, so nothing blinks back before the des
   fakeAnimate();
   vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn() }));
   const leave = vi.fn();
-  const { container } = render(<Onboarding apps={[]} initialStep={at('done')} initial={{ ...emptyDraft('UTC'), boxName: 'home-hub' }} onSaveSettings={vi.fn()} onFinish={vi.fn()} onLeave={leave} />);
+  const { container } = render(<Onboarding apps={[]} initialStep="done" initial={{ ...emptyDraft('UTC'), boxName: 'home-hub' }} onSaveSettings={vi.fn()} onFinish={vi.fn()} onLeave={leave} />);
   await user.click(screen.getByRole('button', { name: /Go to Home/ }));
   await waitFor(() => expect(leave).toHaveBeenCalled());
   const fade = animateCalls.find((c) => c.el.classList.contains('oms-onb-main'))!;

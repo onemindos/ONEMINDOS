@@ -3,7 +3,7 @@
 
 Shell-wide pieces every screen shares: the command palette, the notification centre, toasts, the first-run wizard and the state system (loading, empty, error, stale, offline, forbidden).
 
-**Serves:** UX-P3 (command palette), NOT-P1 and NOT-B3 (notification centre, deep links), ONB-P1, ONB-B1 and ONB-B2 (first run, headless twin, emergency kit), IA §4 (screen states), and parity items PU-05 and PU-10. **Design rules:** [PRINCIPLES.md](../../../docs/design/PRINCIPLES.md) P1–P5. **Screens:** `docs/design/screens/shell/` (light and dark, desktop and phone). **Demo:** `#/shell/<palette | palette-search | notifications | toasts | states | onboarding-1…6>`.
+**Serves:** UX-P3 (command palette), NOT-P1 and NOT-B3 (notification centre, deep links), ONB-P1, ONB-B1 and ONB-B2 (first run, headless twin, emergency kit), IA §4 (screen states), and parity items PU-05 and PU-10. **Design rules:** [PRINCIPLES.md](../../../docs/design/PRINCIPLES.md) P1–P5. **Screens:** `docs/design/screens/shell/` (light and dark, desktop and phone). **Demo:** `#/shell/<palette | palette-search | notifications | toasts | states | onboarding-1…11>`.
 
 ## Pieces
 
@@ -39,7 +39,7 @@ Only design tokens are used. Shell-only additions, all layout or derived from to
 | `--oms-palette-width` | 680px | Palette panel width |
 | `--oms-palette-top` | 12vh | Palette offset from the top on desktop |
 | `--oms-pop-width` | 420px | Notification popover width |
-| `--oms-onb-side` | 300px | Wizard progress column |
+| `--oms-onb-side` | 480px | Wizard step column (the map pane takes the rest) |
 | `--oms-onb-content` | 680px | Wizard form width |
 | `--oms-glass` | `surface-raised` at 97% | Palette panel over a blurred page |
 | `--oms-ring-soft` | `accent` at 28% | Soft selection ring around chosen cards |

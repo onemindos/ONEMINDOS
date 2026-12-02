@@ -1,10 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
-// First-run wizard (ONB-P1, PU-05; the mixed "map draws itself" experience, founder pick 2026-11-28):
-// name the place and box (the map draws itself), say where the place is (the map moves there and the
-// gateway saves it as the box's first site), practise the approval rule (You decide), create the owner
-// with a passkey, choose the look, pick starter apps by category, choose where backups go and save the
-// emergency kit (cannot be skipped, ONB-B2), then a summary with the headless twin (`onemind init`, ONB-B1).
-// Full-screen, no navigation; each step has one heading that receives focus.
+// First-run wizard (ONB-P1, PU-05): "Build the map" (founder decision 2026-12-02; the saved concept is in
+// docs/design/onboarding/map/). Welcome says what the box does. Naming the place is the signature beat:
+// a "Drawing your map" card while the map draws itself (1.6 s, Escape skips, no beat with reduced motion).
+// Then where the place is (saved as the box's first site), the owner's passkey, an optional first Space
+// whose place is that site, the look, starter apps (each drops into the dock as a waiting install request:
+// the small "Desktop assembles" part), the optional approval practice, a few new things (phone pairing QR,
+// reach from anywhere, the brief, theme), backups with the emergency kit (cannot be skipped, ONB-B2), and
+// a summary that opens the desktop Map. Full-screen, no navigation; each step has one heading that
+// receives focus, and each answer adds one honest thing to the map.
 import { useEffect, useId, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { Check } from 'lucide-react';
 import { cx } from '../lib/cx';
@@ -25,6 +28,7 @@ import {
   initCommand,
   offerable,
   ONBOARDING_STEPS,
+  visibleSteps,
   selectedMemoryMb,
   slugifyBoxName,
   stepIssues,
@@ -42,11 +46,16 @@ import { AddressStep, browserLocation } from './onboarding/AddressStep';
 import { DecideStep } from './onboarding/DecideStep';
 import { SetupDock } from './onboarding/SetupDock';
 import { formatLocation } from './onboarding/location';
+import { FeaturesStep } from './onboarding/FeaturesStep';
+import { SpacesStep, type SpaceKitChoice } from './onboarding/SpacesStep';
+import type { PhonePairing } from '../network/types';
 import './shell.css';
 
 /** The place as the gateway holds it after the address step. */
 export interface SavedPlace {
   status: 'saved' | 'exists';
+  /** The site's ID on the box, so a Space can name it as its place. */
+  id?: string;
   name: string;
   address?: string | null;
   location?: { lat: number; lon: number };
@@ -55,8 +64,8 @@ export interface SavedPlace {
 export interface OnboardingProps {
   apps: StarterApp[];
   initial?: Partial<OnboardingDraft>;
-  /** Start on a given step index (demo and screenshots). */
-  initialStep?: number;
+  /** Start on a given step: its ID, or its index among the shown steps (demo and screenshots). */
+  initialStep?: number | StepId;
   /** Time zones to offer; defaults to the browser's list. */
   timeZones?: string[];
   /** Hub facts shown honestly while choosing apps and backups. */
@@ -83,6 +92,19 @@ export interface OnboardingProps {
   onSaveLocation?: (draft: OnboardingDraft) => Promise<SavedPlace>;
   /** Asks this device for its position; defaults to the browser's, offered only on a secure page. */
   deviceLocation?: () => Promise<{ lat: number; lon: number }>;
+  /** Starter Spaces and kits offered in the Spaces step; the step shows only with `onSaveSpace`. */
+  spaceKits?: SpaceKitChoice[];
+  /**
+   * Saves the picked kit as the person's first Space (PUT /v1/me/spaces), its place the saved site when
+   * there is one. Resolves with what the box now holds.
+   */
+  onSaveSpace?: (kitId: string, place?: SavedPlace) => Promise<{ name: string; placed: boolean }>;
+  /** Makes a one-time phone pairing code (POST /v1/fabric/join-tickets, role phone); undefined when the hub cannot. */
+  onPairPhone?: () => Promise<PhonePairing | undefined>;
+  /** Where "Reach from anywhere" is switched on (the Network screen). */
+  networkHref?: string;
+  /** Saves the brief switch and the theme on the box (the person's Home document). */
+  onSaveFeatures?: (draft: OnboardingDraft) => Promise<void>;
   /** The last button's words (the connected wizard ends on the desktop Map). */
   finishLabel?: string;
   /** Read-only plan summary for a starter app, shown before Finish files its install request. */
@@ -209,11 +231,18 @@ export function Onboarding({
   onSaveLocation,
   deviceLocation,
   finishLabel = 'Go to Home',
+  spaceKits = [],
+  onSaveSpace,
+  onPairPhone,
+  networkHref,
+  onSaveFeatures,
   onFinish,
   onLeave,
 }: OnboardingProps) {
   const [d, setD] = useState<OnboardingDraft>(() => ({ ...emptyDraft(Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'), ...initial }));
-  const [step, setStep] = useState(initialStep);
+  const steps = visibleSteps({ ownerConfigured, spaces: !!onSaveSpace && spaceKits.length > 0 });
+  const [step, setStep] = useState(() => (typeof initialStep === 'number' ? initialStep : Math.max(0, steps.findIndex((x) => x.id === initialStep))));
+  const [space, setSpace] = useState<{ name: string; placed: boolean }>();
   const [tried, setTried] = useState(false);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string>();
@@ -235,23 +264,27 @@ export function Onboarding({
     document.addEventListener('keydown', esc);
     return () => { clearTimeout(timer); document.removeEventListener('keydown', esc); };
   }, [mapPlay]);
+  // The signature beat ("Drawing your map", map concept step 4) shows as its own card only when motion
+  // can play: with reduced motion, or where nothing animates, the map simply appears and the step goes on.
+  const canAnimate = typeof HTMLElement !== 'undefined' && typeof HTMLElement.prototype.animate === 'function';
   const askDevice = useMemo(() => deviceLocation ?? browserLocation(), [deviceLocation]);
   const heading = useRef<HTMLHeadingElement>(null);
   const form = useRef<HTMLFormElement>(null);
   const changingStep = useRef(false);
   const reduced = useReducedMotion();
+  const beat = drawing && !reduced && canAnimate;
   const first = useRef(true);
+  const hadBeat = useRef(false);
   const ids = { name: useId(), place: useId(), tz: useId(), owner: useId(), kit: useId(), issues: useId() };
   const tzList = useMemo(() => timeZones ?? zones(), [timeZones]);
   const offer = useMemo(() => offerable(apps), [apps]);
 
-  const steps = ownerConfigured ? ONBOARDING_STEPS.filter(({ id }) => id !== 'owner') : ONBOARDING_STEPS;
   const s = steps[step]!;
   // The connected settings flow cannot issue a kit; it never fabricates kitSaved.
   const issues = onSaveSettings && s.id === 'backups'
     ? (kit && !kitConfirmed && !kitSkipped ? ['Create and confirm your emergency kit first. Without it nobody can recover this box.'] : [])
     : stepIssues(s.id, d);
-  const reach = onSaveSettings ? Math.min(step, steps.length - 2) : furthestReachable(d);
+  const reach = onSaveSettings ? Math.min(step, steps.length - 2) : furthestReachable(d, steps);
   const at = (id: StepId) => steps.findIndex((x) => x.id === id);
   const set = (patch: Partial<OnboardingDraft>) => setD((x) => ({ ...x, ...patch }));
 
@@ -264,22 +297,32 @@ export function Onboarding({
     setTried(false);
   }, [step]);
 
+  // After the beat card, focus moves to the step's own heading (HANDBACK: focus is never dropped).
+  useEffect(() => {
+    if (beat) hadBeat.current = true;
+    else if (hadBeat.current) {
+      hadBeat.current = false;
+      heading.current?.focus();
+    }
+  }, [beat]);
+
   useEffect(() => {
     // The previous card's exit holds at opacity 0 until the next step has rendered, so it never flashes back.
-    exiting.current?.cancel();
-    exiting.current = undefined;
+    // During the beat card there is no form yet: the old card is already gone, so the exit waits for the step.
     const card = form.current;
     if (!card) return;
+    exiting.current?.cancel();
+    exiting.current = undefined;
     const enter = animate(card, [{ opacity: 0, transform: 'translateY(6px)' }, { opacity: 1, transform: 'none' }],
       { duration: 240, fill: 'backwards', easing: 'ease-out' }, reduced);
     const content = card.querySelector('.oms-onb-body');
     const stagger = content && !reduced ? animate(content, [{ opacity: 0 }, { opacity: 1 }],
       { duration: 240, delay: 50, fill: 'backwards', easing: 'ease-out' }, false) : undefined;
     return () => { enter?.cancel(); stagger?.cancel(); };
-  }, [s.id, reduced]);
+  }, [s.id, reduced, beat]);
 
   const exiting = useRef<Animation | undefined>(undefined);
-  const moveTo = async (target: number) => {
+  const moveTo = async (target: number, arrived?: () => void) => {
     if (target === step || changingStep.current) return;
     changingStep.current = true;
     const card = form.current;
@@ -289,6 +332,7 @@ export function Onboarding({
       exiting.current = exit || undefined;
       if (exit) await exit.finished;
       setStep(target);
+      arrived?.();
     } catch {
       // The card was removed before completing this transition.
       exit?.cancel();
@@ -331,6 +375,9 @@ export function Onboarding({
     try {
       if (s.id === 'backups') await onSaveSettings?.(d);
       if (s.id === 'address' && !skip && d.location && onSaveLocation && !site) setSite(await onSaveLocation(d));
+      if (s.id === 'spaces' && skip && !space) set({ spaceKit: undefined });
+      if (s.id === 'spaces' && !skip && d.spaceKit && onSaveSpace && !space) setSpace(await onSaveSpace(d.spaceKit, site));
+      if (s.id === 'features' && !skip) await onSaveFeatures?.(d);
       if (s.id === 'done') {
         // The finish work first, with "Saving…" showing; a failure keeps the owner here with the reason.
         await onFinish(d, finishRequests(d));
@@ -340,9 +387,9 @@ export function Onboarding({
         }
       }
       else {
-        await moveTo(Math.min(step + 1, steps.length - 1));
-        // Naming the place is what the map was waiting for: it draws itself as its own beat.
-        if (s.id === 'box') setMapPlay((n) => n + 1);
+        // Naming the place is what the map was waiting for: it draws itself as its own beat, shown in the
+        // same render as the next step so the next step's card never flashes before the beat card.
+        await moveTo(Math.min(step + 1, steps.length - 1), s.id === 'box' ? () => { setDrawing(true); setMapPlay((n) => n + 1); } : undefined);
       }
     } catch (error) {
       setSaveError(error instanceof Error ? error.message : 'Settings were not saved. Try again.');
@@ -352,7 +399,6 @@ export function Onboarding({
     }
   };
 
-  const pct = Math.round((step / (steps.length - 1)) * 100);
   const nameErr = d.boxName || tried ? validateBoxName(d.boxName) : null;
 
   const body = (() => {
@@ -411,6 +457,17 @@ export function Onboarding({
                 ))}
               </select>
             </Field>
+          </>
+        );
+      case 'welcome':
+        return (
+          <>
+            <BrandMark className="oms-onb-welcome-mark" size={56} />
+            <p>
+              This box runs on your own network{localAddress ? <>, at <strong>{localAddress}</strong></> : ''}. There is no cloud account, and nothing leaves your home unless you say so.
+            </p>
+            <p>It keeps your files, photos and backups at home, runs apps in containers, links your own devices in a private mesh, and lets AI ask while only you approve.</p>
+            <p>About five minutes. Most steps can be skipped and changed later. You end on your own map with this box on it.</p>
             {onRestore && (
               <button type="button" className="oms-linkbtn" onClick={onRestore}>
                 <ShellIcon name="backups" size={16} /> Moving from another OneMind? Restore from a backup instead
@@ -418,6 +475,11 @@ export function Onboarding({
             )}
           </>
         );
+      case 'spaces':
+        return <SpacesStep kits={spaceKits} value={d.spaceKit} placeName={site?.name ?? (d.location ? d.placeName.trim() || 'Home' : undefined)} placeSaved={!!site} saved={space} onChange={(spaceKit) => set({ spaceKit })} />;
+      case 'features':
+        return <FeaturesStep theme={d.theme} brief={d.brief} canSaveBrief={!!onSaveFeatures} networkHref={networkHref} onPairPhone={onPairPhone}
+          onTheme={(theme) => { set({ theme }); onThemeChange(theme); }} onBrief={(brief) => set({ brief })} />;
       case 'address':
         return site ? (
           <div className="oms-note om-tone-ok" role="status">
@@ -431,7 +493,7 @@ export function Onboarding({
           <AddressStep address={d.address} location={d.location} deviceLocation={askDevice} onChange={(patch) => set(patch)} />
         );
       case 'decide':
-        return <DecideStep answer={d.practice} onAnswer={(practice) => set({ practice })} />;
+        return <DecideStep answer={d.practice} onAnswer={(practice) => set({ practice })} install={d.starterApps.map((id) => offer.find((a) => a.id === id)?.name).find(Boolean)} installDone={d.practiceInstall} onInstall={() => set({ practiceInstall: true })} />;
       case 'owner':
         return (
           <>
@@ -729,10 +791,18 @@ export function Onboarding({
                   </span>
                 </dd>
               </div>
+              {steps.some((x) => x.id === 'spaces') && <div>
+                <dt>First Space</dt>
+                <dd>{space ? <><strong>{space.name}</strong> · {space.placed ? 'its place is on your map' : 'no place yet'}</> : 'Not now. Add Spaces from the dock any time.'}</dd>
+              </div>}
               <div>
-                <dt>You decide</dt>
+                <dt>Approvals</dt>
                 <dd>{d.practice === 'approved' ? 'You approved the practice request' : d.practice === 'denied' ? 'You said no to the practice request' : 'Practice skipped'} · AI can ask, only you approve</dd>
               </div>
+              {onSaveFeatures && <div>
+                <dt>Brief</dt>
+                <dd>{d.brief ? 'On: Overview greets you with what needs you' : 'Off: turn it on again from Overview'}</dd>
+              </div>}
               <div>
                 <dt>Box</dt>
                 <dd>
@@ -751,7 +821,7 @@ export function Onboarding({
                 <dt>Look</dt>
                 <dd>
                   <span className="oms-mini-swatch" style={accentVars(d.accent)} aria-hidden="true" />
-                  {accentName(d.accent)} · {d.theme === 'system' ? 'matches your device' : d.theme}
+                  {accentName(d.accent)} · {d.theme === 'system' ? 'matches your device' : d.theme}{onSaveFeatures && ' · your phone and Mac follow it'}
                 </dd>
               </div>
               <div>
@@ -781,20 +851,23 @@ export function Onboarding({
   })();
 
   const lede: Record<(typeof ONBOARDING_STEPS)[number]['id'], string> = {
+    welcome: 'Your own box, at home. Setup draws your map as you go.',
     box: onSaveSettings ? 'The place name goes on your Map. The box name is a software display name and the time zone a preference; host settings stay unchanged.' : 'The place name shows on your Map and your phone. The box name is how you find it on your network.',
     address: 'Paste coordinates or a map link and your map moves there. Your address is kept on this box; OneMind looks nothing up online.',
-    decide: 'Agents and family members can ask. Only you approve, and nothing moves until you do. Try it once.',
+    decide: 'Agents can read and ask. Nothing installs, deletes or moves without a person’s yes. The practice is optional, and nothing will happen.',
     owner: 'The owner approves every change: installs, updates, restores. Agents can only ask.',
+    spaces: 'A Space is a desktop for one part of your life or work, with the panels it needs. Optional: pick one to start, or skip.',
+    features: 'All optional, and each one lives in Network or Settings later.',
     appearance: 'Pick a theme and an accent. Everyone who signs in can choose their own later.',
-    apps: 'Choose a few to start. Nothing is installed yet: each one becomes a request you approve.',
+    apps: 'Each app you tick becomes an install request and joins your dock, waiting. Nothing installs until you approve it.',
     backups: onSaveSettings ? 'Choose an intention or select an existing secure destination. This does not switch protection on.' : 'A box without a backup is a box you can lose. Choose a destination and save your keys.',
-    done: `${d.boxName || 'Your box'} is ready. Here is what you set up.`,
+    done: `${d.boxName || 'Your box'} is ready. Here is what you set up; next you land on your map.`,
   };
 
   return (
-    <div ref={root} className="oms-onb" style={accentVars(d.accent)}>
+    <div ref={root} className={cx('oms-onb', beat && 'oms-onb-beating')} style={accentVars(d.accent)}>
       <h1 className="om-visually-hidden">Set up OneMind</h1>
-      <aside className="oms-onb-side" aria-label="Setup progress">
+      <div className="oms-onb-bar">
         <div className="oms-onb-brand">
           <BrandMark className="om-brand-mark" />
           <span>
@@ -802,25 +875,32 @@ export function Onboarding({
             <span className="oms-onb-brand-sub">Setting up {d.boxName || 'a new box'}</span>
           </span>
         </div>
-        <ol className="oms-steps">
-          {steps.map((x, i) => {
-            const done = i < step && (onSaveSettings && x.id === 'backups' || stepIssues(x.id, d).length === 0);
-            const can = !saving && i <= Math.max(reach, step) && i !== step && !(onSaveSettings && x.id === 'done');
-            return (
-              <li key={x.id} className={cx('oms-step', i === step && 'oms-step-on', done && 'oms-step-done')}>
-                <button type="button" className="oms-step-btn" aria-current={i === step ? 'step' : undefined} disabled={!can} onClick={() => void moveTo(i)}>
-                  <span className="oms-step-num" aria-hidden="true">
-                    {done ? <ShellIcon name="check" size={14} /> : i + 1}
-                  </span>
-                  <span className="oms-step-name">
-                    {x.title}
-                    {done && <span className="om-visually-hidden"> (done)</span>}
-                  </span>
-                </button>
-              </li>
-            );
-          })}
-        </ol>
+        <nav className="oms-onb-progress" aria-label="Setup progress">
+          <span className="oms-onb-count">
+            Step {step + 1} of {steps.length} · {s.short}
+          </span>
+          <ol className="oms-steps">
+            {steps.map((x, i) => {
+              const done = i < step && (onSaveSettings && x.id === 'backups' || stepIssues(x.id, d).length === 0);
+              const can = !saving && i <= Math.max(reach, step) && i !== step && !(onSaveSettings && x.id === 'done');
+              return (
+                <li key={x.id} className={cx('oms-step', i === step && 'oms-step-on', done && 'oms-step-done')}>
+                  <button type="button" className="oms-step-btn" aria-current={i === step ? 'step' : undefined} disabled={!can} onClick={() => void moveTo(i)}>
+                    <span className="oms-step-num" aria-hidden="true">
+                      {done ? <ShellIcon name="check" size={14} /> : i + 1}
+                    </span>
+                    <span className="oms-step-name">
+                      {x.title}
+                      {done && <span className="om-visually-hidden"> (done)</span>}
+                    </span>
+                  </button>
+                </li>
+              );
+            })}
+          </ol>
+        </nav>
+      </div>
+      <aside className="oms-onb-side" aria-label="Your map">
         <SetupMap
           boxName={d.boxName}
           timeZone={d.timeZone}
@@ -829,6 +909,7 @@ export function Onboarding({
           location={d.location}
           drawn={step > at('box')}
           play={mapPlay}
+          space={space?.placed ? space.name : undefined}
           approvals={step > at('decide') || d.practice !== 'none'}
           waiting={step >= at('apps') ? d.starterApps.length : 0}
           backup={step > at('backups') && d.backup.destination !== 'later'}
@@ -841,18 +922,22 @@ export function Onboarding({
         {!ownerConfigured && <p className="oms-onb-side-foot">Everything here can also be done with <code>onemind init</code>.</p>}
       </aside>
       <div className="oms-onb-main">
-        <div className="oms-onb-top">
-          <span className="oms-onb-count">
-            Step {step + 1} of {steps.length}
-          </span>
-          <div className="oms-progress" role="progressbar" aria-label="Setup progress" aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct}>
-            {steps.map(({ id }, index) => <span key={id} data-reached={index <= step} />)}
-          </div>
-        </div>
+        {beat ? (
+          <section className="oms-onb-form oms-onb-beat" aria-labelledby="oms-onb-beat-title">
+            <header className="oms-onb-head">
+              <h2 ref={heading} id="oms-onb-beat-title" tabIndex={-1} className="oms-onb-title">Drawing your map</h2>
+              <p className="oms-onb-lede">{d.placeName.trim() || 'Your place'} and this box as the first pin. Press Escape to skip.</p>
+            </header>
+            <footer className="oms-onb-foot">
+              <span />
+              <button type="button" className="om-btn om-btn-ghost" onClick={() => setDrawing(false)}>Skip animation</button>
+            </footer>
+          </section>
+        ) : (
         <form ref={form} className="oms-onb-form" onSubmit={next} noValidate key={s.id}>
           <header className="oms-onb-head">
             <h2 ref={heading} tabIndex={-1} className="oms-onb-title">
-              {s.id === 'done' ? 'You are all set' : s.title}
+              {s.title}
             </h2>
             <p className="oms-onb-lede">{lede[s.id]}</p>
           </header>
@@ -877,18 +962,21 @@ export function Onboarding({
               <span />
             )}
             <span className="oms-onb-foot-end">
-              {((s.id === 'address' && !site) || (s.id === 'decide' && d.practice === 'none')) && (
+              {((s.id === 'address' && !site) || (s.id === 'decide' && d.practice === 'none') || (s.id === 'spaces' && !space) || s.id === 'features') && (
                 <button type="button" disabled={saving} className="om-btn om-btn-ghost" onClick={() => void next(undefined, true)}>
                   Skip
                 </button>
               )}
               <button type="submit" disabled={saving} aria-busy={saving || undefined} className="om-btn om-btn-primary oms-onb-next" aria-describedby={tried && issues.length ? ids.issues : undefined}>
-                {saving ? 'Saving…' : s.id === 'done' ? finishLabel : s.id === 'backups' ? 'Finish setup' : s.id === 'address' && d.location && onSaveLocation && !site ? 'Save my place' : 'Continue'}
+                {saving ? 'Saving…' : s.id === 'done' ? finishLabel : s.id === 'backups' ? 'Finish setup' : s.id === 'welcome' ? 'Start'
+                  : s.id === 'box' ? 'Draw my map' : s.id === 'address' && d.location && onSaveLocation && !site ? 'Save my place'
+                  : s.id === 'spaces' && d.spaceKit && !space ? 'Create this Space' : 'Continue'}
                 <ShellIcon name="arrow" size={18} />
               </button>
             </span>
           </footer>
         </form>
+        )}
       </div>
     </div>
   );
