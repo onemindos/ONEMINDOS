@@ -62,7 +62,7 @@ The image units are the developer-install units (`deploy/systemd/`) adapted to a
    - hub: NATS service nkeys for the gateway and the hub's `onemindd` (`/data/onemind/nats/keys`, CORE-SEC-4), the first accounts file, and `nats.conf` with clients on loopback only; no passwords anywhere,
    - hub: the owner token (only its sha256 is stored, `core/onemind_core/auth.py`), `gateway.env` (HTTPS with the box CA, mDNS, fabric joins), the gateway's data directory, the box name (from the hostname) and the LAN address (the IPv4 of the default route, read once),
    - worker or leaf: the join code (`/data/onemind/secrets/join-code`, 0600), and `/data/onemind/identity` as a link to `/data/onemind/etc/identity`, where the join writes the box CA,
-   - prints `ONEMIND OWNER TOKEN: …` **on the console only** (never in the journal); the wizard gets it through `/run` (tmpfs, deleted when shown). A hub also prints its box CA fingerprint and how to join another box (with its LAN IP).
+   - shows `ONEMIND OWNER TOKEN: …` **on the screen's terminals only** (never in the journal, never on a serial console, rv7 OS-03); the wizard gets it through `/run` (tmpfs, deleted when shown). A hub also prints its box CA fingerprint and how to join another box (with its LAN IP).
 4. **Start the role's units** (runtime `systemctl start`; enabling would write to the read-only `/etc`):
 
 | Role | Units | NATS |
@@ -150,4 +150,4 @@ The existing battery on the same image, T0, T1, T2, T11, T3, T4, T4v, T5, T5v: *
 
 ## Cloud images (AWS, Google Cloud, Azure, Hetzner, Proxmox), 2026-11-12
 
-One `cloud` rootfs (the `vm-do` cloud layer: cloud-init on a read-only root, sshd, `admin` user) and five boards assembled from it, each with its own cloud-init datasource order and RAUC `compatible`, packaged in the format that cloud imports (raw, `disk.raw` in a tar.gz, fixed VHD, qcow2; Hetzner by rescue-mode snapshot). The role comes from user-data as in §3; the owner token is on the serial console and, until the first reboot, in `/run/onemind/owner-token` over SSH. Details, import scripts and results: [`CLOUD-IMAGES.md`](CLOUD-IMAGES.md).
+One `cloud` rootfs (the `vm-do` cloud layer: cloud-init on a read-only root, sshd, `admin` user) and five boards assembled from it, each with its own cloud-init datasource order and RAUC `compatible`, packaged in the format that cloud imports (raw, `disk.raw` in a tar.gz, fixed VHD, qcow2; Hetzner by rescue-mode snapshot). The role comes from user-data as in §3; the owner token is never on the serial console; until the first reboot it is in `/run/onemind/owner-token` over SSH. Details, import scripts and results: [`CLOUD-IMAGES.md`](CLOUD-IMAGES.md).
