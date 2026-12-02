@@ -52,7 +52,7 @@ class Wiring(unittest.TestCase):
         self.assertNotIn("journal", check)
 
 
-@unittest.skipUnless(shutil.which("sh") and shutil.which("du"), "needs sh and du")
+@unittest.skipUnless(shutil.which("bash") and shutil.which("du"), "needs bash and du")
 class Keep(unittest.TestCase):
     CUR = "c" * 32
 
@@ -67,7 +67,7 @@ class Keep(unittest.TestCase):
 
     def run_keep(self, keep_kib=1000):
         env = {"PATH": os.environ["PATH"], "ONEMIND_JOURNAL_KEEP_KIB": str(keep_kib), "ONEMIND_MACHINE_ID_FILE": self.mid}
-        r = subprocess.run(["sh", KEEP, self.j], capture_output=True, text=True, timeout=30, env=env)
+        r = subprocess.run(["bash", KEEP, self.j], capture_output=True, text=True, timeout=30, env=env)
         self.assertEqual(r.returncode, 0, r.stderr)
         return r
 
