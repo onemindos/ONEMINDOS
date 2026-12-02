@@ -91,11 +91,11 @@ it('rejects Android shares pointing into this app and changed batches', () => {
   expect(() => stagedFiles([raw], [{ ...resolved, value: 'content://provider.test/document/2' }])).toThrow();
 });
 
-it('registers Android single-document and mixed-batch shares without advertising raw single text', () => {
+it('registers Android single-document, shared link or text (text/plain, confirmed before saving as a note) and mixed-batch shares', () => {
   const { expo } = require('../../app.json');
   const [, options] = expo.plugins.find((entry: unknown) => Array.isArray(entry) && entry[0] === 'expo-sharing');
   expect(options.android).toEqual({
-    enabled: true, singleShareMimeTypes: ['image/*', 'application/*', 'audio/*', 'video/*'], multipleShareMimeTypes: ['*/*'],
+    enabled: true, singleShareMimeTypes: ['text/plain', 'image/*', 'application/*', 'audio/*', 'video/*'], multipleShareMimeTypes: ['*/*'],
   });
 });
 
