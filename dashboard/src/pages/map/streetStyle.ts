@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import type { StyleSpecification } from 'maplibre-gl';
+import type { ExpressionSpecification, LayerSpecification, StyleSpecification } from 'maplibre-gl';
 
 /**
  * Which layer names a vector pack uses. A style only works with the schema it was written for:
@@ -36,10 +36,10 @@ const GROUND = '#edf0e8';
 const WATER = '#a9c9da';
 const BUILDING = '#cdc6b6';
 const ROAD = '#8b7659';
-const ROAD_WIDTH = ['interpolate', ['linear'], ['zoom'], 0, 0.75, 16, 3] as const;
+const roadWidth = (): ExpressionSpecification => ['interpolate', ['linear'], ['zoom'], 0, 0.75, 16, 3];
 
 export function streetStyle(key: string, schema: TileSchema): StyleSpecification {
-  const layers: StyleSpecification['layers'] = schema === 'openmaptiles'
+  const layers: LayerSpecification[] = schema === 'openmaptiles'
     ? [
       { id: 'ground', type: 'background', paint: { 'background-color': GROUND } },
       { id: 'water', type: 'fill', source: 'streets', 'source-layer': 'water', paint: { 'fill-color': WATER } },
@@ -47,14 +47,14 @@ export function streetStyle(key: string, schema: TileSchema): StyleSpecification
       // Rail, ferry and pier lines are not roads: only draw the road classes.
       { id: 'roads', type: 'line', source: 'streets', 'source-layer': 'transportation', layout: { 'line-cap': 'round' },
         filter: ['!', ['in', ['get', 'class'], ['literal', ['rail', 'transit', 'ferry', 'aerialway']]]],
-        paint: { 'line-color': ROAD, 'line-width': [...ROAD_WIDTH] } },
+        paint: { 'line-color': ROAD, 'line-width': roadWidth() } },
     ]
     : [
       { id: 'ground', type: 'background', paint: { 'background-color': GROUND } },
       { id: 'water', type: 'fill', source: 'streets', 'source-layer': 'water', paint: { 'fill-color': WATER } },
       { id: 'buildings', type: 'fill', source: 'streets', 'source-layer': 'buildings', paint: { 'fill-color': BUILDING } },
       { id: 'roads', type: 'line', source: 'streets', 'source-layer': 'roads', layout: { 'line-cap': 'round' },
-        paint: { 'line-color': ROAD, 'line-width': [...ROAD_WIDTH] } },
+        paint: { 'line-color': ROAD, 'line-width': roadWidth() } },
     ];
   return {
     version: 8,
