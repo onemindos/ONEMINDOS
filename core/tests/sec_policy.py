@@ -25,6 +25,7 @@ from dataclasses import dataclass
 
 import sec_world as w
 from onemind_core.natsconf import new_user_key
+from onemind_core.spaces import default_spaces
 from sec_world import IDENTITY_STREAM, KINDS
 
 DECIDE = "decide"
@@ -681,6 +682,11 @@ POLICY |= {
                                 "desktop-ui.md 4.3: a person reads only their own Home; agents have none"),
     ("PUT", "/v1/me/home"): Row(grid(428, 428, 428, 428, 403), w.p_missing("/v1/me/home", json={}),
                                 "desktop-ui.md 4.3: a person writes only their own Home; If-Match is required"),
+    ("GET", "/v1/me/spaces"): Row(grid(200, 200, 200, 200, 403), w.p_static("/v1/me/spaces"),
+                                  "Spaces (B1): a person reads only their own Spaces; agents have none"),
+    ("PUT", "/v1/me/spaces"): Row(grid(428, 428, 428, 428, 403),
+                                  lambda world: w.Req("/v1/me/spaces", json=default_spaces().model_dump(mode="json")),
+                                  "Spaces (B1): a person writes only their own Spaces; If-Match is required"),
     ("PATCH", "/v1/me"): Row(grid(403, 403, 403, 200, 403), w.p_missing("/v1/me", json={"display_name": "Probe"}),
                              "a person with a stored account (the household child here) sets only their own display name; the static token "
                              "probes have no account row to name (the signed-in 200 paths are in test_identity.py)", ID),
@@ -966,6 +972,12 @@ POLICY |= {
     ("POST", "/v1/fabric/join-requests"): Row(cells(401), w.p_join_request, _JOIN_CODE, challenge="bearer"),
     ("GET", "/v1/fabric/join-requests/{request_id}"): Row(cells(404), w.p_missing("/v1/fabric/join-requests/jrq_0123456789abcdef"),
                                                           f"{_JOIN_CODE}; an unknown request id is 404 before any code is checked"),
+    ("POST", "/v1/fabric/phone-pairings/claim"): Row(cells(401), w.p_missing("/v1/fabric/phone-pairings/claim",
+        json={"join_code": "ABCD-EFGH-JKMN"}), f"{_NET}: the phone's one-time code is the only credential; an unknown code is "
+        "401 for every caller and the claim grants no session", challenge="bearer"),
+    ("POST", "/v1/fabric/phone-pairings/display"): Row(grid(403, 403, 403, 403, 403),
+        w.p_static("/v1/fabric/phone-pairings/display"), f"{_NET}: only the owner on the box's own loopback console arms "
+        "the pairing screen; the matrix client is not loopback, so every token is refused"),
     ("GET", "/v1/fabric"): Row(CHILD_CANNOT, w.p_static("/v1/fabric"),
                                f"{_NET}: the fabric summary (nodes, pending joins) like /v1/nodes: a child has no nodes:read (§12.6)"),
     ("GET", "/v1/mesh"): Row(CHILD_CANNOT, w.p_static("/v1/mesh"),
