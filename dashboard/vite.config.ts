@@ -17,7 +17,15 @@ export default defineConfig({
     alias: [{ find: /^@onemind\/ui$/, replacement: `${uiSrc}/index.ts` }, { find: /^@onemind\/sdk$/, replacement: `${sdkSrc}/index.ts` }],
     dedupe: ['react', 'react-dom', 'uqr', 'lucide-react', '@phosphor-icons/react'],
   },
-  build: { outDir: 'dist', sourcemap: false },
+  build: {
+    outDir: 'dist',
+    sourcemap: false,
+    // The gateway rate-limits every unauthenticated GET from one address (core guard.py: reads 20/s, burst 60), and the
+    // dashboard's scripts and styles are such GETs. Left to split by import, a cold load fetched about 40 files, so a
+    // second page load a few seconds after the first got 429 on lazy chunks (Market, systemApps, MarketSidebar) and
+    // the screen fell to the error note (golden path, flow 01). Chunks under 20 kB merge into a neighbour: about 20 files.
+    rollupOptions: { output: { experimentalMinChunkSize: 20_000 } },
+  },
   server: {
     fs: { allow: ['.', uiSrc, sdkSrc, openapiDir, '../brand/logo/png/color'] },
     proxy: {
