@@ -1,5 +1,5 @@
 ---
-pr: pending
+pr: 1555
 branch: codex/x3a-moments
 ---
 Moments, the "one app, many worlds" contract: an app no longer gets its own badge or notification channel; it offers short, expiring cards to OneMind. The built-in app manifest schema gains a `moments:` list (kind, class info, timely or attention, and a plain name); Calendar, Backups, Updates and Agents declare their first kinds. Built-in apps offer moments in-process through the moment store, which refuses undeclared kinds, a class other than the declared one, a missing record, request or machine, and any moment without an expiry within seven days. `GET /v1/me/moments` gives the caller at most five, attention first, then timely, then info, filtered by the box mode by written rules (Focus and Away attention only, Night holds all), each with the reason it is shown; an orphan or expired moment is never shown. People hide a card, mute a kind (Fewer like this) or an app (Not from this app) for themselves only. Only attention moments may push, at most three in 24 hours per person (adjustable down, never up), never in Night or Focus, and through the person's own notification routing. The TypeScript SDK gains `me.moments` (task X3a, ONEMIND-EXPERIENCE §2.8).
