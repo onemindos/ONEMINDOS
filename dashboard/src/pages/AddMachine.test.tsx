@@ -75,9 +75,11 @@ describe('Add a machine', () => {
   });
 
   it('does not offer a join code to someone who is not an owner', async () => {
-    const { user } = setup({ role: 'adult' });
+    setup({ role: 'adult' });
     expect(await screen.findByText(/Only an owner can make a join code/)).toBeInTheDocument();
-    await user.click(await screen.findByRole('button', { name: /Add a device/ }));
+    // The page has loaded the mesh (the Machines table is up), so a missing button is not a loading state.
+    expect(await screen.findByRole('table', { name: 'Machines on the mesh' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Add a device/ })).not.toBeInTheDocument();
     expect(screen.queryByRole('dialog', { name: 'Add a device' })).not.toBeInTheDocument();
   });
 });

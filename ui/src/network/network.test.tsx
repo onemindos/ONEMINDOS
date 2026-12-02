@@ -71,6 +71,14 @@ describe('NetworkPage', () => {
     render(<NetworkPage {...base} isOwner={false} mesh={{ state: 'ok', data: mesh }} fabric={{ state: 'ok', data: fabric }} />);
     expect(screen.queryByRole('button', { name: 'Show addresses' })).toBeNull();
   });
+  it('offers Add a device to an owner only', () => {
+    const { unmount } = render(<NetworkPage {...base} isOwner mesh={{ state: 'ok', data: mesh }} fabric={{ state: 'ok', data: fabric }} />);
+    expect(screen.getByRole('button', { name: /Add a device/ })).toBeTruthy();
+    unmount();
+    render(<NetworkPage {...base} isOwner={false} mesh={{ state: 'ok', data: mesh }} fabric={{ state: 'ok', data: fabric }} />);
+    expect(screen.getByRole('table', { name: 'Machines on the mesh' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /Add a device/ })).toBeNull();
+  });
   it('says when data is old and blocks adding devices', () => {
     render(<NetworkPage {...base} isOwner mesh={{ state: 'ok', data: mesh, staleSince: '2026-11-12T09:50:00Z' }} fabric={{ state: 'ok', data: fabric }} />);
     expect(screen.getByText(/last known/)).toBeTruthy();
