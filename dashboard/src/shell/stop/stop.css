@@ -24,3 +24,5 @@
 .stop-rows li { display: flex; flex-wrap: wrap; align-items: center; gap: var(--om-space-2); padding-block: var(--om-space-2); }
 .stop-rows li + li { border-top: 1px solid var(--om-color-border); }
 .stop-rows strong { flex: 1 1 12rem; }
+.stop-targets { flex: 1 1 100%; font-size: var(--om-font-size-sm); }
+.stop-targets ul { margin-block: var(--om-space-1) 0; }
