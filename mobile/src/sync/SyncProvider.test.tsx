@@ -7,12 +7,12 @@ import { ApiError } from '../api/types';
 import { SyncScreen } from '../screens/SyncScreen';
 import { nodeDb } from '../test/nodeSqlite';
 import { SyncBanner } from './SyncBanner';
-import { SyncProvider, useSync } from './SyncProvider';
+import { SyncProvider, useSync, type SyncState } from './SyncProvider';
 import { SYNC_MIGRATIONS } from './store';
 
 const mockHub: { value: Record<string, unknown> } = { value: {} };
 let mockApi: Partial<OneMindApi>;
-jest.mock('../session', () => ({ useSignedIn: () => ({ api: mockApi, connection: { mode: 'live' } }) }));
+jest.mock('../session', () => ({ useSignedIn: () => ({ api: mockApi, connection: { mode: 'live', hubUrl: 'https://hub.test' } }) }));
 jest.mock('../data', () => ({ useHubData: () => mockHub.value }));
 
 const box = new Map<string, Record<string, unknown>>();
@@ -100,4 +100,45 @@ it('shows a conflict with both versions and lets the person pick', async () => {
   await fireEvent.press(screen.getByText('Keep mine'));
   await waitFor(() => expect(box.get('n1')?.title).toBe('My edit'));
   await waitFor(() => expect(screen.queryByText('Needs your decision')).toBeNull());
+});
+
+describe('read-only copies of the box (G3b)', () => {
+  let sync: SyncState;
+  function Grab() { sync = useSync(); return null; }
+  const act1 = { id: 'a1', type: 'app.install', state: 'awaiting_approval', created_at: 't', expires_at: 't', updated_at: 't' };
+  const ntf = { id: 'n1', title: 'Backup done', read_at: null, created_at: 't' };
+
+  it('keeps Inbox and Needs you after a good refresh, for this box only, and lists them in Sync', async () => {
+    mockHub.value = { ...mockHub.value, inbox: [ntf], alerts: [], actions: [act1] };
+    await mount(<><Grab /><SyncScreen /></>);
+    await waitFor(() => expect(sync.saved.approvals).toBeDefined());
+    expect((await sync.snapshot<{ inbox: unknown[] }>('inbox'))?.value.inbox).toEqual([ntf]);
+    expect((await sync.snapshot<Array<{ id: string }>>('approvals'))?.value.map((a) => a.id)).toEqual(['a1']);
+    expect(await sync.snapshot('spaces')).toBeUndefined();
+    expect(screen.getByTestId('sync-saved-approvals')).toBeTruthy();
+  });
+
+  it('does not overwrite the copy with a failed refresh, and keeps a copy of Spaces and the map on request', async () => {
+    mockHub.value = { ...mockHub.value, inbox: [ntf], actions: [act1] };
+    const view = await mount(<Grab />);
+    await waitFor(() => expect(sync.saved.inbox).toBeDefined());
+    const first = sync.saved.inbox;
+    mockHub.value = { ...mockHub.value, fetchedAt: 2, error: new ApiError(0, 'network', 'down'), inbox: [], actions: [] };
+    await view.rerender(tree(<Grab />));
+    expect((await sync.snapshot<{ inbox: unknown[] }>('inbox'))?.value.inbox).toEqual([ntf]);
+    expect(sync.saved.inbox).toBe(first);
+    await act(async () => { await sync.saveSnapshot('spaces', { version: 1, spaces: [] }); });
+    expect((await sync.snapshot('spaces'))?.value).toEqual({ version: 1, spaces: [] });
+  });
+
+  it('writes nothing when the data has not changed', async () => {
+    mockHub.value = { ...mockHub.value, inbox: [ntf], actions: [act1] };
+    const view = await mount(<Grab />);
+    await waitFor(() => expect(sync.saved.inbox).toBeDefined());
+    const at = sync.saved.inbox;
+    mockHub.value = { ...mockHub.value, fetchedAt: 5 };
+    await view.rerender(tree(<Grab />));
+    await act(async () => { await new Promise((r) => setTimeout(r, 20)); });
+    expect(sync.saved.inbox).toBe(at);
+  });
 });

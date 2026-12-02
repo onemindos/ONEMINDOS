@@ -8,6 +8,7 @@ import { openLocalDb } from '../device/localDb';
 import { useHubData } from '../data';
 import { useSignedIn } from '../session';
 import { SyncEngine, type Resolution } from './engine';
+import { trimApprovals, type InboxCopy, type Saved, type SnapshotKind } from './snapshots';
 import { SYNC_DB, SYNC_MIGRATIONS, SyncStore, type Db, type Fields, type LocalRecord, type OutboxEntry } from './store';
 
 export interface SyncState {
@@ -19,6 +20,8 @@ export interface SyncState {
   /** Phone time (ms) the app last synced fully, per app id. */
   lastSynced: Record<string, number | undefined>;
   counts: Record<string, number>;
+  /** Phone time (ms) each read-only copy was taken for the box now in use: Inbox, Needs you, Spaces, Map. */
+  saved: Partial<Record<SnapshotKind, number>>;
   outbox: OutboxEntry[];
   /** Changes waiting to be sent. */
   waiting: number;
@@ -27,6 +30,10 @@ export interface SyncState {
   /** Bumps whenever the local copy changes, so lists reload. */
   revision: number;
   syncNow(): Promise<void>;
+  /** The copy of one screen's data kept for this box, if any. */
+  snapshot<T>(kind: SnapshotKind): Promise<Saved<T> | undefined>;
+  /** Keep a copy of what the box showed, for reading when it is out of reach. A failed write is ignored: it is only a copy. */
+  saveSnapshot(kind: SnapshotKind, value: unknown): Promise<void>;
   records(appId: string): Promise<LocalRecord[]>;
   record(appId: string, id: string): Promise<LocalRecord | undefined>;
   create(appId: string, fields: Fields): Promise<void>;
@@ -53,11 +60,12 @@ const isOffline = (e?: ApiError) => !!e && (e.code === 'network' || e.code === '
 
 export function SyncProvider({ children, open = openLocalDb }: { children: ReactNode; open?: (id: string, m: typeof SYNC_MIGRATIONS) => Promise<Db> }) {
   const { api, connection } = useSignedIn();
-  const { builtinApps, fetchedAt, error, live } = useHubData();
+  const { builtinApps, fetchedAt, error, live, inbox, alerts, actions } = useHubData();
+  const box = connection.mode === 'live' ? connection.hubUrl : '';
   const [engine, setEngine] = useState<{ engine: SyncEngine; store: SyncStore }>();
   const [online, setOnline] = useState(true);
   const [syncing, setSyncing] = useState(false);
-  const [view, setView] = useState<Pick<SyncState, 'lastSynced' | 'counts' | 'outbox'>>({ lastSynced: {}, counts: {}, outbox: [] });
+  const [view, setView] = useState<Pick<SyncState, 'lastSynced' | 'counts' | 'outbox' | 'saved'>>({ lastSynced: {}, counts: {}, outbox: [], saved: {} });
   const [revision, setRevision] = useState(0);
   const lastPull = useRef(0);
   const [attempt, setAttempt] = useState(0);
@@ -81,12 +89,12 @@ export function SyncProvider({ children, open = openLocalDb }: { children: React
 
   const refreshView = useCallback(async () => {
     if (!engine) return;
-    const [outbox, counts] = await Promise.all([engine.store.outbox(), engine.store.counts()]);
+    const [outbox, counts, saved] = await Promise.all([engine.store.outbox(), engine.store.counts(), engine.store.snapshotTimes(box)]);
     const lastSynced: Record<string, number | undefined> = {};
     for (const id of appKey ? appKey.split(',') : []) lastSynced[id] = await engine.store.lastSynced(id);
-    setView({ outbox, counts, lastSynced });
+    setView({ outbox, counts, lastSynced, saved: saved as SyncState['saved'] });
     setRevision((n) => n + 1);
-  }, [engine, appKey]);
+  }, [engine, appKey, box]);
 
   const run = useCallback((pull: boolean): Promise<void> => {
     if (!engine) return Promise.resolve();
@@ -134,6 +142,40 @@ export function SyncProvider({ children, open = openLocalDb }: { children: React
     return () => sub.remove();
   }, [run]);
 
+  const saveSnapshot = useCallback(async (kind: SnapshotKind, value: unknown) => {
+    if (!engine) return;
+    try {
+      await engine.store.putSnapshot(box, kind, JSON.stringify(value), Date.now());
+    } catch {
+      // Only a copy: the screen it came from is unaffected.
+    }
+  }, [engine, box]);
+  const snapshot = useCallback(async <T,>(kind: SnapshotKind) => {
+    try {
+      return await engine?.store.getSnapshot<T>(box, kind);
+    } catch {
+      return undefined;
+    }
+  }, [engine, box]);
+
+  // Keep the box's last Inbox and Needs you data, so both still open when the box is out of reach.
+  // Written only after a successful refresh, and only when it differs from what is already kept.
+  const lastCopy = useRef<Record<string, string>>({});
+  useEffect(() => {
+    if (!engine || fetchedAt === undefined || error) return;
+    const copies: Array<[SnapshotKind, unknown | undefined]> = [
+      ['inbox', inbox || alerts ? ({ inbox, alerts } satisfies InboxCopy) : undefined],
+      ['approvals', actions ? trimApprovals(actions) : undefined],
+    ];
+    for (const [kind, value] of copies) {
+      if (value === undefined) continue;
+      const text = JSON.stringify(value);
+      if (lastCopy.current[`${box}|${kind}`] === text) continue;
+      lastCopy.current[`${box}|${kind}`] = text;
+      void saveSnapshot(kind, value).then(() => refreshView().catch(() => undefined));
+    }
+  }, [engine, fetchedAt, error, inbox, alerts, actions, box, saveSnapshot, refreshView]);
+
   const mutate = useCallback(<A extends unknown[]>(fn: (e: SyncEngine, ...a: A) => Promise<unknown>) => async (...a: A) => {
     if (!engine) throw new Error('Local data is not ready.');
     await fn(engine.engine, ...a);
@@ -151,6 +193,8 @@ export function SyncProvider({ children, open = openLocalDb }: { children: React
     rejected: view.outbox.filter((e) => e.state === 'rejected'),
     revision,
     syncNow: () => run(true),
+    snapshot,
+    saveSnapshot,
     records: async (appId) => (engine ? engine.store.records(appId) : []),
     record: async (appId, id) => engine?.store.record(appId, id),
     create: mutate((e, appId: string, f: Fields) => e.create(appId, f)),
@@ -158,7 +202,7 @@ export function SyncProvider({ children, open = openLocalDb }: { children: React
     remove: mutate((e, appId: string, id: string) => e.remove(appId, id)),
     resolve: mutate((e, seq: number, how: Resolution) => e.resolve(seq, how)),
     discard: mutate((e, seq: number) => e.discard(seq)),
-  }), [engine, online, syncing, view, revision, run, mutate]);
+  }), [engine, online, syncing, view, revision, run, mutate, snapshot, saveSnapshot]);
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

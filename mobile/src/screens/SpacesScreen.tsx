@@ -1,14 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 import { useFocusEffect, useNavigation, useRoute, type RouteProp } from '@react-navigation/native';
 import type { SpacesDocument } from '@onemind/sdk';
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 import { PanResponder, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useHubData } from '../data';
 import type { TabParams } from '../nav';
 import { HomeScreenActions } from './HomeScreenActions';
 import { useSignedIn } from '../session';
-import { Button, Card, H1, H2, P, Screen } from '../ui/bits';
+import { savedLine } from '../sync/useSaved';
+import { useSyncOptional } from '../sync/SyncProvider';
+import { Button, Card, H1, H2, Notice, P, Screen } from '../ui/bits';
 import { HealthCard, HomeScreen } from './HomeScreen';
 
 export function spacePanels(doc: SpacesDocument) {
@@ -66,19 +68,31 @@ function VisiblePanel({ panel }: { panel: Panel }) {
 export function SpacesScreen() {
   const { api } = useSignedIn();
   const wanted = useRoute<RouteProp<TabParams, 'Home'>>().params?.space;
-  const [state, setState] = useState<{ doc?: SpacesDocument; error?: string }>({});
+  const [state, setState] = useState<{ doc?: SpacesDocument; error?: string; savedAt?: number }>({});
+  // G3b: each good read is kept on the phone; when the box cannot be reached the last one is shown, for reading only.
+  const sync = useSyncOptional();
+  const syncRef = useRef(sync);
+  syncRef.current = sync;
+  const syncReady = !!sync?.ready;
   const [readVersion, setReadVersion] = useState(0);
   const [position, setPosition] = useState<number>();
   useFocusEffect(useCallback(() => {
     let present = true;
     void api.spaces?.().then(
-      doc => { if (present) setState({ doc }); },
-      () => { if (present) setState({ error: 'Could not read your Spaces from the box.' }); },
+      doc => {
+        if (present) setState({ doc });
+        void syncRef.current?.saveSnapshot('spaces', doc);
+      },
+      async () => {
+        const copy = await syncRef.current?.snapshot<SpacesDocument>('spaces');
+        if (!present) return;
+        setState(copy ? { doc: copy.value, savedAt: copy.savedAt } : { error: 'Could not read your Spaces from the box.' });
+      },
     );
     return () => { present = false; };
-  }, [api, readVersion]));
+  }, [api, readVersion, syncReady]));
 
-  const { doc, error } = state;
+  const { doc, error, savedAt } = state;
   const spaces = doc?.spaces ?? [];
   const pinned = wanted ? spaces.findIndex(sp => sp.id === wanted) : -1; // a pinned Space icon opens that Space
   const initial = pinned >= 0 ? pinned : Math.max(0, spaces.findIndex(sp => sp.id === doc?.active_space_id));
@@ -97,6 +111,10 @@ export function SpacesScreen() {
       <Screen testID="spaces-screen">
         {!api.spaces && <P muted>Spaces are unavailable on this box.</P>}
         {api.spaces && !doc && !error && <P>Reading your Spaces…</P>}
+        {savedAt !== undefined && <>
+          <Notice tone="warn" text={`${savedLine(savedAt)} The box is out of reach, so these are your Spaces as it last showed them.`} />
+          <Button label="Try again" variant="secondary" onPress={() => setReadVersion(v => v + 1)} />
+        </>}
         {error && <>
           <P>{error}</P>
           <Button label="Try again" variant="secondary" onPress={() => setReadVersion(v => v + 1)} />

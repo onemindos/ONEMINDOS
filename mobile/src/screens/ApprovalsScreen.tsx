@@ -19,6 +19,7 @@ import { platformPasskeys } from '../lib/passkeys';
 import { formatAgo, secondsSince } from '../lib/time';
 import { summarizeAgents } from '../lib/people';
 import { useSignedIn, type Ability } from '../session';
+import { savedLine, useSavedApprovals } from '../sync/useSaved';
 import { Badge, Button, Card, H1, Loading, Notice, P, Row, Screen, StateBadge, s, type Tone } from '../ui/bits';
 import { font, space, touchTarget, useTheme } from '../ui/theme';
 
@@ -242,7 +243,14 @@ export function ApprovalsScreen({ keyNative = approvalKeyNative }: { keyNative?:
   const now = useNow();
   const t = useTheme();
   const { api, canDecide, markForbidden, features, me, connection } = useSignedIn();
-  const { actions, hubOffsetMs, loading, reload, error, live } = useHubData();
+  const hub = useHubData();
+  const { hubOffsetMs, loading, reload, live } = hub;
+  // G3b: with the box out of reach since the app opened, show the requests last saved on this phone, for reading only.
+  // A saved copy can never be decided: the decision needs the box (and its signed challenge), so it stays disabled.
+  const saved = useSavedApprovals();
+  const fromSaved = hub.actions === undefined && !!saved;
+  const actions = hub.actions ?? (fromSaved ? saved.value : undefined);
+  const error = hub.error; // always set while a copy is shown, which keeps Approve and Refuse off
   const nav = useContext(NavigationContext);
   useLayoutEffect(() => nav?.setOptions({ headerShown: false }), [nav]);
   const route = useContext(NavigationRouteContext);
@@ -344,7 +352,9 @@ export function ApprovalsScreen({ keyNative = approvalKeyNative }: { keyNative?:
     <SafeAreaView edges={['top']} style={{ flex: 1 }}>
       <Screen key={reviewKey ?? reviewId} testID="approvals">
         <H1>Needs you</H1>
-        {error ? (
+        {fromSaved ? (
+          <Notice tone="warn" text={`${savedLine(saved.savedAt)} The box is out of reach, so these are the requests it last showed. Approve and Refuse stay off until it answers.`} />
+        ) : error ? (
           <Notice tone="warn" text="Could not refresh requests. Approve and Refuse are disabled until the next successful refresh." />
         ) : actions === undefined ? (
           <Notice text="This account cannot read approval requests." />

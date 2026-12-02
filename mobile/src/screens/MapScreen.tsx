@@ -30,6 +30,7 @@ import { localPacks } from '../lib/mapPacks';
 import { useAssets, type AssetFeed } from '../lib/useAssets';
 import { useLoad } from '../lib/useLoad';
 import { useSignedIn } from '../session';
+import { savedLine } from '../sync/useSaved';
 import { Button, Card, H1, H2, Loading, Notice, P, Screen } from '../ui/bits';
 import { MapAreas } from './MapAreas';
 import { MapLibreMap, type Me } from './MapLibreMap';
@@ -228,6 +229,7 @@ function gate(f: AssetFeed): Gate {
 
 /** One notice for the one thing that is going on; never two contradictory cards. */
 function notice(f: AssetFeed, count: number) {
+  if (f.savedAt !== undefined && f.state !== 'open') return <Notice tone="warn" text={`${savedLine(f.savedAt)} The box is out of reach or still connecting; every age keeps counting.`} />;
   if (f.state === 'off' || f.state === 'unsupported') return <Notice tone="warn" text="This box does not stream live values, so there is nothing to draw yet." />;
   if (f.state === 'forbidden') return <Notice tone="warn" text="You are not allowed to see device values on this box. Ask the owner." />;
   if (f.state === 'unauthenticated' || f.state === 'stopped') return <Notice tone="warn" text="The phone is not connected to the box. Sign in again or check the connection." />;
