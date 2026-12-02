@@ -9206,6 +9206,7 @@
               "machines.disable",
               "machines.enable",
               "map.pack.add",
+              "map.pack.extract",
               "map.pack.remove",
               "node.wake",
               "os.rollback",
@@ -11119,6 +11120,20 @@
       "InstalledPack": {
         "additionalProperties": false,
         "properties": {
+          "bbox": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "number"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bbox"
+          },
           "bytes": {
             "exclusiveMinimum": 0.0,
             "maximum": 9.223372036854776e+18,
@@ -11135,6 +11150,21 @@
             "format": "date-time",
             "title": "Installed At",
             "type": "string"
+          },
+          "provenance": {
+            "anyOf": [
+              {
+                "enum": [
+                  "extracted",
+                  "extracted-verified"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Provenance"
           },
           "region": {
             "maxLength": 160,
