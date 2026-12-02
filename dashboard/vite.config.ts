@@ -2,6 +2,7 @@
 /// <reference types="vitest/config" />
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
+import { boardFonts } from './build/board-fonts';
 
 // @onemind/ui is consumed from source (../ui/src), so the dashboard needs no ui build step and
 // ui/ needs no npm install of its own. React is resolved once, from dashboard/node_modules.
@@ -12,7 +13,7 @@ const openapiDir = decodeURIComponent(new URL('../sdk/openapi', import.meta.url)
 // The gateway (core/) serves dist/ at "/" with SPA fallback (contract §3 "Static").
 // In dev, /v1 and /healthz are proxied to a local gateway on :8080 (contract §1).
 export default defineConfig({
-  plugins: [react()],
+  plugins: [react(), boardFonts()],
   resolve: {
     alias: [{ find: /^@onemind\/ui$/, replacement: `${uiSrc}/index.ts` }, { find: /^@onemind\/sdk$/, replacement: `${sdkSrc}/index.ts` }],
     dedupe: ['react', 'react-dom', 'uqr'],

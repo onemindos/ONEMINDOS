@@ -16,6 +16,7 @@ import { ContactDetails } from './contacts/ContactDetails';
 import { WellnessDetails } from './wellness/WellnessDetails';
 import { FindApp } from './find/FindApp';
 import { CallsApp } from './calls/CallsApp';
+import { BoardPreview } from './boards/BoardPreview';
 
 function Records({ appId, recordId }: { appId: string; recordId?: string }) {
   const { api } = useSignedIn();
@@ -42,6 +43,7 @@ function Records({ appId, recordId }: { appId: string; recordId?: string }) {
     {appId === 'contacts' ? <ContactDetails record={data} />
       : appId === 'calendar' ? <CalendarRecordDetails record={data} />
       : appId === 'wellness' ? <WellnessDetails record={data} />
+      : appId === 'boards' ? <BoardPreview body={data.body} />
       : <P>{data.body}</P>}
   </Card>;
   const { records, next } = data;
