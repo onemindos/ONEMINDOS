@@ -87,6 +87,14 @@ class Provider:
         self.app_id = descriptor.id
         self.types = frozenset(search["types"])
 
+    def active(self) -> bool:
+        """Whether this provider is switched on for the next query (checked per query, so keep it cheap).
+
+        A descriptor's provider always is. A provider handed to the service without a descriptor (a
+        built-in record app) says here whether it has anything to search: until it does it is off,
+        is not searched and is not named in OneMind-Search-Providers."""
+        return True
+
     def refresh(self, w: Writer) -> None:
         """Bring this provider's rows up to date. Called before every query, so make "nothing changed" cheap."""
         raise NotImplementedError
@@ -135,7 +143,7 @@ class SearchService:
                     log.info("search: no provider %r for %s yet; its items are not searchable", *k)
             if self._built[k] is not None:
                 out.append(self._built[k])
-        return [*out, *self.extra]
+        return [*out, *(p for p in self.extra if p.active())]
 
     def refresh(self, providers: list[Provider]) -> None:
         for prov in providers:

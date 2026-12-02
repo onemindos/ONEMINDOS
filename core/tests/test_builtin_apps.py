@@ -234,3 +234,12 @@ def test_record_changes_reach_real_nats(settings, clock):
         (f"onemind.event.notes.{change}", {"record_id": row["id"], "version": version})
         for version, change in enumerate(("created", "updated", "deleted"), 1)
     ]
+
+
+def test_a_record_app_is_a_search_provider_only_once_it_holds_a_record(client):
+    def providers():
+        return client.get("/v1/search", params={"q": "bench"}, headers=OWNER).headers["OneMind-Search-Providers"].split(",")
+
+    assert not [name for name in providers() if name.startswith("builtin_")]
+    create(client)
+    assert [name for name in providers() if name.startswith("builtin_")] == ["builtin_notes"]

@@ -18,6 +18,14 @@ class RecordProvider(Provider):
         self.entry = entry
         self.records = records
 
+    def active(self):
+        """On only once the app holds a record: a record app has no descriptor to switch search on,
+        so an app nobody has used is not a search provider (and a store that is not there is off)."""
+        try:
+            return bool(self.records.paths(self.entry))
+        except (ApiError, OSError):
+            return False
+
     def refresh(self, writer):
         paths = self.records.paths(self.entry)
         stamp = sha256()
