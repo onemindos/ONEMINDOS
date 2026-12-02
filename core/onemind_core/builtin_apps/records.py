@@ -138,6 +138,10 @@ class Records:
     def app_dir(self, app: BuiltinAppEntry) -> Path:
         return self.root / app.id
 
+    @staticmethod
+    def id_for_create(app: BuiltinAppEntry, p: Principal, key: str) -> UUID:
+        return uuid5(NAMESPACE_URL, json.dumps([app.id, p.id, key]))
+
     def available(self) -> None:
         try:
             self.root.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -204,7 +208,7 @@ class Records:
         if p.kind != "person" or p.role == "guest":
             raise ApiError(403, "permission_denied", "this principal cannot edit built-in app records")
         create = change.change == "create"
-        id = uuid5(NAMESPACE_URL, json.dumps([app.id, p.id, key])) if create else change.record_id
+        id = self.id_for_create(app, p, key) if create else change.record_id
         data = change.record.model_dump(exclude={"version"}) if change.change != "delete" else None
         if change.change != "delete":
             validate_record(app, change.record)

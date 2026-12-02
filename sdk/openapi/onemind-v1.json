@@ -4712,9 +4712,31 @@
             "title": "Created",
             "type": "integer"
           },
+          "files": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Files"
+          },
           "projects": {
             "title": "Projects",
             "type": "integer"
+          },
+          "skipped": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Skipped"
           },
           "snapshot_path": {
             "title": "Snapshot Path",
@@ -4761,6 +4783,16 @@
       },
       "ConnectorStatus": {
         "properties": {
+          "authorization": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DeviceAuthorization"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "connected": {
             "title": "Connected",
             "type": "boolean"
@@ -4782,6 +4814,17 @@
           "provider": {
             "title": "Provider",
             "type": "string"
+          },
+          "unavailable_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unavailable Reason"
           }
         },
         "required": [
@@ -6582,6 +6625,34 @@
           "config"
         ],
         "title": "DestinationBody",
+        "type": "object"
+      },
+      "DeviceAuthorization": {
+        "properties": {
+          "interval": {
+            "title": "Interval",
+            "type": "integer"
+          },
+          "retry_after_seconds": {
+            "title": "Retry After Seconds",
+            "type": "integer"
+          },
+          "user_code": {
+            "title": "User Code",
+            "type": "string"
+          },
+          "verification_url": {
+            "title": "Verification Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "user_code",
+          "verification_url",
+          "interval",
+          "retry_after_seconds"
+        ],
+        "title": "DeviceAuthorization",
         "type": "object"
       },
       "DeviceRefusal": {
@@ -37008,7 +37079,7 @@
     },
     "/v1/connectors/{provider}/start": {
       "post": {
-        "description": "Test a sealed API key, keep it in the gateway's encrypted store and run the first import.",
+        "description": "Import with a sealed provider credential or start a device authorization.",
         "operationId": "connectors.start",
         "parameters": [
           {
@@ -37149,7 +37220,7 @@
     },
     "/v1/connectors/{provider}/sync": {
       "post": {
-        "description": "Read the connected account and keep a private copy and newly imported tasks.",
+        "description": "Poll a pending authorization or sync the connected account into a private copy and native apps.",
         "operationId": "connectors.sync",
         "parameters": [
           {

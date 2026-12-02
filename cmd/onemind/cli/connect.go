@@ -21,20 +21,45 @@ import (
 	"golang.org/x/term"
 )
 
+const connectorsPath = "/v1/connectors/"
+
 func connectCommands(a *App) []*cobra.Command {
 	root := &cobra.Command{Use: "connect", Short: "Import an external account into OneMind"}
+	root.AddCommand(
+		connectorCommand(a, "todoist", "Todoist", "Import active Todoist tasks", "API key", "", ""),
+		connectorCommand(a, "github", "GitHub", "Import issues from one GitHub repository", "fine-grained Issues read token", "repo", "repository in owner/repo form"),
+		connectorCommand(a, "google-drive", "Google Drive", "Copy app-authorized Google Drive files", "OAuth client secret", "client-id", "registered Google OAuth device client ID"),
+		&cobra.Command{
+			Use: "google-calendar", Short: "Show Google Calendar connection availability", Args: cobra.NoArgs,
+			RunE: func(_ *cobra.Command, _ []string) error {
+				out, err := a.gwDo("GET", connectorsPath+"google-calendar", nil)
+				if err != nil {
+					return err
+				}
+				return printConnector(a, "google-calendar", "Google Calendar", out)
+			},
+		},
+	)
+	return []*cobra.Command{root}
+}
+
+func connectorCommand(a *App, id, name, summary, credential, sourceFlag, sourceHelp string) *cobra.Command {
 	var pipe, sync, status bool
+	var source string
 	cmd := &cobra.Command{
-		Use: "todoist", Short: "Connect Todoist and import its active tasks", Args: cobra.NoArgs,
+		Use: id, Short: summary, Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			var out any
 			var err error
 			switch {
 			case status:
-				out, err = a.gwDo("GET", "/v1/connectors/todoist", nil)
+				out, err = a.gwDo("GET", "/v1/connectors/"+id, nil)
 			case sync:
-				out, err = a.gwDoKeyed("POST", "/v1/connectors/todoist/sync", freshKey(), nil)
+				out, err = a.gwDoKeyed("POST", "/v1/connectors/"+id+"/sync", freshKey(), nil)
 			default:
+				if sourceFlag != "" && source == "" {
+					return usageErr(cmd, "--"+sourceFlag+" is required to connect "+name)
+				}
 				if pipe && a.G.TokenStdin {
 					return usageErr(cmd, "--key-stdin cannot share stdin with --token-stdin")
 				}
@@ -42,15 +67,19 @@ func connectCommands(a *App) []*cobra.Command {
 				if err != nil {
 					return err
 				}
-				key, err := a.connectorKey(pipe)
+				key, err := a.connectorKey(pipe, name, credential)
 				if err != nil {
 					return err
 				}
-				sealed, err := sealConnectorKey(obj(public), "todoist", key)
+				sealed, err := sealConnectorKey(obj(public), id, key)
 				if err != nil {
 					return err
 				}
-				out, err = a.gwDoKeyed("POST", "/v1/connectors/todoist/start", freshKey(), map[string]any{"sealed": sealed})
+				body := map[string]any{"sealed": sealed}
+				if source != "" {
+					body["source"] = source
+				}
+				out, err = a.gwDoKeyed("POST", "/v1/connectors/"+id+"/start", freshKey(), body)
 				if err != nil {
 					return err
 				}
@@ -58,39 +87,62 @@ func connectCommands(a *App) []*cobra.Command {
 			if err != nil {
 				return err
 			}
-			if a.G.JSON {
-				return printJSON(a.Stdout, out)
-			}
-			view := obj(out)
-			if view["connected"] != true {
-				_, err = fmt.Fprintln(a.Stdout, "Todoist is disconnected.")
-				return err
-			}
-			last := obj(view["last"])
-			if len(last) == 0 {
-				_, err = fmt.Fprintln(a.Stdout, "Todoist is connected. Run onemind connect todoist --sync to import.")
-			} else {
-				_, err = fmt.Fprintf(a.Stdout, "Todoist connected. %s new tasks. Private Files copy: %s\n",
-					jnum(last["created"]), sanitize(str(last["snapshot_path"])))
-			}
-			return err
+			return printConnector(a, id, name, out)
 		},
 	}
-	cmd.Flags().BoolVar(&pipe, "key-stdin", false, "read one API key from standard input")
-	cmd.Flags().BoolVar(&sync, "sync", false, "import from the connected account")
-	cmd.Flags().BoolVar(&status, "status", false, "show the current connection and last successful import")
+	cmd.Flags().BoolVar(&pipe, "key-stdin", false, "read the provider credential from standard input")
+	cmd.Flags().BoolVar(&sync, "sync", false, "finish authorization or import from the connected account")
+	cmd.Flags().BoolVar(&status, "status", false, "show the connection and last successful import")
 	cmd.MarkFlagsMutuallyExclusive("key-stdin", "sync", "status")
-	root.AddCommand(cmd)
-	return []*cobra.Command{root}
+	if sourceFlag != "" {
+		cmd.Flags().StringVar(&source, sourceFlag, "", sourceHelp)
+		cmd.MarkFlagsMutuallyExclusive(sourceFlag, "sync")
+		cmd.MarkFlagsMutuallyExclusive(sourceFlag, "status")
+	}
+	return cmd
 }
 
-func (a *App) connectorKey(pipe bool) (string, error) {
+func printConnector(a *App, id, name string, out any) error {
+	if a.G.JSON {
+		return printJSON(a.Stdout, out)
+	}
+	view := obj(out)
+	if unavailable := str(view["unavailable_reason"]); unavailable != "" {
+		_, err := fmt.Fprintln(a.Stdout, sanitize(unavailable))
+		return err
+	}
+	if authorization := obj(view["authorization"]); len(authorization) > 0 {
+		_, err := fmt.Fprintf(a.Stdout, "Open %s and enter %s. Run onemind connect %s --sync in %s seconds.\n",
+			sanitize(str(authorization["verification_url"])), sanitize(str(authorization["user_code"])), id,
+			jnum(authorization["retry_after_seconds"]))
+		return err
+	}
+	if view["connected"] != true {
+		_, err := fmt.Fprintf(a.Stdout, "%s is disconnected.\n", name)
+		return err
+	}
+	last := obj(view["last"])
+	if len(last) == 0 {
+		_, err := fmt.Fprintf(a.Stdout, "%s is connected. Run onemind connect %s --sync to import.\n", name, id)
+		return err
+	}
+	path := sanitize(str(last["snapshot_path"]))
+	if id == "google-drive" {
+		_, err := fmt.Fprintf(a.Stdout, "%s connected. %s files copied, %s skipped. Private Files copy: %s\n",
+			name, jnum(last["files"]), jnum(last["skipped"]), path)
+		return err
+	}
+	_, err := fmt.Fprintf(a.Stdout, "%s connected. %s new tasks. Private Files copy: %s\n", name, jnum(last["created"]), path)
+	return err
+}
+
+func (a *App) connectorKey(pipe bool, provider, credential string) (string, error) {
 	var key string
 	if pipe {
 		in := bufio.NewScanner(a.Stdin)
 		in.Buffer(make([]byte, 4098), 4098)
 		if !in.Scan() {
-			return "", errors.New("could not read the API key")
+			return "", errors.New("could not read the provider credential")
 		}
 		key = strings.TrimSpace(in.Text())
 	} else {
@@ -98,7 +150,7 @@ func (a *App) connectorKey(pipe bool) (string, error) {
 		if !ok || !term.IsTerminal(int(tty.Fd())) {
 			return "", errors.New("use a terminal or pass --key-stdin")
 		}
-		fmt.Fprint(a.Stderr, "Todoist API key (input hidden): ")
+		fmt.Fprintf(a.Stderr, "%s %s (input hidden): ", provider, credential)
 		bytes, err := term.ReadPassword(int(tty.Fd()))
 		fmt.Fprintln(a.Stderr)
 		if err != nil {
@@ -108,7 +160,7 @@ func (a *App) connectorKey(pipe bool) (string, error) {
 		clear(bytes)
 	}
 	if len(key) == 0 || len(key) > 4096 {
-		return "", errors.New("the API key must contain 1 to 4096 characters")
+		return "", errors.New("the credential must contain 1 to 4096 characters")
 	}
 	return key, nil
 }
