@@ -159,6 +159,26 @@ export const OP = {
   ssh: 'GET /v1/ssh',
   sshKeyAdd: 'POST /v1/ssh/keys',
   sshSessions: 'POST /v1/ssh/sessions',
+  /** Settings parity: the hub's own Notifications, Security, Recovery and Standing approvals pages, read on the phone. */
+  notificationPrefs: 'GET /v1/notifications/preferences',
+  notificationChannels: 'GET /v1/notifications/channels',
+  approvalPolicies: 'GET /v1/approval-policies',
+  approvalPolicyRemove: 'DELETE /v1/approval-policies/{}',
+  passkeys: 'GET /v1/auth/passkeys',
+  authMethods: 'GET /v1/auth/methods',
+  authSessions: 'GET /v1/auth/sessions',
+  verificationRequirements: 'GET /v1/verification-requirements',
+  auditVerify: 'GET /v1/audit/verify',
+  tls: 'GET /v1/tls',
+  backupKit: 'GET /v1/backups/kit',
+  systemControls: 'GET /v1/system/controls',
+  /** Phone app screens: Projects (Work), Vault (names only), Fabric and Studio (read only). */
+  workProjects: 'GET /v1/work/projects',
+  workTasks: 'GET /v1/work/tasks',
+  vaultCredentials: 'GET /v1/vault/credentials',
+  vaultChange: 'POST /v1/vault/credentials',
+  fabric: 'GET /v1/fabric',
+  studioTemplates: 'GET /v1/studio/templates',
 } as const;
 
 export type Op = (typeof OP)[keyof typeof OP];
@@ -301,6 +321,13 @@ export interface OneMindApi {
   /** #528 (optional: only the live client has them; feature-detect with OP.appSecrets and OP.secretsPublicKey). */
   appSecrets?(appId: string): Promise<AppSecrets>;
   secretsPublicKey?(): Promise<SecretsPublicKey>;
+  /**
+   * Plain reads and one delete for screens that show a hub page as it is (optional: only the live client has
+   * them; feature-detect the route with `features`). They go through the same renewal and step-up path as every
+   * other call, so a screen never hand-rolls fetch. A screen on a client without them shows an honest empty state.
+   */
+  getJson?(path: string): Promise<unknown>;
+  deleteJson?(path: string): Promise<unknown>;
   /** `me`: the newer `/v1/me/devices` routes (only when `features()` lists OP.meDevices). */
   deviceRequest(body: DeviceRequestBody, o?: { me?: boolean }): Promise<DeviceRequest>;
   deviceRequestStatus(id: string, pollCode?: string, o?: { me?: boolean }): Promise<DeviceRequest>;
@@ -803,6 +830,12 @@ export class HttpApi implements OneMindApi {
   }
   approverKeyRegister(body: { public_key: string; label: string; key_kind: 'hardware-reported' | 'software' }) {
     return this.req<ApproverKey>('POST', '/v1/auth/approver-keys', body);
+  }
+  getJson(path: string) {
+    return this.req<unknown>('GET', path, undefined, 'any');
+  }
+  deleteJson(path: string) {
+    return this.req<unknown>('DELETE', path, undefined, 'any');
   }
   appSecrets(appId: string) {
     return this.req<AppSecrets>('GET', `/v1/apps/${enc(appId)}/secrets`);
