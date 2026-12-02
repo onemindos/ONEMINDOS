@@ -9,7 +9,9 @@ from __future__ import annotations
 import asyncio
 import base64
 import contextlib
+import hmac
 import logging
+import secrets
 
 from nats.aio.client import Client
 
@@ -20,6 +22,7 @@ log = logging.getLogger("onemind.bus")
 
 HEARTBEAT_SUBJECT = "onemind.node.*.status"
 RETRY_S = 5.0
+EVENT_SIGNATURE = "X-OneMind-Gateway-Signature"
 
 
 class SeedClient(Client):
@@ -45,6 +48,7 @@ class NatsBus:
         self._loop: asyncio.AbstractEventLoop | None = None
         self._task: asyncio.Task | None = None
         self._stop = asyncio.Event()
+        self._event_key = secrets.token_bytes(32)
 
     @property
     def connected(self) -> bool:
@@ -100,14 +104,37 @@ class NatsBus:
 
     def publish_threadsafe(self, subject: str, data: bytes) -> None:
         """Fire-and-forget publish, callable from request worker threads."""
+        self._publish_threadsafe(subject, data, sign_event=False)
+
+    def publish_event_copy(self, subject: str, data: bytes) -> None:
+        """Publication callback for the gateway's own audit log and EventHub."""
+        self._publish_threadsafe(subject, data, sign_event=True)
+
+    def _publish_threadsafe(self, subject: str, data: bytes, *, sign_event: bool) -> None:
         if not self.connected or self._loop is None:
             return
         nc = self.nc
+        # Local services share the hub's NATS account. A subject name alone cannot prove that
+        # an audit or event copy came from this gateway. Sign live copies without changing their
+        # public envelopes. The audit file remains the source for replay across gateway boots.
+        kwargs = {}
+        if sign_event:
+            kwargs["headers"] = {EVENT_SIGNATURE: self._event_signature(subject, data)}
         try:
             running = asyncio.get_running_loop()
         except RuntimeError:
             running = None
         if running is self._loop:
-            self._loop.create_task(nc.publish(subject, data))
+            self._loop.create_task(nc.publish(subject, data, **kwargs))
         else:
-            asyncio.run_coroutine_threadsafe(nc.publish(subject, data), self._loop)
+            asyncio.run_coroutine_threadsafe(nc.publish(subject, data, **kwargs), self._loop)
+
+    def _event_signature(self, subject: str, data: bytes) -> str:
+        proof = hmac.new(self._event_key, subject.encode() + b"\0", "sha256")
+        proof.update(data)
+        return proof.hexdigest()
+
+    def authentic_event(self, msg) -> bool:
+        proof = (msg.headers or {}).get(EVENT_SIGNATURE, "")
+        return (len(proof) == 64 and proof.isascii()
+                and hmac.compare_digest(proof, self._event_signature(msg.subject, msg.data)))

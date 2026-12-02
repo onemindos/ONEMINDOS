@@ -22,6 +22,7 @@ from ..dashboard_cards import SubjectCard, SubjectCards, can_read_subject, event
 from ..errors import ApiError, error_responses
 from ..eventstream import ASSET_SCOPE, EventStream, StreamSlots, may_read_assets
 from ..fanout import ASSET_BUCKET, AssetState, parse_bbox, parse_kinds
+from ..jetstream_facts import STREAMS, JetStreamFacts
 from ..files.service import FilesService
 from ..identity import ctx_of
 from ..identity.scopes import ALL, has_any, register_route_scope
@@ -67,8 +68,14 @@ def register(app: FastAPI, gw: Gateway) -> None:
     assets = AssetState()
     gw.assets = assets
     app.state.assets = assets
+    def audit_head() -> int:
+        return gw.audit.sequence
+
     stream = EventStream(gw.settings.audit_path, gw.registry.list, owned_action_ids(gw), gw.clock,
-                         root_revisions=root_revisions, assets=assets, next_node_change=gw.registry.next_change_in)
+                         root_revisions=root_revisions, assets=assets, next_node_change=gw.registry.next_change_in,
+                         audit_head=audit_head)
+    facts = JetStreamFacts(stream.pump, gw.bus, audit_head)
+    app.state.event_facts = facts
     gw.registry.change_listeners.append(stream.wake_nodes)
     gw.audit.listeners.append(stream.pump.kick)
     slots = StreamSlots()
@@ -166,19 +173,25 @@ def register(app: FastAPI, gw: Gateway) -> None:
         return core is not None and core.state == "ready" and core.plan is not None and any(
             b.bucket == ASSET_BUCKET for b in core.plan.buckets)
 
+    def streams_ready() -> bool:
+        core = gw.jetstream
+        return core is not None and core.state == "ready" and all(name in core.results for name, _ in STREAMS)
+
     @gw.on_startup
-    async def _start_assets() -> None:
+    async def _start_readers() -> None:
         core = gw.jetstream
         if gw.bus.url and core is not None and core.plan is not None:
             task["assets"] = asyncio.create_task(assets.run(gw.bus, bucket_ready), name="asset-state")
+            task["facts"] = asyncio.create_task(facts.run(streams_ready), name="jetstream-facts")
 
     @gw.on_shutdown
-    async def _stop_assets() -> None:
-        t = task.pop("assets", None)
-        if t is not None:
+    async def _stop_readers() -> None:
+        for t in task.values():
             t.cancel()
+        for t in task.values():
             with contextlib.suppress(asyncio.CancelledError, Exception):
                 await t
+        task.clear()
 
     @app.get(
         "/v1/events", tags=["events"], operation_id="events.stream",
