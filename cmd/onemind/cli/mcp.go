@@ -25,6 +25,7 @@ import (
 // mcpCommands is `onemind mcp` (docs/leap/dev/MCP.md §7): the stdio bridge Claude Code, Claude
 // Desktop and other MCP hosts start, plus login, doctor and config helpers.
 func mcpCommands(a *App) []*cobra.Command {
+	var natsURL, natsSeed, natsAgent string
 	mcp := &cobra.Command{
 		Use:   "mcp",
 		Short: "Stdio MCP server that bridges to the box's /mcp with an agent token",
@@ -33,23 +34,40 @@ func mcpCommands(a *App) []*cobra.Command {
 			"and request, never approve. Logs go to stderr without the token or message bodies.",
 		Args: cobra.NoArgs,
 		RunE: func(*cobra.Command, []string) error {
-			t, err := a.resolve()
-			if err != nil {
-				return err
-			}
 			ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 			defer stop()
-			b := mcpbridge.New(mcpbridge.Config{Hub: t.hub, Token: t.token, Log: func(f string, args ...any) {
+			cfg := mcpbridge.Config{Log: func(f string, args ...any) {
 				if a.G.Verbose || strings.Contains(f, "onemind mcp doctor") {
 					fmt.Fprintf(a.Stderr, f+"\n", args...)
 				}
-			}})
+			}}
+			var b *mcpbridge.Bridge
+			if natsURL != "" || natsSeed != "" || natsAgent != "" {
+				// NATS transport (MH-8): the agent's NKEY is the credential; no token, no hub URL.
+				cfg.NATS = &mcpbridge.NATSConfig{URL: natsURL, SeedFile: natsSeed, Agent: natsAgent}
+				nb, err := mcpbridge.NewNATS(cfg)
+				if err != nil {
+					return exitWith(ExitUsage, "usage", "--nats, --nkey-seed and --agent are used together: "+err.Error())
+				}
+				defer nb.Close()
+				b = nb
+			} else {
+				t, err := a.resolve()
+				if err != nil {
+					return err
+				}
+				cfg.Hub, cfg.Token = t.hub, t.token
+				b = mcpbridge.New(cfg)
+			}
 			if err := b.Run(ctx, a.Stdin, a.Stdout); err != nil && ctx.Err() == nil {
 				return err
 			}
 			return nil
 		},
 	}
+	mcp.Flags().StringVar(&natsURL, "nats", "", "talk over NATS at this URL instead of HTTP (with --nkey-seed and --agent)")
+	mcp.Flags().StringVar(&natsSeed, "nkey-seed", "", "path to the agent's NKEY seed file (NATS transport)")
+	mcp.Flags().StringVar(&natsAgent, "agent", "", "the agent's subject token: requests go to onemind.request.agent.<agent>.mcp")
 	var name string
 	login := &cobra.Command{
 		Use:   "login",
