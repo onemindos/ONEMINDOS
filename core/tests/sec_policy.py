@@ -606,6 +606,10 @@ POLICY |= {
         "nkey": new_user_key()[1]}), "#627: an agent never registers its own NATS key"),
     ("DELETE", "/v1/agents/{name}/nats-key"): Row(ONLY_OWNER, w.p_missing("/v1/agents/agent:probe/nats-key"),
                                                   "#627: only the owner removes an agent's NATS key"),
+    # MH-6: the lobby of unknown agent keys is the owner's; no key waits in the matrix world, so approval is 404
+    ("GET", "/v1/agents/lobby"): Row(ONLY_OWNER, w.p_static("/v1/agents/lobby"), "MH-6: only the owner reads the lobby"),
+    ("POST", "/v1/agents/lobby/approve"): Row(OWNER_ONLY_404, w.p_missing("/v1/agents/lobby/approve", json={
+        "pairing_code": "0000-0000", "name": "agent:probe"}), "MH-6: an agent never approves itself or another"),
     ("GET", "/v1/windows"): Row(READ_ANY, w.p_static("/v1/windows"), f"{_AUTOMATION}: any reader"),
     ("PUT", "/v1/windows/{window_id}"): Row(ONLY_OWNER, w.p_window_put, f"{_AUTOMATION}: only the owner edits windows"),
     # ---- offline content manager (NMD-02 #127). The security world has no Kiwix app in its catalogue, so the

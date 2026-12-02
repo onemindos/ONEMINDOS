@@ -33,7 +33,7 @@ import secrets
 import threading
 import time
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from typing import Any, Literal
 from urllib.parse import quote
@@ -675,7 +675,9 @@ class FabricService:
                 return False
             accounts = [NodeAccount(n["node_id"], n["nats_pubkey"]) for n in self.repo.nodes()]
             agents = self.broker_agents()
-            callout = callout_keys(path.parent) if self.d.fabric.nats_auth_callout else None
+            # MH-6: the lobby closes while every agent is stopped; the epoch then changes, so candidates are re-asked.
+            callout = (replace(callout_keys(path.parent), lobby_open=not self.agent_held(None))
+                       if self.d.fabric.nats_auth_callout else None)
             changed = write_accounts(path, accounts, load_service_keys(self.d.fabric.nats_service_keys),
                                      self.d.fabric.jetstream_max_bytes, agents, force_reload=force_reload,
                                      callout=callout)

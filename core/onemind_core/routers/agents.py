@@ -18,6 +18,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from ..agent_access import JoinedAgent
 from ..agent_discovery import (JOIN_ACTION, AgentDiscovery, AgentDiscoveryView, AgentJoinRow, AgentSubjectBinding,
                                Connection)
+from ..agent_lobby import AgentLobby
 from ..agent_principals import MAX_BUDGET_PER_DAY, AgentPrincipals
 from ..agent_rpc import AgentRpc
 from ..agents_nats import AgentNatsKeys
@@ -114,6 +115,33 @@ class NatsKeyBody(JsonBody):
         "Synadia plugin uses); leave it out to keep agents.*.<name>.*.*")
 
 
+class LobbyCandidate(BaseModel):
+    """MH-6: an unknown key that signed in and waits for the owner. It may only publish heartbeat_subject."""
+
+    nkey: str
+    pairing_code: str = Field(description="compare with the code the agent shows (XXXX-XXXX)")
+    first_seen: str
+    expires_at: str = Field(description="the broker disconnects it then and the hub drops it")
+    last_heartbeat: str | None = None
+    heartbeat_subject: str
+
+
+class AgentLobbyView(BaseModel):
+    enabled: bool = Field(description="false: the auth callout is off, so unknown keys are refused outright")
+    open: bool = Field(description="false while every agent is stopped: unknown keys are refused")
+    ttl_seconds: int
+    limit: int = Field(description="how many unknown keys may wait at once")
+    candidates: list[LobbyCandidate]
+
+
+class LobbyApproveBody(JsonBody):
+    model_config = ConfigDict(extra="forbid")
+    pairing_code: str = Field(max_length=16, description="the code the agent shows (XXXX-XXXX)")
+    name: str = Field(pattern=r"^agent:[a-z0-9_-]{1,63}$", description="the agent's name on this hub")
+    binding: AgentSubjectBinding | None = Field(default=None,
+                                                description="MH-3: optional subject binding, as for nats-key")
+
+
 class AgentInputsView(BaseModel):
     """What an agent can read that the gateway cannot see, and the taint that follows from it."""
 
@@ -202,6 +230,33 @@ def register(app: FastAPI, gw: Gateway) -> None:
         connection: Connection = "live" if gw.bus.connected else "disconnected" if gw.bus.url else "off"
         return discovery.view(connection)
 
+    lobby = AgentLobby(gw.db, gw.audit, gw.clock, closed=lambda: stop.held(None))
+    app.state.agent_lobby = lobby  # routers/net.py enables it with the auth callout
+    discovery.lobby_heard = lobby.heard
+
+    def owner_binding(body: NatsKeyBody | LobbyApproveBody, p: Principal) -> AgentBinding | None:
+        try:  # the owner check in keys.set comes first: a non-owner learns nothing about the binding
+            return AgentBinding(**body.binding.model_dump()) if body.binding is not None and p.is_owner else None
+        except ValueError as exc:
+            raise ApiError(422, "conflict", str(exc)) from None
+
+    @app.get("/v1/agents/lobby", operation_id="agents.lobby.list", tags=TAGS, response_model=AgentLobbyView,
+             responses=error_responses(401, 403), openapi_extra={"security": [{"bearer": ["users:admin"]}]})
+    def lobby_list(response: Response, p: Principal = Depends(principal)):
+        """MH-6: unknown agent keys waiting for the owner, with candidate rights (heartbeat only) until they expire."""
+        response.headers["Cache-Control"] = "no-store"
+        return lobby.get(p)
+
+    @app.post("/v1/agents/lobby/approve", operation_id="agents.lobby.approve", tags=TAGS,
+              responses={200: {"model": AgentNatsKey}, **error_responses(401, 403, 404, 409, 422, 503)},
+              openapi_extra={"security": [{"bearer": ["users:admin"]}]})
+    def lobby_approve(body: LobbyApproveBody, p: Principal = Depends(principal)):
+        """MH-6, owner only: register the waiting key that shows this pairing code under `name`."""
+        if body.name == "agent:legacy" and p.is_owner:
+            raise ApiError(422, "conflict", "Legacy's name belongs to the hub runtime")
+        binding = owner_binding(body, p)
+        return lobby.approve(p, body.pairing_code, lambda nkey: keys.set(p, body.name, nkey, binding))
+
     @app.get("/v1/agents/{name}", operation_id="agents.get", tags=TAGS,
              responses={200: {"model": AgentView}, **error_responses(401, 403, 422)})
     def get_agent(name: str, p: Principal = Depends(principal)):
@@ -272,11 +327,7 @@ def register(app: FastAPI, gw: Gateway) -> None:
     def set_nats_key(name: str, body: NatsKeyBody, p: Principal = Depends(principal)):
         if name == "agent:legacy" and p.is_owner:
             raise ApiError(422, "conflict", "Legacy's name belongs to the hub runtime")
-        try:  # the owner check in keys.set comes first: a non-owner learns nothing about the binding
-            binding = AgentBinding(**body.binding.model_dump()) if body.binding is not None and p.is_owner else None
-        except ValueError as exc:
-            raise ApiError(422, "conflict", str(exc)) from None
-        return keys.set(p, name, body.nkey, binding)
+        return keys.set(p, name, body.nkey, owner_binding(body, p))
 
     @app.delete("/v1/agents/{name}/nats-key", operation_id="agents.nats_key.delete", tags=TAGS,
                 responses={200: {"model": AgentNatsKey}, **error_responses(401, 403, 422, 503)})

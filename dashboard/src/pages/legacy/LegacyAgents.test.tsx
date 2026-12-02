@@ -18,6 +18,13 @@ const response = (body: unknown) => new Response(JSON.stringify(body), {
   headers: { 'content-type': 'application/json', date: 'Mon, 30 Nov 2026 12:00:00 GMT' },
 });
 
+const candidate = {
+  nkey: `U${'A'.repeat(55)}`, pairing_code: 'TGAB-6R7V', first_seen: '2026-11-30T12:00:00Z', expires_at: '2026-11-30T12:15:00Z',
+  last_heartbeat: null, heartbeat_subject: `agents.hb.lobby.U${'A'.repeat(55)}.*`,
+};
+const lobbyOff = { enabled: false, open: false, ttl_seconds: 900, limit: 16, candidates: [] };
+let lobby: Record<string, unknown> = lobbyOff;
+
 function gateway(joined = false, extra: Record<string, unknown> = {}) {
   let agents = [{ ...agent, state: joined ? 'joined' : agent.state, ...extra }];
   let stop: Record<string, unknown> | undefined;
@@ -25,6 +32,11 @@ function gateway(joined = false, extra: Record<string, unknown> = {}) {
   const fetch = vi.fn(async (url: string, init?: RequestInit) => {
     const path = new URL(url).pathname;
     if (path === '/v1/agents/discovered') return response({ connection: 'live', agents });
+    if (path === '/v1/agents/lobby') return response(lobby);
+    if (path === '/v1/agents/lobby/approve' && init?.method === 'POST') {
+      lobby = { ...lobby, candidates: [] };
+      return response({ id: JSON.parse(String(init.body)).name, nkey: candidate.nkey });
+    }
     if (path === '/v1/instance') return response({ name: 'Fixture hub' });
     if (path === '/v1/actions') return response(init?.method === 'POST' ? { id: 'act_1', state: 'awaiting_approval' } : []);
     if (path === '/v1/stop' && init?.method === 'POST') {
@@ -52,7 +64,37 @@ function mount() {
   return userEvent.setup();
 }
 
-afterEach(() => { auth.role = 'owner'; vi.unstubAllGlobals(); });
+afterEach(() => { auth.role = 'owner'; lobby = lobbyOff; vi.unstubAllGlobals(); });
+
+it('says unknown keys are refused when the lobby is off', async () => {
+  gateway();
+  mount();
+  expect(await screen.findByText('Unknown agent keys are refused on this hub (the lobby needs the NATS auth callout).')).toBeInTheDocument();
+});
+
+it('approves a waiting key with the code the agent shows and a name', async () => {
+  lobby = { ...lobbyOff, enabled: true, open: true, candidates: [candidate] };
+  const fetch = gateway();
+  const user = mount();
+  expect(await screen.findByText(/no heartbeat yet/)).toBeInTheDocument();
+  await user.click(screen.getByRole('button', { name: 'Approve TGAB-6R7V' }));
+  const dialog = within(screen.getByRole('dialog', { name: 'Approve an unknown agent' }));
+  expect(dialog.getByRole('button', { name: 'Approve' })).toBeDisabled();
+  await user.type(dialog.getByLabelText('Pairing code from the agent'), 'tgab 6r7v');
+  await user.type(dialog.getByLabelText('Agent name (a-z, 0-9, _ and -)'), 'newbie');
+  await user.click(dialog.getByRole('button', { name: 'Approve' }));
+  expect(await screen.findByText('No unknown agent is waiting.')).toBeInTheDocument();
+  const posted = fetch.mock.calls.find(([url, init]) => new URL(url).pathname === '/v1/agents/lobby/approve' && init?.method === 'POST');
+  expect(JSON.parse(String(posted?.[1]?.body))).toEqual({ pairing_code: 'tgab 6r7v', name: 'agent:newbie' });
+});
+
+it('shows the lobby closed while agents are stopped', async () => {
+  lobby = { ...lobbyOff, enabled: true, open: false };
+  gateway();
+  mount();
+  expect(await screen.findByText('The lobby is closed while agents are stopped.')).toBeInTheDocument();
+  expect(screen.getByText('No unknown agent is waiting.')).toBeInTheDocument();
+});
 
 it('files the selected scopes and limits for owner approval', async () => {
   const fetch = gateway();

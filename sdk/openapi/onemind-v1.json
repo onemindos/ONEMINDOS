@@ -1225,6 +1225,45 @@
         "title": "AgentInputsView",
         "type": "object"
       },
+      "AgentLobbyView": {
+        "properties": {
+          "candidates": {
+            "items": {
+              "$ref": "#/components/schemas/LobbyCandidate"
+            },
+            "title": "Candidates",
+            "type": "array"
+          },
+          "enabled": {
+            "description": "false: the auth callout is off, so unknown keys are refused outright",
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "limit": {
+            "description": "how many unknown keys may wait at once",
+            "title": "Limit",
+            "type": "integer"
+          },
+          "open": {
+            "description": "false while every agent is stopped: unknown keys are refused",
+            "title": "Open",
+            "type": "boolean"
+          },
+          "ttl_seconds": {
+            "title": "Ttl Seconds",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "enabled",
+          "open",
+          "ttl_seconds",
+          "limit",
+          "candidates"
+        ],
+        "title": "AgentLobbyView",
+        "type": "object"
+      },
       "AgentNatsKey": {
         "description": "An agent's NATS user in account AGENTS (#627). `nkey` null: the agent has no NATS user.",
         "properties": {
@@ -12973,6 +13012,87 @@
           "url"
         ],
         "title": "Link",
+        "type": "object"
+      },
+      "LobbyApproveBody": {
+        "additionalProperties": false,
+        "properties": {
+          "binding": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AgentSubjectBinding"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "MH-3: optional subject binding, as for nats-key"
+          },
+          "name": {
+            "description": "the agent's name on this hub",
+            "pattern": "^agent:[a-z0-9_-]{1,63}$",
+            "title": "Name",
+            "type": "string"
+          },
+          "pairing_code": {
+            "description": "the code the agent shows (XXXX-XXXX)",
+            "maxLength": 16,
+            "title": "Pairing Code",
+            "type": "string"
+          }
+        },
+        "required": [
+          "pairing_code",
+          "name"
+        ],
+        "title": "LobbyApproveBody",
+        "type": "object"
+      },
+      "LobbyCandidate": {
+        "description": "MH-6: an unknown key that signed in and waits for the owner. It may only publish heartbeat_subject.",
+        "properties": {
+          "expires_at": {
+            "description": "the broker disconnects it then and the hub drops it",
+            "title": "Expires At",
+            "type": "string"
+          },
+          "first_seen": {
+            "title": "First Seen",
+            "type": "string"
+          },
+          "heartbeat_subject": {
+            "title": "Heartbeat Subject",
+            "type": "string"
+          },
+          "last_heartbeat": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Heartbeat"
+          },
+          "nkey": {
+            "title": "Nkey",
+            "type": "string"
+          },
+          "pairing_code": {
+            "description": "compare with the code the agent shows (XXXX-XXXX)",
+            "title": "Pairing Code",
+            "type": "string"
+          }
+        },
+        "required": [
+          "nkey",
+          "pairing_code",
+          "first_seen",
+          "expires_at",
+          "heartbeat_subject"
+        ],
+        "title": "LobbyCandidate",
         "type": "object"
       },
       "LockBody": {
@@ -29117,6 +29237,164 @@
           }
         },
         "summary": "Set Kill Switch",
+        "tags": [
+          "agents"
+        ]
+      }
+    },
+    "/v1/agents/lobby": {
+      "get": {
+        "description": "MH-6: unknown agent keys waiting for the owner, with candidate rights (heartbeat only) until they expire.",
+        "operationId": "agents.lobby.list",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentLobbyView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "users:admin"
+            ]
+          }
+        ],
+        "summary": "Lobby List",
+        "tags": [
+          "agents"
+        ]
+      }
+    },
+    "/v1/agents/lobby/approve": {
+      "post": {
+        "description": "MH-6, owner only: register the waiting key that shows this pairing code under `name`.",
+        "operationId": "agents.lobby.approve",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LobbyApproveBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentNatsKey"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "No such resource (not_found)"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "stale_precondition, expired, conflict or policy_refused"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request body over its limit (payload_too_large)"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request failed validation (conflict, with the bad fields in message)"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "unavailable: a feature is switched off or the service behind it cannot be used right now (see `reason` and Retry-After)"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "users:admin"
+            ]
+          }
+        ],
+        "summary": "Lobby Approve",
         "tags": [
           "agents"
         ]
