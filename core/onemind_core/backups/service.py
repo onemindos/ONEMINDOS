@@ -41,6 +41,7 @@ from .jobs import AgentClient, AgentError, load_or_create_job_key
 from .kit import answer_ok, challenge, kit_text, new_owner_key, parse_typed_key, verifier, verifier_ok
 from .kube import DryKube, Kube, KubeError, Workload
 from .manifest import BackupSpec, backup_spec, database_spec
+from .move import AppMoves, MoveParams
 from .nodes import NodeBackups
 from .settings import BackupsSettings
 from .units import EXPORT_FILE, public_view, unit_set, write_export
@@ -143,6 +144,7 @@ class BackupService:
                                      settings.job_timeout_s)
         self.worker = Worker(inline)
         self.nodes = NodeBackups(gw, self.repo)  # apps that run on a worker machine (Market 3.0 task 10)
+        self.moves = AppMoves(gw, self.repo, self.nodes)  # app.move (Market 3.0 task 11)
         # D-028: the disk (LUKS) recovery key is read ("peek", the node keeps it) while a kit is issued and destroyed
         # ("forget") when the owner confirms that kit, so a closed tab or a dropped connection loses nothing. The
         # router sets both to the storage service; None, or no key waiting, leaves the disk key out of the kit.
@@ -168,6 +170,10 @@ class BackupService:
         acts.register_type("backup.destination.remove", FeatureAction("destructive", self._act_dest_remove))
         acts.register_type("backup.kit.issue", FeatureAction("sensitive", self._act_kit_issue))
         acts.register_type("backup.content.set", FeatureAction("write", self._act_content_set))
+        # app.move: an owner approves (L2, sensitive); never an agent or a rule. Runs on a worker thread (a copy is long).
+        acts.register_type("app.move", FeatureAction(
+            "sensitive", lambda a, finish: finish(self.moves.run(a)), params_model=MoveParams,
+            check_request=self.moves.check_request, check=self.moves.check, background=True))
         acts.after_dispatch.append(self.nodes.after_dispatch)
 
     # ---- plumbing ---------------------------------------------------------------------------
@@ -254,6 +260,10 @@ class BackupService:
                     self.schedule_tick()
             except Exception:
                 log.exception("backup schedule tick failed")
+            try:
+                self.moves.sweep()
+            except Exception:
+                log.exception("old app copies could not be swept")
             try:
                 self.maintenance_tick()
             except (AgentError, Unavailable):
