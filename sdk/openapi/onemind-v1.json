@@ -10225,6 +10225,234 @@
         "title": "GithubBackupStatus",
         "type": "object"
       },
+      "Glance": {
+        "properties": {
+          "brief": {
+            "title": "Brief",
+            "type": "string"
+          },
+          "calendar": {
+            "enum": [
+              "ready",
+              "not_set_up"
+            ],
+            "title": "Calendar",
+            "type": "string"
+          },
+          "generated_at": {
+            "format": "date-time",
+            "title": "Generated At",
+            "type": "string"
+          },
+          "mode": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/GlanceMode"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "needs_you": {
+            "$ref": "#/components/schemas/GlanceNeeds"
+          },
+          "next_event": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/GlanceEvent"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "role": {
+            "title": "Role",
+            "type": "string"
+          },
+          "schema": {
+            "const": "onemind.glance/v1",
+            "default": "onemind.glance/v1",
+            "title": "Schema",
+            "type": "string"
+          },
+          "stop": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/GlanceStop"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "generated_at",
+          "role",
+          "needs_you",
+          "brief",
+          "calendar"
+        ],
+        "title": "Glance",
+        "type": "object"
+      },
+      "GlanceEvent": {
+        "properties": {
+          "ends_at": {
+            "format": "date-time",
+            "title": "Ends At",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "starts_at": {
+            "format": "date-time",
+            "title": "Starts At",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "starts_at",
+          "ends_at"
+        ],
+        "title": "GlanceEvent",
+        "type": "object"
+      },
+      "GlanceItem": {
+        "properties": {
+          "at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "At"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "approval",
+              "alert"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "severity": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Severity"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "title"
+        ],
+        "title": "GlanceItem",
+        "type": "object"
+      },
+      "GlanceMode": {
+        "properties": {
+          "expires_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At"
+          },
+          "mode": {
+            "title": "Mode",
+            "type": "string"
+          }
+        },
+        "required": [
+          "mode"
+        ],
+        "title": "GlanceMode",
+        "type": "object"
+      },
+      "GlanceNeeds": {
+        "properties": {
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/GlanceItem"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "unavailable": {
+            "items": {
+              "enum": [
+                "approvals",
+                "alerts"
+              ],
+              "type": "string"
+            },
+            "title": "Unavailable",
+            "type": "array"
+          }
+        },
+        "required": [
+          "count",
+          "items",
+          "unavailable"
+        ],
+        "title": "GlanceNeeds",
+        "type": "object"
+      },
+      "GlanceStop": {
+        "properties": {
+          "active": {
+            "title": "Active",
+            "type": "boolean"
+          },
+          "holds": {
+            "title": "Holds",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "active",
+          "holds"
+        ],
+        "title": "GlanceStop",
+        "type": "object"
+      },
       "GrantBody": {
         "additionalProperties": false,
         "properties": {
@@ -48709,6 +48937,55 @@
         "summary": "Request Ring",
         "tags": [
           "find"
+        ]
+      }
+    },
+    "/v1/glance": {
+      "get": {
+        "description": "The small-surface summary for the signed-in person. Stop and approvals are the owner's alone.",
+        "operationId": "glance.get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Glance"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "instance:read"
+            ]
+          }
+        ],
+        "summary": "Glance",
+        "tags": [
+          "instance"
         ]
       }
     },
