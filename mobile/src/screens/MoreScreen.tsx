@@ -74,6 +74,9 @@ export function MoreScreen() {
         )}
         {features.has(OP.mesh) && <Item to="Network" label="Network" detail="Box names and HTTPS, read only" />}
         <Item to="PhotoBackup" label="Photo backup" detail="This phone's photos to your box" />
+        {features.has(OP.moveJobs) && principal?.role !== 'guest' && (
+          <Item to="MoveIn" label="Move to OneMind" detail="Bring photos, contacts, calendars and passwords; nothing is deleted at the source" />
+        )}
         <HealthCard />
       </Screen>
     </SafeAreaView>

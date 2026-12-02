@@ -68,6 +68,12 @@ import {
   type PushRegistrationRequest,
   type AppSecrets,
   type SecretsPublicKey,
+  type SealedInput,
+  type MoveContactIn,
+  type MoveEventIn,
+  type MoveJob,
+  type MoveKind,
+  type MoveKindOption,
   type WebAuthnAssertion,
   type WebAuthnAttestation,
   type WebAuthnCreationOptions,
@@ -155,6 +161,10 @@ export const OP = {
   /** #528: an install's declared secrets (names and set flags only) and the box key the form is sealed to. */
   appSecrets: 'GET /v1/apps/{}/secrets',
   secretsPublicKey: 'GET /v1/secrets/public-key',
+  /** Move to OneMind (move-in): the kinds, the caller's move and the passwords import into the Vault. */
+  moveKinds: 'GET /v1/move/kinds',
+  moveJobs: 'POST /v1/move/jobs',
+  vaultImport: 'POST /v1/vault/imports',
   /** G9 owner terminal: the box's SSH state and keys, asking to enrol a key, and the phone's session report. */
   ssh: 'GET /v1/ssh',
   sshKeyAdd: 'POST /v1/ssh/keys',
@@ -301,6 +311,15 @@ export interface OneMindApi {
   /** #528 (optional: only the live client has them; feature-detect with OP.appSecrets and OP.secretsPublicKey). */
   appSecrets?(appId: string): Promise<AppSecrets>;
   secretsPublicKey?(): Promise<SecretsPublicKey>;
+  /** Move to OneMind (optional: only the live client has them; feature-detect with OP.moveJobs). Nothing here deletes. */
+  moveKinds?(): Promise<MoveKindOption[]>;
+  moveStart?(): Promise<MoveJob>;
+  moveJob?(id: string): Promise<MoveJob>;
+  moveReportFound?(id: string, body: { kind: MoveKind; path: 'phone' | 'file' | 'connector'; found: number; photos_source_id?: string }): Promise<MoveJob>;
+  moveImportItems?(id: string, body: { kind: 'contacts' | 'calendar'; found?: number; contacts?: MoveContactIn[]; events?: MoveEventIn[] }): Promise<MoveJob>;
+  moveImportFile?(id: string, body: { kind: 'contacts' | 'calendar'; file_name?: string; text: string; time_zone?: string }): Promise<MoveJob>;
+  /** Files one `vault.import` request (owner only); it waits in Needs you for the owner's approval. */
+  vaultImport?(body: { sealed: SealedInput[]; job_id?: string; idempotencyKey: string }): Promise<Action>;
   /** `me`: the newer `/v1/me/devices` routes (only when `features()` lists OP.meDevices). */
   deviceRequest(body: DeviceRequestBody, o?: { me?: boolean }): Promise<DeviceRequest>;
   deviceRequestStatus(id: string, pollCode?: string, o?: { me?: boolean }): Promise<DeviceRequest>;
@@ -809,6 +828,27 @@ export class HttpApi implements OneMindApi {
   }
   secretsPublicKey() {
     return this.req<SecretsPublicKey>('GET', '/v1/secrets/public-key');
+  }
+  moveKinds() {
+    return this.req<MoveKindOption[]>('GET', '/v1/move/kinds', undefined, 'array');
+  }
+  moveStart() {
+    return this.req<MoveJob>('POST', '/v1/move/jobs');
+  }
+  moveJob(id: string) {
+    return this.req<MoveJob>('GET', `/v1/move/jobs/${enc(id)}`);
+  }
+  moveReportFound(id: string, body: { kind: MoveKind; path: 'phone' | 'file' | 'connector'; found: number; photos_source_id?: string }) {
+    return this.req<MoveJob>('PUT', `/v1/move/jobs/${enc(id)}/found`, body);
+  }
+  moveImportItems(id: string, body: { kind: 'contacts' | 'calendar'; found?: number; contacts?: MoveContactIn[]; events?: MoveEventIn[] }) {
+    return this.req<MoveJob>('POST', `/v1/move/jobs/${enc(id)}/items`, body, 'object', { timeoutMs: 120_000 });
+  }
+  moveImportFile(id: string, body: { kind: 'contacts' | 'calendar'; file_name?: string; text: string; time_zone?: string }) {
+    return this.req<MoveJob>('POST', `/v1/move/jobs/${enc(id)}/files`, body, 'object', { timeoutMs: 300_000 });
+  }
+  vaultImport({ idempotencyKey, ...body }: { sealed: SealedInput[]; job_id?: string; idempotencyKey: string }) {
+    return this.req<Action>('POST', '/v1/vault/imports', body, 'object', { headers: { 'Idempotency-Key': idempotencyKey }, timeoutMs: 120_000 });
   }
   async approverKeyRevoke(keyId: string) {
     await this.req<unknown>('DELETE', `/v1/auth/approver-keys/${enc(keyId)}`, undefined, 'any');

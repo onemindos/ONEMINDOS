@@ -864,6 +864,14 @@ export type GeoSite = components['schemas']['GeoSite'];
 export type MapPacks = components['schemas']['Packs'];
 export type MapPack = components['schemas']['InstalledPack'];
 
+/** Move to OneMind (`/v1/move/*`): one move per person, three real numbers per kind, the clean-up lock. */
+export type MoveJob = components['schemas']['MoveJob'];
+export type MoveKindProgress = components['schemas']['MoveKindProgress'];
+export type MoveKindOption = components['schemas']['MoveKindOption'];
+export type MoveContactIn = components['schemas']['ContactIn'];
+export type MoveEventIn = components['schemas']['EventIn'];
+export type MoveKind = MoveKindOption['kind'];
+
 /** G8: the sensors a phone may lend to its box, one approval at a time. */
 export type PhoneSensor = 'camera' | 'microphone' | 'gps' | 'notifications';
 export type PhoneNetwork = 'wifi' | 'cellular' | 'ethernet' | 'offline' | 'other';
