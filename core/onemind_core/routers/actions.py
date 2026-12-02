@@ -3,6 +3,8 @@
 
 from __future__ import annotations
 
+from typing import Literal
+
 from fastapi import Depends, FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
@@ -15,7 +17,7 @@ from ..apimodels import Action
 from ..appsecrets.api import SealedInput
 from ..auth import Principal
 from ..context import Gateway
-from ..errors import error_responses
+from ..errors import ApiError, error_responses
 from ..identity.approver_keys import DeviceSignature
 from ..jsonbody import JsonBody
 from .identity import PasswordTotpProof
@@ -55,6 +57,9 @@ class ApproveBody(JsonBody):
     # #723 hold-to-approve: how long the approve control was held, in ms (a physical action needs
     # at least actions.HOLD_MIN_MS, with a passkey assertion and plan_sha256).
     hold_ms: int | None = Field(default=None, ge=0, le=600000)
+    # I15: how the approve control was used. A spoken or gestured approval is refused outright: an
+    # approval stays a tap, a key or a hold on a screen. Clients that do not say are unchanged.
+    input: Literal["touch", "key", "voice", "gesture"] | None = None
 
 
 # Route order in the app and in /openapi.json (routers/__init__.py).
@@ -157,6 +162,9 @@ def register(app: FastAPI, gw: Gateway) -> None:
     def approve_action(
         action_id: str, request: Request, body: ApproveBody | None = None, p: Principal = Depends(principal)
     ):
+        if body and body.input in ("voice", "gesture"):
+            raise ApiError(403, "permission_denied", "Approving needs a person on a screen: a tap, a key or a hold, "
+                           "not a voice or a gesture", reason="approval_not_by_voice")
         for guard in gw.approval_guards:  # identity: passkey step-up (F-2); raises to refuse
             guard(p, action_id, body.model_dump() if body else {}, request)
         # Clients that send OneMind-API-Version: 1 must name the plan they read (contract §12.4).

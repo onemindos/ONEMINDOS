@@ -43,7 +43,7 @@ export interface Hub {
   canRequest: DecideAbility;
   /** Ids of actions with a decision in flight. */
   busy: ReadonlySet<string>;
-  request: (type: ActionType, appId: string, extra?: Omit<AppParams, 'app_id'>, planSha?: string) => Promise<Action>;
+  request: (type: ActionType, appId: string, extra?: Omit<AppParams, 'app_id'>, planSha?: string, input?: 'voice') => Promise<Action>;
   /** MACH-01: files a machine.* request (it waits in Approvals; nothing runs before an owner approves). */
   requestMachine: (type: MachineActionType, params: MachineParams) => Promise<Action>;
   decide: (id: string, how: 'approve' | 'deny', opts?: ApproveOpts) => Promise<Action>;
@@ -121,7 +121,7 @@ export function HubProvider({ children }: { children: ReactNode }) {
   const { reload: reloadActions } = actions;
   const { reload: reloadApps } = apps;
   const file = useCallback(
-    async (type: ActionType | MachineActionType, params: AppParams | MachineParams, planSha?: string) => {
+    async (type: ActionType | MachineActionType, params: AppParams | MachineParams, planSha?: string, input?: 'voice') => {
       const slot = JSON.stringify([type, params, planSha]);
       let k = keys.current.get(slot);
       if (!k) {
@@ -129,7 +129,7 @@ export function HubProvider({ children }: { children: ReactNode }) {
         keys.current.set(slot, k);
       }
       try {
-        const a = await api.createAction({ type, params, ...(planSha ? { plan_sha256: planSha } : {}), idempotency_key: k.key, expires_at: k.expiresAt });
+        const a = await api.createAction({ type, params, ...(planSha ? { plan_sha256: planSha } : {}), ...(input ? { input } : {}), idempotency_key: k.key, expires_at: k.expiresAt });
         keys.current.delete(slot);
         setFollowed((f) => ({ ...f, [a.id]: a }));
         void reloadActions();
@@ -143,7 +143,7 @@ export function HubProvider({ children }: { children: ReactNode }) {
     [api, offset, reloadActions],
   );
   const request = useCallback(
-    (type: ActionType, appId: string, extra: Omit<AppParams, 'app_id'> = {}, planSha?: string) => file(type, { ...extra, app_id: appId }, planSha),
+    (type: ActionType, appId: string, extra: Omit<AppParams, 'app_id'> = {}, planSha?: string, input?: 'voice') => file(type, { ...extra, app_id: appId }, planSha, input),
     [file],
   );
   const requestMachine = useCallback((type: MachineActionType, params: MachineParams) => file(type, params), [file]);

@@ -7,6 +7,11 @@
 // instead of filing a second. A free-text question would go to an agent, but no Ask route exists yet: it says so.
 import { forwardRef, useState } from 'react';
 import { Icon, scorePaletteCommand, type PaletteCommand } from '@onemind/ui';
+import { useSignedIn } from '../session';
+import { promptLabels, resolveSpoken } from './voice/spoken';
+import { useTalkKey } from './keys/useTalkKey';
+import { usePushToTalk } from './voice/usePushToTalk';
+import { VoiceMic } from './voice/VoiceMic';
 
 /** A request already waiting for a decision: its type and app. */
 export interface WaitingRequest {
@@ -44,13 +49,28 @@ export function resolveRun(text: string, commands: readonly PaletteCommand[], wa
 export interface RunBarProps {
   commands: readonly PaletteCommand[];
   waiting: readonly WaitingRequest[];
-  onRun: (c: PaletteCommand) => void;
+  /** `heard` is set when the line was spoken (push-to-talk): the request is filed with input: voice. */
+  onRun: (c: PaletteCommand, heard?: string) => void;
   onOpen: (href: string) => void;
 }
 
 export const RunBar = forwardRef<HTMLInputElement, RunBarProps>(function RunBar({ commands, waiting, onRun, onOpen }, ref) {
   const [text, setText] = useState('');
   const [note, setNote] = useState('');
+  const { api } = useSignedIn();
+  // Push-to-talk (I15): the words are resolved like typed ones, then the same reviewed request follows.
+  const speak = (heard: string) => {
+    const r = resolveSpoken(heard, commands, waiting);
+    if (r.kind === 'refused') { setNote('Voice cannot approve or confirm. Approve on the screen with a tap, a key or a hold.'); return; }
+    if (r.kind === 'none') { setNote(`Heard “${heard}”. No command matches. Try again, or type it.`); return; }
+    setNote(r.kind === 'existing' ? `${r.command.title}: already waiting in Approvals, opened instead of asking twice.` : '');
+    setText('');
+    if (r.kind === 'existing') onOpen(r.href);
+    else onRun(r.command, heard);
+  };
+  const talk = usePushToTalk(api, () => promptLabels(commands), speak);
+  useTalkKey(talk);
+  const shownNote = talk.state === 'listening' ? 'Listening… let go to send.' : talk.state === 'sending' ? 'Sending to the box…' : note || talk.note;
   const submit = () => {
     const r = resolveRun(text, commands, waiting);
     if (r.kind === 'none') {
@@ -86,14 +106,15 @@ export const RunBar = forwardRef<HTMLInputElement, RunBarProps>(function RunBar(
           setText(e.target.value);
           setNote('');
         }}
-        aria-describedby={note ? 'dsk-runbar-note' : undefined}
+        aria-describedby={shownNote ? 'dsk-runbar-note' : undefined}
         aria-keyshortcuts="Alt+R"
       />
+      <VoiceMic talk={talk} />
       <span className="dsk-runbar-keys" aria-hidden="true">
         <kbd>Alt</kbd> <kbd>R</kbd>
       </span>
       <p id="dsk-runbar-note" className="dsk-runbar-note" role="status">
-        {note}
+        {shownNote}
       </p>
     </form>
   );

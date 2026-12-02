@@ -5615,6 +5615,21 @@
             "title": "Idempotency Key",
             "type": "string"
           },
+          "input": {
+            "anyOf": [
+              {
+                "enum": [
+                  "voice",
+                  "gesture"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Input"
+          },
           "params": {
             "$ref": "#/components/schemas/ConfigureActionParams"
           },
@@ -7463,6 +7478,21 @@
             "title": "Idempotency Key",
             "type": "string"
           },
+          "input": {
+            "anyOf": [
+              {
+                "enum": [
+                  "voice",
+                  "gesture"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Input"
+          },
           "params": {
             "$ref": "#/components/schemas/DeleteDataActionParams"
           },
@@ -7617,6 +7647,21 @@
             "minLength": 1,
             "title": "Idempotency Key",
             "type": "string"
+          },
+          "input": {
+            "anyOf": [
+              {
+                "enum": [
+                  "voice",
+                  "gesture"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Input"
           },
           "params": {
             "$ref": "#/components/schemas/DesktopInstallActionParams"
@@ -9159,6 +9204,21 @@
             "minLength": 1,
             "title": "Idempotency Key",
             "type": "string"
+          },
+          "input": {
+            "anyOf": [
+              {
+                "enum": [
+                  "voice",
+                  "gesture"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Input"
           },
           "params": {
             "additionalProperties": true,
@@ -17125,6 +17185,21 @@
             "minLength": 1,
             "title": "Idempotency Key",
             "type": "string"
+          },
+          "input": {
+            "anyOf": [
+              {
+                "enum": [
+                  "voice",
+                  "gesture"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Input"
           },
           "params": {
             "$ref": "#/components/schemas/PlainActionParams"
@@ -27043,6 +27118,44 @@
         "title": "VisitBody",
         "type": "object"
       },
+      "VoiceCommandRequest": {
+        "properties": {
+          "audio_base64": {
+            "maxLength": 2796210,
+            "minLength": 8,
+            "title": "Audio Base64",
+            "type": "string"
+          },
+          "labels": {
+            "items": {
+              "maxLength": 80,
+              "minLength": 1,
+              "type": "string"
+            },
+            "maxItems": 200,
+            "title": "Labels",
+            "type": "array"
+          }
+        },
+        "required": [
+          "audio_base64"
+        ],
+        "title": "VoiceCommandRequest",
+        "type": "object"
+      },
+      "VoiceCommandResponse": {
+        "properties": {
+          "text": {
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "text"
+        ],
+        "title": "VoiceCommandResponse",
+        "type": "object"
+      },
       "VouchBody": {
         "additionalProperties": false,
         "properties": {
@@ -27417,6 +27530,23 @@
               }
             ],
             "title": "Hold Ms"
+          },
+          "input": {
+            "anyOf": [
+              {
+                "enum": [
+                  "touch",
+                  "key",
+                  "voice",
+                  "gesture"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Input"
           },
           "override": {
             "anyOf": [
@@ -66753,6 +66883,117 @@
         "summary": "Verification Requirements",
         "tags": [
           "auth"
+        ]
+      }
+    },
+    "/v1/voice/command": {
+      "post": {
+        "operationId": "voice.command",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "maxLength": 200,
+              "minLength": 1,
+              "title": "Idempotency-Key",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VoiceCommandRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VoiceCommandResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request body over its limit (payload_too_large)"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request failed validation (conflict, with the bad fields in message)"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Too many requests, attempts or open streams, or the pending-action cap (rate_limited); see Retry-After"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "unavailable: a feature is switched off or the service behind it cannot be used right now (see `reason` and Retry-After)"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "actions:request"
+            ]
+          }
+        ],
+        "summary": "Transcribe Command",
+        "tags": [
+          "voice"
         ]
       }
     },

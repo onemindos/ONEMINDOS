@@ -251,6 +251,8 @@ export interface ActionRequest {
   type: ActionType | MachineActionType;
   params: AppParams | MachineParams;
   plan_sha256?: string;
+  /** Where it was asked: only a record for the audit trail. Voice never approves (I15). */
+  input?: 'voice' | 'gesture';
   idempotency_key: string;
   expires_at: string;
 }
@@ -272,7 +274,7 @@ export interface ActionResult {
  * expectation (see README "Known gaps"); every one is optional so the UI degrades
  * to "unknown" instead of crashing if the gateway names them differently.
  */
-export interface Action extends Omit<ActionRequest, 'type' | 'params'>, Pick<components['schemas']['Action'], 'type' | 'params'> {
+export interface Action extends Omit<ActionRequest, 'type' | 'params' | 'input'>, Pick<components['schemas']['Action'], 'type' | 'params'> {
   approval?: components['schemas']['Action']['approval'];
   /** D-028: the key level approving needs now (awaiting_approval, read by a person). */
   required_level?: components['schemas']['Action']['required_level'];

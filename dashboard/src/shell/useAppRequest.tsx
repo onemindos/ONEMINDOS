@@ -15,7 +15,7 @@ export function useAppRequest() {
   const generation = useRef(0);
   const locked = useRef(false);
   const cancel = useRef<(() => void) | undefined>(undefined);
-  const [review, setReview] = useState<{ plan: PlanPreview; summary: string; decide: (yes: boolean) => void }>();
+  const [review, setReview] = useState<{ plan: PlanPreview; summary: string; heard?: string; decide: (yes: boolean) => void }>();
   const invalidate = () => { generation.current++; locked.current = false; cancel.current?.(); cancel.current = undefined; };
   const invalidateRef = useRef(invalidate);
   invalidateRef.current = invalidate;
@@ -23,7 +23,8 @@ export function useAppRequest() {
     setReview(undefined);
     return () => invalidateRef.current();
   }, [route]);
-  const requestApp = async (type: ActionType, appId: string, extra: Omit<AppParams, 'app_id'> = {}) => {
+  /** `heard` is set when the request was spoken: it is shown on the plan card and filed as `input: "voice"`. */
+  const requestApp = async (type: ActionType, appId: string, extra: Omit<AppParams, 'app_id'> = {}, heard?: string) => {
     if (locked.current || hub.canRequest === 'no') return undefined;
     locked.current = true;
     const version = generation.current;
@@ -37,13 +38,13 @@ export function useAppRequest() {
       const summary = plan.plan.summary;
       const confirmed = await new Promise<boolean>((resolve) => {
         cancel.current = () => resolve(false);
-        setReview({ plan, summary, decide: resolve });
+        setReview({ plan, summary, heard, decide: resolve });
       });
       if (version !== generation.current) return undefined;
       cancel.current = undefined;
       setReview(undefined);
       if (!confirmed) return undefined;
-      const action = await hub.request(type, appId, extra, plan.plan_sha256);
+      const action = await hub.request(type, appId, extra, plan.plan_sha256, heard === undefined ? undefined : 'voice');
       toast.show({ tone: 'info', title: 'Request sent', body: 'It waits in Approvals until the owner decides.' });
       return action.id;
     } catch (e) {
@@ -54,6 +55,7 @@ export function useAppRequest() {
     }
   };
   const reviewDialog = review && <Dialog open title="Review app request" onClose={() => review.decide(false)} actions={<><Button onClick={() => review.decide(false)}>Cancel</Button><Button variant="primary" onClick={() => review.decide(true)}>Send request</Button></>}>
+    {review.heard !== undefined && <p role="status">Heard: “{review.heard}”. Check it is what you meant; speaking never approves.</p>}
     <p>{review.summary}</p>
     <pre>{JSON.stringify(review.plan.plan, null, 2)}</pre>
     <p className="om-hint">Nothing runs now. An owner must approve this exact plan in Approvals.</p>

@@ -212,6 +212,9 @@ class ActionRequest(BaseModel):
     # Contract §12.4: the fingerprint of the plan the requester looked at. If the plan the gateway
     # renders now differs, the request is refused (409 stale_precondition, reason plan_changed).
     plan_sha256: str | None = Field(default=None, max_length=80)
+    # Where the request was typed or spoken. Only a record of the source (audit): it never changes
+    # who may approve. A spoken or gestured request waits for a person like any other.
+    input: Literal["voice", "gesture"] | None = None
 
     @field_validator("params", mode="before")
     @classmethod
@@ -281,6 +284,7 @@ class _ActionRequestFields(BaseModel):
     idempotency_key: str = Field(min_length=1, max_length=200)
     expires_at: AwareDatetime
     plan_sha256: str | None = Field(default=None, max_length=80)
+    input: Literal["voice", "gesture"] | None = None
 
     @field_validator("expires_at")
     @classmethod
@@ -311,7 +315,7 @@ class DesktopInstallActionRequest(_ActionRequestFields):
     def canonical(self) -> ActionRequest:
         return ActionRequest(type=DESKTOP_APP_INSTALL, params={"app_id": self.params.app_id},
                              idempotency_key=self.idempotency_key, expires_at=self.expires_at,
-                             plan_sha256=self.plan_sha256)
+                             plan_sha256=self.plan_sha256, input=self.input)
 
 
 class ConfigureActionRequest(_ActionRequestFields):
@@ -764,9 +768,12 @@ class ActionService:
         shape has no field for it.
         """
         data = {"type": req.type, "params": _params_of(req), "idempotency_key": req.idempotency_key}
-        return self._audited(
+        body, created = self._audited(
             principal, "request action", None, data, lambda: self._create(principal, req, reason)
         )
+        if req.input and created:  # the source of a spoken or gestured request, for the audit trail only
+            self.audit.append("action.input", principal.as_dict(), body["id"], {"input": req.input})
+        return body, created
 
     def deny(self, principal: Principal, action_id: str) -> dict:
         out = self._audited(principal, "deny action", action_id, {}, lambda: self._cancel(principal, action_id))

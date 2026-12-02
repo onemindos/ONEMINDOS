@@ -19,6 +19,8 @@ export const KEYMAP: readonly KeyEntry[] = [
   // Windows and many Linux desktops reserve Alt Space, where Ask is still available from the top bar.
   { id: 'ask', group: 'Open', description: 'Ask Legacy or open anything (Spaces preview)', keys: 'Option Space', bindings: [{ mod: 'alt', code: 'Space' }] },
   { id: 'run-bar', group: 'Open', description: 'Run bar in the dock (when switched on in Appearance)', keys: 'Alt R', bindings: [{ mod: 'alt', code: 'KeyR' }] },
+  // Held, not tapped: useTalkKey (shell/voice) records while it is down and sends when it is let go.
+  { id: 'talk', group: 'Open', description: 'Hold to talk to the Run bar (push-to-talk)', keys: 'Hold Alt V', bindings: [{ mod: 'alt', code: 'KeyV' }] },
   { id: 'close', group: 'Windows', description: 'Close the open window (back to the desktop)', keys: 'Esc', bindings: [{ mod: 'none', key: 'Escape' }] },
   { id: 'cycle-next', group: 'Windows', description: 'Next window on this workspace', keys: 'Alt ]', bindings: [{ mod: 'alt', code: 'BracketRight' }] },
   { id: 'cycle-previous', group: 'Windows', description: 'Previous window on this workspace', keys: 'Alt [', bindings: [{ mod: 'alt', code: 'BracketLeft' }] },

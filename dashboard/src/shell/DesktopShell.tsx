@@ -86,7 +86,7 @@ export interface DesktopShellProps {
   /** The palette's commands, for the launcher's command lines and the run bar. */
   commands?: PaletteCommand[];
   /** Run a palette command: open its screen or file its reviewed request. */
-  onRunCommand?: (c: PaletteCommand) => void;
+  onRunCommand?: (c: PaletteCommand, heard?: string) => void;
   /** Open an in-app link (the run bar's "already waiting" request). */
   onOpen?: (href: string) => void;
   /** The run bar in the dock (Settings > Appearance; off by default). */

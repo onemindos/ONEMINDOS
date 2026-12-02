@@ -8,6 +8,9 @@ import { openAppOrSay } from '../../lib/openApp';
 import { useGateway } from '../../lib/gateway';
 import { useSignedIn } from '../../session';
 import { useShell } from '../Shell';
+import { VoiceMic } from '../voice/VoiceMic';
+import { useTalkKey } from '../keys/useTalkKey';
+import { usePushToTalk } from '../voice/usePushToTalk';
 import { href } from '../routes';
 import { SpacesInfoContext } from '../spacesInfo';
 import { useOptionalSpacesController } from '../spaces/SpacesController';
@@ -36,6 +39,9 @@ function AskForm({ focus, onOpened }: { focus?: RefObject<HTMLInputElement | nul
   const [results, setResults] = useState<HubSearchResult[]>([]);
   const [searching, setSearching] = useState(false);
   const request = useRef<AbortController | undefined>(undefined);
+  // Push-to-talk fills the field with what was heard. Nothing is sent until the person presses Search.
+  const talk = usePushToTalk(api, () => [...nav.map(item => item.label), ...(apps.data ?? []).filter(app => app.installed).map(app => app.name ?? app.id)], heard => { setValue(heard.slice(0, 200)); setError(''); });
+  useTalkKey(talk);
   const { name, scope } = askIntent(value);
   const spaces = info?.spaces ?? [];
   const panels = scope === 'space' ? [] : findPanels(store?.doc, name).slice(0, 8);
@@ -154,10 +160,11 @@ function AskForm({ focus, onOpened }: { focus?: RefObject<HTMLInputElement | nul
       <label className="om-visually-hidden" htmlFor={fieldId}>Ask Legacy or open anything</label>
       <input id={fieldId} ref={focus} type="search" value={value} placeholder="Ask Legacy or open anything" maxLength={200}
         onChange={event => { request.current?.abort(); setSearching(false); setResults([]); setValue(event.currentTarget.value); setError(''); }} />
+      <VoiceMic talk={talk} className="ask-bar-mic" />
       <Button type="submit" size="sm" disabled={searching}>{searching ? 'Searching…' : 'Search'}</Button>
     </div>
     <p className="om-hint"><strong>Legacy sees:</strong> {info?.name ?? 'Desktop'}, panels {info?.panels.length ? info.panels.join(', ') : 'none'}</p>
-    {error && <p role="status">{error}</p>}
+    {(error || talk.note) && <p role="status">{error || talk.note}</p>}
     {!!(matchingScreens.length + matchingSpaces.length + matchingApps.length + panels.length + results.length) && <ul className="ask-results" aria-label="Ask results">
       {matchingApps.map(app => <li key={`app:${app.id}`}><button type="button" onClick={() => openApp(app)}>{app.name ?? app.id}<span>Installed app</span></button></li>)}
       {matchingScreens.map(item => <li key={`screen:${item.id}`}><button type="button" onClick={() => open(item.href)}>{item.label}<span>App</span></button></li>)}
