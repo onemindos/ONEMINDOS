@@ -94,6 +94,7 @@ export interface CatalogApp {
   // PROPOSED (TAXONOMY §2, §3, §5; PD-01)
   tags?: string[];
   deploy_class: DeployClass;
+  app_kind?: 'OneMind' | 'Self-hosted' | 'Your own';
   plugin?: boolean;
   licence_class?: LicenceClass;
   tagline?: string;
