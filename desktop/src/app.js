@@ -21,6 +21,8 @@ import {
   outcomeText,
   outcomeTone,
   passkeyNote,
+  pathBadge,
+  pathChoices,
   reasonLabel,
   requesterText,
   riskInfo,
@@ -170,6 +172,22 @@ function healthSection(st) {
   );
 }
 
+function pathBadgeEl(b) {
+  const p = pathBadge(b);
+  return p ? h('span', { class: `badge ${p.tone}`, title: p.title, text: p.text }) : null;
+}
+
+function pathPicker(b) {
+  if (!b.mesh_url) return null;
+  return h(
+    'div',
+    { class: 'actions', style: 'margin-top:8px' },
+    pathChoices(b).map((c) =>
+      h('button', { class: c.selected ? 'btn primary' : 'btn', title: c.title, 'aria-pressed': String(c.selected), onclick: async () => { await run('set_path', { id: b.id, pref: c.id }); await load(); } }, c.text),
+    ),
+  );
+}
+
 function boxCard(b) {
   const st = b.status;
   const online = st && st.reachable;
@@ -179,10 +197,13 @@ function boxCard(b) {
     h('span', { class: `dot ${st ? (online ? 'ok' : 'bad') : ''}` }),
     h('span', { text: !st ? 'Checking…' : online ? `Online${st.version ? ` · v${st.version}` : ''}` : 'Not reachable' }),
     b.live && online ? h('span', { class: 'badge', title: 'Changes on the box arrive within seconds.', text: 'Live' }) : null,
+    pathBadgeEl(b),
     b.insecure ? h('span', { class: 'badge warn', title: 'This box is paired over plain HTTP.', text: 'Not encrypted' }) : null,
   );
   const el = h('section', { class: 'card' }, h('div', { class: 'box-head' }, h('div', {}, h('div', { class: 'box-name', text: (st && st.name) || b.name }), sub)));
 
+  const picker = pathPicker(b);
+  if (picker) el.append(picker);
   if (st && !online) el.append(h('div', { class: 'error', style: 'margin-top:12px', text: errorText(st.error) }));
   if (st && online) {
     el.append(h('div', { class: 'tiles' }, tile(nodesTile(st)), tile(approvalsTile(st)), tile(updatesTile(st)), tile(backupsTile(st))));

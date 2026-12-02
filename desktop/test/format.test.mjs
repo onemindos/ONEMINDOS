@@ -15,6 +15,8 @@ import {
   outcomeText,
   outcomeTone,
   passkeyNote,
+  pathBadge,
+  pathChoices,
   reasonLabel,
   requesterText,
   riskInfo,
@@ -214,4 +216,26 @@ test('join errors (issue #717)', () => {
   assert.match(errorText('ca_pin_missing'), /fingerprint/);
   assert.match(errorText('join_link_not_desktop'), /another kind of device/);
   assert.match(errorText('join_link_hub'), /not a OneMind join link/);
+});
+
+test('path badge: none without a mesh address, home or mesh with one', () => {
+  assert.equal(pathBadge({ route: 'lan' }), null);
+  assert.equal(pathBadge(null), null);
+  const home = pathBadge({ mesh_url: 'https://box.mesh.example', route: 'lan' });
+  assert.equal(home.text, 'Home network');
+  assert.equal(home.tone, 'ok');
+  const mesh = pathBadge({ mesh_url: 'https://box.mesh.example', route: 'mesh' });
+  assert.equal(mesh.text, 'Mesh');
+  assert.match(mesh.title, /pinned/);
+});
+
+test('path choices mark the saved preference, auto by default', () => {
+  assert.deepEqual(pathChoices({}).filter((c) => c.selected).map((c) => c.id), ['auto']);
+  assert.deepEqual(pathChoices({ path_pref: 'mesh' }).filter((c) => c.selected).map((c) => c.id), ['mesh']);
+  assert.deepEqual(pathChoices({}).map((c) => c.id), ['auto', 'lan', 'mesh']);
+});
+
+test('path errors have plain words', () => {
+  assert.match(errorText('invalid_path'), /Auto/);
+  assert.match(errorText('no_mesh_address'), /mesh address/);
 });
