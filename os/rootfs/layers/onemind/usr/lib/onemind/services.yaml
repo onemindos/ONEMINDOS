@@ -63,6 +63,8 @@ services:
      description: "Shows a 'starting' page on the web address until the gateway is ready to answer."}
   - {unit: onemind-screen.service, name: Box screen, docs: docs/leap/core/IMAGES.md, restartable: true, risk: low, depends_on: [],
      description: "Draws the status screen on a monitor plugged into the box: its address and whether it is healthy."}
+  - {unit: greetd.service, name: Desktop login, docs: docs/leap/core/IMAGES.md, restartable: false, risk: medium, depends_on: [onemind-firstboot.service],
+     description: "Starts the OneMind desktop on a connected PC display and offers the desktop and kiosk sessions at console sign-in."}
   - {unit: onemind-kiosk.service, name: Kiosk dashboard, docs: docs/leap/core/IMAGES.md, restartable: true, risk: low, depends_on: [onemind-gateway.service],
      description: "Shows the OneMind desktop full screen on a monitor plugged into the box, in place of the status screen. On by default on boxes made for a monitor; the owner can turn it off."}
   - {unit: onemind-kiosk-apply.service, name: Kiosk switch, docs: docs/leap/core/IMAGES.md, restartable: false, risk: low,

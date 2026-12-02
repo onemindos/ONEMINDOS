@@ -1,0 +1,8 @@
+#!/bin/sh
+# SPDX-License-Identifier: Apache-2.0
+for connector in /sys/class/drm/card*-*/status; do
+    if [ -r "$connector" ] && grep -qx connected "$connector"; then
+        exit 0
+    fi
+done
+exit 1

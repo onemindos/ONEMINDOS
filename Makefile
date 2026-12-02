@@ -33,6 +33,8 @@ SECUREBOOT ?= 0
 EDGE       ?= 0
 SIGNED     ?= 0
 FUPTO      ?= F4
+FDESKTOP   ?= 0
+FIRSTBOOT_OUT = firstboot$(if $(filter 1,$(FDESKTOP)),-desktop)-$(BOARD)
 VERSION    ?= 0.1.0-dev
 OUT        ?= out
 ARCH_OF     = $(shell sed -n 's/^arch: *//p' os/boards/$(BOARD)/board.yaml)
@@ -111,11 +113,12 @@ battery:
 # `make battery` (which boots the fixture disk itself) or after a fresh `make fixtures`.
 firstboot:
 	@test -f $(OUT)/fx-$(BOARD)/disk.img || $(MAKE) fixtures BOARD=$(BOARD)
-	mkdir -p $(OUT)/firstboot-$(BOARD)
+	mkdir -p $(OUT)/$(FIRSTBOOT_OUT)
 	$(DOCKER_RUN) $(KVM) $(TOOLS) python3 -I /src/test/qemu/firstboot.py --board $(BOARD) \
-	  --fixtures /out/fx-$(BOARD) --work /out/firstboot-$(BOARD)/work --upto $(FUPTO) \
-	  --log /out/firstboot-$(BOARD)/serial.log --results /out/firstboot-$(BOARD)/results.json; \
-	  rc=$$?; rm -f $(OUT)/firstboot-$(BOARD)/work/disk.img; exit $$rc
+	  --fixtures /out/fx-$(BOARD) --work /out/$(FIRSTBOOT_OUT)/work --upto $(FUPTO) \
+	  --log /out/$(FIRSTBOOT_OUT)/serial.log --results /out/$(FIRSTBOOT_OUT)/results.json \
+	  $(if $(filter 1,$(FDESKTOP)),--desktop); \
+	  rc=$$?; rm -f $(OUT)/$(FIRSTBOOT_OUT)/work/disk.img; exit $$rc
 
 # Host firewall port scan from a second VM (test/qemu/firewall.py, CRITERIA-FIREWALL.md FW1-FW4).
 .PHONY: firewall

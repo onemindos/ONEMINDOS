@@ -199,6 +199,7 @@ COPY os/rootfs/firmware/ /tmp/onemind/firmware/
 COPY os/boards/${BOARD}/ /tmp/onemind/board/
 # NetworkManager boards (board.yaml `network: networkmanager`): the layer is applied in the RUN below, only for them.
 COPY os/rootfs/layers/networkmanager/ /tmp/onemind/networkmanager/
+COPY os/rootfs/layers/desktop-pc/ /tmp/onemind/desktop-pc/
 # Watchdog drivers must be listed before the kernel's initramfs is generated.
 COPY os/rootfs/layers/base/usr/share/initramfs-tools/ /usr/share/initramfs-tools/
 # Brand boot splash (brand/generated/os/plymouth; logo = ONEMIND_BRAND_BOOT_LOGO in brand.env). It must be in
