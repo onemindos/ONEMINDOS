@@ -1,0 +1,186 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Market 3.0 task 3: resolve, copy and scan one image digest on the box (imagescan.scan_digest).
+
+kubectl is a fake that records every Job and answers `logs` per container. The real run on a k3s
+box (regctl, Trivy and ClamAV against a real registry) is UNVERIFIED here: it needs hardware.
+"""
+
+from __future__ import annotations
+
+import gzip
+import hashlib
+import json
+import re
+import subprocess
+
+import pytest
+import yaml
+
+from onemind_core.appstore import imagescan as im
+from test_imagescan import report
+
+ARM = "sha256:" + "1" * 64
+AMD = "sha256:" + "2" * 64
+INDEX = json.dumps({"schemaVersion": 2, "mediaType": im.INDEX_TYPES[0], "manifests": [
+    {"digest": AMD, "platform": {"os": "linux", "architecture": "amd64"}},
+    {"digest": ARM, "platform": {"os": "linux", "architecture": "arm64", "variant": "v8"}},
+]})
+REF = "registry.example.org/lab/app@sha256:" + hashlib.sha256(INDEX.encode()).hexdigest()
+SBOM = json.dumps({"bomFormat": "CycloneDX", "specVersion": "1.6", "components": [{"name": "musl"}]})
+
+
+def clam(infected=0, known=8700000, extra=""):
+    return (f"{extra}----------- SCAN SUMMARY -----------\nKnown viruses: {known}\nEngine version: 1.4.6\n"
+            f"Scanned directories: 3\nInfected files: {infected}\n")
+
+
+class FakeKubectl:
+    def __init__(self):
+        self.created: list[str] = []  # Job kinds, in order
+        self.jobs: dict[str, dict] = {}
+        self.deleted = 0
+        self.fail: set[str] = set()  # Job kinds that end Failed
+        self.logs = {"resolve": INDEX, "fetch": "", "vuln": report(), "sbom": SBOM, "clamav": clam()}
+
+    def __call__(self, argv, input=None, **kw):
+        verb, out = argv[1], ""
+        if verb == "create":
+            doc = yaml.safe_load(input)
+            self.jobs[doc["metadata"]["name"]] = doc
+            self.created.append(doc["metadata"]["labels"]["app.kubernetes.io/component"])
+        elif verb in ("get", "logs"):
+            doc = self.jobs[argv[argv.index("-n") + 2].split("/")[1]]
+            kind = doc["metadata"]["labels"]["app.kubernetes.io/component"]
+            if verb == "get":
+                out = "/1" if kind in self.fail else "1/"
+            else:
+                out = self.logs.get(argv[argv.index("-c") + 1] if "-c" in argv else kind, "")
+        elif verb == "delete":
+            self.deleted += 1
+        return subprocess.CompletedProcess(argv, 0, out, "")
+
+
+def scanner(fake, **kw):
+    return im.KubeJobImageScanner(runner=fake, poll_s=0, **kw)
+
+
+def test_resolve_copy_then_scan_offline_with_clamav_and_an_sbom():
+    fake = FakeKubectl()
+    result, detail, rec = scanner(fake).scan_digest(REF, "arm64")
+    assert result == "pass", detail
+    assert fake.created == ["resolve", "fetch", "clamsync", "offscan"] and fake.deleted == 4
+    assert rec["arch_digest"] == ARM  # the arm64 build inside the multi-arch index
+    assert rec["entry"]["clamav"] == {"infected": 0, "signatures": "clamav-1.4.6-8700000"}
+    assert rec["entry"]["trivy"]["critical_fixable"] == 0 and rec["entry"]["cosign"] == "unchecked"
+    assert json.loads(gzip.decompress(rec["sbom"]))["components"] == [{"name": "musl"}]
+    fetch = next(d for d in fake.jobs.values() if d["metadata"]["labels"]["app.kubernetes.io/component"] == "fetch")
+    args = fetch["spec"]["template"]["spec"]["containers"][0]["args"]
+    assert args == ["image", "copy", "--platform", "linux/arm64", REF, f"ocidir:///cache/images/{REF[-64:]}"]
+
+
+def test_clamav_signatures_are_updated_once_a_day_not_per_scan():
+    ticks = [0.0]
+    fake = FakeKubectl()
+    s = scanner(fake, _clock=lambda: ticks[0])
+    s.scan_digest(REF, "amd64")
+    s.scan_digest(REF, "amd64")
+    assert fake.created.count("clamsync") == 1
+    ticks[0] = im.CLAM_SYNC_EVERY_S + 1
+    s.scan_digest(REF, "amd64")
+    assert fake.created.count("clamsync") == 2
+
+
+@pytest.mark.parametrize("vuln, clamav, want, words", [
+    (report(critical_fixed=2), clam(), "fail", "2 fixable CRITICAL"),
+    (report(secrets=1), clam(), "fail", "1 secret"),
+    (report(), clam(infected=1, extra="/cache/images/x/blobs/sha256/y: Eicar-Test-Signature FOUND\n"), "fail",
+     "1 malware hit(s)"),
+])
+def test_cves_secrets_and_malware_fail(vuln, clamav, want, words):
+    fake = FakeKubectl()
+    fake.logs.update(vuln=vuln, clamav=clamav)
+    result, detail, rec = scanner(fake).scan_digest(REF, "amd64")
+    assert result == want and words in detail and rec is not None
+
+
+@pytest.mark.parametrize("change, words", [
+    ({"resolve": INDEX + " "}, "other bytes than the pinned digest"),
+    ({"clamav": "LibClamAV Error: cl_load(): No such file or directory"}, "no scan summary"),
+    ({"clamav": clam(known=0)}, "no signatures"),
+    ({"clamav": clam(infected=1, extra="/x: Heuristics.Limits.Exceeded.MaxFileSize FOUND\n")}, "scan limits"),
+    ({"sbom": "not json"}, "CycloneDX"),
+    ({"vuln": "{not json"}, "not valid JSON"),
+])
+def test_anything_unreadable_is_unavailable_never_pass(change, words):
+    fake = FakeKubectl()
+    fake.logs.update(change)
+    result, detail, rec = scanner(fake).scan_digest(REF, "arm64")
+    assert result == "unavailable" and words in detail and rec is None
+
+
+def test_an_image_without_a_build_for_this_cpu_is_refused_with_a_clear_reason():
+    amd_only = INDEX.replace("arm64", "riscv64")
+    ref = "registry.example.org/lab/app@sha256:" + hashlib.sha256(amd_only.encode()).hexdigest()
+    fake = FakeKubectl()
+    fake.logs["resolve"] = amd_only
+    result, detail, _ = scanner(fake).scan_digest(ref, "arm64")
+    assert result == "unavailable" and "no linux/arm64 build, so it cannot run on this machine" in detail
+    assert fake.created == ["resolve"]  # nothing was copied
+    assert scanner(fake).scan_digest(ref, "amd64")[0] == "pass"
+
+
+@pytest.mark.parametrize("kind, words", [("resolve", "could not resolve"), ("fetch", "could not copy"),
+                                         ("clamsync", "signature update failed"), ("offscan", "did not finish")])
+def test_a_failed_job_is_unavailable_and_every_job_is_deleted(kind, words):
+    fake = FakeKubectl()
+    fake.fail.add(kind)
+    result, detail, _ = scanner(fake).scan_digest(REF, "amd64")
+    assert result == "unavailable" and words in detail and fake.deleted == len(fake.created)
+
+
+def test_first_use_fetches_the_trivy_database_then_scans_offline_again():
+    class NoDb(FakeKubectl):
+        def __call__(self, argv, input=None, **kw):
+            if argv[1] == "create" and "dbsync" in input:
+                self.fail.discard("offscan")
+                self.logs["vuln"] = report()
+            return super().__call__(argv, input, **kw)
+
+    fake = NoDb()
+    fake.fail.add("offscan")
+    fake.logs["vuln"] = "FATAL --skip-db-update cannot be specified on the first run"
+    assert scanner(fake).scan_digest(REF, "amd64")[0] == "pass"
+    assert fake.created == ["resolve", "fetch", "clamsync", "offscan", "dbsync", "javasync", "offscan"]
+
+
+@pytest.mark.parametrize("ref, arch", [("registry.example.org/x:1", "amd64"), (REF + " --x", "amd64"), (REF, "s390x")])
+def test_only_a_digest_pinned_reference_and_a_known_arch_reach_a_command_line(ref, arch):
+    fake = FakeKubectl()
+    assert scanner(fake).scan_digest(ref, arch)[0] == "unavailable" and fake.created == []
+
+
+def test_the_scan_pod_has_no_network_and_every_container_is_pinned_and_hardened():
+    fake = FakeKubectl()
+    scanner(fake).scan_digest(REF, "amd64")
+    for doc in fake.jobs.values():
+        pod = doc["spec"]["template"]["spec"]
+        for c in pod.get("initContainers", []) + pod["containers"]:
+            assert re.search(r"@sha256:[0-9a-f]{64}$", c["image"])
+            sc = c["securityContext"]
+            assert sc["readOnlyRootFilesystem"] and sc["runAsNonRoot"] and sc["capabilities"] == {"drop": ["ALL"]}
+            assert sc["allowPrivilegeEscalation"] is False
+        assert pod["automountServiceAccountToken"] is False and not pod["hostNetwork"]
+        assert all("hostPath" not in v for v in pod["volumes"])
+    off = next(d for d in fake.jobs.values() if d["metadata"]["labels"]["app.kubernetes.io/component"] == "offscan")
+    pod = off["spec"]["template"]["spec"]
+    assert off["spec"]["template"]["metadata"]["labels"][im.OFFLINE] == "true"
+    assert [c["name"] for c in pod["initContainers"]] == ["vuln", "sbom"] and pod["containers"][0]["name"] == "clamav"
+    for c in pod["initContainers"]:
+        assert "--input" in c["args"] and "--offline-scan" in c["args"] and "--skip-db-update" in c["args"]
+        assert "remote" not in c["args"]
+    assert pod["containers"][0]["image"] == im.CLAMAV_IMAGE and pod["containers"][0]["args"] == [f"/cache/images/{REF[-64:]}"]
+    # the offline pod matches only the deny-all policy; the registry policy skips it
+    _, egress, _ = im.namespace_docs()
+    assert egress["spec"]["podSelector"] == {"matchExpressions": [{"key": im.OFFLINE, "operator": "DoesNotExist"}]}
+    deny = im.offline_policy_doc()["spec"]
+    assert deny == {"podSelector": {"matchLabels": {im.OFFLINE: "true"}}, "policyTypes": ["Ingress", "Egress"]}

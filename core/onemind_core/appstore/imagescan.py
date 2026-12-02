@@ -28,9 +28,12 @@ installs or approves anything.
 
 from __future__ import annotations
 
+import copy
+import gzip
 import hashlib
 import json
 import logging
+import platform
 import re
 import subprocess
 import threading
@@ -57,6 +60,25 @@ TRIVY_IMAGE = "ghcr.io/aquasecurity/trivy@sha256:8f6bb947dbc528902e11f2f5be52f7b
 TRIVY_DB_REPO = "ghcr.io/aquasecurity/trivy-db@sha256:000cc9c23b9ac1e98e5b75477fc44d9616dbfd7c50fa7a16f5b2a35d0fe1b162"
 TRIVY_JAVA_DB_REPO = "ghcr.io/aquasecurity/trivy-java-db@sha256:1c9d428182c7ee4f3000466f00a19e2be34789e5ee452a175730bbfd0ffdb797"
 COSIGN_IMAGE = "ghcr.io/sigstore/cosign/cosign@sha256:0f06154836d2de34f887a5c273506d52ca43edaa1d9e53e6510fa78a48f69c2d"
+# Market 3.0 task 3 (read from the registries on 2026-12-02): regctl (regclient, Apache-2.0, a scratch image
+# that runs as non-root) resolves and copies an image; ClamAV 1.4.6 on Debian 13 (the version Debian 13 ships;
+# this tag has amd64 and arm64) checks the copy for malware.
+REGCTL_IMAGE = "ghcr.io/regclient/regctl@sha256:45b57933c2b67bb1e280b4baaa220ef1ab212c81268ab19589fa1e83719c7c82"
+CLAMAV_IMAGE = "docker.io/clamav/clamav@sha256:806639a6e3a45ae1d6f3932722c3e016e5b93452f93d444538f697c39d6af16b"
+OFFLINE = "onemind.io/offline"  # a pod with this label gets no network at all (offline_policy_doc)
+IMAGES_DIR, CLAM_DIR = "/cache/images", "/cache/clamav"
+CLAM_SYNC_EVERY_S = 86400.0  # fresh ClamAV signatures at most a day old
+ARCHES = {"x86_64": "amd64", "amd64": "amd64", "aarch64": "arm64", "arm64": "arm64"}
+INDEX_TYPES = ("application/vnd.oci.image.index.v1+json", "application/vnd.docker.distribution.manifest.list.v2+json")
+DIGEST_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
+# The copy is scanned, then every copy is removed (one scan at a time; the volume is shared with the databases).
+# ClamAV exits 1 on a hit: that is a finished scan, so only 2 and above fail the Job. A file past the raised
+# limits is reported (Heuristics.Limits.Exceeded), never silently skipped.
+CLAMSCAN = ('clamscan --stdout --recursive --infected --alert-exceeds-max=yes --database=' + CLAM_DIR
+            + ' --tempdir=/tmp --max-filesize=4000M --max-scansize=4000M --max-files=1000000 "$1"; rc=$?; '
+            + 'rm -rf ' + IMAGES_DIR + '/*; [ "$rc" -le 1 ] && exit 0; exit "$rc"')
+FRESHCLAM = ('mkdir -p ' + CLAM_DIR + ' && printf "DatabaseDirectory ' + CLAM_DIR + '\\nDatabaseMirror database.clamav.net\\n"'
+             + ' > /tmp/freshclam.conf && exec freshclam --stdout --config-file=/tmp/freshclam.conf')
 
 # Private, link-local and carrier-grade-NAT ranges the scan Job may never reach (built from parts so no
 # address literal sits in the source).
@@ -96,7 +118,9 @@ def namespace_docs() -> list[dict]:
         "apiVersion": "networking.k8s.io/v1", "kind": "NetworkPolicy",
         "metadata": {"name": "scan-egress", "namespace": NAMESPACE, "labels": _labels("policy")},
         "spec": {
-            "podSelector": {}, "policyTypes": ["Ingress", "Egress"],  # no ingress rule: nothing may connect in
+            # Every pod but the offline scan; no ingress rule: nothing may connect in.
+            "podSelector": {"matchExpressions": [{"key": OFFLINE, "operator": "DoesNotExist"}]},
+            "policyTypes": ["Ingress", "Egress"],
             "egress": [
                 {"to": [{"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "kube-system"}}}],
                  "ports": [{"protocol": "UDP", "port": 53}, {"protocol": "TCP", "port": 53}]},
@@ -112,6 +136,13 @@ def namespace_docs() -> list[dict]:
         "spec": {"accessModes": ["ReadWriteOnce"], "resources": {"requests": {"storage": "4Gi"}}},
     }
     return [ns, policy, pvc]
+
+
+def offline_policy_doc() -> dict:
+    """The offline scan pod gets no ingress and no egress, not even DNS: it only reads the local copy."""
+    return {"apiVersion": "networking.k8s.io/v1", "kind": "NetworkPolicy",
+            "metadata": {"name": "scan-offline", "namespace": NAMESPACE, "labels": _labels("policy")},
+            "spec": {"podSelector": {"matchLabels": {OFFLINE: "true"}}, "policyTypes": ["Ingress", "Egress"]}}
 
 
 def job_doc(name: str, kind: str, image: str, args: list[str], *, deadline_s: int, command: list[str] | None = None,
@@ -168,6 +199,93 @@ def trivy_sync_args() -> list[str]:
 def trivy_java_sync_args() -> list[str]:
     return ["image", "--quiet", "--download-java-db-only", "--cache-dir", "/cache",
             "--java-db-repository", TRIVY_JAVA_DB_REPO]
+
+
+def host_arch() -> str:
+    machine = platform.machine().lower()
+    return ARCHES.get(machine, machine)
+
+
+def _hex(ref: str) -> str:
+    return ref.rsplit("@sha256:", 1)[1]
+
+
+def resolve_args(ref: str) -> list[str]:
+    return ["manifest", "get", "--format", "raw-body", ref]
+
+
+def fetch_args(ref: str, arch: str) -> list[str]:
+    return ["image", "copy", "--platform", f"linux/{arch}", ref, f"ocidir://{IMAGES_DIR}/{_hex(ref)}"]
+
+
+def trivy_input_args(ref: str, fmt: str) -> list[str]:
+    """Offline scan of the local copy (an OCI layout): no registry, no database download."""
+    return ["image", "--quiet", "--format", fmt, "--scanners", "vuln,secret" if fmt == "json" else "vuln",
+            "--input", f"{IMAGES_DIR}/{_hex(ref)}", "--cache-dir", "/cache", "--skip-db-update",
+            "--skip-java-db-update", "--offline-scan", "--skip-version-check", "--timeout", "20m"]
+
+
+def offline_scan_doc(name: str, ref: str, deadline_s: int) -> dict:
+    """One pod with no network: Trivy for CVEs and secrets, Trivy for the CycloneDX SBOM, then ClamAV.
+    The two Trivy runs are init containers so they never share the cache at the same time."""
+    doc = job_doc(name, "offscan", TRIVY_IMAGE, trivy_input_args(ref, "json"), deadline_s=deadline_s)
+    tmpl = doc["spec"]["template"]
+    tmpl["metadata"]["labels"][OFFLINE] = "true"
+    vuln = tmpl["spec"]["containers"][0]
+    vuln["name"] = "vuln"
+    sbom = {**copy.deepcopy(vuln), "name": "sbom", "args": trivy_input_args(ref, "cyclonedx")}
+    clam = {**copy.deepcopy(vuln), "name": "clamav", "image": CLAMAV_IMAGE,
+            "command": ["sh", "-c", CLAMSCAN, "clamscan"], "args": [f"{IMAGES_DIR}/{_hex(ref)}"]}
+    tmpl["spec"]["initContainers"], tmpl["spec"]["containers"] = [vuln, sbom], [clam]
+    return doc
+
+
+def parse_manifest(raw: str, ref: str, arch: str) -> str:
+    """The digest of ref's build for arch, after checking the registry served exactly the pinned bytes."""
+    want = ref.rsplit("@", 1)[1]
+    if not any("sha256:" + hashlib.sha256(b).hexdigest() == want for b in (raw.encode(), raw.rstrip("\n").encode())):
+        raise ScanError("the registry answered with other bytes than the pinned digest")
+    try:
+        doc = json.loads(raw)
+    except ValueError as exc:
+        raise ScanError("the image manifest is not JSON") from exc
+    if not isinstance(doc, dict):
+        raise ScanError("the image manifest is not a JSON object")
+    if doc.get("mediaType") not in INDEX_TYPES and not isinstance(doc.get("manifests"), list):
+        return want  # a single-arch image: the pinned digest is the build
+    for m in doc.get("manifests") or []:
+        plat = m.get("platform") if isinstance(m, dict) and isinstance(m.get("platform"), dict) else {}
+        if plat.get("os") == "linux" and plat.get("architecture") == arch and DIGEST_RE.match(str(m.get("digest"))):
+            return m["digest"]
+    raise ScanError(f"the image has no linux/{arch} build, so it cannot run on this machine")
+
+
+def parse_clamscan(raw: str) -> dict:
+    """clamscan's summary to {infected, signatures}. No summary or no signatures is never "clean"."""
+    infected = re.search(r"^Infected files:\s*(\d+)\s*$", raw or "", re.M)
+    known = re.search(r"^Known viruses:\s*(\d+)\s*$", raw or "", re.M)
+    if not infected or not known:
+        raise ScanError("ClamAV printed no scan summary")
+    if int(known.group(1)) == 0:
+        raise ScanError("ClamAV has no signatures yet")
+    over = sum(1 for ln in raw.splitlines() if "Heuristics.Limits.Exceeded" in ln and ln.endswith(" FOUND"))
+    if over:
+        raise ScanError(f"{over} file(s) in the image are larger than ClamAV's scan limits; the image was not fully checked")
+    engine = re.search(r"^Engine version:\s*(\S+)", raw, re.M)
+    return {"infected": int(infected.group(1)),
+            "signatures": f"clamav-{engine.group(1) if engine else 'unknown'}-{known.group(1)}"}
+
+
+def parse_sbom(raw: str) -> bytes:
+    """The CycloneDX document Trivy printed, gzip-compressed for the database."""
+    start = (raw or "").find("{")
+    try:
+        doc, _ = json.JSONDecoder().raw_decode(raw[start:]) if start >= 0 else (None, 0)
+    except ValueError as exc:
+        raise ScanError("the SBOM is not valid JSON") from exc
+    if not isinstance(doc, dict) or doc.get("bomFormat") != "CycloneDX":
+        raise ScanError("the scanner printed no CycloneDX SBOM")
+    return gzip.compress(json.dumps(doc, separators=(",", ":")).encode(), mtime=0)
 
 
 def cosign_args(ref: str) -> list[str]:
@@ -251,6 +369,8 @@ class KubeJobImageScanner:
     _lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
     _ready: bool = field(default=False, repr=False)
     _synced: bool = field(default=False, repr=False)
+    _clam_at: float | None = field(default=None, repr=False)  # monotonic time of the last ClamAV signature update
+    arch: str = field(default_factory=host_arch)  # the CPU arch the box scans for (the hub; task 9 adds a node)
 
     # -- kubectl plumbing
     def _kc(self, *args: str, stdin: str | None = None, timeout: float = 60) -> subprocess.CompletedProcess:
@@ -271,17 +391,21 @@ class KubeJobImageScanner:
 
     def ensure_namespace(self) -> None:
         if not self._ready:
-            self._apply(namespace_docs())
+            self._apply(namespace_docs() + [offline_policy_doc()])
             self._ready = True
 
-    def _run_job(self, doc: dict, wait_s: int) -> tuple[bool, str]:
-        """Create the Job, wait, return (succeeded, stdout of its pod). Always deletes the Job."""
+    def _run_job(self, doc: dict, wait_s: int, containers: tuple[str, ...] = ()) -> tuple[bool, Any]:
+        """Create the Job, wait, return (succeeded, stdout of its pod), or with `containers` a dict of
+        each named container's stdout. Always deletes the Job."""
         name = doc["metadata"]["name"]
         try:
             cp = self._kc("create", "-f", "-", stdin=yaml.safe_dump(doc))
             if cp.returncode != 0:
                 raise ScanError(f"could not start the scan job: {_last(cp.stderr)}")
             ok, why = self._await_job(name, wait_s)
+            if containers:
+                return ok, {c: (self._kc("logs", "-n", NAMESPACE, f"job/{name}", "-c", c, timeout=120).stdout
+                                or "")[:MAX_LOG_BYTES] for c in containers}
             logs = self._kc("logs", "-n", NAMESPACE, f"job/{name}", timeout=120)
             out = (logs.stdout or "")[:MAX_LOG_BYTES]
             if not ok and not out.strip():
@@ -372,6 +496,55 @@ class KubeJobImageScanner:
         result, detail = verdict(entries)
         self.last_entries = entries
         return result, detail, entries
+
+    # -- Market 3.0 task 3: resolve, copy, then scan the copy with no network (one image digest at a time)
+    def scan_digest(self, ref: str, arch: str) -> tuple[str, str, dict | None]:
+        """(pass | fail | unavailable, detail, record). The record holds arch_digest, the images[] entry
+        (with ClamAV) and the gzip CycloneDX SBOM; it is None unless the scan finished."""
+        if not IMAGE_RE.match(ref) or arch not in ARCHES.values():
+            return "unavailable", "the image reference is not digest-pinned or has odd characters", None
+        short = ref.split("@")[0]
+        try:
+            with self._lock:
+                self.ensure_namespace()
+                ok, raw = self._run_job(job_doc(self._job_name("resolve", ref), "resolve", REGCTL_IMAGE,
+                                                resolve_args(ref), deadline_s=300, cache=False), 300)
+                if not ok:
+                    raise ScanError(f"could not resolve {short}: {_last(raw)}")
+                arch_digest = parse_manifest(raw, ref, arch)
+                ok, out = self._run_job(job_doc(self._job_name("fetch", ref), "fetch", REGCTL_IMAGE,
+                                                fetch_args(ref, arch), deadline_s=self.job_timeout_s), self.job_timeout_s)
+                if not ok:
+                    raise ScanError(f"could not copy {short} to this box: {_last(out)}")
+                if self._clam_at is None or self._clock() - self._clam_at > CLAM_SYNC_EVERY_S:
+                    ok, out = self._run_job(job_doc(self._job_name("clamsync", ref), "clamsync", CLAMAV_IMAGE, [],
+                                                    command=["sh", "-c", FRESHCLAM], deadline_s=900), 900)
+                    if not ok:
+                        raise ScanError(f"ClamAV signature update failed: {_last(out)}")
+                    self._clam_at = self._clock()
+                ok, logs = self._offline(ref)
+                if not ok and _db_missing(logs["vuln"]) and not self._synced:
+                    self._sync_locked()  # first use: the pinned Trivy database, then offline from then on
+                    self._synced = True
+                    ok, logs = self._offline(ref)
+                if not ok:
+                    why = next((_last(v) for v in logs.values() if v.strip()), "the job failed")
+                    raise ScanError(f"offline scan of {short} did not finish: {why}")
+                entry = parse_trivy(logs["vuln"], ref)
+                entry["clamav"], entry["cosign"] = parse_clamscan(logs["clamav"]), "unchecked"
+                sbom = parse_sbom(logs["sbom"])
+        except ScanError as exc:
+            log.warning("image scan unavailable: %s", exc)
+            return "unavailable", str(exc)[:300], None
+        result, detail = verdict([entry])
+        if entry["clamav"]["infected"]:
+            hits = f"{short}: {entry['clamav']['infected']} malware hit(s)"
+            result, detail = "fail", (hits + ("; " + detail if result == "fail" else ""))[:300]
+        return result, detail, {"arch_digest": arch_digest, "entry": entry, "sbom": sbom}
+
+    def _offline(self, ref: str) -> tuple[bool, dict[str, str]]:
+        return self._run_job(offline_scan_doc(self._job_name("offscan", ref), ref, self.job_timeout_s),
+                             self.job_timeout_s, ("vuln", "sbom", "clamav"))
 
     def scan(self, images: list[str]) -> tuple[str, str]:  # ImageScanner protocol (appstore/sources.py)
         result, detail, _ = self.scan_images(images)
