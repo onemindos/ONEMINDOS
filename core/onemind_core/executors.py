@@ -14,6 +14,8 @@
 
 Outcome rules:
 - install sandbox refusal          -> failed, with `violations` in the result (kubectl never ran)
+- cluster unreachable / no access  -> failed before anything is applied (`auth can-i`, the check
+  the gateway unit used to run as ExecStartPre; the gateway itself keeps serving)
 - exit code 0                      -> succeeded
 - non-zero exit / kubectl missing  -> failed
 - timeout or unexpected exception  -> outcome_unknown (we cannot know what was applied; the
@@ -284,6 +286,9 @@ class KubernetesExecutor(Executor):
             "name": "plugin-settings", "namespace": ns, "labels": {"onemind.io/app": app.id}},
             "data": {"settings.json": json.dumps(settings, sort_keys=True, separators=(",", ":"))}})
         steps: list[dict] = []
+        refused = self.ready(steps)
+        if refused is not None:
+            return refused
         _, error = self._exec(_ssa(self.kubectl, ns), doc, app, None, steps, keep_stdout=False)
         return error or ExecResult("succeeded", "plugin settings applied", steps)
 
@@ -305,8 +310,14 @@ class KubernetesExecutor(Executor):
         static_hosts: dict[str, list[str]] | None = None,
         dashboard_url: str | None = None,
         tor_port: int = 0,
+        check_access: bool = False,
     ):
         self.kubectl = kubectl
+        # Gate review #1458: the permission check that used to be the gateway unit's ExecStartPre.
+        # It runs before an approved action instead, so the gateway (Stop, sign-in, the dashboard)
+        # starts and serves when k3s is down or the credential is missing; only actions wait.
+        self.check_access = check_access
+        self._access_ok = False
         # The URL whose host the gateway is reached on, and the port of its Tor listener (netconf
         # tor_port): plain HTTP, every request classified as the Tor path (netpath.py, serve.py).
         # The scheme and port of the URL are not used: the onion forward is raw TCP and the origin is http://.
@@ -478,6 +489,39 @@ class KubernetesExecutor(Executor):
         raise ValueError(f"unsupported action type {action_type}")
 
     # ---- running ------------------------------------------------------------------------------
+    ACCESS_CHECK = ("--request-timeout=5s", "auth", "can-i", "create", "namespaces", "--quiet")
+
+    def ready(self, steps: list[dict]) -> ExecResult | None:
+        """None when the scoped cluster credential can deploy apps, else the failed result.
+
+        Nothing has touched the cluster when this refuses, so the action is `failed` (never
+        `outcome_unknown`). Only a pass is remembered: a cluster that comes up later is used
+        without restarting the gateway.
+        """
+        if not self.check_access or self._access_ok:
+            return None
+        argv = [self.kubectl, *self.ACCESS_CHECK]
+        step: dict = {"argv": argv, "check": "cluster access"}
+        steps.append(step)
+        why = ""
+        try:
+            cp = self.runner(argv, capture_output=True, text=True, timeout=15, check=False)
+        except FileNotFoundError:
+            why = f"{self.kubectl} not found"
+        except subprocess.TimeoutExpired:
+            why = "the cluster did not answer in time"
+        else:
+            step["returncode"] = cp.returncode
+            step["stderr"] = _tail(cp.stderr)
+            if cp.returncode == 0:
+                self._access_ok = True
+                return None
+            why = (_tail(cp.stderr, 300).strip() or "the gateway credential may not create app namespaces")
+        step["error"] = why
+        return ExecResult("failed", "the app cluster is not reachable or the gateway may not deploy apps "
+                                    f"({why}); nothing was changed. Check k3s and /etc/onemind/gateway.kubeconfig, "
+                                    "then approve again", steps)
+
     def _exec(self, argv: list[str], stdin: str | None, app: AppEntry, agent: AgentSecret | None,
               steps: list[dict], *, keep_stdout: bool = True, retry_forbidden: bool = False,
               secrets: Sequence[AppSecret] = ()):
@@ -835,6 +879,9 @@ class KubernetesExecutor(Executor):
     ) -> ExecResult:
         steps: list[dict] = []
         ctx = ctx or ExecContext()
+        refused = self.ready(steps)
+        if refused is not None:
+            return refused
         if action_type == "app.update":
             return self._update(app, agent, steps, ctx)
         if action_type in ("app.stop", "app.start", "app.restart", "app.configure"):
@@ -1043,5 +1090,5 @@ def make_executor(
     if name == "kubernetes":
         return KubernetesExecutor(kubectl=kubectl, timeout_s=timeout_s, sandbox=sandbox,
                                   hub_addresses=local_flannel_addresses(), static_hosts=static_hosts,
-                                  dashboard_url=dashboard_url, tor_port=tor_port)
+                                  dashboard_url=dashboard_url, tor_port=tor_port, check_access=True)
     return NoopExecutor()
