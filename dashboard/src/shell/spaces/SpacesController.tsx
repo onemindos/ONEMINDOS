@@ -9,16 +9,12 @@ import { panelScreen } from './model';
 import { useSpaces } from './useSpaces';
 
 const Context = createContext<ReturnType<typeof useSpaces> | null>(null);
+/** The desktop's Spaces document, or null on a screen outside the desktop shell. */
 export const useOptionalSpacesController = () => useContext(Context);
 export function useSpacesController() {
   const value = useOptionalSpacesController();
   if (!value) throw new Error('SpacesController is missing');
   return value;
-}
-
-/** The desktop's Spaces document, or null on a screen outside the desktop shell. */
-export function useOptionalSpacesController() {
-  return useContext(Context);
 }
 
 export function SpacesController({ children }: { children: ReactNode }) {

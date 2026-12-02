@@ -69,7 +69,8 @@ it('hands conversational Ask input to Legacy and shows current discovery', async
         first_seen: '2026-12-01T22:00:00Z', last_seen: '2026-12-01T22:00:00Z',
       }] });
     }
-    if (path === '/v1/stop' || path === '/v1/sites') return Response.json([]);
+    // No hub search hit, so Ask hands the question to Legacy (A15).
+    if (path === '/v1/stop' || path === '/v1/sites' || path === '/v1/search') return Response.json([]);
     return Response.json({}, { status: 404 });
   }));
   const { getApi } = renderApp({ token: 'owner-demo', mock: false, route: '/settings/desktop' });
@@ -146,8 +147,9 @@ it('lists hub matches, carries an unmatched draft to Legacy and creates no autom
   const before = await getApi().actions();
   await user.clear(field);
   await user.type(field, 'Open the greenhouse vents{Enter}');
-  expect(await screen.findByText('Draft from Ask')).toBeVisible();
-  expect(screen.getByText('Open the greenhouse vents')).toBeVisible();
+  // E5's Legacy chat receives the draft in its message field and sends nothing on its own.
+  const legacy = within(await screen.findByRole('region', { name: 'Legacy' }));
+  expect(await legacy.findByDisplayValue('Open the greenhouse vents')).toBeVisible();
   expect(await getApi().actions()).toEqual(before);
 });
 
