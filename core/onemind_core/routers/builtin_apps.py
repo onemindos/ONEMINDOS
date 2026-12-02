@@ -83,8 +83,15 @@ class BuiltinApps:
             raise ApiError(409, "stale_precondition", f"{entry.name} does not use this record store", reason="engine_unavailable")
         return entry
 
+    def refuse(self, p: Principal, what: str, message: str) -> ApiError:
+        """A 403 that is also written to the audit trail (contract §3: every refusal is audited)."""
+        self.gw.audit.append("authz.denied", p.as_dict(), None, {"attempted": what, "reason": "permission_denied"})
+        return ApiError(403, "permission_denied", message)
+
     def writable(self, id: str, request: Request, p: Principal) -> BuiltinAppEntry:
         entry = self.entry(id, request, p)
+        if p.kind != "person" or p.role == "guest":
+            raise self.refuse(p, "edit built-in app records", "this principal cannot edit built-in app records")
         if managed_records(entry):
             raise ApiError(403, "permission_denied", "this app's records are managed by its engine")
         return entry
@@ -105,7 +112,7 @@ class BuiltinApps:
         if managed_records(entry):
             raise ApiError(403, "permission_denied", "this app's records are managed by its engine")
         if not p.is_owner and p.kind != "agent":
-            raise ApiError(403, "permission_denied", "an owner or a scoped agent may request record changes")
+            raise self.refuse(p, "request built-in app record changes", "an owner or a scoped agent may request record changes")
         draft = change.model_dump_json()
         ref = sha256(draft.encode()).hexdigest()
         nonce = sha256(f"{entry.id}\0{p.kind}\0{p.id}\0{key}".encode()).hexdigest()
@@ -289,7 +296,7 @@ def register(app: FastAPI, gw: Gateway) -> None:
              response_model=RecordChange, responses=errors)
     def get_record_request(app_id: str, action_id: str, request: Request, p: Principal = principal):
         if not p.is_owner:
-            raise ApiError(403, "permission_denied", "only an owner may read the record proposal")
+            raise svc.refuse(p, "read a record proposal", "only an owner may read the record proposal")
         svc.entry(app_id, request, p)
         action = gw.actions.get(action_id)
         if action["type"] != ACTION_TYPE or action["params"]["app_id"] != app_id:

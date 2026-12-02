@@ -101,9 +101,16 @@ def register(app: FastAPI, gw: Gateway) -> None:
     gw.on_shutdown(github_backup.stop)
     failures = error_responses(401, 403, 404, 409, 413, 422, 429, 503)
 
+    def owner(p: Principal = Depends(gw.principal)) -> Principal:
+        """Every connector route is the owner's; a refusal is audited here, before the service repeats the check."""
+        if not p.is_owner:
+            gw.audit.append("authz.denied", p.as_dict(), None, {"attempted": "use connectors", "reason": "permission_denied"})
+            raise ApiError(403, "permission_denied", "Only an owner may connect an external account")
+        return p
+
     @app.get(GITHUB_BACKUP, operation_id="connectors.github_backup.status", tags=["connectors"],
              dependencies=CUSTOM_READ, response_model=GithubBackupStatus, responses=error_responses(401, 403))
-    def github_backup_status(response: Response, p: Principal = Depends(gw.principal)):
+    def github_backup_status(response: Response, p: Principal = Depends(owner)):
         """Read your GitHub Issues backup schedule and latest private Files copy."""
         response.headers["Cache-Control"] = "no-store"
         return github_backup.status(p)
@@ -111,14 +118,14 @@ def register(app: FastAPI, gw: Gateway) -> None:
     @app.put(GITHUB_BACKUP, operation_id="connectors.github_backup.configure", tags=["connectors"],
              dependencies=CUSTOM_WRITE, response_model=GithubBackupStatus, responses=error_responses(401, 403, 409, 422, 429))
     def github_backup_configure(body: GithubBackupSettings, idempotency_key: IdempotencyKey, response: Response,
-                                p: Principal = Depends(gw.principal)):
+                                p: Principal = Depends(owner)):
         """Enable or disable daily backups of the currently connected GitHub repository."""
         response.headers["Cache-Control"] = "no-store"
         return github_backup.configure(p, body.enabled, body.repository, idempotency_key, lambda: mark_replay(response))
 
     @app.get(BASE, operation_id="connectors.status", tags=["connectors"], dependencies=CUSTOM_READ,
              response_model=ConnectorStatus, responses=error_responses(401, 403, 404))
-    def status(provider: str, p: Principal = Depends(gw.principal)):
+    def status(provider: str, p: Principal = Depends(owner)):
         """Read connection state and the most recent successful import. No account credentials are returned."""
         if provider == drive.id:
             return drive_service.status(p)
@@ -129,7 +136,7 @@ def register(app: FastAPI, gw: Gateway) -> None:
     @app.post(BASE + "/start", operation_id="connectors.start", tags=["connectors"], dependencies=CUSTOM_WRITE,
               response_model=ConnectorStatus, responses=failures)
     def start(provider: str, body: ConnectorStart, idempotency_key: IdempotencyKey, response: Response,
-              p: Principal = Depends(gw.principal)):
+              p: Principal = Depends(owner)):
         """Import with a sealed provider credential or start a device authorization."""
         if provider == "google-calendar":
             calendar_status(p)
@@ -142,7 +149,7 @@ def register(app: FastAPI, gw: Gateway) -> None:
     @app.post(BASE + "/sync", operation_id="connectors.sync", tags=["connectors"], dependencies=CUSTOM_WRITE,
               response_model=ConnectorStatus, responses=failures)
     def sync(provider: str, request: Request, response: Response, idempotency_key: IdempotencyKey,
-             p: Principal = Depends(gw.principal)):
+             p: Principal = Depends(owner)):
         """Poll a pending authorization or sync the connected account into a private copy and native apps."""
         if provider == "google-calendar":
             calendar_status(p)

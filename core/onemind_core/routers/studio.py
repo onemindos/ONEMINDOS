@@ -50,6 +50,7 @@ def register(app: FastAPI, gw: Gateway) -> None:
     def plan(body: StudioPlanBody, p: Principal = Depends(gw.principal)):
         """Prepare and scan this template using the custom app plan. Installs and updates need approval."""
         if not p.is_owner:
+            gw.audit.append("authz.denied", p.as_dict(), None, {"attempted": "plan a Studio app", "reason": "permission_denied"})
             raise ApiError(403, "permission_denied", "only an owner can plan a Studio app")
         if body.app_id in app.state.builtin_apps.registry:
             raise ApiError(409, "stale_precondition", "the app ID belongs to a built-in app", reason="app_id_taken")

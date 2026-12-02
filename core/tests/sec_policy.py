@@ -1455,3 +1455,68 @@ POLICY |= {
     ("GET", "/v1/fabric/events"): Row({**AUDIT_READ, "agent": 403, "app-agent": 403}, w.p_static("/v1/fabric/events"),
                                       "core/onemind_core/routers/fabric_events.py: owners and adults (audit:read)"),
 }
+
+# ---- built-in app records, Studio, connectors and Vault (the Apps train) ---------------------------------------------
+# Records (routers/builtin_apps.py): BuiltinApps.entry() answers 404, never 403, for an app the caller may not see: an
+# agent without a named builtin-records scope (the matrix agents hold none) and a child whose family policy does not share
+# Notes. A guest reads but never writes (403, Records.change). A missing record is 404 for everyone allowed in.
+_BA = "/v1/builtin-apps"
+_REC = f"{_BA}/notes/records"
+_NO_RECORD = "00000000-0000-4000-8000-000000000001"
+_KEY = {"Idempotency-Key": "test-builtin-record"}
+_RECORD = {"kind": "note", "title": "Probe"}
+_UPDATE = {**_RECORD, "version": 1}
+_UPLOAD = {"name": "probe.txt", "content_b64": "cHJvYmU="}
+RECORD_READ = grid(200, 200, 200, 404, 404)
+RECORD_ITEM_404 = grid(404, 404, 404, 404, 404)
+POLICY |= {
+    ("GET", _BA): Row(grid(200, 200, 200, 200, 200), w.p_static(_BA),
+                      "built-in app list: any reader (apps:read); each sees only the apps its role and sharing allow"),
+    ("GET", f"{_BA}/{{app_id}}/records"): Row(RECORD_READ, w.p_static(_REC),
+                       "records: an allowed person lists their own; a child or an agent without builtin-records:read sees no such app (404)"),
+    ("POST", f"{_BA}/{{app_id}}/records"): Row(grid(201, 201, 403, 404, 404), w.p_missing(_REC, json=_RECORD, headers=_KEY),
+                        "records: an owner or adult writes their own (201); a guest never does (403); a child or an agent sees no such app (404)"),
+    ("GET", f"{_BA}/{{app_id}}/records/{{record_id}}"): Row(RECORD_ITEM_404, w.p_static(f"{_REC}/{_NO_RECORD}"),
+                                          "records: one record of the caller's own; a missing one is 404"),
+    ("PUT", f"{_BA}/{{app_id}}/records/{{record_id}}"): Row(grid(404, 404, 403, 404, 404), w.p_missing(f"{_REC}/{_NO_RECORD}", json=_UPDATE),
+                                          "records: an owner or adult updates their own (the probed record is missing: 404); a guest never writes (403)"),
+    ("DELETE", f"{_BA}/{{app_id}}/records/{{record_id}}"): Row(grid(404, 404, 403, 404, 404), w.p_static(f"{_REC}/{_NO_RECORD}?version=1"),
+                                             "records: an owner or adult deletes their own (the probed record is missing: 404); a guest never writes (403)"),
+    ("GET", f"{_BA}/{{app_id}}/records/{{record_id}}/history"): Row(RECORD_ITEM_404, w.p_static(f"{_REC}/{_NO_RECORD}/history"),
+                                                  "records: the history of one of the caller's own records; missing is 404"),
+    ("GET", f"{_BA}/notes/records/{{record_id}}/attachments"): Row(RECORD_ITEM_404, w.p_static(f"{_REC}/{_NO_RECORD}/attachments"),
+                                                                  "Notes attachments follow the record: the caller's own; missing is 404"),
+    ("POST", f"{_BA}/notes/records/{{record_id}}/attachments"): Row(RECORD_ITEM_404, w.p_missing(
+        f"{_REC}/{_NO_RECORD}/attachments", json=_UPLOAD, headers=_KEY), "Notes attachments: only the record's author adds one; the probed record is missing (404) for everyone"),
+    ("GET", f"{_BA}/notes/records/{{record_id}}/attachments/{{attachment_id}}"): Row(
+        RECORD_ITEM_404, w.p_static(f"{_REC}/{_NO_RECORD}/attachments/{_NO_RECORD}"),
+        "Notes attachments follow the record: the caller's own; missing is 404"),
+    ("POST", f"{_BA}/{{app_id}}/record-requests"): Row(grid(201, 403, 403, 403, 404), w.p_missing(
+        f"{_BA}/notes/record-requests", json={"change": "create", "record": _RECORD}, headers=_KEY),
+        "records: only an owner or an agent holding the request scope files a change for approval (201); an unscoped agent sees no such app (404)"),
+    ("GET", f"{_BA}/{{app_id}}/record-requests/{{action_id}}"): Row(
+        OWNER_ONLY_404, w.p_static(f"{_BA}/notes/record-requests/no-such-draft"),
+        "records: only the owner reviews a record proposal; a missing one is 404"),
+    # Studio (routers/studio.py): the template list is any reader; planning fetches nothing but is the owner's.
+    ("GET", "/v1/studio/templates"): Row(grid(200, 200, 200, 200, 200), w.p_static("/v1/studio/templates"),
+                                         "Studio: the bundled templates are any reader's (apps:read)"),
+    ("POST", "/v1/studio/plan"): Row(grid(409, 403, 403, 403, 403), w.p_missing("/v1/studio/plan", json={"template": "private-web", "app_id": "notes", "name": "Probe"}),
+                                     "Studio: only the owner plans an app (409: the probe names the built-in Notes id, so nothing is fetched)"),
+    # Connectors (routers/connectors.py): every route is actions:approve, so the owner's alone.
+    ("GET", "/v1/connectors/{provider}"): Row(OWNER_ONLY_404, w.p_static("/v1/connectors/no-such-provider"),
+                                              "connectors: connection state is the owner's; an unknown provider is 404"),
+    ("POST", "/v1/connectors/{provider}/start"): Row(grid(404, 403, 403, 403, 403), w.p_missing(
+        "/v1/connectors/no-such-provider/start", json={"sealed": {"alg": "X25519-AES256GCM", "epk": "AA", "ct": "AA"}}, headers=_KEY),
+        "connectors: only the owner starts an import"),
+    ("POST", "/v1/connectors/{provider}/sync"): Row(grid(404, 403, 403, 403, 403), w.p_missing(
+        "/v1/connectors/no-such-provider/sync", headers=_KEY), "connectors: only the owner syncs an account"),
+    ("GET", "/v1/connectors/github/offline-backup"): Row(ONLY_OWNER, w.p_static("/v1/connectors/github/offline-backup"),
+                                                         "connectors: the GitHub Issues backup status is the owner's"),
+    ("PUT", "/v1/connectors/github/offline-backup"): Row(grid(200, 403, 403, 403, 403), w.p_missing(
+        "/v1/connectors/github/offline-backup", json={"enabled": False}, headers=_KEY), "connectors: only the owner schedules the GitHub backup"),
+    # Vault (routers/vault.py): sealed credentials are the owner's, always (actions:approve plus an owner check).
+    ("GET", "/v1/vault/credentials"): Row(ONLY_OWNER, w.p_static("/v1/vault/credentials"),
+                                          "Vault: only the owner lists credential names and versions"),
+    ("POST", "/v1/vault/credentials"): Row(grid(422, 403, 403, 403, 403), w.p_missing("/v1/vault/credentials", json={}, headers=_KEY),
+                                           "Vault: only the owner requests a sealed credential change (422: empty probe body)"),
+}

@@ -35,6 +35,7 @@ def register(app: FastAPI, gw: Gateway) -> None:
 
     def owner(p: Principal = Depends(gw.principal)) -> Principal:
         if not p.is_owner:
+            gw.audit.append("authz.denied", p.as_dict(), None, {"attempted": "open Vault", "reason": "permission_denied"})
             raise ApiError(403, "permission_denied", "Only an owner may open Vault")
         return p
 
