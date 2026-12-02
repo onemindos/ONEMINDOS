@@ -855,3 +855,47 @@ export type HealthState = SdkStatusView['state'];
 
 /** `GET /v1/sites`: a site's reference anchors (plan x,y in metres with their WGS-84 place), floors and areas. */
 export type GeoSite = components['schemas']['GeoSite'];
+
+/** G8: the sensors a phone may lend to its box, one approval at a time. */
+export type PhoneSensor = 'camera' | 'microphone' | 'gps' | 'notifications';
+export type PhoneNetwork = 'wifi' | 'cellular' | 'ethernet' | 'offline' | 'other';
+/** `PUT /v1/me/phone-node`: only what the person chose to share. */
+export interface PhoneNodeReport {
+  label: string;
+  battery_pct?: number | null;
+  charging?: boolean | null;
+  storage_free_bytes?: number | null;
+  storage_total_bytes?: number | null;
+  network: PhoneNetwork;
+  share_position: boolean;
+  latitude?: number | null;
+  longitude?: number | null;
+  accuracy_m?: number | null;
+  lends: PhoneSensor[];
+}
+/** `GET /v1/phone-nodes`: this person's phones as the box sees them. */
+export interface PhoneNodeView {
+  id: string;
+  kind: 'phone';
+  label: string;
+  status: NodeStatus;
+  last_seen: string;
+  battery_pct: number | null;
+  charging: boolean | null;
+  storage_free_bytes: number | null;
+  storage_total_bytes: number | null;
+  network: PhoneNetwork;
+  position: { latitude: number; longitude: number; accuracy_m: number | null } | null;
+  lends: PhoneSensor[];
+  grants: Array<{ sensor: PhoneSensor; until: string }>;
+}
+export interface PhoneSensorRequest {
+  id: string;
+  phone_id: string;
+  sensor: PhoneSensor;
+  reason: string;
+  requested_by: string;
+  created_at: string;
+  expires_at: string;
+  state: 'pending' | 'allowed' | 'denied' | 'expired';
+}

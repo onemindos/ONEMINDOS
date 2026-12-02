@@ -282,6 +282,10 @@ export class MockApi implements OneMindApi {
   nodeMetrics = unsupported('Live usage');
   appMetrics = unsupported('Live usage');
   mesh = unsupported('Network');
+  phoneNodes = unsupported('Phone node');
+  reportPhoneNode = unsupported('Phone node');
+  phoneNodeRequests = unsupported('Phone node');
+  answerPhoneRequest = unsupported('Phone node');
   sites = unsupported('Map');
   status = unsupported('Status');
   systemPlan = unsupported('System controls');

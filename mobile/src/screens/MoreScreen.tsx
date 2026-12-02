@@ -50,6 +50,7 @@ export function MoreScreen() {
         <Item to="Activity" label="Activity" detail="Requests, decisions and results" />
         <Item to="Inbox" label="Inbox" detail="Alerts and notifications from your box" badge={unreadCount + open || undefined} />
         <Item to="Nodes" label="Nodes" detail="Every machine in your OneMind, and whether it is live" />
+        {features.has(OP.phoneNodeReport) && <Item to="PhoneNode" label="This phone as a node" detail="What your box sees of this phone, and the sensors it may lend" />}
         {features.has(OP.backupStatus) && <Item to="Backups" label="Backups" detail="Is your box protected, and ask for a backup" />}
         {features.has(OP.automationRules) && <Item to="Automation" label="Automation" detail="Rules, pause and what fired" />}
         {features.has(OP.filesRoots) && <Item to="Files" label="Files" detail="Browse what the box shares with you" />}

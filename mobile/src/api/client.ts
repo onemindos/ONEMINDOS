@@ -57,6 +57,9 @@ import {
   type GeoSite,
   type MigratePlan,
   type NodeRecord,
+  type PhoneNodeReport,
+  type PhoneNodeView,
+  type PhoneSensorRequest,
   type Plan,
   type PlanPreview,
   type PushRegistration,
@@ -128,6 +131,11 @@ export const OP = {
   nodeMetrics: 'GET /v1/nodes/{}/metrics',
   appMetrics: 'GET /v1/apps/{}/metrics',
   mesh: 'GET /v1/mesh',
+  /** G8: this phone as a light node of the box. */
+  phoneNodes: 'GET /v1/phone-nodes',
+  phoneNodeReport: 'PUT /v1/me/phone-node',
+  phoneNodeRequests: 'GET /v1/me/phone-node/requests',
+  phoneNodeAnswer: 'POST /v1/me/phone-node/requests/{}',
   /** Phone Map tab (#656): the sites the plan is framed on. */
   sites: 'GET /v1/sites',
   /** Health of every source at a glance. */
@@ -338,6 +346,10 @@ export interface OneMindApi {
   nodeMetrics(nodeId: string, window?: string): Promise<NodeMetrics>;
   appMetrics(appId: string): Promise<AppMetrics>;
   mesh(): Promise<MeshView>;
+  phoneNodes(): Promise<PhoneNodeView[]>;
+  reportPhoneNode(body: PhoneNodeReport, idempotencyKey: string): Promise<PhoneNodeView>;
+  phoneNodeRequests(): Promise<PhoneSensorRequest[]>;
+  answerPhoneRequest(id: string, allow: boolean, idempotencyKey: string): Promise<PhoneSensorRequest>;
   sites(): Promise<GeoSite[]>;
   status(): Promise<StatusView>;
   systemPlan(type: SystemControlType): Promise<SystemPlanPreview>;
@@ -957,6 +969,20 @@ export class HttpApi implements OneMindApi {
   }
   mesh() {
     return this.req<MeshView>('GET', '/v1/mesh');
+  }
+  phoneNodes() {
+    return this.req<PhoneNodeView[]>('GET', '/v1/phone-nodes', undefined, 'array');
+  }
+  reportPhoneNode(body: PhoneNodeReport, idempotencyKey: string) {
+    return this.req<PhoneNodeView>('PUT', '/v1/me/phone-node', body, 'object', { headers: { 'Idempotency-Key': idempotencyKey } });
+  }
+  phoneNodeRequests() {
+    return this.req<PhoneSensorRequest[]>('GET', '/v1/me/phone-node/requests', undefined, 'array');
+  }
+  answerPhoneRequest(id: string, allow: boolean, idempotencyKey: string) {
+    return this.req<PhoneSensorRequest>('POST', `/v1/me/phone-node/requests/${enc(id)}`, { allow }, 'object', {
+      headers: { 'Idempotency-Key': idempotencyKey },
+    });
   }
   sites() {
     return this.req<GeoSite[]>('GET', '/v1/sites', undefined, 'array');
