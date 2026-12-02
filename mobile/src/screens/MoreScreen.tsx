@@ -4,6 +4,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { HealthCard } from './HomeScreen';
 import { useNavigation } from '@react-navigation/native';
 import { Pressable, Text, View } from 'react-native';
+import { PathBadge } from '../boxes/BoxesSection';
 import type { RootParams } from '../nav';
 import { OP } from '../api/client';
 import { useHubData } from '../data';
@@ -39,11 +40,14 @@ function Item({ label, detail, to, badge }: { label: string; detail: string; to:
 export function MoreScreen() {
   const { unreadCount, alerts } = useHubData();
   const open = (alerts ?? []).filter((a) => a.state === 'open').length;
-  const { features } = useSignedIn();
+  const { features, connection } = useSignedIn();
   return (
     <SafeAreaView edges={['top']} style={{ flex: 1 }}>
       <Screen testID="more">
-        <H1>Me</H1>
+        <View style={s.row}>
+          <H1>Me</H1>
+          <PathBadge hubUrl={connection.hubUrl} />
+        </View>
         {features.has(OP.spaces) && <Item to="Spaces" label="Spaces" detail="Read your Spaces one panel at a time" />}
         <Item to="Settings" label="Settings" detail="You, this phone, push, connection" />
         <Item to="Permissions" label="This phone" detail="Permissions and why OneMind asks for them" />

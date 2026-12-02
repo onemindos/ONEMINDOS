@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
+import { BoxesSection } from '../boxes/BoxesSection';
+import { connectionPath } from '../lib/path';
 import { useCallback, useEffect, useState } from 'react';
 import { useNavigation } from '@react-navigation/native';
 import { View } from 'react-native';
@@ -80,9 +82,14 @@ export function SettingsScreen() {
           />
         </View>
       </Card>
+      <H2>Your boxes</H2>
+      <Card>
+        <BoxesSection canAdd />
+      </Card>
       <H2>Connection</H2>
       <Card>
         <Row label="Hub" value={label} />
+        <Row label="Reached by" value={connectionPath(hubUrl).label} />
         <Row label="Instance" value={instance?.name ?? 'unknown'} />
         <Row label="Updates" value={LIVE_LABEL[live] ?? live} />
         <Row label="Hub API" value={instance?.api?.version ?? (features.source === 'openapi' ? 'v0 routes and some §12 routes' : 'v0')} />

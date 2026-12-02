@@ -228,7 +228,7 @@ function SignedIn() {
 
 function Root() {
   const t = useTheme();
-  const { ready, session } = useSession();
+  const { ready, session, addingBox } = useSession();
   const update = useUpdateNeeded();
   if (!ready)
     return (
@@ -238,7 +238,7 @@ function Root() {
     );
   if (update) return <UpdateNeededScreen state={update} />;
   // Keyed by the hub, so switching hubs starts with fresh state and no stale data (a renewed token keeps the screen).
-  return session ? <SignedIn key={session.connection.hubUrl} /> : <ConnectScreen />;
+  return session && !addingBox ? <SignedIn key={session.connection.hubUrl} /> : <ConnectScreen />;
 }
 
 /** The whole app. It always talks HTTP to the owner's hub; tests hand in a fake gateway through `deps`. */
