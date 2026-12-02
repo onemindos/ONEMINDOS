@@ -74,6 +74,8 @@ from websockets.exceptions import ConnectionClosed, InvalidHandshake, InvalidSta
 from .auth import Principal, TokenStore
 from .browsers import BrowserProfiles, BrowserSpec, browser_spec, split_host_label
 from .catalog import APP_ID_RE, Catalog
+from .domain_tls import SCOPE_DOMAIN_KEY
+from .domains import DomainService, public_hostname
 from .errors import ApiError
 from .netpath import EDGE_PATHS, SCOPE_PATH_KEY, NetPath, PathClassifier, tier_admits
 
@@ -358,6 +360,7 @@ class AppProxy:
         self.classify = classify
         self.path_aware_sessions = path_aware_sessions
         self.browsers = browsers
+        self.public_domains: DomainService | None = None
         self._routes: dict[str, tuple[float, AppRoute | None]] = {}
         self._lock = threading.Lock()
 
@@ -365,6 +368,12 @@ class AppProxy:
     def match(self, scope: Scope) -> tuple[str, str] | None:
         """(app id, path prefix to strip) when this request is for an app, else None."""
         host = _host(scope)
+        if self.public_domains is not None:
+            name = self.public_domains.external_name(host)
+            sni = scope.get(SCOPE_DOMAIN_KEY)
+            if name is not None or sni is not None:
+                app_id = self.public_domains.public_app(name) if name is not None and name == sni else None
+                return app_id or "", ""
         for domain in self.box_domains:
             if host.endswith("." + domain):
                 label = host[: -len(domain) - 1]
@@ -680,10 +689,24 @@ class AppProxyMiddleware:
         if scope["type"] not in ("http", "websocket"):
             return await self.app(scope, receive, send)
         matched = self.proxy.match(scope)
+        headers = {k.decode("latin-1").lower(): v.decode("latin-1") for k, v in scope.get("headers", [])}
+        domains = self.proxy.public_domains
+        outside_gateway = (matched is None and domains is not None and self.proxy.path_of(scope, headers) == "public"
+                           and public_hostname(_host(scope)) not in domains.gateway_names)
+        if (matched is not None and not matched[0]) or outside_gateway:
+            if scope["type"] == "websocket":
+                return await send({"type": "websocket.close", "code": 1008})
+            return await _plain(send, 404, DENY_TEXT[Decision.NOT_FOUND])
         if matched is None:
             return await self.app(scope, receive, send)
         app_id, prefix = matched
-        headers = {k.decode("latin-1").lower(): v.decode("latin-1") for k, v in scope.get("headers", [])}
+        if scope.get(SCOPE_DOMAIN_KEY) is not None:
+            scope = {**scope, SCOPE_PATH_KEY: "public"}
+            if (scope["type"] == "http" and scope.get("path") == "/v1/auth/app-session"
+                    and scope.get("method") in ("POST", "DELETE")):
+                if not _same_origin(headers.get("origin"), scope):
+                    return await _plain(send, 403, DENY_TEXT[Decision.FORBIDDEN])
+                return await self.app(scope, receive, send)
         path = self.proxy.path_of(scope, headers)
         status, session, route = self.proxy.decide_session(headers, app_id, path)
         principal = session.principal
@@ -830,7 +853,14 @@ class AppProxyMiddleware:
             with contextlib.suppress(Exception):
                 await send({"type": "websocket.close", "code": code if code != 1005 else 1000})
 
+        async def watch_public_host(name: str) -> None:
+            while p.public_domains is not None and p.public_domains.public_app(name) == app_id:
+                await asyncio.sleep(1)
+            await send({"type": "websocket.close", "code": 1008})
+
         tasks = [asyncio.ensure_future(client_to_app()), asyncio.ensure_future(app_to_client())]
+        if name := scope.get(SCOPE_DOMAIN_KEY):
+            tasks.append(asyncio.ensure_future(watch_public_host(name)))
         try:
             await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
         finally:

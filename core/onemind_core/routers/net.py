@@ -226,6 +226,7 @@ def register(app: FastAPI, gw: Gateway) -> None:
         classify=classify, path_aware_sessions=True,
         browsers=getattr(app.state, "browsers", None),  # routers/browsers.py (#692)
     )
+    app.state.app_proxy = proxy
     app.add_middleware(AppProxyMiddleware, proxy=proxy)
 
     # ---- background work ----------------------------------------------------------------------------
