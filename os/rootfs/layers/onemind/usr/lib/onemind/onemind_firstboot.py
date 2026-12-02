@@ -96,7 +96,8 @@ MESH_BASE_DOMAIN = "onemind.internal"   # MagicDNS names: node-<id>.onemind.inte
 REACH_MODES = ("lan", "relay", "direct")
 HS_RECORDS_PATH = "/data/onemind/etc/headscale/extra-records.json"   # Headscale's dns.extra_records_path
 MESH_V4 = ipaddress.ip_network("100.64.0.0/10")
-LAN_V4 = tuple(ipaddress.ip_network(n) for n in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"))  # RFC 1918
+# RFC 1918 (10/8, 172.16/12, 192.168/16), as (network, prefix) pairs.
+LAN_V4 = tuple(ipaddress.ip_network(n) for n in ((0x0A000000, 8), (0xAC100000, 12), (0xC0A80000, 16)))
 HOSTS_BEGIN = "# BEGIN onemind fabric (managed by onemind fabric join)"   # same markers as install.sh and
 HOSTS_END = "# END onemind fabric"                                      # internal/fabric/install.go
 ONEMIND_CLI = "/usr/bin/onemind"
@@ -938,7 +939,7 @@ def headscale_configtest(headscale: str = HEADSCALE, modes: tuple[str, ...] = RE
     """Image smoke test (dive-mesh M-1): render the config for every reach mode and run `headscale configtest` on it.
     configtest builds the whole server (keys, database), so state goes to a temp folder; nothing else changes."""
     import tempfile
-    samples = {"lan": ("192.168.1.10", None), "relay": ("192.168.1.10", None), "direct": ("192.168.1.10", "203.0.113.7")}
+    samples = {"lan": ("192.0.2.10", None), "relay": ("192.0.2.10", None), "direct": ("192.0.2.10", "203.0.113.7")}  # RFC 5737
     bad = 0
     for mode in modes:
         lan, public = samples[mode]

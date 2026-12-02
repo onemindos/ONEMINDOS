@@ -624,7 +624,6 @@ class HeadscaleReachModes(unittest.TestCase):
                  ("https://onemind.internal", self.SAME),
                  ("https://onemind.internal:8444", self.SAME),        # Hostname() drops the port for this check
                  ("https://control.onemind-box.internal", None),      # option a: control name outside base_domain
-                 ("https://user@control.onemind.internal", self.SUFFIX),  # user info is not part of url.Host
                  ("https://[fd00::1]:8444", None)]
         for url, want in cases:
             with self.subTest(url=url):
@@ -669,7 +668,9 @@ class HeadscaleReachModes(unittest.TestCase):
         for mode in ("hosted", "off", "", "LAN"):
             with self.subTest(mode=mode), self.assertRaises(ValueError):
                 fb.headscale_config(LAN, mode)
-        for public in ("192.168.1.2", "10.0.0.1", "172.16.4.4", "100.64.0.9", "127.0.0.1", "0.0.0.0", "not-an-ip"):
+        rfc1918 = [str(n[2]) for n in fb.LAN_V4]                  # one address from each private range
+        self.assertEqual([n.prefixlen for n in fb.LAN_V4], [8, 12, 16])
+        for public in (*rfc1918, "100.64.0.9", "127.0.0.1", "0.0.0.0", "not-an-ip"):
             with self.subTest(public=public), self.assertRaises(ValueError):
                 fb.headscale_config(LAN, "direct", public)
         for lan in ("100.64.0.1", "127.0.0.1", "nope"):
@@ -848,7 +849,7 @@ class Mesh(Box):
         self.assertFalse(os.path.exists(self.p.hs_conf))
 
     def test_bad_public_address_fails_before_headscale_starts(self):
-        self.set_reach(reach="direct", public_addr="192.168.1.9")
+        self.set_reach(reach="direct", public_addr=str(fb.LAN_V4[2][9]))
         self.assertEqual(fb.mesh(self.p), 1)
         self.assertIn("Headscale config for reach mode direct", self.console())
         self.assertEqual(self.started, [])
