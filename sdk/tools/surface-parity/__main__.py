@@ -751,9 +751,9 @@ def load_exemptions(path: Path = EXEMPTIONS) -> tuple[Exemptions, list[str]]:
 
 # These commands use the same mutation service after a person approves the request.
 APPROVAL_EQUIVALENTS = {
-    "builtinApps.createRecord": "builtinApps.requestRecordChange",
-    "builtinApps.updateRecord": "builtinApps.requestRecordChange",
-    "builtinApps.deleteRecord": "builtinApps.requestRecordChange",
+    "builtinapps.create_record": "builtinapps.request_record_change",
+    "builtinapps.update_record": "builtinapps.request_record_change",
+    "builtinapps.delete_record": "builtinapps.request_record_change",
 }
 
 

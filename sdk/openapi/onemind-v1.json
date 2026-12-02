@@ -35903,7 +35903,7 @@
     },
     "/v1/builtin-apps": {
       "get": {
-        "operationId": "builtinApps.list",
+        "operationId": "builtinapps.list",
         "responses": {
           "200": {
             "content": {
@@ -35955,7 +35955,7 @@
     },
     "/v1/builtin-apps/{app_id}/record-requests": {
       "post": {
-        "operationId": "builtinApps.requestRecordChange",
+        "operationId": "builtinapps.request_record_change",
         "parameters": [
           {
             "in": "path",
@@ -36119,7 +36119,7 @@
     },
     "/v1/builtin-apps/{app_id}/record-requests/{action_id}": {
       "get": {
-        "operationId": "builtinApps.getRecordRequest",
+        "operationId": "builtinapps.get_record_request",
         "parameters": [
           {
             "in": "path",
@@ -36164,7 +36164,7 @@
                       "$ref": "#/components/schemas/DeleteRecordRequest"
                     }
                   ],
-                  "title": "Response Builtinapps.Getrecordrequest"
+                  "title": "Response Builtinapps.Get Record Request"
                 }
               }
             },
@@ -36246,7 +36246,7 @@
     },
     "/v1/builtin-apps/{app_id}/records": {
       "get": {
-        "operationId": "builtinApps.listRecords",
+        "operationId": "builtinapps.list_records",
         "parameters": [
           {
             "in": "path",
@@ -36306,7 +36306,7 @@
                   "items": {
                     "$ref": "#/components/schemas/BuiltinRecord"
                   },
-                  "title": "Response Builtinapps.Listrecords",
+                  "title": "Response Builtinapps.List Records",
                   "type": "array"
                 }
               }
@@ -36395,7 +36395,7 @@
         ]
       },
       "post": {
-        "operationId": "builtinApps.createRecord",
+        "operationId": "builtinapps.create_record",
         "parameters": [
           {
             "in": "path",
@@ -36535,7 +36535,7 @@
     },
     "/v1/builtin-apps/{app_id}/records/{record_id}": {
       "delete": {
-        "operationId": "builtinApps.deleteRecord",
+        "operationId": "builtinapps.delete_record",
         "parameters": [
           {
             "in": "path",
@@ -36645,7 +36645,7 @@
         ]
       },
       "get": {
-        "operationId": "builtinApps.getRecord",
+        "operationId": "builtinapps.get_record",
         "parameters": [
           {
             "in": "path",
@@ -36752,7 +36752,7 @@
         ]
       },
       "put": {
-        "operationId": "builtinApps.updateRecord",
+        "operationId": "builtinapps.update_record",
         "parameters": [
           {
             "in": "path",
@@ -36881,7 +36881,7 @@
     },
     "/v1/builtin-apps/{app_id}/records/{record_id}/history": {
       "get": {
-        "operationId": "builtinApps.recordHistory",
+        "operationId": "builtinapps.record_history",
         "parameters": [
           {
             "in": "path",
@@ -36934,7 +36934,7 @@
                   "items": {
                     "$ref": "#/components/schemas/BuiltinRecord"
                   },
-                  "title": "Response Builtinapps.Recordhistory",
+                  "title": "Response Builtinapps.Record History",
                   "type": "array"
                 }
               }

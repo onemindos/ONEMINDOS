@@ -206,10 +206,10 @@ function readUploadOffset(res: Response): number {
 /** A file-backed PATCH handed to the OS, with the same origin check and token renewal as fetch. */
 export type TusTransport = (url: string, headers: Record<string, string>, bytes: Uint8Array) => Promise<Response>;
 
-export type BuiltinApp = operations['builtinApps.list']['responses'][200]['content']['application/json'][number];
-export type BuiltinRecord = operations['builtinApps.getRecord']['responses'][200]['content']['application/json'];
+export type BuiltinApp = operations['builtinapps.list']['responses'][200]['content']['application/json'][number];
+export type BuiltinRecord = operations['builtinapps.get_record']['responses'][200]['content']['application/json'];
 export type BuiltinRecordPage = {
-  records: operations['builtinApps.listRecords']['responses'][200]['content']['application/json'];
+  records: operations['builtinapps.list_records']['responses'][200]['content']['application/json'];
   next?: string;
 };
 

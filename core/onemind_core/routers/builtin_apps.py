@@ -174,20 +174,20 @@ def register(app: FastAPI, gw: Gateway) -> None:
     errors = error_responses(401, 403, 404, 409, 422, 503)
     paging = {200: {"headers": PAGE_HEADERS}, **errors}
 
-    @app.get(BASE, operation_id="builtinApps.list", tags=["apps"],
+    @app.get(BASE, operation_id="builtinapps.list", tags=["apps"],
              openapi_extra={"security": [{"bearer": ["apps:read"]}]}, response_model=list[BuiltinAppEntry],
              responses=error_responses(401, 403))
     def list_apps(request: Request, p: Principal = principal):
         return [app for app in svc.registry.values() if svc.allows(app, request, p)]
 
-    @app.get(COLLECTION, operation_id="builtinApps.listRecords", tags=["apps"], openapi_extra=SECURITY,
+    @app.get(COLLECTION, operation_id="builtinapps.list_records", tags=["apps"], openapi_extra=SECURITY,
              response_model=list[BuiltinRecord], responses=paging)
     def list_records(app_id: str, request: Request, response: Response, p: Principal = principal,
                      q: str = Query("", max_length=200), limit: int = Query(50, ge=1, le=100), cursor: UUID | None = None):
         entry = svc.entry(app_id, request, p)
         return page(request, response, svc.records.list(entry, p, q, str(cursor or "")), limit, lambda r: str(r.id))
 
-    @app.post(COLLECTION, operation_id="builtinApps.createRecord", tags=["apps"], openapi_extra=WRITE_SECURITY, response_model=BuiltinRecord,
+    @app.post(COLLECTION, operation_id="builtinapps.create_record", tags=["apps"], openapi_extra=WRITE_SECURITY, response_model=BuiltinRecord,
               status_code=201, responses={200: {"model": BuiltinRecord}, **errors})
     def create_record(app_id: str, request: Request, response: Response, body: RecordInput,
                       idempotency_key: IdempotencyKey, p: Principal = principal):
@@ -197,29 +197,29 @@ def register(app: FastAPI, gw: Gateway) -> None:
             response.status_code = status.HTTP_200_OK
         return row
 
-    @app.get(ITEM, operation_id="builtinApps.getRecord", tags=["apps"], openapi_extra=SECURITY, response_model=BuiltinRecord, responses=errors)
+    @app.get(ITEM, operation_id="builtinapps.get_record", tags=["apps"], openapi_extra=SECURITY, response_model=BuiltinRecord, responses=errors)
     def get_record(app_id: str, record_id: UUID, request: Request, p: Principal = principal):
         return svc.records.current(svc.entry(app_id, request, p), record_id, p)
 
-    @app.put(ITEM, operation_id="builtinApps.updateRecord", tags=["apps"], openapi_extra=WRITE_SECURITY, response_model=BuiltinRecord, responses=errors)
+    @app.put(ITEM, operation_id="builtinapps.update_record", tags=["apps"], openapi_extra=WRITE_SECURITY, response_model=BuiltinRecord, responses=errors)
     def update_record(app_id: str, record_id: UUID, request: Request, body: RecordUpdate, p: Principal = principal):
         return svc.records.change(svc.entry(app_id, request, p), p,
                                   UpdateRecordRequest(change="update", record_id=record_id, record=body))[0]
 
-    @app.delete(ITEM, operation_id="builtinApps.deleteRecord", tags=["apps"], openapi_extra=WRITE_SECURITY, status_code=204, responses=errors)
+    @app.delete(ITEM, operation_id="builtinapps.delete_record", tags=["apps"], openapi_extra=WRITE_SECURITY, status_code=204, responses=errors)
     def delete_record(app_id: str, record_id: UUID, request: Request, version: Annotated[int, Query(ge=1)],
                       p: Principal = principal):
         svc.records.change(svc.entry(app_id, request, p), p,
                            DeleteRecordRequest(change="delete", record_id=record_id, version=version))
 
-    @app.get(ITEM + "/history", operation_id="builtinApps.recordHistory", tags=["apps"], openapi_extra=SECURITY,
+    @app.get(ITEM + "/history", operation_id="builtinapps.record_history", tags=["apps"], openapi_extra=SECURITY,
              response_model=list[BuiltinRecord], responses=paging)
     def history(app_id: str, record_id: UUID, request: Request, response: Response, p: Principal = principal,
                 limit: int = Query(50, ge=1, le=100), cursor: int = Query(0, ge=0)):
         rows = svc.records.history(svc.entry(app_id, request, p), record_id, p)
         return page(request, response, (r for r in rows if r.version > cursor), limit, lambda r: r.version)
 
-    @app.post(REQUEST, operation_id="builtinApps.requestRecordChange", tags=["apps"],
+    @app.post(REQUEST, operation_id="builtinapps.request_record_change", tags=["apps"],
               openapi_extra={"security": [{"bearer": ["actions:request"]}, {"bearer": [REQUEST_SCOPE]}]}, response_model=Action,
               status_code=201, responses={200: {"model": Action}, **errors})
     def request_change(app_id: str, request: Request, response: Response, body: RecordChange,
@@ -230,7 +230,7 @@ def register(app: FastAPI, gw: Gateway) -> None:
             response.status_code = status.HTTP_200_OK
         return row
 
-    @app.get(PROPOSAL, operation_id="builtinApps.getRecordRequest", tags=["apps"],
+    @app.get(PROPOSAL, operation_id="builtinapps.get_record_request", tags=["apps"],
              openapi_extra={"security": [{"bearer": ["actions:approve"]}]},
              response_model=RecordChange, responses=errors)
     def get_record_request(app_id: str, action_id: str, request: Request, p: Principal = principal):

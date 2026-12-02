@@ -4,11 +4,11 @@ import { useGateway, viaSdk } from '../lib/gateway';
 import { usePoll } from '../lib/hooks';
 import { useSignedIn } from '../session';
 
-export type BuiltinApp = operations['builtinApps.list']['responses'][200]['content']['application/json'][number];
+export type BuiltinApp = operations['builtinapps.list']['responses'][200]['content']['application/json'][number];
 export type BuiltinRecord = components['schemas']['BuiltinRecord'];
 export type RecordInput = components['schemas']['RecordInput'];
 type RecordUpdate = components['schemas']['RecordUpdate'];
-type RecordRequest = operations['builtinApps.requestRecordChange']['requestBody']['content']['application/json'];
+type RecordRequest = operations['builtinapps.request_record_change']['requestBody']['content']['application/json'];
 type Action = components['schemas']['Action'];
 
 export function useBuiltinClient() {
