@@ -35,6 +35,8 @@ import { allowNavigationLink, isRequestId } from './src/lock/actions';
 import { LockProvider } from './src/lock/LockProvider';
 import { NotificationActions } from './src/lock/NotificationActions';
 import { ActivityScreen } from './src/screens/ActivityScreen';
+import { BriefScreen } from './src/screens/BriefScreen';
+import { useBriefNotifications } from './src/brief/schedule';
 import { AppDetailScreen } from './src/screens/AppDetailScreen';
 import { AgentsScreen } from './src/screens/AgentsScreen';
 import { PeopleScreen } from './src/screens/PeopleScreen';
@@ -87,6 +89,7 @@ const linking: LinkingOptions<RootParams> = {
     screens: {
       Tabs: { screens: { Home: { path: 'home', alias: ['spaces'], parse: { space: String } }, Map: 'map', Ask: 'ask', Approvals: 'approvals', Apps: 'apps', Me: { path: 'me', alias: ['more'] } } },
       Activity: 'activity',
+      Brief: 'brief',
       AppDetail: 'apps/:id',
       BuiltinApp: 'builtins/:id/:recordId?',
       Tips: 'tips/:id?',
@@ -129,6 +132,7 @@ function Tabs() {
   const t = useTheme();
   const { pendingCount, actions } = useHubData();
   const moreBadge = useMoreBadge();
+  useBriefNotifications();
   useEffect(() => {
     void setBadge(pendingCount);
     // The Needs you widget shows this same count, but never a zero the app has not read yet.
@@ -240,6 +244,7 @@ function SignedIn() {
           <Stack.Navigator screenOptions={{ headerBackTitle: 'Back', headerStyle: { backgroundColor: t.card }, headerTintColor: t.text }}>
             <Stack.Screen name="Tabs" component={Tabs} options={{ headerShown: false }} />
             <Stack.Screen name="Activity" component={ActivityScreen} />
+            <Stack.Screen name="Brief" component={BriefScreen} options={{ title: 'Your brief' }} />
             <Stack.Screen name="BuiltinApp" component={BuiltinAppScreen} options={{ title: 'Built-in app' }} />
             <Stack.Screen name="AppDetail" component={AppDetailScreen} options={{ title: 'App' }} />
             <Stack.Screen name="Tips" component={TipsScreen} />

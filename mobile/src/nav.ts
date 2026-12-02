@@ -18,6 +18,8 @@ export type TabParams = {
 export type RootParams = {
   Tabs: NavigatorScreenParams<TabParams> | undefined;
   Activity: undefined;
+  /** The rule-made brief and the moments rail (X2, X3a); the brief notification opens it. */
+  Brief: undefined;
   AppDetail: { id: string };
   BuiltinApp: { id: string; recordId?: string };
   Tips: { id?: string } | undefined;
