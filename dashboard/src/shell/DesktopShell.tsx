@@ -38,7 +38,6 @@ import './desktop.css';
 import './spacesDock.css';
 import './space-panel-style.css';
 import { trackBarHeight } from './trackBarHeight';
-import { useSpacesPreview } from './spacesPreview';
 import { SpacesController, useSpacesController } from './spaces/SpacesController';
 import { addPanel, editSpace } from './spaces/model';
 import { ModeChip, ModeEffects } from './modes/ModeControls';
@@ -233,7 +232,6 @@ function DesktopShellContent(props: DesktopShellProps) {
   const rootRef = useRef<HTMLDivElement>(null);
   const barRef = useRef<HTMLDivElement>(null);
   const [launchpad, setLaunchpad] = useState(false);
-  const { enabled: spacesPreview } = useSpacesPreview();
   const dockPreference = useOptionalCustomize()?.prefs.dockOrder;
   const { dock, more } = useMemo(() => dockSplit(nav, spacesPreview ? SPACES_DOCK_ORDER : orderDock(dockOrder(), dockPreference)), [nav, dockPreference, spacesPreview]);
   const openExtras = onWorkspace(wm.windows, wm.workspace).filter(w => !dock.some(item => item.id === w.id)).map(w => {

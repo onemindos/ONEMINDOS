@@ -22,7 +22,6 @@ export { AppIcon, TILE_HUES, TILE_TEXT, monogram as appMonogram, tileHue as appT
 export type { AppIconProps } from './components/AppIcon';
 export { LegacyMark } from './components/LegacyMark';
 export { BrandMark, BRAND } from './components/BrandMark';
-export { LegacyMark } from './components/LegacyMark';
 export type { BrandMarkProps } from './components/BrandMark';
 export { Button } from './components/Button';
 export type { ButtonProps, ButtonVariant } from './components/Button';

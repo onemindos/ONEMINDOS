@@ -102,11 +102,6 @@ function ShellContent({ children }: { children: ReactNode }) {
   const [recent, setRecent] = useState(() => recentStore.load());
 
   const [layout, setLayout] = useLayoutMode(person);
-  const { enabled: previewEnabled } = useSpacesPreview();
-  const spacesPreview = previewEnabled && layout === 'desktop';
-  useEffect(() => {
-    if (!spacesPreview && routeFor(location.pathname)?.screen.previewOnly) navigate('/', { replace: true });
-  }, [location.pathname, navigate, spacesPreview]);
   // The run bar (final design 09) is the person's Appearance choice, off by default.
   const runBar = useOptionalCustomize()?.prefs.commandBar === true;
 
