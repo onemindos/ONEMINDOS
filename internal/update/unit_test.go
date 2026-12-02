@@ -148,6 +148,12 @@ func TestSelectRules(t *testing.T) {
 	if got == nil || got.Meta.Version != "0.1.3" {
 		t.Fatalf("got %+v; skips %+v", got, skips)
 	}
+	if target, _ := selectTarget(c, idx, box, bad, "0.1.2"); target == nil || target.Meta.Version != "0.1.2" {
+		t.Fatalf("an approval for 0.1.2 chose another target: %+v", target)
+	}
+	if target, _ := selectTarget(c, idx, box, bad, "0.1.5"); target != nil {
+		t.Fatalf("a signed offer bypassed the bad-release safety check: %+v", target)
+	}
 	why := map[string]string{}
 	for _, s := range skips {
 		why[s.Path] = s.Why

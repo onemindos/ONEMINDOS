@@ -499,7 +499,7 @@ func TestUpgradeLocalRepairsAPreG1Join(t *testing.T) {
 	}
 	env, _ := os.ReadFile(filepath.Join(root, OnemindEnv))
 	for _, want := range []string{"ONEMIND_NATS_URL=" + LocalNATSURL, "ONEMIND_NODE_ID=n1",
-		"ONEMIND_NATS_NKEY_SEED=" + filepath.Join(LocalKeysDir, "onemindd.nk"), "ONEMIND_NATS_INBOX_PREFIX=_INBOX_onemindd"} {
+		"ONEMIND_NATS_NKEY_SEED=" + filepath.Join(LocalKeysDir, "onemindd.nk"), "ONEMIND_NATS_INBOX_PREFIX=_INBOX_onemindd", "ONEMIND_AGENT_DURABLE=1"} {
 		if !strings.Contains(string(env), want) {
 			t.Fatalf("onemindd.env lacks %q:\n%s", want, env)
 		}

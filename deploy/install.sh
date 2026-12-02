@@ -31,6 +31,7 @@ SRC=$(cd "$SCRIPT_DIR/.." && pwd)
 PREFIX=/opt/onemind
 ETC=/etc/onemind
 STATE=/var/lib/onemind
+NATS_STATE=/var/lib/onemind-nats
 CACHE=/var/cache/onemind
 TOOLS=$PREFIX/toolchain
 BIN=/usr/local/bin
@@ -652,7 +653,7 @@ nats_install() {
   if [ "$DRY_RUN" = 1 ]; then
     plan "service nkeys for the gateway, onemindd and the read-only observer in $STATE/nats/keys (seed 0600 per service, public keys 0644)"
     plan "hub accounts file $STATE/nats/accounts.conf (python -m onemind_core.natsconf), linked beside nats.conf"
-    plan "write $ETC/nats.conf: listen 127.0.0.1:4222, leafnodes on <mesh address>:7422 with TLS (box CA, verify)"
+    plan "write $ETC/nats.conf: capped file-only JetStream on $NATS_STATE, listen 127.0.0.1:4222, leafnodes on <mesh address>:7422 with TLS (box CA, verify)"
     plan "install $SCRIPT_DIR/systemd/onemind-nats.service, a mesh drop-in, onemind-nats-accounts.path and -reload.service; enable and restart"
     return 0
   fi
@@ -670,7 +671,13 @@ nats_install() {
   # #620: the gateway's read-only observer of the server's own connect and auth-error events (account SYS).
   "$PREFIX/venv/bin/python" -m onemind_core.natsconf service-key "$STATE/nats/keys" observer >/dev/null
   chown onemind:onemind "$STATE/nats/keys/observer.nk"
-  runuser -u onemind -- "$PREFIX/venv/bin/python" -m onemind_core.natsconf "$STATE/nats/accounts.conf" "$STATE/nats/keys"
+  # StateDirectory creates the store on the host's disk. Size the same file-only cap as the image,
+  # even before the dynamic service user has started and its state directory exists.
+  local nats_disk=$NATS_STATE
+  [ -d "$nats_disk" ] || nats_disk=$(dirname "$nats_disk")
+  NATS_JS_CAP=$("$PREFIX/venv/bin/python" -c 'import sys; from onemind_core.jetstream import cap_for_path; print(cap_for_path(sys.argv[1]))' "$nats_disk")
+  runuser -u onemind -- env ONEMIND_FABRIC_JETSTREAM_MAX_BYTES="$NATS_JS_CAP" \
+    "$PREFIX/venv/bin/python" -m onemind_core.natsconf "$STATE/nats/accounts.conf" "$STATE/nats/keys"
   ln -sfn "$STATE/nats/accounts.conf" "$ETC/nats-accounts.conf"
   cat > "$ETC/nats.conf" <<EOF
 # OneMind hub NATS (deploy/install.sh; NETWORKING.md §7). Do not edit: rewritten on install.
@@ -682,6 +689,11 @@ max_payload: 1MB
 ping_interval: "20s"
 ping_max: 2
 write_deadline: "10s"
+jetstream {
+  store_dir: "$NATS_STATE/jetstream"
+  max_file_store: $NATS_JS_CAP
+  max_memory_store: 0
+}
 leafnodes {
   listen: "$HUB_MESH_IP:7422"
   tls {
@@ -1387,6 +1399,8 @@ ONEMIND_FABRIC_HUB_URL=https://$BOX.local
 ONEMIND_FABRIC_NATS_ACCOUNTS_FILE=$STATE/nats/accounts.conf
 ONEMIND_FABRIC_NATS_SERVICE_KEYS=$STATE/nats/keys
 ONEMIND_FABRIC_NATS_NKEY_SEED=$STATE/nats/keys/gateway.nk
+ONEMIND_FABRIC_JETSTREAM_MAX_BYTES=${NATS_JS_CAP:-<the disk cap in bytes>}
+ONEMIND_FABRIC_JETSTREAM_PATH=$NATS_STATE
 ONEMIND_FABRIC_K3S=1
 ONEMIND_FABRIC_K3S_CA_HASH=${K3S_CA_HASH:-<K10 + sha256 of the k3s CA>}
 EOF

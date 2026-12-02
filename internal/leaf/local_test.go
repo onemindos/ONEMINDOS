@@ -35,7 +35,7 @@ func TestMachineProgramsRenderExactPermissions(t *testing.T) {
 	}
 	want := `authorization {
   users: [
-    {nkey: "` + goldenPubOnemindd + `", permissions: {publish: {allow: ["onemind.node.3f9c2a1b7d4e.status", "onemind.node.3f9c2a1b7d4e.event.>", "onemind.node.3f9c2a1b7d4e.jobresult.>", "outbox.>", "$JS.API.STREAM.CREATE.OUTBOX", "$JS.API.STREAM.UPDATE.OUTBOX", "$JS.API.STREAM.INFO.OUTBOX"]}, subscribe: {allow: ["_INBOX_onemindd.>", "onemind.node.3f9c2a1b7d4e.status"]}}}  # onemindd
+    {nkey: "` + goldenPubOnemindd + `", permissions: {publish: {allow: ["onemind.node.3f9c2a1b7d4e.status", "onemind.node.3f9c2a1b7d4e.event.>", "onemind.node.3f9c2a1b7d4e.jobresult.>", "outbox.>", "$JS.API.STREAM.CREATE.OUTBOX", "$JS.API.STREAM.UPDATE.OUTBOX", "$JS.API.STREAM.INFO.OUTBOX"]}, subscribe: {allow: ["_INBOX_onemindd.>", "onemind.node.3f9c2a1b7d4e.status", "onemind.node.3f9c2a1b7d4e.job.update.apply"]}}}  # onemindd
     {nkey: "` + goldenPubCLI + `", permissions: {publish: {allow: ["outbox.>", "$JS.API.STREAM.CREATE.OUTBOX", "$JS.API.STREAM.UPDATE.OUTBOX", "$JS.API.STREAM.INFO.OUTBOX"]}, subscribe: {allow: ["_INBOX_cli.>"]}}}  # cli
   ]
 }
@@ -229,6 +229,25 @@ func TestLocalLeafRefusesAnonymousAndKeepsEachProgramToItsSubjects(t *testing.T)
 		}
 	}
 
+	// The hub's offer reaches only the enrolled updater's node subject.
+	const updateSubject = "onemind.node.aaa111.job.update.apply"
+	update, err := od.SubscribeSync(updateSubject)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer update.Unsubscribe()
+	for deadline := time.Now().Add(5 * time.Second); ; {
+		if err := gw.Publish(updateSubject, []byte("offer")); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := update.NextMsg(100 * time.Millisecond); err == nil && string(got.Data) == "offer" {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("hub offer never reached the local updater's subscription")
+		}
+	}
+
 	// 3. The outbox works for onemindd and for the CLI with only their lists.
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
@@ -290,6 +309,18 @@ func TestLocalLeafRefusesAnonymousAndKeepsEachProgramToItsSubjects(t *testing.T)
 			return err
 		}
 		return od.Flush()
+	})
+	expectViolation("onemindd reading another node's job", odErr, func() error {
+		if _, err := od.SubscribeSync("onemind.node.bbb222.job.update.apply"); err != nil {
+			return err
+		}
+		return od.Flush()
+	})
+	expectViolation("cli reading a signed update job", cliErr, func() error {
+		if _, err := cli.SubscribeSync(updateSubject); err != nil {
+			return err
+		}
+		return cli.Flush()
 	})
 	expectViolation("onemindd deleting the outbox", odErr, func() error {
 		// A refused request gets no reply, so wait only briefly for one.

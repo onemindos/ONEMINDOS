@@ -174,7 +174,16 @@ func (v *JobVerifier) remember(j Job, now time.Time) error {
 	if err != nil {
 		return err
 	}
-	return writeFileAtomic(v.DonePath, b, 0o600)
+	if err := writeFileAtomic(v.DonePath, b, 0o600); err != nil {
+		return err
+	}
+	// A job that can actuate may proceed only after the rename is durable.
+	dir, err := os.Open(filepath.Dir(v.DonePath))
+	if err != nil {
+		return err
+	}
+	defer dir.Close()
+	return dir.Sync()
 }
 
 // LoadJobPublicKey reads an Ed25519 public key from a PEM file.
@@ -186,9 +195,14 @@ func LoadJobPublicKey(path string) (ed25519.PublicKey, error) {
 	if err != nil {
 		return nil, err
 	}
+	return ParseJobPublicKey(b)
+}
+
+// ParseJobPublicKey validates the job key delivered in authenticated enrollment.
+func ParseJobPublicKey(b []byte) (ed25519.PublicKey, error) {
 	blk, _ := pem.Decode(b)
 	if blk == nil || blk.Type != "PUBLIC KEY" {
-		return nil, fmt.Errorf("%s: not a PEM public key", path)
+		return nil, errors.New("not a PEM public key")
 	}
 	k, err := x509.ParsePKIXPublicKey(blk.Bytes)
 	if err != nil {
@@ -196,7 +210,7 @@ func LoadJobPublicKey(path string) (ed25519.PublicKey, error) {
 	}
 	pub, ok := k.(ed25519.PublicKey)
 	if !ok {
-		return nil, fmt.Errorf("%s: not an Ed25519 key", path)
+		return nil, errors.New("not an Ed25519 key")
 	}
 	return pub, nil
 }

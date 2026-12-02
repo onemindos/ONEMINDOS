@@ -265,6 +265,10 @@ def test_join_end_to_end(nc, hs, kube, clock, net_settings):
     assert c["k3s"]["server_url"] == "https://100.64.0.1:6443"
     assert c["k3s"]["token"].startswith("K10" + "ab" * 32 + "::")
     assert len(kube.created) == 1 and "bootstrap.kubernetes.io/token" in kube.created[0]
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+    from cryptography.hazmat.primitives.serialization import load_pem_public_key
+
+    assert isinstance(load_pem_public_key(c["job_pubkey"].encode()), Ed25519PublicKey)
     # ... and never again, never in the audit log
     again = node.poll(nc, rid, code).json()
     assert again["state"] == "delivered" and "credentials" not in again

@@ -78,11 +78,11 @@ def public_pem(key: Ed25519PrivateKey) -> bytes:
 
 def sign_job(
     key: Ed25519PrivateKey, kind: str, params: dict, now: datetime, *, action_id: str | None = None,
-    ttl: timedelta = JOB_TTL,
+    ttl: timedelta = JOB_TTL, job_id: str | None = None,
 ) -> dict:
     env = {
         "schema": JOB_SCHEMA,
-        "job_id": "job_" + secrets.token_hex(13),
+        "job_id": job_id or "job_" + secrets.token_hex(13),
         "action_id": action_id,
         "kind": kind,
         "params": params,

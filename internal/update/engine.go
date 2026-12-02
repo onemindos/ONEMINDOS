@@ -120,6 +120,18 @@ type Result struct {
 
 // Run performs one update cycle. noReboot applies to ModeApply only.
 func (e *Engine) Run(ctx context.Context, mode Mode, noReboot bool) (*Result, error) {
+	return e.run(ctx, mode, noReboot, "")
+}
+
+// RunTarget explicitly applies only the exact version named in an approved job.
+func (e *Engine) RunTarget(ctx context.Context, version string) (*Result, error) {
+	if !jobVersionRE.MatchString(version) {
+		return nil, errors.New("invalid approved update version")
+	}
+	return e.run(ctx, ModeApply, false, version)
+}
+
+func (e *Engine) run(ctx context.Context, mode Mode, noReboot bool, version string) (*Result, error) {
 	unlock, err := lock(e.Cfg.StateDir)
 	if err != nil {
 		return nil, err
@@ -151,6 +163,17 @@ func (e *Engine) Run(ctx context.Context, mode Mode, noReboot bool) (*Result, er
 		return res, e.fail(st, "", "bad-releases: "+err.Error())
 	}
 	e.reconcile(st, box, bad, prev)
+	if version != "" {
+		if box.MarkerPresent && box.MarkerVersion != version {
+			return res, errors.Join(errors.New("another OS update is waiting for its boot verdict"), st.Save(e.Cfg))
+		}
+		if box.Version == version && !box.MarkerPresent {
+			return res, st.Save(e.Cfg)
+		}
+		if box.TrialPending() {
+			return res, errors.Join(errors.New("the health gate is still deciding the approved update"), st.Save(e.Cfg))
+		}
+	}
 
 	// Installed but not yet rebooted: finish that before anything else.
 	if st.State == heartbeat.UpdatePendingReboot && mode != ModeCheck {
@@ -175,8 +198,11 @@ func (e *Engine) Run(ctx context.Context, mode Mode, noReboot bool) (*Result, er
 		}
 		return res, errors.Join(err, st.Save(e.Cfg))
 	}
-	cand, skips := Select(e.Cfg, idx, box, bad)
+	cand, skips := selectTarget(e.Cfg, idx, box, bad, version)
 	res.Candidate, res.Skips = cand, skips
+	if version != "" && cand == nil {
+		return res, e.fail(st, box.Version, "approved OS version "+version+" is unavailable or ineligible")
+	}
 	for _, s := range skips {
 		e.Log.Debug("target skipped", "path", s.Path, "why", s.Why)
 	}

@@ -195,6 +195,26 @@ func wantCalls(t *testing.T, c *calls, want ...string) {
 
 // --- tests ---------------------------------------------------------------
 
+func TestApplyApprovedTargetThroughSignedChannel(t *testing.T) {
+	f := newFixture(t, "stable", "window = any\n")
+	f.add("vm", "0.1.1", true)
+	f.add("vm", "0.1.2", true)
+	f.publish(0)
+
+	if _, err := f.eng.RunTarget(context.Background(), "0.1.3"); err == nil {
+		t.Fatal("accepted a version absent from the signed channel")
+	}
+	wantCalls(t, f.calls)
+	if _, err := f.eng.RunTarget(context.Background(), "0.1.1"); err != nil {
+		t.Fatal(err)
+	}
+	wantCalls(t, f.calls, "snapshot 0.1.0->0.1.1", "install onemind-vm-0.1.1.raucb", "reboot")
+	if _, err := f.eng.RunTarget(context.Background(), "0.1.2"); err == nil {
+		t.Fatal("another approved job can supersede a pending reboot")
+	}
+	wantCalls(t, f.calls, "snapshot 0.1.0->0.1.1", "install onemind-vm-0.1.1.raucb", "reboot")
+}
+
 func TestVerifyOKSnapshotInstallReboot(t *testing.T) {
 	f := newFixture(t, "security", "window = any\n")
 	f.add("vm", "0.1.1", true)
