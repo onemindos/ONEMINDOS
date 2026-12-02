@@ -15,6 +15,7 @@ mod inbox;
 mod join;
 mod joinlink;
 mod manage;
+mod path;
 mod store;
 mod updates;
 
@@ -55,6 +56,8 @@ struct App {
     /// One refresh at a time per box, so a slow poll cannot overwrite the newer status an event
     /// just fetched (and so banner bookkeeping always sees statuses in order).
     refreshing: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
+    /// The path each box is reached over right now (path.rs). Absent: not decided yet (home).
+    route: Mutex<HashMap<String, path::Route>>,
 }
 
 #[derive(Serialize)]
@@ -64,12 +67,14 @@ struct BoxView {
     has_token: bool,
     /// True while the box's event stream is open (updates arrive within seconds).
     live: bool,
+    /// The path in use: `lan` or `mesh` (path.rs).
+    route: path::Route,
     status: Option<api::Status>,
 }
 
 /// A saved box and its keychain token, or the error code the UI explains.
 fn box_and_token(app: &App, id: &str) -> Result<(store::SavedBox, String), String> {
-    let b = app.store.get(id).ok_or("unknown_box")?;
+    let b = current(app, &app.store.get(id).ok_or("unknown_box")?);
     let t = store::token(&b.id).ok_or("token_missing")?;
     Ok((b, t))
 }
@@ -85,6 +90,29 @@ fn http_for(app: &App, b: &store::SavedBox, stream: bool) -> Result<reqwest::Cli
     }
 }
 
+/// The box over the path in use now (the last one `routed` chose; home before the first choice).
+fn current(app: &App, b: &store::SavedBox) -> store::SavedBox {
+    let r = app.route.lock().unwrap().get(&b.id).copied().unwrap_or(path::Route::Lan);
+    path::with_route(b, r)
+}
+
+/// Choose the path for a box with a mesh address: probe the paths its preference allows over the
+/// pinned client and keep the answer. With no mesh address nothing is probed. When no allowed path
+/// answers, the last path stays (the status then reports the box as not reachable).
+async fn routed(app: &App, b: &store::SavedBox) -> store::SavedBox {
+    let Some(mesh) = b.mesh_url.as_deref() else { return b.clone() };
+    let Ok(http) = http_for(app, b, false) else { return current(app, b) };
+    let lan_up = b.path_pref != path::MESH_PREF && discovery::probe(&http, &b.url).await;
+    let mesh_up = b.path_pref != path::LAN_PREF && !(b.path_pref == path::AUTO && lan_up) && discovery::probe(&http, mesh).await;
+    match path::pick(&b.path_pref, true, lan_up, mesh_up) {
+        Some(r) => {
+            app.route.lock().unwrap().insert(b.id.clone(), r);
+            path::with_route(b, r)
+        }
+        None => current(app, b),
+    }
+}
+
 fn me_of(app: &App, id: &str) -> Option<approvals::Me> {
     app.last.lock().unwrap().get(id).and_then(|s| s.me.clone())
 }
@@ -95,12 +123,14 @@ fn me_of(app: &App, id: &str) -> Option<approvals::Me> {
 fn list_boxes(app: State<'_, App>) -> Vec<BoxView> {
     let last = app.last.lock().unwrap();
     let live = app.live.lock().unwrap();
+    let route = app.route.lock().unwrap();
     app.store
         .list()
         .into_iter()
         .map(|b| BoxView {
             has_token: store::token(&b.id).is_some(),
             live: live.contains(&b.id),
+            route: route.get(&b.id).copied().unwrap_or(path::Route::Lan),
             status: last.get(&b.id).cloned(),
             saved: b,
         })
@@ -147,7 +177,7 @@ async fn pair(app_handle: AppHandle, app: State<'_, App>, url: String, token: St
         .unwrap_or_else(|| base.clone());
     let name = inst.get("name").and_then(|v| v.as_str()).unwrap_or("OneMind").to_string();
     store::save_token(&id, &token)?;
-    let saved = store::SavedBox { id, name, url: base, insecure, ca_der: None };
+    let saved = store::SavedBox { id, name, url: base, insecure, ca_der: None, mesh_url: None, path_pref: path::default_pref() };
     app.store.upsert(saved.clone())?;
     refresh_one(&app_handle, &saved).await;
     ensure_followers(&app_handle);
@@ -160,6 +190,9 @@ async fn pair(app_handle: AppHandle, app: State<'_, App>, url: String, token: St
 async fn join_box(app_handle: AppHandle, app: State<'_, App>, input: join::JoinInput, sign_in: join::SignIn) -> Result<store::SavedBox, String> {
     let target = join::target(&input)?;
     let (base, der) = join::pin(&join::probe_client(), &target).await?;
+    // The address that answered may be the mesh one; the saved home address stays the link's hub.
+    let mesh_url = path::mesh_from_link(&input.link);
+    let home = path::home_for(&base, mesh_url.as_deref(), &target.bases[0]);
     let pinned = join::pinned_client(&der, false)?;
     let tokens = join::sign_in(&pinned, &base, &sign_in).await?;
     let inst = api::get(&pinned, &base, Some(&tokens.access_token), "/v1/instance")
@@ -176,11 +209,27 @@ async fn join_box(app_handle: AppHandle, app: State<'_, App>, input: join::JoinI
     store::save_token(&id, &tokens.access_token)?;
     store::save_refresh(&id, &tokens.refresh_token)?;
     let ca_der = Some(der.iter().map(|x| format!("{x:02x}")).collect());
-    let saved = store::SavedBox { id, name, url: base, insecure: false, ca_der };
+    let saved = store::SavedBox { id, name, url: home, insecure: false, ca_der, mesh_url, path_pref: path::default_pref() };
     app.store.upsert(saved.clone())?;
     refresh_one(&app_handle, &saved).await;
     ensure_followers(&app_handle);
     Ok(saved)
+}
+
+/// Choose how this box is reached: `auto`, `lan` (home network) or `mesh` (away). Applies at once.
+#[tauri::command]
+async fn set_path(app_handle: AppHandle, app: State<'_, App>, id: String, pref: String) -> Result<(), String> {
+    if !path::pref_valid(&pref) {
+        return Err("invalid_path".into());
+    }
+    let mut b = app.store.get(&id).ok_or("unknown_box")?;
+    if pref == path::MESH_PREF && b.mesh_url.is_none() {
+        return Err("no_mesh_address".into());
+    }
+    b.path_pref = pref;
+    app.store.upsert(b.clone())?;
+    refresh_one(&app_handle, &b).await;
+    Ok(())
 }
 
 #[tauri::command]
@@ -190,6 +239,7 @@ fn remove_box(app_handle: AppHandle, app: State<'_, App>, id: String) -> Result<
     app.last.lock().unwrap().remove(&id);
     app.inbox_primed.lock().unwrap().remove(&id);
     app.refreshing.lock().unwrap().remove(&id);
+    app.route.lock().unwrap().remove(&id);
     ensure_followers(&app_handle);
     update_tray(&app_handle);
     Ok(())
@@ -205,14 +255,14 @@ async fn refresh(app_handle: AppHandle, app: State<'_, App>) -> Result<(), Strin
 
 #[tauri::command]
 fn open_dashboard(app_handle: AppHandle, app: State<'_, App>, id: String) -> Result<(), String> {
-    let b = app.store.get(&id).ok_or("unknown_box")?;
+    let b = current(&app, &app.store.get(&id).ok_or("unknown_box")?);
     app_handle.opener().open_url(&b.url, None::<&str>).map_err(|_| "open_failed".to_string())
 }
 
 /// Opens a link that came from the box (an inbox item), only if it stays on the box's origin.
 #[tauri::command]
 fn open_link(app_handle: AppHandle, app: State<'_, App>, id: String, link: String) -> Result<(), String> {
-    let b = app.store.get(&id).ok_or("unknown_box")?;
+    let b = current(&app, &app.store.get(&id).ok_or("unknown_box")?);
     let url = address::box_link(&b.url, &link).ok_or("link_refused")?;
     app_handle.opener().open_url(url, None::<&str>).map_err(|_| "open_failed".to_string())
 }
@@ -288,7 +338,7 @@ async fn inbox_read(app_handle: AppHandle, app: State<'_, App>, id: String, item
 /// file manager opens davs://, Windows opens the SMB share. The person signs in with an app password.
 #[tauri::command]
 fn open_files(app_handle: AppHandle, app: State<'_, App>, id: String) -> Result<(), String> {
-    let b = app.store.get(&id).ok_or("unknown_box")?;
+    let b = current(&app, &app.store.get(&id).ok_or("unknown_box")?);
     match files::target(std::env::consts::OS, &b.url).ok_or("invalid_address")? {
         files::Target::Mount(url) => {
             let script = files::mount_script(&url).ok_or("invalid_address")?;
@@ -398,6 +448,8 @@ async fn refresh_one(app_handle: &AppHandle, b: &store::SavedBox) {
     let app = app_handle.state::<App>();
     let gate = app.refreshing.lock().unwrap().entry(b.id.clone()).or_default().clone();
     let _turn = gate.lock().await;
+    let routed_box = routed(&app, b).await;
+    let b = &routed_box;
     let st = match http_for(&app, b, false) {
         Err(e) => api::Status { error: Some(e), ..api::Status::unasked(&b.id) },
         Ok(http) => match store::token(&b.id) {
@@ -515,7 +567,8 @@ async fn follow(app_handle: AppHandle, box_id: String) {
     let mut last_id: Option<String> = None;
     let mut backoff = events::MIN_WAIT;
     loop {
-        let Some(b) = app_handle.state::<App>().store.get(&box_id) else { return };
+        let Some(saved) = app_handle.state::<App>().store.get(&box_id) else { return };
+        let b = current(&app_handle.state::<App>(), &saved);
         let client = http_for(&app_handle.state::<App>(), &b, true);
         let status = match (store::token(&b.id), client) {
             (_, Err(_)) => None,
@@ -652,6 +705,7 @@ pub fn run() {
                 live: Mutex::new(HashSet::new()),
                 followers: Mutex::new(HashMap::new()),
                 refreshing: Mutex::new(HashMap::new()),
+                route: Mutex::new(HashMap::new()),
             });
 
             let needs = MenuItem::with_id(app, "needs", "Nothing needs you", true, None::<&str>)?;
@@ -729,6 +783,7 @@ pub fn run() {
             pair,
             join_box,
             remove_box,
+            set_path,
             refresh,
             open_dashboard,
             open_link,
