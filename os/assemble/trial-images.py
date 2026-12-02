@@ -20,9 +20,11 @@ import os
 import plistlib
 import re
 import shutil
+import struct
 import subprocess
 import sys
 import tarfile
+import tempfile
 import uuid
 import zipfile
 
@@ -200,7 +202,71 @@ def build_utm(out_dir, name, qcow2):
     return zpath
 
 
-def build(board, src, out, run=default_run, run_json=None):
+ESP_TYPE_GUID = uuid.UUID("C12A7328-F81F-11D2-BA4B-00A0C93EC93B").bytes_le
+
+
+def esp_offset(raw_path):
+    """Byte offset of the EFI System Partition in a raw disk with a GPT, else None (first entry of the ESP type)."""
+    with open(raw_path, "rb") as f:
+        f.seek(512)
+        hdr = f.read(92)
+        if len(hdr) < 92 or hdr[:8] != b"EFI PART":
+            return None
+        entries_lba, count, size = struct.unpack("<QII", hdr[72:88])
+        f.seek(entries_lba * 512)
+        for _ in range(min(count, 256)):
+            e = f.read(size)
+            if len(e) < 40:
+                break
+            if e[:16] == ESP_TYPE_GUID:
+                return struct.unpack("<Q", e[32:40])[0] * 512
+    return None
+
+
+def with_trial_line(text):
+    """onemind.conf text with exactly one `trial = yes` line (an existing trial line is replaced)."""
+    keep = [ln for ln in (text or "").splitlines() if not re.match(r"^\s*#?\s*trial\s*=", ln)]
+    return "\n".join(keep + ["trial = yes"]) + "\n"
+
+
+def default_mtype(img):
+    r = subprocess.run(["mtype", "-i", img, "::onemind.conf"], capture_output=True, text=True)
+    return r.stdout if r.returncode == 0 else ""
+
+
+def stamp_trial_conf(raw_path, run=default_run, which=shutil.which, mtype=default_mtype):
+    """Write `trial = yes` into onemind.conf on the image's ESP, so the box marks itself as a trial box at first boot
+    (onemind-firstboot reads it, L3). Needs mtools (mcopy, mtype); without them, or on a disk with no GPT ESP, it does
+    nothing and says so: the startup flag onemind.trial=1 still works (docs/learning/trial-box.md). Returns a status line."""
+    if not (which("mcopy") and which("mtype")):
+        return "not stamped: mtools (mcopy, mtype) not found; add onemind.trial=1 to the kernel command line instead"
+    off = esp_offset(raw_path)
+    if off is None:
+        return "not stamped: no GPT EFI System Partition in the source disk"
+    img = f"{raw_path}@@{off}"
+    text = with_trial_line(mtype(img))
+    with tempfile.NamedTemporaryFile("w", suffix=".conf", delete=False) as t:
+        t.write(text)
+    try:
+        run(["mcopy", "-o", "-i", img, t.name, "::onemind.conf"])
+    finally:
+        os.unlink(t.name)
+    return "stamped: trial = yes in onemind.conf on the ESP"
+
+
+def have_mtools(which=shutil.which):
+    return bool(which("mcopy") and which("mtype"))
+
+
+def sparse_copy(src, dst):
+    """Copy a raw disk keeping its holes where cp can (GNU cp on Linux CI), so a 32 GB image does not grow to 32 GB."""
+    if sys.platform.startswith("linux") and shutil.which("cp"):
+        subprocess.run(["cp", "--sparse=always", src, dst], check=True)
+    else:
+        shutil.copyfile(src, dst)
+
+
+def build(board, src, out, run=default_run, run_json=None, stamp=stamp_trial_conf, can_stamp=None):
     formats = plan(board)
     os.makedirs(out, exist_ok=True)
     src_file = find_source(src)
@@ -211,9 +277,22 @@ def build(board, src, out, run=default_run, run_json=None):
     os.makedirs(work, exist_ok=True)
     try:
         raw = to_raw(src_file, work)
+        if can_stamp is None:
+            can_stamp = have_mtools()
+        if not can_stamp:
+            trial_flag = stamp_trial_conf(raw, which=lambda _name: None)  # the "not stamped, here is why" line
+        else:
+            if raw == src_file:  # never touch the CI artifact: stamp a copy (a qcow2 is read as a plain disk first)
+                own = os.path.join(work, "disk.raw")
+                if src_file.endswith(".qcow2"):
+                    run(["qemu-img", "convert", "-f", "qcow2", "-O", "raw", src_file, own])
+                else:
+                    sparse_copy(src_file, own)
+                raw = own
+            trial_flag = stamp(raw)
         qcow2 = os.path.join(out, f"{base}.qcow2")
         if "qcow2" in formats:
-            if src_file.endswith(".qcow2"):
+            if src_file.endswith(".qcow2") and raw == src_file:  # unstamped qcow2 source: copy as is
                 shutil.copyfile(src_file, qcow2)
             else:
                 qemu_convert(raw, qcow2, "qcow2", run, ("-c",))
@@ -233,7 +312,8 @@ def build(board, src, out, run=default_run, run_json=None):
     finally:
         shutil.rmtree(work, ignore_errors=True)
     lines = write_sums(out, made)
-    return {"board": board, "source": os.path.basename(src_file), "source_verified": verified, "files": made, "sums": lines}
+    return {"board": board, "source": os.path.basename(src_file), "source_verified": verified, "files": made, "sums": lines,
+            "trial_flag": trial_flag}
 
 
 def main(argv=None):
@@ -243,6 +323,7 @@ def main(argv=None):
     ap.add_argument("--out", required=True, help="folder for the trial files")
     a = ap.parse_args(argv)
     r = build(a.board, a.src, a.out)
+    print(f"trial flag: {r['trial_flag']}")
     print(f"{r['board']}: {len(r['files'])} files from {r['source']} (source checked against SHA256SUMS: {r['source_verified']})")
     sys.stdout.writelines(r["sums"])
     return 0
