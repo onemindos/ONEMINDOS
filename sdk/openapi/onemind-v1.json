@@ -9098,6 +9098,52 @@
         "title": "FlathubApp",
         "type": "object"
       },
+      "Forecast": {
+        "properties": {
+          "days": {
+            "items": {
+              "$ref": "#/components/schemas/ForecastDay"
+            },
+            "title": "Days",
+            "type": "array"
+          },
+          "fetched_at": {
+            "format": "date-time",
+            "title": "Fetched At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "fetched_at",
+          "days"
+        ],
+        "title": "Forecast",
+        "type": "object"
+      },
+      "ForecastDay": {
+        "properties": {
+          "date": {
+            "format": "date",
+            "title": "Date",
+            "type": "string"
+          },
+          "max_c": {
+            "title": "Max C",
+            "type": "number"
+          },
+          "min_c": {
+            "title": "Min C",
+            "type": "number"
+          }
+        },
+        "required": [
+          "date",
+          "min_c",
+          "max_c"
+        ],
+        "title": "ForecastDay",
+        "type": "object"
+      },
       "GeoSite": {
         "additionalProperties": false,
         "properties": {
@@ -14882,6 +14928,25 @@
           "last_read_at"
         ],
         "title": "NotificationSummary",
+        "type": "object"
+      },
+      "Observation": {
+        "properties": {
+          "observed_at": {
+            "format": "date-time",
+            "title": "Observed At",
+            "type": "string"
+          },
+          "temp_c": {
+            "title": "Temp C",
+            "type": "number"
+          }
+        },
+        "required": [
+          "temp_c",
+          "observed_at"
+        ],
+        "title": "Observation",
         "type": "object"
       },
       "OnboardingKit": {
@@ -24985,6 +25050,46 @@
           "target_sha256"
         ],
         "title": "WakeParams",
+        "type": "object"
+      },
+      "WeatherView": {
+        "properties": {
+          "forecast": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Forecast"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "forecast_configured": {
+            "title": "Forecast Configured",
+            "type": "boolean"
+          },
+          "observation": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Observation"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "sensor_configured": {
+            "title": "Sensor Configured",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "sensor_configured",
+          "forecast_configured",
+          "observation",
+          "forecast"
+        ],
+        "title": "WeatherView",
         "type": "object"
       },
       "Widget": {
@@ -62270,6 +62375,55 @@
         "summary": "Verification Requirements",
         "tags": [
           "auth"
+        ]
+      }
+    },
+    "/v1/weather": {
+      "get": {
+        "description": "Return configured sources, one local observation and the optional cached forecast.",
+        "operationId": "weather.get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WeatherView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "assets:read"
+            ]
+          }
+        ],
+        "summary": "Get Weather",
+        "tags": [
+          "weather"
         ]
       }
     },

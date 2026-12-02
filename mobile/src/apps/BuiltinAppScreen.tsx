@@ -7,6 +7,7 @@ import type { BuiltinRecord, BuiltinRecordPage } from '../api/client';
 import { useHubData } from '../data';
 import type { RootParams } from '../nav';
 import { MarketApps } from '../screens/AppsScreen';
+import { WeatherApp } from './weather/WeatherApp';
 import { useSignedIn } from '../session';
 import { Messages } from './messages/Messages';
 import { Button, Card, H1, H2, Loading, P, Screen, s } from '../ui/bits';
@@ -72,6 +73,7 @@ export function BuiltinAppScreen() {
       {app?.state === 'existing' && id === 'find' ? <FindApp />
         : app?.state === 'existing' && id === 'calls' ? <CallsApp />
         : app?.state === 'records' ? <Records key={`${id}/${recordId ?? ''}`} appId={id} recordId={recordId} />
+        : app?.state === 'existing' && id === 'weather' ? <WeatherApp />
         : app?.state === 'existing' && id === 'market' ? <MarketApps />
         : app?.state === 'existing' && id === 'messages' ? <Messages />
         : app?.state === 'existing' ? <P>Open this app from the OneMind dashboard.</P>
