@@ -13,7 +13,7 @@ import type { Connection } from '../storage';
 import { v0Api } from '../test/fakes';
 import { AgentsScreen } from './AgentsScreen';
 import { AppDetailScreen } from './AppDetailScreen';
-import { MoreScreen } from './MoreScreen';
+import { YouScreen } from './YouScreen';
 import { PeopleScreen } from './PeopleScreen';
 
 const LIVE: Connection = { mode: 'live', hubUrl: 'https://hub.example', token: 't' };
@@ -46,17 +46,17 @@ async function mount(ui: ReactElement, ops: string[], over: Parameters<typeof v0
   return api;
 }
 
-describe('More hides People and Agents without their routes', () => {
+describe('You hides People and Agents without their routes', () => {
   it('shows neither on a hub without them', async () => {
-    await mount(<MoreScreen />, [OP.me]);
-    expect(await screen.findByTestId('more-Nodes')).toBeTruthy();
-    expect(screen.queryByTestId('more-People')).toBeNull();
-    expect(screen.queryByTestId('more-Agents')).toBeNull();
+    await mount(<YouScreen />, [OP.me]);
+    expect(await screen.findByTestId('you-Nodes')).toBeTruthy();
+    expect(screen.queryByTestId('you-People')).toBeNull();
+    expect(screen.queryByTestId('you-Agents')).toBeNull();
   });
   it('shows both when the hub serves them', async () => {
-    await mount(<MoreScreen />, OWNER_OPS);
-    expect(await screen.findByTestId('more-People')).toBeTruthy();
-    expect(screen.getByTestId('more-Agents')).toBeTruthy();
+    await mount(<YouScreen />, OWNER_OPS);
+    expect(await screen.findByTestId('you-People')).toBeTruthy();
+    expect(screen.getByTestId('you-Agents')).toBeTruthy();
   });
 });
 

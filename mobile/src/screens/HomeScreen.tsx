@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { useNavigation } from '@react-navigation/native';
-import { Image, Pressable, Text, View } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { Pressable, Text, View } from 'react-native';
 import Svg, { Polyline } from 'react-native-svg';
 import { OP, sdkOf } from '../api/client';
 import type { NodeStatus } from '../api/types';
@@ -13,7 +12,7 @@ import { requiresHold } from '../ui/HoldButton';
 import { useLoad } from '../lib/useLoad';
 import { useSignedIn } from '../session';
 import { Badge, Button, Card, Loading, P, Screen, s } from '../ui/bits';
-import { font, space, touchTarget, useIsDark, useTheme } from '../ui/theme';
+import { font, space, touchTarget, useTheme } from '../ui/theme';
 
 /** Health at a glance from `GET /v1/status`: one row per source, an unknown source is never shown as ok. */
 export function HealthCard() {
@@ -59,11 +58,6 @@ export function HealthCard() {
     </Card>
   );
 }
-
-const MARK = {
-  light: require('../../assets/brand/mark-color-256.png'),
-  dark: require('../../assets/brand/mark-on-dark-256.png'),
-};
 
 const machineStatus = {
   online: ['●', 'fresh', 'ok'],
@@ -145,7 +139,6 @@ function InstalledTile({ id, name, now }: { id: string; name: string; now: numbe
 
 export function HomeScreen() {
   const t = useTheme();
-  const dark = useIsDark();
   const nav = useNavigation();
   const now = useNow();
   const { me, features } = useSignedIn();
@@ -165,20 +158,8 @@ export function HomeScreen() {
 
   if (loading && !instance) return <Loading what="your hub" />;
   return (
-    <SafeAreaView edges={['top']} style={{ flex: 1 }}>
+    <View style={{ flex: 1 }}>
       <Screen testID="home">
-        <View style={[s.row, { alignItems: 'center' }]}>
-          <View style={[s.wrap, { flex: 1 }]}>
-            <Image source={dark ? MARK.dark : MARK.light} style={{ width: 24, height: 24 }} />
-            <P>{instance?.name ?? 'OneMind'}</P>
-          </View>
-          <Pressable accessibilityRole="button" accessibilityLabel="Me" onPress={() => nav.navigate('Tabs', { screen: 'Me' })}
-            style={{ width: touchTarget, minHeight: touchTarget, alignItems: 'center', justifyContent: 'center' }}>
-            <View style={{ backgroundColor: t.raised, borderRadius: 18, width: 34, height: 34, alignItems: 'center', justifyContent: 'center' }}>
-              <Text style={{ color: t.text, fontWeight: font.bold, fontSize: font.sm }}>{name ? Array.from(name)[0]?.toLocaleUpperCase() : '♙'}</Text>
-            </View>
-          </Pressable>
-        </View>
         <Text accessibilityRole="header" style={{ color: t.text, fontSize: 26, fontWeight: font.bold }}>{greeting}{name ? `, ${name}` : ''}.</Text>
         {actions && <P muted small>{pending.length === 1 ? '1 request needs a decision.' : `${pending.length} requests need a decision.`}</P>}
         {first && (
@@ -211,6 +192,6 @@ export function HomeScreen() {
           </Card>
         </Pressable>}
       </Screen>
-    </SafeAreaView>
+    </View>
   );
 }

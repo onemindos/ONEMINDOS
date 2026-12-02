@@ -3,7 +3,6 @@ import { useFocusEffect, useNavigation, useRoute, type RouteProp } from '@react-
 import type { SpacesDocument } from '@onemind/sdk';
 import { useCallback, useMemo, useState } from 'react';
 import { PanResponder, View } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
 import { useHubData } from '../data';
 import type { TabParams } from '../nav';
 import { HomeScreenActions } from './HomeScreenActions';
@@ -33,11 +32,11 @@ function PanelContent({ id }: { id: string }) {
     <P>{data.actions === undefined ? 'Approvals are unavailable.' : `${data.pendingCount} awaiting a decision`}</P>
     <Button label="Open Needs you" variant="secondary" onPress={() => nav.navigate('Tabs', { screen: 'Approvals' }, { pop: true })} />
   </>;
-  if (id === 'apps' || id === 'map') {
-    const tab = { apps: 'Apps', map: 'Map' }[id] as 'Apps' | 'Map';
+  if (id === 'apps' || id === 'map' || id === 'inbox') {
+    const tab = { apps: 'Apps', map: 'Map', inbox: 'Inbox' }[id] as 'Apps' | 'Map' | 'Inbox';
     return <Button label={`Open ${tab}`} variant="secondary" onPress={() => nav.navigate('Tabs', { screen: tab }, { pop: true })} />;
   }
-  const routes = { activity: 'Activity', backups: 'Backups', files: 'Files', inbox: 'Inbox', nodes: 'Nodes', updates: 'OsUpdates' } as const;
+  const routes = { activity: 'Activity', backups: 'Backups', files: 'Files', nodes: 'Nodes', updates: 'OsUpdates' } as const;
   if (Object.prototype.hasOwnProperty.call(routes, id)) {
     return <Button label={`Open ${label(id)}`} variant="secondary" onPress={() => nav.navigate(routes[id as keyof typeof routes])} />;
   }
@@ -92,7 +91,7 @@ export function SpacesScreen() {
     onPanResponderRelease: (_, gesture) => { if (Math.abs(gesture.dx) >= 44) move(gesture.dx < 0 ? 1 : -1); },
   }), [move]);
 
-  return <SafeAreaView edges={['top']} style={{ flex: 1 }}>
+  return <View style={{ flex: 1 }}>
     <View {...swipe.panHandlers} style={{ flex: 1 }}>
       <Screen testID="spaces-screen">
         {!api.spaces && <P muted>Spaces are unavailable on this box.</P>}
@@ -117,7 +116,7 @@ export function SpacesScreen() {
         </>}
       </Screen>
     </View>
-  </SafeAreaView>;
+  </View>;
 }
 
 /** The first tab: the person's Spaces, or Home on a box that has no Spaces yet. */

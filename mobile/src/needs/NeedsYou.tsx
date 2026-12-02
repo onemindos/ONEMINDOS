@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-// The "Needs you" bar and sheet (G1, D9): one slim bar above the tab bar, so what waits for a decision is one tap away
-// from every tab. The sheet lists what is waiting; each row opens the full review (the Approvals screen).
+// The "Needs you" pill and sheet (G1, G1b, D9): a slim pill under the top bar, shown only while something waits, so a
+// quiet box costs no screen height. The sheet lists what is waiting; each row opens the full review (the Approvals screen).
 import { useMemo, useState } from 'react';
 import { Modal, Pressable, ScrollView, Text, View } from 'react-native';
 import { useHubData } from '../data';
@@ -8,7 +8,7 @@ import { actionTitle, isPending, sortByRecent } from '../lib/approvals';
 import { Badge, Button, H2, P } from '../ui/bits';
 import { font, radius, space, touchTarget, useTheme } from '../ui/theme';
 
-export function NeedsYouBar({ review }: { review: (id?: string) => void }) {
+export function NeedsYouPill({ review }: { review: (id?: string) => void }) {
   const t = useTheme();
   const { pendingCount, actions } = useHubData();
   const [open, setOpen] = useState(false);
@@ -17,21 +17,23 @@ export function NeedsYouBar({ review }: { review: (id?: string) => void }) {
   const go = (id?: string) => { close(); review(id); };
   return (
     <>
-      <Pressable
-        testID="tab-needs-you"
-        accessibilityRole="button"
-        accessibilityLabel={pendingCount ? `Needs you, ${pendingCount} waiting` : 'Needs you, nothing waiting'}
-        onPress={() => setOpen(true)}
-        style={{
-          minHeight: touchTarget, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
-          paddingHorizontal: space.lg, backgroundColor: t.card, borderTopWidth: 1, borderTopColor: t.border,
-        }}
-      >
-        <Text style={{ color: t.text, fontSize: font.md, fontWeight: font.semibold }}>Needs you</Text>
-        <Text style={{ color: pendingCount ? t.action : t.muted, fontSize: font.md }}>
-          {pendingCount ? `${pendingCount} waiting` : 'Nothing waiting'}
-        </Text>
-      </Pressable>
+      {pendingCount > 0 && (
+        <Pressable
+          testID="tab-needs-you"
+          accessibilityRole="button"
+          accessibilityLabel={`${pendingCount} need you. Review`}
+          onPress={() => setOpen(true)}
+          style={{
+            minHeight: touchTarget, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
+            paddingHorizontal: space.lg, backgroundColor: t.card, borderBottomWidth: 1, borderBottomColor: t.border,
+          }}
+        >
+          <Text style={{ color: t.action, fontSize: font.md, fontWeight: font.semibold }}>
+            {`${pendingCount} ${pendingCount === 1 ? 'needs' : 'need'} you`}
+          </Text>
+          <Text style={{ color: t.muted, fontSize: font.md }}>Review ›</Text>
+        </Pressable>
+      )}
       <Modal visible={open} transparent animationType="slide" onRequestClose={close}>
         <Pressable accessibilityLabel="Close Needs you" onPress={close} style={{ flex: 1, backgroundColor: '#00000066' }} />
         <View testID="needs-you-sheet" style={{

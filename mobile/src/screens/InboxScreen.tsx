@@ -12,7 +12,7 @@ import { actionTitle } from '../lib/approvals';
 import { safeHttpUrl } from '../lib/scan';
 import { formatAgo, secondsSince } from '../lib/time';
 import { useSignedIn } from '../session';
-import { Badge, Button, Card, H1, H2, Loading, Notice, P, Screen, s, type Tone } from '../ui/bits';
+import { Badge, Button, Card, H2, Loading, Notice, P, s, type Tone } from '../ui/bits';
 import { font, space, useTheme } from '../ui/theme';
 
 const SEVERITY_TONE: Record<Severity, Tone> = { info: 'info', warning: 'warn', critical: 'bad' };
@@ -77,7 +77,8 @@ function ItemRow({ n, now, onOpen }: { n: InboxItem; now: number; onOpen: () => 
   );
 }
 
-export function InboxScreen() {
+/** Alerts and notifications: the Alerts segment of the Inbox tab. */
+export function InboxBody() {
   const t = useTheme();
   const now = useNow();
   const nav = useNavigation();
@@ -115,12 +116,11 @@ export function InboxScreen() {
     await reload();
   }
 
-  if (loading && !inbox && !alerts) return <Loading what="your inbox" />;
+  if (loading && !inbox && !alerts) return <Loading what="your alerts" />;
   const items = [...(inbox ?? [])].sort((x, y) => Date.parse(y.created_at) - Date.parse(x.created_at));
   const open_ = (alerts ?? []).filter((a) => a.state !== 'resolved');
   return (
-    <Screen testID="inbox">
-      <H1>Inbox</H1>
+    <>
       <P muted small>Tap a request to review it in Needs you.</P>
       {!hasInbox && (
         <Notice text="This hub has no inbox yet; it comes with the notifications module. Until then the phone alerts you itself while the app is open." />
@@ -152,6 +152,6 @@ export function InboxScreen() {
           {items.length === 0 ? <P muted>Nothing here yet.</P> : items.map((n) => <ItemRow key={n.id} n={n} now={hubNow} onOpen={() => void open(n)} />)}
         </>
       )}
-    </Screen>
+    </>
   );
 }

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { BottomTabBar, createBottomTabNavigator, type BottomTabBarProps } from '@react-navigation/bottom-tabs';
+import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import {
   createNavigationContainerRef,
   DarkTheme,
@@ -47,11 +47,11 @@ import { AppsScreen } from './src/screens/AppsScreen';
 import { ApprovalsScreen } from './src/screens/ApprovalsScreen';
 import { ConnectScreen } from './src/screens/ConnectScreen';
 import { AskScreen } from './src/screens/AskScreen';
-import { NeedsYouBar } from './src/needs/NeedsYou';
+import { TopBar } from './src/shell/TopBar';
 import { SpacesTab } from './src/screens/SpacesScreen';
-import { InboxScreen } from './src/screens/InboxScreen';
+import { InboxTab, useInboxBadge } from './src/screens/InboxTab';
+import { YouScreen } from './src/screens/YouScreen';
 import { MapScreen } from './src/screens/MapScreen';
-import { MoreScreen, useMoreBadge } from './src/screens/MoreScreen';
 import { NodesScreen } from './src/screens/NodesScreen';
 import { PhoneNodeScreen } from './src/screens/PhoneNodeScreen';
 import { usePhoneNodeSync } from './src/lib/usePhoneNode';
@@ -85,7 +85,8 @@ const linking: LinkingOptions<RootParams> = {
   config: {
     initialRouteName: 'Tabs',
     screens: {
-      Tabs: { screens: { Home: { path: 'home', alias: ['spaces'], parse: { space: String } }, Map: 'map', Ask: 'ask', Approvals: 'approvals', Apps: 'apps', Me: { path: 'me', alias: ['more'] } } },
+      Tabs: { screens: { Home: { path: 'home', alias: ['spaces'], parse: { space: String } }, Map: 'map', Ask: 'ask', Approvals: 'approvals', Apps: 'apps', Inbox: { path: 'inbox', parse: { segment: String, id: String } } } },
+      You: { path: 'me', alias: ['more', 'you'] },
       Activity: 'activity',
       AppDetail: 'apps/:id',
       BuiltinApp: 'builtins/:id/:recordId?',
@@ -93,7 +94,6 @@ const linking: LinkingOptions<RootParams> = {
       Settings: 'settings',
       PhotoBackup: 'photos',
       PhotoAlbums: 'photos/albums',
-      Inbox: 'inbox',
       Nodes: 'nodes',
       PhoneNode: 'phone-node',
       Backups: 'backups',
@@ -112,23 +112,10 @@ const linking: LinkingOptions<RootParams> = {
   },
 };
 
-/** The bottom bar with the Needs you bar above it, so Needs you is one tap away from every tab. */
-function TabBarWithNeedsYou(props: BottomTabBarProps) {
-  const review = useCallback((id?: string) => {
-    props.navigation.navigate('Approvals', id ? { id, reviewKey: Date.now() } : undefined);
-  }, [props.navigation]);
-  return (
-    <>
-      <NeedsYouBar review={review} />
-      <BottomTabBar {...props} />
-    </>
-  );
-}
-
 function Tabs() {
   const t = useTheme();
   const { pendingCount, actions } = useHubData();
-  const moreBadge = useMoreBadge();
+  const inboxBadge = useInboxBadge();
   useEffect(() => {
     void setBadge(pendingCount);
     // The Needs you widget shows this same count, but never a zero the app has not read yet.
@@ -136,7 +123,6 @@ function Tabs() {
   }, [pendingCount, actions]);
   return (
     <Tab.Navigator
-      tabBar={(props) => <TabBarWithNeedsYou {...props} />}
       screenOptions={({ route }) => ({
         tabBarActiveTintColor: t.accent,
         tabBarInactiveTintColor: t.muted,
@@ -146,16 +132,24 @@ function Tabs() {
         tabBarBadgeStyle: { backgroundColor: t.action, color: t.actionText, fontSize: 12 },
         headerStyle: { backgroundColor: t.card },
         headerTintColor: t.text,
+        // The top bar (box and path, avatar, Needs you pill) is the header of every tab root.
+        header: () => <TopBar />,
         tabBarIcon: ({ color }) => <TabIcon name={route.name} color={color} />,
       })}
     >
-      <Tab.Screen name="Home" component={SpacesTab} options={{ title: 'Spaces', headerShown: false, tabBarButtonTestID: 'tab-spaces' }} />
-      <Tab.Screen name="Map" component={MapScreen} options={{ headerShown: false, tabBarButtonTestID: 'tab-map' }} />
-      <Tab.Screen name="Ask" component={AskScreen} options={{ headerShown: false, tabBarButtonTestID: 'tab-ask' }} />
-      <Tab.Screen name="Apps" component={AppsScreen} />
+      <Tab.Screen name="Home" component={SpacesTab} options={{ title: 'Spaces', tabBarButtonTestID: 'tab-spaces' }} />
+      <Tab.Screen name="Map" component={MapScreen} options={{ tabBarButtonTestID: 'tab-map' }} />
+      {/* Ask is the centre tab; a long press opens it with the push-to-talk entry (`talk`). */}
+      <Tab.Screen
+        name="Ask"
+        component={AskScreen}
+        options={{ tabBarButtonTestID: 'tab-ask' }}
+        listeners={({ navigation }) => ({ tabLongPress: () => navigation.navigate('Ask', { talk: Date.now() }) })}
+      />
+      <Tab.Screen name="Apps" component={AppsScreen} options={{ tabBarButtonTestID: 'tab-apps' }} />
+      <Tab.Screen name="Inbox" component={InboxTab} options={{ tabBarBadge: inboxBadge, tabBarButtonTestID: 'tab-inbox' }} />
       {/* The full review behind the Needs you sheet; not a tab of its own. */}
-      <Tab.Screen name="Approvals" component={ApprovalsScreen} options={{ title: 'Needs you', tabBarItemStyle: { display: 'none' } }} />
-      <Tab.Screen name="Me" component={MoreScreen} options={{ headerShown: false, tabBarBadge: moreBadge, tabBarButtonTestID: 'tab-me' }} />
+      <Tab.Screen name="Approvals" component={ApprovalsScreen} options={{ title: 'Needs you', header: undefined, tabBarItemStyle: { display: 'none' } }} />
     </Tab.Navigator>
   );
 }
@@ -186,11 +180,11 @@ function SignedIn() {
     if (data.route === 'approvals') {
       const id = isRequestId(data.action_id) ? data.action_id : undefined;
       navRef.navigate('Tabs', { screen: 'Approvals', params: { id, reviewKey: ++reviewKey.current } });
-    } else if (data.route === 'activity') navRef.navigate('Activity');
+    } else if (data.route === 'activity') navRef.navigate('Tabs', { screen: 'Inbox', params: { segment: 'activity' } });
     else if (data.route === 'nodes') navRef.navigate('Nodes');
     else if (data.route === 'inbox' || parsePing(data)) {
       const id = isRequestId(data.notification_id) ? data.notification_id : undefined;
-      navRef.navigate('Inbox', { id });
+      navRef.navigate('Tabs', { screen: 'Inbox', params: { segment: 'alerts', id } });
     }
   }, [navRef]);
   // A tapped app shortcut (long-press the icon, or an iPhone quick action) opens one fixed place.
@@ -245,13 +239,13 @@ function SignedIn() {
             <Stack.Screen name="Tips" component={TipsScreen} />
             <Stack.Screen name="Settings" component={SettingsScreen} />
             <Stack.Screen name="Permissions" component={PermissionsScreen} />
-            <Stack.Screen name="Inbox" component={InboxScreen} />
-            <Stack.Screen name="Nodes" component={NodesScreen} />
+            <Stack.Screen name="You" component={YouScreen} options={{ title: 'You and your box' }} />
+            <Stack.Screen name="Nodes" component={NodesScreen} options={{ title: 'Machines' }} />
             <Stack.Screen name="PhoneNode" component={PhoneNodeScreen} options={{ title: 'This phone as a node' }} />
             <Stack.Screen name="Backups" component={BackupsScreen} />
             <Stack.Screen name="Sync" component={SyncScreen} />
             <Stack.Screen name="Terminal" component={TerminalScreen} />
-            <Stack.Screen name="OsUpdates" component={OsUpdatesScreen} options={{ title: 'OS updates' }} />
+            <Stack.Screen name="OsUpdates" component={OsUpdatesScreen} options={{ title: 'Updates' }} />
             <Stack.Screen name="SystemControls" component={SystemControlsScreen} options={{ title: 'System controls' }} />
             <Stack.Screen name="DeviceInfo" component={DeviceInfoScreen} options={{ title: 'About this box' }} />
             <Stack.Screen name="LiveUsage" component={LiveUsageScreen} options={{ title: 'Live usage' }} />
@@ -259,7 +253,7 @@ function SignedIn() {
             <Stack.Screen name="Automation" component={AutomationScreen} />
             <Stack.Screen name="Files" component={FilesScreen} />
             <Stack.Screen name="Migrate" component={MigrateScreen} options={{ title: 'Migration' }} />
-            <Stack.Screen name="People" component={PeopleScreen} />
+            <Stack.Screen name="People" component={PeopleScreen} options={{ title: 'Family' }} />
             <Stack.Screen name="Agents" component={AgentsScreen} />
             <Stack.Screen name="PhotoBackup" component={PhotoBackupScreen} options={{ title: 'Photo backup' }} />
             <Stack.Screen name="PhotoAlbums" component={PhotoAlbumsScreen} options={{ title: 'Albums to back up' }} />
