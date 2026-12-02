@@ -1290,6 +1290,14 @@ POLICY |= {
                                        f"{_KIOSK}: only the owner changes the screen; an agent can never switch it"),
 }
 
+# ---- hub-wide desktop mode (Spaces preview) ---------------------------------------------------------------
+POLICY |= {
+    ("GET", "/v1/instance/mode"): Row(grid(200, 200, 200, 200, 403), w.p_static("/v1/instance/mode"),
+                                      "people can read the desktop mode; machine and agent tokens cannot"),
+    ("PUT", "/v1/instance/mode"): Row(ONLY_OWNER, lambda _: w.Req("/v1/instance/mode", json={"mode": "calm"}),
+                                      "only the owner changes modes; Omni specifically also needs step-up"),
+}
+
 # ---- rename the box (P-05: core/onemind_core/routers/instance_name.py) ---------------------------------------------
 POLICY |= {
     # The owner and agents pass authorization and get 409 (first-run setup not saved in this world, so nothing is

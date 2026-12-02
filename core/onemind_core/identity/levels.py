@@ -105,6 +105,7 @@ STEP_UP_ROWS = {
     "approvals.policies.confirm": "security.settings",
     "physical.lockout.set": "physical.lockout_off",
     "stop.resume": "security.settings",
+    "instance.mode.set": "security.settings",
 }
 
 # Adding an owner's proven key (L2 or more) has its own floor, outside the editable table: the person's own

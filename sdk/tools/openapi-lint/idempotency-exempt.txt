@@ -96,3 +96,4 @@ POST /v1/legacy/invites/{invite_id}/accept  # answers with the token, secret and
 POST /v1/legacy/contact/resign  # resigning twice is the same as once: the token stops at the first
 POST /v1/legacy/claims  # one open claim per owner: a retry answers 409 already_open and stores no second certificate
 POST /v1/legacy/claims/{claim_id}/confirm  # the first confirmation is recorded; a repeat changes nothing
+PUT /v1/instance/mode  # sets the desired mode; repeating End Omni is a no-op and a repeated activation never extends an active timer

@@ -37,6 +37,7 @@ import { trackBarHeight } from './trackBarHeight';
 import { useSpacesPreview } from './spacesPreview';
 import { SpacesController, useSpacesController } from './spaces/SpacesController';
 import { addPanel, editSpace } from './spaces/model';
+import { ModeChip, ModeEffects } from './modes/ModeControls';
 
 const SpacesWorkspace = lazy(() => import('./spaces/SpacesWorkspace').then(module => ({ default: module.SpacesWorkspace })));
 
@@ -263,6 +264,7 @@ function DesktopShellContent(props: DesktopShellProps) {
           <BrandMark size={22} />
           <span className="dsk-box">{boxName}</span>
         </a>
+        <ModeChip />
         <div className="dsk-status">
           {fleet && <FleetCountsView counts={fleet} />}
           {status}
@@ -366,6 +368,7 @@ function DesktopShellContent(props: DesktopShellProps) {
 
       {launchpad && <Launchpad nav={nav} apps={apps} machines={machines} commands={commands} onRun={onRunCommand} onClose={() => setLaunchpad(false)} onShortcuts={() => { setLaunchpad(false); setSheet(true); }} />}
       <ShortcutSheet open={sheet} onClose={() => setSheet(false)} />
+      <ModeEffects />
     </div>
   );
 }
