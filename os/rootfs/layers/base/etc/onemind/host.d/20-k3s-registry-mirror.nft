@@ -1,0 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Market 3.0 task 9: the k3s embedded registry mirror (rancher/k3s/config.yaml.d/30-onemind-registry-mirror.yaml)
+# finds peers on TCP 5001 (its blobs ride the k3s port 6443, already open on the mesh in host.nft). Opened on the
+# mesh interface only, like the other cluster ports: a home box offers it to no LAN and no internet address.
+add rule inet onemind_host input iifname "tailscale0" tcp dport 5001 accept
