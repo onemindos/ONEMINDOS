@@ -17,7 +17,7 @@ import { appDeepLink, appWebPath } from '../lib/appLinks';
 import { usePoll } from '../lib/hooks';
 import { useSignedIn } from '../session';
 import { href } from '../shell/routes';
-import { useSpacesPreview } from '../shell/spacesPreview';
+import { useSpacesDesktop } from '../shell/spacesDesktop';
 import { StoreTabs } from './Market';
 import { Load, useRun } from './parts';
 
@@ -51,7 +51,7 @@ const day = (iso: string | null | undefined) => (iso && !Number.isNaN(Date.parse
 
 /** The Market's Built in tab. */
 export function BuiltInTab() {
-  const { enabled } = useSpacesPreview();
+  const { enabled } = useSpacesDesktop();
   return (
     <>
       <PageHeader title="Market" lede="Apps that come with OneMind OS. They are never uninstalled; some can be switched off, and an owner approves that first." />

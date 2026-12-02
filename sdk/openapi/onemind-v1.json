@@ -22066,6 +22066,11 @@
             "title": "Active Space Id",
             "type": "string"
           },
+          "classic_desktop": {
+            "default": false,
+            "title": "Classic Desktop",
+            "type": "boolean"
+          },
           "display_pins": {
             "maxProperties": 16,
             "patternProperties": {

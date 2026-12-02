@@ -40,7 +40,7 @@ it('shows the real library by day and says which photos are safe in a checked ba
   const day = await screen.findByRole('region', { name: dayOf(page1.items[0]!.taken_at) });
   expect(within(day).getAllByRole('button')).toHaveLength(2);
   expect(screen.getByRole('button', { name: 'Open IMG_3.HEIC' })).toBeInTheDocument();
-  expect(fetch.mock.calls.every(([u]) => new URL(String(u), 'http://hub.test').pathname.startsWith('/v1/photos/'))).toBe(true);
+  expect(fetch.mock.calls.map(([u]) => new URL(String(u), 'http://hub.test').pathname).every((path) => path.startsWith('/v1/photos/') || path === '/v1/me/spaces')).toBe(true);
   expect(screen.queryByRole('button', { name: /delete|remove|trash/i })).not.toBeInTheDocument();
 });
 
@@ -82,7 +82,7 @@ it.each(['adult-demo', 'teen-demo', 'child-demo'])('shows %s their own library a
   const fetch = mount(undefined, who);
   expect(await screen.findByRole('button', { name: 'Open IMG_1.JPG' })).toBeInTheDocument();
   expect(screen.queryByText(/does not have a photo library/)).not.toBeInTheDocument();
-  expect(fetch.mock.calls.every(([u]) => new URL(String(u), 'http://hub.test').pathname.startsWith('/v1/photos/'))).toBe(true);
+  expect(fetch.mock.calls.map(([u]) => new URL(String(u), 'http://hub.test').pathname).every((path) => path.startsWith('/v1/photos/') || path === '/v1/me/spaces')).toBe(true);
 });
 
 it('tells a guest plainly that they have no photo library when the hub says so', async () => {

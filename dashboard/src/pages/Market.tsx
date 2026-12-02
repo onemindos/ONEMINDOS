@@ -15,7 +15,7 @@ import { useHub, type Hub } from '../data/hub';
 import { usePoll, type Polled } from '../lib/hooks';
 import { useGateway } from '../lib/gateway';
 import { readSystemApps } from '../data/systemApps';
-import { useSpacesPreview } from '../shell/spacesPreview';
+import { useSpacesDesktop } from '../shell/spacesDesktop';
 import { marketAppKind } from './market/appKind';
 import { href } from '../shell/routes';
 import { useShell } from '../shell/Shell';
@@ -83,9 +83,9 @@ export function Market() {
   const hub = useHub();
   const shell = useShell();
   const { api, token, mock } = useSignedIn();
-  const { enabled: spacesPreview } = useSpacesPreview();
+  const { enabled: spacesOn } = useSpacesDesktop();
   const sdk = useGateway(token);
-  const systemApps = usePoll(() => spacesPreview && !mock ? readSystemApps(sdk) : Promise.resolve(undefined), 30_000);
+  const systemApps = usePoll(() => spacesOn && !mock ? readSystemApps(sdk) : Promise.resolve(undefined), 30_000);
   const navigate = useNavigate();
   const { appId } = useParams();
   const [search] = useSearchParams();
@@ -93,9 +93,9 @@ export function Market() {
   const apps = useMemo(() => {
     const systemIds = systemApps.data && new Set(systemApps.data.map(app => app.id));
     return (hub.apps.data ?? []).map(app => ({
-      ...toStoreApp(app), app_kind: spacesPreview && !mock ? marketAppKind(app, systemIds) : undefined,
+      ...toStoreApp(app), app_kind: spacesOn && !mock ? marketAppKind(app, systemIds) : undefined,
     }));
-  }, [hub.apps.data, mock, spacesPreview, systemApps.data]);
+  }, [hub.apps.data, mock, spacesOn, systemApps.data]);
   const state = loadState(hub.apps, hub);
   const byId = (id: string) => hub.apps.data?.find((a) => a.id === id);
   const open = (id: string) => {
@@ -174,7 +174,7 @@ export function Market() {
         requestBlocked={blockedForYou}
       />
       {canRequestOwn && <BringYourOwn />}
-      {spacesPreview && !pluginsOnly && <p className="om-hint">Cloud apps are not connected yet.</p>}
+      {spacesOn && !pluginsOnly && <p className="om-hint">Cloud apps are not connected yet.</p>}
     </MarketLayout>
   );
 }

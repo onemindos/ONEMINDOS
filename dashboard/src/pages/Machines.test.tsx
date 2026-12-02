@@ -255,7 +255,8 @@ it('shows the checked digest after transferring media for an approved machine', 
   const { user, writes } = setup({ machines: [row('db', 'needs_media')] });
   await user.click(await screen.findByRole('button', { name: 'Transfer media' }));
   expect(await screen.findByText(`db-disk · SHA-256 ${hash}`)).toBeInTheDocument();
-  const [url, init] = transfer.mock.calls[0] as unknown as [string, RequestInit];
+  // The shell also reads the person's desktop choice; the transfer is the one POST.
+  const [url, init] = (transfer.mock.calls as unknown as [string, RequestInit][]).find(([target]) => new URL(String(target)).pathname !== '/v1/me/spaces')!;
   expect(new URL(url).pathname).toBe('/v1/machines/db/upload');
   expect(init.method).toBe('POST');
   expect(writes).toHaveLength(0);

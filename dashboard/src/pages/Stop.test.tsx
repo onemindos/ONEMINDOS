@@ -3,6 +3,7 @@ import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
 import { renderApp } from '../test/helpers';
+import { spacesResponse } from '../test/spacesHub';
 
 function hub({ accept = true } = {}) {
   let stopped = false;
@@ -15,6 +16,7 @@ function hub({ accept = true } = {}) {
     const path = new URL(String(url), window.location.origin).pathname;
     const method = options?.method ?? 'GET';
     sent.push(`${method} ${path}`);
+    if (path === '/v1/me/spaces') return spacesResponse();
     if (path === '/v1/agents/kill-switch') {
       if (method === 'PUT') {
         const requested = JSON.parse(String(options?.body)).on;
@@ -29,7 +31,7 @@ function hub({ accept = true } = {}) {
     if (path === '/v1/automation/rules') return Response.json([rule()]);
     if (path === '/v1/automation/rules/rul_fixture/disable') { ruleEnabled = false; return Response.json(rule()); }
     if (path === '/v1/automation/rules/rul_fixture') return Response.json(rule());
-    if (path === '/v1/sites') return Response.json([{ id: 'lab', name: 'Lab' }]);
+    if (path === '/v1/sites') return Response.json([{ id: 'lab', name: 'Lab', anchors: [] }]);
     if (path === '/v1/machines') return Response.json([{ name: 'test-guest' }]);
     if (path === '/v1/auth/sessions' || path === '/v1/tokens') return Response.json([]);
     if (path === '/v1/network') return Response.json({ available: true, interfaces: [{ name: 'eth-test' }] });
@@ -42,7 +44,6 @@ afterEach(() => vi.unstubAllGlobals());
 
 async function openStop(user: ReturnType<typeof userEvent.setup>, token = 'owner-demo') {
   renderApp({ token, mock: false, knownRole: false, route: '/settings/desktop' });
-  await user.click(await screen.findByRole('checkbox', { name: 'Spaces (preview)' }));
   await user.click(await screen.findByRole('link', { name: 'Open Stop' }));
   return within(await screen.findByRole('region', { name: 'Stop' }));
 }
@@ -131,5 +132,9 @@ it('shows readback but offers no stop or resume commands to a non-owner', async 
   const panel = await openStop(user, 'adult-demo');
   expect(await panel.findByText('AI agent requests available · confirmed')).toBeVisible();
   expect(panel.queryByRole('button', { name: 'STOP EVERYTHING' })).not.toBeInTheDocument();
-  expect(sent).not.toContain('GET /v1/agents');
+  // The Overview on the Spaces desktop reads agents for its own count; the Stop panel must not list
+  // them, nor read the automation rules, for someone who is not the owner.
+  expect(panel.queryByText('agent:fixture')).not.toBeInTheDocument();
+  expect(panel.queryByRole('button', { name: /^Cancel agent/ })).not.toBeInTheDocument();
+  expect(sent).not.toContain('GET /v1/automation/rules');
 });
