@@ -1,0 +1,476 @@
+// SPDX-License-Identifier: Apache-2.0
+
+package backup
+
+import (
+	"bytes"
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"time"
+
+	"golang.org/x/sys/unix"
+)
+
+const (
+	restoreEtc          = "/etc/onemind"
+	restoreGateway      = "/var/lib/onemind"
+	restoreAgent        = "/var/lib/onemind-backup"
+	restoreK3s          = "/var/lib/rancher/k3s"
+	restoreNodePassword = "/etc/rancher/node/password"
+	restoreMarker       = restoreAgent + "/box-restore.json"
+	restoreChecking     = "/run/onemind-box-restore-checking"
+)
+
+var restoreRole = regexp.MustCompile(`^app_[a-z0-9_]{1,58}$`)
+var restorePassword = regexp.MustCompile(`^[a-f0-9]{48}$`)
+var restoreVolumeName = regexp.MustCompile(`^[a-z0-9][a-z0-9.-]{0,252}$`)
+
+type restoreDatabase struct {
+	App  string
+	Name string
+	Dump string
+}
+
+func restoreCommand(ctx context.Context, input io.Reader, binary string, args ...string) ([]byte, error) {
+	cmd := exec.CommandContext(ctx, binary, args...)
+	cmd.Stdin = input
+	return cmd.Output()
+}
+
+func restoreSystemctl(ctx context.Context, args ...string) error {
+	if _, err := restoreCommand(ctx, nil, "/usr/bin/systemctl", args...); err != nil {
+		return fmt.Errorf("systemctl %s: %w", strings.Join(args, " "), err)
+	}
+	return nil
+}
+
+func restoreKube(ctx context.Context, input io.Reader, args ...string) ([]byte, error) {
+	return restoreCommand(ctx, input, "/usr/local/bin/k3s", append([]string{"kubectl"}, args...)...)
+}
+
+func restorePostgres(ctx context.Context, input io.Reader, args ...string) ([]byte, error) {
+	return restoreKube(ctx, input, append([]string{"-n", "onemind-db", "exec", "-i", "postgres-0", "-c", "postgres", "--"}, args...)...)
+}
+
+// Ready from the restored StatefulSet is historical. Probe the running server
+// from inside the container and keep a stopped or hung exec within the deadline.
+func waitForRecoveryPostgres(ctx context.Context, delay time.Duration, probe func(context.Context) ([]byte, error)) error {
+	tick := time.NewTicker(delay)
+	defer tick.Stop()
+	for ctx.Err() == nil {
+		attempt, cancel := context.WithTimeout(ctx, 5*time.Second)
+		out, err := probe(attempt)
+		cancel()
+		if ctx.Err() == nil && err == nil && bytes.Equal(bytes.TrimSpace(out), []byte("1")) {
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+		case <-tick.C:
+		}
+	}
+	return fmt.Errorf("the restored shared PostgreSQL did not accept a query: %w", ctx.Err())
+}
+
+func recoveryPostgresQuery(ctx context.Context) ([]byte, error) {
+	// PostgreSQL's container temporarily starts a socket-only server during
+	// initdb. The platform's running server also accepts TCP connections.
+	return restorePostgres(ctx, nil, "psql", "-X", "-qAt", "-U", "postgres", "-d", "postgres",
+		"-c", "SELECT 1 WHERE current_setting('listen_addresses') <> ''")
+}
+
+func recoveryNodePassword(stage string) (string, error) {
+	path := filepath.Join(stage, "k3s", restoreNodePassword)
+	missing := errors.New("the backup needs a private k3s node password for exact restore")
+	if err := safeParent(path); err != nil {
+		return "", missing
+	}
+	st, err := os.Lstat(path)
+	if err != nil || !st.Mode().IsRegular() || st.Size() == 0 || st.Mode().Perm()&0o077 != 0 {
+		return "", missing
+	}
+	return path, nil
+}
+
+func recoverySQLite(ctx context.Context, db, query string) (string, error) {
+	if err := safeParent(db); err != nil {
+		return "", err
+	}
+	if st, err := os.Lstat(db); err != nil || !st.Mode().IsRegular() {
+		return "", errors.New("the recovery profile's SQLite database is missing")
+	}
+	out, err := restoreCommand(ctx, nil, "/usr/bin/sqlite3", "-readonly", db, query)
+	return strings.TrimSpace(string(out)), err
+}
+
+func stopRecoveryServices(ctx context.Context) error {
+	return restoreSystemctl(ctx, "stop", "onemind-gateway-token.timer", "onemind-gateway.service", "onemindd.service", "k3s.service")
+}
+
+func startRecoveryServices(ctx context.Context) error {
+	return restoreSystemctl(ctx, "start", "k3s.service", "onemindd.service", "onemind-gateway-token.timer", "onemind-gateway.service")
+}
+
+// prepareExactInstall maps only paths owned by the supported developer install.
+// Records in a repository never choose a destination outside these roots.
+func prepareExactInstall(ctx context.Context, stage string, point BoxRecoveryPoint, index RecoveryIndex, generation int) ([]recoveryReplacement, []restoreDatabase, error) {
+	system := func(dest string) string { return filepath.Join(stage, "system", dest) }
+	k3s := func(dest string) string { return filepath.Join(stage, "k3s", dest) }
+	sysHooks := system(restoreAgent + "/staging/system")
+	k3sHooks := k3s(restoreAgent + "/staging/k3s")
+	gatewayDB := filepath.Join(sysHooks, "gateway.db")
+	k3sDB := filepath.Join(k3sHooks, "state.db")
+	// The restored datastore holds the original kubelet password hash. A
+	// backup with no matching file cannot be activated on a fresh machine.
+	password, err := recoveryNodePassword(stage)
+	if err != nil {
+		return nil, nil, err
+	}
+	nodes, err := recoverySQLite(ctx, k3sDB, "SELECT substr(name, length('/registry/minions/')+1) FROM kine WHERE name LIKE '/registry/minions/%' GROUP BY name HAVING deleted=0 AND id=max(id);")
+	hostname, hostErr := os.Hostname()
+	if err != nil || hostErr != nil || nodes != hostname {
+		return nil, nil, errors.New("exact restore requires one backed-up k3s node and the same hostname on the replacement")
+	}
+	installed, err := recoverySQLite(ctx, restoreGateway+"/onemind.db", "SELECT count(*) FROM app_states WHERE status='installed';")
+	if err != nil || installed != "0" {
+		return nil, nil, errors.New("whole-box recovery requires a clean installation with no installed apps")
+	}
+	oldApps, err := recoverySQLite(ctx, gatewayDB, "SELECT app_id FROM app_states WHERE status='installed' ORDER BY app_id;")
+	if err != nil {
+		return nil, nil, errors.New("could not verify the set of installed apps in the backup")
+	}
+	for _, path := range []string{restoreEtc + "/backup-agent.json", restoreGateway + "/custodian/secrets.key", restoreAgent + "/secrets/device.key"} {
+		file := system(path)
+		st, err := os.Lstat(file)
+		if err != nil || !st.Mode().IsRegular() || st.Size() == 0 {
+			return nil, nil, fmt.Errorf("backup is missing required identity file %s", path)
+		}
+	}
+	config, err := LoadConfig(system(restoreEtc + "/backup-agent.json"))
+	if err != nil || config.BoxID != point.BoxID || config.NodeID != point.NodeID || config.Generation != point.Generation ||
+		config.StateDir != restoreAgent || config.DeviceKeyFile != restoreAgent+"/secrets/device.key" {
+		return nil, nil, errors.New("the backed-up agent identity does not match the selected run")
+	}
+	config.Generation = generation
+	conf, err := json.MarshalIndent(config, "", "  ")
+	if err != nil {
+		return nil, nil, err
+	}
+	if err := writeFileAtomic(system(restoreEtc+"/backup-agent.json"), conf, 0o600); err != nil {
+		return nil, nil, err
+	}
+	for _, name := range []string{"onemindd.env", "gateway.env"} {
+		path := system(restoreEtc + "/" + name)
+		old, err := os.ReadFile(path)
+		if err != nil {
+			return nil, nil, err
+		}
+		value := []byte(strings.TrimRight(string(old), "\n") + "\nONEMIND_NODE_ID=" + point.NodeID + "\n")
+		if err := writeFileAtomic(path, value, 0o600); err != nil {
+			return nil, nil, err
+		}
+	}
+	swaps := []recoveryReplacement{
+		{Source: system(restoreEtc), Dest: restoreEtc},
+		{Source: system(restoreGateway + "/custodian"), Dest: restoreGateway + "/custodian"},
+		{Source: system(restoreAgent + "/secrets"), Dest: restoreAgent + "/secrets"},
+		{Source: gatewayDB, Dest: restoreGateway + "/onemind.db", KeepOwnership: true},
+		{Source: filepath.Join(sysHooks, "audit.jsonl"), Dest: restoreGateway + "/audit.jsonl", KeepOwnership: true},
+		{Source: password, Dest: restoreNodePassword},
+		{Source: k3s(restoreK3s + "/server/token"), Dest: restoreK3s + "/server/token"},
+		{Source: k3s(restoreK3s + "/server/tls"), Dest: restoreK3s + "/server/tls"},
+		{Source: k3s(restoreK3s + "/server/cred"), Dest: restoreK3s + "/server/cred"},
+		{Source: k3sDB, Dest: restoreK3s + "/server/db/state.db", KeepOwnership: true},
+	}
+	for _, db := range []string{restoreGateway + "/onemind.db", restoreK3s + "/server/db/state.db"} {
+		swaps = append(swaps, recoveryReplacement{Dest: db + "-wal"}, recoveryReplacement{Dest: db + "-shm"})
+	}
+	root := restoreK3s + "/storage"
+	apps := make(map[string]AppSpec)
+	dirs := make(map[string]bool)
+	var databases []restoreDatabase
+	for _, app := range index.Apps {
+		unit := "app:" + app.ID
+		if !recoveryAppUnit.MatchString(unit) || len(app.Paths) != 0 || len(app.SQLite) != 0 || len(app.VolumeSQLite) != 0 {
+			return nil, nil, fmt.Errorf("app %q uses an unsupported exact-restore layout", app.ID)
+		}
+		apps[app.ID] = app
+		appRoot := filepath.Join(stage, stagingName(unit))
+		for _, v := range app.Volumes {
+			if v.Namespace != "app-"+app.ID || !restoreVolumeName.MatchString(v.Volume) || !restoreVolumeName.MatchString(v.Claim) {
+				return nil, nil, errors.New("the recovery index has a volume outside its app")
+			}
+			dest := filepath.Join(root, v.Volume+v.suffix())
+			swaps = append(swaps, recoveryReplacement{Source: filepath.Join(appRoot, dest), Dest: dest})
+		}
+		for _, f := range app.Files {
+			name := strings.TrimSuffix(filepath.Base(f.Path), ".pgdump")
+			if f.Namespace != "onemind-db" || !restoreVolumeName.MatchString(f.Volume) || f.Claim != "data-postgres-0" ||
+				!restoreRole.MatchString(name) || f.Path != "onemind-dumps/"+name+".pgdump" {
+				return nil, nil, errors.New("the recovery index includes an unsupported database dump")
+			}
+			dest := filepath.Join(root, f.Volume+f.suffix())
+			dump := filepath.Join(appRoot, dest, f.Path)
+			if err := safeParent(dump); err != nil {
+				return nil, nil, err
+			}
+			if st, err := os.Lstat(dump); err != nil || !st.Mode().IsRegular() {
+				return nil, nil, fmt.Errorf("backup is missing the database dump for %s", app.ID)
+			}
+			databases = append(databases, restoreDatabase{app.ID, name, dump})
+			if !dirs[dest] {
+				empty, err := os.MkdirTemp(stage, "postgres-")
+				if err != nil {
+					return nil, nil, err
+				}
+				if err := os.Chown(empty, 999, 999); err != nil {
+					return nil, nil, err
+				}
+				dirs[dest] = true
+				swaps = append(swaps, recoveryReplacement{Source: empty, Dest: dest})
+			}
+		}
+	}
+	// If an installed app has no backup unit, the index cannot prove it
+	// had no persistent data. Refuse rather than start it with empty data.
+	for _, app := range strings.Fields(oldApps) {
+		if _, ok := apps[app]; !ok || index.Snapshots["app:"+app] == "" {
+			return nil, nil, fmt.Errorf("app %s is missing from the complete recovery point", app)
+		}
+	}
+	for _, snap := range point.Snapshots {
+		if name, ok := strings.CutPrefix(snap.Tag("unit"), "app:"); ok {
+			if _, ok := apps[name]; !ok {
+				return nil, nil, fmt.Errorf("app %s has a snapshot without a volume plan", name)
+			}
+		}
+	}
+	return swaps, databases, nil
+}
+
+func restoreDatabaseDumps(ctx context.Context, databases []restoreDatabase) error {
+	if len(databases) != 0 {
+		ready, cancel := context.WithTimeout(ctx, 5*time.Minute)
+		err := waitForRecoveryPostgres(ready, 2*time.Second, recoveryPostgresQuery)
+		cancel()
+		if err != nil {
+			return err
+		}
+	}
+	for _, db := range databases {
+		out, err := restoreKube(ctx, nil, "-n", "app-"+db.App, "get", "secret",
+			"-l", "onemind.io/database=postgres", "-o", "json")
+		var got struct {
+			Items []struct{ Data map[string]string }
+		}
+		if err != nil || json.Unmarshal(out, &got) != nil || len(got.Items) != 1 {
+			return fmt.Errorf("the database credentials for %s could not be uniquely found", db.App)
+		}
+		pw, err := base64.StdEncoding.DecodeString(got.Items[0].Data["PGPASSWORD"])
+		user, userErr := base64.StdEncoding.DecodeString(got.Items[0].Data["PGUSER"])
+		if err != nil || userErr != nil || string(user) != db.Name || !restorePassword.Match(pw) {
+			return fmt.Errorf("the restored database credentials for %s are invalid", db.App)
+		}
+		sql := fmt.Appendf(nil,
+			"CREATE ROLE %s LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE PASSWORD '%s';\n"+
+				"CREATE DATABASE %s OWNER %s;\nREVOKE ALL ON DATABASE %s FROM PUBLIC;\n"+
+				"GRANT CONNECT, TEMPORARY ON DATABASE %s TO %s;\n"+
+				"REVOKE CONNECT ON DATABASE postgres FROM PUBLIC;\nREVOKE CONNECT ON DATABASE template1 FROM PUBLIC;\n",
+			db.Name, pw, db.Name, db.Name, db.Name, db.Name, db.Name)
+		clear(pw)
+		ddl, cancel := context.WithTimeout(ctx, 2*time.Minute)
+		_, err = restorePostgres(ddl, bytes.NewReader(sql), "psql", "-X", "-v", "ON_ERROR_STOP=1", "-U", "postgres", "-d", "postgres", "-f", "-")
+		cancel()
+		clear(sql)
+		if err != nil {
+			return fmt.Errorf("could not create the restored database for %s", db.App)
+		}
+		f, err := os.Open(db.Dump)
+		if err != nil {
+			return err
+		}
+		_, err = restorePostgres(ctx, f, "pg_restore", "-U", "postgres", "--no-owner", "--role="+db.Name,
+			"--exit-on-error", "--single-transaction", "-d", db.Name)
+		f.Close()
+		if err != nil {
+			return fmt.Errorf("could not load the archived database for %s", db.App)
+		}
+	}
+	return nil
+}
+
+func applyExactInstall(ctx context.Context, cfg Config, repo *Restic, point BoxRecoveryPoint, index RecoveryIndex, stage string) (applyErr error) {
+	if cfg.StateDir != restoreAgent || cfg.Units.K3s.StateDB != restoreK3s+"/server/db/state.db" || len(cfg.Targets) != 0 {
+		return errors.New("exact activation supports a clean Debian developer hub with no backup destinations configured")
+	}
+	if _, err := os.Stat("/etc/systemd/system/k3s.service.d/box-restore.conf"); err != nil {
+		return errors.New("this installation is missing the restore boot guard")
+	}
+	unlock, err := recoveryLock()
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	if _, err := os.Lstat(restoreMarker); !errors.Is(err, os.ErrNotExist) {
+		return errors.New("an unfinished exact restore exists; roll it back before starting again")
+	}
+	agent := &Agent{Cfg: Config{BoxID: point.BoxID, NodeID: point.NodeID}}
+	newest, err := agent.newestFence(ctx, repo)
+	if err != nil {
+		return err
+	}
+	generation := max(newest, point.Generation) + 1
+	swaps, databases, err := prepareExactInstall(ctx, stage, point, index, generation)
+	if err != nil {
+		return err
+	}
+	// Tombstone the clean box's WAL files only while its services are stopped.
+	if err := stopRecoveryServices(ctx); err != nil {
+		return err
+	}
+	tx, err := prepareRecoveryTransaction(ctx, restoreMarker, swaps)
+	if err != nil {
+		_ = startRecoveryServices(ctx)
+		return err
+	}
+	// On failure the marker and old files survive. Stop any units started
+	// for health checks before allowing the owner to roll back.
+	defer func() {
+		if applyErr != nil {
+			stop, cancel := context.WithTimeout(context.Background(), time.Minute)
+			defer cancel()
+			_ = stopRecoveryServices(stop)
+		}
+		_ = os.Remove(restoreChecking)
+	}()
+	if err := tx.apply(ctx); err != nil {
+		return err
+	}
+	if err := os.WriteFile(restoreChecking, nil, 0o600); err != nil {
+		return err
+	}
+	if err := restoreSystemctl(ctx, "start", "k3s.service"); err != nil {
+		return err
+	}
+	if err := restoreDatabaseDumps(ctx, databases); err != nil {
+		return err
+	}
+	for _, app := range index.Apps {
+		namespace := "app-" + app.ID
+		workloads, err := restoreKube(ctx, nil, "-n", namespace, "get", "deployments,statefulsets", "-o", "name")
+		if err != nil || len(strings.Fields(string(workloads))) == 0 {
+			return fmt.Errorf("no supported serving workloads were restored for %s", app.ID)
+		}
+		for _, name := range strings.Fields(string(workloads)) {
+			if _, err := restoreKube(ctx, nil, "-n", namespace, "rollout", "restart", name); err != nil {
+				return fmt.Errorf("could not create fresh pods for restored app %s", app.ID)
+			}
+			if _, err := restoreKube(ctx, nil, "-n", namespace, "rollout", "status", name, "--timeout=5m"); err != nil {
+				return fmt.Errorf("restored app %s never became ready", app.ID)
+			}
+		}
+	}
+	// Keep the backup agent off until the fence is durable.
+	if err := restoreSystemctl(ctx, "start", "onemind-gateway.service"); err != nil {
+		return err
+	}
+	ready, cancel := context.WithTimeout(ctx, 3*time.Minute)
+	defer cancel()
+	if _, err := restoreCommand(ready, nil, "/usr/bin/curl", "--retry", "60", "--retry-delay", "2", "--retry-connrefused",
+		"--max-time", "3", "--fail", "--silent", "http://127.0.0.1:8080/healthz"); err != nil {
+		return errors.New("the restored gateway did not become healthy")
+	}
+	agent.Cfg.Generation = generation
+	tx.FenceStarted = true
+	if err := tx.persist(ctx, restoreMarker); err != nil {
+		return err
+	}
+	result, err := repo.BackupStdin(ctx, "fence", strings.NewReader(fmt.Sprintf("generation=%d\n", generation)), agent.baseTags("fence"), point.NodeID)
+	if err != nil || result.Incomplete {
+		return errors.New("could not fence the previous box on its USB target")
+	}
+	if err := os.Remove(restoreMarker); err != nil {
+		return err
+	}
+	if err := syncRecoveryFS(ctx, restoreAgent); err != nil {
+		return err
+	}
+	tx.cleanup()
+	return restoreSystemctl(ctx, "start", "onemindd.service", "onemind-gateway-token.timer")
+}
+
+func recoveryLock() (func(), error) {
+	path := restoreAgent + "/box-restore.lock"
+	if err := safeParent(path); err != nil {
+		return nil, err
+	}
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR|unix.O_NOFOLLOW, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	if err := unix.Flock(int(f.Fd()), unix.LOCK_EX|unix.LOCK_NB); err != nil {
+		f.Close()
+		return nil, errors.New("another exact restore operation is running")
+	}
+	return func() { f.Close() }, nil
+}
+
+// RollbackExactInstall restores the clean installation's original paths after
+// an activation stopped before it tried to fence the source.
+func RollbackExactInstall(ctx context.Context) error {
+	unlock, err := recoveryLock()
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	if err := safeParent(restoreMarker); err != nil {
+		return err
+	}
+	body, err := os.ReadFile(restoreMarker)
+	if err != nil {
+		return err
+	}
+	var tx recoveryTransaction
+	if err := json.Unmarshal(body, &tx); err != nil {
+		return err
+	}
+	if tx.FenceStarted {
+		return errors.New("fencing may already have committed; keep both boxes separate and recover from the journal before restarting either")
+	}
+	if err := stopRecoveryServices(ctx); err != nil {
+		return err
+	}
+	for _, swap := range tx.Swaps {
+		if filepath.Dir(swap.Work) != filepath.Dir(swap.Dest) || !strings.HasPrefix(filepath.Base(swap.Work), ".onemind-recovery-") {
+			return errors.New("recovery journal contains an invalid work path")
+		}
+		for _, path := range []string{swap.Work, swap.Dest} {
+			if err := safeParent(path); err != nil {
+				return err
+			}
+		}
+	}
+	if err := tx.rollback(ctx); err != nil {
+		return err
+	}
+	if err := os.Remove(restoreChecking); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	if err := os.Remove(restoreMarker); err != nil {
+		return err
+	}
+	if err := syncRecoveryFS(ctx, restoreAgent); err != nil {
+		return err
+	}
+	tx.cleanup()
+	return startRecoveryServices(ctx)
+}

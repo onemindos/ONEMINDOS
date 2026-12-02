@@ -247,6 +247,16 @@ func (a *Agent) runLocked(ctx context.Context, req RunRequest) (Run, error) {
 			break
 		}
 	}
+	if a.conf().ExactRecovery && ctx.Err() == nil && len(req.Units) == 0 && failed == 0 && succeeded == len(units) {
+		if err := a.recordRecoveryPoint(ctx, repo, t, run); err != nil {
+			return finish(StatePartial, "recovery point was not recorded: "+err.Error())
+		}
+		if !t.AppendOnly {
+			if err := a.forget(ctx, repo, recoveryUnit, keepClass(run.Reason)); err != nil {
+				a.Log.Warn("recovery index retention failed", "error", err)
+			}
+		}
+	}
 	if !t.AppendOnly {
 		for _, u := range units {
 			if err := a.forget(ctx, repo, u.Name, keepClass(req.Reason)); err != nil {

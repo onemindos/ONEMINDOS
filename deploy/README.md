@@ -39,6 +39,8 @@ droplet; amd64 or arm64. Anything else stops unless `--force-os`. Re-running is 
 checks what is there; it restarts a service only when its binary or config changed).
 Options: `--gateway-bind ADDR`, `--onemindd-bin FILE` (skip Go, use `make -C cmd/onemindd build`
 output), `--dashboard-dist DIR` (skip Node), `--hub URL` on the hub (the address it advertises).
+For USB recovery in a Go-free hub install, pass `--box-recovery-bin FILE` or put the prebuilt
+`onemind-box-recovery-linux-<arch>` beside the prebuilt agent. A full offline bundle supplies it.
 
 ### Dry run and targets (ported from PR #27)
 `--dry-run` prints every step the install would take (each download with its URL and sha256, each
@@ -80,6 +82,7 @@ sudo ./onemind-bundle-amd64/src/deploy/install.sh --role hub --bundle ./onemind-
 | In the bundle | What it is |
 |---|---|
 | `onemindd-linux-<arch>`, `onemind-linux-<arch>` | node agent and CLI, static, built from `cmd/` (local Go, or the pinned Go container) |
+| `onemind-box-recovery-linux-<arch>` | exact USB recovery command on a compatible developer hub |
 | `gateway-runtime-linux-<arch>.tar.gz` | Python 3.12 + the gateway venv: install.sh's own `uv sync --frozen` step, run for `/opt/onemind` in the pinned Debian container |
 | `dashboard/` | the built dashboard (`npm ci --ignore-scripts`, in the pinned Node container) |
 | `downloads/` | k3s, its pinned `install.sh`, **k3s airgap images** (pause, CoreDNS, ...) and NATS: the same files and sha256 as `pins.env` |

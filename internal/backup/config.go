@@ -27,6 +27,8 @@ type Config struct {
 	BoxID      string `json:"box_id"`  // instance id, tag box=<id>
 	NodeID     string `json:"node_id"` // restic --host, tag node=<id>
 	Generation int    `json:"generation"`
+	// ExactRecovery writes a complete-run index for supported clean-box restores.
+	ExactRecovery bool `json:"exact_recovery,omitempty"`
 
 	StateDir   string `json:"state_dir"`   // state.json and hook staging
 	ScratchDir string `json:"scratch_dir"` // verified-restore scratch space
