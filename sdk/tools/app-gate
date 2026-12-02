@@ -18,7 +18,7 @@ Run with: python3 -I sdk/tools/app-gate [options] APP_ID [APP_ID ...]
 Exit codes: 0 every app passes, 1 at least one app fails, 2 usage or environment error.
 With --fail-on claim (pull requests), 1 means only that a committed claim is higher than the gate's
 verdict: metadata.tier above the computed tier, or a committed scan.json saying "pass" for an app
-that fails. An app that honestly fails (tier blocked or community, scan.json not "pass") can merge;
+that fails. CVE drift alone (only the vulnerability check fails) is not compared: it is reported. An app that honestly fails (tier blocked or community, scan.json not "pass") can merge;
 the gateway refuses to install it (§10.3, §11.1).
 """
 from __future__ import annotations
@@ -540,6 +540,16 @@ def scan_claim_error(committed: dict | None, result: str) -> str | None:
     return None
 
 
+# Checks whose verdict moves with upstream data, not with what a PR changes (Market 3.0 task 2).
+DRIFT_CHECKS = frozenset({"vulnerabilities"})
+
+
+def drift_only(checks: dict[str, dict]) -> bool:
+    """True when the app fails, and every failing check is CVE drift (nothing a PR changed)."""
+    failing = {n for n, c in checks.items() if not c["ok"]}
+    return bool(failing) and failing <= DRIFT_CHECKS
+
+
 def apply_tier(path: Path, declared: str, computed: str, mode: str) -> str | None:
     """Return an error message, or None. 'write' never lifts a human 'blocked'."""
     if mode == "check":
@@ -593,8 +603,15 @@ def main(argv: list[str]) -> int:
         except (common.ToolError, subprocess.TimeoutExpired, OSError, tarfile.TarError, ValueError) as exc:
             sys.stderr.write(f"error: apps/{app_id}: {exc}\n")
             return 2
-        errs = [apply_tier(app_dir / common.MANIFEST_NAME, gate.meta.get("tier", "community"), tier, args.tier)]
-        if args.tier == "check":
+        # --fail-on claim compares only what the PR changed (manifest, licence, sandbox). A fail that
+        # is only CVE drift on an untouched image goes to the report and the nightly run, not a PR.
+        drift = args.fail_on == "claim" and args.tier == "check" and drift_only(gate.report["checks"])
+        if drift:
+            print(f"  [drift] apps/{app_id}: only the vulnerability check fails; reported, not a PR failure")
+            errs = []
+        else:
+            errs = [apply_tier(app_dir / common.MANIFEST_NAME, gate.meta.get("tier", "community"), tier, args.tier)]
+        if args.tier == "check" and not drift:
             errs.append(scan_claim_error(committed, scan["result"]))
             errs.append(quality.claim_error(committed, scan["quality"]["tier"]))
         errs = [e for e in errs if e]
