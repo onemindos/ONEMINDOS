@@ -236,7 +236,8 @@ export interface OneMindApi {
   node(nodeId: string): Promise<NodeRecord>;
   apps(): Promise<CatalogApp[]>;
   builtinApps?(): Promise<BuiltinApp[]>;
-  builtinRecords?(appId: string, cursor?: string): Promise<BuiltinRecordPage>;
+  /** `query` is the box's own search (`q`), so a phone never has to download everything to find one record. */
+  builtinRecords?(appId: string, cursor?: string, query?: string): Promise<BuiltinRecordPage>;
   builtinRecord?(appId: string, recordId: string): Promise<BuiltinRecord>;
   messagesChat?(room?: string, before?: string): Promise<MessagesChat>;
   submitMessagesChat?(body: MessagesCommand, key: string): Promise<MessagesReceipt>;
@@ -649,8 +650,9 @@ export class HttpApi implements OneMindApi {
   builtinApps() {
     return this.req<BuiltinApp[]>('GET', '/v1/builtin-apps', undefined, 'array');
   }
-  async builtinRecords(appId: string, cursor?: string): Promise<BuiltinRecordPage> {
-    const query = cursor ? `?cursor=${enc(cursor)}` : '';
+  async builtinRecords(appId: string, cursor?: string, q?: string): Promise<BuiltinRecordPage> {
+    const params = [q ? `q=${enc(q)}` : '', cursor ? `cursor=${enc(cursor)}` : ''].filter(Boolean);
+    const query = params.length ? `?${params.join('&')}` : '';
     let next: string | undefined;
     const records = await this.req<BuiltinRecordPage['records']>(
       'GET', `/v1/builtin-apps/${enc(appId)}/records${query}`, undefined, 'array',

@@ -9,6 +9,7 @@ import { currentPosition, requestLocationPermission } from '../../device/locatio
 import { uuidv4 } from '../../lib/uuid';
 import { useIsLocked } from '../../lock/LockProvider';
 import { useSignedIn } from '../../session';
+import { EmptyState } from '../../ui/atlas';
 import { Button, Card, H2, Loading, P } from '../../ui/bits';
 
 type FindView = components['schemas']['FindView'];
@@ -146,7 +147,7 @@ export function FindApp() {
       {notice && <View accessibilityLiveRegion="polite"><P>{notice}</P></View>}
     </Card>
     <H2>Devices</H2>
-    {devices.length === 0 && <P muted>No devices available to this account.</P>}
+    {devices.length === 0 && <EmptyState title="No devices available to this account" hint="Pair a phone or laptop from Settings to see it here." />}
     {devices.map((device) => <Card key={device.id}>
       <P>{device.label}{device.current ? ' (this phone)' : ''}</P>
       <P muted small>Last seen {displayTime(device.last_seen_at)}</P>
