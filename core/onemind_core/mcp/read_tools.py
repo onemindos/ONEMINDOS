@@ -25,6 +25,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from ..auth import Principal
+from ..builtin_apps.studio.templates import templates as studio_templates
 from ..errors import ApiError
 from ..monitoring.redact import Redactor
 from ..surfaces.core import AREA_PAGE_MAX, AREA_TOOLS, LOG_LINES_MAX, LOG_TAIL_ASK_MAX
@@ -115,6 +116,9 @@ class AreaReads:
         if found is None:
             raise ApiError(503, "unavailable", f"{attr} is not running on this box")
         return found
+
+    def list_studio_templates(self, p: Principal, a: dict):
+        return studio_templates()
 
     def map_packs_list(self, p: Principal, a: dict):
         return self.svc("map_packs").list().model_dump(mode="json")
@@ -249,6 +253,7 @@ class Shape:
 
 
 SHAPES: dict[str, Shape] = {
+    "list_studio_templates": Shape(),
     "map_packs_list": Shape(("packs.*.region",)),
     "work_tasks_list": Shape(("tasks.*.title", "tasks.*.body", "tasks.*.labels.*")),
     "work_task_get": Shape(("title", "body", "labels.*")),
