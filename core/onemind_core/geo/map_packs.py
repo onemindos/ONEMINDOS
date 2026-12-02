@@ -1,15 +1,17 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Verified offline basemap packs on the app's volume. The viewer serves tile bytes."""
+"""Verified offline basemap packs on the app's volume."""
 from __future__ import annotations
 
 import base64
 import hashlib
 import os
+import re
 import shutil
 import tempfile
 import threading
 import urllib.request
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Annotated, Literal
@@ -25,6 +27,8 @@ from ..auth import Principal
 from ..context import Gateway
 from ..errors import ApiError
 from ..executors import ExecResult
+from ..files import paths
+from ..files.errors import FilesError
 from ..ledger import Action
 from ..sections import config_section
 
@@ -35,6 +39,7 @@ RegionName = Annotated[str, Field(min_length=1, max_length=160)]
 PackBytes = Annotated[int, Field(gt=0, le=2**63 - 1)]
 PACK_FILE = "archive.pmtiles"
 RECORD_FILE = "pack.json"
+MAX_RECORD_BYTES = 4096
 MAX_REGIONS_BYTES = 512 * 1024
 CHUNK_BYTES = 1024 * 1024
 
@@ -195,7 +200,7 @@ class MapPacks:
             record = folder / RECORD_FILE
             if folder.is_symlink() or archive.is_symlink() or record.is_symlink():
                 return None
-            pack = InstalledPack.model_validate_json(_limited(record, 4096))
+            pack = InstalledPack.model_validate_json(_limited(record, MAX_RECORD_BYTES))
             if pack.id == folder.name and archive.is_file() and archive.stat().st_size == pack.bytes:
                 return pack
         except (OSError, ValueError, RecursionError):
@@ -213,6 +218,48 @@ class MapPacks:
             raise ApiError(503, "unavailable", "The map packs volume could not be read",
                            reason="map_storage_unavailable") from None
         return Packs(packs=packs, free_bytes=self._usage(root).free)
+
+    @contextmanager
+    def open_archive(self, pack_id: str) -> Iterator[tuple[int, os.stat_result, str]]:
+        """Pin the installed archive for the duration of a download or range read."""
+        missing = ApiError(404, "not_found", "Map pack not found")
+        if self.settings.packs_dir is None or not re.fullmatch(PACK_ID_PATTERN, pack_id):
+            raise missing
+        unavailable = ApiError(503, "unavailable", "The map packs volume could not be read",
+                               reason="map_storage_unavailable")
+        try:
+            root_fd = os.open(self.settings.packs_dir, paths.O_DIR)
+        except OSError:
+            raise unavailable from None
+        try:
+            # Opening both files through the same directory descriptor keeps an atomic pack
+            # replacement from pairing a new archive with the old catalogue record.
+            with paths.dir_at(root_fd, (pack_id,)) as folder:
+                record_fd, _ = paths.open_file_at(folder, RECORD_FILE)
+                try:
+                    record = os.read(record_fd, MAX_RECORD_BYTES + 1)
+                finally:
+                    os.close(record_fd)
+                if len(record) > MAX_RECORD_BYTES:
+                    raise missing
+                pack = InstalledPack.model_validate_json(record)
+                if pack.id != pack_id:
+                    raise missing
+                fd, st = paths.open_file_at(folder, PACK_FILE)
+        except FilesError as exc:
+            raise (unavailable if exc.status == 503 else missing) from None
+        except (ValueError, RecursionError):
+            raise missing from None
+        except OSError:
+            raise unavailable from None
+        finally:
+            os.close(root_fd)
+        try:
+            if st.st_size != pack.bytes:
+                raise missing
+            yield fd, st, pack.sha256
+        finally:
+            os.close(fd)
 
     def _add_plan(self, region_id: str) -> tuple[Path, Region]:
         root = self._root()

@@ -4,9 +4,7 @@
 // and state filters; the plan (a metre grid, north up) or a list in the middle; the asset card on the right.
 // Every value label prints its age. Read only: the Map never moves anything (D-027); a change is a request that
 // waits in Approvals, made from the screen that owns the thing (Machines, Nodes).
-// Base layer: none in v0. The plan is drawn from the site record itself, so no map library is loaded; an
-// offline base map (MapLibre over the installed packs, #1020/#1066) is a follow-up.
-import { useMemo, useState, type CSSProperties } from 'react';
+import { lazy, Suspense, useMemo, useState, type CSSProperties } from 'react';
 import { Link } from 'react-router';
 import { type components } from '@onemind/sdk';
 import { EmptyState, FRESHNESS_GLYPH, PageHeader, StatusGlyph, type Freshness } from '@onemind/ui';
@@ -21,7 +19,9 @@ import { useShell } from '../../shell/Shell';
 import './map.css';
 
 type Packs = components['schemas']['Packs'];
-type View = 'plan' | 'list';
+type View = 'street' | 'plan' | 'list';
+const VIEW_LABEL: Record<View, string> = { street: 'Street map', plan: 'Plan', list: 'List' };
+const StreetMap = lazy(() => import('./StreetMap'));
 
 const STATE_WORD: Record<Freshness, string> = { live: 'Fresh', stale: 'Stale', offline: 'Offline', unknown: 'Unknown' };
 const FEED_WORD: Record<FeedState, string> = {
@@ -59,9 +59,13 @@ export function MapScreen() {
   const [floor, setFloor] = useState<string>();
   const [hidden, setHidden] = useState<ReadonlySet<string>>(new Set());
   const [states, setStates] = useState<ReadonlySet<Freshness>>(new Set());
-  const [view, setView] = useState<View>('plan');
+  const [preferredView, setView] = useState<View>();
+  const [packId, setPackId] = useState<string>();
+  const [showSites, setShowSites] = useState(true);
   const [selected, setSelected] = useState<string>();
 
+  const archive = packs.data?.packs.find((p) => p.id === packId) ?? packs.data?.packs[0];
+  const view = archive ? (preferredView ?? 'street') : preferredView === 'list' ? 'list' : 'plan';
   const site = sites.data?.find((s) => s.id === siteId) ?? sites.data?.[0];
   const all = useMemo(() => mapItems({
     now: hub.now, nodes: hub.nodes.data ?? [], nodeStatus: hub.nodeStatus, hubNodeId: hub.instance.data?.hub_node_id,
@@ -75,7 +79,23 @@ export function MapScreen() {
   }, [all]);
   const shown = all.filter((it) => !hidden.has(it.layer) && (states.size === 0 || states.has(it.state)));
   const onPlan = shown.filter((it) => it.place && (!floor || it.place.frame === floor));
-  const shelf = shown.filter((it) => !it.place);
+  const shelf = shown.filter((it) => view === 'street' ? !it.coordinate : !it.place);
+  const anchor = site?.anchors[0];
+  const center: [number, number] | undefined = anchor && [anchor.lon, anchor.lat];
+  const points = view === 'street' ? [
+    ...(showSites ? (sites.data ?? []).flatMap((place) => {
+      const a = place.anchors[0];
+      return a && Math.abs(a.lat) <= 85.051129 ? [{
+        id: `site:${place.id}`, coordinate: [a.lon, a.lat] as [number, number],
+        label: <button type="button" className="dash-map-marker" aria-pressed={site?.id === place.id}
+          onClick={() => { setSiteId(place.id); setFloor(undefined); }}>{place.name}</button>,
+      }] : [];
+    }) : []),
+    ...shown.flatMap((item) => item.coordinate && (!floor || item.place?.frame === floor) ? [{
+      id: item.key, coordinate: item.coordinate,
+      label: <Marker item={item} selected={selected === item.key} onSelect={setSelected} />,
+    }] : []),
+  ] : [];
   const filteredOut = all.length - shown.length;
   const otherFloors = floor ? shown.filter((it) => it.place && it.place.frame !== floor).length : 0;
   const tally = counts(all);
@@ -94,6 +114,14 @@ export function MapScreen() {
     return `${assets && assets !== 'ready' ? ASSETS_WORD[assets] : 'The hub did not say whether asset values are available'}.`;
   };
 
+  const plan = site ? <Plan site={site} items={onPlan} selected={selected} onSelect={setSelected} /> : sites.error ? null : sites.data === undefined ? (
+    <p role="status">Loading places…</p>
+  ) : (
+    <EmptyState icon="map" title="Draw your first place">
+      <p>A place is a plan in metres fixed to the earth by three surveyed points. Once one exists, everything that reports a position shows up on it. Until then, what this box knows is listed below.</p>
+    </EmptyState>
+  );
+
   return (
     <div className="dash-map">
       <PageHeader title="Map" lede={<>
@@ -101,8 +129,8 @@ export function MapScreen() {
         {' · '}<span className={`dash-map-feed dash-map-feed-${feed === 'live' && assets && assets !== 'ready' ? 'unavailable' : feed}`} role="status">{feedWord(feed, assets)}</span>
       </>} actions={
         <div className="dash-map-views" role="group" aria-label="View">
-          {(['plan', 'list'] as const).map((v) => (
-            <button key={v} type="button" aria-pressed={view === v} onClick={() => setView(v)}>{v === 'plan' ? 'Plan' : 'List'}</button>
+          {(archive ? ['street', 'plan', 'list'] as const : ['plan', 'list'] as const).map((v) => (
+            <button key={v} type="button" aria-pressed={view === v} onClick={() => setView(v)}>{VIEW_LABEL[v]}</button>
           ))}
         </div>
       } />
@@ -144,7 +172,21 @@ export function MapScreen() {
                 ))}
               </ul>
             )}
-            <p className="om-note dash-map-base">{baseMapNote(packs.data, packs.error?.status)}</p>
+            {view === 'street' && !!sites.data?.length && (
+              <label className="dash-map-site-layer">
+                <input type="checkbox" role="switch" checked={showSites} onChange={(e) => setShowSites(e.target.checked)} />
+                Sites
+              </label>
+            )}
+            {archive ? (
+              packs.data && packs.data.packs.length > 1 && (
+                <label className="dash-map-site">Offline region
+                  <select value={archive.id} onChange={(e) => setPackId(e.target.value)}>
+                    {packs.data.packs.map((p) => <option key={p.id} value={p.id}>{p.region}</option>)}
+                  </select>
+                </label>
+              )
+            ) : <p className="om-note dash-map-base">{baseMapNote(packs.data, packs.error?.status, mock)}</p>}
           </section>
           <section>
             <h2>State</h2>
@@ -159,16 +201,15 @@ export function MapScreen() {
           </section>
         </aside>
 
-        <section className="dash-map-main" aria-label={view === 'plan' ? 'Plan' : 'List'}>
-          {loading ? <p role="status">Loading the box and its nodes…</p> : view === 'plan' ? (
+        <section className="dash-map-main" aria-label={VIEW_LABEL[view]}>
+          {loading ? <p role="status">Loading the box and its nodes…</p> : view !== 'list' ? (
             <>
-              {site ? <Plan site={site} items={onPlan} selected={selected} onSelect={setSelected} /> : sites.error ? null : sites.data === undefined ? (
-                <p role="status">Loading places…</p>
-              ) : (
-                <EmptyState icon="map" title="Draw your first place">
-                  <p>A place is a plan in metres fixed to the earth by three surveyed points. Once one exists, everything that reports a position shows up on it. Until then, what this box knows is listed below.</p>
-                </EmptyState>
-              )}
+              {view === 'street' && archive ? (
+                <Suspense fallback={plan}>
+                  <StreetMap key={`${archive.id}:${archive.sha256}:${center?.join(',') ?? ''}`}
+                    sdk={sdk} packId={archive.id} sha256={archive.sha256} center={center} points={points} fallback={plan} />
+                </Suspense>
+              ) : plan}
               {sites.error && <p className="om-note" role="alert">Could not read places: {sites.error.message}{sites.data ? ' Showing the places last read.' : ''}</p>}
               {(filteredOut > 0 || otherFloors > 0) && (
                 <p className="om-note" role="status">
@@ -194,11 +235,11 @@ export function MapScreen() {
   );
 }
 
-function baseMapNote(packs: Packs | undefined, status: number | undefined): string {
-  if (status === 503) return 'Base map: off. Offline maps are not set up on this box.';
-  if (!packs) return 'Base map: off. The plan is drawn from your own place.';
-  const n = packs.packs.length;
-  return n === 0 ? 'Base map: off. No offline map packs are installed.' : `Base map: off. ${n} offline map ${n === 1 ? 'pack' : 'packs'} installed (${packs.packs.map((p) => p.region).join(', ')}); drawing them on the plan comes next.`;
+function baseMapNote(packs: Packs | undefined, status: number | undefined, mock: boolean): string {
+  if (status === 503) return 'Offline maps are not set up or cannot be read on this box.';
+  if (status !== undefined) return 'Could not read offline map packs.';
+  if (packs) return 'No offline map packs are installed.';
+  return mock ? 'No offline map in demo mode.' : 'Checking for offline map packs…';
 }
 
 function Marker({ item, selected, onSelect, style }: { item: MapItem; selected: boolean; onSelect: (k: string) => void; style?: CSSProperties }) {

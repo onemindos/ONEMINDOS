@@ -222,12 +222,13 @@ def content_disposition(name: str, inline: bool) -> str:
     return f"{'inline' if inline else 'attachment'}; filename=\"{ascii_name}\"; filename*=UTF-8''{urllib.parse.quote(name)}"
 
 
-def file_response(request: Request, cm, inline: bool, cache: str = "private, no-cache") -> StreamingResponse:
+def file_response(request: Request, cm, inline: bool, cache: str = "private, no-cache",
+                  *, etag: str | None = None) -> StreamingResponse:
     """Stream the (fd, stat, name) that context manager `cm` opens, honouring one Range; the fd closes
     when the body ends. Shared by /v1/files/download and the share links (/v1/share/...)."""
     fd, st, name = cm.__enter__()
     try:
-        etag = f'"{st.st_size:x}-{st.st_mtime_ns:x}"'
+        etag = etag or f'"{st.st_size:x}-{st.st_mtime_ns:x}"'
         rng = parse_range(request.headers.get("range"), st.st_size)
         if_range = request.headers.get("if-range")
         if rng is not None and if_range is not None and if_range.strip() != etag:

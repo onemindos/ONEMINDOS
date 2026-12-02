@@ -1,0 +1,5 @@
+SPDX-License-Identifier: CC0-1.0
+
+This test fixture contains two synthetic line features in a single vector tile.
+The features contain no OpenStreetMap data. The fixture is dedicated to the
+public domain under https://creativecommons.org/publicdomain/zero/1.0/.
