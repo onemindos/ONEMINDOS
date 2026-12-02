@@ -48,6 +48,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import JSON, DateTime, String, Text, delete, func, select, update
 from sqlalchemy.orm import Mapped, mapped_column
 
+from .agent_callout import callout_keys
 from .agents_nats import agent_users
 from .auth import Principal
 from .ca import MESH_DOMAIN, BoxCA
@@ -56,7 +57,7 @@ from .executors import ExecResult
 from .jsonbody import JsonBody
 from .ledger import Action, Base, iso, utc
 from .mesh import ROLE_TAGS, MeshRefused, MeshService
-from .natsconf import NodeAccount, is_user_public_nkey, load_service_keys, write_accounts
+from .natsconf import AgentUser, NodeAccount, is_user_public_nkey, load_service_keys, write_accounts
 from .netconf import FabricSettings, MeshSettings, NetSettings
 from .store import Database, FeatureSchema, SqlRepository
 
@@ -662,15 +663,22 @@ class FabricService:
         host = self.d.mesh_settings.hub_ip if self.d.mesh_settings.enabled else self.d.net.lan_addr
         return f"tls://{host}:{self.d.fabric.nats_leaf_port}" if host else None
 
+    def broker_agents(self) -> list[AgentUser]:
+        """The AGENTS users the broker accepts now: registered keys minus stopped agents. The static file and
+        the auth callout (MH-5, agent_callout.py) both read this, so they cannot disagree."""
+        return [a for a in agent_users(self.d.db, self.d.clock()) if not self.agent_held(a.principal_id)]
+
     def write_accounts(self, *, force_reload: bool = False) -> bool:
         with self._accounts_lock:
             path = self.d.fabric.nats_accounts_file
             if path is None:
                 return False
             accounts = [NodeAccount(n["node_id"], n["nats_pubkey"]) for n in self.repo.nodes()]
-            agents = [a for a in agent_users(self.d.db, self.d.clock()) if not self.agent_held(a.principal_id)]
+            agents = self.broker_agents()
+            callout = callout_keys(path.parent) if self.d.fabric.nats_auth_callout else None
             changed = write_accounts(path, accounts, load_service_keys(self.d.fabric.nats_service_keys),
-                                     self.d.fabric.jetstream_max_bytes, agents, force_reload=force_reload)
+                                     self.d.fabric.jetstream_max_bytes, agents, force_reload=force_reload,
+                                     callout=callout)
         if changed:
             log.info("NATS accounts updated (%d nodes, %d agents)", len(accounts), len(agents))
         return changed

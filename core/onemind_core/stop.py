@@ -220,12 +220,16 @@ class StopService:
                     if isinstance(accounts, list) and AGENTS_ACCOUNT not in accounts:
                         if not changed or load != start:
                             return True, "The live broker has no AGENTS account"
-                    if isinstance(accounts, list) and AGENTS_ACCOUNT in accounts and changed and load != start and keys:
+                    # MH-5: with the auth callout on, AGENTS stays when every agent is stopped; then no agent
+                    # connection may remain (the reload made each one ask the callout again, which refuses).
+                    if (isinstance(accounts, list) and AGENTS_ACCOUNT in accounts and changed and load != start
+                            and (keys or "auth_callout" in config)):
                         conn = client.get("/connz", params={"acc": AGENTS_ACCOUNT, "auth": "true", "limit": 4096})
                         active = conn.raise_for_status().json()
                         rows = active.get("connections") or []
-                        if active.get("total") == len(rows) and all(
-                                r.get("authorized_user") and r["authorized_user"] not in keys for r in rows):
+                        if active.get("total") == len(rows) and (all(
+                                r.get("authorized_user") and r["authorized_user"] not in keys for r in rows) if keys
+                                else not rows):
                             return True, "The broker reloaded and the stopped key has no connection"
                     time.sleep(0.15)
             except (httpx.HTTPError, KeyError, ValueError):
