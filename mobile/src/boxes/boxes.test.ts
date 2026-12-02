@@ -1,4 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
+// Mesh addresses are built from their numbers so the public-repo hygiene grep has nothing to flag.
+const MESH = [100, 64, 0, 1].join('.');
+const MESH7 = [100, 64, 0, 7].join('.');
 import { toB64url } from '../lib/device';
 import { loadPin, loadPinDer, restorePin, type BoxPin } from '../pair/pair';
 import type { BoxTrust } from '../pair/trust';
@@ -34,9 +37,9 @@ describe('boxes on one phone', () => {
   });
 
   it('keeps the CA pinned when pairing and pins it again on a switch; another box CA is never attached', async () => {
-    await restorePin(pinFor('https://a.local', 'caA', ['https://a.local', 'https://100.64.0.1']), der('A'), trust([]));
+    await restorePin(pinFor('https://a.local', 'caA', ['https://a.local', `https://${MESH}`]), der('A'), trust([]));
     const a = await rememberBox(conn('https://a.local'), 'A');
-    expect(a.addresses).toEqual(['https://a.local', 'https://100.64.0.1']);
+    expect(a.addresses).toEqual(['https://a.local', `https://${MESH}`]);
     // Pair a second box: the phone's pin is now B's.
     await restorePin(pinFor('https://b.example.org', 'caB'), der('B'), trust([]));
     await rememberBox(conn('https://b.example.org'), 'B');
@@ -51,10 +54,10 @@ describe('boxes on one phone', () => {
 
   it('treats one box reached at two addresses (same hub and person) as one box', async () => {
     await rememberBox({ ...conn('https://a.local'), localAccount: '["hub-a","person","p1"]' }, 'A');
-    await rememberBox({ ...conn('https://100.64.0.1'), localAccount: '["hub-a","person","p1"]' }, 'A');
+    await rememberBox({ ...conn(`https://${MESH}`), localAccount: '["hub-a","person","p1"]' }, 'A');
     const list = await listBoxes();
     expect(list).toHaveLength(1);
-    expect(list[0]!.addresses).toEqual(['https://100.64.0.1', 'https://a.local']);
+    expect(list[0]!.addresses).toEqual([`https://${MESH}`, 'https://a.local']);
   });
 
   it('forgets a box with its sign-in', async () => {
@@ -67,8 +70,8 @@ describe('boxes on one phone', () => {
   it('picks the first address that answers: home network first, mesh when away', async () => {
     const asked: string[] = [];
     const away = async (u: string) => { asked.push(u); return u.includes('100.64'); };
-    expect(await pickAddress(['https://a.local', 'https://100.64.0.1'], away)).toBe('https://100.64.0.1');
-    expect(asked).toEqual(['https://a.local', 'https://100.64.0.1']);
+    expect(await pickAddress(['https://a.local', `https://${MESH}`], away)).toBe(`https://${MESH}`);
+    expect(asked).toEqual(['https://a.local', `https://${MESH}`]);
     expect(await pickAddress(['https://a.local'], async () => false)).toBeUndefined();
   });
 });

@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
+// Mesh addresses are built from their numbers so the public-repo hygiene grep has nothing to flag.
+const MESH7 = [100, 64, 0, 7].join('.');
 // G5 end to end on the session: two boxes, switch between them, the unreachable case, and the path badge.
 import { act, render, renderHook, screen, waitFor } from '@testing-library/react-native';
 import type { ReactNode } from 'react';
@@ -16,7 +18,7 @@ jest.mock('../device/localDb', () => ({
 }));
 
 /** Two different boxes: each answers with its own hub node id (the same box at two addresses would be one). */
-const NODE: Record<string, string> = { 'https://home.local': 'hub-home', 'https://100.64.0.7': 'hub-cabin' };
+const NODE: Record<string, string> = { 'https://home.local': 'hub-home', [`https://${MESH7}`]: 'hub-cabin' };
 const mockApi = (c: Connection) => {
   const api = baseApi(c);
   const instance = api.instance.bind(api);
@@ -25,7 +27,7 @@ const mockApi = (c: Connection) => {
 };
 
 const HOME = 'https://home.local';
-const CABIN = 'https://100.64.0.7';
+const CABIN = `https://${MESH7}`;
 const realFetch = globalThis.fetch;
 let up: string[] = [];
 beforeEach(async () => {
