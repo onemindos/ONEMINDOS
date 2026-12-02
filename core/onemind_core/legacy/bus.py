@@ -117,8 +117,10 @@ class LegacyBus:
         key, task = (ticket, inbox), []
         self.pending[key] = (events, task)
         try:
-            await nc.publish(PROMPT, b'{"prompt":"Run authorized Legacy turn"}', reply=inbox,
-                             headers={TURN_HEADER: ticket})
+            body = b'{"prompt":"Run authorized Legacy turn"}'
+            # MH-4: every prompt the hub sends carries the gateway's signed Agent-Sender (§13.5).
+            await nc.publish(PROMPT, body, reply=inbox,
+                             headers={TURN_HEADER: ticket, **self.bus.sender_headers(PROMPT, body)})
             async with asyncio.timeout(115):
                 while True:
                     msg = await sub.next_msg(timeout=110)

@@ -31,7 +31,10 @@ join and removal, and a systemd path unit reloads NATS):
   `agents.{prompt,status,hb}.<harness>.<owner>.<instance>` (instance `*` for a multi-session harness),
   so two Claude Code agents can both be `cc`; a key registered before MH-3, or without a binding, keeps
   `agents.{prompt,status,hb}.<token>.*.*`. No two users may hold overlapping protocol subjects
-  (agent_subjects_overlap). Nothing else: no onemind.event/asset/node/audit
+  (agent_subjects_overlap). MH-4: an admitted agent may also serve the `agents` micro service that
+  every Synadia agent registers (`$SRV.*.agents`, `$SRV.*.agents.<id>`), and ONEMIND imports
+  `$SRV.INFO.agents` (stream responses, one per agent), so the gateway reads each registration and
+  checks its id_sig (agent_identity.py). Nothing else: no onemind.event/asset/node/audit
   subject, no JetStream (the account has none, and `$JS.>` is outside every allow list). ONEMIND
   imports the prompt service and the status and heartbeat streams, so the gateway talks to agents.
 - hub sourcing (#747): the hub keeps a copy of each node's leaf outbox in a source stream
@@ -86,6 +89,8 @@ NODE_IMPORTS = ("job.>",)
 AGENTS_ACCOUNT = "AGENTS"
 AGENT_TOKEN_RE = re.compile(r"^[a-z0-9_-]{1,63}$")
 AGENT_VERBS = ("prompt", "status", "hb")  # Synadia Agent Protocol 0.3.1: agents.<verb>.<agent>.<owner>.<name>
+AGENT_SERVICE = "agents"  # the protocol's one micro service name (§3.1)
+AGENT_REGISTRATIONS = f"$SRV.INFO.{AGENT_SERVICE}"  # MH-4: what the gateway asks to read registrations
 # MH-3: the owner binds a key to one harness token (Synadia's `cc`, `codex`, `hermes`), one owner label and
 # one instance name, or `*` for every session of a multi-session harness. One NATS token each: no dot,
 # wildcard, space or quote can reach the accounts file. `legacy` is the hub runtime's own harness
@@ -253,7 +258,8 @@ class AgentUser:
             pub = [f"agents.{v}.{self.protocol_tail}" for v in ("status", "hb")] + [self.request_subject()]
             return f"permissions: {{publish: {{allow: [{q(pub)}]}}, subscribe: {{allow: [{q(own)}]}}}}"
         pub = [*own, self.request_subject()]
-        srv = ["$SRV.PING", "$SRV.INFO", "$SRV.STATS", f"$SRV.*.{self.token}", f"$SRV.*.{self.token}.*"]
+        srv = ["$SRV.PING", "$SRV.INFO", "$SRV.STATS", f"$SRV.*.{self.token}", f"$SRV.*.{self.token}.*",
+               f"$SRV.*.{AGENT_SERVICE}", f"$SRV.*.{AGENT_SERVICE}.*"]
         n, ttl = AGENT_RESPONSES
         return (f"permissions: {{publish: {{allow: [{q(pub)}]}}, subscribe: {{allow: [{q([*own, *srv])}]}}, "
                 f'allow_responses: {{max: {n}, expires: "{ttl}"}}}}')
@@ -278,6 +284,7 @@ def render_agents_account(agents: list[AgentUser]) -> list[str]:
         f'      {{service: "agents.prompt.>", accounts: ["{HUB_ACCOUNT}"], response_type: "stream"}}',
         f'      {{stream: "agents.status.>", accounts: ["{HUB_ACCOUNT}"]}}',
         f'      {{stream: "agents.hb.>", accounts: ["{HUB_ACCOUNT}"]}}',
+        f'      {{service: "{AGENT_REGISTRATIONS}", accounts: ["{HUB_ACCOUNT}"], response_type: "stream"}}',
         "    ]",
         "    imports: [",
         f'      {{service: {{account: "{HUB_ACCOUNT}", subject: "onemind.request.agent.>"}}}}',
@@ -339,6 +346,7 @@ def render_accounts(nodes: Iterable[NodeAccount], services: Iterable[ServiceKey]
             f'      {{service: {{account: "{AGENTS_ACCOUNT}", subject: "agents.prompt.>"}}}}',
             f'      {{stream: {{account: "{AGENTS_ACCOUNT}", subject: "agents.status.>"}}}}',
             f'      {{stream: {{account: "{AGENTS_ACCOUNT}", subject: "agents.hb.>"}}}}',
+            f'      {{service: {{account: "{AGENTS_ACCOUNT}", subject: "{AGENT_REGISTRATIONS}"}}}}',
         ]
         exports.append(f'      {{service: "onemind.request.agent.>", accounts: ["{AGENTS_ACCOUNT}"]}}')
     out += ["    imports: [", *imports, "    ]"] if imports else []

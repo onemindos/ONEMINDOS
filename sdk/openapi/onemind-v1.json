@@ -1381,6 +1381,18 @@
             ],
             "title": "Places"
           },
+          "prompt_subject": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "MH-4: the prompt subject of a recent $SRV.INFO.agents registration whose id_sig verified against the registered key (§13.10); null: none",
+            "title": "Prompt Subject"
+          },
           "registration": {
             "title": "Registration",
             "type": "string"
@@ -1412,6 +1424,16 @@
             "default": false,
             "title": "Tools Ready",
             "type": "boolean"
+          },
+          "trust": {
+            "default": "claimed",
+            "description": "MH-4: verified when the latest signal was signed by the registered key (Synadia Agent Protocol §13.11); claimed otherwise, which is never proof and grants nothing",
+            "enum": [
+              "verified",
+              "claimed"
+            ],
+            "title": "Trust",
+            "type": "string"
           }
         },
         "required": [

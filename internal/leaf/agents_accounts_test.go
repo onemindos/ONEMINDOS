@@ -3,6 +3,7 @@
 package leaf
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/nats-io/nats-server/v2/server"
 	"github.com/nats-io/nats.go"
+	"github.com/nats-io/nats.go/micro"
 )
 
 // The hub's AGENTS account (#627, core/onemind_core/natsconf.py) proven
@@ -402,6 +404,83 @@ func TestBoundAgentsShareAHarnessButNotASubject(t *testing.T) {
 	for _, spy := range spies {
 		if m, err := spy.NextMsg(200 * time.Millisecond); err == nil {
 			t.Fatalf("an agent read the mac's prompt on %s: %s", spy.Subject, m.Data)
+		}
+	}
+}
+
+// MH-4: the gateway reads every agent's Synadia registration across the
+// account boundary. Each bound agent registers the stock "agents" micro
+// service (nats.go/micro, the same $SRV subjects every Synadia SDK uses) on
+// its own prompt subject; the gateway's one $SRV.INFO.agents request gets
+// one record from each, and no agent hits a permission error doing so.
+func TestGatewayReadsEachAgentsRegistration(t *testing.T) {
+	seedMac, pubMac := userKey(t)
+	seedLaptop, pubLaptop := userKey(t)
+	_, pubOld := userKey(t)
+	hub := startAgentsHubFrom(t, "hub-accounts-agents-bound.golden.conf",
+		goldenPubA, pubMac, goldenPubB, pubLaptop, goldenPubC, pubOld)
+	gw, err := nats.Connect(hub.url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer gw.Close()
+
+	agents := map[string]*agentConn{}
+	for _, a := range []struct {
+		token, instance, pub string
+		seed                 []byte
+	}{
+		{"cc-mac", "mac", pubMac, seedMac}, {"cc-laptop", "laptop", pubLaptop, seedLaptop}} {
+		conn, err := connectAgent(t, hub.url, a.token, a.seed, a.pub)
+		if err != nil {
+			t.Fatal(err)
+		}
+		svc, err := micro.AddService(conn.Conn, micro.Config{Name: "agents", Version: "0.1.0",
+			Metadata: map[string]string{"agent": "claude-code", "owner": "zeus", "user_nkey": a.pub}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = svc.Stop() })
+		if err := svc.AddEndpoint("prompt", micro.HandlerFunc(func(r micro.Request) { _ = r.Respond([]byte("hi")) }),
+			micro.WithEndpointSubject("agents.prompt.cc.zeus."+a.instance), micro.WithEndpointQueueGroup("agents")); err != nil {
+			t.Fatal(err)
+		}
+		if err := conn.Flush(); err != nil {
+			t.Fatal(err)
+		}
+		agents[a.pub] = conn
+	}
+
+	inbox := nats.NewInbox()
+	replies, err := gw.SubscribeSync(inbox)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := gw.PublishRequest("$SRV.INFO.agents", inbox, nil); err != nil {
+		t.Fatal(err)
+	}
+	seen := map[string]string{}
+	for len(seen) < 3 {
+		m, err := replies.NextMsg(2 * time.Second)
+		if err != nil {
+			break
+		}
+		var info micro.Info
+		if err := json.Unmarshal(m.Data, &info); err != nil || len(info.Endpoints) != 1 {
+			t.Fatalf("not a registration: %s (%v)", m.Data, err)
+		}
+		seen[info.Metadata["user_nkey"]] = info.Endpoints[0].Subject
+	}
+	want := map[string]string{pubMac: "agents.prompt.cc.zeus.mac", pubLaptop: "agents.prompt.cc.zeus.laptop"}
+	if fmt.Sprint(seen) != fmt.Sprint(want) {
+		t.Fatalf("registrations: got %v, want %v", seen, want)
+	}
+	for pub, conn := range agents {
+		conn.mu.Lock()
+		denied := conn.denied
+		conn.mu.Unlock()
+		if len(denied) != 0 {
+			t.Fatalf("agent %s was refused a stock registration subject: %v", pub, denied)
 		}
 	}
 }

@@ -70,7 +70,8 @@ def test_each_agent_may_use_only_its_own_subjects():
     assert pub == ["agents.prompt.aaa.*.*", "agents.status.aaa.*.*", "agents.hb.aaa.*.*", "_INBOX_aaa.>",
                    "onemind.request.agent.aaa.*"]
     assert sub == ["agents.prompt.aaa.*.*", "agents.status.aaa.*.*", "agents.hb.aaa.*.*", "_INBOX_aaa.>",
-                   "$SRV.PING", "$SRV.INFO", "$SRV.STATS", "$SRV.*.aaa", "$SRV.*.aaa.*"]
+                   "$SRV.PING", "$SRV.INFO", "$SRV.STATS", "$SRV.*.aaa", "$SRV.*.aaa.*",
+                   "$SRV.*.agents", "$SRV.*.agents.*"]  # MH-4: the stock Synadia "agents" micro service
     assert 'allowed_connection_types: ["STANDARD"]' in line and "allow_responses" in line
     for s in pub + sub:
         assert "bbb" not in s and s not in (">", "*") and not s.startswith(("$JS", "_INBOX.", "onemind.event",
@@ -222,7 +223,8 @@ def test_bound_agents_share_a_harness_but_never_a_subject():
     own = ["agents.prompt.cc.zeus.mac", "agents.status.cc.zeus.mac", "agents.hb.cc.zeus.mac", "_INBOX_cc-mac.>"]
     pub, sub = allow_lists(line[PUB_A])
     assert pub == [*own, "onemind.request.agent.cc-mac.*"]
-    assert sub == [*own, "$SRV.PING", "$SRV.INFO", "$SRV.STATS", "$SRV.*.cc-mac", "$SRV.*.cc-mac.*"]
+    assert sub == [*own, "$SRV.PING", "$SRV.INFO", "$SRV.STATS", "$SRV.*.cc-mac", "$SRV.*.cc-mac.*",
+                   "$SRV.*.agents", "$SRV.*.agents.*"]
     assert not [s for s in pub + sub if "laptop" in s or ".aaa." in s or s.startswith("agents.") and "*" in s]
     # The key from before MH-3 keeps exactly the grant it had (same line as the #627 golden).
     old_line = next(x for x in agents_block(GOLDEN.read_text()).splitlines() if PUB_A in x)
