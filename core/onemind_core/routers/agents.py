@@ -10,12 +10,16 @@ owner changes it. While it is on, every agent principal is refused at the door, 
 
 from __future__ import annotations
 
-from typing import Literal
+import asyncio
+import contextlib
+import re
+from typing import Any, Literal
 
 from fastapi import Depends, FastAPI, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from ..agent_access import JoinedAgent
+from ..agent_runs import AgentRuns
 from ..agent_discovery import (JOIN_ACTION, AgentDiscovery, AgentDiscoveryView, AgentJoinRow, AgentSubjectBinding,
                                Connection)
 from ..agent_lobby import AgentLobby
@@ -75,6 +79,35 @@ class KillSwitchBody(JsonBody):
         if v is not None and len(v) > 500:
             raise ValueError("reason is at most 500 characters")
         return v
+
+
+RUN_AGENT_RE = re.compile(r"^[a-z0-9_-]{1,63}(\.[a-z0-9_-]{1,63}){0,31}$")  # one subject token per dotted part
+
+
+class AgentRunRecord(BaseModel):
+    """One signed step of a run: prompt, chunk summary, question, approval link or outcome."""
+
+    seq: int = Field(description="Position in the AGENT_RUNS stream")
+    kind: Literal["prompt", "chunk", "question", "approval", "outcome"]
+    at: str | None = None
+    detail: dict[str, Any]
+    signature: Literal["verified", "invalid", "unsigned"] = Field(
+        description="The gateway's Agent-Sender signature on the record, checked now against its stored subject and body")
+
+
+class AgentRun(BaseModel):
+    run_id: str
+    agent: str
+    started_at: str | None = None
+    state: Literal["running", "completed", "failed"]
+    reason: str | None = Field(default=None, description="Why a run failed, for example gateway_restarted")
+    records: list[AgentRunRecord]
+
+
+class AgentRunHistory(BaseModel):
+    state: Literal["ready", "unavailable", "off"] = Field(
+        description="off: the hub has no NATS; unavailable: the ledger could not be read now; ready: runs is the history")
+    runs: list[AgentRun]
 
 
 class AgentView(BaseModel):
@@ -264,6 +297,35 @@ def register(app: FastAPI, gw: Gateway) -> None:
             raise ApiError(422, "conflict", "Legacy's name belongs to the hub runtime")
         binding = owner_binding(body, p)
         return lobby.approve(p, body.pairing_code, lambda nkey: keys.set(p, body.name, nkey, binding))
+    runs = AgentRuns(gw.bus, gw.clock)
+    app.state.agent_runs = runs  # routers/legacy.py (ORDER 349) records Legacy's turns here
+    sweep: dict[str, asyncio.Task] = {}
+
+    @gw.on_startup
+    async def _sweep_open_runs() -> None:  # MH-13: runs a restart left open are marked failed, never retried
+        if gw.bus.url:
+            sweep["task"] = asyncio.create_task(runs.sweep_once(), name="agent-runs-sweep")
+
+    @gw.on_shutdown
+    async def _stop_sweep() -> None:
+        task = sweep.pop("task", None)
+        if task is not None:
+            task.cancel()
+            with contextlib.suppress(asyncio.CancelledError, Exception):
+                await task
+
+    @app.get("/v1/agents/{name}/runs", operation_id="agents.runs", tags=TAGS,
+             response_model=AgentRunHistory, responses=error_responses(401, 403, 422),
+             openapi_extra={"security": [{"bearer": ["users:admin"]}]})
+    async def agent_runs(name: str, response: Response, p: Principal = Depends(principal)):
+        """The latest runs of one agent from the AGENT_RUNS ledger, newest first. Owner only."""
+        if not p.is_owner:
+            raise gw.actions._deny(p, "read agent run history")
+        token = name.removeprefix("agent:")
+        if not RUN_AGENT_RE.fullmatch(token):
+            raise ApiError(422, "conflict", "That is not an agent name")
+        response.headers["Cache-Control"] = "no-store"
+        return await runs.history(token)
 
     @app.get("/v1/agents/{name}", operation_id="agents.get", tags=TAGS,
              responses={200: {"model": AgentView}, **error_responses(401, 403, 422)})

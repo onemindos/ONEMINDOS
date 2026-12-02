@@ -29,7 +29,8 @@
     "onemind.job/v1": {"contract": "sdk/contracts/poc-v0.md section 12.11", "description": "a signed job for one node"},
     "jobresult": {"contract": "sdk/contracts/poc-v0.md section 12.9", "description": "{job_id, state, progress, summary, reason, finished_at}"},
     "audit-line": {"contract": "sdk/contracts/poc-v0.md section 3", "description": "one hash-chained audit line"},
-    "onemind.alert/v1": {"contract": "sdk/contracts/poc-v0.md section 12.14", "description": "an alert record"}
+    "onemind.alert/v1": {"contract": "sdk/contracts/poc-v0.md section 12.14", "description": "an alert record"},
+    "onemind.agentrun/v1": {"contract": "core/onemind_core/agent_runs.py (META-HARNESS MH-13)", "description": "one signed record of an agent run: prompt, chunk summary, question, approval link or outcome"}
   },
   "kinds": {
     "node": {
@@ -53,6 +54,16 @@
       "envelope": "audit-line",
       "subjects": [
         {"pattern": "onemind.audit", "publishers": ["gateway"]}
+      ]
+    },
+    "agentrun": {
+      "description": "the run ledger of the agent bus: one gateway-signed record per prompt sent, chunk summary, question, approval link and outcome (MH-13)",
+      "core": true,
+      "stream": "AGENT_RUNS",
+      "retention": {"policy": "limits", "max_age_s": 7776000, "max_bytes": 134217728, "deny_delete": true, "deny_purge": true},
+      "envelope": "onemind.agentrun/v1",
+      "subjects": [
+        {"pattern": "onemind.agentrun.{agent_id:agent_name}.{record:token}", "publishers": ["gateway"]}
       ]
     },
     "event": {

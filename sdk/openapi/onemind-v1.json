@@ -1488,6 +1488,147 @@
         "title": "AgentObservation",
         "type": "object"
       },
+      "AgentRun": {
+        "properties": {
+          "agent": {
+            "title": "Agent",
+            "type": "string"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why a run failed, for example gateway_restarted",
+            "title": "Reason"
+          },
+          "records": {
+            "items": {
+              "$ref": "#/components/schemas/AgentRunRecord"
+            },
+            "title": "Records",
+            "type": "array"
+          },
+          "run_id": {
+            "title": "Run Id",
+            "type": "string"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At"
+          },
+          "state": {
+            "enum": [
+              "running",
+              "completed",
+              "failed"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "run_id",
+          "agent",
+          "state",
+          "records"
+        ],
+        "title": "AgentRun",
+        "type": "object"
+      },
+      "AgentRunHistory": {
+        "properties": {
+          "runs": {
+            "items": {
+              "$ref": "#/components/schemas/AgentRun"
+            },
+            "title": "Runs",
+            "type": "array"
+          },
+          "state": {
+            "description": "off: the hub has no NATS; unavailable: the ledger could not be read now; ready: runs is the history",
+            "enum": [
+              "ready",
+              "unavailable",
+              "off"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "state",
+          "runs"
+        ],
+        "title": "AgentRunHistory",
+        "type": "object"
+      },
+      "AgentRunRecord": {
+        "description": "One signed step of a run: prompt, chunk summary, question, approval link or outcome.",
+        "properties": {
+          "at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "At"
+          },
+          "detail": {
+            "additionalProperties": true,
+            "title": "Detail",
+            "type": "object"
+          },
+          "kind": {
+            "enum": [
+              "prompt",
+              "chunk",
+              "question",
+              "approval",
+              "outcome"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "seq": {
+            "description": "Position in the AGENT_RUNS stream",
+            "title": "Seq",
+            "type": "integer"
+          },
+          "signature": {
+            "description": "The gateway's Agent-Sender signature on the record, checked now against its stored subject and body",
+            "enum": [
+              "verified",
+              "invalid",
+              "unsigned"
+            ],
+            "title": "Signature",
+            "type": "string"
+          }
+        },
+        "required": [
+          "seq",
+          "kind",
+          "detail",
+          "signature"
+        ],
+        "title": "AgentRunRecord",
+        "type": "object"
+      },
       "AgentSubjectBinding": {
         "additionalProperties": false,
         "description": "MH-3: the Synadia Agent Protocol subjects `agents.<verb>.<harness>.<owner>.<instance>` a key is bound to.",
@@ -30051,6 +30192,76 @@
           }
         },
         "summary": "Resume Agent",
+        "tags": [
+          "agents"
+        ]
+      }
+    },
+    "/v1/agents/{name}/runs": {
+      "get": {
+        "description": "The latest runs of one agent from the AGENT_RUNS ledger, newest first. Owner only.",
+        "operationId": "agents.runs",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "title": "Name",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentRunHistory"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request failed validation (conflict, with the bad fields in message)"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "users:admin"
+            ]
+          }
+        ],
+        "summary": "Agent Runs",
         "tags": [
           "agents"
         ]
