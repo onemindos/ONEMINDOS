@@ -15,6 +15,8 @@ from ..surfaces.core import obj
 from . import READ_SCOPE, REQUEST_SCOPE
 from .records import managed_records
 
+MESSAGES_STATUS = "get_messages_status"
+
 current_request: ContextVar[Request | None] = ContextVar("builtin_app_mcp_request", default=None)
 
 
@@ -28,17 +30,30 @@ class RecordTools:
             if entry.state == "records"
             for name, verb in zip(entry.mcp_tools, ("list", "get", "request"))
         }
+        if messages := service.registry.get("messages"):
+            if MESSAGES_STATUS in messages.mcp_tools:
+                self.names[MESSAGES_STATUS] = (messages, "status")
 
     def _allowed(self, p, entry, verb):
         if verb == "request" and managed_records(entry):
             return False
         request = current_request.get()
+        if verb == "status":
+            return (request is not None and READ_SCOPE in (p.scopes or ())
+                    and entry.id not in self.service.gw.disabled_apps()
+                    and request.app.state.family.app_filter(request, p, entry.id))
         scope = REQUEST_SCOPE if verb == "request" else READ_SCOPE
         return request is not None and self.service.allows(entry, request, p, scope=scope)
 
     def list(self, p):
         for name, (entry, verb) in self.names.items():
             if not self._allowed(p, entry, verb):
+                continue
+            if verb == "status":
+                yield {"name": name, "title": "Messages setup status",
+                       "description": "Read whether the hub is configured for local Messages.",
+                       "inputSchema": obj({}),
+                       "annotations": {"readOnlyHint": True, "destructiveHint": False, "openWorldHint": False}}
                 continue
             args = {
                 "list": obj({"q": {"type": "string", "maxLength": 200},
@@ -60,6 +75,11 @@ class RecordTools:
         wait = (limits.requests if verb == "request" else limits.reads).hit(p.id)
         if wait:
             return refusal("rate_limited", "too many calls; slow down", retry_after_s=wait)
+        if verb == "status":
+            if args:
+                raise RpcError(INVALID_PARAMS, "Messages setup status takes no arguments")
+            settings = current_request.get().app.state.messages_matrix.settings
+            return result({"state": "configured" if settings.origin else "not_set_up"})
         records = self.service.records
         try:
             if verb == "request":

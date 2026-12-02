@@ -751,6 +751,21 @@
         "title": "ActionTemplate",
         "type": "object"
       },
+      "ActivateChat": {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "const": "activate",
+            "title": "Action",
+            "type": "string"
+          }
+        },
+        "required": [
+          "action"
+        ],
+        "title": "ActivateChat",
+        "type": "object"
+      },
       "Activity": {
         "description": "What changed on a task and who changed it. Field names only, never the old or new values.",
         "properties": {
@@ -4098,6 +4113,99 @@
         "title": "ChannelPatch",
         "type": "object"
       },
+      "Chat": {
+        "properties": {
+          "address": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Address"
+          },
+          "messages": {
+            "items": {
+              "$ref": "#/components/schemas/Message"
+            },
+            "title": "Messages",
+            "type": "array"
+          },
+          "older": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Older"
+          },
+          "rooms": {
+            "items": {
+              "$ref": "#/components/schemas/Room"
+            },
+            "title": "Rooms",
+            "type": "array"
+          },
+          "state": {
+            "enum": [
+              "not_set_up",
+              "activation_required",
+              "ready"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "state"
+        ],
+        "title": "Chat",
+        "type": "object"
+      },
+      "ChatReceipt": {
+        "properties": {
+          "action_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Action Id"
+          },
+          "event_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Event Id"
+          },
+          "room_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Room Id"
+          }
+        },
+        "title": "ChatReceipt",
+        "type": "object"
+      },
       "CheckAnswer": {
         "properties": {
           "client_key": {
@@ -5906,6 +6014,40 @@
           "scopes"
         ],
         "title": "CreateBody",
+        "type": "object"
+      },
+      "CreateChatRoom": {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "const": "create",
+            "title": "Action",
+            "type": "string"
+          },
+          "invite": {
+            "items": {
+              "maxLength": 255,
+              "pattern": "^@om_[a-f0-9]{64}:[A-Za-z0-9.:-]+$",
+              "type": "string"
+            },
+            "maxItems": 25,
+            "minItems": 1,
+            "title": "Invite",
+            "type": "array"
+          },
+          "name": {
+            "maxLength": 80,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "action",
+          "name",
+          "invite"
+        ],
+        "title": "CreateChatRoom",
         "type": "object"
       },
       "CreateRecordRequest": {
@@ -10054,6 +10196,28 @@
         "title": "IssuedKit",
         "type": "object"
       },
+      "JoinChatRoom": {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "const": "join",
+            "title": "Action",
+            "type": "string"
+          },
+          "room_id": {
+            "maxLength": 255,
+            "pattern": "^![A-Za-z0-9_-]+(:[A-Za-z0-9.:-]+)?$",
+            "title": "Room Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "action",
+          "room_id"
+        ],
+        "title": "JoinChatRoom",
+        "type": "object"
+      },
       "JoinNode": {
         "properties": {
           "arch": {
@@ -12207,6 +12371,34 @@
           }
         },
         "title": "MeshSettingsBody",
+        "type": "object"
+      },
+      "Message": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "sender": {
+            "title": "Sender",
+            "type": "string"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          },
+          "timestamp_ms": {
+            "title": "Timestamp Ms",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "sender",
+          "text",
+          "timestamp_ms"
+        ],
+        "title": "Message",
         "type": "object"
       },
       "MissingChunks": {
@@ -17775,6 +17967,29 @@
         "title": "RevokeRequest",
         "type": "object"
       },
+      "Room": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "invited": {
+            "title": "Invited",
+            "type": "boolean"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "invited"
+        ],
+        "title": "Room",
+        "type": "object"
+      },
       "RotateBody": {
         "properties": {
           "grace_s": {
@@ -18337,6 +18552,35 @@
           }
         },
         "title": "Seen",
+        "type": "object"
+      },
+      "SendChatMessage": {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "const": "send",
+            "title": "Action",
+            "type": "string"
+          },
+          "room_id": {
+            "maxLength": 255,
+            "pattern": "^![A-Za-z0-9_-]+(:[A-Za-z0-9.:-]+)?$",
+            "title": "Room Id",
+            "type": "string"
+          },
+          "text": {
+            "maxLength": 4000,
+            "minLength": 1,
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "action",
+          "room_id",
+          "text"
+        ],
+        "title": "SendChatMessage",
         "type": "object"
       },
       "SendIn": {
@@ -48253,6 +48497,434 @@
         "summary": "Put Mesh Settings",
         "tags": [
           "mesh"
+        ]
+      }
+    },
+    "/v1/messages/chat": {
+      "get": {
+        "operationId": "messages.chat.get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "room",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 255,
+                  "pattern": "^![A-Za-z0-9_-]+(:[A-Za-z0-9.:-]+)?$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Room"
+            }
+          },
+          {
+            "in": "query",
+            "name": "before",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 300,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Before"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Chat"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "No such resource (not_found)"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "stale_precondition, expired, conflict or policy_refused"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request failed validation (conflict, with the bad fields in message)"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Too many requests, attempts or open streams, or the pending-action cap (rate_limited); see Retry-After"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "unavailable: a feature is switched off or the service behind it cannot be used right now (see `reason` and Retry-After)"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "builtin-records:read"
+            ]
+          }
+        ],
+        "summary": "Chat",
+        "tags": [
+          "messages"
+        ]
+      },
+      "post": {
+        "operationId": "messages.chat.submit",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "approval",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Approval",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Idempotency-Key",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "discriminator": {
+                  "mapping": {
+                    "activate": "#/components/schemas/ActivateChat",
+                    "create": "#/components/schemas/CreateChatRoom",
+                    "join": "#/components/schemas/JoinChatRoom",
+                    "send": "#/components/schemas/SendChatMessage"
+                  },
+                  "propertyName": "action"
+                },
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/ActivateChat"
+                  },
+                  {
+                    "$ref": "#/components/schemas/CreateChatRoom"
+                  },
+                  {
+                    "$ref": "#/components/schemas/JoinChatRoom"
+                  },
+                  {
+                    "$ref": "#/components/schemas/SendChatMessage"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatReceipt"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "No such resource (not_found)"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "stale_precondition, expired, conflict or policy_refused"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request body over its limit (payload_too_large)"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request failed validation (conflict, with the bad fields in message)"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Too many requests, attempts or open streams, or the pending-action cap (rate_limited); see Retry-After"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "unavailable: a feature is switched off or the service behind it cannot be used right now (see `reason` and Retry-After)"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "builtin-records:write"
+            ]
+          }
+        ],
+        "summary": "Chat Submit",
+        "tags": [
+          "messages"
+        ]
+      }
+    },
+    "/v1/messages/chat/requests/{action_id}": {
+      "get": {
+        "operationId": "messages.chat.proposal",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "action_id",
+            "required": true,
+            "schema": {
+              "title": "Action Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "discriminator": {
+                    "mapping": {
+                      "activate": "#/components/schemas/ActivateChat",
+                      "create": "#/components/schemas/CreateChatRoom",
+                      "join": "#/components/schemas/JoinChatRoom",
+                      "send": "#/components/schemas/SendChatMessage"
+                    },
+                    "propertyName": "action"
+                  },
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/ActivateChat"
+                    },
+                    {
+                      "$ref": "#/components/schemas/CreateChatRoom"
+                    },
+                    {
+                      "$ref": "#/components/schemas/JoinChatRoom"
+                    },
+                    {
+                      "$ref": "#/components/schemas/SendChatMessage"
+                    }
+                  ],
+                  "title": "Response Messages.Chat.Proposal"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "No such resource (not_found)"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "stale_precondition, expired, conflict or policy_refused"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request failed validation (conflict, with the bad fields in message)"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Too many requests, attempts or open streams, or the pending-action cap (rate_limited); see Retry-After"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "unavailable: a feature is switched off or the service behind it cannot be used right now (see `reason` and Retry-After)"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "actions:approve"
+            ]
+          }
+        ],
+        "summary": "Preview",
+        "tags": [
+          "messages"
         ]
       }
     },

@@ -1,0 +1,42 @@
+# SPDX-License-Identifier: Apache-2.0
+# Optional Messages engine for a single Linux development hub.
+services:
+  synapse:
+    image: ghcr.io/element-hq/synapse:v1.166.0@sha256:2cdc84f1de4687af89e4b7b1fe7b5f93e0ee7913243b63f79b05319cb6a8f525
+    pull_policy: never
+    command: ["run", "--config-path", "/run/onemind-messages/homeserver.yaml", "--config-path", "/run/onemind-messages/local-only.yaml"]
+    user: "991:991"
+    read_only: true
+    cap_drop: ["ALL"]
+    security_opt: ["no-new-privileges:true"]
+    tmpfs: ["/tmp:rw,noexec,nosuid,nodev,size=64m,mode=1777"]
+    ports:
+      - "127.0.0.1:8008:8008"
+    networks: [local]
+    volumes:
+      - type: bind
+        source: ${ONEMIND_SYNAPSE_CONFIG_FILE:?Set an external Synapse homeserver configuration file}
+        target: /run/onemind-messages/homeserver.yaml
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: ${ONEMIND_SYNAPSE_APPSERVICE_FILE:?Set an external Synapse appservice registration file}
+        target: /run/onemind-messages/appservice.yaml
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: ${ONEMIND_SYNAPSE_SIGNING_KEY_FILE:?Set an external Synapse signing key file}
+        target: /run/onemind-messages/signing.key
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: ./local-only.yaml
+        target: /run/onemind-messages/local-only.yaml
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: ${ONEMIND_SYNAPSE_DATA_DIR:?Set a private Synapse development data directory}
+        target: /data
+        bind: {create_host_path: false}
+networks:
+  local: {internal: true}

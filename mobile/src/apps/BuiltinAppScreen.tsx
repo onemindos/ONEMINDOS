@@ -8,6 +8,7 @@ import { useHubData } from '../data';
 import type { RootParams } from '../nav';
 import { MarketApps } from '../screens/AppsScreen';
 import { useSignedIn } from '../session';
+import { Messages } from './messages/Messages';
 import { Button, Card, H1, H2, Loading, P, Screen, s } from '../ui/bits';
 import { CalendarRecordDetails } from './calendar/Details';
 import { ContactDetails } from './contacts/ContactDetails';
@@ -70,6 +71,7 @@ export function BuiltinAppScreen() {
       {app?.state === 'existing' && id === 'find' ? <FindApp />
         : app?.state === 'records' ? <Records key={`${id}/${recordId ?? ''}`} appId={id} recordId={recordId} />
         : app?.state === 'existing' && id === 'market' ? <MarketApps />
+        : app?.state === 'existing' && id === 'messages' ? <Messages />
         : app?.state === 'existing' ? <P>Open this app from the OneMind dashboard.</P>
         : app ? <P>This app is unavailable on this box.</P>
         : builtinAppsFailed ? <P>Could not load built-in apps. Pull down to retry.</P>
