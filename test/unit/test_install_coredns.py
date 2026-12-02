@@ -44,7 +44,7 @@ class CorednsHubName(unittest.TestCase):
                       "step() { printf '[step] %s\\n' \"$*\"; }\n"
                       "plan() { printf '  + %s\\n' \"$*\"; }\n"
                       f"{FUNC}coredns_hub_name\n")
-            env = dict(os.environ, BIN=tmp, DRY_RUN=str(dry_run), HUB_MESH_IP="100.64.0.1", STUB_LOG=str(log),
+            env = dict(os.environ, BIN=tmp, DRY_RUN=str(dry_run), HUB_MESH_IP="192.0.2.10", STUB_LOG=str(log),
                        **{f"STUB_{k.upper()}": "1" for k, v in stub.items() if v})
             r = subprocess.run(["bash", "-c", script], env=env, capture_output=True, text=True, timeout=30)
             return r, log.read_text()
@@ -52,7 +52,7 @@ class CorednsHubName(unittest.TestCase):
     def test_applies_the_block_then_restarts_coredns_and_waits(self):
         r, calls = self.run_func()
         self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertIn("100.64.0.1 hub.onemind.internal", calls)
+        self.assertIn("192.0.2.10 hub.onemind.internal", calls)
         self.assertIn("hub.onemind.internal:53 {", calls)
         order = [line for line in calls.splitlines() if line.startswith("kubectl")]
         self.assertEqual(order, ["kubectl apply -f -",
