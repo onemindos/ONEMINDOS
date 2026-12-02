@@ -25,6 +25,7 @@ from ..agent_discovery import (JOIN_ACTION, AgentDiscovery, AgentDiscoveryView, 
 from ..agent_lobby import AgentLobby
 from ..agent_principals import MAX_BUDGET_PER_DAY, AgentPrincipals
 from ..agent_rpc import AgentRpc
+from ..agent_teams import AgentTeams, MemberBudgetBody, TeamBody
 from ..agents_nats import AgentNatsKeys
 from ..agent_stop import AgentStop
 from ..apimodels import PrincipalRef
@@ -197,6 +198,50 @@ class AgentInputsBody(JsonBody):
                                              description="write action types the owner accepts the injection risk for")
 
 
+class TeamMember(BaseModel):
+    id: str
+    scopes: list[str] = Field(description="a subset of the team ceiling")
+    budget_per_day: int
+    used_24h: int
+    session: str | None = None
+    approved_by: str | None = None
+
+
+class TeamPendingHire(BaseModel):
+    action_id: str = Field(description="the agent.team.hire request waiting in Approvals; only the owner approves it")
+    member: str
+    scopes: list[str]
+    budget_per_day: int
+    session: str | None = None
+    requested_by: str | None = None
+
+
+class TeamSession(BaseModel):
+    session: str | None = Field(description="the harness session the members run in; null: not set")
+    members: list[str]
+
+
+class TeamView(BaseModel):
+    """MH-17: one team in the org chart: its controller, ceiling, members, sessions and hires waiting."""
+
+    name: str
+    controller: str
+    scopes: list[str] = Field(description="the ceiling: no member holds a scope outside it")
+    updated_at: str | None = None
+    members: list[TeamMember]
+    pending_hires: list[TeamPendingHire]
+    sessions: list[TeamSession]
+
+
+class TeamList(BaseModel):
+    teams: list[TeamView]
+
+
+class TeamDeleted(BaseModel):
+    name: str
+    deleted: bool
+
+
 class BudgetBody(JsonBody):
     model_config = ConfigDict(extra="forbid")
     budget_per_day: int = Field(ge=0, le=MAX_BUDGET_PER_DAY)
@@ -326,6 +371,42 @@ def register(app: FastAPI, gw: Gateway) -> None:
             raise ApiError(422, "conflict", "That is not an agent name")
         response.headers["Cache-Control"] = "no-store"
         return await runs.history(token)
+
+    teams = AgentTeams(gw.db, gw.actions, gw.audit, gw.clock, svc)
+    app.state.agent_teams = teams
+    TEAM_OWNER = {"security": [{"bearer": ["users:admin"]}]}
+
+    # MH-17 routes sit before /v1/agents/{name} so "teams" is not read as an agent name.
+    @app.get("/v1/agents/teams", operation_id="agents.teams.list", tags=TAGS, response_model=TeamList,
+             responses=error_responses(401, 403), openapi_extra=TEAM_OWNER)
+    def list_teams(response: Response, p: Principal = Depends(principal)):
+        """MH-17, owner only: every team with its controller, ceiling, members, sessions and hires waiting."""
+        response.headers["Cache-Control"] = "no-store"
+        return teams.list(p)
+
+    @app.put("/v1/agents/teams/{team}", operation_id="agents.teams.set", tags=TAGS, response_model=TeamView,
+             responses=error_responses(401, 403, 409, 422), openapi_extra=TEAM_OWNER)
+    def set_team(team: str, body: TeamBody, p: Principal = Depends(principal)):
+        """MH-17, owner only: create a team or change its controller and ceiling. Lowering the ceiling cuts members' scopes to fit."""
+        return teams.put(p, team, body)
+
+    @app.delete("/v1/agents/teams/{team}", operation_id="agents.teams.delete", tags=TAGS, response_model=TeamDeleted,
+                responses=error_responses(401, 403, 404, 422), openapi_extra=TEAM_OWNER)
+    def delete_team(team: str, p: Principal = Depends(principal)):
+        """MH-17, owner only: dissolve a team; its members keep their agent-wide budget and approvals."""
+        return teams.delete(p, team)
+
+    @app.put("/v1/agents/teams/{team}/members/{member}/budget", operation_id="agents.teams.member_budget",
+             tags=TAGS, response_model=TeamView, responses=error_responses(401, 403, 404, 422), openapi_extra=TEAM_OWNER)
+    def set_member_budget(team: str, member: str, body: MemberBudgetBody, p: Principal = Depends(principal)):
+        """MH-17, owner only: the daily request budget of one member."""
+        return teams.set_member_budget(p, team, member, body.budget_per_day)
+
+    @app.delete("/v1/agents/teams/{team}/members/{member}", operation_id="agents.teams.member_remove",
+                tags=TAGS, response_model=TeamView, responses=error_responses(401, 403, 404, 422), openapi_extra=TEAM_OWNER)
+    def remove_member(team: str, member: str, p: Principal = Depends(principal)):
+        """MH-17, owner only: take a member off the team. A new hire goes through the agent.team.hire action."""
+        return teams.remove_member(p, team, member)
 
     @app.get("/v1/agents/{name}", operation_id="agents.get", tags=TAGS,
              responses={200: {"model": AgentView}, **error_responses(401, 403, 422)})

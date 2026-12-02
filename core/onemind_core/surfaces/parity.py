@@ -177,6 +177,11 @@ HUMAN_ONLY: dict[str, str] = {
     "PUT /v1/agents/{name}/inputs": OVERSIGHT,
     "POST /v1/agents/{name}/cancel": OVERSIGHT,
     "POST /v1/agents/{name}/resume": OVERSIGHT,
+    "GET /v1/agents/teams": OVERSIGHT,  # MH-17: teams, ceilings and member budgets are the owner's
+    "PUT /v1/agents/teams/{team}": OVERSIGHT,
+    "DELETE /v1/agents/teams/{team}": OVERSIGHT,
+    "PUT /v1/agents/teams/{team}/members/{member}/budget": OVERSIGHT,
+    "DELETE /v1/agents/teams/{team}/members/{member}": OVERSIGHT,
     # an agent never gets a tool that issues, reads or revokes its own NATS key
     "GET /v1/agents/{name}/nats-key": CREDENTIAL,
     "PUT /v1/agents/{name}/nats-key": CREDENTIAL,

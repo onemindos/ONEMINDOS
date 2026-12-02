@@ -75,7 +75,8 @@ func agentsCommands(a *App) []*cobra.Command {
 		agentsDiscovered(a),
 		agentsJoin(a),
 		agentsLobby(a),
-		agentInputsCommands(a))
+		agentInputsCommands(a),
+		agentsTeams(a))
 	return []*cobra.Command{root}
 }
 
