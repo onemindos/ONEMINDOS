@@ -22,6 +22,13 @@ object HomeStore {
   const val SPACE_TITLE = "space_title"
   const val SPACE_LINES = "space_lines"
   const val SPACE_AT = "space_at"
+  const val STATUS_STATE = "status_state"
+  const val STATUS_TITLE = "status_title"
+  const val STATUS_TEXT = "status_text"
+  const val STATUS_COUNT = "status_count"
+  const val STATUS_AT = "status_at"
+  /** The person's choice to show the ongoing notification. Kept when the box is forgotten. */
+  const val STATUS_NOTIFY = "status_notify"
   const val STALE_AFTER_MS = 6 * 60 * 60 * 1000L
 
   fun prefs(context: Context) = context.getSharedPreferences(FILE, Context.MODE_PRIVATE)
