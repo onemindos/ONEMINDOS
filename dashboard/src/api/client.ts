@@ -5,6 +5,7 @@ import { getPasskey } from '../lib/webauthn';
 import { askBoxCode } from '../lib/boxcode';
 import { askVerification } from '../lib/verification';
 import { withProtocol } from '../lib/protocol';
+import { withRateLimitRetry } from '../lib/rateLimit';
 import { uuidv4 } from '../lib/uuid';
 import type * as W from './wiring';
 import { completeStepUp, OneMind, OneMindError, parseJoinQR, STEP_UP_HEADER, stepUpOf, type components, type operations, type StepUpRequest } from '@onemind/sdk';
@@ -222,7 +223,8 @@ export class HttpApi implements OneMindApi {
     this.base = (opts.baseUrl ?? '').replace(/\/$/, '');
     this.token = opts.token;
     // Declares this build's protocol generation and watches the hub's range (lib/protocol.ts).
-    this.fetchFn = withProtocol(opts.fetchFn ?? ((input, init) => fetch(input, init)));
+    // A read refused only for pace (429 with a short Retry-After) is sent again, at most twice (lib/rateLimit.ts).
+    this.fetchFn = withProtocol(withRateLimitRetry(opts.fetchFn ?? ((input, init) => fetch(input, init))));
     this.sdk = new OneMind({ baseUrl: new URL(this.base || '/', globalThis.location?.origin ?? 'http://localhost').href, token: opts.token, fetch: (input, init) => this.fetchFn(String(input), init), retries: 1, stepUp: getPasskey, stepUpVerification: askVerification, boxCode: askBoxCode });
   }
 
