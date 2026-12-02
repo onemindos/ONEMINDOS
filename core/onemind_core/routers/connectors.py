@@ -10,6 +10,7 @@ from ..appsecrets.api import SealedInput
 from ..auth import Principal
 from ..connectors.drive_service import CALENDAR_BLOCKED, DriveConnector
 from ..connectors.github import GithubProvider
+from ..connectors.github_backup import GithubIssueBackups
 from ..connectors.google_drive import GoogleDriveProvider
 from ..connectors.service import ConnectorService
 from ..connectors.todoist import TodoistProvider
@@ -21,8 +22,10 @@ from .appstore import CUSTOM_READ, CUSTOM_WRITE
 ORDER = 308
 BASE = "/v1/connectors/{provider}"
 ROUTE = r"/v1/connectors/[a-z][a-z0-9-]{0,39}"
+GITHUB_BACKUP = "/v1/connectors/github/offline-backup"
 register_route_scope("GET,HEAD", ROUTE, ("actions:approve",))
 register_route_scope("POST", ROUTE + r"/(start|sync)", ("actions:approve",))
+register_route_scope("GET,HEAD,PUT", GITHUB_BACKUP, ("actions:approve",))
 IdempotencyKey = Annotated[str, Header(alias="Idempotency-Key", min_length=1, max_length=200)]
 
 
@@ -57,6 +60,22 @@ class ConnectorStatus(BaseModel):
     unavailable_reason: str | None = None
 
 
+class GithubBackupSettings(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    enabled: bool
+    repository: str | None = Field(default=None, max_length=140, description="The repository shown in status, required to enable the schedule")
+
+
+class GithubBackupStatus(BaseModel):
+    connected: bool
+    repository: str | None
+    enabled: bool
+    next_run_at: str | None
+    last_success_at: str | None
+    snapshot_path: str | None
+    error: str | None
+
+
 def calendar_status(actor: Principal) -> dict:
     if not actor.is_owner:
         raise ApiError(403, "permission_denied", "Only an owner may connect an external account")
@@ -76,7 +95,26 @@ def register(app: FastAPI, gw: Gateway) -> None:
     drive_service = DriveConnector(service, state.builtin_apps, gw.clock, drive)
     state.connectors = service
     state.drive_connector = drive_service
+    github_backup = GithubIssueBackups(gw, service)
+    state.github_issue_backups = github_backup
+    gw.on_startup(github_backup.start)
+    gw.on_shutdown(github_backup.stop)
     failures = error_responses(401, 403, 404, 409, 413, 422, 429, 503)
+
+    @app.get(GITHUB_BACKUP, operation_id="connectors.github_backup.status", tags=["connectors"],
+             dependencies=CUSTOM_READ, response_model=GithubBackupStatus, responses=error_responses(401, 403))
+    def github_backup_status(response: Response, p: Principal = Depends(gw.principal)):
+        """Read your GitHub Issues backup schedule and latest private Files copy."""
+        response.headers["Cache-Control"] = "no-store"
+        return github_backup.status(p)
+
+    @app.put(GITHUB_BACKUP, operation_id="connectors.github_backup.configure", tags=["connectors"],
+             dependencies=CUSTOM_WRITE, response_model=GithubBackupStatus, responses=error_responses(401, 403, 409, 422, 429))
+    def github_backup_configure(body: GithubBackupSettings, idempotency_key: IdempotencyKey, response: Response,
+                                p: Principal = Depends(gw.principal)):
+        """Enable or disable daily backups of the currently connected GitHub repository."""
+        response.headers["Cache-Control"] = "no-store"
+        return github_backup.configure(p, body.enabled, body.repository, idempotency_key, lambda: mark_replay(response))
 
     @app.get(BASE, operation_id="connectors.status", tags=["connectors"], dependencies=CUSTOM_READ,
              response_model=ConnectorStatus, responses=error_responses(401, 403, 404))
