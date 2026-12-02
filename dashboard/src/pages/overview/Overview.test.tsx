@@ -9,6 +9,7 @@ const state = vi.hoisted(() => ({
   enabled: true,
   mock: false,
   unavailable: false,
+  briefing: false,
   openPalette: vi.fn(),
   signOut: vi.fn(),
   paths: [] as string[],
@@ -33,13 +34,16 @@ const anchor = (lat: number, lon: number) => [{ lat, lon, x: 0, y: 0 }];
 const NOW = '2026-11-28T12:00:00Z';
 
 beforeEach(() => {
-  Object.assign(state, { enabled: true, mock: false, unavailable: false, paths: [] });
+  Object.assign(state, { enabled: true, mock: false, unavailable: false, briefing: false, paths: [] });
   state.openPalette.mockClear();
   vi.stubGlobal('fetch', vi.fn(async (input: string, init?: RequestInit) => {
     const url = new URL(input);
     state.paths.push(url.pathname + url.search);
     if (state.unavailable && url.pathname === '/v1/agents') {
       return Response.json({ error: 'permission_denied' }, { status: 403 });
+    }
+    if (url.pathname === '/v1/legacy/briefing' && state.briefing) {
+      return Response.json({ text: 'Good evening. 1 alert · 1 approval.' });
     }
     if (url.pathname === '/v1/sites') return Response.json([
       { id: 'home', name: 'Home', anchors: anchor(1, 2), floors: [], areas: [] },
@@ -131,4 +135,12 @@ it('reports a permission denial without inventing an agent state', async () => {
   const agents = screen.getByRole('region', { name: 'AI is working on' });
   expect(await within(agents).findByText('Unavailable for this account.')).toBeVisible();
   expect(within(agents).queryByRole('listitem')).toBeNull();
+});
+
+
+it('uses the authenticated Legacy briefing when the gateway can produce it', async () => {
+  state.briefing = true;
+  show();
+  expect(await screen.findByText('Good evening. 1 alert · 1 approval.')).toBeVisible();
+  expect(state.paths.some(path => path.startsWith('/v1/legacy/briefing?timezone='))).toBe(true);
 });

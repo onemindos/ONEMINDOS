@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { lazy, Suspense, useEffect, type ComponentType, type LazyExoticComponent } from 'react';
-import { createRoutesFromElements, matchRoutes, Navigate, Route, Routes, useLocation } from 'react-router';
+import { createPath, createRoutesFromElements, matchRoutes, Navigate, Route, Routes, useLocation } from 'react-router';
 import { StateView } from '@onemind/ui';
 import { SCREENS, SETTINGS_PAGES } from '../../screens/registry';
 import type { ScreenLoader } from '../../screens/types';
@@ -51,7 +51,9 @@ export function StandaloneScreen({ load }: { load: ScreenLoader }) {
 export function ScreenRoutes({ location }: { location?: string }) {
   const current = useLocation();
   const active = location ?? current.pathname;
-  const override = location === current.pathname + current.search + current.hash ? undefined : location;
+  // An active window shares the browser location (including transient navigation state).
+  // Other windows only render their own saved path.
+  const routedLocation = location && createPath(current) === location ? current : location;
   const { enabled } = useSpacesPreview();
   useEffect(() => {
     const route = routeFor(active);
@@ -62,6 +64,6 @@ export function ScreenRoutes({ location }: { location?: string }) {
   }, [active]);
   if (routeFor(active)?.screen.previewOnly && !enabled) return null;
   return <Suspense fallback={loading}>
-    <Routes location={override}>{screens}<Route path="*" element={<Navigate to="/" replace />} /></Routes>
+    <Routes location={routedLocation}>{screens}<Route path="*" element={<Navigate to="/" replace />} /></Routes>
   </Suspense>;
 }

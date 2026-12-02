@@ -77,6 +77,7 @@ SDK_OVERRIDES: dict[str, dict[str, tuple[tuple[str, str], ...]]] = {
         "actions.approve": (("POST", "/v1/actions/{action_id}/approve"),),
         "actions.deny": (("POST", "/v1/actions/{action_id}/deny"),),
         "events.subscribe": (("GET", "/v1/events"),),
+        "legacy.turn": (("POST", "/v1/legacy/turns"),),
         "events.subscribeShared": (("GET", "/v1/events"),),
         "events.subscribeDashboardCard": (("GET", "/v1/me/dashboard-card/events"),),
     },

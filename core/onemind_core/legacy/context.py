@@ -2,6 +2,7 @@
 """Read the same role- and scope-checked gateway views the person can open."""
 
 from datetime import datetime, time, timedelta
+from urllib.parse import quote
 from zoneinfo import ZoneInfo
 
 import httpx
@@ -98,3 +99,20 @@ def safe_context(data):
         return value[:400] if isinstance(value, str) else value
 
     return cap(redact(data))
+
+
+def context_references(data):
+    """Source links are generated from the same bounded fields the model received."""
+    refs = []
+    for space in data.get("spaces") or []:
+        if not space.get("id"):
+            continue
+        panels = dict.fromkeys(tab for slot in space.get("slots", []) for tab in slot.get("tabs", []))
+        for panel in panels:
+            refs.append({"kind": "panel", "label": f"{space.get('name', space['id'])} · {panel}",
+                         "href": f"/spaces?show={quote(space['id'], safe='')}", "id": panel})
+    for app_id, rows in (data.get("records") or {}).items():
+        for row in rows:
+            refs.append({"kind": "record", "label": row["title"], "href": f"/apps/{quote(app_id, safe='')}",
+                         "id": row["id"], "app_id": app_id})
+    return refs[:MAX_ROWS * 2]

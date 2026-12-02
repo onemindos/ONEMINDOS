@@ -146,6 +146,7 @@ export interface TabDef {
   id: string;
   label: string;
   badge?: number;
+  keepMounted?: boolean;
   content: ReactNode;
 }
 
@@ -204,7 +205,7 @@ export function Tabs({ tabs, label, initial, onChange }: { tabs: TabDef[]; label
           tabIndex={0}
           className="om-store-tabpanel"
         >
-          {current === t.id && t.content}
+          {(current === t.id || t.keepMounted) && t.content}
         </div>
       ))}
     </div>

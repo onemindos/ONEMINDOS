@@ -51,6 +51,7 @@ function LiveOverview() {
   const { openPalette } = useShell();
   const sdk = useGateway(token);
   const [needsOpen, setNeedsOpen] = useState(false);
+  const briefing = usePoll(() => viaSdk(() => sdk.legacy.briefing(Intl.DateTimeFormat().resolvedOptions().timeZone)), 60_000);
   const sites = usePoll(() => viaSdk(sdk.maps.sites), 60_000);
   const alerts = usePoll(() => viaSdk(() => sdk.call<AlertInfo[]>({ method: 'GET', path: '/v1/alerts?state=open' })), 15_000);
   const agents = usePoll(() => viaSdk(() => sdk.call<components['schemas']['AgentView'][]>({ method: 'GET', path: '/v1/agents' })), 30_000);
@@ -77,8 +78,7 @@ function LiveOverview() {
       <BrandMark size={36} />
       <div>
         <h2>Briefing</h2>
-        {/* TODO(spaces): Use Legacy's live briefing when the gateway provides one. */}
-        <p>{loading ? 'Checking alerts and approvals…' : `${attention.join(' · ')}${stale ? ' · Last report' : ''}`}</p>
+        <p>{briefing.data?.text ?? (loading ? 'Checking alerts and approvals…' : `${attention.join(' · ')}${stale ? ' · Last report' : ''}`)}</p>
       </div>
       <div className="om-overview-actions">
         <Button onClick={() => setNeedsOpen(true)}>Needs you{needs ? ` · ${needs}` : ''}</Button>

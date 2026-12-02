@@ -69,7 +69,7 @@ function AskForm({ focus, onOpened }: { focus?: RefObject<HTMLInputElement | nul
       return;
     }
     onOpened?.();
-    navigate('/legacy', { state: { askDraft: value.trim() } });
+    navigate('/legacy', { state: { askDraft: value.trim(), placeId: info?.placeId } });
   }
 
   async function submit(event: FormEvent<HTMLFormElement>) {

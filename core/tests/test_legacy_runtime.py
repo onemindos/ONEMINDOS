@@ -83,12 +83,24 @@ def test_place_context_only_sends_rows_for_the_selected_place(legacy):
     site = {**SITE, "address": "Private address text"}
     for body in (site, {**SITE, "id": "other", "name": "Other place"}):
         assert client.post("/v1/sites", headers=OWNER, json=body).status_code == 201
+    records = {}
     for place, title in (("yard", "Yard equipment"), ("other", "Other equipment")):
         saved = client.post("/v1/builtin-apps/notes/records", headers={**OWNER, "Idempotency-Key": place},
                             json={"kind": "note", "title": title, "place_id": place, "body": "Private note body"})
         assert saved.status_code == 201, saved.text
+        records[place] = saved.json()["id"]
+    spaces = client.get("/v1/me/spaces", headers=OWNER)
+    assert spaces.status_code == 200
+    doc = spaces.json()
+    next(space for space in doc["spaces"] if space["id"] == "work")["place_id"] = "yard"
+    assert client.put("/v1/me/spaces", headers={**OWNER, "If-Match": spaces.headers["ETag"]}, json=doc).status_code == 200
     reply = events(turn(client, {"prompt": "Summarise this place", "intent": "place", "place_id": "yard"}))
     assert reply[-1]["type"] == "done"
+    assert reply[0]["references"] == [
+        {"kind": "panel", "label": "Work · work", "href": "/spaces?show=work", "id": "work"},
+        {"kind": "panel", "label": "Work · approvals", "href": "/spaces?show=work", "id": "approvals"},
+        {"kind": "record", "label": "Yard equipment", "href": "/apps/notes", "id": records["yard"], "app_id": "notes"},
+    ]
     context = model.calls[0][0][1]["content"]
     assert "Service yard" in context and "Yard equipment" in context
     assert all(text not in context for text in ("Other place", "Other equipment", "Private address text", "Private note body"))

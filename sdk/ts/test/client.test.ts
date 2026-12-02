@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { describe, expect, it } from "vitest";
 import {
-  AmbiguousResultError, ExpiredError, NetworkError, NotFoundError, OneMind, OneMindError, normalizeHubUrl,
+  AmbiguousResultError, ExpiredError, NetworkError, NotFoundError, OneMind, OneMindError, PermissionDeniedError, normalizeHubUrl,
   needsUpdate, PROTOCOL_HEADER, PROTOCOL_MAX_HEADER, PROTOCOL_MIN_HEADER, PROTOCOL_VERSION, protocolRange,
   UnexpectedResponseError, UpgradeRequiredError, type OneMindEvent,
 } from "../src/index.js";
@@ -186,6 +186,122 @@ describe("events", () => {
     const got: string[] = [];
     await expect(om.events.subscribe({}, (e) => void got.push(e.type))).rejects.toBeInstanceOf(NotFoundError);
     expect(got).toEqual(["audit.appended"]);
+  });
+});
+
+describe("legacy", () => {
+  const headers = { "content-type": "application/x-ndjson; charset=utf-8" };
+  const chat = { allow_action_request: false, intent: "chat", timezone: "UTC" } as const;
+  const bytes = (s: string) => new TextEncoder().encode(s);
+  const line = (type: string, fields: object) => JSON.stringify({ type, ...fields }) + "\n";
+
+  it("yields a complete line before the response ends and preserves split UTF-8 characters", async () => {
+    let source!: ReadableStreamDefaultController<Uint8Array>;
+    const body = new ReadableStream<Uint8Array>({ start: (c) => { source = c; } });
+    const { om, calls } = client(() => new Response(body, { headers }));
+    const stream = om.legacy.turn({ ...chat, prompt: "Review" }, "turn-key")[Symbol.asyncIterator]();
+    const chunk = bytes(line("text", { text: "Résumé" }));
+    const split = chunk.indexOf(0xc3) + 1;
+    const next = stream.next();
+    source.enqueue(chunk.subarray(0, split));
+    source.enqueue(chunk.subarray(split));
+    expect(await next).toEqual({ done: false, value: { type: "text", text: "Résumé" } });
+    expect(calls[0]?.url).toBe("http://localhost:8080/v1/legacy/turns");
+    expect(calls[0]?.init.method).toBe("POST");
+    expect(JSON.parse(String(calls[0]?.init.body))).toEqual({ ...chat, prompt: "Review" });
+    const requestHeaders = new Headers(calls[0]?.init.headers);
+    expect(requestHeaders.get("accept")).toBe("application/x-ndjson");
+    expect(requestHeaders.get("authorization")).toBe(`Bearer ${TOKEN}`);
+    expect(requestHeaders.get("idempotency-key")).toBe("turn-key");
+    expect(requestHeaders.get(PROTOCOL_HEADER)).toBe(String(PROTOCOL_VERSION));
+    source.enqueue(bytes(line("done", { conversation_id: "chat-1" })));
+    expect(await stream.next()).toEqual({ done: false, value: { type: "done", conversation_id: "chat-1" } });
+    expect(await stream.next()).toEqual({ done: true, value: undefined });
+    expect(body.locked).toBe(false);
+  });
+
+  it("releases the stream if the consumer stops after the first event", async () => {
+    let cancelled = false;
+    const body = new ReadableStream<Uint8Array>({
+      start: (source) => source.enqueue(bytes(line("text", { text: "Hi" }))),
+      cancel: () => { cancelled = true; },
+    });
+    const { om, calls } = client(() => new Response(body, { headers }));
+    for await (const event of om.legacy.turn({ ...chat, prompt: "Hello" }, "turn-key")) {
+      expect(event.type).toBe("text");
+      break;
+    }
+    expect(cancelled).toBe(true);
+    expect(body.locked).toBe(false);
+    expect(calls[0]?.init.signal?.aborted).toBe(true);
+  });
+
+  it("aborts an outstanding read and releases its reader", async () => {
+    let cancelled = false;
+    const body = new ReadableStream<Uint8Array>({
+      start: (source) => source.enqueue(bytes(line("text", { text: "Hi" }))),
+      cancel: () => { cancelled = true; },
+    });
+    const stop = new AbortController();
+    const { om } = client(() => new Response(body, { headers }));
+    const stream = om.legacy.turn({ ...chat, prompt: "Hello" }, "turn-key", stop.signal)[Symbol.asyncIterator]();
+    expect((await stream.next()).value).toEqual({ type: "text", text: "Hi" });
+    const next = stream.next();
+    const reason = new DOMException("Cancelled", "AbortError");
+    stop.abort(reason);
+    await expect(next).rejects.toBe(reason);
+    expect(cancelled).toBe(true);
+    expect(body.locked).toBe(false);
+  });
+
+  it("discards buffered events when the caller aborts between yields", async () => {
+    const stop = new AbortController();
+    const body = line("text", { text: "first" }) + line("text", { text: "second" });
+    const { om } = client(() => new Response(body, { headers }));
+    const stream = om.legacy.turn({ ...chat, prompt: "Hello" }, "turn-key", stop.signal)[Symbol.asyncIterator]();
+    expect((await stream.next()).value).toEqual({ type: "text", text: "first" });
+    stop.abort();
+    await expect(stream.next()).rejects.toMatchObject({ name: "AbortError" });
+  });
+
+  it("maps a gateway refusal and an incomplete turn to the SDK's errors", async () => {
+    const refused = client(() => json(403, { error: "permission_denied", message: "Legacy is disabled" }));
+    await expect(refused.om.legacy.turn({ ...chat, prompt: "Hello" }, "turn-key")[Symbol.asyncIterator]().next())
+      .rejects.toBeInstanceOf(PermissionDeniedError);
+    expect(refused.calls).toHaveLength(1);
+
+    const interrupted = client(() => new Response(line("text", { text: "Hi" }), { headers }));
+    const stream = interrupted.om.legacy.turn({ ...chat, prompt: "Hello" }, "turn-key")[Symbol.asyncIterator]();
+    expect((await stream.next()).value).toEqual({ type: "text", text: "Hi" });
+    await expect(stream.next()).rejects.toBeInstanceOf(NetworkError);
+    expect(interrupted.calls).toHaveLength(1);
+  });
+
+  it("refreshes once after a 401 and keeps the turn key on the second request", async () => {
+    let token = "previous";
+    let refreshes = 0;
+    const { om, calls } = client((_url, init) => {
+      if (new Headers(init.headers).get("authorization") === "Bearer previous") {
+        return json(401, { error: "unauthenticated", message: "Sign in again" });
+      }
+      return new Response(line("error", { error: "legacy_unavailable", message: "Model unavailable" }), { headers });
+    }, {
+      token: {
+        token: () => token,
+        onUnauthenticated: async () => { refreshes++; token = "refreshed"; return true; },
+      },
+    });
+    const events = [];
+    for await (const event of om.legacy.turn({ ...chat, prompt: "Hello" }, "turn-key")) events.push(event);
+    expect(events).toEqual([{ type: "error", error: "legacy_unavailable", message: "Model unavailable" }]);
+    expect(refreshes).toBe(1);
+    expect(calls.map(({ init }) => new Headers(init.headers).get("idempotency-key"))).toEqual(["turn-key", "turn-key"]);
+  });
+
+  it("encodes the caller's briefing timezone", async () => {
+    const { om, calls } = client(() => json(200, { text: "Good morning" }));
+    expect(await om.legacy.briefing("America/New_York")).toEqual({ text: "Good morning" });
+    expect(calls[0]?.url).toBe("http://localhost:8080/v1/legacy/briefing?timezone=America%2FNew_York");
   });
 });
 
