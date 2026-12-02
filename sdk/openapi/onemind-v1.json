@@ -7902,6 +7902,109 @@
         "title": "DeviceSignature",
         "type": "object"
       },
+      "DeviceView": {
+        "description": "A device as the Fabric, OneMap and the CLI show it; `simulated` marks a simulator, never real data.",
+        "properties": {
+          "battery": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Battery"
+          },
+          "commands": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Commands",
+            "type": "array"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "integration": {
+            "title": "Integration",
+            "type": "string"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "last_seen": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Seen"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "position": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Position"
+          },
+          "simulated": {
+            "title": "Simulated",
+            "type": "boolean"
+          },
+          "state": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "State"
+          },
+          "type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Type"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "integration",
+          "type",
+          "name",
+          "state",
+          "battery",
+          "position",
+          "simulated",
+          "commands",
+          "last_seen"
+        ],
+        "title": "DeviceView",
+        "type": "object"
+      },
       "DiagnosticsBundle": {
         "additionalProperties": true,
         "description": "GET /v1/system/diagnostics: a redacted bundle for support. More fields may appear.",
@@ -9193,6 +9296,7 @@
               "files.download.release",
               "files.share.create",
               "host.grant",
+              "integration.actuate",
               "machine.attach_device",
               "machine.clone",
               "machine.create",
@@ -11282,6 +11386,34 @@
           "paused"
         ],
         "title": "IntakeResult",
+        "type": "object"
+      },
+      "IntegrationView": {
+        "properties": {
+          "devices": {
+            "title": "Devices",
+            "type": "integer"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "simulated": {
+            "title": "Simulated",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "devices",
+          "simulated"
+        ],
+        "title": "IntegrationView",
         "type": "object"
       },
       "Invitation": {
@@ -49368,6 +49500,98 @@
         "summary": "Rename",
         "tags": [
           "instance"
+        ]
+      }
+    },
+    "/v1/integrations": {
+      "get": {
+        "description": "Every running device integration with the number of devices it registered (owners and adults).",
+        "operationId": "integrations.list",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/IntegrationView"
+                  },
+                  "title": "Response Integrations.List",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          }
+        },
+        "summary": "List Integrations",
+        "tags": [
+          "integrations"
+        ]
+      }
+    },
+    "/v1/integrations/devices": {
+      "get": {
+        "description": "Every device of every running integration: type, state, battery, position and its actuate\ncommands, from the latest values the integration posted (owners and adults).",
+        "operationId": "integrations.devices",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/DeviceView"
+                  },
+                  "title": "Response Integrations.Devices",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          }
+        },
+        "summary": "List Devices",
+        "tags": [
+          "integrations"
         ]
       }
     },

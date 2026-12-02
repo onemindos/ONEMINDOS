@@ -514,6 +514,8 @@ HUMAN_ONLY: dict[str, str] = {
     "GET /v1/bridges": CONSOLE,
     "GET /v1/bridges/{bridge_id}": CONSOLE,
     "GET /v1/bridges/{bridge_id}/latest": CONSOLE,
+    "GET /v1/integrations": CONSOLE,
+    "GET /v1/integrations/devices": CONSOLE,
     "GET /v1/engine": CONSOLE,
     "GET /v1/system/services/{unit}/logs": CONSOLE,
     "GET /v1/system/keyboard": CONSOLE,

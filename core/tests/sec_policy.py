@@ -1404,6 +1404,18 @@ POLICY |= {
         w.p_static("/v1/bridges/not-a-bridge/resume"), f"{_BRIDGE}: only an owner lets a paused bridge in again"),
 }
 
+# ---- device integrations (lane J1: core/onemind_core/routers/integrations.py) -------------------------------------
+# Devices are public-class bridge assets: owners and adults read them, like GET /v1/bridges. An actuate command is
+# POST /v1/actions (integration.actuate), approved by a person at that moment; it has no route of its own.
+_INTEG = "core/onemind_core/routers/integrations.py"
+INTEG_READ = cells(403, **GONE, owner=200, adult=200, plugin=DENIED, automation=DENIED, node=DENIED)
+POLICY |= {
+    ("GET", "/v1/integrations"): Row(INTEG_READ, w.p_static("/v1/integrations"),
+                                     f"{_INTEG}: owners and adults see which integrations are joined"),
+    ("GET", "/v1/integrations/devices"): Row(INTEG_READ, w.p_static("/v1/integrations/devices"),
+                                             f"{_INTEG}: owners and adults read the devices integrations registered"),
+}
+
 # ---- radio-found cards (#732) ---------------------------------------------------------------------------------------
 _RADIO = "core/onemind_core/routers/radios.py (#732)"
 POLICY |= {
