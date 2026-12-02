@@ -7,6 +7,8 @@ intel-media-va-driver mesa-va-drivers vainfo
 # cage is the one-window Wayland compositor, chromium the browser it shows full screen. Recommends are off, so the
 # GPU pieces wlroots and Chromium load at run time are listed too: EGL and the Mesa drivers, and the keyboard maps.
 cage chromium libegl-mesa0 libgl1-mesa-dri xkb-data
+# OneMind Desktop on the PC image. PipeWire and WirePlumber are in the audio line below, which stays last and sorted.
+labwc xdg-desktop-portal xdg-desktop-portal-wlr waybar fuzzel mako-notifier greetd tuigreet wayvnc squeekboard xwayland
 # Audio and Bluetooth for a box with its own screen (Step 3, issue #786 streamed desktop apps; the kiosk is
 # onemind-kiosk.service). Cloud boards and the other server boards never get these. Same list as rpi5.
 # PipeWire (sound server for the screen session and streamed apps; pipewire-pulse speaks the PulseAudio protocol that
@@ -14,5 +16,3 @@ cage chromium libegl-mesa0 libgl1-mesa-dri xkb-data
 # on /data, adapter off until the owner turns it on), libspa-0.2-bluetooth (PipeWire's Bluetooth audio), alsa-ucm-conf
 # (sound card profiles for laptops and all-in-ones), dbus-user-session (the per-user bus PipeWire's user units need).
 alsa-ucm-conf bluez dbus-user-session libspa-0.2-bluetooth pipewire pipewire-bin pipewire-pulse pulseaudio-utils wireplumber
-# OneMind Desktop on the PC image. PipeWire and WirePlumber are listed above.
-labwc xdg-desktop-portal xdg-desktop-portal-wlr waybar fuzzel mako-notifier greetd tuigreet wayvnc squeekboard xwayland
