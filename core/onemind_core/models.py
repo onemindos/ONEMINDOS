@@ -59,6 +59,11 @@ class ScanSummary(BaseModel):
         description="Why the scan failed (CRITICAL fixable CVEs, secrets, malware, smoke) from scan.json's own "
         "counts, so the owner can see why an app is blocked; null on a pass",
     )
+    origin: Literal["repo", "box"] = Field(
+        default="repo",
+        description="Who wrote the record: repo (the app gate in CI, apps/<id>/scan.json) or box (this box "
+        "scanned the exact images itself, Market 2.0)",
+    )
 
 
 class CatalogSource(BaseModel):

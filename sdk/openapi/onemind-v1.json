@@ -20016,6 +20016,16 @@
             ],
             "description": "SPDX expression and licence class recorded by the app gate. Missing on older scans."
           },
+          "origin": {
+            "default": "repo",
+            "description": "Who wrote the record: repo (the app gate in CI, apps/<id>/scan.json) or box (this box scanned the exact images itself, Market 2.0)",
+            "enum": [
+              "repo",
+              "box"
+            ],
+            "title": "Origin",
+            "type": "string"
+          },
           "quality": {
             "anyOf": [
               {

@@ -459,7 +459,7 @@ class SourceCatalog:
                 errors.append(f"{folder}: {'; '.join(errs[:3])}")
                 continue
             sc = scans.get(folder)
-            record = ScanRecord(scanned_at=sc.scanned_at, result=sc.result) if sc else None
+            record = ScanRecord(scanned_at=sc.scanned_at, result=sc.result, origin="box") if sc else None
             out[folder] = SourceAppEntry(id=folder, dir=path.parent, manifest=doc, source=meta, scan_record=record)
         return out, errors
 

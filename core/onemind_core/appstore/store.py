@@ -64,6 +64,19 @@ class SourceScanRow(Base):
     scanned_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
 
 
+class BoxScanRow(Base):
+    """Market 2.0: this box's latest scan of an official catalogue app, for the exact images listed.
+    The catalog only uses it while the app still runs those images (boxscan.py)."""
+    __tablename__ = "appstore_box_scans"
+    app_id: Mapped[str] = mapped_column(String(59), primary_key=True)
+    images: Mapped[list] = mapped_column(JSON)  # sorted digest-pinned references
+    result: Mapped[str] = mapped_column(String(8))  # pass | fail (an unavailable scan is never stored)
+    reason: Mapped[str | None] = mapped_column(String(600), nullable=True)
+    entries: Mapped[list] = mapped_column(JSON)  # the scan.json images[] entries
+    scanner: Mapped[str] = mapped_column(String(40))
+    scanned_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
 class CustomAppRow(Base):
     """A custom app: one Git repository an owner linked (PLG-GIT-01). The row is the app; its history is
     appstore_custom_revisions. current_revision is what the catalog serves (null: nothing passed yet);
@@ -133,6 +146,17 @@ class Source:
     added_at: datetime
     updated_at: datetime
     action_id: str | None
+
+
+@dataclass(frozen=True)
+class BoxScan:
+    app_id: str
+    images: tuple[str, ...]
+    result: str
+    reason: str | None
+    entries: list
+    scanner: str
+    scanned_at: datetime
 
 
 @dataclass(frozen=True)
@@ -268,6 +292,22 @@ class AppStoreRepository(SqlRepository):
                 r.app_id: SourceScan(r.source_id, r.commit, r.app_id, r.result, dict(r.checks), utc(r.scanned_at))
                 for r in rows
             }
+
+    # ---- box scans of official apps (Market 2.0) -------------------------------------------------
+    def put_box_scan(self, scan: BoxScan) -> None:
+        row = {"images": list(scan.images), "result": scan.result, "reason": scan.reason, "entries": scan.entries,
+               "scanner": scan.scanner, "scanned_at": scan.scanned_at}
+        with self.db.session.begin() as s:
+            s.execute(
+                self.db.insert()(BoxScanRow).values(app_id=scan.app_id, **row)
+                .on_conflict_do_update(index_elements=[BoxScanRow.app_id], set_=row)
+            )
+
+    def box_scans(self) -> dict[str, BoxScan]:
+        with self.db.session() as s:
+            return {r.app_id: BoxScan(r.app_id, tuple(r.images or ()), r.result, r.reason, list(r.entries or []),
+                                      r.scanner, utc(r.scanned_at))
+                    for r in s.scalars(select(BoxScanRow))}
 
     # ---- custom apps (PLG-GIT-01) -----------------------------------------------------------------
     def list_custom(self) -> list[CustomApp]:

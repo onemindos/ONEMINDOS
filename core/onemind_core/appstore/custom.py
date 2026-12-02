@@ -133,7 +133,7 @@ class CustomApps:
             if doc is None:
                 continue
             meta = {"url": app.url, "ref": rev.ref, "commit": rev.commit, "revision": rev.revision}
-            record = ScanRecord(scanned_at=rev.scanned_at, result=rev.scan_result)
+            record = ScanRecord(scanned_at=rev.scanned_at, result=rev.scan_result, origin="box")
             out[app.app_id] = CustomAppEntry(id=app.app_id, dir=root, manifest=doc, custom=meta, scan_record=record)
         return out
 
