@@ -56,8 +56,10 @@ it('launches real routes, adds signed built-ins, and gives unavailable apps no l
   expect(await within(apps).findByRole('link', { name: /Notebook installed/ })).toHaveAttribute('href', '/installed/notebook');
   expect(within(apps).getByText('Photos').closest('li')).toHaveTextContent('Off');
   expect(within(apps).queryByRole('link', { name: /Photos/ })).toBeNull();
-  expect(within(apps).getByText('Studio').closest('li')).toHaveTextContent('Not connected yet');
-  expect(within(apps).queryByRole('link', { name: /Studio/ })).toBeNull();
+  // Studio's screen is registered now (hidden, Pro), so its tile launches it; Wellness has no screen yet and stays a plain tile.
+  expect(within(apps).getByRole('link', { name: /Studio/ })).toHaveAttribute('href', '/studio');
+  expect(within(apps).getByText('Wellness').closest('li')).toHaveTextContent('Not connected yet');
+  expect(within(apps).queryByRole('link', { name: /Wellness/ })).toBeNull();
   expect(SCREENS.find(screen => screen.id === 'apps')?.path).toBe('/spaces-apps');
   expect(toRoute('/apps')).toBe('/market');
 });

@@ -11,7 +11,8 @@ const HEADER_LIMIT = 4 * 1024 * 1024;
 export async function photoMetadata(bytes: Blob): Promise<PhotoMetadata> {
   try {
     const { default: exifr } = await import('exifr');
-    const data = bytes.slice(0, HEADER_LIMIT);
+    // Hand exifr plain bytes, not the Blob: a Blob from another realm (a worker, a test runtime) is refused as invalid input.
+    const data = new Uint8Array(await bytes.slice(0, HEADER_LIMIT).arrayBuffer());
     const tags: Record<string, unknown> | undefined = await exifr.parse(data);
     if (!tags) return {};
     const { DateTimeOriginal: taken, latitude, longitude } = tags;
