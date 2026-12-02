@@ -11,9 +11,17 @@ from contextlib import aclosing
 from datetime import UTC, datetime
 
 import pytest
+from nats.errors import Error as NatsError
 
 from onemind_core.bus import NatsBus, SeedClient
-from onemind_core.legacy.bus import HEARTBEAT, PROMPT, STATUS, TURN_HEADER, LegacyBus
+from onemind_core.legacy.bus import (
+    HEARTBEAT,
+    PROMPT,
+    SESSION,
+    STATUS,
+    TURN_HEADER,
+    LegacyBus,
+)
 from onemind_core.natsconf import load_service_keys, make_service_key, render_accounts
 from onemind_core.nodes import NodeRegistry
 
@@ -76,6 +84,26 @@ def test_legacy_bus_rejects_unbound_prompts_and_streams_authorized_turns(broker)
             assert heartbeat["capabilities"] == status["capabilities"] == ["chat"]
             assert heartbeat["interval_s"] == status["interval_s"] == 30
             assert heartbeat["instance_id"] == status["instance_id"]
+            assert heartbeat["session"] == status["session"] == SESSION == "default"
+            assert heartbeat["endpoints"] == status["endpoints"]
+            assert heartbeat["endpoints"]["status"] == {"subject": STATUS}
+            prompt_endpoint = heartbeat["endpoints"]["prompt"]
+            assert prompt_endpoint["subject"] == PROMPT
+            assert prompt_endpoint["metadata"] == {
+                "max_payload": "1KB", "attachments_ok": "false", "min_sender_trust": "any"}
+
+            # Callers find Legacy the way they find any agent: $SRV.INFO.agents.
+            info = json.loads((await observer.request("$SRV.INFO.agents", b"", timeout=2)).data)
+            assert info["name"] == "agents" and info["type"] == "io.nats.micro.v1.info_response"
+            assert info["metadata"] == {
+                "agent": "legacy", "owner": "system", "session": "default", "protocol_version": "0.3"}
+            endpoints = {e["name"]: e for e in info["endpoints"]}
+            assert endpoints["prompt"]["subject"] == PROMPT
+            assert endpoints["prompt"]["queue_group"] == "agents"
+            assert endpoints["prompt"]["metadata"] == prompt_endpoint["metadata"]
+            assert endpoints["status"]["subject"] == STATUS
+            ping = json.loads((await observer.request("$SRV.PING.agents", b"", timeout=2)).data)
+            assert ping["id"] == info["id"]
 
             inbox = observer.new_inbox()
             denied = await observer.subscribe(inbox)
@@ -110,6 +138,35 @@ def test_legacy_bus_rejects_unbound_prompts_and_streams_authorized_turns(broker)
                 assert ack.subject == first.subject == second.subject == end.subject
                 with pytest.raises(StopAsyncIteration):
                     await anext(stream)
+        finally:
+            await legacy.stop()
+            await gateway.stop()
+            await observer.close()
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.skipif(NATS_SERVER is None, reason="nats-server is not installed")
+def test_legacy_service_leaves_discovery_when_stopped(broker):
+    url, keys = broker
+
+    async def scenario():
+        gateway = NatsBus(url, NodeRegistry(lambda: datetime.now(UTC)), keys / "gateway.nk")
+        legacy = LegacyBus(gateway)
+        observer = SeedClient()
+        await observer.connect(url, nkeys_seed=str(keys / "test-client.nk"), allow_reconnect=False)
+        try:
+            await gateway.start()
+            legacy.start()
+            for _ in range(50):
+                if legacy.ready is not None:
+                    break
+                await asyncio.sleep(0.1)
+            assert legacy.ready is not None
+            await observer.request("$SRV.INFO.agents", b"", timeout=2)
+            await legacy.stop()
+            with pytest.raises(NatsError):
+                await observer.request("$SRV.INFO.agents", b"", timeout=1)
         finally:
             await legacy.stop()
             await gateway.stop()
