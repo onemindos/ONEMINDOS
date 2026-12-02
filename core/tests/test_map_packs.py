@@ -20,23 +20,28 @@ from onemind_core.geo import map_packs
 from onemind_core.geo.map_packs import MapSettings
 
 ARCHIVE = (Path(__file__).parent / "fixtures" / "roads.pmtiles").read_bytes()
+SHA256 = hashlib.sha256(ARCHIVE).hexdigest()
 REGION_ID = "test-region"
 ARCHIVE_URL = f"/v1/map/packs/{REGION_ID}/archive"
 Disk = namedtuple("Disk", "total used free")
 
 
-def signed_catalog(tmp_path):
-    key = Ed25519PrivateKey.generate()
+def _sign_region(catalog, key, archive):
+    body = json.dumps({"schema": "onemind.map.regions/v1", "regions": [{
+        "id": REGION_ID, "region": "Test Region", "url": "https://example.test/region.pmtiles",
+        "sha256": hashlib.sha256(archive).hexdigest(), "bytes": len(archive),
+    }]}).encode()
+    catalog.write_bytes(body)
+    catalog.with_suffix(".json.sig").write_bytes(base64.b64encode(key.sign(body)))
+
+
+def signed_catalog(tmp_path, key=None):
+    key = key or Ed25519PrivateKey.generate()
     public = tmp_path / "regions.pub"
     public.write_bytes(key.public_key().public_bytes(serialization.Encoding.PEM,
                                                      serialization.PublicFormat.SubjectPublicKeyInfo))
     catalog = tmp_path / "regions.json"
-    body = json.dumps({"schema": "onemind.map.regions/v1", "regions": [{
-        "id": REGION_ID, "region": "Test Region", "url": "https://example.test/region.pmtiles",
-        "sha256": hashlib.sha256(ARCHIVE).hexdigest(), "bytes": len(ARCHIVE),
-    }]}).encode()
-    catalog.write_bytes(body)
-    catalog.with_suffix(".json.sig").write_bytes(base64.b64encode(key.sign(body)))
+    _sign_region(catalog, key, ARCHIVE)
     return catalog, public
 
 
@@ -95,6 +100,78 @@ def test_checksum_mismatch_leaves_no_pack_or_staging_file(box, clock, monkeypatc
     assert offered.status_code == 201, offered.text
     result = client.post(f"/v1/actions/{offered.json()['id']}/approve", headers=OWNER)
     assert result.json()["state"] == "failed", result.text
+    assert list(root.iterdir()) == []
+
+
+def test_preview_provides_signed_size_without_downloading(box, clock, monkeypatch):
+    client, _, _ = box
+    monkeypatch.setattr(map_packs, "_open_download", lambda _: pytest.fail("a preview cannot download"))
+    before = client.get("/v1/map/packs", headers=OWNER)
+    assert before.json() == {"packs": [], "free_bytes": 1000}
+    preview = client.get("/v1/map/packs", params={"region": REGION_ID}, headers=OWNER)
+    assert preview.status_code == 200, preview.text
+    assert preview.json() == {**before.json(), "available_region": {
+        "id": REGION_ID, "region": "Test Region", "bytes": len(ARCHIVE), "sha256": SHA256,
+    }}
+    assert client.get("/v1/map/packs?region=unknown", headers=OWNER).status_code == 404
+    assert client.get("/v1/map/packs?region=..", headers=OWNER).status_code == 422
+    stale = request_pack(client, clock, "add", {"region_id": REGION_ID, "expected_bytes": len(ARCHIVE) + 1})
+    assert stale.status_code == 409 and stale.json()["reason"] == "map_region_changed"
+
+
+def test_download_progress_tracks_verified_bytes(box, clock, monkeypatch):
+    client, root, _ = box
+    assert client.get("/v1/map/packs", params={"region": REGION_ID}, headers=AGENT).status_code == 200
+    params = {"region_id": REGION_ID, "expected_bytes": len(ARCHIVE), "expected_sha256": SHA256}
+    offered = request_pack(client, clock, "add", params)
+    assert offered.status_code == 201, offered.text
+    action = offered.json()["id"]
+    pending = client.get(f"/v1/actions/{action}", headers=OWNER).json()
+    assert pending["plan"]["download"]["bytes"] == len(ARCHIVE)
+    assert pending["plan"]["download"]["sha256"] == SHA256
+    assert pending["plan_sha256"].startswith("sha256:")
+    assert pending["progress"] is None
+    progress = []
+
+    class Download(io.BytesIO):
+        def read(self, size):
+            progress.append(client.app.state.repo.get(action).progress["pct"])
+            return super().read(min(size, len(ARCHIVE) // 2))
+
+    monkeypatch.setattr(map_packs, "_open_download", lambda _: Download(ARCHIVE))
+    approved = client.post(f"/v1/actions/{action}/approve", headers=OWNER,
+                           json={"plan_sha256": pending["plan_sha256"]})
+    assert approved.json()["state"] == "succeeded", approved.text
+    assert progress[:2] == [0, (len(ARCHIVE) // 2) * 100 // len(ARCHIVE)]
+    assert progress[-1] == 99 and progress == sorted(set(progress))
+    assert approved.json()["progress"] == {"step": "Map pack installed", "pct": 100}
+    assert (root / REGION_ID / "archive.pmtiles").read_bytes() == ARCHIVE
+
+
+@pytest.mark.parametrize("change_at", ["approval", "dispatch"])
+def test_changed_signed_catalogue_cannot_replace_an_approved_download(box, clock, monkeypatch, change_at):
+    client, root, catalog = box
+    key = Ed25519PrivateKey.generate()
+    signed_catalog(catalog.parent, key)
+    monkeypatch.setattr(map_packs, "_open_download", lambda _: pytest.fail("a stale plan cannot download"))
+    offered = request_pack(client, clock, "add", {"region_id": REGION_ID})
+    action = offered.json()["id"]
+    queue = []
+    client.app.state.actions.spawn = queue.append
+    if change_at == "approval":
+        _sign_region(catalog, key, ARCHIVE + b"2")
+    decision = client.post(f"/v1/actions/{action}/approve", headers=OWNER)
+    if change_at == "approval":
+        assert decision.status_code == 409 and decision.json()["error"] == "stale_precondition"
+        replay = request_pack(client, clock, "add", {"region_id": REGION_ID})
+        assert replay.status_code == 200 and replay.json()["id"] == action
+        assert replay.json()["state"] == "awaiting_approval" and not queue
+    else:
+        assert decision.json()["state"] == "dispatched"
+        _sign_region(catalog, key, ARCHIVE + b"2")
+        queue.pop()()
+        result = client.get(f"/v1/actions/{action}", headers=OWNER).json()
+        assert result["state"] == "failed" and "plan changed" in result["result"]["message"]
     assert list(root.iterdir()) == []
 
 
@@ -277,6 +354,8 @@ def test_box_without_offline_maps_lists_nothing_and_refuses_with_a_reason(settin
         listed = client.get("/v1/map/packs", headers=AGENT)
         assert listed.status_code == 200, listed.text
         assert listed.json() == {"packs": [], "free_bytes": None}
+        preview = client.get("/v1/map/packs", params={"region": REGION_ID}, headers=AGENT)
+        assert preview.status_code == 409 and preview.json()["reason"] == "map_storage_not_configured"
         for kind, params in (("add", {"region_id": REGION_ID}), ("remove", {"pack_id": REGION_ID})):
             refused = request_pack(client, clock, kind, params)
             assert refused.status_code == 409, refused.text

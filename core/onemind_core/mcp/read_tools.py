@@ -26,6 +26,7 @@ from typing import Any
 
 from ..auth import Principal
 from ..errors import ApiError
+from ..geo.map_packs import PACK_ID_PATTERN
 from ..monitoring.redact import Redactor
 from ..surfaces.core import AREA_PAGE_MAX, AREA_TOOLS, LOG_LINES_MAX, LOG_TAIL_ASK_MAX
 from ..work.access import current_delegated_reader
@@ -117,7 +118,9 @@ class AreaReads:
         return found
 
     def map_packs_list(self, p: Principal, a: dict):
-        return self.svc("map_packs").list().model_dump(mode="json")
+        region = _opt(a, "region", 64, re.compile(PACK_ID_PATTERN))
+        return self.svc("map_packs").list(region).model_dump(mode="json", exclude_unset=True)
+
     def work_tasks_list(self, p: Principal, a: dict):
         rows = self.svc("work").list_tasks(p, limit=AREA_PAGE_MAX + 1, delegated=current_delegated_reader(p))
         return {"tasks": [row.model_dump(mode="json") for row in rows]}
@@ -249,7 +252,7 @@ class Shape:
 
 
 SHAPES: dict[str, Shape] = {
-    "map_packs_list": Shape(("packs.*.region",)),
+    "map_packs_list": Shape(("packs.*.region", "available_region.region")),
     "work_tasks_list": Shape(("tasks.*.title", "tasks.*.body", "tasks.*.labels.*")),
     "work_task_get": Shape(("title", "body", "labels.*")),
     "get_backup_status": Shape(("last_run.error", "last_run.message")),

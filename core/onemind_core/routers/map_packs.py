@@ -3,7 +3,7 @@
 from contextlib import nullcontext
 from typing import Annotated
 
-from fastapi import Depends, FastAPI, Header, Path, Request
+from fastapi import Depends, FastAPI, Header, Path, Query, Request
 from fastapi.responses import StreamingResponse
 
 from ..auth import Principal
@@ -29,9 +29,11 @@ def register(app: FastAPI, gw: Gateway) -> None:
     app.state.map_packs = service
 
     @app.get("/v1/map/packs", tags=["map"], operation_id="map.packs_list",
-             responses=error_responses(401, 403, 503))
-    def list_packs(_: Principal = Depends(gw.principal)) -> Packs:
-        return service.list()
+             response_model_exclude_unset=True, responses=error_responses(401, 403, 404, 409, 422, 503))
+    def list_packs(_: Principal = Depends(gw.principal),
+                   region: Annotated[str | None, Query(pattern=PACK_ID_PATTERN, max_length=64)] = None) -> Packs:
+        """List installed packs and optionally preview a region from the signed catalogue."""
+        return service.list(region)
 
     def open_pack(pack_id: PackPath, _: Principal = Depends(gw.principal)):
         # Keep the descriptor in the request dependency so it closes even on a disconnected stream.
