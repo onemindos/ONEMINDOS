@@ -5,6 +5,10 @@ The app CI gate (§9.4) and the daily rescan (§10.2) write apps/<id>/scan.json.
 reads it: the catalog shows {scanned_at, result}, and approving an app.install is refused with
 409 stale_precondition unless the record exists, says "pass" and is at most 7 days old.
 
+Market 3.0 task 3 (Market 2.0 task 1, PR #1486): the box can also scan an app itself when the
+repository's record is missing or stale (appstore/boxscan.py, one record per image digest). pick_scan() decides which of the two records the gate reads; the gate
+and its 7-day rule do not change.
+
 A record that cannot be read, is not JSON, or has a bad timestamp or result counts as missing:
 an unreadable scan is no evidence that the app was scanned.
 """
@@ -13,7 +17,7 @@ from __future__ import annotations
 
 import json
 import logging
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -54,12 +58,38 @@ class ScanRecord:
     # {"tier": "none|bronze|silver|gold", "evidence": {level: {check: bool}}}; None on a scan from
     # before quality tiers (the Market shows "not rated yet", never a guessed tier).
     quality: dict | None = None
+    # Who wrote the record: "repo" (apps/<id>/scan.json from the CI gate) or "box" (scanned on this box).
+    origin: str = "repo"
 
     def summary(self) -> dict:
         """The §11.4 catalog scan summary, including the licence evidence the gate recorded."""
         # quality is always present (null before quality tiers), so MCP list_apps and GET /v1/apps show the same body.
         return {"scanned_at": self.scanned_at.isoformat().replace("+00:00", "Z"), "result": self.result,
                 "reason": self.reason, "licence": self.licence, "quality": self.quality}
+
+
+def pick_scan(repo: ScanRecord | None, box: ScanRecord | None) -> ScanRecord | None:
+    """The record the gate reads when the repository and this box both may have one (Market 2.0).
+
+    - A repository "fail" is never lifted by a box record: the CI gate also counts a failed smoke
+      test and a blocked licence, which the box scan does not check. Only a human (a new scan
+      from the gate, or the F-7 owner override with its own checks) moves past it.
+    - Otherwise the newer record wins. A box "pass" refreshes a week-old repository pass, and a box
+      "fail" newer than a repository pass blocks: fresher evidence about the same bytes counts.
+    - The licence and quality evidence of a repository pass stay with the app (the box does not
+      re-judge them), and a failed record has no quality tier.
+    The caller only hands in a box record made for the image digests the app runs now (boxscan.py).
+    """
+    if box is None:
+        return repo
+    if repo is None:
+        return box
+    if repo.result == "fail" or repo.scanned_at > box.scanned_at:
+        return repo
+    quality = repo.quality
+    if quality is not None and box.result != "pass":
+        quality = {**quality, "tier": "none"}
+    return replace(box, licence=box.licence or repo.licence, quality=box.quality or quality)
 
 
 # scan.json path -> (stat signature, record). GET /v1/apps reads every app's scan on every poll; the
@@ -200,6 +230,8 @@ def scan_problem(app_id: str, record: ScanRecord | None, now: datetime) -> str |
     if record is None:
         return f"app {app_id!r} has no valid scan record ({SCAN_FILE}); nothing unscanned runs"
     if record.result != "pass":
+        if record.origin == "box":  # say what this box found, so the owner sees why
+            return f"app {app_id!r} failed its last scan on this box ({record.summary()['scanned_at']}): {record.reason}"
         return f"app {app_id!r} failed its last scan ({record.summary()['scanned_at']})"
     age = now - record.scanned_at
     if age < -MAX_FUTURE_SKEW:
