@@ -708,6 +708,8 @@ POLICY |= {
         headers={"Idempotency-Key": "test-recorder"}), "F7: only an allowed person can save their own recording"),
     ("GET", "/v1/recorder/requests/{action_id}"): Row(OWNER_ONLY_404, w.p_static("/v1/recorder/requests/no-such-draft"),
         "F7: only the owner may review their recording proposal"),
+    ("GET", "/v1/calculator"): Row(grid(200, 200, 200, 403, 403),
+        w.p_static("/v1/calculator?expression=1%2B1"), "F10: any household role may calculate, agent uses MCP"),
     ("GET", "/v1/me/devices"): Row(own_credentials(200), w.p_static("/v1/me/devices"),
                                    "#715 a signed-in person lists their own devices", ID),
     ("DELETE", "/v1/me/devices/{device_id}"): Row(own_credentials(200), w.p_static("/v1/me/devices/mdv_no_such_device"),

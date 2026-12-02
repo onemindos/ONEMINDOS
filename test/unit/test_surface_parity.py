@@ -72,7 +72,7 @@ class RepoIsAccountedFor(unittest.TestCase):
 
     def test_the_mobile_scope_is_declared(self):
         ex, _ = sp.load_exemptions()
-        self.assertEqual(sorted(ex.mobile_scope), ["actions","auth","files","find","photos","push","weather"])
+        self.assertEqual(sorted(ex.mobile_scope), ["actions","auth","calculator","files","find","photos","push","weather"])
 
     def test_every_indirect_line_still_has_its_path_only_literal(self):
         # The whole-repo check covers this too; this names the rule: an indirect line stands only for a

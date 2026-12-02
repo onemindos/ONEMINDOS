@@ -26,6 +26,7 @@ from typing import Any
 
 from ..auth import Principal
 from ..builtin_apps.studio.templates import templates as studio_templates
+from ..builtin_apps.calculator import evaluate
 from ..errors import ApiError
 from ..monitoring.redact import Redactor
 from ..surfaces.core import AREA_PAGE_MAX, AREA_TOOLS, LOG_LINES_MAX, LOG_TAIL_ASK_MAX
@@ -126,6 +127,12 @@ class AreaReads:
             raise ApiError(403, "permission_denied", "weather is unavailable")
         # Local sensor data goes through request-scoped asset filters on REST.
         return weather.view().model_dump(mode="json", include={"forecast", "forecast_configured"})
+
+    def calculate(self, p: Principal, a: dict):
+        if "calculator" in self.gw.disabled_apps():
+            raise ApiError(403, "permission_denied", "calculator is unavailable")
+        expression = _opt(a, "expression", 160, required=True)
+        return {"result": evaluate(expression)}
 
     def map_packs_list(self, p: Principal, a: dict):
         return self.svc("map_packs").list().model_dump(mode="json")
@@ -270,6 +277,7 @@ SHAPES: dict[str, Shape] = {
     "get_calls_status": Shape(),
     "get_weather": Shape(),
     "get_nearby_status": Shape(),
+    "calculate": Shape(),
     "map_packs_list": Shape(("packs.*.region",)),
     "work_tasks_list": Shape(("tasks.*.title", "tasks.*.body", "tasks.*.labels.*")),
     "work_task_get": Shape(("title", "body", "labels.*")),

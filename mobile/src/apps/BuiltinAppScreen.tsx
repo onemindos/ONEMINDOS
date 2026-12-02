@@ -8,6 +8,8 @@ import { useHubData } from '../data';
 import type { RootParams } from '../nav';
 import { MarketApps } from '../screens/AppsScreen';
 import { WeatherApp } from './weather/WeatherApp';
+import { CalculatorApp } from './calculator/CalculatorApp';
+import { ClockApp } from './clock/ClockApp';
 import { useSignedIn } from '../session';
 import { Messages } from './messages/Messages';
 import { Recorder } from './recorder/Recorder';
@@ -80,7 +82,9 @@ export function BuiltinAppScreen() {
     <Screen testID="builtin-app">
       {app ? <H1>{app.name}</H1> : <H1>Built-in app</H1>}
       {app?.description && <P muted>{app.description}</P>}
-      {app?.state === 'existing' && id === 'find' ? <FindApp />
+      {app?.id === 'calculator' ? <CalculatorApp />
+        : app?.id === 'clock' && !recordId ? <ClockApp />
+        : app?.state === 'existing' && id === 'find' ? <FindApp />
         : app?.state === 'existing' && id === 'calls' ? <CallsApp />
         : app?.state === 'existing' && id === 'nearby' ? <NearbyApp />
         : app?.state === 'records' ? <Records key={`${id}/${recordId ?? ''}`} appId={id} recordId={recordId} />

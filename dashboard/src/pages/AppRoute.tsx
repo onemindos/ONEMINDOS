@@ -8,6 +8,8 @@ import FindScreen from '../apps/find/FindScreen';
 import { CallsScreen } from '../apps/calls/CallsScreen';
 import WeatherScreen from '../apps/weather/WeatherScreen';
 import { NearbyScreen } from '../apps/nearby/NearbyScreen';
+import CalculatorScreen from '../apps/calculator/CalculatorScreen';
+import ClockScreen from '../apps/clock/ClockScreen';
 import { useBuiltinApps } from '../apps/registry';
 import { builtInScreenPath } from '../lib/appLinks';
 import { SCREENS } from '../screens/registry';
@@ -34,6 +36,8 @@ function RegisteredApp({ appId, route }: { appId: string; route: string }) {
   if (!app) return <AppPage />;
   if (app.id === 'find') return <FindScreen />;
   if (app.id === 'weather') return <WeatherScreen />;
+  if (app.id === 'calculator') return <CalculatorScreen />;
+  if (app.id === 'clock' && !route) return <ClockScreen />;
   if (app.state === 'existing' && app.route !== `/apps/${app.id}`) return <Navigate to={app.route} replace />;
   if (app.id === 'calls' && app.state === 'existing') {
     // Capture permission is scoped to this freshly loaded document by the gateway.
