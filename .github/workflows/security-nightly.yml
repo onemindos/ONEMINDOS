@@ -362,7 +362,7 @@ jobs:
           fi
           if [ "$PUBLISH" = true ] && [ ! -s out/image-x86_64-efi/release-ca.cert.pem ]; then
             echo "publishing run produced a dev-keyed installer image" >&2; exit 1; fi
-          sudo rm -f out/rootfs-debian-*.tar
+          rm -f out/rootfs-debian-*.tar
           make installer BOARD=installer-x86_64 TOOLS=onemind-tools:ci
       - name: Installer test (I1-I5)
         run: make installer-test BOARD=installer-x86_64 TOOLS=onemind-tools:ci
