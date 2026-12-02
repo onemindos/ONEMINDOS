@@ -22,6 +22,7 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
 
+from ..jsonbody import JsonBody
 from ..auth import Principal
 from ..context import Gateway
 from ..errors import ErrorBody
@@ -64,7 +65,7 @@ def errs(*codes: int) -> dict:
     return {c: {"model": ErrorBody, **_ERR[c]} for c in codes}
 
 
-class WopiTokenBody(BaseModel):
+class WopiTokenBody(JsonBody):
     model_config = ConfigDict(extra="forbid")
     root: Root
     path: str = Field(min_length=1, max_length=4096)
