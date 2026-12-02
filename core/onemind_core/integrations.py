@@ -110,9 +110,13 @@ class Integrations:
                 out[app_id] = manifest
         return out
 
-    def reader(self, p: Principal) -> None:
+    @staticmethod
+    def may_read(p: Principal) -> bool:
         """Device values are public-class assets: owners and adults read them (as GET /v1/bridges/<id>/latest)."""
-        if not may_read(p, "public"):
+        return may_read(p, "public")
+
+    def reader(self, p: Principal) -> None:
+        if not self.may_read(p):
             self.gw.events.publish_event("authz", "denied", {"attempted": "read integrations", "reason": "people_only"},
                                          principal=p.as_dict(), severity="warning")
             raise ApiError(403, "permission_denied", "only owners and adults read integrations")
@@ -124,6 +128,12 @@ class Integrations:
                  "devices": sum(d["integration"] == app_id for d in devices),
                  "simulated": any(d["simulated"] for d in devices if d["integration"] == app_id)}
                 for app_id, m in sorted(self.installed().items())]
+
+    def fabric_nodes(self) -> list[dict]:
+        """GET /v1/fabric: each device as a Fabric node of kind device, beside the hub, workers and leaves."""
+        return [{"node_id": d["id"], "kind": "device", "type": d["type"], "hostname": d["name"],
+                 "integration": d["integration"], "state": d["state"] or "unknown", "simulated": d["simulated"],
+                 "last_seen": d["last_seen"]} for d in self.devices()]
 
     def devices(self) -> list[dict]:
         """Every device of every running integration, from the bridge's latest values (the record)."""

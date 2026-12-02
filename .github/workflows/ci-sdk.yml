@@ -81,6 +81,8 @@ jobs:
         run: |
           go build -o "$RUNNER_TEMP/nats-server" github.com/nats-io/nats-server/v2
           PATH="$RUNNER_TEMP:$PATH" make -C sdk test-agents
+      - name: Integration SDK (lane J2)
+        run: make -C sdk test-integrations
       - name: CLI and MCP bridge
         run: |
           go vet ./cmd/onemind/... ./internal/mcpbridge/...

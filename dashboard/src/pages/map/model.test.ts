@@ -118,6 +118,17 @@ describe('mapItems', () => {
     expect(placed[0]?.place?.y).toBeCloseTo(5, 1);
   });
 
+  it('names an integration device from its identity and keeps it marked simulated', () => {
+    const rover = new Map([
+      value('device', 'yard-rover-1', 'identity', { time: ago(3), value: { type: 'robot', name: 'Simulated rover', simulator: true }, quality: 'simulated' }),
+      value('device', 'yard-rover-1', 'position', { time: ago(3), value: { speed_mps: 0 }, quality: 'simulated', position: { lat: 46, lon: 11 } }),
+    ]);
+    const [item] = mapItems({ now: NOW, nodes: [], nodeStatus: status, machines: [], assets: rover });
+    expect(item).toMatchObject({ key: 'device:yard-rover-1', layer: 'device', name: 'Simulated rover', simulated: true, coordinate: [11, 46] });
+    expect(item!.fields.map((f) => f.field)).toEqual(['type', 'position']);
+    expect(item!.fields[0]).toMatchObject({ value: 'robot' });
+  });
+
   it('ages asset values: fresh under 2 min, stale after, offline after 15 min', () => {
     expect(byKey('sensor:greenhouse-air').state).toBe('live');
     expect(byKey('door:front').state).toBe('live');

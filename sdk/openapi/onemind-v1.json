@@ -44597,6 +44597,7 @@
     },
     "/v1/fabric": {
       "get": {
+        "description": "The hub, its nodes and joins, and (owners and adults) every device a joined integration registered,\neach as a Fabric node of kind device (sdk/contracts/integrations.md).",
         "operationId": "fabric.get",
         "responses": {
           "200": {
