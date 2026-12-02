@@ -63,6 +63,7 @@ import { useUpdateNeeded } from './src/lib/protocol';
 import { UpdateNeededScreen } from './src/screens/UpdateNeededScreen';
 import { onForgetHub, SessionProvider, useSession, useSignedIn, type SessionDeps } from './src/session';
 import { PrefsProvider } from './src/prefs';
+import { DiscTabButton } from './src/disc/DiscTabButton';
 import { TabIcon } from './src/ui/TabIcon';
 import { useIsDark, useTheme } from './src/ui/theme';
 
@@ -151,7 +152,8 @@ function Tabs() {
     >
       <Tab.Screen name="Home" component={SpacesTab} options={{ title: 'Spaces', headerShown: false, tabBarButtonTestID: 'tab-spaces' }} />
       <Tab.Screen name="Map" component={MapScreen} options={{ headerShown: false, tabBarButtonTestID: 'tab-map' }} />
-      <Tab.Screen name="Ask" component={AskScreen} options={{ headerShown: false, tabBarButtonTestID: 'tab-ask' }} />
+      {/* The centre of the bar is the living OneMind disc (P1), not an icon: it opens OneMind and shows the box's state. */}
+      <Tab.Screen name="Ask" component={AskScreen} options={{ headerShown: false, tabBarButton: (p) => <DiscTabButton onPress={p.onPress} /> }} />
       <Tab.Screen name="Apps" component={AppsScreen} />
       {/* The full review behind the Needs you sheet; not a tab of its own. */}
       <Tab.Screen name="Approvals" component={ApprovalsScreen} options={{ title: 'Needs you', tabBarItemStyle: { display: 'none' } }} />

@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 // Smoke test of the whole shell: Connect → sign in with a token → tabs → Me → Inbox. The gateway is the
 // in-memory fake (src/test/mockHub.ts) handed in for the test; the app itself has no demo to open.
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react-native';
 import * as Notifications from 'expo-notifications';
 import { Linking } from 'react-native';
 import App, { AppRoot } from './App';
 import { Features, OP, type BuiltinApp, type BuiltinRecord } from './src/api/client';
 import { makeActions, makeInbox } from './src/api/fixtures';
+import { ApiError } from './src/api/types';
+import { resetDiscBus } from './src/disc/discBus';
 import { forgetBox, listBoxes } from './src/boxes/boxes';
 import type { Connection } from './src/storage';
 import { v0Api } from './src/test/fakes';
@@ -110,14 +112,14 @@ describe('built-in apps', () => {
     expect(builtinRecord).toHaveBeenCalledWith('notes', 'record1');
   });
 
-  it('has the Spaces, Map, Ask, Apps and Me bar, with Needs you one tap away on every tab', async () => {
+  it('has the Spaces, Map, OneMind disc, Apps and Me bar, with Needs you one tap away on every tab', async () => {
     await render(<AppRoot deps={deps()} />);
     await fireEvent.changeText(screen.getByTestId('hub-url'), 'https://hub.example');
     await fireEvent.press(screen.getByTestId('use-token'));
     await fireEvent.changeText(screen.getByTestId('token'), 'owner-demo');
     await fireEvent.press(screen.getByTestId('connect'));
     await screen.findByText('Home OneMind');
-    for (const name of ['Spaces', 'Map', 'Ask', 'Apps', 'Me']) expect(screen.getAllByRole('button', { name: new RegExp(`^${name}`) }).length).toBeGreaterThan(0);
+    for (const name of ['Spaces', 'Map', 'OneMind', 'Apps', 'Me']) expect(screen.getAllByRole('button', { name: new RegExp(`^${name}`) }).length).toBeGreaterThan(0);
     await fireEvent.press(screen.getByTestId('tab-ask'));
     expect(await screen.findByTestId('ask')).toBeTruthy();
     // From the Ask tab, the sheet lists what is waiting and a row opens its review.
@@ -298,4 +300,62 @@ describe('approval notifications open the named card', () => {
     expect(screen.queryByTestId(`deny-${earlier}`)).toBeNull();
   });
 
+});
+
+describe('the OneMind disc in the bar', () => {
+  const box: Connection = { mode: 'live', hubUrl: 'https://hub.example', token: 'test' };
+  afterEach(() => resetDiscBus());
+  const open = async (over: Parameters<typeof v0Api>[0], ops: string[] = []) => {
+    const api = v0Api({ features: async () => new Features(ops, 'openapi'), ...over });
+    await render(<AppRoot deps={{ ...deps(), load: async () => box, makeApi: () => api }} />);
+  };
+
+  it('is Calm when nothing waits, and a tap opens OneMind (the Ask tab until the sheet is mounted)', async () => {
+    await open({ actions: async () => [] });
+    expect(await screen.findByRole('button', { name: 'OneMind. All calm.' })).toBeTruthy();
+    await fireEvent.press(screen.getByTestId('tab-ask'));
+    expect(await screen.findByTestId('ask')).toBeTruthy();
+  });
+
+  it('says Decisions are waiting when a request waits, from the real action list', async () => {
+    await open({});
+    expect(await screen.findByRole('button', { name: 'OneMind. Decisions are waiting in Inbox.' })).toBeTruthy();
+  });
+
+  it('says AI is working only for agent work in flight', async () => {
+    const now = Date.now();
+    const running = { ...makeActions(now)[0]!, id: 'run1', state: 'dispatched' as const, requested_by: { id: 'helper', kind: 'agent' as const } };
+    await open({ actions: async () => [running] });
+    expect(await screen.findByRole('button', { name: 'OneMind. AI is working on a task.' })).toBeTruthy();
+  });
+
+  it('says Stopped while the AI kill switch is on, and a hold opens the state sheet, which cannot resume', async () => {
+    await open({ actions: async () => [], killSwitch: async () => ({ on: true, reason: 'maintenance' }) }, [OP.killSwitch]);
+    expect(await screen.findByRole('button', { name: 'OneMind. Stopped: AI agents. Resume is in the top bar.' })).toBeTruthy();
+    await fireEvent(screen.getByTestId('tab-ask'), 'longPress');
+    const sheet = await screen.findByTestId('disc-state-sheet');
+    expect(sheet).toBeTruthy();
+    expect(screen.getByText('AI agents are stopped.')).toBeTruthy();
+    expect(screen.getByText('Reason: maintenance')).toBeTruthy();
+    expect(within(sheet).queryByRole('button', { name: /resume/i })).toBeNull();
+  });
+
+  it('says Not reachable when the box cannot be reached, and Try again asks the box again', async () => {
+    const actions = jest.fn(async () => { throw new ApiError(0, 'network', 'Network request failed'); });
+    await open({ actions });
+    expect(await screen.findByRole('button', { name: /^OneMind\. Box not reachable/ })).toBeTruthy();
+    await fireEvent(screen.getByTestId('tab-ask'), 'longPress');
+    expect(await screen.findByTestId('disc-state-sheet')).toBeTruthy();
+    expect(screen.getByText('Box not reachable')).toBeTruthy();
+    const before = actions.mock.calls.length;
+    await fireEvent.press(screen.getByTestId('disc-try-again'));
+    await waitFor(() => expect(actions.mock.calls.length).toBeGreaterThan(before));
+  });
+
+  it('a hold does nothing while Calm until the talk view is mounted', async () => {
+    await open({ actions: async () => [] });
+    await screen.findByRole('button', { name: 'OneMind. All calm.' });
+    await fireEvent(screen.getByTestId('tab-ask'), 'longPress');
+    expect(screen.queryByTestId('disc-state-sheet')).toBeNull();
+  });
 });
