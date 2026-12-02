@@ -40,6 +40,7 @@ BASE_SCOPES = frozenset({
     # approves each grant); a token without them reads `public` only and never writes (datagrants/).
     "data:read", "data:write",
     "work:read", "work:write", "builtin-records:read", "builtin-records:write", "weather:read",
+    "agents:prompt",  # MH-14: Legacy's AgentTools; owner only, never minted for an agent
 })
 
 # Narrowing suffixes the contract names; anything else after a base scope is refused.
@@ -54,7 +55,7 @@ _SUFFIX = {
 }
 
 # Never minted for agent, plugin, automation or node (§12.6).
-_PERSON_ONLY = {"actions:approve", "tokens:admin", "tokens:self", "tokens:read", "notifications:read", "files:share",
+_PERSON_ONLY = {"actions:approve", "agents:prompt", "tokens:admin", "tokens:self", "tokens:read", "notifications:read", "files:share",
                 "files:use", "photos:use",
                 "notifications:write", "work:write", "builtin-records:write"}
 _KIND_ONLY = {"nodes:report": {"node"}, "notifications:send": {"plugin", "agent", "automation"},
