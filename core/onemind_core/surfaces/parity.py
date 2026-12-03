@@ -128,6 +128,7 @@ HUMAN_ONLY: dict[str, str] = {
     "GET /v1/recorder": PERSON,
     "POST /v1/recorder": WRITE,
     "GET /v1/recorder/requests/{action_id}": OVERSIGHT,
+    "GET /v1/glance": PERSON,  # The signed-in person's own small-surface summary; agents are refused.
     "GET /v1/legacy/briefing": PERSON,
     "POST /v1/legacy/turns": PERSON,
     "GET /v1/builtin-apps/{app_id}/records/{record_id}/history": PERSON,
