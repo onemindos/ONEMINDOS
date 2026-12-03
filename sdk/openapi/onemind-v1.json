@@ -1058,6 +1058,18 @@
             "title": "Id",
             "type": "string"
           },
+          "nats_disconnect_confirmed": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "null: the agent had no NATS user; false: its user is removed from the accounts file but the broker has not confirmed the cutoff yet",
+            "title": "Nats Disconnect Confirmed"
+          },
           "pending_approvals": {
             "title": "Pending Approvals",
             "type": "integer"
@@ -2528,7 +2540,7 @@
             "type": "integer"
           },
           "state": {
-            "description": "paused: a legacy wildcard rule migration paused until the owner confirms it",
+            "description": "paused: waits until the owner confirms it again: a legacy wildcard rule migration paused, a rule whose maintenance window was edited, or one naming an agent identity that ended",
             "enum": [
               "active",
               "paused",

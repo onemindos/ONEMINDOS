@@ -541,6 +541,10 @@ class ActionService:
         # fn(principal_id): an agent identity ended (app removed, failed install); what the owner
         # declared about it (agents_inputs) must not carry over to a new agent with the same id.
         self.agent_forgotten: Callable[[str], None] | None = None
+        # fn(principal_id, reason): an agent identity ended (cancelled, its app removed or installed
+        # again, its token revoked, its NATS key replaced). Whatever was granted to that identity (a
+        # raised budget, standing approvals naming it, its NATS user) ends with it (retire_agent).
+        self.agent_retired: list[Callable[[str, str], None]] = []
         self.handlers: dict[str, ActionHandler] = {}
         # How a background feature action's run() is started after approval; tests make it synchronous.
         self.spawn: Callable[[Callable[[], None]], None] = _worker
@@ -1552,6 +1556,8 @@ class ActionService:
             # Secret would go stale. An update still needs the gateway address for its egress rule.
             return AgentSecret(spec.secret, spec.principal_id, gateway_url=self.gateway_url) if a.type == "app.update" else None
         token = new_agent_token()
+        # Every install is a new identity: grants made to an earlier holder of the id never carry over.
+        self.retire_agent(spec.principal_id, "app.install")
         self.repo.issue_agent_token(spec.principal_id, app.id, token_hash(token), self.clock())
         self.audit.append(
             "agent.principal.issued", None, a.id,
@@ -1572,6 +1578,22 @@ class ActionService:
             self.audit.append(
                 "agent.principal.revoked", None, a.id, {"principal_id": principal_id, "reason": reason}
             )
+        self.retire_agent(principal_id, reason)
+
+    def retire_agent(self, principal_id: str, reason: str, *, strict: bool = False) -> None:
+        """End an agent identity: every agent_retired listener runs, even if one fails. Best effort
+        (logged) by default; strict re-raises the first failure once all ran (an owner route reports it)."""
+        failure: Exception | None = None
+        for fn in list(self.agent_retired):
+            try:
+                fn(principal_id, reason)
+            except Exception as exc:
+                if strict:
+                    failure = failure or exc
+                else:
+                    log.exception("retiring agent %s (%s) failed in a listener", principal_id, reason)
+        if failure is not None:
+            raise failure
 
     def _mark_outcome_unknown(self, a: Action, message: str) -> None:
         result = {"outcome": "outcome_unknown", "message": message}

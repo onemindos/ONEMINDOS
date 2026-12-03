@@ -197,12 +197,23 @@ class AgentNatsKeys:
         pid, _ = self._pid(name)
         return self.view(pid)
 
-    def set(self, p: Principal, name: str, nkey: str) -> dict:
+    def validate_set(self, p: Principal, name: str, nkey: str) -> str:
+        """Owner only, a one-token agent name and a valid user key; checked before any step-up is asked."""
         if not p.is_owner:
             raise self._deny(p, "set an agent NATS key")
         pid, _ = self._pid(name)
         if not is_user_public_nkey(nkey):
             raise ApiError(422, "conflict", "nkey: a NATS user public key (U followed by 55 base32 characters)")
+        return pid
+
+    def saved_key(self, pid: str) -> str | None:
+        row = self._row(pid)
+        return row.nkey if row is not None else None
+
+    def set(self, p: Principal, name: str, nkey: str, *, via: str | None = None) -> dict:
+        """Save the key, then write the accounts file. The save is audited on its own: a failed write
+        leaves the key saved but not yet with the broker, and the 503 says so (PUT it again to retry)."""
+        pid = self.validate_set(p, name, nkey)
         with self._lock:
             with self.db.session.begin() as session:
                 row = session.get(AgentNatsKeyRow, pid, with_for_update=True)
@@ -216,11 +227,30 @@ class AgentNatsKeys:
                     if row is not None:
                         self._retire(session, row)
                     session.merge(AgentNatsKeyRow(principal_id=pid, nkey=nkey, added_by=p.id, added_at=self.clock()))
-            if self.confirm_pending(pid) is None:
-                self.rewrite()
             if changed:
-                self.audit.append("agent.nats_key_set", p.as_dict(), None, {"agent": pid, "nkey": nkey})
+                self.audit.append("agent.nats_key_set", p.as_dict(), None,
+                                  {"agent": pid, "nkey": nkey, "saved": True, "approval": via})
+            try:
+                if self.confirm_pending(pid) is None:
+                    self.rewrite()
+            except ApiError as exc:
+                if exc.status != 503:
+                    raise
+                raise ApiError(503, "unavailable", "the key is saved, but the NATS accounts file could not be "
+                               "written, so the broker does not have it yet; send the same key again to retry",
+                               reason="nats_accounts_unwritable") from None
             return self.view(pid)
+
+    def revoke(self, pid: str, why: str) -> bool | None:
+        """An agent identity ended: drop its NATS user and confirm the broker cut it off. None when the
+        id never had a NATS user and nothing is pending; else whether the broker confirmed the cutoff."""
+        try:
+            agent_token(pid)
+        except ValueError:
+            return None
+        if self._row(pid) is None and not disconnect_pending(self.db, pid):
+            return None
+        return self.remove(None, pid, why=why)["disconnect_confirmed"]
 
     def remove(self, p: Principal | None, name: str, *, why: str = "removed") -> dict:
         """Drop the key and rewrite the file. `p` None is the gateway itself (an agent cancel)."""

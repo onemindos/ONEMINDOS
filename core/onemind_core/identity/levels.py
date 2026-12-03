@@ -107,6 +107,13 @@ STEP_UP_ROWS = {
     "physical.lockout.set": "physical.lockout_off",
     "stop.resume": "security.settings",
     "instance.mode.set": "security.settings",
+    # Releasing or widening an agent or the automation engine adds power (#1322 review; D-028, D-029):
+    # per-agent Resume, a budget raise (a lower budget stays L0), registering or replacing an agent's
+    # NATS key, and automation Resume. Cancel, Pause, a lower budget and key removal stay immediate.
+    "agents.resume": "security.settings",
+    "agents.budget.set": "security.settings",
+    "agents.nats_key.set": "security.settings",
+    "automation.resume": "security.settings",
 }
 
 # Adding an owner's proven key (L2 or more) has its own floor, outside the editable table: the person's own
