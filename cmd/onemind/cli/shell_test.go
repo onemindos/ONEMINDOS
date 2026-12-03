@@ -119,7 +119,7 @@ func TestCompletionComesFromTheTree(t *testing.T) {
 			t.Errorf("commandPaths lacks %q", want)
 		}
 	}
-	got := completeSlash(root, "/", 400)
+	got := completeSlash(root, "/", len(paths)+1) // a limit above the tree size: the whole tree, however large it grows
 	if len(got) < len(paths) {
 		t.Errorf("empty query lists %d, tree has %d paths", len(got), len(paths))
 	}
