@@ -1,7 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 import { useNavigation, type NavigationProp } from '@react-navigation/native';
-import { Linking, Pressable, Text, View } from 'react-native';
+import { useMemo, useState } from 'react';
+import { Linking, Pressable, Text, TextInput, View } from 'react-native';
+import type { BuiltinApp } from '../api/client';
+import { AppIcon } from '../apps/appIcon';
 import { openBuiltinApp } from '../apps/launcher';
+import { GROUPS, inGroup, launcherApps, searchApps, tagsFor, type Group, type Tag } from '../apps/launcherModel';
 import type { AppTier, CatalogApp } from '../api/types';
 import { useHubData } from '../data';
 import { appOpenUrl } from '../lib/health';
@@ -10,7 +14,7 @@ import { asksParent } from '../lib/people';
 import { useSignedIn } from '../session';
 import { formatDay, installBlockReason } from '../lib/scan';
 import { Badge, Button, Card, H1, H2, Loading, P, Screen, s } from '../ui/bits';
-import { useTheme } from '../ui/theme';
+import { font, radius, space, useTheme } from '../ui/theme';
 
 export const TIER_TONE: Record<AppTier, 'ok' | 'neutral' | 'bad'> = { verified: 'ok', community: 'neutral', blocked: 'bad' };
 
@@ -71,25 +75,89 @@ export function MarketApps() {
   );
 }
 
-export function AppsScreen() {
-  const { builtinApps, builtinAppsFailed } = useHubData();
-  const nav = useNavigation<NavigationProp<RootParams>>();
+const COLUMNS = 4;
+
+function AppTile({ app, tags, onOpen }: { app: BuiltinApp; tags: Tag[]; onOpen: () => void }) {
+  const t = useTheme();
+  const dim = app.state === 'unavailable';
+  return (
+    <View style={{ width: `${100 / COLUMNS}%`, paddingVertical: 6, alignItems: 'center' }}>
+      <Pressable testID={`builtin-app-${app.id}`} accessibilityRole="button" accessibilityLabel={app.name}
+        accessibilityHint={tags.length ? tags.map(x => x.long).join('; ') : undefined} onPress={onOpen}
+        style={{ width: '100%', minHeight: 48, alignItems: 'center', gap: 4, opacity: dim ? 0.55 : 1 }}>
+        <View>
+          <AppIcon name={app.name} icon={app.icon} color={app.color} />
+          {tags[0] && <View style={{ position: 'absolute', top: -6, right: -10 }}><Badge label={tags[0].short} tone={tags[0].tone} /></View>}
+        </View>
+        <Text numberOfLines={2} style={{ color: t.text, fontSize: font.sm, textAlign: 'center' }}>{app.name}</Text>
+      </Pressable>
+    </View>
+  );
+}
+
+function Chip({ label, on, onPress }: { label: string; on: boolean; onPress: () => void }) {
   const t = useTheme();
   return (
+    <Pressable accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ selected: on }} onPress={onPress}
+      style={{ minHeight: 48, paddingHorizontal: space.md, justifyContent: 'center', borderRadius: radius, borderWidth: 1,
+        borderColor: on ? t.accent : t.borderStrong, backgroundColor: on ? t.accentSoft : t.card }}>
+      <Text style={{ color: on ? t.accentText : t.text, fontWeight: font.semibold, fontSize: font.sm }}>{label}</Text>
+    </Pressable>
+  );
+}
+
+export function AppsScreen() {
+  const { builtinApps, builtinAppsFailed, apps, status, pendingCount, loading } = useHubData();
+  const nav = useNavigation<NavigationProp<RootParams>>();
+  const t = useTheme();
+  const [query, setQuery] = useState('');
+  const [group, setGroup] = useState<Group | 'all'>('all');
+  const { principal } = useSignedIn();
+  const hubNow = Date.now();
+  const registry = useMemo(() => launcherApps(builtinApps ?? []), [builtinApps]);
+  const marketInstalled = useMemo(() => (apps ?? []).filter(a => a.installed), [apps]);
+  const searching = query.trim().length > 0;
+  const found = searching ? searchApps(registry, query) : undefined;
+  const marketFound = searching
+    ? marketInstalled.filter(a => `${a.name} ${a.id} ${a.description}`.toLowerCase().includes(query.trim().toLowerCase()))
+    : marketInstalled;
+  const open = (app: BuiltinApp) => openBuiltinApp(nav, app);
+  const tile = (app: BuiltinApp) => <AppTile key={app.id} app={app} tags={tagsFor(app, status, pendingCount)} onOpen={() => open(app)} />;
+  const grid = (list: BuiltinApp[]) => <View style={{ flexDirection: 'row', flexWrap: 'wrap' }}>{list.map(tile)}</View>;
+  const sections = [...GROUPS, ...(inGroup(registry, 'more').length ? [{ id: 'more' as const, label: 'More' }] : [])]
+    .filter(g => group === 'all' || g.id === group)
+    .map(g => ({ ...g, list: inGroup(registry, g.id) }))
+    .filter(g => g.list.length);
+  return (
     <Screen testID="apps">
-      <H1>Apps</H1>
+      <View style={s.row}>
+        <H1>Apps</H1>
+        <Button label="Market" variant="secondary" testID="open-market" onPress={() => nav.navigate('Market')} />
+      </View>
+      <TextInput accessibilityLabel="Search apps" placeholder="Search apps" placeholderTextColor={t.muted} value={query} onChangeText={setQuery}
+        autoCapitalize="none" autoCorrect={false} clearButtonMode="while-editing" returnKeyType="search"
+        style={{ minHeight: 48, borderWidth: 1, borderColor: t.borderStrong, borderRadius: radius, paddingHorizontal: space.md, color: t.text, backgroundColor: t.card, fontSize: font.md }} />
+      {!searching && (
+        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
+          <Chip label="All" on={group === 'all'} onPress={() => setGroup('all')} />
+          {GROUPS.map(g => <Chip key={g.id} label={g.label} on={group === g.id} onPress={() => setGroup(g.id)} />)}
+        </View>
+      )}
       {builtinAppsFailed && <P muted>Could not load built-in apps. Pull down to retry.</P>}
-      {!!builtinApps?.length && <H2>Built-in apps</H2>}
-      {builtinApps?.map((app) => (
-        <Pressable key={app.id} accessibilityRole="button" accessibilityLabel={app.name} onPress={() => openBuiltinApp(nav, app)}>
-          <Card testID={`builtin-app-${app.id}`}>
-            <Text style={{ color: t.text, fontSize: 17, fontWeight: '600' }}>{app.name}</Text>
-            {app.description && <P muted small>{app.description}</P>}
-            {app.state === 'unavailable' && <P muted small>Unavailable on this box</P>}
-          </Card>
-        </Pressable>
+      {loading && !builtinApps && !builtinAppsFailed && <Loading what="apps" />}
+      {found && (found.length ? grid(found) : !marketFound.length && <P muted>{`No app matches "${query.trim()}".`}</P>)}
+      {!found && sections.map(g => (
+        <View key={g.id}>
+          <H2>{`${g.label} (${g.list.length})`}</H2>
+          {grid(g.list)}
+        </View>
       ))}
-      <MarketApps />
+      {!found && !loading && !builtinAppsFailed && builtinApps && !sections.length && <P muted>{'No apps in this group on your box.'}</P>}
+      {(group === 'all' || searching) && marketFound.length > 0 && <>
+        <H2>{`From Market (${marketFound.length})`}</H2>
+        {marketFound.map(a => <AppRow key={a.id} app={a} hubNow={hubNow} />)}
+      </>}
+      {!searching && group === 'all' && !apps && !loading && !!principal && <P muted small>Apps from the Market are unavailable right now.</P>}
     </Screen>
   );
 }

@@ -85,7 +85,7 @@ export function AppDetailScreen() {
   return (
     <SafeAreaView edges={['top']} style={{ flex: 1 }}>
       <Screen testID="app-detail">
-        <Pressable accessibilityRole="button" accessibilityLabel="Back to Market" onPress={() => nav.navigate('Tabs', { screen: 'Apps' })}
+        <Pressable accessibilityRole="button" accessibilityLabel="Back to Market" onPress={() => nav.navigate('Market')}
           style={{ alignSelf: 'flex-start', justifyContent: 'center', minHeight: touchTarget, minWidth: touchTarget }}>
           <Text style={{ color: t.action, fontSize: font.sm, fontWeight: font.semibold }}>‹ Market</Text>
         </Pressable>
