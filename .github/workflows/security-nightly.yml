@@ -22,6 +22,8 @@
 # Only `rauc-keys` and `build` declare it (a job has one environment, so `decide` gets rauc-keys' verdict as an
 # output), and test/unit/test_tuf_secrets.py pins that. Publishing needs ONEMIND_RAUC_KEYRING_CERT = the RAUC CA,
 # never the signer (rv8 F4, os/update/check-rauc-keys.sh): `decide` refuses a publishing run otherwise.
+# Before reading a RAUC secret, `rauc-keys` checks with the GitHub API that rauc-signing may deploy from `main` only
+# (os/update/check-env-policy.py, V-1611-4); if not, no secret is read and publishing is refused.
 name: security-nightly
 on:
   schedule:
@@ -33,7 +35,8 @@ on:
       dry_run: {type: boolean, default: true, description: 'Never publish, even with keys and the switch on'}
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
-    paths: ['os/update/**', 'scripts/tuf-bootstrap-root.sh', 'scripts/ceremony-guide.py', '.github/workflows/security-nightly.yml']
+    paths: ['os/update/**', 'scripts/tuf-bootstrap-root.sh', 'scripts/rauc-ca.sh', 'scripts/ceremony-offline.sh',
+            'scripts/ceremony-guide.py', '.github/workflows/security-nightly.yml']
 permissions:
   contents: read
 concurrency:
@@ -125,12 +128,26 @@ jobs:
     runs-on: ubuntu-24.04
     environment: rauc-signing   # rv8 F3: the RAUC signing secrets are Environment secrets, main only
     timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read             # V-1611-4: read rauc-signing's deployment branch policy
     outputs:
-      state: ${{ steps.k.outputs.state }}
+      # unsafe-environment: rauc-signing is not restricted to main, so no secret was read and decide refuses to publish
+      state: ${{ steps.k.outputs.state || 'unsafe-environment' }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      # V-1611-4: "main only" is a repository setting, and the first run that names rauc-signing creates it with no
+      # branch policy. Checked before any step reads a RAUC secret; when it fails (red step, ::error) the secrets are
+      # not read and the state is unsafe-environment. continue-on-error keeps the dry-run nightly going.
+      - name: rauc-signing may deploy from main only (before any secret is read)
+        id: policy
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I os/update/check-env-policy.py rauc-signing --branch main
       - name: RAUC keyring is the CA, the signer chains to it (public certificates only)
         id: k
+        if: steps.policy.outcome == 'success'
         env:
           HAVE_KEY: ${{ secrets.ONEMIND_RAUC_SIGNING_KEY != '' }}
           RAUC_CERT: ${{ secrets.ONEMIND_RAUC_SIGNING_CERT }}

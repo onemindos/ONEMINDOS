@@ -70,6 +70,47 @@ class TufSecrets(unittest.TestCase):
         self.assertIn("rauc-keys", re.search(r"(?m)^    needs: (.*)$", found["decide"]).group(1))
 
 
+class RaucEnvironmentPolicy(unittest.TestCase):
+    """Second review V-1611-4: before any step reads a RAUC secret, rauc-keys checks with the GitHub API that
+    rauc-signing may deploy from main only (os/update/check-env-policy.py); otherwise no secret is read and the
+    state is unsafe-environment, which decide refuses for a publishing run."""
+
+    def steps(self):
+        with open(os.path.join(WORKFLOWS, NIGHTLY)) as f:
+            job = jobs(f.read())["rauc-keys"]
+        return job, re.split(r"(?m)^      - ", job.split("\n    steps:\n", 1)[1])[1:]
+
+    def test_the_policy_check_comes_before_every_secret(self):
+        job, steps = self.steps()
+        first_secret = next(i for i, st in enumerate(steps) if RAUC_SECRET.search(st))
+        checks = [i for i, st in enumerate(steps) if "os/update/check-env-policy.py rauc-signing --branch main" in st]
+        self.assertEqual(len(checks), 1, "rauc-keys must run the branch policy check once")
+        self.assertLess(checks[0], first_secret, "the policy check must run before a RAUC secret is read")
+        check = steps[checks[0]]
+        self.assertRegex(check, r"(?m)^\s+id: policy$")
+        self.assertNotRegex(check, r"secrets\.", "the policy check itself reads no secret")
+        self.assertIn("GH_TOKEN: ${{ github.token }}", check)
+        for st in steps[first_secret:]:
+            if RAUC_SECRET.search(st):
+                self.assertIn("if: steps.policy.outcome == 'success'", st, "a RAUC secret is read without the policy check")
+        self.assertRegex(job, r"(?m)^      actions: read\b")                     # the token may read the environment
+        self.assertIn("state: ${{ steps.k.outputs.state || 'unsafe-environment' }}", job)
+
+    def test_build_reads_the_rauc_secrets_only_when_decide_publishes(self):
+        with open(os.path.join(WORKFLOWS, NIGHTLY)) as f:
+            build = jobs(f.read())["build"]
+        for st in re.split(r"(?m)^      - ", build)[1:]:
+            if RAUC_SECRET.search(st):
+                self.assertIn("if: env.PUBLISH == 'true'", st)
+
+    def test_unsafe_environment_refuses_publishing(self):
+        r, out = PublishSwitch().switch("unsafe-environment")
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("refusing to publish", r.stdout)
+        r, out = PublishSwitch().switch("unsafe-environment", sw="")       # a dry nightly keeps going, publishes nothing
+        self.assertEqual((r.returncode, out.strip()), (0, "publish=false"))
+
+
 class PublishSwitch(unittest.TestCase):
     """decide's switch step, run as written in the workflow (bash), for each RAUC keys state (rv8 F4)."""
 

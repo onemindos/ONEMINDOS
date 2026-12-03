@@ -106,7 +106,7 @@ This is the one YubiKey procedure for the first ceremony ([D-031](../../docs/DEC
    ```
 
    Each upload must exit zero. The list shows names and timestamps. If an upload fails, verify the repository and environment, retry the failed upload, and confirm all three names.
-   **RAUC environment and secrets, still before the wipe (rv8 F3).** The signer key is on the same drive, so load it now. In GitHub: Settings → Environments → `rauc-signing` (create it if needed) → Deployment branches and tags → **Selected branches and tags** → `main` only, no required reviewer (it would stop the nightly). Only the jobs `rauc-keys` and `build` of `security-nightly.yml` declare it (pinned by `test/unit/test_tuf_secrets.py`). Verify with the same two `gh api` commands as above, with `rauc-signing` in the path, before any secret. Then, from the same directory on the transfer drive:
+   **RAUC environment and secrets, still before the wipe (rv8 F3).** The signer key is on the same drive, so load it now. In GitHub: Settings → Environments → `rauc-signing` (create it if needed) → Deployment branches and tags → **Selected branches and tags** → `main` only, no required reviewer (it would stop the nightly). Only the jobs `rauc-keys` and `build` of `security-nightly.yml` declare it (pinned by `test/unit/test_tuf_secrets.py`). Verify with the same two `gh api` commands as above, with `rauc-signing` in the path, before any secret. Every nightly checks it again before it reads a RAUC secret (`os/update/check-env-policy.py`, V-1611-4): if the policy is anything but the branch `main`, the `rauc-keys` step fails red, no RAUC secret is read and nothing is published. Then, from the same directory on the transfer drive:
 
    ```sh
    gh secret set ONEMIND_RAUC_SIGNING_KEY  --env rauc-signing -R onemindos/ONEMINDOS < rauc/signer.key
@@ -333,6 +333,7 @@ If a device is lost, the other two still sign (2 of 3). Replacing the third key 
 |---|---|---|
 | `refusing: a TUF root is made offline, never in CI` | A `CI` or `GITHUB_ACTIONS` variable is set | Run it in a normal terminal, not in a workflow |
 | `WARNING: this machine has a default route` | The machine can still reach a network | Stop. Unplug and switch off networking, then start again |
+| `refusing: this machine has a network route; ... happens only on the offline ceremony machine` | A real key command (`root-key`, `online-keys`, `create`, `renew`, `test-sign`, `rotate-root`, `token-keygen`, `yubikey-key`, or `rauc-ca.sh ca` / `signer`) saw a network route (V-1611-3; both scripts use `scripts/ceremony-offline.sh`) | Stop. Unplug and switch off networking, then run the step again. Never set `ONEMIND_CEREMONY_ALLOW_NETWORK=yes` at the ceremony: it is for throwaway keys only |
 | `wrong passphrase` | That holder mistyped | Retype. Three failures: check the stick is the right one |
 | `refusing to overwrite a key` / `already holds a root.json` | The folder already has a key or a root | Use a **new** folder. Never delete a real root.json to retry: ask the gate |
 | `need at least 2 distinct root keys, 2 of them to sign` | Fewer than 2 private keys were given | Two holders must be present and sign |
