@@ -181,6 +181,16 @@ class Scripts(unittest.TestCase):
         self.assertIn("stty -echo", opened)                   # the recovery key is never echoed
         self.assertIn("--keyring=/etc/rauc/keyring.pem", r)   # bundles verified by the image's own CA
 
+    def test_efivarfs_is_mounted_after_its_module_is_loaded(self):
+        # efivarfs ships as a module (rescue.MODULES); the first CI boot mounted it before the module loop, the mount
+        # failed silently, and RS4 (RESCUE-FW secure_boot=1) and RS5 (RAUC's efibootmgr, exit 2) saw no EFI variables.
+        self.assertIn("efivarfs", rescue.MODULES)
+        t = src("init")
+        self.assertEqual(t.count("mount -t efivarfs"), 1)
+        self.assertLess(t.index('modprobe -q "$m"'), t.index("mount -t efivarfs"))
+        self.assertLess(t.index("mount -t efivarfs"), t.index('say "ready"'))
+        self.assertNotIn("efivarfs efivarfs /sys/firmware/efi/efivars 2>/dev/null", t)
+
     def test_init_seals_before_ready_and_console_needs_the_seal(self):
         t = src("init")
         self.assertLess(t.index("pcr7_extend"), t.index('say "ready"'))

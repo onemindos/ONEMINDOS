@@ -19,7 +19,6 @@ mount -t tmpfs -o mode=0755,nosuid,nodev tmpfs /run
 mkdir -p /run/onemind-rescue /run/dbus
 ln -sfn /run /var/run
 mount -t tmpfs -o mode=1777 tmpfs /tmp
-[ -d /sys/firmware/efi ] && mount -t efivarfs efivarfs /sys/firmware/efi/efivars 2>/dev/null
 tr -d '-' </proc/sys/kernel/random/uuid >/etc/machine-id
 ln -sfn /proc/self/mounts /etc/mtab
 say "starting ($(uname -r))"
@@ -29,6 +28,11 @@ for m in $(awk -F: '{ n = $1; sub(/.*\//, "", n); sub(/\.ko.*$/, "", n); print n
   modprobe -q "$m" 2>/dev/null || true
 done
 sleep 2   # disks on USB and NVMe appear a moment after their driver loads
+# The firmware variables (RAUC's efibootmgr, the RESCUE-FW line). efivarfs is one of the modules just loaded (a module in
+# Debian's kernel): mounted before them, the mount failed, so the slot reinstall could not set the next boot.
+if [ -d /sys/firmware/efi ] && ! mountpoint -q /sys/firmware/efi/efivars; then
+  mount -t efivarfs efivarfs /sys/firmware/efi/efivars || say "efivars could not be mounted: the boot order cannot be changed"
+fi
 
 # 2. The TPM. TPM2_PCR_Extend(PCR 7, sha256("onemind-rescue")) written straight to /dev/tpm0: the rescue system carries
 # no TPM library on purpose (rescue.py), so it can never unseal anything. Command layout: TPM 2.0 Part 3 §22.2.
