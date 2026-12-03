@@ -15,6 +15,8 @@ harnesses and only ever lower a question to a clarification when listed. Add a l
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import json
 import uuid
 from collections.abc import Awaitable, Callable
 from datetime import timedelta
@@ -28,7 +30,7 @@ TYPE = "agent.query"
 PERMISSION, CLARIFICATION = "permission", "clarification"
 DEFAULT_TIMEOUT_S = 300  # no answer in five minutes is no
 POLL_S = 1.0
-MAX_TEXT = 500
+MAX_TEXT = 2000  # the owner sees the whole question; a longer one is refused, never cut
 
 # harness -> kinds of query chunk that are only a question. Everything else is a permission question.
 CLARIFICATION_KINDS: dict[str, frozenset[str]] = {
@@ -50,7 +52,12 @@ def classify(harness: object, chunk: object) -> str:
 
 def _text(chunk: dict) -> str:
     value = chunk.get("text") or chunk.get("question") or chunk.get("prompt") or ""
-    return value[:MAX_TEXT] if isinstance(value, str) else ""
+    return value if isinstance(value, str) else ""
+
+
+def _digest(chunk: dict) -> str:
+    """sha256 of the whole chunk, so a card is bound to exactly what the agent sent."""
+    return hashlib.sha256(json.dumps(chunk, sort_keys=True, ensure_ascii=False, default=str).encode()).hexdigest()
 
 
 class AgentQueries:
@@ -70,7 +77,7 @@ class AgentQueries:
                      timeout_s: float = DEFAULT_TIMEOUT_S, sleep: Callable[[float], Awaitable] = asyncio.sleep) -> dict:
         """Returns {"route": "approval", "decision": "allow"|"deny", "action_id"} or {"route": "chat"}."""
         if classify(harness, chunk) == CLARIFICATION:
-            note = {"agent": agent, "harness": harness, "text": _text(chunk)}
+            note = {"agent": agent, "harness": harness, "text": _text(chunk)[:MAX_TEXT]}
             self.chat(note)
             return {"route": "chat"}
         return {"route": "approval", **await self.ask(agent, harness, chunk, timeout_s=timeout_s, sleep=sleep)}
@@ -79,15 +86,21 @@ class AgentQueries:
                   sleep: Callable[[float], Awaitable] = asyncio.sleep) -> dict:
         acts, clock = self.gw.actions, self.gw.clock
         who = Principal(f"agent:{agent}", "agent", "agent")
+        text = _text(chunk)
+        if len(text) > MAX_TEXT:  # never show the owner a cut question: the tail could be the dangerous part
+            self.gw.audit.append("agent.query.refused", who.as_dict(), None,
+                                 {"agent": agent[:80], "reason": "question_too_long", "characters": len(text)})
+            return {"decision": "deny", "action_id": None}
         params = {"agent": agent[:80], "harness": (harness if isinstance(harness, str) else "unknown")[:40],
-                  "question": _text(chunk)}
+                  "question": text, "chunk_sha256": _digest(chunk)}
         if isinstance(chunk.get("tool"), str):
             params["tool"] = chunk["tool"][:80]
-        qid = chunk.get("id") if isinstance(chunk.get("id"), str) else uuid.uuid4().hex
+        # A fresh key per ask: an agent that repeats a question id never gets an earlier yes back.
+        key = f"{TYPE}:{agent[:80]}:{uuid.uuid4().hex}"
         try:
             action, _ = await asyncio.to_thread(
-                acts.request_feature, who, TYPE, params, idempotency_key=f"{TYPE}:{agent}:{qid}"[:200],
-                expires_at=clock() + timedelta(seconds=timeout_s), reason="agent question")
+                acts.request_feature, who, TYPE, params, idempotency_key=key,
+                expires_at=clock() + timedelta(seconds=timeout_s), reason="agent question", pending_cap=True)
         except ApiError:
             return {"decision": "deny", "action_id": None}  # a refused request is a no
         while True:

@@ -10,6 +10,7 @@ from conftest import OWNER
 
 from onemind_core.agent_query import (
     CLARIFICATION,
+    MAX_TEXT,
     PERMISSION,
     TYPE,
     classify,
@@ -88,4 +89,39 @@ def test_clarification_goes_to_chat_and_files_no_card(client):
     q = make(client, chat)
     out = run(q.handle("hermes", "codex", {"kind": "question", "text": "which file?"}))
     assert out == {"route": "chat"} and chat == [{"agent": "hermes", "harness": "codex", "text": "which file?"}]
+    assert not [a for a in client.get("/v1/actions", headers=OWNER).json() if a["type"] == TYPE]
+
+
+def _approve_first(client):
+    async def approve(_):
+        cards = [a for a in client.get("/v1/actions", headers=OWNER).json()
+                 if a["type"] == TYPE and a["state"] == "awaiting_approval"]
+        if cards:
+            r = client.post(f"/v1/actions/{cards[0]['id']}/approve", headers=OWNER,
+                            json={"plan_sha256": cards[0].get("plan_sha256")})
+            assert r.status_code == 200, r.text
+    return approve
+
+
+def test_a_repeated_question_id_never_reuses_an_earlier_yes(client, clock):
+    """R2-04: the same id and text again files a new card; the old approval does not answer it."""
+    q = make(client)
+    chunk = {"id": "q1", "kind": "exec_approval", "text": "delete the backups?"}
+    first = run(q.handle("hermes", "codex", chunk, sleep=_approve_first(client)))
+    assert first["decision"] == "allow"
+
+    async def nobody_answers(_):
+        clock.advance(61)
+
+    second = run(q.handle("hermes", "codex", chunk, timeout_s=60, sleep=nobody_answers))
+    assert second["decision"] == "deny" and second["action_id"] not in (None, first["action_id"])
+    card = client.get(f"/v1/actions/{second['action_id']}", headers=OWNER).json()
+    assert len(card["params"]["chunk_sha256"]) == 64
+
+
+def test_an_over_long_question_is_refused_not_cut(client):
+    """R2-04: the owner never approves a truncated question."""
+    q = make(client)
+    out = run(q.handle("hermes", "codex", {"kind": "exec_approval", "text": "ok? " + "x" * MAX_TEXT}))
+    assert out == {"route": "approval", "decision": "deny", "action_id": None}
     assert not [a for a in client.get("/v1/actions", headers=OWNER).json() if a["type"] == TYPE]
