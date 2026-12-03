@@ -279,6 +279,17 @@ class Stick(unittest.TestCase):
         self.assertIn("PRIVATE KEY", b)                              # release certificates must be public
         self.assertIn("sbsigntool", open(os.path.join(INST, "Containerfile")).read())
 
+    def test_starts_the_way_systemd_starts_it(self):
+        # The units run the file itself (shebang `python3 -I`): isolated mode leaves the script's folder off sys.path,
+        # so `import sb_enrol` must still work from a foreign working directory (the first CI boot died there).
+        lib = os.path.join(INST, "rootfs", "usr", "lib", "onemind-installer")
+        self.assertTrue(open(os.path.join(lib, "onemind_installer.py")).readline().startswith("#!/usr/bin/python3 -I"))
+        with tempfile.TemporaryDirectory() as cwd:
+            r = subprocess.run([sys.executable, "-I", os.path.join(lib, "onemind_installer.py"), "--help"],
+                               cwd=cwd, capture_output=True, text=True, timeout=60)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("onemind_installer.py tui", r.stdout)
+
     def test_criteria_section_4_is_preregistered(self):
         crit = open(os.path.join(ROOT, "test", "qemu", "CRITERIA-INSTALLER.md"), "rb").read()
         reg = open(os.path.join(ROOT, "test", "qemu", "PREREGISTRATION.sha256")).read()

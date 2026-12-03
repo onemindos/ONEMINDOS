@@ -39,7 +39,10 @@ import threading
 import time
 import urllib.parse
 
-import sb_enrol
+# systemd starts this file as `python3 -I`, and isolated mode leaves the script's own folder off sys.path, so the
+# sibling module would not be found (the first CI boot of S-F stopped here). The folder is root-owned on the stick.
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import sb_enrol  # noqa: E402
 
 PREFIX = "ONEMIND-INSTALLER:"
 CONFIRM_WORD = "ERASE"
