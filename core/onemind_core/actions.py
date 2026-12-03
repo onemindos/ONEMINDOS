@@ -88,6 +88,7 @@ SELF_RECONCILED_TYPES = frozenset({
     "service.restart",  # #636: restarting the gateway's own unit restarts the gateway mid-action
     "instance.rename",  # P-05: a host action; a gateway restarted meanwhile reads the verdict from the host's journal
     "storage.eject",  # P-10: the host's journal knows whether the drive was powered off
+    "os.update.settings",  # REL-02: the host's journal has the verdict; hostlink reads it after a restart
 })
 
 
