@@ -29,6 +29,7 @@ from onemind_core.app import create_app
 from onemind_core.files.settings import FilesSettings
 from onemind_core.identity import IdentitySettings
 from onemind_core.netpath import LAN_NETS
+from onemind_core.display import DisplaySettings
 from onemind_core.photos import PhotosSettings
 
 # Columns of the matrix, in the order the report shows them.
@@ -126,6 +127,7 @@ class World:
         # PHOTOS likewise (off, every caller would get 404 before the role gate runs).
         sections = {**settings.sections, "files": FilesSettings(root=tmp_path / "files", min_free_bytes=0),
                     "photos": PhotosSettings(enabled=True, dir=tmp_path / "photos"),
+                    "display": DisplaySettings(dir=tmp_path / "display", outputs_file=tmp_path / "display-outputs.json"),
                     "identity": IdentitySettings(rp_id="localhost", origins=("http://localhost",),
                                                  box_code_file=tmp_path / "box-code.json")}
         self.settings = replace(settings, tokens_file=self.tokens_path, sections=sections)

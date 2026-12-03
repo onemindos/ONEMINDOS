@@ -1,0 +1,144 @@
+# SPDX-License-Identifier: Apache-2.0
+"""I17: the screen session (onemind_display.py) and the files that put the screen tools on the image. Stdlib only.
+
+The gateway side (settings, generated swayidle and kanshi files) is core/tests/test_display.py. Here: the exact argument
+lists the session runs, how it follows a settings change, and static checks of the unit, the udev rule and the package
+list. The booted proof (blank and wake, brightness, kanshi on the real panel) is on the Dell; no hardware path ran yet."""
+import importlib.util, os, re, subprocess, tempfile, unittest
+
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+LIB = os.path.join(ROOT, "os", "rootfs", "layers", "onemind", "usr", "lib")
+spec = importlib.util.spec_from_file_location("onemind_display", os.path.join(LIB, "onemind", "onemind_display.py"))
+disp = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(disp)
+
+
+def rd(*p):
+    with open(os.path.join(ROOT, *p), encoding="utf-8") as f:
+        return f.read()
+
+
+class FakeProc:
+    def __init__(self, argv):
+        self.argv, self.alive, self.killed = argv, True, False
+
+    def poll(self):
+        return None if self.alive else 1
+
+    def terminate(self):
+        self.alive = False
+
+    def wait(self, timeout=None):
+        return 0
+
+    def kill(self):
+        self.killed = True
+
+
+class Commands(unittest.TestCase):
+    def conf(self, swayidle, kanshi, brightness):
+        d = tempfile.mkdtemp()
+        for name, text in (("swayidle.conf", swayidle), ("kanshi.conf", kanshi), ("brightness", brightness)):
+            with open(os.path.join(d, name), "w") as f:
+                f.write(text)
+        return d
+
+    def test_argv_for_a_full_setting(self):
+        d = self.conf("# x\ntimeout 900 'wlopm --off \"*\"' resume 'wlopm --on \"*\"'\n", "# x\nprofile onemind-0 {\n}\n", "60\n")
+        running, once = disp.commands(d)
+        self.assertEqual(running, [["/usr/bin/swayidle", "-w", "-C", d + "/swayidle.conf"], ["/usr/bin/kanshi", "-c", d + "/kanshi.conf"]])
+        self.assertEqual(once, [["/usr/bin/brightnessctl", "--quiet", "set", "60%"]])
+
+    def test_comment_only_files_and_a_bad_brightness_run_nothing(self):
+        for level in ("\n", "0\n", "101\n", "x\n", "60; reboot\n"):
+            d = self.conf("# never\n", "# none\n", level)
+            self.assertEqual(disp.commands(d), ([], []), level)
+
+    def test_a_missing_folder_runs_nothing(self):
+        self.assertEqual(disp.commands("/nonexistent/onemind-display"), ([], []))
+
+
+class Following(unittest.TestCase):
+    def run_loop(self, steps):
+        """steps: per round, a (compositor socket or None, settings signature) pair; returns the spawn log."""
+        spawned, ran, published = [], [], []
+        rounds = iter(steps)
+        state = {}
+
+        def find():
+            state["sock"], state["sig"] = next(rounds)
+            return state["sock"]
+
+        orig = (disp.signature, disp.publish, disp.commands)
+        disp.signature = lambda conf: state["sig"]
+        disp.publish = lambda env: published.append(env["WAYLAND_DISPLAY"]) or True
+        disp.commands = lambda conf: ([["swayidle", "-w"]], [["brightnessctl", "set", "50%"]])
+        try:
+            disp.serve("/c", sleep=lambda s: None, spawn=lambda argv, env: spawned.append(FakeProc(argv)) or spawned[-1],
+                       run=lambda argv, env, check, timeout: ran.append(argv), find=find, rounds=len(steps))
+        finally:
+            disp.signature, disp.publish, disp.commands = orig
+        return spawned, ran, published
+
+    def test_starts_once_and_restarts_only_when_the_settings_change(self):
+        sock = ("/run/onemind-kiosk", "wayland-0")
+        spawned, ran, published = self.run_loop([(sock, 1), (sock, 1), (sock, 2)])
+        self.assertEqual(len(spawned), 2)            # started, then restarted for the new settings
+        self.assertEqual(len(ran), 2)                # brightness applied each time
+        self.assertEqual(published, ["wayland-0", "wayland-0"])
+        self.assertFalse(spawned[0].alive)
+
+    def test_waits_for_the_compositor_and_starts_over_when_it_returns(self):
+        sock = ("/run/onemind-kiosk", "wayland-0")
+        spawned, _, _ = self.run_loop([(None, None), (sock, 1), (None, 1), (sock, 1)])
+        self.assertEqual(len(spawned), 2)
+
+    def test_finds_the_socket_and_ignores_lock_files(self):
+        listing = lambda pat: ["/run/onemind-kiosk/wayland-0.lock", "/run/onemind-kiosk/wayland-0"] if "kiosk" in pat else []
+        self.assertEqual(disp.wayland(("/run/user/965", "/run/onemind-kiosk"), listing), ("/run/onemind-kiosk", "wayland-0"))
+        self.assertIsNone(disp.wayland(("/run/user/965",), lambda p: []))
+
+    def test_screenshot_and_monitor_publish_argv(self):
+        calls = []
+        run = lambda argv, **kw: calls.append(argv) or subprocess.CompletedProcess(argv, 0, stdout="[]", stderr="")
+        disp.screenshot("/tmp/s.png", {}, run=run)
+        with tempfile.TemporaryDirectory() as d:
+            self.assertTrue(disp.publish({}, out=d + "/outputs.json", run=run))
+            self.assertEqual(disp._read(d + "/outputs.json"), "[]")
+            bad = lambda argv, **kw: subprocess.CompletedProcess(argv, 1, stdout="not json", stderr="")
+            self.assertFalse(disp.publish({}, out=d + "/outputs.json", run=bad))
+            self.assertEqual(disp._read(d + "/outputs.json"), "[]")      # the old file stays
+        self.assertEqual(calls, [["/usr/bin/grim", "/tmp/s.png"], ["/usr/bin/wlr-randr", "--json"]])
+
+
+class Image(unittest.TestCase):
+    UNIT = "os/rootfs/layers/onemind/usr/lib/systemd/system/"
+
+    def test_the_seven_tools_are_in_the_x86_list(self):
+        words = set(re.sub(r"#.*", "", rd("os/boards/x86_64-efi/packages-debian.txt")).split())
+        self.assertTrue({"kanshi", "wlr-randr", "swayidle", "wlopm", "brightnessctl", "wl-clipboard", "grim"} <= words)
+
+    def test_the_unit_needs_a_screen_and_runs_as_the_kiosk_user_without_a_network(self):
+        u = rd(self.UNIT + "onemind-display.service")
+        for line in ("ConditionPathExists=/data/onemind/kiosk/enabled", "ConditionPathExists=/usr/bin/swayidle",
+                     "User=onemind-kiosk", "SupplementaryGroups=video", "RuntimeDirectory=onemind-display",
+                     "ExecStart=/usr/lib/onemind/onemind-display", "IPAddressDeny=any", "NoNewPrivileges=yes"):
+            self.assertIn(line, u)
+        self.assertTrue(os.path.islink(os.path.join(ROOT, self.UNIT, "multi-user.target.wants", "onemind-display.service")))
+        self.assertTrue(os.access(os.path.join(LIB, "onemind", "onemind-display"), os.X_OK))
+
+    def test_the_gateway_may_write_only_the_display_folder(self):
+        g = rd(self.UNIT + "onemind-gateway.service")
+        self.assertIn("install -d -o onemind -g onemind -m 0755 /data/onemind/display", g)
+        self.assertIn("-/data/onemind/display", g)
+
+    def test_the_backlight_rule_opens_only_the_brightness_file_to_video(self):
+        rules = re.sub(r"(?m)^#.*$", "", rd("os/rootfs/layers/onemind/usr/lib/udev/rules.d/72-onemind-backlight.rules"))
+        self.assertIn("chgrp video /sys/class/backlight/%k/brightness", rules)
+        self.assertIn("chmod g+w /sys/class/backlight/%k/brightness", rules)
+        self.assertNotIn("a+w", rules)
+        self.assertNotIn("666", rules)
+
+
+if __name__ == "__main__":
+    unittest.main()

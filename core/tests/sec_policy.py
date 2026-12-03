@@ -1370,6 +1370,16 @@ POLICY |= {
                                        f"{_KIOSK}: only the owner changes the screen; an agent can never switch it"),
 }
 
+# ---- the box's screen settings (I17: core/onemind_core/routers/display.py) -----------------------------------
+_DISPLAY = "core/onemind_core/routers/display.py"
+POLICY |= {
+    ("GET", "/v1/system/display"): Row(ONLY_OWNER, w.p_static("/v1/system/display"),
+                                       f"{_DISPLAY}: owner only, reading too (it names the monitors); refusals audited"),
+    # The world's display directory is a temporary folder, so saving the default setting changes nothing real.
+    ("PUT", "/v1/system/display"): Row(ONLY_OWNER, lambda _: w.Req("/v1/system/display", json={"blank_after_minutes": 0}),
+                                       f"{_DISPLAY}: only the owner changes the screen; an agent can never change it"),
+}
+
 # ---- hub-wide desktop mode (Spaces preview) ---------------------------------------------------------------
 POLICY |= {
     ("GET", "/v1/instance/mode"): Row(grid(200, 200, 200, 200, 403), w.p_static("/v1/instance/mode"),

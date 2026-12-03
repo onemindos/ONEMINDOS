@@ -40,6 +40,10 @@ export type MeshDeviceAddBody = components["schemas"]["MeshDeviceAddBody"];
 export type MeshDeviceKey = components["schemas"]["MeshDeviceKey"];
 /** The box's own screen as the full-screen dashboard (`/v1/instance/kiosk`, owner only). */
 export type KioskState = components["schemas"]["KioskState"];
+/** The box's own screen settings and the monitors connected now (`GET /v1/system/display`, owner only, I17). */
+export type DisplayView = components["schemas"]["DisplayView"];
+/** The whole screen setting a PUT replaces: blank time, brightness and each remembered monitor's mode and rotation. */
+export type DisplayChange = components["schemas"]["DisplayChange"];
 
 /** One name an owner asked for under their own domain (`<app>.<domain>`); `approved` is a recorded decision only. */
 export interface DomainHost {
@@ -268,6 +272,12 @@ export class OneMind {
       get: () => this.call<KioskState>({ method: "GET", path: "/v1/instance/kiosk" }),
       set: (enabled: boolean) => this.call<KioskState>({ method: "PUT", path: "/v1/instance/kiosk", body: { enabled } }),
     },
+  };
+
+  /** The box's own screen: when it blanks, brightness, each monitor's mode and rotation. Owner only; applied within seconds. */
+  readonly display = {
+    get: () => this.call<DisplayView>({ method: "GET", path: "/v1/system/display" }),
+    set: (change: DisplayChange) => this.call<DisplayView>({ method: "PUT", path: "/v1/system/display", body: change }),
   };
 
   /** Bring your own domain (NET-DOM-01, owner only). A domain is proved with a TXT record. Public host status reports HTTPS configuration on the hub. */
