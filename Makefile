@@ -17,6 +17,7 @@
 #   make realtime BOARD=x86_64-efi-rt                  -> out/realtime-<board>/ (RT1-RT3, CRITERIA-REALTIME.md)
 #   make secureboot-test                                -> out/secureboot-x86_64-efi/ (SB1-SB9, CRITERIA-SECUREBOOT.md)
 #   make ukiflows-test                                  -> out/ukiflows-x86_64-efi/ (U1-U5, CRITERIA-UKIFLOWS.md: boot lock, rollback, recovery, reset on the UKI route)
+#   make rescue-test                                    -> out/rescue-x86_64-efi/ (RS1-RS5, CRITERIA-RESCUE.md)
 #   make bootlock  BOARD=x86_64-efi                     -> out/bootlock-<board>/ (B1-B6, CRITERIA-BOOTLOCK.md)
 #   make rollback  BOARD=x86_64-efi                     -> out/rollback-<board>/ (RB0-RB4, CRITERIA-ROLLBACK.md)
 #   make powercut  BOARD=x86_64-efi                     -> out/powercut-<board>/ (F26-F28 and F33, CRITERIA-FIRSTBOOT.md sections 21, 22 and 25)
@@ -65,7 +66,7 @@ comma       = ,
 DOCKER_RUN  = docker run --rm --platform $(PLATFORM) -v "$(CURDIR)":/src:ro -v "$(CURDIR)/$(OUT)":/out
 KVM         = $(shell [ -w /dev/kvm ] && echo --device /dev/kvm)
 
-.PHONY: help tools rootfs repro-check image fixtures battery firstboot bootlock rollback sysextguard dataenc convert hygiene hygiene-selftest lint test kit clean secureboot-image secureboot-test ukiflows-test
+.PHONY: help tools rootfs repro-check image fixtures battery firstboot bootlock rollback sysextguard dataenc convert hygiene hygiene-selftest lint test kit clean secureboot-image secureboot-test ukiflows-test rescue-test
 
 help:
 	@sed -n 's/^#   make/make/p' Makefile
@@ -317,6 +318,15 @@ ukiflows-test:
 	$(DOCKER_RUN) $(KVM) $(TOOLS) python3 -I /src/test/qemu/ukiflows.py --images /out/secureboot-image \
 	  --work /out/ukiflows-x86_64-efi/work --log /out/ukiflows-x86_64-efi/serial.log \
 	  --results /out/ukiflows-x86_64-efi/results.json $(UKIFLOWS_ARGS); rc=$$?; rm -rf $(OUT)/ukiflows-x86_64-efi/work; exit $$rc
+
+# The rescue system in the recovery partition (Lane S part S-R, test/qemu/CRITERIA-RESCUE.md RS1-RS5): the same
+# Secure Boot test image (its disk step writes the signed rescue UKI), plus a software TPM.
+rescue-test:
+	@test -f $(OUT)/secureboot-image/disk.img || $(MAKE) secureboot-image BOARD=x86_64-efi
+	mkdir -p $(OUT)/rescue-x86_64-efi
+	$(DOCKER_RUN) $(KVM) $(TOOLS) python3 -I /src/test/qemu/rescue.py --disk /out/secureboot-image/disk.img \
+	  --keys /out/secureboot-image --work /out/rescue-x86_64-efi/work --log /out/rescue-x86_64-efi/serial.log \
+	  --results /out/rescue-x86_64-efi/results.json; rc=$$?; rm -rf $(OUT)/rescue-x86_64-efi/work; exit $$rc
 
 convert: tools
 	$(DOCKER_RUN) $(TOOLS) /src/os/assemble/convert.sh /out/image-$(BOARD)

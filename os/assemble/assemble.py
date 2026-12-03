@@ -19,6 +19,7 @@ import argparse, glob, hashlib, os, shutil, struct, subprocess, sys, tempfile, u
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import uki  # noqa: E402  (Secure Boot: signed unified kernel images, S-13)
+import rescue  # noqa: E402  (the rescue system on onemind-recovery, Lane S part S-R)
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 OS_DIR = os.path.dirname(HERE)
@@ -411,6 +412,15 @@ def build_ukis(board, tree, stage, key, cert):
     return files
 
 
+def rescue_partition_files(board, tree, stage, key, cert):
+    """The recovery partition's FAT on the signed-UKI route: {path in the FAT: file} with the signed rescue UKI. A
+    board without onemind-recovery (none today) simply has no rescue system."""
+    if not any(p["label"] == rescue.PART for p in board["layout_data"]["partitions"]):
+        log(f"board {board['name']} has no {rescue.PART} partition: no rescue system")
+        return {}
+    return rescue.build(board, tree, stage, key, cert, source_date_epoch(), find_kernel)
+
+
 def boot_partition_files(efi_files):
     """A fresh disk: the UKIs on onemind-boot-a only. Slot B's root is empty until the first update, so its boot
     partition stays empty too (a firmware entry "B" then fails to load and the firmware moves on); the first
@@ -541,6 +551,9 @@ def cmd_disk(a):
         # (os/rauc/onemind-efi-entries). Until then, and after a firmware reset, the firmware starts the fallback file:
         # the signed slot-A UKI. No grubenv: the slot state lives in firmware variables.
         files = {f"EFI/BOOT/{board['efi_binary']}": efi[f"{uki.UKI_DIR}/{uki.uki_name('A')}"]}
+        # The rescue system (rv7 OS-16): its own signed UKI on onemind-recovery, a FAT labelled RESCUE, which the box
+        # gives a third firmware entry right after the slots (os/rauc/onemind-efi-entries).
+        rescue_files = rescue_partition_files(board, tree, stage, sb_key, sb_cert)
     else:
         files = grub_binaries(board, tree, stage)
         open(os.path.join(stage, "grub.cfg"), "w").write(render_grub_cfg(board))
@@ -582,6 +595,8 @@ def cmd_disk(a):
             fat_image(img, size_mib, "ONEMIND-ESP", esp_volid(lay), files)
         elif fs == "vfat":
             fat_image(img, size_mib, p.get("fs_label", p["label"][-6:].upper()), files=boot_files.get(p["label"]))
+        elif p["label"] == rescue.PART and secure:
+            fat_image(img, size_mib, rescue.FS_LABEL, files=rescue_files)
         elif p["label"] == "onemind-system-a":
             img = a.system
         elif p["label"] == "onemind-data" and (getattr(a, "data_fs", None) or fs) == "luks2":
@@ -595,7 +610,7 @@ def cmd_disk(a):
                 os.remove(img)
             run("mke2fs", "-q", "-t", "ext4", "-L", "onemind-data", "-E", "root_owner=0:0", "-d", datafs, img, f"{size_mib}M")
         else:
-            continue  # bios (written below), system-b (filled by the first update), recovery (empty, B2.3)
+            continue  # bios (written below), system-b (filled by the first update), recovery on GRUB (empty, B2.3)
         if os.path.getsize(img) > nsec * 512:
             sys.exit(f"ERROR: {img} is larger than partition {p['label']}")
         sparse_copy(img, disk, first * 512)
