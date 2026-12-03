@@ -15,6 +15,7 @@ import { PanelCard } from '../spaces/panels';
 import { HomeScreen } from './HomeScreen';
 import { savedLine } from '../sync/useSaved';
 import { useSyncOptional } from '../sync/SyncProvider';
+import { ArrivalCard } from '../places/ArrivalCard';
 
 export function spacePanels(doc: SpacesDocument) {
   return doc.spaces.flatMap(space => Array.from(
@@ -122,6 +123,7 @@ export function SpacesScreen() {
   return <View style={{ flex: 1 }}>
     <View {...(draft ? {} : swipe.panHandlers)} style={{ flex: 1 }}>
       <Screen testID="spaces-screen">
+        <ArrivalCard spaces={doc?.spaces} panelContent={(id) => <View style={{ minHeight: PANEL_ROW }}><PanelCard id={id} size="1x1" /></View>} panelLabel={panelLabel} />
         {!api.spaces && <P muted>Spaces are unavailable on this box.</P>}
         {api.spaces && !doc && !error && <P>Reading your Spaces…</P>}
         {savedAt !== undefined && <>
