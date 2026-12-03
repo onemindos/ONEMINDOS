@@ -8,11 +8,37 @@ import assemble  # noqa: E402
 import uki  # noqa: E402
 
 
+def grub_cmdline_words():
+    """Every word of the CMDLINE that grub.cfg.in builds, in order: it is assigned once from @CONSOLE@ and may then
+    be extended with "$CMDLINE ..." lines (the kernel hardening switches). Any other assignment is a test error."""
+    t = open(os.path.join(ROOT, "os", "assemble", "grub.cfg.in")).read()
+    words, lines = None, re.findall(r'^CMDLINE="(.*)"$', t, re.M)
+    for v in lines:
+        if v.startswith("@CONSOLE@ ") and words is None:
+            words = v[len("@CONSOLE@ "):].split()
+        elif v.startswith("$CMDLINE ") and words is not None:
+            words += v[len("$CMDLINE "):].split()
+        else:
+            raise AssertionError(f"grub.cfg.in: CMDLINE assignment this test does not understand: {v!r}")
+    if not words or len(lines) < 2:
+        raise AssertionError(f"grub.cfg.in: expected the base CMDLINE plus the hardening line, found {lines!r}")
+    return words
+
+
 class Cmdline(unittest.TestCase):
-    def test_tail_equals_grub_cfg_in(self):
-        t = open(os.path.join(ROOT, "os", "assemble", "grub.cfg.in")).read()
-        m = re.search(r'^CMDLINE="@CONSOLE@ (.*)"$', t, re.M)
-        self.assertEqual(m.group(1), uki.CMDLINE_TAIL)
+    def test_tail_equals_the_full_grub_command_line(self):
+        # rv7 OS-09: the UKI once copied only the first CMDLINE line and lost the hardening switches.
+        self.assertEqual(uki.CMDLINE_TAIL.split(), grub_cmdline_words())
+
+    def test_every_hardening_switch_reaches_the_signed_command_line(self):
+        c = uki.cmdline("console=ttyS0", "1234", "A").split()
+        for w in ("apparmor=1", "security=apparmor", "slab_nomerge", "page_alloc.shuffle=1",
+                  "randomize_kstack_offset=on", "debugfs=off"):
+            self.assertIn(w, grub_cmdline_words())
+            self.assertIn(w, c)
+        # Same order as GRUB's: the words sit between the console and root=, as one block.
+        i = c.index(grub_cmdline_words()[0])
+        self.assertEqual(c[i:i + len(grub_cmdline_words())], grub_cmdline_words())
 
     def test_names_root_and_slot_and_is_read_only(self):
         c = uki.cmdline("console=ttyS0", "1234", "B")
@@ -33,6 +59,18 @@ class Commands(unittest.TestCase):
         for want in ("--linux=k", "--initrd=i", "--cmdline=root=x", "--os-release=@osr", "--signtool=sbsign",
                      "--secureboot-private-key=key", "--secureboot-certificate=crt", "--output=out.efi"):
             self.assertIn(want, c)
+
+    def test_every_uki_carries_an_sbat_section(self):
+        # S-E: ukify gets one --sbat=<line> per SBAT line; the first is the SBAT header, the second names OneMind.
+        c = uki.ukify_cmd("k", "i", "root=x", "osr", "out.efi", "key", "crt")
+        sbat = [a[len("--sbat="):] for a in c if a.startswith("--sbat=")]
+        self.assertEqual(len(sbat), 2)
+        self.assertTrue(sbat[0].startswith("sbat,1,SBAT Version,"))
+        gen = sbat[1].split(",")
+        self.assertEqual(gen[0], "onemind-uki")
+        self.assertEqual(int(gen[1]), uki.SBAT_GENERATION)     # generation is a number that only goes up
+        self.assertGreaterEqual(uki.SBAT_GENERATION, 1)
+        self.assertEqual(len(gen), 6)                          # component,gen,vendor,package,version,url
 
     def test_enroll_has_no_microsoft_keys_and_turns_secure_boot_on(self):
         c = uki.enroll_cmd("in.fd", "out.fd", "/k")
@@ -175,6 +213,9 @@ class EfiRoute(unittest.TestCase):
             self.assertEqual(os.readlink(j("etc/systemd/system/multi-user.target.wants/onemind-efi-entries.service")),
                              "/usr/lib/systemd/system/onemind-efi-entries.service")
             self.assertIn("envget()", rd(j("usr/lib/onemind/gate-slot-env")))
+            # S-E: the anti-downgrade check and the marker that turns it on (this route only).
+            self.assertTrue(os.access(j("usr/lib/onemind/onemind-uki-check"), os.X_OK))
+            self.assertTrue(os.path.exists(j("usr/lib/onemind/uki-route")))
 
     def test_the_efi_backends_tool_is_in_the_x86_image(self):
         # RAUC's efi backend runs efibootmgr for every switch (rauc v1.15.2 src/bootloaders/efi.c, EFIBOOTMGR_NAME).
@@ -199,7 +240,9 @@ class EfiBundle(unittest.TestCase):
 
     def test_manifest_carries_the_efi_image(self):
         m = ini(assemble.bundle_manifest(self.board, "2", "verity", efi=True))
-        self.assertEqual(m["update"]["compatible"], self.board["compatible"])
+        # A UKI bundle names the efi route's compatible, never the GRUB route's (Lane S, RouteGuard below).
+        self.assertEqual(m["update"]["compatible"], self.board["efi_compatible"])
+        self.assertNotEqual(m["update"]["compatible"], self.board["compatible"])
         self.assertEqual(m["update"]["version"], "2")
         self.assertEqual(m["image.rootfs"]["filename"], "rootfs.ext4")
         self.assertEqual(m["image.efi"]["filename"], "efi.vfat")
@@ -207,6 +250,7 @@ class EfiBundle(unittest.TestCase):
     def test_plain_manifest_has_no_efi_image(self):
         m = ini(assemble.bundle_manifest(self.board, "2", "verity"))
         self.assertNotIn("image.efi", m)
+        self.assertEqual(m["update"]["compatible"], self.board["compatible"])
 
     def test_efi_bundle_needs_the_tree_and_both_key_halves(self):
         base = dict(board="x86_64-efi", system="x", version="2", cert="c", key="k", out="o.raucb", format="verity")
@@ -466,13 +510,142 @@ class RollbackHarness(unittest.TestCase):
         self.assertIn("bad-boot-init", t)
 
 
-class BoardOption(unittest.TestCase):
-    """SECUREBOOT=1 is a board option that is off by default (make image, dev-image.sh)."""
+SB_OFF_OUT = ("root@onemind:~# for v in SecureBoot SetupMode; do ... printf 'EFIVAR %s=%s\\n' \"$v\" absent; fi; done\n"
+              "EFIVAR SecureBoot=   6   0   0   0   0\n"
+              "EFIVAR SetupMode=   6   0   0   0   1\n"
+              "KERNEL-SB: Secure boot disabled\n")
 
-    def test_makefile_default_is_off_and_passed_to_the_script(self):
+
+class SecureBootOffHarness(unittest.TestCase):
+    """SB8 and SB9 (CRITERIA-SECUREBOOT.md section 6): reading Secure Boot in the guest and the PASS rules. They must
+    fail when Secure Boot reads on, when the state was never read, or when the update or the commit is wrong."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.sb = sb_harness()
+        cls.installed, cls.after = cls.sb.parse_efi(EFI_AFTER_INSTALL), cls.sb.parse_efi(EFI_ON_B)
+        cls.a_ok, cls.b_ok = ("committed-boot", "A", "1"), ("mark-good", "B", "2")
+
+    def test_reads_the_data_byte_after_the_four_attribute_bytes(self):
+        st = self.sb.parse_sb_state(SB_OFF_OUT)
+        self.assertEqual(st, {"SecureBoot": 0, "SetupMode": 1, "kernel": "Secure boot disabled"})
+        st = self.sb.parse_sb_state("EFIVAR SecureBoot=absent\nEFIVAR SetupMode=absent\n")
+        self.assertEqual((st["SecureBoot"], st["SetupMode"], st["kernel"]), ("absent", "absent", None))
+        self.assertEqual(self.sb.parse_sb_state("EFIVAR SecureBoot=   6   0\n")["SecureBoot"], "short")
+
+    def test_the_echoed_command_is_never_read_as_a_result(self):
+        st = self.sb.parse_sb_state("root@onemind:~# " + self.sb.SB_STATE_CMD + "\n")
+        self.assertEqual(st, {"SecureBoot": None, "SetupMode": None, "kernel": None})
+        self.assertFalse(self.sb.sb_reads_off(st))
+
+    def test_off_only_when_the_variable_says_so_and_the_kernel_agrees(self):
+        off = self.sb.parse_sb_state(SB_OFF_OUT)
+        self.assertTrue(self.sb.sb_reads_off(off))
+        self.assertTrue(self.sb.sb_reads_off(dict(off, SecureBoot="absent", kernel=None)))   # firmware without SB
+        self.assertFalse(self.sb.sb_reads_off(dict(off, SecureBoot=1)))
+        self.assertFalse(self.sb.sb_reads_off(dict(off, kernel="Secure boot enabled")))
+        self.assertFalse(self.sb.sb_reads_off(dict(off, SecureBoot="short")))
+        self.assertFalse(self.sb.sb_reads_off(dict(off, SecureBoot=None)))
+
+    def test_sb8_passes_on_an_update_to_b_with_secure_boot_off_throughout(self):
+        off = self.sb.parse_sb_state(SB_OFF_OUT)
+        v = lambda **kw: self.sb.sb8_verdict(**dict(dict(installed=self.installed, gate1=self.a_ok, gate2=self.b_ok,
+                                                         after=self.after, st1=off, st2=off, sb_on_seen=False), **kw))
+        self.assertTrue(v())
+        self.assertFalse(v(sb_on_seen=True))                                     # the EFI stub said Secure Boot is on
+        self.assertFalse(v(st2=dict(off, SecureBoot=1)))                         # on after the reboot
+        self.assertFalse(v(st1=dict(off, kernel="Secure boot enabled")))
+        self.assertFalse(v(gate1=("committed-boot", "A", "0")))                  # not version 1
+        self.assertFalse(v(gate2=("fell-back", "A", "1")))                       # the update did not stick
+        self.assertFalse(v(installed=self.sb.parse_efi(EFI_AFTER_INSTALL.replace("BootNext: 0004\n", ""))))
+        self.assertFalse(v(after=self.sb.parse_efi(EFI_ON_B.replace("BootCurrent: 0004", "BootCurrent: 0003"))))
+
+    def test_sb9_needs_setup_mode_secure_boot_off_and_a_commit(self):
+        off = self.sb.parse_sb_state(SB_OFF_OUT)
+        self.assertTrue(self.sb.sb9_verdict(self.a_ok, off, False))
+        self.assertFalse(self.sb.sb9_verdict(self.a_ok, dict(off, SetupMode=0), False))     # keys enrolled: user mode
+        self.assertFalse(self.sb.sb9_verdict(self.a_ok, dict(off, SetupMode="absent"), False))
+        self.assertFalse(self.sb.sb9_verdict(self.a_ok, dict(off, SecureBoot=1), False))
+        self.assertFalse(self.sb.sb9_verdict(self.a_ok, off, True))
+        self.assertFalse(self.sb.sb9_verdict(("mark-bad", "A", "1"), off, False))
+
+    def test_sb8_uses_firmware_without_secure_boot_and_sb9_the_unenrolled_secure_boot_build(self):
+        bat = self.sb.battery.BOARDS["x86_64-efi"]
+        self.assertEqual((self.sb.SB_OFF_CODE, self.sb.SB_OFF_VARS), (bat["code"], bat["vars"]))
+        self.assertNotIn("secboot", self.sb.SB_OFF_CODE)
+        self.assertIn("secboot", self.sb.CODE)
+        self.assertNotRegex(self.sb.VARS, r"\.ms\.fd$|enrolled")              # no Microsoft or other keys: setup mode
+
+    def test_qemu_command_drops_smm_only_for_the_plain_firmware(self):
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as d, mock.patch.dict(os.environ, {"ONEMIND_FW_VARS": os.devnull}):
+            # (the battery's VM copies its stock variable store at start-up; outside the tools container that is
+            # pointed at an empty file, the way the driver's local-debugging override does it)
+            vm = self.sb.SBVM(d, open(os.devnull, "w"), "disk.img", "vars.fd", code="plain.fd", smm=False)
+            vm.logf.close()
+            cmd = " ".join(vm.qemu_cmd())
+            self.assertIn("-machine q35 ", cmd)
+            self.assertNotIn("smm=on", cmd)
+            self.assertNotIn("property=secure", cmd)
+            self.assertIn("file=plain.fd", cmd)
+            vm = self.sb.SBVM(d, open(os.devnull, "w"), "disk.img", "vars.fd", bundles="b.img")
+            vm.logf.close()
+            cmd = " ".join(vm.qemu_cmd())
+            self.assertIn("q35,smm=on", cmd)
+            self.assertIn("property=secure,value=on", cmd)
+            self.assertIn(f"file={self.sb.CODE}", cmd)
+            self.assertIn("readonly=on,file=b.img", cmd)
+            self.assertIn(" ".join(self.sb.battery.SECRETS_SERIAL), cmd)   # the serial opt-in, as every battery VM (U1's password count)
+            self.assertTrue(self.sb.battery.SECRETS_SERIAL)
+
+    def test_criteria_section_6_is_preregistered_and_names_both_tests(self):
+        import hashlib
+        crit = open(os.path.join(ROOT, "test", "qemu", "CRITERIA-SECUREBOOT.md"), "rb").read()
+        reg = open(os.path.join(ROOT, "test", "qemu", "PREREGISTRATION.sha256")).read()
+        self.assertIn(f"{hashlib.sha256(crit).hexdigest()}  CRITERIA-SECUREBOOT.md", reg)
+        for want in ("## 6. Amendment 2026-12-02", "| SB8 |", "| SB9 |"):
+            self.assertIn(want, crit.decode())
+
+
+BOARDS_DIR = os.path.join(ROOT, "os", "boards")
+# Founder decision D-019 and the Lane S defaults: x86_64-efi boots the signed-UKI route; these stay on GRUB.
+GRUB_BOARDS = ("vm", "cloud", "cloud-proxmox", "x86_64-efi-nvidia", "x86_64-efi-rt")
+
+
+def make_n(*args):
+    """make's own dry run: prints the commands, runs none."""
+    env = {"PATH": os.environ["PATH"], "HOME": os.environ.get("HOME", "/tmp")}
+    out = tempfile.mkdtemp()
+    try:
+        r = subprocess.run(["make", "-n", "-C", ROOT, f"OUT={out}", "TOOLS=t", *args], env=env, capture_output=True,
+                           text=True)
+    finally:
+        shutil.rmtree(out, ignore_errors=True)
+    if r.returncode:
+        raise AssertionError(r.stdout + r.stderr)
+    return r.stdout
+
+
+class BoardOption(unittest.TestCase):
+    """The boot route is a board default (board.yaml `boot:`) that `make image` follows through SECUREBOOT; the
+    command line can still override it (Lane S, D-019)."""
+
+    def test_makefile_default_follows_the_board_and_is_passed_to_the_script(self):
         mk = open(os.path.join(ROOT, "Makefile")).read()
-        self.assertRegex(mk, r"(?m)^SECUREBOOT \?= 0$")
+        self.assertRegex(mk, r"(?m)^SECUREBOOT \?= \$\(if \$\(filter efi,\$\(BOOT_DEFAULT\)\),1,0\)$")
         self.assertIn("-e SECUREBOOT=$(SECUREBOOT)", mk)
+
+    @unittest.skipUnless(shutil.which("make"), "needs make")
+    def test_make_image_builds_the_uki_route_on_x86_only(self):
+        self.assertIn(" -e SECUREBOOT=1 ", make_n("image", "BOARD=x86_64-efi"))
+        for b in GRUB_BOARDS:
+            self.assertIn(" -e SECUREBOOT=0 ", make_n("image", f"BOARD={b}"), b)
+        self.assertIn(" -e SECUREBOOT=0 ", make_n("image", "BOARD=x86_64-efi", "SECUREBOOT=0"))
+
+    def test_board_defaults(self):
+        self.assertEqual(assemble.default_boot(assemble.load_board("x86_64-efi")), "efi")
+        for b in GRUB_BOARDS:
+            self.assertEqual(assemble.default_boot(assemble.load_board(b)), "grub", b)
 
     def test_script_only_adds_signing_when_asked_and_only_on_x86_efi(self):
         t = open(os.path.join(ROOT, "os", "assemble", "dev-image.sh")).read()
@@ -490,6 +663,72 @@ class BoardOption(unittest.TestCase):
             shutil.rmtree(out, ignore_errors=True)
         self.assertEqual(r.returncode, 2, r.stderr)
         self.assertIn("only for BOARD=x86_64-efi", r.stderr)
+
+
+class RouteGuard(unittest.TestCase):
+    """A GRUB-route box is never offered a UKI-route bundle, or the reverse: each route has its own RAUC compatible
+    (RAUC refuses a bundle whose compatible is not the box's), and a bundle's route must match its root's."""
+
+    def setUp(self):
+        self.board = assemble.load_board("x86_64-efi")
+
+    def test_each_route_writes_its_own_compatible_into_system_conf(self):
+        grub = ini(assemble.render_rauc_conf(self.board, "grub"))["system"]["compatible"]
+        efi = ini(assemble.render_rauc_conf(self.board, "efi"))["system"]["compatible"]
+        self.assertEqual(grub, self.board["compatible"])
+        self.assertEqual(efi, self.board["efi_compatible"])
+        self.assertNotEqual(grub, efi)
+
+    def test_box_and_bundle_of_the_same_route_match_and_cross_routes_never_do(self):
+        box = {r: ini(assemble.render_rauc_conf(self.board, r))["system"]["compatible"] for r in ("grub", "efi")}
+        bundle = {r: ini(assemble.bundle_manifest(self.board, "2", "verity", efi=(r == "efi")))["update"]["compatible"]
+                  for r in ("grub", "efi")}
+        self.assertEqual(box, bundle)
+        self.assertNotEqual(box["grub"], bundle["efi"])
+        self.assertNotEqual(box["efi"], bundle["grub"])
+
+    def test_no_two_boards_or_routes_share_a_compatible(self):
+        seen = {}
+        for name in sorted(os.listdir(BOARDS_DIR)):
+            y = os.path.join(BOARDS_DIR, name, "board.yaml")
+            if not os.path.exists(y):
+                continue
+            b = assemble.load_yaml(y)
+            for key in ("compatible", "efi_compatible"):
+                if b.get(key):
+                    self.assertNotIn(b[key], seen, f"{name} {key} = {seen.get(b[key])}")
+                    seen[b[key]] = f"{name} {key}"
+        self.assertIn(self.board["efi_compatible"], seen)
+
+    def test_an_efi_route_without_its_own_compatible_is_refused(self):
+        for bad in ({}, {"efi_compatible": self.board["compatible"]}):
+            b = {k: v for k, v in self.board.items() if k != "efi_compatible"}
+            b.update(bad)
+            with self.assertRaisesRegex(SystemExit, "own RAUC compatible"):
+                assemble.render_rauc_conf(b, "efi")
+            with self.assertRaisesRegex(SystemExit, "own RAUC compatible"):
+                assemble.bundle_manifest(b, "2", "verity", efi=True)
+
+    def test_a_bundle_must_carry_a_root_of_its_own_route(self):
+        base = dict(board="x86_64-efi", system="x", version="2", cert="c", key="k", out="o.raucb", format="verity")
+        with tempfile.TemporaryDirectory() as d:
+            tree_with_conf(d, assemble.render_rauc_conf(self.board, "efi"))
+            with self.assertRaisesRegex(SystemExit, "efi backend"):       # an efi root in a GRUB-route bundle
+                assemble.cmd_bundle(argparse.Namespace(**base, sb_key=None, sb_cert=None, work=d))
+            tree_with_conf(d, assemble.render_rauc_conf(self.board, "grub"))
+            with self.assertRaisesRegex(SystemExit, "grub backend"):      # a GRUB root in a UKI bundle
+                assemble.cmd_bundle(argparse.Namespace(**base, sb_key="k", sb_cert="c", work=d))
+
+    def test_dev_channel_bundles_stay_on_grub(self):
+        base = dict(board="x86_64-efi", system="x", version="2", cert="c", key="k", out="o.raucb", format="verity")
+        with tempfile.TemporaryDirectory() as d, self.assertRaisesRegex(SystemExit, "dev updates"):
+            assemble.cmd_bundle(argparse.Namespace(**base, sb_key="k", sb_cert="c", work=d, dev_channel=True))
+
+    def test_the_release_json_takes_compatible_and_route_from_the_built_tree(self):
+        t = open(os.path.join(ROOT, "os", "update", "build-release.sh")).read()
+        self.assertIn("""COMPAT=$(sed -n 's/^compatible=//p' "$W/tree/etc/rauc/system.conf")""", t)
+        self.assertIn('"boot_route": "$BOOTROUTE"', t)
+        self.assertNotRegex(t, r"\^compatible: .*board\.yaml")
 
 
 if __name__ == "__main__":

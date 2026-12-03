@@ -525,10 +525,15 @@ class Unlock(unittest.TestCase):
         self.assertIn("tpm2-device=auto,headless=true", r.lines()[0])
 
     def test_a_tpm_that_does_not_match_falls_back_to_asking(self):
-        r = FakeRunner(fail="tpm2-device")
-        self.assertEqual(de.unlock("/dev/vda7", True, r), "recovery-key")
-        self.assertIn("luks,tries=3", r.lines()[1])
+        """Since Lane S item G the TPM box asks itself (once) so it can re-seal with the same key; see Reseal."""
+        r = FakeRunner(fail="tpm2-device=auto,headless", answers=[RECOVERY])
+        with tempfile.TemporaryDirectory() as d, mock.patch.multiple(de, RUN=d, RESEAL_FILE=d + "/r.json"), \
+             mock.patch.object(de, "secure_boot", return_value="off"), mock.patch.object(de, "say"):
+            self.assertEqual(de.unlock("/dev/vda7", True, r), "recovery-key")
+        self.assertIn("systemd-ask-password", r.lines()[1])
         self.assertNotIn("headless", r.lines()[1])           # headless would forbid the prompt
+        self.assertEqual(r.calls[2], (["cryptsetup", "open", "--allow-discards", "--key-file", "-", "/dev/vda7", "onemind-data"],
+                                      RECOVERY))
 
     def test_no_tpm_goes_straight_to_the_prompt(self):
         r = FakeRunner()
@@ -540,23 +545,163 @@ class Unlock(unittest.TestCase):
     def test_every_attach_passes_trim_to_the_ssd(self):
         """rv7 OS-12: without "discard" the weekly fstrim and btrfs's async discard stop at dm-crypt. On the attach
         line (not only in the header) so boxes encrypted before the fix get TRIM at their next boot too."""
-        for tpm, fail in ((True, None), (True, "tpm2-device"), (False, None)):
-            r = FakeRunner(fail=fail)
-            de.unlock("/dev/vda7", tpm, r)
-            for line in r.lines():
-                opts = line.split()[-1].split(",")
-                self.assertEqual(opts[0], "luks", line)
-                self.assertIn("discard", opts, line)
+        # Since Lane S item G a refused TPM asks for the recovery key and opens the disk with `cryptsetup open` (then
+        # re-seals): that attach must pass TRIM too. Every attach and open line is checked; there is at least one.
+        for tpm, fail, answers in ((True, None, ()), (True, "tpm2-device", ()), (True, "tpm2-device=auto,headless", [RECOVERY]),
+                                   (False, None, ())):
+            r = FakeRunner(fail=fail, answers=answers)
+            with tempfile.TemporaryDirectory() as d, mock.patch.multiple(de, RUN=d, RESEAL_FILE=d + "/r.json"), \
+                 mock.patch.object(de, "secure_boot", return_value="off"), mock.patch.object(de, "say"):
+                de.unlock("/dev/vda7", tpm, r)
+            attaches = [c for c, _ in r.calls if c[:2] in (["systemd-cryptsetup", "attach"], ["cryptsetup", "open"])
+                        or (len(c) > 1 and c[1] == "attach")]
+            self.assertTrue(attaches, r.lines())
+            if answers:
+                self.assertTrue(any(c[1] == "open" for c in attaches), r.lines())
+            for c in attaches:
+                line = " ".join(c)
+                if c[1] == "open":
+                    self.assertIn("--allow-discards", c, line)
+                else:
+                    opts = c[-1].split(",")
+                    self.assertEqual(opts[0], "luks", line)
+                    self.assertIn("discard", opts, line)
 
     def test_three_wrong_keys_leave_it_locked(self):
         self.assertIsNone(de.unlock("/dev/vda7", False, FakeRunner(fail="tries=3")))
 
 
+class Reseal(unittest.TestCase):
+    """Lane S item G: the TPM refused (PCR 7 changed: BIOS or dbx update, Secure Boot on or off; or the disk moved).
+    States: TPM unlock -> refused -> ask (at most 3) -> key opens the disk -> re-seal with that key -> record."""
+    def setUp(self):
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d)
+        self.dir, self.secure_boot = d, de.secure_boot
+        for p in (mock.patch.multiple(de, RUN=d, RESEAL_FILE=d + "/tpm-reseal.json", STATE=d + "/data-crypt.json"),
+                  mock.patch.object(de, "secure_boot", return_value="on"), mock.patch.object(de, "say")):
+            p.start()
+            self.addCleanup(p.stop)
+
+    class Disk(FakeRunner):
+        """Opens only with RECOVERY; `tpm_takes` says whether the TPM accepts the new seal."""
+        def __init__(self, answers, tpm_takes=True):
+            super().__init__(fail="headless=true", answers=answers)
+            self.tpm_takes = tpm_takes
+
+        def __call__(self, cmd, input=None, check=True):
+            r = super().__call__(cmd, input, check)
+            if cmd[:2] == ["cryptsetup", "open"]:
+                r.returncode = 0 if input == RECOVERY else 2
+            if "--wipe-slot=tpm2" in cmd:
+                r.returncode = 0 if self.tpm_takes and input == RECOVERY else 1
+            return r
+
+    def record(self):
+        p = Path(self.dir, "tpm-reseal.json")
+        return json.loads(p.read_text()) if p.exists() else None
+
+    def test_the_key_is_asked_once_opens_the_disk_and_re_seals_with_the_same_key(self):
+        r = self.Disk([RECOVERY])
+        out = {}
+        self.assertEqual(de.unlock("/dev/vda7", True, r, out=out), "recovery-key")
+        reseal = [c for c in r.calls if c[0][0] == "systemd-cryptenroll"]
+        self.assertEqual(reseal, [(["systemd-cryptenroll", "--unlock-key-file=/dev/stdin", "--tpm2-device=auto",
+                                    "--tpm2-pcrs=7", "--wipe-slot=tpm2", "/dev/vda7"], RECOVERY)])
+        self.assertEqual(sum("systemd-ask-password" in l for l in r.lines()), 1)
+        rec = self.record()
+        self.assertEqual(out["reseal"], rec)
+        self.assertEqual((rec["trigger"], rec["ok"], rec["pcrs"], rec["secure_boot"]), ("boot", True, "7", "on"))
+        self.assertNotIn(RECOVERY, json.dumps(rec) + repr(r.lines()))       # stdin only, never a file or command line
+
+    def test_the_prompt_is_the_one_the_battery_and_a_person_know(self):
+        self.assertRegex(de.RECOVERY_PROMPT, r"(?i)please enter recovery key for disk onemind-data")
+
+    def test_a_wrong_key_asks_again_and_the_right_one_re_seals(self):
+        r = self.Disk(["wrong-wrong-wrong", RECOVERY.replace("-", "").upper()])   # typed without dashes is fine
+        self.assertEqual(de.unlock("/dev/vda7", True, r), "recovery-key")
+        self.assertEqual(sum(l.startswith("cryptsetup open") for l in r.lines()), 2)
+        self.assertTrue(self.record()["ok"])
+
+    def test_three_wrong_keys_or_giving_up_stay_locked_and_change_nothing(self):
+        for answers in (["a", "b", "c"], [None, None, None]):
+            r = self.Disk(answers)
+            out = {}
+            self.assertIsNone(de.unlock("/dev/vda7", True, r, out=out))
+            self.assertFalse(any(c[0][0] == "systemd-cryptenroll" for c in r.calls))
+            self.assertEqual(sum("systemd-ask-password" in l for l in r.lines()), 3)
+            self.assertIsNone(out["reseal"])
+            self.assertIsNone(self.record())
+
+    def test_a_tpm_that_refuses_the_new_seal_still_opens_the_disk_and_says_so(self):
+        out = {}
+        self.assertEqual(de.unlock("/dev/vda7", True, self.Disk([RECOVERY], tpm_takes=False), out=out), "recovery-key")
+        self.assertFalse(out["reseal"]["ok"])
+        self.assertFalse(self.record()["ok"])
+
+    def test_a_working_tpm_never_asks_and_never_re_seals(self):
+        r = FakeRunner()
+        self.assertEqual(de.unlock("/dev/vda7", True, r), "tpm2")
+        self.assertEqual(len(r.calls), 1)
+        self.assertIsNone(self.record())
+
+    def test_secure_boot_state_comes_from_the_firmware_variable(self):
+        sb = self.secure_boot
+        with tempfile.TemporaryDirectory() as d:
+            var = os.path.join(d, "SecureBoot")
+            self.assertEqual(sb(var, os.path.join(d, "missing")), "no-efi")
+            self.assertEqual(sb(var, d), "off")                # firmware without the variable
+            for raw, want in ((b"\x06\x00\x00\x00\x01", "on"), (b"\x06\x00\x00\x00\x00", "off"), (b"\x06", "unknown")):
+                Path(var).write_bytes(raw)
+                self.assertEqual(sb(var, d), want)
+
+    def console(self, runner, key=RECOVERY, tpm=True, root=True):
+        actual_exists = os.path.exists
+        with mock.patch.object(de.os, "geteuid", return_value=0 if root else 1000), \
+             mock.patch.object(de.sys.stdin, "isatty", return_value=True), \
+             mock.patch.object(de.os.path, "exists", side_effect=lambda p: tpm if p == de.TPM_DEV else actual_exists(p)), \
+             mock.patch.object(de.os.path, "realpath", return_value="/dev/dm-0"), \
+             mock.patch.object(de, "read_sysfs", side_effect=lambda p: {"uuid": "CRYPT-LUKS2-x", "name": "onemind-data"}.get(p.split("/")[-1])), \
+             mock.patch.object(de.os, "listdir", return_value=["vda7"]), mock.patch("builtins.print") as printed:
+            rc = de.reseal_command(runner=runner, prompt=lambda _: key)
+        self.assertNotIn(RECOVERY, repr(printed.call_args_list))
+        return rc
+
+    def test_the_console_command_re_seals_after_a_planned_firmware_change(self):
+        de.write_state(state="encrypted", unlock="recovery-key", tpm2=True, sealed=False, secure_boot="off")
+        r = self.Disk([])
+        self.assertEqual(self.console(r), 0)
+        self.assertEqual([c for c, _ in r.calls if c[0] == "systemd-cryptenroll"][0][-1], "/dev/vda7")
+        self.assertEqual(self.record()["trigger"], "owner")
+        st = json.loads(Path(self.dir, "data-crypt.json").read_text())
+        self.assertEqual((st["state"], st["unlock"], st["sealed"], st["secure_boot"]), ("encrypted", "recovery-key", True, "on"))
+
+    def test_the_console_command_refuses_without_root_a_tpm_or_the_right_key(self):
+        self.assertEqual(self.console(self.Disk([]), root=False), 1)
+        self.assertEqual(self.console(self.Disk([]), tpm=False), 1)
+        self.assertIsNone(self.record())
+        self.assertEqual(self.console(self.Disk([]), key="wrong"), 1)
+        self.assertFalse(self.record()["ok"])
+        self.assertFalse(Path(self.dir, "data-crypt.json").exists())   # a failed re-seal claims nothing
+
+    def test_reseal_is_a_documented_subcommand(self):
+        src = rd("os/rootfs/layers/base/usr/lib/onemind/data_encrypt.py")
+        self.assertIn('sys.argv[1:] == ["reseal"]', src)
+        self.assertIn("usage: data-encrypt [recover-kit | reseal]", src)
+
+
 class Main(unittest.TestCase):
     """main() with the disk faked: what it finds decides what it does."""
-    def run_main(self, sig, zero, tpm=False, cmdline="quiet", pw=PASSPHRASE, firmware_tpm=False, event_log=None):
-        """`event_log` is None (no firmware event log) or what tpm_version_major reads ("1", "2")."""
+    def run_main(self, sig, zero, tpm=False, cmdline="quiet", pw=PASSPHRASE, firmware_tpm=False, event_log=None,
+                 unlocked=None, reseal=None):
+        """`event_log` is None (no firmware event log) or what tpm_version_major reads ("1", "2"). `unlocked` is what
+        unlock() answers (default: 'tpm2' on a TPM box, else locked) and `reseal` the record it hands back."""
         r = FakeRunner()
+
+        def unlock(node, has_tpm, runner, out=None):
+            if out is not None and reseal is not None:
+                out["reseal"] = reseal
+            return unlocked or ("tpm2" if tpm else None)
         exists = lambda p: {"/dev/tpmrm0": tpm, "/sys/firmware/acpi/tables/TPM2": firmware_tpm,
                             "/sys/kernel/security/tpm0/binary_bios_measurements": event_log is not None}.get(p, False)
         mock.patch.object(de, "read_sysfs", side_effect=lambda p: event_log
@@ -574,7 +719,8 @@ class Main(unittest.TestCase):
              mock.patch.object(de, "keep_recovery_key") as keep, \
              mock.patch.object(de, "first_boot_encrypt", side_effect=lambda node, has_tpm, runner, passphrase=None:
                                {"recovery_key": RECOVERY, "tpm2": has_tpm, "passphrase": bool(passphrase)}) as fb, \
-             mock.patch.object(de, "unlock", return_value="tpm2" if tpm else None) as ul:
+             mock.patch.object(de, "unlock", side_effect=unlock) as ul, \
+             mock.patch.object(de, "secure_boot", return_value="off"):
             rc = de.main(r)
         return rc, r, ws, keep, fb, ul
 
@@ -697,6 +843,21 @@ class Main(unittest.TestCase):
         rc, r, ws, keep, fb, ul = self.run_main("crypto_LUKS", False, tpm=False)
         self.assertEqual(rc, 0)
         self.assertEqual(ws.call_args.kwargs["state"], "locked")
+
+    def test_every_unlock_records_the_secure_boot_state_and_whether_the_tpm_is_sealed(self):
+        """The gateway turns these facts into the plain sentence on the security screen (rv7 OS-05)."""
+        cases = ((dict(tpm=True), True, None),
+                 (dict(tpm=True, unlocked="recovery-key", reseal={"ok": True, "at": "T"}), True, "T"),
+                 (dict(tpm=True, unlocked="recovery-key", reseal={"ok": False, "at": "T"}), False, None),
+                 (dict(tpm=True, unlocked="recovery-key", reseal=None), False, None))
+        for kw, sealed, at in cases:
+            with self.subTest(**{k: str(v) for k, v in kw.items()}):
+                ws = self.run_main("crypto_LUKS", False, **kw)[2]
+                got = ws.call_args.kwargs
+                self.assertEqual((got["state"], got["sealed"], got["secure_boot"], got.get("resealed_at")),
+                                 ("encrypted", sealed, "off", at))
+        ws = self.run_main("", True, tpm=True)[2]
+        self.assertEqual((ws.call_args.kwargs["sealed"], ws.call_args.kwargs["secure_boot"]), (True, "off"))
 
     def test_safe_main_never_fails_the_boot(self):
         with mock.patch.object(de, "main", side_effect=OSError("disk gone")), mock.patch.object(de, "say"):

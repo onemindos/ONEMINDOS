@@ -5,20 +5,40 @@
 # (rauc@2d17b27 src/install.c L1514 vs L1661), so a marker written in post-install
 # could be missed by a power cut and boot an ungated slot. Ported unchanged in logic
 # from research-output/evidence/lab/rauc-1152/scripts/guest/rauc-pre-install.
+# The handler is the RUNNING system's, so it also guards against a downgrade the data disk cannot survive (#1117).
 set -e
+R=${ONEMIND_ROOT:-}; CONSOLE=${ONEMIND_CONSOLE:-/dev/console}   # unit tests run it under a scratch root
+say() { echo "pre-install: $*" >&2; { echo "pre-install: $*" > "$CONSOLE"; } 2>/dev/null || true; }
 T=""
 for i in $RAUC_TARGET_SLOTS; do eval "b=\${RAUC_SLOT_BOOTNAME_$i:-}"; [ -n "$b" ] && T=$b; done
 [ -n "$T" ] || { echo "pre-install: no target bootname" >&2; exit 1; }
-V=$(sed -n 's/^version=//p' "$RAUC_BUNDLE_MOUNT_POINT/manifest.raucm" | head -n1)
-mkdir -p /data/onemind
-echo "$T ${V:-?}" > /data/onemind/pending.new
-sync /data/onemind/pending.new; mv /data/onemind/pending.new /data/onemind/pending; sync /data/onemind
+M=$RAUC_BUNDLE_MOUNT_POINT/manifest.raucm
+V=$(sed -n 's/^version=//p' "$M" | head -n1)
+
+# #1117: refuse a bundle that cannot read this box's data disk, before anything is written. A version from before
+# #975 has no btrfs or LUKS2 support: booted against such a disk it lands in recovery mode with the data out of reach.
+# The disk's format is the higher of its marker (onemind-data-check writes it) and what is mounted now; the bundle's is
+# its [meta.onemind] data-format (os/assemble/assemble.py), 1 when it has none (a bundle from before #1117).
+num() { case $1 in ''|*[!0-9]*) echo "$2" ;; *) echo "$1" ;; esac; }
+DISK=$(num "$(sed -n 's/^format=//p' "$R/data/onemind/data-format" 2>/dev/null | head -n1)" 0)
+case $(findmnt -n -o FSTYPE /data 2>/dev/null) in btrfs) [ "$DISK" -ge 2 ] || DISK=2 ;; ext4) [ "$DISK" -ge 1 ] || DISK=1 ;; esac
+case $(findmnt -n -o SOURCE /data 2>/dev/null) in /dev/mapper/*) [ "$DISK" -ge 2 ] || DISK=2 ;; esac
+NEEDS=$(num "$(sed -n '/^\[meta\.onemind\]/,/^\[/s/^data-format=//p' "$M" | head -n1)" 1)
+if [ "$DISK" -gt "$NEEDS" ]; then
+  say "REFUSED version ${V:-?}: it reads data disk format $NEEDS, this box's data disk is format $DISK (btrfs or LUKS2)."
+  say "Installing it would leave your apps and files unreachable until a newer version is installed again. Nothing was changed."
+  exit 1
+fi
+
+mkdir -p "$R/data/onemind"
+echo "$T ${V:-?}" > "$R/data/onemind/pending.new"
+sync "$R/data/onemind/pending.new"; mv "$R/data/onemind/pending.new" "$R/data/onemind/pending"; sync "$R/data/onemind"
 # A copy on the ESP, the one writable place that does not depend on the data disk: recovery mode
 # reads it to tell a trial boot from a committed one (os/recovery/README.md §3). /data stays the
 # copy the gate trusts.
-if mountpoint -q /boot/efi; then
-  mkdir -p /boot/efi/onemind
-  echo "$T ${V:-?}" > /boot/efi/onemind/pending.new
-  sync /boot/efi/onemind/pending.new; mv /boot/efi/onemind/pending.new /boot/efi/onemind/pending; sync /boot/efi/onemind
+if mountpoint -q "$R/boot/efi"; then
+  mkdir -p "$R/boot/efi/onemind"
+  echo "$T ${V:-?}" > "$R/boot/efi/onemind/pending.new"
+  sync "$R/boot/efi/onemind/pending.new"; mv "$R/boot/efi/onemind/pending.new" "$R/boot/efi/onemind/pending"; sync "$R/boot/efi/onemind"
 fi
-echo "pre-install: trial marker slot=$T version=${V:-?}" > /dev/console
+{ echo "pre-install: trial marker slot=$T version=${V:-?}" > "$CONSOLE"; } 2>/dev/null || true

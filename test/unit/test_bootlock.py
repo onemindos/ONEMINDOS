@@ -102,6 +102,101 @@ class EnsureBootLock(unittest.TestCase):
         self.assertIsNone(fb.ensure_boot_lock(self.p))
 
 
+class UkiRoute(unittest.TestCase):
+    """Lane S part S-IJ (D-019): on the signed-UKI route no GRUB reads user.cfg, so first boot writes no boot menu
+    password and tells the owner to set a firmware admin password instead (test/qemu/CRITERIA-UKIFLOWS.md U1)."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.p = fb.Paths(self.tmp.name)
+        os.makedirs(self.p.esp_boot)       # the UKI route's ESP has EFI/BOOT too (its fallback file is the slot-A UKI)
+
+    def route(self, backend):
+        os.makedirs(os.path.dirname(self.p.rauc_conf), exist_ok=True)
+        with open(self.p.rauc_conf, "w") as f:
+            f.write(f"[system]\ncompatible=onemind-x86_64-efi\nbootloader={backend}\n")
+
+    def secure_boot(self, value):
+        os.makedirs(self.p.efivars, exist_ok=True)
+        with open(os.path.join(self.p.efivars, f"SecureBoot-{fb.EFI_GLOBAL}"), "wb") as f:
+            f.write(b"\x06\x00\x00\x00" + bytes([value]))
+
+    def test_the_route_is_read_from_raucs_bootloader_line(self):
+        self.assertIsNone(fb.boot_route(self.p))
+        self.route("efi")
+        self.assertEqual(fb.boot_route(self.p), "efi")
+        self.route("grub")
+        self.assertEqual(fb.boot_route(self.p), "grub")
+
+    def test_uki_route_writes_no_password(self):
+        self.route("efi")
+        self.assertIsNone(fb.ensure_boot_lock(self.p))
+        self.assertFalse(os.path.exists(self.p.esp_user_cfg))
+
+    def test_grub_route_still_gets_its_password(self):
+        self.route("grub")
+        pw = fb.ensure_boot_lock(self.p)
+        self.assertRegex(pw, r"^[a-hj-km-np-z2-9]{4}(-[a-hj-km-np-z2-9]{4}){4}$")
+        self.assertTrue(os.path.exists(self.p.esp_user_cfg))
+
+    def test_advice_only_on_the_uki_route(self):
+        self.assertIsNone(fb.firmware_lock_advice(self.p))
+        self.route("grub")
+        self.assertIsNone(fb.firmware_lock_advice(self.p))
+        self.route("efi")
+        line = fb.firmware_lock_advice(self.p)
+        self.assertTrue(line.startswith("ONEMIND-FIRSTBOOT: no boot menu on this box"), line)
+        self.assertIn("firmware admin password", line)
+        self.assertNotIn("BOOT MENU PASSWORD", line)
+
+    def test_secure_boot_state_picks_the_wording(self):
+        self.route("efi")
+        off = fb.firmware_lock_advice(self.p)          # no SecureBoot variable: off
+        self.assertIn("Secure Boot is off", off)
+        self.secure_boot(0)
+        self.assertEqual(fb.firmware_lock_advice(self.p), off)
+        self.secure_boot(1)
+        on = fb.firmware_lock_advice(self.p)
+        self.assertIn("turn Secure Boot off", on)
+        self.assertNotIn("Secure Boot is off", on)
+
+    def test_a_short_secureboot_variable_counts_as_off(self):
+        os.makedirs(self.p.efivars)
+        with open(os.path.join(self.p.efivars, f"SecureBoot-{fb.EFI_GLOBAL}"), "wb") as f:
+            f.write(b"\x06\x00\x00")
+        self.assertFalse(fb.secure_boot_on(self.p))
+
+    def run_finish(self):
+        """finish() with configure and the role's units stubbed: what it prints and leaves in /run."""
+        shown = []
+        stubs = {"configure": lambda p, cfg, source: None, "load_state": lambda p: {"node_id": "0123456789ab"},
+                 "start_units": lambda p, st: None, "console": lambda p, m: shown.append(m), "log": lambda m: None,
+                 # Since rv7 OS-03 (main) the password and owner token go through show_secret (screen terminals, the serial
+                 # port only when opted in), not console: capture both, so "no password shown" still means none anywhere.
+                 "show_secret": lambda p, m, serial=False: shown.append(m)}
+        for name, fn in stubs.items():
+            self.addCleanup(setattr, fb, name, getattr(fb, name))
+            setattr(fb, name, fn)
+        self.assertEqual(fb.finish(self.p, {"role": "hub"}, "nocloud"), 0)
+        return shown
+
+    def test_finish_on_the_uki_route_shows_the_advice_and_no_password(self):
+        self.route("efi")
+        shown = self.run_finish()
+        self.assertEqual(sum(m.startswith("ONEMIND-FIRSTBOOT: no boot menu on this box") for m in shown), 1, shown)
+        self.assertFalse(any("BOOT MENU PASSWORD" in m for m in shown), shown)
+        self.assertFalse(os.path.exists(os.path.join(self.p.run, "boot-menu-password")))
+        self.assertFalse(os.path.exists(self.p.esp_user_cfg))
+
+    def test_finish_on_the_grub_route_is_unchanged(self):
+        self.route("grub")
+        shown = self.run_finish()
+        self.assertEqual(sum("ONEMIND BOOT MENU PASSWORD (user onemind" in m for m in shown), 1, shown)
+        self.assertFalse(any("no boot menu on this box" in m for m in shown), shown)
+        self.assertTrue(os.path.exists(os.path.join(self.p.run, "boot-menu-password")))
+
+
 class Criteria(unittest.TestCase):
     def test_criteria_file_matches_a_preregistered_hash(self):
         q = os.path.join(ROOT, "test", "qemu")

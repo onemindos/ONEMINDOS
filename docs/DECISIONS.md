@@ -374,3 +374,20 @@ This number was drafted for a tile-system decision and removed before merge: it 
 - **Permission questions always go to a person.** When an agent asks "may I do this?", the answer comes from a human on the Approvals screen, never from another model. OneMind's agent-to-agent guard refuses a model-written answer to a permission question. The hub tells permission questions from clarifying ones by the harness's known question shapes; **a question of unknown shape counts as a permission** (fail closed).
 - **An agent keeps only its own machine's powers.** OneMind governs what it hands out (bus access, tools, data, devices) and contains the agents it installs (Market agents run sandboxed). For an agent it did not install, the Agents view says it acts on that machine with its own permissions and recommends the harness's permission mode. OneMind does not claim more control than that.
 - **Not decided here (stay open in `META-HARNESS.md` §2.4):** the spec is a 0.x draft (pin 0.3, expect a migration); do not copy the spec text into this repo; the manual paste-a-key path stays for air-gapped setups.
+
+## D-043 · Lane S starts: the signed-UKI route is the x86 default, rescue and whole-box restore come with it, one release path
+**Date:** 2026-12-02 · **Decided by:** Zeus
+> "recovery parition and one release path recommendations approved", "Recovery partition and whole-box restore with the Secure Boot lane?" and "launch what you need to do the work we need incluing the secure boot ! no more hesitation get it done" (founder, in a Claude session on 2026-12-02), answering the final review's founder items 1 and 2 and the Secure Boot sizing (UKI route with Secure Boot optional).
+- **This builds on D-019; it does not change it.** Lane S (Secure Boot) starts now instead of last. It moves x86 boxes from the GRUB route to the signed-UKI route.
+- **The signed-UKI route is the default for the x86_64-efi board** (`board.yaml` `boot: efi`, Lane S part S-B). The vm, cloud, cloud-proxmox, GPU (`x86_64-efi-nvidia`) and realtime (`x86_64-efi-rt`) boards stay on GRUB. The two routes never cross in an update (different RAUC compatible strings).
+- **Secure Boot is optional on each box** (build default, see "Still open"). The signed UKI boots with Secure Boot off too, so a box can turn it on later without a re-install. Turning it on or off asks for the recovery key once (PCR 7 changes).
+- **The rescue system on the recovery partition and whole-box restore are built with Lane S** (final review rv7 OS-16; the 1 GiB `onemind-recovery` partition is empty today).
+- **One release path** (final review rv8 F2): one pipeline builds and signs releases, and the other becomes the step that promotes a release between channels. The founder asked the team to shape it for the long term; it can be revisited as OneMind grows.
+- **Still open, built to these defaults (Assumed, needs Zeus):**
+  - the db (kernel-signing) key lives in a GitHub Environment that only `main` can use, so nightly updates are signed without a person;
+  - Microsoft's keys stay enrolled next to OneMind's;
+  - PK and KEK stay offline (YubiKey slots or encrypted sticks; [os/update/KEYS.md](../os/update/KEYS.md) recommends sticks first);
+  - Secure Boot is optional per box, as above;
+  - the one key ceremony makes every key, Secure Boot keys included, after Lane S is green.
+  The key plan is written once, in KEYS.md, as "Proposed, needs Zeus". Confirming or changing it there closes these points.
+- **Why:** a box installed on the GRUB route would need a full-disk wipe and restore to get Secure Boot later, and the GRUB route's TPM unlock protects a pulled disk but not a stolen box (rv7 OS-05). The UKI route removes that debt now, without making Secure Boot a blocker for any box.

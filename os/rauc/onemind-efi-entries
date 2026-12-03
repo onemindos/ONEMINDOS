@@ -10,6 +10,10 @@
 # gate (whose commit needs the booted slot's entry), and only adds what is missing. Only a box that had no A entry
 # gets a new BootOrder: A first, then the firmware's own entries. B stays out of BootOrder (not good yet, like
 # B_OK=0 in grubenv) until RAUC installs it and the gate commits it.
+# The rescue system (Lane S part S-R, os/recovery/rescue/README.md): when onemind-recovery holds the FAT labelled RESCUE
+# (written by assemble.py disk on this route), a third entry "Rescue" starts its signed UKI. It goes right after the
+# first slot entry in BootOrder, so the firmware falls through to it when the slot UKIs it tries first do not load,
+# before any other disk. RAUC moves only slot entries, so it stays in BootOrder when an update commits.
 set -eu
 BY=${ONEMIND_EFI_BYPARTLABEL:-/dev/disk/by-partlabel}
 SYS=${ONEMIND_EFI_SYSBLOCK:-/sys/class/block}
@@ -20,15 +24,19 @@ num() {
     r = substr($0, 11); sub(/\t.*$/, "", r); if (r == l) { print substr($0, 5, 4); exit } }'
 }
 order() { efibootmgr | sed -n 's/^BootOrder: //p'; }
+# Disk name and partition number of the partition with this GPT name ("vda 2").
+where() {
+  [ -e "$BY/$1" ] || return 1
+  dev=$(readlink -f "$BY/$1"); name=${dev##*/}
+  [ -r "$SYS/$name/partition" ] || { say "ERROR: $1 ($dev) is not a partition" >&2; exit 1; }
+  echo "$(basename "$(readlink -f "$SYS/$name/..")") $(cat "$SYS/$name/partition")"
+}
 created=""
 for s in A B; do
   [ -n "$(num "$s")" ] && continue
   p=onemind-boot-$(echo "$s" | tr AB ab)
-  [ -e "$BY/$p" ] || { say "ERROR: no partition $p, cannot create the boot entry of slot $s" >&2; exit 1; }
-  dev=$(readlink -f "$BY/$p"); name=${dev##*/}
-  [ -r "$SYS/$name/partition" ] || { say "ERROR: $p ($dev) is not a partition" >&2; exit 1; }
-  part=$(cat "$SYS/$name/partition")
-  disk=$(basename "$(readlink -f "$SYS/$name/..")")
+  w=$(where "$p") || { say "ERROR: no partition $p, cannot create the boot entry of slot $s" >&2; exit 1; }
+  disk=${w% *}; part=${w#* }
   efibootmgr -q --create-only --disk "/dev/$disk" --part "$part" --label "$s" --loader "\\EFI\\Linux\\onemind-$s.efi"
   created="$created $s"
 done
@@ -38,4 +46,16 @@ case "$created" in
   rest=$(order | tr ',' '\n' | grep -vixF -e "$a" -e "${b:-none}" | paste -sd, - || true)
   efibootmgr -q --bootorder "$a${rest:+,$rest}" ;;
 esac
-say "${created:+created$created; }A=$(num A) B=$(num B) BootOrder=$(order)"
+if [ -z "$(num Rescue)" ] && w=$(where onemind-recovery) && [ "$(blkid -o value -s LABEL "$BY/onemind-recovery" 2>/dev/null)" = RESCUE ]; then
+  efibootmgr -q --create-only --disk "/dev/${w% *}" --part "${w#* }" --label Rescue --loader '\EFI\Linux\onemind-rescue.efi'
+  r=$(num Rescue); a=$(num A); b=$(num B)
+  # Right after the first slot entry in BootOrder (A on a new box); last when no slot entry is in it.
+  new=$(order | tr ',' '\n' | awk -v r="$r" -v a="$a" -v b="${b:-none}" '
+    toupper($0) == toupper(r) { next }
+    { print } !done && (toupper($0) == toupper(a) || toupper($0) == toupper(b)) { print r; done = 1 }
+    END { if (!done) print r }' | paste -sd, -)
+  [ -n "$(order)" ] || new=$r
+  efibootmgr -q --bootorder "$new"
+  created="$created Rescue"
+fi
+say "${created:+created$created; }A=$(num A) B=$(num B) Rescue=$(num Rescue) BootOrder=$(order)"

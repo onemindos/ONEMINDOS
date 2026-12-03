@@ -6,9 +6,13 @@
 #   SIGNED=1 US_OVERLAY=<dir>: make update-signed (CRITERIA-UPDATE-SIGNED.md): the tree also carries <dir> (a throwaway
 #   TUF root at /usr/lib/onemind/tuf/security/root.json, test/qemu/usrepo.py keys), and <outdir>/us/ gets good.raucb,
 #   us-wrongca.raucb (V3, wrong CA) and us-old.raucb (V1) for the host to publish; they are not on bundles.img.
+#   SECUREBOOT=1 (the Makefile's default on x86_64-efi, D-019): the signed-UKI route (CRITERIA.md section 5). The tree is
+#   built with --boot efi, the disk and every bundle carry UKIs signed with a throwaway db key made here; only its
+#   public certificate is kept (<outdir>/db.crt). SECUREBOOT=0 (or unset): the GRUB route, as before.
 # Outputs in <outdir>: disk.img (slot A = v1 + test overlay), bundles.img (ext4 "onemind-test"
 # holding bundles/*.raucb), seed.img (vm-do: NoCloud seed), t0.json (T0 checks), dev-ca.cert.pem
-# (public), SHA256SUMS. Throwaway keys live only in this container's /tmp and are deleted.
+# (public), boot-route (the word efi or grub; test/qemu/slotstate.py), SHA256SUMS. Throwaway keys live only in this
+# container's /tmp and are deleted.
 set -euo pipefail
 BOARD=$1; ROOTFS=$2; OUT=$3; UPTO=${4:-T5}
 SRC=$(cd "$(dirname "$0")/../.." && pwd)
@@ -17,7 +21,12 @@ A="python3 -I $SRC/${ASM:-os/assemble/assemble.py}"
 W=${WORK:-/work/fx-$BOARD}; K=$(mktemp -d /tmp/keys.XXXXXX)
 trap 'rm -rf "$K"' EXIT
 log() { echo "[mkfixtures $(date -u +%T)] $*"; }
-rm -rf "$W" "$OUT/us"; mkdir -p "$W/bundles" "$OUT"
+rm -rf "$W" "$OUT/us" "$OUT/db.crt"; mkdir -p "$W/bundles" "$OUT"
+ROUTE=grub; [ "${SECUREBOOT:-0}" = 1 ] && ROUTE=efi
+if [ "$ROUTE" = efi ] && [ "${DEV_SIGNED:-0}" = 1 ]; then
+  echo "mkfixtures: DEV_SIGNED=1 needs GRUB-route fixtures (SECUREBOOT=0): dev updates ship no Secure Boot trust chain" >&2
+  exit 1
+fi
 
 log "throwaway PKI (dev CA + signer, and a wrong CA); never leaves this container"
 for ca in dev wrong; do
@@ -29,8 +38,17 @@ for ca in dev wrong; do
     -days 7 -sha256 -out "$K/$ca-signer.pem" -extfile <(printf 'keyUsage=critical,digitalSignature\n') 2>/dev/null
 done
 cp "$K/dev-ca.pem" "$OUT/dev-ca.cert.pem"
+TREE_SB=(); DISK_SB=(); BUNDLE_SB=()
+if [ "$ROUTE" = efi ]; then
+  log "throwaway db key for the signed UKIs (never leaves this container; only db.crt is kept)"
+  openssl req -x509 -newkey rsa:2048 -nodes -days 7 -sha256 -keyout "$K/db.key" -out "$K/db.crt" \
+    -subj "/O=OneMind DEV (throwaway)/CN=fixtures-db" 2>/dev/null
+  cp "$K/db.crt" "$OUT/db.crt"
+  TREE_SB=(--boot efi); DISK_SB=(--sb-key "$K/db.key" --sb-cert "$K/db.crt")
+  BUNDLE_SB=(--sb-key "$K/db.key" --sb-cert "$K/db.crt" --work "$W")   # each bundle's UKIs come from the tree in $W
+fi
 
-log "tree v1 with the test overlay (HW=${HW:-0})"
+log "tree v1 with the test overlay (HW=${HW:-0}, boot route $ROUTE)"
 OVL=(--overlay "$SRC/test/qemu/overlay")
 [ "${HW:-0}" = 1 ] && OVL+=(--overlay "$SRC/test/qemu/overlay-hw")   # founder kits: autologin on tty1
 [ "${SIGNED:-0}" = 1 ] && OVL+=(--overlay "${US_OVERLAY:?SIGNED=1 needs US_OVERLAY (test/qemu/usrepo.py keys)}")
@@ -39,7 +57,7 @@ if [ "${DEV_SIGNED:-0}" = 1 ]; then
   OVL+=(--dev-channel-root "${US_OVERLAY:?DEV_SIGNED=1 needs US_OVERLAY}/usr/lib/onemind/tuf/dev/root.json")
   BUNDLE_DEV=(--dev-channel)
 fi
-$A tree --board "$BOARD" --rootfs "$ROOTFS" --work "$W" --version 1 --keyring "$K/dev-ca.pem" "${OVL[@]}"
+$A tree --board "$BOARD" --rootfs "$ROOTFS" --work "$W" --version 1 --keyring "$K/dev-ca.pem" "${OVL[@]}" "${TREE_SB[@]}"
 T=$W/tree
 SIZE=$(( ( $(du -s -B1M --apparent-size "$T" | cut -f1) * 13 / 10 + 384 + 63 ) / 64 * 64 ))
 setver() { sed -i "s/^ONEMIND_VERSION=.*/ONEMIND_VERSION=\"$1\"/" "$T/usr/lib/os-release"; }
@@ -47,13 +65,13 @@ k3sargs() { printf 'K3S_EXTRA_ARGS=%s\n' "$1" > "$T/etc/default/k3s"; }
 ext4() { $A ext4 --work "$W" --out "$W/$1.ext4" --size-mib "$SIZE" >/dev/null; }
 bundle() { # $1 ext4 name, $2 version, $3 out name, $4 key prefix, $5 format
   $A bundle "${BUNDLE_DEV[@]}" --board "$BOARD" --system "$W/$1.ext4" --version "$2" --cert "$K/$4-signer.pem" \
-    --key "$K/$4-signer.key" --out "$W/bundles/$3.raucb" --format "${5:-verity}" >/dev/null
+    --key "$K/$4-signer.key" --out "$W/bundles/$3.raucb" --format "${5:-verity}" "${BUNDLE_SB[@]}" >/dev/null
   log "bundle $3 (v$2, $4 key, ${5:-verity})"
 }
 
 log "slot A image v1 and the disk"
 ext4 v1
-$A disk --board "$BOARD" --work "$W" --system "$W/v1.ext4" --out "$OUT/disk.img" ${DATA_FS:+--data-fs "$DATA_FS"}
+$A disk --board "$BOARD" --work "$W" --system "$W/v1.ext4" --out "$OUT/disk.img" ${DATA_FS:+--data-fs "$DATA_FS"} "${DISK_SB[@]}"
 rm -f "$W/v1.ext4"
 
 log "variants"
@@ -95,9 +113,9 @@ fi
 rm -f "$W/v.ext4"
 
 log "T0 checks"
-python3 -I - "$T" "$W/bundles" "$K/dev-ca.pem" "$SRC/os/versions.lock.yaml" "$OUT/t0.json" "$BOARD" <<'PY'
+python3 -I - "$T" "$W/bundles" "$K/dev-ca.pem" "$SRC/os/versions.lock.yaml" "$OUT/t0.json" "$BOARD" "$ROUTE" <<'PY'
 import hashlib, json, os, re, subprocess, sys, yaml
-tree, bdir, ca, lock, out, board = sys.argv[1:]
+tree, bdir, ca, lock, out, board, route = sys.argv[1:]
 lk = yaml.safe_load(open(lock)); checks = {}
 def sh(*c, root=None):
     r = subprocess.run((["chroot", root] if root else []) + list(c), capture_output=True, text=True)
@@ -116,7 +134,8 @@ import os
 for f in sorted(os.listdir(bdir)):
     rc, o = sh("rauc", "info", f"--keyring={ca}", os.path.join(bdir, f))
     fmt = re.search(r"Bundle Format:\s+(\S+)", o)
-    info[f] = {"rc": rc, "format": fmt.group(1) if fmt else None, "verified": "Verified" in o and rc == 0}
+    info[f] = {"rc": rc, "format": fmt.group(1) if fmt else None, "verified": "Verified" in o and rc == 0,
+               "uki": "efi.vfat" in o}
 checks["wrong_key_rejected"] = info.get("wrong-key.raucb", {}).get("rc", 0) != 0
 checks["verity_bundles_verity"] = all(v["format"] == "verity" and v["verified"] for k, v in info.items()
                                       if k not in ("wrong-key.raucb", "plain-good.raucb"))
@@ -131,13 +150,19 @@ checks["no_container_leftovers"] = not left
 if left:
     print("container leftovers in the image:", left)
 checks["no_naive_gate_in_v1"] = "NAIVE" not in open(f"{tree}/usr/lib/onemind/onemind-k3s-check").read()
-res = {"test": "T0", "board": board, "pass": all(checks.values()), "checks": checks, "bundles": info,
+if route == "efi":   # CRITERIA.md section 5: a UKI-route tree, and every verifying verity bundle carries the signed UKIs
+    conf = open(f"{tree}/etc/rauc/system.conf").read()
+    checks["tree_on_efi_backend"] = re.search(r"^bootloader=efi\s*$", conf, re.M) is not None
+    checks["bundles_carry_uki"] = all(v["uki"] for v in info.values() if v["format"] == "verity" and v["verified"])
+res = {"test": "T0", "board": board, "route": route, "pass": all(checks.values()), "checks": checks, "bundles": info,
        "rauc_version": v.strip(), "k3s_sha256": {"binary": binsha, "airgap": imgsha}}
 json.dump(res, open(out, "w"), indent=2); print(json.dumps(res["checks"], indent=1)); print("T0", "PASS" if res["pass"] else "FAIL")
 PY
 
 log "bundles disk (label onemind-test)"
-BSIZE=$(( $(du -s -B1M "$W/bundles" | cut -f1) + 256 ))
+# ext4's own overhead (inode tables, about 1/64 of the size, and the journal) grows with the filesystem: a fixed 256 MiB
+# margin ran out once the bundles passed about 8 GiB (smoke's GRUB-route fixtures). 1/8 extra plus 256 MiB covers it.
+BUSED=$(du -s -B1M "$W/bundles" | cut -f1); BSIZE=$(( BUSED + BUSED / 8 + 256 ))
 mkdir -p "$W/bdisk"; mv "$W/bundles" "$W/bdisk/bundles"
 mke2fs -q -t ext4 -L onemind-test -d "$W/bdisk" "$OUT/bundles.img" "${BSIZE}M"
 
@@ -150,5 +175,6 @@ if grep -q '^cloud: true' "$SRC/os/boards/$BOARD/board.yaml"; then
   mcopy -i "$OUT/seed.img" "$W/meta-data" "$W/user-data" ::/
 fi
 rm -rf "$W"
-( cd "$OUT" && sha256sum disk.img bundles.img dev-ca.cert.pem $(ls seed.img 2>/dev/null) > SHA256SUMS )
+echo "$ROUTE" > "$OUT/boot-route"
+( cd "$OUT" && sha256sum disk.img bundles.img dev-ca.cert.pem $(ls seed.img db.crt 2>/dev/null) > SHA256SUMS )
 log "done: $(ls "$OUT" | tr '\n' ' ')"

@@ -13,9 +13,14 @@ python3-virt-firmware.
 import os, subprocess
 
 STUB = "/usr/lib/systemd/boot/efi/linuxx64.efi.stub"
-# Same words as CMDLINE in grub.cfg.in (test/unit/test_uki.py keeps them equal). In a UKI the command line is
-# signed, so it also names the slot and the root partition instead of leaving them to GRUB.
-CMDLINE_TAIL = "panic=10 rootwait ro loglevel=4 splash plymouth.ignore-serial-consoles"
+# Same words, in the same order, as the full CMDLINE that grub.cfg.in builds (both of its CMDLINE= lines: the base
+# words, then the kernel hardening switches). test/unit/test_uki.py keeps them equal (rv7 OS-09: the UKI once copied
+# only the first line and booted without the hardening switches). In a UKI the command line is signed, so it also
+# names the slot and the root partition instead of leaving them to GRUB.
+CMDLINE_BASE = "panic=10 rootwait ro loglevel=4 splash plymouth.ignore-serial-consoles"
+CMDLINE_HARDENING = ("apparmor=1 security=apparmor slab_nomerge page_alloc.shuffle=1 randomize_kstack_offset=on "
+                     "debugfs=off")
+CMDLINE_TAIL = f"{CMDLINE_BASE} {CMDLINE_HARDENING}"
 UKI_DIR = "EFI/Linux"
 
 
@@ -29,8 +34,15 @@ def cmdline(console, partuuid, slot):
     return f"{console} {CMDLINE_TAIL} root=PARTUUID={partuuid} rauc.slot={slot}"
 
 
+def is_token(key):
+    """A key that stays on a token (YubiKey, HSM), named by its PKCS#11 URI (os/assemble/sbrelease.py, db.uri)."""
+    return bool(key) and str(key).startswith("pkcs11:")
+
+
 def need_files(*paths):
     for p in paths:
+        if is_token(p):
+            continue
         if not p or not os.path.isfile(p):
             raise SystemExit(f"ERROR: Secure Boot signing needs the file {p!r}")
 
@@ -40,10 +52,20 @@ def run(cmd):
     subprocess.run([str(c) for c in cmd], check=True)
 
 
+# SBAT (Secure Boot Advanced Targeting): a generation number the firmware chain can raise to revoke old builds
+# without touching db or dbx. Raise SBAT_GENERATION when a UKI release must never boot again (see
+# os/secureboot/README.md, "Revoking old UKIs"). Lines follow https://github.com/rhboot/shim/blob/main/SBAT.md.
+SBAT_GENERATION = 1
+SBAT_LINES = ("sbat,1,SBAT Version,sbat,1,https://github.com/rhboot/shim/blob/main/SBAT.md",
+              f"onemind-uki,{SBAT_GENERATION},OneMind OS,onemind-uki,1,https://onemindos.com")
+
+
 def ukify_cmd(kernel, initrd, cmd, osrel, out, key, cert, stub=STUB):
-    """The ukify command that builds and signs one UKI (sbsign does the signing)."""
-    return ["ukify", "build", f"--linux={kernel}", f"--initrd={initrd}", f"--cmdline={cmd}",
-            f"--os-release=@{osrel}", f"--stub={stub}", "--signtool=sbsign",
+    """The ukify command that builds and signs one UKI (sbsign does the signing), with an SBAT section. A pkcs11: key
+    is reached through the OpenSSL pkcs11 engine, which ukify passes on to sbsign (--engine)."""
+    engine = ["--signing-engine=pkcs11"] if is_token(key) else []
+    return ["ukify", "build", *[f"--sbat={l}" for l in SBAT_LINES], f"--linux={kernel}", f"--initrd={initrd}", f"--cmdline={cmd}",
+            f"--os-release=@{osrel}", f"--stub={stub}", "--signtool=sbsign", *engine,
             f"--secureboot-private-key={key}", f"--secureboot-certificate={cert}", f"--output={out}"]
 
 
@@ -53,8 +75,23 @@ def build_uki(kernel, initrd, cmd, osrel, out, key, cert, stub=STUB):
     return out
 
 
+def unsigned_ukify_cmd(kernel, initrd, cmd, osrel, out, stub=STUB):
+    """The same UKI as ukify_cmd, left unsigned: the security nightly builds it next to the RAUC keys and signs it with
+    the db key in its own job (sbrelease.py sign-ukis, environment secureboot-signing), since a GitHub job has one
+    environment and the two keys never share one."""
+    return ["ukify", "build", *[f"--sbat={l}" for l in SBAT_LINES], f"--linux={kernel}", f"--initrd={initrd}", f"--cmdline={cmd}",
+            f"--os-release=@{osrel}", f"--stub={stub}", f"--output={out}"]
+
+
+def build_unsigned_uki(kernel, initrd, cmd, osrel, out, stub=STUB):
+    need_files(kernel, initrd, osrel, stub)
+    run(unsigned_ukify_cmd(kernel, initrd, cmd, osrel, out, stub))
+    return out
+
+
 def sbsign_cmd(src, dst, key, cert):
-    return ["sbsign", "--key", key, "--cert", cert, "--output", dst, src]
+    engine = ["--engine", "pkcs11"] if is_token(key) else []
+    return ["sbsign", *engine, "--key", key, "--cert", cert, "--output", dst, src]
 
 
 def sign_efi(src, dst, key, cert):

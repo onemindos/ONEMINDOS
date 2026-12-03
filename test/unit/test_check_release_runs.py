@@ -7,7 +7,7 @@ spec = importlib.util.spec_from_file_location("crr", os.path.join(ROOT, "scripts
 crr = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(crr)
 SHA = "a" * 40
-SB = "Secure Boot and signed UKI (SB1-SB7)"
+SB = "Secure Boot and signed UKI (SB1-SB9)"
 
 
 def run(**o):
@@ -100,7 +100,7 @@ class CheckReleaseRuns(unittest.TestCase):
 class BatterySecureBootBlocks(unittest.TestCase):
     def test_step_has_no_continue_on_error(self):
         text = open(os.path.join(ROOT, ".github", "workflows", "battery.yml"), encoding="utf-8").read()
-        m = re.search(r"- name: Secure Boot and signed UKI \(SB1-SB7\)\n(.*?)(?=\n      - name:)", text, re.S)
+        m = re.search(r"- name: Secure Boot and signed UKI \(SB1-SB9\)\n(.*?)(?=\n      - name:)", text, re.S)
         self.assertIsNotNone(m, "the Secure Boot step moved; update this test")
         self.assertNotIn("continue-on-error", m.group(1))
 

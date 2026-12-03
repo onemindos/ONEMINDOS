@@ -8923,6 +8923,80 @@
         "title": "DiagnosticsBundle",
         "type": "object"
       },
+      "DiskEncryption": {
+        "description": "GET /v1/storage `encryption` (diskcrypt.view, rv7 OS-05).",
+        "properties": {
+          "firmware_change": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What to do before a planned firmware change",
+            "title": "Firmware Change"
+          },
+          "protects": {
+            "enum": [
+              "nothing",
+              "removed-disk",
+              "stolen-box",
+              "typed-key",
+              "unknown"
+            ],
+            "title": "Protects",
+            "type": "string"
+          },
+          "resealed_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When this boot re-sealed the TPM after the recovery key",
+            "title": "Resealed At"
+          },
+          "secure_boot": {
+            "enum": [
+              "on",
+              "off",
+              "no-efi",
+              "unknown"
+            ],
+            "title": "Secure Boot",
+            "type": "string"
+          },
+          "state": {
+            "description": "encrypted, plain, locked, reset-pending, blank or unknown",
+            "title": "State",
+            "type": "string"
+          },
+          "summary": {
+            "description": "One plain sentence for the owner",
+            "title": "Summary",
+            "type": "string"
+          },
+          "tpm_sealed": {
+            "description": "The TPM unlocks the disk by itself at the next start",
+            "title": "Tpm Sealed",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "state",
+          "secure_boot",
+          "tpm_sealed",
+          "protects",
+          "summary"
+        ],
+        "title": "DiskEncryption",
+        "type": "object"
+      },
       "DiskKeyKit": {
         "properties": {
           "fingerprint": {
@@ -26283,6 +26357,17 @@
               }
             ],
             "title": "Encrypted"
+          },
+          "encryption": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DiskEncryption"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What the data disk's encryption protects in this boot's state, from the box itself (absent when the box reported nothing). Present even when the storage service is off."
           },
           "error": {
             "anyOf": [

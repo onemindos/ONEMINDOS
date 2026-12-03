@@ -35,3 +35,28 @@ Written before the matching change to `data_encrypt.py` and `dataenc.py` was boo
 - **E1 FAIL also if** the key or a `RECOVERY KEY` line appears on the serial console in that window.
 - **E3** sends the key the harness read from `/run/onemind/data-recovery-key` in E1.
 - Not covered: that the key is drawn on the screen (`tty0`); the battery captures the serial port only. The unit tests (`test/unit/test_data_encrypt.py`) check which terminals get the key.
+
+## 5. Amendment 2026-12-02 (Lane S, item G): the TPM is re-sealed after the recovery key
+
+Written before the re-seal change to `data_encrypt.py` and `dataenc.py` was booted anywhere. Why: PCR 7 changes after a BIOS update, a dbx update, or Secure Boot turned on or off. Before this change the box then asked for the recovery key at every start, for ever. Now a TPM box asks once, opens the disk with that key, and binds the TPM to the new state. TPM #2 in E3 stands in for "PCR 7 changed": to the disk, a different TPM and a changed PCR 7 look the same (the old seal no longer opens).
+
+- **E3, PASS also needs:** after `data disk unlocked (recovery-key)`, the console of the same boot prints `ONEMIND-DATA-CRYPT: TPM re-sealed`; `/run/onemind/tpm-reseal.json` exists, says `"ok": true` and `"trigger": "boot"`, and does not contain the recovery key; `cryptsetup luksDump` of the raw partition lists exactly one `systemd-tpm2` token and still one `systemd-recovery` token.
+- **E9 (new), re-sealed disk, TPM #2 again.** Power off after E3 and boot the same disk with TPM #2. PASS if, with nobody typing, the console shows `data disk unlocked (tpm2)`, no prompt for `onemind-data` appears, the gate commits, and the marker is kept. FAIL on a prompt, an unlock by any other means, or a changed marker.
+- E4 (no TPM, wrong key) runs after E9 and is unchanged.
+- Not covered here: a real BIOS or dbx update and a real Secure Boot switch on hardware (only the Dell session proves the PCR 7 values); the gateway copying the re-seal into the audit log (core unit tests cover it); the `data-encrypt reseal` console command (unit tests only).
+
+## 6. Amendment 2026-12-03: ES1–ES3, encrypted data with Secure Boot on (Lane S, part S-K)
+
+**Written before ES1–ES3 or any encrypted boot with Secure Boot on had run.** E1–E8 are unchanged. They now run on the fixtures' own route: since Lane S, `make fixtures DATA_FS=luks2` on `x86_64-efi` makes signed-UKI-route fixtures (`CRITERIA.md` §5), booted with Secure Boot off. Why ES1–ES3: §3 lists "a Secure Boot chain" as not covered. With Secure Boot on, PCR 7 measures the Secure Boot state and the enrolled keys, so the TPM binding means something; turning Secure Boot off must make the box ask for the recovery key.
+
+**Starting state.** A fresh copy of the `DATA_FS=luks2` fixtures on the signed-UKI route (blank data partition). Firmware: the Secure Boot OVMF build used by SB1–SB7 (`OVMF_CODE_4M.secboot.fd`, q35 with SMM), with a variable store holding throwaway PK and KEK made inside the run and the fixtures' `db.crt` as the only db entry, Secure Boot on (as SB1; no Microsoft keys; no real key). A software TPM, swtpm #5, with its own state. ES1–ES3 run in this order on the same disk. They run only on signed-UKI-route fixtures (`boot-route` says `efi` and `db.crt` exists); on GRUB-route fixtures the harness says it skipped them, which is not a verdict.
+
+| ID | Test | PASS if | FAIL if |
+|---|---|---|---|
+| ES1 | First boot, Secure Boot on, TPM #5 | The console shows `EFI stub: UEFI Secure Boot is enabled.` and `ONEMIND-DATA-CRYPT: recovery key made`; the gate logs `RESULT committed-boot slot=A version=1`; `/data` is mounted from `/dev/mapper/onemind-data`; the LUKS2 header (`cryptsetup luksDump --dump-json-metadata`) has a `systemd-tpm2` token whose `tpm2-pcrs` list contains 7; the `SecureBoot` firmware variable's data byte reads 1; a key of eight groups of eight modhex letters is in `/run/onemind/data-recovery-key`, and neither it nor a `RECOVERY KEY` line is on the serial console of this boot before the gate's line | Any item missing, Secure Boot not on, no TPM token bound to PCR 7, or the key on the serial console |
+| ES2 | Reboot, Secure Boot on, same TPM | Same variable store and swtpm #5. Nobody types: the Secure Boot line, `data disk unlocked (tpm2)`, no passphrase prompt, the gate commits slot A, and the ES1 marker is kept | A prompt, an unlock by any other means, no Secure Boot line, or the marker changed |
+| ES3 | Secure Boot turned off, same TPM | Same disk and swtpm #5; firmware: the T-battery's OVMF build without Secure Boot and a fresh copy of its stock variable store (what an owner gets by turning Secure Boot off and clearing keys). A passphrase prompt appears; the ES1 recovery key unlocks it (`data disk unlocked (recovery-key)`); the gate logs `RESULT committed-boot slot=A version=1` (with no boot entries yet, the firmware starts the ESP's fallback file, the slot-A UKI); the marker is kept; the `SecureBoot` variable is absent or 0 | The TPM unlocks the disk (its binding ignores the Secure Boot state), no prompt, the key refused, or the marker changed |
+
+- "Marker" is `/data/onemind/e-marker` (32 random bytes) written in ES1, as in §1.
+- Timeouts (wall clock): the Secure Boot line 600 s; the key line and each unlock line 900 s; each gate line as in E1.
+- **Not covered (listed, not hidden):** re-sealing the TPM after Secure Boot is turned on later on an installed box (Lane S part S-G), the signed PCR 11 policy (part S-H), Microsoft's keys enrolled next to OneMind's (a Microsoft-signed live stick would then boot; PCR 7 then records which certificate verified it, UNVERIFIED here), and a real TPM.

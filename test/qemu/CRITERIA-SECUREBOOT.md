@@ -53,3 +53,32 @@
 - Timeouts (wall clock): each gate line 1500 s from the boot that prints it (3000 s for the `mark-bad` line, which waits out the gate's k3s checks); the install 2400 s; each Secure Boot line 600 s (900 s after a reset).
 - SB6 and SB7 without the bundles disk are **BLOCKED**, never PASS.
 - **Still not covered (listed, not hidden):** anti-downgrade of an older signed UKI, owner-held keys ("sovereign mode"), dm-verity on the booted root, TPM measurement and the PCR 7 re-seal on the switch-over (policy written in `os/secureboot/README.md`; the data-encryption lane tests the unlock), the real signing ceremony.
+
+## 6. Amendment 2026-12-02: SB8 and SB9, the signed-UKI route with Secure Boot off (Lane S, part S-B)
+
+**Written before SB8 or SB9 was booted.** SB1-SB7 and their PASS/FAIL text are unchanged. Why these tests: from Lane S on, the signed-UKI route is the default for the x86_64-efi board (founder decision D-019), and Secure Boot itself stays optional per box. A box must boot and update on this route with Secure Boot off, so the owner can turn it on later without a re-install. Both tests use the SB5 disk and bundles disk (same image, same throwaway keys, same `good.raucb`). Neither test enrols any key.
+
+| ID | Test | PASS if | FAIL if |
+|---|---|---|---|
+| SB8 | Boots and updates with Secure Boot off | Firmware: the T-battery's OVMF build **without** Secure Boot support (`OVMF_CODE_4M.fd`, no SMM) and a fresh copy of its stock variable store. Fresh disk copy, the bundles disk attached. The gate logs `RESULT committed-boot slot=A version=1`. In the guest, Secure Boot reads off: the firmware variable `SecureBoot` is absent or its data byte is 0, and the kernel log has no `Secure boot enabled` line. `rauc install good.raucb` exits 0 and `efibootmgr` shows `BootNext` = the entry labelled `B`. After `systemctl reboot`: the gate logs `RESULT mark-good slot=B version=2`, `efibootmgr` shows `BootCurrent` = the `B` entry, that entry's loader is `onemind-B.efi`, and it is first in `BootOrder`; Secure Boot still reads off. The console never shows `EFI stub: UEFI Secure Boot is enabled` in either boot | A does not commit first, Secure Boot reads on in either boot (the variable's data byte is not 0, a `Secure boot enabled` kernel line, or the EFI stub line), the install fails, `BootNext` is not `B`, any other gate line (`fell-back`, `mark-bad`, `unhealthy`), or `BootCurrent`/`BootOrder`/the loader not `B` |
+| SB9 | Boots in setup mode (no keys enrolled) | Firmware: the Secure Boot OVMF build used by SB1-SB7, with its stock variable store **without** PK, KEK or db (setup mode, the state a Dell is in after "delete all keys" and a Proxmox VM with `pre-enrolled-keys=0`). Fresh disk copy. The gate logs `RESULT committed-boot slot=A version=1`. In the guest the firmware variable `SetupMode` reads 1, `SecureBoot` is absent or 0, and the kernel log has no `Secure boot enabled` line. The console never shows `EFI stub: UEFI Secure Boot is enabled` | No commit of slot A, `SetupMode` not 1, Secure Boot reads on, or a firmware refusal |
+
+- How Secure Boot is read in the guest: the data byte of `/sys/firmware/efi/efivars/SecureBoot-8be4df61-93ca-11d2-aa0d-00e098032b8c` (and `SetupMode-` with the same GUID); the first 4 bytes of an efivarfs file are attributes, the 5th is the value. The kernel log is read with `journalctl -k -b 0` (and `dmesg` as a fallback).
+- Timeouts (wall clock): each gate line 1500 s from the boot that prints it; the install 2400 s.
+- SB8 without the bundles disk is **BLOCKED**, never PASS. SB9 does not need it.
+- **Still not covered (listed, not hidden):** turning Secure Boot on later on an installed box (enrolment, part S-F) and the TPM re-seal that follows (part S-G), the T-battery, first boot, the boot lock and recovery on this route (parts S-K and S-IJ), anti-downgrade, dm-verity, the real signing ceremony.
+
+## 7. Amendment 2026-12-02: SBAT and the light anti-downgrade check (Lane S, part S-E)
+
+**Written in the same PR as the code, before any boot test of it exists.** SB1-SB9 and their text are unchanged. These criteria are checked by unit tests now (`test/unit/test_uki.py`, `test/unit/test_uki_check.py`); the boot-level proof is listed as SB10 and is not built yet.
+
+| ID | Check | PASS if | FAIL if |
+|---|---|---|---|
+| SE1 | Every UKI carries SBAT | The `ukify build` command has the SBAT header line `sbat,1,SBAT Version,...` and one `onemind-uki,<generation>,...` line, each as its own `--sbat=` argument | A UKI is built without `--sbat` |
+| SE2 | Wrong kernel is refused | The gate's check refuses to commit when the booted kernel release has no `/usr/lib/modules/<release>` in the mounted root | It commits |
+| SE3 | Older version is refused | It refuses to commit a version older than the floor in `/data/onemind/uki-floor`, unless `/data/onemind/rollback-requested` exists | It commits, or it refuses a same or newer version |
+| SE4 | Rollback is allowed once | After one commit with the marker, the marker is gone and the floor is the rolled-back version; the next older version is refused again | The marker stays, or the floor stays high |
+| SE5 | It never bricks | A version it cannot read (`unknown`, empty) is let through; the GRUB route (no `/usr/lib/onemind/uki-route`) is never checked | A box is refused for an unreadable version, or a GRUB box runs the check |
+| SB10 | Boot proof (NOT BUILT) | On a booted UKI-route image, a slot-B bundle with an older version is refused by the gate and the box returns to A; this needs a CI image run | n/a |
+
+- **Still not covered:** the SBAT section read back from a built UKI (no ukify here), SB10, firmware-level revocation (dbx, work item O).

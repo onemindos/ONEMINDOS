@@ -75,6 +75,20 @@ Yubico PIV CA file SHA-256 (recorded online, compared offline): ________________
 - [ ] Y16. YubiKeys stored in three different places: ____________ · ____________ · ____________. Succession note (D-010) sealed, location: ____________
 - [ ] Y17. Needs the release stick from Y15. First signed update installed on the Dell, then rolled back ([#1178](https://github.com/onemindos/ONEMINDOS/pull/1178))
 
+## Secure Boot keys (Lane S): full steps in [CEREMONY.md](CEREMONY.md#secure-boot-keys-lane-s-rehearsal)
+**Rehearsal form until Zeus confirms the key plan ([KEYS.md](KEYS.md#secure-boot-keys-proposed-needs-zeus), Proposed, needs Zeus).** Runs after Y13, on the same offline machine and transfer drive. You type every passphrase.
+
+Date: ____________  Code commit: ______________________________  PK/KEK medium: A (YubiKeys, not wired yet) / B (encrypted sticks)
+- [ ] SB0. Online, before the day: `efitools`, `sbsigntool`, `openssl`, `uuid-runtime` installed (names UNVERIFIED). Rehearsal with throwaway keys passed: 17 files, three different fingerprints, folder deleted
+- [ ] SB1. Network off; `umask 077`; owner GUID made (`uuidgen`). GUID: ________________________________________
+- [ ] SB2. PK, KEK and db made with a passphrase each (no `-nodes`), RSA 2048. PK and KEK straight onto the two encrypted key sticks (option B)
+- [ ] SB3. `.cer`, `.esl` for each; `PK.auth`, `KEK.auth`, `db.auth`, `KEK-append.auth`, `db-append.auth` signed
+- [ ] SB4. Fingerprints (SHA-256) read aloud and written: PK ____________ KEK ____________ db ____________
+- [ ] SB5. Transfer drive gets only: the three `.crt`, the three `.cer`, the `.esl` and `.auth` files, `owner-guid.txt`, and `db.key`. **Never** `PK.key` or `KEK.key`
+- [ ] SB6. One encrypted backup of `db.key` on the key sticks; offline copies of `db.key` then `shred -u`
+- [ ] SB7. Online: environment `secureboot-signing`, `main` only (both `gh api` checks pass); `ONEMIND_SB_DB_KEY` and `ONEMIND_SB_DB_CERT` set and listed; `db.key` shredded on the online computer and the drive; drive wiped
+- [ ] SB8. Public files committed in a PR (path set by part S-CD); key sticks stored in two of your three places
+
 ## Rotate the root onto hardware keys (REL-02, #272): full steps in [CEREMONY.md](CEREMONY.md)
 **Not for the D-031 ceremony. Only for rotating an existing file-key root onto hardware later; a D-031 root is already on YubiKeys.** (Plain key generation here: no PIN/touch policy, no attestation.)
 

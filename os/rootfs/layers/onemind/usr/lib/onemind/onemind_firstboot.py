@@ -158,6 +158,8 @@ class Paths:
         self.esp_conf = j("boot", "efi", "onemind.conf")
         self.esp_boot = j("boot", "efi", "EFI", "BOOT")                  # grub.cfg, grubenv and user.cfg live here
         self.esp_user_cfg = j("boot", "efi", "EFI", "BOOT", "user.cfg")  # the boot menu lock (os/assemble/grub.cfg.in)
+        self.rauc_conf = j("etc", "rauc", "system.conf")                 # bootloader=grub or efi: the boot route
+        self.efivars = j("sys", "firmware", "efi", "efivars")            # SecureBoot-<EFI_GLOBAL>: Secure Boot on or off
         self.cloud_userdata = j("var", "lib", "cloud", "instance", "user-data.txt")
         self.seed_mnt = j("run", "onemind", "seed")
         self.run = j("run", "onemind")
@@ -185,6 +187,10 @@ class Paths:
         self.storage = j("data", "storage")
         self.k3s_data = j("data", "k3s")                # k3s --data-dir (a leaf removes it, retire_k3s)
         self.k3s_run = j("run", "k3s")                  # tmpfs: exists only if k3s started on this boot
+        # k3s's node password (a bind of /data/state/etc-rancher-node); written when k3s first starts.
+        self.node_password = j("etc", "rancher", "node", "password")
+        self.backup_secrets = j("data", "onemind", "backup", "secrets")  # the agent's device key (onemindd backup-init)
+        self.gateway_custodian = j("data", "onemind", "gateway", "custodian")  # the gateway's secret-store key
 
 
 # ------------------------------------------------------------------ settings
@@ -435,11 +441,57 @@ def grub_pbkdf2(password: str, salt: bytes | None = None, rounds: int = GRUB_PBK
     return f"grub.pbkdf2.sha512.{rounds}.{salt.hex().upper()}.{h.hex().upper()}"
 
 
+def boot_route(p: Paths) -> str | None:
+    """The RAUC backend this image was built for (`bootloader=` in /etc/rauc/system.conf): "grub" on the GRUB route,
+    "efi" on the signed-UKI route (D-019, os/assemble/assemble.py tree --boot efi), None when it cannot be read."""
+    try:
+        with open(p.rauc_conf) as f:
+            for line in f:
+                if line.startswith("bootloader="):
+                    return line.split("=", 1)[1].strip()
+    except OSError:
+        pass
+    return None
+
+
+EFI_GLOBAL = "8be4df61-93ca-11d2-aa0d-00e098032b8c"   # EFI_GLOBAL_VARIABLE: the SecureBoot variable's GUID
+
+
+def secure_boot_on(p: Paths) -> bool:
+    """True only when the firmware says Secure Boot is enforced: the SecureBoot variable's value byte is 1 (an efivarfs
+    file starts with 4 attribute bytes; the 5th is the value). Absent, 0 or unreadable all count as off."""
+    try:
+        with open(os.path.join(p.efivars, f"SecureBoot-{EFI_GLOBAL}"), "rb") as f:
+            data = f.read(5)
+    except OSError:
+        return False
+    return len(data) == 5 and data[4] == 1
+
+
+# On the signed-UKI route there is no boot menu to lock: the firmware starts the slot's signed UKI directly (its
+# command line is inside the signed file). What still lets someone at the keyboard change how the box starts is the
+# firmware's own setup screen (boot entries, Secure Boot on or off), and only a firmware admin password locks that.
+# OneMind cannot set it for the owner, so first boot says so once instead of showing a GRUB password that does nothing.
+FIRMWARE_LOCK = ("ONEMIND-FIRSTBOOT: no boot menu on this box: it starts a signed kernel directly, with no GRUB "
+                 "password. Set a firmware admin password in the BIOS/UEFI setup")
+FIRMWARE_LOCK_SB_ON = " so nobody at the keyboard can turn Secure Boot off or change how the box starts."
+FIRMWARE_LOCK_SB_OFF = (". Secure Boot is off, so until you set that password anyone at the keyboard can change how "
+                        "the box starts; turn Secure Boot on when you are ready (os/secureboot/README.md).")
+
+
+def firmware_lock_advice(p: Paths) -> str | None:
+    """The line first boot shows on the signed-UKI route, or None on every other route (GRUB has its own lock)."""
+    if boot_route(p) != "efi":
+        return None
+    return FIRMWARE_LOCK + (FIRMWARE_LOCK_SB_ON if secure_boot_on(p) else FIRMWARE_LOCK_SB_OFF)
+
+
 def ensure_boot_lock(p: Paths) -> str | None:
     """Give this box its boot menu password the first time. Returns the password to show, or None when it
-    already has one or the box has no GRUB ESP (a board that boots another way). Never raises: a full or
+    already has one, the box has no GRUB ESP (a board that boots another way), or it is on the signed-UKI route
+    (no GRUB reads user.cfg there; firmware_lock_advice says what locks that box). Never raises: a full or
     read-only ESP must not stop first boot (the menu then stays locked with no password: nobody can edit it)."""
-    if not os.path.isdir(p.esp_boot) or os.path.exists(p.esp_user_cfg):
+    if boot_route(p) == "efi" or not os.path.isdir(p.esp_boot) or os.path.exists(p.esp_user_cfg):
         return None
     pw = boot_password()
     try:
@@ -697,10 +749,25 @@ def backup_system_paths(p: Paths, has_storage: bool | None = None) -> list[str]:
     Add the path only after it exists because restic fails the unit on a missing source."""
     if has_storage is None:
         has_storage = os.path.isdir(p.storage)
-    paths = [p.etc, p.tls, p.nats_keys, p.backup_export, p.files]
+    paths = [p.etc, p.tls, p.nats_keys] + backup_identity_paths(p) + [p.backup_export, p.files]
     if os.path.isdir(p.pim_dav):
         paths.append(p.pim_dav)
     return paths + ([p.storage] if has_storage else [])
+
+
+def backup_identity_paths(p: Paths) -> list[str]:
+    """The files a whole-box restore needs back (Lane S, S-X; final review 2, C-03), in the order the image recovery
+    profile reads them (internal/backup/recoveryprofile.go): agent.json, the agent's device key, the gateway's
+    secret-store key and the backup job key. agent.json is written by ensure_backup in the same step; the others
+    are made by onemindd, the gateway and ensure_backup, so each joins once it exists (upgrade_agent_conf)."""
+    return [p.backup_conf] + [d for d in (p.backup_secrets, p.gateway_custodian, p.custodian) if os.path.isdir(d)]
+
+
+def backup_k3s_paths(p: Paths) -> list[str]:
+    """The k3s unit's files. The node password joins once k3s has written it: a whole-box restore needs it, or the
+    restored datastore refuses the new node (recoveryindex.go checks every k3s snapshot carries it)."""
+    paths = ["/data/k3s/server/token", "/data/k3s/server/tls", "/data/k3s/server/cred"]
+    return paths + (["/etc/rancher/node/password"] if os.path.isfile(p.node_password) else [])
 
 
 def backup_system_excludes(p: Paths, has_storage: bool | None = None) -> list[str]:
@@ -745,9 +812,10 @@ def backup_agent_conf(p: Paths, node_id: str) -> dict:
     s = p.backup
     return {
         "box_id": node_id, "node_id": node_id, "generation": 0,
-        # Exact whole-box recovery (PR 1407) activates on Debian developer hubs only; the image keeps it off
-        # until appliance recovery lands. The key stays so both installs write the same set.
-        "exact_recovery": False,
+        # Every complete run writes a recovery index, so a whole-box restore has a point to start from (C-03).
+        # The "image" profile fixes where that restore finds the live files (internal/backup/recoveryprofile.go).
+        # Activating it on the image waits for steps 4-6 of Lane S; staging and verifying works now.
+        "exact_recovery": True, "recovery_profile": "image",
         "state_dir": s, "scratch_dir": f"{s}/scratch", "device_key_file": f"{s}/secrets/device.key",
         "restic": {"binary": "/usr/lib/onemind/restic", "cache_dir": f"{s}/cache"},
         "sqlite3_binary": "/usr/bin/sqlite3",
@@ -763,8 +831,7 @@ def backup_agent_conf(p: Paths, node_id: str) -> dict:
                        **({"excludes": ex} if (ex := backup_system_excludes(p)) else {}),
                        "sqlite": [{"path": f"{p.gateway}/onemind.db", "name": "gateway.db"}],
                        "audit_log": f"{p.gateway}/audit.jsonl"},
-            "k3s": {"paths": ["/data/k3s/server/token", "/data/k3s/server/tls",
-                              "/data/k3s/server/cred"],
+            "k3s": {"paths": backup_k3s_paths(p),
                     "state_db": "/data/k3s/server/db/state.db", "version": K3S_BACKUP_VERSION},
         },
     }
@@ -779,8 +846,9 @@ def _append_missing(path: str, key: str, text: str) -> None:
 
 
 def upgrade_agent_conf(p: Paths) -> None:
-    """A box set up before #616 (or before its /data/storage existed, #1148) keeps its agent.json; add the system paths
-    and excludes it lacks. An OS update can also bump k3s: the k3s unit's version tag must follow the image's k3s
+    """A box set up before #616 (or before its /data/storage existed, #1148) keeps its agent.json; add the system and
+    k3s paths and excludes it lacks. A box set up before S-X (C-03) also gets the recovery index turned on with the
+    image profile. An OS update can also bump k3s: the k3s unit's version tag must follow the image's k3s
     (K3S_BACKUP_VERSION), or every later snapshot keeps the first-boot tag and ExactRecoveryPoint pairs a datastore
     with the wrong version (final review 2, C-08). Change nothing else."""
     conf = json.loads(_read(p.backup_conf) or "{}")
@@ -788,6 +856,10 @@ def upgrade_agent_conf(p: Paths) -> None:
     if not isinstance(units, dict):
         return
     changed = False
+    # Only an agent.json this image wrote (its state on /data) gets the image profile.
+    if conf.get("state_dir") == p.backup and (conf.get("exact_recovery") is not True or conf.get("recovery_profile") != "image"):
+        conf["exact_recovery"], conf["recovery_profile"] = True, "image"
+        changed = True
     system = units.get("system")
     if isinstance(system, dict):
         paths = list(system.get("paths") or [])
@@ -798,11 +870,17 @@ def upgrade_agent_conf(p: Paths) -> None:
             system["paths"] = paths + missing
         if missing_ex:
             system["excludes"] = excludes + missing_ex
-        changed = bool(missing or missing_ex)
+        changed = changed or bool(missing or missing_ex)
     k3s = units.get("k3s")
-    if isinstance(k3s, dict) and k3s.get("version") != K3S_BACKUP_VERSION:
-        k3s["version"] = K3S_BACKUP_VERSION
-        changed = True
+    if isinstance(k3s, dict):
+        k3s_paths = list(k3s.get("paths") or [])
+        missing_k3s = [x for x in backup_k3s_paths(p) if x not in k3s_paths]
+        if missing_k3s:
+            k3s["paths"] = k3s_paths + missing_k3s
+            changed = True
+        if k3s.get("version") != K3S_BACKUP_VERSION:
+            k3s["version"] = K3S_BACKUP_VERSION
+            changed = True
     if changed:
         write(p.backup_conf, json.dumps(conf, indent=2) + "\n")
 
@@ -1603,6 +1681,9 @@ def finish(p: Paths, cfg: dict, source: str) -> int:
                     serial)
         console(p, f"ONEMIND-FIRSTBOOT: the boot menu password is shown once on {where}; "
                    "until the next reboot it is also in /run/onemind/boot-menu-password")
+    advice = firmware_lock_advice(p)    # signed-UKI route: no boot menu password; the firmware's own lock instead
+    if advice:
+        log(advice); console(p, advice)
     if owner:
         run_dir(p)
         write(os.path.join(p.run, "owner-token"), owner + "\n")  # tmpfs: for the wizard, gone at reboot

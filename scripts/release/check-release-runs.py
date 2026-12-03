@@ -11,7 +11,7 @@ different: a skipped battery, or a Secure Boot step that never ran, must stop th
   - the image run's head_sha is exactly SHA (a full SHA) and the run completed with success;
   - at least one job whose name starts with "image" and one whose name starts with "battery" exist;
   - every such job concluded "success" (not skipped, cancelled or missing);
-  - a battery job has the step "Secure Boot and signed UKI (SB1-SB7)" with conclusion "success" (a skipped step
+  - a battery job has the step "Secure Boot and signed UKI (SB1-SB9)" with conclusion "success" (a skipped step
     means the signed-boot path was not tested for this commit);
   - the other x86_64-efi battery steps succeeded in some battery job too: first boot, the firewall scan and the
     battery itself. Since 2026-12-02 image.yml runs the x86_64-efi battery as parallel legs (battery.yml `part`):
@@ -23,7 +23,7 @@ The jobs file is either the API object {"jobs": [...]} or a list of job objects.
 import argparse, json, re, sys
 
 SHA = re.compile(r"^[0-9a-f]{40}$")
-SB_STEP = "Secure Boot and signed UKI (SB1-SB7)"
+SB_STEP = "Secure Boot and signed UKI (SB1-SB9)"
 # (step name prefix, what is missing without it). One per battery leg besides Secure Boot.
 LEG_STEPS = (
     ("First boot into OneMind", "first boot (F0-F4, the boot leg)"),

@@ -49,8 +49,28 @@ type RollbackTarget struct {
 // and commits the slot it booted ("committed" mode, os/gate/onemind-health-gate).
 type SlotRollback struct {
 	ConfigPath string
+	// UKIRoute is the file assemble.py installs on the signed-UKI route ("" = DefaultUKIRouteMarker). On that
+	// route the gate's anti-downgrade check (os/gate/onemind-uki-check) refuses to commit a version older than
+	// the highest one this box committed, unless the owner asked for it: Prepare then writes RollbackRequested.
+	UKIRoute string
 	// Run runs `rauc args...` and returns its output. Tests replace it.
 	Run func(ctx context.Context, bin string, args ...string) ([]byte, error)
+}
+
+// DefaultUKIRouteMarker is where assemble.py (tree --boot efi) puts the signed-UKI route's marker.
+const DefaultUKIRouteMarker = "/usr/lib/onemind/uki-route"
+
+// RollbackRequested is the marker, in the gate's state folder, that tells onemind-uki-check the owner approved going
+// back to an older version. The gate's next successful commit uses it up and lowers the version floor.
+const RollbackRequested = "rollback-requested"
+
+func (r *SlotRollback) ukiRoute() bool {
+	m := r.UKIRoute
+	if m == "" {
+		m = DefaultUKIRouteMarker
+	}
+	_, err := os.Stat(m)
+	return err == nil
 }
 
 func (r *SlotRollback) config() (*update.Config, string) {
@@ -199,8 +219,17 @@ func (r *SlotRollback) Prepare(ctx context.Context, version string) error {
 	if err := appendBadRelease(c, box.Version); err != nil {
 		return fmt.Errorf("could not record that %s was rolled back: %w", box.Version, err)
 	}
+	// The signed-UKI route's gate refuses to commit an older version without this marker (Lane S, S-E): without it
+	// the box would boot the previous slot and never commit it.
+	if r.ukiRoute() {
+		if err := writeRollbackRequested(c, version); err != nil {
+			_, _ = update.ClearBadRelease(c, box.Version)
+			return fmt.Errorf("could not tell the health gate that the owner asked to go back: %w", err)
+		}
+	}
 	if _, err := r.rauc(ctx, c, "status", "mark-active", "other"); err != nil {
 		_, _ = update.ClearBadRelease(c, box.Version)
+		_ = os.Remove(filepath.Join(c.GateDir, RollbackRequested))
 		return err
 	}
 	return nil
@@ -241,7 +270,35 @@ func (r *SlotRollback) Cancel(ctx context.Context) {
 		if box, err := update.ReadBox(c); err == nil {
 			_, _ = update.ClearBadRelease(c, box.Version)
 		}
+		_ = os.Remove(filepath.Join(c.GateDir, RollbackRequested))
 	}
+}
+
+// writeRollbackRequested writes the marker atomically and syncs it: the box reboots right after.
+func writeRollbackRequested(c *update.Config, version string) error {
+	if err := os.MkdirAll(c.GateDir, 0o755); err != nil {
+		return err
+	}
+	path := filepath.Join(c.GateDir, RollbackRequested)
+	tmp := path + ".tmp"
+	f, err := os.OpenFile(tmp, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o644)
+	if err != nil {
+		return err
+	}
+	_, err = fmt.Fprintf(f, "%s version=%s\n", time.Now().UTC().Format(time.RFC3339), version)
+	if err2 := f.Sync(); err == nil {
+		err = err2
+	}
+	if err2 := f.Close(); err == nil {
+		err = err2
+	}
+	if err == nil {
+		err = os.Rename(tmp, path)
+	}
+	if err != nil {
+		_ = os.Remove(tmp)
+	}
+	return err
 }
 
 func appendBadRelease(c *update.Config, version string) error {

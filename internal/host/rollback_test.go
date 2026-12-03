@@ -68,7 +68,7 @@ func newRollbackBox(t *testing.T, version string) *rollbackBox {
 		t.Fatal(err)
 	}
 	b := &rollbackBox{conf: c, json: raucJSON(true, "good", "1.1.0")}
-	b.r = &SlotRollback{ConfigPath: conf, Run: func(_ context.Context, _ string, args ...string) ([]byte, error) {
+	b.r = &SlotRollback{ConfigPath: conf, UKIRoute: filepath.Join(dir, "uki-route"), Run: func(_ context.Context, _ string, args ...string) ([]byte, error) {
 		b.calls = append(b.calls, strings.Join(args, " "))
 		if b.fail != "" && strings.Contains(strings.Join(args, " "), b.fail) {
 			return nil, errors.New("rauc: boom")
@@ -172,6 +172,57 @@ func TestRollbackMarksTheOtherSlotAndRemembersTheVersionItLeaves(t *testing.T) {
 	}
 	if bad, _ := update.ReadBadReleases(b.conf); bad.Verdict("1.2.0") != "" {
 		t.Fatal("cancel left the version on the bad list")
+	}
+}
+
+// On the signed-UKI route the gate refuses to commit an older version unless the owner asked for it
+// (os/gate/onemind-uki-check, Lane S S-E): Prepare writes that request, Cancel and a failed rauc take it back,
+// and the GRUB route never gets one (CRITERIA-UKIFLOWS.md U2).
+func TestRollbackOnTheUKIRouteTellsTheGateTheOwnerAsked(t *testing.T) {
+	ctx := context.Background()
+	b := newRollbackBox(t, "1.2.0")
+	marker := filepath.Join(b.conf.GateDir, RollbackRequested)
+	if err := b.r.Prepare(ctx, "1.1.0"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(marker); !os.IsNotExist(err) {
+		t.Fatalf("GRUB route: no rollback request expected, got %v", err)
+	}
+	b = newRollbackBox(t, "1.2.0")
+	marker = filepath.Join(b.conf.GateDir, RollbackRequested)
+	if err := os.WriteFile(b.r.UKIRoute, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.r.Prepare(ctx, "1.1.0"); err != nil {
+		t.Fatal(err)
+	}
+	got, err := os.ReadFile(marker)
+	if err != nil || !strings.Contains(string(got), "version=1.1.0") {
+		t.Fatalf("UKI route: rollback request %q %v", got, err)
+	}
+	b.r.Cancel(ctx)
+	if _, err := os.Stat(marker); !os.IsNotExist(err) {
+		t.Fatalf("cancel left the rollback request: %v", err)
+	}
+	b.fail = "mark-active other"
+	if err := b.r.Prepare(ctx, "1.1.0"); err == nil {
+		t.Fatal("rauc failed but Prepare said ok")
+	}
+	if _, err := os.Stat(marker); !os.IsNotExist(err) {
+		t.Fatalf("a failed rollback left the rollback request: %v", err)
+	}
+	// The names are the ones the gate's check reads.
+	check, err := os.ReadFile(filepath.Join("..", "..", "os", "gate", "onemind-uki-check"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{`"` + DefaultUKIRouteMarker + `"`, `"` + RollbackRequested + `"`, `"/data/onemind"`} {
+		if !strings.Contains(string(check), want) {
+			t.Fatalf("onemind-uki-check does not use %s", want)
+		}
+	}
+	if gd := update.Defaults("security").GateDir; gd != "/data/onemind" {
+		t.Fatalf("gate dir %q is not the check's /data/onemind", gd)
 	}
 }
 

@@ -142,6 +142,15 @@ def board_field(board, key):
     return m.group(1)
 
 
+def box_compatible(board):
+    """The RAUC compatible of a box installed from this board's dev image. `make image` builds the board's default boot
+    route (board.yaml `boot:`, GRUB when absent), and each route has its own compatible (os/assemble/assemble.py
+    route_compatible): efi_compatible on the signed-UKI route, compatible on GRUB."""
+    with open(os.path.join(ROOT, "os", "boards", board, "board.yaml")) as f:
+        m = re.search(r"^boot: *([a-z]+)", f.read(), re.M)
+    return board_field(board, "efi_compatible" if m and m.group(1) == "efi" else "compatible")
+
+
 def compat_record(board, bundle, nxt, ca_pem):
     """What a box installed from `bundle` accepts: the next bundle, and nothing else, until the real keys exist."""
     prefix = f"onemind-{board}-"
@@ -153,7 +162,7 @@ def compat_record(board, bundle, nxt, ca_pem):
         minfrom = json.load(f)["min_from_version"]
     # Dev bundles are installed straight with `rauc install`, not through the TUF channel, so the channel's
     # min_from_version does not gate them (and 0.1.0-dev.N ranks below 0.1.0, so it would refuse them).
-    box = {"board": board, "compatible": board_field(board, "compatible"), "version": ver,
+    box = {"board": board, "compatible": box_compatible(board), "version": ver,
            "min_from_version": "", "ca_sha256": ca_fingerprint(ca_pem)}
     nxt_rec = dict(box, version=nver)
     why = accepts(box, nxt_rec)

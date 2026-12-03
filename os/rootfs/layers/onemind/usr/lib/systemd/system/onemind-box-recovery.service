@@ -1,0 +1,68 @@
+# SPDX-License-Identifier: Apache-2.0
+# Whole-box recovery check on the image (Lane S, part S-X; final review 2, C-03). The owner runs
+# `onemind-box-recovery --usb-mount ... --box ... --run ... --staging /data/onemind/backup` from the root
+# console with a kit key on standard input. The command checks every value, writes request.env and the key
+# into /run/onemind/box-recovery (root only, 0700), starts this unit and prints what it wrote.
+# This unit only reads the USB backup with the kit key, verifies the chosen complete run and stages it under
+# /data/onemind/backup. It changes no live file and starts or stops no service. Activation is refused on
+# the image until the identity step lands (internal/backup/recoveryprofile.go, NotYet).
+[Unit]
+Description=OneMind whole-box recovery check (reads and verifies a USB backup; changes nothing live)
+Documentation=https://github.com/onemindos/ONEMINDOS/tree/main/internal/backup
+RequiresMountsFor=/data
+ConditionPathExists=/run/onemind/box-recovery/request.env
+ConditionPathExists=/run/onemind/box-recovery/key
+
+[Service]
+Type=oneshot
+# The values were checked by the command: plain paths and IDs, no spaces, no new lines.
+EnvironmentFile=/run/onemind/box-recovery/request.env
+Environment=ONEMIND_BOX_RECOVERY_UNIT=1
+Environment=ONEMIND_BACKUP_CONF=/data/onemind/backup/agent.json
+# $NAME (not ${NAME}) keeps each value one argument.
+ExecStart=/usr/bin/onemind-box-recovery --usb-mount $ONEMIND_RECOVERY_USB --box $ONEMIND_RECOVERY_BOX --run $ONEMIND_RECOVERY_RUN --staging $ONEMIND_RECOVERY_STAGING
+StandardInput=file:/run/onemind/box-recovery/key
+StandardOutput=truncate:/run/onemind/box-recovery/result
+StandardError=truncate:/run/onemind/box-recovery/error
+# A large backup on a slow USB disk takes a while to read.
+TimeoutStartSec=6h
+
+# --- identity / privileges: root, with what restic needs to restore files with their owners and modes ---
+User=root
+NoNewPrivileges=yes
+CapabilityBoundingSet=CAP_DAC_READ_SEARCH CAP_DAC_OVERRIDE CAP_CHOWN CAP_FOWNER
+AmbientCapabilities=
+
+# --- filesystem: everything read-only except the staging folder and the request folder ---
+ProtectSystem=strict
+ReadWritePaths=/data/onemind/backup /run/onemind/box-recovery
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+KeyringMode=private
+RemoveIPC=yes
+UMask=0077
+
+# --- kernel / syscalls ---
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+RestrictNamespaces=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+# Not ~@privileged: restic restores owners with chown. The same deny list as onemindd's backup drop-in.
+SystemCallFilter=~@clock @cpu-emulation @debug @module @mount @obsolete @raw-io @reboot @swap
+SystemCallErrorNumber=EPERM
+
+# --- network: none. The repository is on the local USB disk ---
+PrivateNetwork=yes
+IPAddressDeny=any
+RestrictAddressFamilies=AF_UNIX

@@ -1,0 +1,94 @@
+#!/bin/bash
+# SPDX-License-Identifier: Apache-2.0
+# PID 1 of the OneMind rescue system (os/recovery/rescue/README.md, test/qemu/CRITERIA-RESCUE.md). It runs from the
+# initrd inside the signed rescue UKI and never switches to a slot's root. In order:
+#   1. mount the kernel filesystems and load the drivers it carries (no udev here, so nothing loads on its own);
+#   2. lock the TPM: extend PCR 7 with the rescue system's own value, so for the rest of this boot the TPM can never
+#      release the key of an encrypted /data (that key is bound to PCR 7, and a PCR only changes back at a reset);
+#   3. name the disk's partitions in /dev/disk/by-partlabel, as udev does on a box (RAUC's system.conf uses them);
+#   4. start the menu on every console the kernel command line names (the local screen and the serial port).
+# It writes nothing to any disk. Only the menu does, and only after the owner at the machine confirms.
+export PATH=/usr/bin:/usr/sbin
+say() { echo "ONEMIND-RESCUE: $*" >/dev/console; }
+mount -t proc proc /proc
+mount -t sysfs sysfs /sys
+mount -t devtmpfs devtmpfs /dev
+mkdir -p /dev/pts /run/onemind-rescue /var
+mount -t devpts devpts /dev/pts
+mount -t tmpfs -o mode=0755,nosuid,nodev tmpfs /run
+mkdir -p /run/onemind-rescue /run/dbus
+ln -sfn /run /var/run
+mount -t tmpfs -o mode=1777 tmpfs /tmp
+tr -d '-' </proc/sys/kernel/random/uuid >/etc/machine-id
+ln -sfn /proc/self/mounts /etc/mtab
+say "starting ($(uname -r))"
+
+# 1. Drivers: every module this initrd carries is one the rescue system may need (os/assemble/rescue.py MODULES).
+for m in $(awk -F: '{ n = $1; sub(/.*\//, "", n); sub(/\.ko.*$/, "", n); print n }' "/lib/modules/$(uname -r)/modules.dep"); do
+  modprobe -q "$m" 2>/dev/null || true
+done
+sleep 2   # disks on USB and NVMe appear a moment after their driver loads
+# The firmware variables (RAUC's efibootmgr, the RESCUE-FW line). efivarfs is one of the modules just loaded (a module in
+# Debian's kernel): mounted before them, the mount failed, so the slot reinstall could not set the next boot.
+if [ -d /sys/firmware/efi ] && ! mountpoint -q /sys/firmware/efi/efivars; then
+  mount -t efivarfs efivarfs /sys/firmware/efi/efivars || say "efivars could not be mounted: the boot order cannot be changed"
+fi
+
+# 2. The TPM. TPM2_PCR_Extend(PCR 7, sha256("onemind-rescue")) written straight to /dev/tpm0: the rescue system carries
+# no TPM library on purpose (rescue.py), so it can never unseal anything. Command layout: TPM 2.0 Part 3 §22.2.
+. /usr/lib/onemind/rescue-tpm
+SEALED=0
+if [ ! -e /dev/tpm0 ]; then
+  say "tpm none (no TPM on this machine: /data cannot be bound to one)"
+  SEALED=1
+else
+  before=$(pcr7_read)
+  if pcr7_extend "$(printf onemind-rescue | sha256sum | cut -c1-64)"; then
+    after=$(pcr7_read)
+    if [ -n "$before" ] && [ -n "$after" ] && [ "$before" != "$after" ]; then
+      say "tpm sealed pcr7 sha256 before=$before after=$after"
+      SEALED=1
+    fi
+  fi
+  [ "$SEALED" = 1 ] || say "tpm seal FAILED (PCR 7 did not change): the rescue console stays closed this boot"
+fi
+echo "$SEALED" >/run/onemind-rescue/sealed
+
+# 3. /dev/disk/by-partlabel from the kernel's own partition names (PARTNAME in sysfs uevent). If a second disk
+# (a USB stick) carries the same names, the disk that holds this rescue partition wins.
+mklinks() {
+  local u n name disk home=""
+  mkdir -p /dev/disk/by-partlabel
+  for u in /sys/class/block/*/uevent; do
+    name=$(sed -n 's/^PARTNAME=//p' "$u"); [ "$name" = onemind-recovery ] || continue
+    n=${u%/uevent}; home=$(basename "$(readlink -f "$n/..")"); break
+  done
+  for u in /sys/class/block/*/uevent; do
+    name=$(sed -n 's/^PARTNAME=//p' "$u"); [ -n "$name" ] || continue
+    n=${u%/uevent}; n=${n##*/}; disk=$(basename "$(readlink -f "/sys/class/block/$n/..")")
+    if [ -e "/dev/disk/by-partlabel/$name" ] && [ "$disk" != "$home" ]; then continue; fi
+    ln -sfn "/dev/$n" "/dev/disk/by-partlabel/$name"
+  done
+  echo "${home:-unknown}" >/run/onemind-rescue/disk
+}
+mklinks
+say "disk $(cat /run/onemind-rescue/disk): $(ls /dev/disk/by-partlabel | tr '\n' ' ')"
+say "ready"
+
+# 4. One menu per console (console=tty0 is the local screen, tty1; console=ttyS0,115200 the serial port).
+consoles() {
+  local w
+  for w in $(cat /proc/cmdline); do
+    case $w in console=*) w=${w#console=}; w=${w%%,*}; [ "$w" = tty0 ] && w=tty1; echo "$w" ;; esac
+  done
+}
+respawn() {
+  while :; do
+    setsid -c /usr/lib/onemind/onemind-rescue <"/dev/$1" >"/dev/$1" 2>&1
+    sleep 1
+  done
+}
+for t in $(consoles); do
+  [ -c "/dev/$t" ] && respawn "$t" &
+done
+while :; do wait; sleep 60; done   # PID 1 never exits (the kernel would panic)

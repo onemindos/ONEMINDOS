@@ -33,7 +33,7 @@
 3. Leave `ONEMIND_SECURITY_PUBLISH` off until step 4.
 
 ## 3. The Dell's image trusts these keys
-1. From `main` (it now carries `root.json`): `make image BOARD=x86_64-efi VERSION=0.1.0 KEYRING=rauc-ca.pem`. Only the **public** CA certificate is used; it prints the CA fingerprint: compare it with the sheet. Use `VERSION=0.1.0` exactly: the channel's `min_from_version` is `0.1.0`, and a `0.1.0-dev` box would be skipped.
+1. From `main` (it now carries `root.json`): `make image BOARD=x86_64-efi VERSION=0.1.0 KEYRING=rauc-ca.pem SECUREBOOT=0`. `SECUREBOOT=0` builds the GRUB route, the route this channel's bundles are built on until Lane S part S-CD signs signed-UKI releases (without it the command refuses). Only the **public** CA certificate is used; it prints the CA fingerprint: compare it with the sheet. Use `VERSION=0.1.0` exactly: the channel's `min_from_version` is `0.1.0`, and a `0.1.0-dev` box would be skipped.
 2. Install it on the Dell as in the Step 5 install, then at the Dell: `sha256sum /usr/lib/onemind/tuf/security/root.json` (= the sheet) and `openssl x509 -in /etc/rauc/keyring.pem -noout -fingerprint -sha256` (= the sheet). `onemind update check` should say `decision: nothing` (no release yet).
 
 ## 4. The first real signed update
@@ -45,4 +45,4 @@
 1. `onemind update rollback` files the owner's go-back; approve it with your passkey in the dashboard (Approvals). The Dell boots the previous slot (`0.1.0`) and the gate logs `committed-boot slot=A`. After the next `onemind update check`, `onemind update status` says `rolled_back` (owner request). The newer version is still offered (an owner go-back is not a bad verdict): installing it again is step 4.2, and the service that would do it on its own stays off (see below).
 2. Write on the sheet: the published version, the Dell's two gate lines, and the time. **Step 5 done.**
 
-**If anything prints FAIL, refuses, or differs from the sheet: stop, change nothing, and ask the gate.** Not covered here (by design): the nightly auto-install (`onemind-update.service` stays off until it is decided), Secure Boot keys (KEYS.md decision 2), and the stable channel (a second `create` at the ceremony).
+**If anything prints FAIL, refuses, or differs from the sheet: stop, change nothing, and ask the gate.** Not covered here (by design): the nightly auto-install (`onemind-update.service` stays off until it is decided), Secure Boot keys (KEYS.md, "Secure Boot keys"; made at the ceremony after Lane S, CEREMONY.md), and the stable channel (a second `create` at the ceremony).

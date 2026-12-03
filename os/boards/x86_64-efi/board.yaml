@@ -1,8 +1,16 @@
 # SPDX-License-Identifier: Apache-2.0
 name: x86_64-efi
 arch: amd64
+# RAUC compatible of the GRUB route (`make image SECUREBOOT=0`, the test fixtures and the T-battery until Lane S part S-K)
 compatible: onemind-x86_64-efi
-route: grub-efi                 # grub-efi | grub-bios (BD-08: the efi + UKI route arrives with B4.4 in BM2)
+route: grub-efi                 # firmware family and disk layout: grub-efi | grub-bios (BD-08)
+# Boot route (D-019, Lane S): `make image` builds the signed-UKI route by default here. efi = one signed UKI per slot,
+# RAUC's efi backend picks the slot with firmware boot entries; it also boots with Secure Boot off, so each box can
+# turn Secure Boot on later without a re-install. Boards without a boot: line (vm, cloud, cloud-proxmox, the GPU
+# variant, x86_64-efi-rt) stay on GRUB. `make image SECUREBOOT=0` still builds the GRUB route here.
+boot: efi
+# RAUC compatible of the efi route: never the GRUB route's, so an update never crosses routes (RAUC refuses it)
+efi_compatible: onemind-x86_64-efi-uki
 rauc_bootloader: grub
 grub_target: x86_64-efi
 efi_binary: BOOTX64.EFI
