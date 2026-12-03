@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/onemindos/onemindos/internal/backup"
+	"github.com/onemindos/onemindos/internal/boxclock"
 	"github.com/onemindos/onemindos/internal/heartbeat"
 )
 
@@ -86,7 +87,7 @@ func New(c *Config, log *slog.Logger) *Engine {
 		Rebooter:  Command{Argv: c.RebootCommand},
 		HTTP:      &http.Client{Timeout: 30 * time.Minute},
 		Log:       log,
-		Now:       time.Now,
+		Now:       boxclock.Now, // the box zone as it is now, not as it was at boot (C-07)
 		Free:      freeBytes,
 	}
 	if c.ResticConfigured() {

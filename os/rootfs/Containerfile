@@ -431,6 +431,20 @@ RUN set -eu; \
     test -z "$(find /etc/cups/ssl /usr/lib/onemind/cups-default/ssl -mindepth 1 -print -quit)"; \
     cat /usr/lib/onemind/build-info.txt
 
+# Third-party notices (final review 2, C-06): written from what this image really holds (the dpkg list above, each
+# package's copyright file, the pinned upstream binaries, go.mod, the gateway venv and the dashboard lockfile) to
+# /usr/share/doc/onemind/THIRD-PARTY-NOTICES.txt, next to the GPL source offer (SOURCE-OFFER.txt, from the onemind
+# layer). -B: no bytecode written, so two builds of one commit stay identical.
+COPY go.mod os/versions.lock.yaml dashboard/package-lock.json os/rootfs/notices/third_party_notices.py /tmp/onemind-notices/
+RUN set -eu; \
+    /usr/lib/onemind/gateway/venv/bin/python3 -I -B /tmp/onemind-notices/third_party_notices.py \
+      --packages /usr/lib/onemind/packages.txt --doc-root /usr/share/doc \
+      --site-packages "$(echo /usr/lib/onemind/gateway/venv/lib/python3*/site-packages)" \
+      --versions-lock /tmp/onemind-notices/versions.lock.yaml --go-mod /tmp/onemind-notices/go.mod \
+      --npm-lock /tmp/onemind-notices/package-lock.json --out /usr/share/doc/onemind/THIRD-PARTY-NOTICES.txt; \
+    test -s /usr/share/doc/onemind/THIRD-PARTY-NOTICES.txt; test -s /usr/share/doc/onemind/SOURCE-OFFER.txt; \
+    rm -rf /tmp/onemind-notices
+
 # ---------------------------------------------------------------- assembler / test toolbox
 FROM base AS tools
 RUN apt-get update && apt-get install -y python3 python3-yaml gdisk dosfstools mtools e2fsprogs \

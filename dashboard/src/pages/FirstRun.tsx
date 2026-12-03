@@ -11,11 +11,14 @@
 //    approval is bound to exactly what was shown.
 //  - The place (name, the owner's address text, a position given offline) is saved as the box's first
 //    site through POST /v1/sites, so the desktop Map opens on it. Setup ends on that Map when it exists.
+//  - The time zone (pre-filled from the browser) is saved with the settings and, when the box clock runs in
+//    another zone, filed as a system.set_timezone request (POST /v1/system/time/zone) for the owner to approve,
+//    so the update window and backup hour run at night where the box is (final review 2, C-07).
 // Software settings persist through §12.41. Backup configuration stays in §12.12.
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router';
 import { Onboarding, applyTheme, cleanAddress, siteAnchors, siteIdFor, useToast, type OnboardingDraft, type SavedPlace, type StarterApp } from '@onemind/ui';
-import type { components } from '@onemind/sdk';
+import type { OneMind, components } from '@onemind/sdk';
 import { ApiError, type CatalogApp } from '../api/types';
 import type { BackupDestinationRecord, FirstRunSettings, FirstRunSettingsBody, FirstRunState } from '../api/client';
 import { categorySlug, deployClass } from '../data/adapters';
@@ -45,6 +48,18 @@ export function useWizardPending(): [boolean | undefined, (pending: boolean) => 
 }
 
 type GeoSite = components['schemas']['GeoSite'];
+type TimeView = components['schemas']['TimeView'];
+type SetZoneBody = components['schemas']['SetZoneRequest'];
+type ActionView = components['schemas']['Action'];
+
+/** Ask the box to run its clock in the zone chosen in setup. Undefined when it already does; otherwise the
+ *  filed system.set_timezone action, which waits in Approvals until the owner approves it. */
+export async function requestBoxZone(sdk: OneMind, zone: string): Promise<ActionView | undefined> {
+  const time = await viaSdk(() => sdk.call<TimeView>({ method: 'GET', path: '/v1/system/time' }));
+  if (time.available && time.zone === zone) return undefined;
+  const body: SetZoneBody = { zone, reason: 'Time zone chosen in first-run setup', idempotency_key: `first-run-zone-${zone}` };
+  return viaSdk(() => sdk.call<ActionView>({ method: 'POST', path: '/v1/system/time/zone', body }));
+}
 
 /** The box's first site from the wizard's place: its name, the owner's address text and three grid points. */
 export function firstSite(d: Pick<OnboardingDraft, 'placeName' | 'address' | 'location'>): GeoSite | undefined {
@@ -146,6 +161,10 @@ export function FirstRun({ onDone }: { onDone: () => void }) {
         if (!saved.saved || (Object.keys(body) as Array<keyof FirstRunSettingsBody>).some((key) => saved[key] !== body[key])) {
           throw new Error('Settings readback did not match. Try saving again.');
         }
+        // The settings are saved; the clock request runs on its own so a slow host service never blocks setup.
+        if (!mock) void requestBoxZone(sdk, draft.timeZone).then((action) => {
+          if (action) toast.show({ tone: 'info', title: `Time zone ${draft.timeZone} waits in Approvals`, body: 'Approve it so automatic updates and backups run at night where your box is.' });
+        }, () => toast.show({ tone: 'warn', title: 'The box clock still uses its old time zone', body: 'Set it in Settings, Date and time.' }));
       }}
       onThemeChange={(t) => applyTheme(t)}
       onFinish={async (_draft, requests) => {
