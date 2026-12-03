@@ -131,6 +131,13 @@ def hs_field(node: dict, camel: str):
     return node.get(camel) if camel in node else node.get(snake)
 
 
+def approve_args(filed: dict) -> str:
+    """curl arguments for POST /v1/actions/{id}/approve: the body names the filed action's plan_sha256 (G-03), so
+    the approval is bound to the plan the owner read. An action without a plan fingerprint sends an empty body."""
+    body = {"plan_sha256": filed["plan_sha256"]} if filed.get("plan_sha256") else {}
+    return "-X POST -H 'Content-Type: application/json' -d " + t2.sh_q(json.dumps(body))
+
+
 def pins(path: str) -> dict:
     return dict(re.findall(r'^([A-Za-z0-9_]+)="?([^"\n]*)"?$', open(path).read(), re.M))
 
@@ -205,7 +212,8 @@ class MeshSuite(t2.Suite):
         names = " ".join(TS_INC_NAMES)
         script = f"""export DEBIAN_FRONTEND=noninteractive
 apt-get update -qq >/dev/null && apt-get install -y -qq --no-install-recommends tcpdump nftables >/dev/null || exit 9
-setsid nohup tcpdump -i any -n -l -U 'port 53' > /var/log/m5-dns.log 2>/dev/null < /dev/null &
+# The harness resolves the Tailscale Inc names for the counter table BEFORE the DNS log starts: its own lookups
+# are not the product's, and logging them made every run fail M-5 with exactly TS_INC_NAMES (combined train #1647).
 python3 - {names} <<'PYEOF' > /run/m5-addrs
 import socket, sys
 def addrs(n):
@@ -216,6 +224,7 @@ got = set().union(*(addrs(n) for n in sys.argv[1:])) - pkgs
 print(" ".join(sorted(a for a in got if ":" not in a))); print(" ".join(sorted(a for a in got if ":" in a))); print(" ".join(sorted(pkgs)))
 PYEOF
 v4=$(sed -n 1p /run/m5-addrs | tr ' ' ','); v6=$(sed -n 2p /run/m5-addrs | tr ' ' ',')
+setsid nohup tcpdump -i any -n -l -U 'port 53' > /var/log/m5-dns.log 2>/dev/null < /dev/null &
 nft add table inet m5
 for hook in output forward; do
   nft add chain inet m5 $hook "{{ type filter hook $hook priority -10; policy accept; }}"
@@ -319,10 +328,15 @@ echo "m5 started: v4=[$v4] v6=[$v6] left out (pkgs.tailscale.com)=[$(sed -n 3p /
         body = json.dumps({"method": "register", "auth_id": auth_id, "label": "m7-phone"})
         code, out = self.api("/v1/mesh/devices", f"-X POST -H 'Content-Type: application/json' -H 'Idempotency-Key: m7-{auth_id[:16]}' -d {t2.sh_q(body)}")
         try:
-            aid = json.loads(out)["id"]
+            filed = json.loads(out)
+            aid = filed["id"]
         except (ValueError, KeyError):
             return self.M.set("M-7", "FAIL", f"POST /v1/mesh/devices answered {code}: {out[:200]}") or self.mblock(["M-6"], "M-7 did not pass")
-        acode, _ = self.api(f"/v1/actions/{aid}/approve", "-X POST")
+        # One approval, bound to the plan the owner read (G-03, contract §12.4): POST /v1/actions/{id}/approve
+        # without plan_sha256 is 409 plan_unchecked and leaves the action waiting, so no device ever joined.
+        acode, aout = self.api(f"/v1/actions/{aid}/approve", approve_args(filed))
+        if acode != 200:
+            return self.M.set("M-7", "FAIL", f"the approval answered HTTP {acode}: {aout[:200]}") or self.mblock(["M-6"], "M-7 did not pass")
         ip = ""
         for _ in range(45):
             rc, st = self.noderun(f"{ts} ip -4 2>/dev/null", 30)

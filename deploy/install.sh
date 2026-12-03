@@ -186,7 +186,8 @@ uninstall() {
     /etc/systemd/system/onemind-nats.service.d /etc/systemd/system/k3s.service.d /etc/systemd/system/k3s-agent.service.d
   if [ "$ts" = 1 ]; then
     rm -rf /etc/systemd/system/tailscaled.service.d /var/lib/tailscale
-    rm -f /usr/bin/tailscale /usr/sbin/tailscaled /etc/default/tailscaled "$ETC/mesh-guard.nft"
+    rm -f /usr/bin/tailscale /usr/sbin/tailscaled /etc/default/tailscaled "$ETC/mesh-guard.nft" /etc/tailscale/syspolicy.json
+    rmdir /etc/tailscale 2>/dev/null || true
   fi
   systemctl daemon-reload
   rm -f "$BIN/onemindd" "$BIN/onemind" "$BIN/onemind-box-recovery" "$BIN/nats-server" "$BIN/headscale"
@@ -919,6 +920,11 @@ mesh_hub() {
     return 0
   fi
   hosts_block 127.0.0.1
+  # S12: the client's first control URL is this hub's coordinator, from its very first start. Without it a
+  # fresh tailscaled defaults to controlplane.tailscale.com until `tailscale up --login-server` (mesh-vm M-5).
+  # tailscaled 1.104 reads this JSON system policy at start; internal/fabric writes the same file on a node.
+  install -d -m0755 /etc/tailscale
+  printf '{\n  "LoginURL": "https://control.onemind.internal:%s"\n}\n' "$HS_PORT" > /etc/tailscale/syspolicy.json
   systemctl restart tailscaled
   if ! /usr/local/bin/onemindd mesh wait-ip --timeout 5s >/dev/null 2>&1; then
     hs users list -o json | grep -q '"name": *"onemind-machines"' || hs users create onemind-machines >/dev/null

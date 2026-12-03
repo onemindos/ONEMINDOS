@@ -479,6 +479,10 @@ def render_policy(people: Iterable[MeshPerson], *, owner_ssh: bool = False) -> s
         # No person may claim a machine tag: only pre-auth keys set tags (§5.1, S4).
         "tagOwners": {t: [] for t in ALL_TAGS},
         "grants": grants,
+        # S12, no Tailscale Inc: a client whose connectivity looks broken for 2 s probes captive portals at
+        # controlplane.tailscale.com and login.tailscale.com (tailscale net/captivedetection). Headscale
+        # 0.29 hands this attribute to every node, which switches the probe off (mesh-vm M-5).
+        "nodeAttrs": [{"target": ["*"], "attr": ["disable-captive-portal-detection"]}],
     }
     return json.dumps(policy, indent=2, sort_keys=False) + "\n"
 

@@ -118,5 +118,69 @@ class Parsers(unittest.TestCase):
         self.assertRegex(p["HEADSCALE_SHA256_amd64"], r"^[0-9a-f]{64}$")
 
 
+class NoTailscaleInc(unittest.TestCase):
+    """M-5 and M-7 on combined train #1647: the harness must not log its own Tailscale Inc lookups, must approve
+    bound to the plan (G-03), and the product must name OneMind's coordinator before tailscaled's first start."""
+
+    def _monitor_script(self):
+        class VM:
+            def __init__(self, name):
+                self.name, self.scripts = name, []
+
+            def run(self, script, timeout, others=()):
+                self.scripts.append(script)
+                return 0, "m5 started: v4=[] v6=[] left out (pkgs.tailscale.com)=[]"
+        s = object.__new__(m.MeshSuite)
+        s.hub, s.node = VM("hub"), VM("node")
+        s.monitor_start()
+        self.assertEqual(set(s.m5), {"hub", "node"})
+        return s.hub.scripts[0]
+
+    def test_dns_log_starts_after_the_harness_resolved_the_names(self):
+        script = self._monitor_script()
+        resolve, dnslog = script.index("socket.getaddrinfo"), script.index("tcpdump -i any")
+        self.assertLess(resolve, dnslog, "the DNS log would record the harness's own Tailscale Inc lookups")
+        self.assertLess(dnslog, script.index("nft add table inet m5"), "the DNS log still starts before the counters")
+        self.assertEqual(script.count("tcpdump -i any"), 1)
+
+    def test_the_m5_criterion_is_unchanged(self):
+        self.assertEqual(set(m.TS_INC_NAMES) - {"controlplane.tailscale.com", "login.tailscale.com", "log.tailscale.io"},
+                         {f"derp{i}.tailscale.com" for i in range(1, 31)})
+        self.assertEqual(m.ts_inc_queries("12:00 IP 10.0.0.2.5 > 10.0.0.1.53: 1+ A? derp7.tailscale.com. (37)"),
+                         ["derp7.tailscale.com"])
+
+    def test_m7_approves_once_bound_to_the_plan(self):
+        args = m.approve_args({"id": "act_1", "plan_sha256": "ab" * 32})
+        self.assertIn("-X POST", args)
+        self.assertIn(json.dumps({"plan_sha256": "ab" * 32}), args)
+        self.assertIn("{}", m.approve_args({"id": "act_2", "plan_sha256": None}))
+        src = rd("test", "net", "mesh_vm.py")
+        self.assertIn("approve_args(filed)", src)
+        self.assertEqual(src.count('/approve", "-X POST")'), 0, "a bare approve is 409 plan_unchecked (G-03)")
+        self.assertIn("if acode != 200:", src)
+
+    def test_hub_names_its_coordinator_before_tailscaled_starts(self):
+        sh = rd("deploy", "install.sh")
+        hub = sh[sh.index("mesh_hub() {"):]
+        hub = hub[:hub.index("\n}\n")]
+        pol, restart = hub.index("/etc/tailscale/syspolicy.json"), hub.index("systemctl restart tailscaled")
+        self.assertLess(pol, restart, "tailscaled would start with Tailscale Inc's default control URL")
+        self.assertIn('"LoginURL": "https://control.onemind.internal:%s"', hub)
+        line = next(l for l in hub.splitlines() if "syspolicy.json" in l and "printf" in l)
+        self.assertNotIn("tailscale.com", line)
+        self.assertIn("/etc/tailscale/syspolicy.json", sh[sh.index("rm -f /usr/bin/tailscale"):][:200])
+        self.assertIn('FLAGS="--no-logs-no-support"', sh)
+        self.assertIn("Environment=TS_NO_LOGS_NO_SUPPORT=true", sh)
+
+    def test_headscale_never_points_at_tailscale_inc(self):
+        sh = rd("deploy", "install.sh")
+        cfg = sh[sh.index("cat > \"$ETC/headscale/config.yaml\""):]
+        cfg = cfg[:cfg.index("\nEOF\n")]
+        self.assertIn("  urls: []", cfg)
+        self.assertIn("disable_check_updates: true", cfg)
+        self.assertIn("logtail:\n  enabled: false", cfg)
+        self.assertNotIn("tailscale.com", cfg)
+
+
 if __name__ == "__main__":
     unittest.main()
