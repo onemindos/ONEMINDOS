@@ -260,3 +260,19 @@ identity:             # BD-03 / D-015: Kanidm as a host service on the hub. Not 
     licence: MPL-2.0                 # LICENSE.md and Cargo.toml read at the tag, 2026-11-25
     release_assets: none             # the GitHub release ships no binaries; the lab built the .deb files from the tag (UMB-ACCT-1)
     source: GitHub tag ref and release v1.12.1 (published 2026-11-13), read 2026-11-25; archive hashed from a fresh clone of the tag
+map_builder:          # offline map builder kit: tools/maps/ (MAP-3, I4). Runs on the R530 or a droplet only.
+  go_pmtiles:
+    version: v1.31.2
+    commit: a3e4951ea6a0477b784c27c1dcbfd9c130878c5a
+    toolchain: go1.26.4
+    build: CGO_ENABLED=0 go build -trimpath -buildvcs=false (tools/maps/build-pmtiles.sh)
+    sha256:
+      linux_amd64: 1e856d3cc93a8a34b511f755e43d7da795e5f9c33cc6872dc404f55e644ace4c
+      linux_arm64: 3f133efeb26f8a0a304950d5185936eefeaab6729a78af2f39da3d9be7083b23
+    source: built from the tag on 2026-12-02 (the release publishes no checksums); two builds gave the same hash
+  planetiler:
+    version: v0.10.2   # v0.11.x needs Java 25 and is under two weeks old
+    sha256: f310bd0413e2e4512b27f4046d418664e8e1d3bf31603c2a70e23de06c167e4d   # planetiler.jar, matches the upstream .sha256 (dive-maps §4.5)
+    source: github.com/onthegomap/planetiler release v0.10.2
+  protomaps_basemaps:
+    commit: 42ffaaa4a85a41bfcb23e43cc0f5b492a5eca123   # tiles/ profile, Protomaps schema (dive-maps §4.5)
