@@ -218,6 +218,10 @@ def install_efi_route(tree):
         os.remove(link)
     os.symlink(f"/usr/lib/systemd/system/{unit}", link)
     shutil.copyfile(os.path.join(OS_DIR, "gate", "gate-slot-env-efi"), j("usr/lib/onemind/gate-slot-env"))
+    # Light anti-downgrade (S-E): the gate runs this before mark-good; the marker turns it on for this route only.
+    shutil.copyfile(os.path.join(OS_DIR, "gate", "onemind-uki-check"), j("usr/lib/onemind/onemind-uki-check"))
+    os.chmod(j("usr/lib/onemind/onemind-uki-check"), 0o755)
+    open(j("usr/lib/onemind/uki-route"), "w").write("signed-uki\n")
 
 
 def reset_machine_id(tree):

@@ -58,8 +58,14 @@ host_helper() {
 leaf_box() { grep -qsx leaf "$STATE/etc/role"; }
 check() { if leaf_box; then /usr/lib/onemind/onemind-leaf-check; else /usr/lib/onemind/onemind-k3s-check; fi; }
 
+# Light anti-downgrade (Lane S, S-E): on the signed-UKI route, refuse to commit a kernel that is not the root's, or
+# an OS older than the highest committed one, unless the owner asked for a rollback. Silent on the GRUB route.
+UKI_CHECK=${ONEMIND_UKI_CHECK:-/usr/lib/onemind/onemind-uki-check}
+uki_check() { [ -x "$UKI_CHECK" ] || return 0; "$UKI_CHECK" check; }
+uki_record() { [ -x "$UKI_CHECK" ] && "$UKI_CHECK" record; return 0; }
 commit() { # mark-good booted; never fail silently (LAB-rauc finding 4)
-  local e; if e=$(rauc status mark-good booted 2>&1); then return 0; fi
+  local e u; if ! u=$(uki_check); then log "COMMIT-REFUSED G9 anti-downgrade: $u"; return 1; fi
+  if e=$(rauc status mark-good booted 2>&1); then uki_record; return 0; fi
   log "COMMIT-ERROR: $(echo "$e" | tail -n1)"; return 1
 }
 watch_only() { # committed/fell-back boots: report k3s (or, on an edge, leaf) health, no action
@@ -97,7 +103,9 @@ fell-back)
   watch_only ;;
 trial)
   t0=$SECONDS; ok=0; r="n/a"; worst=0   # worst = highest check stage that failed after G1-G3 passed
-  if [ "$PV" != "$VER" ]; then          # G7: the marker's bundle version must be what booted (SB-4 on GRUB route)
+  if ! u9=$(uki_check); then            # G9: anti-downgrade (UKI route only)
+    r="fail G9: $u9"; worst=9
+  elif [ "$PV" != "$VER" ]; then        # G7: the marker's bundle version must be what booted (SB-4 on GRUB route)
     r="fail G7: booted version $VER != bundle version $PV"; worst=7
   else
     while [ $((SECONDS - t0)) -lt "$TIMEOUT" ]; do

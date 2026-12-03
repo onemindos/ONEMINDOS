@@ -60,6 +60,18 @@ class Commands(unittest.TestCase):
                      "--secureboot-private-key=key", "--secureboot-certificate=crt", "--output=out.efi"):
             self.assertIn(want, c)
 
+    def test_every_uki_carries_an_sbat_section(self):
+        # S-E: ukify gets one --sbat=<line> per SBAT line; the first is the SBAT header, the second names OneMind.
+        c = uki.ukify_cmd("k", "i", "root=x", "osr", "out.efi", "key", "crt")
+        sbat = [a[len("--sbat="):] for a in c if a.startswith("--sbat=")]
+        self.assertEqual(len(sbat), 2)
+        self.assertTrue(sbat[0].startswith("sbat,1,SBAT Version,"))
+        gen = sbat[1].split(",")
+        self.assertEqual(gen[0], "onemind-uki")
+        self.assertEqual(int(gen[1]), uki.SBAT_GENERATION)     # generation is a number that only goes up
+        self.assertGreaterEqual(uki.SBAT_GENERATION, 1)
+        self.assertEqual(len(gen), 6)                          # component,gen,vendor,package,version,url
+
     def test_enroll_has_no_microsoft_keys_and_turns_secure_boot_on(self):
         c = uki.enroll_cmd("in.fd", "out.fd", "/k")
         self.assertIn("--set-pk", c)
@@ -201,6 +213,9 @@ class EfiRoute(unittest.TestCase):
             self.assertEqual(os.readlink(j("etc/systemd/system/multi-user.target.wants/onemind-efi-entries.service")),
                              "/usr/lib/systemd/system/onemind-efi-entries.service")
             self.assertIn("envget()", rd(j("usr/lib/onemind/gate-slot-env")))
+            # S-E: the anti-downgrade check and the marker that turns it on (this route only).
+            self.assertTrue(os.access(j("usr/lib/onemind/onemind-uki-check"), os.X_OK))
+            self.assertTrue(os.path.exists(j("usr/lib/onemind/uki-route")))
 
     def test_the_efi_backends_tool_is_in_the_x86_image(self):
         # RAUC's efi backend runs efibootmgr for every switch (rauc v1.15.2 src/bootloaders/efi.c, EFIBOOTMGR_NAME).

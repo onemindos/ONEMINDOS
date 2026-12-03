@@ -67,3 +67,18 @@
 - Timeouts (wall clock): each gate line 1500 s from the boot that prints it; the install 2400 s.
 - SB8 without the bundles disk is **BLOCKED**, never PASS. SB9 does not need it.
 - **Still not covered (listed, not hidden):** turning Secure Boot on later on an installed box (enrolment, part S-F) and the TPM re-seal that follows (part S-G), the T-battery, first boot, the boot lock and recovery on this route (parts S-K and S-IJ), anti-downgrade, dm-verity, the real signing ceremony.
+
+## 7. Amendment 2026-12-02: SBAT and the light anti-downgrade check (Lane S, part S-E)
+
+**Written in the same PR as the code, before any boot test of it exists.** SB1-SB9 and their text are unchanged. These criteria are checked by unit tests now (`test/unit/test_uki.py`, `test/unit/test_uki_check.py`); the boot-level proof is listed as SB10 and is not built yet.
+
+| ID | Check | PASS if | FAIL if |
+|---|---|---|---|
+| SE1 | Every UKI carries SBAT | The `ukify build` command has the SBAT header line `sbat,1,SBAT Version,...` and one `onemind-uki,<generation>,...` line, each as its own `--sbat=` argument | A UKI is built without `--sbat` |
+| SE2 | Wrong kernel is refused | The gate's check refuses to commit when the booted kernel release has no `/usr/lib/modules/<release>` in the mounted root | It commits |
+| SE3 | Older version is refused | It refuses to commit a version older than the floor in `/data/onemind/uki-floor`, unless `/data/onemind/rollback-requested` exists | It commits, or it refuses a same or newer version |
+| SE4 | Rollback is allowed once | After one commit with the marker, the marker is gone and the floor is the rolled-back version; the next older version is refused again | The marker stays, or the floor stays high |
+| SE5 | It never bricks | A version it cannot read (`unknown`, empty) is let through; the GRUB route (no `/usr/lib/onemind/uki-route`) is never checked | A box is refused for an unreadable version, or a GRUB box runs the check |
+| SB10 | Boot proof (NOT BUILT) | On a booted UKI-route image, a slot-B bundle with an older version is refused by the gate and the box returns to A; this needs a CI image run | n/a |
+
+- **Still not covered:** the SBAT section read back from a built UKI (no ukify here), SB10, firmware-level revocation (dbx, work item O).

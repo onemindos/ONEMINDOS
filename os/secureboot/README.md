@@ -117,10 +117,31 @@ exact entries are firmware-dependent, UNVERIFIED on the Dell and the R530). Cons
    image (`SECUREBOOT=0`) for boxes whose firmware cannot enrol keys, and for the lab's BIOS boards.
 5. **Undo:** reflash the GRUB image; /data opens with the recovery key; nothing else on the box depends on the route.
 
+## UKI hardening: SBAT and the anti-downgrade check (Lane S, part S-E)
+- **SBAT.** Every UKI now has an SBAT section (`uki.py`, `SBAT_LINES`). SBAT is a generation number. A later shim or
+  firmware policy can say "refuse onemind-uki below generation N" and old builds stop booting without touching db or dbx.
+  Raise `SBAT_GENERATION` only when a release must never boot again. Today nothing enforces it: that comes with work item O.
+- **Light anti-downgrade.** Before `rauc status mark-good`, the health gate runs `onemind-uki-check` (UKI route only). It
+  refuses to commit if the booted kernel is not the kernel of the mounted root, or if the OS version is older than the
+  highest this box ever committed (`/data/onemind/uki-floor`). A trial slot that fails this check is rolled back like any
+  other failed trial (stage G9). The owner's rollback must write `/data/onemind/rollback-requested` first. One commit uses
+  it up and lowers the floor. The writer of that marker (the owner-rollback path in the rescue tool) is not wired yet.
+- **What this does not stop.** Someone who can write the ESP can still boot an old signed UKI. The gate only refuses to
+  call it good, and a box that is not asked to commit is not protected. Real protection is the next step below.
+
+## Next step: dbx revocation and db rotation (work item O, not built)
+- **dbx** is the firmware's deny list. To revoke one bad UKI, add its hash to dbx. The dbx update must be signed by the KEK,
+  and the KEK stays offline (PK and KEK are offline by default). So revocation needs a ceremony, then an enrol step on every box.
+- **db rotation** replaces the kernel-signing key (for example if the online CI key leaks). Order: add the new db cert next to
+  the old one (KEK-signed), ship UKIs signed by the new key, then remove the old cert. Each step changes PCR 7, so every
+  box needs the re-seal step (part S-G) and the recovery key at hand.
+- **Plan:** (1) SBAT enforcement through a KEK-signed policy, cheapest and no hashes to list; (2) a KEK-signed update
+  path on the box (`.auth` files applied from a signed bundle); (3) a documented rotation drill on the lab VM.
+  Owner: Zeus runs the KEK steps; code lives under `os/secureboot/`.
+
 ## Left after this slice (follow-ups on #148, not hidden)
 - **Anti-downgrade** (lab finding E1, SB-3/SB-4): the ESP fallback file is a slot-A UKI pinned to `rauc.slot=A`, and
-  any older UKI signed by the same key still boots. Replace the fallback with a recovery-only UKI, check the kernel's
-  version against the root's before `mark-good`, and add SBAT or db/dbx rotation.
+  any older UKI signed by the same key still boots. Replace the fallback with a recovery-only UKI, (the kernel/root check and SBAT are done in part S-E, see above) add db/dbx rotation (work item O).
 - **Sovereign mode** (founder decision 2026-11-22): the owner can take over the box's Secure Boot keys, with physical
   presence, a clear warning, the key state on the dashboard, and OneMind's key kept enrolled next to the owner's so
   updates keep working.

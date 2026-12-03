@@ -1,0 +1,103 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
+"""Light anti-downgrade check for the signed-UKI route (Lane S, part S-E; lab finding E1, SB-3/SB-4).
+
+Why: every UKI signed with the OneMind db key boots under Secure Boot, including an OLD one. Someone who can write
+the ESP could put back an older signed UKI. The health gate calls this before `rauc status mark-good`.
+
+Two checks, both cheap and offline:
+  1. Kernel vs root. The kernel the UKI booted (`uname -r`) must have its module directory in the root that is
+     mounted (/usr/lib/modules/<release>). A UKI from another release does not match its root: refuse.
+  2. Version floor. The OS version being committed must not be older than the highest version this box ever
+     committed (kept in /data/onemind/uki-floor), unless the owner asked for a rollback. The owner's rollback
+     writes the marker /data/onemind/rollback-requested; one successful commit consumes it and lowers the floor.
+
+This is light on purpose. It is not rollback protection in firmware (that needs a signed counter or dbx, work
+item O in os/secureboot/README.md). A versions it cannot read (for example "unknown") is let through and logged,
+so a bad os-release can never brick a box.
+
+Usage:  onemind-uki-check check     exit 0 = fine to commit, exit 1 = refuse (one line on stdout says why)
+        onemind-uki-check record    after a successful commit: raise the floor (or reset it after a rollback)
+Only runs on the UKI route: the marker /usr/lib/onemind/uki-route is installed by assemble.py tree --boot efi.
+"""
+import os, re, sys
+
+ROUTE_MARKER = os.environ.get("ONEMIND_UKI_ROUTE_MARKER", "/usr/lib/onemind/uki-route")
+MODULES = os.environ.get("ONEMIND_MODULES_DIR", "/usr/lib/modules")
+STATE = os.environ.get("ONEMIND_STATE_DIR", "/data/onemind")
+OSREL = os.environ.get("ONEMIND_OS_RELEASE", "/usr/lib/os-release")
+
+
+def vkey(v):
+    """Sort key for a version string: numbers compare as numbers and beat words ("2.10" > "2.9"). None if empty."""
+    parts = [p for p in re.split(r"[^0-9A-Za-z]+", v or "") if p]
+    if not parts:
+        return None
+    return [(1, int(p), "") if p.isdigit() else (0, 0, p) for p in parts]
+
+
+def read_version(osrel=OSREL):
+    try:
+        for line in open(osrel, encoding="utf-8"):
+            if line.startswith("ONEMIND_VERSION="):
+                return line.split("=", 1)[1].strip().strip('"')
+    except OSError:
+        pass
+    return ""
+
+
+def read_floor(state=STATE):
+    try:
+        return open(os.path.join(state, "uki-floor"), encoding="utf-8").read().strip()
+    except OSError:
+        return ""
+
+
+def check(kernel, version, modules=MODULES, state=STATE):
+    """(ok, why). Pure of side effects."""
+    if not kernel or not os.path.isdir(os.path.join(modules, kernel)):
+        return False, f"kernel {kernel or '?'} of the booted UKI is not the kernel of this root (no {modules}/{kernel or '?'})"
+    floor = read_floor(state)
+    rollback = os.path.exists(os.path.join(state, "rollback-requested"))
+    vk, fk = vkey(version), vkey(floor)
+    if vk is None or version == "unknown":
+        return True, "version unreadable, floor check skipped"
+    if fk is not None and vk < fk and not rollback:
+        return False, f"version {version} is older than the committed floor {floor} and no rollback was requested"
+    return True, "rollback requested by the owner" if rollback and fk is not None and vk < fk else "ok"
+
+
+def record(version, state=STATE):
+    """After a good commit: floor = max(floor, version); a requested rollback sets it to this version and is used up."""
+    if vkey(version) is None or version == "unknown":
+        return
+    marker = os.path.join(state, "rollback-requested")
+    floor = read_floor(state)
+    if os.path.exists(marker) or vkey(floor) is None or vkey(version) > vkey(floor):
+        tmp = os.path.join(state, "uki-floor.tmp")
+        with open(tmp, "w", encoding="utf-8") as f:
+            f.write(version + "\n")
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, os.path.join(state, "uki-floor"))
+    if os.path.exists(marker):
+        os.remove(marker)
+
+
+def main(argv):
+    if len(argv) != 2 or argv[1] not in ("check", "record"):
+        print(__doc__.split("Usage:")[1].split("Only runs")[0], file=sys.stderr)
+        return 2
+    if not os.path.exists(ROUTE_MARKER):
+        return 0   # GRUB route: not this check's job
+    version = read_version()
+    if argv[1] == "record":
+        record(version)
+        return 0
+    ok, why = check(os.uname().release, version)
+    print(why)
+    return 0 if ok else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))
