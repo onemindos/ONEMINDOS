@@ -466,6 +466,22 @@ def box_ca(p: Paths, box: str):
     return BoxCA(Path(p.tls), box)
 
 
+CLOCK_WAIT = "/usr/lib/onemind/clock-wait"
+CLOCK_WAIT_SECONDS = 60
+
+
+def wait_for_clock(script: str = CLOCK_WAIT, seconds: int = CLOCK_WAIT_SECONDS, runner=subprocess.run) -> None:
+    """Before the box CA is made (rv7 OS-11): give the network clock up to `seconds` to synchronise, because the CA
+    and every certificate it signs carry the clock's date as their start. Never fatal and always bounded: a box
+    without network makes its CA with the clock as it is (and says so in the journal)."""
+    if not os.access(script, os.X_OK):
+        return
+    try:
+        runner([script, str(seconds)], check=False, timeout=seconds + 20)
+    except (OSError, subprocess.SubprocessError) as exc:
+        log(f"clock wait skipped: {exc.__class__.__name__}")
+
+
 def make_ca(p: Paths, box: str) -> str:
     """Create (or keep) the box CA with the HTTPS and control certificates, then publish its
     certificate as /data/onemind/identity/ca.pem, the file tailscaled trusts (SSL_CERT_FILE).
@@ -952,6 +968,7 @@ def configure(p: Paths, cfg: dict, source: str) -> str | None:
         if lan:
             write(p.lan_file, lan + "\n", 0o644)
         st["box"] = box
+        wait_for_clock()
         st["ca_sha256"] = make_ca(p, box)
         ensure_rescue_tls(p)                # CORE-UPDATE-9: needs the box CA above
         nats_service_keys(p)
