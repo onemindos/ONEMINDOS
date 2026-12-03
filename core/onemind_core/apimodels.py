@@ -415,12 +415,19 @@ class AboutNode(BaseModel):
     uptime_s: int | None = None
 
 
+class TrialBox(BaseModel):
+    """Present in GET /v1/os/about only on a box that first booted from a trial image (a VM download)."""
+
+    since: str | None = Field(default=None, description="When the trial box first booted (UTC, RFC 3339), if known")
+
+
 class About(BaseModel):
     """GET /v1/os/about."""
 
     hub_node_id: str | None
     node_count: int
     nodes: list[AboutNode]
+    trial: TrialBox | None = Field(default=None, description="Set on a trial box; null on a real box")
 
 
 

@@ -25,6 +25,17 @@
             },
             "title": "Nodes",
             "type": "array"
+          },
+          "trial": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TrialBox"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Set on a trial box; null on a real box"
           }
         },
         "required": [
@@ -27776,6 +27787,25 @@
           "path"
         ],
         "title": "TrashOp",
+        "type": "object"
+      },
+      "TrialBox": {
+        "description": "Present in GET /v1/os/about only on a box that first booted from a trial image (a VM download).",
+        "properties": {
+          "since": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When the trial box first booted (UTC, RFC 3339), if known",
+            "title": "Since"
+          }
+        },
+        "title": "TrialBox",
         "type": "object"
       },
       "Trim": {
