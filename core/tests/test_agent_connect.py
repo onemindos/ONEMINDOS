@@ -29,8 +29,8 @@ def test_clean_found_keeps_known_names_once_and_drops_the_rest():
     assert clean_found("claude") == [] and clean_found(None) == []
     raw = [{"harness": "codex", "via": "login_shell"}, {"harness": "claude", "via": "path"},
            {"harness": "claude", "via": "login_shell"}, {"harness": "rm-rf", "via": "path"},
-           {"harness": "pi", "via": "/home/zeus/.nvm/bin"}, {"harness": "pi"}, "gemini", 7,
-           {"harness": "grok", "via": "path", "path": "/home/zeus/bin/grok"}]
+           {"harness": "pi", "via": "/home/alex/.nvm/bin"}, {"harness": "pi"}, "gemini", 7,
+           {"harness": "grok", "via": "path", "path": "/home/alex/bin/grok"}]
     assert clean_found(raw) == [{"harness": "claude", "via": "path"}, {"harness": "codex", "via": "login_shell"},
                                 {"harness": "grok", "via": "path"}]
 
