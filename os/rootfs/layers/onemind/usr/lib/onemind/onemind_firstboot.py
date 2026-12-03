@@ -135,6 +135,8 @@ class Paths:
         self.esp_conf = j("boot", "efi", "onemind.conf")
         self.esp_boot = j("boot", "efi", "EFI", "BOOT")                  # grub.cfg, grubenv and user.cfg live here
         self.esp_user_cfg = j("boot", "efi", "EFI", "BOOT", "user.cfg")  # the boot menu lock (os/assemble/grub.cfg.in)
+        self.rauc_conf = j("etc", "rauc", "system.conf")                 # bootloader=grub or efi: the boot route
+        self.efivars = j("sys", "firmware", "efi", "efivars")            # SecureBoot-<EFI_GLOBAL>: Secure Boot on or off
         self.cloud_userdata = j("var", "lib", "cloud", "instance", "user-data.txt")
         self.seed_mnt = j("run", "onemind", "seed")
         self.run = j("run", "onemind")
@@ -389,11 +391,57 @@ def grub_pbkdf2(password: str, salt: bytes | None = None, rounds: int = GRUB_PBK
     return f"grub.pbkdf2.sha512.{rounds}.{salt.hex().upper()}.{h.hex().upper()}"
 
 
+def boot_route(p: Paths) -> str | None:
+    """The RAUC backend this image was built for (`bootloader=` in /etc/rauc/system.conf): "grub" on the GRUB route,
+    "efi" on the signed-UKI route (D-019, os/assemble/assemble.py tree --boot efi), None when it cannot be read."""
+    try:
+        with open(p.rauc_conf) as f:
+            for line in f:
+                if line.startswith("bootloader="):
+                    return line.split("=", 1)[1].strip()
+    except OSError:
+        pass
+    return None
+
+
+EFI_GLOBAL = "8be4df61-93ca-11d2-aa0d-00e098032b8c"   # EFI_GLOBAL_VARIABLE: the SecureBoot variable's GUID
+
+
+def secure_boot_on(p: Paths) -> bool:
+    """True only when the firmware says Secure Boot is enforced: the SecureBoot variable's value byte is 1 (an efivarfs
+    file starts with 4 attribute bytes; the 5th is the value). Absent, 0 or unreadable all count as off."""
+    try:
+        with open(os.path.join(p.efivars, f"SecureBoot-{EFI_GLOBAL}"), "rb") as f:
+            data = f.read(5)
+    except OSError:
+        return False
+    return len(data) == 5 and data[4] == 1
+
+
+# On the signed-UKI route there is no boot menu to lock: the firmware starts the slot's signed UKI directly (its
+# command line is inside the signed file). What still lets someone at the keyboard change how the box starts is the
+# firmware's own setup screen (boot entries, Secure Boot on or off), and only a firmware admin password locks that.
+# OneMind cannot set it for the owner, so first boot says so once instead of showing a GRUB password that does nothing.
+FIRMWARE_LOCK = ("ONEMIND-FIRSTBOOT: no boot menu on this box: it starts a signed kernel directly, with no GRUB "
+                 "password. Set a firmware admin password in the BIOS/UEFI setup")
+FIRMWARE_LOCK_SB_ON = " so nobody at the keyboard can turn Secure Boot off or change how the box starts."
+FIRMWARE_LOCK_SB_OFF = (". Secure Boot is off, so until you set that password anyone at the keyboard can change how "
+                        "the box starts; turn Secure Boot on when you are ready (os/secureboot/README.md).")
+
+
+def firmware_lock_advice(p: Paths) -> str | None:
+    """The line first boot shows on the signed-UKI route, or None on every other route (GRUB has its own lock)."""
+    if boot_route(p) != "efi":
+        return None
+    return FIRMWARE_LOCK + (FIRMWARE_LOCK_SB_ON if secure_boot_on(p) else FIRMWARE_LOCK_SB_OFF)
+
+
 def ensure_boot_lock(p: Paths) -> str | None:
     """Give this box its boot menu password the first time. Returns the password to show, or None when it
-    already has one or the box has no GRUB ESP (a board that boots another way). Never raises: a full or
+    already has one, the box has no GRUB ESP (a board that boots another way), or it is on the signed-UKI route
+    (no GRUB reads user.cfg there; firmware_lock_advice says what locks that box). Never raises: a full or
     read-only ESP must not stop first boot (the menu then stays locked with no password: nobody can edit it)."""
-    if not os.path.isdir(p.esp_boot) or os.path.exists(p.esp_user_cfg):
+    if boot_route(p) == "efi" or not os.path.isdir(p.esp_boot) or os.path.exists(p.esp_user_cfg):
         return None
     pw = boot_password()
     try:
@@ -1245,6 +1293,9 @@ def finish(p: Paths, cfg: dict, source: str) -> int:
         console(p, f"ONEMIND BOOT MENU PASSWORD (user {BOOT_USER}, shown once, only its hash is stored): {boot_pw}")
         run_dir(p)
         write(os.path.join(p.run, "boot-menu-password"), boot_pw + "\n")   # tmpfs: for the recovery kit, gone at reboot
+    advice = firmware_lock_advice(p)    # signed-UKI route: no boot menu password; the firmware's own lock instead
+    if advice:
+        log(advice); console(p, advice)
     if owner:
         console(p, "ONEMIND-FIRSTBOOT: the owner token below is shown once; only its sha256 is stored.")
         console(p, f"ONEMIND OWNER TOKEN: {owner}")

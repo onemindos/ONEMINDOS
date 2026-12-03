@@ -15,6 +15,7 @@
 #   make firstboot BOARD=x86_64-efi [FUPTO=F4]          -> out/firstboot-<board>/ (F0-F4, CRITERIA-FIRSTBOOT.md)
 #   make realtime BOARD=x86_64-efi-rt                  -> out/realtime-<board>/ (RT1-RT3, CRITERIA-REALTIME.md)
 #   make secureboot-test                                -> out/secureboot-x86_64-efi/ (SB1-SB9, CRITERIA-SECUREBOOT.md)
+#   make ukiflows-test                                  -> out/ukiflows-x86_64-efi/ (U1-U5, CRITERIA-UKIFLOWS.md: boot lock, rollback, recovery, reset on the UKI route)
 #   make bootlock  BOARD=x86_64-efi                     -> out/bootlock-<board>/ (B1-B6, CRITERIA-BOOTLOCK.md)
 #   make rollback  BOARD=x86_64-efi                     -> out/rollback-<board>/ (RB0-RB4, CRITERIA-ROLLBACK.md)
 #   make powercut  BOARD=x86_64-efi                     -> out/powercut-<board>/ (F26-F28 and F33, CRITERIA-FIRSTBOOT.md sections 21, 22 and 25)
@@ -63,7 +64,7 @@ comma       = ,
 DOCKER_RUN  = docker run --rm --platform $(PLATFORM) -v "$(CURDIR)":/src:ro -v "$(CURDIR)/$(OUT)":/out
 KVM         = $(shell [ -w /dev/kvm ] && echo --device /dev/kvm)
 
-.PHONY: help tools rootfs repro-check image fixtures battery firstboot bootlock rollback sysextguard dataenc convert hygiene hygiene-selftest lint test kit clean secureboot-image secureboot-test
+.PHONY: help tools rootfs repro-check image fixtures battery firstboot bootlock rollback sysextguard dataenc convert hygiene hygiene-selftest lint test kit clean secureboot-image secureboot-test ukiflows-test
 
 help:
 	@sed -n 's/^#   make/make/p' Makefile
@@ -299,6 +300,15 @@ secureboot-test:
 	$(DOCKER_RUN) $(KVM) $(TOOLS) python3 -I /src/test/qemu/secureboot.py --disk /out/secureboot-image/disk.img \
 	  --keys /out/secureboot-image --work /out/secureboot-x86_64-efi/work --log /out/secureboot-x86_64-efi/serial.log \
 	  --results /out/secureboot-x86_64-efi/results.json; rc=$$?; rm -rf $(OUT)/secureboot-x86_64-efi/work; exit $$rc
+
+# Lane S part S-IJ: the GRUB route's boot lock, owner rollback, recovery mode and factory reset asked again on the
+# signed-UKI route (U1-U5), on the same Secure Boot test image and throwaway keys. KVM host (CI image workflow).
+ukiflows-test:
+	@test -f $(OUT)/secureboot-image/disk.img || $(MAKE) secureboot-image BOARD=x86_64-efi
+	mkdir -p $(OUT)/ukiflows-x86_64-efi
+	$(DOCKER_RUN) $(KVM) $(TOOLS) python3 -I /src/test/qemu/ukiflows.py --images /out/secureboot-image \
+	  --work /out/ukiflows-x86_64-efi/work --log /out/ukiflows-x86_64-efi/serial.log \
+	  --results /out/ukiflows-x86_64-efi/results.json $(UKIFLOWS_ARGS); rc=$$?; rm -rf $(OUT)/ukiflows-x86_64-efi/work; exit $$rc
 
 convert: tools
 	$(DOCKER_RUN) $(TOOLS) /src/os/assemble/convert.sh /out/image-$(BOARD)
