@@ -280,6 +280,79 @@
         "title": "AboutNode",
         "type": "object"
       },
+      "AccentSet": {
+        "additionalProperties": false,
+        "description": "The four accent roles of the design tokens for one theme.",
+        "properties": {
+          "accent": {
+            "pattern": "^#[0-9a-f]{6}$",
+            "title": "Accent",
+            "type": "string"
+          },
+          "hover": {
+            "pattern": "^#[0-9a-f]{6}$",
+            "title": "Hover",
+            "type": "string"
+          },
+          "soft": {
+            "description": "A quiet tint of the accent for backgrounds.",
+            "pattern": "^#[0-9a-f]{6}$",
+            "title": "Soft",
+            "type": "string"
+          },
+          "text": {
+            "description": "Text on top of the accent colour.",
+            "pattern": "^#[0-9a-f]{6}$",
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "accent",
+          "hover",
+          "text",
+          "soft"
+        ],
+        "title": "AccentSet",
+        "type": "object"
+      },
+      "AccentView": {
+        "additionalProperties": false,
+        "properties": {
+          "dark": {
+            "$ref": "#/components/schemas/AccentSet"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "light": {
+            "$ref": "#/components/schemas/AccentSet"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "source": {
+            "description": "`chosen` when the person picked this preset; `default` when they follow the wallpaper or an unknown name (the box has no wallpaper colour table yet).",
+            "enum": [
+              "chosen",
+              "default"
+            ],
+            "title": "Source",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "source",
+          "light",
+          "dark"
+        ],
+        "title": "AccentView",
+        "type": "object"
+      },
       "AcceptBody": {
         "additionalProperties": false,
         "properties": {
@@ -2880,6 +2953,75 @@
         "title": "Appearance",
         "type": "object"
       },
+      "AppearanceView": {
+        "additionalProperties": false,
+        "description": "The box's look as one person sees it.",
+        "properties": {
+          "accent": {
+            "$ref": "#/components/schemas/AccentView"
+          },
+          "brand": {
+            "$ref": "#/components/schemas/BrandView"
+          },
+          "density": {
+            "enum": [
+              "comfortable",
+              "compact"
+            ],
+            "title": "Density",
+            "type": "string"
+          },
+          "from_person": {
+            "description": "True when these are this person's own saved choices; false when nobody has chosen yet and these are the box defaults.",
+            "title": "From Person",
+            "type": "boolean"
+          },
+          "mode": {
+            "description": "`system` means follow the device; the device may override this.",
+            "enum": [
+              "system",
+              "light",
+              "dark"
+            ],
+            "title": "Mode",
+            "type": "string"
+          },
+          "reduce_motion": {
+            "enum": [
+              "system",
+              "on",
+              "off"
+            ],
+            "title": "Reduce Motion",
+            "type": "string"
+          },
+          "reduce_transparency": {
+            "title": "Reduce Transparency",
+            "type": "boolean"
+          },
+          "version": {
+            "const": 1,
+            "default": 1,
+            "title": "Version",
+            "type": "integer"
+          },
+          "wallpaper": {
+            "$ref": "#/components/schemas/WallpaperView"
+          }
+        },
+        "required": [
+          "mode",
+          "accent",
+          "wallpaper",
+          "density",
+          "reduce_transparency",
+          "reduce_motion",
+          "brand",
+          "from_person"
+        ],
+        "title": "AppearanceView",
+        "type": "object"
+      },
       "ApprovalCard": {
         "description": "The approval card of every action (#723). The host draws it, never an app.\n\nhold is true for an action that cannot be undone (risk destructive) or that moves something\nphysical; physical says which. A physical card also carries limits and a preview and is part of\nplan_sha256.",
         "properties": {
@@ -3925,6 +4067,49 @@
           "time"
         ],
         "title": "BoxPosition",
+        "type": "object"
+      },
+      "BrandView": {
+        "additionalProperties": false,
+        "properties": {
+          "box_name": {
+            "description": "The name the owner gave this box.",
+            "title": "Box Name",
+            "type": "string"
+          },
+          "logo_dark": {
+            "const": "on-dark",
+            "default": "on-dark",
+            "title": "Logo Dark",
+            "type": "string"
+          },
+          "logo_light": {
+            "const": "color",
+            "default": "color",
+            "title": "Logo Light",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "red": {
+            "description": "OneMind Red exactly as the logo draws it.",
+            "title": "Red",
+            "type": "string"
+          },
+          "short_name": {
+            "title": "Short Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "short_name",
+          "box_name",
+          "red"
+        ],
+        "title": "BrandView",
         "type": "object"
       },
       "BridgeStatus": {
@@ -6877,6 +7062,68 @@
         "title": "ContactAdded",
         "type": "object"
       },
+      "ContactIn": {
+        "additionalProperties": false,
+        "properties": {
+          "addresses": {
+            "items": {
+              "maxLength": 1024,
+              "type": "string"
+            },
+            "maxItems": 10,
+            "title": "Addresses",
+            "type": "array"
+          },
+          "emails": {
+            "items": {
+              "maxLength": 254,
+              "type": "string"
+            },
+            "maxItems": 20,
+            "title": "Emails",
+            "type": "array"
+          },
+          "name": {
+            "default": "",
+            "maxLength": 200,
+            "title": "Name",
+            "type": "string"
+          },
+          "notes": {
+            "default": "",
+            "maxLength": 20000,
+            "title": "Notes",
+            "type": "string"
+          },
+          "organization": {
+            "default": "",
+            "maxLength": 200,
+            "title": "Organization",
+            "type": "string"
+          },
+          "phones": {
+            "items": {
+              "maxLength": 80,
+              "type": "string"
+            },
+            "maxItems": 20,
+            "title": "Phones",
+            "type": "array"
+          },
+          "source_id": {
+            "description": "The phone's own id for this contact, stable between runs",
+            "maxLength": 1024,
+            "minLength": 1,
+            "title": "Source Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "source_id"
+        ],
+        "title": "ContactIn",
+        "type": "object"
+      },
       "ContactRecoveryView": {
         "properties": {
           "created_at": {
@@ -8728,6 +8975,40 @@
         "title": "DestinationBody",
         "type": "object"
       },
+      "Device": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$",
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "default": "other",
+            "enum": [
+              "phone",
+              "mac",
+              "windows",
+              "hub",
+              "other"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "label": {
+            "maxLength": 60,
+            "minLength": 1,
+            "title": "Label",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "label"
+        ],
+        "title": "Device",
+        "type": "object"
+      },
       "DeviceAuthorization": {
         "properties": {
           "interval": {
@@ -10011,6 +10292,58 @@
         "title": "ErrorBody",
         "type": "object"
       },
+      "EventIn": {
+        "additionalProperties": false,
+        "properties": {
+          "all_day": {
+            "default": false,
+            "title": "All Day",
+            "type": "boolean"
+          },
+          "ends_at": {
+            "format": "date-time",
+            "title": "Ends At",
+            "type": "string"
+          },
+          "location": {
+            "default": "",
+            "maxLength": 1024,
+            "title": "Location",
+            "type": "string"
+          },
+          "notes": {
+            "default": "",
+            "maxLength": 20000,
+            "title": "Notes",
+            "type": "string"
+          },
+          "source_id": {
+            "description": "The phone's id for this event (plus the start, for one time of a repeat)",
+            "maxLength": 1024,
+            "minLength": 1,
+            "title": "Source Id",
+            "type": "string"
+          },
+          "starts_at": {
+            "format": "date-time",
+            "title": "Starts At",
+            "type": "string"
+          },
+          "title": {
+            "default": "",
+            "maxLength": 200,
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "source_id",
+          "starts_at",
+          "ends_at"
+        ],
+        "title": "EventIn",
+        "type": "object"
+      },
       "ExportFile": {
         "properties": {
           "path": {
@@ -10498,6 +10831,50 @@
           "params"
         ],
         "title": "FeatureActionRequest",
+        "type": "object"
+      },
+      "FileIn": {
+        "additionalProperties": false,
+        "properties": {
+          "file_name": {
+            "default": "",
+            "maxLength": 200,
+            "title": "File Name",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "contacts",
+              "calendar"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "text": {
+            "description": "The .vcf or .ics file as text; read on the box only",
+            "maxLength": 268435456,
+            "title": "Text",
+            "type": "string"
+          },
+          "time_zone": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The person's device time zone (IANA), for all-day and floating times",
+            "title": "Time Zone"
+          }
+        },
+        "required": [
+          "kind",
+          "text"
+        ],
+        "title": "FileIn",
         "type": "object"
       },
       "FileVersion": {
@@ -11319,6 +11696,58 @@
           "max_c"
         ],
         "title": "ForecastDay",
+        "type": "object"
+      },
+      "FoundReport": {
+        "additionalProperties": false,
+        "properties": {
+          "found": {
+            "maximum": 10000000.0,
+            "minimum": 0.0,
+            "title": "Found",
+            "type": "integer"
+          },
+          "kind": {
+            "enum": [
+              "photos",
+              "contacts",
+              "calendar",
+              "notes",
+              "files",
+              "passwords"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "path": {
+            "enum": [
+              "phone",
+              "file",
+              "connector"
+            ],
+            "title": "Path",
+            "type": "string"
+          },
+          "photos_source_id": {
+            "anyOf": [
+              {
+                "maxLength": 40,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "photos only: this phone's /v1/photos/sources id; its receipts are the counts",
+            "title": "Photos Source Id"
+          }
+        },
+        "required": [
+          "kind",
+          "path",
+          "found"
+        ],
+        "title": "FoundReport",
         "type": "object"
       },
       "GeoSite": {
@@ -13230,6 +13659,54 @@
         "title": "IssuedKit",
         "type": "object"
       },
+      "ItemsIn": {
+        "additionalProperties": false,
+        "properties": {
+          "contacts": {
+            "items": {
+              "$ref": "#/components/schemas/ContactIn"
+            },
+            "maxItems": 500,
+            "title": "Contacts",
+            "type": "array"
+          },
+          "events": {
+            "items": {
+              "$ref": "#/components/schemas/EventIn"
+            },
+            "maxItems": 500,
+            "title": "Events",
+            "type": "array"
+          },
+          "found": {
+            "anyOf": [
+              {
+                "maximum": 10000000.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What the phone holds in all",
+            "title": "Found"
+          },
+          "kind": {
+            "enum": [
+              "contacts",
+              "calendar"
+            ],
+            "title": "Kind",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind"
+        ],
+        "title": "ItemsIn",
+        "type": "object"
+      },
       "JoinChatRoom": {
         "additionalProperties": false,
         "properties": {
@@ -13812,6 +14289,47 @@
           "on"
         ],
         "title": "KillSwitchBody",
+        "type": "object"
+      },
+      "KindPath": {
+        "properties": {
+          "path": {
+            "enum": [
+              "phone",
+              "file",
+              "connector"
+            ],
+            "title": "Path",
+            "type": "string"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why a path is not ready, in words the app shows as they are",
+            "title": "Reason"
+          },
+          "state": {
+            "enum": [
+              "ready",
+              "coming",
+              "unavailable"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "path",
+          "state",
+          "reason"
+        ],
+        "title": "KindPath",
         "type": "object"
       },
       "KioskChange": {
@@ -16195,6 +16713,191 @@
         "title": "MotionLockoutState",
         "type": "object"
       },
+      "MoveCleanup": {
+        "properties": {
+          "locked": {
+            "description": "Unlocked only when every found item is in a verified backup, never in a trial box",
+            "title": "Locked",
+            "type": "boolean"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          },
+          "safe_to_remove": {
+            "title": "Safe To Remove",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "locked",
+          "safe_to_remove",
+          "reason"
+        ],
+        "title": "MoveCleanup",
+        "type": "object"
+      },
+      "MoveJob": {
+        "properties": {
+          "as_of": {
+            "title": "As Of",
+            "type": "string"
+          },
+          "banner": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Shown on every Move to OneMind screen while set",
+            "title": "Banner"
+          },
+          "created_at": {
+            "title": "Created At",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "kinds": {
+            "items": {
+              "$ref": "#/components/schemas/MoveKindProgress"
+            },
+            "title": "Kinds",
+            "type": "array"
+          },
+          "trial": {
+            "title": "Trial",
+            "type": "boolean"
+          },
+          "updated_at": {
+            "title": "Updated At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "trial",
+          "banner",
+          "created_at",
+          "updated_at",
+          "as_of",
+          "kinds"
+        ],
+        "title": "MoveJob",
+        "type": "object"
+      },
+      "MoveKindOption": {
+        "properties": {
+          "kind": {
+            "enum": [
+              "photos",
+              "contacts",
+              "calendar",
+              "notes",
+              "files",
+              "passwords"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "lands_in": {
+            "description": "The built-in app the kind lands in",
+            "title": "Lands In",
+            "type": "string"
+          },
+          "paths": {
+            "description": "Most private path first",
+            "items": {
+              "$ref": "#/components/schemas/KindPath"
+            },
+            "title": "Paths",
+            "type": "array"
+          }
+        },
+        "required": [
+          "kind",
+          "lands_in",
+          "paths"
+        ],
+        "title": "MoveKindOption",
+        "type": "object"
+      },
+      "MoveKindProgress": {
+        "properties": {
+          "cleanup": {
+            "$ref": "#/components/schemas/MoveCleanup"
+          },
+          "failed": {
+            "title": "Failed",
+            "type": "integer"
+          },
+          "found": {
+            "description": "What the source holds, as the source reported it or as read from the export",
+            "title": "Found",
+            "type": "integer"
+          },
+          "in_verified_backup": {
+            "description": "Stored before a backup snapshot that passed a restore check",
+            "title": "In Verified Backup",
+            "type": "integer"
+          },
+          "kind": {
+            "enum": [
+              "photos",
+              "contacts",
+              "calendar",
+              "notes",
+              "files",
+              "passwords"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "path": {
+            "enum": [
+              "phone",
+              "file",
+              "connector"
+            ],
+            "title": "Path",
+            "type": "string"
+          },
+          "problems": {
+            "items": {
+              "$ref": "#/components/schemas/MoveProblem"
+            },
+            "title": "Problems",
+            "type": "array"
+          },
+          "updated_at": {
+            "title": "Updated At",
+            "type": "string"
+          },
+          "verified": {
+            "description": "Stored on the box and read back with a matching SHA-256",
+            "title": "Verified",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "kind",
+          "path",
+          "found",
+          "verified",
+          "in_verified_backup",
+          "failed",
+          "problems",
+          "cleanup",
+          "updated_at"
+        ],
+        "title": "MoveKindProgress",
+        "type": "object"
+      },
       "MoveOp": {
         "additionalProperties": false,
         "properties": {
@@ -16240,6 +16943,45 @@
           "to_path"
         ],
         "title": "MoveOp",
+        "type": "object"
+      },
+      "MoveProblem": {
+        "properties": {
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What changed on the way, for an entry that did come over",
+            "title": "Note"
+          },
+          "problem": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why this entry is not on the box",
+            "title": "Problem"
+          }
+        },
+        "required": [
+          "label",
+          "problem",
+          "note"
+        ],
+        "title": "MoveProblem",
         "type": "object"
       },
       "MtrHop": {
@@ -20101,6 +20843,48 @@
         "title": "PhotoPin",
         "type": "object"
       },
+      "PickUp": {
+        "properties": {
+          "device": {
+            "$ref": "#/components/schemas/Device"
+          },
+          "expires_at": {
+            "title": "Expires At",
+            "type": "string"
+          },
+          "pointer": {
+            "$ref": "#/components/schemas/Pointer"
+          },
+          "updated_at": {
+            "title": "Updated At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "device",
+          "pointer",
+          "updated_at",
+          "expires_at"
+        ],
+        "title": "PickUp",
+        "type": "object"
+      },
+      "PickUps": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/PickUp"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "PickUps",
+        "type": "object"
+      },
       "PlacedActionParams": {
         "additionalProperties": false,
         "properties": {
@@ -20573,6 +21357,41 @@
         "title": "PluginSummary",
         "type": "object"
       },
+      "Pointer": {
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "enum": [
+              "space",
+              "record",
+              "legacy",
+              "search",
+              "map",
+              "move"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "link": {
+            "maxLength": 400,
+            "title": "Link",
+            "type": "string"
+          },
+          "title": {
+            "maxLength": 120,
+            "minLength": 1,
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "link",
+          "title"
+        ],
+        "title": "Pointer",
+        "type": "object"
+      },
       "PolicyBody": {
         "additionalProperties": false,
         "properties": {
@@ -20859,6 +21678,23 @@
           "supported_until"
         ],
         "title": "ProtocolVersionInfo",
+        "type": "object"
+      },
+      "Publish": {
+        "additionalProperties": false,
+        "properties": {
+          "device": {
+            "$ref": "#/components/schemas/Device"
+          },
+          "pointer": {
+            "$ref": "#/components/schemas/Pointer"
+          }
+        },
+        "required": [
+          "device",
+          "pointer"
+        ],
+        "title": "Publish",
         "type": "object"
       },
       "PushIn": {
@@ -31306,6 +32142,21 @@
         "title": "WakeParams",
         "type": "object"
       },
+      "WallpaperView": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "description": "The wallpaper's catalogue id. A client that does not ship it keeps its plain background.",
+            "title": "Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "title": "WallpaperView",
+        "type": "object"
+      },
       "WeatherView": {
         "properties": {
           "forecast": {
@@ -35122,6 +35973,50 @@
         "summary": "App State",
         "tags": [
           "apps"
+        ]
+      }
+    },
+    "/v1/appearance": {
+      "get": {
+        "operationId": "appearance.get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppearanceView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "304": {
+            "description": "The ETag still matches."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          }
+        },
+        "summary": "Read",
+        "tags": [
+          "me"
         ]
       }
     },
@@ -48779,6 +49674,184 @@
         ]
       }
     },
+    "/v1/desktop/update/files/{channel}/{name}": {
+      "get": {
+        "description": "One file of a desktop update, by name, from this box's update folder only.",
+        "operationId": "desktop.update_file",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "channel",
+            "required": true,
+            "schema": {
+              "enum": [
+                "stable",
+                "dev"
+              ],
+              "title": "Channel",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "title": "Name",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "A signed desktop update file"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "No such resource (not_found)"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request failed validation (conflict, with the bad fields in message)"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "instance:read"
+            ]
+          }
+        ],
+        "summary": "Update File",
+        "tags": [
+          "desktop"
+        ]
+      }
+    },
+    "/v1/desktop/update/{channel}/{platform}": {
+      "get": {
+        "description": "The desktop app's update offer from this box: version, signature, notes and a download on this box. The app\nverifies the signature with its built-in key and installs only a newer version, and only after a click.",
+        "operationId": "desktop.update_check",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "channel",
+            "required": true,
+            "schema": {
+              "enum": [
+                "stable",
+                "dev"
+              ],
+              "title": "Channel",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "platform",
+            "required": true,
+            "schema": {
+              "title": "Platform",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "204": {
+            "description": "The box has no desktop update for this channel and platform"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request failed validation (conflict, with the bad fields in message)"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "instance:read"
+            ]
+          }
+        ],
+        "summary": "Update Check",
+        "tags": [
+          "desktop"
+        ]
+      }
+    },
     "/v1/dictation": {
       "get": {
         "operationId": "dictation.status",
@@ -58060,6 +59133,219 @@
         ]
       }
     },
+    "/v1/me/continuity": {
+      "delete": {
+        "operationId": "me.continuity.stop",
+        "parameters": [
+          {
+            "description": "the device that stops sharing; its pointer is deleted now",
+            "in": "query",
+            "name": "device",
+            "required": true,
+            "schema": {
+              "description": "the device that stops sharing; its pointer is deleted now",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$",
+              "title": "Device",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request failed validation (conflict, with the bad fields in message)"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "*"
+            ]
+          }
+        ],
+        "summary": "Stop",
+        "tags": [
+          "me"
+        ]
+      },
+      "get": {
+        "description": "What the person's other devices have open now, newest first. Only the caller's own, never anyone else's.",
+        "operationId": "me.continuity.list",
+        "parameters": [
+          {
+            "description": "this device's id; its own pointer is left out",
+            "in": "query",
+            "name": "device",
+            "required": true,
+            "schema": {
+              "description": "this device's id; its own pointer is left out",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$",
+              "title": "Device",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PickUps"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request failed validation (conflict, with the bad fields in message)"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "*"
+            ]
+          }
+        ],
+        "summary": "Pick Up",
+        "tags": [
+          "me"
+        ]
+      },
+      "put": {
+        "description": "Tell the box what this device has open (a pointer only). Kept for 12 hours, one per device.",
+        "operationId": "me.continuity.publish",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Publish"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PickUp"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request body over its limit (payload_too_large)"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request failed validation (conflict, with the bad fields in message)"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "*"
+            ]
+          }
+        ],
+        "summary": "Publish",
+        "tags": [
+          "me"
+        ]
+      }
+    },
     "/v1/me/dashboard-card": {
       "get": {
         "operationId": "me.dashboard_card.get",
@@ -61208,6 +62494,587 @@
         "summary": "Summary",
         "tags": [
           "monitoring"
+        ]
+      }
+    },
+    "/v1/move/jobs": {
+      "get": {
+        "operationId": "move.list_jobs",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/MoveJob"
+                  },
+                  "title": "Response Move.List Jobs",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "builtin-records:write"
+            ]
+          }
+        ],
+        "summary": "List Jobs",
+        "tags": [
+          "move"
+        ]
+      },
+      "post": {
+        "description": "Start (or return) the caller's own move. One move per person; it never deletes anything anywhere.",
+        "operationId": "move.start",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MoveJob"
+                }
+              }
+            },
+            "description": "The person's move already exists"
+          },
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MoveJob"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "builtin-records:write"
+            ]
+          }
+        ],
+        "summary": "Start",
+        "tags": [
+          "move"
+        ]
+      }
+    },
+    "/v1/move/jobs/{job_id}": {
+      "get": {
+        "operationId": "move.get_job",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "title": "Job Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MoveJob"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "No such resource (not_found)"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "stale_precondition, expired, conflict or policy_refused"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request failed validation (conflict, with the bad fields in message)"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "builtin-records:write"
+            ]
+          }
+        ],
+        "summary": "Get Job",
+        "tags": [
+          "move"
+        ]
+      }
+    },
+    "/v1/move/jobs/{job_id}/files": {
+      "post": {
+        "description": "A vCard (.vcf) or iCalendar (.ics) export, read on the box. The file itself is not kept.",
+        "operationId": "move.import_file",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "title": "Job Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FileIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MoveJob"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "No such resource (not_found)"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "stale_precondition, expired, conflict or policy_refused"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request body over its limit (payload_too_large)"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request failed validation (conflict, with the bad fields in message)"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "builtin-records:write"
+            ]
+          }
+        ],
+        "summary": "Import File",
+        "tags": [
+          "move"
+        ]
+      }
+    },
+    "/v1/move/jobs/{job_id}/found": {
+      "put": {
+        "description": "The source's own count for one kind (the phone counts its contacts, events or photos).",
+        "operationId": "move.report_found",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "title": "Job Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FoundReport"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MoveJob"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "No such resource (not_found)"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "stale_precondition, expired, conflict or policy_refused"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request body over its limit (payload_too_large)"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request failed validation (conflict, with the bad fields in message)"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "builtin-records:write"
+            ]
+          }
+        ],
+        "summary": "Report Found",
+        "tags": [
+          "move"
+        ]
+      }
+    },
+    "/v1/move/jobs/{job_id}/items": {
+      "post": {
+        "description": "Contacts or events read on the phone, up to 500 per call; a repeat of the same source id is not copied twice.",
+        "operationId": "move.import_items",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "title": "Job Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ItemsIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MoveJob"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "No such resource (not_found)"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "stale_precondition, expired, conflict or policy_refused"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request body over its limit (payload_too_large)"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request failed validation (conflict, with the bad fields in message)"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "builtin-records:write"
+            ]
+          }
+        ],
+        "summary": "Import Items",
+        "tags": [
+          "move"
+        ]
+      }
+    },
+    "/v1/move/kinds": {
+      "get": {
+        "description": "What can come over and by which path, with the honest reason for anything not ready yet.",
+        "operationId": "move.kinds",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/MoveKindOption"
+                  },
+                  "title": "Response Move.Kinds",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "builtin-records:write"
+            ]
+          }
+        ],
+        "summary": "Kinds",
+        "tags": [
+          "move"
         ]
       }
     },
