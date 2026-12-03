@@ -7,6 +7,10 @@
 # Output in <out-dir>: onemind-installer-<arch>-<version>.img (GPT: ESP with GRUB + kernel,
 # read-only ext4 root with the compressed image) and SHA256SUMS. No keys are made or used here:
 # the payload is the already-signed image, checked against its SHA256SUMS before it is packed.
+# <image-dir>/secureboot/ (a release on the signed-UKI route, filled by scripts/release/installer-payload.py): the db
+# certificate and the ceremony's enrolment files, all public. They go into the payload (payload/secureboot/, for the
+# installer's key enrolment) and onto the stick's FAT partition (/secureboot/, where a BIOS "import key from file"
+# menu can read them). Only the names below are taken; anything else there stops the build.
 set -euo pipefail
 ROOTFS=$1; IMGDIR=$2; OUT=$3
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -43,6 +47,19 @@ json.dump({"schema": "onemind.installer-payload/v1", "board": board, "version": 
           open(out, "w"), indent=1)
 PY
 cat "$P/payload.json"
+SBNAMES=" db.crt PK.crt KEK.crt PK.esl KEK.esl db.esl PK.auth KEK.auth db.auth "
+if [ -d "$IMGDIR/secureboot" ]; then
+  [ -s "$IMGDIR/secureboot/db.crt" ] || { echo "$IMGDIR/secureboot has no db.crt" >&2; exit 1; }
+  mkdir -p "$P/secureboot" "$W/esp/secureboot"
+  for f in "$IMGDIR/secureboot"/* "$IMGDIR/secureboot"/.[!.]*; do
+    [ -e "$f" ] || continue
+    n=$(basename "$f")
+    case "$SBNAMES" in *" $n "*) ;; *) echo "$IMGDIR/secureboot holds $n: only public Secure Boot files may go on the stick" >&2; exit 1 ;; esac
+    grep -q 'PRIVATE KEY' "$f" && { echo "$IMGDIR/secureboot/$n holds a private key" >&2; exit 1; }
+    cp "$f" "$P/secureboot/$n"; cp "$f" "$W/esp/secureboot/$n"
+  done
+  log "Secure Boot files on the stick: $(cd "$P/secureboot" && echo *)"
+fi
 printf 'installer=%s target=%s version=%s\n' "$NAME" "$TARGET" "$VERSION" > "$T/usr/share/onemind-installer/build-info.txt"
 
 log "partition UUIDs (fixed per label, like os/assemble/assemble.py)"

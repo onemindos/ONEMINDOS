@@ -34,8 +34,15 @@ def cmdline(console, partuuid, slot):
     return f"{console} {CMDLINE_TAIL} root=PARTUUID={partuuid} rauc.slot={slot}"
 
 
+def is_token(key):
+    """A key that stays on a token (YubiKey, HSM), named by its PKCS#11 URI (os/assemble/sbrelease.py, db.uri)."""
+    return bool(key) and str(key).startswith("pkcs11:")
+
+
 def need_files(*paths):
     for p in paths:
+        if is_token(p):
+            continue
         if not p or not os.path.isfile(p):
             raise SystemExit(f"ERROR: Secure Boot signing needs the file {p!r}")
 
@@ -54,9 +61,11 @@ SBAT_LINES = ("sbat,1,SBAT Version,sbat,1,https://github.com/rhboot/shim/blob/ma
 
 
 def ukify_cmd(kernel, initrd, cmd, osrel, out, key, cert, stub=STUB):
-    """The ukify command that builds and signs one UKI (sbsign does the signing), with an SBAT section."""
+    """The ukify command that builds and signs one UKI (sbsign does the signing), with an SBAT section. A pkcs11: key
+    is reached through the OpenSSL pkcs11 engine, which ukify passes on to sbsign (--engine)."""
+    engine = ["--signing-engine=pkcs11"] if is_token(key) else []
     return ["ukify", "build", *[f"--sbat={l}" for l in SBAT_LINES], f"--linux={kernel}", f"--initrd={initrd}", f"--cmdline={cmd}",
-            f"--os-release=@{osrel}", f"--stub={stub}", "--signtool=sbsign",
+            f"--os-release=@{osrel}", f"--stub={stub}", "--signtool=sbsign", *engine,
             f"--secureboot-private-key={key}", f"--secureboot-certificate={cert}", f"--output={out}"]
 
 
@@ -67,7 +76,8 @@ def build_uki(kernel, initrd, cmd, osrel, out, key, cert, stub=STUB):
 
 
 def sbsign_cmd(src, dst, key, cert):
-    return ["sbsign", "--key", key, "--cert", cert, "--output", dst, src]
+    engine = ["--engine", "pkcs11"] if is_token(key) else []
+    return ["sbsign", *engine, "--key", key, "--cert", cert, "--output", dst, src]
 
 
 def sign_efi(src, dst, key, cert):
