@@ -3,6 +3,7 @@
 unit wiring, and the status page responder. The boot behaviour itself is TD1-TD3 in the QEMU battery
 (test/qemu/CRITERIA-DATAFAIL.md)."""
 import configparser, os, re, shutil, subprocess, tempfile, types, unittest
+from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 REC = os.path.join(ROOT, "os", "recovery")
@@ -236,8 +237,9 @@ class Harness(unittest.TestCase):
                 cmds.append(cmd)
                 return 0, ""
         rt.host_get = lambda path: (0, "")
-        rt.time.sleep = lambda s: None
-        rt.recovery_check(VM())
+        # rt.time is the shared time module: patch it for this call only, or every later test loses its sleeps
+        with mock.patch.object(rt.time, "sleep", lambda s: None):
+            rt.recovery_check(VM())
         self.assertIn(rt.IP_WAIT_CMD, cmds[0])
 
     def test_wait_gate_waits_for_the_whole_serial_line(self):
