@@ -165,6 +165,14 @@ class LogStream:
         except (OSError, ValueError):  # the host closed or the follow timed out: the stream ends
             return
 
+    def abort(self) -> None:
+        """From another thread: make a blocked lines() return (shutdown wakes a blocked read; close does not)."""
+        try:
+            if self.conn.sock is not None:
+                self.conn.sock.shutdown(socket.SHUT_RDWR)
+        except OSError:
+            pass
+
     def close(self) -> None:
         # shutdown first: a thread blocked in readline() on this socket wakes up and ends (close alone may not)
         sock = getattr(self.conn, "sock", None)

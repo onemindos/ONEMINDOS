@@ -40,7 +40,7 @@ class FakeKube:
         return self.log_lines[-tail:]
 
     @contextmanager
-    def follow(self, ns, pod, container, tail, max_s):
+    def follow(self, ns, pod, container, tail, max_s, guard=None):
         self.calls.append(("follow", ns, pod, tail, max_s))
         yield iter(self.log_lines)
 

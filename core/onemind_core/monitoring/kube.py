@@ -130,14 +130,17 @@ class KubeReader:
 
     @contextmanager
     def follow(self, namespace: str, pod: str, container: str | None, tail: int,
-               max_s: float) -> Iterator[Iterator[str]]:
-        """`kubectl logs -f`: yields an iterator of lines; the process is killed after max_s or on exit."""
+               max_s: float, guard=None) -> Iterator[Iterator[str]]:
+        """`kubectl logs -f`: yields an iterator of lines; the process is killed after max_s or on exit.
+        A guard (streamguard.StreamGuard) may also kill it, when the caller is no longer valid."""
         args = [self.kubectl, "logs", "-f", pod, "-n", namespace, f"--tail={tail}"]
         args += ["-c", container] if container else ["--all-containers=true", "--prefix=true"]
         proc = self.popen(args, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
         timer = threading.Timer(max_s, proc.kill)
         timer.daemon = True
         timer.start()
+        if guard is not None:
+            guard.attach(proc.kill)
         try:
             yield (line.rstrip("\n") for line in proc.stdout)
         finally:
