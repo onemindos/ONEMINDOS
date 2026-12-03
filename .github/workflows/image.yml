@@ -42,8 +42,8 @@ permissions:
 # boot + firewall, Secure Boot, the T tests): every step still runs once per run, with the same commands and the same
 # pass/fail rules (battery.yml, input `part`). Measured on PR #1458 (run 46965171641): smoke 95 min, then the serial
 # battery 190 min, about 4 h 45 min in all; in parallel the run is as long as its longest job (the T-test leg).
-# A release or a dev build needs the tier 3 artifacts, so it must come from a full dispatch run (see release.yml
-# and dev-build.yml); the ordinary tier 1 + 2 runs do not carry them.
+# A dev build needs the tier 3 artifacts, so it must come from a full dispatch run (see dev-build.yml); the ordinary
+# tier 1 + 2 runs do not carry them. These images never ship: security-nightly.yml builds, release.yml promotes.
 # Concurrency: a newer push to the same PR cancels that PR's superseded run (different PRs have different refs, so
 # they never cancel each other); a newer push to release/next cancels the superseded release/next run; runs on
 # main, the nightly schedule and manual dispatches are never cancelled (each gets its own group).

@@ -13,7 +13,7 @@ from onemind_core.bus import SeedClient
 from onemind_core.natsconf import AgentUser, ServiceKey, new_user_key, render_accounts
 from onemind_core.netconf import FabricSettings
 from test_identity import SoftAuthenticator, csrf, setup_owner
-from test_identity_levels import AttestedAuthenticator, add_key, approve, file_action, lvc, root  # noqa: F401 (fixtures)
+from test_identity_levels import AttestedAuthenticator, add_key, approve, file_action, grant, lvc, root  # noqa: F401 (fixtures)
 from test_jetstream_core import Server
 
 PATH = "/v1/agents/discovered"
@@ -72,7 +72,10 @@ def test_join_requires_a_proven_owner_approval_and_limits_new_credentials(lvc, r
     add_key(lvc, phone, "phone")
     add_key(lvc, bio, "proven")
     public_key = new_user_key()[1]
-    assert lvc.put(KEY, headers=csrf(lvc), json={"nkey": public_key}).status_code == 200
+    # Registering a key gives the agent the bus: a body-bound L2 step-up (#1322 review).
+    assert lvc.put(KEY, headers=csrf(lvc), json={"nkey": public_key}).status_code == 401
+    g = grant(lvc, bio, "agents.nats_key.set", PID, {"nkey": public_key})
+    assert lvc.put(KEY, headers={**csrf(lvc), "OneMind-Step-Up": g}, json={"nkey": public_key}).status_code == 200
     discovery = lvc.app.state.agent_discovery
     discovery.ingest(HB, b"{}")
     params = {"agent_id": PID, "registration": discovery.view("live").agents[0].registration,
@@ -104,7 +107,10 @@ def test_join_requires_a_proven_owner_approval_and_limits_new_credentials(lvc, r
     assert lvc.get("/v1/nodes", headers=bearer).status_code == 200
 
     clock.advance(1)
-    assert lvc.put(KEY, headers=csrf(lvc), json={"nkey": new_user_key()[1]}).status_code == 200
+    replacement = new_user_key()[1]
+    assert lvc.put(KEY, headers=csrf(lvc), json={"nkey": replacement}).status_code == 401
+    g = grant(lvc, bio, "agents.nats_key.set", PID, {"nkey": replacement})
+    assert lvc.put(KEY, headers={**csrf(lvc), "OneMind-Step-Up": g}, json={"nkey": replacement}).status_code == 200
     assert discovery.view("live").agents == []
     assert lvc.get("/v1/nodes", headers=bearer).status_code == 401
     discovery.ingest(HB, b"{}")

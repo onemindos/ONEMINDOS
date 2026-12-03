@@ -54,10 +54,11 @@ jobs:
   mqtt-bridge:
     # Issue #199 (FLD-02): an MQTT 5 client round-trips a message through apps/mosquitto's bridge into
     # NATS and back, with the pinned Mosquitto and NATS images (apps/mosquitto/README.md "Bridge to NATS").
-    # Needs Docker, so it runs on the onemind-kvm pool for trusted events and GitHub-hosted otherwise;
+    # Needs Docker, so it runs on the merge-queue pool in the queue (MQ_RUNNER), the onemind-kvm pool for other trusted
+    # events and GitHub-hosted otherwise;
     # MOSQUITTO_BRIDGE_E2E=required turns a skip into a failure.
     if: ${{ !github.event.pull_request.draft }}
-    runs-on: ${{ (vars.KVM_RUNNER == 'on' && (contains(fromJSON('["push","schedule","workflow_dispatch","merge_group"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository))) && fromJSON('["self-hosted","onemind-kvm"]') || 'ubuntu-24.04' }}
+    runs-on: ${{ (vars.MQ_RUNNER == 'on' && github.event_name == 'merge_group') && fromJSON('["self-hosted","onemind-mq"]') || (vars.KVM_RUNNER == 'on' && (contains(fromJSON('["push","schedule","workflow_dispatch","merge_group"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository))) && fromJSON('["self-hosted","onemind-kvm"]') || 'ubuntu-24.04' }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
@@ -111,7 +112,8 @@ jobs:
       fail-fast: false
       matrix:
         runner: [ubuntu-24.04, ubuntu-24.04-arm]
-    runs-on: ${{ (matrix.runner == 'ubuntu-24.04' && vars.KVM_RUNNER == 'on' && (contains(fromJSON('["push","schedule","workflow_dispatch","merge_group"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository))) && fromJSON('["self-hosted","onemind-kvm"]') || matrix.runner }}
+    # The x86 leg: merge-queue pool in the queue (MQ_RUNNER), onemind-kvm for other trusted events; arm64 stays hosted.
+    runs-on: ${{ (matrix.runner == 'ubuntu-24.04' && vars.MQ_RUNNER == 'on' && github.event_name == 'merge_group') && fromJSON('["self-hosted","onemind-mq"]') || (matrix.runner == 'ubuntu-24.04' && vars.KVM_RUNNER == 'on' && (contains(fromJSON('["push","schedule","workflow_dispatch","merge_group"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository))) && fromJSON('["self-hosted","onemind-kvm"]') || matrix.runner }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2

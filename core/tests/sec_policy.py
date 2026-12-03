@@ -1249,6 +1249,10 @@ POLICY |= {
     # reader gets 200 with present=false. Device health like /v1/os/about: a child has no nodes:read.
     ("GET", "/v1/system/ups"): Row(CHILD_CANNOT, w.p_static("/v1/system/ups"),
                                    "core/onemind_core/routers/ups.py: the UPS on this box, read from upsd on loopback; never a command"),
+    # The box's own position (I2: core/onemind_core/routers/position.py). Read only, from gpsd on loopback; no gpsd in
+    # this world, so a reader gets 200 with present=false. Same scope as the UPS: a child has no nodes:read.
+    ("GET", "/v1/system/position"): Row(CHILD_CANNOT, w.p_static("/v1/system/position"),
+                                        "core/onemind_core/routers/position.py: the box's GNSS position, read from gpsd on loopback; never sent to the receiver"),
 }
 
 # ---- Network screen (NET-UI-01, #239: core/onemind_core/routers/network.py) ---------------------------------

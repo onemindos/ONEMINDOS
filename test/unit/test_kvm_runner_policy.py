@@ -25,6 +25,8 @@ MOVED = {("ci.yml", "mqtt-bridge"), ("ci.yml", "rauc-build"), ("ci-core.yml", "t
          ("image.yml", "scope"), ("image.yml", "dataenc"), ("ci-apps.yml", "plan"),
          ("go-fuzz.yml", "fuzz"), ("reproducible.yml", "repro"),
          ("net-2vm.yml", "two-vm"), ("restore-drill.yml", "restore-drill")}
+# Required merge-queue jobs that need Docker: in the queue they try the merge-queue pool (onemind-mq) first.
+MQ_FIRST_KVM = {("ci-core.yml", "test-postgresql"), ("ci.yml", "mqtt-bridge"), ("ci.yml", "rauc-build")}
 
 
 def workflows():
@@ -58,15 +60,22 @@ class KvmRunnerPolicy(unittest.TestCase):
                  "(github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository))")
         kvm = f"vars.KVM_RUNNER == 'on' && {trust}"
         sel = "fromJSON('[\"self-hosted\",\"onemind-kvm\"]')"
+        # The merge queue's Docker jobs try the merge-queue pool first (MQ_RUNNER, merge_group only, so never a pull
+        # request; founder-approved 2026-12-02, changes/codex-ci-queue-speed.md); the KVM expression after it is unchanged.
+        mq = "(vars.MQ_RUNNER == 'on' && github.event_name == 'merge_group') && fromJSON('[\"self-hosted\",\"onemind-mq\"]') || "
+        mq_x86 = ("(matrix.runner == 'ubuntu-24.04' && vars.MQ_RUNNER == 'on' && github.event_name == 'merge_group') && "
+                  "fromJSON('[\"self-hosted\",\"onemind-mq\"]') || ")
         want = {
             ("image.yml", "image"): f"${{{{ (matrix.runner == 'ubuntu-24.04' && {kvm}) && {sel} || matrix.runner }}}}",
             ("image.yml", "smoke"): f"${{{{ ({kvm}) && {sel} || 'ubuntu-24.04' }}}}",
             ("image.yml", "cloud"): f"${{{{ ({kvm}) && {sel} || 'ubuntu-24.04' }}}}",
             ("image.yml", "installer"): f"${{{{ ({kvm}) && {sel} || 'ubuntu-24.04' }}}}",
-            **{k: f"${{{{ ({kvm}) && {sel} || 'ubuntu-24.04' }}}}" for k in MOVED - {
-                ("ci.yml", "rauc-build")}},
+            **{k: f"${{{{ ({kvm}) && {sel} || 'ubuntu-24.04' }}}}" for k in MOVED - MQ_FIRST_KVM},
+            ("ci-core.yml", "test-postgresql"): f"${{{{ {mq}({kvm}) && {sel} || 'ubuntu-24.04' }}}}",
+            ("ci.yml", "mqtt-bridge"): f"${{{{ {mq}({kvm}) && {sel} || 'ubuntu-24.04' }}}}",
             # rauc-build keeps its arm64 leg on GitHub-hosted arm64; only the x86 leg moves.
-            ("ci.yml", "rauc-build"): f"${{{{ (matrix.runner == 'ubuntu-24.04' && {kvm}) && {sel} || matrix.runner }}}}",
+            ("ci.yml", "rauc-build"): (f"${{{{ {mq_x86}(matrix.runner == 'ubuntu-24.04' && {kvm}) && {sel} || "
+                                       "matrix.runner }}"),
             ("battery.yml", "battery"): (f"${{{{ (inputs.runner == 'ubuntu-24.04' && github.workflow != 'security-nightly' && "
                                          f"{kvm}) && {sel} || inputs.runner }}}}"),
         }

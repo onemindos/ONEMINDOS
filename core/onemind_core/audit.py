@@ -89,6 +89,24 @@ def _last_record(seg: Path) -> dict | None:
     return rec
 
 
+_SURROGATES = re.compile("[\ud800-\udfff]")
+
+
+def clean(value: object) -> object:
+    """V-07: audit text is always valid UTF-8, so the chain hash (which encodes the record as UTF-8) and the
+    JSONL file can never fail on it. A lone UTF-16 surrogate (also what invalid UTF-8 becomes after
+    surrogateescape) turns into U+FFFD; bytes are decoded with replacement. Valid text is returned unchanged."""
+    if isinstance(value, str):
+        return _SURROGATES.sub("\ufffd", value) if _SURROGATES.search(value) else value
+    if isinstance(value, (bytes, bytearray)):
+        return bytes(value).decode("utf-8", "replace")
+    if isinstance(value, dict):
+        return {clean(k): clean(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [clean(v) for v in value]
+    return value
+
+
 def canonical_json(obj: object) -> str:
     return json.dumps(obj, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
 
@@ -317,10 +335,10 @@ class AuditLog:
         body = {
             "seq": self._seq + 1,
             "ts": self.clock().isoformat().replace("+00:00", "Z"),
-            "event": event,
-            "principal": principal,
-            "action_id": action_id,
-            "data": data or {},
+            "event": clean(event),
+            "principal": clean(principal),
+            "action_id": clean(action_id),
+            "data": clean(data or {}),
         }
         digest = chain_hash(self._last_hash, body)
         record = {**body, "prev_hash": self._last_hash, "hash": digest}

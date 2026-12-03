@@ -1058,6 +1058,18 @@
             "title": "Id",
             "type": "string"
           },
+          "nats_disconnect_confirmed": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "null: the agent had no NATS user; false: its user is removed from the accounts file but the broker has not confirmed the cutoff yet",
+            "title": "Nats Disconnect Confirmed"
+          },
           "pending_approvals": {
             "title": "Pending Approvals",
             "type": "integer"
@@ -2528,7 +2540,7 @@
             "type": "integer"
           },
           "state": {
-            "description": "paused: a legacy wildcard rule migration paused until the owner confirms it",
+            "description": "paused: waits until the owner confirms it again: a legacy wildcard rule migration paused, a rule whose maintenance window was edited, or one naming an agent identity that ended",
             "enum": [
               "active",
               "paused",
@@ -3185,6 +3197,153 @@
           "expires_at"
         ],
         "title": "BoxChallenge",
+        "type": "object"
+      },
+      "BoxPosition": {
+        "properties": {
+          "accuracy_m": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "the receiver's own error estimate in metres, when it gives one",
+            "title": "Accuracy M"
+          },
+          "altitude_m": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "metres above the ellipsoid; only with a 3D fix",
+            "title": "Altitude M"
+          },
+          "fix": {
+            "description": "none: no position yet (indoors, or the receiver is still searching)",
+            "enum": [
+              "none",
+              "2d",
+              "3d"
+            ],
+            "title": "Fix",
+            "type": "string"
+          },
+          "latitude": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "degrees north (WGS 84); null without a fix",
+            "title": "Latitude"
+          },
+          "longitude": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "degrees east (WGS 84); null without a fix",
+            "title": "Longitude"
+          },
+          "present": {
+            "description": "gpsd is running, so a GNSS receiver was plugged in at some point since boot",
+            "title": "Present",
+            "type": "boolean"
+          },
+          "receiver": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "the receiver's device path, e.g. /dev/ttyACM0; null when none is attached",
+            "title": "Receiver"
+          },
+          "satellites_seen": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Satellites Seen"
+          },
+          "satellites_used": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Satellites Used"
+          },
+          "speed_mps": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Speed Mps"
+          },
+          "time": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "the receiver's UTC time of the fix, when it gives one",
+            "title": "Time"
+          },
+          "track_deg": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Track Deg"
+          }
+        },
+        "required": [
+          "present",
+          "receiver",
+          "fix",
+          "latitude",
+          "longitude",
+          "altitude_m",
+          "accuracy_m",
+          "time"
+        ],
+        "title": "BoxPosition",
         "type": "object"
       },
       "BridgeStatus": {
@@ -66653,6 +66812,55 @@
           }
         ],
         "summary": "System Keyboard Set",
+        "tags": [
+          "system"
+        ]
+      }
+    },
+    "/v1/system/position": {
+      "get": {
+        "description": "Where this box is, from a GNSS receiver plugged into it (read from gpsd on loopback). present=false\nwhen no receiver was ever plugged in; fix=none, with no coordinates, until the receiver has a position.",
+        "operationId": "system.position",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BoxPosition"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "nodes:read"
+            ]
+          }
+        ],
+        "summary": "System Position",
         "tags": [
           "system"
         ]
