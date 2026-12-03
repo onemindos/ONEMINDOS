@@ -516,3 +516,24 @@ describe("call with DELETE (P-06)", () => {
     expect(n).toHaveLength(1);
   });
 });
+
+describe("actions.list paging", () => {
+  const page = (url: string) => {
+    const q = new URL(url).searchParams;
+    const cursor = q.get("cursor") ?? "";
+    const rows = ({ "": ["a1", "a2"], c1: ["a3", "a4"], c2: ["a5"] } as Record<string, string[]>)[cursor];
+    const next = ({ "": "c1", c1: "c2" } as Record<string, string>)[cursor];
+    const link: Record<string, string> = next ? { Link: `</v1/actions?limit=2&state=${q.get("state")}&cursor=${next}>; rel="next"` } : {};
+    return json(200, (rows ?? []).map((id) => ({ ...action("awaiting_approval"), id })), link);
+  };
+
+  it("list is one page, listAll follows the Link cursors, and the state filter is sent", async () => {
+    const { om, calls } = client((url) => page(url));
+    expect((await om.actions.list({ state: "awaiting_approval" })).map((a) => a.id)).toEqual(["a1", "a2"]);
+    expect((await om.actions.listPage({ state: "awaiting_approval", limit: 2 })).next).toBe("c1");
+    const all = await om.actions.listAll({ state: "awaiting_approval", limit: 2 });
+    expect(all.map((a) => a.id)).toEqual(["a1", "a2", "a3", "a4", "a5"]);
+    expect((await om.actions.listAll({ state: "awaiting_approval", limit: 2 }, 3)).map((a) => a.id)).toEqual(["a1", "a2", "a3"]);
+    expect(calls.every((c) => c.url.includes("state=awaiting_approval"))).toBe(true);
+  });
+});

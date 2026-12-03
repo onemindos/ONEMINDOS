@@ -758,6 +758,36 @@ class ActionService:
         nxt = f"{iso(rows[-1].created_at)}|{rows[-1].id}" if more else None
         return [self.expire_if_due(a).to_json() for a in rows], nxt
 
+    def count_awaiting(self, cap: int = 1000) -> int:
+        """How many actions still wait for approval (expiry applied), counting at most `cap`. Reads only
+        the awaiting_approval rows, in pages, never the whole ledger (G-02)."""
+        n, before = 0, None
+        while n < cap:
+            rows = self.repo.page(200, before, {"awaiting_approval"})
+            n += sum(1 for a in rows if self.expire_if_due(a).state == "awaiting_approval")
+            if len(rows) < 200:
+                break
+            before = (rows[-1].created_at, rows[-1].id)
+        return min(n, cap)
+
+    def owned_by(self, principal_id: str, limit: int = 200, scan: int = 2000) -> list[dict]:
+        """The newest `limit` actions this principal requested, plus every one of its undecided ones found
+        in the newest `scan` rows of either kind; bounded, so an agent's own list stays cheap (G-02)."""
+        found: dict[str, Action] = {}
+        for states, want in ((None, limit), ({"requested", "awaiting_approval"}, scan)):
+            before, seen = None, 0
+            while seen < scan and (states is not None or len(found) < want):
+                rows = self.repo.page(200, before, states)
+                seen += len(rows)
+                for a in rows:
+                    if (a.requested_by or {}).get("id") == principal_id and (states is not None or len(found) < want):
+                        found[a.id] = a
+                if len(rows) < 200:
+                    break
+                before = (rows[-1].created_at, rows[-1].id)
+        ordered = sorted(found.values(), key=lambda a: (a.created_at, a.id), reverse=True)
+        return [self.expire_if_due(a).to_json() for a in ordered]
+
     def sweep_expired(self) -> int:
         """Expire every undecided action past its expires_at (the periodic sweep); returns how many moved."""
         n = 0

@@ -127,6 +127,13 @@ export interface ClientOptions {
   boxCode?: BoxCodeAsker;
 }
 
+/** Filters of GET /v1/actions; the hub applies them. Omitted values are left out. */
+export interface ActionsQuery {
+  state?: Action["state"];
+  limit?: number;
+  cursor?: string;
+}
+
 export interface RequestActionInput {
   type: "app.install" | "app.remove" | (string & {});
   appId: string;
@@ -379,7 +386,32 @@ export class OneMind {
       };
       return this.call<Action>({ method: "POST", path: "/v1/actions", body, retry: true });
     },
-    list: () => this.call<Action[]>({ method: "GET", path: "/v1/actions" }),
+    /** actions.list: ONE page, the newest 100 (the hub pages this list). It is not every action: use listAll, or
+     * ask for `state: "awaiting_approval"` when you only need what waits. */
+    list: (q: ActionsQuery = {}) => this.actions.listPage(q).then((p) => p.actions),
+    /** One page and the cursor of the next (undefined at the end), newest first. */
+    listPage: async (q: ActionsQuery = {}): Promise<{ actions: Action[]; next?: string }> => {
+      const qs = new URLSearchParams();
+      if (q.state) qs.set("state", q.state);
+      if (q.limit) qs.set("limit", String(q.limit));
+      if (q.cursor) qs.set("cursor", q.cursor);
+      const r = await this.callWithHeaders<Action[]>({ method: "GET", path: `/v1/actions${qs.size ? `?${qs}` : ""}` });
+      const m = /<([^>]+)>\s*;\s*rel="?next"?/.exec(r.headers.get("Link") ?? "");
+      const next = m?.[1] ? new URL(m[1], "http://hub.invalid").searchParams.get("cursor") ?? undefined : undefined;
+      return { actions: r.body ?? [], next };
+    },
+    /** Every action matching `q` (follows the Link cursors), newest first; stops at `max` when given. */
+    listAll: async (q: ActionsQuery = {}, max?: number): Promise<Action[]> => {
+      const all: Action[] = [];
+      let cursor = q.cursor;
+      for (;;) {
+        const page = await this.actions.listPage({ ...q, cursor });
+        all.push(...page.actions);
+        if (max !== undefined && all.length >= max) return all.slice(0, max);
+        if (!page.next) return all;
+        cursor = page.next;
+      }
+    },
     get: (id: string) => this.call<Action>({ method: "GET", path: `/v1/actions/${encodeURIComponent(id)}` }),
     approve: (id: string) => this.decide(id, "approve"),
     deny: (id: string) => this.decide(id, "deny"),

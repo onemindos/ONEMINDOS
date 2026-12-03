@@ -380,3 +380,19 @@ def test_deny_after_expiry_is_expired(client, clock):
 def test_deny_unknown_action_404(client):
     r = client.post("/v1/actions/nope/deny", headers=OWNER)
     assert r.status_code == 404
+
+
+def test_awaiting_count_and_an_agents_own_list_are_bounded_reads(client, clock):
+    """G-02: GET /v1/status and the MCP actions tool no longer load the whole ledger."""
+    for i in range(205):
+        assert create(client, clock, key=f"c{i}", app_id="whoami").status_code == 201
+        clock.advance(0.001)
+    svc = client.app.state.actions
+    assert svc.count_awaiting() == 205 and svc.count_awaiting(cap=50) == 50
+    clock.advance(10 * 24 * 3600)  # every request is now past its expires_at: none still waits
+    assert svc.count_awaiting() == 0
+    rows = svc.repo.list()
+    who = rows[0].requested_by["id"]
+    owned = svc.owned_by(who, limit=10)
+    assert len(owned) == 10 and [a["created_at"] for a in owned] == sorted((a["created_at"] for a in owned), reverse=True)
+    assert svc.owned_by("nobody") == []
