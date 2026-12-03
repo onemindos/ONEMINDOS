@@ -20,7 +20,6 @@ from __future__ import annotations
 import hashlib
 import json
 import math
-import os
 import re
 import secrets
 from contextvars import ContextVar
@@ -34,6 +33,7 @@ from sqlalchemy import DateTime, String, Text, delete, select
 from sqlalchemy.orm import Mapped, mapped_column
 
 from .catalog import AppEntry
+from .keyfile import create_once
 from .ledger import AppRuntime, Base
 from .store import Database, FeatureSchema, SqlRepository
 
@@ -409,19 +409,12 @@ class CredentialStore(SqlRepository):
             pass
         self.key_path.parent.mkdir(parents=True, exist_ok=True)
         key = secrets.token_bytes(32)
-        # Write the whole key to a private temp file, then hard-link it into place: the link is
-        # atomic and fails if the key exists, so a concurrent reader never sees a half-written key
-        # and nobody overwrites a key that already sealed passwords.
-        tmp = self.key_path.with_name(f".{self.key_path.name}.{secrets.token_hex(4)}.tmp")
-        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-        with os.fdopen(fd, "w") as f:
-            f.write(key.hex())
-        try:
-            os.link(tmp, self.key_path)
-        except FileExistsError:  # another request created it first: use theirs
+        # Write the whole key to a private temp file, flush it to the disk, then hard-link it into
+        # place (keyfile.py): the link is atomic and fails if the key exists, so neither a concurrent
+        # reader nor the next start after a power cut sees a half-written key, and nobody overwrites
+        # a key that already sealed passwords.
+        if not create_once(self.key_path, key.hex().encode()):  # another request created it first
             return bytes.fromhex(self.key_path.read_text().strip())
-        finally:
-            tmp.unlink(missing_ok=True)
         return key
 
     def has(self, app_id: str) -> bool:
