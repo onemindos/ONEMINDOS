@@ -17,6 +17,7 @@ from sqlalchemy import select
 
 from ..actions import FeatureAction
 from ..auth import Principal
+from ..bridges import may_read
 from ..context import Gateway
 from ..errors import ApiError, error_responses
 from ..executors import ExecResult
@@ -40,6 +41,12 @@ def register(app: FastAPI, gw: Gateway) -> None:
         if not p.is_owner:
             gw.audit.append("authz.denied", p.as_dict(), None, {"attempted": "write integration devices"})
             raise ApiError(403, "permission_denied", "Only an owner can write integration devices")
+        return p
+
+    def reader(p: Principal = Depends(gw.principal)) -> Principal:
+        if not may_read(p, "public"):  # public-class assets: owners and adults, as /v1/integrations/devices
+            gw.audit.append("authz.denied", p.as_dict(), None, {"attempted": "read integration devices"})
+            raise ApiError(403, "permission_denied", "Only owners and adults read integration devices")
         return p
 
     def rows(s) -> list[IntegrationDeviceRow]:
@@ -67,14 +74,14 @@ def register(app: FastAPI, gw: Gateway) -> None:
     ))
 
     @app.get(BASE, tags=["integrations"], operation_id="integrationdevices.list", responses=error_responses(401, 403), openapi_extra=READ)
-    def list_devices(_: Principal = Depends(gw.principal)) -> list[IntegrationDevice]:
+    def list_devices(_: Principal = Depends(reader)) -> list[IntegrationDevice]:
         with gw.db.session() as s:
             return [to_device(r) for r in rows(s)]
 
     @app.get(BASE + "/cot", tags=["integrations"], operation_id="integrationdevices.cot",
              response_class=Response, responses={200: {"content": {"application/xml": {"schema": {"type": "string"}}}},
                                                  **error_responses(401, 403)}, openapi_extra=READ)
-    def cot(_: Principal = Depends(gw.principal)) -> Response:
+    def cot(_: Principal = Depends(reader)) -> Response:
         """Every device with a position as one CoT event, for the TAK bridge to forward."""
         now = gw.clock()
         with gw.db.session() as s:

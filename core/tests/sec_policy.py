@@ -1491,6 +1491,31 @@ POLICY |= {
                                              f"{_INTEG}: owners and adults read the devices integrations registered"),
 }
 
+# ---- integration devices (lane J3: core/onemind_core/routers/integration_devices.py) ------------------------------
+# Reading the device list and the CoT feed needs nodes:read (owners and adults, like /v1/integrations/devices); every
+# write, and the adapter's command poll, is owner-only. A device that is not there is a 404 for the owner.
+_IDEV = "core/onemind_core/routers/integration_devices.py"
+IDEV_WRITE = cells(403, **GONE, owner=200, plugin=DENIED, automation=DENIED, node=DENIED)
+_NODEV = "/v1/integration-devices/no-such-device"
+POLICY |= {
+    ("GET", "/v1/integration-devices"): Row(INTEG_READ, w.p_static("/v1/integration-devices"),
+                                            f"{_IDEV}: owners and adults read the devices joined integrations report"),
+    ("GET", "/v1/integration-devices/cot"): Row(INTEG_READ, w.p_static("/v1/integration-devices/cot"),
+                                                f"{_IDEV}: owners and adults read the CoT feed for the TAK bridge"),
+    ("PUT", "/v1/integration-devices/{device_id}"): Row(
+        IDEV_WRITE, w.p_missing("/v1/integration-devices/probe-device", json={
+            "name": "Probe", "type": "sensor", "integration_id": "probe"}),
+        f"{_IDEV}: only an owner registers a device"),
+    ("POST", "/v1/integration-devices/{device_id}/telemetry"): Row(
+        {**IDEV_WRITE, "owner": 404}, w.p_missing(_NODEV + "/telemetry", json={}),
+        f"{_IDEV}: only an owner posts telemetry; a device nobody registered is a 404"),
+    ("GET", "/v1/integration-devices/{device_id}/commands"): Row(
+        {**IDEV_WRITE, "owner": 404}, w.p_missing(_NODEV + "/commands"),
+        f"{_IDEV}: only an owner (the adapter's token) polls approved commands"),
+    ("DELETE", "/v1/integration-devices/{device_id}"): Row(
+        {**IDEV_WRITE, "owner": 404}, w.p_missing(_NODEV), f"{_IDEV}: only an owner removes a device"),
+}
+
 # ---- radio-found cards (#732) ---------------------------------------------------------------------------------------
 _RADIO = "core/onemind_core/routers/radios.py (#732)"
 POLICY |= {

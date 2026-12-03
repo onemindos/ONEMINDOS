@@ -19,6 +19,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import JSON, DateTime, String
 from sqlalchemy.orm import Mapped, mapped_column
 
+from ..jsonbody import JsonBody
 from ..ledger import Base, iso
 
 DEVICE_ID = r"^[a-z0-9][a-z0-9._-]{0,63}$"
@@ -39,7 +40,7 @@ class IntegrationDeviceRow(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
 
 
-class DeviceRegistration(BaseModel):
+class DeviceRegistration(JsonBody):
     model_config = ConfigDict(extra="forbid")
     name: Annotated[str, Field(min_length=1, max_length=80)]
     type: DeviceType
@@ -48,7 +49,7 @@ class DeviceRegistration(BaseModel):
     capabilities: Annotated[list[Annotated[str, Field(pattern=r"^[a-z][a-z0-9._-]{0,39}$")]], Field(max_length=16)] = []
 
 
-class Telemetry(BaseModel):
+class Telemetry(JsonBody):
     model_config = ConfigDict(extra="forbid")
     lat: Annotated[float, Field(ge=-90, le=90)] | None = None
     lon: Annotated[float, Field(ge=-180, le=180)] | None = None
@@ -82,7 +83,7 @@ class IntegrationDevice(BaseModel):
     updated_at: str
 
 
-class DeviceCommand(BaseModel):
+class DeviceCommand(JsonBody):
     """device.command: a person approves, every time. `command` is the adapter's own verb (goto, stop, open)."""
     model_config = ConfigDict(extra="forbid")
     device_id: Annotated[str, Field(pattern=DEVICE_ID)]
