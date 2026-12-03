@@ -5,10 +5,11 @@
 // steps down and, for a legacy contact, files a claim and downloads the export. The contact token (omc_...) reaches
 // only the contact routes, so these calls use it and not the signed-in session; they never use usePoll, because a
 // 401 there would sign the person out of the dashboard. Nothing here approves for anyone: the person types or picks.
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { OneMind, OneMindError, type components } from '@onemind/sdk';
 import { Button, Card } from '@onemind/ui';
 import { useSignedIn } from '../session';
+import { useGateway } from '../lib/gateway';
 import { loadContacts, saveContacts } from '../data/contactVault';
 import { certificateBase64, makeAccept, signVouch, type ContactCred } from './contactKeys';
 
@@ -49,6 +50,7 @@ export function ContactSide() {
 
 function AcceptInvite({ creds, onAccepted }: { creds: ContactCred[]; onAccepted: (c: ContactCred, accessKey?: string) => void }) {
   const { token } = useSignedIn();
+  const sdk = useGateway(token);
   const [invite, setInvite] = useState('');
   const [label, setLabel] = useState('this browser');
   const [error, setError] = useState('');
@@ -60,7 +62,6 @@ function AcceptInvite({ creds, onAccepted }: { creds: ContactCred[]; onAccepted:
       const made = await makeAccept(invite, label.trim());
       if (creds.some((c) => c.role === made.role)) throw new Error(`You are already a ${made.role} contact in this browser. Step down first.`);
       // A household invite is accepted from that adult's own session; an outside invite ignores it.
-      const sdk = new OneMind({ baseUrl: window.location.origin, token, retries: 0 });
       const r = await sdk.call<{ contact_id: string; one_time: { contact_token: string; access_key?: string } }>({
         method: 'POST', path: made.role === 'legacy' ? `/v1/legacy/invites/${encodeURIComponent(made.inviteId)}/accept` : `/v1/recovery/invites/${encodeURIComponent(made.inviteId)}/accept`, body: made.body,
       });
@@ -86,7 +87,7 @@ function AcceptInvite({ creds, onAccepted }: { creds: ContactCred[]; onAccepted:
 
 /** One contact card's data: the contact, its notices and its role's requests or claims, read with the contact token. */
 function useContact<T>(cred: ContactCred, load: (sdk: OneMind) => Promise<T>) {
-  const sdk = useMemo(() => new OneMind({ baseUrl: window.location.origin, token: cred.token, retries: 1 }), [cred.token]);
+  const sdk = useGateway(cred.token);
   const [data, setData] = useState<T>();
   const [error, setError] = useState('');
   const reload = useCallback(async () => {

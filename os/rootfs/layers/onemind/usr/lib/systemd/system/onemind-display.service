@@ -30,6 +30,19 @@ ProtectControlGroups=yes
 RestrictSUIDSGID=yes
 RestrictNamespaces=yes
 LockPersonality=yes
+# Score gate (test_unit_security): no capabilities, no clock/hostname/process-table access, a service-only syscall set.
+CapabilityBoundingSet=
+AmbientCapabilities=
+PrivateDevices=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+ProcSubset=pid
+RestrictRealtime=yes
+RemoveIPC=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
 # The backlight in sysfs is written through the rule's group access, so /sys stays as it is (read-write for the file).
 RestrictAddressFamilies=AF_UNIX
 IPAddressDeny=any

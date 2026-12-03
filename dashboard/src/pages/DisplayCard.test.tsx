@@ -86,6 +86,7 @@ it('shows nothing when the gateway says the person is not an owner', async () =>
 it('never asks the gateway for an adult, and shows nothing in demo mode', async () => {
   const adult = mount({ token: 'adult-demo' });
   expect(await screen.findByRole('heading', { level: 1, name: 'Appearance' })).toBeInTheDocument();
-  expect(adult).toHaveLength(0);
+  // The shell reads the Spaces layout on every screen; only the display settings must stay unasked.
+  expect(adult.filter((c) => c.path === '/v1/system/display')).toHaveLength(0);
   expect(screen.queryByText('Display')).not.toBeInTheDocument();
 });

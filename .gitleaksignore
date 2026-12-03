@@ -57,3 +57,6 @@ test/qemu/CRITERIA-INSTALLER.md:generic-api-key:36
 test/qemu/CRITERIA-FIRSTBOOT.md:generic-api-key:442
 test/qemu/cloudboot.py:generic-api-key:101
 test/qemu/run-tests.py:generic-api-key:41
+# Reviewed false positives: a public GPG key fingerprint, and a doc line naming a systemd credential.
+os/versions.lock.yaml:generic-api-key:169
+test/qemu/CRITERIA-FIRSTBOOT.md:generic-api-key:456

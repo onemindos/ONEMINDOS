@@ -56,11 +56,13 @@ it('calls only routes the hub serves (or feature-detected ones it does not ship 
     () => api.mesh(), () => api.sites(),
     () => api.myDevices(), () => api.removeMyDevice(id),
   ];
+  // api.actions() reads two pages on purpose (the newest, plus every request still awaiting approval): one extra request.
+  const EXTRA = 1;
   for (const c of calls) await c().catch(() => undefined);
-  expect(seen).toHaveLength(calls.length);
+  expect(seen).toHaveLength(calls.length + EXTRA);
   // System controls stay hidden: the hub serves no system plan preview, so systemPlan sends nothing at all.
   await api.systemPlan('system.restart').catch(() => undefined);
-  expect(seen).toHaveLength(calls.length);
+  expect(seen).toHaveLength(calls.length + EXTRA);
   const ok = served();
   const missing = seen.filter((op) => !ok.has(op) && !NOT_YET.has(op));
   expect(missing).toEqual([]);
