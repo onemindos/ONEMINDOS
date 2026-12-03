@@ -89,7 +89,9 @@ class SecureBootStep(unittest.TestCase):
         _, sb = step(self.steps, "Secure Boot and signed UKI")
         self.assertNotIn("continue-on-error", sb)
         self.assertEqual(sb["timeout-minutes"], 20)
-        self.assertEqual(sb["if"], "inputs.secureboot")
+        # Since the fast pipeline (2026-12-02) the step also runs only in battery.yml part `all` or `secureboot` (the
+        # battery-secureboot leg of image.yml); it is still gated by inputs.secureboot exactly as before.
+        self.assertEqual(sb["if"], "inputs.secureboot && (inputs.part == 'all' || inputs.part == 'secureboot')")
         m = re.search(r"timeout --signal=INT --kill-after=\S+ (\d+)m make secureboot-test", sb["run"])
         self.assertIsNotNone(m, "SIGINT first, so secureboot.py writes partial verdicts and stops QEMU")
         self.assertLess(int(m.group(1)), sb["timeout-minutes"])

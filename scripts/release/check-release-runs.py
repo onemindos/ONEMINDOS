@@ -12,13 +12,24 @@ different: a skipped battery, or a Secure Boot step that never ran, must stop th
   - at least one job whose name starts with "image" and one whose name starts with "battery" exist;
   - every such job concluded "success" (not skipped, cancelled or missing);
   - a battery job has the step "Secure Boot and signed UKI (SB1-SB7)" with conclusion "success" (a skipped step
-    means the signed-boot path was not tested for this commit).
+    means the signed-boot path was not tested for this commit);
+  - the other x86_64-efi battery steps succeeded in some battery job too: first boot, the firewall scan and the
+    battery itself. Since 2026-12-02 image.yml runs the x86_64-efi battery as parallel legs (battery.yml `part`):
+    `battery (..., boot, ...)`, `battery (..., tests, ...)` and `battery-secureboot`. Every one starts with
+    "battery", so each must succeed, and these step checks make a missing leg refuse the release as well. The old
+    single battery job, which ran all four steps, still passes.
 The jobs file is either the API object {"jobs": [...]} or a list of job objects. Reads metadata only.
 """
 import argparse, json, re, sys
 
 SHA = re.compile(r"^[0-9a-f]{40}$")
 SB_STEP = "Secure Boot and signed UKI (SB1-SB7)"
+# (step name prefix, what is missing without it). One per battery leg besides Secure Boot.
+LEG_STEPS = (
+    ("First boot into OneMind", "first boot (F0-F4, the boot leg)"),
+    ("Host firewall scan", "the firewall scan (FW1-FW4, the boot leg)"),
+    ("Battery up to", "the battery itself (the T tests, the tests leg)"),
+)
 
 
 def refuse(msg):
@@ -45,13 +56,14 @@ def check(sha, run, jobs):
         bad = [f"{j.get('name')}={j.get('conclusion')}" for j in mine if j.get("conclusion") != "success"]
         if bad:
             return f"{kind} job(s) did not succeed (a skipped job is not a pass here): {', '.join(bad)}"
-    for j in jobs:
-        if not str(j.get("name", "")).lower().startswith("battery"):
-            continue
-        for s in j.get("steps") or []:
-            if s.get("name") == SB_STEP and s.get("conclusion") == "success":
-                return None
-    return f"no battery job has a successful step {SB_STEP!r}: the signed-boot path was not tested for {sha}"
+    ok_steps = [str(s.get("name", "")) for j in jobs if str(j.get("name", "")).lower().startswith("battery")
+                for s in (j.get("steps") or []) if s.get("conclusion") == "success"]
+    if SB_STEP not in ok_steps:
+        return f"no battery job has a successful step {SB_STEP!r}: the signed-boot path was not tested for {sha}"
+    for prefix, what in LEG_STEPS:
+        if not any(n.startswith(prefix) for n in ok_steps):
+            return f"no battery job has a successful step {prefix!r}...: {what} was not tested for {sha}"
+    return None
 
 
 def main(argv=None):

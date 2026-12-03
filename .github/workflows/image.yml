@@ -25,7 +25,7 @@ permissions:
 # No test is weakened, only which entries run. The scope job output `full` decides about tier 3.
 #   Tier 1 (every run that builds images: PR, push to main or release/next, nightly, any dispatch):
 #     image x86_64-efi, the installer job (x86 USB installer), smoke (first boot F0-F4 + boot menu lock),
-#     battery x86_64-efi up to T5 (with first boot and its firewall check).
+#     battery x86_64-efi up to T5 (with first boot and its firewall check), run as parallel legs (see `battery`).
 #   Tier 2 (same runs): image arm64-efi, image vm (generic VM), cloud proxmox.
 #   Tier 3 (ONLY workflow_dispatch with full=true): images vm-do and rpi5 (rpi5 has no QEMU boot: structure check
 #     + LT-PI5-01), clouds aws, azure, gcp, hetzner, and the vm-do and arm64-efi batteries. Jetson is tier 3 too
@@ -34,6 +34,14 @@ permissions:
 # The arm64-efi battery (T1) is tier 3 for now, not tier 2: F11 (time_to_dashboard 93.9 s against the 90 s budget)
 # failed on the hosted arm64 runner. TODO: investigate that runner's speed (the budget is NOT to be changed);
 # move the arm64-efi battery into the always-on matrix once F11 passes there. The arm64-efi IMAGE still builds.
+# PARALLEL, NOT SERIAL (founder, 2026-12-02: CI wall-clock time held merges for hours). battery, cloud and installer
+# need only `scope`, not `smoke`: they start together with smoke instead of after it. They used to wait so that a
+# broken image failed once in smoke instead of in every heavy job; that saved runner minutes but cost about 95 minutes
+# of wall-clock time on every run, and the runner pool now has room. Nothing flows from smoke to them: each heavy job
+# builds its own rootfs and tools image. The x86_64-efi battery is also split into legs that run side by side (first
+# boot + firewall, Secure Boot, the T tests): every step still runs once per run, with the same commands and the same
+# pass/fail rules (battery.yml, input `part`). Measured on PR #1458 (run 46965171641): smoke 95 min, then the serial
+# battery 190 min, about 4 h 45 min in all; in parallel the run is as long as its longest job (the T-test leg).
 # A release or a dev build needs the tier 3 artifacts, so it must come from a full dispatch run (see release.yml
 # and dev-build.yml); the ordinary tier 1 + 2 runs do not carry them.
 # Concurrency: a newer push to the same PR cancels that PR's superseded run (different PRs have different refs, so
@@ -176,9 +184,10 @@ jobs:
           path: out/image-${{ matrix.board }}/
           retention-days: 14
           compression-level: 0
-  # Smoke gate: one quick x86_64-efi first boot (F0-F4, test/qemu/CRITERIA-FIRSTBOOT.md) before the heavy
-  # jobs (battery, cloud, installer) start, so a broken image fails here in minutes instead of in all of them.
-  # Same build, fixtures and `make firstboot` as the battery's first-boot step; no criterion changes.
+  # Smoke: one x86_64-efi first boot (F0-F4, test/qemu/CRITERIA-FIRSTBOOT.md) plus the boot-lock, rollback and
+  # power-cut checks. It also runs on payload-only PRs, where the heavy jobs are skipped. Since 2026-12-02 it runs
+  # beside battery, cloud and installer, not before them (see PARALLEL, NOT SERIAL at the top).
+  # Same build, fixtures and `make firstboot` as the battery's first-boot leg; no criterion changes.
   smoke:
     if: ${{ !github.event.pull_request.draft }}
     # CI-14: x86 + KVM on the onemind-kvm pool (R530 VMs, DigitalOcean droplets) when KVM_RUNNER=on and the event is trusted (allow-list); else GitHub-hosted
@@ -302,29 +311,46 @@ jobs:
             out/dataenc-x86_64-efi/results.json
             out/dataenc-x86_64-efi/serial-trimmed.log
           retention-days: 14
+  # The battery, in legs that run side by side (battery.yml, input `part`). x86_64-efi to T5 is two legs here:
+  # `boot` (fixtures, first boot F0-F4, firewall FW1-FW4) and `tests` (fixtures, the T tests up to T5); its third leg,
+  # Secure Boot, is the battery-secureboot job below because it runs only when scope says so. Together the three run
+  # exactly the steps the single x86_64-efi battery job ran. The tier 3 boards keep one job each (part all, as before).
   battery:
     if: ${{ !github.event.pull_request.draft && needs.scope.outputs.os == 'true' }}
-    needs: [scope, smoke]
+    needs: scope
     strategy:
       fail-fast: false
       matrix:
-        # always x86_64-efi to T5. Full dispatch (tier 3) adds vm-do and arm64-efi (T1: its F11 time_to_dashboard
-        # failed at 93.9 s against 90 s on the hosted arm64 runner; investigate, do not change the budget).
-        include: ${{ fromJSON(needs.scope.outputs.full == 'true' && '[{"board":"x86_64-efi","upto":"T5","runner":"ubuntu-24.04","firstboot":true,"firewall":true},{"board":"vm-do","upto":"T5","runner":"ubuntu-24.04","firstboot":false,"firewall":false},{"board":"arm64-efi","upto":"T1","runner":"ubuntu-24.04-arm","firstboot":true,"firewall":false}]' || '[{"board":"x86_64-efi","upto":"T5","runner":"ubuntu-24.04","firstboot":true,"firewall":true}]') }}
+        # always x86_64-efi to T5 (legs boot + tests). Full dispatch (tier 3) adds vm-do and arm64-efi (T1: its F11
+        # time_to_dashboard failed at 93.9 s against 90 s on the hosted arm64 runner; investigate, do not change the budget).
+        include: ${{ fromJSON(needs.scope.outputs.full == 'true' && '[{"board":"x86_64-efi","upto":"T5","runner":"ubuntu-24.04","part":"boot","firstboot":true,"firewall":true},{"board":"x86_64-efi","upto":"T5","runner":"ubuntu-24.04","part":"tests","firstboot":false,"firewall":false},{"board":"vm-do","upto":"T5","runner":"ubuntu-24.04","part":"all","firstboot":false,"firewall":false},{"board":"arm64-efi","upto":"T1","runner":"ubuntu-24.04-arm","part":"all","firstboot":true,"firewall":false}]' || '[{"board":"x86_64-efi","upto":"T5","runner":"ubuntu-24.04","part":"boot","firstboot":true,"firewall":true},{"board":"x86_64-efi","upto":"T5","runner":"ubuntu-24.04","part":"tests","firstboot":false,"firewall":false}]') }}
     uses: ./.github/workflows/battery.yml
     with:
       board: ${{ matrix.board }}
       upto: ${{ matrix.upto }}
       runner: ${{ matrix.runner }}
+      part: ${{ matrix.part }}
       firstboot: ${{ matrix.firstboot }}
-      secureboot: ${{ matrix.board == 'x86_64-efi' && needs.scope.outputs.sb == 'true' }}
+      secureboot: false   # the x86_64-efi Secure Boot leg is battery-secureboot; the other boards never ran it
       firewall: ${{ matrix.firewall }}
+  # The Secure Boot leg of the x86_64-efi battery (SB1-SB7, S-13; blocking, as battery.yml has it since #1607). Same
+  # condition as before: on a PR only when scope's `sb` says its files changed; push, dispatch and nightly always.
+  battery-secureboot:
+    if: ${{ !github.event.pull_request.draft && needs.scope.outputs.os == 'true' && needs.scope.outputs.sb == 'true' }}
+    needs: scope
+    uses: ./.github/workflows/battery.yml
+    with:
+      board: x86_64-efi
+      upto: T5
+      runner: ubuntu-24.04
+      part: secureboot
+      secureboot: true
   # Cloud images (docs/leap/core/CLOUD-IMAGES.md): one `cloud` rootfs, one image per cloud in the format
   # that cloud imports, then the cloud test on that exact artifact (test/qemu/CRITERIA-CLOUD.md).
   # Uploading to a cloud account is never done here (os/cloud/*-import.sh, run by the owner).
   cloud:
     if: ${{ !github.event.pull_request.draft && needs.scope.outputs.os == 'true' }}
-    needs: [scope, smoke]
+    needs: scope   # not smoke: it starts beside smoke (PARALLEL, NOT SERIAL at the top)
     strategy:
       fail-fast: false
       matrix:
@@ -400,7 +426,7 @@ jobs:
   installer:
     # tier 1 (see the rule at the top): every run that builds images
     if: ${{ !github.event.pull_request.draft && needs.scope.outputs.os == 'true' }}
-    needs: [scope, smoke]
+    needs: scope   # not smoke: it starts beside smoke (PARALLEL, NOT SERIAL at the top)
     # CI-14: x86 + KVM on the onemind-kvm pool (R530 VMs, DigitalOcean droplets) when KVM_RUNNER=on and the event is trusted (allow-list); else GitHub-hosted
     runs-on: ${{ (vars.KVM_RUNNER == 'on' && (contains(fromJSON('["push","schedule","workflow_dispatch","merge_group"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository))) && fromJSON('["self-hosted","onemind-kvm"]') || 'ubuntu-24.04' }}
     timeout-minutes: 150
