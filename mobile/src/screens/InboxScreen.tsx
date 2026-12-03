@@ -12,6 +12,7 @@ import { actionTitle } from '../lib/approvals';
 import { safeHttpUrl } from '../lib/scan';
 import { formatAgo, secondsSince } from '../lib/time';
 import { useSignedIn } from '../session';
+import { savedLine, useSavedInbox } from '../sync/useSaved';
 import { Badge, Button, Card, H2, Loading, Notice, P, s, type Tone } from '../ui/bits';
 import { font, space, useTheme } from '../ui/theme';
 
@@ -83,14 +84,21 @@ export function InboxBody() {
   const now = useNow();
   const nav = useNavigation();
   const { api, features, principal, canRequest } = useSignedIn();
-  const { inbox, alerts, hubOffsetMs, loading, reload, unreadCount } = useHubData();
+  const hub = useHubData();
+  const { hubOffsetMs, loading, reload } = hub;
+  // G3b: with the box out of reach since the app opened, show the last Inbox saved on this phone, for reading only.
+  const saved = useSavedInbox();
+  const fromSaved = hub.inbox === undefined && hub.alerts === undefined && !!saved;
+  const inbox = hub.inbox ?? (fromSaved ? saved.value.inbox : undefined);
+  const alerts = hub.alerts ?? (fromSaved ? saved.value.alerts : undefined);
+  const unreadCount = fromSaved ? (inbox ?? []).filter((n) => !n.read_at).length : hub.unreadCount;
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ text: string; ok: boolean }>();
   const hubNow = now + (hubOffsetMs ?? 0);
-  const hasInbox = features.has(OP.notifications);
-  const canAck = principal?.role === 'owner' || principal?.role === 'adult';
+  const hasInbox = features.has(OP.notifications) || (fromSaved && inbox !== undefined);
+  const canAck = !fromSaved && (principal?.role === 'owner' || principal?.role === 'adult');
   // §12.14: POST /v1/alerts/{id}/fix is for an owner or an agent; an adult who may request other things may not.
-  const canFix = principal?.role === 'owner' || (principal?.kind === 'agent' && canRequest === 'yes');
+  const canFix = !fromSaved && (principal?.role === 'owner' || (principal?.kind === 'agent' && canRequest === 'yes'));
 
   async function run(fn: () => Promise<string | undefined>) {
     setBusy(true);
@@ -121,6 +129,7 @@ export function InboxBody() {
   const open_ = (alerts ?? []).filter((a) => a.state !== 'resolved');
   return (
     <>
+      {fromSaved && <Notice tone="warn" text={`${savedLine(saved.savedAt)} The box is out of reach, so this is what it last showed. Acknowledging and marking read wait until it answers.`} />}
       <P muted small>Tap a request to review it in Needs you.</P>
       {!hasInbox && (
         <Notice text="This hub has no inbox yet; it comes with the notifications module. Until then the phone alerts you itself while the app is open." />
@@ -143,7 +152,7 @@ export function InboxBody() {
         <>
           <View style={s.row}>
             <H2>Notifications</H2>
-            {unreadCount > 0 && (
+            {unreadCount > 0 && !fromSaved && (
               <Pressable testID="read-all" accessibilityRole="button" disabled={busy} onPress={() => void run(async () => (await api.markAllRead(), undefined))}>
                 <Text style={{ color: t.accent, fontSize: font.sm, fontWeight: font.semibold, marginTop: space.sm }}>Mark all read</Text>
               </Pressable>

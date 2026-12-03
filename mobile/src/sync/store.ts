@@ -29,6 +29,12 @@ export const SYNC_MIGRATIONS: readonly LocalMigration[] = [
         error TEXT, box TEXT);
       CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);`);
   },
+  // Version 2 (G3b): read-only copies of what the box showed last (Spaces, approvals, Inbox, map items), one per box and kind.
+  async (db) => {
+    await db.execAsync(`
+      CREATE TABLE snapshots (
+        box TEXT NOT NULL, kind TEXT NOT NULL, body TEXT NOT NULL, saved_at INTEGER NOT NULL, PRIMARY KEY (box, kind));`);
+  },
 ];
 
 export type Op = 'create' | 'update' | 'delete';
@@ -133,6 +139,30 @@ export class SyncStore {
 
   async markSynced(appId: string, at: number): Promise<void> {
     await this.db.runAsync('INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value', `synced:${appId}`, String(at));
+  }
+
+  /** Keep the latest copy of one screen's data for one box. A copy is replaced, never queued: it is never sent back. */
+  async putSnapshot(box: string, kind: string, body: string, savedAt: number): Promise<void> {
+    await this.db.runAsync(
+      'INSERT INTO snapshots (box, kind, body, saved_at) VALUES (?,?,?,?) ON CONFLICT(box, kind) DO UPDATE SET body = excluded.body, saved_at = excluded.saved_at',
+      box, kind, body, savedAt,
+    );
+  }
+
+  /** The saved copy, or undefined when there is none or it cannot be read (a damaged copy is treated as absent). */
+  async getSnapshot<T>(box: string, kind: string): Promise<{ value: T; savedAt: number } | undefined> {
+    const r = await this.db.getFirstAsync<{ body: string; saved_at: number }>('SELECT body, saved_at FROM snapshots WHERE box = ? AND kind = ?', box, kind);
+    if (!r) return undefined;
+    try {
+      return { value: JSON.parse(r.body) as T, savedAt: r.saved_at };
+    } catch {
+      return undefined;
+    }
+  }
+
+  async snapshotTimes(box: string): Promise<Record<string, number>> {
+    const rows = await this.db.getAllAsync<{ kind: string; saved_at: number }>('SELECT kind, saved_at FROM snapshots WHERE box = ?', box);
+    return Object.fromEntries(rows.map((r) => [r.kind, r.saved_at]));
   }
 
   async enqueue(e: { key: string; op: Op; appId: string; recordId: string; baseVersion: number; fields?: Fields; createdAt: number }): Promise<void> {

@@ -1,18 +1,20 @@
 // SPDX-License-Identifier: Apache-2.0
 import { useFocusEffect, useRoute, type RouteProp } from '@react-navigation/native';
 import type { SpacesDocument } from '@onemind/sdk';
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 import { PanResponder, View } from 'react-native';
 import { ApiError } from '../api/types';
 import type { TabParams } from '../nav';
 import { HomeScreenActions } from './HomeScreenActions';
 import { useSignedIn } from '../session';
-import { Button, Card, H1, P, Screen } from '../ui/bits';
+import { Button, Card, H1, Notice, P, Screen } from '../ui/bits';
 import { radius, useTheme } from '../ui/theme';
 import { SpaceEditor } from '../spaces/SpaceEditor';
 import { panelLabel, replaceSpace, sizeAt, type Space } from '../spaces/model';
 import { PanelCard } from '../spaces/panels';
 import { HomeScreen } from './HomeScreen';
+import { savedLine } from '../sync/useSaved';
+import { useSyncOptional } from '../sync/SyncProvider';
 
 export function spacePanels(doc: SpacesDocument) {
   return doc.spaces.flatMap(space => Array.from(
@@ -47,7 +49,12 @@ function VisiblePanel({ space, index, edit }: { space: SpacesDocument['spaces'][
 export function SpacesScreen() {
   const { api } = useSignedIn();
   const wanted = useRoute<RouteProp<TabParams, 'Home'>>().params?.space;
-  const [state, setState] = useState<{ doc?: SpacesDocument; etag?: string; error?: string }>({});
+  const [state, setState] = useState<{ doc?: SpacesDocument; etag?: string; error?: string; savedAt?: number }>({});
+  // G3b: each good read is kept on the phone; when the box cannot be reached the last one is shown, for reading only.
+  const sync = useSyncOptional();
+  const syncRef = useRef(sync);
+  syncRef.current = sync;
+  const syncReady = !!sync?.ready;
   const [readVersion, setReadVersion] = useState(0);
   const [position, setPosition] = useState<number>();
   const [draft, setDraft] = useState<Space>();
@@ -59,13 +66,20 @@ export function SpacesScreen() {
       ? api.spacesRead()
       : api.spaces?.().then(doc => ({ doc, etag: undefined as string | undefined }));
     void read?.then(
-      ({ doc, etag }) => { if (present) setState({ doc, etag: etag || undefined }); },
-      () => { if (present) setState({ error: 'Could not read your Spaces from the box.' }); },
+      ({ doc, etag }) => {
+        if (present) setState({ doc, etag: etag || undefined });
+        void syncRef.current?.saveSnapshot('spaces', doc);
+      },
+      async () => {
+        const copy = await syncRef.current?.snapshot<SpacesDocument>('spaces');
+        if (!present) return;
+        setState(copy ? { doc: copy.value, savedAt: copy.savedAt } : { error: 'Could not read your Spaces from the box.' });
+      },
     );
     return () => { present = false; };
-  }, [api, readVersion]));
+  }, [api, readVersion, syncReady]));
 
-  const { doc, etag, error } = state;
+  const { doc, etag, error, savedAt } = state;
   const spaces = doc?.spaces ?? [];
   const pinned = wanted ? spaces.findIndex(sp => sp.id === wanted) : -1; // a pinned Space icon opens that Space
   const initial = pinned >= 0 ? pinned : Math.max(0, spaces.findIndex(sp => sp.id === doc?.active_space_id));
@@ -80,7 +94,7 @@ export function SpacesScreen() {
   }), [move]);
 
   // Editing needs the box's save route and the ETag from the read; without them the Spaces are read only.
-  const canEdit = !!api.saveSpaces && !!etag && current?.kind === 'panels';
+  const canEdit = !!api.saveSpaces && !!etag && savedAt === undefined && current?.kind === 'panels';
   const startEdit = canEdit ? () => { setSaveError(undefined); setDraft(current); } : undefined;
   const stopEdit = () => { setDraft(undefined); setSaveError(undefined); };
   const save = async () => {
@@ -110,6 +124,10 @@ export function SpacesScreen() {
       <Screen testID="spaces-screen">
         {!api.spaces && <P muted>Spaces are unavailable on this box.</P>}
         {api.spaces && !doc && !error && <P>Reading your Spaces…</P>}
+        {savedAt !== undefined && <>
+          <Notice tone="warn" text={`${savedLine(savedAt)} The box is out of reach, so these are your Spaces as it last showed them.`} />
+          <Button label="Try again" variant="secondary" onPress={() => setReadVersion(v => v + 1)} />
+        </>}
         {error && <>
           <P>{error}</P>
           <Button label="Try again" variant="secondary" onPress={() => setReadVersion(v => v + 1)} />

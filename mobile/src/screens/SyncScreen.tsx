@@ -6,6 +6,7 @@ import { useHubData } from '../data';
 import { formatAgo } from '../lib/time';
 import { Badge, Button, Card, H1, H2, P, Screen, s } from '../ui/bits';
 import { useSyncOptional } from '../sync/SyncProvider';
+import { SNAPSHOT_WORD, type SnapshotKind } from '../sync/snapshots';
 import type { LocalRecord, OutboxEntry } from '../sync/store';
 import { useTheme } from '../ui/theme';
 
@@ -76,7 +77,13 @@ export function SyncScreen() {
       {open.length > 0 && <H2>Changes</H2>}
       {open.map((e) => <Change key={e.seq} e={e} appName={name(e.appId)} onResolve={(q, how) => void sync.resolve(q, how)} onDiscard={(q) => void sync.discard(q)} />)}
       <H2>Saved on this phone</H2>
-      {apps.length === 0 && <P muted>Nothing saved yet. Records are copied here the first time the box is reached.</P>}
+      {(Object.keys(SNAPSHOT_WORD) as SnapshotKind[]).filter((k) => sync.saved[k] !== undefined).map((k) => (
+        <Card key={k} testID={`sync-saved-${k}`}>
+          <P>{SNAPSHOT_WORD[k]}</P>
+          <P muted small>Read-only copy · saved {formatAgo(Math.floor((Date.now() - sync.saved[k]!) / 1000))}. Shown only when your box is out of reach.</P>
+        </Card>
+      ))}
+      {apps.length === 0 && Object.keys(sync.saved).length === 0 && <P muted>Nothing saved yet. Records are copied here the first time the box is reached.</P>}
       {apps.map((id) => {
         const at = sync.lastSynced[id];
         return (
