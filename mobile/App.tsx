@@ -51,6 +51,7 @@ import { StandingApprovalsScreen } from './src/screens/settings/StandingApproval
 import { TerminalScreen } from './src/screens/TerminalScreen';
 import { FilesScreen } from './src/screens/FilesScreen';
 import { MigrateScreen } from './src/screens/MigrateScreen';
+import { MoveScreen } from './src/move/MoveScreen';
 import { AppsScreen } from './src/screens/AppsScreen';
 import { MarketScreen } from './src/screens/MarketScreen';
 import { ApprovalsScreen } from './src/screens/ApprovalsScreen';
@@ -120,6 +121,7 @@ const linking: LinkingOptions<RootParams> = {
       Automation: 'automation',
       Files: 'files',
       Migrate: 'migrate',
+      MoveIn: 'move-in',
       People: 'people',
       Agents: 'agents',
     },
@@ -285,6 +287,7 @@ function SignedIn() {
             <Stack.Screen name="Automation" component={AutomationScreen} />
             <Stack.Screen name="Files" component={FilesScreen} />
             <Stack.Screen name="Migrate" component={MigrateScreen} options={{ title: 'Migration' }} />
+            <Stack.Screen name="MoveIn" component={MoveScreen} options={{ title: 'Move to OneMind' }} />
             <Stack.Screen name="People" component={PeopleScreen} options={{ title: 'Family' }} />
             <Stack.Screen name="Agents" component={AgentsScreen} />
             <Stack.Screen name="PhotoBackup" component={PhotoBackupScreen} options={{ title: 'Photo backup' }} />

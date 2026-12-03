@@ -45,6 +45,8 @@ export type RootParams = {
   Automation: undefined;
   Files: undefined;
   Migrate: undefined;
+  /** Move to OneMind (move-in): bring photos, contacts, calendars and passwords to the box. */
+  MoveIn: undefined;
   People: undefined;
   Agents: undefined;
   OsUpdates: undefined;

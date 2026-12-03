@@ -12,6 +12,7 @@ jest.mock('../device/files', () => ({ photosPermission: () => Promise.resolve('S
 jest.mock('../device/location', () => ({ locationPermission: (background?: boolean) => Promise.resolve(background ? 'Not available' : 'Blocked') }));
 jest.mock('../device/background', () => ({ backgroundPermission: () => Promise.resolve('Restricted') }));
 jest.mock('../device/notifications', () => ({ notificationPermission: () => Promise.resolve('Allowed') }));
+jest.mock('../device/pim', () => ({ contactsPermission: () => Promise.resolve('Not asked'), calendarPermission: () => Promise.resolve('Not asked') }));
 
 it('shows why permissions are used, the OS states, and opens phone settings when asked', async () => {
   const settings = jest.spyOn(Linking, 'openSettings').mockResolvedValue(undefined);
@@ -24,6 +25,7 @@ it('shows why permissions are used, the OS states, and opens phone settings when
     expect(screen.getByRole('button', { name: 'Open phone settings for location' })).toBeOnTheScreen();
     expect(screen.getByText('Private to OneMind')).toBeOnTheScreen();
     expect(screen.getByText('Capture sound when you start a recording.')).toBeOnTheScreen();
+    expect(screen.getByText('Copy your contacts to your box when you choose Move to OneMind. OneMind never changes them.')).toBeOnTheScreen();
     expect(settings).not.toHaveBeenCalled();
     await fireEvent.press(screen.getByRole('button', { name: 'Open phone settings for microphone' }));
     await waitFor(() => expect(settings).toHaveBeenCalledTimes(1));

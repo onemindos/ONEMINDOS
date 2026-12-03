@@ -46,6 +46,7 @@ export function YouScreen() {
     (features.has(OP.nodeMetrics) || features.has(OP.appMetrics) || features.has(OP.monitoringSummary)) &&
       <Item key="l" to="LiveUsage" label="Live usage" detail="CPU, memory and disk, per machine and per app" />,
     features.has(OP.systemPlan) && <Item key="s" to="SystemControls" label="System controls" detail="Restart, shut down or troubleshoot, as a request" />,
+    features.has(OP.moveJobs) && principal?.role !== 'guest' && <Item key="v" to="MoveIn" label="Move to OneMind" detail="Bring photos, contacts, calendars and passwords; nothing is deleted at the source" />,
     features.has(OP.migratePlans) && <Item key="m" to="Migrate" label="Migration" detail="Plans to move apps from another cluster" />,
     <Item key="a" to="DeviceInfo" label="About this box" detail="Hardware, system version, uptime" />,
   ].filter(Boolean);
