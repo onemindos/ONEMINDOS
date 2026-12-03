@@ -39,6 +39,8 @@ import { DeepGateProvider } from './src/lock/deepAction';
 import { LockProvider } from './src/lock/LockProvider';
 import { NotificationActions } from './src/lock/NotificationActions';
 import { ActivityScreen } from './src/screens/ActivityScreen';
+import { BriefScreen } from './src/screens/BriefScreen';
+import { useBriefNotifications } from './src/brief/schedule';
 import { AppDetailScreen } from './src/screens/AppDetailScreen';
 import { AgentsScreen } from './src/screens/AgentsScreen';
 import { PeopleScreen } from './src/screens/PeopleScreen';
@@ -98,6 +100,7 @@ const linking: LinkingOptions<RootParams> = {
       You: { path: 'me', alias: ['more', 'you'] },
       Activity: 'activity',
       Market: 'market',
+      Brief: 'brief',
       AppDetail: 'apps/:id',
       BuiltinApp: 'builtins/:id/:recordId?',
       Tips: 'tips/:id?',
@@ -128,6 +131,7 @@ function Tabs() {
   const { pendingCount, actions } = useHubData();
   const inboxBadge = useInboxBadge();
   const stopActive = useStopActive();
+  useBriefNotifications();
   useEffect(() => {
     void setBadge(pendingCount);
     // The Needs you widget shows this same count, but never a zero the app has not read yet.
@@ -255,6 +259,7 @@ function SignedIn() {
           <Stack.Navigator screenOptions={{ headerBackTitle: 'Back', headerStyle: { backgroundColor: t.card }, headerTintColor: t.text }}>
             <Stack.Screen name="Tabs" component={Tabs} options={{ headerShown: false }} />
             <Stack.Screen name="Activity" component={ActivityScreen} />
+            <Stack.Screen name="Brief" component={BriefScreen} options={{ title: 'Your brief' }} />
             <Stack.Screen name="BuiltinApp" component={BuiltinAppScreen} options={{ title: 'Built-in app' }} />
             <Stack.Screen name="Market" component={MarketScreen} />
             <Stack.Screen name="AppDetail" component={AppDetailScreen} options={{ title: 'App' }} />

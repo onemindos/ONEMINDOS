@@ -96,6 +96,7 @@ export function AskScreen() {
           {features.has(OP.search) ? <Button testID="ask-search" variant="secondary" label="Search" onPress={() => setSheet(true)} /> : null}
         </View>
         <CommandSheet visible={sheet} onClose={() => setSheet(false)} />
+        <Button testID="open-brief" label="Your brief and moments" variant="secondary" onPress={() => nav.navigate('Brief' as never)} />
         {!offered ? (
           <Card>
             <P>This box does not offer Legacy chat yet.</P>

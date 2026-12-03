@@ -25,6 +25,8 @@ export type RootParams = {
   Activity: undefined;
   /** The Market catalog: browse and install. Apps you already have live on the Apps tab. */
   Market: undefined;
+  /** The rule-made brief and the moments rail (X2, X3a); the brief notification opens it. */
+  Brief: undefined;
   AppDetail: { id: string };
   BuiltinApp: { id: string; recordId?: string };
   Tips: { id?: string } | undefined;

@@ -233,7 +233,9 @@ describe('approval notifications open the named card', () => {
     await render(<AppRoot deps={session} />);
     await waitFor(() => expect(notifications).toHaveBeenCalled());
     await act(async () => undefined);
-    expect(schedule).not.toHaveBeenCalled();
+    // Only this phone's two daily brief notifications (on by default, founder 2026-12-02); no approval notice yet.
+    expect(schedule.mock.calls.map(([request]) => request.identifier)).toEqual(['onemind-brief-morning', 'onemind-brief-evening']);
+    schedule.mockClear();
 
     notifications.mockResolvedValue([item]);
     await fireEvent.press(screen.getByTestId('tab-inbox'));

@@ -19,7 +19,7 @@ const me = (role: Me['principal']['role']): Me => ({
 });
 const builtin = (id: string, name: string): BuiltinApp => ({
   id, name, state: 'records', color: '#12ab34', icon: 'circle', route: `/apps/${id}`, description: null, panels: [],
-  mcp_tools: [], cli_group: id, nats_subjects: [], kinds: [], roles: ['owner'],
+  mcp_tools: [], cli_group: id, nats_subjects: [], kinds: [], roles: ['owner'], moments: [],
 });
 const agentRun = (state: Action['state']): Action => ({ ...makeActions(Date.now())[0]!, id: 'run1', state, requested_by: { id: 'helper', kind: 'agent' }, created_at: new Date(Date.now() - 90_000).toISOString() });
 
