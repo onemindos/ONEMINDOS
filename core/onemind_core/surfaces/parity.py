@@ -443,6 +443,7 @@ HUMAN_ONLY: dict[str, str] = {
     "PUT /v1/connectors/github/offline-backup": OVERSIGHT,
     "GET /v1/custom-apps": OVERSIGHT,  # repository URLs and deploy history are the owner's; an agent requests app.install
     "GET /v1/custom-apps/{app_id}": OVERSIGHT,
+    "GET /v1/apps/{app_id}/risk": OVERSIGHT,  # the approver's risk card (Market 3.0 task 4); an agent only asks, never approves
     "POST /v1/custom-apps/plan": OVERSIGHT,  # fetches a repository: an owner act, an agent only requests the install
     "POST /v1/custom-apps/{app_id}/rollback": OVERSIGHT,
     "POST /v1/studio/plan": OVERSIGHT,  # preparing and scanning an install candidate is an owner action

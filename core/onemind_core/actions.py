@@ -526,6 +526,7 @@ class ActionService:
         # Set by feature routers at registration (routers/secrets.py, routers/override.py).
         self.app_secrets: Any = None  # appsecrets.service.AppSecretsService
         self.owner_override: Any = None  # override.OwnerOverride
+        self.risk_gate: Any = None  # risk.RiskGate: the Red row (L2) behind ONEMIND_RISK_ALLOW_RED
         self.feature_types: dict[str, FeatureAction] = {}
         self.install_hooks: list[InstallHook] = []
         # A feature-owned workload identity, handed only to the executor after preparation.
@@ -1275,6 +1276,9 @@ class ActionService:
                     409, "stale_precondition", f"app {app_id!r} is tier blocked; a human has to review it first"
                 )
             problem = scan_problem(app_id, app.scan, now)
+            if (problem and extra.override is None and self.risk_gate is not None
+                    and self.risk_gate.accepts_red(principal, a, app, now, extra, standing)):
+                problem = None  # Red (market 3.0 task 4): a fixable CRITICAL, accepted by the owner with L2
             if problem and extra.override is None:  # §10.3: nothing unscanned runs; stays awaiting_approval
                 raise ApiError(409, "stale_precondition", problem)
             if problem:  # F-7: refuses (and audits) unless the box allows it and every check passes
