@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Release keys: who holds what
 
-**Status:** K-ROOT on YubiKeys is decided (D-031, 2026-11-25); Zeus is the sole key holder (2026-11-27). K-RAUC-CA: option B now, recorded 2026-12-02 from the rv8 fix brief (decision 1 below). The Secure Boot keys are still choices for Zeus. The key list follows brief 30 B4.6 (K-ROOT, K-RAUC-CA/SIGN, K-TUF-ONLINE, K-SB). No agent makes, holds or sees a real key.
+**Status:** K-ROOT on YubiKeys is decided (D-031, 2026-11-25); Zeus is the sole key holder (2026-11-27). K-RAUC-CA: option B now is PROPOSED (2026-12-02, rv8 F1, from the rv8 fix brief; Zeus has not confirmed it yet, decision 1 below). The Secure Boot keys are still choices for Zeus. The key list follows brief 30 B4.6 (K-ROOT, K-RAUC-CA/SIGN, K-TUF-ONLINE, K-SB). No agent makes, holds or sees a real key.
 
 ## Why there is more than one key
 
@@ -19,7 +19,7 @@ With **Secure Boot** on (the `efi` route, D-019), the firmware adds a third chec
 | K-ROOT (TUF root, 3 keys, any 2 sign) | `root.json`: which keys may sign the update lists | Once a year (renewal) | **3 YubiKeys, PIV slot 9c**, kept in three different places ([CEREMONY.md, Ceremony on YubiKeys (D-031)](CEREMONY.md#ceremony-on-yubikeys-d-031)) | Decided (D-031); tooling and rehearsal ready; real-YubiKey steps UNVERIFIED until the spare trial |
 | K-TUF-ONLINE (targets, snapshot, timestamp) | The update lists | Nightly and every 6 hours | GitHub Environment `tuf-signing`, `main` only (D-010) | Unchanged |
 | K-RAUC-SIGN | Every bundle | Nightly | Secrets `ONEMIND_RAUC_SIGNING_KEY` + `_CERT` of the GitHub Environment `rauc-signing`, `main` only (rv8 F3): online, because the nightly signs without a person | 1-year cert issued by K-RAUC-CA (`scripts/rauc-ca.sh signer`); renewed yearly (CEREMONY-CHECKLIST.md part C) |
-| K-RAUC-CA | Only the K-RAUC-SIGN certificate, once a year | Yearly, offline | Encrypted key file on two LUKS sticks kept apart (option B); its public cert is `ONEMIND_RAUC_KEYRING_CERT` and the image keyring | Decided: B now, A later; made by `scripts/rauc-ca.sh ca` at the ceremony |
+| K-RAUC-CA | Only the K-RAUC-SIGN certificate, once a year | Yearly, offline | Encrypted key file on two LUKS sticks kept apart (option B); its public cert is `ONEMIND_RAUC_KEYRING_CERT` and the image keyring | Proposed: B now, A later (needs Zeus to confirm); made by `scripts/rauc-ca.sh ca` at the ceremony |
 | K-SB-db | Each kernel image (UKI) | Nightly, on the `efi` route | Online in CI, like K-RAUC-SIGN | Not needed for Step 5 (the Dell's first image boots without OneMind Secure Boot keys) |
 | K-SB-PK, K-SB-KEK | The firmware's key lists (db, dbx) | Rarely | **Open: see decision 2** | Open |
 
@@ -33,7 +33,7 @@ The RAUC CA is the key the image's keyring trusts. It signs one thing, the night
 | **B. One CA as an encrypted key file, made at the ceremony** (offline machine, `openssl`, passphrase), copied onto two of the holders' sticks | Same commands as `os/update/build-release.sh` uses with throwaway keys today | Works with today's tools, so Step 5 can use a real CA | The key existed as a file in the offline machine's memory; a stolen stick plus its passphrase is a copy |
 | C. No CA: the signer certificate itself is the keyring (today's fallback in CHANNEL.md §6) | | Simplest | A leaked signer key means re-flashing every box; nothing can rotate it |
 
-**Decision (recorded 2026-12-02, rv8 F1): B now** (`scripts/rauc-ca.sh`, rehearsed by `scripts/rauc-ca.sh rehearse`; CEREMONY.md Rehearsal checklist step 3), **then A**: the CA key moves to a YubiKey slot as a planned keyring rotation once the YubiKey certificate tool exists. C is refused: a publishing run needs `ONEMIND_RAUC_KEYRING_CERT` = the CA, never the signer (rv8 F4, `os/update/check-rauc-keys.sh`). Either way the signer certificate lives one year, so a leaked signer stops being accepted when it expires; a CRL in the keyring would end it sooner (RAUC supports one, UNVERIFIED here).
+**Proposal (2026-12-02, rv8 F1; needs Zeus's confirmation, not a founder decision yet): B now** (`scripts/rauc-ca.sh`, rehearsed by `scripts/rauc-ca.sh rehearse`; CEREMONY.md Rehearsal checklist step 3), **then A**: the CA key moves to a YubiKey slot as a planned keyring rotation once the YubiKey certificate tool exists. C is refused: a publishing run needs `ONEMIND_RAUC_KEYRING_CERT` = the CA, never the signer (rv8 F4, `os/update/check-rauc-keys.sh`). Either way the signer certificate lives one year, so a leaked signer stops being accepted when it expires; a CRL in the keyring would end it sooner (RAUC supports one, UNVERIFIED here).
 
 ## Decision 2: where the Secure Boot owner keys live (PK, KEK)
 

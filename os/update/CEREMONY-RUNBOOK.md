@@ -24,7 +24,7 @@
     - open the root PR with the public evidence under `os/update/ceremony-records/<date>/` (rv8 F10);
     - create the environments `tuf-signing` and `rauc-signing` (`main` only) and verify each with `gh api`;
     - `gh secret set` the TUF secrets in `tuf-signing` and the RAUC secrets in `rauc-signing` (`ONEMIND_RAUC_KEYRING_CERT` = the CA);
-    - shred the private files and wipe the drive.
+    - only then shred the private files and wipe the drive (the signer key is on it: set the RAUC secrets first).
 12. **After merge** (Y14, Y15, Y17; CEREMONY.md online steps 4 to 8):
     - a dry run on `main` (I1 to I5 green);
     - set `ONEMIND_SECURITY_PUBLISH=true`, then run `force_rebuild` with `dry_run=false`;
