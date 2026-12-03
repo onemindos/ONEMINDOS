@@ -26,11 +26,12 @@ from ..auth import Principal
 from ..builtins import Builtins, Descriptor
 from ..identity import scopes as sc
 from ..sections import config_section
-from .index import Item, SearchIndex, Writer, match_expression, trigram_expression
+from .index import Item, SearchIndex, Writer, match_expression, node_key, trigram_expression
 
 log = logging.getLogger("onemind.search")
 
 MAX_LIMIT = 100
+MAX_GRAPH_NODES = 300
 MAX_SKIP = 1000   # deepest page a cursor may ask for: search is for finding, not for listing everything
 
 
@@ -41,6 +42,23 @@ class SearchPage:
     hits: list[Item]
     providers: list[str]
     more: bool = False
+
+
+@dataclass(frozen=True)
+class GraphNode:
+    id: str            # node key: `<provider>:<item id>` for an item, `#<tag>` for a tag
+    kind: str          # item | tag | ref (an id a visible item points at, with no indexed item behind it)
+    type: str | None   # the item's search type; None for a tag or a ref
+    title: str
+    link: str | None
+    degree: int        # links to nodes the asker may see, counted after filtering
+
+
+@dataclass(frozen=True)
+class GraphPage:
+    nodes: list[GraphNode]
+    edges: list[tuple[str, str, str]]   # (source, target, rel)
+    truncated: bool
 
 
 @config_section("search")
@@ -198,3 +216,80 @@ class SearchService:
             if seen:
                 break
         return SearchPage(hits, searched)
+
+    def graph(self, asker: Asker, start: str, depth: int = 1, limit: int = 300) -> GraphPage | None:
+        """The neighbourhood of `start` (`<provider>:<item id>` or `#<tag>`) as far as the asker may see it, or
+        None when the asker may not see the start (no difference between "hidden" and "not there").
+
+        Every reached item passes the same app and provider tests as a search hit. A link survives only when
+        its item end is visible, a tag or ref node only while a surviving link touches it, and the walk is
+        repeated over what survived, so a hidden record never bridges two visible ones and never changes a
+        count, a degree or the order of the answer."""
+        from .index import MAX_DEPTH
+        depth = max(1, min(depth, MAX_DEPTH))
+        limit = max(1, min(limit, MAX_GRAPH_NODES))
+        providers = self.providers()
+        enabled = ({d.id for d in self.builtins.enabled()} | {p.app_id for p in self.extra}) - self.builtins.disabled()
+        visible_app: dict[str, bool] = {}
+
+        def app_ok(app_id: str) -> bool:
+            if app_id not in visible_app:
+                visible_app[app_id] = app_id in enabled and asker.app_visible(app_id)
+            return visible_app[app_id]
+
+        live = {p.id: p for p in providers if app_ok(p.app_id)}
+        if not live:
+            return None
+        with self.index.lock:
+            self.refresh(list(live.values()))
+        tests = {pid: p.visible(asker) for pid, p in live.items()}
+        raw, links, capped = self.index.neighbours(start, depth)
+
+        items: dict[str, Item] = {}
+        for key in raw:
+            if key.startswith("#"):
+                continue
+            provider, _, item_id = key.partition(":")
+            prov = live.get(provider)
+            item = self.index.item(provider, item_id) if prov else None
+            if item is None or item.type not in prov.types or not app_ok(item.app_id) or not tests[provider](item):
+                continue
+            items[key] = item
+        kept = [(s, t, r) for s, r, t in links if s in items]
+        # Walk again over what survived, from the start, so hidden nodes cannot connect anything.
+        adj: dict[str, set[str]] = {}
+        for s, t, _ in kept:
+            adj.setdefault(s, set()).add(t)
+            adj.setdefault(t, set()).add(s)
+        if start.startswith("#"):
+            if start not in adj:
+                return None
+        elif start not in items:
+            return None
+        order, seen, frontier = [start], {start}, [start]
+        for _ in range(depth):
+            nxt = []
+            for n in frontier:
+                for m in sorted(adj.get(n, ())):
+                    if m not in seen:
+                        seen.add(m)
+                        order.append(m)
+                        nxt.append(m)
+            frontier = nxt
+        truncated = capped or len(order) > limit
+        shown = set(order[:limit])
+        edges = sorted((s, t, r) for s, t, r in kept if s in shown and t in shown)
+        degree: dict[str, int] = {}
+        for s, t, _ in edges:
+            degree[s] = degree.get(s, 0) + 1
+            degree[t] = degree.get(t, 0) + 1
+        nodes = []
+        for key in order[:limit]:
+            if key in items:
+                it = items[key]
+                nodes.append(GraphNode(key, "item", it.type, it.title, it.link, degree.get(key, 0)))
+            elif key.startswith("#"):
+                nodes.append(GraphNode(key, "tag", None, key[1:], None, degree.get(key, 0)))
+            else:
+                nodes.append(GraphNode(key, "ref", None, key.partition(":")[2], None, degree.get(key, 0)))
+        return GraphPage(nodes, edges, truncated)

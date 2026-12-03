@@ -6,9 +6,20 @@ from uuid import UUID
 
 from ..builtins import Descriptor
 from ..errors import ApiError
-from ..search.index import Item
+from ..search.index import Item, node_key
 from ..search.service import Provider
 from .records import searchable_body
+
+
+def record_edges(row):
+    """Links a record carries: where it is (`at` a place), what it is on (`on` a box) and its tags."""
+    edges = []
+    if row.place_id:
+        edges.append(("at", "item", node_key("onemap", row.place_id)))
+    if row.node_id:
+        edges.append(("on", "item", node_key("fabric", row.node_id)))
+    edges += [("tag", "tag", tag) for tag in row.tags]
+    return tuple(edges)
 
 
 class RecordProvider(Provider):
@@ -44,7 +55,8 @@ class RecordProvider(Provider):
             if rows and not (row := rows[-1]).deleted:
                 writer.put(Item(str(row.id), row.kind, self.entry.id, self.entry.id, str(row.version), row.title,
                                 f"onemind://app/{self.entry.id}/records/{row.id}",
-                                body=" ".join([searchable_body(self.entry.id, row.body), *row.tags])))
+                                body=" ".join([searchable_body(self.entry.id, row.body), *row.tags]),
+                                edges=record_edges(row)))
         writer.set_cursor("files", signature)
 
     def visible(self, asker):
