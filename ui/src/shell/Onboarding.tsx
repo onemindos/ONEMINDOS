@@ -401,7 +401,7 @@ export function Onboarding({
                 </button>
               ))}
             </div>
-            <Field id={ids.tz} label="Time zone" hint={onSaveSettings ? 'Software preference only; host clock and existing schedules stay unchanged.' : 'Backups, updates and quiet hours follow this clock.'}>
+            <Field id={ids.tz} label="Time zone" hint={onSaveSettings ? 'The box clock switches to this zone once you approve the request in Approvals; automatic updates and backups then run at night here.' : 'Backups, updates and quiet hours follow this clock.'}>
               <select id={ids.tz} className="oms-input oms-select" value={d.timeZone} aria-describedby={`${ids.tz}-msg`} onChange={(e) => set({ timeZone: e.target.value })}>
                 {!tzList.includes(d.timeZone) && <option value={d.timeZone}>{d.timeZone}</option>}
                 {tzList.map((z) => (
