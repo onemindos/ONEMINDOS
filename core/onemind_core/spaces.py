@@ -122,7 +122,7 @@ class Space(NamedLayout):
         return self
 
 
-class SpacesDocument(BaseModel):
+class SpacesDocument(JsonBody):
     model_config = ConfigDict(extra="forbid", strict=True)
     version: Literal[1]
     active_space_id: SpaceID
