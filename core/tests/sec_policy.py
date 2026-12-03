@@ -786,6 +786,10 @@ POLICY |= {
     ("GET", "/v1/apps/{app_id}/exposure"): Row(grid(200, 200, 200, 404, 200), w.p_static(f"/v1/apps/{w.TARGET_APP}/exposure"), "12.22: any reader"),
     ("GET", "/v1/system-apps"): Row(grid(200, 200, 200, 200, 200), w.p_static("/v1/system-apps"),
                                     "built-in apps list: any reader; a child or agent sees only the apps shared with them, as in /v1/apps"),
+    ("GET", "/v1/settings/photos"): Row(grid(200, 200, 200, 404, 404), w.p_static("/v1/settings/photos"),
+                                          "Photos visibility follows /v1/system-apps; only owners with approval scope see pending IDs"),
+    ("PUT", "/v1/settings/photos"): Row(grid(202, 403, 403, 403, 403), w.p_missing("/v1/settings/photos", json={"enabled": False}),
+                                          "only an owner may ask to switch Photos; it files app.disable/app.enable for approval"),
     ("GET", "/v1/builtins"): Row(grid(200, 200, 200, 200, 200), w.p_static("/v1/builtins"),
                                  "#603 built-in descriptors: any reader; a child or agent sees only the apps shared with them"),
     # ---- share (Send to, #612; core/tests/test_share.py) -------------------------------------------------------
@@ -1500,6 +1504,31 @@ POLICY |= {
                                      f"{_INTEG}: owners and adults see which integrations are joined"),
     ("GET", "/v1/integrations/devices"): Row(INTEG_READ, w.p_static("/v1/integrations/devices"),
                                              f"{_INTEG}: owners and adults read the devices integrations registered"),
+}
+
+# ---- integration devices (lane J3: core/onemind_core/routers/integration_devices.py) ------------------------------
+# Reading the device list and the CoT feed needs nodes:read (owners and adults, like /v1/integrations/devices); every
+# write, and the adapter's command poll, is owner-only. A device that is not there is a 404 for the owner.
+_IDEV = "core/onemind_core/routers/integration_devices.py"
+IDEV_WRITE = cells(403, **GONE, owner=200, plugin=DENIED, automation=DENIED, node=DENIED)
+_NODEV = "/v1/integration-devices/no-such-device"
+POLICY |= {
+    ("GET", "/v1/integration-devices"): Row(INTEG_READ, w.p_static("/v1/integration-devices"),
+                                            f"{_IDEV}: owners and adults read the devices joined integrations report"),
+    ("GET", "/v1/integration-devices/cot"): Row(INTEG_READ, w.p_static("/v1/integration-devices/cot"),
+                                                f"{_IDEV}: owners and adults read the CoT feed for the TAK bridge"),
+    ("PUT", "/v1/integration-devices/{device_id}"): Row(
+        IDEV_WRITE, w.p_missing("/v1/integration-devices/probe-device", json={
+            "name": "Probe", "type": "sensor", "integration_id": "probe"}),
+        f"{_IDEV}: only an owner registers a device"),
+    ("POST", "/v1/integration-devices/{device_id}/telemetry"): Row(
+        {**IDEV_WRITE, "owner": 404}, w.p_missing(_NODEV + "/telemetry", json={}),
+        f"{_IDEV}: only an owner posts telemetry; a device nobody registered is a 404"),
+    ("GET", "/v1/integration-devices/{device_id}/commands"): Row(
+        {**IDEV_WRITE, "owner": 404}, w.p_missing(_NODEV + "/commands"),
+        f"{_IDEV}: only an owner (the adapter's token) polls approved commands"),
+    ("DELETE", "/v1/integration-devices/{device_id}"): Row(
+        {**IDEV_WRITE, "owner": 404}, w.p_missing(_NODEV), f"{_IDEV}: only an owner removes a device"),
 }
 
 # ---- radio-found cards (#732) ---------------------------------------------------------------------------------------

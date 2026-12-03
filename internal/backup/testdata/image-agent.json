@@ -39,7 +39,8 @@
         "/data/onemind/nats/keys",
         "/data/onemind/backup/agent.json",
         "/data/onemind/gateway/backup-export",
-        "/data/onemind/files"
+        "/data/onemind/files",
+        "/data/onemind/gateway/photos"
       ],
       "sqlite": [
         {

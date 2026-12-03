@@ -330,6 +330,17 @@ export class OneMind {
         { ...(input.url === undefined ? {} : { url: input.url }), ...(input.publicKey === undefined ? {} : { public_key: input.publicKey }) }, idempotencyKey),
   };
 
+  /** Devices that joined through an integration (J3). Asking a device to act only FILES a physical action; a person approves it. */
+  readonly integrationDevices = {
+    list: () => this.call<components["schemas"]["IntegrationDevice"][]>({ method: "GET", path: "/v1/integration-devices" }),
+    requestCommand: async (deviceId: string, command: string, args: Record<string, string | number | boolean> = {}, idempotencyKey?: string): Promise<Action> => {
+      await this.instance.get(); // learn the hub clock first
+      const key = idempotencyKey ?? uuid4();
+      return this.call<Action>({ method: "POST", path: "/v1/actions", retry: true,
+        body: { type: "device.command", params: { device_id: deviceId, command, args }, idempotency_key: key, expires_at: this.expiryFor(key, 600_000) } });
+    },
+  };
+
   /** The event subject tree: who may publish where, and how long each stream keeps messages. Read only. */
   readonly subjects = {
     tree: () => this.call<components["schemas"]["SubjectTree"]>({ method: "GET", path: "/v1/subjects" }),

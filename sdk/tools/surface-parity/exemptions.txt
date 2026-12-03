@@ -101,7 +101,6 @@ dashboard work.section_delete s6-work
 dashboard work.section_update s6-work
 dashboard work.sections_list s6-work
 dashboard work.task_activity s6-work
-dashboard work.task_delete s6-work
 dashboard work.task_get s6-work
 cli work.capture s6-work
 cli work.comment_add s6-work
@@ -362,13 +361,15 @@ mobile files.wopi.get_file mobile-files-browse-only
 mobile files.wopi.lock mobile-files-browse-only
 mobile files.wopi.put_file mobile-files-browse-only
 mobile files.wopi.tokens.create mobile-files-browse-only
-group mobile-photos-backup-only issue=#1232 Mobile 1.0 scope (founder to confirm): the phone backs photos up; the library view is on the dashboard.
+group mobile-photos-backup-only issue=#1232 Mobile 1.0 scope (founder to confirm): the phone backs photos up; the library view and the owner-only Photos on/off switch (an owner approval) are on the dashboard and CLI.
 mobile photos.asset_content mobile-photos-backup-only
 mobile photos.asset_details mobile-photos-backup-only
 mobile photos.asset_thumbnail mobile-photos-backup-only
 mobile photos.library mobile-photos-backup-only
 mobile photos.pins mobile-photos-backup-only
 mobile photos.receipts mobile-photos-backup-only
+mobile photos.switch.get mobile-photos-backup-only
+mobile photos.switch.set mobile-photos-backup-only
 
 # ---- scanner blind spot, not a gap ---------------------------------------------------------------------
 # A resumable upload (tus) answers its create with a Location header, and every later chunk (PATCH) and
@@ -461,6 +462,15 @@ dashboard glance.get glance-small-surfaces
 group integrations-door-screens issue=#1489 Lane J1 ships the integration door (contract, SDK, conformance suite). The dashboard view of integrations and their devices is J3 (#1496), which is not in this train yet: its device model overlaps J1's and needs one owner first.
 dashboard integrations.list integrations-door-screens
 dashboard integrations.devices integrations-door-screens
+group integration-devices-bridge issue=#1496 Lane J3 (#1496): the devices panel on the Map reads the list; register, telemetry and commands are the device-bridge calls a device or bridge makes with its own token, and a person removing a device or reading the CoT feed has no screen or command yet.
+dashboard integrationdevices.commands integration-devices-bridge
+dashboard integrationdevices.cot integration-devices-bridge
+dashboard integrationdevices.register integration-devices-bridge
+dashboard integrationdevices.remove integration-devices-bridge
+dashboard integrationdevices.telemetry integration-devices-bridge
+cli integrationdevices.register integration-devices-bridge
+cli integrationdevices.remove integration-devices-bridge
+cli integrationdevices.telemetry integration-devices-bridge
 group notify-test-dashboard issue=#1475 The test-everywhere button belongs on the Notifications settings screen, which today tests one channel at a time; `onemind notify test` calls it now.
 dashboard notifications.test notify-test-dashboard
 group voice-command-cli issue=#1502 Push-to-talk needs a microphone in a person's session (the dashboard Ask bar, the phone); a terminal command has no audio to send.
