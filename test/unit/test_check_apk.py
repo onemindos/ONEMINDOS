@@ -8,7 +8,7 @@ import yaml
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 CHECK = os.path.join(ROOT, "scripts", "check-apk")
 ASSETS = os.path.join(ROOT, "scripts", "release", "apk-assets.py")
-WF = os.path.join(ROOT, ".github", "workflows", "release.yml")
+WF = os.path.join(ROOT, ".github", "workflows", "release-android.yml")   # split out of release.yml (2026-12-02)
 ANDROID_SECRETS = ("ANDROID_KEYSTORE_BASE64", "ANDROID_KEYSTORE_PASSWORD", "ANDROID_KEY_ALIAS", "ANDROID_KEY_PASSWORD")
 
 RELEASE_CERT = "Signer #1 certificate DN: CN=OneMind, O=OneMind OS\nSigner #1 certificate SHA-256 digest: ab12\n"
