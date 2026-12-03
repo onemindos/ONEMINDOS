@@ -115,21 +115,61 @@ exact entries are firmware-dependent, UNVERIFIED on the Dell and the R530). Cons
    `/etc/rauc/system.conf`, in the bundle contents and in the RAUC compatible string, so a RAUC update cannot cross),
    restore /data from restic, or keep the disk and
    unlock once with the recovery key, then re-seal: `systemd-cryptenroll --wipe-slot=tpm2 --tpm2-device=auto
-   --tpm2-pcrs=7 <data node>`. The storage lane (#975 and the LUKS PR) should own this re-seal as a first-boot step
-   (detect a failed TPM unlock, ask for the recovery key, re-seal) with its own test (Lane S part S-G).
+   --tpm2-pcrs=7 <data node>`. **Built (Lane S item G):** `data_encrypt.py` does this by itself. When the TPM refuses
+   at start, it asks for the recovery key once, opens /data with it and re-seals (the new TPM slot is enrolled before
+   the old one is wiped). It writes `/run/onemind/tpm-reseal.json` (no secret); the gateway copies it into the audit log
+   once (`storage.tpm_resealed`). After a planned firmware change an administrator can run
+   `sudo /usr/lib/onemind/data-encrypt reseal` at the box console. QEMU criteria: CRITERIA-DATAENC.md section 5 (E3, E9).
    **Turning Secure Boot on later on the same route** is a smaller change: no reflash, but PCR 7 changes, so the box
-   asks for the recovery key once and then re-seals.
+   asks for the recovery key once and then re-seals by itself.
 4. **Key rotation and sovereign mode are planned PCR 7 changes.** Rotate the db key, or let an owner enrol their own
    keys, only with the recovery key at hand, and re-seal right after. The ceremony runbook must say so.
-5. **Next step, not in this PR:** a signed PCR 11 policy. The systemd stub measures the UKI into PCR 11; `ukify
-   --pcr-private-key` signs the expected value with a separate PCR key whose public half is inside the UKI, so a
-   tampered or foreign UKI cannot unseal, while every genuine release can. PCR 7 alone only proves "some db-signed
-   program booted", which is weak once many binaries are signed (audit item 11).
+5. **Next step, designed below, not built:** a signed PCR 11 policy (see "Signed PCR 11 policy").
+6. **What the owner is told.** Every start records the Secure Boot state in `/run/onemind/data-crypt.json`. The security
+   screen and `onemind status` say it plainly (rv7 OS-05): Secure Boot off with a TPM seal protects a disk taken out of
+   the box, not a stolen box (anyone can start another system on the same firmware and get the same PCR 7). Secure Boot
+   on protects a stolen box too. A box that opens only with a typed key protects both.
+
+## Signed PCR 11 policy (Lane S item H): design only, UNVERIFIED
+**Why.** PCR 7 only proves "some program signed by an enrolled db key booted". Once Microsoft's keys stay enrolled next to
+OneMind's (the assumed default), that is a long list of programs. A signed PCR 11 policy adds "and it was a genuine
+OneMind UKI".
+
+**How it works, in plain words.** The systemd stub inside each UKI measures the UKI's parts (kernel, initrd, command
+line, os-release) into PCR 11 before the kernel starts. At build time `ukify build --pcr-private-key=<pcr key>
+--pcr-public-key=<pcr pub>` works out the PCR 11 value each boot phase will have and signs it. It puts the signature
+(`.pcrsig`) and the public key (`.pcrpkey`) into the UKI. On the box, `systemd-cryptenroll --tpm2-device=auto
+--tpm2-pcrs=7 --tpm2-public-key=<pcr pub> --tpm2-public-key-pcrs=11` seals the /data key to "PCR 7 as it is now, and PCR 11
+equal to any value signed by this public key". Every genuine release is signed by the same PCR key, so updates keep
+unlocking without a re-seal; a changed or foreign UKI does not.
+
+**What would change in the code (one later update, not this PR):**
+- `os/assemble/uki.py`: pass `--pcr-private-key`, `--pcr-public-key` and `--phases` to `ukify` when a PCR key is given.
+- `os/rootfs/layers/base/usr/lib/onemind/data_encrypt.py`: `TPM2_PCRS` stays `7`; first boot and `reseal()` add
+  `--tpm2-public-key` and `--tpm2-public-key-pcrs=11`. Boxes sealed before the update move over through the same
+  re-seal path (once, with the recovery key, or silently while the old seal still opens).
+- The release job holds a **third key**, the PCR signing key, next to the db key (same custody question as item A).
+- New QEMU criteria first: a genuine UKI unlocks, a UKI with a changed command line and the same db signature does not.
+
+**Open questions (UNVERIFIED, answer before building):**
+1. **Boot phases with initramfs-tools.** Debian builds the initrd with initramfs-tools, which does not run systemd. So
+   `systemd-pcrphase-initrd.service` never extends PCR 11 with `enter-initrd` and `leave-initrd`. ukify signs, by default,
+   only phase paths that start with `enter-initrd`. `onemind-data-encrypt.service` runs before `local-fs-pre.target`,
+   before `sysinit`, so at unlock time PCR 11 should hold the UKI's own measurements and nothing else. Whether ukify can
+   sign that "no phase yet" value (an empty `--phases` entry), or whether OneMind must move to dracut or a systemd
+   initrd, is not known. Test in QEMU with `systemd-analyze pcrs 11` at unlock time against `ukify --measure`.
+2. **Where the signature is found.** systemd-stub drops `.pcrsig` into the initrd as `/.extra/tpm2-pcr-signature.json`.
+   A systemd initrd copies it to `/run/systemd/` for the main system; initramfs-tools probably does not, so it is lost
+   at switch-root. `data_encrypt.py` may have to pass `--tpm2-signature=` itself, read from the booted UKI on the ESP.
+3. **It does not fix Secure Boot off.** PCR 11 starts at zero and any running system can extend it. With Secure Boot
+   off, a thief can start their own system and replay the genuine measurements into PCR 11. So the signed PCR 11 policy
+   only adds strength together with PCR 7 and Secure Boot on. The owner-facing sentence for Secure Boot off stays
+   "protects a removed disk only".
 
 ## Switch-over steps (founder go 2026-12-02, D-041)
 1. **Done:** the route exists, SB1-SB7 prove boot, refusal, update, rollback and the panic path under Secure Boot,
    and SB8-SB9 prove it with Secure Boot off and in setup mode. Dev keys only.
-2. **Before any real box:** the founder's key ceremony (the section above) and the re-seal first-boot step (point 3 above).
+2. **Before any real box:** the founder's key ceremony (the section above). The re-seal step (point 3 above) is built.
 3. **Hardware check** on the Dell all-in-one and the R530: enrol the dev keys in setup mode, boot, update, pull the
    power during a trial, confirm BootNext fallback on real firmware (some firmware rewrites BootOrder).
 4. **Promote:** done early for dev builds by founder decision (Lane S part S-B: `board.yaml` `boot: efi`, so
@@ -170,5 +210,5 @@ exact entries are firmware-dependent, UNVERIFIED on the Dell and the R530). Cons
   Secure Boot on or off is a per-box firmware setting, not a different image.
 - dm-verity on the booted root (audit item 10): today the root is mounted `ro` but not hash-verified (only the bundle is
   verity-protected). The root hash then goes into the signed command line, which is what completes "firmware to root".
-- TPM: the signed PCR 11 policy and the re-seal first-boot step (section above; IMG-LUKS-01 is open as PR 577).
+- TPM: the signed PCR 11 policy (designed above, not built). The re-seal step is built (point 3 of the TPM section).
 - The GRUB menu lock (PR 575) stays the protection for boxes without Secure Boot.

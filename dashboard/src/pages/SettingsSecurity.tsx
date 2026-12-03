@@ -87,6 +87,12 @@ export function SettingsSecurity() {
         return value === true ? 'Locked' : value === false ? 'Unlocked' : undefined;
       })],
       ['App exposure', '/installed', summarize(exposure(sdk))],
+      // rv7 OS-05: what the data disk's encryption protects in this boot's state, in the box's own words.
+      ['Disk encryption', '/storage', summarize(get(sdk, '/v1/storage'), (data) => {
+        const enc = object(object(data).encryption);
+        if (typeof enc.summary !== 'string') return undefined;
+        return typeof enc.firmware_change === 'string' ? `${enc.summary} ${enc.firmware_change}` : enc.summary;
+      })],
     ] as const : [];
     return Promise.all([...own, ...box].map(async ([title, href, status]) => ({ title, href, state: await status })));
   }, 0);

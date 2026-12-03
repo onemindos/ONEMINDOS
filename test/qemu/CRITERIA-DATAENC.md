@@ -35,3 +35,12 @@ Written before the matching change to `data_encrypt.py` and `dataenc.py` was boo
 - **E1 FAIL also if** the key or a `RECOVERY KEY` line appears on the serial console in that window.
 - **E3** sends the key the harness read from `/run/onemind/data-recovery-key` in E1.
 - Not covered: that the key is drawn on the screen (`tty0`); the battery captures the serial port only. The unit tests (`test/unit/test_data_encrypt.py`) check which terminals get the key.
+
+## 5. Amendment 2026-12-02 (Lane S, item G): the TPM is re-sealed after the recovery key
+
+Written before the re-seal change to `data_encrypt.py` and `dataenc.py` was booted anywhere. Why: PCR 7 changes after a BIOS update, a dbx update, or Secure Boot turned on or off. Before this change the box then asked for the recovery key at every start, for ever. Now a TPM box asks once, opens the disk with that key, and binds the TPM to the new state. TPM #2 in E3 stands in for "PCR 7 changed": to the disk, a different TPM and a changed PCR 7 look the same (the old seal no longer opens).
+
+- **E3, PASS also needs:** after `data disk unlocked (recovery-key)`, the console of the same boot prints `ONEMIND-DATA-CRYPT: TPM re-sealed`; `/run/onemind/tpm-reseal.json` exists, says `"ok": true` and `"trigger": "boot"`, and does not contain the recovery key; `cryptsetup luksDump` of the raw partition lists exactly one `systemd-tpm2` token and still one `systemd-recovery` token.
+- **E9 (new), re-sealed disk, TPM #2 again.** Power off after E3 and boot the same disk with TPM #2. PASS if, with nobody typing, the console shows `data disk unlocked (tpm2)`, no prompt for `onemind-data` appears, the gate commits, and the marker is kept. FAIL on a prompt, an unlock by any other means, or a changed marker.
+- E4 (no TPM, wrong key) runs after E9 and is unchanged.
+- Not covered here: a real BIOS or dbx update and a real Secure Boot switch on hardware (only the Dell session proves the PCR 7 values); the gateway copying the re-seal into the audit log (core unit tests cover it); the `data-encrypt reseal` console command (unit tests only).
