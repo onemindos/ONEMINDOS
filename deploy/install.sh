@@ -806,7 +806,8 @@ Environment=TS_NO_LOGS_NO_SUPPORT=true
 # S12: the coordinator speaks HTTPS on its own port only. Without this tailscaled first tries a plaintext control
 # dial to port 80 of the control name; where nothing answers there (the hub's own 127.0.0.1 at its first join) the
 # failed dial makes it ask Tailscale Inc's DERP servers for the name at addresses built into the binary, with no
-# DNS query (tailscale 1.104.7 net/dnscache shouldTryBootstrap -> net/dnsfallback; mesh-vm M-5).
+# DNS query (tailscale 1.104.7 net/dnscache shouldTryBootstrap -> net/dnsfallback; mesh-vm M-5). 1.106 limits that
+# fallback to Tailscale's own names (c7b017dc17, D-044); the setting stays so no plaintext dial is tried at all.
 Environment=TS_FORCE_NOISE_443=true
 # Tailscale offers every local interface address as a path to its peers, and flannel's own interface
 # (flannel-wg, in the pod network) carries traffic inside tailscale0: a path through it is a loop.
@@ -927,7 +928,7 @@ mesh_hub() {
   hosts_block 127.0.0.1
   # S12: the client's first control URL is this hub's coordinator, from its very first start. Without it a
   # fresh tailscaled defaults to controlplane.tailscale.com until `tailscale up --login-server` (mesh-vm M-5).
-  # tailscaled 1.104 reads this JSON system policy at start; internal/fabric writes the same file on a node.
+  # tailscaled (1.104 and later) reads this JSON system policy at start; internal/fabric writes the same file on a node.
   install -d -m0755 /etc/tailscale
   printf '{\n  "LoginURL": "https://control.onemind.internal:%s"\n}\n' "$HS_PORT" > /etc/tailscale/syspolicy.json
   systemctl restart tailscaled
