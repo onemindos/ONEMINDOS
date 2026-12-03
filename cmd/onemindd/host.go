@@ -78,7 +78,8 @@ func runHost(args []string) int {
 	defer stop()
 	nm := &netset.Manager{Run: netset.ExecRunner{}, BootID: host.BootID(), Log: log} // wired address changes with rollback (P-08)
 	units := &svcregistry.Reader{Version: version.Version}                           // service cards, logs and approved restarts (#623, #636)
-	svc := &host.Service{Power: host.Systemd{}, OS: &host.UpdateEngine{ConfigPath: *conf, Log: log},
+	engine := &host.UpdateEngine{ConfigPath: *conf, Log: log}
+	svc := &host.Service{Power: host.Systemd{}, OS: engine, Update: engine,
 		Roll:   &host.SlotRollback{ConfigPath: *conf},
 		BootID: host.BootID(), Delay: *delay, Log: log,
 		Reset:   &host.FactoryReset{},
