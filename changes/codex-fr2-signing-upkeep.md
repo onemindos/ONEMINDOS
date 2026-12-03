@@ -1,5 +1,5 @@
 ---
-pr: pending
+pr: 1618
 branch: codex/fr2-signing-upkeep
 ---
 Keeps signing working after the first ceremony (final review 2 on reviewer 8 F9, F10, F13, F14, F16, F17, F19). The nightly root-expiry job now also fails 60 days before the committed RAUC signer or CA certificate expires (os/update/cert-expiry.sh), rauc-keys warns when the committed signer is not the one in CI, and part C of the checklist commits the renewed signer. The 6-hourly timestamp job puts a newly committed TUF root on the channel without a rebuild (tuf-repo.py add-root refuses a gap or a root the previous one did not sign, then a client holding the oldest root must walk to it). The release-keyed image must carry exactly the committed TUF root. On publishing runs the release stick, its CA and checksums signed by the RAUC signer are attached to os-security-<version> (scripts/release/installer-sums.sh sign and verify, Linux or macOS). The ceremony refuses a clock earlier than the reviewed commit and checks days left again online; the transfer drive is exFAT with age-encrypted private files so the online computer can be a Mac; the public evidence folder has a README and a test.
