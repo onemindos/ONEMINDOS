@@ -14,6 +14,7 @@ The interface between this pipeline and the updater is **[CHANNEL.md](CHANNEL.md
 |---|---|---|
 | `unit` | Unit tests for everything here (also on every PR touching `os/update/`) | `tests/` |
 | `check` (per board) | Package list of the **last published** build (channel assets `current-<board>.*`), or of a fresh rootfs build when nothing is published yet | — |
+| `rauc-keys` | Environment `rauc-signing`. Are the RAUC release keys usable: signer present, `ONEMIND_RAUC_KEYRING_CERT` is the CA and not the signer, the signer chains to it with 30+ days left (warns at 60). Its verdict feeds `decide`'s switch | `check-rauc-keys.sh` |
 | `decide` | Debian security tracker JSON → per-board report; choose a newer snapshot.debian.org timestamp that carries the fixes; publish switch | `check-security.py`, `pick-snapshot.py` |
 | `build` (per board: x86_64-efi, vm, vm-do, arm64-efi) | Rootfs from the commit plus the generated snapshot change; post-build check; OpenVEX from the tracker; SBOM (syft); CVE scan (Trivy v0.76.2 with the VEX); ClamAV with fresh signatures; scan gate; signed RAUC bundle | `scan-rootfs.sh`, `debian-vex.py`, `scan-gate.py`, `build-release.sh` |
 | `battery-*` | QEMU battery through `battery.yml` (new optional `snapshot` input): T0–T5 incl. T4v/T5v on x86_64-efi and vm-do (+TC1), T0–T1 on arm64-efi. Any FAIL fails the job, and `tuf`/`publish` depend on it | `test/qemu/` (unchanged) |
@@ -52,15 +53,15 @@ These are founder decisions ([CHANNEL.md §6–7](CHANNEL.md)). The pipeline nam
 
 | Repository setting | Kind | Purpose |
 |---|---|---|
-| `ONEMIND_RAUC_SIGNING_KEY` | secret | PEM private key that signs RAUC bundles (K-RAUC-SIGN; certificate with EKU codeSigning) |
-| `ONEMIND_RAUC_SIGNING_CERT` | secret | Its certificate (PEM) |
-| `ONEMIND_RAUC_KEYRING_CERT` | secret (public content), optional | The CA certificate the image trusts (`/etc/rauc/keyring.pem`, K-RAUC-CA); defaults to the signing cert |
+| `ONEMIND_RAUC_SIGNING_KEY` | secret of the Environment `rauc-signing` (`main` only; rv8 F3) | PEM private key that signs RAUC bundles (K-RAUC-SIGN; certificate with keyUsage digitalSignature, `os/assemble/signer.ext`) |
+| `ONEMIND_RAUC_SIGNING_CERT` | secret of `rauc-signing` | Its certificate (PEM), issued by the CA, 1 year |
+| `ONEMIND_RAUC_KEYRING_CERT` | secret of `rauc-signing` (public content), **required to publish** | The RAUC CA certificate the image trusts (`/etc/rauc/keyring.pem`, K-RAUC-CA). Never the signer: `rauc-keys`/`decide` and `build-release.sh` refuse it (rv8 F4, `check-rauc-keys.sh`) |
 | `ONEMIND_TUF_TARGETS_KEY` / `_SNAPSHOT_KEY` / `_TIMESTAMP_KEY` | secrets of the Environment `tuf-signing` (`main` only; D-010) | ed25519 PKCS#8 PEM private keys of the online TUF roles (K-TUF-ONLINE) |
 | `ONEMIND_TUF_ROOT_KEY` | — | **Deliberately not used.** The root signs offline (K-ROOT, 2-of-3). CI never holds it |
 | `ONEMIND_SECURITY_PUBLISH` | variable | `true` turns publishing on |
 
 **Publishing happens only when all of these hold:**
-- the RAUC and online TUF secrets exist;
+- the RAUC and online TUF secrets exist, and the RAUC keyring is the CA the signer chains to, with 30+ days left;
 - `os/rootfs/layers/base/usr/lib/onemind/tuf/security/root.json` is committed;
 - the variable is `true`;
 - the run is not a `dry_run` dispatch.
@@ -70,7 +71,7 @@ These are founder decisions ([CHANNEL.md §6–7](CHANNEL.md)). The pipeline nam
 - Results stay as workflow artifacts (`release-<board>`, `tuf-security-metadata`, `decide`).
 - Nothing is uploaded to a release.
 
-**The TUF keys live in the Environment `tuf-signing`** (D-010), restricted to `main`; the jobs that read them declare it, and `test/unit/test_tuf_secrets.py` fails if anything else does. A required reviewer on that environment would stop the nightly automation, so there is none. The RAUC secrets are not part of this: put them in an Environment the same way when the founder decides.
+**The TUF keys live in the Environment `tuf-signing`** (D-010), restricted to `main`; the jobs that read them declare it, and `test/unit/test_tuf_secrets.py` fails if anything else does. A required reviewer on that environment would stop the nightly automation, so there is none. The RAUC secrets live the same way in the Environment `rauc-signing` (`main` only, no reviewer), declared only by `rauc-keys` and `build` (same test). They are made by `scripts/rauc-ca.sh` at the ceremony (CEREMONY.md).
 
 **Bootstrapping the root (offline, once per channel).** The full runbook is [CEREMONY.md](CEREMONY.md); print [CEREMONY-CHECKLIST.md](CEREMONY-CHECKLIST.md).
 1. Practise first: `scripts/tuf-bootstrap-root.sh rehearse <dir>` (a VM or container with networking off). It does the whole 2-of-3 ceremony on throwaway keys.

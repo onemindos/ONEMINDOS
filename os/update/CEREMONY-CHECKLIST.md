@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Root key ceremony: checklist (print this)
 
-**First ceremony (D-031):** print the [Rehearsal checklist](CEREMONY.md#rehearsal-checklist). Zeus rehearses on one real spare first and is the sole holder of the three production YubiKeys, stored in three different places.
+**First ceremony (D-031):** print the [Rehearsal checklist](CEREMONY.md#rehearsal-checklist) and part Y below; together they are the single source (the order of the day: [CEREMONY-RUNBOOK.md](CEREMONY-RUNBOOK.md); [STEP5-SIGNED-UPDATE.md](STEP5-SIGNED-UPDATE.md) is superseded). Zeus rehearses on one real spare first and is the sole holder of the three production YubiKeys, stored in three different places.
 
 ## D-010 file-key procedure (historical)
 
@@ -48,10 +48,10 @@ Decision: D-031 (2026-11-25); sole key holder (2026-11-27). You type every PIN, 
 Date: ____________  Place: ________________
 Code commit (`git rev-parse HEAD`, status clean): ______________________________
 Yubico PIV CA file SHA-256 (recorded online, compared offline): ______________________________________________
-- [ ] Y0. Software rehearsals passed: `rehearse-tokens` and `ceremony-guide.py --yubikey --rehearsal` printed `REHEARSAL PASSED`. Tools installed while online (`apt-get install yubikey-manager ykcs11 pcscd softhsm2`, module `/usr/lib/x86_64-linux-gnu/libykcs11.so`: both UNVERIFIED), `pip -r os/update/requirements-tuf.txt` run from the repo root. LUKS transfer drive made
+- [ ] Y0. Software rehearsals passed: `rehearse-tokens`, `ceremony-guide.py --yubikey --rehearsal` and `scripts/rauc-ca.sh rehearse <new dir>` printed `REHEARSAL PASSED`. Tools installed while online (`apt-get install yubikey-manager ykcs11 pcscd softhsm2`, module `/usr/lib/x86_64-linux-gnu/libykcs11.so`: both UNVERIFIED), `pip -r os/update/requirements-tuf.txt` run from the repo root. LUKS transfer drive and two LUKS CA sticks made; the online computer is Linux (macOS cannot open LUKS)
 - [ ] Y1. Spare YubiKey trial: reset, PIN/PUK/management key set, `yubikey-key` printed `attestation OK` (with `YUBICO_PIV_CA` set; a run without the CA does not count), `PIN policy always, touch policy always`; `create` + `check 2 3` passed with the spare; spare reset again. Spare serial: ____________
 - [ ] Y2. Each production YubiKey prepared, one at a time: PIN and PUK changed, management key `--generate --protect`, slot 9c empty. PINs and PUKs stored apart from the YubiKeys (a PIN is never stored with its YubiKey), never in the repo
-- [ ] Y3. Network off, commit checked (steps 1 and 2 above); `PYKCS11LIB` and `YUBICO_PIV_CA` set; the CA SHA-256 above matches
+- [ ] Y3. Network off, commit checked (steps 1 and 2 above); `date -u` matches a phone; `PYKCS11LIB` and `YUBICO_PIV_CA` set; the CA SHA-256 above matches
 - [ ] Y4. Keys made ON each YubiKey (`yubikey-key "$W/pubs" <a|b|c> <serial>`), each printed `attestation OK`.
   - Serials (public): A ____________ B ____________ C ____________
   - Root key IDs printed: A ____________ B ____________ C ____________
@@ -59,16 +59,21 @@ Yubico PIV CA file SHA-256 (recorded online, compared offline): ________________
 - [ ] Y6. Root signed by two YubiKeys plugged in together: `create "$W/out" <channel> 2 'hsm:2?yubikey=<A>' 'hsm:2?yubikey=<B>' "$W/pubs/c.pub" -- "$W/online/targets.pub" "$W/online/snapshot.pub" "$W/online/timestamp.pub"` (two PINs typed at prompts, two touches)
 - [ ] Y7. `check "$W/out" 2 3`: no `FAIL`; threshold 2 of 3; the three key IDs match Y4.
   - **sha256 of root.json:** ______________________________________  Initials: ____
-- [ ] Y8. Copied to the LUKS transfer drive before any reboot (live USB keeps `mktemp` folders in RAM): `out/root.json`, `out/1.root.json`, `pubs/*.pub` + attestation files (evidence), `online/*.key`. sha256 of `root.json` on the drive matches Y7
-- [ ] Y9. `online/*.key` securely deleted (`shred -u`) on the offline machine; offline machine powered off
-- [ ] Y10. Online computer: root.json sha256 matches Y7; root PR opened. `#1320`'s installer job and the root PR are on `main` before any dry run
+- [ ] Y7b. YubiKey C test-signed: B and C plugged in, `test-sign "$W/out/root.json" "$W/test-sign" 'hsm:2?yubikey=<B>' 'hsm:2?yubikey=<C>'` printed `TEST-SIGN PASSED` (scratch copy destroyed)
+- [ ] Y7c. RAUC CA and signer: `scripts/rauc-ca.sh ca "$W/rauc-ca"`, then `signer "$W/rauc-ca" "$W/rauc" <year>` printed `ok:` twice. `rauc-ca.key` + `rauc-ca.pem` on both CA sticks (sha256 compared), sticks unmounted
+  - RAUC CA SHA-256 fingerprint: ______________________________________________
+  - Signer SHA-256 fingerprint: ______________________________________________  expires: ____________
+- [ ] Y8. Copied to the LUKS transfer drive before any reboot (live USB keeps `mktemp` folders in RAM): `out/root.json`, `out/1.root.json`, `pubs/*.pub` + attestation files (evidence), `online/*.key`, `rauc-ca/rauc-ca.pem`, `rauc/signer.pem`, `rauc/signer.key` (never `rauc-ca.key`). sha256 of `root.json` on the drive matches Y7
+- [ ] Y9. `online/*.key`, `rauc/signer.key` and `rauc-ca/rauc-ca.key` securely deleted (`shred -u`) on the offline machine; offline machine powered off
+- [ ] Y10. Online computer: root.json sha256 matches Y7; root PR opened with the public evidence under `os/update/ceremony-records/<date>/`. `#1320`'s installer job and the root PR are on `main` before any dry run
 - [ ] Y11. GitHub Environment `tuf-signing`: Deployment branches and tags → **Selected branches and tags** → `main` (not "Protected branches"). Verified: `gh api repos/onemindos/ONEMINDOS/environments/tuf-signing -q .deployment_branch_policy` shows `custom_branch_policies` true; `... /deployment-branch-policies -q '.branch_policies[].name'` prints only `main`
 - [ ] Y12. Three secrets set with `gh secret set <NAME> --env tuf-signing -R onemindos/ONEMINDOS < online/<role>.key`; `gh secret list --env tuf-signing -R onemindos/ONEMINDOS` shows all three
-- [ ] Y13. `online/*.key` securely deleted on the online computer and the transfer drive; the transfer drive wiped
+- [ ] Y12b. Environment `rauc-signing`: the same branch policy as Y11, verified with the same two `gh api` checks. `ONEMIND_RAUC_SIGNING_KEY` (signer.key), `ONEMIND_RAUC_SIGNING_CERT` (signer.pem) and `ONEMIND_RAUC_KEYRING_CERT` (**rauc-ca.pem, never the signer**) set with `--env rauc-signing`; `gh secret list --env rauc-signing` shows all three
+- [ ] Y13. Only after Y12 and Y12b both list their secrets (CEREMONY.md online step 2: the wipe is last, and the signer key is gone after it): `online/*.key` and `rauc/signer.key` securely deleted on the online computer and the transfer drive; the transfer drive wiped
 - [ ] Y14. Dry run on `main` (`security-nightly.yml -f dry_run=true`): `publish=false`, I1 to I5 passed, artifact `installer-security-x86_64-dev`. Run ID: ____________
-- [ ] Y15. **BLOCKED until a RAUC signing key procedure exists** (KEYS.md, RAUC CA options): publish run, release artifact check. RAUC CA SHA-256 fingerprint: ______________________________________________
+- [ ] Y15. Publish run (CEREMONY.md online steps 6 and 7): `publish=true`, installer mode `release`; the artifact's `release-ca.cert.pem` fingerprint matches Y7c
 - [ ] Y16. YubiKeys stored in three different places: ____________ · ____________ · ____________. Succession note (D-010) sealed, location: ____________
-- [ ] Y17. **BLOCKED, as Y15** (needs the release stick). First signed update installed on the Dell, then rolled back ([#1178](https://github.com/onemindos/ONEMINDOS/pull/1178))
+- [ ] Y17. Needs the release stick from Y15. First signed update installed on the Dell, then rolled back ([#1178](https://github.com/onemindos/ONEMINDOS/pull/1178))
 
 ## Rotate the root onto hardware keys (REL-02, #272): full steps in [CEREMONY.md](CEREMONY.md)
 **Not for the D-031 ceremony. Only for rotating an existing file-key root onto hardware later; a D-031 root is already on YubiKeys.** (Plain key generation here: no PIN/touch policy, no attestation.)
@@ -103,3 +108,10 @@ Practise first: `scripts/tuf-bootstrap-root.sh rehearse-renewal <new empty path>
 - [ ] B6. The next nightly published `<N+1>.root.json` on the channel, and all older `<N>.root.json` are still there
 - [ ] B7. Spare box or old VM image updated without help and reached the new root
 - [ ] B8. Offline machine and transfer stick wiped; sticks back in their 3 places; next reminder set (date: ____________)
+
+# Part C: renew the RAUC signer (yearly, 90 days before the Y7c expiry; offline machine, network off)
+
+The nightly `rauc-keys` job warns 60 days ahead, and `decide` refuses to publish with under 30 days left.
+- [ ] C1. Mount one CA stick; `scripts/rauc-ca.sh signer <ca-stick> "$W/rauc" <year>` printed `ok:` twice (CA passphrase typed once). New signer fingerprint: ____________ expires: ____________
+- [ ] C2. Copy `rauc/signer.pem` and `rauc/signer.key` to the LUKS transfer drive; `shred -u "$W"/rauc/signer.key`; CA stick back in its place
+- [ ] C3. Online (Linux): `gh secret set ONEMIND_RAUC_SIGNING_KEY` and `_CERT` with `--env rauc-signing` (the keyring stays the CA); shred, wipe the drive; next nightly shows `RAUC release keys: ok`

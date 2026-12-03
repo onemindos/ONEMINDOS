@@ -35,6 +35,14 @@ class Refusals(unittest.TestCase):
         self.assertEqual(r.returncode, 1)
         self.assertIn("unset it", r.stderr)
 
+    def test_the_real_yubikey_run_is_superseded_by_the_checklist(self):
+        # rv8 F11: the guide's real --yubikey run lacks the checklist's copy list, shred and YubiKey C test-sign.
+        r = run("--yubikey")
+        self.assertEqual(r.returncode, 1, r.stderr)
+        self.assertIn("Rehearsal checklist", r.stderr)
+        self.assertIn("superseded", r.stderr)
+        self.assertNotIn("terminal", r.stderr)          # refused before anything else is asked
+
     def test_solo_cannot_be_mixed_with_rehearsal(self):
         r = run("--rehearsal", cg.SOLO_FLAG)
         self.assertEqual(r.returncode, 1)
