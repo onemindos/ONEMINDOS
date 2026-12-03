@@ -45,7 +45,7 @@ fn query_params(spec: &Value, path: &str, method: &str) -> Vec<String> {
 const ROUTES: &[(&str, &str, &[&str], Option<(&[&str], &[&str])>)] = &[
     ("get", "/v1/instance", &[], Some((&["200"], &["name", "version", "hub_node_id"]))),
     ("get", "/v1/nodes", &[], Some((&["200"], &["status", "node_id"]))),
-    ("get", "/v1/actions", &[], Some((&["200"], &["id", "type", "state", "risk", "requested_by", "expires_at", "params", "plan_sha256"]))),
+    ("get", "/v1/actions", &["state", "limit"], Some((&["200"], &["id", "type", "state", "risk", "requested_by", "expires_at", "params", "plan_sha256"]))),
     // Older responses may also supply reason, target or principal_id as undeclared fallbacks.
     ("get", "/v1/actions/{action_id}", &[], Some((&["200"], &[
         "approval", "expires_at", "id", "params", "plan", "plan_sha256", "requested_by", "risk", "state", "type",
@@ -91,18 +91,15 @@ const ROUTES: &[(&str, &str, &[&str], Option<(&[&str], &[&str])>)] = &[
     // H7b: app updates from the owner's box (updates.rs, through tauri-plugin-updater over the pinned client).
     ("get", "/v1/desktop/update/{channel}/{platform}", &[], None),
     ("get", "/v1/desktop/update/files/{channel}/{name}", &[], None),
+    // The owner's away addresses (`away.domain`, `away.relay`) from Reach from anywhere (path.rs); the body is untyped.
+    ("get", "/v1/mesh/reach", &[], None),
 ];
 
 /// What the desktop uses that the spec does not declare today. Each is asserted still undeclared,
 /// so the entry must be deleted (and the check above takes over) once the spec gains it. The
-/// desktop tolerates both: it filters pending actions itself and treats a 404 preview as absent.
+/// desktop treats a 404 preview as absent.
 const KNOWN_UNDECLARED: &[(&str, &str)] = &[
     ("path", "/v1/actions/{action_id}/preview"),
-    ("query", "/v1/actions:state"),
-    ("query", "/v1/actions:limit"),
-    // The owner's domain and relay (`away`), served by the box's Reach from anywhere switch (its own PR).
-    // Until then the box answers 404 and the desktop has the home and mesh paths only.
-    ("path", "/v1/mesh/reach"),
 ];
 
 #[test]
