@@ -11,6 +11,7 @@ import asyncio
 import mimetypes
 import os
 from typing import Literal
+from urllib.parse import urlencode
 
 from fastapi import Depends, FastAPI, Header, Query, Request
 from fastapi.responses import JSONResponse, Response, StreamingResponse
@@ -122,11 +123,6 @@ class PhotoPin(BaseModel):
     taken_at: str
     lat: float
     lon: float
-
-
-class PinPage(BaseModel):
-    items: list[PhotoPin]
-    next_cursor: str | None
 
 
 class LibraryPage(BaseModel):
@@ -262,13 +258,15 @@ def register(app: FastAPI, gw: Gateway) -> None:
             return {"id": asset_id, "name": name, **media_call(media.details, fd, length, name)}
 
     @app.get(
-        "/v1/photos/pins", tags=["photos"], operation_id="photos.pins", response_model=PinPage,
-        responses=error_responses(401, 403, 422, 503),
+        "/v1/photos/pins", tags=["photos"], operation_id="photos.pins",
+        responses={200: {"model": list[PhotoPin], "headers": {"Link": {"description": "rel=next when more pages follow", "schema": {"type": "string"}}}},
+                   **error_responses(401, 403, 422, 503)},
     )
-    def photo_pins(p: Principal = Depends(principal), cursor: str | None = Query(None, max_length=80),
-                   limit: int = Query(50, ge=1, le=100)):
+    def photo_pins(p: Principal = Depends(principal),
+                   cursor: str | None = Query(None, max_length=80, description="Opaque; from the Link rel=next of the previous page"),
+                   limit: int = Query(50, ge=1, le=100, description="Library page size, newest first")):
         """Your photos that carry a location, as map pins for OneMap. Reads one library page (newest first), so a
-        page can hold few pins: follow next_cursor until it is null."""
+        page can hold few pins (or none): follow the Link rel=next header until it is absent."""
         page = svc.library(p, cursor, limit)
         items = []
         for row in page["items"]:
@@ -285,7 +283,10 @@ def register(app: FastAPI, gw: Gateway) -> None:
             if gps is not None:
                 items.append({"id": row["id"], "file_name": row["file_name"], "taken_at": row["taken_at"],
                               "lat": gps["lat"], "lon": gps["lon"]})
-        return {"items": items, "next_cursor": page["next_cursor"]}
+        headers = {}
+        if page["next_cursor"]:
+            headers["Link"] = f'</v1/photos/pins?{urlencode({"limit": str(limit), "cursor": page["next_cursor"]})}>; rel="next"'
+        return JSONResponse(items, headers=headers)
 
     @app.post(
         "/v1/photos/uploads", tags=["photos"], operation_id="photos.create_upload", status_code=201,

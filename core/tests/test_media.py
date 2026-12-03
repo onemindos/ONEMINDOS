@@ -7,6 +7,7 @@ runner script are covered in test/unit/test_media_*.py."""
 
 from __future__ import annotations
 
+import re
 import json
 from dataclasses import replace
 
@@ -152,14 +153,18 @@ def test_photo_thumbnail_details_and_map_pins_are_your_own(mc, media):
     assert details["exif"]["gps"]["lat"] == 40.7128 and details["name"] == "IMG_1.JPG"
     assert ok(mc.get(f"/v1/photos/assets/{library['MOV_3.MP4']}/details", headers=ADULT))["media"]["format"] == "MPEG-4"
 
-    pins = ok(mc.get("/v1/photos/pins", headers=ADULT))
-    assert [(p["id"], p["file_name"], p["lat"], p["lon"]) for p in pins["items"]] == [(one, "IMG_1.JPG", 40.7128, -74.006)]
+    first = mc.get("/v1/photos/pins", headers=ADULT)
+    pins = ok(first)
+    assert [(p["id"], p["file_name"], p["lat"], p["lon"]) for p in pins] == [(one, "IMG_1.JPG", 40.7128, -74.006)]
+    assert "link" not in first.headers                      # one page held everything: no rel=next
     reads = len(media.requests)
-    assert ok(mc.get("/v1/photos/pins", headers=ADULT))["items"] == pins["items"]
+    assert ok(mc.get("/v1/photos/pins", headers=ADULT)) == pins
     assert len(media.requests) == reads                    # a photo's location is read once
 
+    paged = mc.get("/v1/photos/pins", params={"limit": 1}, headers=ADULT)       # one library page of one photo
+    assert paged.status_code == 200 and re.search(r'</v1/photos/pins\?[^>]*cursor=[^>]+>; rel="next"', paged.headers["link"])
     assert mc.get(f"/v1/photos/assets/{one}/thumbnail", headers=OWNER).status_code == 404   # not the owner's photo
-    assert ok(mc.get("/v1/photos/pins", headers=OWNER))["items"] == []
+    assert ok(mc.get("/v1/photos/pins", headers=OWNER)) == []
 
 
 # ---- Sharing: the location stays in the house ------------------------------------------------------------

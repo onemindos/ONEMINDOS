@@ -401,7 +401,7 @@ def register(app: FastAPI, gw: Gateway) -> None:
         return svc.preview(p, root, path)
 
     @app.get("/v1/files/thumbnail", operation_id="files.thumbnail", tags=TAG,
-             responses={200: {"description": "A JPEG thumbnail", "content": {"image/jpeg": {}}}, **errs(401, 403, 404, 409, 415, 422, 503)})
+             responses={200: {"description": "A JPEG thumbnail", "content": {"image/jpeg": {}}}, **error_responses(401, 403, 404, 409, 415, 422, 503)})
     def thumbnail(root: RootQ, path: str = Query(max_length=4096), size: int = Query(256, ge=64, le=1024),
                   p: Principal = Depends(principal)):
         """A small JPEG of a photo, made in a sandbox (libvips, no network, no access to other files)."""
@@ -417,7 +417,7 @@ def register(app: FastAPI, gw: Gateway) -> None:
             "X-Content-Type-Options": "nosniff", "Content-Security-Policy": "sandbox; default-src 'none'",
             "Cache-Control": "private, no-cache"})
 
-    @app.get("/v1/files/details", operation_id="files.details", tags=TAG, responses=errs(401, 403, 404, 409, 422, 503))
+    @app.get("/v1/files/details", operation_id="files.details", tags=TAG, responses=error_responses(401, 403, 404, 409, 422, 503))
     def details(root: RootQ, path: str = Query(max_length=4096), p: Principal = Depends(principal)):
         """Photo details (taken date, camera, GPS) or video details (length, size, codecs); both null for other files."""
         with svc.open_file(p, root, path, "details") as (fd, st, name):

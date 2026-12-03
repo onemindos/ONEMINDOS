@@ -15,7 +15,7 @@ const page1 = { items: [
   { id: 'ast_3', file_name: 'IMG_3.HEIC', taken_at: '2026-03-01T12:00:00Z', size: 500_000, level: 'in_backup' },
 ], next_cursor: 'cur1' };
 const page2 = { items: [{ id: 'ast_4', file_name: 'OLD.JPG', taken_at: '2025-01-01T12:00:00Z', size: 100_000, level: 'on_box' }], next_cursor: null };
-const json = (v: unknown, status = 200) => new Response(JSON.stringify(v), { status, headers: { 'content-type': 'application/json' } });
+const json = (v: unknown, status = 200, headers: Record<string, string> = {}) => new Response(JSON.stringify(v), { status, headers: { 'content-type': 'application/json', ...headers } });
 
 function mount(over?: (url: URL, init?: RequestInit) => Response | undefined, who = 'owner-demo') {
   const fetch = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
@@ -192,7 +192,8 @@ it('lists the photos that carry a location, follows the cursor, and has honest e
   const pin = (id: string, lat: number) => ({ id, file_name: `${id}.JPG`, taken_at: '2026-05-02T12:00:00Z', lat, lon: 4.5 });
   const fetch = mount((url) => {
     if (url.pathname !== '/v1/photos/pins') return undefined;
-    return json(url.searchParams.get('cursor') === 'p2' ? { items: [pin('b', 7.25)], next_cursor: null } : { items: [pin('a', 6.5)], next_cursor: 'p2' });
+    return url.searchParams.get('cursor') === 'p2' ? json([pin('b', 7.25)])
+      : json([pin('a', 6.5)], 200, { Link: '</v1/photos/pins?limit=100&cursor=p2>; rel="next"' });
   });
   const user = userEvent.setup();
   await user.click(await screen.findByRole('button', { name: 'Places' }));
@@ -205,7 +206,7 @@ it('lists the photos that carry a location, follows the cursor, and has honest e
 });
 
 it('says none of your photos carry a location when the box finds none, and why when the sandbox is off', async () => {
-  mount((url) => (url.pathname === '/v1/photos/pins' ? json({ items: [], next_cursor: null }) : undefined));
+  mount((url) => (url.pathname === '/v1/photos/pins' ? json([]) : undefined));
   await userEvent.setup().click(await screen.findByRole('button', { name: 'Places' }));
   expect(await screen.findByText('None of your photos carry a location.')).toBeInTheDocument();
 });

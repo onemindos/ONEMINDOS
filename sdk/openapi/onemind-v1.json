@@ -18060,34 +18060,6 @@
         "title": "PhotoPin",
         "type": "object"
       },
-      "PinPage": {
-        "properties": {
-          "items": {
-            "items": {
-              "$ref": "#/components/schemas/PhotoPin"
-            },
-            "title": "Items",
-            "type": "array"
-          },
-          "next_cursor": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Next Cursor"
-          }
-        },
-        "required": [
-          "items",
-          "next_cursor"
-        ],
-        "title": "PinPage",
-        "type": "object"
-      },
       "PlacementReason": {
         "description": "Why a node cannot run an app (`blocking`), or runs it with a warning.",
         "properties": {
@@ -46963,22 +46935,64 @@
             "description": "Successful Response"
           },
           "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
             "description": "Missing or unknown bearer token (unauthenticated)"
           },
           "403": {
-            "description": "Not allowed for this principal (permission_denied)"
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
           },
           "404": {
-            "description": "No such file, folder, request or upload (not_found)"
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "No such resource (not_found)"
           },
           "409": {
-            "description": "conflict, stale_precondition or expired; `reason` says which case"
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "stale_precondition, expired, conflict or policy_refused"
           },
           "422": {
-            "description": "Invalid root, path or body (conflict, reason invalid_path / invalid_root ...)"
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request failed validation (conflict, with the bad fields in message)"
           },
           "503": {
-            "description": "unavailable: the files storage is not usable, or the media sandbox is not running"
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "unavailable: a feature is switched off or the service behind it cannot be used right now (see `reason` and Retry-After)"
           }
         },
         "summary": "Details",
@@ -48468,25 +48482,74 @@
             "description": "A JPEG thumbnail"
           },
           "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
             "description": "Missing or unknown bearer token (unauthenticated)"
           },
           "403": {
-            "description": "Not allowed for this principal (permission_denied)"
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
           },
           "404": {
-            "description": "No such file, folder, request or upload (not_found)"
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "No such resource (not_found)"
           },
           "409": {
-            "description": "conflict, stale_precondition or expired; `reason` says which case"
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "stale_precondition, expired, conflict or policy_refused"
           },
           "415": {
-            "description": "PATCH needs Content-Type: application/offset+octet-stream; or there is no thumbnail for this kind of file"
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "There is no thumbnail for this kind of file (conflict, reason no_thumbnail)"
           },
           "422": {
-            "description": "Invalid root, path or body (conflict, reason invalid_path / invalid_root ...)"
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request failed validation (conflict, with the bad fields in message)"
           },
           "503": {
-            "description": "unavailable: the files storage is not usable, or the media sandbox is not running"
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "unavailable: a feature is switched off or the service behind it cannot be used right now (see `reason` and Retry-After)"
           }
         },
         "summary": "Thumbnail",
@@ -59397,10 +59460,11 @@
     },
     "/v1/photos/pins": {
       "get": {
-        "description": "Your photos that carry a location, as map pins for OneMap. Reads one library page (newest first), so a\npage can hold few pins: follow next_cursor until it is null.",
+        "description": "Your photos that carry a location, as map pins for OneMap. Reads one library page (newest first), so a\npage can hold few pins (or none): follow the Link rel=next header until it is absent.",
         "operationId": "photos.pins",
         "parameters": [
           {
+            "description": "Opaque; from the Link rel=next of the previous page",
             "in": "query",
             "name": "cursor",
             "required": false,
@@ -59414,15 +59478,18 @@
                   "type": "null"
                 }
               ],
+              "description": "Opaque; from the Link rel=next of the previous page",
               "title": "Cursor"
             }
           },
           {
+            "description": "Library page size, newest first",
             "in": "query",
             "name": "limit",
             "required": false,
             "schema": {
               "default": 50,
+              "description": "Library page size, newest first",
               "maximum": 100,
               "minimum": 1,
               "title": "Limit",
@@ -59435,11 +59502,23 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/PinPage"
+                  "items": {
+                    "$ref": "#/components/schemas/PhotoPin"
+                  },
+                  "title": "Response 200 Photos.Pins",
+                  "type": "array"
                 }
               }
             },
-            "description": "Successful Response"
+            "description": "Successful Response",
+            "headers": {
+              "Link": {
+                "description": "rel=next when more pages follow",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
           },
           "401": {
             "content": {

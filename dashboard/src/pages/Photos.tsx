@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // The built-in Photos window (UMB-P12, #430): browse phone backups and photos in Files.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { OneMindError, PROTOCOL_HEADER, PROTOCOL_VERSION, type components } from '@onemind/sdk';
+import { nextCursor, OneMindError, PROTOCOL_HEADER, PROTOCOL_VERSION, type components } from '@onemind/sdk';
 import { Button, Dialog, PageHeader } from '@onemind/ui';
 import { useSignedIn } from '../session';
 import { FilesPhotos } from '../apps/photos/FilesPhotos';
@@ -150,23 +150,23 @@ function Library({ token }: { token: string }) {
   </>;
 }
 
-type PinPage = components['schemas']['PinPage'];
+type Pin = components['schemas']['PhotoPin'];
 
 /** Your photos that carry a location (GET /v1/photos/pins). The box reads one library page per call, newest first, so a
- *  page can hold few pins (or none) while older ones remain: "Look further back" follows next_cursor until it is null. */
+ *  page can hold few pins (or none) while older ones remain: "Look further back" follows the Link rel=next header until it is absent. */
 function Places({ token }: { token: string }) {
   const client = useGateway(token);
-  const [pins, setPins] = useState<PinPage['items']>([]);
+  const [pins, setPins] = useState<Pin[]>([]);
   const [cursor, setCursor] = useState<string | null>(null);
   const [state, setState] = useState<'loading' | 'ready' | 'error'>('loading');
   const [error, setError] = useState('');
   const load = useCallback(async (after: string | null) => {
     setState('loading');
     try {
-      const page = await client.call<PinPage>({ method: 'GET', path: `/v1/photos/pins?limit=100${after ? `&cursor=${encodeURIComponent(after)}` : ''}` });
-      if (!Array.isArray(page?.items) || (page.next_cursor !== null && typeof page.next_cursor !== 'string')) throw new Error('The hub returned an invalid list of places.');
-      setPins((prev) => (after ? [...prev, ...page.items] : page.items));
-      setCursor(page.next_cursor);
+      const { body, headers } = await client.callWithHeaders<Pin[]>({ method: 'GET', path: `/v1/photos/pins?limit=100${after ? `&cursor=${encodeURIComponent(after)}` : ''}` });
+      if (!Array.isArray(body)) throw new Error('The hub returned an invalid list of places.');
+      setPins((prev) => (after ? [...prev, ...body] : body));
+      setCursor(nextCursor(headers) ?? null);
       setState('ready');
     } catch (e) {
       setError(e instanceof OneMindError ? (e.status === 404 ? 'Photos is not turned on on this box.' : e.status === 503 ? 'Photo details are not running on this box, so places cannot be read.' : e.message) : e instanceof Error ? e.message : 'The hub did not answer.');
