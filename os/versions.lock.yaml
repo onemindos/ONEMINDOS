@@ -276,3 +276,34 @@ map_builder:          # offline map builder kit: tools/maps/ (MAP-3, I4). Runs o
     source: github.com/onthegomap/planetiler release v0.10.2
   protomaps_basemaps:
     commit: 42ffaaa4a85a41bfcb23e43cc0f5b492a5eca123   # tiles/ profile, Protomaps schema (dive-maps §4.5)
+
+whisper:
+  # One speech-to-text worker for voice commands and the Recorder (task I14; research dive-ai.md section 3d).
+  # whisper.cpp is in Debian forky only (needs glibc 2.43; trixie has 2.41), so it runs as this pinned container
+  # kit, not in the base image. deploy/recorder/compose.yaml and deploy/recorder/models.sha256 must equal this block
+  # (core/tests/test_whisper_kit.py). Swap to Debian whisper.cpp-tools when it reaches trixie-backports or the base
+  # moves to Debian 14 (deploy/engines.yaml).
+  version: v1.9.6                     # upstream release, published 2026-11-23
+  image: ghcr.io/ggml-org/whisper.cpp
+  digest: sha256:4dfb768b5c2bbdffb327ef4cd9cb49e7e93e15762309c0fdc57c8bf387401deb
+  source: ghcr.io manifest index of tag main-96ec4d9823e9d0211944172da35f9f29134af990 (the v1.9.6 commit), read 2026-12-02. Upstream publishes linux/amd64 only; no arm64 image exists, so arm64 boards build whisper.cpp v1.9.6 from source in a later step.
+  models:                             # ggml files from huggingface.co/ggerganov/whisper.cpp (MIT); size and sha256 from its LFS listing, 2026-12-02
+    base.en:
+      file: ggml-base.en.bin
+      sha256: a03779c86df3323075f5e796cb2ce5029f00ec8869eee3fdfb897afe36c6d002
+      size: 147964211
+      role: commands                  # English voice commands: 1.8 s, 290 MB RAM measured
+    small-q5_1:
+      file: ggml-small-q5_1.bin
+      sha256: ae85e4a935d7a567bd102fe55afc16bb595bdb618e11b2fc7591bc08120411bb
+      size: 190085487
+      role: recorder-default          # multilingual
+    large-v3-turbo-q5_0:
+      file: ggml-large-v3-turbo-q5_0.bin
+      sha256: 394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2
+      size: 574041195
+      role: option                    # high quality on 16 GB; raise ONEMIND_WHISPER_MEM
+  vad:
+    file: ggml-silero-v5.1.2.bin      # Silero VAD in ggml form, huggingface.co/ggml-org/whisper-vad (MIT)
+    sha256: 29940d98d42b91fbd05ce489f3ecf7c72f0a42f027e4875919a28fb4c04ea2cf
+    size: 885098
