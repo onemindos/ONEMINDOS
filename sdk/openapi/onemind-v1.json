@@ -8045,6 +8045,99 @@
         "title": "DiskKeyKit",
         "type": "object"
       },
+      "DisplayChange": {
+        "additionalProperties": false,
+        "description": "PUT /v1/system/display: the whole setting, replaced.",
+        "properties": {
+          "blank_after_minutes": {
+            "description": "the screen goes dark after this many minutes without input; 0 never blanks it",
+            "maximum": 720.0,
+            "minimum": 0.0,
+            "title": "Blank After Minutes",
+            "type": "integer"
+          },
+          "brightness_percent": {
+            "anyOf": [
+              {
+                "maximum": 100.0,
+                "minimum": 5.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "backlight level for a built-in panel; null leaves it as the hardware has it",
+            "title": "Brightness Percent"
+          },
+          "outputs": {
+            "items": {
+              "$ref": "#/components/schemas/OutputSetting"
+            },
+            "maxItems": 8,
+            "title": "Outputs",
+            "type": "array"
+          }
+        },
+        "required": [
+          "blank_after_minutes"
+        ],
+        "title": "DisplayChange",
+        "type": "object"
+      },
+      "DisplayView": {
+        "properties": {
+          "apply": {
+            "default": "The screen picks the change up within a few seconds.",
+            "title": "Apply",
+            "type": "string"
+          },
+          "blank_after_minutes": {
+            "title": "Blank After Minutes",
+            "type": "integer"
+          },
+          "brightness_percent": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Brightness Percent"
+          },
+          "monitors": {
+            "description": "the monitors connected now; empty when the box has no screen session running",
+            "items": {
+              "$ref": "#/components/schemas/Monitor"
+            },
+            "title": "Monitors",
+            "type": "array"
+          },
+          "monitors_known": {
+            "description": "false when the screen session has not reported its monitors, so modes cannot be offered",
+            "title": "Monitors Known",
+            "type": "boolean"
+          },
+          "outputs": {
+            "items": {
+              "$ref": "#/components/schemas/OutputSetting"
+            },
+            "title": "Outputs",
+            "type": "array"
+          }
+        },
+        "required": [
+          "blank_after_minutes",
+          "brightness_percent",
+          "outputs",
+          "monitors",
+          "monitors_known"
+        ],
+        "title": "DisplayView",
+        "type": "object"
+      },
       "DomainBody": {
         "additionalProperties": false,
         "properties": {
@@ -14228,6 +14321,91 @@
         "title": "MkdirOp",
         "type": "object"
       },
+      "Mode": {
+        "properties": {
+          "current": {
+            "title": "Current",
+            "type": "boolean"
+          },
+          "mode": {
+            "title": "Mode",
+            "type": "string"
+          },
+          "preferred": {
+            "title": "Preferred",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "mode",
+          "preferred",
+          "current"
+        ],
+        "title": "Mode",
+        "type": "object"
+      },
+      "Monitor": {
+        "properties": {
+          "connector": {
+            "description": "the port it is on now, e.g. eDP-1 or HDMI-A-1",
+            "title": "Connector",
+            "type": "string"
+          },
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "id": {
+            "description": "what a saved setting is matched on: make, model and serial; the connector name when the monitor reports none",
+            "title": "Id",
+            "type": "string"
+          },
+          "modes": {
+            "items": {
+              "$ref": "#/components/schemas/Mode"
+            },
+            "title": "Modes",
+            "type": "array"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "rotation": {
+            "anyOf": [
+              {
+                "enum": [
+                  "normal",
+                  "90",
+                  "180",
+                  "270"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rotation"
+          }
+        },
+        "required": [
+          "id",
+          "connector",
+          "enabled",
+          "rotation",
+          "modes"
+        ],
+        "title": "Monitor",
+        "type": "object"
+      },
       "MotionLockoutChange": {
         "additionalProperties": false,
         "properties": {
@@ -17138,6 +17316,46 @@
           }
         },
         "title": "Options",
+        "type": "object"
+      },
+      "OutputSetting": {
+        "additionalProperties": false,
+        "properties": {
+          "mode": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9]{3,5}x[0-9]{3,5}(@[0-9]{1,3}(\\.[0-9]{1,3})?Hz)?$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "WIDTHxHEIGHT or WIDTHxHEIGHT@HzHz from the monitor's own modes; null keeps its preferred mode",
+            "title": "Mode"
+          },
+          "output": {
+            "description": "the monitor as GET /v1/system/display lists it: its `id` (make, model and serial)",
+            "pattern": "^[A-Za-z0-9._,/() +-]{1,120}$",
+            "title": "Output",
+            "type": "string"
+          },
+          "rotation": {
+            "default": "normal",
+            "enum": [
+              "normal",
+              "90",
+              "180",
+              "270"
+            ],
+            "title": "Rotation",
+            "type": "string"
+          }
+        },
+        "required": [
+          "output"
+        ],
+        "title": "OutputSetting",
         "type": "object"
       },
       "OverrideInput": {
@@ -65667,6 +65885,142 @@
           }
         },
         "summary": "System Diagnostics",
+        "tags": [
+          "system"
+        ]
+      }
+    },
+    "/v1/system/display": {
+      "get": {
+        "description": "The screen's saved settings and the monitors connected now with the modes each lists.",
+        "operationId": "system.display.get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DisplayView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "instance:read"
+            ]
+          }
+        ],
+        "summary": "Get Display",
+        "tags": [
+          "system"
+        ]
+      },
+      "put": {
+        "description": "Replace the screen settings. A mode must be one a connected monitor lists; the screen applies it within seconds.",
+        "operationId": "system.display.set",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DisplayChange"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DisplayView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request body over its limit (payload_too_large)"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request failed validation (conflict, with the bad fields in message)"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "unavailable: a feature is switched off or the service behind it cannot be used right now (see `reason` and Retry-After)"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "users:admin"
+            ]
+          }
+        ],
+        "summary": "Set Display",
         "tags": [
           "system"
         ]
