@@ -2,7 +2,8 @@
   "box_id": "0123456789ab",
   "node_id": "0123456789ab",
   "generation": 0,
-  "exact_recovery": false,
+  "exact_recovery": true,
+  "recovery_profile": "image",
   "state_dir": "/data/onemind/backup",
   "scratch_dir": "/data/onemind/backup/scratch",
   "device_key_file": "/data/onemind/backup/secrets/device.key",
@@ -36,6 +37,7 @@
         "/data/onemind/etc",
         "/data/onemind/gateway/tls",
         "/data/onemind/nats/keys",
+        "/data/onemind/backup/agent.json",
         "/data/onemind/gateway/backup-export",
         "/data/onemind/files"
       ],

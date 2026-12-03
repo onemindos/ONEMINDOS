@@ -125,6 +125,8 @@ services:
      description: "When the data disk fails at boot, records what went wrong, keeps the system and raises an alert."}
   - {unit: onemind-recovery-web.service, name: Recovery page, docs: docs/leap/core/STORAGE-ACTIONS.md, restartable: false, risk: medium,
      depends_on: [onemind-recovery.service], description: "In recovery mode, shows a status page on port 8080 that says what failed and what to do."}
+  - {unit: onemind-box-recovery.service, name: Whole-box recovery check, docs: docs/architecture/BACKUPS.md, restartable: false, risk: medium,
+     depends_on: [], description: "Only runs when the owner starts onemind-box-recovery: reads a USB backup with a recovery-kit key, checks one complete run and copies it aside. Changes nothing live."}
   - {unit: onemind-factory-reset.service, name: Factory reset, docs: docs/leap/core/HOST-ACTIONS.md, restartable: false, risk: high, depends_on: [],
      description: "Runs a factory reset the owner approved with a passkey, early in boot before the data disks open."}
   # ---- board-specific (only the boards that ship them) ----
