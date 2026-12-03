@@ -44,7 +44,7 @@ const (
 )
 
 // Kinds lists every kind in a stable order (GET /v1/status).
-var Kinds = []string{KindRestart, KindShutdown, KindFactoryReset, KindOSInstall, KindOSRollback, KindServiceRestart, KindSetTimezone, KindSetHostname, KindEject, KindSetKeymap, KindOSSettings}
+var Kinds = []string{KindRestart, KindShutdown, KindFactoryReset, KindOSInstall, KindOSRollback, KindServiceRestart, KindSetTimezone, KindSetHostname, KindEject, KindOSSettings, KindSetKeymap}
 
 // Operation states. going_down: the box was told to reboot or power off; the
 // next boot turns it into succeeded.

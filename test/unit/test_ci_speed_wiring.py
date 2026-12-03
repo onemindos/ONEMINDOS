@@ -84,9 +84,10 @@ class SecureBootStep(unittest.TestCase):
         trim, _ = step(self.steps, "Trim and mask the serial log")
         self.assertLess(sb, trim, "its serial log and verdicts are collected by the trim step")
 
-    def test_secure_boot_is_bounded_and_non_blocking(self):
+    def test_secure_boot_is_bounded_and_blocking(self):
+        # Blocking since the final review (rv9 T1, core train #1627): a broken signed-boot path must not ship green.
         _, sb = step(self.steps, "Secure Boot and signed UKI")
-        self.assertIs(sb["continue-on-error"], True)
+        self.assertNotIn("continue-on-error", sb)
         self.assertEqual(sb["timeout-minutes"], 20)
         self.assertEqual(sb["if"], "inputs.secureboot")
         m = re.search(r"timeout --signal=INT --kill-after=\S+ (\d+)m make secureboot-test", sb["run"])
@@ -97,8 +98,10 @@ class SecureBootStep(unittest.TestCase):
         _, bat = step(self.steps, "Battery up to")
         run = bat["run"]
         keep = run.index("out/sb-keep/")
-        self.assertLess(keep, run.index("sudo rm -f out/rootfs-*.tar"), "the tar is kept before it is deleted")
-        self.assertLess(run.index("sudo rm -f out/rootfs-*.tar"), run.index("make battery"))
+        # sudo-free clean-up since #1512 (FU5): safe on every runner.
+        self.assertLess(keep, run.index("rm -f out/rootfs-*.tar"), "the tar is kept before it is deleted")
+        self.assertLess(run.index("rm -f out/rootfs-*.tar"), run.index("make battery"))
+        self.assertNotIn("sudo", run)
         self.assertEqual(bat["env"]["SECUREBOOT"], "${{ inputs.secureboot }}")
         _, sb = step(self.steps, "Secure Boot and signed UKI")
         self.assertLess(sb["run"].index("out/sb-keep/rootfs-*.tar out/"), sb["run"].index("make secureboot-test"))
