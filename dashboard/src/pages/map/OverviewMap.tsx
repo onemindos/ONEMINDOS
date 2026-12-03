@@ -9,6 +9,7 @@ import { PMTiles, TileType } from 'pmtiles';
 import type { OneMind } from '@onemind/sdk';
 import type { SetupBasemapProps } from '@onemind/ui';
 import { nextArchiveKey, packSource, protocol, streetStyle } from './StreetMap';
+import { localStyle } from './mapAssets';
 import 'maplibre-gl/dist/maplibre-gl.css';
 
 export interface PackRef { id: string; region: string; sha256: string }
@@ -41,7 +42,7 @@ export default function OverviewMap({ sdk, pack, location, pins, reduced, fallba
       if (h.tileType !== TileType.Mvt) throw new Error('The installed pack contains no vector tiles');
       bounds.current = [h.minLon, h.minLat, h.maxLon, h.maxLat];
       maxZoom.current = h.maxZoom;
-      instance = new Map({ container: element, style: streetStyle(key), bounds: bounds.current, fitBoundsOptions: { padding: 8 }, renderWorldCopies: false, interactive: false, attributionControl: { compact: true } });
+      instance = new Map({ container: element, style: localStyle(streetStyle(key), window.location.origin), bounds: bounds.current, fitBoundsOptions: { padding: 8 }, renderWorldCopies: false, interactive: false, attributionControl: { compact: true } });
       instance.once('load', () => { setMap(instance); onStatus('real'); });
       instance.on('error', fail);
     }).catch(fail);
