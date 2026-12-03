@@ -26,7 +26,7 @@ TRIAL_BANNER = ("Trial box: what you bring stays in this trial. Move it to your 
 PROBLEMS_SHOWN = 50
 
 
-def _paths(photos_on: bool, contacts_on: bool, calendar_on: bool) -> list[dict]:
+def _paths(photos_on: bool, contacts_on: bool, calendar_on: bool, vault_on: bool) -> list[dict]:
     """Every kind with every path, ready or not, and the reason. Most private path first."""
     def ready(on: bool, why_off: str) -> dict:
         return {"state": "ready", "reason": None} if on else {"state": "unavailable", "reason": why_off}
@@ -51,7 +51,8 @@ def _paths(photos_on: bool, contacts_on: bool, calendar_on: bool) -> list[dict]:
         {"kind": "notes", "lands_in": "notes", "paths": [{"path": "file", **coming(exports)}]},
         {"kind": "files", "lands_in": "files", "paths": [
             {"path": "file", **coming("Move to OneMind does not count files yet; Files sync and the Drive connector work today")}]},
-        {"kind": "passwords", "lands_in": "vault", "paths": [{"path": "file", **coming("Vault import is not built yet")}]},
+        {"kind": "passwords", "lands_in": "vault", "paths": [
+            {"path": "file", **ready(vault_on, "Only the owner can import passwords into the Vault")}]},
     ]
 
 
@@ -84,7 +85,7 @@ class MoveService:
 
     def catalog(self, p: Principal) -> list[dict]:
         self.person(p)
-        return _paths(self._photos_on(), self._app_on("contacts", p), self._app_on("calendar", p))
+        return _paths(self._photos_on(), self._app_on("contacts", p), self._app_on("calendar", p), p.is_owner)
 
     def _path_ready(self, p: Principal, kind: str, path: str) -> None:
         for row in self.catalog(p):
@@ -128,7 +129,7 @@ class MoveService:
                 "kinds": kinds}
 
     def _kind_view(self, p: Principal, job: MoveJobRow, k, trial: bool) -> dict:
-        unit = self.s.photos_unit if k.kind == "photos" else self.s.records_unit
+        unit = {"photos": self.s.photos_unit, "passwords": self.s.vault_unit}.get(k.kind, self.s.records_unit)
         cut = self.repo.cut(unit) if unit else None
         if k.kind == "photos":
             total = safe = failed = 0
@@ -228,11 +229,32 @@ class MoveService:
             raise ApiError(422, "conflict", "No contacts or events were found in this file", reason="empty_file")
         return self.import_entries(p, job_id, kind, "file", entries, None)
 
+    # ---- kinds another feature brings in (passwords: builtin_apps/vault/importer.py) -------------
+    def track(self, p: Principal, job_id: str, kind: str, path: str, found: int,
+              items: list[tuple[str, str, str | None, str | None]]) -> None:
+        """Record what a request will bring: (name, label, problem, note) per entry, none verified yet."""
+        job = self._job(p, job_id)
+        self._path_ready(p, kind, path)
+        self.repo.put_kind(job.id, kind, path, found, None, utc(self.gw.clock()))
+        for name, label, problem, note in items:
+            self.repo.put_item(job.id, kind, source_key(path, name), label, record_id=None, verified_at=None,
+                               problem=problem, note=note)
+
+    def confirm(self, job_id: str, kind: str, path: str, names: list[str], verified: set[str],
+                problem: str | None) -> None:
+        """After the request was decided: the names read back from the store are verified, the rest say why."""
+        now = utc(self.gw.clock())
+        for name in names:
+            ok = name in verified
+            self.repo.put_item(job_id, kind, source_key(path, name), "", record_id=None,
+                               verified_at=now if ok else None,
+                               problem=None if ok else problem or "The box could not read the stored entry back", note=None)
+
     # ---- the backup cut ----------------------------------------------------------------------
     def on_backup_verify(self, envelope: dict) -> None:
         """backup.verify.finished: each passed (unit, snapshot) whose run is known becomes a cut."""
         data = envelope.get("data") or {}
-        units = {u for u in (self.s.records_unit, self.s.photos_unit) if u}
+        units = {u for u in (self.s.records_unit, self.s.photos_unit, self.s.vault_unit) if u}
         runs = None
         for passed in data.get("passed") or []:
             unit, snap = (passed or {}).get("unit"), (passed or {}).get("snapshot_id")
