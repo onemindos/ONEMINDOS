@@ -12,11 +12,15 @@ from ..appstore.kits import KIT_ID_RE, read_kits, view
 from ..auth import Principal
 from ..context import Gateway
 from ..errors import ApiError, error_responses
+from ..identity.scopes import register_route_scope
 from ..risk import assess
 
 ORDER = 126
 _BEARER = HTTPBearer(scheme_name="bearer", auto_error=False, description="A gateway token or a signed-in session (contract §3)")
 READ = [Security(_BEARER, scopes=["apps:read"])]
+
+# The Market list's scope: `/v1/apps(/.*)?` does not match this path. Members a caller cannot see are filtered out.
+register_route_scope("GET,HEAD", r"/v1/kits(/.*)?", ("apps:read",))
 
 
 class KitMember(BaseModel):

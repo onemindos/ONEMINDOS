@@ -812,6 +812,13 @@ POLICY |= {
                                                        "PLG-GIT-01: owner only; a missing custom app is 404"),
     ("POST", "/v1/deploy/compose"): Row(grid(422, 403, 403, 403, 403), w.p_missing("/v1/deploy/compose", json={"app_id": "imp", "compose": "x"}),
                                         "12.22: Compose import is owner only; the probe's text is not Compose (422)"),
+    ("POST", "/v1/deploy/compose/plan"): Row(grid(422, 403, 403, 403, 403), w.p_missing("/v1/deploy/compose/plan", json={"app_id": "imp", "compose": "x"}),
+                                             "Market 2.0 task 7: a Compose plan pins images on the box, so owner only like /v1/custom-apps/plan; the probe's text is not Compose (422)"),
+    ("POST", "/v1/deploy/helm/plan"): Row(grid(422, 403, 403, 403, 403), w.p_missing("/v1/deploy/helm/plan", json={"app_id": "imp", "chart": "x", "version": "1.2.3"}),
+                                          "Market 2.0 task 7: a Helm plan renders a chart on the box, so owner only like /v1/custom-apps/plan; a bare chart name with no repo is refused (422) before any render"),
+    ("GET", "/v1/kits"): Row(ANY_PRINCIPAL, w.p_static("/v1/kits"), "Market 3.0 task 13: kits are catalogue reads, apps:read like /v1/apps; members a caller cannot see are filtered"),
+    ("GET", "/v1/kits/{kit_id}"): Row(cells(404, **GONE, plugin=DECIDE, automation=DECIDE, node=DECIDE), w.p_static("/v1/kits/no-such-kit"),
+                                      "Market 3.0 task 13: apps:read like /v1/apps/{app_id}; a missing kit is 404 for every reader"),
     # ---- files ----------------------------------------------------------------------------------------------
     ("GET", "/v1/files/roots"): Row(grid(200, 200, 200, 200, 200), w.p_static("/v1/files/roots"), f"{_FILES}: people list their spaces"),
     ("GET", "/v1/files/list"): Row(grid(200, 200, 200, 200, 403), w.p_static("/v1/files/list?root=shared&path=/"),
