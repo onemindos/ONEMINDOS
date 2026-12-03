@@ -583,6 +583,9 @@ HUMAN_ONLY: dict[str, str] = {
     "POST /v1/mesh/devices/key": CREDENTIAL,
     "DELETE /v1/mesh/devices/key/{action_id}": CREDENTIAL,
     "POST /v1/mesh/device-keys": CREDENTIAL,  # G10: a one-time mesh key for the owner's own device
+    "GET /v1/mesh/reach": CREDENTIAL,
+    "POST /v1/mesh/reach": WRITE,
+    "POST /v1/mesh/reach/test": CONSOLE,  # the live reach test probes the router and the box from inside, owner only
     # P-09 part 2: an owner allow rule (LAN or mesh only) reverts unless confirmed; owner writes, never an agent tool
     "POST /v1/network/firewall/allow": WRITE,
     "POST /v1/network/firewall/allow/{rule_id}/confirm": WRITE,
