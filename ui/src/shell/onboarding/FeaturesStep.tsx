@@ -69,15 +69,22 @@ export function FeaturesStep({ theme, brief, canSaveBrief, networkHref, onPairPh
 
   // A phone appears the moment the box sees its one-time code used: the box is asked, nothing is assumed.
   // A failed check just waits for the next one; it never reports a pairing that did not happen.
+  // The first "yes" stops the asking at once, in the same tick: waiting for the re-render to clear the timer left a
+  // window where the timer asked the box again and a second "yes" reported the same phone twice.
   const shown = phone.kind === 'shown' && !expired && !paired ? phone.pairing : undefined;
+  const reported = useRef(alreadyPaired);
   useEffect(() => {
-    if (!shown || !onCheckPhone) return;
+    if (!shown || !onCheckPhone || reported.current) return;
     let busy = false;
     const timer = setInterval(() => {
-      if (busy) return;
+      if (busy || reported.current) return;
       busy = true;
       onCheckPhone(shown).then((yes) => {
-        if (yes && live.current) { setPaired(true); onPaired?.(); }
+        if (!yes || reported.current || !live.current) return;
+        reported.current = true;
+        clearInterval(timer);
+        setPaired(true);
+        onPaired?.();
       }, () => undefined).finally(() => { busy = false; });
     }, pollMs);
     return () => clearInterval(timer);
