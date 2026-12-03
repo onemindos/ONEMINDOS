@@ -963,6 +963,8 @@ class ActionService:
             return None
         if (a.plan or {}).get("network_paths"):  # §12.22: opening a path between apps needs a person
             return None
+        if any(e not in ("internet", "none") for e in (a.plan or {}).get("egress") or ()):  # S-02: a named range too
+            return None
         for decide in self.standing_approvals:
             try:
                 grant = decide(a)

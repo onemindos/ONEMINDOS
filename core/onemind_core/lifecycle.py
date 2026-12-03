@@ -181,6 +181,29 @@ def _describe_grant(grant: str) -> str:
             }.get(grant, f"holds the grant {grant}")
 
 
+def plan_images(app: AppEntry) -> list[str]:
+    """The container images the app's manifests name, read as data (no render). The executor refuses a render
+    that runs an image not in this list (I-02), so the plan cannot show one image and deploy another."""
+    from .appstore.sources import static_scan
+    return static_scan(app)[1]
+
+
+def plan_egress(app: AppEntry) -> list[str]:
+    """spec.network.egress as declared, or the rule file's default (`internet`). The executor refuses a CIDR into the
+    LAN, the mesh or link-local unless reviewed for the app (policy.egress_entries, X-02)."""
+    net = (app.manifest.get("spec") or {}).get("network")
+    declared = net.get("egress") if isinstance(net, dict) else None
+    return [str(e) for e in declared] if isinstance(declared, list) else ["internet"]
+
+
+def _egress_warning(entry: str) -> str:
+    if entry == "internet":
+        return "Network access: the internet, but not your home network, the mesh or cloud metadata addresses."
+    if entry == "none":
+        return "Network access: none outside the app itself."
+    return f"Network access: also {entry}, which the app named itself."
+
+
 def render_plan(action_type: str, params: dict, app: AppEntry, runtime: AppRuntime | None, status: str | None,
                 network: tuple[list[dict], list[str]] | None = None,
                 streams: list[dict] | None = None, sched: dict | None = None) -> dict:
@@ -231,6 +254,18 @@ def render_plan(action_type: str, params: dict, app: AppEntry, runtime: AppRunti
                     warnings.append(f"Plugin tool {tool['name']} ({tool['effect']}): " + (
                         "runs at once with no approval, so only approve it if it truly changes nothing."
                         if tool["effect"] == "read" else "waits for your approval each time it is used."))
+    images: list[str] = []
+    if action_type in ("app.install", "app.update"):
+        # S-02 (rv6): hashed with the plan, so the owner approves what the app runs, what it reaches and who it acts as.
+        images = plan_images(app)
+        obj["images"] = images
+        obj["egress"] = plan_egress(app)
+        warnings.extend(_egress_warning(e) for e in obj["egress"])
+        agent = app.agent
+        if agent is not None:
+            obj["agent"] = {"principal": agent.principal_id, "secret": agent.secret}
+            warnings.append(f"Agent: the app gets its own principal {agent.principal_id} and a token in Secret "
+                            f"{agent.secret}. It can reach the hub and ask for actions; each still needs your approval.")
     paths: list[dict] = []
     if network is not None and action_type in OPENS_PATHS:
         paths, net_warnings = network
@@ -261,11 +296,15 @@ def render_plan(action_type: str, params: dict, app: AppEntry, runtime: AppRunti
     target = {"kind": "app", "id": app.id}
     plan = {
         "summary": _SUMMARY[action_type].format(name=name, to=to_version or "", frm=frm or "the current version"),
-        "objects": objects, "images": [], "volumes": volumes, "nodes": nodes, "warnings": warnings,
+        "objects": objects, "images": images, "volumes": volumes, "nodes": nodes, "warnings": warnings,
         "app_status": status or "not_installed",
     }
     if paths:
         plan["network_paths"] = paths
+    if "egress" in obj:
+        plan["egress"] = obj["egress"]
+    if "agent" in obj:
+        plan["agent"] = obj["agent"]
     return {"plan": plan, "plan_sha256": plan_hash(action_type, params, target, objects), "target": target}
 
 
