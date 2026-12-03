@@ -52,7 +52,9 @@ def shards(event: str, files: list[str] | None = None) -> list[dict]:
         if files is None or len(files) >= COMPARE_LIMIT or touches_core(files):
             return POSTGRES
         return []
-    return POSTGRES  # PROBE ONLY: a manual run measures the PostgreSQL shards alone
+    # PROBE ONLY: reproduce the merge-queue 4-shard split; 2/4 and 4/4 (which failed) twice
+    return [{"backend": "postgresql", "shard": s, "rep": r} for s, r in
+            (("1/4", 1), ("2/4", 1), ("2/4", 2), ("3/4", 1), ("4/4", 1), ("4/4", 2))]
 
 
 def changed_files(repo: str, base: str, head: str, token: str) -> list[str] | None:

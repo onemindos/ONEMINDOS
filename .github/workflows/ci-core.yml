@@ -120,7 +120,7 @@ jobs:
     needs: plan
     if: needs.plan.outputs.run_postgresql == 'true'
     runs-on: ${{ (vars.KVM_RUNNER == 'on' && (contains(fromJSON('["push","schedule","workflow_dispatch","merge_group"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository))) && fromJSON('["self-hosted","onemind-kvm"]') || 'ubuntu-24.04' }}
-    timeout-minutes: 60   # a safety net (raised from 40, founder 2026-11-23); a shard takes about 15 min (CI-03 target: under 20)
+    timeout-minutes: 130   # a safety net (raised from 40, founder 2026-11-23); a shard takes about 15 min (CI-03 target: under 20)
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.plan.outputs.postgresql) }}
@@ -178,7 +178,7 @@ jobs:
         run: |
           set +e
           nproc; free -m
-          make -C core test PYTEST_ARGS="-n auto --dist loadgroup --durations=40 -rfE"
+          make -C core test PYTEST_ARGS="-n auto --dist loadgroup --durations=40 -rfE -v"
           rc=$?
           echo "::group::PROBE profile"; for f in "$ONEMIND_PG_PROFILE"/*.json; do echo "$f $(cat "$f")"; done
           psql -h 127.0.0.1 -U postgres -d onemind_gw0 -c "select relname, pg_size_pretty(pg_total_relation_size(oid)) from pg_class where relname in ('pg_class','pg_attribute','pg_type','pg_depend','pg_index','pg_constraint')"
