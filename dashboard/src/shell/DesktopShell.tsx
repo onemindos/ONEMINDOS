@@ -30,6 +30,8 @@ import { orderDock } from './dockOrder';
 import { DockApps } from './DockApps';
 import { SpacesDock, SPACES_DOCK_ORDER } from './SpacesDock';
 import { useSpacesDesktop } from './spacesDesktop';
+import { DiscProvider } from './disc/DiscProvider';
+import { Ambient } from './ambient/Ambient';
 import { RunBar, type WaitingRequest } from './RunBar';
 import { FleetCountsView, NeedsYouChip, type FleetCounts } from './StatusStrip';
 import { overlayOpen } from './overlay';
@@ -278,6 +280,10 @@ function DesktopShellContent(props: DesktopShellProps) {
   const busy = () => launchpad || sheet || overlayOpen();
   useKeymap({
     launchpad: () => setLaunchpad((o) => !o),
+    apps: () => {
+      if (!spacesOn || !routeFor('/spaces-apps') || busy()) return false;
+      void navigate('/spaces-apps');
+    },
     'run-bar': () => (runBarOn && runRef.current ? runRef.current.focus() : false),
     close: () => (wm.active && !busy() ? closeWindow(wm.active) : false),
     shortcuts: () => (busy() ? false : setSheet(true)),
@@ -291,6 +297,7 @@ function DesktopShellContent(props: DesktopShellProps) {
   });
 
   return (
+    <DiscProvider>
     <div ref={rootRef} className={atHome ? 'dsk dsk-at-home' : 'dsk dsk-in-window'}>
       <a href="#om-main" className="om-skip">
         Skip to content
@@ -446,6 +453,8 @@ function DesktopShellContent(props: DesktopShellProps) {
       <ShortcutSheet open={sheet} onClose={() => setSheet(false)} />
       <ModeEffects />
       {props.askOpen && props.onAskClose && <AskBar onClose={props.onAskClose} />}
+      <Ambient />
     </div>
+    </DiscProvider>
   );
 }

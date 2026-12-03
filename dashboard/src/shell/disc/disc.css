@@ -1,0 +1,28 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+.om-disc { position: relative; display: inline-grid; place-items: center; flex: none; }
+.om-disc svg { position: absolute; inset: 0; width: 100%; height: 100%; fill: none; stroke: var(--om-color-text-muted); stroke-width: 3; transform-origin: 50% 50%; }
+.om-disc-inner { position: relative; display: grid; place-items: center; width: 74%; height: 74%; border-radius: 50%; overflow: hidden; background: white; }
+.om-disc-word { position: absolute; top: 100%; margin-top: 4px; font-size: var(--om-font-size-xs); color: var(--om-color-text-muted); white-space: nowrap; }
+.om-disc .part { display: none; }
+.om-disc .dot, .om-disc .notch { fill: currentColor; stroke: none; }
+.om-disc[data-state='stopped'] svg { stroke: var(--om-color-bad-fg); }
+.om-disc[data-state='stopped'] .notch { display: block; color: var(--om-color-bad-fg); }
+.om-disc[data-state='unreachable'] .ring { display: none; }
+.om-disc[data-state='unreachable'] .gap { display: block; stroke-dasharray: 305 55; stroke-dashoffset: -207; }
+.om-disc[data-state='listening'] svg { stroke: var(--om-color-agent-fg); stroke-width: 5; }
+.om-disc[data-state='answering'] svg { stroke: var(--om-color-agent-fg); }
+.om-disc[data-state='answering'] .ring { stroke-width: 1.5; }
+.om-disc[data-state='answering'] .arc { display: block; stroke-dasharray: 90 270; stroke-width: 5; transform-origin: 50% 50%; animation: om-disc-sweep 2.4s linear infinite; }
+.om-disc[data-state='waiting'] svg { stroke: var(--om-color-warn-fg); animation: om-disc-breathe 4s ease-in-out infinite; }
+.om-disc[data-state='waiting'] .dot { display: block; color: var(--om-color-warn-fg); }
+.om-disc[data-state='working'] svg { stroke: var(--om-color-agent-fg); }
+.om-disc[data-state='working'] .ring { display: none; }
+.om-disc[data-state='working'] .dots { display: block; stroke-dasharray: 15 15; }
+.om-disc[data-state='moving'] svg { stroke: var(--om-color-agent-fg); }
+.om-disc[data-state='moving'] .ring { display: none; }
+.om-disc[data-state='moving'] .arc { display: block; stroke-dasharray: 200 160; transform: rotate(-90deg); transform-origin: 50% 50%; }
+@keyframes om-disc-breathe { 50% { opacity: 0.55; } }
+@keyframes om-disc-sweep { to { transform: rotate(270deg); } }
+/* Reduced motion: nothing moves; the shape and the word say the state. */
+@media (prefers-reduced-motion: reduce) { .om-disc svg, .om-disc .arc { animation: none !important; } }
+@media (forced-colors: active) { .om-disc svg { stroke: CanvasText; } .om-disc .dot, .om-disc .notch { color: CanvasText; } }
