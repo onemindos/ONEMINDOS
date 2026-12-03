@@ -41,6 +41,42 @@ describe('shared reads (GET /v1/me, GET /v1/notifications)', () => {
     await other.notifications();
   });
 
+  it('every write method drops the shared answer in the fetch wrapper (DELETE and POST, through req and sdkCall)', async () => {
+    const fetchFn = hub();
+    const api = new HttpApi({ baseUrl: 'https://hub.test', token: 'test-only', fetchFn });
+    const writes: Array<() => Promise<unknown>> = [
+      () => api.revokeSession('s1'),
+      () => api.deny('a1'),
+      () => api.approveOptions('a1'),
+      () => api.markAllRead(),
+    ];
+    let reads = 1;
+    await api.me();
+    for (const write of writes) {
+      await write().catch(() => undefined);
+      await api.me();
+      reads += 1;
+      expect(paths(fetchFn).filter((p) => p === 'GET /v1/me')).toHaveLength(reads);
+    }
+  });
+
+  it('a read that started while a write was in flight is not reused once the write settles', async () => {
+    let release!: () => void;
+    const held = new Promise<void>((r) => { release = r; });
+    const base = hub();
+    const fetchFn = vi.fn<FetchLike>(async (u, init) => {
+      if ((init?.method ?? 'GET') !== 'GET') await held;
+      return base(u, init);
+    });
+    const api = new HttpApi({ baseUrl: 'https://hub.test', token: 'test-only', fetchFn });
+    const write = api.revokeSession('s1');
+    await api.me(); // answered before the write lands: the old state
+    release();
+    await write;
+    await api.me();
+    expect(paths(fetchFn).filter((p) => p === 'GET /v1/me')).toHaveLength(2);
+  });
+
   it('does not share across tokens', async () => {
     const fetchFn = hub();
     await new HttpApi({ baseUrl: 'https://hub.test', token: 'one', fetchFn }).me();
