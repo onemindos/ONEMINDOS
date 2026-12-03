@@ -28,10 +28,15 @@ KEYBOARD = "/data/onemind/console/keyboard"
 XKB = {"XKBMODEL": "XKB_DEFAULT_MODEL", "XKBLAYOUT": "XKB_DEFAULT_LAYOUT", "XKBVARIANT": "XKB_DEFAULT_VARIANT",
        "XKBOPTIONS": "XKB_DEFAULT_OPTIONS"}
 # (executable, flags that put it full screen with no chrome and no saved state), first one found wins.
+# Offline first (final review 2, C-10): the kiosk only talks to the local gateway. The NO_CALL_OUT flags stop
+# Chromium's own background requests (component and field-trial updates, reliability reports, hyperlink pings,
+# sync); the managed policy file turns off metrics, Safe Browsing lookups, translate, spelling and suggestions.
+NO_CALL_OUT = ["--disable-background-networking", "--disable-component-update", "--disable-domain-reliability",
+               "--disable-sync", "--no-pings", "--disable-features=Translate,OptimizationHints,MediaRouter"]
 BROWSERS = [
     ("chromium", ["--ozone-platform=wayland", "--kiosk", "--incognito", "--no-first-run",
                   "--no-default-browser-check", "--disable-infobars", "--noerrdialogs", "--password-store=basic",
-                  "--disable-features=Translate", "--overscroll-history-navigation=0",
+                  *NO_CALL_OUT, "--overscroll-history-navigation=0",
                   "--user-data-dir=" + PROFILE]),
     ("firefox-esr", ["--kiosk", "--private-window", "--profile", PROFILE]),
     ("firefox", ["--kiosk", "--private-window", "--profile", PROFILE]),

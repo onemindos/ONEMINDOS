@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { Link } from 'react-router';
-import { OneMind, OneMindError, type components } from '@onemind/sdk';
+import { OneMindError, type components } from '@onemind/sdk';
 import { Button, Card, PageHeader } from '@onemind/ui';
 import { ApiError } from '../api/types';
 import { useSignedIn } from '../session';
 import { useShell } from '../shell/Shell';
 import { useNow, usePoll } from '../lib/hooks';
+import { useGateway } from '../lib/gateway';
 
 type Settings = components['schemas']['OnboardingSettingsView'];
 type SetZoneBody = components['schemas']['SetZoneRequest'];
@@ -14,7 +15,7 @@ type Controls = components['schemas']['SystemControls'];
 
 function useSdk() {
   const { token } = useSignedIn();
-  return useMemo(() => new OneMind({ baseUrl: window.location.origin, token, retries: 1 }), [token]);
+  return useGateway(token);
 }
 
 function failure(error: ApiError) {

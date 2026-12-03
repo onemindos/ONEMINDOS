@@ -56,3 +56,9 @@ Every seed's user-data is a `#cloud-config` with `onemind: {role: hub, name: …
 **Why:** QEMU user networking with `restrict=on` (§1) hands out a DHCP lease with **no router**, so no guest in this test can have a default route. Seen in the first run on every cloud (cloud-init's `ci-info` route table and `ip -4 route` list only `10.0.2.0/24`); the debug boot showed cloud-init had rendered `MTUBytes=1460` for the seed's MAC and the link was at MTU 1460. The restricted-mode DHCP behaviour is in libslirp's `bootp.c` (UNVERIFIED this session; the guests are the evidence).
 
 **How results are reported:** first-run C2 verdicts stay in the record as they were. Under the original wording the network item is **BLOCKED (environment: no default route under restrict=on)**, not PASS; the re-run is judged by this amendment.
+
+## 7. Amendment (2026-12-02): the cloud VM's serial port is opted in for the owner token (rv7 OS-03)
+
+**Status:** PRE-REGISTERED in its own commit, before the change to `onemind_firstboot.py` and the harness. No criterion's PASS or FAIL text changes.
+
+From this change first boot shows the owner token only on the screen's own terminals and in `/run/onemind/owner-token`, never on a serial console, unless the machine booted with the systemd system credential `onemind.secrets-serial=yes` (`CRITERIA-FIRSTBOOT.md` section 33 has the reason: a cloud's stored serial log is exactly where the token must not go). `cloudboot.py` gives every cloud VM that credential through SMBIOS (`-smbios type=11`, the same way it already hands over its diagnostic unit); the artifacts are booted unmodified. So C1's "exactly one `ONEMIND OWNER TOKEN: <64 hex>` line" and the "no new token" items are read from the console as before. A real cloud never sets the credential: there the owner reads the token over SSH from `/run/onemind/owner-token` (C3 already reports that path).

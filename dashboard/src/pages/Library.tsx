@@ -3,7 +3,7 @@
 // and language, updates and the auto-update check. Every change shows its download size first and
 // is filed as a request (an app.configure of Kiwix) that waits for the owner's approval; this page
 // never approves. Types come from the generated client (@onemind/sdk), routes from core/routers/content.py.
-import { useMemo, useState } from 'react';
+import { useState } from 'react';
 import { Link } from 'react-router';
 import { OneMind, OneMindError, uuid4, type components } from '@onemind/sdk';
 import { Button, Card, Dialog, PageHeader } from '@onemind/ui';
@@ -12,6 +12,7 @@ import { usePoll } from '../lib/hooks';
 import { useSignedIn } from '../session';
 import { href } from '../shell/routes';
 import { Load } from './parts';
+import { useGateway } from '../lib/gateway';
 
 type S = components['schemas'];
 type BookRef = S['BookRef'];
@@ -39,7 +40,7 @@ export function Library() {
 }
 
 function LiveLibrary({ token }: { token: string }) {
-  const sdk = useMemo(() => new OneMind({ baseUrl: window.location.origin, token, retries: 1 }), [token]);
+  const sdk = useGateway(token);
   const view = usePoll(() => call<S['ContentView']>(sdk, 'GET', '/v1/content'), 30_000);
   const [proposal, setProposal] = useState<Proposal>();
   const [note, setNote] = useState('');

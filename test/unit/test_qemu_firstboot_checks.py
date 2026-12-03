@@ -142,6 +142,38 @@ class F15OwnerShell(unittest.TestCase):
             with self.subTest(change=new):
                 self.assertFalse(self.mutate(old, new)[key], key)
 
+    def test_f15_guest_login_survives_early_input_being_dropped(self):
+        # #1217: the shell prompt can appear before the session reads input, and the first command typed then is lost
+        # (good_who=None although the login worked). Run F15's real guest script against a fake login(1) that prints
+        # its prompt, drops what arrives in the next 2 s (as a tty flush would), then answers; the script must ask again.
+        import shutil, stat, subprocess, sys, tempfile
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d)
+        fake = os.path.join(d, "login")
+        open(fake, "w").write(f"""#!{sys.executable}
+import sys, time, termios
+w = lambda t: (sys.stdout.write(t), sys.stdout.flush())
+w("Password: ")
+if "wrong" in sys.stdin.readline():
+    w("\\nLogin incorrect\\n"); sys.exit(1)
+w("\\n$ ")
+time.sleep(2); termios.tcflush(0, termios.TCIFLUSH)
+for line in sys.stdin:
+    if "SUDOID" in line: w("SUDOID=0 DONE5\\n")
+    elif "WHO=" in line: w("WHO=admin MARK2\\n$ ")
+    elif line.startswith("exit"): break
+""")
+        os.chmod(fake, os.stat(fake).st_mode | stat.S_IEXEC)
+        script = self.fb.F15_PY.replace('"/bin/login"', repr(fake))
+        r = subprocess.run([sys.executable, "-I", "-c", script], capture_output=True, text=True, timeout=120,
+                           env={"F15_PW": "pw-for-the-test", "PATH": os.environ["PATH"]})
+        self.assertIn("F15LOGIN good_who=admin good_sudo=0 bad_denied=True bad_shell=False", r.stdout, r.stdout + r.stderr)
+        self.assertIn("F15GOT good=", r.stdout)
+
+    def test_f15_got_line_does_not_disturb_the_verdict(self):
+        c = self.verdict(GOOD_F15.replace("F15LOGIN", "F15GOT good={'prompt': True} bad={}\nF15LOGIN"))
+        self.assertTrue(c["tty2_login"])
+
     def test_f15_never_prints_the_password_or_key(self):
         src = open(os.path.join(ROOT, "test", "qemu", "firstboot.py")).read()
         body = src[src.index("def f15("):src.index("def main(")]

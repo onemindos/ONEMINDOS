@@ -3,6 +3,7 @@
 // the owner also gets the switch for the box's own screen (KioskCard).
 import { useState } from 'react';
 import { AppearanceSettings, PageHeader } from '@onemind/ui';
+import { DisplayCard } from './DisplayCard';
 import { KioskCard } from './KioskCard';
 import { DockOrderSection, HomeTilesSection } from './SettingsAppearanceLayout';
 import { LanguagePicker } from './LanguagePicker';
@@ -30,6 +31,7 @@ export function SettingsAppearance() {
         {lockSaveError && <p role="alert">Could not save the lock preference in this browser.</p>}
       </section>}
       <KioskCard />
+      <DisplayCard />
     </>
   );
 }

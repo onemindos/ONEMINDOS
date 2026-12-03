@@ -74,7 +74,7 @@ it('explains the passkey step-up and keeps the edits', async () => {
   const u = userEvent.setup();
   await u.click(await screen.findByRole('button', { name: 'Edit Nightly' }));
   await u.click(screen.getByRole('button', { name: 'Save window' }));
-  expect(await screen.findByRole('alert')).toHaveTextContent(/needs your passkey/);
+  expect(await screen.findByRole('alert')).toHaveTextContent(/identity check/);
   expect(screen.getByLabelText('Name')).toHaveValue('Nightly');
 });
 

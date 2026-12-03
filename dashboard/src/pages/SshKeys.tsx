@@ -4,7 +4,7 @@
 // the mesh (and the internet on a cloud box), slowed to a few new connections a minute per address. Every change here only files a
 // request; nothing changes until an owner approves it in Approvals, and letting a key in or switching SSH
 // on needs a passkey there once passkeys are active. Only an owner sees this card.
-import { useMemo, useState } from 'react';
+import { useState } from 'react';
 import { Link } from 'react-router';
 import { OneMind, OneMindError, type components } from '@onemind/sdk';
 import { Button, Card, Table } from '@onemind/ui';
@@ -14,6 +14,7 @@ import { uuidv4 } from '../lib/uuid';
 import { useSignedIn } from '../session';
 import { href } from '../shell/routes';
 import { Load } from './parts';
+import { useGateway } from '../lib/gateway';
 
 // The gateway's own response types (generated from core/onemind_core/routers/ssh.py through the OpenAPI spec).
 type Key = components['schemas']['SshKey'];
@@ -46,7 +47,7 @@ export function SshKeys() {
 }
 
 function LiveSshKeys({ token }: { token: string }) {
-  const client = useMemo(() => new OneMind({ baseUrl: window.location.origin, token, retries: 1 }), [token]);
+  const client = useGateway(token);
   const status = usePoll(async () => view(await call(client, 'GET', '/v1/ssh')), 0);
   const [key, setKey] = useState('');
   const [label, setLabel] = useState('');

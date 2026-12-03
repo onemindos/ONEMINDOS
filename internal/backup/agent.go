@@ -18,6 +18,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/onemindos/onemindos/internal/boxclock"
 )
 
 // ErrBusy means another backup job holds the agent.
@@ -91,7 +93,7 @@ func New(cfg Config) (*Agent, error) {
 }
 
 func newAgent(cfg Config, st *Store) *Agent {
-	a := &Agent{Cfg: cfg, Store: st, Now: time.Now, FreeBytes: freeBytes, IsMount: isMountPoint,
+	a := &Agent{Cfg: cfg, Store: st, Now: boxclock.Now, FreeBytes: freeBytes, IsMount: isMountPoint,
 		Log: slog.Default(), lock: make(chan struct{}, 1)}
 	a.running.Store("")
 	return a

@@ -56,9 +56,9 @@ class CiAppsPathsTests(unittest.TestCase):
                 self.assertEqual(self.selected(path), APPS)
 
     def test_validator_inputs_trigger_validation_of_every_app_but_no_scans(self):
-        """Founder decision 2026-11-25: these change only validate-apps' verdict. The validate job runs
-        validate-apps over every app on every run, so they need no ~80-job re-gate on a pull request
-        (a landing into main, the merge queue and the nightly still gate every app)."""
+        """Founder decisions 2026-11-25 and 2026-12-02: these change only validate-apps' verdict. The validate
+        job runs validate-apps over every app on every run, so they need no ~80-job re-gate on any pull
+        request, landing into main included (only the nightly and a manual run gate every app)."""
         for path in (
             "core/onemind_core/catalog.py", "core/onemind_core/manifest_convert.py",
             "core/onemind_core/ai_policy.py", "core/onemind_core/scan.py",
@@ -70,7 +70,7 @@ class CiAppsPathsTests(unittest.TestCase):
             with self.subTest(path=path):
                 self.assertTrue(self.triggered(path))
                 self.assertEqual(self.selected(path), [])
-                self.assertEqual(self.selected(path, base_ref="main"), APPS)
+                self.assertEqual(self.selected(path, base_ref="main"), [])
 
     def matrix_fixture(self, tmp: str, extra_rows: str) -> Path:
         out = Path(tmp) / "new.csv"
@@ -147,10 +147,16 @@ class CiAppsPathsTests(unittest.TestCase):
         self.assertNotIn("needs", jobs["plan"])
 
     def test_dispatch_selects_every_app_without_a_pr_diff(self):
-        for event in ("workflow_dispatch", "schedule", "merge_group"):
+        for event in ("workflow_dispatch", "schedule"):
             with self.subTest(event=event):
                 self.assertIn(event, TRIGGERS)
                 self.assertEqual(self.selected(event=event, base_ref=""), APPS)
+
+    def test_merge_queue_is_narrowed_to_the_diff(self):
+        self.assertIn("merge_group", TRIGGERS)
+        self.assertEqual(self.selected("go.mod", event="merge_group", base_ref="main"), [])
+        self.assertEqual(self.selected(f"apps/{APPS[0]}/README.md", event="merge_group", base_ref="main"), [APPS[0]])
+        self.assertEqual(self.selected("sdk/tools/app-gate", event="merge_group", base_ref="main"), APPS)
 
     def test_empty_diff_selects_no_apps(self):
         self.assertEqual(self.selected(), [])

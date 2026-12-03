@@ -24,6 +24,14 @@ def test_recorder_microphone_and_draft_media_are_scoped_to_capture_document(clie
         assert response.headers["Content-Security-Policy"] == CSP
 
 
+def test_base_csp_allows_no_blob_media_outside_the_recorder(client):
+    assert "media-src" not in CSP and "blob:" not in CSP
+    for path in ("/", "/apps/notes", "/apps/calls/live", "/settings", "/v1/instance", "/healthz"):
+        policy = client.get(path).headers["Content-Security-Policy"]
+        assert "blob:" not in policy, path
+        assert "media-src" not in policy, path
+
+
 def test_recorder_playback_allows_only_extra_media_sources(client):
     playback = client.get("/apps/recorder/playback?file=recording-00000000-0000-0000-0000-000000000001.wav")
     assert playback.status_code == 200

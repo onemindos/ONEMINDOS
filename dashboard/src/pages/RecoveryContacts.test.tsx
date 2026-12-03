@@ -66,7 +66,7 @@ it('explains the passkey step-up instead of failing silently, and removes withou
   const user = userEvent.setup();
   await user.type(await screen.findByLabelText('Name'), 'Ben');
   await user.click(screen.getByRole('button', { name: 'Invite' }));
-  expect(await screen.findByRole('alert')).toHaveTextContent('fresh passkey sign-in');
+  expect(await screen.findByRole('alert')).toHaveTextContent('identity check did not finish');
   await user.click(screen.getByRole('button', { name: 'Remove Ana' }));
   expect(calls.some((c) => c.method === 'DELETE' && c.path === '/v1/auth/recovery/contacts/rc_1')).toBe(true);
 });

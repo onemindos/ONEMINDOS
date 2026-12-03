@@ -40,7 +40,7 @@ it('shows real rules, schedule, runs and kill switch, with no writes on view', a
   expect(await screen.findByText(/Nightly backup check · 2026-11-19T03:00:00Z · filed/)).toBeInTheDocument();
   expect(await screen.findByRole('button', { name: 'Add rule' })).toBeInTheDocument();
   expect(screen.queryByRole('button', { name: 'Enable rule' })).not.toBeInTheDocument();
-  expect(fetch.mock.calls.every(([url]) => { const p = new URL(String(url)).pathname; return p.startsWith('/v1/automation') || p === '/v1/windows'; })).toBe(true);
+  expect(fetch.mock.calls.every(([url]) => { const p = new URL(String(url)).pathname; return p.startsWith('/v1/automation') || p === '/v1/windows' || p === '/v1/me/spaces'; })).toBe(true);
   expect(methods.every((m) => m === 'GET')).toBe(true);
 });
 

@@ -278,7 +278,7 @@ def test_remote_recovery_needs_more_than_a_password_waits_72_hours_and_only_adds
     r = TestClient(rc.app, client=LOCAL_PEER).post("/v1/auth/recovery", json={"path": "remote", "username": "zeus",
                                                                               "password": PASSWORD})
     assert r.status_code == 401 and r.json()["reason"] == "second_factor_required", r.text
-    secret = rc.post("/v1/auth/totp/setup", headers=csrf(rc)).json()["one_time"]["secret"]
+    secret = rc.post("/v1/auth/totp/setup", headers=csrf(rc), json={"password": PASSWORD}).json()["one_time"]["secret"]
     step = int(clock.now.timestamp() // 30)
     assert rc.post("/v1/auth/totp/confirm", headers=csrf(rc), json={"code": totp_code(secret, step)}).status_code == 204
     clock.advance(30)

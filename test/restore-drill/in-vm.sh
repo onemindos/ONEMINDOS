@@ -137,7 +137,9 @@ install_probe() {
     echo "app.install was not filed: $(echo "$resp" | cut -c1-700)"
     return 1
   fi
-  if [ "$(api -X POST "$GW/v1/actions/$a/approve" | jq -r .state)" != succeeded ]; then
+  # An approval names the plan the owner read (G-03): send the fingerprint the filed action carries.
+  plan=$(echo "$resp" | jq -c '{plan_sha256: .plan_sha256}')
+  if [ "$(api -X POST "$GW/v1/actions/$a/approve" -d "$plan" | jq -r .state)" != succeeded ]; then
     echo "app.install did not succeed: $(api "$GW/v1/actions/$a" | jq -c '{state, result}' | cut -c1-700)"
     return 1
   fi

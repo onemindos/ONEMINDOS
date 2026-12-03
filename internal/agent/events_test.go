@@ -226,14 +226,16 @@ func TestAgentRunsAgainstALeafWithLocalSignIn(t *testing.T) {
 	}, "an event stored in the outbox through the authenticated leaf")
 	cancel()
 	<-done
-	// The clean stop publishes the departure on the same status subject.
-	var sawDeparture bool
-	for len(hb) > 0 {
-		if bytes.Contains((<-hb).Data, []byte("departure")) {
-			sawDeparture = true
+	// The clean stop publishes the departure on the same status subject. Serve returns once the server
+	// confirmed it (FlushTimeout), but the server hands it to this separate watching connection
+	// afterwards, so it can arrive a moment after Serve returned: read until it shows, with a deadline.
+	deadline := time.After(10 * time.Second)
+	for sawDeparture := false; !sawDeparture; {
+		select {
+		case m := <-hb:
+			sawDeparture = bytes.Contains(m.Data, []byte("departure"))
+		case <-deadline:
+			t.Fatal("the departure did not come through the authenticated leaf")
 		}
-	}
-	if !sawDeparture {
-		t.Error("the departure did not come through the authenticated leaf")
 	}
 }

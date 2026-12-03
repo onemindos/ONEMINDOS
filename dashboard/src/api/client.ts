@@ -6,6 +6,7 @@ import { askBoxCode } from '../lib/boxcode';
 import { askVerification } from '../lib/verification';
 import { withProtocol } from '../lib/protocol';
 import { withRateLimitRetry } from '../lib/rateLimit';
+import { withReadCoalescing } from '../lib/coalesce';
 import { uuidv4 } from '../lib/uuid';
 import type * as W from './wiring';
 import { completeStepUp, OneMind, OneMindError, parseJoinQR, STEP_UP_HEADER, stepUpOf, type components, type operations, type StepUpRequest } from '@onemind/sdk';
@@ -237,8 +238,9 @@ export class HttpApi implements OneMindApi {
     this.base = (opts.baseUrl ?? '').replace(/\/$/, '');
     this.token = opts.token;
     // Declares this build's protocol generation and watches the hub's range (lib/protocol.ts).
-    // A read refused only for pace (429 with a short Retry-After) is sent again, at most twice (lib/rateLimit.ts).
-    this.fetchFn = withProtocol(withRateLimitRetry(opts.fetchFn ?? ((input, init) => fetch(input, init))));
+    // A read refused only for pace (429 with a short Retry-After) is sent again, at most twice (lib/rateLimit.ts);
+    // the same read asked for by several screens at once is one request (lib/coalesce.ts).
+    this.fetchFn = withProtocol(withReadCoalescing(withRateLimitRetry(opts.fetchFn ?? ((input, init) => fetch(input, init)))));
     this.sdk = new OneMind({ baseUrl: new URL(this.base || '/', globalThis.location?.origin ?? 'http://localhost').href, token: opts.token, fetch: (input, init) => this.fetchFn(String(input), init), retries: 1, stepUp: getPasskey, stepUpVerification: askVerification, boxCode: askBoxCode });
   }
 
@@ -516,8 +518,15 @@ export class HttpApi implements OneMindApi {
     return action;
   }
   appLogs(id: string) { return this.req<string>('GET', `/v1/apps/${encodeURIComponent(id)}/logs?tail=200`, undefined, 'text'); }
-  actions() {
-    return this.req<Action[]>('GET', '/v1/actions', undefined, 'array');
+  /** GET /v1/actions is paged (newest first). The newest page plus every request still waiting for a decision,
+   *  so an old pending request never drops out of Approvals behind newer finished ones. */
+  async actions() {
+    const [recent, waiting] = await Promise.all([
+      this.req<Action[]>('GET', '/v1/actions?limit=500', undefined, 'array'),
+      this.req<Action[]>('GET', '/v1/actions?state=awaiting_approval&limit=500', undefined, 'array'),
+    ]);
+    const seen = new Set(recent.map((a) => a.id));
+    return [...recent, ...waiting.filter((a) => !seen.has(a.id))];
   }
   action(id: string) {
     return this.req<Action>('GET', `/v1/actions/${encodeURIComponent(id)}`);
@@ -568,7 +577,8 @@ export class HttpApi implements OneMindApi {
   updateIdentityEmail = async (email: string | null) => { await this.sdkCall<unknown>('PATCH', '/v1/me', { email } satisfies components['schemas']['MePatchBody']); };
   emailOptions = () => this.sdkCall<components['schemas']['BoxChallenge']>('POST', '/v1/auth/email/options', {});
   verifyIdentityEmail = (body: components['schemas']['EmailCodeBody']) => this.sdkCall<void>('POST', '/v1/auth/email/verify', body, 'empty');
-  setupTotp = () => this.sdkCall<components['schemas']['TotpSetup']>('POST', '/v1/auth/totp/setup', {});
+  /** #1281: send the current password; once the box has passkeys the SDK completes the named step-up in place. */
+  setupTotp = (body: { password?: string } = {}) => this.sdkCall<components['schemas']['TotpSetup']>('POST', '/v1/auth/totp/setup', body);
   confirmTotp = (body: components['schemas']['onemind_core__routers__identity__CodeBody']) => this.sdkCall<void>('POST', '/v1/auth/totp/confirm', body, 'empty');
   disableTotp = (body: components['schemas']['PasswordOnlyBody']) => this.sdkCall<void>('POST', '/v1/auth/totp/disable', body, 'empty');
   changePassword = (body: components['schemas']['PasswordBody']) => this.sdkCall<void>('POST', '/v1/auth/password', body, 'empty');

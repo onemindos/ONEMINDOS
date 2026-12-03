@@ -11,7 +11,7 @@ export interface HubEnv {
   agentToken: string | undefined;
   agentId: string;
   app: string;
-  /** An app the harness leaves without a scan record, to prove the §10.3 gate in the UI. */
+  /** A verified-tier app the harness leaves without a scan record, to prove the §10.3 gate in the UI. */
   unscannedApp: string;
   /** Executable that prints the hub's audit.jsonl (written by the harness). */
   auditFetch: string | undefined;
@@ -34,7 +34,7 @@ export function hubEnv(): HubEnv | { missing: string } {
     agentToken: readToken(process.env.E2E_AGENT_TOKEN_FILE),
     agentId: process.env.E2E_AGENT_ID ?? 'e2e-agent',
     app: process.env.E2E_APP ?? 'ntfy',
-    unscannedApp: process.env.E2E_UNSCANNED_APP ?? 'uptime-kuma',
+    unscannedApp: process.env.E2E_UNSCANNED_APP ?? 'bentopdf',
     auditFetch: process.env.E2E_AUDIT_FETCH || undefined,
   };
 }

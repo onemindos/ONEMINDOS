@@ -4,15 +4,18 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import json
 import os
 import re
 import shutil
+import stat
 import tempfile
 import threading
 import urllib.request
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 from typing import Annotated, Literal
 from urllib.parse import urlsplit
@@ -31,6 +34,8 @@ from ..files import paths
 from ..files.errors import FilesError
 from ..ledger import Action
 from ..sections import config_section
+from . import map_import
+from .map_import import ImportProblem
 
 PACK_ID_PATTERN = r"^[a-z0-9][a-z0-9-]{0,63}$"
 PackID = Annotated[str, Field(pattern=PACK_ID_PATTERN, max_length=64)]
@@ -39,6 +44,9 @@ RegionName = Annotated[str, Field(min_length=1, max_length=160)]
 PackBytes = Annotated[int, Field(gt=0, le=2**63 - 1)]
 PACK_FILE = "archive.pmtiles"
 RECORD_FILE = "pack.json"
+CATALOGUE_DIR = ".catalogue"
+CATALOGUE_FILES = ("regions.json", "regions.json.sig", "regions.pub")
+SOURCE_FILE = "source.json"
 MAX_RECORD_BYTES = 4096
 MAX_REGIONS_BYTES = 512 * 1024
 CHUNK_BYTES = 1024 * 1024
@@ -73,6 +81,8 @@ class InstalledPack(Record):
     bytes: PackBytes
     sha256: Digest
     installed_at: AwareDatetime
+    # Where the archive came from: the signed region catalogue, or a file the owner put on the box.
+    source: Literal["catalogue", "import"] = "catalogue"
 
 
 class AvailableRegion(Record):
@@ -89,20 +99,77 @@ class Packs(Record):
     available_region: AvailableRegion | None = None
 
 
+def _https_url(value: str) -> str:
+    if any(ord(c) <= 32 or ord(c) >= 127 for c in value) or "\\" in value:
+        raise ValueError("invalid URL")
+    url = urlsplit(value)
+    if url.scheme != "https" or not url.hostname or url.username is not None or url.fragment:
+        raise ValueError("URL must be HTTPS without credentials or fragments")
+    if url.port not in (None, 443):
+        raise ValueError("URL must use the HTTPS port")
+    return value
+
+
 class Region(AvailableRegion):
     url: str = Field(max_length=4096)
 
     @field_validator("url")
     @classmethod
     def _https(cls, value: str) -> str:
-        if any(ord(c) <= 32 or ord(c) >= 127 for c in value) or "\\" in value:
-            raise ValueError("invalid region URL")
-        url = urlsplit(value)
-        if url.scheme != "https" or not url.hostname or url.username is not None or url.fragment:
-            raise ValueError("region URL must be HTTPS without credentials or fragments")
-        if url.port not in (None, 443):
-            raise ValueError("region URL must use the HTTPS port")
+        return _https_url(value)
+
+
+class CatalogueRegion(AvailableRegion):
+    installed: bool
+
+
+class Regions(Record):
+    # not_configured: no catalogue and key on this box; unavailable: installed but it does not verify.
+    state: Literal["not_configured", "unavailable", "ready"]
+    regions: list[CatalogueRegion]
+    url: str | None = None
+    key_sha256: Digest | None = None
+    fetched_at: AwareDatetime | None = None
+    problem: str | None = None
+
+
+class ImportFile(Record):
+    name: str
+    bytes: int = Field(ge=0)
+    format: Literal["pmtiles", "mbtiles", "unknown"]
+    ok: bool
+    problem: str | None = None
+    min_zoom: int | None = None
+    max_zoom: int | None = None
+
+
+class Imports(Record):
+    folder: str
+    files: list[ImportFile]
+
+
+class SetCatalogue(Record):
+    # Both are optional so a refresh needs neither; the first time, both are required (checked at request).
+    url: Annotated[str, Field(max_length=4096)] | None = None
+    public_key: Annotated[str, Field(max_length=4096)] | None = None
+
+    @field_validator("url")
+    @classmethod
+    def _https(cls, value: str | None) -> str | None:
+        return None if value is None else _https_url(value)
+
+    @field_validator("public_key")
+    @classmethod
+    def _ed25519(cls, value: str | None) -> str | None:
+        if value is not None:
+            _parse_key(value.encode())
         return value
+
+
+class ImportPack(Record):
+    file: Annotated[str, Field(pattern=map_import.FILE_PATTERN, max_length=200)]
+    id: PackID | None = None
+    region: RegionName | None = None
 
 
 class RegionCatalog(Record):
@@ -118,10 +185,20 @@ def _limited(path: Path, limit: int) -> bytes:
     return data
 
 
-def _load_catalog(path: Path, key_path: Path) -> dict[str, Region]:
-    key = serialization.load_pem_public_key(_limited(key_path, 4096))
+def _parse_key(pem: bytes) -> Ed25519PublicKey:
+    key = serialization.load_pem_public_key(pem)
     if not isinstance(key, Ed25519PublicKey):
         raise ValueError("map region catalogue requires an Ed25519 public key")
+    return key
+
+
+def _key_sha256(key: Ed25519PublicKey) -> str:
+    raw = key.public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw)
+    return hashlib.sha256(raw).hexdigest()
+
+
+def _load_catalog(path: Path, key_path: Path) -> dict[str, Region]:
+    key = _parse_key(_limited(key_path, 4096))
     data = _limited(path, MAX_REGIONS_BYTES)
     sig = base64.b64decode(_limited(path.with_name(path.name + ".sig"), 512).strip(), validate=True)
     key.verify(sig, data)
@@ -137,12 +214,21 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
-def _open_download(region: Region):
-    # Only the verified catalog supplies this URL. Use default TLS verification, no environment
-    # proxies, and no redirects to unsigned targets.
+def _open_url(url: str):
+    # Default TLS verification, no environment proxies, and no redirects to unsigned targets.
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect())
-    request = urllib.request.Request(region.url, headers={"User-Agent": "onemind-map-packs"})
+    request = urllib.request.Request(url, headers={"User-Agent": "onemind-map-packs"})
     return opener.open(request, timeout=30)
+
+
+def _open_download(region: Region):
+    # Only the verified catalog supplies this URL.
+    return _open_url(region.url)
+
+
+def _open_catalogue(url: str):
+    # The owner approved this URL (map.catalogue.set); what comes back is trusted only after it verifies.
+    return _open_url(url)
 
 
 class MapPacks:
@@ -157,6 +243,14 @@ class MapPacks:
         gateway.actions.register_type("map.pack.remove", FeatureAction(
             "write", self._remove, requesters, check=self._check_remove, params_model=RemovePack,
             check_request=self._request_remove, background=True,
+        ))
+        gateway.actions.register_type("map.catalogue.set", FeatureAction(
+            "write", self._catalogue_set, frozenset({"person"}), check=self._check_catalogue,
+            params_model=SetCatalogue, plan_for=self._render_catalogue, background=True,
+        ))
+        gateway.actions.register_type("map.pack.import", FeatureAction(
+            "write", self._import, requesters, check=self._check_import, params_model=ImportPack,
+            plan_for=self._render_import, background=True,
         ))
 
     def _root(self) -> Path:
@@ -179,19 +273,65 @@ class MapPacks:
             raise ApiError(503, "unavailable", "The map packs volume could not be read",
                            reason="map_storage_unavailable") from None
 
-    def _catalog(self) -> dict[str, Region]:
+    def _catalog_files(self) -> tuple[Path, Path] | None:
+        """The catalogue and key in force: the owner's (set with map.catalogue.set) or the one the image ships."""
+        root = self.settings.packs_dir
+        if root is not None:
+            owned = root / CATALOGUE_DIR
+            files = [owned / name for name in CATALOGUE_FILES]
+            if not owned.is_symlink() and all(f.is_file() and not f.is_symlink() for f in files):
+                return files[0], files[2]
         path, key = self.settings.region_catalog, self.settings.region_key_file
         if path is None or not os.path.lexists(path) or not os.path.lexists(key):
+            return None
+        return path, key
+
+    def _catalogue_source(self) -> dict:
+        root = self.settings.packs_dir
+        if root is None:
+            return {}
+        try:
+            data = json.loads(_limited(root / CATALOGUE_DIR / SOURCE_FILE, MAX_RECORD_BYTES))
+        except (OSError, ValueError, RecursionError):
+            return {}
+        return data if isinstance(data, dict) else {}
+
+    def _catalog(self) -> dict[str, Region]:
+        files = self._catalog_files()
+        if files is None:
             # A fresh box ships no signed region catalogue or key until the owner provisions them:
             # not set up is a state the owner can change, so adding a pack is a 409 with a reason.
             # Installed packs stay listable and removable, which never needs the catalogue.
             raise ApiError(409, "conflict", "Offline map regions are not set up on this box: "
                            "no signed region catalogue and key are installed", reason="map_catalog_not_configured")
         try:
-            return _load_catalog(path, key)
+            return _load_catalog(*files)
         except (OSError, ValueError, InvalidSignature, UnsupportedAlgorithm, RecursionError):
             raise ApiError(503, "unavailable", "No verified map region catalog is available",
                            reason="map_catalog_unavailable") from None
+
+    def regions(self) -> Regions:
+        """The verified catalogue for the owner to pick from. Never an error for a box that has none."""
+        files = self._catalog_files()
+        if files is None:
+            return Regions(state="not_configured", regions=[])
+        source = self._catalogue_source()
+        info = {"url": source.get("url") if isinstance(source.get("url"), str) else None}
+        try:
+            key = _parse_key(_limited(files[1], 4096))
+            catalog = _load_catalog(*files)
+            info["key_sha256"] = _key_sha256(key)
+            if isinstance(source.get("fetched_at"), str):
+                info["fetched_at"] = datetime.fromisoformat(source["fetched_at"])
+            have = {p.id for p in self.list().packs}
+        except ApiError:
+            have = set()
+        except (OSError, ValueError, InvalidSignature, UnsupportedAlgorithm, RecursionError):
+            return Regions(state="unavailable", regions=[], url=info["url"],
+                           problem="The installed catalogue does not verify against its key.")
+        rows = [CatalogueRegion(installed=r.id in have, **r.model_dump(include=set(AvailableRegion.model_fields)))
+                for r in catalog.values()]
+        return Regions(state="ready", regions=rows, **info)
 
     def _region(self, region_id: str) -> Region:
         region = self._catalog().get(region_id)
@@ -395,3 +535,229 @@ class MapPacks:
             self.gateway.events.publish_event("map", "pack_removed", {"pack_id": pack.id, "bytes": pack.bytes},
                                               action_id=action.id)
             finish(ExecResult("succeeded", "Map pack removed"))
+
+    # ---- the owner's catalogue: where the signed region list comes from, and the key that vouches for it
+
+    def _catalogue_inputs(self, params: dict) -> tuple[str, bytes, str]:
+        """The URL and key a map.catalogue.set would use: what was given, else what is stored."""
+        files = self._catalog_files()
+        url = params.get("url") or self._catalogue_source().get("url")
+        pem = params["public_key"].encode() if params.get("public_key") else None
+        if pem is None and files is not None:
+            try:
+                pem = _limited(files[1], 4096)
+            except OSError:
+                pem = None
+        if not isinstance(url, str) or pem is None:
+            raise ApiError(409, "conflict", "Give both the catalogue URL and its public key the first time",
+                           reason="map_catalogue_incomplete")
+        return url, pem, _key_sha256(_parse_key(pem))
+
+    def _render_catalogue(self, params: dict) -> dict:
+        self._root()
+        url, _, fingerprint = self._catalogue_inputs(params)
+        return {
+            "summary": f"Use the map region catalogue at {url}, signed by the key with SHA-256 {fingerprint[:16]}.",
+            "catalogue": {"url": url, "key_sha256": fingerprint},
+        }
+
+    def _check_catalogue(self, action: Action) -> str | None:
+        try:
+            plan = self._render_catalogue(action.params)
+        except (ApiError, ValueError) as exc:
+            return str(exc)
+        if (action.plan or {}).get("catalogue") != plan["catalogue"]:
+            return "The map catalogue settings changed. Request it again."
+        return None
+
+    @staticmethod
+    def _fetch(url: str, limit: int) -> bytes:
+        with _open_catalogue(url) as response:
+            data = response.read(limit + 1)
+        if len(data) > limit:
+            raise ValueError("catalogue is too large")
+        return data
+
+    def _catalogue_set(self, action: Action, finish: Callable[[ExecResult], None]) -> None:
+        with self._mutations:
+            try:
+                root = self._root()
+                url, pem, fingerprint = self._catalogue_inputs(action.params)
+                with tempfile.TemporaryDirectory(prefix=".map-stage-", dir=root) as stage:
+                    fresh = Path(stage) / "new"
+                    fresh.mkdir()
+                    try:
+                        body = self._fetch(url, MAX_REGIONS_BYTES)
+                        sig = self._fetch(url + ".sig", 512)
+                    except (OSError, ValueError):
+                        raise ApiError(409, "conflict", "The catalogue could not be downloaded from that address",
+                                       reason="map_catalogue_fetch_failed") from None
+                    (fresh / "regions.json").write_bytes(body)
+                    (fresh / "regions.json.sig").write_bytes(sig)
+                    (fresh / "regions.pub").write_bytes(pem)
+                    try:
+                        regions = _load_catalog(fresh / "regions.json", fresh / "regions.pub")
+                    except (OSError, ValueError, InvalidSignature, UnsupportedAlgorithm, RecursionError):
+                        raise ApiError(409, "conflict", "That catalogue does not verify against the public key, "
+                                       "so nothing was changed", reason="map_catalogue_unverified") from None
+                    (fresh / SOURCE_FILE).write_text(json.dumps({
+                        "url": url, "key_sha256": fingerprint,
+                        "fetched_at": self.gateway.clock().isoformat()}), encoding="utf-8")
+                    fresh.chmod(0o755)
+                    for file in fresh.iterdir():
+                        file.chmod(0o644)
+                    target = root / CATALOGUE_DIR
+                    if target.is_symlink():
+                        raise ApiError(409, "conflict", "The catalogue folder is not a plain folder")
+                    if target.exists():
+                        target.rename(Path(stage) / "old")
+                    fresh.rename(target)
+            except ApiError as exc:
+                finish(ExecResult("failed", str(exc)))
+                return
+            except OSError:
+                finish(ExecResult("failed", "The map catalogue could not be saved"))
+                return
+            self.gateway.events.publish_event("map", "catalogue_set", {"regions": len(regions)}, action_id=action.id)
+            finish(ExecResult("succeeded", f"Map catalogue saved with {len(regions)} regions"))
+
+    # ---- a map file the owner put on the box (their own planet, a region they built)
+
+    def _inbox(self) -> Path:
+        return self._root() / map_import.INBOX
+
+    def imports(self) -> Imports:
+        """The files waiting in the `.incoming` folder, each checked. Makes the folder so the owner can fill it."""
+        inbox = self._inbox()
+        try:
+            inbox.mkdir(mode=0o755, exist_ok=True)
+            names = sorted(e.name for e in inbox.iterdir())
+        except OSError:
+            raise ApiError(503, "unavailable", "The map packs volume could not be read",
+                           reason="map_storage_unavailable") from None
+        files: list[ImportFile] = []
+        for name in names[:200]:
+            if not map_import.valid_name(name) or name.startswith("."):
+                continue
+            try:
+                head, size = self._read_head(inbox / name)
+            except OSError:
+                continue
+            kind = map_import.sniff(head)
+            try:
+                info = map_import.inspect(head, size)
+                files.append(ImportFile(name=name, bytes=size, format=kind, ok=True,
+                                        min_zoom=info.min_zoom, max_zoom=info.max_zoom))
+            except ImportProblem as problem:
+                files.append(ImportFile(name=name, bytes=size, format=kind, ok=False, problem=problem.message))
+        return Imports(folder=map_import.INBOX, files=files)
+
+    @staticmethod
+    def _read_head(path: Path) -> tuple[bytes, int]:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | getattr(os, "O_NONBLOCK", 0))
+        try:
+            st = os.fstat(fd)
+            if not stat.S_ISREG(st.st_mode):
+                raise OSError("not a regular file")
+            return os.read(fd, map_import.HEADER_BYTES), st.st_size
+        finally:
+            os.close(fd)
+
+    def _import_plan(self, params: dict) -> tuple[Path, Path, os.stat_result, map_import.MapFile, str, str]:
+        root = self._root()
+        name = params["file"]
+        src = root / map_import.INBOX / name
+        try:
+            head, size = self._read_head(src)
+            st = src.lstat()
+        except OSError:
+            raise ApiError(404, "not_found", "That map file is not in the .incoming folder",
+                           reason="map_import_missing") from None
+        try:
+            info = map_import.inspect(head, size)
+        except ImportProblem as problem:
+            raise ApiError(422, "conflict", problem.message, reason=problem.reason) from None
+        stem = name.rsplit(".", 1)[0] if "." in name else name
+        pack_id = params.get("id") or map_import.slug(stem)
+        if not re.fullmatch(PACK_ID_PATTERN, pack_id):
+            raise ApiError(422, "conflict", "Give the map a short name made of letters, digits and dashes",
+                           reason="map_import_bad_id")
+        region = (params.get("region") or re.sub(r"[_\s]+", " ", stem).strip() or pack_id)[:160]
+        target = root / pack_id
+        if target.exists() or target.is_symlink():
+            raise ApiError(409, "conflict", "That map pack is already installed", reason="map_pack_exists")
+        return root, src, st, info, pack_id, region
+
+    def _render_import(self, params: dict) -> dict:
+        _, _, st, info, pack_id, region = self._import_plan(params)
+        return {
+            "summary": f"Add {region} ({st.st_size:,} bytes, zoom {info.min_zoom} to {info.max_zoom}) "
+                       f"from a map file on this box's storage.",
+            "import": {"file": params["file"], "id": pack_id, "region": region,
+                       "bytes": st.st_size, "mtime_ns": st.st_mtime_ns},
+        }
+
+    def _check_import(self, action: Action) -> str | None:
+        try:
+            plan = self._render_import(action.params)
+        except ApiError as exc:
+            return str(exc)
+        if (action.plan or {}).get("import") != plan["import"]:
+            return "The map file changed after it was requested. Request it again."
+        return None
+
+    def _import(self, action: Action, finish: Callable[[ExecResult], None]) -> None:
+        with self._mutations:
+            try:
+                root, src, st, _, pack_id, region = self._import_plan(action.params)
+                if (action.plan or {}).get("import", {}).get("mtime_ns") != st.st_mtime_ns:
+                    raise ApiError(409, "stale_precondition", "The map file changed after it was requested",
+                                   reason="map_import_changed")
+                report = self.gateway.actions.progress_reporter(action)
+                digest = hashlib.sha256()
+                seen, pct = 0, 0
+                report("Checking the map file", pct)
+                fd = os.open(src, os.O_RDONLY | os.O_NOFOLLOW)
+                try:
+                    opened = os.fstat(fd)
+                    if (opened.st_ino, opened.st_dev) != (st.st_ino, st.st_dev):
+                        raise ApiError(409, "stale_precondition", "The map file changed after it was requested",
+                                       reason="map_import_changed")
+                    while chunk := os.read(fd, CHUNK_BYTES * 8):
+                        digest.update(chunk)
+                        seen += len(chunk)
+                        if (next_pct := min(99, seen * 100 // max(1, opened.st_size))) > pct:
+                            pct = next_pct
+                            report("Checking the map file", pct)
+                finally:
+                    os.close(fd)
+                if seen != st.st_size or src.lstat().st_mtime_ns != st.st_mtime_ns:
+                    raise ApiError(409, "stale_precondition", "The map file changed while it was being read",
+                                   reason="map_import_changed")
+                pack = InstalledPack(id=pack_id, region=region, bytes=seen, sha256=digest.hexdigest(),
+                                     installed_at=self.gateway.clock(), source="import")
+                with tempfile.TemporaryDirectory(prefix=".map-stage-", dir=root) as stage:
+                    staged = Path(stage) / "pack"
+                    staged.mkdir()
+                    # A hard link on the same volume: no second copy of a planet-sized file, and a failure
+                    # below only removes the link, never the owner's file.
+                    os.link(src, staged / PACK_FILE)
+                    (staged / RECORD_FILE).write_text(pack.model_dump_json(), encoding="utf-8")
+                    staged.chmod(0o755)
+                    for file in (PACK_FILE, RECORD_FILE):
+                        (staged / file).chmod(0o644)
+                    staged.rename(root / pack_id)
+                try:
+                    src.unlink()
+                except OSError:
+                    pass  # the pack is installed; a leftover link in .incoming is harmless
+            except ApiError as exc:
+                finish(ExecResult("failed", str(exc)))
+                return
+            except OSError:
+                finish(ExecResult("failed", "The map file could not be read and installed"))
+                return
+            self.gateway.events.publish_event("map", "pack_added", {"pack_id": pack.id, "bytes": pack.bytes},
+                                              action_id=action.id)
+            report("Map pack installed", 100)
+            finish(ExecResult("succeeded", "Map pack installed"))

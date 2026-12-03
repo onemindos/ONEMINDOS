@@ -93,7 +93,7 @@ def setup_bearer_owner(c: TestClient) -> dict:
 
 def enable_bearer_totp(c: TestClient, headers: dict, clock) -> str:
     """Turn on the authenticator for a bearer (CLI) session; returns its secret."""
-    pending = c.post("/v1/auth/totp/setup", headers=headers)
+    pending = c.post("/v1/auth/totp/setup", headers=headers, json={"password": PASSWORD})
     assert pending.status_code == 200, pending.text
     secret = pending.json()["one_time"]["secret"]
     r = c.post("/v1/auth/totp/confirm", headers=headers, json={"code": totp_code(secret, int(clock.now.timestamp()) // 30)})
@@ -183,7 +183,7 @@ def test_password_login_failures_are_rate_limited(idc, settings):
 
 def test_totp_second_factor(idc, clock):
     setup_owner(idc)
-    secret = idc.post("/v1/auth/totp/setup", headers=csrf(idc)).json()["one_time"]["secret"]
+    secret = idc.post("/v1/auth/totp/setup", headers=csrf(idc), json={"password": PASSWORD}).json()["one_time"]["secret"]
     step = int(clock.now.timestamp() // 30)
     assert idc.post("/v1/auth/totp/confirm", json={"code": "000000" if totp_code(secret, step) != "000000" else "111111"},
                     headers=csrf(idc)).status_code == 422
@@ -202,7 +202,7 @@ def test_sign_in_methods_follow_password_totp_and_passkeys(idc, clock):
     """GET /v1/auth/methods (Settings > Account and security, the CLI's `account show`): the person's own facts."""
     setup_owner(idc)
     assert idc.get("/v1/auth/methods").json() == {"password": True, "totp": False, "passkeys": 0, "passkeys_active": False}
-    setup = idc.post("/v1/auth/totp/setup", headers=csrf(idc))
+    setup = idc.post("/v1/auth/totp/setup", headers=csrf(idc), json={"password": PASSWORD})
     assert setup.status_code == 200 and set(setup.json()["one_time"]) == {"secret", "otpauth_uri"}
     secret = setup.json()["one_time"]["secret"]
     assert setup.json()["one_time"]["otpauth_uri"].startswith("otpauth://totp/")
@@ -521,7 +521,8 @@ def test_owner_approval_needs_passkey_once_registered(idc, clock, settings):
     assert opts["action_sha256"].startswith("sha256:")
     assert opts["publicKey"]["allowCredentials"][0]["id"] == b64url(key.cred_id)
     assertion = key.assert_(opts["challenge"], flat=True)
-    r = idc.post(f"/v1/actions/{aid}/approve", json={"webauthn": assertion}, headers=csrf(idc))
+    r = idc.post(f"/v1/actions/{aid}/approve", json={"webauthn": assertion, "plan_sha256": opts["plan_sha256"]},
+                 headers=csrf(idc))
     assert r.status_code == 200 and r.json()["state"] in ("succeeded", "dispatched", "accepted"), r.text
     events = audit_events(settings)
     assert any(e["event"] == "auth.step_up.succeeded" and e["data"]["payload"]["action_id"] == aid for e in events)

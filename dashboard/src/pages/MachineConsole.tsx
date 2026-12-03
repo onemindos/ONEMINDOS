@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 import { useEffect, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router';
-import { OneMind, OneMindError, type paths } from '@onemind/sdk';
+import { OneMindError, type paths } from '@onemind/sdk';
+import { useGateway } from '../lib/gateway';
 import { Button, PageHeader } from '@onemind/ui';
 import RFB from '@novnc/novnc';
 import { useSignedIn } from '../session';
@@ -18,6 +19,7 @@ export function MachineConsoleWindow() {
 }
 
 export function MachineConsole({ name, token }: { name: string; token: string }) {
+  const sdk = useGateway(token);
   const frame = useRef<HTMLElement>(null);
   const display = useRef<HTMLDivElement>(null);
   const [viewOnly, setViewOnly] = useState(false);
@@ -45,7 +47,6 @@ export function MachineConsole({ name, token }: { name: string; token: string })
         // A canceled mount, including StrictMode's initial replay, needs no ticket.
         await Promise.resolve();
         if (!live) return;
-        const sdk = new OneMind({ baseUrl: window.location.origin, token });
         const route = '/v1/machines/{name}/console' satisfies keyof paths;
         const path = route.replace('{name}', encodeURIComponent(name));
         const grant = await sdk.call<unknown>({ method: 'POST', path });
@@ -82,7 +83,7 @@ export function MachineConsole({ name, token }: { name: string; token: string })
       client?.disconnect();
       socket?.close();
     };
-  }, [name, token, viewOnly]);
+  }, [name, token, viewOnly, sdk]);
 
   async function fullscreen() {
     try {

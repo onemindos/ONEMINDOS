@@ -74,7 +74,11 @@ export async function approveWithStepUp<Result>(api: ApprovalApi<Result>, action
     throw new ApiError(409, 'stale_precondition', 'Review the current plan before approving.', 'plan_changed');
   if (opts.hold && !api.approveOptions)
     throw new ApiError(400, 'unknown', 'Passkey approval is not available on this client.', 'approve_options_unavailable');
-  if (!api.approveOptions) return api.approve(action.id, Object.keys(extra).length ? extra : undefined);
+  if (!api.approveOptions) {
+    // No approve-options on this client: still name the plan the owner read (G-03).
+    const body: ApproveBody = { ...extra, ...(action.plan_sha256 ? { plan_sha256: action.plan_sha256 } : {}) };
+    return api.approve(action.id, Object.keys(body).length ? body : undefined);
+  }
   const options = api.approveOptions.bind(api);
   const sign = async (publicKey: ApproveOptions['publicKey']) => {
     try { return await (opts.sign ?? getPasskey)(publicKey); }

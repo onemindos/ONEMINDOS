@@ -18,4 +18,6 @@ services:
         read_only: true
         bind:
           create_host_path: false
-    entrypoint: ["/bin/sh", "-ec", "kubectl --request-timeout=5s auth can-i create namespaces --quiet && exec python -m onemind_core"]
+    # No entrypoint override: the image's own `python -m onemind_core` starts the gateway even when
+    # the cluster is unreachable; the executor checks the credential (kubectl auth can-i) before each
+    # approved action until it passes.

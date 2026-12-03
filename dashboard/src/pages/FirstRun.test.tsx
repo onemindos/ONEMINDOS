@@ -3,11 +3,12 @@ import { render, screen, waitFor, act } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import userEvent from '@testing-library/user-event';
 import { expect, it, vi } from 'vitest';
-import { FirstRun, firstSite, landingAfterSetup, placeOf, useWizardPending } from './FirstRun';
+import { OneMind } from '@onemind/sdk';
+import { FirstRun, firstSite, landingAfterSetup, placeOf, requestBoxZone, useWizardPending } from './FirstRun';
 
 const h = vi.hoisted(() => ({
   get: vi.fn(), save: vi.fn(), state: vi.fn(), issue: vi.fn(), confirm: vi.fn(), plan: vi.fn(), request: vi.fn(), destinations: vi.fn(), done: vi.fn(), navigate: vi.fn(),
-  setupStatus: vi.fn(),
+  setupStatus: vi.fn(), toast: vi.fn(),
   props: {} as Record<string, unknown>,
 }));
 vi.mock('../session', () => {
@@ -22,7 +23,7 @@ vi.mock('../data/hub', () => ({ useHub: () => ({ apps: { data: [] }, request: h.
 vi.mock('react-router', () => ({ useNavigate: () => h.navigate }));
 vi.mock('@onemind/ui', async (actual) => ({
   ...(await actual<typeof import('@onemind/ui')>()),
-  useToast: () => ({ show: vi.fn() }), applyTheme: vi.fn(),
+  useToast: () => ({ show: h.toast }), applyTheme: vi.fn(),
   Onboarding: (props: Record<string, unknown>) => {
     h.props = props;
     return <div>Existing wizard{props.backupRecoveryAction as ReactNode}</div>;
@@ -232,6 +233,54 @@ it('saves the place through POST /v1/sites with the owner token, and keeps an ex
     expect(calls[2]).toMatchObject({ url: '/v1/sites', method: 'GET' });
     await expect(saveLocation(place)).rejects.toThrow('Only an owner can write map records');
     expect(calls).toHaveLength(4);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it('asks the box to use the setup time zone only when its clock runs in another zone (C-07)', async () => {
+  const calls: Array<{ url: string; method: string; body: unknown }> = [];
+  const replies = [
+    Response.json({ available: true, zone: 'UTC' }),
+    Response.json({ id: 'act_zone', type: 'system.set_timezone', state: 'awaiting_approval' }, { status: 202 }),
+    Response.json({ available: true, zone: 'America/New_York' }),
+  ];
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const req = new Request(input, init);
+    calls.push({ url: new URL(req.url).pathname, method: req.method, body: await req.clone().json().catch(() => undefined) });
+    return replies.shift()!;
+  }));
+  try {
+    const sdk = new OneMind({ baseUrl: window.location.origin, token: 'owner-token', retries: 0 });
+    await expect(requestBoxZone(sdk, 'America/New_York')).resolves.toMatchObject({ id: 'act_zone', state: 'awaiting_approval' });
+    expect(calls[0]).toMatchObject({ url: '/v1/system/time', method: 'GET' });
+    expect(calls[1]).toMatchObject({ url: '/v1/system/time/zone', method: 'POST', body: { zone: 'America/New_York' } });
+    // The box already runs in the chosen zone: nothing is filed.
+    await expect(requestBoxZone(sdk, 'America/New_York')).resolves.toBeUndefined();
+    expect(calls).toHaveLength(3);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it('says the clock could not be changed only when the owner leaves setup, so no toast covers the wizard buttons (golden path)', async () => {
+  h.get.mockReset().mockResolvedValue({ ...values, time_zone: 'Europe/Berlin', saved: true });
+  h.save.mockReset().mockResolvedValue({});
+  h.destinations.mockResolvedValue([]);
+  h.state.mockResolvedValue({ complete: false, settings_saved: true, backups_enabled: false, destinations: 0, kit: noKit });
+  h.toast.mockReset();
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => new URL(new Request(input).url).pathname === '/v1/system/time'
+    ? Response.json({ available: true, zone: 'UTC' })
+    : Response.json({ error: { code: 'conflict', message: 'the host service cannot set it', reason: 'host_unavailable' } }, { status: 409 })));
+  try {
+    render(<FirstRun onDone={h.done} />);
+    await screen.findByText('Existing wizard');
+    const save = h.props.onSaveSettings as (d: unknown) => Promise<void>;
+    await act(async () => { await save({ boxName: 'home-hub', timeZone: 'Europe/Berlin', backup: { destination: 'usb', destinationId: values.backup_destination_id, kitSaved: false } }); });
+    await new Promise((r) => setTimeout(r, 50));
+    expect(h.toast).not.toHaveBeenCalled();
+    await act(async () => { (h.props.onLeave as () => void)(); await new Promise((r) => setTimeout(r, 50)); });
+    expect(h.toast).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ tone: 'warn', title: 'The box clock still uses its old time zone' }));
   } finally {
     vi.unstubAllGlobals();
   }

@@ -21,8 +21,8 @@ concurrency:
 
 jobs:
   # Which shards run (scripts/ci-core-matrix.py): a PR push runs the 6 SQLite shards; the merge
-  # queue runs the 4 PostgreSQL shards once per merge (founder, 2026-11-15: the org's 20 shared
-  # runners were the bottleneck); pushes to main and manual runs run all 7.
+  # queue runs the 20 PostgreSQL shards once per merge (founder, 2026-11-15: the org's 20 shared
+  # runners were the bottleneck; 20 since 2026-12-03, was 4 on main and 6 on the core train); pushes to main and manual runs run all 26.
   plan:
     if: ${{ !github.event.pull_request.draft }}
     # CI-13 (#299): arm64-safe, no secrets, no Docker. Local Mac runner when LOCAL_RUNNER=on and the event is
@@ -52,9 +52,10 @@ jobs:
         run: python3 scripts/ci-core-matrix.py
 
   # CI-03 (#228): the suite used to run twice in one job, SQLite (~33 min) then PostgreSQL + NATS
-  # (~106 min). Now each backend is split into shards (6 SQLite since 2026-11-28, 4 PostgreSQL; one SQLite job on
+  # (~106 min). Now each backend is split into shards (6 SQLite since 2026-11-28, 20 PostgreSQL since 2026-12-03; one SQLite job on
   # 4 cores still took over 30 min in CI)
-  # (ONEMIND_TEST_SHARD, tests/conftest.py), and every job runs pytest-xdist on all runner cores.
+  # (ONEMIND_TEST_SHARD, tests/conftest.py), and every job runs pytest-xdist on all runner cores
+  # (PYTEST_ARGS; core/Makefile passes it to pytest, which it did not do before 2026-11-25).
   # Each xdist worker gets its own PostgreSQL database; real-NATS tests share one worker.
   # Together the jobs run exactly the tests the old single job ran.
   # CI-13 (#299): one job per backend. The SQLite shards need no service containers, so they may run
@@ -68,7 +69,8 @@ jobs:
     # GitHub-hosted. docs/learning/self-hosted-runner.md
     # merge_group only runs code already approved into the queue, so it is always trusted (no fork check); MQ_RUNNER unset keeps the old routing.
     runs-on: ${{ (vars.MQ_RUNNER == 'on' && github.event_name == 'merge_group') && fromJSON('["self-hosted","onemind-mq"]') || (vars.DO_RUNNER == 'on' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)) && fromJSON('["self-hosted","onemind-do"]') || (vars.LOCAL_RUNNER == 'on' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)) && fromJSON('["self-hosted","onemind-local"]') || 'ubuntu-24.04' }}
-    timeout-minutes: 60   # a safety net (raised from 40, founder 2026-11-23); a shard takes about 15 min (CI-03 target: under 20)
+    timeout-minutes: 30   # a safety net for a hang: a shard takes 10 to 16 min on 4 cores (CI-03 target: under 20).
+                          # It was raised to 60 (founder 2026-11-23) while the shards ran on one core by mistake.
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.plan.outputs.sqlite) }}
@@ -106,12 +108,26 @@ jobs:
           ONEMIND_TEST_DB_URL: ''
           ONEMIND_TEST_NATS_URL: ''
         run: make -C core test PYTEST_ARGS="-n auto --dist loadgroup --durations=20"
+      # tests/conftest.py writes shard.json (how many property tests this shard ran). A shard that ran
+      # any must have allocation manifests; one with none (possible with 20 PostgreSQL shards) has none.
+      - name: A shard that ran property tests kept their allocation manifests
+        if: always()
+        env:
+          EVIDENCE: property-evidence/${{ matrix.backend }}
+        run: |
+          n=$(python3 -I -c 'import json, sys; print(json.load(open(sys.argv[1]))["property_tests"])' "$EVIDENCE/shard.json")
+          echo "property tests in this shard: $n"
+          if [ "$n" -gt 0 ] && ! ls "$EVIDENCE"/allocations-*.jsonl >/dev/null 2>&1; then
+            echo "::error::$n property tests ran but left no allocation manifest in $EVIDENCE"; exit 1
+          fi
       - name: Retain property backend allocation manifests (never key files or databases)
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: property-backends-${{ github.run_id }}-${{ matrix.backend }}-${{ strategy.job-index }}
-          path: property-evidence/*/allocations-*.jsonl
+          path: |
+            property-evidence/*/allocations-*.jsonl
+            property-evidence/*/shard.json
           if-no-files-found: error
           retention-days: 14
 
@@ -120,7 +136,7 @@ jobs:
     needs: plan
     if: needs.plan.outputs.run_postgresql == 'true'
     runs-on: ${{ (vars.KVM_RUNNER == 'on' && (contains(fromJSON('["push","schedule","workflow_dispatch","merge_group"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository))) && fromJSON('["self-hosted","onemind-kvm"]') || 'ubuntu-24.04' }}
-    timeout-minutes: 60   # a safety net (raised from 40, founder 2026-11-23); a shard takes about 15 min (CI-03 target: under 20)
+    timeout-minutes: 60   # a safety net (raised from 40, founder 2026-11-23); a shard takes about 20 min on the droplets (20 shards, scripts/ci-core-matrix.py)
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.plan.outputs.postgresql) }}
@@ -174,12 +190,26 @@ jobs:
           ONEMIND_TEST_DB_URL: postgresql://postgres:test@127.0.0.1:5432/onemind
           ONEMIND_TEST_NATS_URL: nats://127.0.0.1:4222
         run: make -C core test PYTEST_ARGS="-n auto --dist loadgroup --durations=20"
+      # tests/conftest.py writes shard.json (how many property tests this shard ran). A shard that ran
+      # any must have allocation manifests; one with none (possible with 20 PostgreSQL shards) has none.
+      - name: A shard that ran property tests kept their allocation manifests
+        if: always()
+        env:
+          EVIDENCE: property-evidence/${{ matrix.backend }}
+        run: |
+          n=$(python3 -I -c 'import json, sys; print(json.load(open(sys.argv[1]))["property_tests"])' "$EVIDENCE/shard.json")
+          echo "property tests in this shard: $n"
+          if [ "$n" -gt 0 ] && ! ls "$EVIDENCE"/allocations-*.jsonl >/dev/null 2>&1; then
+            echo "::error::$n property tests ran but left no allocation manifest in $EVIDENCE"; exit 1
+          fi
       - name: Retain property backend allocation manifests (never key files or databases)
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: property-backends-${{ github.run_id }}-${{ matrix.backend }}-${{ strategy.job-index }}
-          path: property-evidence/*/allocations-*.jsonl
+          path: |
+            property-evidence/*/allocations-*.jsonl
+            property-evidence/*/shard.json
           if-no-files-found: error
           retention-days: 14
 

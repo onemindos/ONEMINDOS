@@ -88,6 +88,8 @@ expect() { # expect CODE ERROR_OR_- LABEL
 }
 rfc3339() { python3 -I -c 'import datetime,sys; print((datetime.datetime.now(datetime.timezone.utc)+datetime.timedelta(seconds=int(sys.argv[1]))).strftime("%Y-%m-%dT%H:%M:%SZ"))' "$1"; }
 key() { printf 'verify-%s-%s' "$1" "$(python3 -I -c 'import uuid; print(uuid.uuid4().hex[:12])')"; }
+# plan_body: the approve body for the action in the last response. An approval names the plan the owner read (G-03).
+plan_body() { jpy "json.dumps({'plan_sha256': d.get('plan_sha256')})"; }
 action_body() { printf '{"type":"%s","params":{"app_id":"%s"},"idempotency_key":"%s","expires_at":"%s"}' "$1" "$APP" "$2" "$3"; }
 
 echo "OneMind contract check (poc-v0) against $HUB"
@@ -223,14 +225,14 @@ else
   else
     if [ "$APP_STATUS" = installed ]; then   # start from a clean state
       K=$(key pre-remove); req POST /v1/actions owner "$(action_body app.remove "$K" "$(rfc3339 600)")"
-      ID=$(jpy "d.get('id')"); req POST "/v1/actions/$ID/approve" owner
+      ID=$(jpy "d.get('id')"); req POST "/v1/actions/$ID/approve" owner "$(plan_body)"
       echo "      ($APP was installed; removed first: $(jpy "d.get('state')"))"
     fi
 
     # expiry: approving after expires_at -> 409 expired
     K=$(key expiry); req POST /v1/actions owner "$(action_body app.install "$K" "$(rfc3339 2)")"
     if [ "$CODE" = 201 ]; then
-      ID=$(jpy "d['id']"); sleep 4; req POST "/v1/actions/$ID/approve" owner
+      ID=$(jpy "d['id']"); PB=$(plan_body); sleep 4; req POST "/v1/actions/$ID/approve" owner "$PB"
       expect 409 expired "§3 approving after expires_at -> 409 expired"
     else fail "§3 create short-lived action -- HTTP $CODE"; fi
 
@@ -263,7 +265,8 @@ else
         skip "agent cannot approve (no agent token)"
       fi
       if [ "$EXECUTE" = 1 ]; then
-        req POST "/v1/actions/$MAIN/approve" owner
+        req GET "/v1/actions/$MAIN" owner; PB=$(plan_body)
+        req POST "/v1/actions/$MAIN/approve" owner "$PB"
         if [ "$CODE" = 409 ] && [ "$(jpy "d.get('error')")" = stale_precondition ]; then
           pass "§10.3/§11.1 approve of an unscanned app -> 409 stale_precondition ($(jpy "d.get('message')"))"
           req POST "/v1/actions/$MAIN/deny" owner
@@ -278,7 +281,7 @@ else
           [ "$STATE" = succeeded ] && check "$(jpy "next(a for a in d if a['id'] == v[0])['installed'] is True or 'installed is false'" "$APP")" "§3 catalog shows $APP installed"
           if [ "$STATE" = succeeded ] && [ "$KEEP" = 0 ]; then
             K=$(key remove); req POST /v1/actions owner "$(action_body app.remove "$K" "$(rfc3339 600)")"
-            ID=$(jpy "d.get('id')"); req POST "/v1/actions/$ID/approve" owner
+            ID=$(jpy "d.get('id')"); req POST "/v1/actions/$ID/approve" owner "$(plan_body)"
             check "$(jpy "d.get('state') == 'succeeded' or d.get('state')")" "§3 app.remove approved -> succeeded"
           fi
         else

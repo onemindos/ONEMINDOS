@@ -227,6 +227,9 @@ func TestLANOnly(t *testing.T) {
 		"100.64.0.5:1",               // mesh CGNAT range
 		"[fd7a:115c:a1e0::5]:1",      // mesh IPv6 (inside fc00::/7, which Go calls private)
 		"[fd7a:115c:a1e0:ab12::1]:1", // anywhere in the mesh /48
+		"10.42.0.7:1",                // a k3s pod (S-01): inside 10/8, but an app, not the owner
+		"10.43.0.10:1",               // the k3s service network
+		"[::ffff:10.42.1.2]:1",       // a pod address written IPv4-mapped
 	}
 	for _, addr := range refused {
 		s, f := newServer(t, hashedOwner())
@@ -240,7 +243,7 @@ func TestLANOnly(t *testing.T) {
 		}
 	}
 	// Other private and link-local addresses on the LAN still get the page.
-	for _, addr := range []string{"[fd00::7]:1", "[fe80::1]:1", "10.0.0.7:1"} {
+	for _, addr := range []string{"[fd00::7]:1", "[fe80::1]:1", "10.0.0.7:1", "10.44.0.1:1"} {
 		s, _ := newServer(t, hashedOwner())
 		r := httptest.NewRequest("GET", "/", nil)
 		r.RemoteAddr = addr

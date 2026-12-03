@@ -29,7 +29,7 @@ metadata:
     support: "https://github.com/9001/copyparty/issues"
   upstream: {release: "v1.20.27", released_at: "2026-11-22T22:53:22Z", archived: false}
   # unblocked 2026-11-23 (#147): v1.20.27 scans clean of fixable CRITICALs on amd64 and arm64 (README.md)
-  tier: community   # set by CI (sdk/tools/app-gate --tier write), not by hand
+  tier: blocked   # set by CI (sdk/tools/app-gate --tier write), not by hand
 spec:
   archs: [amd64, arm64]
   requires: {gpu: false, minMemoryMb: 512}

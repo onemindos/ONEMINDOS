@@ -22,7 +22,7 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from conftest import ADULT, AGENT, GUEST, OWNER
+from conftest import ADULT, AGENT, GUEST, OWNER, OWNER_BOUND, owner_approve
 from onemind_core.app import create_app
 from onemind_core.sshaccess import HostSshClient, SshHostError, SshSettings, key_id, parse_public_key
 
@@ -91,9 +91,9 @@ def web(settings, clock, executor):
         yield c
 
 
-def approve(c, r, who=OWNER, **body):
+def approve(c, r, who=OWNER_BOUND, **body):
     assert r.status_code == 202, r.text
-    return c.post(f"/v1/actions/{r.json()['id']}/approve", headers=who, json=body or None)
+    return owner_approve(c, r.json()["id"], headers=who, **body)
 
 
 # ---- reading --------------------------------------------------------------------------------------

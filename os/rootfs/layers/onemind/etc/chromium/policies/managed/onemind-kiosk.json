@@ -7,5 +7,19 @@
   "BrowserGuestModeEnabled": false,
   "PrintingEnabled": false,
   "PasswordManagerEnabled": false,
-  "BrowserSignin": 0
+  "BrowserSignin": 0,
+  "MetricsReportingEnabled": false,
+  "UrlKeyedAnonymizedDataCollectionEnabled": false,
+  "SafeBrowsingProtectionLevel": 0,
+  "ComponentUpdatesEnabled": false,
+  "TranslateEnabled": false,
+  "SpellcheckEnabled": false,
+  "SearchSuggestEnabled": false,
+  "AlternateErrorPagesEnabled": false,
+  "NetworkPredictionOptions": 2,
+  "BackgroundModeEnabled": false,
+  "DefaultBrowserSettingEnabled": false,
+  "PromotionalTabsEnabled": false,
+  "SyncDisabled": true,
+  "DnsOverHttpsMode": "off"
 }

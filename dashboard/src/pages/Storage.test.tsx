@@ -33,7 +33,7 @@ it('reaches real storage and SMART data without computing fictional free capacit
   expect(screen.getByText('temperature above warning limit')).toBeInTheDocument();
   expect(screen.queryByText(/45 bytes free/)).not.toBeInTheDocument();
   // The page reads storage; the Offline maps card beside it reads the map packs and sites (OfflineMaps.test.tsx).
-  expect(fetch.mock.calls.every(([url]) => /^\/v1\/(storage|map\/packs|sites)/.test(new URL(String(url)).pathname))).toBe(true);
+  expect(fetch.mock.calls.every(([url]) => /^\/v1\/(storage|map\/packs|sites|me\/spaces)/.test(new URL(String(url)).pathname))).toBe(true);
   await openScreen(userEvent.setup(), 'Activity');
   expect(screen.queryByRole('article', { name: 'Storage and disk health' })).not.toBeInTheDocument();
 });

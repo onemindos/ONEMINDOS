@@ -39,10 +39,10 @@ function item(r: Record<string, unknown>): Item {
 const RESULT: Record<string, { tone: 'ok' | 'bad' | 'warn'; word: string }> = { pass: { tone: 'ok', word: 'Passed' }, fail: { tone: 'bad', word: 'Failed' }, error: { tone: 'warn', word: 'Could not finish' } };
 
 /** Choosing what goes into backups is owner-only at the gateway (POST /v1/backups/content), so only an owner sees the buttons. */
-export function ContentSection({ sdk, token, owner }: { sdk: OneMind; token: string; owner: boolean }) {
+export function ContentSection({ sdk, owner }: { sdk: OneMind; owner: boolean }) {
   const load = async () => rows(await read(sdk, '/v1/backups/content')).map(item);
   const items = usePoll(load, 60_000);
-  const { file, busy, error } = useFiling(sdk, token);
+  const { file, busy, error } = useFiling(sdk);
   const [ask, setAsk] = useState<Item>();
   const [grew, setGrew] = useState('');
   const [filed, setFiled] = useState<{ id: string; what: string }>();
@@ -88,9 +88,9 @@ export function ContentSection({ sdk, token, owner }: { sdk: OneMind; token: str
   </>;
 }
 
-export function VerificationsSection({ sdk, token }: { sdk: OneMind; token: string }) {
+export function VerificationsSection({ sdk }: { sdk: OneMind }) {
   const list = usePoll(async () => rows(await read(sdk, '/v1/backups/verifications')), 60_000);
-  const { file, busy, error } = useFiling(sdk, token);
+  const { file, busy, error } = useFiling(sdk);
   const [mode, setMode] = useState<'scratch_restore' | 'check'>('scratch_restore');
   const [filed, setFiled] = useState<string>();
   const send = async () => { const r = await file('/v1/backups/verify', 'backup.verify', { mode, latest: true }); if (r) setFiled(r.id); };

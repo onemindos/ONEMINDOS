@@ -8,6 +8,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { expect, test } from '@playwright/test';
 import { APPROVE_TIMEOUT_MS, hubEnv, type HubEnv } from '../lib/env';
+import { skipUnlessExpected } from '../lib/expected';
 import { Hub } from '../lib/hub';
 import { recordAction } from '../lib/runlog';
 import { approveOnScreen, signIn } from '../lib/session';
@@ -16,8 +17,8 @@ test.describe.configure({ mode: 'serial' });
 
 const env = hubEnv();
 const E = env as HubEnv;
-test.skip('missing' in env, 'missing' in env ? env.missing : '');
-test.skip(!('missing' in env) && !E.agentToken, 'E2E_AGENT_TOKEN_FILE is not set: no agent principal on this hub');
+skipUnlessExpected('missing' in env, 'missing' in env ? env.missing : '');
+skipUnlessExpected(!('missing' in env) && !E.agentToken, 'E2E_AGENT_TOKEN_FILE is not set: no agent principal on this hub');
 
 async function connect(token: string): Promise<Client> {
   const client = new Client({ name: 'onemind-e2e-agent', version: '0.1.0' });

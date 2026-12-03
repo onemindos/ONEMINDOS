@@ -1,0 +1,29 @@
+# SPDX-License-Identifier: Apache-2.0
+# AppArmor profile for the firewall read helper behind /run/onemind/firewall-read.sock (onemind-firewall-read@.service,
+# P-09, Lane I I28). Enforce mode. Attached by name only (AppArmorProfile=onemind-firewall-read).
+# It runs `nft -j list ruleset` with the fixed arguments in the unit and prints into the connection: CAP_NET_ADMIN
+# because the kernel wants it even to read nf_tables, the netlink socket nft talks on, nft's own files, nothing else.
+# It writes no file and runs no other program.
+abi <abi/4.0>,
+include <tunables/global>
+
+profile onemind-firewall-read {
+  include <abstractions/base>
+  include <abstractions/nameservice>
+
+  capability net_admin,
+  network netlink raw,
+  # The connection (stdout) and the journal (stderr) are inherited stream sockets.
+  network unix stream,
+  unix (send, receive, getattr, getopt, shutdown) type=stream,
+
+  /usr/sbin/nft mr,
+  # libnftables, and libxtables' match modules for the rules k3s writes through iptables-nft.
+  /usr/lib/** mr,
+  /etc/iproute2/{,**} r,
+  /usr/share/iproute2/{,**} r,
+  /etc/xtables/{,**} r,
+  /etc/ethertypes r,
+  owner @{PROC}/@{pid}/** r,
+  signal (receive) peer=unconfined,
+}

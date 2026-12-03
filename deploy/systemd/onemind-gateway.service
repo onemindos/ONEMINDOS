@@ -18,8 +18,9 @@ EnvironmentFile=/etc/onemind/gateway.env
 # keeps the idle gateway under its 100 MiB budget (test/perf/budget.json, issue #849). Same in the image unit.
 Environment=HOME=/var/lib/onemind PYTHONUNBUFFERED=1 MALLOC_ARENA_MAX=2
 WorkingDirectory=/var/lib/onemind
-# Fail before serving Approvals if the scoped cluster credential is missing or cannot deploy apps.
-ExecStartPre=/opt/onemind/bin/kubectl --request-timeout=5s auth can-i create namespaces --quiet
+# No cluster check here: Stop, sign-in and the dashboard must start even when k3s is down. The
+# Kubernetes executor checks the scoped credential (kubectl auth can-i) before each approved action
+# until it passes, and fails only that action (core/onemind_core/executors.py, gate review #1458).
 ExecStart=/opt/onemind/venv/bin/python -m onemind_core
 Restart=always
 RestartSec=3s

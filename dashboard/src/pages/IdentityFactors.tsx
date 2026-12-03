@@ -8,13 +8,15 @@ import { registerPasskey } from '../lib/registerPasskey';
 import { webauthnSupported } from '../lib/webauthn';
 import { TextField, useBusy } from './parts';
 
-export function IdentityFactors({ api, totp, email, emailVerified, offerEmail, offerPasskey, reload }: {
+export function IdentityFactors({ api, totp, email, emailVerified, offerEmail, offerPasskey, askPassword, reload }: {
   api: WiringApi;
   totp?: boolean;
   email?: string | null;
   emailVerified?: boolean;
   offerEmail?: boolean;
   offerPasskey?: boolean;
+  /** Ask the current password before setting up an authenticator (#1281); not during first setup. */
+  askPassword?: boolean;
   reload?: () => Promise<unknown>;
 }) {
   const [busy, run] = useBusy();
@@ -30,6 +32,7 @@ export function IdentityFactors({ api, totp, email, emailVerified, offerEmail, o
   const [emailCode, setEmailCode] = useState('');
   const [turningOff, setTurningOff] = useState(false);
   const [password, setPassword] = useState('');
+  const [setupPassword, setSetupPassword] = useState('');
   const attempt = (fn: () => Promise<unknown>) => void run(async () => {
     setError(undefined);
     setNotice(undefined);
@@ -129,10 +132,14 @@ export function IdentityFactors({ api, totp, email, emailVerified, offerEmail, o
               </div>
             </form> : <Button variant="ghost" onClick={() => setTurningOff(true)}>{t('factors.authenticator.turnOff')}</Button>)}
           </>
-        ) : <Button disabled={busy} onClick={() => attempt(async () => {
-          const answer = await api.setupTotp?.();
-          if (answer) setPending(answer.one_time);
-        })}>{t('factors.authenticator.add')}</Button>}
+        ) : <>
+          {askPassword && <TextField id="setup-auth-password" label={t('signin.password')} type="password" autoComplete="current-password" value={setupPassword} onChange={setSetupPassword} />}
+          <Button disabled={busy || (askPassword && !setupPassword)} onClick={() => attempt(async () => {
+            const answer = await api.setupTotp?.(askPassword ? { password: setupPassword } : {});
+            setSetupPassword('');
+            if (answer) setPending(answer.one_time);
+          })}>{t('factors.authenticator.add')}</Button>
+        </>}
       </section>}
       {offerPasskey && <section>
         <h3>{t('account.passkeys')}</h3>

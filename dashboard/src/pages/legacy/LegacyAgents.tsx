@@ -40,7 +40,7 @@ function OwnerAgents({ token }: { token: string }) {
   const client = useGateway(token);
   const discovery = usePoll(() => viaSdk(() => client.call<Schemas['AgentDiscoveryView']>({ method: 'GET', path: '/v1/agents/discovered' })));
   const stops = usePoll(() => viaSdk(() => client.call<Stop[]>({ method: 'GET', path: '/v1/stop' })));
-  const approvals = usePoll(() => viaSdk(() => client.actions.list()));
+  const approvals = usePoll(() => viaSdk(() => client.actions.listAll({ state: 'awaiting_approval' })));
   const run = useRun();
   const [busy, doBusy] = useBusy();
   const [scope, setScope] = useState<Agent>();

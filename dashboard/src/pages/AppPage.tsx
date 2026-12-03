@@ -5,7 +5,6 @@
 // Read-only on purpose: every change (restart, update, remove, sharing) stays an approval request,
 // made from Installed > manage (#139/#490 own the Open button and its sign-in) or from Approvals.
 // Box-wide live usage is #441; this page shows the one app's own numbers from /v1/apps/{id}/metrics.
-import { useMemo } from 'react';
 import { Link, useParams } from 'react-router';
 import { OneMind } from '@onemind/sdk';
 import { Button, Card, PageHeader, StatusPill, Tabs, safeHttpUrl, type TabDef, type Tone } from '@onemind/ui';
@@ -21,6 +20,7 @@ import { useShell } from '../shell/Shell';
 import { Load } from './parts';
 import { AppMachineFit } from './AppMachineFit';
 import { AppRisk } from './AppRisk';
+import { useGateway } from '../lib/gateway';
 
 const TONE: Record<AppDot, Tone> = { ok: 'ok', warn: 'warn', bad: 'bad', neutral: 'neutral', unknown: 'neutral' };
 const day = (iso: string | null | undefined) => (iso && !Number.isNaN(Date.parse(iso)) ? iso.slice(0, 10) : 'Not reported');
@@ -38,7 +38,7 @@ export function AppPage() {
 
 function LivePage({ app }: { app: CatalogApp }) {
   const { token } = useSignedIn();
-  const sdk = useMemo(() => new OneMind({ baseUrl: window.location.origin, token, retries: 1 }), [token]);
+  const sdk = useGateway(token);
   return <Page app={app} sdk={sdk} />;
 }
 

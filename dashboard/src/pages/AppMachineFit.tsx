@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
-import { useMemo } from 'react';
-import { OneMind, type components } from '@onemind/sdk';
+import { type components } from '@onemind/sdk';
 import { Card, StatusPill, type Tone } from '@onemind/ui';
 import { useHub } from '../data/hub';
 import { usePoll } from '../lib/hooks';
 import { useSignedIn } from '../session';
+import { useGateway } from '../lib/gateway';
 
 type Report = components['schemas']['MachineFitReport'];
 type Machine = components['schemas']['MachineFit'];
@@ -39,7 +39,7 @@ export function MachineFitDetails({ report, hubID, nameFor }: {
 export function AppMachineFit({ appId }: { appId: string }) {
   const { token, mock } = useSignedIn();
   const hub = useHub();
-  const sdk = useMemo(() => new OneMind({ baseUrl: window.location.origin, token, retries: 1 }), [token]);
+  const sdk = useGateway(token);
   const response = usePoll(() => mock ? Promise.resolve(undefined) : sdk.call<components['schemas']['AppPlacement']>({
     method: 'GET', path: `/v1/apps/${encodeURIComponent(appId)}/placement`,
   }), 0);

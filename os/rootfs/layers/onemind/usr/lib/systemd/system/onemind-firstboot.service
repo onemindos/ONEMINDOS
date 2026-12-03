@@ -19,6 +19,10 @@ UMask=0077
 ExecStartPre=-/usr/bin/plymouth quit
 ExecStart=/usr/lib/onemind/onemind-firstboot apply
 StandardOutput=journal
+# The serial opt-in for first-boot secrets (onemind_firstboot.serials_opted_in, rv7 OS-03). The sandbox drop-in
+# (PrivateTmp=, ProtectHome=) gives this unit a mount namespace, and in one systemd hides /run/credentials/@system;
+# this copies the system credential into $CREDENTIALS_DIRECTORY. A machine booted without it gets nothing (no error).
+ImportCredential=onemind.secrets-serial
 # Existing hubs verify every file once before switching to the Snapper subvolume.
 TimeoutStartSec=30min
 

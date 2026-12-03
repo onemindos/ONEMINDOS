@@ -3,10 +3,10 @@
 // Flatpak id; a person or an agent chose it. Under the approval queue this shows what Flathub says that id is (name,
 // summary), read from the hub, and who the id belongs to. The id is reverse DNS, so org.gimp.GIMP is gimp.org: that
 // is the app's own claim, not a check by OneMind, and the card says so.
-import { useMemo } from 'react';
-import { OneMind, OneMindError } from '@onemind/sdk';
+import { OneMindError } from '@onemind/sdk';
 import { usePoll } from '../lib/hooks';
 import { useSignedIn } from '../session';
+import { useGateway } from '../lib/gateway';
 
 /** The domain an application id claims: every part but the last, reversed (md.obsidian.Obsidian -> obsidian.md). */
 export function publisherOf(appId: string): string {
@@ -18,7 +18,7 @@ type Found = { name: string; summary: string };
 /** Render with key={appIds.join(',')} so a new request is looked up again. Not for demo mode (there is no Flathub). */
 export function DesktopAppRequests({ appIds }: { appIds: string[] }) {
   const { token } = useSignedIn();
-  const client = useMemo(() => new OneMind({ baseUrl: window.location.origin, token, retries: 1 }), [token]);
+  const client = useGateway(token);
   const details = usePoll(async () => {
     const out: Record<string, Found | undefined> = {};
     for (const id of appIds) {

@@ -32,8 +32,11 @@ class Clock(unittest.TestCase):
         cf = rd("os/rootfs/Containerfile")
         self.assertRegex(cf, r'systemctl enable chrony.service unbound.service[^;]+;')
         self.assertRegex(cf, r'else systemctl enable systemd-timesyncd.service[^;]+;')
+        # the Debian leg appends its binds from a file (so the data check's generated order sees them, rv7 OS-01)
+        self.assertRegex(cf, r"cp -a /tmp/onemind/debian-services/\. /; [^\n]*\n[^\n]*\n\s*cat /usr/lib/onemind/fstab\.debian-services >> /etc/fstab;")
+        binds = rd("os/rootfs/layers/debian-services/usr/lib/onemind/fstab.debian-services")
         for name in ("chrony", "unbound"):
-            self.assertIn(f"/data/state/var-lib-{name} /var/lib/{name} none bind", cf)
+            self.assertIn(f"/data/state/var-lib-{name} /var/lib/{name} none bind", binds)
             unit = rd(f"os/rootfs/layers/debian-services/usr/lib/systemd/system/{name}.service")
             self.assertIn(f"RequiresMountsFor=/var/lib/{name}", unit)
             self.assertIn("ProtectSystem=strict", unit)

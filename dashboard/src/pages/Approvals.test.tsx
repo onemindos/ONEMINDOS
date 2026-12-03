@@ -566,10 +566,10 @@ describe('approveWithStepUp', () => {
     expect(approve).not.toHaveBeenCalled();
   });
 
-  it('falls back to a plain approve on a gateway without approve-options', async () => {
+  it('falls back to a plain approve, bound to the plan, on a gateway without approve-options', async () => {
     const approve = vi.fn(async () => ({ id: 'x' }));
     await approveWithStepUp({ approve } as never, act);
-    expect(approve).toHaveBeenCalledWith('x', undefined);
+    expect(approve).toHaveBeenCalledWith('x', { plan_sha256: SHA });
   });
 });
 
@@ -606,7 +606,8 @@ describe('toActionPlan', () => {
     expect(accept).toBeDisabled();
     await user.type(within(dialog).getByLabelText('App id'), 'esphome');
     await user.click(accept);
-    await waitFor(() => expect(calls[calls.length - 1]).toEqual({ accept_licence: 'esphome' }), T);
-    expect(calls[0]).toBeUndefined();
+    await waitFor(() => expect(calls[calls.length - 1]).toEqual({ accept_licence: 'esphome', plan_sha256: SHA }), T);
+    // Approvals are bound to the plan the owner read (#1615), so even the first, refused try names it.
+    expect(calls[0]).toEqual({ plan_sha256: SHA });
   });
 });
