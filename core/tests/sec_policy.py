@@ -279,6 +279,9 @@ POLICY |= {
                                       lambda world: w.Req("/v1/legacy/turns", json={"prompt": "What needs me?"},
                                                            headers={"Idempotency-Key": "legacy-policy"}),
                                       "Legacy chat is person-only and these fixtures have no configured model", ID),
+    ("POST", "/v1/legacy/speak"): Row(cells(403, **GONE, owner=503, adult=503, child=404, **PENDING_DENY),
+                                      lambda world: w.Req("/v1/legacy/speak", json={"text": "Hello"}),
+                                      "P4 reading aloud is person-only and these fixtures have no voice engine", ID),
     # 25f legacy: owner-session routes as 25d; the household's claim views for owners and adults (static tokens too);
     # the invite accept with no principal; the legacy principal alone on /v1/legacy/... (no column for it: all refused).
     ("GET", "/v1/auth/legacy/contacts"): Row(cells(403, **GONE, **PENDING_DENY), w.p_static("/v1/auth/legacy/contacts"),
