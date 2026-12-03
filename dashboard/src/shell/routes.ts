@@ -16,6 +16,11 @@ export const href = {
   builtIn: '/built-in',
   sources: '/sources',
   compose: '/compose',
+  /** Market 2.0 task 7: plan a Compose file or Helm chart (what runs, ports, storage, risks), then request the install. */
+  bring: '/bring',
+  /** Market 3.0 task 13: kits, sets of apps each installed by its own approved request. */
+  kits: '/kits',
+  kit: (id: string) => `/kits/${encodeURIComponent(id)}`,
   /** PLG-GIT-01: the Market's Custom tab (apps linked from a Git repository). */
   custom: '/custom',
   manage: (id: string) => `/installed/${encodeURIComponent(id)}`,

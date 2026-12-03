@@ -127,6 +127,7 @@ HUMAN_ONLY: dict[str, str] = {
     "PUT /v1/find/device": CREDENTIAL,
     "POST /v1/find/devices/{device_id}/ring": OVERSIGHT,
     "GET /v1/builtin-apps": DOOR,
+    "GET /v1/app-registry": DOOR,  # the surface registry for every app (Market 2.0); agents read list_apps and get_app
     "GET /v1/mail/accounts": PERSON,
     "GET /v1/mail/requests/{action_id}": OVERSIGHT,
     "POST /v1/mail/requests": PERSON,
@@ -474,8 +475,13 @@ HUMAN_ONLY: dict[str, str] = {
     "GET /v1/custom-apps": OVERSIGHT,  # repository URLs and deploy history are the owner's; an agent requests app.install
     "GET /v1/custom-apps/{app_id}": OVERSIGHT,
     "GET /v1/apps/{app_id}/risk": OVERSIGHT,  # the approver's risk card (Market 3.0 task 4); an agent only asks, never approves
+    "GET /v1/kits": OVERSIGHT,  # Market 3.0 task 13: kits list member apps with their risk level; each install is its own approved request
+    "GET /v1/kits/{kit_id}": OVERSIGHT,
     "POST /v1/custom-apps/plan": OVERSIGHT,  # fetches a repository: an owner act, an agent only requests the install
     "POST /v1/custom-apps/{app_id}/rollback": OVERSIGHT,
+    "POST /v1/deploy/compose/plan": OVERSIGHT,  # Market 2.0: pins images and records a revision; an owner act
+    "POST /v1/deploy/helm/plan": OVERSIGHT,  # renders a chart in a Job and records a revision; an owner act
+    "POST /v1/market/updates/propose": OVERSIGHT,  # files app.update requests now; the box does it on a timer anyway
     "POST /v1/studio/plan": OVERSIGHT,  # preparing and scanning an install candidate is an owner action
     "POST /v1/domains": WRITE,
     "DELETE /v1/domains/hosts/{hostname}": WRITE,

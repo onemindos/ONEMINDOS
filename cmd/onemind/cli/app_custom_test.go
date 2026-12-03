@@ -4,9 +4,11 @@ package cli
 
 import (
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"sync"
 	"testing"
@@ -26,7 +28,7 @@ type customGW struct {
 func newCustomGW(t *testing.T) *customGW {
 	g := &customGW{fakeGW: newFakeGW(t), verdict: "ready", whoCanDo: ownerTok}
 	g.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !strings.HasPrefix(r.URL.Path, "/v1/custom-apps") {
+		if !strings.HasPrefix(r.URL.Path, "/v1/custom-apps") && !strings.HasPrefix(r.URL.Path, "/v1/deploy/") {
 			g.fakeGW.serve(w, r)
 			return
 		}
@@ -51,6 +53,11 @@ func newCustomGW(t *testing.T) *customGW {
 				plan["action_type"], plan["problems"] = nil, []string{"F-01 Deployment/x: spec.hostNetwork is not allowed"}
 			}
 			jsonOut(w, 200, plan)
+		case strings.HasPrefix(r.URL.Path, "/v1/deploy/"):
+			source := strings.Split(r.URL.Path, "/")[3]
+			jsonOut(w, 200, map[string]any{"app_id": body["app_id"], "version": "0.1.0", "revision": 1, "commit": strings.Repeat("c", 40),
+				"source": source, "ref": "web@1.2.3", "verdict": g.verdict, "action_type": "app.install", "problems": []string{"I-01 services.web.image: not pinned"},
+				"warnings": []string{"services.web.image: ghcr.io/x/web:1 pinned to sha256:abc on this box"}, "scan": map[string]any{"result": "pass"}})
 		case strings.HasSuffix(r.URL.Path, "/rollback"):
 			jsonOut(w, 200, map[string]any{"app_id": "kuma", "from_revision": 3, "to_revision": 2, "commit": strings.Repeat("b", 40), "action_type": "app.update"})
 		default:
@@ -150,5 +157,60 @@ func TestAppRollbackFilesAnUpdateAndHistoryListsRevisions(t *testing.T) {
 	h := run(t, "", false, "app", "history", "kuma")
 	if h.code != 0 || !strings.Contains(h.out, "running") || !strings.Contains(h.out, "1.1.0") || !strings.Contains(h.out, strings.Repeat("b", 12)) {
 		t.Fatalf("history %+v", h)
+	}
+}
+
+func TestAppDeployFromComposeAndHelmUsesTheSamePlanAndRequest(t *testing.T) {
+	g := newCustomGW(t)
+	g.env(t, ownerTok)
+	compose := t.TempDir() + "/compose.yaml"
+	if err := os.WriteFile(compose, []byte("services:\n  web:\n    image: ghcr.io/x/web:1\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	r := run(t, "", false, "app", "deploy", "--compose", compose, "--app-id", "ntfy", "--name", "Web", "--no-approve")
+	if r.code != ExitPending && r.code != 0 || !strings.Contains(r.out, "from Compose") || !strings.Contains(r.out, "pinned to sha256:abc") {
+		t.Fatalf("compose %+v", r)
+	}
+	if g.calls[0] != "POST /v1/deploy/compose/plan" || g.bodies[0]["app_id"] != "ntfy" || g.bodies[0]["name"] != "Web" ||
+		!strings.Contains(fmt.Sprint(g.bodies[0]["compose"]), "ghcr.io/x/web:1") {
+		t.Fatalf("compose plan %v %v", g.calls, g.bodies)
+	}
+	r = run(t, "", false, "app", "deploy", "--helm-chart", "web", "--helm-version", "1.2.3", "--helm-repo", "https://charts.example.org", "--app-id", "ntfy", "--no-approve")
+	if !strings.Contains(r.out, "from Helm chart web@1.2.3") {
+		t.Fatalf("helm %+v", r)
+	}
+	if g.calls[1] != "POST /v1/deploy/helm/plan" || g.bodies[1]["chart"] != "web" || g.bodies[1]["version"] != "1.2.3" || g.bodies[1]["repo"] != "https://charts.example.org" {
+		t.Fatalf("helm plan %v %v", g.calls, g.bodies)
+	}
+	for _, a := range g.actions {
+		if a["state"] != "awaiting_approval" || a["type"] != "app.install" {
+			t.Fatalf("not one waiting install request: %v", a)
+		}
+	}
+	if len(g.actions) != 2 {
+		t.Fatalf("want one request per plan, got %v", g.actions)
+	}
+	g.verdict = "blocked"
+	if r := run(t, "", false, "app", "deploy", "--compose", compose, "--app-id", "ntfy", "--no-approve"); r.code != ExitVerifyFailed || !strings.Contains(r.errOut, "I-01") || len(g.actions) != 2 {
+		t.Fatalf("blocked compose %+v", r)
+	}
+}
+
+func TestAppDeploySourceFlagsAreExclusive(t *testing.T) {
+	g := newCustomGW(t)
+	g.env(t, ownerTok)
+	for _, args := range [][]string{
+		{"--git", "https://git.example.org/r", "--ref", "main", "--compose", "x.yaml"},
+		{"--compose", "x.yaml"},
+		{"--helm-chart", "web", "--app-id", "web"},
+		{"--compose", "/does/not/exist.yaml", "--app-id", "web"},
+		{},
+	} {
+		if r := run(t, "", false, append([]string{"app", "deploy", "--no-approve"}, args...)...); r.code != ExitUsage {
+			t.Fatalf("%v accepted: %+v", args, r)
+		}
+	}
+	if len(g.calls) != 0 {
+		t.Fatalf("something was sent: %v", g.calls)
 	}
 }

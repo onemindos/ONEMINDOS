@@ -102,7 +102,7 @@ func appsCommands(a *App) []*cobra.Command {
 	update := requestCommand(a, onemind.ActionAppUpdate, "update APP_ID", "Request the update the catalog offers, then approve it (owners); health-gated")
 	apps.AddCommand(list, info, install, remove, update, appBackupCommand(a), appAccessCommand(a))
 	apps.AddCommand(systemAppsCommands(a)...)
-	apps.AddCommand(builtinRegistryCommand(a), builtinRecordsCommand(a, ""))
+	apps.AddCommand(builtinRegistryCommand(a), builtinRecordsCommand(a, ""), appsKitsCommand(a))
 	return []*cobra.Command{apps}
 }
 
