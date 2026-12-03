@@ -6,9 +6,10 @@
 // under it; a backup choice draws a dashed line out.
 // Everything is drawn from props first, then animated, so finishing or skipping a beat shows the same
 // picture (HANDBACK O3). Only transform, opacity and stroke-dashoffset move; at most 9 at once.
-import { useEffect, useId, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { animate, useReducedMotion } from '../../motion';
 import { formatLocation, type PlaceLocation } from './location';
+import { reachSentence, type BasemapPin, type ReachStatus, type SetupBasemap } from './live';
 
 export interface SetupMapProps {
   boxName: string;
@@ -30,6 +31,12 @@ export interface SetupMapProps {
   backup?: boolean;
   /** Show the Replay control. */
   ready?: boolean;
+  /** A phone has paired (the box saw its one-time code used): its pin joins the map. */
+  phone?: boolean;
+  /** Reach from anywhere as the box reports it, once the owner has seen that step. */
+  reach?: ReachStatus;
+  /** The host's real map (MapLibre over the box's PMTiles). Without it, or without tiles, the drawn map shows. */
+  basemap?: SetupBasemap;
 }
 
 const SOURCE: Record<PlaceLocation['source'], string> = {
@@ -41,7 +48,9 @@ const SOURCE: Record<PlaceLocation['source'], string> = {
 const EASE_DRAW = 'cubic-bezier(.45,0,.2,1)';
 const EASE_ENTER = 'cubic-bezier(.2,0,0,1)';
 
-export function SetupMap({ boxName, timeZone, placeName = '', address = '', location, drawn = true, play = 0, space, approvals = false, waiting = 0, backup = false, ready = false }: SetupMapProps) {
+export function SetupMap({ boxName, timeZone, placeName = '', address = '', location, drawn = true, play = 0, space, approvals = false, waiting = 0, backup = false, ready = false, phone = false, reach, basemap }: SetupMapProps) {
+  const [base, setBase] = useState<'real' | 'stand-in'>();
+  const onStatus = useCallback((s: 'real' | 'stand-in') => setBase(s), []);
   const [replays, setReplays] = useState(0);
   const reduced = useReducedMotion();
   const map = useRef<SVGSVGElement>(null);
@@ -103,7 +112,21 @@ export function SetupMap({ boxName, timeZone, placeName = '', address = '', loca
     return () => run?.cancel();
   }, [hasSpace, reduced]);
 
+  // A paired phone arrives as one settle (motion.settle), only when it really pairs while this map is open.
+  useEffect(() => {
+    const pin = phone && map.current?.querySelector('[data-map-phone]');
+    if (!pin) return;
+    const run = animate(pin, [{ opacity: 0, transform: 'translateY(-10px)' }, { opacity: 1, transform: 'none' }], { duration: 240, easing: EASE_ENTER, fill: 'backwards' }, reduced);
+    return () => run?.cancel();
+  }, [phone, reduced]);
+
   const tiles = Math.min(waiting, 6);
+  const pins: BasemapPin[] = location ? [
+    ...(drawn ? [{ id: 'box', kind: 'box' as const, label: boxName || 'This box' }] : []),
+    ...(space ? [{ id: 'space', kind: 'space' as const, label: space }] : []),
+    ...(phone ? [{ id: 'phone', kind: 'phone' as const, label: 'Your phone' }] : []),
+  ] : [];
+  const reachFact = reachSentence(reach);
   const facts = [
     drawn && `${boxName || 'Your box'}, this box`,
     location && `${placeName.trim() || 'Your place'} at ${formatLocation(location)}`,
@@ -111,10 +134,13 @@ export function SetupMap({ boxName, timeZone, placeName = '', address = '', loca
     approvals && 'A ring around the box: AI can ask, only you approve',
     waiting > 0 && `${waiting} install ${waiting === 1 ? 'request' : 'requests'} waiting for you`,
     backup && 'Backups: a destination chosen, not set up yet',
+    phone && 'Your phone paired with this box',
+    reachFact,
   ].filter((x): x is string => !!x);
 
   return (
-    <figure className="oms-setup-map" data-drawn={drawn || undefined}>
+    <figure className="oms-setup-map" data-drawn={drawn || undefined} data-basemap={base}>
+      {(() => { const drawing = (
       <svg ref={map} aria-hidden="true" viewBox="0 0 320 160" fill="none">
         <defs>
           <clipPath id={clipId}><rect width="320" height="160" rx="16" /></clipPath>
@@ -131,6 +157,7 @@ export function SetupMap({ boxName, timeZone, placeName = '', address = '', loca
               </g>
               {space && <rect data-map-space="" className="oms-setup-map-space" x="116" y="50" width="92" height="66" rx="10" />}
               {backup && <g className="oms-setup-map-backup"><path d="M168 85H262" /><rect x="262" y="77" width="16" height="16" rx="3" /></g>}
+              {phone && <circle data-map-phone="" className="oms-setup-map-phone" cx="196" cy="68" r="4.5" />}
               {approvals && <circle className="oms-setup-map-gate" cx="162" cy="85" r="32" />}
               <circle data-map-ring="" className="oms-setup-map-ring" cx="162" cy="85" r="20" />
               <circle data-map-pin="" className="oms-setup-map-pin" cx="162" cy="85" r="6" />
@@ -143,8 +170,9 @@ export function SetupMap({ boxName, timeZone, placeName = '', address = '', loca
           )}
         </g>
       </svg>
+      ); return basemap ? <div className="oms-setup-map-base">{basemap({ location, pins, reduced, fallback: drawing, onStatus })}</div> : drawing; })()}
       <figcaption>
-        <span>Asset map preview, planned</span>
+        <span>{base === 'real' ? 'Your map, from the offline tiles on this box' : base === 'stand-in' ? 'Drawn stand-in: this box has no map tiles installed yet' : 'Asset map preview, planned'}</span>
         <strong>{placeName.trim() || boxName || 'Your map starts empty'}</strong>
         {address.trim() && <span>{address.trim()}</span>}
         {location ? <span>{formatLocation(location)} · {SOURCE[location.source]}</span> : <span>{timeZone.replaceAll('_', ' ')}</span>}

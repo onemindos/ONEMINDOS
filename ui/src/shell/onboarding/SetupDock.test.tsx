@@ -70,7 +70,7 @@ it('does the finish work first with Saving showing, then plays the hand-off, the
     .mockImplementationOnce(() => new Promise<void>((r) => { order.push('finish'); release = r; }));
   const leave = vi.fn(() => order.push('leave'));
   const { container } = render(<Onboarding apps={[]} initialStep="done" initial={{ ...emptyDraft('UTC'), boxName: 'home-hub' }} onSaveSettings={vi.fn()} finishLabel="Open my map" onFinish={finish} onLeave={leave} />);
-  const exitCalls = () => animateCalls.filter((c) => c.el.classList.contains('oms-onb-main') || c.el.classList.contains('oms-setup-map'));
+  const exitCalls = () => animateCalls.filter((c) => ['oms-onb-main', 'oms-onb-bar', 'oms-onb-side'].some((k) => c.el.classList.contains(k)));
   await user.click(screen.getByRole('button', { name: /Open my map/ }));
   expect(await screen.findByRole('alert')).toHaveTextContent('Hub unavailable');
   expect(exitCalls()).toHaveLength(0);
@@ -82,8 +82,10 @@ it('does the finish work first with Saving showing, then plays the hand-off, the
   await act(async () => { release(); });
   await waitFor(() => expect(leave).toHaveBeenCalledTimes(1));
   expect(order).toEqual(['finish', 'leave']);
-  // Only the steps column fades, so the map's grow stays visible; the wizard is inert and the end state is pinned.
-  expect(exitCalls().map((c) => c.el.className)).toEqual(['oms-onb-main', 'oms-setup-map']);
+  // The steps and the top bar fade while the desktop built beside them zooms to fill the screen (transform and
+  // opacity only); the wizard is inert and the end state is pinned.
+  expect(exitCalls().map((c) => c.el.className)).toEqual(['oms-onb-main', 'oms-onb-bar', 'oms-onb-side']);
+  expect(exitCalls().at(-1)!.frames.every((f) => Object.keys(f).every((k) => k === 'transform' || k === 'opacity'))).toBe(true);
   expect(exitCalls().every((c) => c.timing.fill === 'forwards')).toBe(true);
   const root = container.querySelector<HTMLElement>('.oms-onb')!;
   expect(root.inert).toBe(true);
