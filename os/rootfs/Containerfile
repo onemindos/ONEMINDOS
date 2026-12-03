@@ -329,6 +329,8 @@ RUN set -eu; \
       nut-driver-enumerator.service nut-driver-enumerator.path nut-driver@.service >/dev/null; \
     systemctl enable onemind-ups.service onemind-ups-monitor.service >/dev/null; \
     systemctl mask fwupd-refresh.timer fwupd-refresh.service >/dev/null; \
+    systemctl mask sleep.target suspend.target hibernate.target hybrid-sleep.target suspend-then-hibernate.target >/dev/null; \
+    systemctl enable logrotate.timer >/dev/null; \
     systemctl enable fstrim.timer >/dev/null; \
     systemctl enable smartmontools.service >/dev/null; \
     test -x /usr/lib/onemind/smartd-notify; \
