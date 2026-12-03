@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Demo of the shell-wide pieces (src/shell): #/shell/<screen>.
-// palette, palette-search, notifications, toasts, states, onboarding-1 … onboarding-8.
+// palette, palette-search, notifications, toasts, states, onboarding-1 … onboarding-11.
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Card,
@@ -20,6 +20,7 @@ import {
   usePaletteHotkey,
   useToast,
   type OnboardingDraft,
+  type OnboardingStepId,
   type PaletteCommand,
   type ShellNotification,
 } from '../../../src';
@@ -201,29 +202,44 @@ const TZ = ['UTC', 'Europe/London', 'Europe/Berlin', 'America/New_York', 'Asia/T
 const PLACE: Partial<OnboardingDraft> = { boxName: 'home-hub', placeName: 'Rivera Home', timeZone: 'Europe/London' };
 // Demo position only (a public square in London), typed as coordinates; nothing is looked up.
 const WHERE: Partial<OnboardingDraft> = { ...PLACE, address: 'Trafalgar Square, London', location: { lat: 51.50809, lon: -0.12804, source: 'typed' } };
-const OWNER: Partial<OnboardingDraft> = { ...WHERE, practice: 'approved', ownerName: 'Dana' };
-const APPS: Partial<OnboardingDraft> = { ...OWNER, passkey: 'registered', accent: 'lagoon', starterApps: ['home-assistant', 'vaultwarden', 'hermes-agent'] };
-const DRAFTS: Array<Partial<OnboardingDraft>> = [
-  PLACE,
-  PLACE,
-  WHERE,
-  OWNER,
-  { ...OWNER, passkey: 'registered', accent: 'lagoon' },
-  APPS,
-  APPS,
-  { ...APPS, backup: { destination: 'usb', kitSaved: true } },
+const OWNER: Partial<OnboardingDraft> = { ...WHERE, ownerName: 'Dana' };
+const LOOK: Partial<OnboardingDraft> = { ...OWNER, passkey: 'registered', spaceKit: 'family', accent: 'lagoon' };
+const APPS: Partial<OnboardingDraft> = { ...LOOK, starterApps: ['home-assistant', 'vaultwarden', 'hermes-agent'] };
+// Build the map (founder decision 2026-12-02): one demo page per step, in the order of ONBOARDING_STEPS.
+const DRAFTS: Array<[OnboardingStepId, Partial<OnboardingDraft>]> = [
+  ['welcome', PLACE],
+  ['box', PLACE],
+  ['address', WHERE],
+  ['owner', OWNER],
+  ['spaces', { ...OWNER, passkey: 'registered', spaceKit: 'family' }],
+  ['appearance', LOOK],
+  ['apps', APPS],
+  ['decide', { ...APPS, practice: 'approved' }],
+  ['features', { ...APPS, practice: 'approved' }],
+  ['backups', { ...APPS, practice: 'approved' }],
+  ['done', { ...APPS, practice: 'approved', backup: { destination: 'usb', kitSaved: true } }],
+];
+// The Spaces step only shows where the box can save a Space; this design demo keeps the choice in memory.
+const DEMO_KITS = [
+  { id: 'family', name: 'Family', description: 'Calendar, notes and rooms' },
+  { id: 'greenhouse', name: 'Greenhouse', description: 'Cameras, machines, agents and projects' },
+  { id: 'desk-work', name: 'Desk work', description: 'Notes, files and browser' },
+  { id: 'full-desktop', name: 'Full desktop', description: 'Wallpaper and floating windows' },
 ];
 
 function OnboardingDemo({ step }: { step: number }) {
   const i = Math.min(Math.max(step, 1), DRAFTS.length) - 1;
+  const [id, draft] = DRAFTS[i]!;
   return (
     <Onboarding
         key={i}
         apps={starterApps}
-        initial={DRAFTS[i]}
-        initialStep={i}
+        initial={draft}
+        initialStep={id}
         timeZones={TZ}
         hub={hub}
+        spaceKits={DEMO_KITS}
+        onSaveSpace={async (kit) => ({ name: DEMO_KITS.find((k) => k.id === kit)?.name ?? kit, placed: false })}
         onThemeChange={() => {}}
         onRestore={() => go('#/backups')}
         onFinish={() => go('#/home')}

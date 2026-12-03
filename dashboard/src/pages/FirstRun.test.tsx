@@ -4,7 +4,7 @@ import type { ReactNode } from 'react';
 import userEvent from '@testing-library/user-event';
 import { expect, it, vi } from 'vitest';
 import { OneMind } from '@onemind/sdk';
-import { FirstRun, firstSite, landingAfterSetup, placeOf, requestBoxZone, useWizardPending } from './FirstRun';
+import { FIRST_RUN_KITS, FirstRun, firstSite, landingAfterSetup, placeOf, requestBoxZone, useWizardPending, withFirstSpace } from './FirstRun';
 
 const h = vi.hoisted(() => ({
   get: vi.fn(), save: vi.fn(), state: vi.fn(), issue: vi.fn(), confirm: vi.fn(), plan: vi.fn(), request: vi.fn(), destinations: vi.fn(), done: vi.fn(), navigate: vi.fn(),
@@ -199,7 +199,7 @@ it('builds the first site from the place: its name, the owner\'s address text an
   expect(firstSite({ placeName: ' ', address: ' ', location: place.location })).not.toHaveProperty('address');
   expect(firstSite({ placeName: ' ', address: '', location: place.location })).toMatchObject({ id: 'home', name: 'Home' });
   expect(firstSite({ ...place, address: ' Lane\u0000 1\u202e ' })).toMatchObject({ address: 'Lane  1' });
-  expect(placeOf('saved', { ...site, anchors: site.anchors.slice(1) })).toEqual({ status: 'saved', name: 'Rivera Home', address: '12 Orchard Lane' });
+  expect(placeOf('saved', { ...site, anchors: site.anchors.slice(1) })).toEqual({ status: 'saved', id: 'rivera-home', name: 'Rivera Home', address: '12 Orchard Lane' });
 });
 
 it('ends on the desktop Map when this build has it, otherwise on Approvals or Home', () => {
@@ -226,10 +226,10 @@ it('saves the place through POST /v1/sites with the owner token, and keeps an ex
     render(<FirstRun onDone={h.done} />);
     await screen.findByText('Existing wizard');
     const saveLocation = h.props.onSaveLocation as (d: unknown) => Promise<unknown>;
-    await expect(saveLocation(place)).resolves.toEqual({ status: 'saved', name: 'Rivera Home', address: '12 Orchard Lane', location: { lat: 40.7128, lon: -74.006 } });
+    await expect(saveLocation(place)).resolves.toEqual({ status: 'saved', id: 'rivera-home', name: 'Rivera Home', address: '12 Orchard Lane', location: { lat: 40.7128, lon: -74.006 } });
     expect(calls[0]).toMatchObject({ url: '/v1/sites', method: 'POST', auth: 'Bearer owner-token', body: firstSite(place) });
     // 409: what is shown is the site already on the box, read back with GET /v1/sites.
-    await expect(saveLocation(place)).resolves.toEqual({ status: 'exists', name: 'Rivera Home', address: 'Old Mill Road', location: { lat: 10.5, lon: 20.25 } });
+    await expect(saveLocation(place)).resolves.toEqual({ status: 'exists', id: 'rivera-home', name: 'Rivera Home', address: 'Old Mill Road', location: { lat: 10.5, lon: 20.25 } });
     expect(calls[2]).toMatchObject({ url: '/v1/sites', method: 'GET' });
     await expect(saveLocation(place)).rejects.toThrow('Only an owner can write map records');
     expect(calls).toHaveLength(4);
@@ -281,6 +281,61 @@ it('says the clock could not be changed only when the owner leaves setup, so no 
     expect(h.toast).not.toHaveBeenCalled();
     await act(async () => { (h.props.onLeave as () => void)(); await new Promise((r) => setTimeout(r, 50)); });
     expect(h.toast).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ tone: 'warn', title: 'The box clock still uses its old time zone' }));
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+// Build the map (founder decision 2026-12-02): the first Space and "A few new things" save on the box.
+const spacesDoc = { version: 1 as const, active_space_id: 'overview', display_pins: {}, spaces: [
+  { id: 'overview', name: 'Overview', place_id: null, kind: 'panels' as const, layout: 'one' as const, split: 0.6, wallpaper: 'dusk', slots: [] },
+] };
+
+it('adds the picked kit as a new active Space whose place is the saved site, within the 10-Space limit', () => {
+  expect(FIRST_RUN_KITS.find((k) => k.id === 'family')).toMatchObject({ name: 'Family' });
+  const { doc, name } = withFirstSpace(spacesDoc, 'family', 'rivera-home');
+  expect(name).toBe('Family');
+  expect(doc.spaces).toHaveLength(2);
+  expect(doc.spaces[1]).toMatchObject({ name: 'Family', place_id: 'rivera-home', layout: 'main-side' });
+  expect(doc.active_space_id).toBe(doc.spaces[1]!.id);
+  expect(doc.spaces[1]!.id).toMatch(/^[a-z0-9][a-z0-9-]{0,63}$/);
+  expect(withFirstSpace(spacesDoc, 'blank', null).doc.spaces[1]!.place_id).toBeNull();
+  expect(() => withFirstSpace(spacesDoc, 'no-such-kit', null)).toThrow(/not offered/);
+  const full = { ...spacesDoc, spaces: Array.from({ length: 10 }, (_, i) => ({ ...spacesDoc.spaces[0]!, id: i ? `s${i}` : 'overview' })) };
+  expect(() => withFirstSpace(full, 'family', null)).toThrow(/10 Spaces/);
+});
+
+it('saves the first Space with the ETag it read, and the brief and theme in the Home document', async () => {
+  h.get.mockResolvedValue({ ...values, saved: true });
+  h.destinations.mockResolvedValue([]);
+  const calls: Array<{ url: string; method: string; body: unknown; match: string | null }> = [];
+  const home = { version: 3, layout: 'desktop', appearance: { theme: 'system', wallpaper: 'om-dusk-01', accent: 'wallpaper', density: 'comfortable', reduce_transparency: false, reduce_motion: 'system' },
+    dock: [], grid: { order: [], hidden: [] }, widgets: [], recent: [], links: [], seen: { whats_new: null, welcome_tips_closed: ['tip-a'] }, default_apps: {} };
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const req = new Request(input, init);
+    const url = new URL(req.url).pathname;
+    calls.push({ url, method: req.method, body: await req.clone().json().catch(() => undefined), match: req.headers.get('if-match') });
+    if (url === '/v1/me/spaces') return Response.json(req.method === 'GET' ? spacesDoc : await req.json(), { headers: { etag: '"1-abc"' } });
+    if (url === '/v1/me/home') return Response.json(req.method === 'GET' ? home : await req.json(), { headers: { etag: '"home-1"' } });
+    return Response.json({}, { status: 404 });
+  }));
+  try {
+    render(<FirstRun onDone={h.done} />);
+    await screen.findByText('Existing wizard');
+    expect(h.props.spaceKits).toEqual(FIRST_RUN_KITS);
+    expect(h.props.networkHref).toBe('/network');
+    const saveSpace = h.props.onSaveSpace as (kit: string, place?: unknown) => Promise<unknown>;
+    await expect(saveSpace('family', { status: 'saved', id: 'rivera-home', name: 'Rivera Home' })).resolves.toEqual({ name: 'Family', placed: true });
+    const put = calls.find((c) => c.url === '/v1/me/spaces' && c.method === 'PUT')!;
+    expect(put.match).toBe('"1-abc"');
+    expect((put.body as typeof spacesDoc).spaces[1]).toMatchObject({ name: 'Family', place_id: 'rivera-home' });
+    await expect(saveSpace('family')).resolves.toEqual({ name: 'Family', placed: false });
+
+    const saveFeatures = h.props.onSaveFeatures as (d: unknown) => Promise<void>;
+    await saveFeatures({ brief: false, theme: 'dark' });
+    const homePut = calls.find((c) => c.url === '/v1/me/home' && c.method === 'PUT')!;
+    expect(homePut.match).toBe('"home-1"');
+    expect(homePut.body).toMatchObject({ appearance: { theme: 'dark', wallpaper: 'om-dusk-01' }, seen: { welcome_tips_closed: ['tip-a', 'overview-brief'] } });
   } finally {
     vi.unstubAllGlobals();
   }

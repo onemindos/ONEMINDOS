@@ -22,6 +22,8 @@ import {
   finishIssues,
   finishRequests,
   furthestReachable,
+  ONBOARDING_STEPS,
+  visibleSteps,
   initCommand,
   offerable,
   selectedMemoryMb,
@@ -439,12 +441,23 @@ describe('first-run logic', () => {
     expect(stepIssues('backups', { ...complete, backup: { destination: 'later', kitSaved: true } })).toEqual([]);
     expect(stepIssues('owner', { ...complete, passkey: 'failed' })[0]).toMatch(/passkey/);
     expect(finishIssues(complete)).toEqual([]);
-    expect(furthestReachable(emptyDraft())).toBe(0);
-    expect(furthestReachable(complete)).toBe(7);
+    // The welcome needs nothing; naming the box is the first thing that can block.
+    expect(furthestReachable(emptyDraft())).toBe(1);
+    expect(furthestReachable(complete)).toBe(ONBOARDING_STEPS.length - 1);
+    expect(furthestReachable(emptyDraft(), visibleSteps({ ownerConfigured: true }))).toBe(1);
     // The address and the practice are optional; a position that is given must be one the gateway accepts.
     expect(stepIssues('address', complete)).toEqual([]);
     expect(stepIssues('decide', complete)).toEqual([]);
+    expect(stepIssues('spaces', complete)).toEqual([]);
+    expect(stepIssues('features', { ...complete, brief: false })).toEqual([]);
     expect(stepIssues('address', { ...complete, location: { lat: 0, lon: 0, source: 'typed' } })[0]).toMatch(/0, 0/);
+  });
+  it('follows the map concept: welcome first, the place before everything, backups last before Ready', () => {
+    expect(ONBOARDING_STEPS.map((x) => x.id)).toEqual(['welcome', 'box', 'address', 'owner', 'spaces', 'appearance', 'apps', 'decide', 'features', 'backups', 'done']);
+    expect(visibleSteps().map((x) => x.id)).not.toContain('spaces');
+    expect(visibleSteps({ spaces: true }).map((x) => x.id)).toContain('spaces');
+    expect(visibleSteps({ ownerConfigured: true, spaces: true }).map((x) => x.id)).not.toContain('owner');
+    expect(emptyDraft().brief).toBe(true);
   });
   it('starter apps become requests, never installs; only installable classes are offered', () => {
     expect(finishRequests(complete)).toEqual([{ type: 'app.install', params: { app_id: 'home-assistant' } }]);
@@ -472,15 +485,19 @@ describe('Onboarding', () => {
     const onFinish = vi.fn();
     const user = userEvent.setup();
     render(<Onboarding apps={starter} initial={{ timeZone: 'Europe/London' }} timeZones={['Europe/London', 'UTC']} onCreatePasskey={async () => true} onThemeChange={() => {}} onFinish={onFinish} />);
-    expect(screen.getByRole('heading', { level: 2, name: 'Name your place and box' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { level: 2, name: 'Welcome to OneMind' })).toBeInTheDocument();
+    expect(screen.getByText(/About five minutes/)).toBeInTheDocument();
     await noAxeViolations(document.body);
+    await user.click(screen.getByRole('button', { name: /Start/ }));
 
-    await user.click(screen.getByRole('button', { name: /Continue/ }));
+    expect(screen.getByRole('heading', { level: 2, name: 'Name your place' })).toHaveFocus();
+    await noAxeViolations(document.body);
+    await user.click(screen.getByRole('button', { name: /Draw my map/ }));
     expect(screen.getByRole('alert')).toHaveTextContent('Give your box a name.');
     await user.type(screen.getByLabelText('Box name'), 'Home Hub');
     expect(screen.getByLabelText('Box name')).toHaveValue('home-hub');
     await user.type(screen.getByLabelText('Place name'), 'Rivera Home');
-    await user.click(screen.getByRole('button', { name: /Continue/ }));
+    await user.click(screen.getByRole('button', { name: /Draw my map/ }));
 
     expect(screen.getByRole('heading', { level: 2, name: 'Where is your place?' })).toHaveFocus();
     await user.type(screen.getByLabelText('Coordinates'), '51.50809, -0.12804');
@@ -489,17 +506,15 @@ describe('Onboarding', () => {
     await noAxeViolations(document.body);
     await user.click(screen.getByRole('button', { name: /Continue/ }));
 
-    expect(screen.getByRole('heading', { level: 2, name: 'AI can ask. Only you approve.' })).toHaveFocus();
-    await noAxeViolations(document.body);
-    await user.click(screen.getByRole('button', { name: 'Skip' }));
-
-    const h = screen.getByRole('heading', { level: 2, name: 'Create the owner' });
+    const h = screen.getByRole('heading', { level: 2, name: 'Become the owner' });
     expect(h).toHaveFocus();
     await user.type(screen.getByLabelText('Your name'), 'Dana');
     await user.click(screen.getByRole('button', { name: /Create passkey/ }));
     expect(await screen.findByText('Passkey saved')).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: /Continue/ }));
 
+    // No Spaces step here: this wizard has no way to save a Space.
+    expect(screen.getByRole('heading', { level: 2, name: 'Make it yours' })).toHaveFocus();
     await user.click(screen.getByRole('radio', { name: /Orchid/ }));
     await noAxeViolations(document.body);
     await user.click(screen.getByRole('button', { name: /Continue/ }));
@@ -511,6 +526,18 @@ describe('Onboarding', () => {
     await noAxeViolations(document.body);
     await user.click(screen.getByRole('button', { name: /Continue/ }));
 
+    expect(screen.getByRole('heading', { level: 2, name: 'AI can ask. Only you approve.' })).toHaveFocus();
+    expect(screen.getByRole('heading', { level: 3, name: 'An AI agent asks: install Immich' })).toBeInTheDocument();
+    await noAxeViolations(document.body);
+    await user.click(screen.getByRole('button', { name: 'Skip' }));
+
+    expect(screen.getByRole('heading', { level: 2, name: 'A few new things' })).toHaveFocus();
+    expect(screen.getByText(/Pair it later from Network/)).toBeInTheDocument();
+    // The brief switch shows only where the box can save it.
+    expect(screen.queryByRole('switch', { name: 'Show the brief' })).toBeNull();
+    await noAxeViolations(document.body);
+    await user.click(screen.getByRole('button', { name: /Continue/ }));
+
     await user.click(screen.getByRole('button', { name: /Finish setup/ }));
     expect(screen.getByRole('alert')).toHaveTextContent(/emergency kit/);
     expect(screen.getByRole('checkbox', { name: /printed it/ })).toBeDisabled();
@@ -519,7 +546,7 @@ describe('Onboarding', () => {
     await noAxeViolations(document.body);
     await user.click(screen.getByRole('button', { name: /Finish setup/ }));
 
-    expect(screen.getByRole('heading', { level: 2, name: 'You are all set' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { level: 2, name: 'Your place is ready' })).toBeInTheDocument();
     expect(screen.getByText(/1 install request will wait/)).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: /Go to Home/ }));
     expect(onFinish).toHaveBeenCalledWith(
