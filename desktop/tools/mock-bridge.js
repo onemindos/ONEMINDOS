@@ -35,6 +35,7 @@
     storage: { available: true, state: 'healthy', used_bytes: 412e9, total_bytes: 2e12, members: 2, missing: 0, needs_scrub: false },
     updates: { nodes_reporting: 3, available: 1, security: false },
     backups: { health: 'verified', last_success_at: new Date((now - 3 * 3600) * 1000).toISOString() },
+    mode: 'calm',
     fetched_at: now - 4,
   };
   const boxes = {
@@ -64,6 +65,8 @@
   const found = [{ name: 'Home box', url: 'http://onemind.local:8080', instance_id: 'demo', via: 'mdns' }];
   let autostart = false;
   const handlers = {
+    shortcut_get: () => ({ key: 'Control+Space', active: true }),
+    shortcut_set: ({ key }) => ({ key, active: !!key }),
     autostart_get: () => autostart,
     autostart_set: ({ on }) => (autostart = on),
     list_boxes: () => boxes,
@@ -99,6 +102,11 @@
       box_name: 'home', time_zone: 'Europe/Berlin', backup_choice: 'usb', backup_destination_id: 'dst_0000000000000001', saved: true,
       destinations: [{ id: 'dst_0000000000000001', kind: 'usb', label: 'Blue USB disk', primary: true, state: 'online' }],
     }),
+    // Top bar (H5a): fixture answers; nothing is stopped or changed in the preview.
+    set_mode: ({ mode }) => { status.mode = mode; return null; },
+    stop_apply: () => null,
+    search_box: ({ q }) => (q.toLowerCase().includes('none') ? [] : [{ title: 'Trip plan', subtitle: 'Notes', app_id: 'notes', link: 'onemind://app/notes/open' }]),
+    open_hub_link: () => null,
     manage_settings_save: ({ body }) => ({ ...body, saved: true, destinations: [] }),
   };
   window.__TAURI__ = {

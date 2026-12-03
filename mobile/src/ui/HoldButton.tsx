@@ -3,6 +3,7 @@ import { useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { NavigationContext } from '@react-navigation/native';
 import { AccessibilityInfo, Animated, AppState, Pressable, StyleSheet, Text } from 'react-native';
 import type { Action } from '../api/types';
+import { pulse } from '../device/haptics';
 import { s } from './bits';
 import { font, useTheme } from './theme';
 
@@ -12,8 +13,10 @@ export function requiresHold(a: Pick<Action, 'risk' | 'approval'>): boolean {
   return a.risk === 'actuate' || a.risk === 'destructive' || (typeof a.approval === 'object' && a.approval?.physical === true);
 }
 
-export function HoldButton({ label, onComplete, disabled, testID }: {
+export function HoldButton({ label, onComplete, disabled, testID, hint }: {
   label: string;
+  /** Spoken hint; the default is about signing an approval. */
+  hint?: string;
   onComplete: (holdMs: number) => void;
   disabled: boolean;
   testID: string;
@@ -63,7 +66,7 @@ export function HoldButton({ label, onComplete, disabled, testID }: {
       testID={testID}
       accessibilityRole="button"
       accessibilityLabel={label}
-      accessibilityHint="Hold for two seconds, then sign the approval. With a screen reader, double-tap and hold."
+      accessibilityHint={hint ?? 'Hold for two seconds, then sign the approval. With a screen reader, double-tap and hold.'}
       accessibilityState={{ disabled }}
       disabled={disabled}
       delayLongPress={HOLD_MS}
@@ -71,12 +74,14 @@ export function HoldButton({ label, onComplete, disabled, testID }: {
         if (disabled || event.nativeEvent.touches.length !== 1) return;
         start.current = performance.now();
         setHolding(true);
+        pulse('hold-start');
         if (!reduceMotion) Animated.timing(progress, { toValue: 1, duration: HOLD_MS, useNativeDriver: false }).start();
       }}
       onPressOut={cancel}
       onLongPress={() => {
         if (disabled || start.current === null || performance.now() - start.current < HOLD_MS) return;
         cancel();
+        pulse('hold-done');
         onComplete(HOLD_MS);
       }}
       style={[s.btn, { minHeight: 48, backgroundColor: t.action, borderColor: t.action, opacity: disabled ? 0.55 : 1, overflow: 'hidden' }]}

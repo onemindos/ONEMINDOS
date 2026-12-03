@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { HomeScreenActions } from './HomeScreenActions';
 import { NavigationContext, useNavigation, useRoute, type RouteProp } from '@react-navigation/native';
 import { useContext, useLayoutEffect, useState } from 'react';
 import { Linking, Pressable, Text, View } from 'react-native';
@@ -84,7 +85,7 @@ export function AppDetailScreen() {
   return (
     <SafeAreaView edges={['top']} style={{ flex: 1 }}>
       <Screen testID="app-detail">
-        <Pressable accessibilityRole="button" accessibilityLabel="Back to Market" onPress={() => nav.navigate('Tabs', { screen: 'Apps' })}
+        <Pressable accessibilityRole="button" accessibilityLabel="Back to Market" onPress={() => nav.navigate('Market')}
           style={{ alignSelf: 'flex-start', justifyContent: 'center', minHeight: touchTarget, minWidth: touchTarget }}>
           <Text style={{ color: t.action, fontSize: font.sm, fontWeight: font.semibold }}>‹ Market</Text>
         </Pressable>
@@ -121,6 +122,7 @@ export function AppDetailScreen() {
           <LinkChip label="Website" url={app.links.website} />
           <LinkChip label="Support" url={app.links.support} />
         </View>
+        {app.installed && <HomeScreenActions kind="app" id={app.id} name={app.name || app.id} />}
         {openUrl ? <Button testID="open-app" label="Open app" onPress={() => void Linking.openURL(openUrl)} /> : null}
         {reason && !managed && !installWaiting && <Notice tone="warn" text={reason} />}
         {msg && <Notice tone={msg.tone} text={msg.text} />}

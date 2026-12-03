@@ -132,6 +132,13 @@ HUMAN_ONLY: dict[str, str] = {
     "GET /v1/mail/requests/{action_id}": OVERSIGHT,
     "POST /v1/mail/requests": PERSON,
     "POST /v1/mail/sync": PERSON,
+    "GET /v1/move/kinds": PERSON,
+    "GET /v1/move/jobs": PERSON,
+    "POST /v1/move/jobs": PERSON,
+    "GET /v1/move/jobs/{job_id}": PERSON,
+    "PUT /v1/move/jobs/{job_id}/found": PERSON,
+    "POST /v1/move/jobs/{job_id}/items": PERSON,
+    "POST /v1/move/jobs/{job_id}/files": PERSON,
     "GET /v1/messages/chat": PERSON,
     "POST /v1/messages/chat": WRITE,
     "GET /v1/messages/chat/requests/{action_id}": OVERSIGHT,
@@ -142,6 +149,10 @@ HUMAN_ONLY: dict[str, str] = {
     "GET /v1/recorder/requests/{action_id}": OVERSIGHT,
     "GET /v1/glance": PERSON,  # The signed-in person's own small-surface summary; agents are refused.
     "POST /v1/voice/command": PERSON,  # A person's own microphone; an agent has no voice to transcribe.
+    "GET /v1/me/moments": PERSON,
+    "GET /v1/me/moments/settings": PERSON,
+    "PUT /v1/me/moments/settings": PERSON,
+    "POST /v1/me/moments/{moment_id}/dismiss": PERSON,
     "GET /v1/legacy/briefing": PERSON,
     "POST /v1/legacy/turns": PERSON,
     "GET /v1/builtin-apps/{app_id}/records/{record_id}/history": PERSON,
@@ -233,6 +244,7 @@ HUMAN_ONLY: dict[str, str] = {
     "POST /v1/apps/{app_id}/secrets": CREDENTIAL,
     "GET /v1/vault/credentials": CREDENTIAL,
     "POST /v1/vault/credentials": CREDENTIAL,
+    "POST /v1/vault/imports": CREDENTIAL,
     # Recovery contacts (25d, D-028): a person's way back into their own account; no agent tool, ever.
     "GET /v1/auth/recovery/contacts": CREDENTIAL,
     "POST /v1/auth/recovery/contacts": CREDENTIAL,
@@ -369,9 +381,13 @@ HUMAN_ONLY: dict[str, str] = {
     "PUT /v1/me/dashboard-card": PERSON,
     "GET /v1/me/dashboard-card/events": BYTES,
     "GET /v1/me/home": PERSON,
+    "GET /v1/appearance": PERSON,
     "PUT /v1/me/home": PERSON,
     "GET /v1/me/spaces": PERSON,
     "PUT /v1/me/spaces": PERSON,
+    "GET /v1/me/continuity": PERSON,
+    "PUT /v1/me/continuity": PERSON,
+    "DELETE /v1/me/continuity": PERSON,
     "GET /v1/notifications": PERSON,
     "GET /v1/notifications/summary": PERSON,
     "GET /v1/notifications/preferences": PERSON,
@@ -589,6 +605,9 @@ HUMAN_ONLY: dict[str, str] = {
     "POST /v1/system/keyboard": WRITE,
     "POST /v1/system/services/{unit}/restart": WRITE,
     "PUT /v1/mesh/settings": WRITE,
+    # Desktop app updates from the owner's box: signed release bytes for the app's own updater, not a tool result.
+    "GET /v1/desktop/update/{channel}/{platform}": DOOR,
+    "GET /v1/desktop/update/files/{channel}/{name}": BYTES,
     # People's phones and laptops (NETWORKING §5.5): adding one hands out a mesh key, removing one is device
     # trust. An agent never requests, lists, collects or revokes them; it reads the mesh through get_mesh.
     "GET /v1/mesh/devices": CREDENTIAL,
@@ -597,6 +616,22 @@ HUMAN_ONLY: dict[str, str] = {
     "POST /v1/mesh/devices/key": CREDENTIAL,
     "DELETE /v1/mesh/devices/key/{action_id}": CREDENTIAL,
     "POST /v1/mesh/device-keys": CREDENTIAL,  # G10: a one-time mesh key for the owner's own device
+    "GET /v1/mesh/reach": CREDENTIAL,
+    # Dictation (mic audio in, words out), the box's voice, the phone's terminal report and phone nodes are the owner's
+    # own devices and voice: no agent tool for any of them (an agent never listens through a microphone or speaks for a person).
+    "GET /v1/dictation": PERSON,
+    "GET /v1/dictation/history": PERSON,
+    "PUT /v1/dictation/model": WRITE,
+    "POST /v1/dictation/transcribe": PERSON,
+    "POST /v1/legacy/speak": PERSON,
+    "POST /v1/ssh/sessions": CREDENTIAL,  # the phone's own terminal session report; an owner's audit line
+    "GET /v1/phone-nodes": FLEET,
+    "POST /v1/phone-nodes/{phone_id}/sensor-requests": FLEET,
+    "GET /v1/me/phone-node/requests": PERSON,
+    "POST /v1/me/phone-node/requests/{request_id}": PERSON,
+    "PUT /v1/me/phone-node": PERSON,
+    "POST /v1/mesh/reach": WRITE,
+    "POST /v1/mesh/reach/test": CONSOLE,  # the live reach test probes the router and the box from inside, owner only
     # P-09 part 2: an owner allow rule (LAN or mesh only) reverts unless confirmed; owner writes, never an agent tool
     "POST /v1/network/firewall/allow": WRITE,
     "POST /v1/network/firewall/allow/{rule_id}/confirm": WRITE,

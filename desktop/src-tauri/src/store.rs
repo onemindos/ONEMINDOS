@@ -9,7 +9,7 @@ use std::sync::Mutex;
 
 const KEYCHAIN_SERVICE: &str = "com.onemindos.desktop";
 
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
 pub struct SavedBox {
     /// Stable id: the box's hub node id from `GET /v1/instance`.
     pub id: String,
@@ -23,6 +23,23 @@ pub struct SavedBox {
     /// data. When set, every request to this box trusts only this CA.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ca_der: Option<String>,
+    /// The box's mesh address (the join link's `alt`), used when the home address does not
+    /// answer (path.rs). Public data; the same pinned CA is trusted on it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mesh_url: Option<String>,
+    /// The owner's own domain and relay, as the box reports them (`GET /v1/mesh/reach`, `away`):
+    /// addresses to dial when away. Public data; the app still trusts only the pinned CA there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub domain_url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub relay_url: Option<String>,
+    /// `auto`, `lan`, `mesh`, `domain` or `relay` (path.rs).
+    #[serde(default = "crate::path::default_pref")]
+    pub path_pref: String,
+    /// On the domain and relay paths: the addresses the away name resolved to at the last path
+    /// choice (path::with_route). Never saved, never shown.
+    #[serde(skip)]
+    pub dial: Vec<std::net::SocketAddr>,
 }
 
 pub struct Store {

@@ -3,13 +3,15 @@
 
 import asyncio
 import json
+import shutil
 from contextlib import aclosing
+from datetime import datetime
 from typing import Annotated, Literal, NotRequired, TypedDict
 from uuid import UUID
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from fastapi import Depends, FastAPI, Request
-from fastapi.responses import StreamingResponse
+from fastapi.responses import Response, StreamingResponse
 from pydantic import ConfigDict, Field, StringConstraints, TypeAdapter
 
 from ..agent_query import AgentQueries
@@ -26,6 +28,7 @@ from ..identity import ctx_of
 from ..identity.scopes import register_route_scope, within
 from ..jsonbody import JsonBody
 from ..legacy.agenttools import SCOPE as AGENTS_SCOPE, AgentTools
+from ..legacy import brief
 from ..legacy.bus import LegacyBus
 from ..legacy.context import Context, context_references, safe_context
 from ..legacy.model import LegacySettings, ModelError, Ollama
@@ -34,10 +37,18 @@ from ..legacy.runtime import LEGACY, Runtime
 from .builtin_apps import IdempotencyKey
 
 ORDER = 349
+SUMMARY_CHARS = 700
+WORDING = ("Word these brief facts for the person in at most four short sentences. Use only these facts, "
+           "keep every number, and say plainly when something could not be read.")
 TURNS = "/v1/legacy/turns"
+SPEAK = "/v1/legacy/speak"
 BRIEFING = "/v1/legacy/briefing"
 register_route_scope("POST", TURNS, ("builtin-records:write",))
 register_route_scope("GET,HEAD", BRIEFING, ("builtin-records:read",))
+register_route_scope("POST", SPEAK, ("builtin-records:read",))
+MAX_TURNS = 5
+SPEAK_LIMIT = 2000
+SPEAK_SECONDS = 20
 
 
 class Turn(JsonBody):
@@ -49,16 +60,46 @@ class Turn(JsonBody):
     place_id: Annotated[str, Field(min_length=1, max_length=128)] | None = None
     timezone: Annotated[str, Field(min_length=1, max_length=64)] = "UTC"
     allow_action_request: bool = False
+    # Carry-over: a conversation holds 5 turns. To go on, start a new one that names the full one; the box writes the
+    # short summary itself (from the saved questions, no model needed) and hands it to Legacy as the new start.
+    continue_from: UUID | None = None
+
+
+class Speak(JsonBody):
+    model_config = ConfigDict(extra="forbid")
+
+    text: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=SPEAK_LIMIT)]
+
+
+class BriefLine(JsonBody):
+    text: str
+    href: str | None = Field(default=None, description="In-app link to the record or screen the fact came from")
+    as_of: datetime | None = Field(default=None, description="When the source last reported this fact")
+
+
+class BriefSection(JsonBody):
+    id: Literal["waiting", "overnight", "today", "day", "backups", "updates", "weather"]
+    title: str
+    state: Literal["ok", "attention", "empty", "unavailable", "not_set_up"]
+    source: str
+    lines: list[BriefLine]
 
 
 class Briefing(JsonBody):
-    text: str
+    text: str = Field(description="One line: the greeting and the counts of alerts and approvals")
+    period: Literal["morning", "afternoon", "evening"]
+    generated_at: datetime
+    sections: list[BriefSection] = Field(description="Facts assembled by fixed rules, each with its source and link")
+    legacy: Literal["ready", "not_set_up", "unavailable"] = Field(
+        description="not_set_up: the box has no on-box model, so the brief is the plain facts")
+    worded_by: Literal["rules", "legacy"]
+    summary: str | None = Field(default=None, description="Legacy's wording of the same facts (words=legacy only)")
 
 
 class LegacyEvent(JsonBody):
     """One JSON object per line in the Legacy chat stream."""
 
-    type: Literal["sources", "text", "approval", "done", "error"]
+    type: Literal["sources", "text", "approval", "carried", "done", "error"]
     text: str | None = None
     sources: list[str] | None = None
     references: list[dict[str, str]] | None = None
@@ -67,6 +108,7 @@ class LegacyEvent(JsonBody):
     conversation_id: str | None = None
     error: str | None = None
     message: str | None = None
+    carried_from: str | None = None
 
 
 class SavedTurn(TypedDict):
@@ -79,6 +121,16 @@ class SavedTurn(TypedDict):
 
 
 SAVED_TURNS = TypeAdapter(list[SavedTurn])
+
+
+def carry_summary(turns: list[SavedTurn]) -> str:
+    """A plain recap of an earlier conversation: what the person asked and the start of each answer. No model needed."""
+    lines = []
+    for item in turns:
+        asked = " ".join(item["input"]["prompt"].split())[:160]
+        said = " ".join(item["answer"].split())[:160]
+        lines.append(f"You asked: {asked}" + (f" | Legacy said: {said}" if said else ""))
+    return "\n".join(lines)[:2400]
 
 
 def user_timezone(name: str) -> ZoneInfo:
@@ -115,27 +167,75 @@ def register(app: FastAPI, gw: Gateway) -> None:
         app.state.agent_stop.refuse_agent_request(request, LEGACY)
         return app.state.builtin_apps.entry("legacy", request, p)
 
+    async def word(request, p, sections):
+        """Legacy words the rule-made facts, or the brief stays plain. Returns (legacy state, summary)."""
+        if not cfg.model:
+            return "not_set_up", None
+        text = []
+        try:
+            async with asyncio.timeout(30):
+                async for event in runtime.stream(request, p, [{"role": "user", "content": WORDING}],
+                                                  {"brief": brief.facts(sections)}, False):
+                    if event["type"] == "text":
+                        text.append(event["text"])
+        except (ModelError, TimeoutError):
+            return "unavailable", None
+        summary = "".join(text).strip()[:SUMMARY_CHARS]
+        return ("ready", summary) if summary else ("unavailable", None)
+
     @app.get(BRIEFING, tags=["legacy"], operation_id="legacy.briefing", response_model=Briefing,
              responses=error_responses(401, 403, 404, 409, 422),
              openapi_extra={"security": [{"bearer": ["builtin-records:read"]}]})
     async def briefing(request: Request, p: Principal = Depends(gw.principal),
-                       timezone: Annotated[str, Field(min_length=1, max_length=64)] = "UTC"):
+                       timezone: Annotated[str, Field(min_length=1, max_length=64)] = "UTC",
+                       words: Literal["rules", "legacy"] = "rules"):
+        """The morning or evening brief: sections made by fixed rules from views the person can open.
+
+        It works with no model. With `words=legacy` and an on-box model, Legacy also words the same facts."""
         zone = user_timezone(timezone)
         author(request, p)
         context = Context(app, gw, request, p)
         async with context.http:
-            data = await context.attention()
-        hour = gw.clock().astimezone(zone).hour
-        day = "morning" if hour < 12 else "afternoon" if hour < 18 else "evening"
+            period, attention, sections = await brief.assemble(context, zone)
         identity = ctx_of(request)
         name = identity.user.display_name if identity and identity.user else None
-        greeting = f"Good {day}" + (f", {name}" if name else "")
+        greeting = f"Good {period}" + (f", {name}" if name else "")
         parts = []
         for label in ("alert", "approval"):
-            rows = data[label + "s"]
+            rows = attention[label + "s"]
             parts.append(f"{label.capitalize()}s unavailable" if rows is None else
                          f"{len(rows)} {label}" + ("" if len(rows) == 1 else "s"))
-        return Briefing(text=f"{greeting}. {' · '.join(parts)}.")
+        legacy, summary = ("ready" if cfg.model else "not_set_up"), None
+        if words == "legacy":
+            legacy, summary = await word(request, p, sections)
+        return Briefing(text=f"{greeting}. {' · '.join(parts)}.", period=period, generated_at=gw.clock(),
+                        sections=sections, legacy=legacy, worded_by="legacy" if summary else "rules", summary=summary)
+
+    @app.post(SPEAK, tags=["legacy"], operation_id="legacy.speak", response_class=Response,
+              responses={200: {"content": {"audio/wav": {"schema": {"type": "string", "format": "binary"}}}},
+                         **error_responses(401, 403, 404, 422, 503)},
+              openapi_extra={"security": [{"bearer": ["builtin-records:read"]}]})
+    async def speak(body: Speak, request: Request, p: Principal = Depends(gw.principal)):
+        """Read an answer aloud with the box's own voice (espeak-ng). The audio is made here and never stored."""
+        author(request, p)
+        engine = cfg.speech_engine and shutil.which(cfg.speech_engine)
+        if not engine:
+            raise ApiError(503, "unavailable", "The box has no voice engine set up")
+        try:
+            proc = await asyncio.create_subprocess_exec(
+                engine, "--stdout", "-s", "165", "--", body.text,
+                stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
+            try:
+                audio, _ = await asyncio.wait_for(proc.communicate(), SPEAK_SECONDS)
+            except TimeoutError:
+                proc.kill()
+                await proc.wait()
+                raise ApiError(503, "unavailable", "The box voice took too long") from None
+        except OSError:
+            raise ApiError(503, "unavailable", "The box has no voice engine set up") from None
+        if proc.returncode != 0 or not audio.startswith(b"RIFF"):
+            raise ApiError(503, "unavailable", "The box voice could not read that")
+        return Response(audio, media_type="audio/wav", headers={"Cache-Control": "no-store"})
 
     @app.post(TURNS, tags=["legacy"], operation_id="legacy.turn", response_class=StreamingResponse,
               responses={200: {"content": {"application/x-ndjson": {"schema": LegacyEvent.model_json_schema()}}},
@@ -145,6 +245,8 @@ def register(app: FastAPI, gw: Gateway) -> None:
         entry = author(request, p)
         if not cfg.model:
             raise ApiError(503, "unavailable", "Legacy needs an on-box model")
+        if body.continue_from is not None and body.conversation_id is not None:
+            raise ApiError(422, "conflict", "Continue from an earlier conversation or reopen one, not both")
         if body.intent == "place" and not body.place_id:
             raise ApiError(422, "conflict", "Choose a place for this summary")
         zone = user_timezone(body.timezone)
@@ -167,13 +269,29 @@ def register(app: FastAPI, gw: Gateway) -> None:
         finally:
             gw.audit.append("legacy.read", p.as_dict(), None, {"source": "conversation", "record_id": str(record_id)})
         turns = []
+        carried = None
         if current is not None:
             if current.author != p.id or current.place_id != body.place_id or "legacy-chat" not in current.tags:
                 raise ApiError(404, "not_found", "Legacy conversation is unavailable")
             try:
-                turns = SAVED_TURNS.validate_python(json.loads(current.body)["turns"])
+                saved = json.loads(current.body)
+                turns = SAVED_TURNS.validate_python(saved["turns"])
+                carried = saved.get("carried")
+            except (ValueError, TypeError, KeyError, AttributeError):
+                raise ApiError(409, "conflict", "Conversation cannot be continued") from None
+        elif body.continue_from is not None:
+            try:
+                earlier = await asyncio.to_thread(records.current, entry, body.continue_from, p)
+            finally:
+                gw.audit.append("legacy.read", p.as_dict(), None,
+                                {"source": "conversation", "record_id": str(body.continue_from)})
+            if earlier.author != p.id or earlier.place_id != body.place_id or "legacy-chat" not in earlier.tags:
+                raise ApiError(404, "not_found", "Legacy conversation is unavailable")
+            try:
+                before = SAVED_TURNS.validate_python(json.loads(earlier.body)["turns"])
             except (ValueError, TypeError, KeyError):
                 raise ApiError(409, "conflict", "Conversation cannot be continued") from None
+            carried = {"from": str(body.continue_from), "summary": carry_summary(before)}
         intent = body.intent
         if intent == "chat":
             wording = body.prompt.casefold().strip(" ?.!'’")
@@ -187,13 +305,15 @@ def register(app: FastAPI, gw: Gateway) -> None:
         replay = next((item for item in turns if item["key"] == key), None)
         if replay and replay["input"] != input_:
             raise ApiError(409, "conflict", "Idempotency-Key belongs to another Legacy turn")
-        if not replay and len(turns) >= 5:
+        if not replay and len(turns) >= MAX_TURNS:
             raise ApiError(409, "conflict", "Start another Legacy conversation")
         if record_id in active:
             raise ApiError(409, "conflict", "A Legacy turn is still running for this conversation")
 
         async def generate():
             if replay:
+                if carried:
+                    yield {"type": "carried", "carried_from": carried["from"], "text": carried["summary"]}
                 yield {"type": "sources", "sources": replay["sources"],
                        **({"references": replay["references"]} if replay.get("references") else {})}
                 for proposal in replay["approvals"]:
@@ -201,6 +321,8 @@ def register(app: FastAPI, gw: Gateway) -> None:
                 yield {"type": "text", "text": replay["answer"]}
                 yield {"type": "done", "conversation_id": str(record_id)}
                 return
+            if carried:
+                yield {"type": "carried", "carried_from": carried["from"], "text": carried["summary"]}
             context = Context(app, gw, request, p)
             async with context.http:
                 data = {}
@@ -218,6 +340,9 @@ def register(app: FastAPI, gw: Gateway) -> None:
             references = context_references(context_data)
             yield {"type": "sources", "sources": context.sources, **({"references": references} if references else {})}
             messages = []
+            if carried:
+                messages.append({"role": "system", "content": "This continues an earlier conversation with the same person. "
+                                 "Recap of it (their questions and the start of each answer):\n" + carried["summary"]})
             for item in turns:
                 messages += [{"role": "user", "content": item["input"]["prompt"]},
                              {"role": "assistant", "content": item["answer"]}]
@@ -233,7 +358,7 @@ def register(app: FastAPI, gw: Gateway) -> None:
             turns.append({"key": key, "input": input_, "answer": "".join(chunks),
                           "sources": context.sources, "approvals": approval_refs, "references": references})
             record = RecordInput(kind="conversation", title=current.title if current else "Legacy conversation",
-                                 body=json.dumps({"turns": turns}, ensure_ascii=False), place_id=body.place_id,
+                                 body=json.dumps({"turns": turns, **({"carried": carried} if carried else {})}, ensure_ascii=False), place_id=body.place_id,
                                  tags=["legacy-chat"])
             if current:
                 change = UpdateRecordRequest(change="update", record_id=record_id,

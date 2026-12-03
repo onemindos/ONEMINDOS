@@ -36,6 +36,7 @@ register_route_scope("GET,HEAD", r"/v1/ssh(/keys)?", ("system:admin",))
 register_route_scope("POST", r"/v1/ssh/keys", ("actions:request",))
 register_route_scope("DELETE", r"/v1/ssh/keys/[^/]+", ("actions:request",))
 register_route_scope("PUT", r"/v1/ssh", ("actions:request",))
+register_route_scope("POST", r"/v1/ssh/sessions", ("actions:request",))
 
 
 class KeyAddRequest(JsonBody):
@@ -51,6 +52,20 @@ class SwitchRequest(JsonBody):
     enabled: bool
     reason: str | None = Field(default=None, max_length=500)
     idempotency_key: str | None = Field(default=None, min_length=1, max_length=200)
+
+
+class SessionReport(JsonBody):
+    """What the owner's phone says about an SSH session it opened or closed (G9)."""
+
+    model_config = ConfigDict(extra="forbid")
+    event: str = Field(pattern=r"^(opened|closed|refused)$")
+    fingerprint: str = Field(pattern=r"^SHA256:[A-Za-z0-9+/]{43}$", description="The key the phone used.")
+    host: str = Field(min_length=1, max_length=253, pattern=r"^[A-Za-z0-9.-]+$", description="The mesh name it dialled.")
+    detail: str | None = Field(default=None, max_length=200)
+
+
+class SessionRecorded(BaseModel):
+    recorded: bool
 
 
 class SshKey(BaseModel):
@@ -179,3 +194,13 @@ def register(app: FastAPI, gw: Gateway) -> None:
         # The approval card shows the params. Off is the one change that can lock an owner out, so it says what stays.
         params = {"enabled": req.enabled, **({} if req.enabled else {"note": OFF_WARNING})}
         return file(p, TOGGLE, params, idem, req.reason, req.idempotency_key)
+
+    @app.post("/v1/ssh/sessions", tags=["system"], operation_id="ssh.sessions.report", response_model=SessionRecorded,
+              responses=error_responses(401, 403, 422), openapi_extra=ASK)
+    def ssh_session_report(req: SessionReport, p: Principal = Depends(gw.principal)):
+        """Write one phone SSH session event to the audit log (owner only). It is the phone's own account: the box's
+        sshd journal remains the record of what actually logged in. Nothing here changes any access."""
+        owner(p, "report an SSH session")
+        gw.audit.append(f"ssh.session.{req.event}", p.as_dict(), None,
+                        {"fingerprint": req.fingerprint, "host": req.host, "detail": req.detail, "via": "phone", "source": "client_report"})
+        return {"recorded": True}

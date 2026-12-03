@@ -5,7 +5,9 @@
 // its own error mapping (ApiError), session renewal and response-shape checks on top. Binary transfers
 // (tus uploads, downloads) stay on fetch: the JSON client cannot carry them.
 // contract.ts checks the hand-written types in types.ts against the generated schema at compile time.
-import { completeStepUp, nextCursor, OneMind, OneMindError, NetworkError, STEP_UP_HEADER, stepUpOf, type StepUpRequest, type SpacesDocument, type operations } from '@onemind/sdk';
+import { completeStepUp, nextCursor, OneMind, OneMindError, NetworkError, STEP_UP_HEADER, stepUpOf, type StepUpRequest, type SpacesDocument, type components, type operations } from '@onemind/sdk';
+import { fetch as expoFetch } from 'expo/fetch';
+import { takeLines, type LegacyEvent } from '../ask/legacy';
 import { PasskeyError, type Passkeys } from '../lib/webauthn';
 import { noteProtocol, PROTOCOL_HEADER, PROTOCOL_VERSION } from '../lib/protocol';
 import {
@@ -31,18 +33,24 @@ import {
   type FileRoot,
   type FirstRunSettings,
   type FirstRunSettingsBody,
+  type AppearanceView,
   type HomeBody,
   type HomeView,
   type InboxItem,
   type Instance,
   type FamilyProfile,
   type KillSwitch,
+  type HubModeState,
+  type HubMode,
+  type StopRequest,
+  type StopView,
   type TokenInfo,
   type CreatedUser,
   type UserInfo,
   type LifecycleType,
   type LoginResult,
   type MeshView,
+  type SshView,
   type StatusView,
   type MonitoringSummary,
   type MyDeviceRemoved,
@@ -55,14 +63,24 @@ import {
   type SystemPlanPreview,
   type Me,
   type GeoSite,
+  type MapPacks,
   type MigratePlan,
   type NodeRecord,
+  type PhoneNodeReport,
+  type PhoneNodeView,
+  type PhoneSensorRequest,
   type Plan,
   type PlanPreview,
   type PushRegistration,
   type PushRegistrationRequest,
   type AppSecrets,
   type SecretsPublicKey,
+  type SealedInput,
+  type MoveContactIn,
+  type MoveEventIn,
+  type MoveJob,
+  type MoveKind,
+  type MoveKindOption,
   type WebAuthnAssertion,
   type WebAuthnAttestation,
   type WebAuthnCreationOptions,
@@ -98,6 +116,8 @@ export const OP = {
   tips: 'GET /v1/tips',
   /** UMB-P07: the person's own Home (appearance, layout, dock) kept on the hub. */
   homeGet: 'GET /v1/me/home',
+  /** The box's look for this person (mode, accent colours, wallpaper, brand): theme from the box. */
+  appearanceGet: 'GET /v1/appearance',
   spaces: 'GET /v1/me/spaces',
   /** §12.40. */
   appPlan: 'GET /v1/apps/{}/plan',
@@ -122,14 +142,28 @@ export const OP = {
   tokens: 'GET /v1/tokens',
   killSwitch: 'GET /v1/agents/kill-switch',
   killSwitchSet: 'PUT /v1/agents/kill-switch',
+  modeGet: 'GET /v1/instance/mode',
+  modeSet: 'PUT /v1/instance/mode',
+  stopList: 'GET /v1/stop',
+  stopApply: 'POST /v1/stop',
+  stopResume: 'DELETE /v1/stop/{}',
   osUpdates: 'GET /v1/os/updates',
   osUpdateHistory: 'GET /v1/os/updates/history',
   monitoringSummary: 'GET /v1/monitoring/summary',
   nodeMetrics: 'GET /v1/nodes/{}/metrics',
   appMetrics: 'GET /v1/apps/{}/metrics',
   mesh: 'GET /v1/mesh',
+  /** G8: this phone as a light node of the box. */
+  phoneNodes: 'GET /v1/phone-nodes',
+  phoneNodeReport: 'PUT /v1/me/phone-node',
+  phoneNodeRequests: 'GET /v1/me/phone-node/requests',
+  phoneNodeAnswer: 'POST /v1/me/phone-node/requests/{}',
   /** Phone Map tab (#656): the sites the plan is framed on. */
   sites: 'GET /v1/sites',
+  /** G2: the map areas (PMTiles packs) the box holds, which the phone can keep offline. */
+  mapPacks: 'GET /v1/map/packs',
+  /** G2b: the person's devices that share a location, drawn as the Find layer on the map. */
+  find: 'GET /v1/find',
   /** Health of every source at a glance. */
   status: 'GET /v1/status',
   /**
@@ -145,6 +179,39 @@ export const OP = {
   secretsPublicKey: 'GET /v1/secrets/public-key',
   /** G10: a one-time Headscale key for this device (owner session + step-up; mobile/src/mesh). */
   meshDeviceKey: 'POST /v1/mesh/device-keys',
+  /** Move to OneMind (move-in): the kinds, the caller's move and the passwords import into the Vault. */
+  moveKinds: 'GET /v1/move/kinds',
+  moveJobs: 'POST /v1/move/jobs',
+  vaultImport: 'POST /v1/vault/imports',
+  /** G9 owner terminal: the box's SSH state and keys, asking to enrol a key, and the phone's session report. */
+  ssh: 'GET /v1/ssh',
+  sshKeyAdd: 'POST /v1/ssh/keys',
+  sshSessions: 'POST /v1/ssh/sessions',
+  /** Settings parity: the hub's own Notifications, Security, Recovery and Standing approvals pages, read on the phone. */
+  notificationPrefs: 'GET /v1/notifications/preferences',
+  notificationChannels: 'GET /v1/notifications/channels',
+  approvalPolicies: 'GET /v1/approval-policies',
+  approvalPolicyRemove: 'DELETE /v1/approval-policies/{}',
+  passkeys: 'GET /v1/auth/passkeys',
+  authMethods: 'GET /v1/auth/methods',
+  authSessions: 'GET /v1/auth/sessions',
+  verificationRequirements: 'GET /v1/verification-requirements',
+  auditVerify: 'GET /v1/audit/verify',
+  tls: 'GET /v1/tls',
+  backupKit: 'GET /v1/backups/kit',
+  systemControls: 'GET /v1/system/controls',
+  /** Phone app screens: Projects (Work), Vault (names only), Fabric and Studio (read only). */
+  workProjects: 'GET /v1/work/projects',
+  workTasks: 'GET /v1/work/tasks',
+  vaultCredentials: 'GET /v1/vault/credentials',
+  vaultChange: 'POST /v1/vault/credentials',
+  fabric: 'GET /v1/fabric',
+  studioTemplates: 'GET /v1/studio/templates',
+  /** E5: the Ask tab. Legacy's chat stream and briefing, the box search, and the speech engine's status. */
+  legacyTurn: 'POST /v1/legacy/turns',
+  legacyBriefing: 'GET /v1/legacy/briefing',
+  search: 'GET /v1/search',
+  recorder: 'GET /v1/recorder',
 } as const;
 
 export type Op = (typeof OP)[keyof typeof OP];
@@ -211,8 +278,15 @@ function readUploadOffset(res: Response): number {
 /** A file-backed PATCH handed to the OS, with the same origin check and token renewal as fetch. */
 export type TusTransport = (url: string, headers: Record<string, string>, bytes: Uint8Array) => Promise<Response>;
 
+export type LegacyTurnBody = components['schemas']['Turn'];
+export type SearchHit = components['schemas']['SearchHit'];
 export type RecorderStatus = operations['recorder.status']['responses'][200]['content']['application/json'];
 export type SaveRecording = operations['recorder.save']['requestBody']['content']['application/json'];
+export type DictationStatus = operations['dictation.status']['responses'][200]['content']['application/json'];
+type DictationBody = operations['dictation.transcribe']['requestBody']['content']['application/json'];
+export type DictationClip = Omit<DictationBody, 'format' | 'save'> & Partial<Pick<DictationBody, 'format' | 'save'>>;
+export type Dictated = operations['dictation.transcribe']['responses'][200]['content']['application/json'];
+export type DictationEntry = operations['dictation.history']['responses'][200]['content']['application/json'][number];
 export type SavedRecording = operations['recorder.save']['responses'][200]['content']['application/json'];
 export type MessagesChat = operations['messages.chat.get']['responses'][200]['content']['application/json'];
 export type MessagesCommand = operations['messages.chat.submit']['requestBody']['content']['application/json'];
@@ -223,6 +297,7 @@ export type MeshDeviceKey = operations['mesh.device_keys.create']['responses'][2
 export type BuiltinApp = operations['builtinapps.list']['responses'][200]['content']['application/json'][number];
 export type BuiltinRecord = operations['builtinapps.get_record']['responses'][200]['content']['application/json'];
 type BuiltinRecordInput = operations['builtinapps.create_record']['requestBody']['content']['application/json'];
+type BuiltinRecordUpdate = operations['builtinapps.update_record']['requestBody']['content']['application/json'];
 type Calculation = operations['calculator.calculate']['responses'][200]['content']['application/json'];
 export type BuiltinRecordPage = {
   records: operations['builtinapps.list_records']['responses'][200]['content']['application/json'];
@@ -236,13 +311,25 @@ export interface OneMindApi {
   node(nodeId: string): Promise<NodeRecord>;
   apps(): Promise<CatalogApp[]>;
   builtinApps?(): Promise<BuiltinApp[]>;
-  builtinRecords?(appId: string, cursor?: string): Promise<BuiltinRecordPage>;
+  /** `query` is the box's own search (`q`), so a phone never has to download everything to find one record. */
+  builtinRecords?(appId: string, cursor?: string, query?: string): Promise<BuiltinRecordPage>;
   builtinRecord?(appId: string, recordId: string): Promise<BuiltinRecord>;
   messagesChat?(room?: string, before?: string): Promise<MessagesChat>;
   submitMessagesChat?(body: MessagesCommand, key: string): Promise<MessagesReceipt>;
   recorderStatus?(): Promise<RecorderStatus>;
+  /** E5: one Legacy question; events arrive as the box writes them (sources first, then text). */
+  legacyTurn?(body: LegacyTurnBody, key: string, signal?: AbortSignal): AsyncIterable<LegacyEvent>;
+  legacyBriefing?(): Promise<{ text: string }>;
+  /** G1g: the box's own search across apps, pages, files and tips. */
+  search?(query: string): Promise<SearchHit[]>;
+  dictationStatus?(): Promise<DictationStatus>;
+  dictationChooseModel?(id: string): Promise<DictationStatus>;
+  dictationTranscribe?(clip: DictationClip): Promise<Dictated>;
+  dictationHistory?(): Promise<DictationEntry[]>;
   saveRecording?(body: SaveRecording, key: string): Promise<SavedRecording>;
   createBuiltinRecord?(appId: string, body: BuiltinRecordInput, key: string): Promise<BuiltinRecord>;
+  /** PUT with the version the edit started from; the box answers 409 `stale_precondition` when the record moved on. */
+  updateBuiltinRecord?(appId: string, id: string, body: BuiltinRecordUpdate): Promise<BuiltinRecord>;
   deleteBuiltinRecord?(appId: string, id: string, version: number): Promise<void>;
   calculate?(expression: string): Promise<Calculation>;
   createAction(req: ActionRequest): Promise<Action>;
@@ -287,6 +374,24 @@ export interface OneMindApi {
   secretsPublicKey?(): Promise<SecretsPublicKey>;
   /** G10 (optional: only the live client; feature-detect with OP.meshDeviceKey). The hub asks for the step-up. */
   meshDeviceKey?(body: MeshDeviceKeyBody): Promise<MeshDeviceKey>;
+  /**
+   * Plain reads and one delete for screens that show a hub page as it is (optional: only the live client has
+   * them; feature-detect the route with `features`). They go through the same renewal and step-up path as every
+   * other call, so a screen never hand-rolls fetch. A screen on a client without them shows an honest empty state.
+   */
+  getJson?(path: string): Promise<unknown>;
+  deleteJson?(path: string): Promise<unknown>;
+  /** A POST that files a request (it still waits for an owner), with the idempotency key the box needs. */
+  postJson?(path: string, body: unknown, idempotencyKey: string): Promise<unknown>;
+  /** Move to OneMind (optional: only the live client has them; feature-detect with OP.moveJobs). Nothing here deletes. */
+  moveKinds?(): Promise<MoveKindOption[]>;
+  moveStart?(): Promise<MoveJob>;
+  moveJob?(id: string): Promise<MoveJob>;
+  moveReportFound?(id: string, body: { kind: MoveKind; path: 'phone' | 'file' | 'connector'; found: number; photos_source_id?: string }): Promise<MoveJob>;
+  moveImportItems?(id: string, body: { kind: 'contacts' | 'calendar'; found?: number; contacts?: MoveContactIn[]; events?: MoveEventIn[] }): Promise<MoveJob>;
+  moveImportFile?(id: string, body: { kind: 'contacts' | 'calendar'; file_name?: string; text: string; time_zone?: string }): Promise<MoveJob>;
+  /** Files one `vault.import` request (owner only); it waits in Needs you for the owner's approval. */
+  vaultImport?(body: { sealed: SealedInput[]; job_id?: string; idempotencyKey: string }): Promise<Action>;
   /** `me`: the newer `/v1/me/devices` routes (only when `features()` lists OP.meDevices). */
   deviceRequest(body: DeviceRequestBody, o?: { me?: boolean }): Promise<DeviceRequest>;
   deviceRequestStatus(id: string, pollCode?: string, o?: { me?: boolean }): Promise<DeviceRequest>;
@@ -296,6 +401,11 @@ export interface OneMindApi {
   // §12.41 first-run settings, owner only (403 for everyone else).
   /** UMB-P07: the person's Home and the ETag to send back with the next save. */
   spaces?(): Promise<SpacesDocument>;
+  /** Spaces with the ETag to send back; `saveSpaces` is a full replacement (412 when the box's copy moved on). */
+  spacesRead?(): Promise<{ doc: SpacesDocument; etag: string }>;
+  saveSpaces?(doc: SpacesDocument, etag: string): Promise<{ doc: SpacesDocument; etag: string }>;
+  /** Theme from the box (only when `features()` lists OP.appearanceGet); the ETag changes when the look does. */
+  appearance?(): Promise<{ appearance: AppearanceView; etag: string }>;
   home(): Promise<{ home: HomeView; etag: string }>;
   saveHome(doc: HomeBody, etag: string): Promise<{ home: HomeView; etag: string }>;
   onboardingSettings(): Promise<FirstRunSettings>;
@@ -305,6 +415,11 @@ export interface OneMindApi {
   appPlan(appId: string, type: LifecycleType | 'app.install'): Promise<PlanPreview>;
   // §12.12 backups. Both writes only FILE a request (`approve: false` is always sent); an owner approves it.
   backupStatus(): Promise<BackupStatus>;
+  /** G9 (owner only; feature-detect with OP.ssh). */
+  sshState(): Promise<SshView>;
+  /** Files an `ssh.key.add` request; it waits for an owner's approval (never approves itself). */
+  requestSshKey(body: { publicKey: string; label?: string; reason?: string; idempotencyKey: string }): Promise<Action>;
+  reportSshSession(body: { event: 'opened' | 'closed' | 'refused'; fingerprint: string; host: string; detail?: string }): Promise<{ recorded: boolean }>;
   backupDestinations(): Promise<BackupDestination[]>;
   backupRuns(): Promise<BackupRun[]>;
   requestBackupRun(body: { reason?: string; destination_id?: string; idempotencyKey: string }): Promise<Action>;
@@ -337,6 +452,13 @@ export interface OneMindApi {
   apiTokens(): Promise<TokenInfo[]>;
   killSwitch(): Promise<KillSwitch>;
   setKillSwitch(on: boolean, reason?: string): Promise<KillSwitch>;
+  /** The box's mode (calm, focus, away, night, ops, omni). Setting it is owner-only; Omni asks for a passkey. */
+  hubMode(): Promise<HubModeState>;
+  setHubMode(mode: HubMode | 'end-omni'): Promise<HubModeState>;
+  /** C9 Stop: the active and past holds (owner), start one with an idempotency key, and release one (owner, passkey). */
+  stops(): Promise<StopView[]>;
+  applyStop(body: StopRequest, key: string): Promise<StopView>;
+  resumeStop(id: string, key: string): Promise<StopView>;
   // System screens (read only, except that an install or a control is filed as a request).
   osUpdates(): Promise<OsUpdateStatus>;
   osUpdateHistory(): Promise<OsUpdateHistory>;
@@ -344,7 +466,15 @@ export interface OneMindApi {
   nodeMetrics(nodeId: string, window?: string): Promise<NodeMetrics>;
   appMetrics(appId: string): Promise<AppMetrics>;
   mesh(): Promise<MeshView>;
+  phoneNodes(): Promise<PhoneNodeView[]>;
+  reportPhoneNode(body: PhoneNodeReport, idempotencyKey: string): Promise<PhoneNodeView>;
+  phoneNodeRequests(): Promise<PhoneSensorRequest[]>;
+  answerPhoneRequest(id: string, allow: boolean, idempotencyKey: string): Promise<PhoneSensorRequest>;
   sites(): Promise<GeoSite[]>;
+  /** G2: the box's installed map packs and its free space. */
+  mapPacks(): Promise<MapPacks>;
+  /** G2: where to download one pack's PMTiles archive, with the headers the box needs. */
+  mapPackRequest(id: string): { url: string; headers: Record<string, string> };
   status(): Promise<StatusView>;
   systemPlan(type: SystemControlType): Promise<SystemPlanPreview>;
   // #715 My devices: the caller's own devices; removing one revokes everything it holds (a fresh passkey once passkeys are on).
@@ -471,6 +601,8 @@ export class HttpApi implements OneMindApi {
   private readonly base: string;
   private readonly tokens: TokenSource;
   private readonly fetchFn: FetchLike;
+  /** A fetch that hands the body over as it arrives (the plain RN fetch holds it until the end). */
+  private readonly streamFn: FetchLike;
   private readonly timeoutMs: number;
   private offsetMs: number | undefined;
   private renewing: Promise<string | undefined> | undefined;
@@ -484,12 +616,13 @@ export class HttpApi implements OneMindApi {
   /** The phone's passkeys: a change the hub wants confirmed in place (D-028) is confirmed with them. */
   private readonly passkeys: Passkeys | undefined;
 
-  constructor(opts: { token?: string; tokens?: TokenSource; baseUrl: string; fetchFn?: FetchLike; timeoutMs?: number; passkeys?: Passkeys }) {
+  constructor(opts: { token?: string; tokens?: TokenSource; baseUrl: string; fetchFn?: FetchLike; streamFn?: FetchLike; timeoutMs?: number; passkeys?: Passkeys }) {
     this.base = normalizeHubUrl(opts.baseUrl);
     this.passkeys = opts.passkeys;
     const fixed = opts.token;
     this.tokens = opts.tokens ?? { current: () => fixed };
     this.fetchFn = opts.fetchFn ?? ((input, init) => fetch(input, init));
+    this.streamFn = opts.streamFn ?? opts.fetchFn ?? ((input, init) => expoFetch(input, init as never) as unknown as Promise<Response>);
     this.timeoutMs = opts.timeoutMs ?? 10_000;
     this.sdk = new OneMind({
       baseUrl: this.base,
@@ -645,8 +778,9 @@ export class HttpApi implements OneMindApi {
   builtinApps() {
     return this.req<BuiltinApp[]>('GET', '/v1/builtin-apps', undefined, 'array');
   }
-  async builtinRecords(appId: string, cursor?: string): Promise<BuiltinRecordPage> {
-    const query = cursor ? `?cursor=${enc(cursor)}` : '';
+  async builtinRecords(appId: string, cursor?: string, q?: string): Promise<BuiltinRecordPage> {
+    const params = [q ? `q=${enc(q)}` : '', cursor ? `cursor=${enc(cursor)}` : ''].filter(Boolean);
+    const query = params.length ? `?${params.join('&')}` : '';
     let next: string | undefined;
     const records = await this.req<BuiltinRecordPage['records']>(
       'GET', `/v1/builtin-apps/${enc(appId)}/records${query}`, undefined, 'array',
@@ -657,6 +791,9 @@ export class HttpApi implements OneMindApi {
   createBuiltinRecord(appId: string, body: BuiltinRecordInput, key: string) {
     return this.req<BuiltinRecord>('POST', `/v1/builtin-apps/${enc(appId)}/records`, body, 'object',
       { headers: { 'Idempotency-Key': key } });
+  }
+  updateBuiltinRecord(appId: string, id: string, body: BuiltinRecordUpdate) {
+    return this.req<BuiltinRecord>('PUT', `/v1/builtin-apps/${enc(appId)}/records/${enc(id)}`, body, 'object');
   }
   deleteBuiltinRecord(appId: string, id: string, version: number) {
     return this.req<void>('DELETE', `/v1/builtin-apps/${enc(appId)}/records/${enc(id)}?version=${version}`);
@@ -674,8 +811,65 @@ export class HttpApi implements OneMindApi {
   submitMessagesChat(body: MessagesCommand, key: string) {
     return this.req<MessagesReceipt>('POST', '/v1/messages/chat', body, 'object', { headers: { 'Idempotency-Key': key } });
   }
+  search(query: string) {
+    return this.req<SearchHit[]>('GET', `/v1/search?q=${enc(query)}&limit=20`, undefined, 'array');
+  }
+  legacyBriefing() {
+    return this.req<{ text: string }>('GET', `/v1/legacy/briefing?timezone=${enc(Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC')}`);
+  }
+  /** The chat stream: one JSON object per line. Errors before the stream opens are ApiErrors like any other call. */
+  async *legacyTurn(body: LegacyTurnBody, key: string, signal?: AbortSignal, retried = false): AsyncIterable<LegacyEvent> {
+    const bearer = this.tokens.current();
+    const res = await this.streamFn(`${this.base}/v1/legacy/turns`, {
+      method: 'POST', signal,
+      headers: {
+        Accept: 'application/x-ndjson', 'Content-Type': 'application/json', 'Idempotency-Key': key,
+        'OneMind-API-Version': '1', [PROTOCOL_HEADER]: String(PROTOCOL_VERSION), ...(bearer ? { Authorization: `Bearer ${bearer}` } : {}),
+      },
+      body: JSON.stringify(body),
+    }).catch((e: unknown) => { throw new ApiError(0, 'network', e instanceof Error ? e.message : 'Network error'); });
+    if (!res.ok) {
+      let data: unknown;
+      try { data = JSON.parse(await res.text()); } catch { data = undefined; }
+      const err = errorFrom(res.status, data, res.headers.get('Retry-After'), res.headers.get('DPoP-Nonce'));
+      if (err.code === 'unauthenticated' && err.reason !== 'step_up_required' && bearer && !retried && this.tokens.refresh && (await this.renew())) {
+        yield* this.legacyTurn(body, key, signal, true);
+        return;
+      }
+      throw err;
+    }
+    let pending = '';
+    if (res.body && typeof res.body.getReader === 'function') {
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      try {
+        for (;;) {
+          const { done, value } = await reader.read();
+          const got = takeLines(pending, decoder.decode(value, { stream: !done }) + (done ? '\n' : ''));
+          pending = got.pending;
+          for (const e of got.events) yield e;
+          if (done) return;
+        }
+      } finally {
+        void reader.cancel().catch(() => undefined);
+      }
+    }
+    for (const e of takeLines('', (await res.text()) + '\n').events) yield e;
+  }
   recorderStatus() {
     return this.req<RecorderStatus>('GET', '/v1/recorder');
+  }
+  dictationStatus() {
+    return this.req<DictationStatus>('GET', '/v1/dictation');
+  }
+  dictationChooseModel(id: string) {
+    return this.req<DictationStatus>('PUT', '/v1/dictation/model', { id });
+  }
+  dictationTranscribe(clip: DictationClip) {
+    return this.req<Dictated>('POST', '/v1/dictation/transcribe', clip, 'object', { timeoutMs: 110000 });
+  }
+  dictationHistory() {
+    return this.req<DictationEntry[]>('GET', '/v1/dictation/history', undefined, 'array');
   }
   saveRecording(body: SaveRecording, key: string) {
     return this.req<SavedRecording>('POST', '/v1/recorder', body, 'object', { timeoutMs: 110000, headers: { 'Idempotency-Key': key } });
@@ -780,11 +974,41 @@ export class HttpApi implements OneMindApi {
   approverKeyRegister(body: { public_key: string; label: string; key_kind: 'hardware-reported' | 'software' }) {
     return this.req<ApproverKey>('POST', '/v1/auth/approver-keys', body);
   }
+  getJson(path: string) {
+    return this.req<unknown>('GET', path, undefined, 'any');
+  }
+  postJson(path: string, body: unknown, idempotencyKey: string) {
+    return this.req<unknown>('POST', path, body, 'any', { headers: { 'Idempotency-Key': idempotencyKey } });
+  }
+  deleteJson(path: string) {
+    return this.req<unknown>('DELETE', path, undefined, 'any');
+  }
   appSecrets(appId: string) {
     return this.req<AppSecrets>('GET', `/v1/apps/${enc(appId)}/secrets`);
   }
   secretsPublicKey() {
     return this.req<SecretsPublicKey>('GET', '/v1/secrets/public-key');
+  }
+  moveKinds() {
+    return this.req<MoveKindOption[]>('GET', '/v1/move/kinds', undefined, 'array');
+  }
+  moveStart() {
+    return this.req<MoveJob>('POST', '/v1/move/jobs');
+  }
+  moveJob(id: string) {
+    return this.req<MoveJob>('GET', `/v1/move/jobs/${enc(id)}`);
+  }
+  moveReportFound(id: string, body: { kind: MoveKind; path: 'phone' | 'file' | 'connector'; found: number; photos_source_id?: string }) {
+    return this.req<MoveJob>('PUT', `/v1/move/jobs/${enc(id)}/found`, body);
+  }
+  moveImportItems(id: string, body: { kind: 'contacts' | 'calendar'; found?: number; contacts?: MoveContactIn[]; events?: MoveEventIn[] }) {
+    return this.req<MoveJob>('POST', `/v1/move/jobs/${enc(id)}/items`, body, 'object', { timeoutMs: 120_000 });
+  }
+  moveImportFile(id: string, body: { kind: 'contacts' | 'calendar'; file_name?: string; text: string; time_zone?: string }) {
+    return this.req<MoveJob>('POST', `/v1/move/jobs/${enc(id)}/files`, body, 'object', { timeoutMs: 300_000 });
+  }
+  vaultImport({ idempotencyKey, ...body }: { sealed: SealedInput[]; job_id?: string; idempotencyKey: string }) {
+    return this.req<Action>('POST', '/v1/vault/imports', body, 'object', { headers: { 'Idempotency-Key': idempotencyKey }, timeoutMs: 120_000 });
   }
   async approverKeyRevoke(keyId: string) {
     await this.req<unknown>('DELETE', `/v1/auth/approver-keys/${enc(keyId)}`, undefined, 'any');
@@ -805,6 +1029,24 @@ export class HttpApi implements OneMindApi {
   }
   spaces() {
     return this.req<SpacesDocument>('GET', '/v1/me/spaces', undefined, 'object');
+  }
+  async spacesRead() {
+    let etag = '';
+    const doc = await this.req<SpacesDocument>('GET', '/v1/me/spaces', undefined, 'object', { onHeaders: (h) => void (etag = h.get('ETag') ?? '') });
+    return { doc, etag };
+  }
+  async saveSpaces(doc: SpacesDocument, etag: string) {
+    let next = '';
+    const saved = await this.req<SpacesDocument>('PUT', '/v1/me/spaces', doc, 'object', {
+      headers: { 'If-Match': etag },
+      onHeaders: (h) => void (next = h.get('ETag') ?? ''),
+    });
+    return { doc: saved, etag: next };
+  }
+  async appearance() {
+    let etag = '';
+    const appearance = await this.req<AppearanceView>('GET', '/v1/appearance', undefined, 'object', { onHeaders: (h) => void (etag = h.get('ETag') ?? '') });
+    return { appearance, etag };
   }
   async home() {
     let etag = '';
@@ -838,6 +1080,17 @@ export class HttpApi implements OneMindApi {
     return this.req<BackupRun[]>('GET', '/v1/backups/runs', undefined, 'array');
   }
   // `approve: false` is spelled out: a request from the phone never approves itself (§12.12).
+  sshState() {
+    return this.req<SshView>('GET', '/v1/ssh');
+  }
+  requestSshKey(body: { publicKey: string; label?: string; reason?: string; idempotencyKey: string }) {
+    return this.req<Action>('POST', '/v1/ssh/keys', { public_key: body.publicKey, label: body.label, reason: body.reason }, 'object', {
+      headers: { 'Idempotency-Key': body.idempotencyKey },
+    });
+  }
+  reportSshSession(body: { event: 'opened' | 'closed' | 'refused'; fingerprint: string; host: string; detail?: string }) {
+    return this.req<{ recorded: boolean }>('POST', '/v1/ssh/sessions', body);
+  }
   requestBackupRun(body: { reason?: string; destination_id?: string; idempotencyKey: string }) {
     const { idempotencyKey, ...rest } = body;
     return this.req<Action>('POST', '/v1/backups/runs', { scope: 'box', ...rest, approve: false }, 'object', {
@@ -950,6 +1203,21 @@ export class HttpApi implements OneMindApi {
   killSwitch() {
     return this.req<KillSwitch>('GET', '/v1/agents/kill-switch');
   }
+  hubMode() {
+    return this.req<HubModeState>('GET', '/v1/instance/mode');
+  }
+  setHubMode(mode: HubMode | 'end-omni') {
+    return this.req<HubModeState>('PUT', '/v1/instance/mode', { mode });
+  }
+  stops() {
+    return this.req<StopView[]>('GET', '/v1/stop', undefined, 'array');
+  }
+  applyStop(body: StopRequest, key: string) {
+    return this.req<StopView>('POST', '/v1/stop', body, 'object', { headers: { 'Idempotency-Key': key } });
+  }
+  resumeStop(id: string, key: string) {
+    return this.req<StopView>('DELETE', `/v1/stop/${enc(id)}`, undefined, 'object', { headers: { 'Idempotency-Key': key } });
+  }
   setKillSwitch(on: boolean, reason?: string) {
     return this.req<KillSwitch>('PUT', '/v1/agents/kill-switch', reason ? { on, reason } : { on });
   }
@@ -971,8 +1239,32 @@ export class HttpApi implements OneMindApi {
   mesh() {
     return this.req<MeshView>('GET', '/v1/mesh');
   }
+  phoneNodes() {
+    return this.req<PhoneNodeView[]>('GET', '/v1/phone-nodes', undefined, 'array');
+  }
+  reportPhoneNode(body: PhoneNodeReport, idempotencyKey: string) {
+    return this.req<PhoneNodeView>('PUT', '/v1/me/phone-node', body, 'object', { headers: { 'Idempotency-Key': idempotencyKey } });
+  }
+  phoneNodeRequests() {
+    return this.req<PhoneSensorRequest[]>('GET', '/v1/me/phone-node/requests', undefined, 'array');
+  }
+  answerPhoneRequest(id: string, allow: boolean, idempotencyKey: string) {
+    return this.req<PhoneSensorRequest>('POST', `/v1/me/phone-node/requests/${enc(id)}`, { allow }, 'object', {
+      headers: { 'Idempotency-Key': idempotencyKey },
+    });
+  }
   sites() {
     return this.req<GeoSite[]>('GET', '/v1/sites', undefined, 'array');
+  }
+  mapPacks() {
+    return this.req<MapPacks>('GET', '/v1/map/packs');
+  }
+  mapPackRequest(id: string) {
+    const bearer = this.tokens.current();
+    return {
+      url: `${this.base}/v1/map/packs/${enc(id)}/archive`,
+      headers: { 'OneMind-API-Version': '1', [PROTOCOL_HEADER]: String(PROTOCOL_VERSION), ...(bearer ? { Authorization: `Bearer ${bearer}` } : {}) },
+    };
   }
   status() {
     return this.req<StatusView>('GET', '/v1/status');

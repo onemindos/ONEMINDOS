@@ -146,3 +146,8 @@ cmd/onemind/cli/shell_test.go	192\.168\.1\.20	B-FP-6
 # B-FP-9: G10 mesh client. The mesh range Headscale assigns by default (100.64.0.0/10) is the route the app installs; the test names a tailnet host and a user-in-URL on the internal control name to prove the app refuses them.
 mobile/docs/mesh-client.md	100\.64\.0\.0	B-FP-9
 mobile/src/mesh/*	(100\.64\.0\.0|box\.tail1234\.ts\.net|me@control\.onemind\.internal)	B-FP-9
+# B-FP-6 / B-FP-9: phone client train (train/apps-2). Test inputs, never real hosts: a LAN hub URL the phone tests sign in to (home-network vs mesh connection labels, arrival and stop-mode tests), and addresses in the documented default mesh range (100.64.0.0/10) that the top bar labels as mesh and that the SSH host picker must refuse as a bare mesh IP.
+mobile/src/shell/TopBar.test.tsx	(192\.168\.1\.20|100\.64\.0\.7)	B-FP-6
+mobile/src/shell/StopMode.test.tsx	192\.168\.1\.20	B-FP-6
+mobile/src/places/ArrivalCard.test.tsx	192\.168\.1\.5	B-FP-6
+mobile/src/ssh/ssh.test.ts	100\.64\.0\.1	B-FP-9

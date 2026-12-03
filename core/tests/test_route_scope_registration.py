@@ -57,6 +57,8 @@ def test_routers_do_not_register_scopes_from_functions():
     ("GET", "/v1/me/home", None),
     ("HEAD", "/v1/me/home", None),
     ("PUT", "/v1/me/home", None),
+    ("GET", "/v1/appearance", None),
+    ("HEAD", "/v1/appearance", None),
     ("GET", "/v1/me/devices", None),  # #715: self-service, the handler requires a person's own session
     ("HEAD", "/v1/me/devices", None),
     ("DELETE", "/v1/me/devices/mdv_0123", None),

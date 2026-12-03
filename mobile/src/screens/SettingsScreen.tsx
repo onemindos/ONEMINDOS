@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
+import { BoxesSection } from '../boxes/BoxesSection';
+import { connectionPath } from '../lib/path';
 import { useCallback, useEffect, useState } from 'react';
 import { useNavigation } from '@react-navigation/native';
 import { View } from 'react-native';
+import { OP } from '../api/client';
 import { useHubData } from '../data';
 import { loadLink, type DeviceLink } from '../lib/device';
 import { renameThisPhone, useThisPhone } from '../lib/install';
@@ -16,6 +19,7 @@ import { BoxSettingsSection } from './BoxSettingsSection';
 import { DeviceSection } from './DeviceSection';
 import { IdentitySection } from './IdentitySection';
 import { PushSection } from './PushSection';
+import { StatusSurfaceSection } from './StatusSurfaceSection';
 
 const LIVE_LABEL: Record<string, string> = {
   open: 'live (event stream)',
@@ -60,10 +64,16 @@ export function SettingsScreen() {
       <AppearanceSection />
       <LockSection />
       <BoxSettingsSection />
+      <H2>Dictation</H2>
+      <Card>
+        <P muted small>Speak instead of typing. The text is made on your box.</P>
+        <Button label="Models and history" variant="secondary" onPress={() => nav.navigate('DictationModels' as never)} />
+      </Card>
       <DeviceSection link={link} onLink={onLink} name={name} onName={onName}
         onPermissions={() => nav.navigate('Permissions' as never)} />
       <PushSection deviceApproved={link?.state === 'active'} phone={phone} />
       <MeshSection name={name} />
+      <StatusSurfaceSection />
       <H2>Notifications on this phone</H2>
       <Card>
         <Row label="Allowed" value={notif === undefined ? 'checking…' : notif ? 'yes' : 'no'} />
@@ -82,9 +92,24 @@ export function SettingsScreen() {
           />
         </View>
       </Card>
+      <H2>Your box's settings</H2>
+      <Card>
+        <P muted small>The same pages as the dashboard Settings, read from your box. Changes that add power stay on the dashboard.</P>
+        <View style={s.wrap}>
+          <Button testID="settings-link-notifications" variant="secondary" label="Notifications" onPress={() => nav.navigate('NotificationsSettings' as never)} />
+          <Button testID="settings-link-security" variant="secondary" label="Security" onPress={() => nav.navigate('SecuritySettings' as never)} />
+          <Button testID="settings-link-recovery" variant="secondary" label="Recovery" onPress={() => nav.navigate('RecoverySettings' as never)} />
+          {features.has(OP.approvalPolicies) && <Button testID="settings-link-standing" variant="secondary" label="Standing approvals" onPress={() => nav.navigate('StandingApprovals' as never)} />}
+        </View>
+      </Card>
+      <H2>Your boxes</H2>
+      <Card>
+        <BoxesSection canAdd />
+      </Card>
       <H2>Connection</H2>
       <Card>
         <Row label="Hub" value={label} />
+        <Row label="Reached by" value={connectionPath(hubUrl).label} />
         <Row label="Instance" value={instance?.name ?? 'unknown'} />
         <Row label="Updates" value={LIVE_LABEL[live] ?? live} />
         <Row label="Hub API" value={instance?.api?.version ?? (features.source === 'openapi' ? 'v0 routes and some §12 routes' : 'v0')} />

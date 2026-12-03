@@ -230,6 +230,9 @@ dashboard push.vapid_key door
 dashboard surfaces.list door
 group dashboard-wider-read issue=#1232 The dashboard screen shows this same list through a wider read, so a second request would only repeat it: Settings > SSH keys (SshKeys.tsx) reads GET /v1/ssh (ssh.get), which returns the service state plus the same SshKey list from the same call (core/onemind_core/routers/ssh.py svc.view()); `onemind ssh-key list` calls the narrower read. test_surface_parity and core test_ssh_access check both halves. Founder to confirm.
 dashboard ssh.keys.list dashboard-wider-read
+group phone-session-report issue=#1232 G9: the owner's phone terminal tells the audit log when a session opens, closes or is refused. Only the phone sends it (the session lives there), so a dashboard screen or an `onemind` command for it would be a button that writes false audit rows. The box's sshd journal stays the record of real logins. Founder to confirm.
+dashboard ssh.sessions.report phone-session-report
+cli ssh.sessions.report phone-session-report
 group outsider-share-link issue=#1232 The page an outsider opens from a share link is served by the gateway itself, not the signed-in dashboard.
 dashboard share.download outsider-share-link
 dashboard share.open outsider-share-link
@@ -475,6 +478,57 @@ group notify-test-dashboard issue=#1475 The test-everywhere button belongs on th
 dashboard notifications.test notify-test-dashboard
 group voice-command-cli issue=#1502 Push-to-talk needs a microphone in a person's session (the dashboard Ask bar, the phone); a terminal command has no audio to send.
 cli voice.command voice-command-cli
+group client-apps-own-routes issue=#1654 Phone and desktop client train: routes whose caller is the phone app (mobile/src/api/client.ts) or the desktop app (desktop/src-tauri/src), for that device itself. A dashboard tab is not the device, and the CLI has no device state, microphone or theme to send. Founder to confirm per row.
+dashboard appearance.get client-apps-own-routes
+dashboard desktop.update_check client-apps-own-routes
+dashboard desktop.update_file client-apps-own-routes
+dashboard dictation.status client-apps-own-routes
+dashboard dictation.history client-apps-own-routes
+dashboard dictation.choose_model client-apps-own-routes
+dashboard dictation.transcribe client-apps-own-routes
+cli dictation.choose_model client-apps-own-routes
+cli dictation.transcribe client-apps-own-routes
+dashboard me.phone_node.report client-apps-own-routes
+dashboard me.phone_node.requests client-apps-own-routes
+dashboard me.phone_node.answer client-apps-own-routes
+cli me.phone_node.report client-apps-own-routes
+cli me.phone_node.answer client-apps-own-routes
+dashboard mesh.reach_get client-apps-own-routes
+dashboard mesh.reach_set client-apps-own-routes
+dashboard mesh.reach_test client-apps-own-routes
+cli mesh.reach_set client-apps-own-routes
+cli mesh.reach_test client-apps-own-routes
+dashboard move.kinds client-apps-own-routes
+dashboard move.list_jobs client-apps-own-routes
+dashboard move.start client-apps-own-routes
+dashboard move.get_job client-apps-own-routes
+dashboard move.report_found client-apps-own-routes
+dashboard move.import_items client-apps-own-routes
+dashboard move.import_file client-apps-own-routes
+cli move.start client-apps-own-routes
+cli move.report_found client-apps-own-routes
+cli move.import_items client-apps-own-routes
+cli move.import_file client-apps-own-routes
+dashboard vault.request_import client-apps-own-routes
+cli vault.request_import client-apps-own-routes
+group client-train-owner-views issue=#1654 Phone and desktop client train: the owner-side views of phones as light nodes (G8) have no dashboard screen or `onemind` command yet; the phone app is the only caller today.
+dashboard phones.list client-train-owner-views
+dashboard phones.request_sensor client-train-owner-views
+cli phones.request_sensor client-train-owner-views
+group client-train-no-caller-yet issue=#1654 Phone and desktop client train: the API landed with its feature (X3a moments, pick up where you left off, Legacy speech) but no screen, phone view or command calls it yet. Build the callers next; until then nothing in the product reaches these routes.
+dashboard moments.list client-train-no-caller-yet
+dashboard moments.settings.get client-train-no-caller-yet
+dashboard moments.settings.put client-train-no-caller-yet
+dashboard moments.dismiss client-train-no-caller-yet
+cli moments.settings.put client-train-no-caller-yet
+cli moments.dismiss client-train-no-caller-yet
+dashboard me.continuity.list client-train-no-caller-yet
+dashboard me.continuity.publish client-train-no-caller-yet
+dashboard me.continuity.stop client-train-no-caller-yet
+cli me.continuity.publish client-train-no-caller-yet
+cli me.continuity.stop client-train-no-caller-yet
+dashboard legacy.speak client-train-no-caller-yet
+cli legacy.speak client-train-no-caller-yet
 
 # ---- Market 2.0 train: signed catalogue and one app registry (M2-6, M2-8) ---------------------------
 group market-catalogue-dashboard issue=#1515 M2-6 ships the signed catalogue of upstream references and the proposed app updates as API plus `onemind market` commands. The dashboard Market screen does not show the catalogue or the update proposals yet; that screen is a follow-up in the next Market train.

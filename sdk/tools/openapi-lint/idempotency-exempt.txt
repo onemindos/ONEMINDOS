@@ -27,6 +27,8 @@ DELETE /v1/auth/authenticator-allowlist/{aaguid}  # removing a trusted model twi
 DELETE /v1/auth/approver-keys/{key_id}  # revoking twice is the same as once: a repeat finds no live key and changes nothing (#702)
 POST /v1/sites  # The caller supplies a unique site ID. A retry with that ID returns 409 before writing a site or a second creation audit record.
 PUT /v1/me/spaces  # a required If-Match is consumed by the first save, so a replay cannot write a second revision
+PUT /v1/me/continuity  # replaces this device's one pointer; a replay writes the same pointer and only moves its 12 h clock
+DELETE /v1/me/continuity  # deleting an absent pointer is a no-op (204 again)
 PUT /v1/me/dashboard-card  # replaces the caller's single card; identical saves leave state and audit unchanged
 DELETE /v1/me/devices/{device_id}  # Lost this device (#715) is idempotent by design: a repeat revokes nothing and answers removed: false
 PATCH /v1/files/uploads/{upload_id}  # tus: the Upload-Offset header makes a retried chunk safe
@@ -113,6 +115,17 @@ DELETE /v1/agents/teams/{team}  # dissolving a team twice is the same as once (t
 PUT /v1/agents/teams/{team}/members/{member}/budget  # sets one number; the same body twice leaves the same state
 DELETE /v1/agents/teams/{team}/members/{member}  # removing a member twice is the same as once (the second answers 404)
 POST /v1/notifications/test  # sends one labelled test to the caller's own inbox, channels and phones; a repeat is only a second test to the same person, capped per minute (429 rate_limited), and nothing is stored
+POST /v1/mesh/reach/test  # the live reach test only looks (router, names, a loop-back probe); a repeat looks again
+POST /v1/move/jobs  # one move per person: a repeat answers 200 with the same move
+PUT /v1/move/jobs/{job_id}/found  # sets the source's count; a repeat sets the same value
+POST /v1/move/jobs/{job_id}/items  # each entry is keyed by its source id, so a repeat never copies anything twice
+POST /v1/move/jobs/{job_id}/files  # each entry is keyed by its UID or content hash, so a repeat never copies anything twice
+PUT /v1/me/moments/settings  # replaces the caller's own choices; repeating the same document changes nothing
+POST /v1/me/moments/{moment_id}/dismiss  # hiding or muting the same card twice is the same as once
+PUT /v1/dictation/model  # sets the chosen speech model; the same body twice leaves the same state
+POST /v1/dictation/transcribe  # only listens: the same clip gives the same words and nothing is stored, except with save=true, where a repeat files one more labelled note (flagged for review)
+POST /v1/legacy/speak  # makes audio from the text with the box's own voice and stores nothing; a repeat makes the same audio
+POST /v1/ssh/sessions  # reports one phone terminal session to the audit log and changes no access; a repeat adds a second audit line (flagged for review)
 PUT /v1/integration-devices/{device_id}  # registering the same device twice leaves one record with the same fields
 DELETE /v1/integration-devices/{device_id}  # removing a device twice is the same as once (the second answers 404)
 POST /v1/integration-devices/{device_id}/telemetry  # a replay only rewrites the device's latest values

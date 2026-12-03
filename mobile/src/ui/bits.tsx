@@ -6,9 +6,12 @@ import type { ActionState, NodeStatus, PrincipalKind } from '../api/types';
 import { useHubData } from '../data';
 import { safeHttpUrl } from '../lib/scan';
 import { formatAgo } from '../lib/time';
+import { SyncBanner } from '../sync/SyncBanner';
+import { READING_WIDTH } from './layout';
 import { font, radiusControl, space, touchTarget, useTheme, type Palette } from './theme';
 
-export function Screen({ children, testID }: { children: ReactNode; testID?: string }) {
+/** `wide`: the screen lays out its own panes and wants the whole window; otherwise a wide window keeps a reading column. */
+export function Screen({ children, testID, wide }: { children: ReactNode; testID?: string; wide?: boolean }) {
   const t = useTheme();
   const { refreshing, reload } = useHubData();
   return (
@@ -17,10 +20,12 @@ export function Screen({ children, testID }: { children: ReactNode; testID?: str
       <ScrollView
         testID={testID}
         style={{ flex: 1 }}
-        contentContainerStyle={{ padding: space.lg, gap: space.md, paddingBottom: space.xl * 2 }}
+        contentContainerStyle={{ padding: space.lg, gap: space.md, paddingBottom: space.xl * 2,
+          ...(wide ? null : { width: '100%', maxWidth: READING_WIDTH, alignSelf: 'center' }) }}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => void reload()} tintColor={t.muted} />}
       >
         <DataAge />
+        <SyncBanner />
         {children}
       </ScrollView>
     </View>
@@ -143,9 +148,12 @@ export function Button({
   variant = 'primary',
   disabled,
   testID,
+  selected,
 }: {
   label: string;
   onPress: () => void;
+  /** For a choice among several buttons: tells a screen reader which one is on, not only the colour. */
+  selected?: boolean;
   variant?: 'primary' | 'secondary' | 'danger';
   disabled?: boolean;
   testID?: string;
@@ -159,7 +167,7 @@ export function Button({
     <Pressable
       testID={testID}
       accessibilityRole="button"
-      accessibilityState={{ disabled: !!disabled }}
+      accessibilityState={selected === undefined ? { disabled: !!disabled } : { disabled: !!disabled, selected }}
       disabled={disabled}
       onPress={onPress}
       style={({ pressed }) => [s.btn, {

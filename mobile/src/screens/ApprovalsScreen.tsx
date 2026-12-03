@@ -5,7 +5,10 @@ import { NavigationContext, NavigationRouteContext } from '@react-navigation/nat
 import type { TabParams } from '../nav';
 import type { components } from '@onemind/sdk';
 import { OP, type OneMindApi } from '../api/client';
+import { pulse } from '../device/haptics';
 import { HoldButton, requiresHold } from '../ui/HoldButton';
+import { TwoPane } from '../ui/TwoPane';
+import { useTwoPane } from '../ui/layout';
 import { approvalKeyNative, type ApprovalKeyNative } from '../../modules/onemind-approval-key';
 import { forget } from '../approvalKey';
 import { ApprovalKeySection, useApprovalKey } from '../approvalKey/ApprovalKeySection';
@@ -14,11 +17,13 @@ import type { Action, AppSecrets, ApproveBody, Risk, SecretValues } from '../api
 import { sealInstallSecrets, secretsToAsk } from '../lib/installSecrets';
 import { InstallSecretsForm } from './InstallSecretsForm';
 import { useHubData, useNow } from '../data';
-import { actionTitle, decide, isPending, keyCovers, principalLabel, sortByRecent, type Decision, type StepUp } from '../lib/approvals';
+import { useDeepGate } from '../lock/deepAction';
+import { actionTitle, decide, deepCheckFor, isPending, keyCovers, principalLabel, sortByRecent, type Decision, type StepUp } from '../lib/approvals';
 import { platformPasskeys } from '../lib/passkeys';
 import { formatAgo, secondsSince } from '../lib/time';
 import { summarizeAgents } from '../lib/people';
 import { useSignedIn, type Ability } from '../session';
+import { savedLine, useSavedApprovals } from '../sync/useSaved';
 import { Badge, Button, Card, H1, Loading, Notice, P, Row, Screen, StateBadge, s, type Tone } from '../ui/bits';
 import { font, space, touchTarget, useTheme } from '../ui/theme';
 
@@ -152,6 +157,20 @@ export function exactParams(a: Action): string {
   return JSON.stringify({ type: a.type, params: a.params }, null, 2);
 }
 
+/** One line of the list pane on a wide window: the request and its risk; the chosen one is marked. */
+function PendingRow({ a, selected, onSelect }: { a: Action; selected: boolean; onSelect: () => void }) {
+  const t = useTheme();
+  return (
+    <Pressable accessibilityRole="button" accessibilityState={{ selected }} accessibilityLabel={`Review ${requestTitle(a)}`}
+      onPress={onSelect} testID={`row-${a.id}`}
+      style={{ minHeight: touchTarget, borderRadius: 12, borderWidth: selected ? 2 : 1, padding: space.md, gap: 2,
+        borderColor: selected ? t.accent : t.border, backgroundColor: selected ? t.accentSoft : t.card }}>
+      <Text style={{ color: t.text, fontSize: font.md, fontWeight: font.semibold }}>{requestTitle(a)}</Text>
+      <Text style={{ color: t.muted, fontSize: font.sm }}>{riskLabel(a)}</Text>
+    </Pressable>
+  );
+}
+
 function PendingCard({
   a,
   now,
@@ -163,6 +182,7 @@ function PendingCard({
   onExpand,
   canSign,
   hasCredential,
+  passkeysHere,
   onDecide,
 }: {
   a: Action;
@@ -175,6 +195,8 @@ function PendingCard({
   onExpand: () => void;
   canSign: boolean;
   hasCredential: boolean;
+  /** A passkey can be used in this build (false on an iPhone app with no associated domain). */
+  passkeysHere: boolean;
   onDecide: (a: Action, d: Decision, holdMs?: number) => void;
 }) {
   const t = useTheme();
@@ -221,14 +243,19 @@ function PendingCard({
           ? "This phone's approval key signs after you confirm with your fingerprint or face. A PIN is not accepted."
           : 'This request may ask for your passkey instead of the approval key. Physical actions always take the passkey.'}</P>
       )}
-      {canDecide !== 'no' && canSign && !hasCredential && <Notice text="Add a passkey to approve from this phone." />}
+      {canDecide !== 'no' && canSign && !hasCredential && (
+        <Notice text={passkeysHere ? 'Add a passkey to approve from this phone.' : 'This phone cannot approve yet: passkeys are not available in this app. Set up the approval key below, or approve in the dashboard. You can still refuse here.'} />
+      )}
+      {canDecide !== 'no' && canSign && keyed && !passkeysHere && !keyCovers(a) && (
+        <Notice text="This request needs a passkey, which this phone cannot give. Approve it in the dashboard; the approval key is only tried if the hub accepts it for this risk." />
+      )}
       <View style={{ gap: space.sm }}>
         {hold ? (
           <HoldButton key={`${a.updated_at}:${a.plan_sha256}`} testID={`approve-${a.id}`}
             label={duration ? `Hold to approve ${duration}` : 'Hold to approve'} disabled={off || !canSign || !hasCredential}
             onComplete={(holdMs) => onDecide(a, 'approve', holdMs)} />
         ) : (
-          <Button testID={`approve-${a.id}`} label={keyed && keyCovers(a) ? 'Approve with biometrics' : 'Approve with passkey'}
+          <Button testID={`approve-${a.id}`} label={keyed && (keyCovers(a) || !passkeysHere) ? 'Approve with biometrics' : passkeysHere ? 'Approve with passkey' : 'Approve'}
             disabled={off || !canSign || !hasCredential} onPress={() => onDecide(a, 'approve')} />
         )}
         <Button testID={`deny-${a.id}`} label="Refuse" variant="secondary" disabled={off} onPress={() => onDecide(a, 'deny')} />
@@ -242,12 +269,21 @@ export function ApprovalsScreen({ keyNative = approvalKeyNative }: { keyNative?:
   const now = useNow();
   const t = useTheme();
   const { api, canDecide, markForbidden, features, me, connection } = useSignedIn();
-  const { actions, hubOffsetMs, loading, reload, error, live } = useHubData();
+  const hub = useHubData();
+  const { hubOffsetMs, loading, reload, live } = hub;
+  // G3b: with the box out of reach since the app opened, show the requests last saved on this phone, for reading only.
+  // A saved copy can never be decided: the decision needs the box (and its signed challenge), so it stays disabled.
+  const saved = useSavedApprovals();
+  const fromSaved = hub.actions === undefined && !!saved;
+  const actions = hub.actions ?? (fromSaved ? saved.value : undefined);
+  const error = hub.error; // always set while a copy is shown, which keeps Approve and Refuse off
   const nav = useContext(NavigationContext);
+  const twoPane = useTwoPane();
   useLayoutEffect(() => nav?.setOptions({ headerShown: false }), [nav]);
   const route = useContext(NavigationRouteContext);
   const { id: reviewId, reviewKey } = (route?.params as TabParams['Approvals']) ?? {};
   const deciding = useRef(false);
+  const gate = useDeepGate();
   const [busy, setBusy] = useState<string>();
   const [msg, setMsg] = useState<{ text: string; ok: boolean }>();
   const hubNow = now + (hubOffsetMs ?? 0);
@@ -255,7 +291,8 @@ export function ApprovalsScreen({ keyNative = approvalKeyNative }: { keyNative?:
   const canSign = features.has(OP.approveOptions);
   const hubUrl = connection.mode === 'live' ? connection.hubUrl : undefined;
   const key = useApprovalKey(keyNative, hubUrl);
-  const hasCredential = (me?.passkeys ?? 0) > 0 || !!key.signer;
+  const passkeysHere = !!platformPasskeys();
+  const hasCredential = ((me?.passkeys ?? 0) > 0 && passkeysHere) || !!key.signer;
   const ctx: StepUp = { features, passkeys: platformPasskeys(), ownerHasPasskey: true, hubUrl, approvalKey: key.signer };
   // #528: the install secrets form, open for one request (the typed values live only inside the form).
   const [secretsForm, setSecretsForm] = useState<{ action: Action; secrets: AppSecrets; holdMs?: number; error?: string }>();
@@ -307,6 +344,18 @@ export function ApprovalsScreen({ keyNative = approvalKeyNative }: { keyNative?:
     deciding.current = true;
     setBusy(a.id);
     setMsg(undefined);
+    // Approving is a deeper action: a fresh fingerprint or face check, at this moment. The approval key already
+    // asks inside the system biometric prompt; a passkey and every physical action get the explicit check first.
+    const kind = d === 'approve' ? deepCheckFor(a, !!ctx.approvalKey && keyCovers(a)) : undefined;
+    if (kind) {
+      const ok = await gate.guard(kind, `Request ${a.id}`);
+      if (!ok.ok) {
+        setMsg({ text: ok.message, ok: false });
+        deciding.current = false;
+        setBusy(undefined);
+        return false;
+      }
+    }
     const r = await decide(decisionApi, a, d, sealed ? { ...ctx, sealed } : ctx);
     if (!r.ok && r.forbidden) markForbidden();
     // A new fingerprint or face killed the key: revoke it on the hub (best effort) and offer set-up again.
@@ -314,6 +363,7 @@ export function ApprovalsScreen({ keyNative = approvalKeyNative }: { keyNative?:
       await forget(api, key.rec, keyNative).catch(() => undefined);
       key.set(null);
     }
+    pulse(!r.ok ? 'failed' : d === 'approve' ? 'approved' : 'denied');
     setMsg({ text: r.message, ok: r.ok });
     await reload();
     deciding.current = false;
@@ -340,11 +390,27 @@ export function ApprovalsScreen({ keyNative = approvalKeyNative }: { keyNative?:
   const decided = latest.filter((a) => !isPending(a) && a.state !== 'requested');
   const agents = summarizeAgents(latest, undefined);
 
+  const renderPending = (a: Action) => (
+    <Fragment key={a.id}>
+      <PendingCard a={a} now={hubNow} canDecide={canDecide} busy={busy !== undefined || !!openForm} offline={!!error}
+        keyed={!!key.signer} canSign={canSign} hasCredential={hasCredential} passkeysHere={passkeysHere} expanded={a.id === expandedId}
+        onExpand={() => setSelection({ reviewId, reviewKey, segment: 'Waiting', id: a.id })}
+        onDecide={(x, d, holdMs) => void (d === 'approve' ? onApprove(x, holdMs) : onDecide(x, d, holdMs))} />
+      {openForm?.action.id === a.id && (
+        <InstallSecretsForm appName={openForm.secrets.app_id} secrets={openForm.secrets}
+          busy={sealing || busy !== undefined} error={openForm.error} submitLabel="Seal and approve"
+          onSubmit={(v) => void submitSecrets(v)} onCancel={() => setSecretsForm(undefined)} />
+      )}
+    </Fragment>
+  );
+
   return (
     <SafeAreaView edges={['top']} style={{ flex: 1 }}>
-      <Screen key={reviewKey ?? reviewId} testID="approvals">
+      <Screen key={reviewKey ?? reviewId} testID="approvals" wide={twoPane}>
         <H1>Needs you</H1>
-        {error ? (
+        {fromSaved ? (
+          <Notice tone="warn" text={`${savedLine(saved.savedAt)} The box is out of reach, so these are the requests it last showed. Approve and Refuse stay off until it answers.`} />
+        ) : error ? (
           <Notice tone="warn" text="Could not refresh requests. Approve and Refuse are disabled until the next successful refresh." />
         ) : actions === undefined ? (
           <Notice text="This account cannot read approval requests." />
@@ -374,19 +440,16 @@ export function ApprovalsScreen({ keyNative = approvalKeyNative }: { keyNative?:
             {canDecide === 'unknown' && actions !== undefined && <Notice text="The hub checks that you are an owner when you approve or refuse." />}
             {canDecide !== 'no' && !canSign && !!pending.length && <Notice text="This hub cannot sign phone approvals." />}
             {!visible.length && actions !== undefined && !error && <P muted>Nothing is waiting.</P>}
-            {visible.map((a) => (
-              <Fragment key={a.id}>
-                <PendingCard a={a} now={hubNow} canDecide={canDecide} busy={busy !== undefined || !!openForm} offline={!!error}
-                  keyed={!!key.signer} canSign={canSign} hasCredential={hasCredential} expanded={a.id === expandedId}
-                  onExpand={() => setSelection({ reviewId, reviewKey, segment: 'Waiting', id: a.id })}
-                  onDecide={(x, d, holdMs) => void (d === 'approve' ? onApprove(x, holdMs) : onDecide(x, d, holdMs))} />
-                {openForm?.action.id === a.id && (
-                  <InstallSecretsForm appName={openForm.secrets.app_id} secrets={openForm.secrets}
-                    busy={sealing || busy !== undefined} error={openForm.error} submitLabel="Seal and approve"
-                    onSubmit={(v) => void submitSecrets(v)} onCancel={() => setSecretsForm(undefined)} />
-                )}
-              </Fragment>
-            ))}
+            {twoPane ? (
+              /* Wide window: the list of waiting requests beside the one being reviewed. Same cards, same rules. */
+              <TwoPane testID="approvals-panes"
+                list={visible.map((a) => (
+                  <PendingRow key={a.id} a={a} selected={a.id === expandedId}
+                    onSelect={() => setSelection({ reviewId, reviewKey, segment: 'Waiting', id: a.id })} />
+                ))}
+                detail={visible.filter((a) => a.id === expandedId).map((a) => renderPending(a)).concat(
+                  !expandedId && actions !== undefined && !error ? [<P key="none" muted>Choose a request to review it.</P>] : [])} />
+            ) : visible.map((a) => renderPending(a))}
             <ApprovalKeySection api={api} features={features} native={keyNative} hubUrl={hubUrl} state={key} owner={canDecide !== 'no'} />
             {hubUrl && nav && <Button label="Notification settings" variant="secondary" onPress={() => nav.navigate('Settings')} />}
           </>

@@ -9,3 +9,5 @@ cli_group: agents
 state: existing
 kinds: []
 roles: [owner, adult]
+moments:
+  - {kind: proposal, class: attention, title: Proposal waiting}

@@ -77,3 +77,8 @@ test/qemu/run-tests.py:generic-api-key:46
 internal/leaf/testdata/hub-accounts-agents.golden.conf:generic-api-key:20
 internal/leaf/testdata/hub-accounts-agents-bound.golden.conf:generic-api-key:20
 internal/leaf/testdata/hub-accounts-agents-bound.golden.conf:generic-api-key:22
+# Phone places store (train/apps-2): the SecureStore item name 'onemind.places.v1' under a constant named KEY, not a secret; renamed in a later commit (history only).
+55eec3b64b3ea5bcfd5317b5fa45d5924d84fdd5:mobile/src/places/store.ts:generic-api-key:8
+# Phone SSH (G9, train/apps-2): the OpenSSH PEM BEGIN/END header literals in the key writer and its test, no key material; restructured in a later commit (history only).
+88d7188462784b3880b0f45892944ab5c297aa65:mobile/src/ssh/openssh.ts:private-key:92
+88d7188462784b3880b0f45892944ab5c297aa65:mobile/src/ssh/ssh.test.ts:private-key:26

@@ -1,6 +1,9 @@
 {
-  "platforms": ["android"],
+  "platforms": ["android", "apple"],
   "android": {
     "modules": ["os.onemind.boxtrust.BoxTrustModule"]
+  },
+  "apple": {
+    "modules": ["OneMindBoxTrustModule"]
   }
 }

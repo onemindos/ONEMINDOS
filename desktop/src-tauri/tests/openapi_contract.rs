@@ -45,7 +45,7 @@ fn query_params(spec: &Value, path: &str, method: &str) -> Vec<String> {
 const ROUTES: &[(&str, &str, &[&str], Option<(&[&str], &[&str])>)] = &[
     ("get", "/v1/instance", &[], Some((&["200"], &["name", "version", "hub_node_id"]))),
     ("get", "/v1/nodes", &[], Some((&["200"], &["status", "node_id"]))),
-    ("get", "/v1/actions", &[], Some((&["200"], &["id", "type", "state", "risk", "requested_by", "expires_at", "params", "plan_sha256"]))),
+    ("get", "/v1/actions", &["state", "limit"], Some((&["200"], &["id", "type", "state", "risk", "requested_by", "expires_at", "params", "plan_sha256"]))),
     // Older responses may also supply reason, target or principal_id as undeclared fallbacks.
     ("get", "/v1/actions/{action_id}", &[], Some((&["200"], &[
         "approval", "expires_at", "id", "params", "plan", "plan_sha256", "requested_by", "risk", "state", "type",
@@ -72,15 +72,34 @@ const ROUTES: &[(&str, &str, &[&str], Option<(&[&str], &[&str])>)] = &[
     ("get", "/v1/onboarding/settings", &[], Some((&["200"], &["box_name", "time_zone", "backup_choice", "backup_destination_id", "saved"]))),
     ("put", "/v1/onboarding/settings", &[], None),
     ("get", "/v1/events", &["types"], None),
+    // Dictation anywhere: the status card, the model choice and the clip upload (reads `text`).
+    ("get", "/v1/dictation", &[], Some((&["200"], &["state", "message", "engine_configured", "active_model", "kit", "models"]))),
+    ("put", "/v1/dictation/model", &[], None),
+    ("post", "/v1/dictation/transcribe", &[], Some((&["200"], &["text", "record_id"]))),
+    // H3: Open in Finder reads the person's active home share (`shares`: kind, state, person_id, name); the spec leaves the body untyped.
+    ("get", "/v1/shares/smb", &[], None),
+    // H5a: the popover's mode chip, Stop and search (controls.rs).
+    ("get", "/v1/instance/mode", &[], Some((&["200"], &["mode"]))),
+    ("put", "/v1/instance/mode", &[], None),
+    ("post", "/v1/stop", &[], None),
+    ("get", "/v1/search", &["q", "limit"], Some((&["200"], &["app_id", "title", "subtitle", "link"]))),
+    // H1b: joining this computer to the box's mesh (meshjoin.rs) and the box's trust profile for the Tailscale client.
+    ("get", "/v1/mesh/devices", &[], Some((&["200"], &["mesh", "control", "devices", "pending_keys"]))),
+    ("post", "/v1/mesh/devices", &[], Some((&["202"], &["id"]))),
+    ("post", "/v1/mesh/devices/key", &[], Some((&["200"], &["control_url", "auth_key"]))),
+    ("get", "/v1/tls/onemind.mobileconfig", &[], None),
+    // H7b: app updates from the owner's box (updates.rs, through tauri-plugin-updater over the pinned client).
+    ("get", "/v1/desktop/update/{channel}/{platform}", &[], None),
+    ("get", "/v1/desktop/update/files/{channel}/{name}", &[], None),
+    // The owner's away addresses (`away.domain`, `away.relay`) from Reach from anywhere (path.rs); the body is untyped.
+    ("get", "/v1/mesh/reach", &[], None),
 ];
 
 /// What the desktop uses that the spec does not declare today. Each is asserted still undeclared,
 /// so the entry must be deleted (and the check above takes over) once the spec gains it. The
-/// desktop tolerates both: it filters pending actions itself and treats a 404 preview as absent.
+/// desktop treats a 404 preview as absent.
 const KNOWN_UNDECLARED: &[(&str, &str)] = &[
     ("path", "/v1/actions/{action_id}/preview"),
-    ("query", "/v1/actions:state"),
-    ("query", "/v1/actions:limit"),
 ];
 
 #[test]

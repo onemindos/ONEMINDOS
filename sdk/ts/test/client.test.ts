@@ -303,6 +303,34 @@ describe("legacy", () => {
     expect(await om.legacy.briefing("America/New_York")).toEqual({ text: "Good morning" });
     expect(calls[0]?.url).toBe("http://localhost:8080/v1/legacy/briefing?timezone=America%2FNew_York");
   });
+
+  it("asks Legacy to word the brief only when the caller says so", async () => {
+    const { om, calls } = client(() => json(200, { text: "Good evening" }));
+    await om.legacy.briefing(undefined, { words: "legacy" });
+    await om.legacy.briefing();
+    expect(calls.map(({ url }) => url)).toEqual([
+      "http://localhost:8080/v1/legacy/briefing?words=legacy",
+      "http://localhost:8080/v1/legacy/briefing",
+    ]);
+  });
+});
+
+describe("moments", () => {
+  it("reads the rail, previews a mode and dismisses for the caller only", async () => {
+    const rail = { mode: "calm", moments: [], held: 0, more: 0 };
+    const { om, calls } = client(() => json(200, rail));
+    expect(await om.me.moments.list()).toEqual(rail);
+    await om.me.moments.list("focus");
+    await om.me.moments.dismiss("mom_0123456789abcdef01234567", "kind");
+    await om.me.moments.settings.save({ push_limit: 1, muted: ["photos"] });
+    expect(calls.map(({ url, init }) => `${init.method} ${url}`)).toEqual([
+      "GET http://localhost:8080/v1/me/moments",
+      "GET http://localhost:8080/v1/me/moments?mode=focus",
+      "POST http://localhost:8080/v1/me/moments/mom_0123456789abcdef01234567/dismiss",
+      "PUT http://localhost:8080/v1/me/moments/settings",
+    ]);
+    expect(JSON.parse(String(calls[2]?.init.body))).toEqual({ scope: "kind" });
+  });
 });
 
 describe("fromEnv", () => {
@@ -558,5 +586,16 @@ describe("actions.list paging", () => {
     expect(all.map((a) => a.id)).toEqual(["a1", "a2", "a3", "a4", "a5"]);
     expect((await om.actions.listAll({ state: "awaiting_approval", limit: 2 }, 3)).map((a) => a.id)).toEqual(["a1", "a2", "a3"]);
     expect(calls.every((c) => c.url.includes("state=awaiting_approval"))).toBe(true);
+  });
+});
+
+describe("me.appearance (theme from the box)", () => {
+  it("reads how the box looks with its ETag", async () => {
+    const view = { version: 1, mode: "dark", accent: { id: "teal" }, wallpaper: { id: "om-dusk-01" }, from_person: true };
+    const { om, calls } = client(() => json(200, view, { etag: '"x"' }));
+    const got = await om.me.appearance.get();
+    expect(got.etag).toBe('"x"');
+    expect(got.appearance.mode).toBe("dark");
+    expect(calls[0]!.url).toBe("http://localhost:8080/v1/appearance");
   });
 });

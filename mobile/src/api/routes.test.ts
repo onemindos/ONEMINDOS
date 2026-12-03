@@ -24,7 +24,7 @@ it('calls only routes the hub serves (or feature-detected ones it does not ship 
   const fn: FetchLike = async (url, init) => {
     const path = new URL(url).pathname.replace(/\/x1(?=\/|$)/g, '/{}');
     seen.push(`${init?.method ?? 'GET'} ${path}`);
-    const list = /\/(nodes|apps|builtin-apps|records|actions|notifications|alerts|registrations|destinations|runs|rules|roots|list|plans|sites)$/.test(path) && init?.method !== 'POST';
+    const list = /\/(nodes|apps|builtin-apps|records|actions|notifications|alerts|registrations|destinations|runs|rules|roots|list|plans|sites|phone-nodes|requests)$/.test(path) && init?.method !== 'POST';
     return new Response(JSON.stringify(list ? [] : { key: 'k', marked: 0 }), { status: 200 });
   };
   const api = new HttpApi({ baseUrl: 'https://hub.test', token: 't', fetchFn: fn });
@@ -32,7 +32,10 @@ it('calls only routes the hub serves (or feature-detected ones it does not ship 
   const calls: Array<() => Promise<unknown>> = [
     () => api.healthz(), () => api.instance(), () => api.nodes(), () => api.node(id), () => api.apps(),
     () => api.builtinApps(), () => api.builtinRecords(id), () => api.builtinRecord(id, id),
+    () => api.updateBuiltinRecord(id, id, { kind: 'note', title: 'T', body: '', version: 1 }),
     () => api.messagesChat(id), () => api.submitMessagesChat({ action: 'activate' }, id),
+    () => api.dictationStatus(), () => api.dictationChooseModel('whisper-base.en'), () => api.dictationHistory(),
+    () => api.dictationTranscribe({ audio: 'AAAA' }),
     () => api.recorderStatus(), () => api.saveRecording({ title: 'Note', filename: id, transcribe: false }, id),
     () => api.createAction({ type: 'app.install', params: {}, idempotency_key: 'k', expires_at: '' }),
     () => api.actions(), () => api.action(id), () => api.approve(id, { plan_sha256: 'p' }), () => api.deny(id),
@@ -55,6 +58,8 @@ it('calls only routes the hub serves (or feature-detected ones it does not ship 
     () => api.osUpdates(), () => api.osUpdateHistory(), () => api.monitoringSummary(), () => api.nodeMetrics(id), () => api.appMetrics(id),
     () => api.mesh(), () => api.sites(),
     () => api.myDevices(), () => api.removeMyDevice(id),
+    () => api.phoneNodes(), () => api.phoneNodeRequests(), () => api.answerPhoneRequest(id, true, 'k'),
+    () => api.reportPhoneNode({ label: 'p', network: 'wifi', share_position: false, lends: [] }, 'k'),
   ];
   // api.actions() reads two pages on purpose (the newest, plus every request still awaiting approval): one extra request.
   const EXTRA = 1;

@@ -81,7 +81,7 @@ export function PeopleScreen() {
   const list = users.data ?? [];
   return (
     <Screen testID="people">
-      <H1>People</H1>
+      <H1>Family</H1>
       <P muted small>Who can use this box, and as what. Role changes are made by an owner and need a fresh passkey on the hub.</P>
       {users.error && !users.data ? <Notice tone={users.forbidden ? 'warn' : 'bad'} text={users.forbidden ? 'Only an owner can see people.' : `Could not read people: ${users.error.message}`} /> : null}
       {list.map((u: UserInfo) => {

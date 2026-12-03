@@ -6,7 +6,7 @@ import { makeActions } from '../api/fixtures';
 import { MockApi } from '../api/mock';
 import { renderApp } from '../test/helpers';
 
-const labels = ['OneMind', 'Legacy', 'Home', 'OneMap', 'Approvals', 'Files', 'Market', 'Backups', 'Machines', 'Fabric', 'Trash'];
+const labels = ['OneMind', 'Legacy', 'Apps', 'Home', 'OneMap', 'Approvals', 'Files', 'Market', 'Backups', 'Machines', 'Fabric', 'Trash'];
 
 async function dock() {
   return screen.findByRole('navigation', { name: 'Main' });
@@ -68,4 +68,18 @@ it('opens Trash for an owner whose role was resolved by the gateway', async () =
   expect(trash).toHaveAttribute('href', '/files/trash');
   await user.click(trash);
   expect(await screen.findByRole('heading', { name: 'Trash' })).toBeVisible();
+});
+
+it('puts the Apps tile right after Legacy, and the disc ring on the OneMind tile with no number', async () => {
+  const user = userEvent.setup();
+  renderApp({ token: 'owner-demo', route: '/settings/desktop' });
+  await enablePreview(user);
+  const main = await dock();
+  await user.click(await screen.findByRole('button', { name: 'Close Settings' }));
+  const names = Array.from(main.querySelectorAll('.dsk-dock-label'), (l) => l.textContent);
+  expect(names.indexOf('Apps')).toBe(names.indexOf('Legacy') + 1);
+  expect(within(main).getByRole('link', { name: 'Apps' })).toHaveAttribute('href', '/spaces-apps');
+  const disc = await within(main).findByRole('img', { name: /^OneMind\. / });
+  expect(disc).toHaveAttribute('data-state');
+  expect(disc.closest('a')?.textContent).toBe('OneMind');
 });
