@@ -11,6 +11,8 @@ mod approvals;
 mod controls;
 mod dictation;
 mod deeplink;
+mod bar;
+mod disc;
 mod discovery;
 mod events;
 mod files;
@@ -50,6 +52,8 @@ const WAKE_GAP: Duration = Duration::from_secs(1);
 struct NeedsItem(MenuItem<Wry>);
 /// The tray line with the first box's connection state ("Home box: online"), files.rs.
 struct StateItem(MenuItem<Wry>);
+/// The disc state the tray icon shows now, so the icon is only redrawn when it changes (disc.rs).
+struct TrayDisc(Mutex<Option<disc::Disc>>);
 
 struct App {
     store: store::Store,
@@ -507,6 +511,94 @@ fn route_link(app_handle: &AppHandle, raw: &str, box_hint: Option<&str>) {
             let _ = app_handle.emit("join-link", json!({ "link": link }));
         }
     }
+}
+
+// ---- the floating OneMind bar (bar.rs) ----
+
+/// The global key: show the small bar over whatever app is in front, or hide it again. With no box joined
+/// there is nothing to show, so the popover opens to start joining.
+fn toggle_bar(app_handle: &AppHandle) {
+    let Some(w) = app_handle.get_webview_window(bar::LABEL) else { return focus_runbar(app_handle) };
+    if w.is_visible().unwrap_or(false) {
+        let _ = w.hide();
+        return;
+    }
+    if app_handle.state::<App>().store.list().is_empty() {
+        return toggle_popover(app_handle, None);
+    }
+    let _ = w.center();
+    let _ = w.show();
+    let _ = w.set_focus();
+    let _ = w.emit("shown", ());
+}
+
+/// The box the bar reads: the one the hub window shows, else the first saved box with a token.
+fn bar_box(app: &App) -> Option<store::SavedBox> {
+    let shown = app.hub_box.lock().unwrap().clone().and_then(|id| app.store.get(&id));
+    shown.or_else(|| app.store.list().into_iter().find(|b| store::token(&b.id).is_some()))
+}
+
+/// Everything the bar shows, from what the boxes last reported plus one read of the brief. Nothing is
+/// invented: a missing piece is left out or explained.
+#[tauri::command]
+async fn bar_state(app: State<'_, App>, zone: String) -> Result<bar::BarView, String> {
+    let (all, key): (Vec<api::Status>, String) = (app.last.lock().unwrap().values().cloned().collect(), app.prefs.lock().unwrap().global_key.clone());
+    let refs: Vec<&api::Status> = all.iter().collect();
+    let chosen = bar_box(&app);
+    let st = chosen.as_ref().and_then(|b| all.iter().find(|s| s.box_id == b.id));
+    let state = bar::disc_for(&refs);
+    let (mut brief, mut note) = (None, None);
+    match (&chosen, st) {
+        (None, _) => note = Some("No box is paired yet. Open the OneMind icon to pair one.".to_string()),
+        (Some(_), Some(s)) if !s.reachable => note = Some("Your box is not reachable, so there is no brief.".to_string()),
+        (Some(b), _) => {
+            let (b, token) = box_and_token(&app, &b.id).map_err(|e| e.to_string())?;
+            let http = http_for(&app, &b, false)?;
+            match api::get(&http, &b.url, Some(&token), &bar::briefing_path(&zone)).await {
+                Ok(Some(v)) => {
+                    brief = bar::parse_brief(&v, api::now());
+                    if brief.is_none() {
+                        note = Some("The box sent an empty brief.".to_string());
+                    }
+                }
+                Ok(None) => note = Some("This box does not write a brief yet.".to_string()),
+                Err(_) => note = Some("The box did not answer the brief just now.".to_string()),
+            }
+        }
+    }
+    Ok(bar::BarView {
+        disc: state,
+        word: state.word(),
+        reader: state.reader(),
+        box_name: st.and_then(|s| s.name.clone()).or_else(|| chosen.as_ref().map(|b| b.name.clone())),
+        brief,
+        brief_note: note,
+        needs: bar::needs_row(refs.iter().map(|s| bar::needs(s)).sum()),
+        ai: bar::ai_row(st.and_then(|s| s.agents.as_ref()), st.and_then(|s| s.stopped) == Some(true)),
+        pickup: None,
+        moments: Vec::new(),
+        key,
+    })
+}
+
+/// Enter in the bar: the hub window opens with the typed words in its run bar. Nothing runs from here.
+#[tauri::command]
+fn bar_submit(app_handle: AppHandle, query: String) {
+    if let Some(w) = app_handle.get_webview_window(bar::LABEL) {
+        let _ = w.hide();
+    }
+    with_hub(&app_handle, bar::submit_script(&query));
+}
+
+/// A row of the bar opens its place in the hub window (only the places bar.rs lists).
+#[tauri::command]
+fn bar_go(app_handle: AppHandle, dest: String) -> Result<(), String> {
+    let script = bar::go_script(&dest).ok_or("unknown_place")?;
+    if let Some(w) = app_handle.get_webview_window(bar::LABEL) {
+        let _ = w.hide();
+    }
+    with_hub(&app_handle, script);
+    Ok(())
 }
 
 // ---- the global key (shortcut.rs) ----
@@ -1189,23 +1281,32 @@ fn update_tray(app_handle: &AppHandle) {
         let _ = item.0.set_text(files::state_line(name.as_deref(), st.map(|s| s.reachable)));
     }
     if let Some(tray) = app_handle.tray_by_id("main") {
-        let mut parts = Vec::new();
-        if pending > 0 {
-            parts.push(format!("{pending} waiting for approval"));
-        }
-        if alerts > 0 {
-            parts.push(format!("{alerts} open alert(s)"));
-        }
-        if unread > 0 {
-            parts.push(format!("{unread} unread"));
-        }
-        if down > 0 {
-            parts.push(format!("{down} box(es) unreachable"));
-        }
-        let tip = if parts.is_empty() { "OneMind: nothing needs you".to_string() } else { format!("OneMind: {}", parts.join(", ")) };
+        // The disc (disc.rs): drawn for the state the boxes report. Before the first poll, or with no box
+        // paired, it stays a plain ring: nothing is claimed that is not known.
+        let all: Vec<&api::Status> = last.values().collect();
+        let known = !all.is_empty();
+        let state = if known { bar::disc_for(&all) } else { disc::Disc::Calm };
+        let tip = if !known {
+            if app.store.list().is_empty() { "OneMind: no box paired yet".to_string() } else { "OneMind".to_string() }
+        } else {
+            bar::tooltip(state, bar::needs_all(&all), down)
+        };
         let _ = tray.set_tooltip(Some(&tip));
+        if let Some(mem) = app_handle.try_state::<TrayDisc>() {
+            let mut shown = mem.0.lock().unwrap();
+            if *shown != Some(state) {
+                let template = cfg!(target_os = "macos");
+                let img = tauri::image::Image::new_owned(disc::icon_rgba(state, template), disc::SIZE, disc::SIZE);
+                if tray.set_icon(Some(img)).is_ok() {
+                    let _ = tray.set_icon_as_template(template);
+                    *shown = Some(state);
+                }
+            }
+        }
+        // No number beside the icon: the disc shows what kind of moment it is, never how many (the count
+        // is in the menu's first line and in the popover).
         #[cfg(target_os = "macos")]
-        let _ = tray.set_title(if needs > 0 { Some(needs.to_string()) } else { None::<String> });
+        let _ = tray.set_title(None::<String>);
     }
 }
 
@@ -1368,7 +1469,7 @@ pub fn run() {
                     if is_dictation {
                         dictation_key(app, event.state());
                     } else if event.state() == ShortcutState::Pressed {
-                        focus_runbar(app);
+                        toggle_bar(app);
                     }
                 })
                 .build(),
@@ -1380,6 +1481,7 @@ pub fn run() {
 
             app.manage(updates::Pending::default());
             app.manage(dictation::Live::default());
+            app.manage(TrayDisc(Mutex::new(None)));
             let dir = app.path().app_config_dir().expect("config dir");
             let prefs = shortcut::Prefs::load(&dir);
             app.manage(App {
@@ -1540,6 +1642,17 @@ pub fn run() {
                 }
             });
 
+            // The floating bar closes when it loses focus, like the popover (unless pinned for screenshots).
+            if let Some(b) = app.get_webview_window(bar::LABEL) {
+                let b2 = b.clone();
+                b.on_window_event(move |e| {
+                    if let WindowEvent::Focused(false) = e {
+                        if std::env::var_os("ONEMIND_DESKTOP_PIN").is_none() {
+                            let _ = b2.hide();
+                        }
+                    }
+                });
+            }
             // The system-wide key. A key the OS refuses is reported in the popover (shortcut_get: active=false).
             if !prefs.global_key.is_empty() {
                 let _ = app.global_shortcut().register(prefs.global_key.as_str());
@@ -1604,6 +1717,9 @@ pub fn run() {
             autostart_set,
             shortcut_get,
             shortcut_set,
+            bar_state,
+            bar_submit,
+            bar_go,
             hide,
             quit
         ])

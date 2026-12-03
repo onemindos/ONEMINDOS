@@ -243,8 +243,40 @@ pub struct Status {
     /// The hub's desktop mode (`GET /v1/instance/mode`: calm, focus, away, night, ops, omni). `None`:
     /// the box does not serve it, or the token is not a person's.
     pub mode: Option<String>,
+    /// The agent kill switch (`GET /v1/agents/kill-switch`): true while every AI agent is refused.
+    /// `None`: the box does not say (the disc then never shows Stopped).
+    pub stopped: Option<bool>,
+    /// What `GET /v1/agents` reports. `None`: no such route for this token.
+    pub agents: Option<Agents>,
     /// Unix seconds when this was read, so the UI can say "from 3 min ago".
     pub fetched_at: u64,
+}
+
+/// The agents the box knows, from `GET /v1/agents`. The box does not yet say who is running a task
+/// right now, so this counts what it does say: requests in the last 24 hours and decisions waiting.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct Agents {
+    pub total: usize,
+    /// Agents (not cancelled) with at least one request in the last 24 hours.
+    pub active_24h: usize,
+    /// Approvals the agents are waiting on.
+    pub waiting: usize,
+}
+
+pub fn parse_agents(v: &Value) -> Agents {
+    let list = items(v);
+    let live: Vec<&Value> = list.iter().filter(|a| a.get("cancelled").and_then(Value::as_bool) != Some(true)).collect();
+    let n = |a: &Value, k: &str| a.get(k).and_then(Value::as_u64).unwrap_or(0);
+    Agents {
+        total: live.len(),
+        active_24h: live.iter().filter(|a| n(a, "used_24h") > 0).count(),
+        waiting: live.iter().map(|a| n(a, "pending_approvals") as usize).sum(),
+    }
+}
+
+/// `GET /v1/agents/kill-switch` is `{on: bool, ...}`; anything else is "not said".
+pub fn parse_kill_switch(v: &Value) -> Option<bool> {
+    v.get("on").and_then(Value::as_bool)
 }
 
 pub fn now() -> u64 {
@@ -433,6 +465,8 @@ impl Status {
             os: None,
             storage: None,
             mode: None,
+            stopped: None,
+            agents: None,
             fetched_at: now(),
         }
     }
@@ -441,7 +475,7 @@ impl Status {
 pub async fn status(c: &reqwest::Client, box_id: &str, base: &str, token: &str) -> Status {
     let mut st = Status::unasked(box_id);
     let t = Some(token);
-    let (inst, nodes, actions, upd, bk, me, ntf, alr, osu, sto, mode) = tokio::join!(
+    let (inst, nodes, actions, upd, bk, me, ntf, alr, osu, sto, mode, kill, ags) = tokio::join!(
         get(c, base, t, "/v1/instance"),
         get(c, base, t, "/v1/nodes"),
         get(c, base, t, PENDING_PATH),
@@ -453,6 +487,8 @@ pub async fn status(c: &reqwest::Client, box_id: &str, base: &str, token: &str) 
         get(c, base, t, "/v1/os/updates"),
         get(c, base, t, "/v1/storage"),
         get(c, base, t, controls::MODE_PATH),
+        get(c, base, t, "/v1/agents/kill-switch"),
+        get(c, base, t, "/v1/agents"),
     );
     match inst {
         Ok(Some(i)) => {
@@ -501,6 +537,12 @@ pub async fn status(c: &reqwest::Client, box_id: &str, base: &str, token: &str) 
     if let Ok(Some(m)) = mode {
         st.mode = controls::parse_mode(&m);
     }
+    if let Ok(Some(k)) = kill {
+        st.stopped = parse_kill_switch(&k);
+    }
+    if let Ok(Some(a)) = ags {
+        st.agents = Some(parse_agents(&a));
+    }
     st
 }
 
@@ -533,6 +575,25 @@ mod tests {
         assert_eq!(p[0].requested_by.as_deref(), Some("agent:hermes-agent"));
         assert_eq!(p[0].risk.as_deref(), Some("destructive"));
         assert_eq!(p[0].target.as_deref(), Some("snap_01"));
+    }
+
+    #[test]
+    fn agents_count_what_the_box_says_and_skip_cancelled_ones() {
+        let v = json!([
+            {"id": "agent:a", "budget_per_day": 10, "used_24h": 3, "pending_approvals": 2, "cancelled": false},
+            {"id": "agent:b", "budget_per_day": 10, "used_24h": 0, "pending_approvals": 0, "cancelled": false},
+            {"id": "agent:c", "budget_per_day": 10, "used_24h": 9, "pending_approvals": 5, "cancelled": true}
+        ]);
+        assert_eq!(parse_agents(&v), Agents { total: 2, active_24h: 1, waiting: 2 });
+        assert_eq!(parse_agents(&json!([])), Agents { total: 0, active_24h: 0, waiting: 0 });
+    }
+
+    #[test]
+    fn the_kill_switch_is_only_known_when_the_box_says_so() {
+        assert_eq!(parse_kill_switch(&json!({"on": true, "reason": "x"})), Some(true));
+        assert_eq!(parse_kill_switch(&json!({"on": false})), Some(false));
+        assert_eq!(parse_kill_switch(&json!({"on": "yes"})), None);
+        assert_eq!(parse_kill_switch(&json!([])), None);
     }
 
     #[test]

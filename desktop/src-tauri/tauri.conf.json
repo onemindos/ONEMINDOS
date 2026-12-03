@@ -20,6 +20,21 @@
         "skipTaskbar": true,
         "visible": false,
         "focus": true
+      },
+      {
+        "label": "bar",
+        "title": "OneMind bar",
+        "url": "bar.html",
+        "width": 640,
+        "height": 420,
+        "resizable": false,
+        "decorations": false,
+        "alwaysOnTop": true,
+        "skipTaskbar": true,
+        "visible": false,
+        "focus": true,
+        "visibleOnAllWorkspaces": true,
+        "center": true
       }
     ],
     "security": {
@@ -36,7 +51,14 @@
   },
   "bundle": {
     "active": true,
-    "targets": ["app", "dmg", "nsis", "msi", "deb", "appimage"],
+    "targets": [
+      "app",
+      "dmg",
+      "nsis",
+      "msi",
+      "deb",
+      "appimage"
+    ],
     "category": "Utility",
     "shortDescription": "Your OneMind box from the menu bar",
     "copyright": "OneMind contributors, Apache-2.0",
@@ -50,10 +72,16 @@
       "minimumSystemVersion": "14.0"
     },
     "linux": {
-      "deb": { "depends": ["libayatana-appindicator3-1"] }
+      "deb": {
+        "depends": [
+          "libayatana-appindicator3-1"
+        ]
+      }
     },
     "windows": {
-      "webviewInstallMode": { "type": "downloadBootstrapper" }
+      "webviewInstallMode": {
+        "type": "downloadBootstrapper"
+      }
     }
   }
 }
