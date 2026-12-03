@@ -14,7 +14,8 @@ from uuid import uuid4
 import nats
 import nkeys
 from synadia_ai.agent_service import AgentService, PromptStream
-from synadia_ai.agents import Attachment, Envelope, ProtocolError
+from synadia_ai.agents import Attachment, Envelope, ProtocolError, QueryChunk, QueryTimeout
+from synadia_ai.agents.envelope import decode
 
 from .tools import CredentialProvider, NatsTools, Tools, wait_for_approval, wait_for_nats_approval
 
@@ -161,11 +162,14 @@ class Agent:
 
         self._status = await self.nc.subscribe(self.identity.subject("status"), cb=status)
 
-    async def serve(self, handler: Handler, *, capabilities: Sequence[str] = (), attachments: bool = False):
+    async def serve(self, handler: Handler, *, capabilities: Sequence[str] = (), attachments: bool = False,
+                    queries: bool = False):
         """Advertise immediately and start handling prompts once approved.
 
         `handler(text)` yields reply text chunks. With `attachments=True` the endpoint advertises
         `attachments_ok: true` and the handler is called as `handler(text, attachments)`.
+        With `queries=True` the handler also gets `ask=`, `await ask(prompt, timeout=300)`: it sends a `query`
+        chunk into the reply stream and returns the caller's answer text (raises QueryTimeout when none comes).
         """
         if self._serving:
             raise RuntimeError("This agent is already serving")
@@ -181,7 +185,23 @@ class Agent:
             files: list[Attachment] = list(envelope.attachments or [])
             async with asyncio.timeout(120):
                 frames = 0
-                chunks = handler(envelope.prompt, files) if attachments else handler(envelope.prompt)
+                async def ask(question: str, timeout: float = 300) -> str:
+                    # Not stream.ask(): it replies on a fixed `_inbox.agents.` prefix, which the hub refuses an
+                    # agent. This one listens on the agent's own `_INBOX_<name>.` prefix.
+                    subject = self.nc.new_inbox()
+                    sub = await self.nc.subscribe(subject)
+                    try:
+                        await stream.send(QueryChunk(id=uuid4().hex, reply_subject=subject, prompt=question))
+                        try:
+                            return decode((await sub.next_msg(timeout=timeout)).data).prompt
+                        except nats.errors.TimeoutError:
+                            raise QueryTimeout(f"no answer within {timeout}s") from None
+                    finally:
+                        with suppress(Exception):
+                            await sub.unsubscribe()
+
+                extra = {"ask": ask} if queries else {}
+                chunks = handler(envelope.prompt, files, **extra) if attachments else handler(envelope.prompt, **extra)
                 async for chunk in chunks:
                     if not isinstance(chunk, str) or len(chunk.encode()) > REPLY_BYTES or frames >= MAX_REPLY_FRAMES:
                         raise ValueError("Invalid response chunk")
