@@ -28,6 +28,7 @@ ORDER = 254
 BASE = "/v1/integration-devices"
 register_route_scope("GET,HEAD", BASE, ("nodes:read",))
 register_route_scope("GET,HEAD", BASE + "/cot", ("nodes:read",))
+register_route_scope("GET,HEAD", BASE + "/[^/]+/commands", ("integrations:write",))  # the adapter polls its approved commands
 register_route_scope("PUT,POST,DELETE", BASE + "/.*", ("integrations:write",))
 READ = {"security": [{"bearer": ["nodes:read"]}]}
 WRITE = {"security": [{"bearer": ["integrations:write"]}]}
@@ -65,12 +66,12 @@ def register(app: FastAPI, gw: Gateway) -> None:
         preview_for=lambda p: {"kind": "text", "text": f"Send {p['command']} to {p['device_id']}"},
     ))
 
-    @app.get(BASE, tags=["integrations"], operation_id="integration_devices.list", responses=error_responses(401, 403), openapi_extra=READ)
+    @app.get(BASE, tags=["integrations"], operation_id="integrationdevices.list", responses=error_responses(401, 403), openapi_extra=READ)
     def list_devices(_: Principal = Depends(gw.principal)) -> list[IntegrationDevice]:
         with gw.db.session() as s:
             return [to_device(r) for r in rows(s)]
 
-    @app.get(BASE + "/cot", tags=["integrations"], operation_id="integration_devices.cot",
+    @app.get(BASE + "/cot", tags=["integrations"], operation_id="integrationdevices.cot",
              response_class=Response, responses={200: {"content": {"application/xml": {"schema": {"type": "string"}}}},
                                                  **error_responses(401, 403)}, openapi_extra=READ)
     def cot(_: Principal = Depends(gw.principal)) -> Response:
@@ -80,7 +81,7 @@ def register(app: FastAPI, gw: Gateway) -> None:
             events = [e for r in rows(s) if (e := cot_event(to_device(r), now))]
         return Response("<events>" + "".join(events) + "</events>", media_type="application/xml")
 
-    @app.put(BASE + "/{device_id}", tags=["integrations"], operation_id="integration_devices.register",
+    @app.put(BASE + "/{device_id}", tags=["integrations"], operation_id="integrationdevices.register",
              responses=error_responses(401, 403, 422), openapi_extra=WRITE)
     def put_device(device_id: DeviceId, body: DeviceRegistration, p: Principal = Depends(owner)) -> IntegrationDevice:
         with gw.db.session.begin() as s:
@@ -97,7 +98,7 @@ def register(app: FastAPI, gw: Gateway) -> None:
                         {"device_id": device_id, "type": body.type, "integration_id": body.integration_id})
         return out
 
-    @app.post(BASE + "/{device_id}/telemetry", tags=["integrations"], operation_id="integration_devices.telemetry",
+    @app.post(BASE + "/{device_id}/telemetry", tags=["integrations"], operation_id="integrationdevices.telemetry",
               responses=error_responses(401, 403, 404, 422), openapi_extra=WRITE)
     def post_telemetry(device_id: DeviceId, body: Telemetry, p: Principal = Depends(owner)) -> IntegrationDevice:
         with gw.db.session.begin() as s:
@@ -108,7 +109,7 @@ def register(app: FastAPI, gw: Gateway) -> None:
             s.flush()
             return to_device(row)
 
-    @app.get(BASE + "/{device_id}/commands", tags=["integrations"], operation_id="integration_devices.commands",
+    @app.get(BASE + "/{device_id}/commands", tags=["integrations"], operation_id="integrationdevices.commands",
              responses=error_responses(401, 403, 404), openapi_extra=WRITE)
     def commands(device_id: DeviceId, _: Principal = Depends(owner)) -> list[dict]:
         """Approved commands waiting for the adapter, oldest first."""
@@ -118,7 +119,7 @@ def register(app: FastAPI, gw: Gateway) -> None:
                 raise ApiError(404, "not_found", "No such device")
             return row.record.get("commands", [])
 
-    @app.delete(BASE + "/{device_id}", tags=["integrations"], operation_id="integration_devices.remove", status_code=204,
+    @app.delete(BASE + "/{device_id}", tags=["integrations"], operation_id="integrationdevices.remove", status_code=204,
                 responses=error_responses(401, 403, 404), openapi_extra=WRITE)
     def remove(device_id: DeviceId, p: Principal = Depends(owner)) -> Response:
         with gw.db.session.begin() as s:

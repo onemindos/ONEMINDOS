@@ -54609,7 +54609,7 @@
     },
     "/v1/integration-devices": {
       "get": {
-        "operationId": "integration_devices.list",
+        "operationId": "integrationdevices.list",
         "responses": {
           "200": {
             "content": {
@@ -54618,7 +54618,7 @@
                   "items": {
                     "$ref": "#/components/schemas/IntegrationDevice"
                   },
-                  "title": "Response Integration Devices.List",
+                  "title": "Response Integrationdevices.List",
                   "type": "array"
                 }
               }
@@ -54662,7 +54662,7 @@
     "/v1/integration-devices/cot": {
       "get": {
         "description": "Every device with a position as one CoT event, for the TAK bridge to forward.",
-        "operationId": "integration_devices.cot",
+        "operationId": "integrationdevices.cot",
         "responses": {
           "200": {
             "content": {
@@ -54710,7 +54710,7 @@
     },
     "/v1/integration-devices/{device_id}": {
       "delete": {
-        "operationId": "integration_devices.remove",
+        "operationId": "integrationdevices.remove",
         "parameters": [
           {
             "in": "path",
@@ -54782,7 +54782,7 @@
         ]
       },
       "put": {
-        "operationId": "integration_devices.register",
+        "operationId": "integrationdevices.register",
         "parameters": [
           {
             "in": "path",
@@ -54874,7 +54874,7 @@
     "/v1/integration-devices/{device_id}/commands": {
       "get": {
         "description": "Approved commands waiting for the adapter, oldest first.",
-        "operationId": "integration_devices.commands",
+        "operationId": "integrationdevices.commands",
         "parameters": [
           {
             "in": "path",
@@ -54897,7 +54897,7 @@
                     "additionalProperties": true,
                     "type": "object"
                   },
-                  "title": "Response Integration Devices.Commands",
+                  "title": "Response Integrationdevices.Commands",
                   "type": "array"
                 }
               }
@@ -54960,7 +54960,7 @@
     },
     "/v1/integration-devices/{device_id}/telemetry": {
       "post": {
-        "operationId": "integration_devices.telemetry",
+        "operationId": "integrationdevices.telemetry",
         "parameters": [
           {
             "in": "path",
