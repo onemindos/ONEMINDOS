@@ -168,3 +168,6 @@ input[type='text'][maxlength] { width: 100%; }
 .kbd { font-family: var(--om-font-mono, ui-monospace, monospace); font-size: var(--om-font-size-xs); padding: 1px var(--om-space-2); border: 1px solid var(--om-color-border-strong); border-radius: var(--om-radius-sm); background: var(--om-color-surface); color: var(--om-color-text); }
 .kbd.bad { border-color: var(--om-color-bad-border); background: var(--om-color-bad-bg); color: var(--om-color-bad-fg); }
 .shortcut-note { flex-basis: 100%; }
+.look-pick { display: flex; justify-content: space-between; align-items: center; gap: var(--om-space-3); margin: var(--om-space-2) var(--om-space-1); }
+.look-pick select { min-height: 32px; padding: 0 var(--om-space-2); border: 1px solid var(--om-color-border-strong); border-radius: var(--om-radius-md); background: var(--om-color-surface); color: var(--om-color-text); font: inherit; }
+.look-pick select:focus-visible { outline: 2px solid var(--om-color-focus); outline-offset: 2px; }

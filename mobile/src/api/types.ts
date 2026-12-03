@@ -715,7 +715,7 @@ export interface MigratePlan {
 export type ApprovalCard = components['schemas']['ApprovalCard'];
 
 /** UMB-P07 `/v1/me/home`: the person's Home document, generated from the gateway's OpenAPI (`@onemind/sdk`). */
-export type { HomeBody, HomeView } from '@onemind/sdk';
+export type { AppearanceView, HomeBody, HomeView } from '@onemind/sdk';
 
 /** `GET /v1/users` (owner only, §12.6). */
 export interface UserInfo {

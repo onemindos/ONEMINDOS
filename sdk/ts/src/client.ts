@@ -82,6 +82,8 @@ export type AllowRequest = components["schemas"]["AllowRequest"];
 /** The caller's own Home document (UMB-P07, `/v1/me/home`). */
 export type HomeView = components["schemas"]["HomeView"];
 export type HomeBody = components["schemas"]["HomeBody"];
+/** How the box looks for this person (`/v1/appearance`): mode, accent colours, wallpaper, brand. */
+export type AppearanceView = components["schemas"]["AppearanceView"];
 /** A Home document with the validator to send back on the next save. */
 export interface HomeWithEtag {
   home: HomeView;
@@ -520,6 +522,13 @@ export class OneMind {
       save: async (doc: HomeBody, etag: string): Promise<HomeWithEtag> => {
         const { body, headers } = await this.raw<HomeView>({ method: "PUT", path: "/v1/me/home", body: doc, headers: { "If-Match": etag } });
         return { home: body, etag: headers.get("etag") ?? "" };
+      },
+    },
+    appearance: {
+      /** How the box looks for this person, and its ETag (it changes when their Home appearance does). */
+      get: async (): Promise<{ appearance: AppearanceView; etag: string }> => {
+        const { body, headers } = await this.raw<AppearanceView>({ method: "GET", path: "/v1/appearance", retry: true });
+        return { appearance: body, etag: headers.get("etag") ?? "" };
       },
     },
   };

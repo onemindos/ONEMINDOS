@@ -33,6 +33,7 @@ import {
   type FileRoot,
   type FirstRunSettings,
   type FirstRunSettingsBody,
+  type AppearanceView,
   type HomeBody,
   type HomeView,
   type InboxItem,
@@ -109,6 +110,8 @@ export const OP = {
   tips: 'GET /v1/tips',
   /** UMB-P07: the person's own Home (appearance, layout, dock) kept on the hub. */
   homeGet: 'GET /v1/me/home',
+  /** The box's look for this person (mode, accent colours, wallpaper, brand): theme from the box. */
+  appearanceGet: 'GET /v1/appearance',
   spaces: 'GET /v1/me/spaces',
   /** §12.40. */
   appPlan: 'GET /v1/apps/{}/plan',
@@ -382,6 +385,8 @@ export interface OneMindApi {
   /** Spaces with the ETag to send back; `saveSpaces` is a full replacement (412 when the box's copy moved on). */
   spacesRead?(): Promise<{ doc: SpacesDocument; etag: string }>;
   saveSpaces?(doc: SpacesDocument, etag: string): Promise<{ doc: SpacesDocument; etag: string }>;
+  /** Theme from the box (only when `features()` lists OP.appearanceGet); the ETag changes when the look does. */
+  appearance?(): Promise<{ appearance: AppearanceView; etag: string }>;
   home(): Promise<{ home: HomeView; etag: string }>;
   saveHome(doc: HomeBody, etag: string): Promise<{ home: HomeView; etag: string }>;
   onboardingSettings(): Promise<FirstRunSettings>;
@@ -997,6 +1002,10 @@ export class HttpApi implements OneMindApi {
       onHeaders: (h) => void (next = h.get('ETag') ?? ''),
     });
     return { doc: saved, etag: next };
+  async appearance() {
+    let etag = '';
+    const appearance = await this.req<AppearanceView>('GET', '/v1/appearance', undefined, 'object', { onHeaders: (h) => void (etag = h.get('ETag') ?? '') });
+    return { appearance, etag };
   }
   async home() {
     let etag = '';

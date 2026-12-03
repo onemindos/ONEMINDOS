@@ -148,9 +148,12 @@ export function Button({
   variant = 'primary',
   disabled,
   testID,
+  selected,
 }: {
   label: string;
   onPress: () => void;
+  /** For a choice among several buttons: tells a screen reader which one is on, not only the colour. */
+  selected?: boolean;
   variant?: 'primary' | 'secondary' | 'danger';
   disabled?: boolean;
   testID?: string;
@@ -164,7 +167,7 @@ export function Button({
     <Pressable
       testID={testID}
       accessibilityRole="button"
-      accessibilityState={{ disabled: !!disabled }}
+      accessibilityState={selected === undefined ? { disabled: !!disabled } : { disabled: !!disabled, selected }}
       disabled={disabled}
       onPress={onPress}
       style={({ pressed }) => [s.btn, {

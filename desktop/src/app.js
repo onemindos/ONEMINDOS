@@ -36,6 +36,7 @@ import {
 } from './format.js';
 import { barModel, controlError, nextBox, STOP_DEFAULT, STOP_DURATIONS, STOP_SCOPES, stopConsequence } from './controls.js';
 import { acceleratorFromEvent, shortcutError, shortcutLabel } from './shortcut.js';
+import { applyLook, boxLook, cleanDevice, DEVICE_KEY, TEXT_SCALES } from './look.js';
 import { backupHealth, backupPlan, CHOICES, destinationsFor, filedText, isOwner, lifecycleLabel, planCard, settingsProblem } from './manage.js';
 import { dictationCard } from './dictation.js';
 
@@ -700,6 +701,60 @@ function homeView() {
   if (!boxes.length) return addView(true);
   return [controlsBar(), updateCard(), ...boxes.map(boxCard), autostartRow(), shortcutRow()].filter(Boolean);
   return [updateCard(), ...boxes.map(boxCard), dictationCardView(), autostartRow()].filter(Boolean);
+// Theme from the box: the look the box serves is applied live; this computer may override the scheme and the
+// text size. The override is kept on this computer only (the webview's own storage), never sent to a box.
+const darkQuery = window.matchMedia ? window.matchMedia('(prefers-color-scheme: dark)') : null;
+let device = (() => {
+  try {
+    return cleanDevice(localStorage.getItem(DEVICE_KEY));
+  } catch {
+    return cleanDevice(null);
+  }
+})();
+
+function paintLook() {
+  applyLook(document.documentElement, boxLook(boxes.map((b) => b.status)), device, !!(darkQuery && darkQuery.matches));
+}
+if (darkQuery && darkQuery.addEventListener) darkQuery.addEventListener('change', paintLook);
+
+function setDevice(change) {
+  device = cleanDevice({ ...device, ...change });
+  try {
+    localStorage.setItem(DEVICE_KEY, JSON.stringify(device));
+  } catch {
+    /* not saved: the choice still applies until the app closes */
+  }
+  paintLook();
+  render();
+}
+
+const SCHEME_LABEL = { box: 'Follow my box', system: 'Follow this computer', light: 'Always light', dark: 'Always dark' };
+const SIZE_LABEL = { 1: 'Standard', 1.15: 'Large', 1.3: 'Larger' };
+
+function lookRow() {
+  const pick = (label, value, options, onchange) =>
+    h(
+      'label',
+      { class: 'look-pick' },
+      h('span', { class: 'note', text: label }),
+      h(
+        'select',
+        { onchange: (ev) => onchange(ev.currentTarget.value) },
+        options.map(([v, t]) => h('option', { value: String(v), text: t, selected: String(v) === String(value) })),
+      ),
+    );
+  return h(
+    'div',
+    { class: 'look' },
+    h('div', { class: 'section-title', text: 'Look on this computer' }),
+    pick('Colours', device.scheme, Object.entries(SCHEME_LABEL), (v) => setDevice({ scheme: v })),
+    pick('Text size', device.textScale, TEXT_SCALES.map((n) => [n, SIZE_LABEL[n]]), (v) => setDevice({ textScale: Number(v) })),
+  );
+}
+
+function homeView() {
+  if (!boxes.length) return addView(true);
+  return [updateCard(), ...boxes.map(boxCard), lookRow(), autostartRow()].filter(Boolean);
 }
 
 // ---- approval card ----
@@ -1304,6 +1359,7 @@ async function load() {
   if (shortcut === null) loadShortcut();
   loadDictation();
   boxes = (await invoke('list_boxes')) || [];
+  paintLook();
   if (!boxes.length && !found.length && !searching) search();
   if (mode === 'home' || mode === 'add') render();
   else $('foot-note').textContent = footText(boxes);
@@ -1363,6 +1419,7 @@ tauri.event.listen('status', (ev) => {
   const b = boxes.find((x) => x.id === st.box_id);
   if (b) {
     b.status = st;
+    paintLook();
     if (mode === 'home') render();
     else $('foot-note').textContent = footText(boxes);
   } else load();

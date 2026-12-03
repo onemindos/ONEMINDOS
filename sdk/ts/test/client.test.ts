@@ -560,3 +560,14 @@ describe("actions.list paging", () => {
     expect(calls.every((c) => c.url.includes("state=awaiting_approval"))).toBe(true);
   });
 });
+
+describe("me.appearance (theme from the box)", () => {
+  it("reads how the box looks with its ETag", async () => {
+    const view = { version: 1, mode: "dark", accent: { id: "teal" }, wallpaper: { id: "om-dusk-01" }, from_person: true };
+    const { om, calls } = client(() => json(200, view, { etag: '"x"' }));
+    const got = await om.me.appearance.get();
+    expect(got.etag).toBe('"x"');
+    expect(got.appearance.mode).toBe("dark");
+    expect(calls[0]!.url).toBe("http://localhost:8080/v1/appearance");
+  });
+});
