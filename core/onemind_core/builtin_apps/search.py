@@ -70,8 +70,9 @@ class RecordProvider(Provider):
 
     def refresh(self, writer):
         now = self.clock()
+        fresh_index = writer.cursor("files") is None   # the index was rebuilt (a format change): read everything again
         with self._lock:
-            walk = (not self._live or self._walked_at is None or self._overflow
+            walk = (not self._live or self._walked_at is None or self._overflow or fresh_index
                     or now - self._walked_at >= FULL_WALK_SECONDS)
             dirty, self._dirty = self._dirty, set()   # a walk reads everything, so it covers these too
             if walk:

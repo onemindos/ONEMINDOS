@@ -10,7 +10,8 @@ from test_builtin_apps import KIND, NOTES, create
 
 
 def provider(client):
-    [prov] = [p for p in client.app.state.search.extra if p.entry.id == "notes"]
+    # The Actions provider (I8) sits beside the record providers and has no app entry.
+    [prov] = [p for p in client.app.state.search.extra if getattr(p, "entry", None) is not None and p.entry.id == "notes"]
     return prov
 
 

@@ -37,6 +37,9 @@ CANDIDATES = 200      # semantic re-rank: the FTS5 hits (any word) that are re-o
 EMBED_BUDGET = 48     # most texts one query may embed; the rest wait for the next query, so a cold index fills up over use
 EMBEDDED_POOL = 2000  # most already-embedded items a meaning-only query compares against
 RRF_K = 60            # reciprocal-rank fusion constant
+# Providers whose items take part in the re-rank only when their words match: the Actions provider (I8) lists
+# dozens of tool descriptions, which would otherwise fill the meaning-only pool and the embed budget first.
+WORDS_ONLY = frozenset({"actions"})
 MAX_SKIP = 1000   # deepest page a cursor may ask for: search is for finding, not for listing everything
 
 
@@ -347,13 +350,14 @@ class SearchService:
                 if len(fts) == CANDIDATES:
                     break
         pool = {i.rowid: i for i in fts}
-        for item in self.index.embedded(providers, emb.model, EMBEDDED_POOL):
+        content = [p for p in providers if p not in WORDS_ONLY]
+        for item in self.index.embedded(content, emb.model, EMBEDDED_POOL):
             if item.rowid not in pool and allowed(item):
                 pool[item.rowid] = item
         have = self.index.vectors(list(pool), emb.model)
         todo = [i for i in fts if i.rowid not in have][:EMBED_BUDGET]
         if len(todo) < EMBED_BUDGET:
-            for item in self.index.unembedded(providers, emb.model, EMBED_BUDGET * 8):
+            for item in self.index.unembedded(content, emb.model, EMBED_BUDGET * 8):
                 if item.rowid not in pool and allowed(item):
                     pool[item.rowid] = item
                     todo.append(item)
