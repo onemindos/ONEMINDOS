@@ -20,13 +20,11 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+// Live paths come from the recovery profile (recoveryprofile.go). These two
+// are the same on every install: k3s always writes its node password here, and
+// the boot guards of both installs look for the same checking file.
 const (
-	restoreEtc          = "/etc/onemind"
-	restoreGateway      = "/var/lib/onemind"
-	restoreAgent        = "/var/lib/onemind-backup"
-	restoreK3s          = "/var/lib/rancher/k3s"
 	restoreNodePassword = "/etc/rancher/node/password"
-	restoreMarker       = restoreAgent + "/box-restore.json"
 	restoreChecking     = "/run/onemind-box-restore-checking"
 )
 
@@ -112,21 +110,22 @@ func recoverySQLite(ctx context.Context, db, query string) (string, error) {
 	return strings.TrimSpace(string(out)), err
 }
 
-func stopRecoveryServices(ctx context.Context) error {
-	return restoreSystemctl(ctx, "stop", "onemind-gateway-token.timer", "onemind-gateway.service", "onemindd.service", "k3s.service")
+func stopRecoveryServices(ctx context.Context, prof recoveryProfile) error {
+	return restoreSystemctl(ctx, append([]string{"stop"}, prof.Stop...)...)
 }
 
-func startRecoveryServices(ctx context.Context) error {
-	return restoreSystemctl(ctx, "start", "k3s.service", "onemindd.service", "onemind-gateway-token.timer", "onemind-gateway.service")
+func startRecoveryServices(ctx context.Context, prof recoveryProfile) error {
+	return restoreSystemctl(ctx, append([]string{"start"}, prof.Start...)...)
 }
 
-// prepareExactInstall maps only paths owned by the supported developer install.
-// Records in a repository never choose a destination outside these roots.
-func prepareExactInstall(ctx context.Context, stage string, point BoxRecoveryPoint, index RecoveryIndex, generation int) ([]recoveryReplacement, []restoreDatabase, error) {
+// prepareExactInstall maps only paths the recovery profile owns. Records in a
+// repository never choose a destination outside these roots. Staged copies
+// keep the paths they had on the source box; only destinations are live.
+func prepareExactInstall(ctx context.Context, prof recoveryProfile, stage string, point BoxRecoveryPoint, index RecoveryIndex, generation int) ([]recoveryReplacement, []restoreDatabase, error) {
 	system := func(dest string) string { return filepath.Join(stage, "system", dest) }
 	k3s := func(dest string) string { return filepath.Join(stage, "k3s", dest) }
-	sysHooks := system(restoreAgent + "/staging/system")
-	k3sHooks := k3s(restoreAgent + "/staging/k3s")
+	sysHooks := system(prof.AgentState + "/staging/system")
+	k3sHooks := k3s(prof.AgentState + "/staging/k3s")
 	gatewayDB := filepath.Join(sysHooks, "gateway.db")
 	k3sDB := filepath.Join(k3sHooks, "state.db")
 	// The restored datastore holds the original kubelet password hash. A
@@ -140,7 +139,7 @@ func prepareExactInstall(ctx context.Context, stage string, point BoxRecoveryPoi
 	if err != nil || hostErr != nil || nodes != hostname {
 		return nil, nil, errors.New("exact restore requires one backed-up k3s node and the same hostname on the replacement")
 	}
-	installed, err := recoverySQLite(ctx, restoreGateway+"/onemind.db", "SELECT count(*) FROM app_states WHERE status='installed';")
+	installed, err := recoverySQLite(ctx, prof.live(prof.GatewayDB), "SELECT count(*) FROM app_states WHERE status='installed';")
 	if err != nil || installed != "0" {
 		return nil, nil, errors.New("whole-box recovery requires a clean installation with no installed apps")
 	}
@@ -148,28 +147,32 @@ func prepareExactInstall(ctx context.Context, stage string, point BoxRecoveryPoi
 	if err != nil {
 		return nil, nil, errors.New("could not verify the set of installed apps in the backup")
 	}
-	for _, path := range []string{restoreEtc + "/backup-agent.json", restoreGateway + "/custodian/secrets.key", restoreAgent + "/secrets/device.key"} {
+	for _, path := range []string{prof.AgentConf, prof.Custodians[0] + "/secrets.key", prof.deviceKey()} {
 		file := system(path)
 		st, err := os.Lstat(file)
 		if err != nil || !st.Mode().IsRegular() || st.Size() == 0 {
 			return nil, nil, fmt.Errorf("backup is missing required identity file %s", path)
 		}
 	}
-	config, err := LoadConfig(system(restoreEtc + "/backup-agent.json"))
-	if err != nil || config.BoxID != point.BoxID || config.NodeID != point.NodeID || config.Generation != point.Generation ||
-		config.StateDir != restoreAgent || config.DeviceKeyFile != restoreAgent+"/secrets/device.key" {
+	config, err := LoadConfig(system(prof.AgentConf))
+	if err != nil || config.BoxID != point.BoxID || config.NodeID != point.NodeID || config.Generation != point.Generation {
 		return nil, nil, errors.New("the backed-up agent identity does not match the selected run")
+	}
+	// A developer-hub backup never lands on the image, or the reverse: the
+	// files would go to paths the other install does not read.
+	if !prof.matches(config) {
+		return nil, nil, fmt.Errorf("the backup comes from another kind of install; this box restores %s backups only", prof.Name)
 	}
 	config.Generation = generation
 	conf, err := json.MarshalIndent(config, "", "  ")
 	if err != nil {
 		return nil, nil, err
 	}
-	if err := writeFileAtomic(system(restoreEtc+"/backup-agent.json"), conf, 0o600); err != nil {
+	if err := writeFileAtomic(system(prof.AgentConf), conf, 0o600); err != nil {
 		return nil, nil, err
 	}
 	for _, name := range []string{"onemindd.env", "gateway.env"} {
-		path := system(restoreEtc + "/" + name)
+		path := system(prof.Etc + "/" + name)
 		old, err := os.ReadFile(path)
 		if err != nil {
 			return nil, nil, err
@@ -179,22 +182,27 @@ func prepareExactInstall(ctx context.Context, stage string, point BoxRecoveryPoi
 			return nil, nil, err
 		}
 	}
-	swaps := []recoveryReplacement{
-		{Source: system(restoreEtc), Dest: restoreEtc},
-		{Source: system(restoreGateway + "/custodian"), Dest: restoreGateway + "/custodian"},
-		{Source: system(restoreAgent + "/secrets"), Dest: restoreAgent + "/secrets"},
-		{Source: gatewayDB, Dest: restoreGateway + "/onemind.db", KeepOwnership: true},
-		{Source: filepath.Join(sysHooks, "audit.jsonl"), Dest: restoreGateway + "/audit.jsonl", KeepOwnership: true},
-		{Source: password, Dest: restoreNodePassword},
-		{Source: k3s(restoreK3s + "/server/token"), Dest: restoreK3s + "/server/token"},
-		{Source: k3s(restoreK3s + "/server/tls"), Dest: restoreK3s + "/server/tls"},
-		{Source: k3s(restoreK3s + "/server/cred"), Dest: restoreK3s + "/server/cred"},
-		{Source: k3sDB, Dest: restoreK3s + "/server/db/state.db", KeepOwnership: true},
+	swaps := []recoveryReplacement{{Source: system(prof.Etc), Dest: prof.live(prof.Etc)}}
+	for _, dir := range prof.Custodians {
+		swaps = append(swaps, recoveryReplacement{Source: system(dir), Dest: prof.live(dir)})
 	}
-	for _, db := range []string{restoreGateway + "/onemind.db", restoreK3s + "/server/db/state.db"} {
+	if !prof.agentConfInEtc() {
+		swaps = append(swaps, recoveryReplacement{Source: system(prof.AgentConf), Dest: prof.live(prof.AgentConf)})
+	}
+	swaps = append(swaps,
+		recoveryReplacement{Source: system(prof.AgentState + "/secrets"), Dest: prof.live(prof.AgentState + "/secrets")},
+		recoveryReplacement{Source: gatewayDB, Dest: prof.live(prof.GatewayDB), KeepOwnership: true},
+		recoveryReplacement{Source: filepath.Join(sysHooks, "audit.jsonl"), Dest: prof.live(prof.AuditLog), KeepOwnership: true},
+		recoveryReplacement{Source: password, Dest: prof.live(restoreNodePassword)},
+		recoveryReplacement{Source: k3s(prof.K3sData + "/server/token"), Dest: prof.live(prof.K3sData + "/server/token")},
+		recoveryReplacement{Source: k3s(prof.K3sData + "/server/tls"), Dest: prof.live(prof.K3sData + "/server/tls")},
+		recoveryReplacement{Source: k3s(prof.K3sData + "/server/cred"), Dest: prof.live(prof.K3sData + "/server/cred")},
+		recoveryReplacement{Source: k3sDB, Dest: prof.live(prof.k3sDB()), KeepOwnership: true},
+	)
+	for _, db := range []string{prof.live(prof.GatewayDB), prof.live(prof.k3sDB())} {
 		swaps = append(swaps, recoveryReplacement{Dest: db + "-wal"}, recoveryReplacement{Dest: db + "-shm"})
 	}
-	root := restoreK3s + "/storage"
+	root := prof.live(prof.K3sData + "/storage")
 	apps := make(map[string]AppSpec)
 	dirs := make(map[string]bool)
 	var databases []restoreDatabase
@@ -308,18 +316,36 @@ func restoreDatabaseDumps(ctx context.Context, databases []restoreDatabase) erro
 	return nil
 }
 
-func applyExactInstall(ctx context.Context, cfg Config, repo *Restic, point BoxRecoveryPoint, index RecoveryIndex, stage string) (applyErr error) {
-	if cfg.StateDir != restoreAgent || cfg.Units.K3s.StateDB != restoreK3s+"/server/db/state.db" || len(cfg.Targets) != 0 {
-		return errors.New("exact activation supports a clean Debian developer hub with no backup destinations configured")
+// activationProfile is the profile of a box that may activate a restore now.
+// Every refusal here happens before any file or service changes.
+func activationProfile(cfg Config) (recoveryProfile, error) {
+	prof, err := recoveryProfileFor(cfg)
+	if err != nil {
+		return prof, err
 	}
-	if _, err := os.Stat("/etc/systemd/system/k3s.service.d/box-restore.conf"); err != nil {
+	if prof.NotYet != "" {
+		return prof, errors.New(prof.NotYet)
+	}
+	if !prof.matches(cfg) || len(cfg.Targets) != 0 {
+		return prof, fmt.Errorf("exact activation supports a clean %s install with no backup destinations configured", prof.Name)
+	}
+	return prof, nil
+}
+
+func applyExactInstall(ctx context.Context, cfg Config, repo *Restic, point BoxRecoveryPoint, index RecoveryIndex, stage string) (applyErr error) {
+	prof, err := activationProfile(cfg)
+	if err != nil {
+		return err
+	}
+	if _, err := os.Stat(prof.live(prof.Guard)); err != nil {
 		return errors.New("this installation is missing the restore boot guard")
 	}
-	unlock, err := recoveryLock()
+	unlock, err := recoveryLock(prof)
 	if err != nil {
 		return err
 	}
 	defer unlock()
+	restoreMarker := prof.marker()
 	if _, err := os.Lstat(restoreMarker); !errors.Is(err, os.ErrNotExist) {
 		return errors.New("an unfinished exact restore exists; roll it back before starting again")
 	}
@@ -329,17 +355,17 @@ func applyExactInstall(ctx context.Context, cfg Config, repo *Restic, point BoxR
 		return err
 	}
 	generation := max(newest, point.Generation) + 1
-	swaps, databases, err := prepareExactInstall(ctx, stage, point, index, generation)
+	swaps, databases, err := prepareExactInstall(ctx, prof, stage, point, index, generation)
 	if err != nil {
 		return err
 	}
 	// Tombstone the clean box's WAL files only while its services are stopped.
-	if err := stopRecoveryServices(ctx); err != nil {
+	if err := stopRecoveryServices(ctx, prof); err != nil {
 		return err
 	}
 	tx, err := prepareRecoveryTransaction(ctx, restoreMarker, swaps)
 	if err != nil {
-		_ = startRecoveryServices(ctx)
+		_ = startRecoveryServices(ctx, prof)
 		return err
 	}
 	// On failure the marker and old files survive. Stop any units started
@@ -348,7 +374,7 @@ func applyExactInstall(ctx context.Context, cfg Config, repo *Restic, point BoxR
 		if applyErr != nil {
 			stop, cancel := context.WithTimeout(context.Background(), time.Minute)
 			defer cancel()
-			_ = stopRecoveryServices(stop)
+			_ = stopRecoveryServices(stop, prof)
 		}
 		_ = os.Remove(restoreChecking)
 	}()
@@ -401,15 +427,22 @@ func applyExactInstall(ctx context.Context, cfg Config, repo *Restic, point BoxR
 	if err := os.Remove(restoreMarker); err != nil {
 		return err
 	}
-	if err := syncRecoveryFS(ctx, restoreAgent); err != nil {
+	if err := syncRecoveryFS(ctx, prof.live(prof.AgentState)); err != nil {
 		return err
 	}
 	tx.cleanup()
-	return restoreSystemctl(ctx, "start", "onemindd.service", "onemind-gateway-token.timer")
+	// Everything in the start list that the health checks above did not start.
+	var rest []string
+	for _, unit := range prof.Start {
+		if unit != "k3s.service" && unit != "onemind-gateway.service" {
+			rest = append(rest, unit)
+		}
+	}
+	return restoreSystemctl(ctx, append([]string{"start"}, rest...)...)
 }
 
-func recoveryLock() (func(), error) {
-	path := restoreAgent + "/box-restore.lock"
+func recoveryLock(prof recoveryProfile) (func(), error) {
+	path := prof.lockFile()
 	if err := safeParent(path); err != nil {
 		return nil, err
 	}
@@ -424,14 +457,38 @@ func recoveryLock() (func(), error) {
 	return func() { f.Close() }, nil
 }
 
+// unfinishedRestore finds the one profile with a restore marker. It needs no
+// settings file: a failed activation may already have replaced it.
+func unfinishedRestore(profiles []recoveryProfile) (recoveryProfile, error) {
+	var found []recoveryProfile
+	for _, prof := range profiles {
+		if _, err := os.Lstat(prof.marker()); err == nil {
+			found = append(found, prof)
+		}
+	}
+	switch len(found) {
+	case 0:
+		return recoveryProfile{}, errors.New("there is no unfinished whole-box restore to roll back")
+	case 1:
+		return found[0], nil
+	default:
+		return recoveryProfile{}, errors.New("restore markers exist for more than one install layout; roll back by hand")
+	}
+}
+
 // RollbackExactInstall restores the clean installation's original paths after
 // an activation stopped before it tried to fence the source.
 func RollbackExactInstall(ctx context.Context) error {
-	unlock, err := recoveryLock()
+	prof, err := unfinishedRestore([]recoveryProfile{recoveryProfiles[RecoveryDeveloper], recoveryProfiles[RecoveryImage]})
+	if err != nil {
+		return err
+	}
+	unlock, err := recoveryLock(prof)
 	if err != nil {
 		return err
 	}
 	defer unlock()
+	restoreMarker := prof.marker()
 	if err := safeParent(restoreMarker); err != nil {
 		return err
 	}
@@ -446,7 +503,7 @@ func RollbackExactInstall(ctx context.Context) error {
 	if tx.FenceStarted {
 		return errors.New("fencing may already have committed; keep both boxes separate and recover from the journal before restarting either")
 	}
-	if err := stopRecoveryServices(ctx); err != nil {
+	if err := stopRecoveryServices(ctx, prof); err != nil {
 		return err
 	}
 	for _, swap := range tx.Swaps {
@@ -468,9 +525,9 @@ func RollbackExactInstall(ctx context.Context) error {
 	if err := os.Remove(restoreMarker); err != nil {
 		return err
 	}
-	if err := syncRecoveryFS(ctx, restoreAgent); err != nil {
+	if err := syncRecoveryFS(ctx, prof.live(prof.AgentState)); err != nil {
 		return err
 	}
 	tx.cleanup()
-	return startRecoveryServices(ctx)
+	return startRecoveryServices(ctx, prof)
 }

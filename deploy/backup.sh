@@ -76,6 +76,7 @@ print(c["box_id"], c["generation"])
   "node_id": "$box",
   "generation": $generation,
   "exact_recovery": true,
+  "recovery_profile": "developer",
   "state_dir": "$agent_state",
   "scratch_dir": "$agent_state/scratch",
   "device_key_file": "$agent_state/secrets/device.key",
