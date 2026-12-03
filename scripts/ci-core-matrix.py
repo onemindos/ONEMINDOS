@@ -52,7 +52,7 @@ def shards(event: str, files: list[str] | None = None) -> list[dict]:
         if files is None or len(files) >= COMPARE_LIMIT or touches_core(files):
             return POSTGRES
         return []
-    return SQLITE + POSTGRES
+    return POSTGRES  # PROBE ONLY: a manual run measures the PostgreSQL shards alone
 
 
 def changed_files(repo: str, base: str, head: str, token: str) -> list[str] | None:

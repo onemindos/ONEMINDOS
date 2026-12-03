@@ -173,7 +173,18 @@ jobs:
           ONEMIND_PROPERTY_ARTIFACTS: ${{ github.workspace }}/property-evidence/${{ matrix.backend }}
           ONEMIND_TEST_DB_URL: postgresql://postgres:test@127.0.0.1:5432/onemind
           ONEMIND_TEST_NATS_URL: nats://127.0.0.1:4222
-        run: make -C core test PYTEST_ARGS="-n auto --dist loadgroup --durations=20"
+          ONEMIND_PG_PROFILE: ${{ runner.temp }}/pgprof
+          PGPASSWORD: test
+        run: |
+          set +e
+          nproc; free -m
+          make -C core test PYTEST_ARGS="-n auto --dist loadgroup --durations=40 -rfE"
+          rc=$?
+          echo "::group::PROBE profile"; for f in "$ONEMIND_PG_PROFILE"/*.json; do echo "$f $(cat "$f")"; done
+          psql -h 127.0.0.1 -U postgres -d onemind_gw0 -c "select relname, pg_size_pretty(pg_total_relation_size(oid)) from pg_class where relname in ('pg_class','pg_attribute','pg_type','pg_depend','pg_index','pg_constraint')"
+          psql -h 127.0.0.1 -U postgres -d onemind -c "select datname, xact_commit, tup_inserted, tup_deleted from pg_stat_database where datname like 'onemind%'"
+          echo "::endgroup::"
+          exit $rc
       - name: Retain property backend allocation manifests (never key files or databases)
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2

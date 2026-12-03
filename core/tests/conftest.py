@@ -110,6 +110,40 @@ def pytest_configure(config):
     os.environ["ONEMIND_TEST_DB_URL"] = base.set(database=name).render_as_string(hide_password=False)
 
 
+# PROBE ONLY (never merged): aggregate DDL time per xdist worker for the PostgreSQL speed study.
+_PROF = {"drop_all_s": 0.0, "n_drop_all": 0, "create_all_s": 0.0, "n_create_all": 0, "tests": 0}
+if os.environ.get("ONEMIND_PG_PROFILE"):
+    import time as _ptime
+
+    from sqlalchemy import MetaData as _PMeta
+
+    def _pwrap(name, key):
+        real = getattr(_PMeta, name)
+
+        def wrapped(self, *a, **k):
+            t = _ptime.perf_counter()
+            try:
+                return real(self, *a, **k)
+            finally:
+                _PROF[key + "_s"] += _ptime.perf_counter() - t
+                _PROF["n_" + key] += 1
+        setattr(_PMeta, name, wrapped)
+
+    _pwrap("create_all", "create_all")
+    _pwrap("drop_all", "drop_all")
+    _PSTART = _ptime.perf_counter()
+
+    def pytest_runtest_logreport(report):
+        if report.when == "call":
+            _PROF["tests"] += 1
+
+    def pytest_sessionfinish(session):
+        out = Path(os.environ["ONEMIND_PG_PROFILE"])
+        out.mkdir(parents=True, exist_ok=True)
+        _PROF["wall_s"] = _ptime.perf_counter() - _PSTART
+        (out / f"{os.environ.get('PYTEST_XDIST_WORKER', 'main')}.json").write_text(json.dumps(_PROF))
+
+
 def _shard_key(item) -> str:
     group = item.get_closest_marker("xdist_group")
     if group is not None:
