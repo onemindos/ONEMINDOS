@@ -53,7 +53,7 @@ def completed_setup(client, **body):
 
 
 def enable_totp(client, clock):
-    pending = client.post("/v1/auth/totp/setup", headers=csrf(client))
+    pending = client.post("/v1/auth/totp/setup", headers=csrf(client), json={"password": PASSWORD})
     assert pending.status_code == 200, pending.text
     assert pending.headers["cache-control"] == "no-store"
     secret = pending.json()["one_time"]["secret"]

@@ -568,7 +568,8 @@ export class HttpApi implements OneMindApi {
   updateIdentityEmail = async (email: string | null) => { await this.sdkCall<unknown>('PATCH', '/v1/me', { email } satisfies components['schemas']['MePatchBody']); };
   emailOptions = () => this.sdkCall<components['schemas']['BoxChallenge']>('POST', '/v1/auth/email/options', {});
   verifyIdentityEmail = (body: components['schemas']['EmailCodeBody']) => this.sdkCall<void>('POST', '/v1/auth/email/verify', body, 'empty');
-  setupTotp = () => this.sdkCall<components['schemas']['TotpSetup']>('POST', '/v1/auth/totp/setup', {});
+  /** #1281: send the current password; once the box has passkeys the SDK completes the named step-up in place. */
+  setupTotp = (body: { password?: string } = {}) => this.sdkCall<components['schemas']['TotpSetup']>('POST', '/v1/auth/totp/setup', body);
   confirmTotp = (body: components['schemas']['onemind_core__routers__identity__CodeBody']) => this.sdkCall<void>('POST', '/v1/auth/totp/confirm', body, 'empty');
   disableTotp = (body: components['schemas']['PasswordOnlyBody']) => this.sdkCall<void>('POST', '/v1/auth/totp/disable', body, 'empty');
   changePassword = (body: components['schemas']['PasswordBody']) => this.sdkCall<void>('POST', '/v1/auth/password', body, 'empty');

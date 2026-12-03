@@ -181,7 +181,7 @@ def test_action_bound_step_up_after_setup_works_without_passkeys(on, clock, sett
     r = approve(on, aid, OK)
     assert r.status_code == 401 and "passkey" in r.json()["message"]  # identity's approval guard
     assert on.get(f"/v1/apps/{APP}/owner-override", headers=OWNER).json()["step_up"] == "verification"
-    pending = home.post("/v1/auth/totp/setup", headers=signed_in)
+    pending = home.post("/v1/auth/totp/setup", headers=signed_in, json={"password": PASSWORD})
     assert pending.status_code == 200, pending.text
     secret = pending.json()["one_time"]["secret"]
     step = int(clock.now.timestamp() // 30)

@@ -489,6 +489,10 @@ def p_password(w: World) -> Req:
     return Req("/v1/auth/password", json={"current_password": ID_PASSWORD, "new_password": "a brand new long passphrase"})
 
 
+def p_totp_setup(w: World) -> Req:
+    return Req("/v1/auth/totp/setup", json={"password": ID_PASSWORD})  # #1281: the current password is asked
+
+
 def p_totp_confirm(w: World) -> Req:
     return Req("/v1/auth/totp/confirm", json={"code": "123456"})
 
