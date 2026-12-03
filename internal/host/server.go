@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/onemindos/onemindos/internal/mtr"
 	"github.com/onemindos/onemindos/internal/svcregistry"
 )
 
@@ -34,6 +35,7 @@ const Schema = "onemind.host/v1"
 //	GET  /v1/storage/housekeeping  TRIM status, smartd warnings, removable drives (read-only; 404 when Media is nil)
 //	GET  /v1/flatpak, GET /v1/flatpak/search, POST|DELETE /v1/flatpak/apps/{id}[/install|update|launch]   Flathub desktop apps (flatpak.go)
 //	GET  /v1/network           read-only network facts (internal/netview; 404 when Network is nil)
+//	GET  /v1/network/mtr?target=   "Check my connection": one mtr report as hops and loss (internal/mtr; 404 when Mtr is nil)
 //	GET  /v1/time              time zone and clock synchronisation (timedatectl; 404 when Time is nil)
 //	GET  /v1/keys              TPM PCR 7, FIDO2 security keys, NVMe sanitize support (read-only; 404 when Keys is nil)
 //	GET  /v1/keyboard          the keyboard layout now and the layouts the image offers (read-only; 404 when Keymap is nil)
@@ -54,6 +56,9 @@ type Server struct {
 	PeerCred func(*net.UnixConn) (uid, gid int, ok bool)
 	// Network answers GET /v1/network (NET-UI-01). It only reads; nil leaves the route off.
 	Network func() (any, error)
+	// Mtr answers GET /v1/network/mtr?target= (I26). It sends a few probes and changes nothing; nil leaves the route off.
+	// It returns mtr.ErrTarget (400) for a target that is not an address or host name.
+	Mtr func(ctx context.Context, target string) (any, error)
 	// Firewall answers GET /v1/firewall (P-09 part 1). It only reads (nft -j list ruleset); nil leaves the route off.
 	Firewall func(ctx context.Context) (any, error)
 	// FirewallAllow keeps the owner allow rules (P-09 part 2): POST /v1/firewall/allow, POST
@@ -207,6 +212,20 @@ func (s *Server) Handler() http.Handler {
 			v, err := s.S.Keymap.View()
 			if err != nil {
 				apiError(w, http.StatusInternalServerError, "internal", "keyboard", "the keyboard layouts could not be read")
+				return
+			}
+			writeJSON(w, http.StatusOK, v)
+		})
+	}
+	if s.Mtr != nil {
+		mux.HandleFunc("GET /v1/network/mtr", func(w http.ResponseWriter, r *http.Request) {
+			v, err := s.Mtr(r.Context(), r.URL.Query().Get("target"))
+			if errors.Is(err, mtr.ErrTarget) {
+				apiError(w, http.StatusBadRequest, "bad_request", "target", err.Error())
+				return
+			}
+			if err != nil {
+				apiError(w, http.StatusInternalServerError, "internal", "mtr", "the connection check could not run")
 				return
 			}
 			writeJSON(w, http.StatusOK, v)

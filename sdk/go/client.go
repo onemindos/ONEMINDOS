@@ -552,6 +552,18 @@ func (s *NetworkService) Firewall(ctx context.Context) (*FirewallView, error) {
 	return &v, s.c.Do(ctx, http.MethodGet, "/v1/network/firewall", nil, &v)
 }
 
+// Check is operation network.check (POST /v1/network/check, I26, "Check my connection"): ten probes from the box
+// to target (the gateway uses 1.1.1.1 when it is empty) and the hops on the way with the loss at each. A box with
+// no network, an unknown name or an image without the checker is a normal answer with Ok false and a Message.
+func (s *NetworkService) Check(ctx context.Context, target string) (*MtrReport, error) {
+	body := map[string]any{}
+	if target != "" {
+		body["target"] = target
+	}
+	var v MtrReport
+	return &v, s.c.Do(ctx, http.MethodPost, "/v1/network/check", body, &v)
+}
+
 // Allow is operation network.firewall.allow (POST /v1/network/firewall/allow, P-09 part 2): it files a
 // firewall.allow action for one port from the home network ("lan") or the mesh ("mesh"). It only asks: an owner
 // approves it with a passkey, and the rule then stays pending until it is confirmed. Retried calls carry one

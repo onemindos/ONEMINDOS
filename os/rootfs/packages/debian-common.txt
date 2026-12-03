@@ -25,6 +25,10 @@ samba samba-vfs-modules libnss-extrausers
 # Windows 10/11 see the box under Network (I20, D-017): WS-Discovery answers on UDP 3702, no LLMNR. ncdu is "what filled
 # my disk" on an SSH or rescue shell. Both with --no-install-recommends (0.2 MB together; the Debian wsdd2 unit is masked).
 wsdd2 ncdu
+
+# "Check my connection" (I26): `mtr --report --json`, run by the host service in a sandboxed transient unit (internal/mtr).
+# 0.16 MB with --no-install-recommends (recommends are off, see configure-apt).
+mtr-tiny
 # Native calendar and contacts (D5): use Radicale over a private systemd socket, via Gunicorn WSGI.
 radicale gunicorn
 # Desktop apps from Flathub (#1097): Flatpak itself. One system installation on /data (installations.d/onemind.conf), so the

@@ -11,6 +11,7 @@ import { usePoll } from '../lib/hooks';
 import { useSignedIn } from '../session';
 import { NetworkChange } from './NetworkChange';
 import { DomainsCard } from './DomainsCard';
+import { ConnectionCheck } from './NetworkCheck';
 import { FirewallCard } from './NetworkFirewall';
 import { MeshDevicesCard } from './MeshDevicesCard';
 import { Load } from './parts';
@@ -136,6 +137,7 @@ function LiveNetwork({ token }: { token: string }) {
                   ]}
                 />
               </Card>
+              <ConnectionCheck client={client} />
               <FirewallCard client={client} />
               <MeshDevicesCard client={client} />
               {v.dropped > 0 && (
