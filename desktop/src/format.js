@@ -43,8 +43,28 @@ const ERRORS = {
   ca_mismatch: 'The box at that address does not have the certificate from the join link. Nothing was sent.',
   ca_invalid: 'The saved box certificate cannot be read. Remove the box and join it again.',
   password_missing: 'Enter your password.',
-  invalid_path: 'Pick Auto, Home network or Mesh.',
+  invalid_path: 'Pick Auto, Home network, Mesh, Your domain or Relay.',
   no_mesh_address: 'This box has no mesh address yet. Join it again with a link that includes one.',
+  no_domain_address: 'Your box has no domain set for reaching it from anywhere. Turn on Reach from anywhere on the box.',
+  no_relay_address: 'Your box has no relay set for reaching it from anywhere. Turn on Reach from anywhere on the box.',
+  away_use_hub: 'Away from home over your domain or relay, open the box with Open hub. A browser cannot check the box certificate on that path.',
+  away_files_home_or_mesh: 'Files open on your home network or through the mesh. Join the mesh to reach them from here.',
+  // Joining this computer to the box's own mesh (src-tauri/src/meshjoin.rs).
+  mesh_not_offered: 'This box does not offer joining its mesh yet. Update the box.',
+  mesh_off: 'The mesh is off on your box. An owner turns it on in Network, Mesh.',
+  mesh_label_invalid: 'Name this computer with letters, digits and spaces, up to 40 characters.',
+  mesh_client_missing: 'Install the free Tailscale app first (open source). It is only the client: it signs in to your own box, with no Tailscale account.',
+  mesh_key_gone: 'That key is no longer waiting: it was used, revoked, expired or the box restarted. Ask again.',
+  mesh_key_collected: 'That key was already collected. Ask again for a new one.',
+  mesh_key_refused: 'Your box refused the key (it is single use and lasts ten minutes). Ask again.',
+  mesh_key_file: 'The key could not be handed to the Tailscale app safely, so nothing was sent. Ask again.',
+  mesh_control_refused: 'The box sent a coordinator address this app does not accept, so nothing was run.',
+  mesh_untrusted_ca: 'This computer does not trust your box yet. Do step 1 (Trust your box), install the profile in System Settings, then ask again.',
+  mesh_control_unresolved: 'This computer cannot find your box\'s mesh coordinator. Join at home, or turn on Reach from anywhere on the box.',
+  mesh_client_not_running: 'Open the Tailscale app so it is running, then ask again.',
+  mesh_client_timeout: 'The Tailscale app did not answer in time. Check it is running, then ask again.',
+  mesh_client_failed: 'The Tailscale app could not sign in to your box. Ask again; if it repeats, check the Tailscale app.',
+  mesh_trust_unavailable: 'The box did not hand over its trust profile. Try again on your home network.',
 };
 
 /** `message` is the box's own words, used when the code is one this app does not know. */
@@ -324,19 +344,60 @@ export function filesLabel(platform = '') {
 
 // ---- connection path (src-tauri/src/path.rs; Lane H1) ----
 
-/** The badge for the path in use, or null for a box with a single path (no mesh address). */
-export function pathBadge(b) {
-  if (!b || !b.mesh_url) return null;
-  if (b.route === 'mesh') return { text: 'Mesh', title: 'Reached away from home through the box mesh. The certificate is pinned.', tone: 'warn' };
-  return { text: 'Home network', title: 'Reached on your home network. The certificate is pinned.', tone: 'ok' };
+/** True when the box can be reached some other way than the home network. */
+export function hasAwayPath(b) {
+  return Boolean(b && (b.mesh_url || b.domain_url || b.relay_url));
 }
 
-/** The three choices and which is selected: auto, home network, mesh. */
+const ROUTE_BADGES = {
+  lan: { text: 'Home network', title: 'Reached on your home network. The certificate is pinned.', tone: 'ok' },
+  mesh: { text: 'Mesh', title: "Reached away from home through your box's own mesh. The certificate is pinned.", tone: 'warn' },
+  domain: { text: 'Your domain', title: "Reached away from home through your own domain. The app still talks only to your box's own certificate.", tone: 'warn' },
+  relay: { text: 'Relay', title: "Reached away from home through your own relay. The app still talks only to your box's own certificate.", tone: 'warn' },
+};
+
+/** The badge for the path in use, or null for a box with a single path (only its home address). */
+export function pathBadge(b) {
+  if (!hasAwayPath(b)) return null;
+  return ROUTE_BADGES[b.route] || ROUTE_BADGES.lan;
+}
+
+/** The choices and which is selected: auto, home network, mesh, and the domain and relay when the box has them. */
 export function pathChoices(b) {
   const now = (b && b.path_pref) || 'auto';
   return [
-    { id: 'auto', text: 'Auto', title: 'Home network first, the mesh when home does not answer.' },
+    { id: 'auto', text: 'Auto', title: 'Home network first, then the mesh, then your domain, then your relay: the first that answers.' },
     { id: 'lan', text: 'Home', title: 'Only the home network.' },
-    { id: 'mesh', text: 'Mesh', title: 'Only the mesh.' },
-  ].map((c) => ({ ...c, selected: c.id === now }));
+    { id: 'mesh', text: 'Mesh', title: "Only your box's own mesh." },
+    b && b.domain_url ? { id: 'domain', text: 'Domain', title: 'Only your own domain.' } : null,
+    b && b.relay_url ? { id: 'relay', text: 'Relay', title: 'Only your own relay.' } : null,
+  ]
+    .filter(Boolean)
+    .map((c) => ({ ...c, selected: c.id === now }));
+}
+
+/**
+ * The four steps to join this computer to the box's own mesh (src-tauri/src/meshjoin.rs), from what the box
+ * reports (`mesh_info`). `next` is the one step to act on now; `null` when this computer is already on the mesh.
+ */
+export function meshSteps(info) {
+  if (!info) return null;
+  if (info.mesh !== 'on') {
+    return { next: null, off: true, text: 'The mesh is off on your box. An owner turns it on in Network, Mesh; then this computer can join.' };
+  }
+  const online = (info.devices || []).filter((d) => d.online);
+  const ready = (info.ready || [])[0] || null;
+  return {
+    next: !info.client_found ? 'client' : ready ? 'connect' : 'ask',
+    ready,
+    devices: info.devices || [],
+    onMesh: online.length > 0,
+    controlDown: info.control !== 'up',
+    steps: [
+      { id: 'trust', text: '1. Trust your box', detail: "Opens your box's certificate; install it once in System Settings so the Tailscale app trusts your box." },
+      { id: 'client', text: '2. Tailscale app', detail: info.client_found ? 'Installed.' : 'Install the free, open-source Tailscale app. No Tailscale account: it signs in to your own box.', done: Boolean(info.client_found) },
+      { id: 'ask', text: '3. Ask your box', detail: ready ? 'Approved. The key is waiting for you.' : 'Files a request; an owner approves it on the box, the phone or Needs you here.', done: Boolean(ready) },
+      { id: 'connect', text: '4. Connect', detail: 'Signs the Tailscale app in to your box with the one-time key. The key is never shown.' },
+    ],
+  };
 }

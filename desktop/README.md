@@ -78,6 +78,11 @@ desktop/
     src/discovery.rs   mDNS browse and the onemind.local probe
     src/address.rs     address normalising, the plain-HTTP rule, box-only links
     src/store.rs       box list (JSON) and keychain tokens
+    src/path.rs        the four paths, tried in order: home network, the box's mesh, your domain, your relay;
+                       one pinned CA on all of them (domain and relay dial their address but speak TLS to
+                       hub.onemind.internal, a name only the box's certificate carries)
+    src/meshjoin.rs    joining this computer to the box's own Headscale mesh with the official Tailscale
+                       client (no Tailscale account): trust profile, mesh.device.add, one-time key, login
     capabilities/      the web view gets core:default only: no opener, shell, fs or http permission
   tools/               browser preview with a fixture bridge (used for the screenshots)
   docs/                FILES.md (WebDAV mount plan), UPDATER.md (update channels and signing)

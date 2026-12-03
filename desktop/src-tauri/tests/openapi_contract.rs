@@ -79,6 +79,11 @@ const ROUTES: &[(&str, &str, &[&str], Option<(&[&str], &[&str])>)] = &[
     ("put", "/v1/instance/mode", &[], None),
     ("post", "/v1/stop", &[], None),
     ("get", "/v1/search", &["q", "limit"], Some((&["200"], &["app_id", "title", "subtitle", "link"]))),
+    // H1b: joining this computer to the box's mesh (meshjoin.rs) and the box's trust profile for the Tailscale client.
+    ("get", "/v1/mesh/devices", &[], Some((&["200"], &["mesh", "control", "devices", "pending_keys"]))),
+    ("post", "/v1/mesh/devices", &[], Some((&["202"], &["id"]))),
+    ("post", "/v1/mesh/devices/key", &[], Some((&["200"], &["control_url", "auth_key"]))),
+    ("get", "/v1/tls/onemind.mobileconfig", &[], None),
 ];
 
 /// What the desktop uses that the spec does not declare today. Each is asserted still undeclared,
@@ -88,6 +93,9 @@ const KNOWN_UNDECLARED: &[(&str, &str)] = &[
     ("path", "/v1/actions/{action_id}/preview"),
     ("query", "/v1/actions:state"),
     ("query", "/v1/actions:limit"),
+    // The owner's domain and relay (`away`), served by the box's Reach from anywhere switch (its own PR).
+    // Until then the box answers 404 and the desktop has the home and mesh paths only.
+    ("path", "/v1/mesh/reach"),
 ];
 
 #[test]

@@ -17,6 +17,7 @@ mod inbox;
 mod join;
 mod joinlink;
 mod manage;
+mod meshjoin;
 mod path;
 mod shortcut;
 mod store;
@@ -60,8 +61,11 @@ struct App {
     /// One refresh at a time per box, so a slow poll cannot overwrite the newer status an event
     /// just fetched (and so banner bookkeeping always sees statuses in order).
     refreshing: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
-    /// The path each box is reached over right now (path.rs). Absent: not decided yet (home).
-    route: Mutex<HashMap<String, path::Route>>,
+    /// The path each box is reached over right now, with the addresses a domain or relay path
+    /// dials (path.rs). Absent: not decided yet (home).
+    route: Mutex<HashMap<String, (path::Route, Vec<std::net::SocketAddr>)>>,
+    /// When each box's away addresses (`GET /v1/mesh/reach`) were last read.
+    reach_read: Mutex<HashMap<String, Instant>>,
     /// The box the hub window shows, and that window's cookies (hub.rs).
     hub_box: Mutex<Option<String>>,
     hub_jar: hub::Jar,
@@ -77,7 +81,7 @@ struct BoxView {
     has_token: bool,
     /// True while the box's event stream is open (updates arrive within seconds).
     live: bool,
-    /// The path in use: `lan` or `mesh` (path.rs).
+    /// The path in use: `lan`, `mesh`, `domain` or `relay` (path.rs).
     route: path::Route,
     status: Option<api::Status>,
 }
@@ -94,7 +98,7 @@ fn box_and_token(app: &App, id: &str) -> Result<(store::SavedBox, String), Strin
 /// closed: the box is then unreachable, never reached without the pin.
 fn http_for(app: &App, b: &store::SavedBox, stream: bool) -> Result<reqwest::Client, String> {
     match &b.ca_der {
-        Some(hex) => join::pinned_client(&join::from_hex(hex).ok_or("ca_invalid")?, stream),
+        Some(hex) => join::pinned_client_via(&join::from_hex(hex).ok_or("ca_invalid")?, stream, &b.dial),
         None if stream => Ok(api::stream_client()),
         None => Ok(app.http.clone()),
     }
@@ -102,24 +106,74 @@ fn http_for(app: &App, b: &store::SavedBox, stream: bool) -> Result<reqwest::Cli
 
 /// The box over the path in use now (the last one `routed` chose; home before the first choice).
 fn current(app: &App, b: &store::SavedBox) -> store::SavedBox {
-    let r = app.route.lock().unwrap().get(&b.id).copied().unwrap_or(path::Route::Lan);
-    path::with_route(b, r)
+    let (r, dial) = app.route.lock().unwrap().get(&b.id).cloned().unwrap_or((path::Route::Lan, Vec::new()));
+    path::with_route(b, r, &dial)
 }
 
-/// Choose the path for a box with a mesh address: probe the paths its preference allows over the
-/// pinned client and keep the answer. With no mesh address nothing is probed. When no allowed path
-/// answers, the last path stays (the status then reports the box as not reachable).
+fn route_of(app: &App, id: &str) -> path::Route {
+    app.route.lock().unwrap().get(id).map(|(r, _)| *r).unwrap_or(path::Route::Lan)
+}
+
+/// The addresses a domain or relay path dials: its host resolved here (2 s at most). Empty when the
+/// name does not resolve, which makes that path down.
+async fn resolve_away(addr: &str) -> Vec<std::net::SocketAddr> {
+    let Some((host, port)) = path::host_port(addr) else { return Vec::new() };
+    let found = tokio::time::timeout(Duration::from_secs(2), tokio::net::lookup_host((host.as_str(), port))).await;
+    match found {
+        Ok(Ok(addrs)) => addrs.take(8).collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// Choose the path for a box: try the paths its preference allows, in path::ORDER, over the pinned
+/// client, and keep the first that answers. A box with only its home address is not probed. When no
+/// allowed path answers, the last path stays (the status then reports the box as not reachable).
 async fn routed(app: &App, b: &store::SavedBox) -> store::SavedBox {
-    let Some(mesh) = b.mesh_url.as_deref() else { return b.clone() };
-    let Ok(http) = http_for(app, b, false) else { return current(app, b) };
-    let lan_up = b.path_pref != path::MESH_PREF && discovery::probe(&http, &b.url).await;
-    let mesh_up = b.path_pref != path::LAN_PREF && !(b.path_pref == path::AUTO && lan_up) && discovery::probe(&http, mesh).await;
-    match path::pick(&b.path_pref, true, lan_up, mesh_up) {
-        Some(r) => {
-            app.route.lock().unwrap().insert(b.id.clone(), r);
-            path::with_route(b, r)
+    let tries = path::candidates(b);
+    if tries == [path::Route::Lan] && b.path_pref == path::AUTO {
+        return b.clone();
+    }
+    for r in tries {
+        let dial = match path::address_of(b, r) {
+            Some(a) if r.is_away_dial() => resolve_away(a).await,
+            _ => Vec::new(),
+        };
+        if r.is_away_dial() && dial.is_empty() {
+            continue;
         }
-        None => current(app, b),
+        let view = path::with_route(b, r, &dial);
+        let Ok(http) = http_for(app, &view, false) else { return current(app, b) };
+        if discovery::probe(&http, &view.url).await {
+            app.route.lock().unwrap().insert(b.id.clone(), (r, dial));
+            return view;
+        }
+    }
+    current(app, b)
+}
+
+/// Read the owner's domain and relay (`GET /v1/mesh/reach`, `away`) from the box, at most every ten
+/// minutes, and keep them when they changed. A box without the route has neither. Any other failure
+/// keeps what is saved: an address is only ever replaced by what the box itself says.
+async fn learn_away(app: &App, b: &store::SavedBox, http: &reqwest::Client, token: &str) {
+    {
+        let mut read = app.reach_read.lock().unwrap();
+        if read.get(&b.id).is_some_and(|t| t.elapsed() < Duration::from_secs(600)) {
+            return;
+        }
+        read.insert(b.id.clone(), Instant::now());
+    }
+    let away = match api::get(http, &b.url, Some(token), "/v1/mesh/reach").await {
+        Ok(Some(v)) => v.get("away").cloned().unwrap_or_default(),
+        Ok(None) => serde_json::Value::Null, // the box has no such route yet
+        Err(_) => return,
+    };
+    let Some(mut saved) = app.store.get(&b.id) else { return };
+    let field = |k: &str| path::away_from_box(away.get(k).and_then(|v| v.as_str()), &saved);
+    let (domain, relay) = (field("domain"), field("relay"));
+    if (domain.as_ref(), relay.as_ref()) != (saved.domain_url.as_ref(), saved.relay_url.as_ref()) {
+        saved.domain_url = domain;
+        saved.relay_url = relay;
+        let _ = app.store.upsert(saved);
     }
 }
 
@@ -140,7 +194,7 @@ fn list_boxes(app: State<'_, App>) -> Vec<BoxView> {
         .map(|b| BoxView {
             has_token: store::token(&b.id).is_some(),
             live: live.contains(&b.id),
-            route: route.get(&b.id).copied().unwrap_or(path::Route::Lan),
+            route: route.get(&b.id).map(|(r, _)| *r).unwrap_or(path::Route::Lan),
             status: last.get(&b.id).cloned(),
             saved: b,
         })
@@ -187,7 +241,7 @@ async fn pair(app_handle: AppHandle, app: State<'_, App>, url: String, token: St
         .unwrap_or_else(|| base.clone());
     let name = inst.get("name").and_then(|v| v.as_str()).unwrap_or("OneMind").to_string();
     store::save_token(&id, &token)?;
-    let saved = store::SavedBox { id, name, url: base, insecure, ca_der: None, mesh_url: None, path_pref: path::default_pref() };
+    let saved = store::SavedBox { id, name, url: base, insecure, path_pref: path::default_pref(), ..Default::default() };
     app.store.upsert(saved.clone())?;
     refresh_one(&app_handle, &saved).await;
     ensure_followers(&app_handle);
@@ -219,22 +273,24 @@ async fn join_box(app_handle: AppHandle, app: State<'_, App>, input: join::JoinI
     store::save_token(&id, &tokens.access_token)?;
     store::save_refresh(&id, &tokens.refresh_token)?;
     let ca_der = Some(der.iter().map(|x| format!("{x:02x}")).collect());
-    let saved = store::SavedBox { id, name, url: home, insecure: false, ca_der, mesh_url, path_pref: path::default_pref() };
+    let saved = store::SavedBox { id, name, url: home, ca_der, mesh_url, path_pref: path::default_pref(), ..Default::default() };
     app.store.upsert(saved.clone())?;
     refresh_one(&app_handle, &saved).await;
     ensure_followers(&app_handle);
     Ok(saved)
 }
 
-/// Choose how this box is reached: `auto`, `lan` (home network) or `mesh` (away). Applies at once.
+/// Choose how this box is reached: `auto`, or one path (`lan`, `mesh`, `domain`, `relay`). Applies at once.
 #[tauri::command]
 async fn set_path(app_handle: AppHandle, app: State<'_, App>, id: String, pref: String) -> Result<(), String> {
     if !path::pref_valid(&pref) {
         return Err("invalid_path".into());
     }
     let mut b = app.store.get(&id).ok_or("unknown_box")?;
-    if pref == path::MESH_PREF && b.mesh_url.is_none() {
-        return Err("no_mesh_address".into());
+    if let Some(r) = path::Route::from_pref(&pref) {
+        if path::address_of(&b, r).is_none() {
+            return Err(format!("no_{}_address", r.pref()));
+        }
     }
     b.path_pref = pref;
     app.store.upsert(b.clone())?;
@@ -250,6 +306,7 @@ fn remove_box(app_handle: AppHandle, app: State<'_, App>, id: String) -> Result<
     app.inbox_primed.lock().unwrap().remove(&id);
     app.refreshing.lock().unwrap().remove(&id);
     app.route.lock().unwrap().remove(&id);
+    app.reach_read.lock().unwrap().remove(&id);
     ensure_followers(&app_handle);
     update_tray(&app_handle);
     Ok(())
@@ -266,6 +323,10 @@ async fn refresh(app_handle: AppHandle, app: State<'_, App>) -> Result<(), Strin
 #[tauri::command]
 fn open_dashboard(app_handle: AppHandle, app: State<'_, App>, id: String) -> Result<(), String> {
     let b = current(&app, &app.store.get(&id).ok_or("unknown_box")?);
+    // A browser cannot dial the domain or relay path with the box's own name; the hub window can.
+    if route_of(&app, &id).is_away_dial() {
+        return Err("away_use_hub".into());
+    }
     app_handle.opener().open_url(&b.url, None::<&str>).map_err(|_| "open_failed".to_string())
 }
 
@@ -536,6 +597,9 @@ async fn open_files(app_handle: AppHandle, id: String) -> Result<(), String> {
 async fn open_files_for(app_handle: &AppHandle, id: &str) -> Result<(), String> {
     let app = app_handle.state::<App>();
     let b = current(&app, &app.store.get(id).ok_or("unknown_box")?); // the path in use now (H3 + mesh paths)
+    if route_of(&app, id).is_away_dial() {
+        return Err("away_files_home_or_mesh".into()); // file sharing is offered on the home network and the mesh only
+    }
     let os = std::env::consts::OS;
     let mut target = files::target(os, &b.url).ok_or("invalid_address")?;
     if os == "macos" {
@@ -557,6 +621,81 @@ async fn open_files_for(app_handle: &AppHandle, id: &str) -> Result<(), String> 
         files::Target::Url(url) => app_handle.opener().open_url(url, None::<&str>).map_err(|_| "open_failed".to_string()),
         files::Target::Path(path) => app_handle.opener().open_path(path, None::<&str>).map_err(|_| "open_failed".to_string()),
     }
+}
+
+// ---- joining this computer to the box's own mesh (meshjoin.rs) ----
+
+/// The box's own reason word when it gives one (`mesh_off`, `mesh_key_gone`, ...), else the error code.
+fn mesh_err(e: api::ApiError) -> String {
+    match &e {
+        api::ApiError::Refused { reason: Some(r), .. } if r.starts_with("mesh_") => r.clone(),
+        _ => e.code(),
+    }
+}
+
+/// This person's mesh devices and approved keys on the box, and whether the Tailscale client is here.
+#[tauri::command]
+async fn mesh_info(app: State<'_, App>, id: String) -> Result<meshjoin::MeshInfo, String> {
+    let (b, t) = box_and_token(&app, &id)?;
+    let http = http_for(&app, &b, false)?;
+    match api::get(&http, &b.url, Some(&t), meshjoin::DEVICES_PATH).await.map_err(|e| e.code())? {
+        Some(v) => Ok(meshjoin::parse_devices(&v, meshjoin::find_client().is_some())),
+        None => Err("mesh_not_offered".into()),
+    }
+}
+
+/// Step 1: hand the box's CA to the system so the Tailscale client trusts the box's Headscale. On a
+/// Mac it is the box's trust profile, downloaded over the pinned connection; elsewhere the pinned CA
+/// itself. The file is only opened: the person installs it, the app never does.
+#[tauri::command]
+async fn mesh_trust(app_handle: AppHandle, app: State<'_, App>, id: String) -> Result<(), String> {
+    let b = current(&app, &app.store.get(&id).ok_or("unknown_box")?);
+    let der = join::from_hex(b.ca_der.as_deref().ok_or("hub_needs_join")?).ok_or("ca_invalid")?;
+    let (name, body) = if cfg!(target_os = "macos") {
+        let http = http_for(&app, &b, false)?;
+        let resp = http.get(format!("{}{}", b.url, meshjoin::TRUST_PROFILE_PATH)).send().await.map_err(|_| "unreachable".to_string())?;
+        let body = if resp.status().is_success() { resp.bytes().await.map_err(|_| "unreachable".to_string())? } else { Default::default() };
+        if body.is_empty() || body.len() > 64 * 1024 {
+            return Err("mesh_trust_unavailable".into());
+        }
+        ("OneMind-box-trust.mobileconfig", body.to_vec())
+    } else {
+        ("OneMind-box-ca.crt", der)
+    };
+    let dir = app_handle.path().download_dir().or_else(|_| app_handle.path().app_cache_dir()).map_err(|_| "open_failed".to_string())?;
+    let file = dir.join(name);
+    std::fs::write(&file, body).map_err(|_| "open_failed".to_string())?;
+    app_handle.opener().open_path(file.to_string_lossy(), None::<&str>).map_err(|_| "open_failed".to_string())
+}
+
+/// Step 2: ask the box to add this computer to the mesh (`mesh.device.add`). An owner approves it.
+#[tauri::command]
+async fn mesh_request(app_handle: AppHandle, app: State<'_, App>, id: String, label: String) -> Result<String, String> {
+    let label = label.trim().to_string();
+    if !meshjoin::label_ok(&label) {
+        return Err("mesh_label_invalid".into());
+    }
+    let (b, t) = box_and_token(&app, &id)?;
+    let body = json!({ "label": label, "method": "auth_key", "idempotency_key": format!("desktop-mesh:{}:{}", api::now(), std::process::id()) });
+    let v = api::post(&http_for(&app, &b, false)?, &b.url, &t, meshjoin::DEVICES_PATH, &body).await.map_err(mesh_err)?;
+    let saved = app.store.get(&id).ok_or("unknown_box")?;
+    refresh_one(&app_handle, &saved).await;
+    Ok(api::s(&v, "id").unwrap_or_default())
+}
+
+/// Steps 3 and 4: only with the Tailscale client present, collect the approved key once and sign the
+/// client in to the box's Headscale with it (meshjoin::sign_in). The key never reaches the web view.
+#[tauri::command]
+async fn mesh_connect(app_handle: AppHandle, app: State<'_, App>, id: String, action_id: String) -> Result<(), String> {
+    if !api::safe_id(&action_id) {
+        return Err("invalid_id".into());
+    }
+    let client = meshjoin::find_client().ok_or("mesh_client_missing")?;
+    let dir = app_handle.path().app_cache_dir().map_err(|_| "mesh_key_file".to_string())?;
+    let (b, t) = box_and_token(&app, &id)?;
+    let v = api::post(&http_for(&app, &b, false)?, &b.url, &t, meshjoin::KEY_PATH, &json!({ "action_id": action_id })).await.map_err(mesh_err)?;
+    let (control, key) = (api::s(&v, "control_url").unwrap_or_default(), api::s(&v, "auth_key").unwrap_or_default());
+    meshjoin::sign_in(&client, &dir, &control, &key).await
 }
 
 // ---- box management (manage.rs): every write only FILES a request; an owner approves it ----
@@ -706,10 +845,14 @@ async fn refresh_one(app_handle: &AppHandle, b: &store::SavedBox) {
         Ok(http) => match store::token(&b.id) {
             Some(t) => {
                 let st = api::status(&http, &b.id, &b.url, &t).await;
-                match renew(b, &http, &st).await {
-                    Some(fresh) => api::status(&http, &b.id, &b.url, &fresh).await,
-                    None => st,
+                let (st, t) = match renew(b, &http, &st).await {
+                    Some(fresh) => (api::status(&http, &b.id, &b.url, &fresh).await, fresh),
+                    None => (st, t),
+                };
+                if st.reachable && b.ca_der.is_some() {
+                    learn_away(&app, b, &http, &t).await;
                 }
+                st
             }
             None => {
                 let mut s = api::status(&http, &b.id, &b.url, "").await;
@@ -977,6 +1120,7 @@ pub fn run() {
                 followers: Mutex::new(HashMap::new()),
                 refreshing: Mutex::new(HashMap::new()),
                 route: Mutex::new(HashMap::new()),
+                reach_read: Mutex::new(HashMap::new()),
                 hub_box: Mutex::new(None),
                 hub_jar: hub::Jar::default(),
             });
@@ -1112,6 +1256,10 @@ pub fn run() {
             set_mode,
             stop_apply,
             search_box,
+            mesh_info,
+            mesh_trust,
+            mesh_request,
+            mesh_connect,
             open_hub,
             open_hub_link,
             refresh,
