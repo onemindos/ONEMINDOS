@@ -299,9 +299,11 @@ echo "m5 started: v4=[$v4] v6=[$v6] left out (pkgs.tailscale.com)=[$(sed -n 3p /
 
     def userspace(self, d, bin_dir="/usr", extra=""):
         """Start a userspace tailscaled with its own state and socket, trusting the box CA only, and with the product's
-        no-log flags (tailscaled.service): a log upload attempt would rightly fail M-5."""
-        return (f"mkdir -p {d} && SSL_CERT_FILE={CA} TS_NO_LOGS_NO_SUPPORT=true setsid nohup {bin_dir}/sbin/tailscaled --no-logs-no-support --tun=userspace-networking "
-                f"--state={d}/state --statedir={d} --socket={d}/sock --port=0 {extra} > {d}/d.log 2>&1 < /dev/null & sleep 3")
+        no-log flags (tailscaled.service): a log upload attempt would rightly fail M-5. The braces keep `&` on tailscaled
+        alone: `mkdir && tailscaled ... &` backgrounds the whole list in a subshell that keeps the ssh output pipe open
+        until tailscaled exits, so the command never returns (the 60 s abort before M-5 to M-7)."""
+        return (f"mkdir -p {d} && {{ SSL_CERT_FILE={CA} TS_NO_LOGS_NO_SUPPORT=true setsid nohup {bin_dir}/sbin/tailscaled --no-logs-no-support --tun=userspace-networking "
+                f"--state={d}/state --statedir={d} --socket={d}/sock --port=0 {extra} > {d}/d.log 2>&1 < /dev/null & }}; sleep 3")
 
     def m7(self):
         if not self.probes.get("P-DEVICES"):
