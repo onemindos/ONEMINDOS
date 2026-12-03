@@ -144,6 +144,8 @@ export const OP = {
   sites: 'GET /v1/sites',
   /** G2: the map areas (PMTiles packs) the box holds, which the phone can keep offline. */
   mapPacks: 'GET /v1/map/packs',
+  /** G2b: the person's devices that share a location, drawn as the Find layer on the map. */
+  find: 'GET /v1/find',
   /** Health of every source at a glance. */
   status: 'GET /v1/status',
   /**

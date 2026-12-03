@@ -6,6 +6,7 @@ import { useMemo } from 'react';
 import { View } from 'react-native';
 import { assetPoints, packStyle } from '../lib/mapPacks';
 import { boundsOf, positionOf, type Asset } from '../lib/map';
+import { pointsOf, type FindPin } from '../lib/mapLayers';
 import { radius, useTheme } from '../ui/theme';
 
 export interface Me {
@@ -13,12 +14,15 @@ export interface Me {
   lon: number;
 }
 
-export function MapLibreMap({ packId, assets, now, onSelect, me }: { packId: string; assets: Asset[]; now: number; onSelect: (key: string) => void; me?: Me }) {
+/** `assets` are the box's devices, `tak` the TAK service's positions, `find` the person's own devices that share a location. */
+export function MapLibreMap({ packId, assets, tak = [], find = [], now, onSelect, me }: { packId: string; assets: Asset[]; tak?: Asset[]; find?: FindPin[]; now: number; onSelect: (key: string) => void; me?: Me }) {
   const t = useTheme();
   const style = useMemo(() => packStyle(packId), [packId]);
   const points = useMemo(() => assetPoints(assets, now), [assets, now]);
+  const takPts = useMemo(() => assetPoints(tak, now), [tak, now]);
+  const findPts = useMemo(() => pointsOf(find), [find]);
   const mine = useMemo(() => ({ type: 'FeatureCollection' as const, features: me ? [{ type: 'Feature' as const, properties: {}, geometry: { type: 'Point' as const, coordinates: [me.lon, me.lat] } }] : [] }), [me]);
-  const b = boundsOf([...assets.flatMap((a) => positionOf(a) ?? []), ...(me ? [me] : [])]);
+  const b = boundsOf([...[...assets, ...tak].flatMap((a) => positionOf(a) ?? []), ...find, ...(me ? [me] : [])]);
   const view = b
     ? b.minLat === b.maxLat && b.minLon === b.maxLon
       ? { center: [b.minLon, b.minLat] as [number, number], zoom: 14 }
@@ -37,6 +41,32 @@ export function MapLibreMap({ packId, assets, now, onSelect, me }: { packId: str
               'circle-stroke-width': 3,
               'circle-stroke-color': t.card,
               'circle-color': ['match', ['get', 'fresh'], 'fresh', t.ok, 'stale', t.warn, t.neutral],
+            }}
+          />
+        </GeoJSONSource>
+        {/* TAK: larger dots with a dark ring, so they differ from devices by shape and not only by colour. */}
+        <GeoJSONSource id="tak" data={takPts} onPress={(e) => { const k = e.nativeEvent.features[0]?.properties?.key; if (typeof k === 'string') onSelect(k); }}>
+          <Layer
+            id="tak-dots"
+            type="circle"
+            paint={{
+              'circle-radius': 12,
+              'circle-stroke-width': 4,
+              'circle-stroke-color': t.text,
+              'circle-color': ['match', ['get', 'fresh'], 'fresh', t.ok, 'stale', t.warn, t.neutral],
+            }}
+          />
+        </GeoJSONSource>
+        {/* Find: a hollow ring in the accent colour. */}
+        <GeoJSONSource id="find" data={findPts} onPress={(e) => { const k = e.nativeEvent.features[0]?.properties?.key; if (typeof k === 'string') onSelect(k); }}>
+          <Layer
+            id="find-dots"
+            type="circle"
+            paint={{
+              'circle-radius': 10,
+              'circle-stroke-width': 4,
+              'circle-stroke-color': ['match', ['get', 'fresh'], 'fresh', t.accent, 'stale', t.warn, t.neutral],
+              'circle-color': t.card,
             }}
           />
         </GeoJSONSource>
