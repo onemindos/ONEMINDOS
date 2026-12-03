@@ -392,6 +392,10 @@ class StopService:
             results.append(target("network", "all", False, "No confirmed uplink or remote-access Stop adapter"))
         if "physical" in categories or freeze_everything:
             results.append(target("physical", "all", False, "Physical commands require their own human approval"))
+        integrations = getattr(self.app.state, "integrations", None)
+        if integrations is not None and ("physical" in categories or all_):
+            # Every device integration gets the stop at every level, with no approval (sdk/contracts/integrations.md).
+            results.extend(integrations.stop_all(stop_id, level))
         return results
 
     def resume(self, p: Principal, id: str) -> dict:
