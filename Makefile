@@ -6,7 +6,7 @@
 #   make repro-check BOARD=x86_64-efi                   -> builds the rootfs twice and compares (reproducible build)
 #   make image   BOARD=x86_64-efi [VERSION=...]         -> out/image-<board>/ (disk .img, .raucb, SHA256SUMS)
 #   make image   BOARD=x86_64-efi [SECUREBOOT=0]        -> the board's boot route: signed UKI per slot on x86_64-efi (dev db key), GRUB with SECUREBOOT=0
-#   make image   BOARD=x86_64-efi VERSION=0.1.0 KEYRING=rauc-ca.pem -> an image that trusts the real RAUC CA (Step 5; public cert only)
+#   make image   BOARD=x86_64-efi VERSION=0.1.0 KEYRING=rauc-ca.pem SECUREBOOT=0 -> GRUB-route image trusting the real RAUC CA (Step 5; public cert only)
 #   make release-image BOARD=x86_64-efi VERSION=... TRUST=<dir>  -> out/image-<board>/ with the release CA as keyring (installer stick)
 #   make fixtures BOARD=x86_64-efi [UPTO=T5] [HW=1]     -> out/fx-<board>/ (battery inputs; HW=1 for founder kits)
 #   make fixtures ... DATA_FS=luks2                      -> data partition left blank, encrypted on first boot

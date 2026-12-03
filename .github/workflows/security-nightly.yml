@@ -332,6 +332,10 @@ jobs:
             --output type=tar,dest=out/rootfs-debian-x86_64-efi.tar .
           docker buildx build -f os/rootfs/Containerfile --target tools --progress plain \
             "${args[@]}" --cache-from type=gha,scope=tools-ubuntu-24.04 --load -t onemind-tools:ci .
+      # SECUREBOOT=0 on both release images below: interim, until Lane S part S-CD signs signed-UKI releases. The channel's
+      # bundle is still built on the GRUB route (build-release.sh), so the stick's release image must be too: the two
+      # routes have different RAUC compatibles, and a box installed on the other route would refuse the channel's bundles.
+      # x86_64-efi's default route is the signed-UKI route, so without SECUREBOOT=0 release-image.sh refuses.
       # Dry runs only: the dry-run record carries a PUBLIC throwaway keyring (build-release.sh), so the release path runs
       # for real with it, into its own OUT, under the same checks as a publishing run. The stick below is still the dev
       # stick from `make image`; this image is deleted again and never packed.
@@ -342,7 +346,7 @@ jobs:
           cp "rel/onemind-x86_64-efi-$VERSION.keyring.pem" "$RUNNER_TEMP/rehearsal-trust/keyring.pem"
           ln out/rootfs-debian-x86_64-efi.tar out-rehearsal/rootfs-debian-x86_64-efi.tar
           make release-image BOARD=x86_64-efi TOOLS=onemind-tools:ci VERSION="$VERSION" OUT=out-rehearsal \
-            TRUST="$RUNNER_TEMP/rehearsal-trust"
+            TRUST="$RUNNER_TEMP/rehearsal-trust" SECUREBOOT=0
           scripts/release/check-release-image.sh out-rehearsal/image-x86_64-efi rel x86_64-efi "$VERSION"
           sudo rm -rf out-rehearsal "$RUNNER_TEMP/rehearsal-trust"
       - name: The image the stick carries, then the stick
@@ -350,7 +354,7 @@ jobs:
           MODE: ${{ steps.payload.outputs.mode }}
         run: |
           if [ "$MODE" = release ]; then
-            make release-image BOARD=x86_64-efi TOOLS=onemind-tools:ci VERSION="$VERSION" TRUST="$RUNNER_TEMP/trust"
+            make release-image BOARD=x86_64-efi TOOLS=onemind-tools:ci VERSION="$VERSION" TRUST="$RUNNER_TEMP/trust" SECUREBOOT=0
             # The stick trusts exactly the CA the channel's bundle was verified against, and carries no dev CA.
             cmp out/image-x86_64-efi/release-ca.cert.pem "rel/onemind-x86_64-efi-$VERSION.keyring.pem"
             test ! -e out/image-x86_64-efi/dev-ca.cert.pem

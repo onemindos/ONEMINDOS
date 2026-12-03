@@ -31,7 +31,7 @@
 3. Leave `ONEMIND_SECURITY_PUBLISH` off until step 4.
 
 ## 3. The Dell's image trusts these keys
-1. From `main` (it now carries `root.json`): `make image BOARD=x86_64-efi VERSION=0.1.0 KEYRING=rauc-ca.pem`. Only the **public** CA certificate is used; it prints the CA fingerprint: compare it with the sheet. Use `VERSION=0.1.0` exactly: the channel's `min_from_version` is `0.1.0`, and a `0.1.0-dev` box would be skipped.
+1. From `main` (it now carries `root.json`): `make image BOARD=x86_64-efi VERSION=0.1.0 KEYRING=rauc-ca.pem SECUREBOOT=0`. `SECUREBOOT=0` builds the GRUB route, the route this channel's bundles are built on until Lane S part S-CD signs signed-UKI releases (without it the command refuses). Only the **public** CA certificate is used; it prints the CA fingerprint: compare it with the sheet. Use `VERSION=0.1.0` exactly: the channel's `min_from_version` is `0.1.0`, and a `0.1.0-dev` box would be skipped.
 2. Install it on the Dell as in the Step 5 install, then at the Dell: `sha256sum /usr/lib/onemind/tuf/security/root.json` (= the sheet) and `openssl x509 -in /etc/rauc/keyring.pem -noout -fingerprint -sha256` (= the sheet). `onemind update check` should say `decision: nothing` (no release yet).
 
 ## 4. The first real signed update

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
-"""OneMind QEMU battery, Secure Boot and signed UKI (SB1-SB7). Criteria: test/qemu/CRITERIA-SECUREBOOT.md
+"""OneMind QEMU battery, Secure Boot and signed UKI (SB1-SB9). Criteria: test/qemu/CRITERIA-SECUREBOOT.md
 (pre-registered; never edited to make a result pass). Reuses run-tests.py's VM driver.
 
 Input is one disk built with `assemble.py ... --boot efi` and `--sb-key K --sb-cert C`, and a bundles disk with one
@@ -9,7 +9,7 @@ throwaway PK, KEK and db, enrols them in a copy of OVMF's variable store, and bo
 No real key is read or written. Runs in the tools container:
 
   python3 -I secureboot.py --disk disk.img --keys DIR --work DIR --log serial.log [--results r.json]
-                           [--bundles bundles.img]   (default: bundles.img next to the disk; SB5-SB7 need it)
+                           [--bundles bundles.img]   (default: bundles.img next to the disk; SB5-SB8 need it)
   (--keys: the directory with db.crt, the certificate that signed the image; PK and KEK are made here)
 """
 import argparse, importlib.util, json, os, platform, re, shutil, subprocess, sys, tempfile, threading, time
@@ -36,6 +36,19 @@ SB6_BUNDLE = "bad-k3s.raucb"       # version 3: k3s exits at start, the health g
 SB7_BUNDLE = "bad-boot.raucb"      # version 5: PID 1 exits, the kernel panics in slot B's one trial boot
 BAD_BOOT_MARK = "BAD-BOOT: broken init exiting"
 BOOTED = r"rauc[.]slot=[AB]|Booted from: [^(]*[(]\w+[)]"     # the booted slot as the kernel and RAUC name it
+# SB8 and SB9 (CRITERIA-SECUREBOOT.md section 6): the same signed-UKI image with Secure Boot off. SB8 boots the
+# T-battery's OVMF build, which has no Secure Boot at all (no SMM); SB9 the Secure Boot build above with its stock
+# variable store, which holds no PK, KEK or db (setup mode). Neither enrols a key.
+SB_OFF_CODE = battery.BOARDS["x86_64-efi"]["code"]
+SB_OFF_VARS = battery.BOARDS["x86_64-efi"]["vars"]
+EFI_GLOBAL = "8be4df61-93ca-11d2-aa0d-00e098032b8c"     # EFI_GLOBAL_VARIABLE: SecureBoot, SetupMode
+# Prints "EFIVAR <name>=<od bytes>|absent" per variable and the kernel's own Secure Boot line as "KERNEL-SB: ...".
+# The printf format keeps the echoed command from matching the parser (the serial console echoes what it is sent).
+SB_STATE_CMD = ("for v in SecureBoot SetupMode; do f=/sys/firmware/efi/efivars/$v-" + EFI_GLOBAL + "; "
+                "if [ -e \"$f\" ]; then printf 'EFIVAR %s=%s\\n' \"$v\" \"$(od -An -tu1 \"$f\")\"; "
+                "else printf 'EFIVAR %s=%s\\n' \"$v\" absent; fi; done; "
+                "{ journalctl -k -b 0 -o cat --no-pager 2>/dev/null; dmesg 2>/dev/null; } | "
+                "grep -m1 -oE 'Secure boot (disabled|enabled|could not be determined)' | sed 's/^/KERNEL-SB: /'")
 RESULTS = []
 
 
@@ -46,24 +59,32 @@ def record(tid, ok, detail):
 
 
 class SBVM(battery.VM):
-    """The battery's VM driver with one disk and Secure Boot firmware."""
+    """The battery's VM driver with one disk and Secure Boot firmware (or, for SB8, the battery's firmware without
+    Secure Boot: code=SB_OFF_CODE, smm=False)."""
 
-    def __init__(self, work, logf, disk, varsfile, bundles=None):
+    def __init__(self, work, logf, disk, varsfile, bundles=None, code=CODE, smm=True):
         super().__init__("x86_64-efi", work, logf, work)
-        self.disk, self.vars, self.bundles = disk, varsfile, bundles
+        self.disk, self.vars, self.bundles, self.code, self.smm = disk, varsfile, bundles, code, smm
 
-    def start(self):
+    def qemu_cmd(self):
         c = self.cfg
-        cmd = [c["qemu"], "-machine", "q35,smm=on", "-global", "driver=cfi.pflash01,property=secure,value=on",
+        # The Secure Boot build guards its variables with SMM; the plain build has no SMM code, so its variable
+        # store must not be SMM-only or the firmware could not write boot entries (efibootmgr, RAUC's BootNext).
+        machine = ["-machine", "q35,smm=on", "-global", "driver=cfi.pflash01,property=secure,value=on"] if self.smm \
+            else ["-machine", "q35"]
+        cmd = [c["qemu"], *machine,
                "-accel", self.accel, "-cpu", self.cpu, "-smp", "4", "-m", "3072", "-nodefaults", "-display", "none",
                "-vga", "none", "-nic", "user,model=virtio-net-pci,restrict=on", "-device", "i6300esb",
                "-action", "watchdog=reset",
-               "-drive", f"if=pflash,format=raw,readonly=on,file={CODE}",
+               "-drive", f"if=pflash,format=raw,readonly=on,file={self.code}",
                "-drive", f"if=pflash,format=raw,file={self.vars}",
                "-drive", f"if=virtio,format=raw,cache=writeback,file={self.disk}"]
-        if self.bundles:   # SB5: the bundles disk (ext4 "onemind-test"), read-only, as in the T-battery
+        if self.bundles:   # SB5-SB8: the bundles disk (ext4 "onemind-test"), read-only, as in the T-battery
             cmd += ["-drive", f"if=virtio,format=raw,readonly=on,file={self.bundles}"]
-        cmd += ["-serial", "stdio", "-monitor", "none"]
+        return cmd + ["-serial", "stdio", "-monitor", "none"]
+
+    def start(self):
+        cmd = self.qemu_cmd()
         self.mark(f"QEMU START {' '.join(cmd)}")
         self.proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                      stderr=subprocess.STDOUT, bufsize=0)
@@ -152,6 +173,43 @@ def sb7_verdict(installed, gate1, gate3, after, panics):
     return back_on_a(installed, gate1, gate3, after) and gate3[0] == "fell-back" and panics == 1
 
 
+def parse_sb_state(text):
+    """SB_STATE_CMD output -> {"SecureBoot", "SetupMode": data byte (int), "absent", "short" or None (not printed),
+    "kernel": the kernel's "Secure boot ..." line or None}. An efivarfs file starts with 4 attribute bytes; the 5th
+    is the value."""
+    text = battery.strip_escapes(text)
+    st = {"SecureBoot": None, "SetupMode": None, "kernel": None}
+    for m in re.finditer(r"^EFIVAR (SecureBoot|SetupMode)=(absent|[0-9 ]*?)\s*$", text, re.M):
+        v = m.group(2).strip()
+        b = v.split()
+        st[m.group(1)] = "absent" if v == "absent" else (int(b[4]) if len(b) >= 5 else "short")
+    m = re.search(r"^KERNEL-SB: (Secure boot [a-z ]+?)\s*$", text, re.M)
+    st["kernel"] = m.group(1) if m else None
+    return st
+
+
+def sb_reads_off(st):
+    """Secure Boot reads off in the guest (section 6): the SecureBoot variable is absent or 0, and the kernel did not
+    log "Secure boot enabled". A variable that was not printed at all is not off: the harness must have read it."""
+    return st["SecureBoot"] in ("absent", 0) and st["kernel"] != "Secure boot enabled"
+
+
+def committed_a(gate):
+    return tuple(gate) == ("committed-boot", "A", "1")
+
+
+def sb8_verdict(installed, gate1, gate2, after, st1, st2, sb_on_seen):
+    """SB8 PASS rule (CRITERIA-SECUREBOOT.md section 6): SB5's A-to-B update rule, with A committed as version 1 and
+    Secure Boot reading off in both boots and never announced by the EFI stub."""
+    return (committed_a(gate1) and sb5_verdict(installed, gate1, gate2, after)
+            and sb_reads_off(st1) and sb_reads_off(st2) and not sb_on_seen)
+
+
+def sb9_verdict(gate1, st, sb_on_seen):
+    """SB9 PASS rule (section 6): setup mode (SetupMode = 1), Secure Boot off, and slot A committed."""
+    return committed_a(gate1) and st["SetupMode"] == 1 and sb_reads_off(st) and not sb_on_seen
+
+
 def efi_state(vm):
     _, out = vm.run("efibootmgr -v")
     return parse_efi(out)
@@ -195,10 +253,13 @@ def main():
     wrong = uki.make_test_keys(os.path.join(a.work, "wrong"))["db"]   # a key that is NOT in db
     want = set(a.only.split(",")) - {""}
 
-    def boot(tid, disk, bundles=None):
-        vs = os.path.join(a.work, f"VARS-{tid}.fd"); shutil.copy(enrolled, vs)
-        vm = SBVM(a.work, logf, disk, vs, bundles); vm.mark(f"{tid}: boot"); vm.start()
+    def boot(tid, disk, bundles=None, vars_src=None, code=CODE, smm=True):
+        vs = os.path.join(a.work, f"VARS-{tid}.fd"); shutil.copy(vars_src or enrolled, vs)
+        vm = SBVM(a.work, logf, disk, vs, bundles, code=code, smm=smm); vm.mark(f"{tid}: boot"); vm.start()
         return vm
+
+    def sb_state(vm):
+        return parse_sb_state(vm.run(SB_STATE_CMD)[1])
 
     with open(a.log, "w") as logf:
         try:
@@ -353,6 +414,53 @@ def main():
                     record("SB7", False, f"{e} accel={accel}")
             elif (not want or "SB7" in want) and not a.kernel_only:
                 record("SB7", "BLOCKED", f"no bundles disk at {a.bundles}")
+
+            # SB8 (section 6, Lane S): the signed-UKI route boots and takes an A-to-B update on firmware without
+            # Secure Boot, so a box can run this route with Secure Boot off and turn it on later.
+            if (not want or "SB8" in want) and not a.kernel_only and os.path.exists(a.bundles):
+                vm = boot("SB8", fresh_disk(a.disk, a.work, "sb8.img"), a.bundles, vars_src=SB_OFF_VARS,
+                          code=SB_OFF_CODE, smm=False)
+                start = vm.here()
+                try:
+                    gate1 = vm.wait_gate(GATE_WAIT); first = vm.last_gate
+                    if not committed_a(gate1):
+                        raise RuntimeError(f"slot A did not commit first: {first!r}")
+                    vm.shell_ready()
+                    st1 = sb_state(vm)
+                    rc, out = battery.install(vm, SB5_BUNDLE, INSTALL_WAIT)
+                    if rc:
+                        raise RuntimeError(f"rauc install {SB5_BUNDLE} rc={rc}: {out.strip()[-300:]!r}")
+                    installed = efi_state(vm)
+                    vm.send("systemctl reboot")
+                    gate2 = vm.wait_gate(GATE_WAIT); second = vm.last_gate
+                    vm.shell_ready()
+                    after = efi_state(vm)
+                    st2 = sb_state(vm)
+                    sb_on = bool(re.search(SB_ON, vm.since(start)))
+                    record("SB8", sb8_verdict(installed, gate1, gate2, after, st1, st2, sb_on),
+                           f"gate1={first!r} sb_state_a={st1} after_install={short(installed)} gate2={second!r} "
+                           f"after={short(after)} b_entry={after['B_line']!r} sb_state_b={st2} "
+                           f"secure_boot_line_seen={sb_on} accel={accel}")
+                except (TimeoutError, RuntimeError) as e:
+                    record("SB8", False, f"{e} accel={accel}")
+                vm.stop()
+            elif (not want or "SB8" in want) and not a.kernel_only:
+                record("SB8", "BLOCKED", f"no bundles disk at {a.bundles}")
+
+            # SB9 (section 6): setup mode, the firmware state right before keys are enrolled.
+            if (not want or "SB9" in want) and not a.kernel_only:
+                vm = boot("SB9", fresh_disk(a.disk, a.work, "sb9.img"), vars_src=VARS)
+                start = vm.here()
+                try:
+                    gate1 = vm.wait_gate(GATE_WAIT); first = vm.last_gate
+                    vm.shell_ready()
+                    st = sb_state(vm)
+                    sb_on = bool(re.search(SB_ON, vm.since(start)))
+                    record("SB9", sb9_verdict(gate1, st, sb_on),
+                           f"gate1={first!r} sb_state={st} secure_boot_line_seen={sb_on} accel={accel}")
+                except (TimeoutError, RuntimeError) as e:
+                    record("SB9", False, f"{e} accel={accel}")
+                vm.stop()
         finally:
             if a.results:
                 json.dump({"board": "x86_64-efi", "results": RESULTS, "accel": accel, "cpus": os.cpu_count()},

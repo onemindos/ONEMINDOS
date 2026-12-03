@@ -57,7 +57,6 @@ jobs:
     outputs:
       os: ${{ steps.s.outputs.os }}
       full: ${{ steps.full.outputs.full }}
-      sb: ${{ steps.sb.outputs.sb }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
       - id: full
@@ -84,16 +83,8 @@ jobs:
             echo os=true | tee -a "$GITHUB_OUTPUT"; exit 0
           fi
           python3 -I scripts/ci-image-scope.py < files.txt | tee -a "$GITHUB_OUTPUT"
-      # S-13: the Secure Boot test (SB1-SB4) is slow, so on a PR it runs only when the files it covers change.
-      # Push, dispatch and any API error run it.
-      - id: sb
-        name: Secure Boot files changed?
-        run: |
-          if [ ! -s files.txt ] || grep -Eq '^(os/secureboot/|os/rootfs/|os/assemble/|test/qemu/(secureboot|uki|CRITERIA-SECUREBOOT)|Makefile$|\.github/workflows/(image|battery)\.yml$)' files.txt; then
-            echo sb=true | tee -a "$GITHUB_OUTPUT"
-          else
-            echo sb=false | tee -a "$GITHUB_OUTPUT"
-          fi
+      # Lane S (D-019): the signed-UKI route is the x86_64-efi default, so its Secure Boot test (SB1-SB9) runs in every
+      # x86_64-efi battery, i.e. on every OS change, not only when the Secure Boot files change.
   image:
     needs: scope
     if: ${{ !github.event.pull_request.draft && needs.scope.outputs.os == 'true' }}
@@ -125,8 +116,15 @@ jobs:
             $(sed -n 's/^\([A-Z]*=.*\)/--build-arg \1/p' os/rootfs/debian.args) \
             --cache-from type=gha,scope=tools-${{ matrix.runner }} --cache-to type=gha,mode=max,scope=tools-${{ matrix.runner }} \
             --load -t onemind-tools:ci .
+      # x86_64-efi builds its default boot route, the signed-UKI route (Lane S, D-019; throwaway db key). vm and
+      # arm64-efi stay on GRUB: the vm image is the GRUB-route x86 image (the route vm, cloud, cloud-proxmox, the GPU
+      # variant and the realtime board keep).
       - name: Assemble (throwaway dev keys, destroyed in the container)
         run: make image BOARD=${{ matrix.board }} TOOLS=onemind-tools:ci VERSION=0.1.0-dev.${{ github.run_number }}
+      - name: Boot route (x86_64-efi signed-UKI route with its db certificate; every other board GRUB, without one)
+        run: |
+          if [ "${{ matrix.board }}" = x86_64-efi ]; then test -s out/image-x86_64-efi/db.crt
+          else test ! -e "out/image-${{ matrix.board }}/db.crt"; fi
       - name: Convert (raw.xz; VM formats for vm / vm-do)
         run: |
           rm -f out/rootfs-*.tar
@@ -193,6 +191,10 @@ jobs:
             $(sed -n 's/^\([A-Z]*=.*\)/--build-arg \1/p' os/rootfs/debian.args) \
             --cache-from type=gha,scope=tools-ubuntu-24.04 --cache-to type=gha,mode=max,scope=tools-ubuntu-24.04 \
             --load -t onemind-tools:ci .
+      # The fixtures (test/qemu/mkfixtures.sh) are still the GRUB route: first boot, boot lock, rollback and power cut
+      # below, and the T-battery, keep testing the GRUB route that vm, cloud, cloud-proxmox, the GPU variant and the
+      # realtime board ship. Lane S part S-K ports them to the signed-UKI route; until then SB1-SB9 (battery job) and
+      # the installer job (I1-I5 install and boot the default x86_64-efi image) test the UKI route.
       - name: Fixtures
         run: make fixtures BOARD=x86_64-efi UPTO=T5 TOOLS=onemind-tools:ci
       - name: First boot into OneMind (F0-F4)
@@ -288,7 +290,7 @@ jobs:
       upto: ${{ matrix.upto }}
       runner: ${{ matrix.runner }}
       firstboot: ${{ matrix.firstboot }}
-      secureboot: ${{ matrix.board == 'x86_64-efi' && needs.scope.outputs.sb == 'true' }}
+      secureboot: ${{ matrix.board == 'x86_64-efi' }}
       firewall: ${{ matrix.firewall }}
   # Cloud images (docs/leap/core/CLOUD-IMAGES.md): one `cloud` rootfs, one image per cloud in the format
   # that cloud imports, then the cloud test on that exact artifact (test/qemu/CRITERIA-CLOUD.md).

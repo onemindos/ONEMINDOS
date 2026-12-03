@@ -495,6 +495,101 @@ class RollbackHarness(unittest.TestCase):
         self.assertIn("bad-boot-init", t)
 
 
+SB_OFF_OUT = ("root@onemind:~# for v in SecureBoot SetupMode; do ... printf 'EFIVAR %s=%s\\n' \"$v\" absent; fi; done\n"
+              "EFIVAR SecureBoot=   6   0   0   0   0\n"
+              "EFIVAR SetupMode=   6   0   0   0   1\n"
+              "KERNEL-SB: Secure boot disabled\n")
+
+
+class SecureBootOffHarness(unittest.TestCase):
+    """SB8 and SB9 (CRITERIA-SECUREBOOT.md section 6): reading Secure Boot in the guest and the PASS rules. They must
+    fail when Secure Boot reads on, when the state was never read, or when the update or the commit is wrong."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.sb = sb_harness()
+        cls.installed, cls.after = cls.sb.parse_efi(EFI_AFTER_INSTALL), cls.sb.parse_efi(EFI_ON_B)
+        cls.a_ok, cls.b_ok = ("committed-boot", "A", "1"), ("mark-good", "B", "2")
+
+    def test_reads_the_data_byte_after_the_four_attribute_bytes(self):
+        st = self.sb.parse_sb_state(SB_OFF_OUT)
+        self.assertEqual(st, {"SecureBoot": 0, "SetupMode": 1, "kernel": "Secure boot disabled"})
+        st = self.sb.parse_sb_state("EFIVAR SecureBoot=absent\nEFIVAR SetupMode=absent\n")
+        self.assertEqual((st["SecureBoot"], st["SetupMode"], st["kernel"]), ("absent", "absent", None))
+        self.assertEqual(self.sb.parse_sb_state("EFIVAR SecureBoot=   6   0\n")["SecureBoot"], "short")
+
+    def test_the_echoed_command_is_never_read_as_a_result(self):
+        st = self.sb.parse_sb_state("root@onemind:~# " + self.sb.SB_STATE_CMD + "\n")
+        self.assertEqual(st, {"SecureBoot": None, "SetupMode": None, "kernel": None})
+        self.assertFalse(self.sb.sb_reads_off(st))
+
+    def test_off_only_when_the_variable_says_so_and_the_kernel_agrees(self):
+        off = self.sb.parse_sb_state(SB_OFF_OUT)
+        self.assertTrue(self.sb.sb_reads_off(off))
+        self.assertTrue(self.sb.sb_reads_off(dict(off, SecureBoot="absent", kernel=None)))   # firmware without SB
+        self.assertFalse(self.sb.sb_reads_off(dict(off, SecureBoot=1)))
+        self.assertFalse(self.sb.sb_reads_off(dict(off, kernel="Secure boot enabled")))
+        self.assertFalse(self.sb.sb_reads_off(dict(off, SecureBoot="short")))
+        self.assertFalse(self.sb.sb_reads_off(dict(off, SecureBoot=None)))
+
+    def test_sb8_passes_on_an_update_to_b_with_secure_boot_off_throughout(self):
+        off = self.sb.parse_sb_state(SB_OFF_OUT)
+        v = lambda **kw: self.sb.sb8_verdict(**dict(dict(installed=self.installed, gate1=self.a_ok, gate2=self.b_ok,
+                                                         after=self.after, st1=off, st2=off, sb_on_seen=False), **kw))
+        self.assertTrue(v())
+        self.assertFalse(v(sb_on_seen=True))                                     # the EFI stub said Secure Boot is on
+        self.assertFalse(v(st2=dict(off, SecureBoot=1)))                         # on after the reboot
+        self.assertFalse(v(st1=dict(off, kernel="Secure boot enabled")))
+        self.assertFalse(v(gate1=("committed-boot", "A", "0")))                  # not version 1
+        self.assertFalse(v(gate2=("fell-back", "A", "1")))                       # the update did not stick
+        self.assertFalse(v(installed=self.sb.parse_efi(EFI_AFTER_INSTALL.replace("BootNext: 0004\n", ""))))
+        self.assertFalse(v(after=self.sb.parse_efi(EFI_ON_B.replace("BootCurrent: 0004", "BootCurrent: 0003"))))
+
+    def test_sb9_needs_setup_mode_secure_boot_off_and_a_commit(self):
+        off = self.sb.parse_sb_state(SB_OFF_OUT)
+        self.assertTrue(self.sb.sb9_verdict(self.a_ok, off, False))
+        self.assertFalse(self.sb.sb9_verdict(self.a_ok, dict(off, SetupMode=0), False))     # keys enrolled: user mode
+        self.assertFalse(self.sb.sb9_verdict(self.a_ok, dict(off, SetupMode="absent"), False))
+        self.assertFalse(self.sb.sb9_verdict(self.a_ok, dict(off, SecureBoot=1), False))
+        self.assertFalse(self.sb.sb9_verdict(self.a_ok, off, True))
+        self.assertFalse(self.sb.sb9_verdict(("mark-bad", "A", "1"), off, False))
+
+    def test_sb8_uses_firmware_without_secure_boot_and_sb9_the_unenrolled_secure_boot_build(self):
+        bat = self.sb.battery.BOARDS["x86_64-efi"]
+        self.assertEqual((self.sb.SB_OFF_CODE, self.sb.SB_OFF_VARS), (bat["code"], bat["vars"]))
+        self.assertNotIn("secboot", self.sb.SB_OFF_CODE)
+        self.assertIn("secboot", self.sb.CODE)
+        self.assertNotRegex(self.sb.VARS, r"\.ms\.fd$|enrolled")              # no Microsoft or other keys: setup mode
+
+    def test_qemu_command_drops_smm_only_for_the_plain_firmware(self):
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as d, mock.patch.dict(os.environ, {"ONEMIND_FW_VARS": os.devnull}):
+            # (the battery's VM copies its stock variable store at start-up; outside the tools container that is
+            # pointed at an empty file, the way the driver's local-debugging override does it)
+            vm = self.sb.SBVM(d, open(os.devnull, "w"), "disk.img", "vars.fd", code="plain.fd", smm=False)
+            vm.logf.close()
+            cmd = " ".join(vm.qemu_cmd())
+            self.assertIn("-machine q35 ", cmd)
+            self.assertNotIn("smm=on", cmd)
+            self.assertNotIn("property=secure", cmd)
+            self.assertIn("file=plain.fd", cmd)
+            vm = self.sb.SBVM(d, open(os.devnull, "w"), "disk.img", "vars.fd", bundles="b.img")
+            vm.logf.close()
+            cmd = " ".join(vm.qemu_cmd())
+            self.assertIn("q35,smm=on", cmd)
+            self.assertIn("property=secure,value=on", cmd)
+            self.assertIn(f"file={self.sb.CODE}", cmd)
+            self.assertIn("readonly=on,file=b.img", cmd)
+
+    def test_criteria_section_6_is_preregistered_and_names_both_tests(self):
+        import hashlib
+        crit = open(os.path.join(ROOT, "test", "qemu", "CRITERIA-SECUREBOOT.md"), "rb").read()
+        reg = open(os.path.join(ROOT, "test", "qemu", "PREREGISTRATION.sha256")).read()
+        self.assertIn(f"{hashlib.sha256(crit).hexdigest()}  CRITERIA-SECUREBOOT.md", reg)
+        for want in ("## 6. Amendment 2026-12-02", "| SB8 |", "| SB9 |"):
+            self.assertIn(want, crit.decode())
+
+
 BOARDS_DIR = os.path.join(ROOT, "os", "boards")
 # Founder decision D-019 and the Lane S defaults: x86_64-efi boots the signed-UKI route; these stay on GRUB.
 GRUB_BOARDS = ("vm", "cloud", "cloud-proxmox", "x86_64-efi-nvidia", "x86_64-efi-rt")

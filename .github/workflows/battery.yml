@@ -76,12 +76,13 @@ jobs:
       - name: First boot into OneMind (F0-F4, test/qemu/CRITERIA-FIRSTBOOT.md)
         if: inputs.firstboot
         run: make firstboot BOARD=${{ inputs.board }} TOOLS=onemind-tools:ci
-      # S-13 (test/qemu/CRITERIA-SECUREBOOT.md): signed UKI under OVMF Secure Boot with throwaway keys. Non-blocking
-      # while CI capacity is tight; the verdicts are in results.json and the job summary. Needs the rootfs tar,
-      # so it runs before the battery step deletes it.
-      - name: Secure Boot and signed UKI (SB1-SB7)
+      # S-13 (test/qemu/CRITERIA-SECUREBOOT.md): signed UKI under OVMF Secure Boot with throwaway keys. Blocking:
+      # secureboot.py exits non-zero unless every SB verdict is PASS (no continue-on-error: a broken signed-boot
+      # path must not ship green, rv9 T1). Needs the rootfs tar, so it runs before the battery step deletes it.
+      # Since Lane S the signed-UKI route is x86_64-efi's default (D-019): SB8 and SB9 boot the same image with
+      # Secure Boot off and in setup mode.
+      - name: Secure Boot and signed UKI (SB1-SB9)
         if: inputs.secureboot
-        continue-on-error: true
         run: make secureboot-test TOOLS=onemind-tools:ci
       - name: Host firewall scan from a second VM (FW1-FW4, test/qemu/CRITERIA-FIREWALL.md)
         if: inputs.firewall
