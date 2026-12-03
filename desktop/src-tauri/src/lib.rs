@@ -1220,15 +1220,12 @@ async fn refresh_one(app_handle: &AppHandle, b: &store::SavedBox) {
         Ok(http) => match store::token(&b.id) {
             Some(t) => {
                 let st = api::status(&http, &b.id, &b.url, &t).await;
-                let (st, t) = match renew(b, &http, &st).await {
+                let (st, t) = match renew(&app, b, &http, &st, &t).await {
                     Some(fresh) => (api::status(&http, &b.id, &b.url, &fresh).await, fresh),
                     None => (st, t),
                 };
                 if st.reachable && b.ca_der.is_some() {
                     learn_away(&app, b, &http, &t).await;
-                match renew(&app, b, &http, &st, &t).await {
-                    Some(fresh) => api::status(&http, &b.id, &b.url, &fresh).await,
-                    None => st,
                 }
                 st
             }
@@ -1690,6 +1687,7 @@ pub fn run() {
             // The system-wide key. A key the OS refuses is reported in the popover (shortcut_get: active=false).
             if !prefs.global_key.is_empty() {
                 let _ = app.global_shortcut().register(prefs.global_key.as_str());
+            }
             {
                 let dir = app.path().app_data_dir().unwrap_or_default();
                 *app.state::<dictation::Live>().settings.lock().unwrap() = dictation::load(&dir);
@@ -1741,8 +1739,6 @@ pub fn run() {
             manage_backup_request,
             manage_settings,
             manage_settings_save,
-            updates::update_check,
-            updates::update_install,
             dictation_state,
             dictation_set,
             dictation_open_accessibility,

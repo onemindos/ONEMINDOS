@@ -405,6 +405,10 @@ async function loadDictation() {
     dictation = await invoke('dictation_state');
   } catch {
     dictation = null;
+  }
+  if (mode === 'home') render();
+}
+
 // Touch ID for approvals (biometric.rs): the Mac asks at the moment of approving. The owner may let the Mac password
 // stand in; that is off by default, and changing it asks for a check first.
 let deep = null; // null until read, or when this build has no such command
@@ -462,6 +466,9 @@ function dictationCardView() {
     c.kit && c.models.some((m) => m.detail.includes('not installed'))
       ? h('div', { class: 'note', text: `Models come in the ${c.kit} from Market on your box, not with the base system.` })
       : null,
+  );
+}
+
 function deepRow() {
   if (!deep || !deep.touch_id) return '';
   return h(
@@ -722,10 +729,6 @@ document.addEventListener(
   true,
 );
 
-function homeView() {
-  if (!boxes.length) return addView(true);
-  return [controlsBar(), updateCard(), ...boxes.map(boxCard), autostartRow(), shortcutRow()].filter(Boolean);
-  return [updateCard(), ...boxes.map(boxCard), dictationCardView(), autostartRow()].filter(Boolean);
 // Theme from the box: the look the box serves is applied live; this computer may override the scheme and the
 // text size. The override is kept on this computer only (the webview's own storage), never sent to a box.
 const darkQuery = window.matchMedia ? window.matchMedia('(prefers-color-scheme: dark)') : null;
@@ -779,8 +782,7 @@ function lookRow() {
 
 function homeView() {
   if (!boxes.length) return addView(true);
-  return [updateCard(), ...boxes.map(boxCard), lookRow(), autostartRow()].filter(Boolean);
-  return [updateCard(), ...boxes.map(boxCard), deepRow(), autostartRow()].filter(Boolean);
+  return [controlsBar(), updateCard(), ...boxes.map(boxCard), dictationCardView(), deepRow(), lookRow(), autostartRow(), shortcutRow()].filter(Boolean);
 }
 
 // ---- approval card ----
