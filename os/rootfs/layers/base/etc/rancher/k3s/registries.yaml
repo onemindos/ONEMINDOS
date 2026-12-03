@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: Apache-2.0
+# Market 3.0 task 9: every registry takes part in the embedded mirror (the quoted "*" entry; k3s docs,
+# "Enabling Registry Mirroring"). With no endpoint listed, containerd asks the cluster's peers first and
+# then the registry itself, so a box without peers pulls exactly as before. The k3s docs warn that peers
+# trust each other's tags: OneMind pins catalogue images by digest, and the k3s "latest" tag is never
+# shared between nodes. An owner's own mirror goes in a later, owner-approved setting, not in this file.
+mirrors:
+  "*":

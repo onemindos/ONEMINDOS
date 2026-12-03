@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"strings"
 	"sync"
@@ -295,6 +296,34 @@ func TestStatusUsageShowsStaleAndMissingNumbersHonestly(t *testing.T) {
 	}
 	if j := run(t, "", false, "status", "--usage", "--json"); j.code != 0 || !strings.Contains(j.out, `"stale": true`) {
 		t.Fatalf("json %+v", j)
+	}
+}
+
+// Market 3.0 task 9: --on names the machine and --allow-sd-storage the owner's yes to its SD card; both
+// travel as action params (hashed into the plan by the gateway). Removal has neither flag.
+func TestAppsInstallAndUpdateOnAChosenMachine(t *testing.T) {
+	isolate(t)
+	g := newFakeGW(t)
+	t.Setenv("ONEMIND_HUB", g.srv.URL)
+	t.Setenv("ONEMIND_TOKEN", ownerTok)
+	for _, verb := range []string{"install", "update"} {
+		r := run(t, "", false, "apps", verb, "ntfy", "--on", "pi5", "--allow-sd-storage", "--no-approve", "--json")
+		var a map[string]any
+		if r.code != 0 || json.Unmarshal([]byte(r.out), &a) != nil {
+			t.Fatalf("%s %+v", verb, r)
+		}
+		want := map[string]any{"app_id": "ntfy", "target_node": "pi5", "allow_sd_storage": true}
+		if a["type"] != "app."+verb || !reflect.DeepEqual(a["params"], want) {
+			t.Fatalf("%s sent %v %v", verb, a["type"], a["params"])
+		}
+	}
+	r := run(t, "", false, "apps", "install", "ntfy", "--no-approve", "--json")
+	var a map[string]any
+	if r.code != 0 || json.Unmarshal([]byte(r.out), &a) != nil || !reflect.DeepEqual(a["params"], map[string]any{"app_id": "ntfy"}) {
+		t.Fatalf("without --on the hub chooses: %+v", r)
+	}
+	if r := run(t, "", false, "apps", "remove", "ntfy", "--on", "pi5", "--no-approve"); r.code != ExitUsage {
+		t.Fatalf("remove takes no --on: %+v", r)
 	}
 }
 
