@@ -636,6 +636,16 @@ def test_live_and_replayed_sse_on_the_signed_hub_bus(settings, clock, executor, 
                     return seen
         return seen
 
+    def subscribed(response):
+        # uvicorn sends the 200 headers before the stream generator attaches to the pump; the server
+        # yields "retry:" only after attaching and reading the head. Anything published before that is
+        # (correctly) older than the stream's head, so wait for it before publishing.
+        lines = response.iter_lines()
+        for line in lines:
+            if line.startswith("retry:"):
+                return lines
+        raise AssertionError("event stream ended before it was subscribed")
+
     try:
         with serving(configured, clock, executor) as (app, url), httpx.Client(base_url=url, timeout=12) as client:
             facts, audit = app.state.event_facts, app.state.audit
@@ -657,14 +667,16 @@ def test_live_and_replayed_sse_on_the_signed_hub_bus(settings, clock, executor, 
 
             with client.stream("GET", "/v1/events?types=app.*,audit.*", headers=OWNER) as response:
                 assert response.status_code == 200
+                lines = subscribed(response)
                 asyncio.run(publish_unsigned())
                 app.state.events.publish_event("app", "restarted", {"app_id": "whoami"},
                                                resource={"kind": "app", "id": "whoami"})
-                first = events(response.iter_lines(), 1)[0]
+                first = events(lines, 1)[0]
                 assert first["type"] == "app.restarted" and first["subject"] == {"app_id": "whoami"}
                 assert facts.pump.reads == baseline
 
             with client.stream("GET", "/v1/events?types=audit.*", headers=OWNER) as response:
+                lines = subscribed(response)
                 publish = audit.publish
                 delayed = []
                 audit.publish = lambda subject, data: delayed.append((subject, data))
@@ -675,22 +687,23 @@ def test_live_and_replayed_sse_on_the_signed_hub_bus(settings, clock, executor, 
                     audit.publish = publish
                 for index in (1, 0, 1):
                     publish(*delayed[index])
-                delivered = events(response.iter_lines(), 2)
+                delivered = events(lines, 2)
                 assert [int(ev["id"]) for ev in delivered] == [second["seq"], third["seq"]]
                 assert facts.pump.reads == baseline
 
             with client.stream("GET", "/v1/events?types=audit.*", headers=OWNER) as response:
+                lines = subscribed(response)
                 publish = audit.publish
                 audit.publish = None
                 try:
                     missing_from_bus = audit.append("test.broker_gap")
                 finally:
                     audit.publish = publish
-                assert events(response.iter_lines(), 1)[0]["id"] == str(missing_from_bus["seq"])
+                assert events(lines, 1)[0]["id"] == str(missing_from_bus["seq"])
                 assert facts.ready and facts.pump.reads > baseline
 
             with client.stream("GET", "/v1/events?types=audit.*", headers=OWNER) as response:
-                lines = response.iter_lines()
+                lines = subscribed(response)
                 srv.stop()
                 wait_for(lambda: not facts.ready)
                 during_outage = audit.append("test.broker_offline")
