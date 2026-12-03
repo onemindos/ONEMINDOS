@@ -1,5 +1,5 @@
 ---
-pr: pending
+pr: 1629
 branch: codex/issue-1281-stepup-account
 ---
 Changing your own sign-in now needs the gateway's existing step-up once the box has passkeys (#1281, D-028): changing the password and setting up, confirming or turning off an authenticator code answer 401 step_up_required unless the session holds a fresh passkey or password-and-authenticator proof, or a grant made for that change, and the error names the step-up so the dashboard completes it in place through the shared SDK. Setting up an authenticator also asks for the current password, so someone at an unlocked screen cannot add a code only they know. A person with neither a passkey nor an authenticator is never locked out: their current password is the proof. Agents, static tokens and API tokens can never make these changes or the step-up. The dashboard (Account and Account and security) asks for the password and explains a refused check in plain words, and onemind account totp setup asks for the password (or --password-stdin) and says how to make the fresh check from the CLI.
