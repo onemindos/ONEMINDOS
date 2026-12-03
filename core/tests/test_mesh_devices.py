@@ -13,7 +13,7 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from conftest import ADULT, AGENT, GUEST, OWNER, ScriptedExecutor
+from conftest import ADULT, AGENT, GUEST, OWNER, OWNER_BOUND, ScriptedExecutor
 from onemind_core.app import create_app
 from onemind_core.automation import registry
 from onemind_core.netconf import MeshSettings
@@ -143,6 +143,24 @@ def test_ios_registration_by_auth_id(nc, hs, net_settings):
     # a registration the device no longer shows fails the action, plainly
     r = add(nc, ADULT, label="iPad", method="register", auth_id="gone-gone-gone")
     assert approve(nc, r.json()["id"])["state"] == "failed"
+
+
+def test_registration_approval_is_bound_to_the_plan_and_applies_once(nc, hs, net_settings):
+    """mesh-vm M-7 (#1647): a client that names no legacy header must send plan_sha256 (G-03). Without it the
+    approval is 409 plan_unchecked and nothing is registered; with it the device joins once, and a repeat
+    approval is 409 conflict without registering it again."""
+    hs.pending["pending-phone"] = "m7-phone"
+    filed = add(nc, label="m7-phone", method="register", auth_id="pending-phone").json()
+    r = nc.post(f"/v1/actions/{filed['id']}/approve", headers=OWNER_BOUND)
+    assert r.status_code == 409 and r.json()["reason"] == "plan_unchecked", r.text
+    assert nc.get(f"/v1/actions/{filed['id']}", headers=OWNER).json()["state"] == "awaiting_approval"
+    assert nc.get("/v1/mesh/devices", headers=OWNER).json()["devices"] == []
+    ok = nc.post(f"/v1/actions/{filed['id']}/approve", headers=OWNER_BOUND, json={"plan_sha256": filed["plan_sha256"]})
+    assert ok.status_code == 200 and ok.json()["state"] == "succeeded", ok.text
+    again = nc.post(f"/v1/actions/{filed['id']}/approve", headers=OWNER_BOUND, json={"plan_sha256": filed["plan_sha256"]})
+    assert again.status_code == 409 and "not awaiting_approval" in again.text, again.text
+    devices = nc.get("/v1/mesh/devices", headers=OWNER).json()["devices"]
+    assert [d["label"] for d in devices] == ["m7-phone"]
 
 
 def test_listing_and_removal_follow_whose_device_it_is(nc, hs, net_settings):
