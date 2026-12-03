@@ -229,12 +229,14 @@ def _findings(doc: dict) -> dict | None:
 
 
 def _cves(images: list[dict]) -> list[str]:
-    """The CVE ids the scan found, summed over images[].cves (a record from before task 7 lists none)."""
+    """The CVE ids the scan found, summed over images[].cves and images[].vex_suppressed_cves (a VEX statement
+    lowers the count, never the KEV row: N-02). A record from before task 7 lists none."""
     found: set[str] = set()
     for i in images:
-        ids = i.get("cves")
-        if isinstance(ids, list):
-            found.update(c for c in ids if isinstance(c, str) and CVE_RE.match(c))
+        for key in ("cves", "vex_suppressed_cves"):
+            ids = i.get(key)
+            if isinstance(ids, list):
+                found.update(c for c in ids if isinstance(c, str) and CVE_RE.match(c))
     return sorted(found)
 
 

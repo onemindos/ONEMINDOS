@@ -3,8 +3,8 @@
 
 The signed catalogue release (sdk/tools/catalogue-build, unpacked by internal/update/catalog.go) carries
 kev.json (the CVE ids on CISA's Known Exploited Vulnerabilities list) and vex/<name>.json (OpenVEX documents a
-publisher or the OneMind reviewers mirrored). The gateway only reads them: risk.py turns a KEV CVE found in an
-app's images into the Red row, and the on-box scan passes the VEX documents to Trivy (imagescan.py) so a CVE a
+publisher or the OneMind reviewers mirrored, reviewed and shipped in the signed release: the only VEX the box
+applies). The gateway only reads them: risk.py turns a KEV CVE found in an app's images into the Red row, and the on-box scan passes the VEX documents to Trivy (imagescan.py) so a CVE a
 publisher says is not exploitable is not counted. No release, or a file that does not parse, gives nothing: the
 box never guesses a list, and risk.py then says "kev" is still unchecked.
 """

@@ -11,8 +11,8 @@ as before.
 The level is read from what the box already holds: the app's scan record (scan.py: CI record or
 this box's own per-digest scan), its tier and its licence class. What is not recorded yet is said
 so, never guessed. Market 3.0 task 7 adds the CISA KEV list: a CVE on it that the scan found in the app's
-images (and no publisher VEX document suppressed) is Red, even when the scan passed, because it is being
-exploited now. The list comes from the signed catalogue release (vexkev.py); without one, "kev" stays in
+images is Red, even when the scan passed, because it is being exploited now. A VEX statement never hides a
+KEV CVE (the suppressed ids still reach the record, second review N-02). The list comes from the signed catalogue release (vexkev.py); without one, "kev" stays in
 `unchecked`. Not computed yet, because the box holds no such data: signature and provenance
 classes P1/P2/P3, digest-versus-catalogue checks, "withdrawn", and sandbox
 violations (the install gate still refuses those at approval time). A tier "verified" app counts

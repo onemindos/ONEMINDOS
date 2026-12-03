@@ -88,9 +88,17 @@ def test_the_box_scan_passes_with_the_vex_and_the_mirror_reaches_the_pod():
     assert {"name": "vex", "configMap": {"name": im.VEX_MAP, "optional": True}} in pod["volumes"]
 
 
-def test_the_online_scan_asks_the_registry_for_the_publishers_vex_attestation():
+def test_the_online_scan_never_applies_the_publishers_own_vex_attestation():
+    # Second review N-02: a publisher could mark every CVE not_affected in its own registry attestation, so
+    # only the reviewed mirror in the signed release may suppress; the online scan applies no VEX at all.
     args = im.trivy_scan_args(REF)
-    assert args[args.index("--vex") + 1] == "oci" and "--show-suppressed" in args and args[-1] == REF
+    assert "--vex" not in args and "oci" not in args and args[-1] == REF
+    assert "oci" not in im.vex_args(["acme.json"]) and im.vex_args() == ["--show-suppressed"]
+
+
+def test_the_ci_gate_never_applies_the_publishers_own_vex_attestation():
+    gate = (Path(__file__).resolve().parents[2] / "sdk" / "tools" / "app-gate").read_text(encoding="utf-8")
+    assert '"--vex"' not in gate and "'--vex'" not in gate
 
 
 def test_without_a_mirror_no_vex_file_flag_and_no_configmap_write():
@@ -155,12 +163,39 @@ def test_without_the_list_or_a_match_the_app_is_not_red_and_says_kev_is_unchecke
         assert card_["level"] == "green" and "kev" not in card_["unchecked"]
 
 
-def test_a_cve_the_vex_suppressed_never_reaches_the_kev_row(settings, clock, tmp_path):
+def test_a_kev_cve_a_vex_statement_suppressed_still_makes_the_app_red(settings, clock, tmp_path):
+    # Second review N-02: a VEX statement lowers the CVE count, never the KEV row.
     entry = im.parse_trivy(suppressed_report().replace("CVE-2025-0001", KEV_CVE), REF)
-    assert KEV_CVE not in entry["cves"]
-    scanned_with(settings, clock, *entry["cves"])
+    assert KEV_CVE not in entry["cves"] and entry["vex_suppressed_cves"] == [KEV_CVE]
+    put(settings, clock, images=[{**image(), "cves": entry["cves"], "vex_suppressed_cves": entry["vex_suppressed_cves"]}])
     with kev_client(settings, clock, tmp_path, [KEV_CVE]) as c:
-        assert card(c)["level"] in ("green", "amber") and "kev" not in codes(card(c))
+        assert card(c)["level"] == "red" and "kev" in codes(card(c))
+
+
+def test_the_box_record_keeps_the_kev_cves_a_vex_suppressed(clock):
+    from onemind_core.appstore.boxscan import app_record
+    from onemind_core.appstore.store import ImageScan
+    entry = im.parse_trivy(suppressed_report().replace("CVE-2025-0001", KEV_CVE), REF)
+    entry["clamav"] = {"signatures": "daily-1", "infected": 0}
+    row = ImageScan(digest="sha256:" + "a" * 64, arch="amd64", ref=REF, arch_digest="sha256:" + "b" * 64,
+                    result="pass", reason=None, entry=entry, scanner="trivy", scanned_at=clock.now)
+    assert KEV_CVE in app_record([row]).findings["cves"]
+
+
+def test_kev_is_checked_and_never_overridden_when_the_scan_failed(settings, clock, tmp_path):
+    # Second review N-18: the KEV check used to run only after a passing scan, so F-7 could lift a KEV app.
+    from onemind_core.override import OwnerOverrideSettings
+    from test_risk import APP
+    put(settings, clock, result="fail", images=[{**image(), "cves": [KEV_CVE]}])
+    s = replace(settings, catalog_dir=release(tmp_path, [KEV_CVE]),
+                sections={**settings.sections, "risk": RiskSettings(allow_red=False),
+                          "override": OwnerOverrideSettings(enabled=True)})
+    ex = ScriptedExecutor()
+    with make_client(s, clock, ex) as c:
+        aid = c.post("/v1/actions", json=action_body(clock), headers=OWNER).json()["id"]
+        r = c.post(f"/v1/actions/{aid}/approve", headers=OWNER,
+                   json={"override": {"reason": "I read the CVE list and accept the risk", "confirm": APP}})
+        assert r.status_code == 409 and "Known Exploited" in r.json()["message"] and ex.calls == []
 
 
 def test_kev_blocks_the_install_until_the_owner_accepts_it_in_person(settings, clock, tmp_path):

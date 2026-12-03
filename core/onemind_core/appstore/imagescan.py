@@ -68,9 +68,11 @@ CLAMAV_IMAGE = "docker.io/clamav/clamav@sha256:806639a6e3a45ae1d6f3932722c3e016e
 OFFLINE = "onemind.io/offline"  # a pod with this label gets no network at all (offline_policy_doc)
 IMAGES_DIR, CLAM_DIR = "/cache/images", "/cache/clamav"
 # Market 3.0 task 7: the mirrored publisher VEX documents of the catalogue release, one ConfigMap mounted read-only.
-# The offline scan reads them as files (--vex FILE); the online scan asks the registry for the publisher's own
-# attestation (--vex oci). Trivy drops a CVE a VEX statement marks not_affected or fixed (and reports it apart
-# with --show-suppressed), so parse_trivy never counts it.
+# The offline scan reads them as files (--vex FILE). Only this reviewed mirror, shipped in the signed release, may
+# suppress a CVE: the publisher's own attestation in the registry (--vex oci) is never applied, because any
+# publisher could mark every CVE not_affected and turn its own app Green (second review N-02). Trivy drops a CVE a
+# mirrored statement marks not_affected or fixed (and reports it apart with --show-suppressed), so parse_trivy does
+# not count it; a suppressed CVE id is still kept (vex_suppressed_cves) so a KEV CVE is never hidden.
 VEX_MAP, VEX_DIR = "onemind-vex", "/vex"
 CLAM_SYNC_EVERY_S = 86400.0  # fresh ClamAV signatures at most a day old
 ARCHES = {"x86_64": "amd64", "amd64": "amd64", "aarch64": "arm64", "arm64": "arm64"}
@@ -191,17 +193,17 @@ def job_doc(name: str, kind: str, image: str, args: list[str], *, deadline_s: in
     }
 
 
-def vex_args(vex: tuple[str, ...] | list[str] = (), oci: bool = False) -> list[str]:
-    """Trivy's VEX flags: the publisher's attestation in the registry (online only) and the mirrored files."""
-    return ["--show-suppressed"] + (["--vex", "oci"] if oci else []) + [a for n in vex for a in ("--vex", f"{VEX_DIR}/{n}")]
+def vex_args(vex: tuple[str, ...] | list[str] = ()) -> list[str]:
+    """Trivy's VEX flags: only the mirrored files of the signed release, never the registry's attestation."""
+    return ["--show-suppressed"] + [a for n in vex for a in ("--vex", f"{VEX_DIR}/{n}")]
 
 
 def trivy_scan_args(ref: str) -> list[str]:
-    """Scan of a remote image: the database is on the volume; only the registry (and the publisher's VEX
-    attestation in it) is read at scan time."""
+    """Scan of a remote image: the database is on the volume; only the registry is read at scan time. No VEX
+    is applied: the publisher's own attestation never lowers the count (N-02)."""
     return ["image", "--quiet", "--format", "json", "--scanners", "vuln,secret", "--image-src", "remote",
             "--cache-dir", "/cache", "--skip-db-update", "--skip-java-db-update", "--offline-scan",
-            "--skip-version-check", "--timeout", "20m", *vex_args(oci=True), ref]
+            "--skip-version-check", "--timeout", "20m", ref]
 
 
 def trivy_sync_args() -> list[str]:
@@ -350,6 +352,8 @@ def parse_trivy(raw: str, ref: str) -> dict:
         # Every CVE id still counted (the KEV row of risk.py looks them up) and how many a VEX statement removed.
         "cves": sorted({str(i[0]) for i in vulns if i[0]})[:MAX_CVES],
         "vex_suppressed": len(suppressed - set(vulns)),
+        # The CVE ids a mirrored VEX statement suppressed: not counted, but the KEV row still sees them (N-02).
+        "vex_suppressed_cves": sorted({str(i[0]) for i in suppressed - set(vulns) if i[0]})[:MAX_CVES],
     }
 
 

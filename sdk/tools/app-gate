@@ -188,7 +188,7 @@ class Gate:
             print(f"{self.id}: Trivy {ref} ({arch})", file=sys.stderr, flush=True)
             argv = [exe, "image", "--quiet", "--format", "json", "--scanners", "vuln,secret",
                     "--platform", f"linux/{arch}", "--image-src", "remote", "--timeout", "60m",
-                    "--skip-version-check", "--vex", "oci"]  # the publisher's own VEX attestation, when the image has one
+                    "--skip-version-check"]  # no --vex oci: a publisher's own VEX never lowers the gate's count (N-02)
             if self.args.trivy_cache:
                 argv += ["--cache-dir", str(self.args.trivy_cache)]
             proc = retry.run_retry(common.run, argv + [ref], timeout=7200)

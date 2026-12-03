@@ -71,7 +71,8 @@ def app_record(rows: list[ImageScan]) -> ScanRecord:
         "high": sum(n(t, "high") for t in tri),
         "high_fixable": sum(n(t, "high_fixable") for t in tri) if all("high_fixable" in t for t in tri) else None,
         "secrets": sum(int(r.entry.get("secrets") or 0) for r in rows), "other_fail": False,
-        "cves": sorted({str(c) for r in rows for c in r.entry.get("cves") or []}),
+        # Every CVE id found, also those a VEX statement suppressed: a KEV CVE is never hidden (N-02).
+        "cves": sorted({str(c) for r in rows for k in ("cves", "vex_suppressed_cves") for c in r.entry.get(k) or []}),
     }
     failed = [r for r in rows if r.result == "fail"]
     if failed:
