@@ -340,7 +340,7 @@ This amends D-028 and point 2 of D-030. A person can choose a password, a passwo
 - **Open for research:** the hub-to-hub transport and how hubs find each other (over the internet or the mesh), and how far sharing goes beyond items and asks.
 
 ## D-038 · Not used
-This number was drafted for a tile-system decision and removed before merge: it is superseded by the founder's Spaces decision (2026-11-30). Apps live in Spaces. D-039 and D-040 keep their numbers so references stay stable.
+This number was drafted for a tile-system decision and removed before merge: it is superseded by D-041 (the founder's Spaces decision, 2026-11-30). Apps live in Spaces. D-039 and D-040 keep their numbers so references stay stable.
 
 ## D-039 · Community apps combine OneMind's native features through the plugin doors
 **Date:** 2026-11-29 · **Decided by:** Zeus
@@ -358,3 +358,11 @@ This number was drafted for a tile-system decision and removed before merge: it 
 - **Import and migration:** import routes from cloud apps (their export files or their APIs) and from native files, into OneMind's open formats, with a migration onboarding that walks a new owner through moving in. Every app first imports its own D-036 export, then the common formats of the apps people leave.
 - **Cloud connectors keep a full offline copy:** when OneMind syncs with an outside cloud app, everything it syncs is also stored on the box in OneMind's open format (D-036), so the owner keeps their data if that service changes or disappears. The owner's own account and keys are used, connectors are optional and off by default (sovereignty checklist question 3), and AI reaches them only through the gateway.
 - **None of this is scheduled.** Each becomes issues when it is planned. Until then, nothing built may make them harder.
+
+## D-041 · The desktop is built from Spaces and kits
+**Date:** 2026-11-30 (decided) · recorded 2026-12-03 · **Decided by:** Zeus
+> "The desktop is built from Spaces and kits. A Space holds a place, its apps and widgets, and kits; the owner customizes it. Customization is key." Omarchy-style tiling and a fixed map home screen were considered and rejected.
+- **A Space holds a place, its apps and widgets, and kits.** The owner customizes it.
+- **Rejected:** Omarchy-style tiling and a fixed map home screen. This supersedes the tile-system draft (D-038, not used).
+- **Built today (on `main`):** Spaces saved on the hub (#1372), named layouts per Space (changes fragments `codex-d4b-spaces-layouts`, `codex-a11-saved-space-layouts`), Space kits created from built-in kits or a shared kit file (#1404, A12), the interactive offline OneMap in the overview (#1416, A14), and the Spaces desktop as the default on a real hub (`fix-spaces-default-on`, #1479).
+- **What this means for builders:** apps open in their own window inside a Space; new screens fit the Spaces model; no new tiling window manager.

@@ -14,7 +14,7 @@
   - D-019 and D-020: Secure Boot (`efi` route, signed UKIs) and disk encryption (TPM by default, passphrase opt-in).
   - D-027 and D-028: permission modes and gateway defaults (approve in advance, bypass only for low-risk digital actions, physical actions keep a person, biometric step-up). D-029: the gateway decides, NATS enforces and carries.
   - D-031: the first key ceremony runs on YubiKeys.
-  - D-034 to D-040 (D-038 is not used; D-032 and D-033 are in open PRs): simple sign-in; OneMind's own apps (D-035); **open data export for every app, forever (D-036)**; sharing between hubs (D-037); community apps (D-039); mobile OS, import and cloud connectors later (D-040). Building an app? Start at [docs/apps/README.md](docs/apps/README.md) (Reminders is the template).
+  - D-034 to D-040 (D-038 is not used; D-032 and D-033 are in open PRs): simple sign-in; OneMind's own apps (D-035); **open data export for every app, forever (D-036)**; sharing between hubs (D-037); community apps (D-039); mobile OS, import and cloud connectors later (D-040). **D-041: the desktop is built from Spaces and kits.** Building an app? Start at [docs/apps/README.md](docs/apps/README.md) (Reminders is the template).
 - **Base OS (D-007, Z-38 = b, 2026-11-11): Debian 13 is the shipping base.**
   - Ubuntu 26.04 is a light CI hedge only.
   - Jetson runs NVIDIA L4T (dev kits).
