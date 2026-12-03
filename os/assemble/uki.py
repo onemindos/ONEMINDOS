@@ -45,9 +45,17 @@ def run(cmd):
     subprocess.run([str(c) for c in cmd], check=True)
 
 
+# SBAT (Secure Boot Advanced Targeting): a generation number the firmware chain can raise to revoke old builds
+# without touching db or dbx. Raise SBAT_GENERATION when a UKI release must never boot again (see
+# os/secureboot/README.md, "Revoking old UKIs"). Lines follow https://github.com/rhboot/shim/blob/main/SBAT.md.
+SBAT_GENERATION = 1
+SBAT_LINES = ("sbat,1,SBAT Version,sbat,1,https://github.com/rhboot/shim/blob/main/SBAT.md",
+              f"onemind-uki,{SBAT_GENERATION},OneMind OS,onemind-uki,1,https://onemindos.com")
+
+
 def ukify_cmd(kernel, initrd, cmd, osrel, out, key, cert, stub=STUB):
-    """The ukify command that builds and signs one UKI (sbsign does the signing)."""
-    return ["ukify", "build", f"--linux={kernel}", f"--initrd={initrd}", f"--cmdline={cmd}",
+    """The ukify command that builds and signs one UKI (sbsign does the signing), with an SBAT section."""
+    return ["ukify", "build", *[f"--sbat={l}" for l in SBAT_LINES], f"--linux={kernel}", f"--initrd={initrd}", f"--cmdline={cmd}",
             f"--os-release=@{osrel}", f"--stub={stub}", "--signtool=sbsign",
             f"--secureboot-private-key={key}", f"--secureboot-certificate={cert}", f"--output={out}"]
 
