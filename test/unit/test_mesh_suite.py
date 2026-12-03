@@ -169,6 +169,9 @@ class NoTailscaleInc(unittest.TestCase):
         line = next(l for l in hub.splitlines() if "syspolicy.json" in l and "printf" in l)
         self.assertNotIn("tailscale.com", line)
         self.assertIn("/etc/tailscale/syspolicy.json", sh[sh.index("rm -f /usr/bin/tailscale"):][:200])
+        # the captive-portal switch is in Headscale's policy before the hub's own first join
+        self.assertLess(hub.index("hs policy set -f"), hub.index("tailscale up --reset"))
+        self.assertIn("render_policy([])", hub)
         self.assertIn('FLAGS="--no-logs-no-support"', sh)
         self.assertIn("Environment=TS_NO_LOGS_NO_SUPPORT=true", sh)
 

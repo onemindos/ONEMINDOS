@@ -933,6 +933,12 @@ mesh_hub() {
           | "$PREFIX/venv/bin/python" -I -c 'import json,sys; print(json.load(sys.stdin)["key"])')
     install -d -m0700 /run/onemind
     (umask 077; printf '%s' "$key" > /run/onemind/hub-authkey)
+    # S12: the access policy the gateway pushes when it starts (no people yet), set before the hub's first join so
+    # its first minutes (k3s brings up flannel next) already carry disable-captive-portal-detection: without it a
+    # client probes controlplane.tailscale.com and login.tailscale.com whenever its connectivity looks broken.
+    "$PREFIX/venv/bin/python" -I -c 'from onemind_core.mesh import render_policy; print(render_policy([]), end="")' \
+      > "$ETC/headscale/policy.initial.json" && hs policy set -f "$ETC/headscale/policy.initial.json" >/dev/null \
+      || warn "mesh: the first access policy was not set; the gateway sets it when it starts"
     log "mesh: the hub joins its own coordinator"
     tailscale up --reset --login-server "https://control.onemind.internal:$HS_PORT" --auth-key file:/run/onemind/hub-authkey \
       --hostname hub --accept-routes=false --accept-dns=false --ssh=false --timeout 60s
