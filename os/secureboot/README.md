@@ -6,7 +6,8 @@ the GRUB boot program and one **UKI** (unified kernel image) per slot. A UKI is 
 kernel, the initrd and the kernel command line. Because the command line is inside the signed file, nobody at the
 boot menu can add `init=/bin/sh` to get a root shell. Without Secure Boot, anyone with a keyboard can.
 
-Boot chain (`--boot efi` + `--sb-key/--sb-cert` build only; the normal dev image is unchanged and keeps GRUB):
+Boot chain (`--boot efi` + `--sb-key/--sb-cert`; since Lane S part S-B this is what `make image BOARD=x86_64-efi`
+builds by default, `SECUREBOOT=0` still builds the GRUB route, and the other boards stay on GRUB):
 
     UEFI firmware (db = owner key)
       -> BootNext (one trial boot of a new slot) or else the first good entry in BootOrder:
@@ -30,16 +31,22 @@ and with `--disable-shim-lock` `error: verification requested but nobody cares`.
 Boot through shim (Microsoft-signed, a different trust story than owner-held keys). So the selector must be the
 firmware (RAUC's efi backend, as the hardware lab proved) or systemd-boot, not GRUB.
 
-## How to build and test it (flag off by default)
-- `make image BOARD=x86_64-efi SECUREBOOT=1` builds the Secure Boot route: RAUC's efi backend and one signed UKI per
-  slot, signed with a **throwaway db key** made in the build container and deleted afterwards (the public `db.crt` stays
-  next to the image). Without `SECUREBOOT=1` (the default) the image is the GRUB image: the same code path and arguments as before, because the empty `$SB` adds nothing (the dev image makes random throwaway keys each build, so two builds never match byte for byte).
-  Other boards refuse the flag.
-- `make secureboot-test` builds a test image on the same route and runs SB1-SB7 under OVMF Secure Boot with throwaway
+## How to build and test it (the default on x86_64-efi since Lane S part S-B)
+- `make image BOARD=x86_64-efi` builds the signed-UKI route: RAUC's efi backend and one signed UKI per slot, signed
+  with a **throwaway db key** made in the build container and deleted afterwards (the public `db.crt` stays next to
+  the image). The board's `boot: efi` line in `board.yaml` sets this default (`Makefile`, `SECUREBOOT ?=`).
+  `SECUREBOOT=0` builds the GRUB image instead. The vm, cloud, cloud-proxmox, GPU (`x86_64-efi-nvidia`) and realtime
+  (`x86_64-efi-rt`) boards have no `boot:` line and stay on GRUB. The two routes have different RAUC compatible
+  strings (`onemind-x86_64-efi` and `onemind-x86_64-efi-uki`), so an update never crosses routes.
+- **Secure Boot itself is optional on this route.** The signed UKI also boots with Secure Boot off and in setup mode
+  (SB8, SB9), so a box can turn Secure Boot on later without a re-install.
+- `make secureboot-test` builds a test image on the same route and runs SB1-SB9 under OVMF with throwaway
   PK, KEK and db keys: signed chain boots (SB1), changed, wrongly signed and unsigned UKIs are refused (SB2-SB4),
   update to slot B boots B's own signed UKI (SB5), a bad update (health gate rejects it) rolls back to A (SB6), a
-  slot B that panics at boot gets exactly one try and rolls back to A (SB7).
-- The normal battery (`make battery`, `make firstboot`, `make bootlock`) is the GRUB route and stays the default proof.
+  slot B that panics at boot gets exactly one try and rolls back to A (SB7); with Secure Boot off the route boots and
+  updates (SB8) and it boots in setup mode (SB9).
+- The normal battery (`make battery`, `make firstboot`, `make bootlock`) still runs the GRUB route until Lane S part
+  S-K ports it to firmware boot entries.
 
 ## What the code does today
 - `os/assemble/uki.py`: build a UKI with `ukify` (systemd 257 in Debian 13) and sign it with `sbsign`.
@@ -63,17 +70,26 @@ firmware (RAUC's efi backend, as the hardware lab proved) or systemd-boot, not G
   runner.
 
 ## What the founder's signing ceremony must add (nothing here creates or stores a real key)
+
+**Where each key lives is decided in one place only: [`os/update/KEYS.md`](../update/KEYS.md), "Secure Boot keys".**
+The ceremony steps, in rehearsal form with throwaway keys, are in
+[`os/update/CEREMONY.md`](../update/CEREMONY.md#secure-boot-keys-lane-s-rehearsal). The list below is what those
+two files must cover.
 1. **Make the keys offline**: a UKI/boot signing key and certificate (the `db` key) and, separately, PK and KEK.
    Keep them on a hardware token or an offline machine, with two backups in two places. Talos asks its owner for
    the same: a UKI signing key, a separate PCR signing key, and an optional PK/KEK/db enrollment set
    (docs.siderolabs.com/talos/v1.10/platform-specific-installations/bare-metal-platforms/secureboot).
-2. **Sign in the release pipeline, not on the build workers**: the release job calls `assemble.py --sb-key/--sb-cert`
-   (or a signing service) so the key never sits in a CI runner. Decide HSM or token (a Z-xx decision for Zeus).
+2. **Sign in the release pipeline, not on the build workers**: only the release and nightly signing jobs call
+   `assemble.py --sb-key/--sb-cert`, with the db key taken from a GitHub Environment that only `main` can use (the
+   proposal in KEYS.md, so nightly updates can be signed without a person). No pull-request job and no build worker
+   ever gets the key. A hardware signing service instead is a later option.
 3. **Sign the UKIs that ride in the update bundle** at release time (`assemble.py bundle --sb-key/--sb-cert`),
    because the box never holds the key.
 4. **Firmware enrollment, two modes**: (a) OneMind-keyed boxes: enroll our `db` certificate (setup mode + `.auth`
    files on the ESP, as Talos does); (b) **sovereign mode**: the owner enrolls their own keys and re-signs
-   (D-009 note, Z-19 #148). Either way no Microsoft keys are needed because there is no shim.
+   (D-009 note, Z-19 #148). OneMind boots without Microsoft's keys (there is no shim), but the plan in KEYS.md
+   **keeps Microsoft's keys enrolled next to OneMind's**: graphics cards, docks and network cards carry firmware
+   (option ROMs) signed by Microsoft's UEFI CA, and without that key some machines show no screen at power-on.
 5. **Revocation and rotation**: a `dbx` plan for a leaked key, a yearly `db` rotation rehearsal, and a minimum-version
    rule so an old, validly signed UKI cannot boot on a newer root (SB-4, the gate's kernel/root version match).
 6. **Real hardware check** on the Dell all-in-one and the R530 (their firmware may need setup mode toggled).
@@ -94,11 +110,15 @@ exact entries are firmware-dependent, UNVERIFIED on the Dell and the R530). Cons
    11 hash: they change on every update and differ between slots A and B.
 2. **Encrypt after the route is final.** On a fresh install, enrol the keys first (Secure Boot on), then let first boot
    run `data_encrypt.py`, so the TPM key is sealed in the state the box will keep. Do not install on GRUB and switch later.
-3. **A box that switches route** (GRUB image, Secure Boot off, to this route): reflash (the two routes use different
-   boot partitions and bundle contents, so a RAUC update cannot cross), restore /data from restic, or keep the disk and
+3. **A box that switches route** (GRUB image, Secure Boot off, to this route): reflash (the two routes have the same
+   partitions, `onemind-boot-a` and `onemind-boot-b` are in every x86 layout, but they differ in what is on the ESP, in
+   `/etc/rauc/system.conf`, in the bundle contents and in the RAUC compatible string, so a RAUC update cannot cross),
+   restore /data from restic, or keep the disk and
    unlock once with the recovery key, then re-seal: `systemd-cryptenroll --wipe-slot=tpm2 --tpm2-device=auto
    --tpm2-pcrs=7 <data node>`. The storage lane (#975 and the LUKS PR) should own this re-seal as a first-boot step
-   (detect a failed TPM unlock, ask for the recovery key, re-seal) with its own test; this PR only documents it.
+   (detect a failed TPM unlock, ask for the recovery key, re-seal) with its own test (Lane S part S-G).
+   **Turning Secure Boot on later on the same route** is a smaller change: no reflash, but PCR 7 changes, so the box
+   asks for the recovery key once and then re-seals.
 4. **Key rotation and sovereign mode are planned PCR 7 changes.** Rotate the db key, or let an owner enrol their own
    keys, only with the recovery key at hand, and re-seal right after. The ceremony runbook must say so.
 5. **Next step, not in this PR:** a signed PCR 11 policy. The systemd stub measures the UKI into PCR 11; `ukify
@@ -106,26 +126,27 @@ exact entries are firmware-dependent, UNVERIFIED on the Dell and the R530). Cons
    tampered or foreign UKI cannot unseal, while every genuine release can. PCR 7 alone only proves "some db-signed
    program booted", which is weak once many binaries are signed (audit item 11).
 
-## Switch-over steps (GRUB default today, Secure Boot route once proven)
-1. **Now (done in this PR):** the route exists as a board option, off by default; dev keys only; SB1-SB7 prove boot,
-   refusal, update, rollback and the panic path under Secure Boot; the normal battery keeps proving the GRUB route.
+## Switch-over steps (founder go 2026-12-02, D-041)
+1. **Done:** the route exists, SB1-SB7 prove boot, refusal, update, rollback and the panic path under Secure Boot,
+   and SB8-SB9 prove it with Secure Boot off and in setup mode. Dev keys only.
 2. **Before any real box:** the founder's key ceremony (the section above) and the re-seal first-boot step (point 3 above).
 3. **Hardware check** on the Dell all-in-one and the R530: enrol the dev keys in setup mode, boot, update, pull the
    power during a trial, confirm BootNext fallback on real firmware (some firmware rewrites BootOrder).
-4. **Promote:** after SB1-SB7 stay green in CI on KVM for a run of PRs and step 3 passes, change the default of
-   `SECUREBOOT` for `x86_64-efi` to 1 in `Makefile`, `os/assemble/dev-image.sh` and the release job. Keep the GRUB
-   image (`SECUREBOOT=0`) for boxes whose firmware cannot enrol keys, and for the lab's BIOS boards.
+4. **Promote:** done early for dev builds by founder decision (Lane S part S-B: `board.yaml` `boot: efi`, so
+   `Makefile` and `os/assemble/dev-image.sh` default to the signed-UKI route on x86_64-efi). The release job follows
+   with part S-CD; until then the release refuses the UKI route and the nightly says `SECUREBOOT=0`. The GRUB image
+   (`SECUREBOOT=0`) stays for the boards listed above and for the lab's BIOS boards.
 5. **Undo:** reflash the GRUB image; /data opens with the recovery key; nothing else on the box depends on the route.
 
-## Left after this slice (follow-ups on #148, not hidden)
+## Left after this slice (follow-ups on #148 and Lane S, not hidden)
 - **Anti-downgrade** (lab finding E1, SB-3/SB-4): the ESP fallback file is a slot-A UKI pinned to `rauc.slot=A`, and
   any older UKI signed by the same key still boots. Replace the fallback with a recovery-only UKI, check the kernel's
   version against the root's before `mark-good`, and add SBAT or db/dbx rotation.
 - **Sovereign mode** (founder decision 2026-11-22): the owner can take over the box's Secure Boot keys, with physical
   presence, a clear warning, the key state on the dashboard, and OneMind's key kept enrolled next to the owner's so
   updates keep working.
-- **One image for both routes**: today the Secure Boot image is its own build (`--boot efi`); the dev image keeps
-  GRUB. Choosing the route on the box at first boot is a later step.
+- **One image for both routes**: not planned. Since Lane S the x86_64-efi image is the signed-UKI route, and
+  Secure Boot on or off is a per-box firmware setting, not a different image.
 - dm-verity on the booted root (audit item 10): today the root is mounted `ro` but not hash-verified (only the bundle is
   verity-protected). The root hash then goes into the signed command line, which is what completes "firmware to root".
 - TPM: the signed PCR 11 policy and the re-seal first-boot step (section above; IMG-LUKS-01 is open as PR 577).
