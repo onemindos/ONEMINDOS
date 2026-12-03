@@ -258,6 +258,9 @@ def render_plan(action_type: str, params: dict, app: AppEntry, runtime: AppRunti
             if disk["allow_sd"] and disk["kind"] in ("sd", "emmc"):
                 warnings.append(f"You chose to keep the data on machine {sched['node_id']}'s {disk['kind']} storage, "
                                 "which wears out under steady writes.")
+        if sched.get("scan_arch"):
+            warnings.append(f"Machine {sched['node_id']} runs the {sched['scan_arch']} build of {name}'s images: the box "
+                            "scans that build itself before approval, and the approval needs it to pass.")
         if sched["pin"]:
             warnings.append(f"Runs on machine {sched['node_id']}, not the hub: the pods are pinned to it.")
         elif disk is not None:

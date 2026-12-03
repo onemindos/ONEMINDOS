@@ -44,6 +44,7 @@ from ..sections import config_section
 from .. import systemlist
 from . import appsettings, compose, deps, exposure, hostports
 from .boxscan import BoxScans
+from .imagescan import ARCHES
 from .custom import CustomApps
 from .system import SystemApps
 from .sources import (
@@ -275,8 +276,13 @@ class AppStore:
         (placement.target) when params name one, else the best machine (placement.schedule)."""
         node_id = (params or {}).get("target_node")
         if node_id:
-            return placement.target(app.manifest, self.gw.registry.list(), node_id,
-                                    bool((params or {}).get("allow_sd_storage")))[0]
+            sched = placement.target(app.manifest, self.gw.registry.list(), node_id,
+                                     bool((params or {}).get("allow_sd_storage")))[0]
+            arch = self._target_arch(params or {})
+            if sched is not None and arch and arch != self.box.arch():
+                # N-04: the plan says the box scans the build that machine runs, for every kind of app.
+                sched = {**sched, "scan_arch": arch}
+            return sched
         return placement.schedule(app.manifest, self.gw.registry.list())
 
     def _check_target(self, app: AppEntry, params: dict) -> None:
@@ -311,7 +317,8 @@ class AppStore:
     def _target_arch(self, params: dict) -> str | None:
         """The CPU arch of the owner's machine, so the box scans the bytes that machine will run."""
         node = next((n for n in self.gw.registry.list() if n.get("node_id") == params.get("target_node")), {})
-        return node.get("arch") if isinstance(node.get("arch"), str) and node.get("arch") else None
+        arch = node.get("arch") if isinstance(node.get("arch"), str) and node.get("arch") else None
+        return ARCHES.get(arch.lower(), arch.lower()) if arch else None  # x86_64 -> amd64, aarch64 -> arm64
 
     def placement_view(self, app_id: str) -> dict:
         """CORE-FABRIC-4 (#171): the Market verdict, from `spec.requires` and every node's capabilities."""

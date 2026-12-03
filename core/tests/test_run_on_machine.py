@@ -173,3 +173,69 @@ def test_the_box_scans_the_target_machine_s_build_and_refuses_when_it_fails(sett
         r = c.post(f"/v1/actions/{r.json()['id']}/approve", headers=OWNER)
     assert r.status_code == 409 and r.json()["reason"] == "scan_failed" and "arm64 build" in r.json()["message"]
     assert executor.calls == []
+
+
+# ---- second review N-04: every kind of app is scanned for the chosen machine's CPU -----------------
+
+def _community(settings, clock):
+    """A community-source copy of the fixture app: its own record is a fresh pass of the hub's build only."""
+    import yaml
+    from onemind_core.appstore.sources import SourceAppEntry
+    from onemind_core.scan import read_scan
+
+    app_dir = settings.apps_dir / "uptime-kuma"
+    with_image(app_dir)
+    write_scan(app_dir, clock.now)
+    doc = yaml.safe_load((app_dir / "onemind.app.yaml").read_text())
+    return SourceAppEntry(id="uptime-kuma", dir=app_dir, manifest=doc, source={"id": "src_X"},
+                          scan_record=read_scan(app_dir))
+
+
+def test_a_community_app_on_another_machine_is_scanned_for_that_machine_s_cpu(settings, clock, executor):
+    from onemind_core.errors import ApiError
+
+    app = _community(settings, clock)
+    with make_client(settings, clock, executor) as c:
+        box = c.app.state.appstore.box
+
+        class ArmFails(FakeScanner):
+            def scan_digest(self, ref, arch):
+                self.result = "fail" if arch == "arm64" else "pass"
+                return super().scan_digest(ref, arch)
+
+        scanner = ArmFails()
+        c.app.state.appstore.image_scanner = scanner
+        box.ensure("app.install", app, "request", arch="amd64")  # the hub's own CPU: its record covers it
+        assert scanner.calls == []
+        box.ensure("app.install", app, "request", arch="arm64")
+        assert scanner.calls == [(REF_A, "arm64")]  # the Pi's build, not the hub's
+        with pytest.raises(ApiError) as err:
+            box.ensure("app.install", app, "approve", arch="arm64")
+        assert err.value.reason == "scan_failed" and "arm64 build" in err.value.message
+        assert scanner.calls == [(REF_A, "arm64")]  # the stored record is reused within 7 days
+
+
+def test_a_custom_app_on_another_machine_is_refused_when_its_build_cannot_be_scanned(settings, clock, executor):
+    from onemind_core.appstore.sources import NoImageScanner
+    from onemind_core.errors import ApiError
+
+    app = _community(settings, clock)
+    with make_client(settings, clock, executor) as c:
+        c.app.state.appstore.image_scanner = NoImageScanner()
+        box = c.app.state.appstore.box
+        target = "arm64" if box.arch() != "arm64" else "amd64"
+        box.ensure("app.install", app, "request", arch=target)  # a request is not refused, only audited
+        with pytest.raises(ApiError) as err:
+            box.ensure("app.install", app, "approve", arch=target)
+        assert err.value.reason == "scan_unavailable" and target in err.value.message
+
+
+def test_the_plan_says_the_box_scans_the_target_machine_s_build(gw):
+    _nodes(gw)
+    gw.app.state.appstore.image_scanner = FakeScanner()  # the hub scans as amd64; the Pi is arm64
+    pi = _plan(gw, target_node="pi5")
+    assert pi["plan"]["objects"][0]["placement"]["scan_arch"] == "arm64"  # hashed: part of what is approved
+    assert any("runs the arm64 build" in w and "scans that build" in w for w in pi["plan"]["warnings"])
+    hub = _plan(gw, target_node="hub1")["plan"]
+    assert "scan_arch" not in hub["objects"][0]["placement"]
+    assert not any("scans that build" in w for w in hub["warnings"])

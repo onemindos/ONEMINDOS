@@ -136,6 +136,12 @@ class BoxScans:
         if action_type not in SCANNED_TYPES:
             return
         now = self.store.gw.clock()
+        if (arch and arch != self.arch() and type(app) is not AppEntry and not self.store.gw.skip_scan
+                and app.id not in self.store.gw.catalog.system_ids()):
+            # Second review N-04: a community, custom or Compose/Helm app has its own record, but that scan read
+            # the hub's build only. The machine the owner picked runs its own CPU's build: scan that one too.
+            self._ensure_target(app, phase, arch, now)
+            return
         if not self.needs_scan(app, now, arch):
             current = app.scan  # a box pass covers this box's CPU; the owner's machine needs its own build to pass
             if (arch and arch != self.arch() and phase == "approve" and not self.store.gw.skip_scan
@@ -184,6 +190,48 @@ class BoxScans:
                 "Nothing unscanned runs; try again when the scanner is back",
                 reason="scan_unavailable",
             )
+
+    def _ensure_target(self, app: AppEntry, phase: str, arch: str, now: datetime) -> None:
+        """Scan the `arch` build of every image of an app that is not an official catalogue app (its own
+        record covers the hub's build only), and at approval require that build to pass as well."""
+        scanner: Any = self.store.image_scanner
+        name = str(getattr(scanner, "name", "unknown"))[:40]
+        problems, images = static_scan(app)
+        problem = None
+        if problems:
+            problem = "the box cannot read the app's images: " + "; ".join(problems[:3])
+        elif images and not callable(getattr(scanner, "scan_digest", None)):
+            problem = f"this box has no scanner that can read the {arch} build"
+        rows, scanned = self.rows(), []
+        for ref in [] if problem else images:
+            row = rows.get((_digest(ref), arch))
+            if row is not None and now - row.scanned_at <= MAX_AGE:
+                continue
+            result, detail, rec = scanner.scan_digest(ref, arch)
+            if result not in ("pass", "fail") or not rec:
+                problem = f"{ref.split('@')[0]} ({arch}): {detail}"
+                break
+            self.repo.put_image_scan(ImageScan(
+                digest=_digest(ref), arch=arch, ref=ref, arch_digest=rec["arch_digest"], result=result,
+                reason=str(detail)[:600] if result == "fail" else None, entry=rec["entry"], scanner=name,
+                scanned_at=now,
+            ), rec.get("sbom"))
+            scanned.append(result)
+        with self._lock:
+            self._rows = None
+        audit = {"app_id": app.id, "phase": phase, "scanner": name, "arch": arch, "images": len(images)}
+        if scanned:
+            self.store.gw.audit.append("app.scanned", None, None, {**audit, "scanned": len(scanned),
+                                                                   "result": "fail" if "fail" in scanned else "pass"})
+        if problem is not None:
+            self.store.gw.audit.append("app.scan.unavailable", None, None, {**audit, "detail": problem[:300]})
+            if phase == "approve":
+                raise ApiError(409, "stale_precondition",
+                               f"app {app.id!r} runs on a {arch} machine and the box could not scan that build: "
+                               f"{problem[:300]}. Nothing unscanned runs", reason="scan_unavailable")
+            return
+        if phase == "approve" and images:
+            self._require_pass(app, images, arch)
 
     def _require_pass(self, app: AppEntry, images: list[str], arch: str) -> None:
         """The owner's machine runs its own CPU's build: that build's box record must be a pass too."""
