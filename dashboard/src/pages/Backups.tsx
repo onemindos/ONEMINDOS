@@ -117,6 +117,10 @@ function LiveBackups({ token, person, owner }: { token: string; person: string; 
       {items.length === 0 ? <p>No backup destinations configured.</p> : <ul>{items.map((d) => <li key={text(d.id)}><strong>{text(d.label)}</strong> — {text(d.kind)}{d.primary === true ? ' · primary' : ''}{d.append_only === true ? ' · append-only' : ''}</li>)}</ul>}
       <DestinationForm sdk={sdk} token={token} />
     </Card>}</Load>
+    <Card as="section" title="What a restore covers today">
+      <p>This box restores one app at a time: all of its data, or one folder or file inside it, from a restore point below. It can also restore an app from another box’s backup. Each restore waits for the owner’s approval.</p>
+      <p>Restoring the whole box in one step (its settings, every app and the app platform together) is not on this image yet. If the box is lost, set up a new box with the same backup destination and restore each app.</p>
+    </Card>
     <RestoreSection sdk={sdk} token={token} />
     {owner && <EmergencyKit />}
     {owner && <GithubIssuesBackup client={sdk} />}
