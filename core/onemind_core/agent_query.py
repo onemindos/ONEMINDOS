@@ -35,6 +35,9 @@ MAX_TEXT = 2000  # the owner sees the whole question; a longer one is refused, n
 # harness -> kinds of query chunk that are only a question. Everything else is a permission question.
 CLARIFICATION_KINDS: dict[str, frozenset[str]] = {
     "claude-code": frozenset({"ask_user_question", "clarification"}),
+    # "cc" is the Synadia harness token an owner binds a Claude Code key to (MH-3 binding, agent_discovery).
+    # MH-14 classifies by that verified binding token, so it maps to the same kinds as "claude-code".
+    "cc": frozenset({"ask_user_question", "clarification"}),
     "codex": frozenset({"question", "clarification"}),
     "opencode": frozenset({"question", "clarification"}),
 }
