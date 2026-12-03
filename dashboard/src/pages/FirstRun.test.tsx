@@ -287,7 +287,7 @@ it('says the clock could not be changed only when the owner leaves setup, so no 
 });
 
 // Build the map (founder decision 2026-12-02): the first Space and "A few new things" save on the box.
-const spacesDoc = { version: 1 as const, active_space_id: 'overview', display_pins: {}, spaces: [
+const spacesDoc = { version: 1 as const, classic_desktop: false, active_space_id: 'overview', display_pins: {}, spaces: [
   { id: 'overview', name: 'Overview', place_id: null, kind: 'panels' as const, layout: 'one' as const, split: 0.6, wallpaper: 'dusk', slots: [] },
 ] };
 

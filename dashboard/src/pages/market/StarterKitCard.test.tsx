@@ -14,7 +14,7 @@ const KIT_SPACES = kitFile.spaces as Space[];
 const base = (id: string): Space => ({ id, name: id, kind: 'panels', layout: 'one', split: 0.6, wallpaper: 'dusk', place_id: null, slots: [] });
 
 function gateway(opts: { apps?: Array<Record<string, unknown>>; spaces?: Space[] } = {}) {
-  const doc: SpacesDocument = { version: 1, active_space_id: 'overview', display_pins: {}, spaces: opts.spaces ?? [base('overview')] };
+  const doc: SpacesDocument = { version: 1, classic_desktop: false, active_space_id: 'overview', display_pins: {}, spaces: opts.spaces ?? [base('overview')] };
   const calls: Array<{ method: string; path: string; body?: unknown }> = [];
   vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
     const path = new URL(String(url), window.location.origin).pathname;

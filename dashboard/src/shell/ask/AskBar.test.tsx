@@ -164,10 +164,11 @@ it('offers Show links on a hub match and opens that item in the Links screen', a
     const target = new URL(url);
     if (target.pathname === '/v1/search') return Response.json([{ provider: 'files', id: 'report', type: 'file', title: 'Field file', link: 'onemind://app/files/open?root=shared&path=%2Freport.pdf' }]);
     if (target.pathname === '/v1/graph') return Response.json({ nodes: [], edges: [], truncated: false });
+    if (target.pathname === '/v1/me/spaces') return spacesResponse();
     return Response.json({}, { status: 404 });
   }));
   renderApp({ token: 'owner-demo', route: '/settings/desktop', mock: false });
-  await enablePreview(user);
+  await openDesktop(user);
   const { dialog, field } = await ask();
   await user.type(field, 'Field file{Enter}');
   await user.click(await within(dialog).findByRole('button', { name: 'Show links' }));
@@ -201,10 +202,11 @@ it('runs a read action hit and never files anything for a write action hit', asy
       { id: 'request_action', type: 'action', provider: 'actions', app_id: 'search', title: 'Request an app change', subtitle: 'Action, needs your approval', link: link('request_action', 'write', 'POST /v1/actions') },
     ]);
     if (url.pathname === '/v1/nodes') return Response.json([{ node_id: 'hub' }]);
+    if (url.pathname === '/v1/me/spaces') return spacesResponse();
     return Response.json({}, { status: 404 });
   }));
   const { getApi } = renderApp({ token: 'owner-demo', route: '/settings/desktop', mock: false });
-  await enablePreview(user);
+  await openDesktop(user);
   const before = await getApi().actions();
   const { dialog, field } = await ask();
   await user.type(field, 'zzaction{Enter}');
