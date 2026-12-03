@@ -29,3 +29,17 @@
 - A **corrupted** filesystem (the partition is there but `fsck` or `mount` fails, reason `unmountable`), a data partition mounted read-only (`read-only`), and a failed bind mount (`layout`). The same guard handles them, but no fixture produces them deterministically in v0: `e2fsck -p` tries the backup superblocks by itself, so a zeroed superblock is not a stable fixture.
 - Real hardware (a pulled USB disk, an SSD that dies while running). Hardware runs wait on F-25.
 - A box whose data disk comes back while it is in recovery: v0 stays in recovery until the next boot, by design (`os/recovery/README.md`).
+
+## 4. Amendment 2026-12-03: data disk failure on the signed-UKI route (Lane S, part S-K)
+
+**Written before TD1–TD3 ran on the signed-UKI route.** §1–§3 are unchanged and still judge the GRUB route. The starting state, the slot state reading and the one-trial-boot rule are the ones in `CRITERIA.md` §5. Why TD2 and TD3 differ: on GRUB, a trial boot that ran in recovery mode leaves two more tries. On the UKI route the firmware has already used the trial's only `BootNext`, so the next boot is the committed slot, and the gate's fell-back mode judges the trial. Its recovery-mode note makes that verdict `environment-bad` (re-offered, REC-DEC-45), not `image-bad`.
+
+| ID | Test | PASS if (UKI route) | FAIL if |
+|---|---|---|---|
+| TD1 | Committed slot, data disk detached | As in §2. "The bootloader shows `S_OK=1` and `S_TRY=0`" reads the firmware slot state (`CRITERIA.md` §5) | As in §2 |
+| TD2 | Update trial, data disk detached | Install `good` (v2) to the other slot `T` (exits 0), power off (no reboot), detach, boot: the box reaches the recovery state on `T` with `decision=trial` and is reachable; `/boot/efi/onemind/pending` names `T` and version 2; the slot state shows `S_OK=1` (the committed slot is still in `BootOrder`). Power off, restore, boot: the gate logs `RESULT fell-back slot=S version=V` with `verdict=environment-bad`; `/data/onemind/bad-releases` gains exactly one `version=2 verdict=environment-bad` line and no `version=2 verdict=image-bad` line | Not in recovery on `T`, any other gate result, `verdict=image-bad`, or the line counts not as stated |
+| TD3 | Data disk stays failed for the whole trial | Let `C` be the slot the gate committed or fell back to at the end of TD2. Install `good` (v2) to the other slot `T2`, power off, detach, boot: **one** boot of `T2` reaches the recovery state with `decision=trial`; the test reboots; the second boot reaches the recovery state on `C` with `decision=fell-back`. Power off, restore, boot: the gate logs `RESULT fell-back slot=C version=<C's version>` with `verdict=environment-bad`; `bad-releases` gains exactly one more `version=2 verdict=environment-bad` line, and its last line ends with `version=2 verdict=environment-bad` | Any boot not in recovery, the second boot not on `C`, `verdict=image-bad`, or no new `environment-bad` line |
+
+**Recorded, not judged:** on the UKI route, an update whose trial boot hit a dead data disk is not committed when the disk comes back; the gate falls back and says "re-offered". On GRUB it is committed on the restored boot (TD2). This goes to the founder (recovery mode could arm `BootNext` again; Lane S part S-IJ owns recovery).
+
+**Verdicts per board:** `x86_64-efi` (UKI route) must PASS TD1–TD3; `vm-do` (GRUB) keeps §2.
