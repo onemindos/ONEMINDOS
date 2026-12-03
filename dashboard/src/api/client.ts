@@ -96,6 +96,8 @@ export interface OneMindApi extends WiringApi {
   machineSnapshots?(name: string): Promise<MachineSnapshot[]>;
   appPlan?(id: string): Promise<PlanPreview>;
   previewAction?(type: ActionType, params: AppParams): Promise<PlanPreview>;
+  /** I15 push-to-talk: one short clip in, the words out. Text only: nothing is run or approved. */
+  voiceCommand?(clip: Blob, labels: string[]): Promise<string>;
   appSettings?(id: string): Promise<AppSettings>;
   appLogs?(id: string): Promise<string>;
   /** Which secret keys an app declares and whether each is set. Never a value. */
@@ -440,6 +442,19 @@ export class HttpApi implements OneMindApi {
   machineSnapshots(name: string) { return this.req<MachineSnapshot[]>('GET', `/v1/machines/${encodeURIComponent(name)}/snapshots`, undefined, 'array'); }
   appPlan(id: string) { return this.sdkCall<PlanPreview>('GET', `/v1/apps/${encodeURIComponent(id)}/plan`); }
   previewAction(type: ActionType, params: AppParams) { return this.sdkCall<PlanPreview>('POST', '/v1/plans', { type, params }); }
+  async voiceCommand(clip: Blob, labels: string[]) {
+    const bytes = new Uint8Array(await new Promise<ArrayBuffer>((resolve, reject) => {
+      const read = new FileReader();
+      read.onload = () => resolve(read.result as ArrayBuffer);
+      read.onerror = () => reject(read.error);
+      read.readAsArrayBuffer(clip);
+    }));
+    let binary = '';
+    for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+    const body = { audio_base64: btoa(binary), labels } satisfies components['schemas']['VoiceCommandRequest'];
+    const out = await this.sdkCall<components['schemas']['VoiceCommandResponse']>('POST', '/v1/voice/command', body, false, { 'Idempotency-Key': uuidv4() }, false);
+    return out.text;
+  }
   async appSettings(id: string) {
     const raw = await this.sdkCall<operations['apps.settings']['responses'][200]['content']['application/json']>('GET', `/v1/apps/${encodeURIComponent(id)}/settings`);
     if (!raw || typeof raw !== 'object' || !('fields' in raw) || !Array.isArray(raw.fields) || !('values' in raw)) throw new ApiError(200, 'unknown', 'Invalid gateway settings');

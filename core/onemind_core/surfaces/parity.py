@@ -133,6 +133,7 @@ HUMAN_ONLY: dict[str, str] = {
     "POST /v1/recorder": WRITE,
     "GET /v1/recorder/requests/{action_id}": OVERSIGHT,
     "GET /v1/glance": PERSON,  # The signed-in person's own small-surface summary; agents are refused.
+    "POST /v1/voice/command": PERSON,  # A person's own microphone; an agent has no voice to transcribe.
     "GET /v1/legacy/briefing": PERSON,
     "POST /v1/legacy/turns": PERSON,
     "GET /v1/builtin-apps/{app_id}/records/{record_id}/history": PERSON,
