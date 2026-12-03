@@ -33,6 +33,9 @@ internal/leaf/testdata/hub-accounts-services.golden.conf:generic-api-key:23
 5b604430ee54180f2fcb0032489cc42d76f87965:internal/backup/managed_test.go:generic-api-key:36
 # NATS user public nkeys in the AGENTS-account golden (#627); public by design, no seed is committed
 internal/leaf/testdata/hub-accounts-agents.golden.conf:generic-api-key:19
+# NATS user public nkeys in the MH-3 bound AGENTS-account golden; public by design, no seed is committed
+internal/leaf/testdata/hub-accounts-agents-bound.golden.conf:generic-api-key:19
+internal/leaf/testdata/hub-accounts-agents-bound.golden.conf:generic-api-key:21
 # NATS user public nkeys in the account goldens, lines moved by the hub-sourcing imports (#747); public by design, no seed is committed
 internal/leaf/testdata/hub-accounts.golden.conf:generic-api-key:32
 internal/leaf/testdata/hub-accounts-services.golden.conf:generic-api-key:33

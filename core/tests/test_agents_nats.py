@@ -8,6 +8,7 @@ its next connect once its user line is gone. These tests pin the file it loads a
 """
 from __future__ import annotations
 
+import itertools
 import re
 from pathlib import Path
 
@@ -17,7 +18,8 @@ from conftest import ADULT, AGENT, OWNER
 from onemind_core import subjects
 from onemind_core.agents_nats import agent_token
 from onemind_core.mcp.tools import TOOL_NAMES
-from onemind_core.natsconf import AGENTS_LIMITS, AgentUser, NodeAccount, render_accounts
+from onemind_core.natsconf import (AGENTS_LIMITS, AgentBinding, AgentUser, NodeAccount, agent_subjects_overlap,
+                                   render_accounts)
 from onemind_core.netconf import FabricSettings
 from test_net import fabric_of, hs, kube, nc, net_settings  # noqa: F401 (pytest fixtures)
 
@@ -26,6 +28,11 @@ PUB_A = "UBBUEVU3RVFLTSYWTDDLUC2TLY3YDZKKYWVTUOW4UFVUY6BICGH55O2Y"
 PUB_B = "UC3WGTQV7ERIG2GOPKU7CXZ6B6DPY4S2DC4ZIUZ4XVZENDHGM3RRMZF3"
 AGENTS = [AgentUser("bbb", PUB_B), AgentUser("aaa", PUB_A)]
 KEY_PATH = "/v1/agents/agent:aaa/nats-key"
+# MH-3: two Claude Code agents share the harness token "cc"; agent:aaa is a key from before MH-3.
+BOUND_GOLDEN = GOLDEN.with_name("hub-accounts-agents-bound.golden.conf")
+PUB_C = "UCH4Q6WXSDRREIN4FT4ZBC52YUC4MEINENCDUWFRI7AQDEBIVE7OP6JX"
+MAC, LAPTOP = AgentBinding("cc", "zeus", "mac"), AgentBinding("cc", "zeus", "laptop")
+BOUND = [AgentUser("cc-mac", PUB_A, binding=MAC), AgentUser("cc-laptop", PUB_B, binding=LAPTOP), AgentUser("aaa", PUB_C)]
 
 
 def agents_block(text: str) -> str:
@@ -199,5 +206,112 @@ def test_only_the_owner_sets_an_agent_key(nc, headers):  # noqa: F811
 ])
 def test_bad_agent_keys_are_refused(nc, path, body):  # noqa: F811
     r = nc.put(path, json=body, headers=OWNER)
+    assert r.status_code == 422, r.text
+    assert "AGENTS" not in accounts(nc)
+
+
+# ---- MH-3: bind by NKEY, not by the third subject token --------------------------------------------
+def test_bound_golden_matches_the_go_acceptance_test():
+    """internal/leaf TestBoundAgentsShareAHarnessButNotASubject loads this file into a real nats-server."""
+    assert render_accounts([], [], 0, BOUND) == BOUND_GOLDEN.read_text()
+
+
+def test_bound_agents_share_a_harness_but_never_a_subject():
+    text = agents_block(render_accounts([], [], 0, BOUND))
+    line = {pub: next(x for x in text.splitlines() if pub in x) for pub in (PUB_A, PUB_B, PUB_C)}
+    own = ["agents.prompt.cc.zeus.mac", "agents.status.cc.zeus.mac", "agents.hb.cc.zeus.mac", "_INBOX_cc-mac.>"]
+    pub, sub = allow_lists(line[PUB_A])
+    assert pub == [*own, "onemind.request.agent.cc-mac.*"]
+    assert sub == [*own, "$SRV.PING", "$SRV.INFO", "$SRV.STATS", "$SRV.*.cc-mac", "$SRV.*.cc-mac.*"]
+    assert not [s for s in pub + sub if "laptop" in s or ".aaa." in s or s.startswith("agents.") and "*" in s]
+    # The key from before MH-3 keeps exactly the grant it had (same line as the #627 golden).
+    old_line = next(x for x in agents_block(GOLDEN.read_text()).splitlines() if PUB_A in x)
+    assert line[PUB_C] == old_line.replace(PUB_A, PUB_C)
+    assert not any(agent_subjects_overlap(a, b) for a, b in itertools.combinations(BOUND, 2))
+
+
+@pytest.mark.parametrize("a,b", [
+    (AgentUser("cc", PUB_C), AgentUser("cc-mac", PUB_A, binding=MAC)),  # old token grant over the harness
+    (AgentUser("cc-spy", PUB_C, binding=MAC), AgentUser("cc-mac", PUB_A, binding=MAC)),  # the same subjects
+    (AgentUser("cc-all", PUB_C, binding=AgentBinding("cc", "zeus", "*")), AgentUser("cc-mac", PUB_A, binding=MAC)),
+])
+def test_overlapping_subjects_are_never_written(a, b):
+    assert agent_subjects_overlap(a, b) and agent_subjects_overlap(b, a)
+    with pytest.raises(ValueError, match="share protocol subjects"):
+        render_accounts([], [], 0, [a, b])
+
+
+@pytest.mark.parametrize("a,b", [
+    (AgentBinding("cc", "zeus", "*"), AgentBinding("cc", "ann", "*")),
+    (AgentBinding("cc", "zeus", "mac"), AgentBinding("codex", "zeus", "mac")),
+    (AgentBinding("cc", "zeus", "mac"), None),  # agent:aaa keeps agents.*.aaa.*.*
+])
+def test_distinct_subjects_do_not_overlap(a, b):
+    assert not agent_subjects_overlap(AgentUser("cc-mac", PUB_A, binding=a), AgentUser("aaa", PUB_B, binding=b))
+
+
+@pytest.mark.parametrize("fields", [
+    ("legacy", "zeus", "x"),  # the hub runtime's own harness
+    ("Cc", "zeus", "mac"), ("-cc", "zeus", "mac"), ("cc", "ze.us", "mac"), ("cc", "*", "mac"), ("cc", "zeus", ">"),
+    ("cc", "zeus", "mac.>"), ("cc", 'ze"us', "mac"), ("cc", "zeus", ""), ("cc", "zeus", "a b"), ("*", "zeus", "mac"),
+])
+def test_a_binding_is_three_plain_tokens(fields):
+    with pytest.raises(ValueError):
+        AgentBinding(*fields)
+
+
+BOUND_PATH = "/v1/agents/agent:cc-mac/nats-key"
+MAC_BODY = {"harness": "cc", "owner": "zeus", "instance": "mac"}
+
+
+def test_owner_binds_keys_to_harness_subjects_without_overlap(nc):  # noqa: F811
+    r = nc.put(BOUND_PATH, json={"nkey": PUB_A, "binding": MAC_BODY}, headers=OWNER)
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["binding"] == MAC_BODY and body["request_subject"] == "onemind.request.agent.cc-mac.mcp"
+    assert body["subjects"] == ["agents.prompt.cc.zeus.mac", "agents.status.cc.zeus.mac", "agents.hb.cc.zeus.mac",
+                                "_INBOX_cc-mac.>"]
+    assert '"agents.hb.cc.zeus.mac"' in accounts(nc) and "agents.hb.cc-mac" not in accounts(nc)
+    assert nc.put(BOUND_PATH, json={"nkey": PUB_A, "binding": MAC_BODY}, headers=OWNER).status_code == 200
+    # A second Claude Code agent: the same harness, its own instance.
+    laptop = {"nkey": PUB_B, "binding": {**MAC_BODY, "instance": "laptop"}}
+    assert nc.put("/v1/agents/agent:cc-laptop/nats-key", json=laptop, headers=OWNER).status_code == 200
+    # Nobody else may take the mac's subjects: the same binding, every session of cc for zeus, or the
+    # pre-MH-3 token grant of an agent named "cc".
+    for path, attempt in [("/v1/agents/agent:cc-spy/nats-key", {"nkey": PUB_C, "binding": MAC_BODY}),
+                          ("/v1/agents/agent:cc-all/nats-key", {"nkey": PUB_C, "binding": {**MAC_BODY, "instance": "*"}}),
+                          ("/v1/agents/agent:cc/nats-key", {"nkey": PUB_C})]:
+        r = nc.put(path, json=attempt, headers=OWNER)
+        assert r.status_code == 409 and r.json()["reason"] == "agent_subjects_taken", r.text
+    assert PUB_C not in accounts(nc)
+    # Another owner label is other subjects.
+    ann = {"nkey": PUB_C, "binding": {**MAC_BODY, "owner": "ann", "instance": "*"}}
+    assert nc.put("/v1/agents/agent:cc-ann/nats-key", json=ann, headers=OWNER).status_code == 200
+    # The same key keeps its broker user, so it cannot silently move to other subjects.
+    for attempt in ({"nkey": PUB_A, "binding": {**MAC_BODY, "instance": "studio"}}, {"nkey": PUB_A}):
+        r = nc.put(BOUND_PATH, json=attempt, headers=OWNER)
+        assert r.status_code == 409 and r.json()["reason"] == "agent_binding_changed", r.text
+    assert nc.get(BOUND_PATH, headers=OWNER).json()["binding"] == MAC_BODY
+
+
+def test_a_token_grant_blocks_a_binding_over_its_subjects(nc):  # noqa: F811
+    assert nc.put("/v1/agents/agent:cc/nats-key", json={"nkey": PUB_C}, headers=OWNER).status_code == 200
+    r = nc.put(BOUND_PATH, json={"nkey": PUB_A, "binding": MAC_BODY}, headers=OWNER)
+    assert r.status_code == 409 and r.json()["reason"] == "agent_subjects_taken"
+    assert PUB_A not in accounts(nc)
+
+
+@pytest.mark.parametrize("headers", [AGENT, ADULT])
+def test_only_the_owner_binds_a_key(nc, headers):  # noqa: F811
+    assert nc.put(BOUND_PATH, json={"nkey": PUB_A, "binding": MAC_BODY}, headers=headers).status_code == 403
+    assert PUB_A not in accounts(nc)
+
+
+@pytest.mark.parametrize("binding", [
+    {**MAC_BODY, "harness": "legacy"}, {**MAC_BODY, "owner": "ze.us"}, {**MAC_BODY, "instance": ">"},
+    {**MAC_BODY, "extra": "x"}, {"harness": "cc", "owner": "zeus"},
+])
+def test_bad_bindings_are_refused(nc, binding):  # noqa: F811
+    r = nc.put(BOUND_PATH, json={"nkey": PUB_A, "binding": binding}, headers=OWNER)
     assert r.status_code == 422, r.text
     assert "AGENTS" not in accounts(nc)

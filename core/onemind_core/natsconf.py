@@ -23,10 +23,15 @@ join and removal, and a systemd path unit reloads NATS):
   nkey user per agent principal `agent:<token>`, STANDARD connections only. Its users carry
   permissions (that works for client users; only leaf users refuse them). A registered candidate
   may publish its own heartbeat, status and MCP join-status request. An admitted agent can publish and
-  subscribe its own Synadia Agent Protocol subjects `agents.{prompt,status,hb}.<token>.*.*`, its own
+  subscribe its own Synadia Agent Protocol subjects, its own
   inbox `_INBOX_<token>.>` and the `$SRV` discovery subjects, answer what it is sent
   (allow_responses), and send `onemind.request.agent.<token>.<type>`, a service the hub exports, so
-  the subject itself names the real sender. Nothing else: no onemind.event/asset/node/audit
+  the subject itself names the real sender. Its protocol subjects are bound to its NKEY (MH-3): a key
+  registered with a binding (harness, owner, instance) gets exactly
+  `agents.{prompt,status,hb}.<harness>.<owner>.<instance>` (instance `*` for a multi-session harness),
+  so two Claude Code agents can both be `cc`; a key registered before MH-3, or without a binding, keeps
+  `agents.{prompt,status,hb}.<token>.*.*`. No two users may hold overlapping protocol subjects
+  (agent_subjects_overlap). Nothing else: no onemind.event/asset/node/audit
   subject, no JetStream (the account has none, and `$JS.>` is outside every allow list). ONEMIND
   imports the prompt service and the status and heartbeat streams, so the gateway talks to agents.
 - hub sourcing (#747): the hub keeps a copy of each node's leaf outbox in a source stream
@@ -81,6 +86,13 @@ NODE_IMPORTS = ("job.>",)
 AGENTS_ACCOUNT = "AGENTS"
 AGENT_TOKEN_RE = re.compile(r"^[a-z0-9_-]{1,63}$")
 AGENT_VERBS = ("prompt", "status", "hb")  # Synadia Agent Protocol 0.3.1: agents.<verb>.<agent>.<owner>.<name>
+# MH-3: the owner binds a key to one harness token (Synadia's `cc`, `codex`, `hermes`), one owner label and
+# one instance name, or `*` for every session of a multi-session harness. One NATS token each: no dot,
+# wildcard, space or quote can reach the accounts file. `legacy` is the hub runtime's own harness
+# (legacy/bus.py), so no AGENTS user may hold it.
+AGENT_HARNESS_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,62}$")  # the third-token shape agent_discovery reads
+AGENT_LABEL_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+RESERVED_HARNESSES = frozenset({"legacy"})
 # Account limits. Field names checked against nats-server v2.15.3 (server/opts.go parseAccountLimits:
 # max_connections, max_subscriptions, max_payload, max_leafnodes; any other name fails the config).
 AGENTS_LIMITS = (("max_connections", 64), ("max_subscriptions", 1024), ("max_payload", 262144), ("max_leafnodes", 0))
@@ -175,17 +187,46 @@ class ServiceKey:
 
 
 @dataclass(frozen=True)
+class AgentBinding:
+    """MH-3: the protocol subjects an agent's key is approved for, `agents.<verb>.<harness>.<owner>.<instance>`."""
+    harness: str
+    owner: str
+    instance: str  # one token, or "*" for every session of a multi-session harness
+
+    def __post_init__(self):
+        if not isinstance(self.harness, str) or not AGENT_HARNESS_RE.match(self.harness):
+            raise ValueError("harness: one token of a-z, 0-9, '_' and '-'")
+        if self.harness in RESERVED_HARNESSES:
+            raise ValueError(f"harness: {self.harness!r} is reserved for the hub")
+        if not isinstance(self.owner, str) or not AGENT_LABEL_RE.match(self.owner):
+            raise ValueError("owner: one token of letters, digits, '_' and '-'")
+        if not isinstance(self.instance, str) or not (self.instance == "*" or AGENT_LABEL_RE.match(self.instance)):
+            raise ValueError("instance: one token of letters, digits, '_' and '-', or '*' for every session")
+
+
+@dataclass(frozen=True)
 class AgentUser:
-    """An agent principal `agent:<token>` and the user public nkey it signs in to NATS with (#627)."""
+    """An agent principal `agent:<token>` and the user public nkey it signs in to NATS with (#627).
+
+    `binding` None is the pre-MH-3 grant: the third subject token is the principal token itself."""
     token: str
     nkey: str
     admitted: bool = True
+    binding: AgentBinding | None = None
 
     def __post_init__(self):
         if not isinstance(self.token, str) or not AGENT_TOKEN_RE.match(self.token):
             raise ValueError(f"agent {self.token!r}: a NATS agent name is one token of a-z, 0-9, '_', '-'")
         if not is_user_public_nkey(self.nkey):
             raise ValueError(f"agent {self.token}: not a NATS user public nkey")
+        if self.binding is not None and not isinstance(self.binding, AgentBinding):
+            raise ValueError(f"agent {self.token}: binding must be an AgentBinding")
+
+    @property
+    def protocol_tail(self) -> str:
+        """The last three tokens of every protocol subject this key may use."""
+        b = self.binding
+        return f"{self.token}.*.*" if b is None else f"{b.harness}.{b.owner}.{b.instance}"
 
     @property
     def principal_id(self) -> str:
@@ -197,8 +238,7 @@ class AgentUser:
 
     def subjects(self) -> list[str]:
         """What this agent may publish and subscribe on, besides replies and $SRV discovery."""
-        t = self.token
-        return [f"agents.{v}.{t}.*.*" for v in AGENT_VERBS] + [f"{self.inbox_prefix}.>"]
+        return [f"agents.{v}.{self.protocol_tail}" for v in AGENT_VERBS] + [f"{self.inbox_prefix}.>"]
 
     def request_subject(self) -> str:
         """The request subject names the sender. Candidates can only learn their join status."""
@@ -210,13 +250,19 @@ class AgentUser:
         if not self.admitted:
             # Keep the subscriptions valid through admission so the existing connection can start
             # answering after reload. The pending user cannot publish prompts or dynamic replies.
-            pub = [f"agents.{v}.{self.token}.*.*" for v in ("status", "hb")] + [self.request_subject()]
+            pub = [f"agents.{v}.{self.protocol_tail}" for v in ("status", "hb")] + [self.request_subject()]
             return f"permissions: {{publish: {{allow: [{q(pub)}]}}, subscribe: {{allow: [{q(own)}]}}}}"
         pub = [*own, self.request_subject()]
         srv = ["$SRV.PING", "$SRV.INFO", "$SRV.STATS", f"$SRV.*.{self.token}", f"$SRV.*.{self.token}.*"]
         n, ttl = AGENT_RESPONSES
         return (f"permissions: {{publish: {{allow: [{q(pub)}]}}, subscribe: {{allow: [{q([*own, *srv])}]}}, "
                 f'allow_responses: {{max: {n}, expires: "{ttl}"}}}}')
+
+
+def agent_subjects_overlap(a: AgentUser, b: AgentUser) -> bool:
+    """True when one protocol subject could be used by both keys (each token equal, or either is `*`).
+    The broker would then let one agent speak as, or listen as, the other."""
+    return all(x == y or "*" in (x, y) for x, y in zip(a.protocol_tail.split("."), b.protocol_tail.split(".")))
 
 
 def render_agents_account(agents: list[AgentUser]) -> list[str]:
@@ -258,6 +304,9 @@ def render_accounts(nodes: Iterable[NodeAccount], services: Iterable[ServiceKey]
     observer = next((s for s in services if s.name == OBSERVER_SERVICE), None)
     services = [s for s in services if s.name != OBSERVER_SERVICE]  # the observer lives in SYS, not ONEMIND
     agents = sorted({a.token: a for a in agents}.values(), key=lambda a: a.token)
+    for i, a in enumerate(agents):  # the registry refuses this (agents_nats.set); never write it either
+        if clash := next((b for b in agents[i + 1:] if agent_subjects_overlap(a, b)), None):
+            raise ValueError(f"{a.principal_id} and {clash.principal_id} would share protocol subjects")
     if services:  # strict: every hub-local client signs with its own key
         hub_users = [f'      {{nkey: "{s.nkey}", allowed_connection_types: ["STANDARD"]}}  # {s.name}'
                      for s in services]

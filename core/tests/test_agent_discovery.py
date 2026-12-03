@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 from dataclasses import replace
 import asyncio
+import hashlib
 import json
 import shutil
 import time
@@ -8,7 +9,14 @@ import time
 import pytest
 
 from conftest import ADULT, AGENT, OWNER, action_body, make_client
-from onemind_core.agent_discovery import AgentJoinRow, MAX_OBSERVATIONS, MAX_SIGNAL_BYTES, OBSERVATION_TTL
+from sqlalchemy import text
+
+from onemind_core.agent_discovery import (AgentJoinRow, MAX_OBSERVATIONS, MAX_SIGNAL_BYTES, OBSERVATION_TTL,
+                                          active_join, registration)
+from onemind_core.agent_principals import SCHEMA
+from onemind_core.agents_nats import AgentNatsKeyRow, agent_users
+from onemind_core.ledger import iso, make_engine
+from onemind_core.store import Database, migrate
 from onemind_core.bus import SeedClient
 from onemind_core.natsconf import AgentUser, ServiceKey, new_user_key, render_accounts
 from onemind_core.netconf import FabricSettings
@@ -120,9 +128,19 @@ def test_registry_expires_and_caps_observations(client, clock):
     clock.advance(OBSERVATION_TTL.total_seconds() + 1)
     assert discovery.view("disconnected").agents == []
     discovery.ingest(HB, b"{}")
+    # MH-3: a subject no registered key can publish never takes a slot, so it cannot evict a real agent.
     for i in range(MAX_OBSERVATIONS):
         discovery.ingest(f"agents.hb.unregistered-{i}.fixture-owner.fixture-session", b"{}")
-    assert discovery.view("live").agents == []  # the oldest observation was evicted
+    assert [agent.id for agent in discovery.view("live").agents] == [PID]
+    gw = client.app.state.gateway
+    with gw.db.session.begin() as session:
+        for i in range(MAX_OBSERVATIONS):
+            session.add(AgentNatsKeyRow(principal_id=f"agent:filler-{i}", nkey=new_user_key()[1],
+                                        added_by="fixture", added_at=gw.clock()))
+    for i in range(MAX_OBSERVATIONS):
+        discovery.ingest(f"agents.hb.filler-{i}.fixture-owner.fixture-session", b"{}")
+    seen = [agent.id for agent in discovery.view("live").agents]
+    assert len(seen) == MAX_OBSERVATIONS and PID not in seen  # the oldest observation was evicted
 
 
 @pytest.mark.skipif(shutil.which("nats-server") is None, reason="needs nats-server")
@@ -200,3 +218,82 @@ def test_joined_http_credential_cannot_bypass_place_scope(client):
     tools = client.post("/mcp", headers=bearer, json={"jsonrpc": "2.0", "id": 1, "method": "tools/list"})
     assert tools.status_code == 200, tools.text
     assert {tool["name"] for tool in tools.json()["result"]["tools"]} == {"list_notes_records", "get_notes_records"}
+
+
+# ---- MH-3: discovery by key registration, not by the third subject token --------------------------
+MAC = {"harness": "cc", "owner": "zeus", "instance": "mac"}
+
+
+def test_bound_agents_are_found_by_their_key_not_the_third_token(client, clock):
+    for pid, binding in (("agent:cc-mac", MAC), ("agent:cc-laptop", {**MAC, "instance": "laptop"}),
+                         ("agent:hermes-box", {"harness": "hermes", "owner": "zeus", "instance": "*"})):
+        r = client.put(f"/v1/agents/{pid}/nats-key", headers=OWNER, json={"nkey": new_user_key()[1], "binding": binding})
+        assert r.status_code == 200, r.text
+    discovery = client.app.state.agent_discovery
+    for subject in ("agents.hb.cc-mac.zeus.mac",       # its principal token is not its subject any more
+                    "agents.hb.cc.zeus.studio",         # no key holds this instance
+                    "agents.hb.cc.ann.mac",             # nor this owner
+                    "agents.hb.hermes.ann.chat-1"):
+        discovery.ingest(subject, b"{}")
+    assert discovery.view("live").agents == []
+
+    discovery.ingest("agents.hb.cc.zeus.mac", b"{}")
+    discovery.ingest("agents.hb.hermes.zeus.chat-1", b"{}")
+    clock.advance(1)
+    discovery.ingest("agents.status.cc.zeus.laptop", b"{}")
+    discovery.ingest("agents.hb.hermes.zeus.chat-2", b"{}")  # one key, many sessions: one agent
+    agents = {a.id: a for a in discovery.view("live").agents}
+    assert sorted(agents) == ["agent:cc-laptop", "agent:cc-mac", "agent:hermes-box"]
+    assert agents["agent:cc-mac"].binding.model_dump() == MAC and agents["agent:cc-mac"].signal == "heartbeat"
+    assert agents["agent:cc-laptop"].signal == "status"
+    assert agents["agent:hermes-box"].binding.instance == "*"
+    assert agents["agent:hermes-box"].last_seen > agents["agent:hermes-box"].first_seen
+    assert all(a.state == "asks_to_join" for a in agents.values())
+
+    # The registration covers the binding, so an approval names exactly these subjects.
+    with client.app.state.gateway.db.session() as session:
+        row = session.get(AgentNatsKeyRow, "agent:cc-mac")
+        unbound = hashlib.sha256(f"{row.nkey}\n{iso(row.added_at)}".encode()).hexdigest()
+    assert agents["agent:cc-mac"].registration == registration(row) != unbound
+    with client.app.state.gateway.db.session.begin() as session:
+        session.add(AgentJoinRow(principal_id="agent:cc-mac", registration=agents["agent:cc-mac"].registration,
+                                 scopes=["nodes:read"]))
+    states = {a.id: a.state for a in discovery.view("live").agents}
+    assert states == {"agent:cc-mac": "joined", "agent:cc-laptop": "asks_to_join", "agent:hermes-box": "asks_to_join"}
+    users = {u.principal_id: u for u in agent_users(client.app.state.gateway.db)}
+    assert users["agent:cc-mac"].admitted and not users["agent:cc-laptop"].admitted
+    assert users["agent:cc-laptop"].permissions().startswith(
+        'permissions: {publish: {allow: ["agents.status.cc.zeus.laptop", "agents.hb.cc.zeus.laptop", '
+        '"onemind.request.agent.cc-laptop.mcp"]}')
+
+
+def test_pre_mh3_grants_keep_working_after_the_upgrade(tmp_path):
+    """A box approved an agent before MH-3: after the schema upgrade its key reads as unbound, its
+    approval hash is unchanged, and the broker keeps agents.*.<token>.*.* for it."""
+    engine = make_engine("sqlite:///" + str(tmp_path / "agents-v2.db"))
+    nkey = new_user_key()[1]
+    try:
+        with engine.begin() as conn:
+            conn.execute(text("CREATE TABLE schema_versions (feature VARCHAR(40) PRIMARY KEY, "
+                              "version INTEGER NOT NULL, updated_at DATETIME NOT NULL)"))
+            conn.execute(text("INSERT INTO schema_versions VALUES ('agents', 2, CURRENT_TIMESTAMP)"))
+            conn.execute(text("CREATE TABLE agents_nats_keys (principal_id VARCHAR(80) PRIMARY KEY, "
+                              "nkey VARCHAR(56) NOT NULL, added_by VARCHAR(100) NOT NULL, added_at DATETIME NOT NULL)"))
+            conn.execute(text("INSERT INTO agents_nats_keys VALUES ('agent:aaa', :nkey, 'usr_owner', '2026-11-01 10:00:00')"),
+                         {"nkey": nkey})
+        assert migrate(engine, schemas=[SCHEMA])["agents"] == SCHEMA.head == 3
+        db = Database(engine)
+        with db.session() as session:
+            row = session.get(AgentNatsKeyRow, "agent:aaa")
+            assert (row.harness, row.owner_label, row.instance) == (None, None, None)
+            old_hash = hashlib.sha256(f"{nkey}\n{iso(row.added_at)}".encode()).hexdigest()
+        assert registration(row) == old_hash
+        with db.session.begin() as session:  # the approval as the pre-MH-3 gateway wrote it
+            session.add(AgentJoinRow(principal_id="agent:aaa", registration=old_hash, scopes=["nodes:read"]))
+        assert active_join(db, "agent:aaa").scopes == ["nodes:read"]
+        [user] = agent_users(db)
+        assert user.admitted and user.binding is None
+        assert user.subjects() == ["agents.prompt.aaa.*.*", "agents.status.aaa.*.*", "agents.hb.aaa.*.*", "_INBOX_aaa.>"]
+        assert migrate(engine, schemas=[SCHEMA])["agents"] == 3
+    finally:
+        engine.dispose()

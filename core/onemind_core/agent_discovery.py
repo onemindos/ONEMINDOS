@@ -1,5 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Bounded receipt times for registered AGENTS heartbeat and status subjects."""
+"""Bounded receipt times for registered AGENTS heartbeat and status subjects.
+
+MH-3: a signal is attributed to the registered NATS key whose broker-pinned subjects it arrived on
+(agents_nats.binding_of), and kept under that key's registration, never under a token the agent wrote.
+"""
 
 from __future__ import annotations
 
@@ -12,12 +16,12 @@ from datetime import datetime, timedelta
 from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
-from sqlalchemy import JSON, String, inspect, or_, select, text
+from sqlalchemy import JSON, String, and_, inspect, or_, select, text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from .actions import FeatureAction
 from .agent_principals import SCHEMA
-from .agents_nats import AgentNatsKeyRow
+from .agents_nats import AgentNatsKeyRow, binding_of
 from .errors import ApiError
 from .executors import ExecResult
 from .geo.sites import FrameId
@@ -34,9 +38,20 @@ OBSERVATION_TTL = timedelta(minutes=10)
 MAX_SIGNAL_BYTES = 64 * 1024
 JOIN_ACTION = "agent.join"
 AppId = Annotated[str, Field(pattern=r"^[a-z0-9][a-z0-9-]{0,62}$")]
-# The first subject token is pinned to the publisher at the broker. Owner and session are
-# publisher-controlled routing labels; validate their shape but never use or retain them.
+# The broker pins each registered key to its own subjects (natsconf.AgentUser, no two overlap). A key
+# without a binding owns `agents.*.<token>.*.*`, where owner and session are publisher-controlled
+# labels: validate their shape but never show or retain them. A bound key owns exactly
+# `agents.*.<harness>.<owner>.<instance>`, so those three tokens identify it.
 _SUBJECT = re.compile(r"agents\.(hb|status)\.([a-z0-9][a-z0-9_-]{0,62})\.[\w:@-]{1,128}\.[\w:@-]{1,128}", re.ASCII)
+
+
+class AgentSubjectBinding(JsonBody):
+    """MH-3: the Synadia Agent Protocol subjects `agents.<verb>.<harness>.<owner>.<instance>` a key is bound to."""
+    model_config = ConfigDict(extra="forbid")
+    harness: str = Field(pattern=r"^[a-z0-9][a-z0-9_-]{0,62}$", description="the harness token, for example cc, codex or hermes")
+    owner: str = Field(pattern=r"^[A-Za-z0-9_-]{1,64}$", description="the owner label in the agent's subjects")
+    instance: str = Field(pattern=r"^(\*|[A-Za-z0-9_-]{1,64})$",
+                          description="the instance name, or * for every session of a multi-session harness")
 
 
 class AgentObservation(BaseModel):
@@ -51,6 +66,8 @@ class AgentObservation(BaseModel):
     apps: list[str] | None = None
     places: list[str] | None = None
     tools_ready: bool = False
+    binding: AgentSubjectBinding | None = Field(
+        default=None, description="the subjects the registered key is bound to; null: agents.*.<id>.*.* (before MH-3)")
 
 
 class AgentDiscoveryView(BaseModel):
@@ -98,6 +115,15 @@ def _agent_scope_upgrade(conn):
             conn.execute(text(f"ALTER TABLE agents_discovery_grants ADD COLUMN {name} {kind}"))
 
 
+@SCHEMA.step(3, "bind agent NATS keys to approved harness, owner and instance subjects (MH-3)")
+def _agent_subject_binding(conn):
+    # New nullable columns: every existing key reads as unbound and keeps agents.*.<token>.*.*.
+    columns = {col["name"] for col in inspect(conn).get_columns(AgentNatsKeyRow.__tablename__)}
+    for name, kind in (("harness", "VARCHAR(63)"), ("owner_label", "VARCHAR(64)"), ("instance", "VARCHAR(64)")):
+        if name not in columns:
+            conn.execute(text(f"ALTER TABLE agents_nats_keys ADD COLUMN {name} {kind}"))
+
+
 def active_join(db: Database, principal_id: str) -> AgentJoinRow | None:
     from .agents_nats import disconnect_pending
 
@@ -117,8 +143,18 @@ def active_join(db: Database, principal_id: str) -> AgentJoinRow | None:
 
 
 def registration(key: AgentNatsKeyRow) -> str:
-    """Bind a grant to the current broker public key and registration epoch."""
-    return hashlib.sha256(f"{key.nkey}\n{iso(key.added_at)}".encode()).hexdigest()
+    """Bind a grant to the current broker public key, registration epoch and (MH-3) subject binding.
+    An unbound key hashes exactly as before MH-3, so grants approved earlier stay valid."""
+    base = f"{key.nkey}\n{iso(key.added_at)}"
+    if (binding := binding_of(key)) is not None:
+        base += f"\n{binding.harness}.{binding.owner}.{binding.instance}"
+    return hashlib.sha256(base.encode()).hexdigest()
+
+
+def _binding_view(key: AgentNatsKeyRow) -> AgentSubjectBinding | None:
+    binding = binding_of(key)
+    return None if binding is None else AgentSubjectBinding(
+        harness=binding.harness, owner=binding.owner, instance=binding.instance)
 
 
 def token_join_scopes(db: Database, principal_id: str, now: datetime) -> list[str] | None:
@@ -147,6 +183,7 @@ def _live_tokens(now: datetime, principal_ids):
 
 @dataclass(frozen=True)
 class _Observation:
+    principal_id: str
     first_seen: datetime
     last_seen: datetime
     signal: Signal
@@ -160,7 +197,7 @@ class AgentDiscovery:
         self.enforce_role_scopes = enforce_role_scopes
         self.rewrite = rewrite
         self.disconnect_confirmed = disconnect_confirmed
-        self._observed: OrderedDict[str, _Observation] = OrderedDict()
+        self._observed: OrderedDict[str, _Observation] = OrderedDict()  # by key registration
         self._lock = threading.Lock()
 
     def ingest(self, subject: str, data: bytes, reply: str = "") -> None:
@@ -168,24 +205,46 @@ class AgentDiscovery:
         if reply or len(data) > MAX_SIGNAL_BYTES or (matched := _SUBJECT.fullmatch(subject)) is None:
             return
         signal: Signal = "heartbeat" if matched[1] == "hb" else "status"
-        pid = f"agent:{matched[2]}"
+        owner, instance = subject.split(".")[3:5]
+        if (found := self._registered(matched[2], owner, instance)) is None:
+            return  # no registered key can publish here; keep the bounded registry for real agents
+        pid, reg = found
         now = utc(self.clock())
         with self._lock:
-            prior = self._observed.pop(pid, None)
+            prior = self._observed.pop(reg, None)
             first = prior.first_seen if prior and now - prior.last_seen <= OBSERVATION_TTL else now
-            self._observed[pid] = _Observation(first, now, signal)
+            self._observed[reg] = _Observation(pid, first, now, signal)
             if len(self._observed) > MAX_OBSERVATIONS:
                 self._observed.popitem(last=False)
+
+    def _registered(self, third: str, owner: str, instance: str) -> tuple[str, str] | None:
+        """The one registered key whose broker subjects cover agents.<verb>.<third>.<owner>.<instance>:
+        a bound key by its three tokens, or the unbound key of principal agent:<third>."""
+        with self.db.session() as session:
+            rows = list(session.scalars(select(AgentNatsKeyRow).where(or_(
+                AgentNatsKeyRow.harness == third,
+                and_(AgentNatsKeyRow.harness.is_(None), AgentNatsKeyRow.principal_id == f"agent:{third}")))))
+        for row in rows:
+            try:
+                binding = binding_of(row)
+            except ValueError:
+                continue
+            if binding is None or (binding.owner == owner and binding.instance in ("*", instance)):
+                return row.principal_id, registration(row)
+        return None
 
     def view(self, connection: Connection) -> AgentDiscoveryView:
         now = utc(self.clock())
         with self._lock:
-            observed = {pid: row for pid, row in self._observed.items() if now - row.last_seen <= OBSERVATION_TTL}
-        if not observed:
+            recent = [(reg, row) for reg, row in self._observed.items() if now - row.last_seen <= OBSERVATION_TTL]
+        if not recent:
             return AgentDiscoveryView(connection=connection, agents=[])
         with self.db.session() as session:
-            keys = {row.principal_id: (utc(row.added_at), registration(row)) for row in session.scalars(
-                select(AgentNatsKeyRow).where(AgentNatsKeyRow.principal_id.in_(observed)))}
+            rows = {row.principal_id: row for row in session.scalars(
+                select(AgentNatsKeyRow).where(AgentNatsKeyRow.principal_id.in_(sorted({o.principal_id for _, o in recent}))))}
+            keys = {pid: (utc(row.added_at), registration(row), _binding_view(row)) for pid, row in rows.items()}
+            # Only signals heard under the key's current registration count (MH-3: indexed by registration).
+            observed = {o.principal_id: o for reg, o in recent if o.principal_id in keys and keys[o.principal_id][1] == reg}
             approvals = {r.principal_id: r for r in session.scalars(select(AgentJoinRow).where(AgentJoinRow.principal_id.in_(keys)))}
             grants: dict[str, set[str]] = {}
             for pid, scopes, role in session.execute(_live_tokens(now, keys)):
@@ -200,7 +259,7 @@ class AgentDiscovery:
                                    scopes=sorted(joins.get(pid, ())), registration=keys[pid][1],
                                    credential_issued=pid in grants, tools_ready=pid in approved,
                                    apps=approved[pid].apps if pid in approved else None,
-                                   places=approved[pid].places if pid in approved else None)
+                                   places=approved[pid].places if pid in approved else None, binding=keys[pid][2])
                   for pid, row in sorted(observed.items()) if pid in keys and keys[pid][0] <= row.last_seen]
         return AgentDiscoveryView(connection=connection, agents=agents)
 
