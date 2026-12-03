@@ -113,3 +113,7 @@ PUT /v1/agents/teams/{team}/members/{member}/budget  # sets one number; the same
 DELETE /v1/agents/teams/{team}/members/{member}  # removing a member twice is the same as once (the second answers 404)
 POST /v1/notifications/test  # sends one labelled test to the caller's own inbox, channels and phones; a repeat is only a second test to the same person, capped per minute (429 rate_limited), and nothing is stored
 POST /v1/mesh/reach/test  # the live reach test only looks (router, names, a loop-back probe); a repeat looks again
+POST /v1/move/jobs  # one move per person: a repeat answers 200 with the same move
+PUT /v1/move/jobs/{job_id}/found  # sets the source's count; a repeat sets the same value
+POST /v1/move/jobs/{job_id}/items  # each entry is keyed by its source id, so a repeat never copies anything twice
+POST /v1/move/jobs/{job_id}/files  # each entry is keyed by its UID or content hash, so a repeat never copies anything twice
