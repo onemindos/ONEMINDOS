@@ -3,6 +3,7 @@
 import io
 import json
 import runpy
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -35,13 +36,33 @@ class DriftTests(unittest.TestCase):
         for other in ("licence", "manifests", "pinning", "malware", "smoke"):
             self.assertFalse(NS["drift_only"]({"vulnerabilities": BAD, other: BAD}), other)
 
-    def run_main(self, checks, committed, fail_on):
+    @staticmethod
+    def git(cwd, *args):
+        return subprocess.run(["git", "-C", str(cwd), "-c", "user.name=t", "-c", "user.email=t@example.invalid",
+                               "-c", "commit.gpgsign=false", *args],
+                              check=True, capture_output=True, text=True).stdout.strip()
+
+    def run_main(self, checks, committed, fail_on, change=None, base=True):
+        """change(repo) edits the checkout after the base commit (the PR); base=False omits --base-sha."""
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
-        app = Path(tmp.name) / "demo"
-        app.mkdir()
+        repo = Path(tmp.name)
+        apps = repo / "apps"
+        app = apps / "demo"
+        app.mkdir(parents=True)
+        (apps / "_bases").mkdir()
+        (apps / "_bases" / "kustomization.yaml").write_text("resources: []\n")
         (app / "onemind.app.yaml").write_text("x: 1\n")
+        (app / "README.md").write_text("demo\n")
         (app / "scan.json").write_text(json.dumps(committed))
+        self.git(repo, "init", "-q")
+        self.git(repo, "add", "-A")
+        self.git(repo, "commit", "-qm", "base")
+        base_sha = self.git(repo, "rev-parse", "HEAD")
+        if change:
+            change(repo)
+            self.git(repo, "add", "-A")
+            self.git(repo, "commit", "-qm", "pr")
         g = NS["main"].__globals__  # run_path returns a copy; main reads the live module dict
         common = g["common"]
         old = (g["Gate"], common.Registry, common.GitHub)
@@ -50,8 +71,8 @@ class DriftTests(unittest.TestCase):
         out = io.StringIO()
         try:
             with redirect_stdout(out):
-                rc = NS["main"](["demo", "--apps-dir", tmp.name, "--tier", "check", "--no-write",
-                                 "--fail-on", fail_on])
+                rc = NS["main"](["demo", "--apps-dir", str(apps), "--tier", "check", "--no-write",
+                                 "--fail-on", fail_on] + (["--base-sha", base_sha] if base else []))
         finally:
             g["Gate"], common.Registry, common.GitHub = old
         return rc, out.getvalue()
@@ -72,6 +93,44 @@ class DriftTests(unittest.TestCase):
         self.assertEqual(rc, 1)
         rc, _ = self.run_main({"licence": BAD}, self.COMMITTED, "claim")
         self.assertEqual(rc, 1)
+
+
+    # N-01: drift is excused only on an app the PR leaves untouched; a PR that changes it is judged.
+    DRIFT = {"vulnerabilities": BAD, "licence": OK}
+
+    def test_readme_only_change_is_still_drift(self):
+        rc, out = self.run_main(self.DRIFT, self.COMMITTED, "claim",
+                                change=lambda r: (r / "apps/demo/README.md").write_text("new\n"))
+        self.assertEqual(rc, 0)
+        self.assertIn("[drift]", out)
+
+    def test_pr_that_changes_the_image_is_judged(self):
+        rc, out = self.run_main(self.DRIFT, self.COMMITTED, "claim",
+                                change=lambda r: (r / "apps/demo/onemind.app.yaml").write_text("x: 2\n"))
+        self.assertEqual(rc, 1)
+        self.assertNotIn("[drift]", out)
+        self.assertIn("committed scan.json says result 'pass'", out)
+
+    def test_pr_that_commits_a_fresh_pass_is_judged(self):
+        fresh = dict(self.COMMITTED, scanned_at="2026-12-02T00:00:00Z")
+        rc, out = self.run_main(self.DRIFT, self.COMMITTED, "claim",
+                                change=lambda r: (r / "apps/demo/scan.json").write_text(json.dumps(fresh)))
+        self.assertEqual(rc, 1)
+        self.assertNotIn("[drift]", out)
+
+    def test_pr_that_changes_a_shared_base_is_judged(self):
+        rc, out = self.run_main(self.DRIFT, self.COMMITTED, "claim",
+                                change=lambda r: (r / "apps/_bases/kustomization.yaml").write_text("x: 1\n"))
+        self.assertEqual(rc, 1)
+        self.assertNotIn("[drift]", out)
+
+    def test_no_base_means_no_drift_excuse(self):
+        rc, out = self.run_main(self.DRIFT, self.COMMITTED, "claim", base=False)
+        self.assertEqual(rc, 1)
+        self.assertNotIn("[drift]", out)
+
+    def test_unknown_base_means_no_drift_excuse(self):
+        self.assertTrue(NS["pr_touches_app"](Path(tempfile.gettempdir()), "0" * 40))
 
 
 if __name__ == "__main__":
