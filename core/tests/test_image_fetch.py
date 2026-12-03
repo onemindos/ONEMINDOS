@@ -26,6 +26,7 @@ INDEX = json.dumps({"schemaVersion": 2, "mediaType": im.INDEX_TYPES[0], "manifes
     {"digest": ARM, "platform": {"os": "linux", "architecture": "arm64", "variant": "v8"}},
 ]})
 REF = "registry.example.org/lab/app@sha256:" + hashlib.sha256(INDEX.encode()).hexdigest()
+JOB_UID = "0b9f6a1e-4c2d-4e8f-9a7b-3c5d1e2f4a6b"
 SBOM = json.dumps({"bomFormat": "CycloneDX", "specVersion": "1.6", "components": [{"name": "musl"}]})
 
 
@@ -38,6 +39,7 @@ class FakeKubectl:
     def __init__(self):
         self.created: list[str] = []  # Job kinds, in order
         self.jobs: dict[str, dict] = {}
+        self.maps: dict[str, dict] = {}  # ConfigMaps created, by name
         self.deleted = 0
         self.fail: set[str] = set()  # Job kinds that end Failed
         self.logs = {"resolve": INDEX, "fetch": "", "vuln": report(), "sbom": SBOM, "clamav": clam()}
@@ -46,8 +48,11 @@ class FakeKubectl:
         verb, out = argv[1], ""
         if verb == "create":
             doc = yaml.safe_load(input)
-            self.jobs[doc["metadata"]["name"]] = doc
+            # a rematch ConfigMap shares its Job's name: keep it apart so it never hides the Job
+            (self.maps if doc["kind"] == "ConfigMap" else self.jobs)[doc["metadata"]["name"]] = doc
             self.created.append(doc["metadata"]["labels"]["app.kubernetes.io/component"])
+            if "-o" in argv:  # `create -o jsonpath={.metadata.uid}`: the API server's uid for the new object
+                out = JOB_UID
         elif verb in ("get", "logs"):
             doc = self.jobs[argv[argv.index("-n") + 2].split("/")[1]]
             kind = doc["metadata"]["labels"]["app.kubernetes.io/component"]
@@ -184,3 +189,89 @@ def test_the_scan_pod_has_no_network_and_every_container_is_pinned_and_hardened(
     assert egress["spec"]["podSelector"] == {"matchExpressions": [{"key": im.OFFLINE, "operator": "DoesNotExist"}]}
     deny = im.offline_policy_doc()["spec"]
     assert deny == {"podSelector": {"matchLabels": {im.OFFLINE: "true"}}, "policyTypes": ["Ingress", "Egress"]}
+
+
+def test_rematch_matches_a_stored_sbom_offline_and_cleans_up():
+    fake = FakeKubectl()
+    maps = []
+    inner = fake.__call__
+
+    def spy(argv, input=None, **kw):
+        if argv[1] == "create" and yaml.safe_load(input)["kind"] == "ConfigMap":
+            maps.append(yaml.safe_load(input))
+        return inner(argv, input=input, **kw)
+
+    fake.logs["rematch"] = report(critical_fixed=1)
+    ids = scanner(spy).rematch_sbom(gzip.compress(SBOM.encode()))
+    assert len(ids) == 1 and ids[0].startswith("CVE-")
+    # database refresh (online, once), then one Job with no network and the SBOM handed over as its ConfigMap
+    assert fake.created == ["dbsync", "javasync", "rematch", "rematch"]  # the Job, then its ConfigMap
+    job = next(d for d in fake.jobs.values() if d["kind"] == "Job" and d["metadata"]["labels"]["app.kubernetes.io/component"] == "rematch")
+    pod = job["spec"]["template"]
+    assert pod["metadata"]["labels"][im.OFFLINE] == "true"
+    args = pod["spec"]["containers"][0]["args"]
+    assert args[0] == "sbom" and "--skip-db-update" in args and args[-1] == "/sbom/sbom.json"
+    assert json.loads(maps[0]["data"]["sbom.json"])["bomFormat"] == "CycloneDX"
+    # three Jobs deleted; the ConfigMap is never deleted by the gateway (no delete verb on configmaps)
+    assert fake.deleted == 3
+
+
+def test_rematch_configmap_is_owned_by_its_job_and_never_deleted_by_the_gateway():
+    """Founder 2026-12-03: no delete on configmaps; the SBOM ConfigMap is garbage-collected with its Job."""
+    fake = FakeKubectl()
+    calls: list[tuple[list[str], dict]] = []
+    inner = fake.__call__
+
+    def spy(argv, input=None, **kw):
+        calls.append((list(argv), yaml.safe_load(input) if argv[1] == "create" else {}))
+        return inner(argv, input=input, **kw)
+
+    fake.logs["rematch"] = report(critical_fixed=1)
+    scanner(spy).rematch_sbom(gzip.compress(SBOM.encode()))
+    creates = [(argv, doc) for argv, doc in calls if argv[1] == "create"]
+    kinds = [(doc["kind"], doc["metadata"]["labels"]["app.kubernetes.io/component"]) for _, doc in creates]
+    # the rematch Job is created first (its uid comes back from create), then the ConfigMap that names it
+    assert kinds[-2:] == [("Job", "rematch"), ("ConfigMap", "rematch")]
+    job_argv, job = creates[-2]
+    assert job_argv[-2:] == ["-o", "jsonpath={.metadata.uid}"]
+    cm = creates[-1][1]
+    assert cm["metadata"]["name"] == job["metadata"]["name"]
+    assert cm["metadata"]["ownerReferences"] == [{"apiVersion": "batch/v1", "kind": "Job",
+                                                  "name": job["metadata"]["name"], "uid": JOB_UID,
+                                                  "controller": False, "blockOwnerDeletion": False}]
+    # the pod mounts exactly that ConfigMap
+    vols = job["spec"]["template"]["spec"]["volumes"]
+    assert {"name": "sbom", "configMap": {"name": cm["metadata"]["name"]}} in vols
+    # only create/get/logs/delete-job: no verb the gateway lacks, and no ConfigMap delete or patch
+    verbs = [argv[1] for argv, _ in calls]
+    assert set(verbs) <= {"create", "get", "logs", "delete", "apply"}
+    assert not any(argv[1] == "delete" and "configmap" in argv for argv, _ in calls)
+    assert all(argv[argv.index("delete") + 3] == "job" for argv, _ in calls if argv[1] == "delete")
+    assert "patch" not in verbs and "update" not in verbs and "replace" not in verbs
+    # and the Job itself is cleaned up: deleted at once (background cascade takes the ConfigMap) and a TTL backstop
+    assert job["spec"]["ttlSecondsAfterFinished"] == 600
+
+
+def test_rematch_without_a_job_uid_does_not_create_an_ownerless_configmap():
+    fake = FakeKubectl()
+    inner = fake.__call__
+
+    def no_uid(argv, input=None, **kw):
+        cp = inner(argv, input=input, **kw)
+        return subprocess.CompletedProcess(argv, 0, "", "") if argv[1] == "create" else cp
+
+    with pytest.raises(im.ScanError, match="uid"):
+        scanner(no_uid).rematch_sbom(gzip.compress(SBOM.encode()))
+    assert fake.maps == {}
+    assert fake.created[-1] == "rematch" and fake.deleted == 3  # the Job that came back without a uid is still deleted
+
+
+def test_rematch_never_reads_a_failed_match_as_nothing_found():
+    fake = FakeKubectl()
+    fake.fail.add("rematch")
+    with pytest.raises(im.ScanError, match="did not finish"):
+        scanner(fake).rematch_sbom(gzip.compress(SBOM.encode()))
+    with pytest.raises(im.ScanError, match="not readable"):
+        scanner(fake).rematch_sbom(b"not gzip")
+    with pytest.raises(im.ScanError, match="too large"):
+        scanner(fake).rematch_sbom(gzip.compress(b"x" * (im.SBOM_MAX + 1)))

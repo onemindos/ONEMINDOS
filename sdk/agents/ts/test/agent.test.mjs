@@ -13,6 +13,11 @@ import { createUser } from '@nats-io/nkeys';
 import { connect } from '@nats-io/transport-node';
 import { Agent, credentialFromFile, publicKey } from '../dist/index.js';
 
+async function probe0(server, key, subject) {
+  const probe = await connect({ servers: server, authenticator: nkeyAuthenticator(key.getSeed()) });
+  try { await probe.request(subject, '', { timeout: 300 }); } finally { await probe.close(); }
+}
+
 async function readPrompt(connection, data) {
   const inbox = createInbox();
   const sub = connection.subscribe(inbox);
@@ -34,7 +39,7 @@ async function readPrompt(connection, data) {
 for (const transport of ['http', 'nats']) test(`registers, waits for ${transport} approval, then streams`, { timeout: 10_000 }, async (t) => {
   const dir = await mkdtemp(join(tmpdir(), 'onemind-agent-test-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
-  const agentKey = createUser(), gatewayKey = createUser();
+  const agentKey = createUser(), gatewayKey = createUser(), probeKey = createUser();
   const seed = Buffer.from(agentKey.getSeed()).toString();
   assert.equal(publicKey(seed), agentKey.getPublicKey());
   const config = join(dir, 'nats.conf');
@@ -48,9 +53,9 @@ accounts {
   }
   AGENTS {
     imports: [{ service: { account: "HUB", subject: "onemind.request.agent.>" } }]
-    users: [{ nkey: "${agentKey.getPublicKey()}", permissions: {
+    users: [{ nkey: "${probeKey.getPublicKey()}" }, { nkey: "${agentKey.getPublicKey()}", permissions: {
       publish: { allow: ["agents.prompt.test-agent.*.*", "agents.hb.test-agent.*.*", "agents.status.test-agent.*.*", "_INBOX_test-agent.>", "onemind.request.agent.test-agent.mcp"] },
-      subscribe: { allow: ["agents.prompt.test-agent.*.*", "agents.status.test-agent.*.*", "_INBOX_test-agent.>"] },
+      subscribe: { allow: ["agents.prompt.test-agent.*.*", "agents.status.test-agent.*.*", "$SRV.>", "_INBOX_test-agent.>"] },
       allow_responses: { max: 1000, expires: "10m" }
     } }]
     exports: [{ service: "agents.prompt.>", accounts: ["HUB"], response_type: "stream" },
@@ -89,6 +94,8 @@ accounts {
   const status = await agent.connection.request('agents.status.test-agent.system.session', undefined, { timeout: 2000 });
   assert.equal(status.json().instance_id, heartbeat.instance_id);
   assert.equal(heartbeat.endpoints.prompt, undefined);
+  assert.equal(heartbeat.session, 'session');
+  await assert.rejects(probe0(server, probeKey, '$SRV.INFO.agents'));
   const ack = { type: 'status', data: 'ack' };
   await assert.rejects(hub.request('agents.prompt.test-agent.system.session', Buffer.from('hello'), { timeout: 200 }));
 
@@ -143,5 +150,20 @@ accounts {
     { name: 'request_action', arguments: { type: 'app.install', app_id: 'whoami' } }]);
   assert.deepEqual(await readPrompt(hub, '{broken'), [{ error: '400' }]);
   assert.deepEqual(await readPrompt(hub, '{"prompt":"hello"}'),
-    [ack, { type: 'response', data: { text: 'hello ' } }, { type: 'response', data: { text: 'reply' } }]);
+    [ack, { type: 'response', data: 'hello ' }, { type: 'response', data: 'reply' }]);
+  assert.deepEqual(await readPrompt(hub, JSON.stringify({ prompt: 'x', attachments: [{ filename: 'a', content: 'aGk=' }] })),
+    [{ error: '400' }]);
+  const probe = await connect({ servers: server, authenticator: nkeyAuthenticator(probeKey.getSeed()) });
+  t.after(() => probe.close());
+  const info = (await probe.request('$SRV.INFO.agents', '', { timeout: 2000 })).json();
+  assert.equal(info.name, 'agents');
+  assert.deepEqual(info.metadata, { agent: 'test-agent', owner: 'system', session: 'session', protocol_version: '0.3' });
+  const prompt = info.endpoints.find((endpoint) => endpoint.name === 'prompt');
+  assert.equal(prompt.queue_group, 'agents');
+  assert.match(prompt.metadata.max_payload, /^\d+(B|KB|MB|GB)$/);
+  assert.equal(prompt.metadata.attachments_ok, 'false');
+  assert.equal(ready.session, 'session');
+  assert.equal(ready.protocol_version, '0.3');
+  assert.equal(ready.endpoints.prompt.metadata.max_payload, '16KB');
+  assert.deepEqual(ready.capabilities, ['text']);
 });

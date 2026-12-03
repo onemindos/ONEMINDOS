@@ -40,10 +40,14 @@ class FilesSettings:
     index_tombstone_days: int = 30                    # ONEMIND_FILES_INDEX_TOMBSTONE_DAYS
     # The image's read-only Snapper timeline; unavailable on boards without local snapshots.
     snapshots_dir: Path | None = None                 # ONEMIND_FILES_SNAPSHOTS_DIR
+    # The sandbox for thumbnails and photo details (onemind-media.socket, files/media.py).
+    media_socket: Path = Path("/run/onemind/media.sock")  # ONEMIND_FILES_MEDIA_SOCKET
 
     def validate(self) -> None:
         if not self.root.is_absolute():
             raise ValueError("ONEMIND_FILES_ROOT must be an absolute path")
+        if not self.media_socket.is_absolute():
+            raise ValueError("ONEMIND_FILES_MEDIA_SOCKET must be an absolute path")
         if self.snapshots_dir is not None and not self.snapshots_dir.is_absolute():
             raise ValueError("ONEMIND_FILES_SNAPSHOTS_DIR must be an absolute path")
         for name in ("default_quota_bytes", "shared_quota_bytes", "min_free_bytes"):

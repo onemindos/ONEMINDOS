@@ -22,8 +22,11 @@ it('keeps the leaving card hidden until the next step has rendered, so it never 
       };
     }),
   });
-  render(<Onboarding apps={[]} initial={{ ...emptyDraft('UTC'), boxName: 'home-hub' }} onFinish={() => {}} />);
-  await user.click(screen.getByRole('button', { name: 'Continue' }));
-  await waitFor(() => expect(screen.getByRole('heading', { level: 2, name: 'Where is your place?' })).toBeInTheDocument());
+  render(<Onboarding apps={[]} initialStep="box" initial={{ ...emptyDraft('UTC'), boxName: 'home-hub' }} onFinish={() => {}} />);
+  await user.click(screen.getByRole('button', { name: 'Draw my map' }));
+  // The signature beat: its own card, focused, then the next step (Escape skips it).
+  await waitFor(() => expect(screen.getByRole('heading', { level: 2, name: 'Drawing your map' })).toHaveFocus());
+  await user.keyboard('{Escape}');
+  await waitFor(() => expect(screen.getByRole('heading', { level: 2, name: 'Where is your place?' })).toHaveFocus());
   await waitFor(() => expect(exitCancelledWhen).toEqual([true]));
 });

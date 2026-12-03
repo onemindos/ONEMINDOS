@@ -53,10 +53,10 @@ def test_plan_covers_every_registry_stream_once():
     named = {p.stream for p in reg.patterns if p.stream}
     p = jetstream.plan(64 * GIB, reg)
     core = {s.name for s in p.streams}
-    kv = {b.stream for b in p.buckets}
-    assert core == {"ONEMIND_AUDIT", "ONEMIND_EVENTS", "ONEMIND_INTEL", "ONEMIND_JOBS", "ONEMIND_JOBRESULTS",
+    kv = {b.stream for b in p.buckets if b.bucket != jetstream.APPS_BUCKET}  # the apps bucket has no subject kind
+    assert core == {"AGENT_RUNS", "ONEMIND_AUDIT", "ONEMIND_EVENTS", "ONEMIND_INTEL", "ONEMIND_JOBS", "ONEMIND_JOBRESULTS",
                     "ONEMIND_REQUESTS"}
-    assert {b.bucket for b in p.buckets} == {"asset-state", "layer-meta"}
+    assert {b.bucket for b in p.buckets} == {"asset-state", "layer-meta", "apps"}
     assert core | kv | set(jetstream.PER_NODE_STREAMS) == named
     assert not core & kv
 
@@ -77,7 +77,8 @@ def test_plan_keeps_registry_retention_on_a_large_disk():
         assert cfg["storage"] == "file" and cfg["max_bytes"] > 0 and cfg["replicas"] == 1
         for f in s.subjects:                       # each filter lands on registered subjects only
             assert reg.covers(f).ok, f
-    assert {b.bucket: b.max_bytes for b in p.buckets} == {"asset-state": 256 * MIB, "layer-meta": 64 * MIB}
+    assert {b.bucket: b.max_bytes for b in p.buckets} == {
+        "asset-state": 256 * MIB, "layer-meta": 64 * MIB, "apps": jetstream.APPS_BUCKET_BYTES}
     assert p.reserved_bytes <= p.budget_bytes == 32 * GIB
 
 

@@ -10,7 +10,7 @@ from dataclasses import replace
 from datetime import timedelta
 
 import pytest
-from conftest import AGENT, OWNER, ScriptedExecutor, action_body, write_scan
+from conftest import AGENT, OWNER, ScriptedExecutor, action_body, plan_body, write_scan
 from fastapi.testclient import TestClient
 from test_identity import LOCAL_PEER, PASSWORD, enable_bearer_totp, setup_bearer_owner
 
@@ -157,7 +157,7 @@ def test_red_with_the_setting_on_needs_l2_and_then_installs(red_on, settings, cl
     opt = home.post(f"{path}-options", headers=signed_in, json={"method": "password+totp"})
     assert opt.status_code == 200, opt.text
     clock.advance(30)
-    r = home.post(path, headers=signed_in, json={"password_totp": {
+    r = home.post(path, headers=signed_in, json={**plan_body(red_on, aid), "password_totp": {  # G-03: bound to the plan read
         "challenge": opt.json()["challenge"], "password": PASSWORD, "totp": totp_code(secret, int(clock.now.timestamp()) // 30)}})
     assert r.status_code == 200 and r.json()["state"] == "succeeded", r.text
     lines = [json.loads(x) for x in settings.audit_path.read_text().splitlines()]

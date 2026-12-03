@@ -37,6 +37,7 @@ def test_every_decision_is_audited_and_chain_verifies(client, clock, settings):
         "action.succeeded",
         "notification.created",
         "app.status",
+        "app.desired.changed",  # Market 3.0 task 12: the approved desired state the reconciler follows
     ]
     assert lines[0]["prev_hash"] == GENESIS
     for prev, cur in zip(lines, lines[1:]):

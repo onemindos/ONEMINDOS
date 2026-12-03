@@ -89,6 +89,8 @@ TYPE_ROWS = {
     "users.reinvite": "admin.high_risk",
     "legacy.contact.add": "admin.high_risk",  # D-028: adding a contact is L2, as for a recovery contact
     "agent.join": "security.settings",
+    "agent.connect": "security.settings",
+    "agent.team.hire": "security.settings",  # MH-17: a new hire widens what an agent team may do
     "plugin.key.enroll": "security.settings",
     "plugin.key.revoke": "security.settings",
 }
@@ -107,6 +109,15 @@ STEP_UP_ROWS = {
     "physical.lockout.set": "physical.lockout_off",
     "stop.resume": "security.settings",
     "instance.mode.set": "security.settings",
+    # Releasing or widening an agent or the automation engine adds power (#1322 review; D-028, D-029):
+    # per-agent Resume, a budget raise (a lower budget stays L0), registering or replacing an agent's
+    # NATS key, and automation Resume. Cancel, Pause, a lower budget and key removal stay immediate.
+    "agents.resume": "security.settings",
+    "agents.budget.set": "security.settings",
+    "agents.nats_key.set": "security.settings",
+    "automation.resume": "security.settings",
+    # G10: a device that joins the box's mesh gains reach to the box from anywhere, like a new sign-in key.
+    "mesh.device_keys.create": "admin.high_risk",
 }
 
 # Adding an owner's proven key (L2 or more) has its own floor, outside the editable table: the person's own

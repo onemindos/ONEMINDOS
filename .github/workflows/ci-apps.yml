@@ -19,8 +19,8 @@
 #   - the nightly schedule and a manual run (test-all): every app. The nightly checks out release/next.
 # The `validate` job is the fast static contract check that every OS pull request keeps: unit tests,
 # validate-apps over every manifest, the gateway refusals, generated READMEs, gitleaks.
-# The scan.json each gate run writes is uploaded as an artifact; nightly scan results travel in the signed
-# catalogue release (.github/workflows/catalogue-publish.yml), never in git. test/unit/test_ci_apps_plan.py locks this wiring in.
+# The scan.json each gate run writes is uploaded as an artifact; nightly scan results travel in the
+# signed catalogue release (.github/workflows/catalogue-publish.yml), never in git. test/unit/test_ci_apps_plan.py locks this wiring in.
 name: ci-apps
 
 on:
@@ -299,10 +299,16 @@ jobs:
         env:
           APP_PATH: ${{ steps.app-path.outputs.path }}
           GITHUB_TOKEN: ${{ github.token }}
+          # The commit the change is compared with: CVE drift is only excused on apps it leaves untouched (N-01).
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || '' }}
         run: |
           mkdir -p "$RUNNER_TEMP/out"
+          base=()
+          if [ -n "$BASE_SHA" ] && git fetch --no-tags --depth=1 origin "$BASE_SHA"; then
+            base=(--base-sha "$BASE_SHA")
+          fi
           python3 -I sdk/tools/app-gate --apps-dir "${APP_PATH%/*}" "${APP_PATH##*/}" --smoke --tier check --fail-on claim --clamav-db /var/lib/clamav \
-            --workdir "$RUNNER_TEMP" --report "$RUNNER_TEMP/out/report.json" --sbom-dir "$RUNNER_TEMP/out/sbom"
+            --workdir "$RUNNER_TEMP" --report "$RUNNER_TEMP/out/report.json" --sbom-dir "$RUNNER_TEMP/out/sbom" "${base[@]}"
 
       - name: Upload scan results
         if: always()
@@ -394,10 +400,16 @@ jobs:
         env:
           APP_PATH: ${{ steps.app-path.outputs.path }}
           GITHUB_TOKEN: ${{ github.token }}
+          # The commit the change is compared with: CVE drift is only excused on apps it leaves untouched (N-01).
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || '' }}
         run: |
           mkdir -p "$RUNNER_TEMP/out"
+          base=()
+          if [ -n "$BASE_SHA" ] && git fetch --no-tags --depth=1 origin "$BASE_SHA"; then
+            base=(--base-sha "$BASE_SHA")
+          fi
           python3 -I sdk/tools/app-gate --apps-dir "${APP_PATH%/*}" "${APP_PATH##*/}" --smoke --tier check --fail-on claim --clamav-db /var/lib/clamav \
-            --workdir "$RUNNER_TEMP" --report "$RUNNER_TEMP/out/report.json" --sbom-dir "$RUNNER_TEMP/out/sbom"
+            --workdir "$RUNNER_TEMP" --report "$RUNNER_TEMP/out/report.json" --sbom-dir "$RUNNER_TEMP/out/sbom" "${base[@]}"
 
       - name: Upload scan results
         if: always()

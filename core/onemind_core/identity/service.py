@@ -222,6 +222,13 @@ class IdentityService:
             UserRow.role == "owner", UserRow.disabled.is_(False)).limit(1)
         return (session.scalar(owner_key) if session is not None else self.repo.one(owner_key)) is not None
 
+    def trial_reset_waived(self) -> bool:
+        """Founder decision (L5, 2026-12-02): on a trial box (the firstboot flag file exists) that has no passkey yet,
+        a factory reset skips the passkey / sign-in step-up. The typed phrase still applies (the system router).
+        The waiver ends for good once the household has set up a passkey, even if it is later removed."""
+        path = self.gw.settings.trial_file
+        return path is not None and path.is_file() and not self._owner_verification_active()
+
     def _owner_verification_active(self, session: Session | None = None) -> bool:
         """Owner verification stays on once the household has completed passkey setup."""
         active = self.passkeys_active() if session is None else self.passkeys_active(session)
@@ -1574,6 +1581,9 @@ class IdentityService:
                                     {"revoked_at": now})
         tokens = self.repo.update(TokenRow, [or_(TokenRow.owner_user_id == u.id, TokenRow.principal_id == u.id),
                                              TokenRow.revoked_at.is_(None)], {"revoked_at": now})
+        for agent in sorted({t.principal_id for t in self.repo.all(select(TokenRow).where(TokenRow.id.in_(tokens)))
+                             if t.kind == "agent"}):
+            self.gw.actions.retire_agent(agent, "owner_disabled")  # best effort: the tokens are revoked either way
         self.emit("user", "disabled", {"user_id": u.id, "sessions_revoked": len(sessions),
                                        "tokens_revoked": len(tokens)}, p, severity="warning")
         return self.user_json(self.user(u.id))
@@ -1715,6 +1725,8 @@ class IdentityService:
     def revoke_token(self, ctx: AuthContext | None, p: Principal, token_id: str) -> None:
         t = self._token_for_write(ctx, p, token_id, "revoke tokens")
         self.repo.update(TokenRow, [TokenRow.id == t.id], {"revoked_at": self.now(), "prev_hash": None})
+        if t.kind == "agent":  # "this credential may be in the wrong hands": what its identity was granted ends
+            self.gw.actions.retire_agent(t.principal_id, "token_revoked")
         self.emit("auth", "token.revoked", {"token_id": t.id, "principal_id": t.principal_id}, p)
 
     # ---- per-app sharing ---------------------------------------------------------------------------
@@ -1894,6 +1906,10 @@ class IdentityService:
                 raise self.deny(p, "approve another owner's security setting", reason="owner_only")
             if assertion is None:
                 raise self._step_up_failed(p, action_id, "approve this security setting with your passkey")
+        if raw_action is not None and raw_action.type == "system.factory_reset" and self.trial_reset_waived():
+            self.emit("auth", "step_up.waived", {"action_id": action_id, "reason": "trial_box_without_passkey"}, p,
+                      severity="warning")
+            return  # trial box, no passkey yet: the typed phrase and the owner's approval are the check
         if assertion is None and password_totp is None and body.get("device_signature") is None \
                 and not self.account_setup_exists():
             return  # installation owner before the box has a household account

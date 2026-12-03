@@ -199,14 +199,14 @@ function ShellContent({ children }: { children: ReactNode }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [hub.apps.data, hub.nodes.data, hub.actionList, hub.canDecide, view, role],
   );
-  const runCommand = (c: PaletteCommand) => {
+  const runCommand = (c: PaletteCommand, heard?: string) => {
     setPaletteOpen(false);
     const r = pushRecentCommand(recent, c.id);
     setRecent(r);
     recentStore.save(r);
     if (c.request) {
       const appId = String(c.request.params.app_id ?? '');
-      if (CONTRACT_TYPES.has(c.request.type) && appId) void requestApp(c.request.type as Parameters<typeof requestApp>[0], appId);
+      if (CONTRACT_TYPES.has(c.request.type) && appId) void requestApp(c.request.type as Parameters<typeof requestApp>[0], appId, {}, heard);
     } else if (c.href) go(c.href);
   };
 

@@ -8,7 +8,9 @@
 // its way is shared: every asker gets its own copy of the one answer. Only requests in flight are shared,
 // never an answer after it arrived, so nothing is ever stale; a different address, token or header set is a
 // different request; a request that carries an abort signal is left alone (one asker's cancel must not cancel
-// another's read); a change (POST, PUT, PATCH, DELETE) is never shared.
+// another's read); a change (POST, PUT, PATCH, DELETE) is never shared, and it ends the sharing of the reads
+// already on their way, when it is sent and again when it settles: a read asked for after a change is a new
+// request, never the answer to one that left before the change (the same rule as the client's shared reads, #1500).
 
 type FetchFn = (input: string, init?: RequestInit) => Promise<Response>;
 
@@ -23,7 +25,11 @@ export function withReadCoalescing<F extends FetchFn>(fetchFn: F): F {
   const inflight = new Map<string, Promise<Response>>();
   return (async (input: string, init?: RequestInit) => {
     const method = (init?.method ?? 'GET').toUpperCase();
-    if (!READ_METHODS.has(method) || init?.signal || init?.body != null) return fetchFn(input, init);
+    if (!READ_METHODS.has(method)) {
+      inflight.clear();
+      return fetchFn(input, init).finally(() => inflight.clear());
+    }
+    if (init?.signal || init?.body != null) return fetchFn(input, init);
     const key = keyOf(input, init, method);
     let pending = inflight.get(key);
     if (!pending) {

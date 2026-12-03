@@ -154,6 +154,9 @@ class FabricSettings:
     k3s: bool = False                       # ONEMIND_FABRIC_K3S=1: workers get a 1-hour k3s bootstrap token
     screen_pairing_file: Path | None = None # ONEMIND_FABRIC_SCREEN_PAIRING_FILE (appliance runtime directory)
     max_pending: int = 20                   # ONEMIND_FABRIC_MAX_PENDING join requests at once
+    # MH-5 (D-029): AGENTS sign-ins go through the gateway's auth callout (agent_callout.py), which grants
+    # exactly what the static users grant. Off by default; needs nats_accounts_file (the keys live next to it).
+    nats_auth_callout: bool = False         # ONEMIND_FABRIC_NATS_AUTH_CALLOUT=1
 
     def validate(self) -> None:
         if self.jetstream_max_bytes < 0:

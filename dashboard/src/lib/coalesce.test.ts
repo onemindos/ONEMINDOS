@@ -61,6 +61,22 @@ describe('withReadCoalescing', () => {
     expect(f).toHaveBeenCalledTimes(4);
   });
 
+  it('a change ends the sharing: a read asked for after it is a new request, not the one that left before', async () => {
+    const { f, release } = slow();
+    const get = withReadCoalescing(f);
+    const before = get('/v1/apps');
+    const change = get('/v1/apps/a1/stop', { method: 'POST' });
+    const during = get('/v1/apps');           // asked while the change is on its way: not joined to `before`
+    release();
+    await Promise.all([before, change, during]);
+    const after = get('/v1/apps');            // asked after the change settled
+    release();
+    await after;
+    expect(f.mock.calls.map(([input, init]) => `${init?.method ?? 'GET'} ${input}`)).toEqual([
+      'GET /v1/apps', 'POST /v1/apps/a1/stop', 'GET /v1/apps', 'GET /v1/apps',
+    ]);
+  });
+
   it('shares a failure with everyone who asked, then asks again next time', async () => {
     const f = vi.fn<Fetch>()
       .mockRejectedValueOnce(new TypeError('network'))

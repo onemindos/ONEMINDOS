@@ -318,6 +318,14 @@ def test_render_policy_matches_design():
     assert "tcp:22" in render_policy([], owner_ssh=True)
 
 
+def test_render_policy_switches_off_captive_portal_probes_to_tailscale_inc():
+    """S12 (mesh-vm M-5): every node gets disable-captive-portal-detection, so no client probes
+    controlplane.tailscale.com or login.tailscale.com; the policy names no Tailscale Inc host."""
+    text = render_policy([MeshPerson("owner", "owner")])
+    assert json.loads(text)["nodeAttrs"] == [{"target": ["*"], "attr": ["disable-captive-portal-detection"]}]
+    assert "tailscale.com" not in text and "tailscale.io" not in text
+
+
 def test_render_policy_is_deterministic_and_refuses_bad_people():
     a = render_policy([MeshPerson("b", "adult"), MeshPerson("a", "adult")])
     assert a == render_policy([MeshPerson("a", "adult"), MeshPerson("b", "adult")])

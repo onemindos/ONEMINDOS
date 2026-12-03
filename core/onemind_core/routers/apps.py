@@ -16,11 +16,14 @@ from ..auth import Principal
 from ..catalog import APP_ID_RE
 from ..context import Gateway
 from ..errors import ApiError, error_responses
+from ..ledger import iso
 from ..models import CatalogApp
 
 
 def app_rows(gw: Gateway) -> list[dict]:
     states = gw.repo.list_app_states()
+    store = getattr(gw, "appstore", None)
+    attention = store.recheck.attention() if store is not None else {}
     rows = []
     off = gw.disabled_apps()
     for app_id, entry in gw.catalog.load().items():
@@ -32,7 +35,8 @@ def app_rows(gw: Gateway) -> list[dict]:
         data_kept = status == "removed"
         if data_kept:
             status = "not_installed"
-        rows.append({**entry.summary(), "installed": status == "installed", "status": status, "data_kept": data_kept})
+        rows.append({**entry.summary(), "installed": status == "installed", "status": status, "data_kept": data_kept,
+                     "attention": [{**a, "since": iso(a["since"])} for a in attention.get(app_id, [])]})
     return rows
 
 

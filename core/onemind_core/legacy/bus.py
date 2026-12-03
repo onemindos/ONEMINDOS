@@ -8,6 +8,8 @@ from datetime import UTC, datetime
 from uuid import uuid4
 
 from nats.errors import Error as NatsError
+from nats.micro import ServiceConfig, add_service
+from nats.micro.service import EndpointConfig
 
 from .model import ModelError
 
@@ -17,6 +19,13 @@ STATUS = f"agents.status.{PREFIX}"
 HEARTBEAT = f"agents.hb.{PREFIX}"
 TURN_HEADER = "OneMind-Legacy-Turn"
 HEARTBEAT_INTERVAL_S = 30
+SERVICE = "agents"  # core-protocol section 3: the micro service name callers look up with $SRV.INFO.agents
+SESSION = PREFIX.rsplit(".", 1)[-1]
+PROTOCOL_VERSION = "0.3"
+# Legacy takes no caller text: the hub's one fixed trigger is bound to a ticket, and unticketed prompts get 403.
+# So the endpoint declares what it enforces. "signed" waits for the hub to sign its prompts (MH-4).
+MIN_SENDER_TRUST = "any"
+PROMPT_METADATA = {"max_payload": "1KB", "attachments_ok": "false", "min_sender_trust": MIN_SENDER_TRUST}
 
 
 def wire(kind, data):
@@ -24,8 +33,9 @@ def wire(kind, data):
 
 
 class LegacyBus:
-    def __init__(self, bus):
+    def __init__(self, bus, runs=None):
         self.bus = bus
+        self.runs = runs  # MH-13: the AGENT_RUNS ledger, or None
         self.task = None
         self.ready = None
         self.pending = {}
@@ -46,18 +56,28 @@ class LegacyBus:
             await asyncio.sleep(0.5)
         nc = self.bus.nc
         def payload():
-            return json.dumps({"agent": "legacy", "owner": "system", "instance_id": self.instance_id,
+            return json.dumps({"agent": "legacy", "owner": "system", "session": SESSION,
+                               "instance_id": self.instance_id,
                                "ts": datetime.now(UTC).isoformat(), "interval_s": HEARTBEAT_INTERVAL_S,
-                               "protocol_version": "0.3", "capabilities": ["chat"]}).encode()
+                               "protocol_version": PROTOCOL_VERSION, "capabilities": ["chat"],
+                               "endpoints": {"status": {"subject": STATUS},
+                                             "prompt": {"subject": PROMPT, "metadata": PROMPT_METADATA}}}).encode()
 
-        async def get_status(msg):
-            if msg.reply and not msg.data:
-                await nc.publish(msg.reply, payload())
+        async def get_status(request):
+            if request._msg.reply and not request.data:
+                await request.respond(payload())
 
-        subscriptions = [
-            await nc.subscribe(PROMPT, cb=self.reply),
-            await nc.subscribe(STATUS, cb=get_status),
-        ]
+        async def get_prompt(request):
+            await self.reply(request._msg)
+
+        service = await add_service(nc, ServiceConfig(
+            name=SERVICE, version="1.0.0", description="OneMind Legacy",
+            metadata={"agent": "legacy", "owner": "system", "session": SESSION,
+                      "protocol_version": PROTOCOL_VERSION}))
+        await service.add_endpoint(EndpointConfig(
+            name="prompt", subject=PROMPT, handler=get_prompt, queue_group="agents", metadata=PROMPT_METADATA))
+        await service.add_endpoint(EndpointConfig(
+            name="status", subject=STATUS, handler=get_status, queue_group="agents"))
         try:
             await nc.flush()
             self.ready = nc
@@ -67,9 +87,8 @@ class LegacyBus:
                 await asyncio.sleep(HEARTBEAT_INTERVAL_S)
         finally:
             self.ready = None
-            for sub in subscriptions:
-                with suppress(Exception):
-                    await sub.unsubscribe()
+            with suppress(Exception):
+                await service.stop()
 
     async def reply(self, msg):
         if not msg.reply:
@@ -104,6 +123,10 @@ class LegacyBus:
             if nc.is_connected:
                 await nc.publish(inbox, b"")
 
+    async def _close_run(self, ticket, chunks, size, outcome, reason):
+        await self.runs.record("legacy", ticket, "chunk", {"chunks": chunks, "characters": size})
+        await self.runs.finish("legacy", ticket, outcome, reason)
+
     async def turn(self, events):
         nc = self.ready
         # On unsigned development brokers there is no account boundary for private replies.
@@ -113,27 +136,45 @@ class LegacyBus:
                     yield event
             return
         ticket, inbox = uuid4().hex, nc.new_inbox()
+        chunks = size = 0
+        outcome, reason = "failed", ""
         sub = await nc.subscribe(inbox)
         key, task = (ticket, inbox), []
         self.pending[key] = (events, task)
         try:
-            await nc.publish(PROMPT, b'{"prompt":"Run authorized Legacy turn"}', reply=inbox,
-                             headers={TURN_HEADER: ticket})
+            body = b'{"prompt":"Run authorized Legacy turn"}'
+            # MH-4: every prompt the hub sends carries the gateway's signed Agent-Sender (§13.5).
+            sender = self.bus.sender_headers(PROMPT, body)
+            if self.runs is not None:  # ledger first: a crash after the send must leave an open run to fail
+                await self.runs.start("legacy", ticket, subject=PROMPT, payload=body, sender=sender.get("Agent-Sender"))
+            await nc.publish(PROMPT, body, reply=inbox, headers={TURN_HEADER: ticket, **sender})
             async with asyncio.timeout(115):
                 while True:
                     msg = await sub.next_msg(timeout=110)
                     if msg.headers and msg.headers.get("Nats-Service-Error-Code"):
                         raise ModelError
                     if not msg.data:
+                        outcome = "completed"
                         return
                     frame = json.loads(msg.data)
                     if frame["type"] == "response":
+                        chunks, size = chunks + 1, size + len(frame["data"]["text"])
                         yield {"type": "text", "text": frame["data"]["text"]}
                     elif isinstance(frame["data"], dict):
                         yield frame["data"]
         except (NatsError, TimeoutError, ValueError, KeyError) as error:
+            reason = error.__class__.__name__
             raise ModelError from error
+        except ModelError:
+            reason = "agent_error"
+            raise
+        except BaseException:  # the caller stopped reading, or the task was cancelled
+            reason = "interrupted"
+            raise
         finally:
+            if self.runs is not None and ticket in self.runs.live:
+                # Counts only, never the text: the ledger is not a second copy of the chat.
+                await asyncio.shield(self._close_run(ticket, chunks, size, outcome, reason))
             self.pending.pop(key, None)
             if task and not task[0].done():
                 task[0].cancel()

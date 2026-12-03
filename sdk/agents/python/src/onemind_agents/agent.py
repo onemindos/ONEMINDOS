@@ -13,15 +13,19 @@ from uuid import uuid4
 
 import nats
 import nkeys
+from synadia_ai.agent_service import AgentService, PromptStream
+from synadia_ai.agents import Attachment, Envelope, ProtocolError, QueryChunk, QueryTimeout
+from synadia_ai.agents.envelope import decode
 
 from .tools import CredentialProvider, NatsTools, Tools, wait_for_approval, wait_for_nats_approval
 
 INTERVAL_S = 30
 PROMPT_BYTES = 16_384
+PROMPT_MAX_PAYLOAD = "16KB"  # core-protocol §2.1 grammar: \d+(B|KB|MB|GB); equals PROMPT_BYTES
 REPLY_BYTES = 16_384
 MAX_REPLY_FRAMES = 500
 TOKEN = re.compile(r"[a-z0-9_-]{1,63}")
-Handler = Callable[[str], AsyncIterator[str]]
+Handler = Callable[..., AsyncIterator[str]]  # (text) or, with attachments=True, (text, attachments)
 
 
 @dataclass(frozen=True)
@@ -42,20 +46,6 @@ def _json(value) -> bytes:
     return json.dumps(value, ensure_ascii=False).encode()
 
 
-def _prompt(data: bytes) -> str:
-    if len(data) > PROMPT_BYTES:
-        raise ValueError
-    text = data.decode().strip()
-    if text.startswith("{"):
-        envelope = json.loads(text)
-        if not isinstance(envelope, dict) or envelope.get("attachments"):
-            raise ValueError
-        text = envelope.get("prompt", "")
-    if not isinstance(text, str) or not text.strip():
-        raise ValueError
-    return text
-
-
 class Agent:
     def __init__(self, nc, identity: Identity):
         self.nc = nc
@@ -67,7 +57,9 @@ class Agent:
         self._announced = False
         self._tools: Tools | NatsTools | None = None
         self._prompt = None
-        self._prompt_subscription = None
+        self._attachments = False
+        self._service: AgentService | None = None
+        self._status = None
         self._activation_lock = asyncio.Lock()
 
     @classmethod
@@ -112,9 +104,10 @@ class Agent:
 
     def _beacon(self) -> bytes:
         endpoints = {"status": {"subject": self.identity.subject("status")}}
-        if self._prompt_subscription:
+        if self._service:
             endpoints["prompt"] = {"subject": self.identity.subject("prompt"),
-                                   "metadata": {"max_payload": str(PROMPT_BYTES), "attachments_ok": "false"}}
+                                   "metadata": {"max_payload": PROMPT_MAX_PAYLOAD,
+                                                "attachments_ok": "true" if self._attachments else "false"}}
         return _json({
             "agent": self.identity.agent, "owner": self.identity.owner, "session": self.identity.session,
             "instance_id": self.instance_id, "interval_s": INTERVAL_S, "protocol_version": "0.3",
@@ -135,60 +128,88 @@ class Agent:
                 await self.nc.publish(self.identity.subject("hb"), self._beacon())
 
     async def _register_prompt(self):
-        if self._prompt is None or self._tools is None or self._prompt_subscription is not None:
-            return
-        sub = await self.nc.subscribe(self.identity.subject("prompt"), queue="agents", cb=self._prompt,
-                                      pending_msgs_limit=32, pending_bytes_limit=524_288)
-        self._prompt_subscription = sub
-        try:
-            await self.ask_to_join()
-        except BaseException:
-            self._prompt_subscription = None
-            await sub.unsubscribe()
-            raise
+        """Register the `agents` micro service (prompt + status endpoints and its heartbeat).
 
-    async def serve(self, handler: Handler, *, capabilities: Sequence[str] = ()):
-        """Advertise immediately and start handling prompts once approved."""
+        Only after approval: before it the broker lets a candidate publish a heartbeat and answer status,
+        nothing else, so those stay hand-rolled. The service replaces them once it is up.
+        """
+        if self._prompt is None or self._tools is None or self._service is not None:
+            return
+        service = AgentService(
+            agent=self.identity.agent, owner=self.identity.owner, session_name=self.identity.session, nc=self.nc,
+            description=f"OneMind agent {self.identity.agent}", heartbeat_interval_s=INTERVAL_S,
+            max_payload=PROMPT_MAX_PAYLOAD, attachments_ok=self._attachments,
+            heartbeat_extras=lambda: {"capabilities": list(self.capabilities)},
+        )
+        service.on_prompt(self._prompt)
+        if self._status is not None:  # the service answers status itself: never two replies
+            await self._status.unsubscribe()
+            self._status = None
+        try:
+            await service.start()
+        except BaseException:
+            with suppress(Exception):
+                await service.stop()
+            await self._listen_status()
+            raise
+        self._service = service
+        self.instance_id = service.instance_id
+
+    async def _listen_status(self):
+        async def status(msg):
+            if msg.reply and not msg.data:
+                await self.nc.publish(msg.reply, self._beacon())
+
+        self._status = await self.nc.subscribe(self.identity.subject("status"), cb=status)
+
+    async def serve(self, handler: Handler, *, capabilities: Sequence[str] = (), attachments: bool = False,
+                    queries: bool = False):
+        """Advertise immediately and start handling prompts once approved.
+
+        `handler(text)` yields reply text chunks. With `attachments=True` the endpoint advertises
+        `attachments_ok: true` and the handler is called as `handler(text, attachments)`.
+        With `queries=True` the handler also gets `ask=`, `await ask(prompt, timeout=300)`: it sends a `query`
+        chunk into the reply stream and returns the caller's answer text (raises QueryTimeout when none comes).
+        """
         if self._serving:
             raise RuntimeError("This agent is already serving")
         if len(capabilities) > 16 or any(not isinstance(c, str) or not c or len(c) > 64 for c in capabilities):
             raise ValueError("Use at most 16 capability names of 1–64 characters")
         self.capabilities = tuple(capabilities)
+        self._attachments = attachments
         self._serving = True
 
-        async def status(msg):
-            if msg.reply and not msg.data:
-                await self.nc.publish(msg.reply, self._beacon())
+        async def prompt(envelope: Envelope, stream: PromptStream):
+            if not envelope.prompt.strip():
+                raise ProtocolError("Invalid prompt")
+            files: list[Attachment] = list(envelope.attachments or [])
+            async with asyncio.timeout(120):
+                frames = 0
+                async def ask(question: str, timeout: float = 300) -> str:
+                    # Not stream.ask(): it replies on a fixed `_inbox.agents.` prefix, which the hub refuses an
+                    # agent. This one listens on the agent's own `_INBOX_<name>.` prefix.
+                    subject = self.nc.new_inbox()
+                    sub = await self.nc.subscribe(subject)
+                    try:
+                        await stream.send(QueryChunk(id=uuid4().hex, reply_subject=subject, prompt=question))
+                        try:
+                            return decode((await sub.next_msg(timeout=timeout)).data).prompt
+                        except nats.errors.TimeoutError:
+                            raise QueryTimeout(f"no answer within {timeout}s") from None
+                    finally:
+                        with suppress(Exception):
+                            await sub.unsubscribe()
 
-        async def prompt(msg):
-            if not msg.reply:
-                return
-            try:
-                if self._tools is None:
-                    await self._error(msg.reply, "403", "Agent is waiting for approval")
-                    return
-                try:
-                    text = _prompt(msg.data)
-                except ValueError:
-                    await self._error(msg.reply, "400", "Invalid prompt")
-                    return
-                await self.nc.publish(msg.reply, _json({"type": "status", "data": "ack"}))
-                async with asyncio.timeout(120):
-                    frames = 0
-                    async for chunk in handler(text):
-                        if not isinstance(chunk, str) or len(chunk.encode()) > REPLY_BYTES or frames >= MAX_REPLY_FRAMES:
-                            raise ValueError("Invalid response chunk")
-                        frames += 1
-                        await self.nc.publish(msg.reply, _json({"type": "response", "data": {"text": chunk}}))
-            except Exception:
-                if self.nc.is_connected:
-                    await self._error(msg.reply, "500", "Agent could not finish this prompt")
-            finally:
-                if self.nc.is_connected:
-                    await self.nc.publish(msg.reply, b"")
+                extra = {"ask": ask} if queries else {}
+                chunks = handler(envelope.prompt, files, **extra) if attachments else handler(envelope.prompt, **extra)
+                async for chunk in chunks:
+                    if not isinstance(chunk, str) or len(chunk.encode()) > REPLY_BYTES or frames >= MAX_REPLY_FRAMES:
+                        raise ValueError("Invalid response chunk")
+                    frames += 1
+                    await stream.send(chunk)
 
         try:
-            await self.nc.subscribe(self.identity.subject("status"), cb=status)
+            await self._listen_status()
             await self.ask_to_join()
             self._heartbeat = asyncio.create_task(self._announce_periodically())
             async with self._activation_lock:
@@ -198,10 +219,11 @@ class Agent:
             await self.close()
             raise
 
-    async def _error(self, reply: str, code: str, message: str):
-        await self.nc.publish(reply, b"", headers={"Nats-Service-Error-Code": code, "Nats-Service-Error": message})
-
     async def close(self):
+        if self._service:
+            with suppress(Exception):
+                await self._service.stop()
+            self._service = None
         if self._heartbeat:
             self._heartbeat.cancel()
             with suppress(asyncio.CancelledError):

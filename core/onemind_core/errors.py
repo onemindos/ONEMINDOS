@@ -57,6 +57,7 @@ _DESCRIPTIONS = {
     409: "stale_precondition, expired, conflict or policy_refused",
     412: "A precondition failed: If-Match does not match (stale_precondition)",
     413: "Request body over its limit (payload_too_large)",
+    415: "There is no thumbnail for this kind of file (conflict, reason no_thumbnail)",
     428: "A precondition header is required (conflict)",
     422: "Request failed validation (conflict, with the bad fields in message)",
     503: "unavailable: a feature is switched off or the service behind it cannot be used right now (see `reason` and Retry-After)",

@@ -6,6 +6,7 @@ import { useHubData } from '../data';
 import { loadLink, type DeviceLink } from '../lib/device';
 import { renameThisPhone, useThisPhone } from '../lib/install';
 import { LockSection } from '../lock/LockSection';
+import { MeshSection } from '../mesh/MeshSection';
 import { setupNotifications, showAlert } from '../notify';
 import { allowNotifications } from '../device/notifications';
 import { useSignedIn } from '../session';
@@ -62,6 +63,7 @@ export function SettingsScreen() {
       <DeviceSection link={link} onLink={onLink} name={name} onName={onName}
         onPermissions={() => nav.navigate('Permissions' as never)} />
       <PushSection deviceApproved={link?.state === 'active'} phone={phone} />
+      <MeshSection name={name} />
       <H2>Notifications on this phone</H2>
       <Card>
         <Row label="Allowed" value={notif === undefined ? 'checking…' : notif ? 'yes' : 'no'} />

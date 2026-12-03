@@ -13,6 +13,7 @@ from ..auth import Principal
 from ..context import Gateway
 from ..errors import error_responses
 from ..risk import RiskGate, RiskSettings
+from ..vexkev import load_kev
 from .apps import app_visible
 
 ORDER = 125
@@ -39,7 +40,7 @@ class RiskCard(BaseModel):
 
 
 def register(app: FastAPI, gw: Gateway) -> None:
-    gate = RiskGate(gw.settings.section(RiskSettings).allow_red, gw.audit)
+    gate = RiskGate(gw.settings.section(RiskSettings).allow_red, gw.audit, lambda: load_kev(gw.catalog.release_dir()))
     gw.actions.risk_gate = gate
     principal = gw.principal
 

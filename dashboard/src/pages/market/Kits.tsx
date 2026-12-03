@@ -22,7 +22,7 @@ function Members({ kit, picked, toggle }: { kit: Kit; picked: Set<string>; toggl
     <tbody>{kit.apps.map((m: KitMember) => <tr key={m.id}>
       <td>{m.installable && m.status === 'not_installed'
         ? <input type="checkbox" aria-label={`Install ${m.id}`} checked={picked.has(m.id)} onChange={() => toggle(m.id)} /> : null}</td>
-      <td>{m.in_catalog ? <a href={href.app(m.id)}>{m.id}</a> : m.id}{m.optional ? ' (optional)' : ''}</td>
+      <td>{m.in_catalog ? <a href={href.app(m.id)}>{m.id}{m.optional ? ' (optional)' : ''}</a> : `${m.id}${m.optional ? ' (optional)' : ''}`}</td>
       <td>{m.why}</td>
       <td>{m.in_catalog ? m.status.replace(/_/g, ' ') : 'not in this catalogue'}</td>
       <td>{m.tier ?? '-'}</td>

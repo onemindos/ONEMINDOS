@@ -44,7 +44,8 @@ class ApprovalPolicy(BaseModel):
     created_by: dict[str, Any]
     created_at: str
     state: Literal["active", "paused", "expired"] = Field(
-        description="paused: a legacy wildcard rule migration paused until the owner confirms it")
+        description="paused: waits until the owner confirms it again: a legacy wildcard rule migration paused, "
+                    "a rule whose maintenance window was edited, or one naming an agent identity that ended")
     uses_24h: int = Field(description="requests it approved in the last 24 hours")
 
 
@@ -57,6 +58,7 @@ def register(app: FastAPI, gw: Gateway) -> None:
     policies = svc.policies
     principal = gw.principal
     gw.actions.standing_approvals.append(lambda a: policies.decide(a, svc.paused()))
+    gw.actions.agent_retired.append(policies.pause_for_agent)
     policies.can_file = gw.actions.can_file
     gw.events.subscribe(">", svc.on_event)
     gw.on_startup(svc.start)
@@ -127,8 +129,11 @@ def register(app: FastAPI, gw: Gateway) -> None:
         return svc.set_paused(p, True, (body or PauseBody()).reason)
 
     @app.post("/v1/automation/resume", operation_id="automation.resume", tags=tags, responses=error_responses(401, 403, 422))
-    def resume(body: PauseBody | None = None, p: Principal = Depends(principal)):
-        return svc.set_paused(p, False, (body or PauseBody()).reason)
+    def resume(request: Request, body: PauseBody | None = None, p: Principal = Depends(principal)):
+        body = body or PauseBody()
+        if p.is_owner and svc.paused():  # Pause stays immediate; letting every rule run again needs L2
+            step_up(request, p, "resume automation", op="automation.resume", body=body.model_dump(mode="json"))
+        return svc.set_paused(p, False, body.reason)
 
     # ---- standing approvals --------------------------------------------------------------------
     @app.get("/v1/approval-policies", operation_id="approvals.policies.list", tags=tags,
@@ -182,9 +187,14 @@ def register(app: FastAPI, gw: Gateway) -> None:
             svc.tz(body.tz)
         except ValueError as exc:
             raise ApiError(422, "conflict", str(exc)) from None
+        old = svc.repo.get_window(window_id)
+        changed = old is None or (old["tz"], old["ranges"]) != (body.tz, body.ranges)
+        # §12.17: editing a window a standing approval uses bumps that approval's revision. A rule is bound to
+        # the window it was reviewed with (#1322 review): new hours pause it until the owner confirms it (L2),
+        # before the new hours take effect, so the rule never runs in hours nobody approved it for.
+        bumped = svc.repo.bump_policies_for_window(window_id, pause=changed)
         svc.repo.put_window(window_id, body.name, body.tz, body.ranges, gw.clock())
-        # §12.17: editing a window a standing approval uses bumps that approval's revision.
-        bumped = svc.repo.bump_policies_for_window(window_id)
         gw.audit.append("automation.window.updated", p.as_dict(), None,
-                        {"window_id": window_id, "tz": body.tz, "ranges": body.ranges, "policies_bumped": bumped, "approval": via})
+                        {"window_id": window_id, "tz": body.tz, "ranges": body.ranges, "policies_bumped": bumped,
+                         "policies_paused": bumped if changed else [], "approval": via})
         return window_json(svc.repo.get_window(window_id))  # type: ignore[arg-type]

@@ -30,6 +30,12 @@ OneMind is still early. Today you install it yourself from the source code (a **
 | [Phone app](phone-app/) | The Android and iPhone app: what it does and how to try it | <span class="om-tag om-tag--warn">build it yourself</span> |
 | [Desktop app](desktop-app/) | The Mac and Windows app | <span class="om-tag om-tag--unknown">coming soon</span> |
 
+## Build for OneMind
+
+| Guide | What it covers | Status |
+|---|---|---|
+| [Build an integration](build-an-integration/) | Connect a robot, drone, camera or sensor through the one door, and prove it with the conformance suite | <span class="om-tag om-tag--warn">in review</span> |
+
 ## When something goes wrong
 
 - [Troubleshooting](troubleshooting/): the error messages you can meet, what they mean, and what to do.

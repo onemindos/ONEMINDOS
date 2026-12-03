@@ -57,6 +57,7 @@ from .errors import ApiError, SemanticValueError
 from .executors import AgentSecret, ExecResult, Executor
 from . import lifecycle as lc
 from . import streams
+from .natsconf import NODE_ID_RE
 from .scan import scan_problem
 from .approvalcard import APPROVAL_LIMIT_VALUE, HOLD_MIN_MS, approval_card, hold_required  # noqa: F401 (re-exported)
 from .ledger import Action, ActionRepository, iso, new_action_id, utc
@@ -148,6 +149,9 @@ def feature_plan(action_type: str, params: dict, details: dict | None = None) ->
     return _fingerprinted({**(details or {}), "type": action_type, "params": params})
 
 
+NODE_ID_PATTERN = NODE_ID_RE.pattern
+
+
 class ActionParams(BaseModel):
     model_config = ConfigDict(extra="forbid")
     app_id: str = Field(min_length=1, max_length=59, pattern=APP_ID_RE.pattern)
@@ -157,9 +161,17 @@ class ActionParams(BaseModel):
     settings: dict[str, str | int | float | bool] | None = Field(default=None, max_length=50)
     # app.delete_data: the app id typed again by the owner. Deleting data is never one click.
     confirm: str | None = Field(default=None, max_length=59)
+    # app.install / app.update, Market 3.0 task 9 ("Run on…"): the machine the owner picked, and the owner's
+    # yes to app data on that machine's SD card or eMMC (refused by default). Both are hashed with the plan.
+    target_node: str | None = Field(default=None, pattern=NODE_ID_PATTERN)
+    allow_sd_storage: bool | None = None
 
 
 def check_params_fit(action_type: str, p: ActionParams) -> None:
+    if action_type not in ("app.install", "app.update") and (p.target_node is not None or p.allow_sd_storage is not None):
+        raise ValueError(f"params.target_node and params.allow_sd_storage are only for app.install and app.update, not {action_type}")
+    if p.allow_sd_storage is not None and p.target_node is None:
+        raise ValueError("params.allow_sd_storage needs params.target_node (the machine whose SD card is meant)")
     if action_type == "app.configure":
         if not p.settings:
             raise ValueError("app.configure needs params.settings")
@@ -216,6 +228,9 @@ class ActionRequest(BaseModel):
     # Contract §12.4: the fingerprint of the plan the requester looked at. If the plan the gateway
     # renders now differs, the request is refused (409 stale_precondition, reason plan_changed).
     plan_sha256: str | None = Field(default=None, max_length=80)
+    # Where the request was typed or spoken. Only a record of the source (audit): it never changes
+    # who may approve. A spoken or gestured request waits for a person like any other.
+    input: Literal["voice", "gesture"] | None = None
 
     @field_validator("params", mode="before")
     @classmethod
@@ -256,18 +271,29 @@ class PlanRequest(BaseModel):
 # stricter: it is one variant per kind of params, tied to `type`, so a client generated from
 # /openapi.json cannot build a request the server refuses (settings only on app.configure,
 # confirm only on app.delete_data). The routers accept these and hand the service the plain model.
-class PlainActionParams(BaseModel):
+class _AppIdParams(BaseModel):
     model_config = ConfigDict(extra="forbid")
     app_id: str = Field(min_length=1, max_length=59, pattern=APP_ID_RE.pattern)
 
 
-class ConfigureActionParams(PlainActionParams):
+class PlainActionParams(_AppIdParams):
+    pass  # app.remove / start / stop / restart: the app id only
+
+
+class PlacedActionParams(_AppIdParams):
+    # app.install / app.update, Market 3.0 task 9 ("Run on..."): the machine the owner picked, and the owner's yes
+    # to app data on that machine's SD card or eMMC. Only these two types offer them, as the server takes them.
+    target_node: str | None = Field(default=None, pattern=NODE_ID_PATTERN)
+    allow_sd_storage: bool | None = None  # with target_node only
+
+
+class ConfigureActionParams(_AppIdParams):
     # plain settings, never secrets (those go through the sealed path). Typed settings (D21, §12.22):
     # a value is a string, integer, number or boolean; the app's spec.settings says which.
     settings: dict[str, str | int | float | bool] = Field(min_length=1, max_length=50)
 
 
-class DeleteDataActionParams(PlainActionParams):
+class DeleteDataActionParams(_AppIdParams):
     # the app id typed again by the owner (check_params_fit enforces the equality)
     confirm: str = Field(min_length=1, max_length=59)
 
@@ -277,7 +303,8 @@ def _fits(model) -> None:
     check_params_fit(model.type, ActionParams.model_validate(model.params.model_dump()))
 
 
-_PLAIN_TYPES = Literal["app.install", "app.remove", "app.start", "app.stop", "app.restart", "app.update"]
+_PLAIN_TYPES = Literal["app.remove", "app.start", "app.stop", "app.restart"]
+_PLACED_TYPES = Literal["app.install", "app.update"]
 
 
 class _ActionRequestFields(BaseModel):
@@ -285,6 +312,7 @@ class _ActionRequestFields(BaseModel):
     idempotency_key: str = Field(min_length=1, max_length=200)
     expires_at: AwareDatetime
     plan_sha256: str | None = Field(default=None, max_length=80)
+    input: Literal["voice", "gesture"] | None = None
 
     @field_validator("expires_at")
     @classmethod
@@ -295,6 +323,16 @@ class _ActionRequestFields(BaseModel):
 class PlainActionRequest(_ActionRequestFields):
     type: _PLAIN_TYPES
     params: PlainActionParams
+
+    @model_validator(mode="after")
+    def _params_fit_type(self):
+        _fits(self)
+        return self
+
+
+class PlacedActionRequest(_ActionRequestFields):
+    type: _PLACED_TYPES
+    params: PlacedActionParams
 
     @model_validator(mode="after")
     def _params_fit_type(self):
@@ -315,7 +353,7 @@ class DesktopInstallActionRequest(_ActionRequestFields):
     def canonical(self) -> ActionRequest:
         return ActionRequest(type=DESKTOP_APP_INSTALL, params={"app_id": self.params.app_id},
                              idempotency_key=self.idempotency_key, expires_at=self.expires_at,
-                             plan_sha256=self.plan_sha256)
+                             plan_sha256=self.plan_sha256, input=self.input)
 
 
 class ConfigureActionRequest(_ActionRequestFields):
@@ -346,7 +384,8 @@ class FeatureActionRequest(_ActionRequestFields):
     params: dict[str, Any]
 
 
-_LIFECYCLE_TAGS = {**{t: "plain" for t in _PLAIN_TYPES.__args__}, "app.configure": "configure",
+_LIFECYCLE_TAGS = {**{t: "plain" for t in _PLAIN_TYPES.__args__}, **{t: "placed" for t in _PLACED_TYPES.__args__},
+                   "app.configure": "configure",
                    "app.delete_data": "delete_data"}
 
 
@@ -362,7 +401,8 @@ def _action_variant(body: Any) -> str:
 
 
 ActionRequestBody = Annotated[
-    Annotated[PlainActionRequest, Tag("plain")] | Annotated[ConfigureActionRequest, Tag("configure")]
+    Annotated[PlainActionRequest, Tag("plain")] | Annotated[PlacedActionRequest, Tag("placed")]
+    | Annotated[ConfigureActionRequest, Tag("configure")]
     | Annotated[DeleteDataActionRequest, Tag("delete_data")] | Annotated[FeatureActionRequest, Tag("feature")]
     | Annotated[DesktopInstallActionRequest, Tag("desktop_install")],
     Discriminator(_action_variant),
@@ -373,6 +413,17 @@ class PlainPlanRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     type: _PLAIN_TYPES
     params: PlainActionParams
+
+    @model_validator(mode="after")
+    def _params_fit_type(self):
+        _fits(self)
+        return self
+
+
+class PlacedPlanRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    type: _PLACED_TYPES
+    params: PlacedActionParams
 
     @model_validator(mode="after")
     def _params_fit_type(self):
@@ -402,7 +453,8 @@ class DeleteDataPlanRequest(BaseModel):
         return self
 
 
-PlanRequestBody = Annotated[PlainPlanRequest | ConfigurePlanRequest | DeleteDataPlanRequest, Field(discriminator="type")]
+PlanRequestBody = Annotated[PlainPlanRequest | PlacedPlanRequest | ConfigurePlanRequest | DeleteDataPlanRequest,
+                            Field(discriminator="type")]
 
 
 def _never_by_policy(a: Action) -> bool:
@@ -542,6 +594,13 @@ class ActionService:
         # fn(principal_id): an agent identity ended (app removed, failed install); what the owner
         # declared about it (agents_inputs) must not carry over to a new agent with the same id.
         self.agent_forgotten: Callable[[str], None] | None = None
+        # fn(principal_id, reason): an agent identity ended (cancelled, its app removed or installed
+        # again, its token revoked, its NATS key replaced). Whatever was granted to that identity (a
+        # raised budget, standing approvals naming it, its NATS user) ends with it (retire_agent).
+        self.agent_retired: list[Callable[[str, str], None]] = []
+        # MH-12: register / drop the bus key of a harness app (routers/agents.py wires AgentNatsKeys in).
+        self.agent_key_join: Callable[[str, str, object, dict], None] | None = None
+        self.agent_key_leave: Callable[[str], None] | None = None
         self.handlers: dict[str, ActionHandler] = {}
         # How a background feature action's run() is started after approval; tests make it synchronous.
         self.spawn: Callable[[Callable[[], None]], None] = _worker
@@ -567,7 +626,11 @@ class ActionService:
         self.dependency_paths: Callable[[AppEntry], tuple[list[dict], list[str]]] | None = None
         # CORE-FABRIC-4 (#171): app -> placement.schedule (the machine to pin to, the GPU request) or None.
         # Set by the app store; hashed into the plan so an approval covers exactly that machine.
-        self.placement: Callable[[AppEntry], dict | None] | None = None
+        # Market 3.0 task 9: params.target_node, when set, is the owner's machine instead of the best one.
+        self.placement: Callable[[AppEntry, dict], dict | None] | None = None
+        # Market 3.0 task 9: (action, app, schedule) just before the executor runs app.install or app.update;
+        # the app store sends the owner's machine a signed image.fetch job. A failure is logged, never fatal.
+        self.prefetch: Callable[[Action, AppEntry, dict | None], None] | None = None
         # #723: the owner's motion lockout (physical.py). True refuses every physical request and
         # approval; a failing read counts as locked.
         self.motion_lockout: Callable[[], bool] = lambda: False
@@ -844,9 +907,12 @@ class ActionService:
         shape has no field for it.
         """
         data = {"type": req.type, "params": _params_of(req), "idempotency_key": req.idempotency_key}
-        return self._audited(
+        body, created = self._audited(
             principal, "request action", None, data, lambda: self._create(principal, req, reason)
         )
+        if req.input and created:  # the source of a spoken or gestured request, for the audit trail only
+            self.audit.append("action.input", principal.as_dict(), body["id"], {"input": req.input})
+        return body, created
 
     def deny(self, principal: Principal, action_id: str) -> dict:
         out = self._audited(principal, "deny action", action_id, {}, lambda: self._cancel(principal, action_id))
@@ -935,7 +1001,7 @@ class ActionService:
         network = None
         if self.dependency_paths is not None:
             network = self.dependency_paths(app)
-        sched = self.placement(app) if self.placement is not None and action_type in ("app.install", "app.update") else None
+        sched = self.placement(app, params) if self.placement is not None and action_type in ("app.install", "app.update") else None
         rendered = lc.render_plan(action_type, params, app, self.repo.get_runtime(app.id), status, network,
                                   streams.plan_entries(app.id, app.manifest), sched=sched)
         _, allowed, allow_absent = APP_CLAIMS[action_type]
@@ -1272,6 +1338,15 @@ class ActionService:
                     409, "stale_precondition", f"app {app_id!r} is tier blocked; a human has to review it first"
                 )
             problem = scan_problem(app_id, app.scan, now)
+            kev = self.risk_gate.kev_problem(app, now) if self.risk_gate is not None else None
+            if kev and extra.override is not None:
+                # Market 3.0 task 7: a KEV CVE is never lifted by the F-7 override, whether the scan passed or
+                # failed (second review N-18: the check used to run only after a passing scan).
+                raise ApiError(409, "stale_precondition", kev)
+            if problem is None:
+                # A scan that passed does not lift a KEV CVE. It is Red: L2 by the owner when the box allows Red,
+                # refused otherwise.
+                problem = kev
             if (problem and extra.override is None and self.risk_gate is not None
                     and self.risk_gate.accepts_red(principal, a, app, now, extra, standing)):
                 problem = None  # Red (market 3.0 task 4): a fixable CRITICAL, accepted by the owner with L2
@@ -1391,7 +1466,7 @@ class ActionService:
             if fresh is None or fresh["plan_sha256"] != a.plan_sha256:
                 return self._refuse_dispatch(a, ids, prior)
 
-        agent = self._agent_grant(a, app)
+        agent = self._agent_grant(a, app, approver)
         hook_steps: list[dict] = []
         try:
             if a.type == "app.remove":
@@ -1409,6 +1484,11 @@ class ActionService:
             secrets = self.app_secrets.commit(a, app, prepared, approver) if prepared is not None else []
             ctx = self._exec_context(a, app, ids)
             ctx = dataclasses.replace(ctx, secrets=tuple(secrets))
+            if self.prefetch is not None and a.type in ("app.install", "app.update"):
+                try:
+                    self.prefetch(a, app, ctx.placement)
+                except Exception:  # a warm-up only: the kubelet pulls the same digests itself
+                    log.exception("image prefetch job not sent")
             token = lc.set_progress_callback(self.progress_reporter(a))
             try:
                 if self.workload_credential is not None:
@@ -1512,7 +1592,7 @@ class ActionService:
             if a.type != "app.remove":
                 paths = tuple((p["provider"], p["port"]) for p in (a.plan or {}).get("network_paths") or ())
             sync = a.type != "app.install" or bool(paths)  # a fresh install has nothing to close
-        sched = self.placement(app) if self.placement is not None and a.type in ("app.install", "app.update") else None
+        sched = self.placement(app, a.params) if self.placement is not None and a.type in ("app.install", "app.update") else None
         return lc.ExecContext(params=dict(a.params), settings=settings, credentials=grant, restart=restart,
                               dependency_paths=paths, dependency_sync=sync, placement=sched)
 
@@ -1535,7 +1615,7 @@ class ActionService:
         return report
 
     # ---- §11.2 agent principals ------------------------------------------------------------
-    def _agent_grant(self, a: Action, app: AppEntry) -> AgentSecret | None:
+    def _agent_grant(self, a: Action, app: AppEntry, approver: Principal | None = None) -> AgentSecret | None:
         """Issue (install) or revoke (remove) the app's agent principal, before the executor runs.
 
         On removal the principal is revoked first and whatever the executor then manages to do,
@@ -1556,14 +1636,39 @@ class ActionService:
             # Secret would go stale. An update still needs the gateway address for its egress rule.
             return AgentSecret(spec.secret, spec.principal_id, gateway_url=self.gateway_url) if a.type == "app.update" else None
         token = new_agent_token()
+        # Every install is a new identity: grants made to an earlier holder of the id never carry over.
+        self.retire_agent(spec.principal_id, "app.install")
         self.repo.issue_agent_token(spec.principal_id, app.id, token_hash(token), self.clock())
         self.audit.append(
             "agent.principal.issued", None, a.id,
             {"principal": {"id": spec.principal_id, "kind": "agent", "role": "agent"},
              "app_id": app.id, "secret": spec.secret, "namespace": f"app-{app.id}"},
         )
+        try:
+            seed = self._join_harness(a, app, spec, approver)
+        except Exception:
+            self._revoke_agent(a, "harness join failed")  # no live token without its bus key
+            raise
         return AgentSecret(spec.secret, spec.principal_id, gateway_url=self.gateway_url, token=token,
-                           ca_pem=self.gateway_ca())
+                           ca_pem=self.gateway_ca(), nkey_seed=seed)
+
+    def _join_harness(self, a: Action, app: AppEntry, spec, approver: Principal | None) -> str | None:
+        """MH-12: approving the install of a harness app is the join approval. The gateway mints the app's bus
+        key, registers its public half bound to the harness subjects, and returns the seed for the app Secret
+        only. A failure here fails the action; the already issued token is revoked by the caller's handler."""
+        if spec.harness is None:
+            return None
+        if self.agent_key_join is None or approver is None:
+            raise RuntimeError("this box cannot join a harness app to the agent bus")
+        from .natsconf import AgentBinding, new_user_key
+
+        seed, public = new_user_key()
+        binding = AgentBinding(spec.harness, app.id, "*" if spec.sessions == "multi" else "main")
+        self.agent_key_join(spec.principal_id, public, binding, approver.as_dict())
+        self.audit.append("agent.harness.joined", None, a.id, {
+            "app_id": app.id, "harness": spec.harness, "sessions": spec.sessions, "scopes": list(spec.scopes),
+            "permission_mode": spec.permission_mode, "nkey": public})
+        return seed
 
     def _revoke_agent(self, a: Action, reason: str) -> None:
         principal_id = f"agent:{a.params['app_id']}"
@@ -1572,10 +1677,31 @@ class ActionService:
                 self.agent_forgotten(principal_id)
             except Exception:  # best effort: the token is revoked either way
                 log.exception("forgetting the declared inputs of %s failed", principal_id)
+        if self.agent_key_leave is not None:
+            try:
+                self.agent_key_leave(principal_id)
+            except Exception:  # the token is revoked either way; the key stays listed for the owner to remove
+                log.exception("removing the bus key of %s failed", principal_id)
         if self.repo.revoke_agent_token(principal_id, self.clock()):
             self.audit.append(
                 "agent.principal.revoked", None, a.id, {"principal_id": principal_id, "reason": reason}
             )
+        self.retire_agent(principal_id, reason)
+
+    def retire_agent(self, principal_id: str, reason: str, *, strict: bool = False) -> None:
+        """End an agent identity: every agent_retired listener runs, even if one fails. Best effort
+        (logged) by default; strict re-raises the first failure once all ran (an owner route reports it)."""
+        failure: Exception | None = None
+        for fn in list(self.agent_retired):
+            try:
+                fn(principal_id, reason)
+            except Exception as exc:
+                if strict:
+                    failure = failure or exc
+                else:
+                    log.exception("retiring agent %s (%s) failed in a listener", principal_id, reason)
+        if failure is not None:
+            raise failure
 
     def _mark_outcome_unknown(self, a: Action, message: str) -> None:
         result = {"outcome": "outcome_unknown", "message": message}

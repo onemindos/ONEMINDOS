@@ -45,6 +45,7 @@ OneMind is an appliance OS: a read-only root, A/B updates through RAUC, health-g
 
     A "no" needs a written reason or an issue.
 11. **Every app is API, CLI and MCP native** (D-035): a REST route in the OpenAPI, an `onemind <app>` CLI group, and MCP tools (reads, plus request-only tools that a person approves), all in the same PR.
+    - **Every app exports all of a person's data in an open, documented format, offline, and its tests import that export back with nothing lost** (D-036, a forever rule). New apps start from the Reminders template and its app contract: [docs/apps/README.md](../apps/README.md).
 12. **Before every push and in the PR:**
    - `make lint`, `python3 -I scripts/changes.py check`, `make hygiene`, gitleaks. Sign off every commit (`git commit -s`). Never rebase or force-push; merge `origin/release/next` in instead. Never export `GIT_DIR` or `GIT_WORK_TREE`.
    - The base branch is `release/next`.

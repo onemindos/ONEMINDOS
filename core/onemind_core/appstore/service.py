@@ -21,6 +21,7 @@ import logging
 import secrets
 import time
 from dataclasses import dataclass
+from datetime import timedelta
 from pathlib import Path
 from typing import Any
 
@@ -28,6 +29,8 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from ..machines.fit import fit
 from ..actions import FeatureAction
+from ..backups.jobs import load_or_create_job_key, sign_job
+from ..backups.settings import BackupsSettings
 from ..auth import Principal
 from .. import cpufit, gpufit, placement, streams
 from ..catalog import APP_ID_RE, MANIFEST, AppEntry
@@ -42,11 +45,16 @@ from .. import systemlist
 from . import appsettings, compose, deps, exposure, hostports
 from .boxscan import BoxScans
 from .bringany import BringAny
+from .channelindex import ChannelIndexCheck
+from .imagescan import ARCHES
 from .custom import CustomApps
+from .desired import DesiredStates
+from .fabricmirror import AppMirror
+from .recheck import Recheck
 from .system import SystemApps
 from .sources import (
     COMMIT_RE, FetchError, GitFetcher, ImageScanner, NoImageScanner, SourceAppEntry, SourceCatalog,
-    param_problems, scan_entry,
+    param_problems, scan_entry, static_scan,
 )
 from .store import AppStoreRepository, Source
 
@@ -55,6 +63,8 @@ log = logging.getLogger("onemind.appstore")
 APP_ID = APP_ID_RE.pattern
 SOURCE_ID = r"^src_[0-9A-Z]{26}$"
 CONFIGMAP = "onemind-settings"
+IMAGE_FETCH = "image.fetch"  # the signed node job kind (internal/imagefetch)
+IMAGE_FETCH_TTL = timedelta(minutes=30)
 _CROCKFORD = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
 
 
@@ -125,6 +135,10 @@ class AppStore:
         self.sources = SourceCatalog(self.repo, self.fetcher, gw.catalog.validate)
         self.custom = CustomApps(self)  # PLG-GIT-01: apps linked from a Git repository
         self.box = BoxScans(self, self.repo)  # Market 3.0 task 3: scan official apps on the box when stale
+        self.desired = DesiredStates(gw, self.repo)  # Market 3.0 task 12: what the owner approved, reconciled
+        self.mirror = AppMirror(gw, self.desired)    # ... and its copy in the JetStream KV bucket `apps`
+        self._job_key = None  # the gateway job key, loaded at the first image.fetch job (Market 3.0 task 9)
+        self.recheck = Recheck(self)  # Market 3.0 task 8: daily SBOM re-match, weekly ClamAV, update watch
         self.bring = BringAny(self)  # Market 2.0 task 7: Compose files and Helm charts planned like a Git repo
         self.reserved = hostports.load_reserved()
         # Built-in apps: the signed list is the only authority (systemlist.py).
@@ -266,9 +280,54 @@ class AppStore:
                           reason=f"jetstream_{state['state']}",
                           details=[{"field": "spec.streams", "problem": state["reason"]}])
 
-    def app_schedule(self, app: AppEntry) -> dict | None:
-        """The machine and GPU request an install or update writes into the pods (placement.schedule)."""
+    def app_schedule(self, app: AppEntry, params: dict | None = None) -> dict | None:
+        """The machine and GPU request an install or update writes into the pods: the owner's machine
+        (placement.target) when params name one, else the best machine (placement.schedule)."""
+        node_id = (params or {}).get("target_node")
+        if node_id:
+            sched = placement.target(app.manifest, self.gw.registry.list(), node_id,
+                                     bool((params or {}).get("allow_sd_storage")))[0]
+            arch = self._target_arch(params or {})
+            if sched is not None and arch and arch != self.box.arch():
+                # N-04: the plan says the box scans the build that machine runs, for every kind of app.
+                sched = {**sched, "scan_arch": arch}
+            return sched
         return placement.schedule(app.manifest, self.gw.registry.list())
+
+    def _check_target(self, app: AppEntry, params: dict) -> None:
+        """Market 3.0 task 9: the owner's machine must run the app itself; no other machine stands in."""
+        _, refusal = placement.target(app.manifest, self.gw.registry.list(), params["target_node"],
+                                      bool(params.get("allow_sd_storage")))
+        if refusal:
+            code, message, details = refusal
+            raise _refuse(409, "stale_precondition", message, reason=code, details=details)
+
+    def prefetch(self, a: Action, app: AppEntry, sched: dict | None) -> None:
+        """MARKET-3 §5.2 step 5: a signed `image.fetch` job (`onemind.job/v1`, the gateway's one job key) tells
+        the owner's machine to pull the app's pinned digests before its pods are applied. Sent only after the
+        owner approved, only to a worker the pods are pinned to. A warm-up, not a gate: if the bus is down the
+        kubelet pulls the same digests through the k3s mirror (registries.yaml) when the pods start."""
+        node_id = a.params.get("target_node")
+        if not (node_id and sched and sched.get("pin") and sched.get("node_id") == node_id) or not self.gw.bus.connected:
+            return
+        problems, images = static_scan(app)
+        arch = self._target_arch(a.params)
+        if problems or not images or arch is None:
+            return
+        if self._job_key is None:
+            cfg = self.gw.settings.section(BackupsSettings)  # the key every node trusts (job.pub), as rollouts.py
+            self._job_key = load_or_create_job_key(Path(cfg.job_key_file or (self.gw.settings.audit_path.parent / "custodian" / "job.key")))
+        job = sign_job(self._job_key, IMAGE_FETCH, {"node_id": node_id, "app_id": app.id, "arch": arch, "images": images},
+                       self.gw.clock(), action_id=a.id, ttl=IMAGE_FETCH_TTL)
+        self.gw.bus.publish_threadsafe(f"onemind.node.{node_id}.job.{IMAGE_FETCH}", json.dumps(job).encode())
+        self.gw.audit.append("app.image_fetch.sent", None, a.id, {"app_id": app.id, "node_id": node_id, "arch": arch,
+                                                                 "images": len(images), "job_id": job["job_id"]})
+
+    def _target_arch(self, params: dict) -> str | None:
+        """The CPU arch of the owner's machine, so the box scans the bytes that machine will run."""
+        node = next((n for n in self.gw.registry.list() if n.get("node_id") == params.get("target_node")), {})
+        arch = node.get("arch") if isinstance(node.get("arch"), str) and node.get("arch") else None
+        return ARCHES.get(arch.lower(), arch.lower()) if arch else None  # x86_64 -> amd64, aarch64 -> arm64
 
     def placement_view(self, app_id: str) -> dict:
         """CORE-FABRIC-4 (#171): the Market verdict, from `spec.requires` and every node's capabilities."""
@@ -287,7 +346,9 @@ class AppStore:
         if action_type == "app.configure":
             self._check_configure(params, phase)
             return
-        if action_type in ("app.install", "app.update"):
+        if action_type in ("app.install", "app.update") and params.get("target_node"):
+            self._check_target(app, params)
+        elif action_type in ("app.install", "app.update"):
             # NMD-09 (#134): an image the hub's CPU cannot run is refused before anything is pulled.
             fit = cpufit.refusal(app.manifest, cpufit.hub(self.gw.registry.list()))
             if fit:
@@ -335,7 +396,7 @@ class AppStore:
         if action_type in ("app.install", "app.update"):
             # Last, so an app refused for another reason is not scanned for nothing. Market 3.0 task 3: a
             # missing or stale record of an official app is refreshed by a scan on this box (boxscan.py).
-            self.box.ensure(action_type, app, phase)
+            self.box.ensure(action_type, app, phase, arch=self._target_arch(params) if params.get("target_node") else None)
 
     # ---- exposure (PD-17) --------------------------------------------------------------------------
     def tier(self, app_id: str) -> str:
@@ -379,6 +440,7 @@ class AppStore:
     def after_dispatch(self, a: Action, outcome: str) -> None:
         """A removal (or a fresh install) starts from private again; a configure records the typed values."""
         self.custom.after_dispatch(a, outcome)
+        self.desired.record(a, outcome)
         if a.type == "app.configure" and outcome == "succeeded":
             self._record_settings(a)
         if a.type in ("app.install", "app.remove") and outcome == "succeeded":
@@ -579,11 +641,14 @@ class AppStore:
         self.gw.catalog.system_ids = self.system.list.ids
         self.gw.catalog.box_scans = self.box.record_for
         self.gw.disabled_apps = self.system.disabled_ids
+        # N-03: the signed index's state and CI observation decide a channel app before anything else.
+        actions.app_checks.append(ChannelIndexCheck(lambda: self.gw.catalog.channel_dir))
         actions.app_checks.append(self.check_app)
         actions.after_dispatch.append(self.after_dispatch)
         actions.settings_transform = self.settings_transform
         actions.dependency_paths = self.dependency_paths
         actions.placement = self.app_schedule
+        actions.prefetch = self.prefetch
         self.gw.catalog.providers.append(self.sources)
         self.gw.catalog.providers.append(self.custom)
 

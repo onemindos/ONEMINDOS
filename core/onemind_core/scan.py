@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -31,6 +32,7 @@ MAX_AGE = timedelta(days=7)
 # (otherwise a mistyped year would keep an app "fresh" forever).
 MAX_FUTURE_SKEW = timedelta(minutes=5)
 MAX_BYTES = 1024 * 1024
+CVE_RE = re.compile(r"^CVE-[0-9]{4}-[0-9]{4,}$")
 RESULTS = ("pass", "fail")
 
 # Quality tiers (#174). The app gate writes scan.json "quality": {tier, evidence}, where evidence is
@@ -62,7 +64,7 @@ class ScanRecord:
     origin: str = "repo"
     # What the scan counted, summed over the images (risk.py reads it; None on a record that has no image
     # entries): critical_fixable, critical, high, high_fixable (None when the record does not say),
-    # secrets, other_fail (the CI gate failed it for a reason that is not a finding: smoke test, licence).
+    # secrets, cves (the CVE ids found, for the KEV row), other_fail (the CI gate failed it for a reason that is not a finding: smoke test, licence).
     findings: dict | None = None
 
     def summary(self) -> dict:
@@ -221,8 +223,21 @@ def _findings(doc: dict) -> dict | None:
         "high": sum(_count(t.get("high")) for t in trivy),
         "high_fixable": sum(_count(h) for h in high_fixable) if all(isinstance(h, int) for h in high_fixable) else None,
         "secrets": sum(_count(i.get("secrets")) for i in images),
+        "cves": _cves(images),
         "other_fail": doc.get("smoke") not in (None, "pass") or (isinstance(lic, dict) and lic.get("class") == "blocked"),
     }
+
+
+def _cves(images: list[dict]) -> list[str]:
+    """The CVE ids the scan found, summed over images[].cves and images[].vex_suppressed_cves (a VEX statement
+    lowers the count, never the KEV row: N-02). A record from before task 7 lists none."""
+    found: set[str] = set()
+    for i in images:
+        for key in ("cves", "vex_suppressed_cves"):
+            ids = i.get(key)
+            if isinstance(ids, list):
+                found.update(c for c in ids if isinstance(c, str) and CVE_RE.match(c))
+    return sorted(found)
 
 
 def _malware(images: object) -> int | None:

@@ -40,7 +40,7 @@ import (
 //
 //	current              symlink -> releases/<version> (swapped atomically)
 //	current.json         {"version","sha256","applied_at","built_at","states"} of the active release
-//	releases/<version>/  index.json, apps/<id>/onemind.app.yaml ... (what the gateway reads)
+//	releases/<version>/  index.json, [trusted_root.json,] apps/<id>/onemind.app.yaml ... (what the gateway reads)
 //	incoming/            verified tarballs, deleted after unpacking
 //	tuf/catalog/         go-tuf trusted metadata (rollback and freeze protection)
 const (
@@ -54,16 +54,23 @@ const (
 	catalogKeep      = 2 // newest releases kept (the active one and one to fall back to)
 	catalogIndex     = "index.json"
 	catalogAPI       = "onemind.catalogue/v1"
+	// Market 3.0 task 6: the Sigstore trust root the box checks P1 signatures with, offline.
+	catalogTrustRoot = "trusted_root.json"
 )
 
 var (
 	catalogNameRE    = regexp.MustCompile(`^catalog-([0-9]+(\.[0-9]+)*)\.tar\.gz$`)
 	catalogVersionRE = regexp.MustCompile(`^[0-9]+(\.[0-9]+)*$`)
 	catalogEntryRE   = regexp.MustCompile(`^apps/[a-z0-9][a-z0-9-]{0,58}(/[A-Za-z0-9._@+=-]+)+$`)
-	catalogDigestRE  = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
-	catalogArchRE    = regexp.MustCompile(`^[a-z0-9]{1,16}$`)
-	catalogStates    = map[string]bool{"listed": true, "deprecated": true, "incompatible": true, "withdrawn": true}
-	catalogClasses   = map[string]bool{"P1": true, "P2": true, "P3": true}
+	// Market 3.0 task 7: the release also carries the CISA KEV list (kev.json) and mirrored publisher
+	// VEX documents (vex/<name>.json); the gateway reads them, the box only unpacks them.
+	catalogExtraRE  = regexp.MustCompile(`^(kev\.json|vex/[A-Za-z0-9][A-Za-z0-9._-]{0,80}\.json)$`)
+	catalogDigestRE = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
+	catalogArchRE   = regexp.MustCompile(`^[a-z0-9]{1,16}$`)
+	catalogStates   = map[string]bool{"listed": true, "deprecated": true, "incompatible": true, "withdrawn": true}
+	catalogClasses  = map[string]bool{"P1": true, "P2": true, "P3": true}
+	catalogKinds    = map[string]bool{"cosign": true, "attestation": true}
+	catalogHTTPSRE  = regexp.MustCompile(`^https://[^\s*]{1,400}$`)
 )
 
 // CatalogIndex is the part of index.json the box checks before it activates a release. Other fields
@@ -73,6 +80,8 @@ type CatalogIndex struct {
 	Version    string                     `json:"version"`
 	BuiltAt    string                     `json:"built_at"`
 	Apps       map[string]CatalogIndexApp `json:"apps"`
+	// "trusted_root.json" when the release carries the Sigstore trust root (required with a P1 image).
+	TrustRoot string `json:"sigstore_trusted_root"`
 }
 
 // CatalogIndexApp is one app of index.json.
@@ -86,6 +95,10 @@ type CatalogIndexApp struct {
 		} `json:"observed"`
 		Provenance struct {
 			Class string `json:"class"`
+			// P1 only: how it is signed (cosign, attestation) and by whom; the box verifies it again.
+			Kind     string `json:"kind"`
+			Identity string `json:"identity"`
+			Issuer   string `json:"issuer"`
 		} `json:"provenance"`
 	} `json:"images"`
 }
@@ -236,7 +249,39 @@ func unpackCatalog(file, dir, version string) (int, *CatalogIndex, error) {
 		return 0, nil, errors.New("no index.json inside")
 	}
 	idx, err := checkCatalogIndex(b, version, apps)
+	if err == nil {
+		err = checkTrustRoot(dir, idx)
+	}
 	return len(apps), idx, err
+}
+
+// checkTrustRoot (Market 3.0 task 6): a release that lists a P1 image carries the Sigstore trust root
+// the box verifies that signature with, offline, and index.json names it. A root that is not a Sigstore
+// trusted_root.json is refused, so the box never verifies against a file of another kind.
+func checkTrustRoot(dir string, idx *CatalogIndex) error {
+	p1 := false
+	for _, app := range idx.Apps {
+		for _, img := range app.Images {
+			p1 = p1 || img.Provenance.Class == "P1"
+		}
+	}
+	b, err := os.ReadFile(filepath.Join(dir, catalogTrustRoot))
+	held := err == nil
+	switch {
+	case idx.TrustRoot != "" && idx.TrustRoot != catalogTrustRoot, (idx.TrustRoot != "") != held:
+		return fmt.Errorf("index.json sigstore_trusted_root %q does not match the release (holds %s: %v)", idx.TrustRoot, catalogTrustRoot, held)
+	case !held && p1:
+		return errors.New("a P1 image needs trusted_root.json in the release")
+	case !held:
+		return nil
+	}
+	var root struct {
+		MediaType string `json:"mediaType"`
+	}
+	if json.Unmarshal(b, &root) != nil || !strings.HasPrefix(root.MediaType, "application/vnd.dev.sigstore.trustedroot+json") {
+		return errors.New("trusted_root.json is not a Sigstore trusted root")
+	}
+	return nil
 }
 
 // checkCatalogIndex refuses an index that is not this release's, or that does not describe exactly
@@ -278,6 +323,9 @@ func checkCatalogIndex(b []byte, version string, apps map[string]bool) (*Catalog
 			if !catalogClasses[img.Provenance.Class] {
 				return nil, fmt.Errorf("%s: provenance class %q is not P1, P2 or P3", id, img.Provenance.Class)
 			}
+			if p := img.Provenance; p.Class == "P1" && (!catalogKinds[p.Kind] || !catalogHTTPSRE.MatchString(p.Identity) || !catalogHTTPSRE.MatchString(p.Issuer)) {
+				return nil, fmt.Errorf("%s: a P1 image needs kind cosign or attestation and an https identity and issuer", id)
+			}
 		}
 	}
 	return &idx, nil
@@ -308,7 +356,7 @@ func unpackCatalogFiles(file, dir string) (map[string]bool, error) {
 		}
 		name := strings.TrimSuffix(h.Name, "/")
 		if h.Typeflag == tar.TypeDir {
-			if name != "apps" && !strings.HasPrefix(name, "apps/") || path.Clean(name) != name {
+			if name != "apps" && name != "vex" && !strings.HasPrefix(name, "apps/") || path.Clean(name) != name {
 				return nil, fmt.Errorf("directory %q is outside apps/", h.Name)
 			}
 			continue
@@ -316,7 +364,7 @@ func unpackCatalogFiles(file, dir string) (map[string]bool, error) {
 		if h.Typeflag != tar.TypeReg {
 			return nil, fmt.Errorf("%q is not a regular file", h.Name)
 		}
-		if h.Name != catalogIndex && !catalogEntryRE.MatchString(h.Name) || path.Clean(h.Name) != h.Name {
+		if h.Name != catalogIndex && h.Name != catalogTrustRoot && !catalogEntryRE.MatchString(h.Name) && !catalogExtraRE.MatchString(h.Name) || path.Clean(h.Name) != h.Name {
 			return nil, fmt.Errorf("file name %q is not allowed", h.Name)
 		}
 		if seen[h.Name] {
@@ -357,7 +405,7 @@ func unpackCatalogFiles(file, dir string) (map[string]bool, error) {
 		return nil, errors.New("no app (apps/<id>/onemind.app.yaml) inside")
 	}
 	for _, id := range sortedKeys(seen) { // every app folder must carry its manifest
-		if id == catalogIndex {
+		if id == catalogIndex || id == catalogTrustRoot || catalogExtraRE.MatchString(id) {
 			continue
 		}
 		if id2 := strings.Split(id, "/")[1]; !apps[id2] {

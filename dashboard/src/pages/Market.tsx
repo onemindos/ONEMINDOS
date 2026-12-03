@@ -22,6 +22,7 @@ import { useShell } from '../shell/Shell';
 import { AppWaitingTrack } from './market/AppWaitingTrack';
 import { BringYourOwn } from './market/BringYourOwn';
 import { MarketLayout } from './market/MarketSidebar';
+import { StarterKitCard } from './market/StarterKitCard';
 
 /**
  * Editorial rails (PU-11: a repo file, not an API). Ids missing from the catalog are skipped,
@@ -164,6 +165,7 @@ export function Market() {
       <PageHeader title="Market" lede="Every app is checked for licence, vulnerabilities and malware before it is offered. Installing is a request: the owner approves it first." />
       {blockedForYou && <p className="om-note om-tone-info">{blockedForYou}</p>}
       {askParent}
+      {!mock && !pluginsOnly && <StarterKitCard token={token} blocked={blockedForYou} onRequestInstall={(id) => request('app.install', id)} />}
       <StoreMarket
         key={pluginsOnly ? 'plugins' : 'all'}
         initialFilters={pluginsOnly ? { pluginsOnly: true } : undefined}

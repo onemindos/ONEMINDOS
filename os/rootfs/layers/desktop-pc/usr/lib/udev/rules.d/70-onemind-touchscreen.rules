@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: Apache-2.0
+# The box's touchscreen, and nothing else, readable by the person at the screen (I16, lisgd edge swipes).
+# lisgd reads raw touch events from one node. `uaccess` gives the logged-in seat user an ACL on that node
+# alone; keyboards, mice and touchpads never match ID_INPUT_TOUCHSCREEN, so lisgd cannot see a keystroke.
+# /usr/lib/onemind/onemind-lisgd opens only the stable name below.
+ACTION=="remove", GOTO="onemind_touch_end"
+SUBSYSTEM!="input", GOTO="onemind_touch_end"
+KERNEL!="event[0-9]*", GOTO="onemind_touch_end"
+ENV{ID_INPUT_TOUCHSCREEN}!="1", GOTO="onemind_touch_end"
+ENV{ID_INPUT_KEYBOARD}=="1", GOTO="onemind_touch_end"
+TAG+="uaccess", SYMLINK+="input/onemind-touchscreen"
+LABEL="onemind_touch_end"

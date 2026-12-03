@@ -4,6 +4,7 @@ import { Link, Navigate } from 'react-router';
 import type { components } from '@onemind/sdk';
 import { BrandMark, Button, Card, Dialog, Icon, PageHeader, StatusPill } from '@onemind/ui';
 import type { AlertInfo } from '../../api/wiring';
+import { briefOn, saveHomePrefs } from '../../data/brief';
 import { useHub } from '../../data/hub';
 import { formatDate } from '../../i18n';
 import { viaSdk, useGateway } from '../../lib/gateway';
@@ -51,7 +52,10 @@ function LiveOverview() {
   const { openPalette } = useShell();
   const sdk = useGateway(token);
   const [needsOpen, setNeedsOpen] = useState(false);
-  const briefing = usePoll(() => viaSdk(() => sdk.legacy.briefing(Intl.DateTimeFormat().resolvedOptions().timeZone)), 60_000);
+  // The brief is on unless the person turned it off (first run or here); an unreadable Home keeps it on.
+  const home = usePoll(() => viaSdk(() => sdk.me.home.get()), 300_000);
+  const showBrief = briefOn(home.data?.home);
+  const briefing = usePoll(() => showBrief ? viaSdk(() => sdk.legacy.briefing(Intl.DateTimeFormat().resolvedOptions().timeZone)) : Promise.resolve(undefined), 60_000);
   const sites = usePoll(() => viaSdk(sdk.maps.sites), 60_000);
   const alerts = usePoll(() => viaSdk(() => sdk.call<AlertInfo[]>({ method: 'GET', path: '/v1/alerts?state=open' })), 15_000);
   const agents = usePoll(() => viaSdk(() => sdk.call<components['schemas']['AgentView'][]>({ method: 'GET', path: '/v1/agents' })), 30_000);
@@ -78,7 +82,9 @@ function LiveOverview() {
       <BrandMark size={36} />
       <div>
         <h2>Briefing</h2>
-        <p>{briefing.data?.text ?? (loading ? 'Checking alerts and approvals…' : `${attention.join(' · ')}${stale ? ' · Last report' : ''}`)}</p>
+        <p>{(showBrief && briefing.data?.text) || (loading ? 'Checking alerts and approvals…' : `${attention.join(' · ')}${stale ? ' · Last report' : ''}`)}</p>
+        {!showBrief && <p className="om-hint">The brief is off. <button type="button" className="om-btn om-btn-ghost om-btn-sm"
+          onClick={() => void viaSdk(() => saveHomePrefs(sdk.me.home, { brief: true })).then(home.reload, () => undefined)}>Turn the brief on</button></p>}
       </div>
       <div className="om-overview-actions">
         <Button onClick={() => setNeedsOpen(true)}>Needs you{needs ? ` · ${needs}` : ''}</Button>

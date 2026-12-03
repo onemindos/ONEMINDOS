@@ -141,6 +141,14 @@ Each event has a default audience (§3). Audience resolves to **people by role**
 
 **Secrets** of channels (SMTP password, bot tokens, ntfy token, webhook secret) live in the gateway secret store and are never returned by the API. Adding or changing a channel is an owner action (`notify.channel.add/update/remove`), because a channel is a way out for data.
 
+### 6.1 One event, three places, and the test that proves it
+
+An event (say `node.offline`) becomes one inbox row per person. That row is the **dashboard** item and also what the **desktop app** reads (`GET /v1/notifications?limit=30`, `desktop/src-tauri/src/inbox.rs`) to raise a native banner, so the two cannot disagree. The **phone** hears about it two ways: a content-free ping to its registered UnifiedPush endpoint, and a title-level publish to the person's `ntfy` channel on the box's own ntfy app.
+
+The phone's ntfy client cannot sign in to OneMind, so the app proxy used to answer its topic streams with 401. The ntfy manifest now lists `spec.web.ownAuth.paths` (`/*/json`, `/*/sse`, `/*/raw`, `/*/auth`, `/v1/health`, GET and HEAD only). On exactly those paths the proxy skips the OneMind sign-in and passes the client's own Authorization header on; ntfy runs deny-all, so it still refuses a request with no ntfy user or token. No OneMind identity header or credential reaches ntfy there, and every other path still needs a sign-in. WebSocket subscriptions are not covered; the Android client streams over plain HTTP.
+
+`onemind notify test` (`POST /v1/notifications/test`) writes a labelled test row into your inbox, then tests each of your channels and phones and prints one result per place. `core/tests/test_notify_e2e.py` runs the whole path against fakes.
+
 ## 7. Approvals from a notification (NOT-B3, MOB-B1, SEC-B2)
 
 1. `approval.requested` goes to owners on their push channels. The deep link is `https://<box>/approvals/<action_id>` and, for the phone app, `onemind://box/<box_id>/approvals/<action_id>`.

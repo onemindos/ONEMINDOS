@@ -1,0 +1,5 @@
+---
+pr: pending
+branch: ma/mh-11-agent-probe
+---
+Meta harness MH-11: onemindd finds agent programs that are installed but not on the hub yet. A `LookPath` sweep (repeated every minute, so a program installed later is found without a restart) plus a login-shell lookup cached for 30 minutes (for nvm and ~/.local/bin) looks for claude, codex, hermes, opencode, pi, gemini, grok, openclaw and deerflow. The node heartbeat carries the result as `agents_found` (harness name and how it was found, never a path), and `GET /v1/nodes` serves it; the gateway keeps only the known names. Legacy, under Agents, shows a "Found on machines" section with an honest empty state. Connect (or `onemind agents connect NODE HARNESS`, with `onemind agents found` to list) files an `agent.connect` approval card: owner only, passkey step-up like `agent.join`, and no agent can request it. Approving records the decision in the audit log and tells the owner the exact step for that machine (`onemind agent join --name HARNESS`, MH-7); the hub does not run anything on the machine itself, so the agent then arrives through the lobby (MH-6) and still needs the `agent.join` scopes approval.

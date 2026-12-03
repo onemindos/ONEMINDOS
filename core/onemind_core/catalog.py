@@ -63,6 +63,45 @@ class AgentSpec:
 
     principal_id: str
     secret: str
+    # MH-12: an app that runs an agent harness (Hermes gateway, Claude Code headless). None for a plain principal.
+    harness: str | None = None
+    sessions: str = "single"  # "multi": the harness serves many sessions, so its bus binding ends in *
+    scopes: tuple[str, ...] = ()  # what the install approval shows and approves; never more than an agent may hold
+    permission_mode: str = "always_ask"  # D-028: every new agent starts on Always ask; only the owner loosens it later
+
+
+AGENT_SESSIONS = ("single", "multi")
+AGENT_PERMISSION_MODES = ("always_ask",)
+AGENT_KEYS = {"principal", "secret", "harness", "sessions", "scopes", "permissionMode"}
+
+
+def _harness_errors(agent: dict) -> list[str]:
+    from .identity.scopes import allowed_for_kind, parse_scope
+    from .natsconf import AGENT_HARNESS_RE, RESERVED_HARNESSES
+
+    errs: list[str] = []
+    harness = agent.get("harness")
+    if harness is None:
+        return [f"spec.agent.{k} needs spec.agent.harness" for k in ("sessions", "scopes", "permissionMode") if k in agent]
+    if agent.get("principal") is not True:
+        errs.append("spec.agent.harness needs spec.agent.principal: true")
+    if not isinstance(harness, str) or not AGENT_HARNESS_RE.match(harness) or harness in RESERVED_HARNESSES:
+        errs.append("spec.agent.harness must be one bus token (a-z, 0-9, '_', '-') and not a name the hub reserves")
+    if agent.get("sessions", "single") not in AGENT_SESSIONS:
+        errs.append(f"spec.agent.sessions must be one of {', '.join(AGENT_SESSIONS)}")
+    if agent.get("permissionMode", "always_ask") not in AGENT_PERMISSION_MODES:
+        errs.append("spec.agent.permissionMode: a manifest can only ask for always_ask; the owner loosens it after install")
+    scopes = agent.get("scopes", [])
+    if not isinstance(scopes, list) or len(set(map(str, scopes))) != len(scopes):
+        return errs + ["spec.agent.scopes must be a list without duplicates"]
+    for scope in scopes:
+        try:
+            parse_scope(scope)
+            if not allowed_for_kind(scope, "agent"):
+                raise ValueError("an agent may not hold it")
+        except (ValueError, TypeError) as exc:
+            errs.append(f"spec.agent.scopes: {scope!r}: {exc}")
+    return errs
 
 
 def agent_spec_errors(spec: object) -> list[str]:
@@ -75,7 +114,10 @@ def agent_spec_errors(spec: object) -> list[str]:
         secret = agent.get("secret")
         if not isinstance(secret, str) or len(secret) > 253 or not SECRET_NAME_RE.match(secret):
             return ["spec.agent.secret must be a Kubernetes Secret name (DNS-1123 subdomain)"]
-    return []
+    unknown = sorted(set(agent) - AGENT_KEYS)
+    if unknown:
+        return [f"spec.agent has no field {', '.join(unknown)}"]
+    return _harness_errors(agent)
 
 
 # metadata.licenceClass (#173). L1 permissive and L2 copyleft are green: the Market shows them by default
@@ -112,7 +154,10 @@ class AppEntry:
     def agent(self) -> AgentSpec | None:
         agent = (self.manifest.get("spec") or {}).get("agent")
         if isinstance(agent, dict) and agent.get("principal") is True:
-            return AgentSpec(principal_id=f"agent:{self.id}", secret=str(agent["secret"]))
+            return AgentSpec(principal_id=f"agent:{self.id}", secret=str(agent["secret"]),
+                             harness=agent.get("harness"), sessions=agent.get("sessions", "single"),
+                             scopes=tuple(agent.get("scopes", ())),
+                             permission_mode=agent.get("permissionMode", "always_ask"))
         return None
 
     @property
@@ -365,19 +410,29 @@ class Catalog:
             self._parsed[path] = (sig, outcome)
         return outcome
 
+    def release_dir(self) -> Path | None:
+        """The active channel release folder (index.json, apps/, kev.json, vex/), or None without one."""
+        if self.channel_dir is None:
+            return None
+        try:
+            real = (self.channel_dir / "current").resolve(strict=True)
+        except OSError:
+            return None
+        if not real.is_relative_to((self.channel_dir / "releases").resolve()):
+            log.warning("catalog channel: current points outside releases/; ignored")
+            return None
+        return real
+
     def _channel_manifests(self) -> list[Path]:
         """Manifests of the active channel catalog, or [] when there is none.
 
         `current` must be a link that resolves to a folder inside channel_dir/releases: the
         gateway never follows a link out of the channel's own folder.
         """
-        if self.channel_dir is None:
+        real = self.release_dir()
+        if real is None:
             return []
         try:
-            real = (self.channel_dir / "current").resolve(strict=True)
-            if not real.is_relative_to((self.channel_dir / "releases").resolve()):
-                log.warning("catalog channel: current points outside releases/; ignored")
-                return []
             apps = (real / "apps").resolve(strict=True)
             if not apps.is_relative_to(real):
                 return []

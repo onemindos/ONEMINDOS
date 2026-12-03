@@ -10,8 +10,11 @@ as before.
 
 The level is read from what the box already holds: the app's scan record (scan.py: CI record or
 this box's own per-digest scan), its tier and its licence class. What is not recorded yet is said
-so, never guessed. Not computed yet, because the box holds no such data: signature and provenance
-classes P1/P2/P3, the CISA KEV list, digest-versus-catalogue checks, "withdrawn", and sandbox
+so, never guessed. Market 3.0 task 7 adds the CISA KEV list: a CVE on it that the scan found in the app's
+images is Red, even when the scan passed, because it is being exploited now. A VEX statement never hides a
+KEV CVE (the suppressed ids still reach the record, second review N-02). The list comes from the signed catalogue release (vexkev.py); without one, "kev" stays in
+`unchecked`. Not computed yet, because the box holds no such data: signature and provenance
+classes P1/P2/P3, digest-versus-catalogue checks, "withdrawn", and sandbox
 violations (the install gate still refuses those at approval time). A tier "verified" app counts
 as a known publisher; anything else is P3.
 
@@ -21,7 +24,7 @@ Red) are enforced in actions.py through RiskGate; this module only decides which
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import datetime
 
@@ -36,6 +39,7 @@ from .sections import FALSE, TRUE, config_section
 ENV = "ONEMIND_RISK_ALLOW_RED"
 LEVELS = ("green", "amber", "red", "blocked")
 UNCHECKED = ["signature", "kev", "digest_vs_catalogue", "sandbox", "withdrawn"]
+KEV_SHOWN = 5  # CVE ids named in the reason text; the count is always exact
 
 
 @config_section("risk")
@@ -73,8 +77,16 @@ def _scan_age_problem(record: ScanRecord | None, now: datetime) -> dict | None:
     return None
 
 
-def assess(app: AppEntry, now: datetime, allow_red: bool) -> dict:
-    """The risk level of the app now: {level, approval, approvable, standing_rule_allowed, reasons, fix, ...}."""
+def kev_hits(app: AppEntry, kev: frozenset[str] | None) -> list[str]:
+    """The KEV CVEs the app's scan found in its images (sorted); [] without a list or without CVE ids in the record."""
+    cves = ((app.scan.findings if app.scan else None) or {}).get("cves") or []
+    return sorted(set(cves) & kev) if kev else []
+
+
+def assess(app: AppEntry, now: datetime, allow_red: bool, kev: frozenset[str] | None = None) -> dict:
+    """The risk level of the app now: {level, approval, approvable, standing_rule_allowed, reasons, fix, ...}.
+
+    `kev` is the CISA KEV list of the active catalogue release (None: the box has none, so it is not checked)."""
     record = app.scan
     md = app.manifest.get("metadata") or {}
     blockers: list[dict] = []
@@ -121,6 +133,12 @@ def assess(app: AppEntry, now: datetime, allow_red: bool) -> dict:
                 amber.append(_r("high_unknown", f"{f['high']} HIGH vulnerabilities; the scan does not say which have a fix."))
             if record.malware is None:
                 amber.append(_r("malware_unknown", "The scan did not record a malware check result."))
+    hits = [] if blockers else kev_hits(app, kev)
+    if hits:
+        shown = ", ".join(hits[:KEV_SHOWN]) + (f" and {len(hits) - KEV_SHOWN} more" if len(hits) > KEV_SHOWN else "")
+        red.append(_r("kev", f"{len(hits)} {_plural(len(hits), 'vulnerability', 'vulnerabilities')} in this app's images "
+                             f"{_plural(len(hits), 'is', 'are')} on CISA's Known Exploited Vulnerabilities list "
+                             f"(attackers use {_plural(len(hits), 'it', 'them')} now): {shown}."))
     if type(app) is not AppEntry:
         amber.append(_r("own_source", "This app comes from a community source or your own repository, not the signed catalogue."))
     elif md.get("tier") not in ("verified", "blocked"):
@@ -137,7 +155,8 @@ def assess(app: AppEntry, now: datetime, allow_red: bool) -> dict:
     else:
         level, reasons = "green", [_r("clean", "Verified publisher, no fixable CRITICAL vulnerability, no malware or secret, licence is fine.")]
     if level == "red" and not allow_red:
-        reasons = reasons + [_r("red_off", f"This box does not install apps with a fixable CRITICAL vulnerability ({ENV} is off).")]
+        reasons = reasons + [_r("red_off", f"This box does not install Red apps, those with a fixable CRITICAL or an actively "
+                                           f"exploited (KEV) vulnerability ({ENV} is off).")]
         fix = "Wait for the publisher to rebuild the image; the box shows the new level then."
     return {
         "app_id": app.id, "level": level,
@@ -145,35 +164,49 @@ def assess(app: AppEntry, now: datetime, allow_red: bool) -> dict:
         "approval": {"green": "L1", "amber": "L1", "red": "L2"}.get(level),
         "standing_rule_allowed": level == "green" and type(app) is AppEntry and md.get("tier") == "verified",
         "red_enabled": allow_red, "reasons": reasons, "fix": fix if level in ("blocked", "red") else None,
-        "scan": record.summary() if record is not None else None, "unchecked": UNCHECKED,
+        "scan": record.summary() if record is not None else None,
+        "unchecked": UNCHECKED if kev is None else [u for u in UNCHECKED if u != "kev"],
     }
 
 
 class RiskGate:
     """The one place the Red row changes an approval (actions.py calls it when the scan gate refuses)."""
 
-    def __init__(self, allow_red: bool, audit: AuditLog):
+    def __init__(self, allow_red: bool, audit: AuditLog, kev: Callable[[], frozenset[str] | None] | None = None):
         self.allow_red, self.audit = allow_red, audit
+        self._kev = kev or (lambda: None)
 
     def describe(self, app: AppEntry, now: datetime) -> dict:
-        return assess(app, now, self.allow_red)
+        return assess(app, now, self.allow_red, self._kev())
+
+    def kev_problem(self, app: AppEntry, now: datetime) -> str | None:
+        """Why a scan that passed still stops the install: its images hold a KEV CVE (a Red row, L2 by the owner)."""
+        hits = kev_hits(app, self._kev())
+        if not hits:
+            return None
+        return (f"app {app.id!r} is Red: {len(hits)} vulnerability(ies) in its images are on CISA's Known Exploited "
+                f"Vulnerabilities list ({', '.join(hits[:KEV_SHOWN])})")
+
+    def describe_red(self, app: AppEntry, now: datetime) -> str:
+        return assess(app, now, True, self._kev())["level"]
 
     def accepts_red(self, principal: Principal, a: Action, app: AppEntry, now: datetime, extra, standing: dict | None) -> bool:
         """True when the scan refusal is a Red finding the owner may accept with L2; False leaves the refusal alone.
 
         Raises 403 for a standing rule (Red is never delegated) and 401 step_up_required without a
         passkey or action-bound proof. Agents may ask for the install; only the owner approves."""
-        if not self.allow_red or assess(app, now, True)["level"] != "red":
+        if not self.allow_red or self.describe_red(app, now) != "red":
             return False
         if standing is not None or not principal.is_owner:
             self.audit.append("authz.denied", principal.as_dict(), a.id,
                               {"attempted": "approve a Red app", "app_id": app.id, "reason": "red_needs_owner_in_person"})
             raise ApiError(403, "permission_denied", "a Red app needs the owner in person; no standing rule")
         if not (extra.webauthn or extra.verified_presence):
-            raise ApiError(401, "unauthenticated", f"app {app.id!r} is Red (a fixable CRITICAL vulnerability): it needs L2 verification",
+            raise ApiError(401, "unauthenticated", f"app {app.id!r} is Red (a fixable CRITICAL or an actively exploited vulnerability): it needs L2 verification",
                            reason="step_up_required")
         record = app.scan
         self.audit.append("app.risk_accepted", principal.as_dict(), a.id,
                           {"app_id": app.id, "level": "red",
-                           "critical_fixable": ((record.findings if record else None) or {}).get("critical_fixable")})
+                           "critical_fixable": ((record.findings if record else None) or {}).get("critical_fixable"),
+                           "kev": kev_hits(app, self._kev())})
         return True

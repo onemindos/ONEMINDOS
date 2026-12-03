@@ -9,8 +9,18 @@ and monitors keep waiting for the real /healthz.
 
 Hand-over: the page and the gateway both bind with SO_REUSEPORT (core/onemind_core/serve.py _bind), same user.
 A bound socket that does not listen() gets no connections, so the gateway takes traffic only when it really
-listens (after its own startup finished). The page watches the gateway's loopback /healthz; once it answers 200
-it keeps serving for a short grace period (so the two listeners overlap and no connection finds none), then exits.
+listens (after its own startup finished). While both listen, the kernel spreads new connections over the two,
+so every moment the page stays after the gateway is ready is a moment where about half the requests to a
+ready box get 503. So the page leaves as soon as the gateway is proven to answer, not after a fixed grace:
+the gateway's loopback /healthz answers 200 AND, on every HTTPS port, a probe connection was answered by the
+gateway itself (an HTTP response without the X-OneMind-Starting header). The gateway then listens on every
+port, so closing the page's sockets leaves no connection with nobody to take it.
+
+Started again while the gateway already answers (onemind-gateway.service Wants= this unit, so every start or
+restart of the gateway, such as the hub's mesh setup rewriting gateway.env, starts the page too, and systemd
+starts it before the gateway's restart job runs): the page then does not bind at all and exits at once. Before
+this check it bound beside the healthy gateway and kept answering 503 to about half the requests for its
+grace period (the cloud battery's C3 saw unauth=503 and no dashboard right after a 200 from /healthz).
 
 Stdlib plus onemind_core.ca (the same code the gateway uses to make its HTTPS certificate). Tied to
 unit onemind-starting.service; test: test/unit/test_starting.py; battery: test/qemu F10.
@@ -46,8 +56,11 @@ RESPONSE = (b"HTTP/1.1 503 Service Unavailable\r\nContent-Type: text/html; chars
             b"Content-Length: " + str(len(PAGE_BYTES)).encode() + b"\r\nRetry-After: 3\r\nCache-Control: no-store\r\n"
             b"X-OneMind-Starting: 1\r\nConnection: close\r\n\r\n")
 HEAD_RESPONSE = RESPONSE
-GRACE_S = 3.0
-POLL_S = 0.5
+MARKER = b"x-onemind-starting: 1"
+POLL_S = 0.25          # while the gateway is not up yet
+PROBES = 4             # per port and round once /healthz is 200: each lands on the gateway with p ~ 1/2 (or 1 on BSD)
+PROBE_TIMEOUT_S = 2.0
+_ANSWERING_LOCK = threading.Lock()
 
 
 def bind(host: str, port: int) -> socket.socket:
@@ -81,7 +94,8 @@ def answer(conn: socket.socket, ctx: ssl.SSLContext | None) -> None:
             pass
 
 
-def serve(sock: socket.socket, ctx: ssl.SSLContext | None, stop: threading.Event) -> None:
+def serve(sock: socket.socket, ctx: ssl.SSLContext | None, stop: threading.Event,
+          answering: list[threading.Thread] | None = None) -> None:
     sock.settimeout(0.2)
     while not stop.is_set():
         try:
@@ -90,7 +104,11 @@ def serve(sock: socket.socket, ctx: ssl.SSLContext | None, stop: threading.Event
             continue
         except OSError:
             return
-        threading.Thread(target=answer, args=(conn, ctx), daemon=True).start()
+        t = threading.Thread(target=answer, args=(conn, ctx), daemon=True)
+        t.start()
+        if answering is not None:
+            with _ANSWERING_LOCK:            # two ports, two serve threads; finished answers are dropped
+                answering[:] = [x for x in answering if x.is_alive()] + [t]
 
 
 def gateway_ready(url: str) -> bool:
@@ -99,6 +117,49 @@ def gateway_ready(url: str) -> bool:
             return r.status == 200
     except (OSError, ValueError):
         return False
+
+
+def probe_host(host: str) -> str:
+    """Where a local probe connects for a listener bound to `host` (a wildcard means loopback)."""
+    if host in ("", "0.0.0.0"):
+        return "127.0.0.1"
+    if host == "::":
+        return "::1"
+    return host
+
+
+def answered_by_gateway(host: str, port: int, timeout: float = PROBE_TIMEOUT_S) -> bool:
+    """One HTTPS request to host:port; True when the answer is an HTTP response that is not this page's
+    (no X-OneMind-Starting header): the gateway itself accepted that connection, so it listens on the port.
+    Any status counts (the request is unauthenticated; only who answered matters)."""
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    ctx.check_hostname, ctx.verify_mode = False, ssl.CERT_NONE   # loopback; only the response header is read
+    try:
+        with socket.create_connection((probe_host(host), port), timeout) as raw, ctx.wrap_socket(raw) as s:
+            s.sendall(b"GET /healthz HTTP/1.1\r\nHost: onemind.local\r\nConnection: close\r\n\r\n")
+            head = b""
+            while b"\r\n\r\n" not in head and len(head) < 16384:
+                chunk = s.recv(4096)
+                if not chunk:
+                    break
+                head += chunk
+    except (OSError, ssl.SSLError, ValueError):
+        return False
+    head = head.split(b"\r\n\r\n", 1)[0].lower()
+    return head.startswith(b"http/") and MARKER not in head
+
+
+def gateway_answers(host: str, ports: list[int], url: str, ready=gateway_ready, probe=answered_by_gateway,
+                    seen: set[int] | None = None, tries: int = PROBES) -> bool:
+    """The gateway is up and listening on every HTTPS port: /healthz is 200 and each port (not yet in `seen`)
+    gave one answer from the gateway within `tries` probes. `seen` keeps the ports already proven across rounds."""
+    seen = set() if seen is None else seen
+    if not ready(url):
+        return False
+    for port in ports:
+        if port not in seen and any(probe(host, port) for _ in range(tries)):
+            seen.add(port)
+    return all(p in seen for p in ports)
 
 
 def notify(state: str) -> None:
@@ -115,8 +176,16 @@ def notify(state: str) -> None:
         s.close()
 
 
-def run(env: dict[str, str], ready=gateway_ready, grace: float = GRACE_S, poll: float = POLL_S) -> int:
+def run(env: dict[str, str], ready=gateway_ready, poll: float = POLL_S, probe=answered_by_gateway) -> int:
     if env.get("ONEMIND_NET_TLS") != "1":       # no HTTPS on this box: nothing to hold
+        notify("READY=1")
+        return 0
+    host = env.get("ONEMIND_NET_HTTPS_HOST", "0.0.0.0")
+    ports = [int(p) for p in env.get("ONEMIND_NET_HTTPS_PORTS", "443,8443").split(",") if p.strip()]
+    url = f"http://127.0.0.1:{env.get('ONEMIND_PORT', '8080')}/healthz"
+    # Started beside a gateway that already answers (a gateway restart pulls this unit in through Wants=): there
+    # is nothing to cover, and binding now would only send part of the traffic to a page saying "starting".
+    if gateway_answers(host, ports, url, ready, probe):
         notify("READY=1")
         return 0
     from onemind_core.ca import BoxCA          # the gateway venv
@@ -128,23 +197,24 @@ def run(env: dict[str, str], ready=gateway_ready, grace: float = GRACE_S, poll: 
     ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     ctx.minimum_version = ssl.TLSVersion.TLSv1_2
     ctx.load_cert_chain(str(cert.cert_path), str(cert.key_path))
-    host = env.get("ONEMIND_NET_HTTPS_HOST", "0.0.0.0")
-    ports = [int(p) for p in env.get("ONEMIND_NET_HTTPS_PORTS", "443,8443").split(",") if p.strip()]
     socks = [bind(host, p) for p in ports]
     stop = threading.Event()
-    threads = [threading.Thread(target=serve, args=(s, ctx, stop), daemon=True) for s in socks]
+    answering: list[threading.Thread] = []
+    threads = [threading.Thread(target=serve, args=(s, ctx, stop, answering), daemon=True) for s in socks]
     for t in threads:
         t.start()
     notify("READY=1")
-    url = f"http://127.0.0.1:{env.get('ONEMIND_PORT', '8080')}/healthz"
-    while not ready(url):
+    seen: set[int] = set()
+    while not gateway_answers(host, ports, url, ready, probe, seen):
         time.sleep(poll)
-    time.sleep(grace)                            # overlap with the gateway's own listener
-    stop.set()
+    stop.set()                                   # the gateway listens on every port: leave now, no overlap
     for t in threads:
         t.join(1)
     for s in socks:
         s.close()
+    end = time.monotonic() + 6                  # let the pages already accepted finish (answer() times out at 5 s)
+    for t in list(answering):
+        t.join(max(0.0, end - time.monotonic()))
     return 0
 
 

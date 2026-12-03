@@ -219,13 +219,16 @@ const historyMax = 20
 // "update" object; the rest is local detail for `onemind update status`.
 type Status struct {
 	heartbeat.Update
-	Decision      string         `json:"decision,omitempty"`
-	Reason        string         `json:"reason,omitempty"`
-	TargetVersion string         `json:"target_version,omitempty"` // being installed / last installed
-	FromVersion   string         `json:"from_version,omitempty"`   // version the box ran when it installed
-	Snapshot      string         `json:"snapshot,omitempty"`       // restic id or "none"
-	Warnings      []string       `json:"warnings,omitempty"`
-	History       []HistoryEntry `json:"history,omitempty"`
+	Decision      string   `json:"decision,omitempty"`
+	Reason        string   `json:"reason,omitempty"`
+	TargetVersion string   `json:"target_version,omitempty"` // being installed / last installed
+	FromVersion   string   `json:"from_version,omitempty"`   // version the box ran when it installed
+	Snapshot      string   `json:"snapshot,omitempty"`       // restic id or "none"
+	Warnings      []string `json:"warnings,omitempty"`
+	// Mirror is the mirror (URL or directory) that served the last successful
+	// check or bundle download. Empty until one has.
+	Mirror  string         `json:"mirror,omitempty"`
+	History []HistoryEntry `json:"history,omitempty"`
 }
 
 func statusPath(c *Config) string { return filepath.Join(c.StateDir, "status.json") }

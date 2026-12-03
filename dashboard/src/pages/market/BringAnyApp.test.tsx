@@ -77,7 +77,7 @@ describe('bring any app', () => {
     expect(created).not.toHaveBeenCalled();
     await user.click(within(dialog).getByRole('button', { name: 'Send request' }));
     await waitFor(() => expect(created).toHaveBeenCalledTimes(1));
-    expect(created.mock.calls[0][0]).toMatchObject({ type: 'app.install', params: { app_id: 'notes' }, plan_sha256: 'sha256:test' });
+    expect(created.mock.calls[0]?.[0]).toMatchObject({ type: 'app.install', params: { app_id: 'notes' }, plan_sha256: 'sha256:test' });
     await waitFor(() => expect(screen.getByRole('heading', { name: 'Approvals' })).toBeInTheDocument());
   });
 

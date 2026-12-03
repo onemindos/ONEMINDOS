@@ -10,6 +10,7 @@ import { useShell } from '../shell/Shell';
 import { read, useFiling } from './backups/shared';
 import { Load } from './parts';
 import { useGateway } from '../lib/gateway';
+import { SelfTest } from './SelfTest';
 
 type Check = components['schemas']['CareCheck'];
 const titles: Record<Check['id'], string> = {
@@ -54,6 +55,7 @@ function LiveCare({ token }: { token: string }) {
         {check.fix === 'backup.run' && check.state === 'finding' && !receipt && <Button disabled={busy || !!report.error}
           onClick={() => void request()}>Request a whole-box backup</Button>}
       </Card>)}</Load>
+    <SelfTest sdk={sdk} />
     {error && <p role="alert">{error}</p>}
     {receipt && <p role="status">Backup request filed. <Link to={href.approval(receipt)}>View approval request</Link></p>}
   </section>;

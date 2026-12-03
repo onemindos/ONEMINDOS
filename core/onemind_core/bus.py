@@ -13,10 +13,13 @@ import hmac
 import logging
 import secrets
 from collections.abc import Callable
+from datetime import UTC, datetime
 
 from nats.aio.client import Client
+from nats.errors import Error as NatsError
 
-from .natsconf import load_seed
+from .agent_identity import SENDER_HEADER, sender_header
+from .natsconf import HUB_ACCOUNT, load_seed
 from .nodes import NodeRegistry
 
 log = logging.getLogger("onemind.bus")
@@ -24,6 +27,11 @@ log = logging.getLogger("onemind.bus")
 HEARTBEAT_SUBJECT = "onemind.node.*.status"
 AGENT_SIGNALS = ("agents.hb.>", "agents.status.>")
 AGENT_MCP_REQUESTS = "onemind.request.agent.*.mcp"
+# MH-4: the gateway reads every agent's registration (Synadia Agent Protocol §4.1) to check its id_sig.
+AGENT_REGISTRATIONS = "$SRV.INFO.agents"
+REGISTRATION_SWEEP_S = 30.0
+REGISTRATION_WAIT_S = 2.0
+MAX_REGISTRATIONS = 128
 RETRY_S = 5.0
 EVENT_SIGNATURE = "X-OneMind-Gateway-Signature"
 
@@ -47,7 +55,9 @@ class NatsBus:
         self.url = url
         self.nkey_seed = nkey_seed  # path of the gateway's NATS seed file, or None
         self.registry = registry
-        self.agent_observer: Callable[[str, bytes, str], None] | None = None
+        self.agent_observer: Callable[[str, bytes, str, dict[str, str] | None], None] | None = None
+        self.agent_registration: Callable[[bytes], None] | None = None
+        self._identity = None  # (user public key, sign) of the gateway's seed, read on the first signed prompt
         self.agent_rpc: Callable[[str, bytes], bytes] | None = None
         self.nc = None
         self._loop: asyncio.AbstractEventLoop | None = None
@@ -72,7 +82,7 @@ class NatsBus:
 
     async def _on_agent(self, msg) -> None:
         if self.agent_observer is not None:
-            self.agent_observer(msg.subject, msg.data, msg.reply)
+            self.agent_observer(msg.subject, msg.data, msg.reply, msg.headers)
 
     async def _on_agent_rpc(self, msg) -> None:
         if msg.reply and self.agent_rpc is not None:
@@ -102,7 +112,13 @@ class NatsBus:
                                        pending_msgs_limit=64, pending_bytes_limit=1024 * 1024)
                 self.nc = nc
                 log.info("connected to NATS")
-                await self._stop.wait()
+                sweep = (asyncio.create_task(self._sweep_registrations(nc), name="agent-registrations")
+                         if self.agent_registration is not None else None)
+                try:
+                    await self._stop.wait()
+                finally:
+                    if sweep is not None:
+                        sweep.cancel()
                 return
             except asyncio.CancelledError:
                 raise
@@ -110,6 +126,40 @@ class NatsBus:
                 log.warning("NATS not reachable (%s); retrying in %.0fs", exc.__class__.__name__, RETRY_S)
                 with contextlib.suppress(asyncio.TimeoutError):
                     await asyncio.wait_for(self._stop.wait(), timeout=RETRY_S)
+
+    async def _sweep_registrations(self, nc) -> None:
+        """Ask every agent for its `$SRV.INFO.agents` record and hand each reply to agent_registration."""
+        loop = asyncio.get_running_loop()
+        while True:
+            if nc.is_connected:
+                sub = None
+                try:
+                    sub = await nc.subscribe(nc.new_inbox(), pending_msgs_limit=MAX_REGISTRATIONS,
+                                             pending_bytes_limit=1024 * 1024)
+                    await nc.publish(AGENT_REGISTRATIONS, b"", reply=sub.subject)
+                    end = loop.time() + REGISTRATION_WAIT_S
+                    for _ in range(MAX_REGISTRATIONS):
+                        msg = await sub.next_msg(timeout=max(end - loop.time(), 0.01))
+                        self.agent_registration(msg.data)
+                except (NatsError, TimeoutError):
+                    pass  # the wait ended, or NATS went away: try again next sweep
+                finally:
+                    if sub is not None:
+                        with contextlib.suppress(NatsError):
+                            await sub.unsubscribe()
+            await asyncio.sleep(REGISTRATION_SWEEP_S)
+
+    def sender_headers(self, subject: str, payload: bytes) -> dict[str, str]:
+        """MH-4: the signed Agent-Sender header (§13.5) for a prompt the hub sends to subject. The identity is
+        the gateway's own NATS key in the hub account. Without a seed the hub has no identity, and sends
+        no header rather than an unsigned or invented one (§13.4)."""
+        if self.nkey_seed is None:
+            return {}
+        if self._identity is None:
+            self._identity = load_seed(self.nkey_seed)
+        user, sign = self._identity
+        return {SENDER_HEADER: sender_header(sign, user, HUB_ACCOUNT, subject, payload, datetime.now(UTC),
+                                             name="onemind")}
 
     async def stop(self) -> None:
         self._stop.set()

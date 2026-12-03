@@ -81,6 +81,53 @@ class ImageScanRow(Base):
     scanned_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
 
 
+class DesiredStateRow(Base):
+    """Market 3.0 task 12: what the owner approved for one installed app (desired.py). k3s is only the
+    actuator; the reconciler compares this row with what runs and never changes it on its own."""
+    __tablename__ = "appstore_desired_state"
+    app_id: Mapped[str] = mapped_column(String(59), primary_key=True)
+    revision: Mapped[int] = mapped_column(Integer)
+    version: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    digests: Mapped[list] = mapped_column(JSON)  # the digest-pinned image refs the manifests name
+    target_node: Mapped[str | None] = mapped_column(String(64), nullable=True)  # null: the box picked
+    settings_hash: Mapped[str] = mapped_column(String(64))
+    approval_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    risk: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+@dataclass(frozen=True)
+class Desired:
+    app_id: str
+    revision: int
+    version: str | None
+    digests: tuple[str, ...]
+    target_node: str | None
+    settings_hash: str
+    approval_id: str | None
+    risk: str | None
+    updated_at: datetime
+
+
+class WatchRow(Base):
+    """Market 3.0 task 8: something the daily and weekly re-check found about an installed app. kind is
+    cve (a fixable CRITICAL the app's SBOM matches today), malware (ClamAV hit on the weekly scan) or
+    update (the catalogue offers a newer version on the app's track). A row never stops an app; it is
+    what the attention view reports and what the re-check compares with to tell new from known."""
+    __tablename__ = "appstore_watch"
+    app_id: Mapped[str] = mapped_column(String(59), primary_key=True)
+    kind: Mapped[str] = mapped_column(String(16), primary_key=True)
+    detail: Mapped[dict] = mapped_column(JSON)
+    since: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class RecheckRunRow(Base):
+    """When each re-check last finished (daily, weekly), so a restart never repeats or skips one."""
+    __tablename__ = "appstore_recheck_runs"
+    job: Mapped[str] = mapped_column(String(16), primary_key=True)
+    finished_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
 class CustomAppRow(Base):
     """A custom app: one Git repository an owner linked (PLG-GIT-01). The row is the app; its history is
     appstore_custom_revisions. current_revision is what the catalog serves (null: nothing passed yet);
@@ -190,6 +237,37 @@ def _revision(r: CustomRevisionRow) -> CustomRevision:
 
 
 class AppStoreRepository(SqlRepository):
+    # ---- desired state (Market 3.0 task 12) ---------------------------------------------------------
+    @staticmethod
+    def _desired(r: DesiredStateRow) -> Desired:
+        return Desired(r.app_id, r.revision, r.version, tuple(r.digests or ()), r.target_node, r.settings_hash,
+                       r.approval_id, r.risk, utc(r.updated_at))
+
+    def get_desired(self, app_id: str) -> Desired | None:
+        with self.db.session() as s:
+            r = s.get(DesiredStateRow, app_id)
+            return self._desired(r) if r else None
+
+    def list_desired(self) -> dict[str, Desired]:
+        with self.db.session() as s:
+            return {r.app_id: self._desired(r) for r in s.scalars(select(DesiredStateRow))}
+
+    def put_desired(self, app_id: str, *, version: str | None, digests: list[str], target_node: str | None,
+                    settings_hash: str, approval_id: str | None, risk: str | None, now: datetime) -> Desired:
+        """Write the approved state; the revision counts up from the row that was there."""
+        with self.db.session.begin() as s:
+            old = s.get(DesiredStateRow, app_id)
+            row = {"revision": (old.revision if old else 0) + 1, "version": version, "digests": list(digests),
+                   "target_node": target_node, "settings_hash": settings_hash, "approval_id": approval_id,
+                   "risk": risk, "updated_at": now}
+            s.execute(self.db.insert()(DesiredStateRow).values(app_id=app_id, **row)
+                      .on_conflict_do_update(index_elements=[DesiredStateRow.app_id], set_=row))
+        return self.get_desired(app_id)  # type: ignore[return-value]
+
+    def delete_desired(self, app_id: str) -> None:
+        with self.db.session.begin() as s:
+            s.execute(delete(DesiredStateRow).where(DesiredStateRow.app_id == app_id))
+
     # ---- settings -------------------------------------------------------------------------------
     def get_settings(self, app_id: str) -> tuple[dict, str | None, datetime | None]:
         with self.db.session() as s:
@@ -319,6 +397,36 @@ class AppStoreRepository(SqlRepository):
     def image_sbom(self, digest: str, arch: str) -> bytes | None:
         with self.db.session() as s:
             return s.scalar(select(ImageScanRow.sbom).where(ImageScanRow.digest == digest, ImageScanRow.arch == arch))
+
+    # ---- the daily and weekly re-check (Market 3.0 task 8) ------------------------------------------
+    def watch(self) -> dict[tuple[str, str], tuple[dict, datetime]]:
+        with self.db.session() as s:
+            return {(r.app_id, r.kind): (dict(r.detail), utc(r.since)) for r in s.scalars(select(WatchRow))}
+
+    def put_watch(self, app_id: str, kind: str, detail: dict, now: datetime) -> bool:
+        """Insert or update; True when the row is new (the owner has not been told yet)."""
+        with self.db.session.begin() as s:
+            r = s.get(WatchRow, (app_id, kind))
+            if r is None:
+                s.add(WatchRow(app_id=app_id, kind=kind, detail=detail, since=now))
+                return True
+            r.detail = detail
+            return False
+
+    def clear_watch(self, app_id: str, kind: str) -> bool:
+        with self.db.session.begin() as s:
+            return s.execute(delete(WatchRow).where(WatchRow.app_id == app_id, WatchRow.kind == kind)).rowcount > 0
+
+    def last_run(self, job: str) -> datetime | None:
+        with self.db.session() as s:
+            r = s.get(RecheckRunRow, job)
+            return utc(r.finished_at) if r else None
+
+    def set_run(self, job: str, now: datetime) -> None:
+        row = {"finished_at": now}
+        with self.db.session.begin() as s:
+            s.execute(self.db.insert()(RecheckRunRow).values(job=job, **row)
+                      .on_conflict_do_update(index_elements=[RecheckRunRow.job], set_=row))
 
     # ---- custom apps (PLG-GIT-01) -----------------------------------------------------------------
     def list_custom(self) -> list[CustomApp]:

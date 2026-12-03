@@ -1,0 +1,61 @@
+# SPDX-License-Identifier: Apache-2.0
+# One media job (task I21): runs /usr/lib/onemind/onemind-media-run on the file the connection carries
+# (libvips, exiftool and mediainfo parse untrusted files, so they run here and never inside the gateway).
+# No network, no /data, a dynamic user with no capabilities, a private /tmp, hard memory, task and time limits.
+[Unit]
+Description=OneMind media job (thumbnail, photo details)
+CollectMode=inactive-or-failed
+
+[Service]
+Type=simple
+ExecStart=/usr/lib/onemind/onemind-media-run
+Environment=PATH=/usr/bin:/bin
+StandardInput=socket
+StandardOutput=socket
+StandardError=journal
+Slice=onemind-background.slice
+RuntimeMaxSec=60
+MemoryMax=512M
+MemorySwapMax=0
+TasksMax=32
+CPUQuota=100%
+LimitFSIZE=268435456
+LimitCORE=0
+LimitNOFILE=64
+UMask=0077
+
+# --- identity / privileges ---
+DynamicUser=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+NoNewPrivileges=yes
+
+# --- filesystem: read-only system, nothing of the owner's ---
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+InaccessiblePaths=/data
+ProtectProc=invisible
+ProcSubset=pid
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+
+# --- kernel / syscalls ---
+LockPersonality=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+RestrictNamespaces=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @mount @debug @swap @reboot @raw-io @obsolete @cpu-emulation
+SystemCallErrorNumber=EPERM
+
+# --- network: none (only the inherited connection) ---
+PrivateNetwork=yes
+IPAddressDeny=any
+RestrictAddressFamilies=AF_UNIX

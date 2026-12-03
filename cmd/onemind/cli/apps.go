@@ -99,7 +99,8 @@ func appsCommands(a *App) []*cobra.Command {
 	}
 	install := requestCommand(a, onemind.ActionAppInstall, "install APP_ID", "Request an install, then approve it (owners)")
 	remove := requestCommand(a, onemind.ActionAppRemove, "remove APP_ID", "Request a removal, then approve it (owners)")
-	apps.AddCommand(list, info, install, remove, appAccessCommand(a))
+	update := requestCommand(a, onemind.ActionAppUpdate, "update APP_ID", "Request the update the catalog offers, then approve it (owners); health-gated")
+	apps.AddCommand(list, info, install, remove, update, appBackupCommand(a), appAccessCommand(a))
 	apps.AddCommand(systemAppsCommands(a)...)
 	apps.AddCommand(builtinRegistryCommand(a), builtinRecordsCommand(a, ""), appsKitsCommand(a))
 	return []*cobra.Command{apps}
@@ -154,8 +155,8 @@ var aiPolicyText = map[string]string{
 // requestCommand is `apps install` / `apps remove`: request, then (owners) approve in the same
 // session. Two audit entries: requested by you, approved by you (CLI.md §6.3).
 func requestCommand(a *App, typ, use, short string) *cobra.Command {
-	var noApprove, yes bool
-	var acceptLicence string
+	var noApprove, yes, allowSD bool
+	var acceptLicence, on string
 	var wait time.Duration
 	cmd := &cobra.Command{
 		Use:   use,
@@ -174,7 +175,7 @@ func requestCommand(a *App, typ, use, short string) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			act, err := c.Actions.Request(bg(), onemind.ActionRequest{Type: typ, AppID: args[0]})
+			act, err := c.Actions.Request(bg(), onemind.ActionRequest{Type: typ, AppID: args[0], TargetNode: on, AllowSDStorage: allowSD})
 			if err != nil {
 				return err
 			}
@@ -235,6 +236,10 @@ func requestCommand(a *App, typ, use, short string) *cobra.Command {
 	cmd.Flags().BoolVar(&yes, "yes", false, "approve without asking (v0: owner token approvals; passkey step-up replaces this, §12.3)")
 	cmd.Flags().DurationVar(&wait, "wait", 10*time.Minute, "wait for the outcome (default 10m)")
 	cmd.Flags().Lookup("wait").NoOptDefVal = "10m"
+	if typ == onemind.ActionAppInstall || typ == onemind.ActionAppUpdate {
+		cmd.Flags().StringVar(&on, "on", "", "NODE_ID: run the app on this machine (see onemind nodes); the hub chooses when empty")
+		cmd.Flags().BoolVar(&allowSD, "allow-sd-storage", false, "with --on: keep the app's data on that machine's SD card or eMMC (refused by default)")
+	}
 	return cmd
 }
 

@@ -8,12 +8,13 @@
 - **Prefer the next shippable step over more analysis:** something that runs, a test that passes, or a kit Zeus can run on hardware.
 
 ## Locked founder decisions (read before building)
-- **D-001 to D-031** in [docs/DECISIONS.md](docs/DECISIONS.md) (there is no D-030). Read the newer ones before touching their area:
+- **D-001 to D-040** in [docs/DECISIONS.md](docs/DECISIONS.md) (there is no D-030). Read the newer ones before touching their area:
   - D-016 and D-018: the desktop (wallpaper, windows, dock) is the one front door. D-026 amends D-018: Backstage is kept and runs on OneMind after the OS is stable.
   - D-017: Samba file sharing is built in. D-015: Kanidm runs as a host service on the hub.
   - D-019 and D-020: Secure Boot (`efi` route, signed UKIs) and disk encryption (TPM by default, passphrase opt-in).
   - D-027 and D-028: permission modes and gateway defaults (approve in advance, bypass only for low-risk digital actions, physical actions keep a person, biometric step-up). D-029: the gateway decides, NATS enforces and carries.
   - D-031: the first key ceremony runs on YubiKeys.
+  - D-034 to D-040 (D-038 is not used; D-032 and D-033 are in open PRs): simple sign-in; OneMind's own apps (D-035); **open data export for every app, forever (D-036)**; sharing between hubs (D-037); community apps (D-039); mobile OS, import and cloud connectors later (D-040). **D-041: the desktop is built from Spaces and kits.** Building an app? Start at [docs/apps/README.md](docs/apps/README.md) (Reminders is the template).
 - **Base OS (D-007, Z-38 = b, 2026-11-11): Debian 13 is the shipping base.**
   - Ubuntu 26.04 is a light CI hedge only.
   - Jetson runs NVIDIA L4T (dev kits).
@@ -33,6 +34,15 @@
 - **Merge commits only (gate practice; repo settings also allow squash and rebase). Never rebase or force-push** (not without the founder's explicit permission); to catch up, merge `origin/release/next` into your branch.
 - **Write `Refs #n`, never `Closes #n`.** Issues are closed by hand once the work is truly done.
 - **Informational CI workflows** are listed in `INFORMATIONAL` in `scripts/ci-gate.py`: `api-fuzz`, `go-fuzz`, `perf-smoke`, `net-2vm`, `security-nightly`, `apps-gate-all`, `restore-drill`. The merge gate reports them and never waits on or fails for them. On a pull request each one runs only when the PR touches that workflow's own harness paths (for example `core/tests/api_fuzz_check.py`, `test/perf/**`, `test/net/**`, `test/restore-drill/**`) or its workflow file; otherwise they run on pushes to `main` (api-fuzz, go-fuzz, perf-smoke and net-2vm, on their own path filters), nightly or weekly or monthly on a schedule (api-fuzz, go-fuzz, security-nightly, apps-gate-all, restore-drill), by hand, and api-fuzz also in the merge queue. The `nightly` workflow is not informational: it runs on a schedule or by hand only and never on a PR. Replay an api-fuzz seed with `gh workflow run api-fuzz.yml -f seed=N`. The apps CI runs only on changed apps. Runner routing is set by the repo variables `LOCAL_RUNNER` and `MQ_RUNNER` (see [docs/learning/self-hosted-runner.md](docs/learning/self-hosted-runner.md)).
+
+## How work lands: parallel trains and quick merges (founder standard, 2026-12-03)
+Every agent (Claude, Codex, GPT, Hermes or any other) follows this. It replaces landing changes one by one through a long serial queue.
+- **Build in parallel, land in trains.** Builders work on separate branches at the same time and open PRs. The merge coordinator groups related PRs into a few train branches (for example core, features, apps), merging each PR in with a merge commit.
+- **Test the trains in parallel.** Each train gets one full CI run, all trains at once, never one after another. A train's run is never restarted for a flaky failure: rerun only the failed job. Hardening or clean-up fixes go into the next train, not as an extra push to a running one.
+- **Quick merge the moment a train is proven.** When (1) the train is up to date with `main` and its full CI ran on that exact head, and (2) every real check passed (the only allowed red: the informational workflows listed above and `ci-apps`, or a failure proven with evidence to be a test-tool glitch), the merge coordinator lands it directly: turn off "enforce for admins" on `main`, `gh pr merge <n> --merge --admin` (merge commit), turn it back on, and verify the five required checks (`dco`, `hygiene`, `lint`, `unit`, `merge-gate`) and admin enforcement are restored. Protection is off for under a minute. The founder is told each time, with the evidence.
+- **Who may do it.** Only the merge coordinator, the Claude session holding the founder's standing permission (given 2026-12-03, revocable). Builder agents never merge, never bypass protection and never change repository settings. A real test failure always means a fix round first, never a quick merge.
+- **A failing train holds only itself.** It gets one fix round (one push); the other trains keep landing.
+- **No idle runners, no starved merges.** While a train is landing or in the merge queue, its jobs come first: lower-priority runs (drafts, informational app gates) are cancelled and rerun afterwards. Changing many PRs' base branch at once starts a run on each one; cancel those that are not needed.
 
 ## Engineering: where code lives and how to build it
 Run every command from the repo root. On a Mac, install the tools once:

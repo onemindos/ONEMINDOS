@@ -92,6 +92,11 @@ cups cups-client cups-daemon cups-filters cups-ipp-utils ipp-usb
 # Host operating modes apply the system power profile through D-Bus.
 power-profiles-daemon
 
+# Thumbnails and photo details (task I21, founder: in the image). libvips-tools (vipsthumbnail), mediainfo and exiftool.
+# Recommends are off (configure-apt), which is what keeps libvips-tools small; sizes were measured on a bare container
+# (not an image build yet). They only run inside onemind-media@.service (no network, no /data), never in the gateway.
+libvips-tools mediainfo libimage-exiftool-perl
+
 # Log rotation (OS-15): Debian's stock logrotate.conf rotates wtmp and btmp, which grow on /data; our drop-in caps the gate logs.
 logrotate
 
@@ -100,3 +105,9 @@ logrotate
 # every package here. Measured 56.3 MB closure on a bare trixie (research DEBIAN-PACKAGES.md row 2); the image
 # budget is 40 MB, so the real packages.txt closure is checked in CI and Zeus is asked if it is over.
 poppler-utils
+
+# I2: the box's own position. gpsd parses the NMEA from a USB GNSS receiver; the gateway reads its JSON on loopback
+# (GET /v1/system/position). Debian's gpsd.service and gpsd.socket are masked; a udev rule starts onemind-gpsd.service
+# only when a receiver appears. NOT gpsd-clients (+410 MB of GTK and SciPy) and NOT gpsd-tools (it pulls python3);
+# CI may use gpsfake from gpsd-clients in a CI container only. Read the real closure from packages.txt (budget 5 MB).
+gpsd

@@ -396,8 +396,20 @@ def test_window_bound_policy_and_revision_bump(client, clock):
                    json={"name": "nightly", "tz": "UTC", "ranges": [{"start": "21:00", "end": "23:00"}]})
     assert w.status_code == 200 and w.json()["open_now"] is True
     assert client.put("/v1/windows/win_nightly", headers=AGENT, json={"name": "x", "ranges": []}).status_code == 403
+    # The rule was reviewed with 02:00-05:00 (#1322 review): new hours pause it (revision 2), so it never runs
+    # in hours nobody approved it for, until the owner confirms it again (an L2 step-up once set up).
+    (listed,) = client.get("/v1/approval-policies", headers=OWNER).json()
+    assert (listed["state"], listed["revision"]) == ("paused", 2)
     r = client.post("/v1/actions", json=action_body(clock, "whoami", "app.restart", key="w2"), headers=AGENT)
-    assert r.json()["decided_by"]["id"] == f"policy:{pol['id']}@2"
+    assert r.json()["state"] == "awaiting_approval" and r.json()["decided_by"] is None
+    client.post(f"/v1/actions/{r.json()['id']}/deny", headers=OWNER)
+    assert client.post(f"/v1/approval-policies/{pol['id']}/confirm", headers=OWNER).status_code == 200
+    r = client.post("/v1/actions", json=action_body(clock, "whoami", "app.restart", key="w3"), headers=AGENT)
+    assert r.json()["decided_by"]["id"] == f"policy:{pol['id']}@3"
+    # Saving the same hours again changes nothing a person reviewed: the rule stays active.
+    same = {"name": "nightly", "tz": "UTC", "ranges": [{"start": "21:00", "end": "23:00"}]}
+    assert client.put("/v1/windows/win_nightly", headers=OWNER, json=same).status_code == 200
+    assert client.get("/v1/approval-policies", headers=OWNER).json()[0]["state"] == "active"
 
 
 def test_f6_patch_updates_of_verified_apps_inside_the_window(client, clock, auto_settings):

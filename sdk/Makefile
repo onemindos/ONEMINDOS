@@ -17,7 +17,7 @@ SPEC   := openapi/onemind-v1.json
 OPENAPI_STATE_DIR ?=
 OPENAPI_STATE_ARGS = $(if $(OPENAPI_STATE_DIR),--state-dir "$(OPENAPI_STATE_DIR)",)
 
-.PHONY: openapi gen gen-code gen-go gen-py gen-ts check-stale contract-lint test test-go test-py test-ts test-agents
+.PHONY: openapi gen gen-code gen-go gen-py gen-ts check-stale contract-lint test test-go test-py test-ts test-agents test-integrations
 
 openapi:
 	cd ../core && uv run --quiet python -m onemind_core.openapi --out ../sdk/$(SPEC) $(OPENAPI_STATE_ARGS)
@@ -63,6 +63,14 @@ test-ts: gen-ts
 
 test-app-refusals:
 	python3 -I tools/app-refusals
+
+# The integration SDK (lane J2) against the contract schema, with gateway-shaped dispatch tokens, and the
+# integration conformance suite (lane J4) against its own fixture adapters, and the reference adapters
+# (lane J5) against replayed device fixtures and that suite, all on loopback.
+test-integrations:
+	uv run --project integrations/python --python 3.12 --locked --extra test pytest -q integrations/python/tests
+	uv run --project integrations/conformance --python 3.12 --locked --extra test pytest -q integrations/conformance/tests
+	uv run --project integrations/adapters --python 3.12 --locked --extra test pytest -q integrations/adapters/tests
 
 # Standalone agent libraries exercise the real NATS protocol with ephemeral NKeys.
 test-agents:

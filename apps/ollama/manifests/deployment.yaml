@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # Scaffolded by sdk/tools/app-scaffold from github.com/ollama/ollama (contract §9.2), then
-# completed from upstream at tag v0.40.16: docs/docker.mdx (CPU only: `-v ollama:/root/.ollama
+# completed from upstream at tag v0.40.19: docs/docker.mdx (CPU only: `-v ollama:/root/.ollama
 # -p 11434:11434`), docs/faq.mdx (OLLAMA_MODELS) and the image config (OLLAMA_HOST=0.0.0.0:11434).
 apiVersion: apps/v1
 kind: Deployment
@@ -33,7 +33,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: ollama
-          image: docker.io/ollama/ollama:0.40.16@sha256:910d0d8107b538fb0894e63163eb195de0cc7aefcbc666dc62d3b18f71124592
+          image: docker.io/ollama/ollama:0.40.19@sha256:7e8c7ba387b11b09dcce1eff1118b1ab433564ed263434a7730c209f2ee346f4
           env:
             # Upstream mounts /root/.ollama; as UID 1000 the same files live under this HOME.
             - name: HOME

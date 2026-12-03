@@ -3,6 +3,7 @@
 package leaf
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/nats-io/nats-server/v2/server"
 	"github.com/nats-io/nats.go"
+	"github.com/nats-io/nats.go/micro"
 )
 
 // The hub's AGENTS account (#627, core/onemind_core/natsconf.py) proven
@@ -31,13 +33,20 @@ type agentsHub struct {
 
 func startAgentsHub(t *testing.T, pubA, pubB string) *agentsHub {
 	t.Helper()
+	return startAgentsHubFrom(t, "hub-accounts-agents.golden.conf", goldenPubA, pubA, goldenPubB, pubB)
+}
+
+// startAgentsHubFrom loads a golden accounts file, swapping each golden
+// public key for one made by the test (pairs of old, new).
+func startAgentsHubFrom(t *testing.T, name string, swaps ...string) *agentsHub {
+	t.Helper()
 	dir := t.TempDir()
-	golden, err := os.ReadFile(filepath.Join("testdata", "hub-accounts-agents.golden.conf"))
+	golden, err := os.ReadFile(filepath.Join("testdata", name))
 	if err != nil {
 		t.Fatal(err)
 	}
 	h := &agentsHub{accounts: filepath.Join(dir, "accounts.conf")}
-	acc := strings.NewReplacer(goldenPubA, pubA, goldenPubB, pubB).Replace(string(golden))
+	acc := strings.NewReplacer(swaps...).Replace(string(golden))
 	if err := os.WriteFile(h.accounts, []byte(acc), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -248,5 +257,230 @@ func TestUnknownAgentKeyIsRefused(t *testing.T) {
 	hub := startAgentsHub(t, pubA, pubB)
 	if _, err := connectAgent(t, hub.url, "ccc", seedC, pubC); err == nil {
 		t.Fatal("an agent key the owner never registered must be refused")
+	}
+}
+
+// MH-3: agents are bound by NKEY, not by the third subject token.
+// testdata/hub-accounts-agents-bound.golden.conf is what the gateway renders
+// for two Claude Code agents that share the harness token "cc"
+// (agent:cc-mac bound to cc.zeus.mac, agent:cc-laptop bound to
+// cc.zeus.laptop) next to agent:aaa, a key registered before MH-3 that keeps
+// agents.*.aaa.*.* (core/tests/test_agents_nats.py pins the file).
+const goldenPubC = "UCH4Q6WXSDRREIN4FT4ZBC52YUC4MEINENCDUWFRI7AQDEBIVE7OP6JX"
+
+// waitDenied waits for the server to refuse one publish or subscription to
+// exactly this subject ("publish" or "subscription").
+func waitDenied(t *testing.T, a *agentConn, kind, subject string) {
+	t.Helper()
+	want := strings.ToLower(kind + " to \"" + subject + "\"")
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		a.mu.Lock()
+		found := false
+		for _, d := range a.denied {
+			found = found || strings.Contains(strings.ToLower(d), want)
+		}
+		a.mu.Unlock()
+		if found {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the server never refused %s; errors seen: %v", want, a.denied)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+func TestBoundAgentsShareAHarnessButNotASubject(t *testing.T) {
+	seedMac, pubMac := userKey(t)
+	seedLaptop, pubLaptop := userKey(t)
+	seedOld, pubOld := userKey(t)
+	hub := startAgentsHubFrom(t, "hub-accounts-agents-bound.golden.conf",
+		goldenPubA, pubMac, goldenPubB, pubLaptop, goldenPubC, pubOld)
+
+	gw, err := nats.Connect(hub.url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer gw.Close()
+	hb, err := gw.SubscribeSync("agents.hb.>")
+	if err != nil {
+		t.Fatal(err)
+	}
+	requests, err := gw.SubscribeSync("onemind.request.agent.>")
+	if err != nil {
+		t.Fatal(err)
+	}
+	gw.Flush()
+
+	mac, err := connectAgent(t, hub.url, "cc-mac", seedMac, pubMac)
+	if err != nil {
+		t.Fatal(err)
+	}
+	laptop, err := connectAgent(t, hub.url, "cc-laptop", seedLaptop, pubLaptop)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old, err := connectAgent(t, hub.url, "aaa", seedOld, pubOld)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Each agent serves exactly its own prompt subject, the old grant included.
+	for _, c := range []struct {
+		conn    *agentConn
+		serve   string
+		subject string
+	}{
+		{mac, "agents.prompt.cc.zeus.mac", "agents.prompt.cc.zeus.mac"},
+		{laptop, "agents.prompt.cc.zeus.laptop", "agents.prompt.cc.zeus.laptop"},
+		{old, "agents.prompt.aaa.*.*", "agents.prompt.aaa.owner.main"},
+	} {
+		name := c.serve
+		if _, err := c.conn.Subscribe(c.serve, func(m *nats.Msg) { _ = m.Respond([]byte("served by " + name)) }); err != nil {
+			t.Fatal(err)
+		}
+		if err := c.conn.Flush(); err != nil {
+			t.Fatal(err)
+		}
+		reply, err := gw.Request(c.subject, []byte("hello"), 3*time.Second)
+		if err != nil || string(reply.Data) != "served by "+c.serve {
+			t.Fatalf("prompt %s: %v %v", c.subject, reply, err)
+		}
+	}
+
+	// Heartbeats on their own subjects reach the gateway.
+	for _, c := range []struct {
+		conn    *agentConn
+		subject string
+	}{{mac, "agents.hb.cc.zeus.mac"}, {laptop, "agents.hb.cc.zeus.laptop"}, {old, "agents.hb.aaa.owner.main"}} {
+		if err := c.conn.Publish(c.subject, []byte("alive")); err != nil {
+			t.Fatal(err)
+		}
+		if m, err := hb.NextMsg(3 * time.Second); err != nil || m.Subject != c.subject {
+			t.Fatalf("heartbeat %s: %v %v", c.subject, m, err)
+		}
+	}
+
+	// The laptop cannot speak as the mac, under its own principal token, under
+	// another owner or instance, as the old agent, or ask as the mac.
+	for _, subj := range []string{"agents.hb.cc.zeus.mac", "agents.status.cc.zeus.mac", "agents.prompt.cc.zeus.mac",
+		"agents.hb.cc-laptop.zeus.laptop", "agents.hb.cc.ann.laptop", "agents.hb.cc.zeus.studio",
+		"agents.hb.aaa.owner.main", "onemind.request.agent.cc-mac.mcp"} {
+		_ = laptop.Publish(subj, []byte("forged"))
+		waitDenied(t, laptop, "publish", subj)
+	}
+	// The old token-bound grant cannot reach into the harness subjects either.
+	for _, subj := range []string{"agents.hb.cc.zeus.mac", "agents.hb.cc.zeus.laptop"} {
+		_ = old.Publish(subj, []byte("forged"))
+		waitDenied(t, old, "publish", subj)
+	}
+	if m, err := hb.NextMsg(300 * time.Millisecond); err == nil {
+		t.Fatalf("a refused heartbeat reached the gateway: %s", m.Subject)
+	}
+	if m, err := requests.NextMsg(100 * time.Millisecond); err == nil {
+		t.Fatalf("a refused request reached the gateway: %s", m.Subject)
+	}
+
+	// Nobody can listen on the mac's prompts: not the laptop (same harness),
+	// not with a wildcard over the harness, not the old grant.
+	var spies []*nats.Subscription
+	for _, c := range []struct {
+		conn    *agentConn
+		subject string
+	}{{laptop, "agents.prompt.cc.zeus.mac"}, {laptop, "agents.prompt.cc.*.*"}, {laptop, "agents.prompt.>"},
+		{old, "agents.prompt.cc.zeus.mac"}} {
+		spy, err := c.conn.SubscribeSync(c.subject)
+		if err != nil {
+			t.Fatal(err)
+		}
+		waitDenied(t, c.conn, "subscription", c.subject)
+		spies = append(spies, spy)
+	}
+	if reply, err := gw.Request("agents.prompt.cc.zeus.mac", []byte("secret"), 3*time.Second); err != nil ||
+		string(reply.Data) != "served by agents.prompt.cc.zeus.mac" {
+		t.Fatalf("prompt to the mac after the spies: %v %v", reply, err)
+	}
+	for _, spy := range spies {
+		if m, err := spy.NextMsg(200 * time.Millisecond); err == nil {
+			t.Fatalf("an agent read the mac's prompt on %s: %s", spy.Subject, m.Data)
+		}
+	}
+}
+
+// MH-4: the gateway reads every agent's Synadia registration across the
+// account boundary. Each bound agent registers the stock "agents" micro
+// service (nats.go/micro, the same $SRV subjects every Synadia SDK uses) on
+// its own prompt subject; the gateway's one $SRV.INFO.agents request gets
+// one record from each, and no agent hits a permission error doing so.
+func TestGatewayReadsEachAgentsRegistration(t *testing.T) {
+	seedMac, pubMac := userKey(t)
+	seedLaptop, pubLaptop := userKey(t)
+	_, pubOld := userKey(t)
+	hub := startAgentsHubFrom(t, "hub-accounts-agents-bound.golden.conf",
+		goldenPubA, pubMac, goldenPubB, pubLaptop, goldenPubC, pubOld)
+	gw, err := nats.Connect(hub.url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer gw.Close()
+
+	agents := map[string]*agentConn{}
+	for _, a := range []struct {
+		token, instance, pub string
+		seed                 []byte
+	}{
+		{"cc-mac", "mac", pubMac, seedMac}, {"cc-laptop", "laptop", pubLaptop, seedLaptop}} {
+		conn, err := connectAgent(t, hub.url, a.token, a.seed, a.pub)
+		if err != nil {
+			t.Fatal(err)
+		}
+		svc, err := micro.AddService(conn.Conn, micro.Config{Name: "agents", Version: "0.1.0",
+			Metadata: map[string]string{"agent": "claude-code", "owner": "zeus", "user_nkey": a.pub}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = svc.Stop() })
+		if err := svc.AddEndpoint("prompt", micro.HandlerFunc(func(r micro.Request) { _ = r.Respond([]byte("hi")) }),
+			micro.WithEndpointSubject("agents.prompt.cc.zeus."+a.instance), micro.WithEndpointQueueGroup("agents")); err != nil {
+			t.Fatal(err)
+		}
+		if err := conn.Flush(); err != nil {
+			t.Fatal(err)
+		}
+		agents[a.pub] = conn
+	}
+
+	inbox := nats.NewInbox()
+	replies, err := gw.SubscribeSync(inbox)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := gw.PublishRequest("$SRV.INFO.agents", inbox, nil); err != nil {
+		t.Fatal(err)
+	}
+	seen := map[string]string{}
+	for len(seen) < 3 {
+		m, err := replies.NextMsg(2 * time.Second)
+		if err != nil {
+			break
+		}
+		var info micro.Info
+		if err := json.Unmarshal(m.Data, &info); err != nil || len(info.Endpoints) != 1 {
+			t.Fatalf("not a registration: %s (%v)", m.Data, err)
+		}
+		seen[info.Metadata["user_nkey"]] = info.Endpoints[0].Subject
+	}
+	want := map[string]string{pubMac: "agents.prompt.cc.zeus.mac", pubLaptop: "agents.prompt.cc.zeus.laptop"}
+	if fmt.Sprint(seen) != fmt.Sprint(want) {
+		t.Fatalf("registrations: got %v, want %v", seen, want)
+	}
+	for pub, conn := range agents {
+		conn.mu.Lock()
+		denied := conn.denied
+		conn.mu.Unlock()
+		if len(denied) != 0 {
+			t.Fatalf("agent %s was refused a stock registration subject: %v", pub, denied)
+		}
 	}
 }

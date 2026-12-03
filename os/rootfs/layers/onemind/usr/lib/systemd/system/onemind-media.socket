@@ -1,0 +1,22 @@
+# SPDX-License-Identifier: Apache-2.0
+# The media door (task I21). The gateway sends a file's bytes here and gets back a thumbnail, photo details (EXIF), video
+# details or a copy with the location removed. Each connection starts one onemind-media@.service, which has no network
+# and cannot see /data. Why a socket and not systemd-run: the gateway runs as the unprivileged user onemind and the image
+# has no polkit, so it cannot start a transient unit; a socket-activated unit needs no privilege to call. Only onemind
+# (the gateway) may connect.
+[Unit]
+Description=OneMind media socket (thumbnails and photo details in a sandbox)
+
+[Socket]
+ListenStream=/run/onemind/media.sock
+SocketUser=onemind
+SocketGroup=onemind
+SocketMode=0600
+DirectoryMode=0711
+Accept=yes
+MaxConnections=8
+MaxConnectionsPerSource=8
+ExecStartPre=/bin/sh -c 'mkdir -p /run/onemind && chmod go+x /run/onemind'
+
+[Install]
+WantedBy=sockets.target

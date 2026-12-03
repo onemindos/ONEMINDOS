@@ -105,6 +105,8 @@ class AgentSecret:
     token: str | None = field(default=None, repr=False)
     # H-05: the box CA (PEM, public) when the gateway is served over HTTPS; written as ONEMIND_GATEWAY_CA.
     ca_pem: str | None = None
+    # MH-12: the NATS user seed the gateway minted for a harness app (its public half is the registered key).
+    nkey_seed: str | None = field(default=None, repr=False)
 
     def manifest(self, namespace: str, app_id: str) -> str:
         if not self.token or not self.gateway_url:
@@ -112,6 +114,8 @@ class AgentSecret:
         data = {"ONEMIND_GATEWAY_URL": _b64(self.gateway_url), "ONEMIND_AGENT_TOKEN": _b64(self.token)}
         if self.ca_pem:
             data["ONEMIND_GATEWAY_CA"] = _b64(self.ca_pem)
+        if self.nkey_seed:
+            data["ONEMIND_AGENT_NKEY_SEED"] = _b64(self.nkey_seed)
         doc = {
             "apiVersion": "v1",
             "kind": "Secret",
@@ -198,7 +202,8 @@ class NoopExecutor(Executor):
         if agent is not None and action_type == "app.install":
             steps.append({
                 "would": f"create Secret {agent.name} in {ns}",
-                "keys": ["ONEMIND_GATEWAY_URL", "ONEMIND_AGENT_TOKEN", *(["ONEMIND_GATEWAY_CA"] if agent.ca_pem else [])],
+                "keys": ["ONEMIND_GATEWAY_URL", "ONEMIND_AGENT_TOKEN", *(["ONEMIND_GATEWAY_CA"] if agent.ca_pem else []),
+                         *(["ONEMIND_AGENT_NKEY_SEED"] if agent.nkey_seed else [])],
                 "principal": agent.principal_id,
                 **({"keys": agent.keys()} if hasattr(agent, "keys") else {}),
             })
@@ -976,6 +981,7 @@ def _resolve(host: str) -> list[str]:
 
 def _sensitive(agent: AgentSecret | None, secrets: Sequence[AppSecret]) -> list[str]:
     values = [agent.token] if agent is not None and agent.token else []
+    values += [agent.nkey_seed] if agent is not None and agent.nkey_seed else []
     values += [v for s in secrets for v in s.data.values() if v]
     # Longest first, so a value that contains another is redacted whole.
     return sorted({form for v in values for form in (v, _b64(v))}, key=len, reverse=True)
