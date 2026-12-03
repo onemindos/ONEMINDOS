@@ -409,8 +409,13 @@ jobs:
           make image BOARD=x86_64-efi TOOLS=onemind-tools:ci VERSION=0.1.0-dev.${{ github.run_number }}
           sudo rm -f out/rootfs-debian-*.tar
           make installer BOARD=installer-x86_64 TOOLS=onemind-tools:ci
-      - name: Installer test (I1-I5)
+      - name: Installer test (I1-I5, I7)
         run: make installer-test BOARD=installer-x86_64 TOOLS=onemind-tools:ci
+      - name: Installer Secure Boot test (I6 enrolment in setup mode, I8 signed stick)
+        # New in Lane S part S-F: not blocking until I6 and I8 have passed on CI (then drop this line, as PR #1607
+        # does for the SB step). The verdicts are in the step summary either way.
+        continue-on-error: true
+        run: make installer-sb-test BOARD=installer-x86_64 TOOLS=onemind-tools:ci
       - name: Keep the update bundles and the dev CA of this stick's image (same throwaway CA as the stick; see os/boards/installer-x86_64/UPDATES.md)
         if: success()
         run: |
@@ -437,8 +442,10 @@ jobs:
             sudo chmod -R a+rw out
           fi
           if [ -f $d/results.json ]; then python3 -I test/qemu/summary.py $d/results.json >> "$GITHUB_STEP_SUMMARY"; fi
+          if [ -f $d/sb-results.json ]; then python3 -I test/qemu/summary.py $d/sb-results.json >> "$GITHUB_STEP_SUMMARY"; fi
           if [ -f $d/serial.log ]; then test/qemu/trim-log.sh $d/serial.log > $d/serial-trimmed.log; rm -f $d/serial.log; fi
-          rm -rf $d/work
+          if [ -f $d/sb-serial.log ]; then test/qemu/trim-log.sh $d/sb-serial.log > $d/sb-serial-trimmed.log; rm -f $d/sb-serial.log; fi
+          rm -rf $d/work $d/sb-work
           for f in out/installer-x86_64/*.img; do [ -f "$f" ] && xz -T0 -3 "$f"; done
           cat out/installer-x86_64/SHA256SUMS || true
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2

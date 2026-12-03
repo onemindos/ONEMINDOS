@@ -287,5 +287,47 @@ class Stick(unittest.TestCase):
             self.assertIn(want, crit.decode())
 
 
+class Harness(unittest.TestCase):
+    """test/qemu/installersb.py's pure parts: the vendor-key JSON for virt-fw-vars and the I6 store verdict."""
+
+    @classmethod
+    def setUpClass(cls):
+        spec = __import__("importlib.util").util.spec_from_file_location(
+            "installersb", os.path.join(ROOT, "test", "qemu", "installersb.py"))
+        cls.h = __import__("importlib.util").util.module_from_spec(spec)
+        spec.loader.exec_module(cls.h)
+
+    def test_defaults_json_is_virt_fw_vars_v2(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = os.path.join(d, "j.json")
+            self.h.defaults_json(p, b"vdb", b"vkek")
+            with open(p) as f:
+                j = __import__("json").load(f)
+        self.assertEqual(j["version"], 2)
+        by = {v["name"]: v for v in j["variables"]}
+        self.assertEqual(set(by), {"dbDefault", "KEKDefault"})
+        self.assertEqual(by["dbDefault"]["guid"], sb.GLOBAL)
+        self.assertEqual(sb.parse_esl(bytes.fromhex(by["KEKDefault"]["data"]))[0][2], b"vkek")
+
+    def test_read_store_and_i6_verdict(self):
+        certs = {"PK": PK, "KEK": KEK, "db-installer": DB1, "db-image": DB2}
+        vendor = {"db": b"vendor-db-a", "KEK": b"vendor-kek"}
+        store = {"PK": sb.esl([PK]), "KEK": sb.esl([KEK]) + VKEK, "db": sb.esl([DB1, DB2]) + VDB, "dbx": VDBX}
+
+        def fake_run(cmd, **kw):
+            out = cmd[cmd.index("--output-json") + 1]
+            with open(out, "w") as f:
+                __import__("json").dump({"version": 2, "variables": [
+                    {"name": n, "guid": sb.GUIDS.get(n, sb.GLOBAL), "attr": 39, "data": d.hex()} for n, d in store.items()]}, f)
+            return subprocess.CompletedProcess(cmd, 0)
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(self.h.subprocess, "run", fake_run):
+            got = self.h.read_store("VARS.fd", d)
+        self.assertEqual(got["PK"], [PK])
+        self.assertTrue(self.h.i6_verdict(got, certs, vendor)[0])
+        self.assertFalse(self.h.i6_verdict(dict(got, PK=[PK, b"x"]), certs, vendor)[0])       # PK must be exact
+        self.assertFalse(self.h.i6_verdict(dict(got, db=[DB1, b"vendor-db-a"]), certs, vendor)[0])  # image db missing
+        self.assertFalse(self.h.i6_verdict(dict(got, KEK=[KEK]), certs, vendor)[0])            # vendor KEK missing
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -325,9 +325,10 @@ clean:
 # USB installer (os/boards/installer-x86_64/README.md): a live stick that writes the target board's
 # image to an internal disk, verified by sha256, with the first-boot role set.
 #   make installer      BOARD=installer-x86_64   -> out/installer-x86_64/ (stick .img, SHA256SUMS)
-#   make installer-test BOARD=installer-x86_64   -> out/test-installer-x86_64/ (I1-I5, CRITERIA-INSTALLER.md)
+#   make installer-test BOARD=installer-x86_64   -> out/test-installer-x86_64/ (I1-I5 and I7, CRITERIA-INSTALLER.md)
+#   make installer-sb-test BOARD=installer-x86_64 -> out/test-installer-x86_64/sb-* (I6, I8: Secure Boot enrolment, signed stick)
 TARGET_OF   = $(shell sed -n 's/^target_board: *\([^ #]*\).*/\1/p' os/boards/$(BOARD)/board.yaml)
-.PHONY: installer installer-test
+.PHONY: installer installer-test installer-sb-test
 installer: tools
 	@test -n "$(TARGET_OF)" || { echo "usage: make installer BOARD=installer-x86_64"; exit 1; }
 	@test -f $(OUT)/image-$(TARGET_OF)/SHA256SUMS || $(MAKE) image BOARD=$(TARGET_OF)
@@ -342,6 +343,14 @@ installer-test:
 	  --image-dir /out/image-$(TARGET_OF) --work /out/test-$(BOARD)/work \
 	  --log /out/test-$(BOARD)/serial.log --results /out/test-$(BOARD)/results.json; \
 	  rc=$$?; rm -f $(OUT)/test-$(BOARD)/work/target.img; exit $$rc
+
+installer-sb-test:
+	@test -f $(OUT)/$(BOARD)/SHA256SUMS || $(MAKE) installer BOARD=$(BOARD)
+	mkdir -p $(OUT)/test-$(BOARD)
+	$(DOCKER_RUN) $(KVM) $(TOOLS) python3 -I /src/test/qemu/installersb.py --stick-dir /out/$(BOARD) \
+	  --image-dir /out/image-$(TARGET_OF) --work /out/test-$(BOARD)/sb-work \
+	  --log /out/test-$(BOARD)/sb-serial.log --results /out/test-$(BOARD)/sb-results.json; \
+	  rc=$$?; rm -rf $(OUT)/test-$(BOARD)/sb-work; exit $$rc
 
 # Jetson Orin (os/boards/jetson-orin/README.md): only the OneMind layer is built here (arm64, Docker in
 # the Lima VM or CI). The flash package is built on the owner's x86 Linux host from NVIDIA's own files.
