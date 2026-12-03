@@ -65,10 +65,12 @@ test-app-refusals:
 	python3 -I tools/app-refusals
 
 # The integration SDK (lane J2) against the contract schema, with gateway-shaped dispatch tokens, and the
-# integration conformance suite (lane J4) against its own fixture adapters, all on loopback.
+# integration conformance suite (lane J4) against its own fixture adapters, and the reference adapters
+# (lane J5) against replayed device fixtures and that suite, all on loopback.
 test-integrations:
 	uv run --project integrations/python --python 3.12 --locked --extra test pytest -q integrations/python/tests
 	uv run --project integrations/conformance --python 3.12 --locked --extra test pytest -q integrations/conformance/tests
+	uv run --project integrations/adapters --python 3.12 --locked --extra test pytest -q integrations/adapters/tests
 
 # Standalone agent libraries exercise the real NATS protocol with ephemeral NKeys.
 test-agents:
