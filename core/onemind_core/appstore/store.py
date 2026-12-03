@@ -7,8 +7,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime
 
-from sqlalchemy import JSON, DateTime, Integer, String, and_, delete, func, select
-from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy import JSON, DateTime, Integer, LargeBinary, String, and_, delete, func, select
+from sqlalchemy.orm import Mapped, defer, mapped_column
 
 from ..ledger import Base, utc
 from ..store import FeatureSchema, SqlRepository
@@ -61,6 +61,23 @@ class SourceScanRow(Base):
     app_id: Mapped[str] = mapped_column(String(59), primary_key=True)
     result: Mapped[str] = mapped_column(String(8))
     checks: Mapped[dict] = mapped_column(JSON)
+    scanned_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class ImageScanRow(Base):
+    """Market 3.0 task 3: this box's latest scan of one image digest, resolved for one CPU arch. Every app
+    that runs the same bytes shares it; an app's box record is built from the rows of the digests its
+    manifests name now (boxscan.py), so a digest change always needs a new scan."""
+    __tablename__ = "appstore_image_scans"
+    digest: Mapped[str] = mapped_column(String(71), primary_key=True)  # the pinned digest the manifests name
+    arch: Mapped[str] = mapped_column(String(16), primary_key=True)
+    ref: Mapped[str] = mapped_column(String(300))
+    arch_digest: Mapped[str] = mapped_column(String(71))  # the build for arch inside a multi-arch index
+    result: Mapped[str] = mapped_column(String(8))  # pass | fail (an unavailable scan is never stored)
+    reason: Mapped[str | None] = mapped_column(String(600), nullable=True)
+    entry: Mapped[dict] = mapped_column(JSON)  # the scan.json images[] entry, with clamav {infected, signatures}
+    sbom: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True)  # gzip CycloneDX JSON
+    scanner: Mapped[str] = mapped_column(String(40))
     scanned_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
 
 
@@ -133,6 +150,19 @@ class Source:
     added_at: datetime
     updated_at: datetime
     action_id: str | None
+
+
+@dataclass(frozen=True)
+class ImageScan:
+    digest: str
+    arch: str
+    ref: str
+    arch_digest: str
+    result: str
+    reason: str | None
+    entry: dict
+    scanner: str
+    scanned_at: datetime
 
 
 @dataclass(frozen=True)
@@ -268,6 +298,27 @@ class AppStoreRepository(SqlRepository):
                 r.app_id: SourceScan(r.source_id, r.commit, r.app_id, r.result, dict(r.checks), utc(r.scanned_at))
                 for r in rows
             }
+
+    # ---- box scans per image digest (Market 3.0 task 3) -------------------------------------------
+    def put_image_scan(self, scan: ImageScan, sbom: bytes | None) -> None:
+        row = {"ref": scan.ref, "arch_digest": scan.arch_digest, "result": scan.result, "reason": scan.reason,
+               "entry": scan.entry, "sbom": sbom, "scanner": scan.scanner, "scanned_at": scan.scanned_at}
+        with self.db.session.begin() as s:
+            s.execute(
+                self.db.insert()(ImageScanRow).values(digest=scan.digest, arch=scan.arch, **row)
+                .on_conflict_do_update(index_elements=[ImageScanRow.digest, ImageScanRow.arch], set_=row)
+            )
+
+    def image_scans(self) -> dict[tuple[str, str], ImageScan]:
+        """Every row without its SBOM (read often, so the large column stays in the database)."""
+        with self.db.session() as s:
+            return {(r.digest, r.arch): ImageScan(r.digest, r.arch, r.ref, r.arch_digest, r.result, r.reason,
+                                                  dict(r.entry or {}), r.scanner, utc(r.scanned_at))
+                    for r in s.scalars(select(ImageScanRow).options(defer(ImageScanRow.sbom)))}
+
+    def image_sbom(self, digest: str, arch: str) -> bytes | None:
+        with self.db.session() as s:
+            return s.scalar(select(ImageScanRow.sbom).where(ImageScanRow.digest == digest, ImageScanRow.arch == arch))
 
     # ---- custom apps (PLG-GIT-01) -----------------------------------------------------------------
     def list_custom(self) -> list[CustomApp]:

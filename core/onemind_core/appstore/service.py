@@ -40,6 +40,7 @@ from ..netconf import FabricSettings
 from ..sections import config_section
 from .. import systemlist
 from . import appsettings, compose, deps, exposure, hostports
+from .boxscan import BoxScans
 from .custom import CustomApps
 from .system import SystemApps
 from .sources import (
@@ -122,6 +123,7 @@ class AppStore:
         self.image_scanner: ImageScanner = image_scanner or getattr(gw, "image_scanner", None) or NoImageScanner()
         self.sources = SourceCatalog(self.repo, self.fetcher, gw.catalog.validate)
         self.custom = CustomApps(self)  # PLG-GIT-01: apps linked from a Git repository
+        self.box = BoxScans(self, self.repo)  # Market 3.0 task 3: scan official apps on the box when stale
         self.reserved = hostports.load_reserved()
         # Built-in apps: the signed list is the only authority (systemlist.py).
         self.system = SystemApps(self, systemlist.load(cfg.system_apps_file))
@@ -328,6 +330,10 @@ class AppStore:
                 raise _refuse(409, "stale_precondition", f"remove these first: {', '.join(blocking)}",
                               reason="has_dependents",
                               details=[{"field": "app_id", "problem": f"{d} depends on {app.id}"} for d in blocking])
+        if action_type in ("app.install", "app.update"):
+            # Last, so an app refused for another reason is not scanned for nothing. Market 3.0 task 3: a
+            # missing or stale record of an official app is refreshed by a scan on this box (boxscan.py).
+            self.box.ensure(action_type, app, phase)
 
     # ---- exposure (PD-17) --------------------------------------------------------------------------
     def tier(self, app_id: str) -> str:
@@ -569,6 +575,7 @@ class AppStore:
         actions.app_checks.append(self.system.check_app)
         actions.id_checks.append(self.system.check_id)
         self.gw.catalog.system_ids = self.system.list.ids
+        self.gw.catalog.box_scans = self.box.record_for
         self.gw.disabled_apps = self.system.disabled_ids
         actions.app_checks.append(self.check_app)
         actions.after_dispatch.append(self.after_dispatch)
