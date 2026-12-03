@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 import { randomUUID } from 'node:crypto';
-import { headers, nkeyAuthenticator, type Msg, type NatsConnection, type Subscription } from '@nats-io/nats-core';
+import { nkeyAuthenticator, type NatsConnection } from '@nats-io/nats-core';
 import { fromSeed } from '@nats-io/nkeys';
+import { AgentService, RequestRejectedError, type PromptResponse } from '@synadia-ai/agent-service';
+import type { RequestAttachment, RequestEnvelope } from '@synadia-ai/agents';
 import { connect, type NodeConnectionOptions } from '@nats-io/transport-node';
 import { McpClient, type ApprovalOptions, type NatsApprovalOptions } from './mcp.js';
 
@@ -9,6 +11,7 @@ const encoder = new TextEncoder();
 const decoder = new TextDecoder('utf-8', { fatal: true });
 const HEARTBEAT_SECONDS = 30;
 const MAX_PROMPT_BYTES = 16_384;
+const MAX_PAYLOAD = '16KB'; // core-protocol §2.1 grammar \d+(B|KB|MB|GB); equals MAX_PROMPT_BYTES
 const MAX_CHUNKS = 997; // Hub response allowance also covers ACK, error, and terminator.
 const json = (value: unknown) => encoder.encode(JSON.stringify(value));
 
@@ -20,7 +23,10 @@ export interface AgentOptions {
   session: string;
   capabilities?: readonly string[];
   tls?: NodeConnectionOptions['tls'];
-  handler: (prompt: string, mcp: McpClient, signal: AbortSignal) => AsyncIterable<string>;
+  /** Advertise `attachments_ok: true`; the handler then receives the prompt's attachments as a 4th argument. */
+  attachments?: boolean;
+  handler: (prompt: string, mcp: McpClient, signal: AbortSignal,
+            attachments: readonly RequestAttachment[]) => AsyncIterable<string>;
 }
 
 export function publicKey(seed: string): string {
@@ -34,36 +40,19 @@ export function publicKey(seed: string): string {
   }
 }
 
-function readPrompt(data: Uint8Array): string {
-  if (!data.length || data.length > MAX_PROMPT_BYTES) throw new Error('Prompt size is out of bounds');
-  const text = decoder.decode(data);
-  const body = text.trimStart().startsWith('{') ? JSON.parse(text) : { prompt: text };
-  if (!body || typeof body.prompt !== 'string' || !body.prompt.trim() ||
-      (body.attachments !== undefined && (!Array.isArray(body.attachments) || body.attachments.length))) {
-    throw new Error('Expected a nonempty prompt without attachments');
-  }
-  return body.prompt;
-}
-
-function refuse(message: Msg, code: number, description: string): void {
-  const error = headers();
-  error.set('Nats-Service-Error-Code', String(code));
-  error.set('Nats-Service-Error', description);
-  message.respond(undefined, { headers: error });
-}
-
 export class Agent {
   readonly #life = new AbortController();
   readonly #instance = randomUUID();
   #mcp?: McpClient;
-  #prompt?: Subscription;
+  #service?: AgentService;
+  #status?: { unsubscribe(): void };
   #busy = false;
   readonly #suffix: string;
-  readonly #identity: Pick<AgentOptions, 'name' | 'owner' | 'session' | 'capabilities'>;
+  readonly #identity: Pick<AgentOptions, 'name' | 'owner' | 'session' | 'capabilities' | 'attachments'>;
   readonly #handler: AgentOptions['handler'];
 
-  private constructor(readonly connection: NatsConnection, { name, owner, session, capabilities, handler }: AgentOptions) {
-    this.#identity = { name, owner, session, capabilities };
+  private constructor(readonly connection: NatsConnection, { name, owner, session, capabilities, attachments, handler }: AgentOptions) {
+    this.#identity = { name, owner, session, capabilities, attachments };
     this.#handler = handler;
     this.#suffix = `${name}.${owner}.${session}`;
     void connection.closed().then(() => this.#life.abort());
@@ -80,9 +69,7 @@ export class Agent {
       inboxPrefix: `_INBOX_${name}`, authenticator: nkeyAuthenticator(encoder.encode(options.seed.trim())) });
     const agent = new Agent(connection, options);
     try {
-      connection.subscribe(`agents.status.${agent.#suffix}`, { callback: (error, message) => {
-        if (!error && !message.data.length) message.respond(agent.#beacon());
-      } });
+      agent.#listenStatus();
       agent.#announce();
       await connection.flush();
       const interval = setInterval(() => agent.#announce(), HEARTBEAT_SECONDS * 1000);
@@ -94,15 +81,15 @@ export class Agent {
     }
   }
 
+  #listenStatus(): void {
+    this.#status = this.connection.subscribe(`agents.status.${this.#suffix}`, { callback: (error, message) => {
+      if (!error && !message.data.length) message.respond(this.#beacon());
+    } });
+  }
+
   #beacon(): Uint8Array {
     const { name, owner, session, capabilities = [] } = this.#identity;
-    const prompt = `agents.prompt.${this.#suffix}`;
-    const endpoints = {
-      status: { subject: `agents.status.${this.#suffix}` },
-      ...(this.#prompt ? {
-        prompt: { subject: prompt, metadata: { max_payload: String(MAX_PROMPT_BYTES), attachments_ok: 'false' } },
-      } : {}),
-    };
+    const endpoints = { status: { subject: `agents.status.${this.#suffix}` } };
     return json({ agent: name, owner, session, instance_id: this.#instance,
       ts: new Date().toISOString(), interval_s: HEARTBEAT_SECONDS, protocol_version: '0.3', capabilities, endpoints });
   }
@@ -123,54 +110,59 @@ export class Agent {
       : await McpClient.waitForNatsApproval(this.connection, `onemind.request.agent.${this.#identity.name}.mcp`,
                                                { ...options, signal });
     this.#mcp = candidate;
-    if (!this.#prompt) {
-      this.#prompt = this.connection.subscribe(`agents.prompt.${this.#suffix}`, {
-        queue: 'agents',
-        callback: (error, message) => {
-          if (!error) void this.#reply(message).catch(() => this.connection.close());
-        },
-      });
-      this.#announce();
-      await this.connection.flush();
-    }
+    if (!this.#service) await this.#register();
     return candidate;
   }
 
-  close(): Promise<void> {
+  /**
+   * Register the `agents` micro service (prompt and status endpoints plus its own heartbeat) on
+   * `@synadia-ai/agent-service`. Only after approval: until then the broker lets a candidate publish a
+   * heartbeat and answer status, so those stay hand-rolled and the service replaces them.
+   */
+  async #register(): Promise<void> {
+    const { name, owner, session, capabilities = [], attachments = false } = this.#identity;
+    const service = new AgentService({
+      nc: this.connection, agent: name, owner, name: session, session,
+      description: `OneMind agent ${name}`, version: '0.1.0',
+      maxPayload: MAX_PAYLOAD, attachmentsOk: attachments, heartbeatIntervalS: HEARTBEAT_SECONDS,
+      heartbeatExtras: () => ({ capabilities }),
+      interceptors: [{ aroundRequest: async (ctx, next) => {
+        if (ctx.envelope.attachments?.length && !attachments) {
+          throw new RequestRejectedError(400, 'Attachments are not supported by this endpoint');
+        }
+        if (this.#busy) throw new RequestRejectedError(429, 'Agent is busy');
+        this.#busy = true;
+        try { await next(); } finally { this.#busy = false; }
+      } }],
+    });
+    service.onPrompt((envelope, response) => this.#reply(envelope, response));
+    this.#status?.unsubscribe(); // the service answers status itself: never two replies
+    this.#status = undefined;
+    try {
+      await service.start();
+    } catch (error) {
+      await service.stop().catch(() => undefined);
+      this.#listenStatus();
+      throw error;
+    }
+    this.#service = service;
+  }
+
+  async close(): Promise<void> {
     this.#life.abort();
+    await this.#service?.stop().catch(() => undefined);
     return this.connection.close();
   }
 
-  async #reply(message: Msg): Promise<void> {
-    if (!message.reply) return;
-    try {
-      let prompt: string;
-      try {
-        prompt = readPrompt(message.data);
-      } catch {
-        refuse(message, 400, 'Invalid prompt');
-        return;
-      }
-      if (!this.#mcp) { refuse(message, 403, 'Agent approval is required'); return; }
-      if (this.#busy) { refuse(message, 429, 'Agent is busy'); return; }
-      message.respond(json({ type: 'status', data: 'ack' }));
-      this.#busy = true;
-      try {
-        const signal = AbortSignal.any([this.#life.signal, AbortSignal.timeout(540_000)]);
-        let chunks = 0;
-        for await (const text of this.#handler(prompt, this.#mcp, signal)) {
-          signal.throwIfAborted();
-          const frame = json({ type: 'response', data: { text } });
-          if (++chunks > MAX_CHUNKS || frame.length > MAX_PROMPT_BYTES) throw new Error('Response limit exceeded');
-          message.respond(frame);
-        }
-      } catch {
-        if (!this.connection.isClosed()) refuse(message, 500, 'Agent failed to answer');
-      } finally {
-        this.#busy = false;
-      }
-    } finally {
-      if (!this.connection.isClosed()) message.respond();
+  async #reply(envelope: RequestEnvelope, response: PromptResponse): Promise<void> {
+    if (!envelope.prompt.trim()) throw new RequestRejectedError(400, 'Invalid prompt');
+    if (!this.#mcp) throw new RequestRejectedError(403, 'Agent approval is required');
+    const signal = AbortSignal.any([this.#life.signal, AbortSignal.timeout(540_000)]);
+    let chunks = 0;
+    for await (const text of this.#handler(envelope.prompt, this.#mcp, signal, envelope.attachments ?? [])) {
+      signal.throwIfAborted();
+      if (++chunks > MAX_CHUNKS || encoder.encode(text).length > MAX_PROMPT_BYTES) throw new Error('Response limit exceeded');
+      await response.send(text);
     }
   }
 }
