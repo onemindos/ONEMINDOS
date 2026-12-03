@@ -35,6 +35,12 @@ What it refuses (no open proxy):
   reached from the internet by sending its LAN name; an unknown path is refused;
 - an unauthenticated request gets 401 whether or not the app exists, so installed apps cannot be
   listed without signing in;
+- an app may declare `spec.web.ownAuth.paths` (read-only GET/HEAD paths, `*` = one segment) that
+  carry the app's own credential instead of a OneMind sign-in, for a phone's push client that cannot
+  sign in to OneMind (ntfy topic streams, #1458 notifications). Only those paths, only for an app
+  whose manifest says so, and the exposure tier still applies; the app must refuse a request
+  without its own credential (ntfy runs deny-all). No OneMind identity header reaches the app on
+  such a request, and a OneMind credential in Authorization is never forwarded;
 - a browser app (`spec.browser`, browsers.py) is never served on its own name, where one shared
   profile would live (403). It is served on `<app>--<key>.<box domain>`, to the person whose
   person_key is <key> only (anyone else 403), from that person's own Service (#692).
@@ -58,6 +64,7 @@ import html
 import ipaddress
 import json
 import logging
+import re
 import subprocess
 import threading
 import time
@@ -97,6 +104,35 @@ SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
 ACCESS_LEVELS = ("owner", "adults", "signed_in")
 DEFAULT_ACCESS = "adults"
 PATH_PREFIX = "/apps/"
+OWN_AUTH_METHODS = frozenset({"GET", "HEAD"})
+OWN_AUTH_MAX_PATHS = 16
+_OWN_AUTH_SEGMENT = re.compile(r"[A-Za-z0-9_.-]{1,64}")   # a literal segment of a declared pattern
+_OWN_AUTH_VALUE = re.compile(r"[A-Za-z0-9_.,-]{1,200}")   # what one `*` may match in a request path
+
+
+def own_auth_patterns(web: object) -> tuple[tuple[str, ...], ...]:
+    """The validated `spec.web.ownAuth.paths` of a manifest's web block, as tuples of segments."""
+    block = web.get("ownAuth") if isinstance(web, dict) else None
+    paths = block.get("paths") if isinstance(block, dict) else None
+    if not isinstance(paths, list) or len(paths) > OWN_AUTH_MAX_PATHS:
+        return ()
+    out = []
+    for raw in paths:
+        if not isinstance(raw, str) or not raw.startswith("/") or raw == "/":
+            return ()   # one bad entry voids the whole list: fail closed
+        segs = tuple(raw[1:].split("/"))
+        if not all(x == "*" or _OWN_AUTH_SEGMENT.fullmatch(x) for x in segs) or ".." in segs:
+            return ()
+        out.append(segs)
+    return tuple(out)
+
+
+def own_auth_matches(patterns: tuple[tuple[str, ...], ...], method: str, path: str) -> bool:
+    if method not in OWN_AUTH_METHODS or not path.startswith("/"):
+        return False
+    got = path[1:].split("/")
+    return any(len(want) == len(got) and all(w == g or (w == "*" and g.strip(".") != "" and _OWN_AUTH_VALUE.fullmatch(g) is not None)
+                                             for w, g in zip(want, got)) for want in patterns)
 
 # RFC 9110 §7.6.1 hop-by-hop headers, plus framing headers the proxy sets itself.
 HOP_BY_HOP = frozenset({
@@ -413,6 +449,18 @@ class AppProxy:
         name = (entry.manifest.get("metadata") or {}).get("name")
         return port, access, name if isinstance(name, str) and name.strip() else app_id
 
+    def own_auth_route(self, app_id: str, host: str, method: str, path: str, net: NetPath) -> AppRoute | None:
+        """The route when this request is on a path the app's manifest says carries its own credential."""
+        entry = self.catalog.get(app_id)
+        web = (entry.manifest.get("spec") or {}).get("web") if entry is not None else None
+        patterns = own_auth_patterns(web)
+        if not patterns or not own_auth_matches(patterns, method, path) or self.browser_of(app_id) is not None:
+            return None
+        route = self.route_for(app_id)
+        if route is None or not self._exposed(host, app_id, net):
+            return None
+        return route
+
     def _resolve(self, app_id: str) -> AppRoute | None:
         if self.app_status(app_id) != "installed":
             return None
@@ -563,7 +611,7 @@ class AppProxy:
                        {"app_id": app_id, "method": scope.get("method", "WS"), "path": scope.get("path", "")})
 
     # ---- upstream headers ------------------------------------------------------------------------
-    def upstream_headers(self, scope: Scope, principal: Principal, route: AppRoute, prefix: str,
+    def upstream_headers(self, scope: Scope, principal: Principal | None, route: AppRoute, prefix: str,
                          *, websocket: bool, app_authorization: str | None = None) -> list[tuple[str, str]]:
         """Headers for the app's upstream. app_authorization: Session.app_authorization, the only way an
         Authorization header reaches an app (the client's own copy is in STRIP_UP)."""
@@ -586,9 +634,9 @@ class AppProxy:
             ("x-forwarded-for", str(client[0])),
             ("x-forwarded-host", _host(scope)),
             ("x-forwarded-proto", "https" if scope.get("scheme") in ("https", "wss") else "http"),
-            ("x-onemind-principal", f"person:{principal.id}"),
-            ("x-onemind-role", principal.role),
         ]
+        if principal is not None:   # none on an ownAuth path: the app sees no OneMind identity
+            out += [("x-onemind-principal", f"person:{principal.id}"), ("x-onemind-role", principal.role)]
         if prefix:
             out.append(("x-forwarded-prefix", prefix))
         if app_authorization:
@@ -712,6 +760,13 @@ class AppProxyMiddleware:
         principal = session.principal
         if scope["type"] == "websocket":
             return await self._websocket(scope, receive, send, app_id, status, session, route, prefix, headers)
+        if principal is None:
+            own = self.proxy.own_auth_route(app_id, headers.get("host", ""), scope.get("method", "GET"),
+                                            scope.get("path", "")[len(prefix):], path)
+            if own is not None:
+                given = headers.get("authorization")
+                theirs = given if given and not self.proxy.onemind_credential(given) else None
+                return await self._http(scope, receive, send, None, own, prefix, _wants_page(headers), theirs)
         if status == Decision.ALLOW and scope.get("method", "GET") not in SAFE_METHODS \
                 and not _same_origin(headers.get("origin"), scope):
             status = Decision.FORBIDDEN
@@ -733,7 +788,7 @@ class AppProxyMiddleware:
         await self._http(scope, receive, send, principal, route, prefix, page, session.app_authorization)
 
     # ---- HTTP --------------------------------------------------------------------------------------
-    async def _http(self, scope: Scope, receive: Receive, send: Send, principal: Principal,
+    async def _http(self, scope: Scope, receive: Receive, send: Send, principal: Principal | None,
                     route: AppRoute, prefix: str, page: bool = False, app_authorization: str | None = None) -> None:
         p, t = self.proxy, self.proxy.timeouts
         name = route.name or route.app_id

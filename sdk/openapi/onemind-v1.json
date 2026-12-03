@@ -60322,6 +60322,49 @@
         ]
       }
     },
+    "/v1/notifications/test": {
+      "post": {
+        "description": "A labelled test to the caller's inbox (dashboard and desktop banner), every channel and every phone.",
+        "operationId": "notifications.test",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          },
+          "429": {
+            "description": "rate_limited (Retry-After)"
+          }
+        },
+        "summary": "Test Everywhere",
+        "tags": [
+          "notifications"
+        ]
+      }
+    },
     "/v1/notifications/{notification_id}": {
       "get": {
         "operationId": "notifications.get",

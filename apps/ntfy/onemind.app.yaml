@@ -27,6 +27,12 @@ metadata:
 spec:
   archs: [amd64, arm64]
   requires: {gpu: false, minMemoryMb: 256}
-  web: {port: 8080}
+  web:
+    port: 8080
+    # The phone's UnifiedPush client (the ntfy Android app) subscribes to topic streams with ntfy's own
+    # credential and cannot sign in to OneMind. These read-only paths skip the OneMind sign-in; ntfy runs
+    # deny-all (manifests/deployment.yaml), so it still refuses a request without its own user or token.
+    ownAuth:
+      paths: ["/*/json", "/*/sse", "/*/raw", "/*/auth", "/v1/health"]
   manifests: manifests/
   updates: {channel: stable, automerge: patch}

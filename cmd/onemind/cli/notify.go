@@ -36,6 +36,20 @@ type notifyTestResult struct {
 	Receipt   map[string]any `json:"receipt,omitempty"`
 }
 
+// notifyEverywhere is the answer of POST /v1/notifications/test: one row per place the caller is told
+// things (the inbox row that the dashboard and the desktop banner show, then each channel and phone).
+type notifyEverywhere struct {
+	NotificationID string `json:"notification_id"`
+	Results        []struct {
+		Kind      string `json:"kind"`
+		ID        string `json:"id"`
+		Label     string `json:"label"`
+		Delivered bool   `json:"delivered"`
+		LatencyMS int    `json:"latency_ms"`
+		Error     string `json:"error,omitempty"`
+	} `json:"results"`
+}
+
 // notifyCommands is `onemind notify`: the caller's own alert channels (contract §12.14). It covers
 // the SMS channel of issue #869: add one (`notify channel add sms`), list them, and send a test
 // (`notify test sms`). The provider credential is typed by the person, read without echo or from
@@ -63,10 +77,17 @@ func notifyCommands(a *App) []*cobra.Command {
 
 	var channelID string
 	test := &cobra.Command{
-		Use:   "test sms",
-		Short: "Send one labelled test text and show the provider's receipt or its error",
-		Args:  cobra.ExactArgs(1),
+		Use:   "test [sms]",
+		Short: "Send a labelled test to your inbox, every channel and every phone; `test sms` sends one text and shows the receipt",
+		Long: "With no argument: POST /v1/notifications/test puts a test in your inbox (the dashboard shows it and the desktop\n" +
+			"app raises a banner from it) and sends one to each of your channels and registered phones, then prints what\n" +
+			"each did. Exit 1 when any of them failed. With --channel ID: only that channel. `test sms`: your SMS channel.",
+		Example: "  onemind notify test\n  onemind notify test --channel chn_01J...\n  onemind notify test sms",
+		Args:    cobra.MaximumNArgs(1),
 		RunE: func(_ *cobra.Command, args []string) error {
+			if len(args) == 0 {
+				return notifyTestAll(a, channelID)
+			}
 			if args[0] != "sms" {
 				return exitWith(ExitUsage, "usage", fmt.Sprintf("unknown channel kind %q (only sms)", args[0]))
 			}
@@ -113,7 +134,7 @@ func notifyCommands(a *App) []*cobra.Command {
 			return nil
 		},
 	}
-	test.Flags().StringVar(&channelID, "channel", "", "channel id, when you have more than one SMS channel")
+	test.Flags().StringVar(&channelID, "channel", "", "test only this channel id (or pick one of several SMS channels)")
 	g.AddCommand(test)
 	return []*cobra.Command{g}
 }
@@ -263,4 +284,59 @@ func orEmpty(v any) any {
 		return ""
 	}
 	return v
+}
+
+// notifyTestAll is `onemind notify test`: every place the caller is told things, or with --channel one channel.
+func notifyTestAll(a *App, channelID string) error {
+	cl, _, err := a.client()
+	if err != nil {
+		return err
+	}
+	if channelID != "" {
+		var res notifyTestResult
+		if err := cl.Do(bg(), http.MethodPost, "/v1/notifications/channels/"+url.PathEscape(channelID)+"/test", map[string]any{}, &res); err != nil {
+			return err
+		}
+		if a.G.JSON {
+			if err := printJSON(a.Stdout, res); err != nil {
+				return err
+			}
+		} else if res.Delivered {
+			fmt.Fprintf(a.Stdout, "sent to %s (%d ms)\n", channelID, res.LatencyMS)
+		}
+		if !res.Delivered {
+			return exitWith(ExitError, "delivery_failed", "test not sent: "+sanitize(res.Error))
+		}
+		return nil
+	}
+	var out notifyEverywhere
+	if err := cl.Do(bg(), http.MethodPost, "/v1/notifications/test", map[string]any{}, &out); err != nil {
+		return err
+	}
+	failed := 0
+	rows := [][]string{}
+	for _, r := range out.Results {
+		state := fmt.Sprintf("sent (%d ms)", r.LatencyMS)
+		if !r.Delivered {
+			failed++
+			state = "FAILED: " + sanitize(r.Error)
+		}
+		rows = append(rows, []string{r.Kind, sanitize(r.Label), state})
+	}
+	if a.G.JSON {
+		if err := printJSON(a.Stdout, out); err != nil {
+			return err
+		}
+	} else {
+		if err := table(a.Stdout, "WHERE\tLABEL\tRESULT", rows); err != nil {
+			return err
+		}
+		if len(out.Results) == 1 {
+			fmt.Fprintln(a.Stdout, "No channel or phone is set up yet: add one with `onemind notify channel add` or pair the phone app.")
+		}
+	}
+	if failed > 0 {
+		return exitWith(ExitError, "delivery_failed", fmt.Sprintf("%d of %d tests failed", failed, len(out.Results)))
+	}
+	return nil
 }

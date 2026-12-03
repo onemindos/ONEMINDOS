@@ -796,6 +796,39 @@ class NotifyService:
             out["receipt"] = receipt.as_json()
         return out
 
+    def test_all(self, person_id: str) -> dict:
+        """One labelled test to every place this person is told things (POST /v1/notifications/test).
+
+        The inbox row comes first: the dashboard lists it and the desktop app's banner is made from
+        it (desktop/src-tauri/src/inbox.rs). Then each of the person's channels and push devices is
+        tested now, one by one, and a failure of one never stops the next.
+        """
+        now = self.clock()
+        [nid] = self._fanout(
+            [person_id], severity="info", topic="security", title="Test from OneMind",
+            body="If you can read this here, your inbox works. Phones and other channels are tested at the same time.",
+            link=None, source="notify.test", action_id=None, alert_id=None, inapp_only=True)
+        results = [{"kind": "inbox", "id": nid, "label": "Dashboard inbox and desktop banner", "delivered": True, "latency_ms": 0}]
+        targets = [(c.id, c.kind, c.label) for c in self.repo.list_channels(person_id)]
+        targets += [(d.id, d.platform, d.label) for d in self.repo.list_devices(person_id)]
+        for tid, kind, label in targets:
+            r = self.test_target(tid, person_id) if tid.startswith("chn_") else self._test_device(tid, now)
+            results.append({"kind": kind, "id": tid, "label": label, **r})
+        return {"notification_id": nid, "results": results}
+
+    def _test_device(self, device_id: str, now: datetime) -> dict:
+        """A push device gets the same labelled ping a real alert would send."""
+        msg = Message(id=new_id("ntf"), severity="info", topic="security", title="Test from OneMind",
+                      body="If you can read this, the phone works.", link=None, created_at=iso(now) or "",
+                      box_id=self.box_id)
+        start = time.monotonic()
+        try:
+            self._send_to(device_id, msg, kind="test")
+        except (DeliveryError, LookupError) as exc:
+            return {"delivered": False, "latency_ms": int((time.monotonic() - start) * 1000), "error": str(exc)[:300]}
+        self._target_ok(device_id)
+        return {"delivered": True, "latency_ms": int((time.monotonic() - start) * 1000)}
+
     # ---- POST /v1/notifications/send and built-in app posts (topics.py) ---------------------
     def post(self, principal: Principal, *, topic: str, severity: str, title: str, body: str = "",
              link: str | None = None, asset_id: str | None = None, group_key: str | None = None,
