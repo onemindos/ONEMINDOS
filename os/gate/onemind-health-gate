@@ -94,6 +94,10 @@ fell-back)
   if printf '%s\n' "$DF" | grep -q " slot=$P version=$PV decision=trial "; then
     verdict=environment-bad; again="re-offered (REC-DEC-45)"
     why="its trial boots ran in recovery mode: the data disk failed, which says nothing about the image"
+    if printf '%s\n' "$DF" | grep " slot=$P version=$PV decision=trial " | grep -q " reason=data-too-new "; then
+      # #1117: that version cannot read this data disk at all; offering it again would only repeat the outage.
+      verdict=image-bad; again="never retried"; why="it is older than this box's data disk format (recovery mode: data-too-new)"
+    fi
   fi
   rauc status mark-bad other >/dev/null 2>&1
   clear_pending
