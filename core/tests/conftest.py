@@ -54,6 +54,35 @@ ADULT = {"Authorization": "Bearer dev-adult-token-change-me"}
 GUEST = {"Authorization": "Bearer dev-guest-token-change-me"}
 AGENT = {"Authorization": "Bearer dev-agent-token-change-me"}
 
+# The header dicts above are shared by every test in a worker process, so a test that changes one
+# changes it for every later test. Starlette's TestClient.websocket_connect does exactly that: it
+# setdefault()s connection, sec-websocket-key and sec-websocket-version into the dict it is given.
+# A leaked OWNER then sent a second Sec-WebSocket-Key on a real WebSocket handshake, and uvicorn
+# refused it with 400 (test_domain_ingress, core train #1627). Pass a copy: headers={**OWNER}.
+SHARED_HEADERS = {"LEGACY_CLIENT": LEGACY_CLIENT, "OWNER_BOUND": OWNER_BOUND, "OWNER": OWNER,
+                  "ADULT": ADULT, "GUEST": GUEST, "AGENT": AGENT}
+_SHARED_HEADERS_AT_IMPORT = {name: dict(value) for name, value in SHARED_HEADERS.items()}
+
+
+def restore_shared_headers() -> list[str]:
+    """Put every shared header dict back as conftest defined it; return the names a test had changed."""
+    changed = []
+    for name, value in SHARED_HEADERS.items():
+        if value != _SHARED_HEADERS_AT_IMPORT[name]:
+            changed.append(name)
+            value.clear()
+            value.update(_SHARED_HEADERS_AT_IMPORT[name])
+    return changed
+
+
+@pytest.fixture(autouse=True)
+def _shared_headers_stay_unchanged():
+    """Fail the test that changes a shared header dict (and undo it), instead of a later test elsewhere."""
+    yield
+    if changed := restore_shared_headers():
+        pytest.fail(f"this test changed the shared header dict(s) {', '.join(changed)} from conftest; "
+                    "pass a copy (headers={**OWNER}), e.g. to TestClient.websocket_connect", pytrace=False)
+
 
 def plan_body(client, action_id: str) -> dict:
     """{"plan_sha256": ...} of the plan the owner is shown, or {} for an action with no fingerprint."""
