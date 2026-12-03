@@ -279,6 +279,11 @@ export class MockApi implements OneMindApi {
   apiTokens = unsupported('Agents');
   killSwitch = unsupported('Agents');
   setKillSwitch = unsupported('Agents');
+  hubMode = unsupported('Modes');
+  setHubMode = unsupported('Modes');
+  stops = unsupported('Stop');
+  applyStop = unsupported('Stop');
+  resumeStop = unsupported('Stop');
   osUpdates = unsupported('OS updates');
   osUpdateHistory = unsupported('OS updates');
   monitoringSummary = unsupported('Live usage');

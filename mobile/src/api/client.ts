@@ -39,6 +39,10 @@ import {
   type Instance,
   type FamilyProfile,
   type KillSwitch,
+  type HubModeState,
+  type HubMode,
+  type StopRequest,
+  type StopView,
   type TokenInfo,
   type CreatedUser,
   type UserInfo,
@@ -129,6 +133,11 @@ export const OP = {
   tokens: 'GET /v1/tokens',
   killSwitch: 'GET /v1/agents/kill-switch',
   killSwitchSet: 'PUT /v1/agents/kill-switch',
+  modeGet: 'GET /v1/instance/mode',
+  modeSet: 'PUT /v1/instance/mode',
+  stopList: 'GET /v1/stop',
+  stopApply: 'POST /v1/stop',
+  stopResume: 'DELETE /v1/stop/{}',
   osUpdates: 'GET /v1/os/updates',
   osUpdateHistory: 'GET /v1/os/updates/history',
   monitoringSummary: 'GET /v1/monitoring/summary',
@@ -410,6 +419,13 @@ export interface OneMindApi {
   apiTokens(): Promise<TokenInfo[]>;
   killSwitch(): Promise<KillSwitch>;
   setKillSwitch(on: boolean, reason?: string): Promise<KillSwitch>;
+  /** The box's mode (calm, focus, away, night, ops, omni). Setting it is owner-only; Omni asks for a passkey. */
+  hubMode(): Promise<HubModeState>;
+  setHubMode(mode: HubMode | 'end-omni'): Promise<HubModeState>;
+  /** C9 Stop: the active and past holds (owner), start one with an idempotency key, and release one (owner, passkey). */
+  stops(): Promise<StopView[]>;
+  applyStop(body: StopRequest, key: string): Promise<StopView>;
+  resumeStop(id: string, key: string): Promise<StopView>;
   // System screens (read only, except that an install or a control is filed as a request).
   osUpdates(): Promise<OsUpdateStatus>;
   osUpdateHistory(): Promise<OsUpdateHistory>;
@@ -1115,6 +1131,21 @@ export class HttpApi implements OneMindApi {
   }
   killSwitch() {
     return this.req<KillSwitch>('GET', '/v1/agents/kill-switch');
+  }
+  hubMode() {
+    return this.req<HubModeState>('GET', '/v1/instance/mode');
+  }
+  setHubMode(mode: HubMode | 'end-omni') {
+    return this.req<HubModeState>('PUT', '/v1/instance/mode', { mode });
+  }
+  stops() {
+    return this.req<StopView[]>('GET', '/v1/stop', undefined, 'array');
+  }
+  applyStop(body: StopRequest, key: string) {
+    return this.req<StopView>('POST', '/v1/stop', body, 'object', { headers: { 'Idempotency-Key': key } });
+  }
+  resumeStop(id: string, key: string) {
+    return this.req<StopView>('DELETE', `/v1/stop/${enc(id)}`, undefined, 'object', { headers: { 'Idempotency-Key': key } });
   }
   setKillSwitch(on: boolean, reason?: string) {
     return this.req<KillSwitch>('PUT', '/v1/agents/kill-switch', reason ? { on, reason } : { on });
