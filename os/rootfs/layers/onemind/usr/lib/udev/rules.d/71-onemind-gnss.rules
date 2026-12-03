@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: Apache-2.0
+# I2: a GNSS (GPS) receiver on USB starts gpsd; with none plugged in, gpsd never runs and opens no port.
+# The Debian gpsd.service, gpsd.socket and gpsdctl@.service are masked in the image (os/rootfs/Containerfile).
+# This rule asks systemd for onemind-gpsd-add@<tty>.service, which starts onemind-gpsd.service (loopback only) and
+# adds the device to it. A receiver is matched by the hwdb flag ID_GNSS or ID_GPS, or by a u-blox USB id (1546).
+# Nothing here opens the device; unplugging it removes it from gpsd (the unit is bound to the device node).
+# UNVERIFIED on hardware: no USB receiver has been plugged in yet (research/DEBIAN-PACKAGES.md, untested list).
+ACTION=="remove", GOTO="onemind_gnss_end"
+SUBSYSTEM!="tty", GOTO="onemind_gnss_end"
+KERNEL!="ttyUSB[0-9]*|ttyACM[0-9]*", GOTO="onemind_gnss_end"
+ENV{ID_GNSS}=="1", GOTO="onemind_gnss_start"
+ENV{ID_GPS}=="1", GOTO="onemind_gnss_start"
+SUBSYSTEMS=="usb", ATTRS{idVendor}=="1546", ATTRS{idProduct}=="01a[5-9]", GOTO="onemind_gnss_start"
+GOTO="onemind_gnss_end"
+LABEL="onemind_gnss_start"
+TAG+="systemd", ENV{SYSTEMD_WANTS}+="onemind-gpsd-add@%k.service"
+LABEL="onemind_gnss_end"

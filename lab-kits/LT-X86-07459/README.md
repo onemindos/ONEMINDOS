@@ -57,7 +57,7 @@ Follow **sections A to D of [../LT-X86-01/INSTALL-BEELINK.md](../LT-X86-01/INSTA
 - If the all-in-one has no extra USB ports free for the keyboard and stick at once, use a USB hub.
 
 ## 2b. Turn Secure Boot on (optional, only with a signed release)
-The x86 image boots a **signed kernel image (UKI)** for each slot (D-019; Lane S, D-041). It also runs with Secure Boot off, so this step is optional and can be done later without a re-install. **Secure Boot** makes the firmware refuse any boot file not signed by a key in its **db** list, so nobody can boot a changed kernel or add `init=/bin/sh` at the keyboard.
+The x86 image boots a **signed kernel image (UKI)** for each slot (D-019; Lane S, D-043). It also runs with Secure Boot off, so this step is optional and can be done later without a re-install. **Secure Boot** makes the firmware refuse any boot file not signed by a key in its **db** list, so nobody can boot a changed kernel or add `init=/bin/sh` at the keyboard.
 
 **Do it only when both are true:** the image is a release on the signed-UKI route (its release record names the `efi` route; dev images are signed with throwaway keys, and today's nightly is still the GRUB route), and you have OneMind's enrolment files from the key ceremony ([CEREMONY.md, Secure Boot keys](../../os/update/CEREMONY.md#secure-boot-keys-lane-s-rehearsal)). Otherwise skip this section and keep Secure Boot off.
 

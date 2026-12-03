@@ -340,6 +340,7 @@ RUN set -eu; \
     systemctl mask fwupd-refresh.timer fwupd-refresh.service >/dev/null; \
     systemctl mask sleep.target suspend.target hibernate.target hybrid-sleep.target suspend-then-hibernate.target >/dev/null; \
     systemctl enable logrotate.timer >/dev/null; \
+    systemctl mask gpsd.service gpsd.socket gpsdctl@.service >/dev/null; \
     systemctl enable fstrim.timer >/dev/null; \
     systemctl enable smartmontools.service >/dev/null; \
     test -x /usr/lib/onemind/smartd-notify; \
@@ -357,6 +358,7 @@ RUN set -eu; \
       systemctl mask prometheus-node-exporter.service >/dev/null; \
       systemctl enable onemind-node-exporter.service >/dev/null; \
       command -v prometheus-node-exporter >/dev/null; \
+      command -v gpsd >/dev/null; command -v gpsdctl >/dev/null; \
       systemctl mask radicale.service >/dev/null; \
     else rm -f /usr/lib/sysusers.d/onemind-pim-dav.conf; fi; \
     for db in passwd group shadow; do \

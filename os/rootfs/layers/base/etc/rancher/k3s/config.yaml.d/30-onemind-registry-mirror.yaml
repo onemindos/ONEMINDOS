@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: Apache-2.0
+# Market 3.0 task 9: the embedded registry mirror (Spegel, built into k3s; docs.k3s.io/installation/registry-mirror).
+# Every machine in the cluster can then pull an image another machine already holds, without the internet,
+# so an app placed on a Pi worker starts from the hub's copy. The flag is read by servers and enables the
+# mirror for the whole cluster; registries.yaml beside this directory says which registries take part.
+# Peers find each other on TCP 5001 and serve blobs on 6443, both over the mesh only
+# (etc/onemind/host.d/20-k3s-registry-mirror.nft). Apps are pinned by digest, which a peer cannot forge.
+embedded-registry: true

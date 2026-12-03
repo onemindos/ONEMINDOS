@@ -96,3 +96,35 @@ def test_spoofed_ids_cannot_push_real_nodes_out_of_the_list(box):
     ids = [n["node_id"] for n in body["nodes"]]
     assert body["node_count"] == 102 and len(ids) == 64
     assert ids[:2] == [hub, "zz-real"]  # hub first, then the online node, then the rest
+
+
+# ---- Lane L3: the "Trial box" flag ----------------------------------------------------------------------------
+
+def _trial_box(settings, clock, executor, flag):
+    from dataclasses import replace
+    return TestClient(create_app(replace(settings, trial_file=flag), clock=clock, executor=executor))
+
+
+def test_a_real_box_has_no_trial_flag(box):
+    assert box.get("/v1/os/about", headers=OWNER).json()["trial"] is None
+
+
+def test_a_missing_flag_file_is_a_real_box(settings, clock, executor, tmp_path):
+    with _trial_box(settings, clock, executor, tmp_path / "trial.json") as c:
+        assert c.get("/v1/os/about", headers=OWNER).json()["trial"] is None
+
+
+def test_the_flag_file_makes_a_trial_box_with_its_date(settings, clock, executor, tmp_path):
+    flag = tmp_path / "trial.json"
+    flag.write_text(json.dumps({"schema": "onemind.trial/v1", "since": "2026-12-02T18:00:00Z", "source": "esp"}))
+    with _trial_box(settings, clock, executor, flag) as c:
+        assert c.get("/v1/os/about", headers=OWNER).json()["trial"] == {"since": "2026-12-02T18:00:00Z"}
+        assert c.get("/v1/os/about").status_code == 401  # still behind sign-in
+
+
+@pytest.mark.parametrize("text", ["not json", "[]", '{"since": 5}', '{"since": "yesterday"}', ""])
+def test_a_damaged_flag_is_still_a_trial_box_with_no_date(settings, clock, executor, tmp_path, text):
+    flag = tmp_path / "trial.json"
+    flag.write_text(text)
+    with _trial_box(settings, clock, executor, flag) as c:
+        assert c.get("/v1/os/about", headers=OWNER).json()["trial"] == {"since": None}

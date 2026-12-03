@@ -5,6 +5,10 @@ The app CI gate (§9.4) and the daily rescan (§10.2) write apps/<id>/scan.json.
 reads it: the catalog shows {scanned_at, result}, and approving an app.install is refused with
 409 stale_precondition unless the record exists, says "pass" and is at most 7 days old.
 
+Market 3.0 task 3 (Market 2.0 task 1, PR #1486): the box can also scan an app itself when the
+repository's record is missing or stale (appstore/boxscan.py, one record per image digest). pick_scan() decides which of the two records the gate reads; the gate
+and its 7-day rule do not change.
+
 A record that cannot be read, is not JSON, or has a bad timestamp or result counts as missing:
 an unreadable scan is no evidence that the app was scanned.
 """
@@ -13,7 +17,8 @@ from __future__ import annotations
 
 import json
 import logging
-from dataclasses import dataclass
+import re
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -27,6 +32,7 @@ MAX_AGE = timedelta(days=7)
 # (otherwise a mistyped year would keep an app "fresh" forever).
 MAX_FUTURE_SKEW = timedelta(minutes=5)
 MAX_BYTES = 1024 * 1024
+CVE_RE = re.compile(r"^CVE-[0-9]{4}-[0-9]{4,}$")
 RESULTS = ("pass", "fail")
 
 # Quality tiers (#174). The app gate writes scan.json "quality": {tier, evidence}, where evidence is
@@ -54,12 +60,42 @@ class ScanRecord:
     # {"tier": "none|bronze|silver|gold", "evidence": {level: {check: bool}}}; None on a scan from
     # before quality tiers (the Market shows "not rated yet", never a guessed tier).
     quality: dict | None = None
+    # Who wrote the record: "repo" (apps/<id>/scan.json from the CI gate) or "box" (scanned on this box).
+    origin: str = "repo"
+    # What the scan counted, summed over the images (risk.py reads it; None on a record that has no image
+    # entries): critical_fixable, critical, high, high_fixable (None when the record does not say),
+    # secrets, cves (the CVE ids found, for the KEV row), other_fail (the CI gate failed it for a reason that is not a finding: smoke test, licence).
+    findings: dict | None = None
 
     def summary(self) -> dict:
         """The §11.4 catalog scan summary, including the licence evidence the gate recorded."""
         # quality is always present (null before quality tiers), so MCP list_apps and GET /v1/apps show the same body.
         return {"scanned_at": self.scanned_at.isoformat().replace("+00:00", "Z"), "result": self.result,
                 "reason": self.reason, "licence": self.licence, "quality": self.quality}
+
+
+def pick_scan(repo: ScanRecord | None, box: ScanRecord | None) -> ScanRecord | None:
+    """The record the gate reads when the repository and this box both may have one (Market 2.0).
+
+    - A repository "fail" is never lifted by a box record: the CI gate also counts a failed smoke
+      test and a blocked licence, which the box scan does not check. Only a human (a new scan
+      from the gate, or the F-7 owner override with its own checks) moves past it.
+    - Otherwise the newer record wins. A box "pass" refreshes a week-old repository pass, and a box
+      "fail" newer than a repository pass blocks: fresher evidence about the same bytes counts.
+    - The licence and quality evidence of a repository pass stay with the app (the box does not
+      re-judge them), and a failed record has no quality tier.
+    The caller only hands in a box record made for the image digests the app runs now (boxscan.py).
+    """
+    if box is None:
+        return repo
+    if repo is None:
+        return box
+    if repo.result == "fail" or repo.scanned_at > box.scanned_at:
+        return repo
+    quality = repo.quality
+    if quality is not None and box.result != "pass":
+        quality = {**quality, "tier": "none"}
+    return replace(box, licence=box.licence or repo.licence, quality=box.quality or quality)
 
 
 # scan.json path -> (stat signature, record). GET /v1/apps reads every app's scan on every poll; the
@@ -119,7 +155,7 @@ def _read_scan_file(app_dir: Path, path: Path) -> ScanRecord | None:
     else:
         licence = None
     return ScanRecord(licence=licence, quality=_quality(doc.get("quality"), result), scanned_at=ts, result=result, malware=_malware(doc.get("images")),
-                      reason=_reason(doc) if result == "fail" else None)
+                      reason=_reason(doc) if result == "fail" else None, findings=_findings(doc))
 
 
 def _quality(raw: object, result: str) -> dict | None:
@@ -172,6 +208,38 @@ def _reason(doc: dict) -> str:
     return "; ".join(parts)[:600] or "the gate computed fail (see the app's README)"
 
 
+def _findings(doc: dict) -> dict | None:
+    """The counts risk.py needs, summed over images[]; a count the record does not give is 0 (as _reason reads it)."""
+    images = doc.get("images")
+    images = [i for i in images if isinstance(i, dict)] if isinstance(images, list) else []
+    if not images:
+        return None
+    trivy = [i["trivy"] if isinstance(i.get("trivy"), dict) else {} for i in images]
+    high_fixable = [t.get("high_fixable") for t in trivy]
+    lic = doc.get("licence")
+    return {
+        "critical_fixable": sum(_count(t.get("critical_fixable")) for t in trivy),
+        "critical": sum(_count(t.get("critical")) for t in trivy),
+        "high": sum(_count(t.get("high")) for t in trivy),
+        "high_fixable": sum(_count(h) for h in high_fixable) if all(isinstance(h, int) for h in high_fixable) else None,
+        "secrets": sum(_count(i.get("secrets")) for i in images),
+        "cves": _cves(images),
+        "other_fail": doc.get("smoke") not in (None, "pass") or (isinstance(lic, dict) and lic.get("class") == "blocked"),
+    }
+
+
+def _cves(images: list[dict]) -> list[str]:
+    """The CVE ids the scan found, summed over images[].cves and images[].vex_suppressed_cves (a VEX statement
+    lowers the count, never the KEV row: N-02). A record from before task 7 lists none."""
+    found: set[str] = set()
+    for i in images:
+        for key in ("cves", "vex_suppressed_cves"):
+            ids = i.get(key)
+            if isinstance(ids, list):
+                found.update(c for c in ids if isinstance(c, str) and CVE_RE.match(c))
+    return sorted(found)
+
+
 def _malware(images: object) -> int | None:
     # No image entries means ClamAV ran on nothing: app-gate skips an image whose pin check
     # failed, so a failed record can list none. "daily-unknown" is app-gate's mark for a run
@@ -200,6 +268,8 @@ def scan_problem(app_id: str, record: ScanRecord | None, now: datetime) -> str |
     if record is None:
         return f"app {app_id!r} has no valid scan record ({SCAN_FILE}); nothing unscanned runs"
     if record.result != "pass":
+        if record.origin == "box":  # say what this box found, so the owner sees why
+            return f"app {app_id!r} failed its last scan on this box ({record.summary()['scanned_at']}): {record.reason}"
         return f"app {app_id!r} failed its last scan ({record.summary()['scanned_at']})"
     age = now - record.scanned_at
     if age < -MAX_FUTURE_SKEW:

@@ -246,12 +246,12 @@ Licences were checked from each project's own repository or terms on 2026-11-26.
   - an emulator launch test of the release APK, which would have caught the 2026-11 crash;
   - and, on hardware, the `android-live-test` steps.
 - **Feedback without tracking:** "Report a problem" (#842) and the founder's own daily use. There is no analytics.
-- **New apps start from the template (F5),** so every app gets the same sync, permissions, backup and AI wiring for free.
+- **New apps start from the template (F5),** so every app gets the same sync, permissions, backup and AI wiring for free; until F5 exists they copy Reminders ([`docs/apps/README.md`](../apps/README.md)).
 
 ## 7. Order
 
 1. **Foundation:** F1 OneMind Sync, then F2 (#641), then F3 (#642) and F4 (device bridge), then F5 (template).
-2. **Proof app: Reminders.** It is the smallest app, and it exercises sync, offline, notifications and AI tools end to end on web and Android.
+2. **Proof app: Reminders.** It is the smallest app, and it exercises sync, offline, notifications and AI tools end to end on web and Android. It is also **the template every other app copies** (founder, 2026-11-29): [`docs/apps/README.md`](../apps/README.md) lists the app contract it proves.
 3. **The Everyday wave for Codex, one PR at a time:** Find My Devices, Map, Weather, Scanner, Recorder, Translate, Notes. Calendar and Contacts come after the sign-in door (#994).
 4. Media screens and Whiteboard.
 

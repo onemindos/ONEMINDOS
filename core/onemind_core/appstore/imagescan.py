@@ -28,9 +28,12 @@ installs or approves anything.
 
 from __future__ import annotations
 
+import copy
+import gzip
 import hashlib
 import json
 import logging
+import platform
 import re
 import subprocess
 import threading
@@ -43,6 +46,8 @@ from pathlib import Path
 from typing import Any
 
 import yaml
+
+from . import provenance as prov
 
 log = logging.getLogger("onemind.imagescan")
 
@@ -57,6 +62,34 @@ TRIVY_IMAGE = "ghcr.io/aquasecurity/trivy@sha256:8f6bb947dbc528902e11f2f5be52f7b
 TRIVY_DB_REPO = "ghcr.io/aquasecurity/trivy-db@sha256:000cc9c23b9ac1e98e5b75477fc44d9616dbfd7c50fa7a16f5b2a35d0fe1b162"
 TRIVY_JAVA_DB_REPO = "ghcr.io/aquasecurity/trivy-java-db@sha256:1c9d428182c7ee4f3000466f00a19e2be34789e5ee452a175730bbfd0ffdb797"
 COSIGN_IMAGE = "ghcr.io/sigstore/cosign/cosign@sha256:0f06154836d2de34f887a5c273506d52ca43edaa1d9e53e6510fa78a48f69c2d"
+# Market 3.0 task 3 (read from the registries on 2026-12-02): regctl (regclient, Apache-2.0, a scratch image
+# that runs as non-root) resolves and copies an image; ClamAV 1.4.6 on Debian 13 (the version Debian 13 ships;
+# this tag has amd64 and arm64) checks the copy for malware.
+REGCTL_IMAGE = "ghcr.io/regclient/regctl@sha256:45b57933c2b67bb1e280b4baaa220ef1ab212c81268ab19589fa1e83719c7c82"
+CLAMAV_IMAGE = "docker.io/clamav/clamav@sha256:806639a6e3a45ae1d6f3932722c3e016e5b93452f93d444538f697c39d6af16b"
+OFFLINE = "onemind.io/offline"  # a pod with this label gets no network at all (offline_policy_doc)
+TRUST_ANNOTATION = "onemind.io/sigstore-trusted-root"  # Market 3.0 task 6: the release's trust root, for cosign
+MAX_TRUST_ROOT = 128 * 1024  # well inside the 256 KiB a pod's annotations may hold
+IMAGES_DIR, CLAM_DIR = "/cache/images", "/cache/clamav"
+# Market 3.0 task 7: the mirrored publisher VEX documents of the catalogue release, one ConfigMap mounted read-only.
+# The offline scan reads them as files (--vex FILE). Only this reviewed mirror, shipped in the signed release, may
+# suppress a CVE: the publisher's own attestation in the registry (--vex oci) is never applied, because any
+# publisher could mark every CVE not_affected and turn its own app Green (second review N-02). Trivy drops a CVE a
+# mirrored statement marks not_affected or fixed (and reports it apart with --show-suppressed), so parse_trivy does
+# not count it; a suppressed CVE id is still kept (vex_suppressed_cves) so a KEV CVE is never hidden.
+VEX_MAP, VEX_DIR = "onemind-vex", "/vex"
+CLAM_SYNC_EVERY_S = 86400.0  # fresh ClamAV signatures at most a day old
+ARCHES = {"x86_64": "amd64", "amd64": "amd64", "aarch64": "arm64", "arm64": "arm64"}
+INDEX_TYPES = ("application/vnd.oci.image.index.v1+json", "application/vnd.docker.distribution.manifest.list.v2+json")
+DIGEST_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
+# The copy is scanned, then every copy is removed (one scan at a time; the volume is shared with the databases).
+# ClamAV exits 1 on a hit: that is a finished scan, so only 2 and above fail the Job. A file past the raised
+# limits is reported (Heuristics.Limits.Exceeded), never silently skipped.
+CLAMSCAN = ('clamscan --stdout --recursive --infected --alert-exceeds-max=yes --database=' + CLAM_DIR
+            + ' --tempdir=/tmp --max-filesize=4000M --max-scansize=4000M --max-files=1000000 "$1"; rc=$?; '
+            + 'rm -rf ' + IMAGES_DIR + '/*; [ "$rc" -le 1 ] && exit 0; exit "$rc"')
+FRESHCLAM = ('mkdir -p ' + CLAM_DIR + ' && printf "DatabaseDirectory ' + CLAM_DIR + '\\nDatabaseMirror database.clamav.net\\n"'
+             + ' > /tmp/freshclam.conf && exec freshclam --stdout --config-file=/tmp/freshclam.conf')
 
 # Private, link-local and carrier-grade-NAT ranges the scan Job may never reach (built from parts so no
 # address literal sits in the source).
@@ -64,8 +97,10 @@ NOT_REACHABLE = tuple(f"{a}.{b}.0.0/{n}" for a, b, n in ((10, 0, 8), (172, 16, 1
                                                         (100, 64, 10)))
 ANY_V4 = "0.0.0.0/0"
 
+UID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")  # a Kubernetes object uid
 IMAGE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/-]{0,200}@sha256:[0-9a-f]{64}$")
 MAX_LOG_BYTES = 32 * 1024 * 1024
+MAX_CVES = 5000  # CVE ids kept per image entry
 
 Runner = Callable[..., "subprocess.CompletedProcess[str]"]
 
@@ -96,7 +131,9 @@ def namespace_docs() -> list[dict]:
         "apiVersion": "networking.k8s.io/v1", "kind": "NetworkPolicy",
         "metadata": {"name": "scan-egress", "namespace": NAMESPACE, "labels": _labels("policy")},
         "spec": {
-            "podSelector": {}, "policyTypes": ["Ingress", "Egress"],  # no ingress rule: nothing may connect in
+            # Every pod but the offline scan; no ingress rule: nothing may connect in.
+            "podSelector": {"matchExpressions": [{"key": OFFLINE, "operator": "DoesNotExist"}]},
+            "policyTypes": ["Ingress", "Egress"],
             "egress": [
                 {"to": [{"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "kube-system"}}}],
                  "ports": [{"protocol": "UDP", "port": 53}, {"protocol": "TCP", "port": 53}]},
@@ -112,6 +149,13 @@ def namespace_docs() -> list[dict]:
         "spec": {"accessModes": ["ReadWriteOnce"], "resources": {"requests": {"storage": "4Gi"}}},
     }
     return [ns, policy, pvc]
+
+
+def offline_policy_doc() -> dict:
+    """The offline scan pod gets no ingress and no egress, not even DNS: it only reads the local copy."""
+    return {"apiVersion": "networking.k8s.io/v1", "kind": "NetworkPolicy",
+            "metadata": {"name": "scan-offline", "namespace": NAMESPACE, "labels": _labels("policy")},
+            "spec": {"podSelector": {"matchLabels": {OFFLINE: "true"}}, "policyTypes": ["Ingress", "Egress"]}}
 
 
 def job_doc(name: str, kind: str, image: str, args: list[str], *, deadline_s: int, command: list[str] | None = None,
@@ -154,8 +198,14 @@ def job_doc(name: str, kind: str, image: str, args: list[str], *, deadline_s: in
     }
 
 
+def vex_args(vex: tuple[str, ...] | list[str] = ()) -> list[str]:
+    """Trivy's VEX flags: only the mirrored files of the signed release, never the registry's attestation."""
+    return ["--show-suppressed"] + [a for n in vex for a in ("--vex", f"{VEX_DIR}/{n}")]
+
+
 def trivy_scan_args(ref: str) -> list[str]:
-    """Offline scan: the database is on the volume; nothing is downloaded at scan time."""
+    """Scan of a remote image: the database is on the volume; only the registry is read at scan time. No VEX
+    is applied: the publisher's own attestation never lowers the count (N-02)."""
     return ["image", "--quiet", "--format", "json", "--scanners", "vuln,secret", "--image-src", "remote",
             "--cache-dir", "/cache", "--skip-db-update", "--skip-java-db-update", "--offline-scan",
             "--skip-version-check", "--timeout", "20m", ref]
@@ -168,6 +218,153 @@ def trivy_sync_args() -> list[str]:
 def trivy_java_sync_args() -> list[str]:
     return ["image", "--quiet", "--download-java-db-only", "--cache-dir", "/cache",
             "--java-db-repository", TRIVY_JAVA_DB_REPO]
+
+
+def trivy_sbom_args(path: str) -> list[str]:
+    """Match an SBOM against the vulnerability database already on the volume: nothing is downloaded."""
+    return ["sbom", "--quiet", "--format", "json", "--scanners", "vuln", "--cache-dir", "/cache", "--skip-db-update",
+            "--skip-java-db-update", "--offline-scan", "--skip-version-check", "--timeout", "20m", path]
+
+
+SBOM_MAX = 900 * 1024  # a ConfigMap holds at most 1 MiB
+
+
+def fixable_critical(raw: str) -> list[str]:
+    """The sorted ids of every CRITICAL vulnerability with a fix in a Trivy JSON report."""
+    start = raw.find("{")
+    if start < 0:
+        raise ScanError("the scanner printed no JSON")
+    try:
+        doc, _ = json.JSONDecoder().raw_decode(raw[start:])
+    except ValueError as exc:
+        raise ScanError("the scanner output is not valid JSON") from exc
+    if not isinstance(doc, dict) or "Results" not in doc and "SchemaVersion" not in doc:
+        raise ScanError("the scanner output is not a Trivy report")
+    return sorted({str(v.get("VulnerabilityID")) for res in doc.get("Results") or []
+                   for v in res.get("Vulnerabilities") or []
+                   if v.get("Severity") == "CRITICAL" and v.get("FixedVersion")})
+
+
+def host_arch() -> str:
+    machine = platform.machine().lower()
+    return ARCHES.get(machine, machine)
+
+
+def _hex(ref: str) -> str:
+    return ref.rsplit("@sha256:", 1)[1]
+
+
+def resolve_args(ref: str) -> list[str]:
+    return ["manifest", "get", "--format", "raw-body", ref]
+
+
+def fetch_args(ref: str, arch: str) -> list[str]:
+    return ["image", "copy", "--platform", f"linux/{arch}", ref, f"ocidir://{IMAGES_DIR}/{_hex(ref)}"]
+
+
+def trivy_input_args(ref: str, fmt: str, vex: tuple[str, ...] | list[str] = ()) -> list[str]:
+    """Offline scan of the local copy (an OCI layout): no registry, no database download. `vex` names the
+    mirrored VEX files (in VEX_DIR) the CVE scan applies; the SBOM is not filtered."""
+    return ["image", "--quiet", "--format", fmt, "--scanners", "vuln,secret" if fmt == "json" else "vuln",
+            "--input", f"{IMAGES_DIR}/{_hex(ref)}", "--cache-dir", "/cache", "--skip-db-update",
+            "--skip-java-db-update", "--offline-scan", "--skip-version-check", "--timeout", "20m",
+            *(vex_args(vex) if fmt == "json" else [])]
+
+
+def vex_map_doc(docs: dict[str, str]) -> dict:
+    """The ConfigMap holding the mirrored VEX documents (empty when the release has none)."""
+    return {"apiVersion": "v1", "kind": "ConfigMap",
+            "metadata": {"name": VEX_MAP, "namespace": NAMESPACE, "labels": _labels("vex")}, "data": dict(docs)}
+
+
+def sbom_map_doc(job_name: str, job_uid: str, sbom_json: str) -> dict:
+    """The rematch SBOM as a ConfigMap owned by its Job (same name), so it is removed with the Job.
+    blockOwnerDeletion is false: true would need update on jobs/finalizers under
+    OwnerReferencesPermissionEnforcement, and nothing has to wait for this ConfigMap."""
+    return {"apiVersion": "v1", "kind": "ConfigMap",
+            "metadata": {"name": job_name, "namespace": NAMESPACE, "labels": _labels("rematch"),
+                         "ownerReferences": [{"apiVersion": "batch/v1", "kind": "Job", "name": job_name,
+                                              "uid": job_uid, "controller": False,
+                                              "blockOwnerDeletion": False}]},
+            "data": {"sbom.json": sbom_json}}
+
+
+def offline_scan_doc(name: str, ref: str, deadline_s: int, vex: tuple[str, ...] | list[str] = ()) -> dict:
+    """One pod with no network: Trivy for CVEs and secrets, Trivy for the CycloneDX SBOM, then ClamAV.
+    The two Trivy runs are init containers so they never share the cache at the same time."""
+    doc = job_doc(name, "offscan", TRIVY_IMAGE, trivy_input_args(ref, "json", vex), deadline_s=deadline_s)
+    tmpl = doc["spec"]["template"]
+    tmpl["spec"]["volumes"].append({"name": "vex", "configMap": {"name": VEX_MAP, "optional": True}})
+    tmpl["spec"]["containers"][0]["volumeMounts"].append({"name": "vex", "mountPath": VEX_DIR, "readOnly": True})
+    tmpl["metadata"]["labels"][OFFLINE] = "true"
+    vuln = tmpl["spec"]["containers"][0]
+    vuln["name"] = "vuln"
+    sbom = {**copy.deepcopy(vuln), "name": "sbom", "args": trivy_input_args(ref, "cyclonedx")}
+    clam = {**copy.deepcopy(vuln), "name": "clamav", "image": CLAMAV_IMAGE,
+            "command": ["sh", "-c", CLAMSCAN, "clamscan"], "args": [f"{IMAGES_DIR}/{_hex(ref)}"]}
+    tmpl["spec"]["initContainers"], tmpl["spec"]["containers"] = [vuln, sbom], [clam]
+    return doc
+
+
+def parse_manifest(raw: str, ref: str, arch: str) -> str:
+    """The digest of ref's build for arch, after checking the registry served exactly the pinned bytes."""
+    want = ref.rsplit("@", 1)[1]
+    if not any("sha256:" + hashlib.sha256(b).hexdigest() == want for b in (raw.encode(), raw.rstrip("\n").encode())):
+        raise ScanError("the registry answered with other bytes than the pinned digest")
+    try:
+        doc = json.loads(raw)
+    except ValueError as exc:
+        raise ScanError("the image manifest is not JSON") from exc
+    if not isinstance(doc, dict):
+        raise ScanError("the image manifest is not a JSON object")
+    if doc.get("mediaType") not in INDEX_TYPES and not isinstance(doc.get("manifests"), list):
+        return want  # a single-arch image: the pinned digest is the build
+    for m in doc.get("manifests") or []:
+        plat = m.get("platform") if isinstance(m, dict) and isinstance(m.get("platform"), dict) else {}
+        if plat.get("os") == "linux" and plat.get("architecture") == arch and DIGEST_RE.match(str(m.get("digest"))):
+            return m["digest"]
+    raise ScanError(f"the image has no linux/{arch} build, so it cannot run on this machine")
+
+
+def parse_clamscan(raw: str) -> dict:
+    """clamscan's summary to {infected, signatures}. No summary or no signatures is never "clean"."""
+    infected = re.search(r"^Infected files:\s*(\d+)\s*$", raw or "", re.M)
+    known = re.search(r"^Known viruses:\s*(\d+)\s*$", raw or "", re.M)
+    if not infected or not known:
+        raise ScanError("ClamAV printed no scan summary")
+    if int(known.group(1)) == 0:
+        raise ScanError("ClamAV has no signatures yet")
+    over = sum(1 for ln in raw.splitlines() if "Heuristics.Limits.Exceeded" in ln and ln.endswith(" FOUND"))
+    if over:
+        raise ScanError(f"{over} file(s) in the image are larger than ClamAV's scan limits; the image was not fully checked")
+    engine = re.search(r"^Engine version:\s*(\S+)", raw, re.M)
+    return {"infected": int(infected.group(1)),
+            "signatures": f"clamav-{engine.group(1) if engine else 'unknown'}-{known.group(1)}"}
+
+
+def parse_sbom(raw: str) -> bytes:
+    """The CycloneDX document Trivy printed, gzip-compressed for the database."""
+    start = (raw or "").find("{")
+    try:
+        doc, _ = json.JSONDecoder().raw_decode(raw[start:]) if start >= 0 else (None, 0)
+    except ValueError as exc:
+        raise ScanError("the SBOM is not valid JSON") from exc
+    if not isinstance(doc, dict) or doc.get("bomFormat") != "CycloneDX":
+        raise ScanError("the scanner printed no CycloneDX SBOM")
+    return gzip.compress(json.dumps(doc, separators=(",", ":")).encode(), mtime=0)
+
+
+def provenance_doc(name: str, ref: str, claim: prov.Claim, trusted_root: str) -> dict:
+    """Market 3.0 task 6: cosign checks a P1 claim. It reaches only the registry (scan-egress) and reads the
+    signed release's trust root from a pod annotation through a downward API volume, so the gateway's narrow
+    rights in onemind-scan (Jobs, policy, volume) stay as they are."""
+    doc = job_doc(name, "provenance", COSIGN_IMAGE, prov.cosign_args(ref, claim), deadline_s=300, cache=False)
+    tmpl = doc["spec"]["template"]
+    tmpl["metadata"]["annotations"] = {TRUST_ANNOTATION: trusted_root}
+    tmpl["spec"]["volumes"].append({"name": "trust", "downwardAPI": {"items": [
+        {"path": prov.TRUST_FILE, "fieldRef": {"fieldPath": f"metadata.annotations['{TRUST_ANNOTATION}']"}}]}})
+    tmpl["spec"]["containers"][0]["volumeMounts"].append({"name": "trust", "mountPath": prov.TRUST_DIR, "readOnly": True})
+    return doc
 
 
 def cosign_args(ref: str) -> list[str]:
@@ -190,7 +387,12 @@ def parse_trivy(raw: str, ref: str) -> dict:
         raise ScanError("the scanner output is not a Trivy report")
     vulns: dict[tuple, dict] = {}
     secrets: set[tuple] = set()
+    suppressed: set[tuple] = set()
     for res in doc.get("Results") or []:
+        # A finding a VEX statement suppressed is listed apart (--show-suppressed) and is never counted.
+        for m in res.get("ExperimentalModifiedFindings") or []:
+            f = m.get("Finding") or {}
+            suppressed.add((f.get("VulnerabilityID"), f.get("PkgName"), f.get("InstalledVersion")))
         for v in res.get("Vulnerabilities") or []:
             vulns[(v.get("VulnerabilityID"), v.get("PkgName"), v.get("InstalledVersion"))] = v
         for s in res.get("Secrets") or []:
@@ -202,6 +404,11 @@ def parse_trivy(raw: str, ref: str) -> dict:
         "trivy": {"version": TRIVY_VERSION, "critical_fixable": len(fixable), "critical": len(crit),
                   "high": sum(1 for v in vulns.values() if v.get("Severity") == "HIGH")},
         "secrets": len(secrets),
+        # Every CVE id still counted (the KEV row of risk.py looks them up) and how many a VEX statement removed.
+        "cves": sorted({str(i[0]) for i in vulns if i[0]})[:MAX_CVES],
+        "vex_suppressed": len(suppressed - set(vulns)),
+        # The CVE ids a mirrored VEX statement suppressed: not counted, but the KEV row still sees them (N-02).
+        "vex_suppressed_cves": sorted({str(i[0]) for i in suppressed - set(vulns) if i[0]})[:MAX_CVES],
     }
 
 
@@ -251,6 +458,11 @@ class KubeJobImageScanner:
     _lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
     _ready: bool = field(default=False, repr=False)
     _synced: bool = field(default=False, repr=False)
+    _synced_at: float | None = field(default=None, repr=False)  # monotonic time of the last database sync (rematch)
+    _vex_applied: bool = field(default=False, repr=False)
+    _clam_at: float | None = field(default=None, repr=False)  # monotonic time of the last ClamAV signature update
+    vex: dict[str, str] = field(default_factory=dict)  # the release's mirrored VEX documents (set_vex)
+    arch: str = field(default_factory=host_arch)  # the CPU arch the box scans for (the hub; task 9 adds a node)
 
     # -- kubectl plumbing
     def _kc(self, *args: str, stdin: str | None = None, timeout: float = 60) -> subprocess.CompletedProcess:
@@ -271,17 +483,29 @@ class KubeJobImageScanner:
 
     def ensure_namespace(self) -> None:
         if not self._ready:
-            self._apply(namespace_docs())
+            self._apply(namespace_docs() + [offline_policy_doc()])
             self._ready = True
 
-    def _run_job(self, doc: dict, wait_s: int) -> tuple[bool, str]:
-        """Create the Job, wait, return (succeeded, stdout of its pod). Always deletes the Job."""
+    def _run_job(self, doc: dict, wait_s: int, containers: tuple[str, ...] = (),
+                 on_created: Callable[[str], None] | None = None) -> tuple[bool, Any]:
+        """Create the Job, wait, return (succeeded, stdout of its pod), or with `containers` a dict of
+        each named container's stdout. Always deletes the Job. `on_created` gets the new Job's uid
+        before the wait (rematch_sbom hangs its ConfigMap on it)."""
         name = doc["metadata"]["name"]
         try:
-            cp = self._kc("create", "-f", "-", stdin=yaml.safe_dump(doc))
+            extra = ("-o", "jsonpath={.metadata.uid}") if on_created else ()
+            cp = self._kc("create", "-f", "-", *extra, stdin=yaml.safe_dump(doc))
             if cp.returncode != 0:
                 raise ScanError(f"could not start the scan job: {_last(cp.stderr)}")
+            if on_created:
+                uid = (cp.stdout or "").strip()
+                if not UID_RE.match(uid):
+                    raise ScanError("the scan job came back without a usable uid")
+                on_created(uid)
             ok, why = self._await_job(name, wait_s)
+            if containers:
+                return ok, {c: (self._kc("logs", "-n", NAMESPACE, f"job/{name}", "-c", c, timeout=120).stdout
+                                or "")[:MAX_LOG_BYTES] for c in containers}
             logs = self._kc("logs", "-n", NAMESPACE, f"job/{name}", timeout=120)
             out = (logs.stdout or "")[:MAX_LOG_BYTES]
             if not ok and not out.strip():
@@ -372,6 +596,121 @@ class KubeJobImageScanner:
         result, detail = verdict(entries)
         self.last_entries = entries
         return result, detail, entries
+
+    # -- Market 3.0 task 3: resolve, copy, then scan the copy with no network (one image digest at a time)
+    def scan_digest(self, ref: str, arch: str, claim: prov.Claim | None = None,
+                    trusted_root: str | None = None) -> tuple[str, str, dict | None]:
+        """(pass | fail | unavailable, detail, record). The record holds arch_digest, the images[] entry
+        (with ClamAV and the provenance) and the gzip CycloneDX SBOM; it is None unless the scan finished.
+        With a P1 claim from the signed catalogue, cosign checks it first (provenance.py): a refused claim is a
+        fail (Blocked) and the image is never copied; a check that could not finish makes the scan unavailable."""
+        if not IMAGE_RE.match(ref) or arch not in ARCHES.values():
+            return "unavailable", "the image reference is not digest-pinned or has odd characters", None
+        short = ref.split("@")[0]
+        try:
+            with self._lock:
+                self.ensure_namespace()
+                ok, raw = self._run_job(job_doc(self._job_name("resolve", ref), "resolve", REGCTL_IMAGE,
+                                                resolve_args(ref), deadline_s=300, cache=False), 300)
+                if not ok:
+                    raise ScanError(f"could not resolve {short}: {_last(raw)}")
+                arch_digest = parse_manifest(raw, ref, arch)
+                said = self._provenance(ref, claim, trusted_root) if claim is not None else "unchecked"
+                if said == "refused":
+                    entry = {"ref": ref, "cosign": said, "provenance": prov.record(ref, claim, said)}
+                    why = f"{short}: the catalogue says {claim.identity} signs it, but no such signature verifies (Blocked)"
+                    return "fail", why[:300], {"arch_digest": arch_digest, "entry": entry, "sbom": None}
+                ok, out = self._run_job(job_doc(self._job_name("fetch", ref), "fetch", REGCTL_IMAGE,
+                                                fetch_args(ref, arch), deadline_s=self.job_timeout_s), self.job_timeout_s)
+                if not ok:
+                    raise ScanError(f"could not copy {short} to this box: {_last(out)}")
+                if self._clam_at is None or self._clock() - self._clam_at > CLAM_SYNC_EVERY_S:
+                    ok, out = self._run_job(job_doc(self._job_name("clamsync", ref), "clamsync", CLAMAV_IMAGE, [],
+                                                    command=["sh", "-c", FRESHCLAM], deadline_s=900), 900)
+                    if not ok:
+                        raise ScanError(f"ClamAV signature update failed: {_last(out)}")
+                    self._clam_at = self._clock()
+                ok, logs = self._offline(ref)
+                if not ok and _db_missing(logs["vuln"]) and not self._synced:
+                    self._sync_locked()  # first use: the pinned Trivy database, then offline from then on
+                    self._synced = True
+                    ok, logs = self._offline(ref)
+                if not ok:
+                    why = next((_last(v) for v in logs.values() if v.strip()), "the job failed")
+                    raise ScanError(f"offline scan of {short} did not finish: {why}")
+                entry = parse_trivy(logs["vuln"], ref)
+                entry["clamav"], entry["cosign"] = parse_clamscan(logs["clamav"]), said
+                entry["provenance"] = prov.record(ref, claim, said)
+                sbom = parse_sbom(logs["sbom"])
+        except ScanError as exc:
+            log.warning("image scan unavailable: %s", exc)
+            return "unavailable", str(exc)[:300], None
+        result, detail = verdict([entry])
+        if entry["clamav"]["infected"]:
+            hits = f"{short}: {entry['clamav']['infected']} malware hit(s)"
+            result, detail = "fail", (hits + ("; " + detail if result == "fail" else ""))[:300]
+        return result, detail, {"arch_digest": arch_digest, "entry": entry, "sbom": sbom}
+
+    def _provenance(self, ref: str, claim: prov.Claim, trusted_root: str | None) -> str:
+        """verified | refused for a P1 claim; ScanError when the box cannot tell (never a pass)."""
+        if not claim.valid() or not trusted_root or len(trusted_root) > MAX_TRUST_ROOT:
+            raise ScanError("the catalogue claims a signature but its release has no usable claim or trust root")
+        ok, out = self._run_job(provenance_doc(self._job_name("provenance", ref), ref, claim, trusted_root), 300)
+        said = prov.outcome(ok, out, ref, claim)
+        if said == "unavailable":
+            raise ScanError(f"could not check the signature of {ref.split('@')[0]}: {_last(out)}")
+        return said
+
+    # -- Market 3.0 task 8: match a stored SBOM against today's database, no image and no network
+    def rematch_sbom(self, sbom_gz: bytes) -> list[str]:
+        """The ids of the fixable CRITICAL vulnerabilities this SBOM matches now, after refreshing the
+        vulnerability database (the one online step). ScanError when it could not finish: an
+        unreadable match is never "nothing found"."""
+        try:
+            sbom = gzip.decompress(sbom_gz)
+        except (OSError, EOFError) as exc:
+            raise ScanError("the stored SBOM is not readable") from exc
+        if len(sbom) > SBOM_MAX:
+            raise ScanError("the SBOM is too large to match on the box")
+        name = self._job_name("rematch", hashlib.sha256(sbom).hexdigest())
+        doc = job_doc(name, "rematch", TRIVY_IMAGE, trivy_sbom_args("/sbom/sbom.json"), deadline_s=self.job_timeout_s)
+        tmpl = doc["spec"]["template"]
+        tmpl["metadata"]["labels"][OFFLINE] = "true"
+        tmpl["spec"]["volumes"].append({"name": "sbom", "configMap": {"name": name}})
+        tmpl["spec"]["containers"][0]["volumeMounts"].append({"name": "sbom", "mountPath": "/sbom", "readOnly": True})
+        text = sbom.decode("utf-8", "replace")
+
+        def hand_over(job_uid: str) -> None:
+            # The Job exists first, then its ConfigMap is created already owned by it: Kubernetes
+            # garbage-collects the ConfigMap when the Job goes (the delete in _run_job, or the Job's
+            # TTL). Only `create` on configmaps is used; the gateway has no delete there (on purpose)
+            # and patching an owner in later would be a change OwnerReferencesPermissionEnforcement
+            # checks. The pod waits in ContainerCreating until the ConfigMap appears.
+            cp = self._kc("create", "-f", "-", stdin=yaml.safe_dump(sbom_map_doc(name, job_uid, text)))
+            if cp.returncode != 0:
+                raise ScanError(f"could not hand the SBOM to the scanner: {_last(cp.stderr)}")
+
+        with self._lock:
+            self.ensure_namespace()
+            if self._synced_at is None or self._clock() - self._synced_at > CLAM_SYNC_EVERY_S:
+                self._sync_locked()
+                self._synced, self._synced_at = True, self._clock()
+            ok, out = self._run_job(doc, self.job_timeout_s, on_created=hand_over)
+        if not ok:
+            raise ScanError(f"the SBOM match did not finish: {_last(out)}")
+        return fixable_critical(out)
+
+    def set_vex(self, docs: dict[str, str]) -> None:
+        """The mirrored VEX documents the next offline scans apply (boxscan.py hands in the release's)."""
+        self.vex = dict(docs)
+
+    def _offline(self, ref: str) -> tuple[bool, dict[str, str]]:
+        vex = sorted(self.vex)
+        if vex or self._vex_applied:  # keep the ConfigMap equal to the release's mirror, also when it became empty
+            self._apply([vex_map_doc(self.vex)])
+            self._vex_applied = bool(vex)
+        return self._run_job(offline_scan_doc(self._job_name("offscan", ref), ref, self.job_timeout_s, vex),
+                             self.job_timeout_s, ("vuln", "sbom", "clamav"))
 
     def scan(self, images: list[str]) -> tuple[str, str]:  # ImageScanner protocol (appstore/sources.py)
         result, detail, _ = self.scan_images(images)

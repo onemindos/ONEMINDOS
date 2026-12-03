@@ -23,6 +23,10 @@ def resolve(doc, schema):
 
 
 # ---- POST /v1/actions and /v1/plans: params depend on type ---------------------------------------
+LIFECYCLE = {"app.install", "app.remove", "app.start", "app.stop", "app.restart", "app.update", "app.configure",
+             "app.delete_data"}
+
+
 @pytest.mark.parametrize("path", ["/v1/actions", "/v1/plans"])
 def test_action_body_schema_offers_settings_and_confirm_only_where_the_server_takes_them(client, path):
     doc = spec(client)
@@ -38,26 +42,31 @@ def test_action_body_schema_offers_settings_and_confirm_only_where_the_server_ta
             assert tprop["const"] == "app.install"
             desktop.append(params)
             continue
-        if "const" not in tprop and not ({"app.install", "app.configure", "app.delete_data"} & set(tprop.get("enum", []))):
+        if "const" not in tprop and not (LIFECYCLE & set(tprop.get("enum", []))):
             feature.append(tprop)  # the registered-feature variant: exactly the types features registered
             continue
         for t in tprop.get("enum") or [tprop["const"]]:
             variants[t] = set(params["properties"]) | {"~required:" + r for r in params.get("required", [])}
     assert variants["app.stop"] == {"app_id", "~required:app_id"}
-    assert variants["app.install"] == {"app_id", "~required:app_id"}
+    # Market 3.0 task 9 ("Run on..."): only install and update offer the picked machine and the SD-card yes.
+    for t in ("app.install", "app.update"):
+        assert variants[t] == {"app_id", "target_node", "allow_sd_storage", "~required:app_id"}, t
+    for t in ("app.remove", "app.start", "app.restart"):
+        assert variants[t] == {"app_id", "~required:app_id"}, t
     assert variants["app.configure"] >= {"settings", "~required:settings"}
     assert "confirm" not in variants["app.configure"]
     assert variants["app.delete_data"] >= {"confirm", "~required:confirm"}
-    assert set(variants) == {"app.install", "app.remove", "app.start", "app.stop", "app.restart", "app.update",
-                             "app.configure", "app.delete_data"}
+    assert set(variants) == LIFECYCLE
     if path == "/v1/actions":
         assert len(desktop) == 1
         assert set(desktop[0]["properties"]) == set(desktop[0]["required"]) == {"app_id", "kind"}
         assert desktop[0]["properties"]["kind"]["const"] == "desktop"
         assert desktop[0]["additionalProperties"] is False
         assert len(feature) == 1, feature
-        # no lifecycle type twice; app.disable and app.enable are the Built in switch (appstore/system.py)
-        assert not {t for t in feature[0].get("enum", []) if t.startswith("app.")} - {"app.disable", "app.enable"}, feature
+        # no lifecycle type twice; app.disable and app.enable are the Built in switch (appstore/system.py), app.move
+        # is Market 3.0's move to another machine with a backup first (backups/service.py)
+        assert not {t for t in feature[0].get("enum", []) if t.startswith("app.")} - {"app.disable", "app.enable", "app.move"}, feature
+        assert not LIFECYCLE & set(feature[0].get("enum", [])), feature
     else:
         assert desktop == []
 
@@ -65,6 +74,7 @@ def test_action_body_schema_offers_settings_and_confirm_only_where_the_server_ta
 def test_the_server_still_refuses_what_the_schema_no_longer_offers(client):
     for body_params, type_ in (({"app_id": "uptime-kuma", "settings": {}}, "app.stop"),
                                ({"app_id": "uptime-kuma", "confirm": ""}, "app.stop"),
+                               ({"app_id": "uptime-kuma", "allow_sd_storage": True}, "app.stop"),
                                ({"app_id": "uptime-kuma"}, "app.configure"),
                                ({"app_id": "uptime-kuma", "confirm": "other"}, "app.delete_data")):
         r = client.post("/v1/plans", headers=OWNER, json={"type": type_, "params": body_params})

@@ -142,6 +142,7 @@ class Units(unittest.TestCase):
         u = rd(UNITS, "tailscaled.service")
         self.assertIn("--no-logs-no-support", u)
         self.assertIn("Environment=TS_NO_LOGS_NO_SUPPORT=true", u)
+        self.assertIn("Environment=TS_FORCE_NOISE_443=true", u)   # no port-80 dial, so no DERP bootstrap DNS
         self.assertIn("Environment=SSL_CERT_FILE=/data/onemind/identity/ca.pem", u)
         self.assertIn("--state=/var/lib/tailscale/tailscaled.state", u)
         self.assertIn("--socket=/run/tailscale/tailscaled.sock", u)

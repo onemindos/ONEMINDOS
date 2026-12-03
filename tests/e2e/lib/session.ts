@@ -33,9 +33,9 @@ export async function signIn(page: Page, token: string, throughWizard = false): 
   await page.getByRole('button', { name: 'Sign in' }).click();
   const nav = page.getByRole('navigation', { name: 'Main' });
   // The wizard's page heading (h1 "Set up OneMind") is visually hidden; each step's title is its visible
-  // h2, and a fresh box opens on the first step, "Your place" (PR #1071 and the mixed first run,
+  // h2, and a fresh box opens on the first step, "Welcome" ("Build the map", founder decision 2026-12-02,
   // ui/src/shell/firstRun.ts ONBOARDING_STEPS).
-  const wizard = page.getByRole('heading', { level: 2, name: 'Name your place and box' });
+  const wizard = page.getByRole('heading', { level: 2, name: 'Welcome to OneMind' });
   await expect(nav.or(wizard)).toBeVisible();
   if (throughWizard) {
     await expect(wizard).toBeVisible();
@@ -47,23 +47,34 @@ export async function signIn(page: Page, token: string, throughWizard = false): 
 async function completeWizard(page: Page): Promise<void> {
   const heading = (name: string) => page.getByRole('heading', { level: 2, name, exact: true });
   const button = (name: string) => page.getByRole('button', { name, exact: true });
+  // The steps of "Build the map" (ui/src/shell/firstRun.ts): the owner step is hidden because an owner
+  // exists, and Spaces shows only where the box can save a Space.
+  await button('Start').click();
+  await expect(heading('Name your place')).toBeVisible();
   await page.getByLabel('Place name').fill('Test home');
   await page.getByLabel('Box name').fill(FIRST_RUN_BOX);
-  await button('Continue').click();
+  await button('Draw my map').click();
+  // "Drawing your map" plays for 1.6 s (none with reduced motion), then the address step opens by itself.
   await expect(heading('Where is your place?')).toBeVisible();
   await button('Skip').click();
+  const spaces = heading('Make your first Space');
+  const look = heading('Make it yours');
+  await expect(spaces.or(look)).toBeVisible();
+  if (await spaces.isVisible()) await button('Skip').click();
+  await expect(look).toBeVisible();
+  await button('Continue').click();
+  await expect(heading('Pick your first apps')).toBeVisible();
+  await button('Continue').click();
   await expect(heading('AI can ask. Only you approve.')).toBeVisible();
   await button('Skip').click();
-  await expect(heading('Make it yours')).toBeVisible();
-  await button('Continue').click();
-  await expect(heading('Pick starter apps')).toBeVisible();
-  await button('Continue').click();
+  await expect(heading('A few new things')).toBeVisible();
+  await button('Skip').click();
   await expect(heading('Protect your data')).toBeVisible();
   await page.getByRole('radio', { name: /Decide later/ }).check();
   const skipKit = button('Skip for now');
   if (await skipKit.isVisible()) await skipKit.click();
   await button('Finish setup').click();
-  await expect(heading('You are all set')).toBeVisible();
+  await expect(heading('Your place is ready')).toBeVisible();
   await page.getByRole('button', { name: /Open my map|Go to Home/ }).click();
 }
 

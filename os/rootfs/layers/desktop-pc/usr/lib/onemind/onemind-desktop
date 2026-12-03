@@ -13,9 +13,20 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from onemind_kiosk import KIOSK_URL, keyboard_env, wait_for_gateway  # noqa: E402
 
 
-def browser_args(profile: Path, kiosk: bool) -> list[str]:
-    mode = ["--kiosk", KIOSK_URL] if kiosk else [
-        f"--app={KIOSK_URL}", "--class=onemind-dashboard", "--start-maximized",
+# `onemind-desktop open <id>` (run for an edge swipe by the touch helper) hands one of these dashboard
+# addresses to the running browser. The ids are the commands of dashboard/src/shell/keys/gestures.ts.
+OPEN = {"launchpad": "?kiosk=1&open=launchpad", "approvals": "approvals?kiosk=1", "spaces": "spaces?kiosk=1"}
+
+
+def open_url(target: str) -> str:
+    if target not in OPEN:
+        raise SystemExit("Usage: onemind-desktop open launchpad|approvals|spaces")
+    return KIOSK_URL.split("?", 1)[0] + OPEN[target]
+
+
+def browser_args(profile: Path, kiosk: bool, url: str = KIOSK_URL) -> list[str]:
+    mode = ["--kiosk", url] if kiosk else [
+        f"--app={url}", "--class=onemind-dashboard", "--start-maximized",
     ]
     return ["/usr/bin/chromium", "--ozone-platform=wayland", "--incognito", "--no-first-run",
             "--no-default-browser-check", "--disable-background-networking", "--disable-component-update",
@@ -26,19 +37,24 @@ def main() -> int:
     if os.geteuid() == 0:
         raise SystemExit("OneMind Desktop needs an unprivileged console login")
     mode = sys.argv[1:] or ["desktop"]
+    if mode[:1] == ["open"] and len(mode) == 2:
+        # The browser already runs in this session with this profile: Chromium hands the address to it.
+        args = browser_args(Path(os.environ["ONEMIND_DESKTOP_PROFILE"]),
+                            os.environ.get("ONEMIND_DESKTOP_MODE") == "kiosk", open_url(mode[1]))
+        os.execv(args[0], args)
     if mode == ["dashboard"]:
         profile = Path(os.environ["ONEMIND_DESKTOP_PROFILE"])
         wait_for_gateway()
         args = browser_args(profile, kiosk=False)
         os.execv(args[0], args)
     if mode not in (["desktop"], ["kiosk"]):
-        raise SystemExit("Usage: onemind-desktop [kiosk]")
+        raise SystemExit("Usage: onemind-desktop [kiosk] | open <id>")
     # Keep the logind-provided runtime directory for its Wayland and user-bus sockets.
     runtime = Path(os.environ["XDG_RUNTIME_DIR"])
     with tempfile.TemporaryDirectory(prefix="onemind-desktop-", dir=runtime) as run:
         env = dict(os.environ, **keyboard_env())
         env.update(XDG_CURRENT_DESKTOP="labwc", XDG_SESSION_TYPE="wayland",
-                   ONEMIND_DESKTOP_PROFILE=run + "/browser")
+                   ONEMIND_DESKTOP_PROFILE=run + "/browser", ONEMIND_DESKTOP_MODE=mode[0])
         if not Path(env.get("HOME") or "/nonexistent").is_dir():
             env.update(HOME=run, XDG_CONFIG_HOME=run + "/config",
                        XDG_CACHE_HOME=run + "/cache", XDG_DATA_HOME=run + "/data")

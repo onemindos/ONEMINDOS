@@ -1,0 +1,33 @@
+#!/bin/sh
+# SPDX-License-Identifier: Apache-2.0
+# One media job (task I21). Runs inside onemind-media@.service: no network, no /data, a private /tmp, a dynamic user,
+# memory and time limits. The connection carries one header line, then the file's bytes:
+#     thumb <64-1024> | exif | media | strip
+# Answer: "OK\n" and the result, or "ERR\n" and nothing (the reason goes to the journal). The verbs and their arguments
+# are fixed here; the caller can pick a verb and a size and nothing else, so it cannot make this run another program.
+set -eu
+umask 077
+MAX="${ONEMIND_MEDIA_MAX_BYTES:-134217728}"
+fail() { echo "onemind-media-run: $1" >&2; printf 'ERR\n'; exit 0; }
+IFS=' ' read -r verb px extra || fail "no header"
+[ -z "${extra:-}" ] || fail "bad header"
+case "$verb" in
+  thumb) case "$px" in ''|*[!0-9]*) fail "bad size" ;; esac
+         [ "${#px}" -le 4 ] && [ "$px" -ge 64 ] && [ "$px" -le 1024 ] || fail "bad size" ;;
+  exif|media|strip) [ -z "${px:-}" ] || fail "bad header" ;;
+  *) fail "unknown verb" ;;
+esac
+dir=$(mktemp -d)
+trap 'rm -rf "$dir"' EXIT
+head -c "$MAX" > "$dir/in"
+result="$dir/out"
+ok=1
+case "$verb" in
+  thumb) result="$dir/out.jpg"
+         timeout 20 vipsthumbnail "$dir/in" -s "${px}x${px}" -o "$dir/out.jpg[Q=80,strip]" >&2 || ok=0 ;;
+  exif)  timeout 20 exiftool -j -n -fast2 -DateTimeOriginal -CreateDate -OffsetTimeOriginal -GPSLatitude -GPSLongitude \
+           -GPSAltitude -Make -Model -LensModel -Orientation -ImageWidth -ImageHeight "$dir/in" > "$result" || ok=0 ;;
+  media) timeout 20 mediainfo --Output=JSON "$dir/in" > "$result" || ok=0 ;;
+  strip) timeout 30 exiftool -q -o - '-GPS:all=' '-XMP:GPS*=' "$dir/in" > "$result" || ok=0 ;;
+esac
+if [ "$ok" = 1 ] && [ -s "$result" ]; then printf 'OK\n'; cat "$result"; else printf 'ERR\n'; fi

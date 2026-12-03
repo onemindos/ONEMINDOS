@@ -62,6 +62,11 @@ PER_NODE_STREAMS = ("ONEMIND_NODE_OUTBOX",)
 # Registry streams with the `latest` policy, and the KV bucket that keeps each (NATS stream KV_<bucket>).
 KV_BUCKETS = {"ONEMIND_ASSET_STATE": "asset-state", "ONEMIND_LAYER_META": "layer-meta"}
 
+# Market 3.0 task 12: the fabric mirror of app state (appstore/fabricmirror.py). One small value per app, so a
+# fixed size taken from the core budget before the registry streams are scaled.
+APPS_BUCKET = "apps"
+APPS_BUCKET_BYTES = 4 * MIB
+
 RETRY_S = 5.0
 HUB_SOURCE_DEDUPE_NS = 24 * 3600 * 10**9   # internal/leaf DefaultDedupeWindow
 # The registry retention of ONEMIND_NODE_OUTBOX (kinds/node), which internal/leaf HubSourceStream also
@@ -297,9 +302,10 @@ def plan(cap_bytes: int, registry: subjects.Registry | None = None) -> CorePlan:
             raise subjects.RegistryError(f"stream {p.stream} is given two retentions in the subject tree")
     wanted = {name: int(g["retention"].get("max_bytes") or DEFAULT_STREAM_MAX_BYTES) for name, g in groups.items()}
     budget = int(cap * CORE_SHARE)
-    if MIN_STREAM_BYTES * len(wanted) > budget:
+    apps_bytes = min(APPS_BUCKET_BYTES, max(MIN_STREAM_BYTES, budget // 16))
+    if MIN_STREAM_BYTES * len(wanted) + apps_bytes > budget:
         raise JetStreamCapError(f"a JetStream cap of {cap} bytes cannot hold the {len(wanted)} core streams")
-    scale = min(1.0, budget / sum(wanted.values())) if wanted else 1.0
+    scale = min(1.0, (budget - apps_bytes) / sum(wanted.values())) if wanted else 1.0
     streams, buckets = [], []
     for name in sorted(groups):
         g, size = groups[name], max(MIN_STREAM_BYTES, int(wanted[name] * scale))
@@ -315,6 +321,7 @@ def plan(cap_bytes: int, registry: subjects.Registry | None = None) -> CorePlan:
                 bool(r.get("deny_delete")), bool(r.get("deny_purge"))))
         else:
             raise subjects.RegistryError(f"stream {name} has retention policy {r['policy']!r}")
+    buckets.append(CoreBucket(APPS_BUCKET, "ONEMIND_APP_STATE", (), apps_bytes))
     out = CorePlan(cap, budget, tuple(streams), tuple(buckets),
                    node_copy_bytes(cap, int(node_r.get("max_bytes") or HUB_COPY_MAX_BYTES)),
                    int(node_r.get("max_age_s") or HUB_COPY_MAX_AGE_S))

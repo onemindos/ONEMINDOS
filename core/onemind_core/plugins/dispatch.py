@@ -85,15 +85,16 @@ def validate_data(schema: object, data: object) -> None:
         raise ApiError(422, "conflict", "plugin tool data failed offline schema validation") from exc
 
 
-def backend_url(app_id: str, backend: dict, tool: str) -> str:
+def backend_url(app_id: str, backend: dict, tool: str, route: str = "tools") -> str:
+    """The backend path for one tool, or for an integration's actuate or stop (route "integration")."""
     if not isinstance(backend, dict):
         raise ApiError(409, "stale_precondition", "invalid installed plugin backend")
     service, port = backend.get("service"), backend.get("port")
     if (plugin_app_id(f"plugin:{app_id}") != app_id or not _TOOL.fullmatch(tool)
-            or not isinstance(service, str) or not _SERVICE.fullmatch(service)
+            or route not in ("tools", "integration") or not isinstance(service, str) or not _SERVICE.fullmatch(service)
             or type(port) is not int or not 1 <= port <= 65535):
         raise ApiError(409, "stale_precondition", "invalid installed plugin backend")
-    return f"http://{service}.app-{app_id}.svc.cluster.local:{port}/onemind/v1/tools/{tool}"
+    return f"http://{service}.app-{app_id}.svc.cluster.local:{port}/onemind/v1/{route}/{tool}"
 
 
 def _b64(value: bytes) -> str:

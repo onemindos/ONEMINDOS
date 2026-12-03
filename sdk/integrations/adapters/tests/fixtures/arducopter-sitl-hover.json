@@ -1,0 +1,23 @@
+{
+ "comment": "SPDX-License-Identifier: Apache-2.0. MAVLink v2 frames of an armed ArduPilot Copter (sysid 1) hovering 10 m over the SITL default home, GUIDED mode, battery 87 percent. Encoded with pymavlink 2.4.50 (an independent implementation) to the shapes ArduPilot SITL sends; not yet a capture. Replace with a capture: python3 record_sitl.py while arducopter SITL sends to udp 14550.",
+ "source": "synthesized",
+ "vehicle": {
+  "sysid": 1,
+  "autopilot": "ArduPilot",
+  "type": "quadrotor"
+ },
+ "frames": [
+  {"t": 0.0, "hex": "fd090000000101000000040000000203d104031583"},
+  {"t": 0.1, "hex": "fd1f00000001010100000ffc37120ffc37120ffc371238012b31f005000000000000000000000000571b5c"},
+  {"t": 0.2, "hex": "fd1c0000000101210000c0d4010093feebea16cfe8586a3709001a2700000300feff0000468c0813"},
+  {"t": 0.5, "hex": "fd090000000101000000040000000203d104031583"},
+  {"t": 0.6, "hex": "fd1f00000001010100000ffc37120ffc37120ffc371238012b31f005000000000000000000000000571b5c"},
+  {"t": 0.7, "hex": "fd1c0000000101210000b4d6010094feebea15cfe8586a3709001a2700000300feff0000468ca8bc"},
+  {"t": 1.0, "hex": "fd090000000101000000040000000203d104031583"},
+  {"t": 1.1, "hex": "fd1f00000001010100000ffc37120ffc37120ffc371238012b31f005000000000000000000000000571b5c"},
+  {"t": 1.2, "hex": "fd1c0000000101210000a8d8010095feebea14cfe8586a3709001a2700000300feff0000468ca89d"},
+  {"t": 1.5, "hex": "fd090000000101000000040000000203d104031583"},
+  {"t": 1.6, "hex": "fd1f00000001010100000ffc37120ffc37120ffc371238012b31f005000000000000000000000000571b5c"},
+  {"t": 1.7, "hex": "fd1c00000001012100009cda010096feebea13cfe8586a3709001a2700000300feff0000468cdb49"}
+ ]
+}

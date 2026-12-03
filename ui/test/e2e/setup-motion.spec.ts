@@ -2,7 +2,8 @@
 import { expect, test, type Page } from '@playwright/test';
 
 const demo = 'http://127.0.0.1:4173/#/shell/onboarding-';
-// Steps (ui/src/shell/firstRun.ts): 1 place and box, 2 address, 3 You decide, 4 owner, 5 look, 6 apps, 7 backups, 8 ready.
+// Demo pages (ui/demo/src/shell/ShellScreens.tsx, Build the map 2026-12-02): 1 welcome, 2 place and box, 3 address,
+// 4 owner, 5 Spaces, 6 look, 7 apps, 8 approvals, 9 new things, 10 backups, 11 ready.
 
 async function recordFrames(page: Page) {
   await page.evaluate(() => {
@@ -26,9 +27,9 @@ async function recordFrames(page: Page) {
 
 // Functional checks only: shared CI runners are too noisy for hard frame-time limits (retries are 0).
 // At most 10 animations at once on every setup transition. The signature beat where the map draws itself
-// (grid, staggered contours, pin, ring) runs alongside the step change and may use up to 16: founder
-// decision 2026-11-28 to keep that beat as designed.
-const MAP_BEAT_LIMIT = 16;
+// (grid, staggered contours, pin, ring) now plays as its own "Drawing your map" card (Build the map,
+// 2026-12-02), not alongside the step change, so it keeps to the hand-back's cap of 9.
+const MAP_BEAT_LIMIT = 9;
 async function assertFrames(page: Page, limit = 10) {
   const { peak } = await page.evaluate(() =>
     (window as Window & { setupFrameSample?: Promise<{ frames: number[]; peak: number }> }).setupFrameSample!);
@@ -40,17 +41,19 @@ for (const width of [1440, 400]) {
   test(`setup transition and map at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 900 });
     await page.emulateMedia({ reducedMotion: 'no-preference' });
-    await page.goto(demo + '1');
-    const next = page.getByRole('button', { name: 'Continue' });
+    await page.goto(demo + '2');
+    const next = page.getByRole('button', { name: 'Draw my map' });
     await next.focus();
     await recordFrames(page);
     await page.keyboard.press('Enter');
-    // Naming the place moves on to the address step and the map draws itself in the same window.
-    await expect(page.getByRole('heading', { level: 2, name: 'Where is your place?' })).toBeFocused();
+    // Naming the place is the signature beat: a focused "Drawing your map" card while the map draws itself,
+    // then the address step.
+    await expect(page.getByRole('heading', { level: 2, name: 'Drawing your map' })).toBeFocused();
     await expect(page.locator('.oms-setup-map[data-drawn] [data-map-grid]')).toHaveCount(1);
     await assertFrames(page, MAP_BEAT_LIMIT);
+    await expect(page.getByRole('heading', { level: 2, name: 'Where is your place?' })).toBeFocused();
 
-    await page.goto(demo + '2');
+    await page.goto(demo + '3');
     const map = page.locator('.oms-setup-map svg');
     const finalMap = await map.innerHTML();
     await page.getByRole('button', { name: 'Draw my map' }).focus();
@@ -66,7 +69,7 @@ for (const width of [1440, 400]) {
 test('the address step moves the map offline and sends nothing anywhere', async ({ page }) => {
   const elsewhere: string[] = [];
   page.on('request', (r) => { if (new URL(r.url()).hostname !== '127.0.0.1') elsewhere.push(r.url()); });
-  await page.goto(demo + '2');
+  await page.goto(demo + '3');
   await page.getByLabel('Your address').fill('12 Orchard Lane, Springfield');
   await page.getByRole('button', { name: 'Find it on this box' }).click();
   await expect(page.getByText(/no address index yet/)).toBeVisible();

@@ -91,6 +91,7 @@ INFORMATIONAL_PR_PATHS = {
     "go-fuzz.yml": {"internal/**/*fuzz*_test.go", ".github/workflows/go-fuzz.yml"},
     "perf-smoke.yml": {"test/perf/**", ".github/workflows/perf-smoke.yml"},
     "net-2vm.yml": {"test/net/**", ".github/workflows/net-2vm.yml"},
+    "net-mesh.yml": {"test/net/**", ".github/workflows/net-mesh.yml"},
     "restore-drill.yml": {"test/restore-drill/**", ".github/workflows/restore-drill.yml"},
     "security-nightly.yml": {"os/update/**", "scripts/tuf-bootstrap-root.sh", "scripts/rauc-ca.sh",
                              "scripts/ceremony-offline.sh", "scripts/ceremony-guide.py",
@@ -160,6 +161,16 @@ class InformationalWorkflows(unittest.TestCase):
             if name in INFORMATIONAL_PR_PATHS:
                 self.assertTrue({"workflow_dispatch"} <= set(on), f"{name}: no manual run")
                 self.assertTrue({"schedule", "push"} & set(on), f"{name}: no schedule or push to main")
+
+    def test_net_mesh_is_exactly_as_strict_as_net_2vm(self):
+        """The mesh suite (test/net/CRITERIA-MESH.md) keeps net-2vm's strictness: every ONEMIND_NET_STRICT it sets is
+        the very expression net-2vm uses, which the test below evaluates for every event."""
+        def strict_exprs(name):
+            d = {n: d for n, d, _ in load()}[name]
+            return {step["env"]["ONEMIND_NET_STRICT"] for job in d["jobs"].values() for step in job.get("steps", [])
+                    if "ONEMIND_NET_STRICT" in (step.get("env") or {})}
+        self.assertEqual(len(strict_exprs("net-2vm.yml")), 1)
+        self.assertEqual(strict_exprs("net-mesh.yml"), strict_exprs("net-2vm.yml"))
 
     def test_net_2vm_is_strict_on_every_automatic_event(self):
         """Nothing is counted as passed that did not run: pushes to main are the only automatic

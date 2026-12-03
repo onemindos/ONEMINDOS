@@ -716,3 +716,23 @@ it('offers a non-owner no release button, only discard', async () => {
   expect(screen.queryByRole('button', { name: /Ask to release/ })).not.toBeInTheDocument();
   expect(screen.getByRole('button', { name: 'Discard a.zip' })).toBeInTheDocument();
 });
+
+it("shows the box's reading of a photo in the Files preview, and reads details only for photos and videos", async () => {
+  const calls = mount((c) => {
+    if (c.path === '/v1/files/list') return json([{ name: 'a.jpg', path: '/a.jpg', type: 'file', size: 9, mtime: '2026-11-20T10:00:00Z', mime: 'image/jpeg' }]);
+    if (c.path === '/v1/files/preview') return json({ mime: 'image/jpeg', kind: 'image', size: 9, inline_safe: false });
+    if (c.path === '/v1/files/details') return json({ root: 'home:owner', path: '/a.jpg', name: 'a.jpg', kind: 'image', media: null, exif: { taken_at: null, camera: { make: 'Acme', model: 'One' }, width: 640, height: 480, gps: null } });
+    return undefined;
+  });
+  await userEvent.setup().click(await screen.findByRole('button', { name: 'Preview a.jpg' }));
+  expect(await screen.findByText('Acme One')).toBeInTheDocument();
+  expect(screen.getByText('640 × 480')).toBeInTheDocument();
+  expect(calls.find((c) => c.path === '/v1/files/details')?.search.get('path')).toBe('/a.jpg');
+});
+
+it('does not ask for photo details when previewing a text file', async () => {
+  const calls = mount();
+  await userEvent.setup().click(await screen.findByRole('button', { name: 'Preview notes.txt' }));
+  expect(await screen.findByText('hello notes')).toBeInTheDocument();
+  expect(calls.some((c) => c.path === '/v1/files/details')).toBe(false);
+});

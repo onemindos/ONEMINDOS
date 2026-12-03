@@ -28,6 +28,13 @@ metadata:
   tier: blocked   # set by CI (sdk/tools/app-gate --tier write), not by hand
 spec:
   archs: [amd64, arm64]
+  # Meilisearch signs its images keyless from GitHub Actions. Read on 2026-12-02 from the signing certificate
+  # of the pinned digest (registry tag sha256-860fa4ba....sig): SAN and OIDC issuer (Fulcio OID 1.3.6.1.4.1.57264.1.1).
+  provenance:
+    - image: docker.io/getmeili/meilisearch
+      kind: cosign
+      identity: https://github.com/meilisearch/meilisearch/.github/workflows/publish-docker-images.yml@refs/tags/
+      issuer: https://token.actions.githubusercontent.com
   requires: {gpu: false, minMemoryMb: 640}   # sum of the memory requests in manifests/
   web: {port: 3000}
   manifests: manifests/

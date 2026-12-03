@@ -166,7 +166,7 @@ unlocking without a re-seal; a changed or foreign UKI does not.
    only adds strength together with PCR 7 and Secure Boot on. The owner-facing sentence for Secure Boot off stays
    "protects a removed disk only".
 
-## Switch-over steps (founder go 2026-12-02, D-041)
+## Switch-over steps (founder go 2026-12-02, D-043)
 1. **Done:** the route exists, SB1-SB7 prove boot, refusal, update, rollback and the panic path under Secure Boot,
    and SB8-SB9 prove it with Secure Boot off and in setup mode. Dev keys only.
 2. **Before any real box:** the founder's key ceremony (the section above). The re-seal step (point 3 above) is built.

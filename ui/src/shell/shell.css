@@ -6,7 +6,7 @@
   --oms-palette-width: 680px;
   --oms-palette-top: 12vh;
   --oms-pop-width: 420px;
-  --oms-onb-side: 300px;
+  --oms-onb-side: 480px;
   --oms-onb-content: 680px;
   --oms-glass: color-mix(in srgb, var(--om-color-surface-raised) 97%, transparent);
   --oms-ring-soft: color-mix(in srgb, var(--om-color-accent) 28%, transparent);
@@ -156,8 +156,12 @@
 .oms-nc-foot { display: flex; justify-content: space-between; gap: var(--om-space-3); padding: var(--om-space-3) var(--om-space-5); border-top: 1px solid var(--om-color-border); font-size: var(--om-font-size-sm); background: var(--om-color-surface-sunken); }
 
 /* ---------- onboarding ---------- */
-.oms-onb { position: fixed; inset: 0; z-index: var(--om-z-dialog); display: grid; grid-template-columns: var(--oms-onb-side) 1fr; background: var(--om-color-bg); color: var(--om-color-text); overflow: hidden; }
-.oms-onb-side { position: relative; display: flex; flex-direction: column; gap: var(--om-space-8); padding: var(--om-space-8) var(--om-space-6); overflow: hidden; border-right: 1px solid var(--om-color-border);
+.oms-onb { position: fixed; inset: 0; z-index: var(--om-z-dialog); display: grid; grid-template-columns: minmax(360px, var(--oms-onb-side)) 1fr; grid-template-rows: auto minmax(0, 1fr); grid-template-areas: 'bar bar' 'main side'; background: var(--om-color-bg); color: var(--om-color-text); overflow: hidden; }
+/* Build the map (2026-12-02, docs/design/onboarding/map/): a top bar with the step segments, the step on the
+   left and the person's own map as the large pane on the right, as in the saved concept. */
+.oms-onb-bar { grid-area: bar; display: flex; align-items: center; gap: var(--om-space-6); padding: var(--om-space-3) var(--om-space-6); border-bottom: 1px solid var(--om-color-border); }
+.oms-onb-progress { flex: 1; display: grid; gap: var(--om-space-1); min-width: 0; }
+.oms-onb-side { grid-area: side; position: relative; display: flex; flex-direction: column; gap: var(--om-space-3); padding: var(--om-space-4); overflow: hidden; border-left: 1px solid var(--om-color-border);
   /* Our own generated wallpaper: soft accent and violet light over the surface, with a fine grid. */
   background:
     radial-gradient(120% 60% at 0% 0%, color-mix(in srgb, var(--om-color-accent) 30%, transparent), transparent 60%),
@@ -170,27 +174,34 @@
 .oms-onb-brand > span:last-child { display: flex; flex-direction: column; line-height: 1.25; }
 .oms-onb-brand-name { font-weight: var(--om-font-weight-bold); font-size: var(--om-font-size-lg); }
 .oms-onb-brand-sub { font-size: var(--om-font-size-sm); color: var(--om-color-text-muted); }
-.oms-steps { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--om-space-1); position: relative; }
-.oms-step { position: relative; }
-.oms-step:not(:last-child)::after { content: ''; position: absolute; left: 25px; top: 38px; bottom: -10px; width: 2px; border-radius: 2px; background: var(--om-color-border-strong); }
-.oms-step-done:not(:last-child)::after { background: var(--om-color-accent); }
-.oms-step-btn { display: flex; align-items: center; gap: var(--om-space-3); width: 100%; min-height: 44px; padding: var(--om-space-1) var(--om-space-3); border: 0; border-radius: var(--om-radius-md); background: transparent; color: var(--om-color-text-muted); font: inherit; font-size: var(--om-font-size-sm); font-weight: var(--om-font-weight-medium); text-align: start; cursor: pointer; }
+/* The steps are the concept's progress segments: 24 px tall buttons, named by their step title. */
+.oms-steps { list-style: none; margin: 0; padding: 0; display: flex; gap: var(--om-space-1); }
+.oms-step { position: relative; flex: 1; min-width: 0; }
+.oms-step-btn { position: relative; display: block; width: 100%; height: 24px; padding: 0; border: 0; border-radius: var(--om-radius-sm); background: transparent; color: inherit; font: inherit; cursor: pointer; }
+.oms-step-btn::before { content: ''; position: absolute; left: 0; right: 0; top: 10px; height: 4px; border-radius: var(--om-radius-pill); background: var(--om-color-border-strong); }
+.oms-step-done .oms-step-btn::before, .oms-step-on .oms-step-btn::before { background: var(--om-color-accent); }
+.oms-step-on .oms-step-btn::before { top: 9px; height: 6px; }
 .oms-step-btn:disabled { cursor: default; }
-.oms-step-btn:not(:disabled):hover { background: color-mix(in srgb, var(--om-color-surface) 70%, transparent); color: var(--om-color-text); }
+.oms-step-btn:focus-visible { outline: 2px solid var(--om-color-focus); outline-offset: 2px; }
 .oms-step-num { position: relative; z-index: 1; display: grid; place-items: center; width: 28px; height: 28px; flex: none; border-radius: 50%; border: 2px solid var(--om-color-border-strong); background: var(--om-color-surface); font-size: var(--om-font-size-xs); font-weight: var(--om-font-weight-bold); transition: background-color var(--om-motion-duration-base) var(--om-motion-ease-standard), border-color var(--om-motion-duration-base) var(--om-motion-ease-standard); }
 .oms-step-on .oms-step-btn { color: var(--om-color-text); font-weight: var(--om-font-weight-semibold); background: color-mix(in srgb, var(--om-color-surface) 80%, transparent); box-shadow: var(--om-shadow-1); }
 .oms-step-on .oms-step-num { border-color: var(--om-color-accent); color: var(--om-color-accent); box-shadow: 0 0 0 4px var(--oms-ring-soft); }
 .oms-step-done .oms-step-num { background: var(--om-color-accent); border-color: var(--om-color-accent); color: var(--om-color-accent-text); }
-.oms-onb-side-foot { margin-top: auto; font-size: var(--om-font-size-xs); color: var(--om-color-text-muted); }
-.oms-onb-main { overflow-y: auto; display: flex; flex-direction: column; }
-.oms-onb-top { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; gap: var(--om-space-4); padding: var(--om-space-4) var(--om-space-8); background: color-mix(in srgb, var(--om-color-bg) 90%, transparent); backdrop-filter: blur(8px); }
+.oms-onb-side-foot { margin: 0; font-size: var(--om-font-size-xs); color: var(--om-color-text-muted); }
+.oms-onb-main { grid-area: main; overflow-y: auto; display: flex; flex-direction: column; }
 .oms-onb-count { font-size: var(--om-font-size-xs); font-weight: var(--om-font-weight-semibold); color: var(--om-color-text-muted); text-transform: uppercase; letter-spacing: 0.06em; white-space: nowrap; }
-.oms-progress { display: flex; gap: var(--om-space-1); }
-.oms-progress > span { width: 24px; height: 4px; border-radius: var(--om-radius-pill); background: var(--om-color-border-strong); }
-.oms-progress > span[data-reached='true'] { background: var(--om-color-accent); }
 .oms-onb-form { width: 100%; max-width: var(--oms-onb-content); margin: 0 auto; padding: var(--om-space-6) var(--om-space-8) var(--om-space-12); display: flex; flex-direction: column; gap: var(--om-space-6); }
 .oms-setup-map { position: relative; margin: 0; padding: var(--om-space-2); display: grid; align-content: space-between; gap: var(--om-space-1); overflow: hidden; border: 1px solid var(--om-color-border); border-radius: var(--om-radius-lg); color: var(--om-color-text); background: var(--om-color-surface); }
 .oms-setup-map svg { width: 100%; min-height: 0; grid-area: 1 / 1; align-self: center; }
+/* In the map pane the map fills the space: it is the person's own digital twin, drawn as they answer. */
+.oms-onb-side .oms-setup-map { flex: 1 1 auto; min-height: 0; align-content: stretch; }
+.oms-onb-side .oms-setup-map svg { height: 100%; max-height: 100%; }
+/* The map is drawn large here, so its lines stay fine (the viewBox is 320 by 160). */
+.oms-onb-side .oms-setup-map-grid { stroke-width: .4; }
+.oms-onb-side .oms-setup-map-contours { stroke-width: .5; }
+.oms-onb-side .oms-setup-map-ring, .oms-onb-side .oms-setup-map-gate, .oms-onb-side .oms-setup-map-space, .oms-onb-side .oms-setup-map-backup { stroke-width: .6; }
+/* The step numbers and names stay for screen readers; on screen the segments speak. */
+.oms-steps .oms-step-num, .oms-steps .oms-step-name { position: absolute; width: 1px; height: 1px; padding: 0; border: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 .oms-setup-map-grid { stroke: var(--om-color-border); }
 .oms-setup-map-contours { stroke: var(--om-color-accent); stroke-opacity: .66; stroke-dasharray: 1; }
 .oms-setup-map-ring { stroke: var(--om-color-accent); stroke-opacity: .45; }
@@ -202,6 +213,48 @@
 .oms-setup-map-backup { stroke: var(--om-color-text-muted); stroke-dasharray: 3 3; }
 .oms-setup-map-tile { fill: var(--om-color-surface-raised); stroke: var(--om-color-accent); }
 .oms-setup-dock { display: grid; }
+/* Atlas v1: the right pane is a small desktop that assembles around the map window. */
+.oms-desk { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; gap: var(--om-space-2); }
+.oms-desk-window { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
+.oms-desk-window > .oms-setup-map { flex: 1 1 auto; }
+.oms-desk-spaces { display: flex; gap: var(--om-space-1); align-items: center; padding: var(--om-space-1) var(--om-space-2); border: 1px solid var(--om-color-border); border-radius: var(--om-radius-pill); background: var(--om-color-surface-raised); font-size: var(--om-font-size-xs); }
+.oms-desk-chip { padding: 2px var(--om-space-2); border-radius: var(--om-radius-pill); color: var(--om-color-text-muted); }
+.oms-desk-chip-box { font-weight: var(--om-font-weight-semibold); color: var(--om-color-text); }
+.oms-desk-chip[data-desk-space] { background: var(--om-color-accent-soft); color: var(--om-color-accent-text); }
+.oms-desk-widgets { display: flex; flex-wrap: wrap; gap: var(--om-space-2); }
+.oms-desk-widgets:empty { display: none; }
+.oms-desk-widget { display: grid; gap: 2px; padding: var(--om-space-2) var(--om-space-3); border: 1px solid var(--om-color-border); border-radius: var(--om-radius-lg); background: var(--om-color-surface-raised); font-size: var(--om-font-size-xs); }
+.oms-desk-widget span { color: var(--om-color-text-muted); }
+.oms-setup-map-base { grid-area: 1 / 1; position: relative; min-height: 0; width: 100%; height: 100%; border-radius: var(--om-radius-md); overflow: hidden; }
+.oms-setup-map-base .oms-setup-map-canvas { position: absolute; inset: 0; }
+.oms-setup-pin { display: block; width: 14px; height: 14px; border-radius: 50%; background: var(--om-color-accent); border: 2px solid var(--om-color-surface); }
+.oms-setup-pin-space { width: 44px; height: 44px; background: transparent; border: 2px dashed var(--om-color-accent); }
+.oms-setup-pin-phone { width: 10px; height: 10px; background: var(--om-color-agent-fg); }
+.oms-setup-map-phone { fill: var(--om-color-agent-fg); stroke: var(--om-color-surface); stroke-width: 1.5; }
+.oms-feature-paired { display: flex; gap: var(--om-space-2); align-items: center; margin: 0; color: var(--om-color-ok-fg); }
+.oms-setup-map-space { fill: none; stroke: var(--om-color-accent); stroke-width: 1.2; stroke-dasharray: 6 4; }
+/* Build the map (2026-12-02): welcome, the "Drawing your map" beat, Spaces and "A few new things". */
+.oms-onb-welcome-mark { width: 56px; height: 56px; }
+.oms-onb-beat { min-height: 40vh; justify-content: center; }
+/* The signature beat keeps to at most 9 running animations (HANDBACK): the step markers change colour without a transition. */
+.oms-onb-beating .oms-step-num, .oms-onb-beating .oms-step-btn::before { transition: none; }
+.oms-space-kits { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--om-space-3); }
+.oms-space-kit { position: relative; display: flex; flex-direction: column; gap: 2px; padding: var(--om-space-3) var(--om-space-4); border-radius: var(--om-radius-lg); border: 2px solid var(--om-color-border); background: var(--om-color-surface); cursor: pointer; }
+.oms-space-kit:hover { border-color: var(--om-color-border-strong); }
+.oms-space-kit.oms-on { border-color: var(--om-color-accent); box-shadow: 0 0 0 3px var(--oms-ring-soft); }
+.oms-space-kit:has(input:focus-visible) { outline: 2px solid var(--om-color-focus); outline-offset: 2px; }
+.oms-space-kit-name { font-weight: var(--om-font-weight-semibold); font-size: var(--om-font-size-sm); }
+.oms-space-kit-body { font-size: var(--om-font-size-xs); color: var(--om-color-text-muted); }
+.oms-features { display: grid; gap: var(--om-space-3); }
+.oms-feature { display: flex; gap: var(--om-space-3); padding: var(--om-space-4); border: 1px solid var(--om-color-border); border-radius: var(--om-radius-lg); background: var(--om-color-surface); }
+.oms-feature-icon { display: grid; place-items: center; width: 40px; height: 40px; flex: none; border-radius: var(--om-radius-md); background: var(--om-color-surface-sunken); color: var(--om-color-text-muted); }
+.oms-feature-text { display: grid; gap: var(--om-space-2); min-width: 0; justify-items: start; }
+.oms-feature-title { margin: 0; font-size: var(--om-font-size-md); }
+.oms-feature-result:focus-visible { outline: 2px solid var(--om-color-focus); outline-offset: 2px; }
+.oms-feature-qr { display: flex; flex-wrap: wrap; gap: var(--om-space-4); align-items: center; }
+.oms-feature-qr .om-net-qr { width: 160px; height: 160px; flex: none; }
+.oms-feature-code code { font-size: var(--om-font-size-lg); letter-spacing: 0.08em; }
+@media (max-width: 760px) { .oms-space-kits { grid-template-columns: 1fr; } }
 .oms-setup-dock-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: var(--om-space-1); padding: var(--om-space-2); border: 1px solid var(--om-color-border); border-radius: var(--om-radius-lg); background: var(--om-color-surface-raised); }
 .oms-setup-dock-item { display: grid; place-items: center; width: 26px; height: 26px; border-radius: 28%; background: var(--om-color-surface); color: var(--om-color-text-muted); }
 .oms-setup-dock-sep { width: 1px; height: 20px; background: var(--om-color-border); }
@@ -354,11 +407,10 @@
   .oms-option-on .oms-option-pill { display: inline-flex; }
   .oms-pop { position: fixed; left: 0; right: 0; top: auto; bottom: 0; width: 100%; border-radius: var(--om-radius-xl) var(--om-radius-xl) 0 0; animation: oms-sheet var(--om-motion-duration-slow) var(--om-motion-ease-standard); padding-bottom: env(safe-area-inset-bottom); }
   .oms-nc { max-height: 85vh; }
-  .oms-onb { grid-template-columns: 1fr; overflow-y: auto; }
-  .oms-onb-side { display: none; }
+  .oms-onb { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto auto; grid-template-areas: 'bar' 'side' 'main'; align-content: start; overflow-y: auto; }
   .oms-onb-main { overflow: visible; }
-  .oms-onb-top { padding: var(--om-space-3) var(--om-space-4); }
-  .oms-progress { max-width: none; }
+  .oms-onb-bar { padding: var(--om-space-2) var(--om-space-4); }
+  .oms-onb-brand { display: none; }
   .oms-onb-form { padding: var(--om-space-4) var(--om-space-4) var(--om-space-8); gap: var(--om-space-5); }
   .oms-onb-title { font-size: var(--om-font-size-3xl); }
   .oms-onb-lede { font-size: var(--om-font-size-md); }
@@ -373,11 +425,10 @@
 }
 
 @media (max-width: 760px) {
-  .oms-onb { grid-template-rows: auto 1fr; }
-  .oms-onb-side { display: block; padding: var(--om-space-2); border-right: 0; }
-  .oms-onb-brand, .oms-steps, .oms-onb-side-foot { display: none; }
-  .oms-setup-map { height: 150px; }
-  .oms-setup-map svg { max-height: 130px; }
+  .oms-onb-side { display: block; padding: var(--om-space-2) var(--om-space-4); border-left: 0; overflow: visible; }
+  .oms-onb-side-foot { display: none; }
+  .oms-setup-map, .oms-onb-side .oms-setup-map { height: 150px; }
+  .oms-setup-map svg, .oms-onb-side .oms-setup-map svg { max-height: 130px; }
   /* The phone strip stays 130 to 170 px: the dock preview is left out there (the apps list says the same). */
-  .oms-setup-dock { display: none; }
+  .oms-setup-dock, .oms-desk-spaces, .oms-desk-widgets { display: none; }
 }

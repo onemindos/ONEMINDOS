@@ -17,6 +17,7 @@ import (
 
 func searchCommands(a *App) []*cobra.Command {
 	var types string
+	var semantic bool
 	var limit int
 	c := &cobra.Command{
 		Use:   "search WORDS...",
@@ -34,6 +35,9 @@ func searchCommands(a *App) []*cobra.Command {
 			if types != "" {
 				path += "&types=" + url.QueryEscape(types)
 			}
+			if semantic {
+				path += "&semantic=true"
+			}
 			return a.read(path, func(w io.Writer, v any) error {
 				hits := list(v)
 				if len(hits) == 0 {
@@ -50,6 +54,7 @@ func searchCommands(a *App) []*cobra.Command {
 		},
 	}
 	c.Flags().StringVar(&types, "types", "", "only these kinds, comma-separated (for example file,folder)")
+	c.Flags().BoolVar(&semantic, "semantic", false, "re-rank the best word matches by meaning (needs an embedding model on the box; says so when it is off)")
 	c.Flags().IntVar(&limit, "limit", 20, "most results to show (1 to 100)")
 	return []*cobra.Command{c}
 }

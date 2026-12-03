@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Nightly "dev build" pre-release (DEV-SEE-01, #234): the newest green image.yml run on main that has the tier 3 vm-do image (a full dispatch run), published as a
 # GitHub pre-release so nobody has to dig in CI artifacts. Throwaway dev keys, labelled NOT FOR PRODUCTION.
-# It signs nothing and makes no keys; release.yml (gated on the real root, F-27) is the only real release path.
+# It signs nothing and makes no keys. Real OS releases: security-nightly.yml builds, release.yml promotes (docs/learning/founder/18-release-channels.md).
 name: dev-build
 on:
   schedule:

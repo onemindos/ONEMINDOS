@@ -2,7 +2,8 @@
 """System controls (UMB-P09, #146): /v1/system/controls, /v1/system/diagnostics, /v1/system/actions.
 
 Reads are owner-only. Restart, shutdown and factory reset are requests filed in the action ledger;
-the owner approves them at /v1/actions/{id}/approve, and a factory reset only with a passkey.
+the owner approves them at /v1/actions/{id}/approve, and a factory reset only with a passkey (a trial box that has
+no passkey yet is the one exception, see IdentityService.trial_reset_waived; the typed phrase is always needed).
 """
 
 from __future__ import annotations
@@ -44,7 +45,11 @@ def passkey_step_up(gw: Gateway):
         spec = CONTROLS.get(action.get("type"))
         if spec is None or not spec[3]:
             return
-        identity_present = any(getattr(g, "__name__", "") == "approval_guard" for g in gw.approval_guards)
+        identities = [g for g in gw.approval_guards if getattr(g, "__name__", "") == "approval_guard"]
+        identity_present = bool(identities)
+        if action.get("type") == "system.factory_reset" and any(
+                getattr(getattr(g, "__self__", None), "trial_reset_waived", lambda: False)() for g in identities):
+            return  # trial box with no passkey yet (founder decision L5); the identity guard audited the waiver
         if not (body.get("webauthn") or body.get("password_totp")) or not identity_present:
             gw.events.publish_event(
                 "auth", "step_up.required",

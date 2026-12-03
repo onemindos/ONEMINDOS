@@ -195,12 +195,21 @@ AREA_TOOLS: tuple[ToolSurface, ...] = (
           required=["project_id", "task_id"]),
     _area("get_backup_status", "Backup status", "Whether backups are on, the last run and the next one. "
           "Same data as GET /v1/backups/status.", "GET /v1/backups/status", "backups:read"),
+    _area("get_app_backup", "App backup", "Where one app is backed up from (the hub or the worker machine it runs on) and what "
+          "that machine last reported. Same data as GET /v1/backups/apps/{app_id}.", "GET /v1/backups/apps/{app_id}",
+          "backups:read", {"app_id": {"type": "string", "maxLength": 59}}, ["app_id"]),
     _area("list_backup_runs", "Backup runs", "Backup runs, newest first, with their state and size. "
           "Same data as GET /v1/backups/runs.", "GET /v1/backups/runs", "backups:read", key="runs"),
     _area("list_backup_snapshots", "Backup snapshots", "Snapshots in the backup repository; filter by app_id "
           "or unit. Same data as GET /v1/backups/snapshots.", "GET /v1/backups/snapshots", "backups:read",
           {"app_id": {"type": "string", "maxLength": 59}, "unit": {"type": "string", "maxLength": 128}},
           key="snapshots"),
+    _area("get_box_status", "Box status", "One read of the whole box: alerts, approvals, apps, storage, backups, "
+          "updates and mesh, each with a state and when it was read; a source that cannot be read is unknown, "
+          "never ok. Same data as GET /v1/status.", "GET /v1/status", "monitoring:read"),
+    _area("run_selftest", "Self-test", "Try every read tool this token may use once and report per feature whether "
+          "it works, works partly (off, not set up or not allowed) or is broken. Read only; tools that need input "
+          "are skipped. Same data as GET /v1/selftest.", "GET /v1/selftest", "nodes:read"),
     _area("get_os_updates", "OS updates", "Per node: running OS version, booted A/B slot and the update on offer. "
           "Same data as GET /v1/os/updates.", "GET /v1/os/updates", "nodes:read"),
     _area("get_os_update_history", "OS update history", "Commits and rollbacks the nodes reported and the install "

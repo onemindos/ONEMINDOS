@@ -238,6 +238,14 @@ function withAsset(base: MapItem, vals: AssetValue[], now: number, at: Placement
   };
 }
 
+/** A device integration's identity value (sdk/contracts/integrations.md): its name and type, shown instead of "data". */
+function deviceIdentity(vals: AssetValue[]): { name: string; type: string } | undefined {
+  const v = vals.find((x) => x.field === 'identity')?.datapoint.value;
+  if (!v || typeof v !== 'object') return undefined;
+  const { name, type } = v as Record<string, unknown>;
+  return typeof name === 'string' && name && typeof type === 'string' ? { name: name.slice(0, 80), type } : undefined;
+}
+
 export interface MapInputs {
   now: number;
   nodes: readonly NodeRecord[];
@@ -295,8 +303,12 @@ export function mapItems(i: MapInputs): MapItem[] {
   for (const [k, vals] of groups) {
     if (!vals[0]) continue;
     const { asset_class: cls, asset_id: id } = vals[0];
-    const base: MapItem = { key: k, kind: 'asset', layer: cls, id, name: id, state: 'unknown', simulated: false, age: null, fields: [], unplaced: NO_POSITION };
-    items.push(withAsset(base, vals, i.now, at));
+    const device = cls === 'device' ? deviceIdentity(vals) : undefined;
+    const base: MapItem = {
+      key: k, kind: 'asset', layer: cls, id, name: device?.name ?? id, state: 'unknown', simulated: false, age: null,
+      fields: device ? [{ field: 'type', value: device.type, age: null }] : [], unplaced: NO_POSITION,
+    };
+    items.push(withAsset(base, device ? vals.filter((v) => v.field !== 'identity') : vals, i.now, at));
   }
   for (const device of i.devices ?? []) {
     const loc = device.location;

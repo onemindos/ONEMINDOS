@@ -20,6 +20,8 @@ import { useShell } from '../shell/Shell';
 import { Load } from './parts';
 import { AppMachineFit } from './AppMachineFit';
 import { useGateway } from '../lib/gateway';
+import { AppRisk } from './AppRisk';
+import { AppNodeBackup } from './AppNodeBackup';
 
 const TONE: Record<AppDot, Tone> = { ok: 'ok', warn: 'warn', bad: 'bad', neutral: 'neutral', unknown: 'neutral' };
 const day = (iso: string | null | undefined) => (iso && !Number.isNaN(Date.parse(iso)) ? iso.slice(0, 10) : 'Not reported');
@@ -66,7 +68,7 @@ function Page({ app, sdk }: { app: CatalogApp; sdk?: OneMind }) {
     { id: 'alerts', label: 'Alerts', content: <AlertsTab appId={app.id} /> },
     { id: 'backups', label: 'Backups', content: <BackupsTab appId={app.id} sdk={sdk} pro={pro} /> },
     { id: 'access', label: 'Access', content: <AccessTab appId={app.id} sdk={sdk} view={view.data} /> },
-    { id: 'trust', label: 'Trust', content: <TrustTab app={app} now={hub.now} /> },
+    { id: 'trust', label: 'Trust', content: <TrustTab app={app} now={hub.now} sdk={sdk} /> },
     { id: 'help', label: 'Help', content: <HelpTab app={app} dot={st.dot} /> },
     ...(pro ? [{ id: 'workloads', label: 'Workloads', content: <WorkloadsTab appId={app.id} sdk={sdk} view={view.data} /> }] : []),
   ];
@@ -142,6 +144,8 @@ function BackupsTab({ appId, sdk, pro }: { appId: string; sdk?: OneMind; pro: bo
   const snaps = usePoll(async () => { if (!sdk) throw new Error('no hub'); return readSnapshots(sdk, appId); }, 60_000);
   if (!sdk) return <Gone what="Backup history" />;
   return <>
+    <h3>Where it is backed up</h3>
+    <AppNodeBackup appId={appId} sdk={sdk} />
     <Load res={snaps} what="Loading restore points">{(list) => list.length === 0 ? <p>No restore point for this app yet.</p> : <table>
       <caption>Restore points for this app, newest first</caption>
       <thead><tr><th scope="col">Taken</th><th scope="col">Why</th><th scope="col">Checked</th></tr></thead>
@@ -168,12 +172,14 @@ function AccessTab({ appId, sdk, view }: { appId: string; sdk?: OneMind; view?: 
   }}</Load>;
 }
 
-function TrustTab({ app, now }: { app: CatalogApp; now: number }) {
+function TrustTab({ app, now, sdk }: { app: CatalogApp; now: number; sdk?: OneMind }) {
   const scan = app.scan;
   const links = (['docs', 'github', 'website', 'support'] as const).filter((k) => safeHttpUrl(app.links?.[k]));
   const tier = app.tier === 'verified' ? 'Verified' : app.tier === 'community' ? 'Community' : app.tier === 'blocked' ? 'Blocked' : 'Not reported';
   const ageDays = scan ? Math.floor((now - Date.parse(scan.scanned_at)) / 86_400_000) : null;
-  return <dl className="om-facts">
+  return <>
+    <AppRisk appId={app.id} sdk={sdk} />
+    <dl className="om-facts">
     <div><dt>Market tier</dt><dd>{tier}</dd></div>
     <div><dt>Last security scan</dt><dd>{scan ? `${scan.result === 'pass' ? 'Passed' : 'Failed'} on ${day(scan.scanned_at)}${ageDays !== null && ageDays > 7 ? ' (older than 7 days)' : ''}` : 'Never scanned'}</dd></div>
     <div><dt>Licence</dt><dd>{app.license ?? 'Not reported'}</dd></div>
@@ -181,7 +187,8 @@ function TrustTab({ app, now }: { app: CatalogApp; now: number }) {
     <div><dt>Runs on</dt><dd>{app.archs.length ? app.archs.join(', ') : 'Not reported'}</dd></div>
     <div><dt>Needs</dt><dd>{needs(app)}</dd></div>
     {links.length > 0 && <div><dt>Project</dt><dd>{links.length} link{links.length === 1 ? '' : 's'} under Help</dd></div>}
-  </dl>;
+  </dl>
+  </>;
 }
 
 const NEXT: Record<AppDot, string> = {

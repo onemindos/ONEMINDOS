@@ -44,6 +44,7 @@ type (
 const (
 	ActionAppInstall = "app.install"
 	ActionAppRemove  = "app.remove"
+	ActionAppUpdate  = "app.update"
 	// Built-in apps are switched off and on, never removed (appstore/system.py).
 	ActionAppDisable = "app.disable"
 	ActionAppEnable  = "app.enable"

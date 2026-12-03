@@ -318,7 +318,64 @@ This amends D-028 and point 2 of D-030. A person can choose a password, a passwo
 - **One repo for everything OneMind writes;** an engine fork, if ever needed, lives in its own repo under the onemindos org.
 - **Still open for the founder:** the weather source (the Open-Meteo free API is non-commercial only), Passwords (Vaultwarden or our own), the office engine (LibreOffice proposed), and the app names.
 
-## D-041 · Lane S starts: the signed-UKI route is the x86 default, rescue and whole-box restore come with it, one release path
+## D-036 · Open data export is a standard for every app, forever
+**Date:** 2026-11-29 · **Decided by:** Zeus
+> "i want all types to be offline friendly on the box including the notes meaning any apps we have if a person wants to export their data is it should be structured in a format that allows them to export and save it and move where ever they want. this is not a feature this is a standard and forever rule" (founder, in a Claude session on 2026-11-27; accepted with "Yes do it" on 2026-11-29).
+- **It applies to every app that keeps data through OneMind:** the built-in apps, custom apps made from the OneMind template, and community apps that store data through the gateway (D-039). For Market apps that run their own engine, the Market page says how that app exports its data, and the engine's data stays in an open format (D-035).
+- **Everything lives on the box and works offline.** A person's data is never only in a cloud, a phone or an engine's private database.
+- **A person can export all of their own data at any time:** offline, on the box, with nothing else installed, from the dashboard, the phone, the API and the `onemind <app> export` CLI command.
+- **The export is open and documented:** Markdown for notes (attachments as files), iCalendar for calendars and tasks, vCard for contacts, CSV for tables, JSON with a published schema for everything else, and original files and photos with their details next to them. One export is one folder (or zip) with a `manifest.json` listing the app, the format version and a sha256 for every file, so it can be read, checked and moved without OneMind.
+- **No app ships without it.** Every app's tests export a full set of data and import it back with nothing lost. The gate refuses an app PR without that test. Sovereignty checklist question 4 (`docs/design/SOVEREIGNTY.md`) becomes a hard pass, with no "written reason" way out.
+- **No later feature, plan or paid edition can switch it off.** This builds on D-035's rule that the data is the person's, in open formats; it does not change D-035.
+
+## D-037 · Sharing between hubs: OneMind users share items and asks with each other (designed in now, built later)
+**Date:** 2026-11-29 · **Decided by:** Zeus
+> "we also want to be able to share peer to peer with other onemindos users like shared notes,etc also like shared asks from different hubs" (founder, in a Claude session on 2026-11-27; accepted with "Yes do it" on 2026-11-29).
+- **This moves "federation between separate households or sites"** out of "parked" (`docs/leap/core/FABRIC.md`, `docs/leap/README.md`) and into the plan. Build timing is not decided; the rules below apply from today so nothing built now blocks it.
+- **Hub to hub.** Two owners connect their hubs with a signed invite that each owner approves. Nothing is shared by default.
+- **Share one item or one list at a time** (a note, a reminder list, an album), as read-only or editable, and stop sharing at any time. Each hub keeps its own copy (D-036), so a person who leaves a share keeps what they had.
+- **Shared asks:** a request from another hub lands in the receiving hub's approval queue, and that hub's owner decides. It never acts on its own (AI never actuates without human approval; D-027, D-028).
+- **Edits several people make merge without losing any** (CRDT updates, Yjs as proven in spike 2 of `docs/design/ONEMIND-APPS.md`).
+- **Ready now:** before OneMind Sync (D-033, #1299) ships, every record gets an ID that is unique across all hubs (made on the device as a UUID) and names the hub it was created on, and people are named as person-at-hub. That costs nothing today and avoids a data migration later.
+- **Open for research:** the hub-to-hub transport and how hubs find each other (over the internet or the mesh), and how far sharing goes beyond items and asks.
+
+## D-038 · Not used
+This number was drafted for a tile-system decision and removed before merge: it is superseded by D-041 (the founder's Spaces decision, 2026-11-30). Apps live in Spaces. D-039 and D-040 keep their numbers so references stay stable.
+
+## D-039 · Community apps combine OneMind's native features through the plugin doors
+**Date:** 2026-11-29 · **Decided by:** Zeus
+> "the community will also be able to build in their own apps and combine the native features if they need to its maybe through our plugin system" (founder, in a Claude session on 2026-11-27; accepted with "Yes do it" on 2026-11-29).
+- **A community app is a plugin** (`docs/leap/dev/PLUGIN-SDK.md`, `docs/design/PLUGIN-UI.md`). It runs sandboxed (in its own container on the box, and in a sandboxed frame on its own origin in the desktop) and never reaches inside OneMind.
+- **It uses OneMind's native features through the same doors as our own apps:** the public API, `@onemind/sdk`, the `onemind` CLI and MCP. It can read or add notes, reminders, files, map places or device features only with permissions the owner grants per app. Every new app starts on "Always ask" (D-028), and anything that changes something goes through the approval queue.
+- **The same rules as our own apps:** D-036 export, the sovereignty checklist, and the D-035 licence rules for anything that ships inside OneMind's own app binaries.
+- **The same starting point:** the app template (F5 in `docs/design/ONEMIND-APPS.md`), with Reminders as the reference app (`docs/apps/README.md`).
+- **Open:** how community apps are published and found (owner catalogs, S3 in `docs/design/SOVEREIGNTY.md`), and review and signing for a community catalog.
+
+## D-040 · On the record for later: a OneMind mobile OS, import and migration, and cloud connectors that keep an offline copy
+**Date:** 2026-11-29 · **Decided by:** Zeus
+> "at some point we are going to make a mobile distribution when the time comes even if its custom and it takes time", "in the future we will have cloud app route and native routes for importing when we want people to transition and also include a migration onboarding", and "in the future we will have external integrations from cloud apps where it syncs everything its saved everything in our format so just in case the cloud app disappears they will have their data all offline" (founder, in a Claude session on 2026-11-27; accepted with "Yes do it" on 2026-11-29).
+- **A OneMind mobile OS, later, Android based** (D-021: Android first). Today's phone rules already prepare for it: no Google Play Services, push through the box (UnifiedPush), and our own location code (D-035, #1300), so the app runs on Android without Google.
+- **Import and migration:** import routes from cloud apps (their export files or their APIs) and from native files, into OneMind's open formats, with a migration onboarding that walks a new owner through moving in. Every app first imports its own D-036 export, then the common formats of the apps people leave.
+- **Cloud connectors keep a full offline copy:** when OneMind syncs with an outside cloud app, everything it syncs is also stored on the box in OneMind's open format (D-036), so the owner keeps their data if that service changes or disappears. The owner's own account and keys are used, connectors are optional and off by default (sovereignty checklist question 3), and AI reaches them only through the gateway.
+- **None of this is scheduled.** Each becomes issues when it is planned. Until then, nothing built may make them harder.
+
+## D-041 · The desktop is built from Spaces and kits
+**Date:** 2026-11-30 (decided) · recorded 2026-12-03 · **Decided by:** Zeus
+> "The desktop is built from Spaces and kits. A Space holds a place, its apps and widgets, and kits; the owner customizes it. Customization is key." Omarchy-style tiling and a fixed map home screen were considered and rejected.
+- **A Space holds a place, its apps and widgets, and kits.** The owner customizes it.
+- **Rejected:** Omarchy-style tiling and a fixed map home screen. This supersedes the tile-system draft (D-038, not used).
+- **Built today (on `main`):** Spaces saved on the hub (#1372), named layouts per Space (changes fragments `codex-d4b-spaces-layouts`, `codex-a11-saved-space-layouts`), Space kits created from built-in kits or a shared kit file (#1404, A12), the interactive offline OneMap in the overview (#1416, A14), and the Spaces desktop as the default on a real hub (`fix-spaces-default-on`, #1479).
+- **What this means for builders:** apps open in their own window inside a Space; new screens fit the Spaces model; no new tiling window manager.
+
+## D-042 · The Synadia Agent Protocol is OneMind's agent wire; the gateway stays the decision point
+**Date:** 2026-12-02 · **Decided by:** Zeus
+> Founder-requested entry (Meta harness MH-0). The two flags below are decided by the founder's standing recommendation of 2026-12-02 ("go with your recommendations"). Design: `META-HARNESS.md` §2.4.
+- **The Synadia Agent Protocol is OneMind's agent wire.** Agents talk to the hub over it. **The gateway stays the decision point** (D-029): nothing on the wire approves, and "AI never actuates without human approval" (D-027, D-028) is unchanged.
+- **Permission questions always go to a person.** When an agent asks "may I do this?", the answer comes from a human on the Approvals screen, never from another model. OneMind's agent-to-agent guard refuses a model-written answer to a permission question. The hub tells permission questions from clarifying ones by the harness's known question shapes; **a question of unknown shape counts as a permission** (fail closed).
+- **An agent keeps only its own machine's powers.** OneMind governs what it hands out (bus access, tools, data, devices) and contains the agents it installs (Market agents run sandboxed). For an agent it did not install, the Agents view says it acts on that machine with its own permissions and recommends the harness's permission mode. OneMind does not claim more control than that.
+- **Not decided here (stay open in `META-HARNESS.md` §2.4):** the spec is a 0.x draft (pin 0.3, expect a migration); do not copy the spec text into this repo; the manual paste-a-key path stays for air-gapped setups.
+
+## D-043 · Lane S starts: the signed-UKI route is the x86 default, rescue and whole-box restore come with it, one release path
 **Date:** 2026-12-02 · **Decided by:** Zeus
 > "recovery parition and one release path recommendations approved", "Recovery partition and whole-box restore with the Secure Boot lane?" and "launch what you need to do the work we need incluing the secure boot ! no more hesitation get it done" (founder, in a Claude session on 2026-12-02), answering the final review's founder items 1 and 2 and the Secure Boot sizing (UKI route with Secure Boot optional).
 - **This builds on D-019; it does not change it.** Lane S (Secure Boot) starts now instead of last. It moves x86 boxes from the GRUB route to the signed-UKI route.

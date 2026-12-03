@@ -6,6 +6,7 @@ from datetime import UTC, datetime
 import pytest
 
 from conftest import ADULT, AGENT, OWNER, action_body, make_client
+from onemind_core.agent_discovery import AgentDiscoveryView, AgentObservation
 from onemind_core.legacy.model import LegacySettings
 from test_geo import SITE
 
@@ -150,3 +151,32 @@ def test_overnight_matches_person_timezone_and_omits_sensitive_event_fields(lega
     content = model.calls[0][0][1]["content"]
     assert "app.healthy" in content
     assert "app.unhealthy" not in content and "untrusted private payload" not in content
+
+
+def test_agent_tools_are_offered_only_to_an_owner_who_opted_in_and_never_run_for_an_unknown_agent(legacy):
+    client, model = legacy
+    tools = client.app.state.legacy_agent_tools
+    assert not tools.available()  # no joined agent on this hub: an honest empty state, no tools offered
+    now = datetime.now(UTC)
+    class Roster:
+        def view(self, connection):
+            return AgentDiscoveryView(connection=connection, agents=[AgentObservation(
+                id="agent:cc", first_seen=now, last_seen=now, signal="heartbeat", state="joined", scopes=[],
+                registration="0" * 64, credential_issued=True, tools_ready=True,
+                prompt_subject="agents.prompt.cc.owner.one", trust="verified")])
+    tools.discovery = Roster()
+    assert tools.available()
+    model.frames = [[{"content": "plain"}], [{"content": "owner"}], [{"content": "adult"}],
+                    [{"tool_calls": [{"function": {"name": "prompt", "arguments": {"agent": "ghost", "text": "hello"}}}]}],
+                    [{"content": "nobody answered"}]]
+    assert events(turn(client, {"prompt": "plain"}, "k1"))[-1]["type"] == "done"
+    assert events(turn(client, {"prompt": "owner", "allow_action_request": True}, "k2"))[-1]["type"] == "done"
+    assert events(turn(client, {"prompt": "adult", "allow_action_request": True}, "k3", ADULT))[-1]["type"] == "done"
+    names = [[tool["function"]["name"] for tool in tools] for _, tools in model.calls]
+    assert names[0] == [] and names[2] == []
+    assert set(names[1]) == {"request_action", "discover", "prompt", "wait", "cancel", "list", "answer_agent"}
+    reply = events(turn(client, {"prompt": "ask the ghost", "allow_action_request": True}, "k4"))
+    assert [event["type"] for event in reply] == ["sources", "text", "done"]
+    result = model.calls[-1][0][-1]  # the tool reply the model saw: honest refusal, nothing was sent
+    assert result["tool_name"] == "prompt" and "not joined" in json.loads(result["content"])["error"]
+

@@ -18,6 +18,10 @@ on:
         description: 'Also build tier 3 (vm-do, rpi5, aws, azure, gcp, hetzner) and run the vm-do and arm64-efi batteries'
         type: boolean
         default: false
+      trial:
+        description: 'Also make the trial VM files (UTM bundle for Apple-silicon Macs, OVA, VHDX, qcow2) from the tier 1 + 2 builds'
+        type: boolean
+        default: false
 permissions:
   contents: read
 # WHICH MATRIX RUNS WHEN (founder, 2026-11-25: "tier 1 images and tier 2 images for now since we have devices to
@@ -42,8 +46,8 @@ permissions:
 # boot + firewall, Secure Boot, the T tests): every step still runs once per run, with the same commands and the same
 # pass/fail rules (battery.yml, input `part`). Measured on PR #1458 (run 46965171641): smoke 95 min, then the serial
 # battery 190 min, about 4 h 45 min in all; in parallel the run is as long as its longest job (the T-test leg).
-# A release or a dev build needs the tier 3 artifacts, so it must come from a full dispatch run (see release.yml
-# and dev-build.yml); the ordinary tier 1 + 2 runs do not carry them.
+# A dev build needs the tier 3 artifacts, so it must come from a full dispatch run (see dev-build.yml); the ordinary
+# tier 1 + 2 runs do not carry them. These images never ship: security-nightly.yml builds, release.yml promotes.
 # Concurrency: a newer push to the same PR cancels that PR's superseded run (different PRs have different refs, so
 # they never cancel each other); a newer push to release/next cancels the superseded release/next run; runs on
 # main, the nightly schedule and manual dispatches are never cancelled (each gets its own group).
@@ -180,6 +184,39 @@ jobs:
         with:
           name: image-debian-${{ matrix.board }}
           path: out/image-${{ matrix.board }}/
+          retention-days: 14
+          compression-level: 0
+  # Lane L1: trial VM files for people who want to try OneMind in a VM (UTM on an Apple-silicon Mac, VirtualBox or
+  # VMware via OVA, Hyper-V via VHDX). Converts the artifacts the image job just built; nothing is rebuilt. Runs on
+  # push to main, the nightly and a dispatch that ticks `trial`, never on a pull request, so a PR's image time does
+  # not grow. Development images with throwaway keys: uploaded as workflow artifacts only (no release, no signing).
+  trial:
+    needs: [image]
+    if: ${{ !cancelled() && !github.event.pull_request.draft && needs.image.result == 'success' && (github.event_name == 'schedule' || (github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_dispatch' && inputs.trial)) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        board: [x86_64-efi, arm64-efi]
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - name: Free disk space
+        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL || true
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: image-debian-${{ matrix.board }}
+          path: trial-src
+      - name: Install qemu-img and mtools (mtools stamps trial = yes on the ESP)
+        run: sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends qemu-utils xz-utils mtools
+      - name: Make the trial files
+        run: python3 -I os/assemble/trial-images.py --board ${{ matrix.board }} --src trial-src --out trial-out
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: trial-${{ matrix.board }}
+          path: trial-out/
           retention-days: 14
           compression-level: 0
   # Smoke: one x86_64-efi first boot (F0-F4, test/qemu/CRITERIA-FIRSTBOOT.md) plus the boot-lock, rollback and

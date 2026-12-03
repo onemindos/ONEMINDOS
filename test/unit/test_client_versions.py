@@ -91,7 +91,7 @@ class Stamping(unittest.TestCase):
 
 class Workflow(unittest.TestCase):
     def test_release_gate_runs_the_stamp_check(self):
-        s = open(os.path.join(ROOT, ".github/workflows/release.yml")).read()
+        s = open(os.path.join(ROOT, ".github/workflows/release-android.yml")).read()
         self.assertIn("stamp-client-versions.py", s)
         self.assertIn("test_client_versions.py", s)
 

@@ -13,6 +13,11 @@ who owns it (identity). What this adds, in plain words:
 
 Nothing here lets an agent do more. Every limit only refuses; the approval rule is unchanged.
 An agent without a row gets DEFAULT_BUDGET_PER_DAY.
+
+What gives an agent more (#1322 review, D-028): Resume after a cancel and a budget raise need the
+owner's L2 step-up (levels.STEP_UP_ROWS, checked by routers/agents.py; the service refuses them
+without one). A raise belongs to the agent identity it was approved for: when that identity ends
+(ActionService.retire_agent) the budget falls back to the default, and lower budgets stay.
 """
 
 from __future__ import annotations
@@ -125,11 +130,31 @@ class AgentPrincipals:
         self._owner(p, "read an agent", self.actions)
         return self.view(self.principal_id(name))
 
-    def set_budget(self, p: Principal, name: str, budget: int) -> dict:
+    def owner_only(self, p: Principal, what: str) -> None:
+        self._owner(p, what, self.actions)
+
+    def budget(self, pid: str) -> int:
+        row = self._row(pid)
+        return row.budget_per_day if row is not None else DEFAULT_BUDGET_PER_DAY
+
+    def cancelled(self, pid: str) -> bool:
+        row = self._row(pid)
+        return row is not None and row.cancelled_at is not None
+
+    @staticmethod
+    def _step_up_missing(what: str) -> ApiError:
+        return ApiError(401, "unauthenticated", f"{what} needs your proven key (L2)", reason="step_up_required")
+
+    def set_budget(self, p: Principal, name: str, budget: int, *, via: str | None = None) -> dict:
+        """Lowering is immediate. Raising needs `via`, how the owner proved L2 (the route's step-up)."""
         self._owner(p, "set an agent budget", self.actions)
         pid = self.principal_id(name)
+        raised = budget > self.budget(pid)
+        if raised and via is None:
+            raise self._step_up_missing("raising an agent's budget")
         self._save(pid, budget_per_day=budget)
-        self.audit.append("agent.budget_set", p.as_dict(), None, {"agent": pid, "budget_per_day": budget})
+        self.audit.append("agent.budget_set", p.as_dict(), None,
+                          {"agent": pid, "budget_per_day": budget, "raised": raised, "approval": via})
         return self.view(pid)
 
     def cancel(self, p: Principal, name: str) -> dict:
@@ -159,9 +184,24 @@ class AgentPrincipals:
                             .values(revoked_at=now, prev_hash=None))
             return res.rowcount or 0
 
-    def resume(self, p: Principal, name: str) -> dict:
+    def resume(self, p: Principal, name: str, *, via: str | None = None) -> dict:
+        """Lift a cancel. Needs `via`, how the owner proved L2; resuming an agent that runs is a no-op."""
         self._owner(p, "resume an agent", self.actions)
         pid = self.principal_id(name)
+        if not self.cancelled(pid):
+            return self.view(pid)
+        if via is None:
+            raise self._step_up_missing("resuming an agent")
         self._save(pid, cancelled_at=None, cancelled_by=None)
-        self.audit.append("agent.resumed", p.as_dict(), None, {"agent": pid})
+        self.audit.append("agent.resumed", p.as_dict(), None, {"agent": pid, "approval": via})
         return self.view(pid)
+
+    def retire(self, pid: str, reason: str) -> None:
+        """ActionService.agent_retired listener: a raise approved for the identity that ended does not
+        carry over to whoever holds the id next. Lower budgets and a cancel stay."""
+        row = self._row(pid)
+        if row is None or row.budget_per_day <= DEFAULT_BUDGET_PER_DAY:
+            return
+        self._save(pid, budget_per_day=DEFAULT_BUDGET_PER_DAY)
+        self.audit.append("agent.budget_reset", None, None, {"agent": pid, "from": row.budget_per_day,
+                                                            "budget_per_day": DEFAULT_BUDGET_PER_DAY, "reason": reason})

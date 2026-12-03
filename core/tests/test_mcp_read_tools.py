@@ -316,3 +316,17 @@ def test_area_tool_text_taints_the_agent_that_read_it(c, clock):
     res = call(c, "read_app_logs", {"app_id": "uptime-kuma", "tail": 1})
     assert res["isError"] is False and res["_meta"]["onemind/untrusted"]
     assert "mcp:read_app_logs" in ledger["area-agent"].sources
+
+
+# ---- K3: one read of the whole box (GET /v1/status) ------------------------------------------------
+
+def test_get_box_status_is_the_rest_body_and_marks_text_untrusted(c):
+    res = call(c, "get_box_status")
+    assert res["isError"] is False, res
+    body = c.get("/v1/status", headers=AGENT).json()
+    got = res["structuredContent"]
+    for source in ("alerts", "approvals", "apps", "storage", "backups", "updates", "mesh"):
+        assert got[source]["state"] == body[source]["state"], source
+    assert got["state"] == body["state"]
+    listed = {t["name"]: t for t in rpc(c, "tools/list").json()["result"]["tools"]}
+    assert listed["get_box_status"]["annotations"]["readOnlyHint"] is True

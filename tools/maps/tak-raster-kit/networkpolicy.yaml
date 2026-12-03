@@ -1,0 +1,22 @@
+# SPDX-License-Identifier: Apache-2.0
+# Ingress only from private ranges; no egress at all (no DNS, no internet).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: tak-raster-lan-only
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: tak-raster
+  policyTypes: ["Ingress", "Egress"]
+  ingress:
+    - from:
+        - ipBlock: {cidr: 10.0.0.0/8}
+        - ipBlock: {cidr: 172.16.0.0/12}
+        - ipBlock: {cidr: 192.168.0.0/16}
+        - ipBlock: {cidr: fe80::/10}
+        - ipBlock: {cidr: fc00::/7}
+      ports:
+        - protocol: TCP
+          port: 8080
+  egress: []

@@ -115,6 +115,43 @@ class Channel(unittest.TestCase):
         with self.assertRaises(SystemExit):
             tr.refresh(repo2, self.key("timestamp"), root_path=self.root)
 
+    def catalog(self, repo, ver, prev=None, key="targets", name=None):
+        p = os.path.join(self.rel, name or f"catalog-{ver}.tar.gz")
+        with open(p, "wb") as f:
+            f.write(f"catalogue {ver}".encode())
+        with contextlib.redirect_stdout(io.StringIO()):
+            return tr.catalog(os.path.join(self.d, repo), self.root, prev and os.path.join(self.d, prev), p,
+                              self.key(key), self.key("snapshot"), self.key("timestamp"))
+
+    def test_catalogue_release_signs_verifies_and_refuses_rollback(self):
+        res = self.catalog("c1", "2026.1202.1")
+        self.assertEqual(res["files"], ["catalog/catalog-2026.1202.1.tar.gz"])
+        checked, problems = tr.verify(os.path.join(self.d, "c1"), self.root)     # a python-tuf client's view
+        self.assertEqual((checked, problems), (["catalog/catalog-2026.1202.1.tar.gz"], []))
+        t = json.load(open(os.path.join(self.d, "c1", "targets.json")))["signed"]["targets"]
+        self.assertEqual(t["catalog/catalog-2026.1202.1.tar.gz"]["custom"], {"version": "2026.1202.1"})
+        for older in ("2026.1202.1", "2026.1201.9"):                            # same or older: never signed
+            with self.subTest(older=older), self.assertRaises(SystemExit):
+                self.catalog("c2", older, prev="c1")
+        self.catalog("c2", "2026.1203.1", prev="c1")
+        res = self.catalog("c3", "2026.1204.1", prev="c2")
+        self.assertEqual((res["targets"], res["files"]), (3, ["catalog/catalog-2026.1203.1.tar.gz",
+                                                              "catalog/catalog-2026.1204.1.tar.gz"]))
+        self.assertEqual(tr.verify(os.path.join(self.d, "c3"), self.root, allow_absent=True)[1], [])
+
+    def test_catalogue_refuses_os_bundles_bad_names_and_untrusted_keys(self):
+        self.build("os", [release(self.rel, "vm", "0.1.1")])
+        with self.assertRaises(SystemExit):                       # never on top of an OS channel
+            self.catalog("c1", "2026.1202.1", prev="os")
+        with self.assertRaises(SystemExit):
+            self.catalog("c2", "2026.1202.1", name="catalog-latest.tar.gz")
+        with self.assertRaises(SystemExit):                       # a key the catalogue root does not trust
+            self.catalog("c3", "2026.1202.1", key="rogue")
+        self.catalog("c4", "2026.1202.1")
+        self.forge("c4", "targets.json", lambda t: None)          # planted metadata is never built upon
+        with self.assertRaises(SystemExit):
+            self.catalog("c5", "2026.1203.1", prev="c4")
+
     def test_root_threshold(self):
         r = json.load(open(self.root))
         self.assertEqual(r["signed"]["roles"]["root"]["threshold"], 2)

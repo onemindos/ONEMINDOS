@@ -6,6 +6,7 @@ import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { useLocation } from 'react-router';
 import { uuid4, type components } from '@onemind/sdk';
 import { Button, Card, Dialog, PageHeader, StatusPill } from '@onemind/ui';
+import { MediaFacts, useMediaDetails } from '../apps/photos/media';
 import { FilesApi, human, type CreatedShare, type Entry, type FileRequest, type FileRoot, type Preview, type ShareLink, type TrashItem } from '../files/api';
 import { fileLocation, fileLocationRoot, type FileLocation } from '../files/location';
 import { SendToButton } from './FilesSendTo';
@@ -244,6 +245,7 @@ function Browser({ api, space, run, canShare, onChanged, office, initialDir = sp
       {seen.error ? <p role="alert">{seen.error}</p> : !seen.preview ? <p role="status">Loading preview…</p> : <>
         <dl className="om-facts"><div><dt>Type</dt><dd>{seen.preview.mime}</dd></div><div><dt>Size</dt><dd>{human(seen.preview.size)}</dd></div>
           {seen.preview.image && <div><dt>Dimensions</dt><dd>{seen.preview.image.width} × {seen.preview.image.height}</dd></div>}</dl>
+        {(seen.preview.kind === 'image' || seen.preview.kind === 'video') && <FileFacts api={api} root={space.root} path={seen.entry.path} />}
         {seen.image && <img src={seen.image} alt={seen.entry.name} style={{ maxWidth: '100%', maxHeight: 360 }} />}
         {seen.preview.text && <><pre tabIndex={0} aria-label="Start of the file">{seen.preview.text.excerpt}</pre>{seen.preview.text.truncated && <p className="om-hint">Only the start of the file is shown.</p>}</>}
         {!seen.image && !seen.preview.text && <p className="om-hint">No preview for this type. Download it to open it.</p>}
@@ -419,4 +421,11 @@ function Sharing({ api, run, person, roots, canShare, owner }: { api: FilesApi; 
       <p className="om-hint">Risk: {deciding?.risk}. Plan {deciding?.plan_sha256.slice(0, 19)}…</p>
     </Dialog>
   </>;
+}
+
+/** What the box read from a photo or video in the preview (GET /v1/files/details); says nothing when it cannot. */
+function FileFacts({ api, root, path }: { api: FilesApi; root: string; path: string }) {
+  const load = useCallback(() => api.details(root, path), [api, root, path]);
+  const { details, failed } = useMediaDetails(load);
+  return <MediaFacts details={details} failed={failed} />;
 }

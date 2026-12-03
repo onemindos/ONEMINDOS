@@ -295,8 +295,25 @@ func (in *Installer) pinControl(cr *Credentials, hubAddr string) error {
 	return nil
 }
 
-// enrollMesh restarts tailscaled so it loads the box CA, then enrolls with the one-time key.
+// TailscaleSyspolicyFile is the JSON system policy tailscaled 1.104 reads at start (its --syspolicy-file
+// default). Its LoginURL is the control URL a fresh client uses from its very first start, so it never
+// falls back to Tailscale Inc's controlplane.tailscale.com before `tailscale up --login-server` (S12).
+const TailscaleSyspolicyFile = "/etc/tailscale/syspolicy.json"
+
+// TailscaleSyspolicy is the body of TailscaleSyspolicyFile for a mesh run by controlURL.
+func TailscaleSyspolicy(controlURL string) []byte {
+	raw, _ := json.MarshalIndent(map[string]string{"LoginURL": controlURL}, "", "  ")
+	return append(raw, '\n')
+}
+
+// enrollMesh restarts tailscaled so it loads the box CA, then enrolls with the one-time key. The
+// system policy that names OneMind's own coordinator is written first, so the restarted client never
+// talks to Tailscale Inc (S12). A read-only /etc (the OS image) keeps going: the login server flag still
+// applies, and the image's unit is its own concern.
 func (in *Installer) enrollMesh(ctx context.Context, m *MeshBlock, shieldsUp bool) (*mesh.Result, error) {
+	if err := writeFile(in.p(TailscaleSyspolicyFile), TailscaleSyspolicy(m.ControlURL), 0o644); err != nil {
+		in.say("note: %s not written (%v); the mesh client may look up Tailscale Inc before it joins", TailscaleSyspolicyFile, err)
+	}
 	if err := in.Sys.Systemctl(ctx, "restart", "tailscaled.service"); err != nil {
 		return nil, err
 	}

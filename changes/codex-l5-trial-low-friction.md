@@ -1,0 +1,5 @@
+---
+pr: pending
+branch: codex/l5-trial-low-friction
+---
+Trial box, low friction (Lane L5, founder 2026-12-02). A factory reset on a trial box now skips the passkey or sign-in step-up only when trial mode is on and no passkey is enrolled yet; the typed confirmation phrase and the owner's approval stay, an agent still cannot ask, and a real box or a trial box with a passkey keeps the full rule (each waiver is audited as step_up.waived). One command to try it: deploy/try/try.sh (Mac with Apple silicon, UTM, asks y/N before installing it), try-linux.sh (KVM, virt-install or qemu) and try-windows.ps1 (VirtualBox OVA or Hyper-V VHDX), each downloading over HTTPS, checking SHA256SUMS-trial, with a dry run, no sudo and no telemetry. A lighter trial profile: on a trial box file sharing, printing, UPS, disk health and Bluetooth stay off until the owner touches trial-full, so 4 GB and 2 cores feel fast. The trial packager now writes trial = yes into the ESP onemind.conf when mtools is present (the CI trial job installs it). New docs/learning/trial-box.md. The OVA, the UTM bundle and try-windows.ps1 are untested on real programs until imported once.

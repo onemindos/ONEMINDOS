@@ -1,0 +1,5 @@
+---
+pr: pending
+branch: ma/mh-10-questions-become-approvals
+---
+An agent's query chunk is now classified by its harness. A permission question becomes an Approvals card (action type agent.query) that only the owner can approve, and no answer before the deadline (five minutes by default) means no. A clarification goes to the Legacy chat, not the queue. A harness or question kind the table does not know counts as a permission question. Tests cover the classification table, timeout to deny, owner approve and deny, and the card being created. Not done: the gateway code that streams an agent's reply and calls AgentQueries.handle, and the Legacy chat message sink (clarifications are audit-logged for now). Second review (R2-04): every ask files a fresh card bound to the sha256 of the whole question, so a repeated question id never reuses an earlier yes; a question over 2000 characters is refused instead of cut; the per-agent cap on waiting cards applies. The gateway wiring that calls AgentQueries.handle is in MH-14 (#1587).

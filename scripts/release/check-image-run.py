@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
-"""Trust an image.yml run before the release builds from its commit (release.yml android job; issue #880).
+"""Trust an image.yml run before the release builds from its commit (release-android.yml android job; issue #880).
 
   gh api repos/OWNER/NAME/actions/runs/ID > run.json
   check-image-run.py --run-json run.json --run-id ID --repo OWNER/NAME --git DIR
@@ -15,7 +15,7 @@ origin/release/next. Prints the run's commit on success. Refuses (exit 2) unless
   - its commit is a full SHA reachable from origin/main or origin/release/next (git merge-base --is-ancestor), so
     the release builds and tags only reviewed code.
 NOTE (issue #1110): a push or nightly run builds tier 1 + 2 only; tier 3 artifacts exist only in a full dispatch run.
-This script does not see artifacts, so release.yml checks that the tier 3 artifacts exist before it downloads anything.
+This script does not see artifacts; the phone release only builds from the run's commit.
 This script reads only the run's metadata and the clone; it never sees a secret.
 """
 import argparse, json, os, re, subprocess, sys

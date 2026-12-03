@@ -14,7 +14,11 @@ Hard limits, checked when it is created and again on every match:
 - it always expires, at most 90 days ahead;
 - it covers an agent or a plugin only when it names it exactly (`agent:*` is refused);
 - `per_day` is counted in the database over the last 24 hours, so a restart keeps the count;
-- with a window, it approves only while the window is open;
+- with a window, it approves only while the window is open; editing that window pauses the rule
+  until the owner confirms it again (L2), so it never runs in hours nobody reviewed with it;
+- it covers an agent identity, not only its name: when that identity ends (cancelled, its token
+  revoked, its app removed or installed again, its NATS key replaced) every rule naming it is paused
+  until the owner confirms it again (#1322 review; ActionService.retire_agent);
 - `app.update` (F-6) needs a window and matches only a patch update of a `verified` app whose
   scan passes, and that the owner's update policy does not hold back (updatepolicy.py, #132).
 
@@ -255,8 +259,18 @@ class PolicyService:
         if body.window_id is not None and self.repo.get_window(body.window_id) is None:
             raise ApiError(404, "not_found", f"no window {body.window_id!r}")
 
+    def pause_for_agent(self, principal_id: str, reason: str) -> list[str]:
+        """ActionService.agent_retired listener: rules naming the identity that ended wait for the owner."""
+        ids = self.repo.pause_policies_naming(requester_key({"id": principal_id, "kind": "agent"}))
+        for pid in ids:
+            self.audit.append("automation.policy.paused", None, None,
+                              {"policy_id": pid, "agent": principal_id, "reason": reason})
+        return ids
+
     def confirm(self, principal: Principal, policy_id: str) -> dict:
-        """The owner re-enables a legacy rule that migration paused (it keeps its narrow reading)."""
+        """The owner re-enables a paused rule: one migration paused (a legacy wildcard keeps its narrow
+        reading), one whose window was edited, or one naming an agent identity that ended. Confirming
+        binds it to the window and the agent as they are now (the route asks for L2)."""
         if not principal.is_owner:
             self.audit.append("authz.denied", principal.as_dict(), None,
                               {"attempted": "confirm standing approval", "reason": "permission_denied"})

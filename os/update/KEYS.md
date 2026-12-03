@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Release keys: who holds what
 
-**Status:** K-ROOT on YubiKeys is decided (D-031, 2026-11-25); Zeus is the sole key holder (2026-11-27). K-RAUC-CA: option B now is PROPOSED (2026-12-02, rv8 F1, from the rv8 fix brief; Zeus has not confirmed it yet, decision 1 below). The Secure Boot key plan below is **Proposed, needs Zeus** (Lane S, D-041). The key list follows brief 30 B4.6 (K-ROOT, K-RAUC-CA/SIGN, K-TUF-ONLINE, K-SB). No agent makes, holds or sees a real key.
+**Status:** K-ROOT on YubiKeys is decided (D-031, 2026-11-25); Zeus is the sole key holder (2026-11-27). K-RAUC-CA: option B now is PROPOSED (2026-12-02, rv8 F1, from the rv8 fix brief; Zeus has not confirmed it yet, decision 1 below). The Secure Boot key plan below is **Proposed, needs Zeus** (Lane S, D-043). The key list follows brief 30 B4.6 (K-ROOT, K-RAUC-CA/SIGN, K-TUF-ONLINE, K-SB). No agent makes, holds or sees a real key.
 
 ## Why there is more than one key
 
@@ -54,7 +54,7 @@ This is the one place that says where the Secure Boot keys live. Other files (`o
 
 **Sovereign mode** (D-019, #1294): the owner's own PK replaces OneMind's, and OneMind's KEK and db stay enrolled so updates keep working. Not built yet.
 
-**When the keys are made.** At the one ceremony that makes every key, after Lane S is green (D-041). The steps, in rehearsal form with throwaway keys, are in [CEREMONY.md, Secure Boot keys](CEREMONY.md#secure-boot-keys-lane-s-rehearsal).
+**When the keys are made.** At the one ceremony that makes every key, after Lane S is green (D-043). The steps, in rehearsal form with throwaway keys, are in [CEREMONY.md, Secure Boot keys](CEREMONY.md#secure-boot-keys-lane-s-rehearsal).
 
 ## What each choice needs from Zeus
 

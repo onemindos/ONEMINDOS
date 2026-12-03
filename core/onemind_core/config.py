@@ -96,6 +96,9 @@ class Settings:
     # ONEMIND_MACHINES_ALLOW_TAG_IMAGES: let Turn on apply operators whose images are tags, not digests.
     # Off by default until LT-MACH-2 records the digests; a lab switch, never set on a shipped box.
     machines_allow_tag_images: bool = False
+    # ONEMIND_TRIAL_FILE: the flag onemind-firstboot writes when the box first booted from a trial image (a VM
+    # download, Lane L3). The file exists = a trial box; a missing file or an unset variable = a real box.
+    trial_file: Path | None = None
     # Per-feature sections (sections.py), keyed by section name. Read them with section().
     sections: dict[str, Any] = field(default_factory=dict, compare=False, repr=False)
 
@@ -178,6 +181,7 @@ class Settings:
             catalog_dir=_opt_path(env.get("ONEMIND_CATALOG_DIR")),
             machines_extension_dir=Path(env.get("ONEMIND_MACHINES_EXTENSION_DIR", "/usr/lib/onemind/extensions/machines")),
             machines_allow_tag_images=env.get("ONEMIND_MACHINES_ALLOW_TAG_IMAGES", "").strip().lower() in ("1", "true", "yes"),
+            trial_file=_opt_path(env.get("ONEMIND_TRIAL_FILE")),
             sections=load_sections(env),
         )
         settings.check()

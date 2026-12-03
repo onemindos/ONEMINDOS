@@ -35,14 +35,15 @@ type LookPather func(name string) (string, error)
 
 // Collector gathers one heartbeat. The zero value is not useful; use New.
 type Collector struct {
-	Root     string     // filesystem prefix; "/" on a live system
-	Arch     string     // GOARCH-style ("amd64", "arm64"); defaults to runtime.GOARCH
-	Role     string     // "hub" or "node" (ONEMIND_NODE_ROLE)
-	NodeID   string     // explicit id (ONEMIND_NODE_ID); empty = derive from machine-id
-	Hostname string     // empty = read from Root
-	DiskPath string     // path whose filesystem is measured for disk_*; default "/"
-	Run      Runner     // nil = no commands are run (fixture mode)
-	LookPath LookPather // nil = commands are treated as absent
+	Root     string      // filesystem prefix; "/" on a live system
+	Arch     string      // GOARCH-style ("amd64", "arm64"); defaults to runtime.GOARCH
+	Role     string      // "hub" or "node" (ONEMIND_NODE_ROLE)
+	NodeID   string      // explicit id (ONEMIND_NODE_ID); empty = derive from machine-id
+	Hostname string      // empty = read from Root
+	DiskPath string      // path whose filesystem is measured for disk_*; default "/"
+	Run      Runner      // nil = no commands are run (fixture mode)
+	LookPath LookPather  // nil = commands are treated as absent
+	Agents   *AgentProbe // MH-11: nil = no agent programs are looked for
 	Timeout  time.Duration
 	Now      func() time.Time
 
@@ -58,6 +59,7 @@ func New() *Collector {
 		DiskPath: "/",
 		Run:      execRunner,
 		LookPath: exec.LookPath,
+		Agents:   &AgentProbe{LookPath: exec.LookPath, Shell: os.Getenv("SHELL"), RunShell: loginShellLookup},
 		Timeout:  5 * time.Second,
 		Now:      time.Now,
 	}
@@ -116,6 +118,7 @@ func (c *Collector) Collect(ctx context.Context) heartbeat.Status {
 	st.DiskTotalGB, st.DiskFreeGB = c.Disk()
 	st.Metrics = c.Metrics(ctx)
 	st.Capabilities = c.capabilities(ctx, board, st.MemTotalMB, st.GPU)
+	st.AgentsFound = c.Agents.Found(ctx)
 	return st
 }
 

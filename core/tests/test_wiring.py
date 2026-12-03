@@ -15,6 +15,12 @@ PKG = Path(__file__).resolve().parent.parent / "onemind_core"
 
 # module (dotted, relative to onemind_core) -> the epic that mounts it. Delete the line when wired.
 NOT_MOUNTED_YET: dict[str, str] = {}
+# Kit tools a person or a first-boot unit runs with `python -m onemind_core.<module>`: nothing imports them on
+# purpose. Each must keep its `if __name__ == "__main__":` block (test below), so a dead file cannot hide here.
+RUN_AS_MODULE: dict[str, str] = {
+    "builtin_apps.recorder.check": "I14: the Whisper worker kit's first-boot check (deploy/recorder/README.md)",
+    "legacy.modelkit": "I11: the offline Ollama model kit loader",
+}
 ENTRY_POINTS = {"__init__", "__main__", "openapi", "cli"}  # run by `python -m`, a console script (pyproject [project.scripts]), or imported as a package
 
 
@@ -73,10 +79,17 @@ def test_every_module_is_imported_or_listed():
     mounted = _discovered_routers() | _descriptor_packages(mods)
     orphans = sorted(
         n for n in mods
-        if n.split(".")[-1] not in ENTRY_POINTS and n not in NOT_MOUNTED_YET and n not in mounted
+        if n.split(".")[-1] not in ENTRY_POINTS and n not in NOT_MOUNTED_YET and n not in RUN_AS_MODULE and n not in mounted
         and not _imported(n, mods)
     )
     assert not orphans, f"modules nothing imports: {orphans}. Wire them, or list them in NOT_MOUNTED_YET with the epic."
+
+
+def test_run_as_module_tools_are_real_entry_points():
+    mods = _modules()
+    for name in RUN_AS_MODULE:
+        assert name in mods, f"{name} is gone; delete it from RUN_AS_MODULE"
+        assert re.search(r'^if __name__ == "__main__":', mods[name], re.M), f"{name} has no __main__ block"
 
 
 def test_discovered_routers_are_real_modules():

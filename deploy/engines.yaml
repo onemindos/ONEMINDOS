@@ -370,7 +370,7 @@
       "modified": false,
       "used_by": ["recorder"],
       "adapter": "Local multipart speech-to-text adapter",
-      "swap_plan": "Retain ordinary recordings and text transcripts so a replacement transcriber can replay audio.",
+      "swap_plan": "Swap to Debian whisper.cpp-tools when it reaches trixie-backports or the base moves to Debian 14. Retain ordinary recordings and text transcripts so a replacement transcriber can replay audio.",
       "images": ["ghcr.io/ggml-org/whisper.cpp"]
     }
   ]

@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"text/tabwriter"
 	"time"
@@ -103,6 +104,12 @@ func printStatus(c *update.Config, asJSON bool, out io.Writer) error {
 	}
 	tw := tabwriter.NewWriter(out, 0, 2, 2, ' ', 0)
 	fmt.Fprintf(tw, "channel\t%s (%s)\n", c.Channel, c.URL)
+	if len(c.Mirrors) > 0 {
+		fmt.Fprintf(tw, "mirrors\t%s\n", strings.Join(c.Mirrors, ", "))
+	}
+	if st.Mirror != "" {
+		fmt.Fprintf(tw, "last mirror\t%s\n", st.Mirror)
+	}
 	p, w, src, oerr := c.Effective()
 	fmt.Fprintf(tw, "policy\t%s, window %s (set by: %s)\n", p, w, src)
 	if oerr != nil {

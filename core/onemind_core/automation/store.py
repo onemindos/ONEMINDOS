@@ -308,12 +308,24 @@ class AutomationRepository(SqlRepository):
             return s.execute(update(PolicyRow).where(PolicyRow.id == policy_id, PolicyRow.state == "paused")
                              .values(state="active", revision=PolicyRow.revision + 1)).rowcount == 1
 
-    def bump_policies_for_window(self, window_id: str) -> list[str]:
+    def bump_policies_for_window(self, window_id: str, *, pause: bool = False) -> list[str]:
+        """New revision for every live rule on this window; pause: they also wait for the owner to confirm."""
         with self.db.session.begin() as s:
             ids = list(s.scalars(select(PolicyRow.id).where(PolicyRow.window_id == window_id,
                                                             PolicyRow.state == "active")))
             if ids:
-                s.execute(update(PolicyRow).where(PolicyRow.id.in_(ids)).values(revision=PolicyRow.revision + 1))
+                s.execute(update(PolicyRow).where(PolicyRow.id.in_(ids)).values(
+                    revision=PolicyRow.revision + 1, **({"state": "paused"} if pause else {})))
+            return ids
+
+    def pause_policies_naming(self, requester: str) -> list[str]:
+        """Pause (and bump) every active rule whose allow.requested_by names this requester exactly."""
+        with self.db.session.begin() as s:
+            ids = [r.id for r in s.scalars(select(PolicyRow).where(PolicyRow.state == "active"))
+                   if requester in (r.allow or {}).get("requested_by", [])]
+            if ids:
+                s.execute(update(PolicyRow).where(PolicyRow.id.in_(ids), PolicyRow.state == "active")
+                          .values(state="paused", revision=PolicyRow.revision + 1))
             return ids
 
     def count_uses(self, policy_id: str, since: datetime) -> int:

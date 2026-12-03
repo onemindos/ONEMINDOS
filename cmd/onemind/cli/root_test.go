@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"strings"
 	"sync"
@@ -304,6 +305,34 @@ func TestStatusUsageShowsStaleAndMissingNumbersHonestly(t *testing.T) {
 	}
 }
 
+// Market 3.0 task 9: --on names the machine and --allow-sd-storage the owner's yes to its SD card; both
+// travel as action params (hashed into the plan by the gateway). Removal has neither flag.
+func TestAppsInstallAndUpdateOnAChosenMachine(t *testing.T) {
+	isolate(t)
+	g := newFakeGW(t)
+	t.Setenv("ONEMIND_HUB", g.srv.URL)
+	t.Setenv("ONEMIND_TOKEN", ownerTok)
+	for _, verb := range []string{"install", "update"} {
+		r := run(t, "", false, "apps", verb, "ntfy", "--on", "pi5", "--allow-sd-storage", "--no-approve", "--json")
+		var a map[string]any
+		if r.code != 0 || json.Unmarshal([]byte(r.out), &a) != nil {
+			t.Fatalf("%s %+v", verb, r)
+		}
+		want := map[string]any{"app_id": "ntfy", "target_node": "pi5", "allow_sd_storage": true}
+		if a["type"] != "app."+verb || !reflect.DeepEqual(a["params"], want) {
+			t.Fatalf("%s sent %v %v", verb, a["type"], a["params"])
+		}
+	}
+	r := run(t, "", false, "apps", "install", "ntfy", "--no-approve", "--json")
+	var a map[string]any
+	if r.code != 0 || json.Unmarshal([]byte(r.out), &a) != nil || !reflect.DeepEqual(a["params"], map[string]any{"app_id": "ntfy"}) {
+		t.Fatalf("without --on the hub chooses: %+v", r)
+	}
+	if r := run(t, "", false, "apps", "remove", "ntfy", "--on", "pi5", "--no-approve"); r.code != ExitUsage {
+		t.Fatalf("remove takes no --on: %+v", r)
+	}
+}
+
 func TestAppsAndTheApprovalFlow(t *testing.T) {
 	isolate(t)
 	g := newFakeGW(t)
@@ -536,5 +565,91 @@ func TestGlobalFlagsBeforeStorageAndMesh(t *testing.T) {
 	}
 	if r := run(t, "", false, "--hub", "x", "storage", "--bogus"); r.code == 0 {
 		t.Errorf("unknown storage flag accepted")
+	}
+}
+
+// Lane K2: completion offers saved contexts and the box's app ids, and the command tree is data.
+func TestDynamicCompletionAndCommandsList(t *testing.T) {
+	isolate(t)
+	g := newFakeGW(t)
+	t.Setenv("ONEMIND_HUB", g.srv.URL)
+	t.Setenv("ONEMIND_TOKEN", ownerTok)
+	r := run(t, "", false, "__complete", "apps", "remove", "")
+	if r.code != 0 || !strings.Contains(r.out, "kuma\tUptime Kuma") || strings.Contains(r.out, "ntfy") {
+		t.Fatalf("remove offers installed apps only: %+v", r)
+	}
+	r = run(t, "", false, "__complete", "apps", "install", "")
+	if !strings.Contains(r.out, "ntfy") || strings.Contains(r.out, "kuma") {
+		t.Fatalf("install offers available apps only: %+v", r)
+	}
+	r = run(t, "", false, "__complete", "apps", "info", "es")
+	if !strings.Contains(r.out, "esphome") || strings.Contains(r.out, "kuma") {
+		t.Fatalf("prefix filter: %+v", r)
+	}
+	// No box and no token: nothing offered, no error.
+	t.Setenv("ONEMIND_HUB", "")
+	t.Setenv("ONEMIND_TOKEN", "")
+	if r = run(t, "", false, "__complete", "apps", "info", ""); r.code != 0 || strings.Contains(r.out, "kuma") {
+		t.Fatalf("no box: %+v", r)
+	}
+	r = run(t, "", false, "commands", "--json")
+	var doc struct {
+		Schema   string `json:"schema"`
+		Commands []struct {
+			Path string `json:"path"`
+			Leaf bool   `json:"leaf"`
+		} `json:"commands"`
+	}
+	if err := json.Unmarshal([]byte(r.out), &doc); err != nil || doc.Schema != "onemind.cli.commands/v1" {
+		t.Fatalf("commands json: %v %q", err, r.out)
+	}
+	found := false
+	for _, c := range doc.Commands {
+		found = found || (c.Path == "apps info" && c.Leaf)
+	}
+	if !found || len(doc.Commands) < 100 {
+		t.Fatalf("tree incomplete: %d commands", len(doc.Commands))
+	}
+}
+
+// Lane K4: selftest classifies each feature and fails only when something is broken.
+func TestSelftestClassifiesAndIsReadOnly(t *testing.T) {
+	isolate(t)
+	g := newFakeGW(t)
+	t.Setenv("ONEMIND_HUB", g.srv.URL)
+	t.Setenv("ONEMIND_TOKEN", ownerTok)
+	r := run(t, "", false, "selftest", "--json")
+	var doc struct {
+		Summary  map[string]int `json:"summary"`
+		ReadOnly bool           `json:"read_only"`
+		Features []struct{ Surface, ID, State string }
+	}
+	if err := json.Unmarshal([]byte(r.out), &doc); err != nil || !doc.ReadOnly {
+		t.Fatalf("json: %v %q", err, r.out)
+	}
+	state := map[string]string{}
+	for _, f := range doc.Features {
+		state[f.Surface+"/"+f.ID] = f.State
+	}
+	// The fake box serves instance, nodes, apps, audit verify; everything else is a clean 404 = partly.
+	if state["rest/instance"] != "works" || state["rest/apps"] != "works" || state["rest/audit-verify"] != "works" {
+		t.Fatalf("works: %v", state)
+	}
+	if state["rest/backups"] != "partly" || state["mcp/selftest"] != "partly" {
+		t.Fatalf("partly: %v", state)
+	}
+	if r.code != 0 || doc.Summary["broken"] != 0 {
+		t.Fatalf("nothing broken must exit 0: %+v %v", r, doc.Summary)
+	}
+	g.mu.Lock()
+	n := len(g.actions)
+	g.mu.Unlock()
+	if n != 0 {
+		t.Fatalf("selftest must not file any action, found %d", n)
+	}
+	// A wrong token is broken (unauthenticated), not partly, and the exit code says so.
+	t.Setenv("ONEMIND_TOKEN", "wrong-token-0123456789abcdef")
+	if r = run(t, "", false, "selftest", "--rest-only"); r.code == 0 || !strings.Contains(r.out, "BROKEN") {
+		t.Fatalf("bad token: %+v", r)
 	}
 }

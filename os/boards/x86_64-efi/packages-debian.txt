@@ -8,7 +8,7 @@ intel-media-va-driver mesa-va-drivers vainfo
 # GPU pieces wlroots and Chromium load at run time are listed too: EGL and the Mesa drivers, and the keyboard maps.
 cage chromium libegl-mesa0 libgl1-mesa-dri xkb-data
 # OneMind Desktop on the PC image. PipeWire and WirePlumber are in the audio line below, which stays last and sorted.
-labwc xdg-desktop-portal xdg-desktop-portal-wlr waybar fuzzel mako-notifier greetd tuigreet wayvnc squeekboard xwayland
+labwc xdg-desktop-portal xdg-desktop-portal-wlr waybar fuzzel mako-notifier greetd tuigreet wayvnc squeekboard lisgd xwayland
 # I17: the screen that blanks, wakes and remembers monitors. All seven are small Wayland tools (measured 1.9 MB with
 # --no-install-recommends; Recommends turned that into 425 MB, and the image's apt config keeps Recommends off,
 # os/rootfs/sources/configure-apt.sh): kanshi (monitor profiles on hot-plug), wlr-randr (modes and rotation, and the

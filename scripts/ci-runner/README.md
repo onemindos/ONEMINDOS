@@ -14,9 +14,21 @@ Now every job that can use `onemind-local` has one more branch, checked first:
 - **Off by default.** With `MQ_RUNNER` unset the first branch is false and routing is exactly what it was.
 - **merge_group only.** A pull request (fork or not) can never select `onemind-mq`. A `merge_group` run only
   executes code already approved into the queue, so it is always trusted and needs no fork check.
-- **Same jobs as `onemind-local`**, nothing else: no secrets, no repo writes, no Docker, no KVM. `gate.yml`
-  (`merge-gate`, `LOCAL_GATE`) and the image/battery jobs (`KVM_RUNNER`) are untouched.
-  `test/unit/test_local_runner_policy.py` enforces all of this.
+- **Same jobs as `onemind-local`, plus the queue's three Docker jobs** (since 2026-12-02): `ci-core`
+  `test-postgresql` (the PostgreSQL shards, the longest job of a queue entry), `ci` `mqtt-bridge` and the x86 leg of
+  `ci` `rauc-build`. They try `onemind-mq` first on `merge_group`, then the unchanged `onemind-kvm` routing. No secrets,
+  no repo writes, no KVM. `gate.yml` (`merge-gate`, `LOCAL_GATE`) and the image/battery jobs are untouched.
+  `test/unit/test_local_runner_policy.py` and `test/unit/test_kvm_runner_policy.py` enforce all of this.
+- **Pool runners need Docker** (service containers for PostgreSQL and NATS, `docker buildx`). The DigitalOcean standing
+  droplets have it; a Mac VM runner does not, so do not give the `onemind-mq` label to a Mac VM.
+
+## Why a dedicated pool matters
+
+Merge-queue jobs only skip the line if some runners carry `onemind-mq` and nothing else. A runner that also
+carries `onemind-local` or `onemind-kvm` takes pull-request jobs too, so when every such runner is busy with PR
+work a queue entry waits behind it (measured 2026-12-02: all 50 runners carried all three labels and were all
+busy). Keep a few runners (8 covers one queue entry: 8 PostgreSQL shards, the other jobs take a minute each)
+labelled `self-hosted,onemind-mq` only; the rest keep all three labels, so queue jobs can still spill onto them.
 
 ## Turning it on
 

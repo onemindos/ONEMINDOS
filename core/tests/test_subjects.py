@@ -22,7 +22,7 @@ def reg() -> subjects.Registry:
     return subjects.load()
 
 
-KINDS = ["node", "audit", "event", "alert", "asset", "intel", "metric", "plugin", "layer", "notification", "request"]
+KINDS = ["node", "audit", "agentrun", "event", "alert", "asset", "intel", "metric", "plugin", "layer", "notification", "request"]
 
 
 def point(**changes):

@@ -238,7 +238,7 @@ Use the commands as written. `<stick-a>` is where holder A's stick is mounted (f
 
 ## Secure Boot keys (Lane S, rehearsal)
 
-**Status: rehearsal form, throwaway keys only. Where each key lives is Proposed, needs Zeus ([KEYS.md, Secure Boot keys](KEYS.md#secure-boot-keys-proposed-needs-zeus)).** The real run happens once, at the ceremony that makes every key, after Lane S is green ([D-041](../../docs/DECISIONS.md)). It uses the same offline machine and transfer drive as the TUF root steps above, and comes after them. You type every passphrase yourself; no AI agent ever runs the real steps or sees a real key.
+**Status: rehearsal form, throwaway keys only. Where each key lives is Proposed, needs Zeus ([KEYS.md, Secure Boot keys](KEYS.md#secure-boot-keys-proposed-needs-zeus)).** The real run happens once, at the ceremony that makes every key, after Lane S is green ([D-043](../../docs/DECISIONS.md)). It uses the same offline machine and transfer drive as the TUF root steps above, and comes after them. You type every passphrase yourself; no AI agent ever runs the real steps or sees a real key.
 
 **What this makes, in plain words.** Three key pairs for the PC firmware's Secure Boot lists: **PK** (owns the lists), **KEK** (may change db and dbx) and **db** (signs every OneMind kernel image, the UKI). It also makes the **enrolment files** a box's firmware takes in: an `.esl` (a key list in the firmware's format), an `.auth` (the same list signed by the key above it) and a `.cer` (the plain certificate, for BIOS menus that only import certificates). Microsoft's keys are not made here: each box keeps its own copy from its firmware defaults.
 

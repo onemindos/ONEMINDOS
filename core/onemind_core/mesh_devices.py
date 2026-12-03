@@ -223,8 +223,10 @@ class MeshDevices:
     can turn the mesh on or off at any time (routers/net.py apply())."""
 
     def __init__(self, gw, mesh: Callable[[], MeshService | None], control_url: Callable[[], str],
-                 people: Callable[[], dict[str, str]]):
+                 people: Callable[[], dict[str, str]],
+                 owner_devices: Callable[[], list[MeshPerson]] | None = None):
         self.gw = gw
+        self.owner_devices = owner_devices  # G10: owners whose own app devices joined via /v1/mesh/device-keys
         self.mesh = mesh
         self.control_url = control_url
         self.people = people
@@ -328,6 +330,11 @@ class MeshDevices:
                     out.append(MeshPerson(id=pid, role=role))
             except MeshRefused:
                 continue
+        seen = {p.id for p in out}
+        for extra in (self.owner_devices() if self.owner_devices is not None else []):
+            if extra.id not in seen:  # G10: the owner's own app devices, user person-<mesh_person_id>
+                out.append(extra)
+                seen.add(extra.id)
         return out
 
     def push_policy(self, svc: MeshService, *, action_id: str | None = None) -> str | None:

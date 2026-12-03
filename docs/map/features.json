@@ -1,0 +1,1954 @@
+{
+  "_note": "OneMind OS feature map, 2026-12-02. Merged and deduplicated from six area inventories of branch train/lanes-all (94deb5875); alsoIn lists other areas whose inventory reported the same feature. Schema matches scripts/featuremap.py on branch docs/os-map (area, feature, what, status, reach, proof, refs, gap).",
+  "features": [
+    {
+      "area": "Interface shell",
+      "feature": "Desktop shell (wallpaper desktop, windows) with Console sidebar fallback",
+      "status": "works",
+      "what": "Default layout is a desktop with a dock; every screen opens in a window. People can switch to the older Console sidebar view.",
+      "reach": "Dashboard / (Shell.tsx, DesktopShell.tsx); person menu 'Console view'",
+      "proof": "dashboard/src/shell/atlasShell.test.tsx, shell/wm/DesktopWindows.test.tsx, shell/wm/store.test.ts, shell/wm/useWindows.test.tsx, shell/polish.test.ts",
+      "refs": "D-016",
+      "gap": "Layout choice lives in browser storage only; not copied to the hub (/v1/me/home).",
+      "alsoIn": []
+    },
+    {
+      "area": "Interface shell",
+      "feature": "Window manager and snap/tiling layouts",
+      "status": "works",
+      "what": "Drag windows, snap to halves/thirds/quarters/main+stack, snap flyout on the maximise button.",
+      "reach": "Dashboard desktop windows (WindowFrame, SnapFlyout)",
+      "proof": "shell/wm/tiling.test.ts, shell/wm/snap.test.tsx, shell/wm/store.test.ts",
+      "refs": "#1364 (D-038)",
+      "gap": "No 'Rectangle bar' tiling for every kind of app (#1364).",
+      "alsoIn": []
+    },
+    {
+      "area": "Interface shell",
+      "feature": "Dock (pinned apps, running windows, ordering)",
+      "status": "works",
+      "what": "Launcher button, pinned places and apps, running windows and an optional run bar.",
+      "reach": "Dashboard desktop (DesktopShell, DockApps, dock.ts, dockOrder.ts)",
+      "proof": "shell/dockOrder.test.ts, shell/atlasShell.test.tsx",
+      "refs": "",
+      "gap": "No end-to-end browser test.",
+      "alsoIn": []
+    },
+    {
+      "area": "Interface shell",
+      "feature": "Top bar / menu bar (place status, mode chip, bell, account menu)",
+      "status": "partly",
+      "what": "Box name, online/stale/offline freshness, mesh and UPS facts, mode chip, bell and person menu (Lock now, Console view, sign out).",
+      "reach": "Dashboard desktop (PreviewMenuBar.tsx, DesktopShell PersonMenu)",
+      "proof": "shell/atlasShell.test.tsx, shell/polish.test.ts",
+      "refs": "",
+      "gap": "Still named 'Preview' menu bar; mesh and UPS facts need api.meshView / api.ups wired on the box.",
+      "alsoIn": []
+    },
+    {
+      "area": "Interface shell",
+      "feature": "Launcher (Launchpad) and command palette",
+      "status": "works",
+      "what": "Ctrl/Cmd+/ opens a launcher with every screen, app, machine and command; Ctrl/Cmd+K opens the palette.",
+      "reach": "Dashboard dock launcher button; keyboard",
+      "proof": "shell/keys/keymap.test.ts, shell/atlasShell.test.tsx, roleHide.test.tsx, roles.test.tsx, ui/src/shell/shell.test.tsx",
+      "refs": "#844, #501",
+      "gap": "Not the full action catalogue with inline approval (#844); no Launchpad sections or verb commands (#501).",
+      "alsoIn": []
+    },
+    {
+      "area": "Interface shell",
+      "feature": "Keyboard shortcuts sheet",
+      "status": "works",
+      "what": "Press ? to see all shortcuts.",
+      "reach": "Dashboard (keys/ShortcutSheet.tsx)",
+      "proof": "shell/keys/keymap.test.ts",
+      "refs": "",
+      "gap": "",
+      "alsoIn": []
+    },
+    {
+      "area": "Interface shell",
+      "feature": "Spaces (named workspaces with panel layouts) saved on the hub",
+      "status": "partly",
+      "what": "Up to 10 spaces, layouts One/Two/Main+side/Main+two/Grid, tabs per slot, split sizes, saved layouts, saved per person via /v1/me/spaces.",
+      "reach": "Dashboard /spaces (hidden); Settings > Desktop > 'Spaces (preview)' checkbox",
+      "proof": "shell/spaces/SpacesWorkspace.test.tsx, shell/SpacesDock.test.tsx, shell/spaces/kitFile.test.ts, pages/SpacesHubSettings.test.tsx, pages/spaces/SpacesPages.test.tsx",
+      "refs": "D-016, Spaces direction 2026-11-30",
+      "gap": "OFF by default: the preview flag is per-browser localStorage (desktop.spaces-preview, verified in shell/spacesPreview.tsx). Not the default desktop.",
+      "alsoIn": []
+    },
+    {
+      "area": "Interface shell",
+      "feature": "Space kits (templates, import/export of a space file)",
+      "status": "partly",
+      "what": "Built-in starter kits plus encode/decode of a kit file with a size cap.",
+      "reach": "Dashboard Spaces workspace (SpaceKits.tsx, SavedLayouts.tsx)",
+      "proof": "shell/spaces/kitFile.test.ts",
+      "refs": "#1404",
+      "gap": "Static presets only; no Market kits or one-step install.",
+      "alsoIn": []
+    },
+    {
+      "area": "Interface shell",
+      "feature": "Modes (Calm, Focus, Away, Night, Ops, Omni) shared across the hub",
+      "status": "partly",
+      "what": "Owner picks a hub-wide mode; Omni needs a confirm; ModeEffects applies display changes; C10 applies OS profiles.",
+      "reach": "Dashboard /modes (hidden), mode chip; API GET/PUT /v1/instance/mode",
+      "proof": "shell/modes/ModeControls.test.tsx",
+      "refs": "#1374, #1409",
+      "gap": "Only visible with the Spaces preview on; effect of each mode on alerts, agents, lights not shown.",
+      "alsoIn": []
+    },
+    {
+      "area": "Interface shell",
+      "feature": "Stop (global and per-item stop/resume)",
+      "status": "partly",
+      "what": "Owner stops all agent requests, cancels one agent, pauses an automation; hub read-back confirms. Groups list apps, machines, sessions, tokens, network.",
+      "reach": "Dashboard /stop (preview only), stop notice in shell, per-item buttons",
+      "proof": "pages/Stop.test.tsx, pages/StopHolds.test.tsx, pages/AgentStop.test.tsx, shell/atlasShell.test.tsx",
+      "refs": "#1377, #1421",
+      "gap": "Apps, Machines, Sessions, Tokens, Network rows are list-only; hidden unless Spaces preview is on; no physical safety stop.",
+      "alsoIn": []
+    },
+    {
+      "area": "Interface shell",
+      "feature": "Overview ('This is your OneMind')",
+      "status": "partly",
+      "what": "Live alerts, approvals waiting, places, nodes, agent queue, newest audit events, Legacy briefing; 'Unavailable' rather than invented values.",
+      "reach": "Dashboard /overview (redirects to / unless Spaces preview on)",
+      "proof": "pages/overview/Overview.test.tsx",
+      "refs": "#1371, #1416",
+      "gap": "Hidden behind the preview flag; not the home screen.",
+      "alsoIn": []
+    },
+    {
+      "area": "Interface shell",
+      "feature": "Ask bar / hub search",
+      "status": "works",
+      "what": "One field opens screens, spaces, apps, panels by name; searches the hub (/v1/search); hands a question to Legacy.",
+      "reach": "Dashboard Ask dialog and /ask (preview only); CLI onemind find/search",
+      "proof": "shell/ask/AskBar.test.tsx, shell/ask/hubSearch.test.ts, pages/Search.test.tsx, core/tests/test_search.py",
+      "refs": "#1376, #1419",
+      "gap": "Reachable only with the Spaces preview on.",
+      "alsoIn": []
+    },
+    {
+      "area": "Interface shell",
+      "feature": "Legacy chat and agents window (the AI front)",
+      "status": "partly",
+      "what": "Chat with Legacy on the Legacy engine (local Ollama), agent list and activity, conversations saved as records, briefing endpoint.",
+      "reach": "Dashboard /legacy (preview only); /apps/legacy; legacy router",
+      "proof": "pages/legacy/LegacyChat.test.tsx, LegacyAgents.test.tsx, core/tests/test_builtin_legacy.py, test_legacy_bus.py, test_legacy_runtime.py",
+      "refs": "#1415, #1433, #1440",
+      "gap": "Hidden behind the preview flag; model chat shows not-set-up until Ollama and a model are installed (no offline model kit yet).",
+      "alsoIn": [
+        "Built-in apps and connectors"
+      ]
+    },
+    {
+      "area": "Interface shell",
+      "feature": "Approvals (AI never actuates without a person)",
+      "status": "works",
+      "what": "Every risky change waits; only the owner approves (hold-to-approve, passkey, phone approver key or box code); double or expired approval refused.",
+      "reach": "Dashboard /approvals, bell, Overview; CLI onemind actions/approve; API /v1/actions",
+      "proof": "core/tests/test_actions.py, test_action_request_checks.py, test_identity_approver_keys.py, test_owner_override.py; pages/Approvals.test.tsx; ui HoldToApprove.test.tsx",
+      "refs": "contract 12.4, #702, #767",
+      "gap": "",
+      "alsoIn": [
+        "Fabric, agents and identity"
+      ]
+    },
+    {
+      "area": "Interface shell",
+      "feature": "Lock screen and idle lock",
+      "status": "partly",
+      "what": "Lock now and idle lock after 0/5/15/60 minutes; shows waiting approvals count on return.",
+      "reach": "Person menu 'Lock now'; Settings security",
+      "proof": "shell/lock/lock.test.tsx",
+      "refs": "#843",
+      "gap": "Browser sessionStorage only (shell/lock/state.ts); server-side lock for box sessions is a planned follow-up.",
+      "alsoIn": [
+        "Fabric, agents and identity"
+      ]
+    },
+    {
+      "area": "Interface shell",
+      "feature": "Quick settings panel",
+      "status": "works",
+      "what": "Quick toggles and facts with 'Unknown' when the host did not answer.",
+      "reach": "Dashboard top bar quick settings",
+      "proof": "shell/quick/QuickSettings.test.tsx",
+      "refs": "",
+      "gap": "Several values are read-only facts, not toggles.",
+      "alsoIn": []
+    },
+    {
+      "area": "Interface shell",
+      "feature": "Settings screens",
+      "status": "works",
+      "what": "Appearance and layout, language, region, security and verification levels, accessibility, date/time and recovery, engine, About, default apps.",
+      "reach": "Dashboard /settings and /settings/<id>",
+      "proof": "pages/SettingsAppearanceLayout, SettingsRegion, SettingsSecurity, SettingsAccessibility, SettingsTimeRecovery, SettingsEngine, AboutBox, VerificationLevels tests",
+      "refs": "#431 #432 #515 #624 #846 #847",
+      "gap": "No AI connections (MCP) screen (#433); no update channel choice (#434).",
+      "alsoIn": []
+    },
+    {
+      "area": "Interface shell",
+      "feature": "Theming, wallpapers and customisation",
+      "status": "works",
+      "what": "Accent colours, packs, wallpapers including upload.",
+      "reach": "Settings > Appearance",
+      "proof": "ui/src/customize/engine.test.ts, AppearanceSettings.test.tsx",
+      "refs": "#757 #440",
+      "gap": "Founder colour pick (#440) and tokens-from-picks (#757) open.",
+      "alsoIn": []
+    },
+    {
+      "area": "Interface shell",
+      "feature": "Notifications (box engine, bell and feed)",
+      "status": "works",
+      "what": "Box routes alerts to ntfy/UnifiedPush, webhook, email, SMS, Web Push with content levels and per-person read state; bell with live feed and download toasts.",
+      "reach": "Dashboard bell, Inbox, Settings; /v1/notifications, /v1/push/registrations",
+      "proof": "data/useNotificationFeed.test.tsx, notificationFeed.test.ts; core/tests/test_notify.py, test_notify_read_state.py, test_notify_sms.py",
+      "refs": "D-005, #683, #1400",
+      "gap": "Focus modes, silences and snooze (#683) not built.",
+      "alsoIn": [
+        "Clients and map"
+      ]
+    },
+    {
+      "area": "Interface shell",
+      "feature": "Home screen (Needs you, health, recent, widgets)",
+      "status": "works",
+      "what": "What needs the person, box health, storage, backups, recent items; unknown never shown as green.",
+      "reach": "Dashboard /",
+      "proof": "pages/HomeWidgets.test.tsx, data/healthSummary.test.ts, homeBackups.test.ts, homeRecent.test.ts",
+      "refs": "#500",
+      "gap": "Personal web links (#499) and Today window (#514) not built.",
+      "alsoIn": []
+    },
+    {
+      "area": "Interface shell",
+      "feature": "Work screens (Today, List, Board, quick add)",
+      "status": "partly",
+      "what": "Tasks from /v1/work/tasks with views, quick add with idempotency key and edit; projects (D0b).",
+      "reach": "Dashboard /work",
+      "proof": "pages/Work.test.tsx",
+      "refs": "#645, #1398",
+      "gap": "Board and Today views not verified; founder lists Work screens as not built.",
+      "alsoIn": []
+    },
+    {
+      "area": "Interface shell",
+      "feature": "Spatial / WebXR twin",
+      "status": "partly",
+      "what": "three.js engine, readiness checks, frame stats and diagnostics.",
+      "reach": "Dashboard spatial screen",
+      "proof": "screens/spatial/engine.test.tsx, spatial.test.tsx, route.test.ts, frameStats.test.ts",
+      "refs": "#773 #814-#817 (XR parked)",
+      "gap": "Engine only; XR track parked by founder.",
+      "alsoIn": []
+    },
+    {
+      "area": "Interface shell",
+      "feature": "Desktop apps and machine console windows",
+      "status": "works",
+      "what": "Open GUI apps and machine consoles (noVNC) in windows; desktop app requests.",
+      "reach": "Dashboard /desktop-apps, /machines",
+      "proof": "pages/DesktopApps.test.tsx, DesktopAppRequests.test.tsx, MachineConsole.test.tsx, BrowserWindow.test.tsx",
+      "refs": "#788 #688",
+      "gap": "No phone list of desktop apps.",
+      "alsoIn": []
+    },
+    {
+      "area": "Built-in apps and connectors",
+      "feature": "Registry of built-in apps (D0)",
+      "status": "works",
+      "what": "One list of 44 manifests every surface reads (route, panels, roles, MCP tools, NATS subjects), filtered by role.",
+      "reach": "API GET /v1/builtin-apps, /v1/system-apps; launcher, dock, panel picker; CLI per app",
+      "proof": "core/tests/test_builtin_apps.py, test_builtin_conformance.py, test_system_apps.py; dashboard BuiltinAppScreen.test.tsx, BuiltIn.test.tsx; cmd/onemind/cli/builtin_records_test.go",
+      "refs": "#1385, #993",
+      "gap": "Terminal is state=unavailable; Share and Documents have no manifest; apps/_system missing so the CI gate cannot cover built-ins (#993); Market apps are not in the registry.",
+      "alsoIn": [
+        "Market and app hosting"
+      ]
+    },
+    {
+      "area": "Built-in apps and connectors",
+      "feature": "Notes",
+      "status": "works",
+      "what": "Markdown notes with attachments, history and versions, saved on the box.",
+      "reach": "/apps/notes; records API; CLI; MCP",
+      "proof": "core/tests/test_notes_backend.py; apps/notes/Markdown.test.tsx",
+      "refs": "#1389, #1426",
+      "gap": "No backlinks; only 2 backend tests.",
+      "alsoIn": []
+    },
+    {
+      "area": "Built-in apps and connectors",
+      "feature": "Calendar with reminders and CalDAV",
+      "status": "partly",
+      "what": "Events as box records with views and reminders; D5 adds private CalDAV.",
+      "reach": "/apps/calendar; calendar_reminders router",
+      "proof": "core/tests/test_calendar_records.py; apps/calendar/Calendar.test.tsx",
+      "refs": "#1401, #1427",
+      "gap": "CalDAV (D5 #1427) landed on the train but no phone sync proven.",
+      "alsoIn": []
+    },
+    {
+      "area": "Built-in apps and connectors",
+      "feature": "Contacts with CardDAV",
+      "status": "partly",
+      "what": "Address book on the box; D5 adds CardDAV.",
+      "reach": "/apps/contacts",
+      "proof": "core/tests/test_builtin_contacts.py; apps/contacts/Contacts.test.tsx",
+      "refs": "#1394, #1427",
+      "gap": "No vCard import or links to mail/messages/calls; phone sync not proven.",
+      "alsoIn": []
+    },
+    {
+      "area": "Built-in apps and connectors",
+      "feature": "Boards (whiteboard canvas)",
+      "status": "works",
+      "what": "Excalidraw canvases saved as records.",
+      "reach": "/apps/boards",
+      "proof": "core/tests/test_boards.py; apps/boards/scene.test.ts",
+      "refs": "#1445",
+      "gap": "No UI end-to-end test; no live multi-user editing.",
+      "alsoIn": []
+    },
+    {
+      "area": "Built-in apps and connectors",
+      "feature": "Clock (zones, timers, alarms)",
+      "status": "works",
+      "what": "World clocks, timers, alarms as records.",
+      "reach": "/apps/clock; /v1/system/time",
+      "proof": "apps/clock/ClockScreen.test.tsx",
+      "refs": "#1452",
+      "gap": "Alarms only fire inside the dashboard; no core test file.",
+      "alsoIn": []
+    },
+    {
+      "area": "Built-in apps and connectors",
+      "feature": "Calculator",
+      "status": "works",
+      "what": "Server-evaluated safe calculator.",
+      "reach": "/apps/calculator",
+      "proof": "core/tests/test_calculator.py",
+      "refs": "#1452",
+      "gap": "No dashboard test.",
+      "alsoIn": []
+    },
+    {
+      "area": "Built-in apps and connectors",
+      "feature": "Wellness daily log",
+      "status": "works",
+      "what": "Private daily entries with JSON import.",
+      "reach": "/apps/wellness",
+      "proof": "core/tests/test_builtin_wellness.py; apps/wellness/Wellness.test.tsx",
+      "refs": "#1405",
+      "gap": "No wearable import.",
+      "alsoIn": []
+    },
+    {
+      "area": "Built-in apps and connectors",
+      "feature": "Mail (IMAP copy, approved send)",
+      "status": "partly",
+      "what": "Reads INBOX over verified TLS into records; sending is an approval request.",
+      "reach": "/apps/mail; /v1/mail/*; MCP",
+      "proof": "core/tests/test_mail.py (3 tests)",
+      "refs": "#1436",
+      "gap": "No compose screen test; thin tests.",
+      "alsoIn": []
+    },
+    {
+      "area": "Built-in apps and connectors",
+      "feature": "Messages (Matrix chat)",
+      "status": "partly",
+      "what": "Restricted Matrix client for the box's own homeserver; sends go through a proposal.",
+      "reach": "/apps/messages; /v1/messages",
+      "proof": "core/tests/test_messages_chat.py (4 tests)",
+      "refs": "#1438",
+      "gap": "Needs the Matrix engine; no dashboard or phone test.",
+      "alsoIn": []
+    },
+    {
+      "area": "Built-in apps and connectors",
+      "feature": "Calls (WebRTC over local TURN)",
+      "status": "partly",
+      "what": "One-to-one signalling for owner and adults.",
+      "reach": "/apps/calls; /v1/calls; onemind calls dial|end",
+      "proof": "core/tests/test_calls.py; apps/calls/peer.test.ts",
+      "refs": "#1439",
+      "gap": "Needs TURN; no media end-to-end test; no phone call screen.",
+      "alsoIn": []
+    },
+    {
+      "area": "Built-in apps and connectors",
+      "feature": "Photos (backup, albums, metadata, preview)",
+      "status": "works",
+      "what": "Phone photo backup and browsing stored in Files.",
+      "reach": "/photos; photos routers",
+      "proof": "core/tests/test_photos.py (49), test_family_files_photos.py",
+      "refs": "#1406, #430",
+      "gap": "No face/object search (#247).",
+      "alsoIn": []
+    },
+    {
+      "area": "Built-in apps and connectors",
+      "feature": "Vault (owner-approved sealed credentials)",
+      "status": "works",
+      "what": "Owner-only sealed secrets; changes need approval.",
+      "reach": "/vault; /v1/vault",
+      "proof": "core/tests/test_vault.py; apps/vault/Vault.test.tsx",
+      "refs": "#1410",
+      "gap": "No passkey/YubiKey step-up for reveal on the Dell screen.",
+      "alsoIn": []
+    },
+    {
+      "area": "Built-in apps and connectors",
+      "feature": "Feed (recent audit events)",
+      "status": "works",
+      "what": "Readable recent events with place and node filters.",
+      "reach": "/feed",
+      "proof": "core/tests/test_builtin_feed.py; apps/feed/Feed.test.tsx",
+      "refs": "#1413",
+      "gap": "No per-person/topic mute (#510).",
+      "alsoIn": []
+    },
+    {
+      "area": "Built-in apps and connectors",
+      "feature": "Health (live node readings)",
+      "status": "works",
+      "what": "Last-seen and readings from nodes.",
+      "reach": "/usage; builtin health",
+      "proof": "core/tests/test_builtin_health.py",
+      "refs": "#1414",
+      "gap": "No dashboard test under apps/.",
+      "alsoIn": []
+    },
+    {
+      "area": "Built-in apps and connectors",
+      "feature": "Cameras (Frigate)",
+      "status": "partly",
+      "what": "Opens configured cameras through the box's authenticated Frigate; Frigate is a Market app.",
+      "reach": "/cameras; onemind cameras",
+      "proof": "apps/cameras/Cameras.test.tsx; sdk/tools/tests/test_frigate_app.py; cmd/onemind/cli/cameras_test.go",
+      "refs": "#1411, #879, #896",
+      "gap": "Needs Frigate installed; no feed registry, video wall or camera AI; no phone view.",
+      "alsoIn": [
+        "Market and app hosting"
+      ]
+    },
+    {
+      "area": "Built-in apps and connectors",
+      "feature": "TAK status (TAK Server and CloudTAK install state)",
+      "status": "partly",
+      "what": "Shows whether TAK Server and CloudTAK are in the catalogue and installed; never fakes a device count.",
+      "reach": "Dashboard /tak (hidden, pro); onemind tak status",
+      "proof": "core/tests/test_builtin_tak.py; apps/tak/Tak.test.tsx",
+      "refs": "#1417, #1260, D-032",
+      "gap": "Status only: no CoT bridge, no team map, no OneMap overlay.",
+      "alsoIn": [
+        "Interface shell",
+        "Clients and map"
+      ]
+    },
+    {
+      "area": "Built-in apps and connectors",
+      "feature": "Studio (plan a custom app from a checked template)",
+      "status": "partly",
+      "what": "Pick a template and plan a custom app.",
+      "reach": "/studio; /v1/studio/*",
+      "proof": "core/tests/test_studio.py; apps/studio/Studio.test.tsx",
+      "refs": "#1420, #252",
+      "gap": "Plan only; no one-step deploy.",
+      "alsoIn": []
+    },
+    {
+      "area": "Built-in apps and connectors",
+      "feature": "Find my devices",
+      "status": "partly",
+      "what": "Owner sees paired devices and last shared locations; ring is an approval request; phone Find app.",
+      "reach": "/apps/find; /v1/find; phone Find app; dashboard My devices",
+      "proof": "core/tests/test_find.py, test_my_devices.py; mobile FindApp.test.tsx, MyDevices.test.tsx; dashboard MyDevices.test.tsx",
+      "refs": "#1434, #889",
+      "gap": "No end-to-end ring across box and phone; location not drawn on OneMap.",
+      "alsoIn": [
+        "Clients and map"
+      ]
+    },
+    {
+      "area": "Built-in apps and connectors",
+      "feature": "Nearby (offer a file to a sign-in)",
+      "status": "works",
+      "what": "Short-lived offers of files between sign-ins on one account.",
+      "reach": "/apps/nearby; /v1/nearby",
+      "proof": "core/tests/test_nearby.py; mobile NearbyApp.test.tsx",
+      "refs": "#1450",
+      "gap": "Not true proximity discovery.",
+      "alsoIn": []
+    },
+    {
+      "area": "Built-in apps and connectors",
+      "feature": "Share / Send to",
+      "status": "works",
+      "what": "Send any typed item to a person or app; expiring share links.",
+      "reach": "/v1/share/*; share_links router",
+      "proof": "core/tests/test_share.py (13), test_files_shares.py (expiry tested)",
+      "refs": "#612, #237",
+      "gap": "No dashboard share sheet test; no registry manifest.",
+      "alsoIn": []
+    },
+    {
+      "area": "Built-in apps and connectors",
+      "feature": "Recorder (voice notes with Whisper)",
+      "status": "partly",
+      "what": "Records audio and saves it with a transcript via an approved proposal.",
+      "reach": "/apps/recorder",
+      "proof": "core/tests/test_recorder.py (5)",
+      "refs": "#1451, #886",
+      "gap": "Needs the Whisper engine; no dashboard test.",
+      "alsoIn": []
+    },
+    {
+      "area": "Built-in apps and connectors",
+      "feature": "Weather",
+      "status": "partly",
+      "what": "Outdoor sensor plus optional cached Open-Meteo forecast.",
+      "reach": "/apps/weather; menu bar",
+      "proof": "core/tests/test_weather.py; apps/weather/MenuBarWeather.test.tsx",
+      "refs": "#1441, #888",
+      "gap": "Forecast needs an outside provider (AGPL service); no offline source.",
+      "alsoIn": []
+    },
+    {
+      "area": "Built-in apps and connectors",
+      "feature": "Media / News / Library (Jellyfin, FreshRSS, Calibre-Web views)",
+      "status": "partly",
+      "what": "Read-only lists from the installed engine with honest states.",
+      "reach": "/apps/media, /apps/news, /apps/library; /v1/native-library/{kind}",
+      "proof": "core/tests/test_native_library.py (6)",
+      "refs": "#1453, #147",
+      "gap": "Shows 'not set up' until the engine is installed and configured; engines mostly blocked by scans.",
+      "alsoIn": []
+    },
+    {
+      "area": "Built-in apps and connectors",
+      "feature": "Documents (Collabora via WOPI)",
+      "status": "partly",
+      "what": "Opens documents in an office editor through WOPI, opt-in.",
+      "reach": "Files; /v1/files/wopi/*",
+      "proof": "No dedicated WOPI test found",
+      "refs": "#1442, #1446, #676",
+      "gap": "Requires collabora-code engine; not a built-in entry.",
+      "alsoIn": []
+    },
+    {
+      "area": "Built-in apps and connectors",
+      "feature": "Offline content manager (Kiwix packs)",
+      "status": "works",
+      "what": "Content packs and Kiwix service in core.",
+      "reach": "core content/ (kiwix.py, packs.py, service.py), routers/content.py; dashboard Library",
+      "proof": "core content tests (not re-run)",
+      "refs": "#127",
+      "gap": "Packs still fetched from the internet or loaded by hand (#135).",
+      "alsoIn": []
+    },
+    {
+      "area": "Built-in apps and connectors",
+      "feature": "Connectors: Todoist import into Work",
+      "status": "works",
+      "what": "Owner pastes a key; tasks copy privately; repeat imports safe.",
+      "reach": "/connectors; onemind connect",
+      "proof": "core/tests/test_todoist_connector.py; apps/connectors/Todoist.test.tsx; cmd/onemind/cli/connect_test.go",
+      "refs": "#1425",
+      "gap": "One-way; outside account required (keep optional).",
+      "alsoIn": []
+    },
+    {
+      "area": "Built-in apps and connectors",
+      "feature": "Connectors: Google Drive and GitHub issues copy",
+      "status": "partly",
+      "what": "Pulls Drive files and GitHub issues into private copies.",
+      "reach": "API connectors.*; onemind connect",
+      "proof": "core/tests/test_d4_connectors.py, test_connector_providers.py; cmd/onemind/cli/connect_d4_test.go",
+      "refs": "#1428",
+      "gap": "No dashboard screen for Drive or GitHub.",
+      "alsoIn": []
+    },
+    {
+      "area": "Built-in apps and connectors",
+      "feature": "Connectors: GitHub issues backup",
+      "status": "works",
+      "what": "Back up GitHub issues onto the box on a schedule.",
+      "reach": "/backups GithubIssuesBackup.tsx",
+      "proof": "core/tests/test_github_backup.py; pages/Backups.test.tsx",
+      "refs": "#1432",
+      "gap": "One service only.",
+      "alsoIn": []
+    },
+    {
+      "area": "Built-in apps and connectors",
+      "feature": "Phone screens for built-in apps",
+      "status": "partly",
+      "what": "Phone app has apps and photo screens.",
+      "reach": "mobile/src/apps, mobile/src/photos",
+      "proof": "mobile/src/live.app.test.tsx",
+      "refs": "Lane G6",
+      "gap": "Messages, Calls, Mail, Calendar phone screens not confirmed.",
+      "alsoIn": []
+    },
+    {
+      "area": "Built-in apps and connectors",
+      "feature": "Mesh radio (Meshtastic/MeshCore)",
+      "status": "planned",
+      "what": "Founder wants mesh radio; parked.",
+      "reach": "core/onemind_core/mesh.py names only",
+      "proof": "none",
+      "refs": "#131, #202 (parked)",
+      "gap": "LoRa parked per founder.",
+      "alsoIn": []
+    },
+    {
+      "area": "Market and app hosting",
+      "feature": "App catalogue from manifests",
+      "status": "partly",
+      "what": "Market list built from 82 app folders; manifest shape frozen and checked by one validator.",
+      "reach": "GET /v1/apps; dashboard /market; phone AppsScreen",
+      "proof": "core/tests/test_appstore.py, test_default_apps.py; sdk/tools/tests/test_manifest_v1.py",
+      "refs": "#175, #1234",
+      "gap": "Only 25 of 82 apps have a passing scan.json (45 fail, 12 none); on 2026-12-02 only 1 passing scan is younger than 7 days, so a real box refuses almost every install (MARKET-2.md).",
+      "alsoIn": []
+    },
+    {
+      "area": "Market and app hosting",
+      "feature": "Install, start, stop, update, remove (owner-approved action path)",
+      "status": "works",
+      "what": "Every app change is a request that waits for the owner, then runs a state machine; app.update restores the previous revision if unhealthy.",
+      "reach": "POST /v1/actions app.*; Market, app page, Approvals; onemind apps",
+      "proof": "core/tests/test_app_lifecycle.py, test_app_sdk_refusals.py; cmd/onemind/cli apps tests",
+      "refs": "#341",
+      "gap": "",
+      "alsoIn": []
+    },
+    {
+      "area": "Market and app hosting",
+      "feature": "Scan gate: nothing unscanned runs",
+      "status": "works",
+      "what": "Install refused unless a passing scan no older than 7 days.",
+      "reach": "Action path refusal; Market blocked reason",
+      "proof": "core/tests/test_scan_catalog.py, test_scan_quality.py, test_licence_class_install.py",
+      "refs": "#117, #147, #173",
+      "gap": "Gate works, inputs go stale: freshness depends on the daily rescan PR (#1368) being merged weekly.",
+      "alsoIn": []
+    },
+    {
+      "area": "Market and app hosting",
+      "feature": "CI app gate (licence, pins, archs, Trivy, ClamAV, cosign, non-root, k3d smoke)",
+      "status": "works",
+      "what": "Every PR touching apps/ runs the gate; tier computed by CI; nightly rescan.",
+      "reach": ".github/workflows/ci-apps.yml, apps-gate-all.yml, apps-rescan.yml",
+      "proof": "sdk/tools/tests/test_app_tools.py, test_rescan_workflow.py, test_weekly_gate_result.py",
+      "refs": "#117, #173, #1429",
+      "gap": "Tiers today: 23 verified, 10 community, 49 blocked. Market 2.0 moves scanning onto the box.",
+      "alsoIn": []
+    },
+    {
+      "area": "Market and app hosting",
+      "feature": "Licence classes per app",
+      "status": "works",
+      "what": "Only allowed classes ship preinstalled; install checks the class.",
+      "reach": "sdk/tools/app-licence-class; install check",
+      "proof": "sdk/tools/tests/test_licence_class.py; core/tests/test_licence_class_install.py",
+      "refs": "#173",
+      "gap": "",
+      "alsoIn": []
+    },
+    {
+      "area": "Market and app hosting",
+      "feature": "On-box image scanner (Trivy job on k3s)",
+      "status": "partly",
+      "what": "Hardened k3s Job runs pinned Trivy offline for community, custom and migrated apps.",
+      "reach": "Used before approval",
+      "proof": "core/tests/test_imagescan.py (unit, stub scanner)",
+      "refs": "CORE-DEPLOY-2, Market 2.0 task 2",
+      "gap": "No real end-to-end scan on a live cluster; needs one-time online DB sync.",
+      "alsoIn": []
+    },
+    {
+      "area": "Market and app hosting",
+      "feature": "Community sources (add a catalogue repo)",
+      "status": "works",
+      "what": "Owner adds a Git catalogue; same scan and approval path.",
+      "reach": "/v1/sources; dashboard /sources; onemind app source",
+      "proof": "core/tests/test_appstore_units.py, test_appstore_security.py; cmd/onemind/cli/app_source_test.go",
+      "refs": "",
+      "gap": "",
+      "alsoIn": []
+    },
+    {
+      "area": "Market and app hosting",
+      "feature": "Custom apps from a Git repo, with history and rollback",
+      "status": "partly",
+      "what": "Repo with onemind.app.yaml read as data, validated, scanned, recorded as a revision.",
+      "reach": "/v1/custom-apps; dashboard /custom; onemind app custom",
+      "proof": "core/tests/test_custom_apps.py; cmd/onemind/cli/app_custom_test.go; AppCustom.test.tsx",
+      "refs": "#252, D-026",
+      "gap": "Cannot build a Containerfile; needs a ready-made image; no private repo credential.",
+      "alsoIn": []
+    },
+    {
+      "area": "Market and app hosting",
+      "feature": "Import a Docker Compose file as an app",
+      "status": "partly",
+      "what": "Converts compose text into a manifest for review.",
+      "reach": "POST /v1/deploy/compose; dashboard /compose",
+      "proof": "core/tests/test_appstore.py; sdk/tools/tests/test_app_tools.py",
+      "refs": "D-026",
+      "gap": "Result is a manifest, not a running app; images not mirrored need internet plus an on-box scan.",
+      "alsoIn": []
+    },
+    {
+      "area": "Market and app hosting",
+      "feature": "Desktop apps from Flathub (Flatpak)",
+      "status": "partly",
+      "what": "Search and install Flathub apps through the host service; sandboxed; install and launch need approval; streamed via Neko.",
+      "reach": "/v1/desktop-apps; dashboard /desktop-apps",
+      "proof": "core/tests/test_desktop_apps.py; internal/flatpak/*_test.go; test/unit/test_flatpak_image.py",
+      "refs": "#1097, #799, #786, #1387",
+      "gap": "No real-box run proven; streaming runtime still a bake-off (#786).",
+      "alsoIn": []
+    },
+    {
+      "area": "Market and app hosting",
+      "feature": "Browsers in a window, one profile per person",
+      "status": "partly",
+      "what": "Firefox and Chromium pods per person behind the gateway proxy.",
+      "reach": "apps/firefox, apps/chromium; /v1/browsers",
+      "proof": "core/tests/test_browsers.py; sdk/tools/tests/test_browser_apps.py",
+      "refs": "#593, #692",
+      "gap": "No Brave or Chrome; no live-cluster proof. Market 2.0: Brave and Firefox are verified on Flathub; Chrome is a founder call (Z4).",
+      "alsoIn": []
+    },
+    {
+      "area": "Market and app hosting",
+      "feature": "App reverse proxy with sign-in, per-app origin",
+      "status": "works",
+      "what": "Each app under its own host name behind OneMind sign-in; agent tokens refused.",
+      "reach": "<app>.<box domain>; core/onemind_core/proxy.py",
+      "proof": "core/tests/test_proxy.py, test_app_open_https.py, test_app_exposure_sharing.py",
+      "refs": "H-29, #824, #139",
+      "gap": "",
+      "alsoIn": []
+    },
+    {
+      "area": "Market and app hosting",
+      "feature": "Per-app exposure: private, mesh, public",
+      "status": "works",
+      "what": "Owner chooses who can reach each app; mesh and public need approval.",
+      "reach": "GET /v1/apps/{id}/exposure; exposure.* actions",
+      "proof": "core/tests/test_app_exposure_sharing.py",
+      "refs": "",
+      "gap": "",
+      "alsoIn": []
+    },
+    {
+      "area": "Market and app hosting",
+      "feature": "Per-app access and family rating filters",
+      "status": "works",
+      "what": "Owner decides who may open an app; child/teen limits by age rating.",
+      "reach": "/v1/apps/{id}/access; /v1/family/apps/{id}",
+      "proof": "core/tests/test_app_exposure_sharing.py; family tests",
+      "refs": "",
+      "gap": "No review UI for age ratings.",
+      "alsoIn": []
+    },
+    {
+      "area": "Market and app hosting",
+      "feature": "Bring your own domain (DNS proof, host approval)",
+      "status": "partly",
+      "what": "Owner proves a domain by DNS TXT, approves <app>.<domain>; HTTPS for approved domains.",
+      "reach": "/v1/domains; DomainsCard; onemind domain",
+      "proof": "core/tests/test_domains.py, test_domain_ingress.py; cmd/onemind/cli/domain_test.go",
+      "refs": "#238, #1449",
+      "gap": "Certificates are operator-supplied; no ACME issue or renewal on the box.",
+      "alsoIn": []
+    },
+    {
+      "area": "Market and app hosting",
+      "feature": "Per-app settings, secrets, dependencies, host ports, placement",
+      "status": "works",
+      "what": "Declared settings, secrets, dependencies, port checks, machine placement.",
+      "reach": "/v1/apps/{id}/*; app page",
+      "proof": "core/tests/test_appstore_units.py, test_app_lifecycle.py",
+      "refs": "#503",
+      "gap": "Backups, Trust, Help tabs not built (#503).",
+      "alsoIn": []
+    },
+    {
+      "area": "Market and app hosting",
+      "feature": "One app page with state, usage, logs, health",
+      "status": "partly",
+      "what": "Facts, health, logs, metrics, passwords and access.",
+      "reach": "dashboard /market/:appId",
+      "proof": "pages/AppPage.test.tsx, AppStoreDepth.test.tsx, AppPasswords.test.tsx",
+      "refs": "#503",
+      "gap": "Planned tab set incomplete.",
+      "alsoIn": []
+    },
+    {
+      "area": "Market and app hosting",
+      "feature": "Market request flow (ask for an app, owner approves)",
+      "status": "works",
+      "what": "Anyone can request; owner sees what the app does and its scan.",
+      "reach": "dashboard /market/requests; Approvals",
+      "proof": "pages/market/Market.atlas.test.tsx",
+      "refs": "",
+      "gap": "Standing approvals not tied to Market installs.",
+      "alsoIn": []
+    },
+    {
+      "area": "Market and app hosting",
+      "feature": "Offline Knowledge bundle (Kiwix, Kolibri, offline maps)",
+      "status": "partly",
+      "what": "One bundle installs the three offline-knowledge apps.",
+      "reach": "apps/_bundles/offline-knowledge (install.py)",
+      "proof": "sdk/tools/tests/test_offline_bundle.py, test_offline_maps.py",
+      "refs": "#126, #135",
+      "gap": "Install is a script, not a Market screen.",
+      "alsoIn": []
+    },
+    {
+      "area": "Market and app hosting",
+      "feature": "Supply Depot apps (CyberChef, IT-Tools, translation, ArchiveBox, office)",
+      "status": "partly",
+      "what": "Manifests exist.",
+      "reach": "apps/cyberchef, it-tools, libretranslate, archivebox, collabora-code",
+      "proof": "sdk/tools/tests/test_supply_depot.py",
+      "refs": "#129",
+      "gap": "Installable only if the scan passes.",
+      "alsoIn": []
+    },
+    {
+      "area": "Market and app hosting",
+      "feature": "Plugins (validate, scan, sign, revoke, trust keys)",
+      "status": "partly",
+      "what": "Signed bundles, owner key list, revocation list, per-plugin tokens; refused when the scan or check cannot be trusted.",
+      "reach": "/v1/plugins, /v1/plugin-trust/keys; Plugins, PluginKeys pages; onemind plugin",
+      "proof": "sdk/tools/tests/test_plugin_*.py; core/tests/test_plugins_registry.py, test_plugin_*.py; cmd/onemind/cli/plugin_*_test.go",
+      "refs": "#174, #177-#185",
+      "gap": "No widget host (#179), no plugin artifact scan gate (#183), no CI publish (#185), no Plugins roll back.",
+      "alsoIn": [
+        "Fabric, agents and identity"
+      ]
+    },
+    {
+      "area": "Market and app hosting",
+      "feature": "App SDK and scaffolding (new, dev, test, deploy, rollback)",
+      "status": "partly",
+      "what": "Scaffold a manifest, local dev install, test, deploy a custom app through the gate.",
+      "reach": "onemind app new|dev|test|deploy|rollback|history; sdk/python/app-sdk, sdk/ts/app-sdk; app-factory",
+      "proof": "sdk/tools/tests/test_app_factory.py; cmd/onemind/cli/app_dev_test.go, app_test_command_test.go; core/tests/test_app_sdk_refusals.py",
+      "refs": "#638-#643, #897",
+      "gap": "No pack-and-publish to a signed Market (#643); app-factory 30-app wave not run.",
+      "alsoIn": [
+        "Fabric, agents and identity"
+      ]
+    },
+    {
+      "area": "Market and app hosting",
+      "feature": "Market intake queue and candidates list",
+      "status": "partly",
+      "what": "About 1200 candidates, 79 queue files.",
+      "reach": "apps/_intake",
+      "proof": "sdk/tools/tests/test_market_unblock.py",
+      "refs": "#147",
+      "gap": "Nothing pulls the queue into the Market automatically.",
+      "alsoIn": []
+    },
+    {
+      "area": "Market and app hosting",
+      "feature": "Install without managing images (pull, scan on the box, run)",
+      "status": "missing",
+      "what": "Founder ask: pull from upstream and install with no hand-managed images. Today every image is pinned by digest in a PR.",
+      "reach": "none",
+      "proof": "none",
+      "refs": "#1296, #252, Market 2.0 tasks 1-3, 7, 9",
+      "gap": "No box-local registry mirror or offline bundle; no auto-ingest; custom apps cannot build images. Market 2.0 is the fix.",
+      "alsoIn": [
+        "OS image and platform"
+      ]
+    },
+    {
+      "area": "Market and app hosting",
+      "feature": "Market kits, bundles and one-step installs",
+      "status": "missing",
+      "what": "Install a whole kit in one step.",
+      "reach": "none",
+      "proof": "test_offline_bundle.py covers only the script",
+      "refs": "#1009-#1060 (never close), Market 2.0 task 9",
+      "gap": "No route or screen installs a bundle.",
+      "alsoIn": []
+    },
+    {
+      "area": "Market and app hosting",
+      "feature": "App categories and tags",
+      "status": "partly",
+      "what": "One category per manifest; Market sidebar groups by it.",
+      "reach": "MarketSidebar",
+      "proof": "pages/market/Market.atlas.test.tsx; scripts/app-taxonomy.py",
+      "refs": "#140",
+      "gap": "No tags; no per-Space grouping.",
+      "alsoIn": []
+    },
+    {
+      "area": "Market and app hosting",
+      "feature": "Quality tiers",
+      "status": "partly",
+      "what": "verified, community, blocked computed by CI.",
+      "reach": "manifest metadata.tier",
+      "proof": "sdk/tools/tests/test_app_tiers.py, test_app_quality.py",
+      "refs": "#174",
+      "gap": "Bronze/Silver/Gold not shipped; Market 2.0 replaces tiers with one risk level.",
+      "alsoIn": []
+    },
+    {
+      "area": "Market and app hosting",
+      "feature": "Engine register (licence and swap plan)",
+      "status": "works",
+      "what": "One file lists every engine with licence and swap plan, checked by lint.",
+      "reach": "deploy/engines.yaml; make lint",
+      "proof": "test/unit/test_engines.py",
+      "refs": "#1293, D-032",
+      "gap": "",
+      "alsoIn": []
+    },
+    {
+      "area": "Market and app hosting",
+      "feature": "Tor remote access (optional app)",
+      "status": "works",
+      "what": "Optional app for remote access over Tor.",
+      "reach": "apps/tor-remote-access",
+      "proof": "core/tests/test_app_tor_remote_access.py",
+      "refs": "#284, D-014",
+      "gap": "No live proof recorded.",
+      "alsoIn": []
+    },
+    {
+      "area": "Market and app hosting",
+      "feature": "Industrial and IoT adapters (MQTT, OPC UA, Modbus, CAN, BACnet)",
+      "status": "partly",
+      "what": "Manifests for protocol bridges.",
+      "reach": "apps/mosquitto, opcua-adapter, modbus-adapter, can-adapter, bacnet-adapter, esphome, zigbee2mqtt",
+      "proof": "sdk/tools/tests/test_app_tools.py",
+      "refs": "#199, #201, #250, #734, #735",
+      "gap": "Mosquitto blocked on its licence row; no adapter end-to-end test; no pairing flows.",
+      "alsoIn": []
+    },
+    {
+      "area": "Market and app hosting",
+      "feature": "App data on the box (PVCs, snapshotted storage)",
+      "status": "partly",
+      "what": "Apps keep data on PVCs; removal keeps data until the owner deletes it.",
+      "reach": "app namespaces and PVCs",
+      "proof": "core/tests/test_app_lifecycle.py",
+      "refs": "founder follow-up",
+      "gap": "Not on snapshotted storage yet; no per-app backup status.",
+      "alsoIn": []
+    },
+    {
+      "area": "Market and app hosting",
+      "feature": "Market wired into Spaces, command bar, graph, voice and map",
+      "status": "missing",
+      "what": "Installed Market apps are not Spaces panels, have no command-bar actions, no graph nodes, no map presence.",
+      "reach": "none",
+      "proof": "none",
+      "refs": "Market 2.0 task 9 (D0 registry entry per installed app)",
+      "gap": "Market has its own screen only.",
+      "alsoIn": []
+    },
+    {
+      "area": "OS image and platform",
+      "feature": "Reproducible read-only Debian 13 image per board",
+      "status": "works",
+      "what": "Signed read-only root for x86, Pi 5, arm64, VM, cloud, Jetson, installer.",
+      "reach": "make image BOARD=...; CI image workflow",
+      "proof": "test/unit/test_reproducible_build.py, test_mmdebstrap_base.py, test_uki.py; battery x86_64-efi T5 2026-11-12",
+      "refs": "D-007, #943",
+      "gap": "Jetson/RT/GPU boards build-tested only; no metal boot proof.",
+      "alsoIn": []
+    },
+    {
+      "area": "OS image and platform",
+      "feature": "Per-machine identity from one image (machine-id)",
+      "status": "works",
+      "what": "Every box gets its own machine-id.",
+      "reach": "Boot; fleet join",
+      "proof": "test/unit/test_machine_id.py",
+      "refs": "#943, #864",
+      "gap": "Virtual fleet test (#864) not a running CI job.",
+      "alsoIn": []
+    },
+    {
+      "area": "OS image and platform",
+      "feature": "First boot and setup wizard",
+      "status": "works",
+      "what": "Creates identity, certs, kiosk default; shows setup address and QR; web setup.",
+      "reach": "Box screen; setup page",
+      "proof": "test/unit/test_firstboot.py, test_setup_helper.py; test/qemu/firstboot.py, wizard.py",
+      "refs": "#242, #1118, #1397",
+      "gap": "Recovery key not saved into the kit yet.",
+      "alsoIn": []
+    },
+    {
+      "area": "OS image and platform",
+      "feature": "RAUC A/B update with health-gated commit and rollback",
+      "status": "works",
+      "what": "Bundle to idle slot, trial boot, commit only if health passes.",
+      "reach": "onemind update; Settings > Updates",
+      "proof": "test/qemu/run-tests.py T1-T11, rollback.py, powercut.py; internal/update/engine_test.go",
+      "refs": "#215, #218",
+      "gap": "Metal G1 soak (#215) and 200 forced-bad updates (#218) not done.",
+      "alsoIn": []
+    },
+    {
+      "area": "OS image and platform",
+      "feature": "Signed updates via TUF (security and stable channels)",
+      "status": "works",
+      "what": "Box trusts only the TUF root baked into the image.",
+      "reach": "onemind update, Updates screen",
+      "proof": "internal/update/tuf.go tests; test/qemu/updatesigned.py; os/update/tests/test_tuf_*.py",
+      "refs": "#153, #1294, #1295",
+      "gap": "No production root or signed release yet (YubiKey ceremony, Step 5); owner keys (#1294).",
+      "alsoIn": []
+    },
+    {
+      "area": "OS image and platform",
+      "feature": "Update policy and maintenance window",
+      "status": "works",
+      "what": "Auto-install security, notify for stable, off, postpone.",
+      "reach": "UpdatePolicy page; onemind update",
+      "proof": "internal/update/engine_test.go; UpdatePolicy.test.tsx",
+      "refs": "BD-09, #156, #1342",
+      "gap": "Fleet-staged rollout (#156) not built.",
+      "alsoIn": []
+    },
+    {
+      "area": "OS image and platform",
+      "feature": "Opt-in dev update channel for the lab hub",
+      "status": "works",
+      "what": "Lab images take bundles from trusted main builds.",
+      "reach": "os/update/DEV.md; onemind-update-dev.service",
+      "proof": "internal/update/dev_test.go; test/unit/test_dev_release.py",
+      "refs": "#155, #1418",
+      "gap": "One-time lab keys step; no dashboard switch.",
+      "alsoIn": []
+    },
+    {
+      "area": "OS image and platform",
+      "feature": "Updates screen connected to the host socket",
+      "status": "works",
+      "what": "Updates screen talks to the image host socket.",
+      "reach": "Settings > Updates",
+      "proof": "core/tests/test_hostlink.py, test/unit/test_host_actions.py",
+      "refs": "#1448",
+      "gap": "",
+      "alsoIn": []
+    },
+    {
+      "area": "OS image and platform",
+      "feature": "Offline grace and signed mirrors for updates",
+      "status": "partly",
+      "what": "Accepts stale signed metadata from a mirror for a grace period.",
+      "reach": "onemind update",
+      "proof": "internal/update/mirror_test.go",
+      "refs": "#155, #1295",
+      "gap": "No second update host, USB/LAN mirror install screen.",
+      "alsoIn": []
+    },
+    {
+      "area": "OS image and platform",
+      "feature": "Go back to the previous OS version",
+      "status": "works",
+      "what": "Owner approves with a passkey to boot the older slot.",
+      "reach": "Updates screen os-rollback; onemind update rollback",
+      "proof": "test/qemu/rollback.py; core/tests/test_os_rollback_passkey.py",
+      "refs": "D-027/D-029",
+      "gap": "#1117: downgrade past the btrfs/LUKS change cannot recover /data.",
+      "alsoIn": []
+    },
+    {
+      "area": "OS image and platform",
+      "feature": "Secure Boot with signed UKI per slot",
+      "status": "works",
+      "what": "Firmware runs only OneMind-signed kernels.",
+      "reach": "os/secureboot",
+      "proof": "test/qemu/secureboot.py SB1-SB7; test/unit/test_uki.py",
+      "refs": "#148, #881, #1294",
+      "gap": "Owner's own keys missing; not tried on metal.",
+      "alsoIn": []
+    },
+    {
+      "area": "OS image and platform",
+      "feature": "Encrypted data disk (LUKS2 + btrfs, TPM unlock)",
+      "status": "works",
+      "what": "TPM2 unlocks at boot; recovery key fallback.",
+      "reach": "onemind-data-encrypt.service; Settings > Storage",
+      "proof": "test/unit/test_data_encrypt.py; test/qemu/dataenc.py",
+      "refs": "#152",
+      "gap": "Pi/arm64 still plain; edge revoke (#752).",
+      "alsoIn": []
+    },
+    {
+      "area": "OS image and platform",
+      "feature": "Storage inventory, disk health, mirror plans",
+      "status": "works",
+      "what": "Disks, SMART, mirror state, owner-approved plans.",
+      "reach": "Storage page; onemind storage",
+      "proof": "internal/storage/*_test.go",
+      "refs": "STOR-3/4/9",
+      "gap": "STOR-8 'use this disk anyway' not built.",
+      "alsoIn": []
+    },
+    {
+      "area": "OS image and platform",
+      "feature": "Storage care (cleanup, image GC)",
+      "status": "works",
+      "what": "Prunes unused images and old data on request.",
+      "reach": "StorageCare page; onemind storage care",
+      "proof": "internal/imagegc/imagegc_test.go; core/tests/test_storage_care.py",
+      "refs": "",
+      "gap": "",
+      "alsoIn": []
+    },
+    {
+      "area": "OS image and platform",
+      "feature": "Files snapshots and restore a previous version",
+      "status": "works",
+      "what": "Snapper timeline snapshots of @storage; Files restores a version.",
+      "reach": "Files history",
+      "proof": "test/unit/test_snapper_storage.py; core/tests/test_files_versions.py",
+      "refs": "#241, #833 (merged), #1382, #1383",
+      "gap": "#1119 retention limits not checked against disk size.",
+      "alsoIn": []
+    },
+    {
+      "area": "OS image and platform",
+      "feature": "Backups with restic (USB, node, S3)",
+      "status": "works",
+      "what": "Hourly encrypted snapshots, retention, weekly verified restore, single-file restore with undo, destination health.",
+      "reach": "Backups page; onemind backup",
+      "proof": "internal/backup/*_test.go; pages/Backups.test.tsx",
+      "refs": "K2, #1396, #1328",
+      "gap": "NAS as a destination (#721) unfinished; per-destination status is partly built (planned follow-up).",
+      "alsoIn": [
+        "Fabric, agents and identity"
+      ]
+    },
+    {
+      "area": "OS image and platform",
+      "feature": "Whole-box restore and move to new hardware",
+      "status": "partly",
+      "what": "Recover a compatible Debian hub from a USB snapshot.",
+      "reach": "onemind box restore; rescue console",
+      "proof": "internal/backup/boxrecovery_test.go; cmd/onemind/cli/box_restore_test.go",
+      "refs": "#145, #1407, #1287",
+      "gap": "Restore at first run unconfirmed; export/import (#1287) needs real work.",
+      "alsoIn": []
+    },
+    {
+      "area": "OS image and platform",
+      "feature": "Monthly whole-box restore drill",
+      "status": "partly",
+      "what": "VM script restores and times against 60 minutes.",
+      "reach": "test/restore-drill",
+      "proof": "test/unit/test_restore_drill.py",
+      "refs": "#163",
+      "gap": "Not scheduled; no recorded timed run.",
+      "alsoIn": []
+    },
+    {
+      "area": "OS image and platform",
+      "feature": "Recovery kit and recovery key",
+      "status": "partly",
+      "what": "Printed kit with disk key, recovery contacts, rescue-console kit.",
+      "reach": "RecoveryKit page; onemind recovery",
+      "proof": "RecoveryContacts.test.tsx; cmd/onemind/cli/recovery_flow_test.go",
+      "refs": "D-028; #1191 #1193 #1194 #1319",
+      "gap": "Setup does not save the key into the kit; kit chain PRs open.",
+      "alsoIn": []
+    },
+    {
+      "area": "OS image and platform",
+      "feature": "Rescue console and recovery mode",
+      "status": "works",
+      "what": "Recovery target with web rescue console, owner-only terminal, passkey sign-in, factory reset.",
+      "reach": "os/recovery; onemind-rescue.service",
+      "proof": "internal/rescue/*_test.go; test/unit/test_rescue_install.py, test_owner_shell.py",
+      "refs": "#273, #278",
+      "gap": "Passkeys on the Dell's own screen not built.",
+      "alsoIn": []
+    },
+    {
+      "area": "OS image and platform",
+      "feature": "Factory reset (fast wipe)",
+      "status": "works",
+      "what": "Owner-approved reset of the data disk then first boot again.",
+      "reach": "Settings reset; rescue console",
+      "proof": "internal/host/reset_test.go; test/qemu powercut.py",
+      "refs": "#146",
+      "gap": "",
+      "alsoIn": []
+    },
+    {
+      "area": "OS image and platform",
+      "feature": "Kiosk on the box's own monitor",
+      "status": "works",
+      "what": "Full-screen locked browser to the local dashboard, on by default on screen boards.",
+      "reach": "Settings > Desktop KioskCard; onemind kiosk",
+      "proof": "test/unit/test_kiosk.py; core/tests/test_kiosk.py; KioskCard.test.tsx",
+      "refs": "#242, #1412",
+      "gap": "Box code not shown while kiosk is on.",
+      "alsoIn": []
+    },
+    {
+      "area": "OS image and platform",
+      "feature": "labwc desktop session for PCs (greetd, waybar, fuzzel, mako)",
+      "status": "partly",
+      "what": "PC boards boot into labwc with panel, launcher, notifications.",
+      "reach": "os/rootfs/layers/desktop-pc",
+      "proof": "test/unit/test_desktop_pc.py; qemu labwc check",
+      "refs": "#242, #1386, #763",
+      "gap": "Session does not host the hub desktop (Spaces, command bar, map, voice); no Plymouth theme (#763).",
+      "alsoIn": []
+    },
+    {
+      "area": "OS image and platform",
+      "feature": "Hardware health sensors and UPS",
+      "status": "works",
+      "what": "Temperatures, fans, machine errors; NUT UPS with ordered shutdown.",
+      "reach": "About, UpsCard, Health; GET /v1/system/ups",
+      "proof": "test/unit/test_ups_nut.py; core/tests/test_ups.py; internal/detect/*_test.go",
+      "refs": "#244, #1388",
+      "gap": "No real UPS test.",
+      "alsoIn": []
+    },
+    {
+      "area": "OS image and platform",
+      "feature": "Firewall and owner allow-rules",
+      "status": "works",
+      "what": "nftables host firewall with owner-approved allow rules.",
+      "reach": "Network > Firewall; onemind firewall",
+      "proof": "internal/firewall/*_test.go; test/qemu/firewall.py; core/tests/test_firewall_allow.py",
+      "refs": "",
+      "gap": "",
+      "alsoIn": []
+    },
+    {
+      "area": "OS image and platform",
+      "feature": "Network settings with rollback-safe apply",
+      "status": "works",
+      "what": "IP, Wi-Fi, firewall view, DHCP; timed confirm-or-revert.",
+      "reach": "Network, NetworkChange pages; onemind network",
+      "proof": "internal/netset/netset_test.go; test/qemu/netset.py; core/tests/test_network_view.py, test_network_change.py",
+      "refs": "#239",
+      "gap": "Static IP not proven on metal.",
+      "alsoIn": [
+        "Fabric, agents and identity"
+      ]
+    },
+    {
+      "area": "OS image and platform",
+      "feature": "Time and timezone",
+      "status": "works",
+      "what": "chrony keeps the clock; LAN time server; owner sets timezone.",
+      "reach": "Settings > Time/Region; onemind time",
+      "proof": "test/unit/test_image_clock.py; internal/host/timezone_test.go",
+      "refs": "#1390",
+      "gap": "No GPS/RTC offline time source.",
+      "alsoIn": []
+    },
+    {
+      "area": "OS image and platform",
+      "feature": "Local DNS (unbound) and .local aliases",
+      "status": "partly",
+      "what": "unbound resolver and mDNS aliases; Lane B6 adds DNS, LAN time and mail settings.",
+      "reach": "debian-services layer; onemind rename",
+      "proof": "internal/host/rename_test.go",
+      "refs": "#1390, #205",
+      "gap": "No DNS filtering; no end-to-end resolver test.",
+      "alsoIn": []
+    },
+    {
+      "area": "OS image and platform",
+      "feature": "Box-level mail relay for alerts",
+      "status": "partly",
+      "what": "msmtp and notification email channel exist.",
+      "reach": "Lane B6 mail settings; notify email",
+      "proof": "core notify tests",
+      "refs": "#1390",
+      "gap": "No OS image test proving alert email.",
+      "alsoIn": []
+    },
+    {
+      "area": "OS image and platform",
+      "feature": "Network shares (SMB, WebDAV) and NAS mounts",
+      "status": "works",
+      "what": "Samba per person with Time Machine, WebDAV, recycle bin, quotas; mounts SMB/NFS.",
+      "reach": "File sharing; onemind files share",
+      "proof": "internal/smb/smb_test.go; core/tests/test_smb_shares.py, test_files_webdav.py; test/qemu/nasmount.py",
+      "refs": "#235, D-017, #1393",
+      "gap": "Per-file copy count not built; not shown running on the Dell.",
+      "alsoIn": [
+        "Clients and map"
+      ]
+    },
+    {
+      "area": "OS image and platform",
+      "feature": "GPU variant and VM host (KubeVirt) layers",
+      "status": "partly",
+      "what": "NVIDIA board and machines layer built.",
+      "reach": "os/boards/x86_64-efi-nvidia; layers/machines",
+      "proof": "test/unit/test_gpu_variant.py, test_machines_layer.py",
+      "refs": "#130, #281, #690",
+      "gap": "No KVM or GPU measurement.",
+      "alsoIn": []
+    },
+    {
+      "area": "OS image and platform",
+      "feature": "Real-time site image (opt-in)",
+      "status": "partly",
+      "what": "Opt-in Debian real-time image.",
+      "reach": "os/boards/x86_64-efi-rt",
+      "proof": "test/unit/test_realtime.py; test/qemu/realtime.py (CRITERIA-REALTIME.md)",
+      "refs": "#150, #1422",
+      "gap": "Needs hardware; parked label on #150.",
+      "alsoIn": []
+    },
+    {
+      "area": "Fabric, agents and identity",
+      "feature": "Standing approvals and policy rules",
+      "status": "works",
+      "what": "Pre-approve low-risk request classes; physical and high-risk never auto-approved.",
+      "reach": "Settings > Standing approvals; onemind actions policies",
+      "proof": "core/tests/test_policy*.py, test_standing_paths.py, test_risk_table.py; StandingApprovals.test.tsx",
+      "refs": "permission modes 2026-11-25; #1200-#1205, #1271-#1276",
+      "gap": "Permission modes UI and gateway PRs open; no phone step-up test on a standing rule.",
+      "alsoIn": []
+    },
+    {
+      "area": "Fabric, agents and identity",
+      "feature": "Physical actions always need a human, plus lockout",
+      "status": "works",
+      "what": "Anything physical is refused for agents; owner can lock physical actions out.",
+      "reach": "API /v1/physical/lockout",
+      "proof": "core/tests/test_physical_actions.py",
+      "refs": "",
+      "gap": "No robot yet (robotics parked).",
+      "alsoIn": []
+    },
+    {
+      "area": "Fabric, agents and identity",
+      "feature": "Agent kill switch",
+      "status": "works",
+      "what": "One owner switch stops all agents and blocks their pending requests.",
+      "reach": "AgentStop, Stop screen; onemind agents stop|resume; /v1/agents/kill-switch",
+      "proof": "core/tests/test_agent_kill_switch.py; AgentStop.test.tsx; cmd/onemind/cli/agents_test.go",
+      "refs": "#159",
+      "gap": "",
+      "alsoIn": []
+    },
+    {
+      "area": "Fabric, agents and identity",
+      "feature": "Agent principals and token scopes",
+      "status": "works",
+      "what": "Agents have their own narrow tokens; can request, never approve; rotate and revoke.",
+      "reach": "onemind tokens/agents; Tokens page; /v1/tokens, /v1/agents",
+      "proof": "core/tests/test_agent_principals.py, test_route_authz.py, test_mcp_scope_escalation.py",
+      "refs": "#167",
+      "gap": "Hermes not yet the pinned sandboxed Assistant (#778).",
+      "alsoIn": []
+    },
+    {
+      "area": "Fabric, agents and identity",
+      "feature": "Agent discovery on the bus and join admission",
+      "status": "works",
+      "what": "Agents announce on NATS; owner approves scopes before joining; live broker revocation.",
+      "reach": "Agents screen; onemind agents discovered|join",
+      "proof": "core/tests/test_agent_discovery.py, test_agent_admission_broker.py, test_agents_nats.py",
+      "refs": "#1402, #1437",
+      "gap": "Admission broker has 2 tests; durable agent runs (#894) not built.",
+      "alsoIn": []
+    },
+    {
+      "area": "Fabric, agents and identity",
+      "feature": "Per-agent NATS keys, budgets, declared inputs, cancel/resume",
+      "status": "works",
+      "what": "Own bus key, spend budget, taint rules, cancel and resume.",
+      "reach": "/v1/agents/{name}/*",
+      "proof": "core/tests/test_agents_nats.py, test_tainted_input.py, test_stored_taint.py",
+      "refs": "#168",
+      "gap": "",
+      "alsoIn": []
+    },
+    {
+      "area": "Fabric, agents and identity",
+      "feature": "Agent SDKs (Python, TypeScript, Go)",
+      "status": "works",
+      "what": "Announce on the bus, call the gateway, request actions.",
+      "reach": "sdk/agents/*",
+      "proof": "sdk/agents/python/tests, ts/test, go/agent_test.go; core/tests/test_sdk_conformance.py",
+      "refs": "#1435",
+      "gap": "No published packages; no dashboard 'connect an agent' page.",
+      "alsoIn": []
+    },
+    {
+      "area": "Fabric, agents and identity",
+      "feature": "MCP server for agents (POST /mcp)",
+      "status": "works",
+      "what": "AI tools read state and request actions; no approve tool; rate limited.",
+      "reach": "POST /mcp; onemind mcp login|doctor|config",
+      "proof": "core/tests/test_mcp*.py, security/test_mcp_injection.py; internal/mcpbridge/bridge_test.go",
+      "refs": "#169, #506, #507",
+      "gap": "No dashboard AI connections screen (#433); no outside door (#770); no single safety baseline (#878).",
+      "alsoIn": []
+    },
+    {
+      "area": "Fabric, agents and identity",
+      "feature": "NATS bus and JetStream (hub)",
+      "status": "works",
+      "what": "Per-node accounts, service keys, durable streams, observer to audit; live SSE from JetStream.",
+      "reach": "onemind nats status; Settings bus events/subjects; /v1/fabric/events, /v1/events",
+      "proof": "core/tests/test_jetstream_core.py, test_nats_service_keys.py, test_fabricwatch.py, test_realtime_fanout.py",
+      "refs": "#620, #274, #1392",
+      "gap": "Real-broker test is skipped unless ONEMIND_TEST_NATS_URL is set.",
+      "alsoIn": []
+    },
+    {
+      "area": "Fabric, agents and identity",
+      "feature": "Fabric screen: machines joining one OneMind",
+      "status": "works",
+      "what": "Live view; one-time join ticket (QR); approved join gets a CA certificate.",
+      "reach": "Fabric screen; onemind fabric/join; /v1/fabric/*",
+      "proof": "core/tests/test_join_qr.py, test_ca.py, test_node_presence.py; fabric.test.tsx; cmd/onemind/cli/fabric_*_test.go",
+      "refs": "#876, #1375",
+      "gap": "No hardware proof of a second machine joining.",
+      "alsoIn": []
+    },
+    {
+      "area": "Fabric, agents and identity",
+      "feature": "Nodes list, presence, metrics, wake",
+      "status": "works",
+      "what": "Every machine, online state, capabilities, metrics, Wake-on-LAN.",
+      "reach": "Nodes screen; phone NodesScreen; onemind nodes; /v1/nodes",
+      "proof": "core/tests/test_nodes_catalog.py, test_node_wake.py; Nodes.test.tsx",
+      "refs": "#517, #251",
+      "gap": "Devices list does not merge LAN discovery with mesh (#517); real wake not proven.",
+      "alsoIn": [
+        "OS image and platform"
+      ]
+    },
+    {
+      "area": "Fabric, agents and identity",
+      "feature": "Machines (VMs) with console and placement",
+      "status": "works",
+      "what": "Create and run VMs, console, upload media, snapshot, fit placement.",
+      "reach": "Machines, Add machine; onemind machines/fit; /v1/machines",
+      "proof": "core/tests/test_machines_*.py, test_placement.py, test_gpufit.py; Machines.test.tsx",
+      "refs": "MACH-01, #240",
+      "gap": "No model manager (#240, PR #371 stale).",
+      "alsoIn": []
+    },
+    {
+      "area": "Fabric, agents and identity",
+      "feature": "Mesh with Headscale (view, settings, enrolment)",
+      "status": "partly",
+      "what": "Headscale on the hub; one-time keys only for an approved join; ACLs from roles.",
+      "reach": "GET /v1/mesh, PUT /v1/mesh/settings; onemind mesh; onemind-headscale.service",
+      "proof": "core/tests/test_mesh.py (28, fake Headscale); internal/mesh/mesh_test.go; test/unit/test_image_mesh.py",
+      "refs": "#876, #877, research/dive-mesh.md",
+      "gap": "mesh.device.add is NOT registered as an action type and has no route (verified: only mesh.py mentions it), so a phone or laptop cannot be added; no real-Headscale proof; Headscale 0.29.8 pin bump needed before Tailscale 1.106 phones.",
+      "alsoIn": []
+    },
+    {
+      "area": "Fabric, agents and identity",
+      "feature": "Phone pairing (QR on the box screen)",
+      "status": "works",
+      "what": "Short-lived QR on the box; phone scans and pairs; one-use codes.",
+      "reach": "onemind fabric phone-display; /v1/fabric/phone-pairings/*; phone ConnectScreen",
+      "proof": "core/tests/test_phone_pairing.py; mobile ConnectPair.test.tsx",
+      "refs": "#702, #1424, #1380",
+      "gap": "3 gateway tests; real pairing only via manual android-live-test.",
+      "alsoIn": []
+    },
+    {
+      "area": "Fabric, agents and identity",
+      "feature": "Identity: passkeys, setup, recovery, sessions",
+      "status": "works",
+      "what": "Owner setup with passkey and recovery kit, step-up, sessions, recovery contacts.",
+      "reach": "SignIn, IdentitySetup, Settings > Sign-in keys; onemind login/keys; /v1/auth/*",
+      "proof": "core/tests/test_identity.py (57), test_identity_signin.py, test_recovery_*.py",
+      "refs": "D-028, D-034",
+      "gap": "Software authenticator in tests only; no YubiKey or Dell-screen passkey proof.",
+      "alsoIn": []
+    },
+    {
+      "area": "Fabric, agents and identity",
+      "feature": "Family roles and controls",
+      "status": "partly",
+      "what": "Role scopes for owner/adult/teen/child/guest; invites; per-app controls; owner-only Family editor API.",
+      "reach": "Users page; onemind family/users/invite; /v1/family/*",
+      "proof": "core/tests/test_family*.py, test_identity_levels.py",
+      "refs": "#205, #1444",
+      "gap": "No child DNS filtering (#205); no dashboard test for the family editor.",
+      "alsoIn": []
+    },
+    {
+      "area": "Fabric, agents and identity",
+      "feature": "Audit log (hash-chained, verify, tail)",
+      "status": "works",
+      "what": "Tamper-evident log the owner can verify.",
+      "reach": "onemind audit; Activity page; /v1/audit/*",
+      "proof": "core/tests/test_audit_*.py; cmd/onemind/cli/audit_verification_test.go",
+      "refs": "",
+      "gap": "No off-box copy of the chain.",
+      "alsoIn": []
+    },
+    {
+      "area": "Fabric, agents and identity",
+      "feature": "Generated SDKs and OpenAPI contract",
+      "status": "partly",
+      "what": "One OpenAPI file; typed TS, Python, Go clients; drift checked.",
+      "reach": "sdk/openapi/onemind-v1.json",
+      "proof": "core/tests/test_contract_drift.py, test_sdk_conformance.py",
+      "refs": "#233",
+      "gap": "Dashboard keeps a hand-written client (dashboard/src/api/client.ts) beside @onemind/sdk.",
+      "alsoIn": []
+    },
+    {
+      "area": "Fabric, agents and identity",
+      "feature": "The onemind CLI",
+      "status": "works",
+      "what": "One CLI covering apps, agents, tokens, mesh, nats, fabric, machines, files, backups, family, audit, automation, alerts.",
+      "reach": "cmd/onemind",
+      "proof": "cmd/onemind/cli/*_test.go",
+      "refs": "#882, branch claude/cli-groups-automation",
+      "gap": "",
+      "alsoIn": []
+    },
+    {
+      "area": "Fabric, agents and identity",
+      "feature": "Remote access through own relay and domain",
+      "status": "partly",
+      "what": "Reach the box from away through own relay and domain; Tor app optional.",
+      "reach": "Domains card, Network; /v1/domains, /v1/auth/forward; internal/relay",
+      "proof": "core/tests/test_domains.py, test_app_open_https.py; internal/relay tests",
+      "refs": "#238, #139, #172, #236, #877",
+      "gap": "No public exposure through the relay (#172); no OIDC provider (#236); no phone-on-cellular test (#877).",
+      "alsoIn": []
+    },
+    {
+      "area": "Fabric, agents and identity",
+      "feature": "Agent browser (owner-approved site allowlist)",
+      "status": "works",
+      "what": "Agent browses only approved sites in a separate pod.",
+      "reach": "AgentBrowser page; onemind agent-browser",
+      "proof": "core/tests/test_agentbrowser*.py; AgentBrowser.test.tsx",
+      "refs": "#694",
+      "gap": "",
+      "alsoIn": []
+    },
+    {
+      "area": "Fabric, agents and identity",
+      "feature": "AI data policy (may this data go to AI?)",
+      "status": "works",
+      "what": "Data classes decide whether content may reach a model.",
+      "reach": "ai_policy.py; onemind apps aipolicy",
+      "proof": "core/tests/test_ai_policy*.py",
+      "refs": "#165",
+      "gap": "No local model router (#166); no owner screen.",
+      "alsoIn": []
+    },
+    {
+      "area": "Fabric, agents and identity",
+      "feature": "Kubernetes executor for appliance approvals",
+      "status": "works",
+      "what": "Checked executor runs approved appliance actions.",
+      "reach": "core executor",
+      "proof": "test/unit/test_deploy_approval_executor.py",
+      "refs": "#1443",
+      "gap": "Gateway will not start without the k3s credential (founder note).",
+      "alsoIn": []
+    },
+    {
+      "area": "Fabric, agents and identity",
+      "feature": "Automation rules editor",
+      "status": "works",
+      "what": "Edit and preview live automation rules.",
+      "reach": "Automation page; onemind automation",
+      "proof": "core/tests/test_automation.py; dashboard/src/pages/Automation.test.tsx",
+      "refs": "#1447",
+      "gap": "",
+      "alsoIn": []
+    },
+    {
+      "area": "Clients and map",
+      "feature": "Phone: sign in and pair to the box",
+      "status": "works",
+      "what": "Passkey or token sign-in, join by QR or link, box CA pinned.",
+      "reach": "Phone Connect screen",
+      "proof": "mobile/src/pair/pair.test.ts, ConnectPair.test.tsx, lib/signin.test.ts, session.test.tsx",
+      "refs": "#717, #1424",
+      "gap": "Needs real-device proof in CI (S24 runs are manual).",
+      "alsoIn": []
+    },
+    {
+      "area": "Clients and map",
+      "feature": "Phone: Home, Nodes, Activity, Apps with requests",
+      "status": "works",
+      "what": "Real nodes, apps, activity; app actions show the plan then file a request.",
+      "reach": "Phone tabs",
+      "proof": "mobile HomeHealth, AppLifecycle, AppDetailScreen, ManageScreens tests",
+      "refs": "#1225-#1227",
+      "gap": "",
+      "alsoIn": []
+    },
+    {
+      "area": "Clients and map",
+      "feature": "Phone: Needs you approvals with hold and step-up",
+      "status": "works",
+      "what": "Review plan, hold to approve, deny; step-up explained.",
+      "reach": "Phone Approvals tab",
+      "proof": "mobile ApprovalsScreen.test.tsx, lib/approvals.test.ts, approvalKey.test.ts",
+      "refs": "#1226, #704, #1431",
+      "gap": "Native approval-key module needs device proof.",
+      "alsoIn": []
+    },
+    {
+      "area": "Clients and map",
+      "feature": "Phone: lock-screen Review/Deny, app lock",
+      "status": "partly",
+      "what": "App lock and notification action buttons.",
+      "reach": "Phone Settings > lock",
+      "proof": "mobile/src/lock/lock.test.tsx",
+      "refs": "#704",
+      "gap": "Device proof pending.",
+      "alsoIn": []
+    },
+    {
+      "area": "Clients and map",
+      "feature": "Phone: inbox and alerts",
+      "status": "works",
+      "what": "Open alerts and notifications, mark read, open the request.",
+      "reach": "Phone Inbox; dashboard /inbox",
+      "proof": "mobile InboxScreen.test.tsx; core/tests/test_notify_read_state.py",
+      "refs": "",
+      "gap": "",
+      "alsoIn": []
+    },
+    {
+      "area": "Clients and map",
+      "feature": "Phone push without Google (UnifiedPush)",
+      "status": "partly",
+      "what": "Id-only ping through the box's ntfy; phone fetches text over HTTPS.",
+      "reach": "Phone Settings > Push",
+      "proof": "mobile PushSection.test.tsx, lib/push.test.ts; core/tests/test_notify.py",
+      "refs": "#828, #1298",
+      "gap": "Kotlin module not device-tested; no test-ping route; ML Kit scanner and Firebase still in the app (#1298).",
+      "alsoIn": []
+    },
+    {
+      "area": "Clients and map",
+      "feature": "iPhone push via content-free relay",
+      "status": "planned",
+      "what": "APNs relay plus Notification Service Extension.",
+      "reach": "none",
+      "proof": "none",
+      "refs": "#208",
+      "gap": "Needs an Apple account.",
+      "alsoIn": []
+    },
+    {
+      "area": "Clients and map",
+      "feature": "Phone Map tab",
+      "status": "partly",
+      "what": "Sites and live asset tiles from the asset stream.",
+      "reach": "Phone Map tab",
+      "proof": "mobile MapScreen.test.tsx, lib/map.test.ts",
+      "refs": "#656, Lane G2",
+      "gap": "SVG plan, not MapLibre; no offline area on the phone.",
+      "alsoIn": []
+    },
+    {
+      "area": "Clients and map",
+      "feature": "Dashboard Map: offline street map from an installed pack",
+      "status": "works",
+      "what": "MapLibre reads the installed PMTiles pack from the gateway, centres on the site, shows nodes, machines and live assets; says so when no pack.",
+      "reach": "Dashboard /map; OneMap in Spaces and Overview; /v1/map/packs",
+      "proof": "pages/map/MapScreen.test.tsx, model.test.ts, route.test.tsx; core/tests/test_map_packs.py",
+      "refs": "#1381, #1416, #653",
+      "gap": "Blank until a pack is installed (see region download).",
+      "alsoIn": [
+        "Interface shell",
+        "Built-in apps and connectors",
+        "Fabric, agents and identity"
+      ]
+    },
+    {
+      "area": "Clients and map",
+      "feature": "OneMap region download (signed catalogue, owner-approved)",
+      "status": "partly",
+      "what": "Download a region from an Ed25519-signed catalogue after owner approval; remove also approved.",
+      "reach": "onemind map packs add / region preview; map.pack.add action",
+      "proof": "core/tests/test_map_packs.py; cmd/onemind/cli/maps_test.go",
+      "refs": "#1384, #1280",
+      "gap": "No region-list route and no Add button (#1280); no regions.json or /usr/lib/onemind/keys/map-regions.pub shipped, so a fresh box has nothing to pick.",
+      "alsoIn": []
+    },
+    {
+      "area": "Clients and map",
+      "feature": "Storage > Offline maps",
+      "status": "works",
+      "what": "Installed packs, disk free, take away via approval.",
+      "reach": "Dashboard Storage > Offline maps",
+      "proof": "OfflineMaps.test.tsx",
+      "refs": "",
+      "gap": "Says 'not set up' with no map disk.",
+      "alsoIn": []
+    },
+    {
+      "area": "Clients and map",
+      "feature": "Offline Maps Market app (protomaps)",
+      "status": "partly",
+      "what": "Verified-tier app serving PMTiles.",
+      "reach": "Market > Offline Maps",
+      "proof": "validate-apps",
+      "refs": "",
+      "gap": "Overlap with the gateway's own pack route unclear; no install-then-map test.",
+      "alsoIn": []
+    },
+    {
+      "area": "Clients and map",
+      "feature": "Map twin, scenes, base map, place your box, address lookup",
+      "status": "missing",
+      "what": "Founder list: world twin and scenes, Stop on the map, base map, placing the box, offline address lookup.",
+      "reach": "none",
+      "proof": "none",
+      "refs": "#653, #654, #1280; DEBIAN-PACKAGES §6 (address lookup is a founder call)",
+      "gap": "Not built.",
+      "alsoIn": [
+        "Interface shell",
+        "Built-in apps and connectors",
+        "OS image and platform"
+      ]
+    },
+    {
+      "area": "Clients and map",
+      "feature": "Phone: offline map pack on the device",
+      "status": "missing",
+      "what": "Phone carries the box's tiles for the field.",
+      "reach": "none",
+      "proof": "none",
+      "refs": "#656, Lane G2",
+      "gap": "Not built.",
+      "alsoIn": []
+    },
+    {
+      "area": "Clients and map",
+      "feature": "TAK Server app package",
+      "status": "partly",
+      "what": "Manifests for TAK Server 5.7 with Postgres.",
+      "reach": "Market > TAK Server (blocked)",
+      "proof": "validate-apps",
+      "refs": "#1260, #1306 (merged)",
+      "gap": "Tier blocked: licence unconfirmed, image digest all zeros, amd64 only, 8 GB RAM.",
+      "alsoIn": []
+    },
+    {
+      "area": "Clients and map",
+      "feature": "TAK on the offline map",
+      "status": "missing",
+      "what": "Team positions and routes on OneMap and phone.",
+      "reach": "none",
+      "proof": "none",
+      "refs": "#1257, #1260",
+      "gap": "Done by hand (tak-trail-guide skill), not product code.",
+      "alsoIn": []
+    },
+    {
+      "area": "Clients and map",
+      "feature": "Desktop app: tray, discover, join, status, events",
+      "status": "works",
+      "what": "Finds the box over mDNS, joins with pinned CA and keychain tokens.",
+      "reach": "Tauri tray app",
+      "proof": "desktop/test/*.test.mjs; src-tauri Rust unit tests",
+      "refs": "#717, Lane H",
+      "gap": "Rust tests not run in this audit; Linux CI-built only.",
+      "alsoIn": []
+    },
+    {
+      "area": "Clients and map",
+      "feature": "Desktop: approvals, manage apps and backups",
+      "status": "works",
+      "what": "Review plan, approve (browser for passkeys), deny, file requests.",
+      "reach": "Tray popover",
+      "proof": "desktop/test/manage.test.mjs; src-tauri approvals.rs, manage.rs tests",
+      "refs": "Lane H2",
+      "gap": "Passkeys hand off to the browser.",
+      "alsoIn": []
+    },
+    {
+      "area": "Clients and map",
+      "feature": "Desktop app auto-update",
+      "status": "planned",
+      "what": "Signed in-app updates.",
+      "reach": "none",
+      "proof": "desktop/test/updater.test.mjs",
+      "refs": "desktop/docs/UPDATER.md",
+      "gap": "Needs the update-signing key (Step 5).",
+      "alsoIn": []
+    },
+    {
+      "area": "Clients and map",
+      "feature": "Files on devices: Finder (WebDAV) / Explorer (SMB)",
+      "status": "partly",
+      "what": "macOS mounts /dav/; Windows opens the SMB share.",
+      "reach": "Desktop tray Files button",
+      "proof": "desktop/src-tauri/src/files.rs tests",
+      "refs": "#722, Lane H3",
+      "gap": "No per-device credential flow; desktop/docs/FILES.md is stale ('designed, not built').",
+      "alsoIn": []
+    },
+    {
+      "area": "Clients and map",
+      "feature": "Phone Files: browse, upload, share into OneMind",
+      "status": "works",
+      "what": "Browse shares, resumable tus upload, incoming share queue.",
+      "reach": "Phone Files; OS share sheet",
+      "proof": "mobile filesTransfer.test.ts, shareQueue.test.ts, IncomingFiles.test.tsx",
+      "refs": "",
+      "gap": "Share-in needs device proof.",
+      "alsoIn": []
+    },
+    {
+      "area": "Clients and map",
+      "feature": "Phone photo backup",
+      "status": "works",
+      "what": "Camera roll backup with Wi-Fi/charging rules.",
+      "reach": "Phone Home > Photo backup",
+      "proof": "mobile photos engine/protocol/status tests",
+      "refs": "",
+      "gap": "Interim API.",
+      "alsoIn": []
+    },
+    {
+      "area": "Clients and map",
+      "feature": "Native file sync (File Provider, DocumentsProvider, sync core)",
+      "status": "planned",
+      "what": "Two-way sync with each OS file browser.",
+      "reach": "desktop-mac spike only",
+      "proof": "desktop-mac/Tests (read-only spike)",
+      "refs": "#248, #700, #705-#714, #783, #1029",
+      "gap": "Only a read-only Mac spike.",
+      "alsoIn": []
+    },
+    {
+      "area": "Clients and map",
+      "feature": "Phone permissions and device bridge",
+      "status": "works",
+      "what": "One screen for what the app may use; location and local db modules.",
+      "reach": "Phone Permissions screen",
+      "proof": "mobile PermissionsScreen.test.tsx, device/*.test.ts",
+      "refs": "#1290",
+      "gap": "Mic and background paths lack device proof.",
+      "alsoIn": []
+    },
+    {
+      "area": "Clients and map",
+      "feature": "Phone Work tab, scanner, encrypted send, splash, plain offline errors, read cache",
+      "status": "missing",
+      "what": "Capture/Today tab, scanner, send folders, splash, plain errors when the box is down, offline cache and write queue.",
+      "reach": "none",
+      "proof": "none",
+      "refs": "#642, #646, #761, #762, #887, #893, #1292, Lane G3",
+      "gap": "None built.",
+      "alsoIn": []
+    },
+    {
+      "area": "Clients and map",
+      "feature": "Phone messages and LoRa",
+      "status": "partly",
+      "what": "Threads over the hub API.",
+      "reach": "Phone Messages, Nearby",
+      "proof": "mobile NearbyApp.test.tsx",
+      "refs": "#859, #865 (parked)",
+      "gap": "Messages.tsx untested; LoRa parked.",
+      "alsoIn": []
+    },
+    {
+      "area": "One mind (cross-cutting)",
+      "feature": "Native command bar across everything (act, not just open)",
+      "status": "partly",
+      "what": "Ask bar, palette and Home command bar open things, set layouts and search the hub.",
+      "reach": "Dashboard Ask, palette, Home; onemind find",
+      "proof": "pages/HomeCommandBar.test.tsx, shell/ask/AskBar.test.tsx; core/tests/test_search.py",
+      "refs": "#844, #509, research/dive-graph.md T3",
+      "gap": "No action catalogue with inline approval, no /v1/assist, not on phone or desktop app, no proof every app registers a search provider.",
+      "alsoIn": [
+        "Interface shell",
+        "Built-in apps and connectors",
+        "Fabric, agents and identity",
+        "Clients and map"
+      ]
+    },
+    {
+      "area": "One mind (cross-cutting)",
+      "feature": "Relation graph",
+      "status": "missing",
+      "what": "A graph of how people, records, apps, agents, nodes and places relate.",
+      "reach": "none",
+      "proof": "none",
+      "refs": "research/dive-graph.md T1-T2",
+      "gap": "No code in core, dashboard or mobile.",
+      "alsoIn": [
+        "Interface shell",
+        "Built-in apps and connectors",
+        "Fabric, agents and identity",
+        "Clients and map"
+      ]
+    },
+    {
+      "area": "One mind (cross-cutting)",
+      "feature": "Voice and gestures",
+      "status": "missing",
+      "what": "Speak to the box (read-only intents, approval-gated actions) and gestures.",
+      "reach": "none",
+      "proof": "none",
+      "refs": "#246, #895, research/dive-ai.md T3-T4",
+      "gap": "No speech in/out service, no wake word, no gesture handling.",
+      "alsoIn": [
+        "Interface shell",
+        "Built-in apps and connectors",
+        "Fabric, agents and identity",
+        "Clients and map"
+      ]
+    },
+    {
+      "area": "One mind (cross-cutting)",
+      "feature": "Phone and desktop twins of the hub",
+      "status": "partly",
+      "what": "Phone app and desktop app show the same hub (Spaces, approvals, nodes, agents, map).",
+      "reach": "mobile Spaces/Approvals/Nodes/Map screens; desktop tray",
+      "proof": "mobile SpacesScreen.test.tsx, ApprovalsScreen.test.tsx, MapScreen.test.tsx",
+      "refs": "#1395, Lanes G and H",
+      "gap": "Phone shows panel order only; no Fabric/mesh screen or command bar on phone; desktop app is a tray, not a hub twin.",
+      "alsoIn": [
+        "Interface shell",
+        "Fabric, agents and identity"
+      ]
+    }
+  ]
+}

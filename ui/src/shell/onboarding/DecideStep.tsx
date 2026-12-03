@@ -1,16 +1,33 @@
 // SPDX-License-Identifier: Apache-2.0
-// "You decide" (the guardian concept's page, founder pick 2026-11-28): the approval rule in one
-// practice request. Optional, simulated, and it calls no API: nothing real moves (D-027: AI never
-// actuates without a human approval). Hold to approve is used only because this practice action
-// moves something; installs and settings get a normal button (founder pick 2026-11-21).
+// "AI can ask. Only you approve." (the map concept's Approvals step, docs/design/onboarding/map/): two
+// practice requests, as in the concept. An install gets a normal button; opening a vent moves something,
+// so it gets Hold to approve, with "Use confirmation instead" (tap, then confirm) for people who cannot
+// hold. Optional, simulated, and it calls no API: nothing real moves (D-027: AI never actuates without a
+// human approval; hold only for what moves or cannot be undone, founder pick 2026-11-21).
 import { useEffect, useId, useRef } from 'react';
 import { HoldToApprove } from '../../components/HoldToApprove';
 import { StatusPill } from '../../components/StatusPill';
 import { ShellIcon } from '../icons';
 import type { PracticeAnswer } from '../firstRun';
 
-export function DecideStep({ answer, onAnswer }: { answer: PracticeAnswer; onAnswer: (a: PracticeAnswer) => void }) {
+export interface DecideStepProps {
+  answer: PracticeAnswer;
+  onAnswer: (a: PracticeAnswer) => void;
+  /** The first app the owner ticked, used in the install practice; a generic app otherwise. */
+  install?: string;
+  installDone?: boolean;
+  onInstall?: () => void;
+}
+
+export function DecideStep({ answer, onAnswer, install, installDone = false, onInstall }: DecideStepProps) {
   const result = useRef<HTMLParagraphElement>(null);
+  const installResult = useRef<HTMLParagraphElement>(null);
+  const installTitle = useId();
+  const installSeen = useRef(installDone);
+  useEffect(() => {
+    if (installDone && !installSeen.current) installResult.current?.focus();
+    installSeen.current = installDone;
+  }, [installDone]);
   const actions = useRef<HTMLDivElement>(null);
   const title = useId();
   const answered = useRef(answer !== 'none');
@@ -25,6 +42,24 @@ export function DecideStep({ answer, onAnswer }: { answer: PracticeAnswer; onAns
   return (
     <>
       <p className="oms-practice-tag"><StatusPill tone="neutral" label="Practice · simulated · nothing real moves" dot={false} /></p>
+      {onInstall && (
+        <section className="oms-practice" aria-labelledby={installTitle}>
+          <div className="oms-practice-who">
+            <span className="oms-practice-av" aria-hidden="true"><ShellIcon name="agent" size={18} /></span>
+            <h3 id={installTitle} className="oms-practice-name">An AI agent asks: install {install ?? 'an app'}</h3>
+          </div>
+          <p><StatusPill tone="ok" label="Can be undone" dot={false} /></p>
+          {installDone ? (
+            <p ref={installResult} tabIndex={-1} className="oms-practice-done" role="status">
+              <ShellIcon name="check" size={16} /> Practice done. In real use your passkey is asked next.
+            </p>
+          ) : (
+            <div className="oms-practice-actions">
+              <button type="button" className="om-btn om-btn-primary" onClick={onInstall}><ShellIcon name="passkey" size={16} /> Approve the practice install</button>
+            </div>
+          )}
+        </section>
+      )}
       <section className="oms-practice" aria-labelledby={title}>
         <div className="oms-practice-who">
           <span className="oms-practice-av" aria-hidden="true"><ShellIcon name="agent" size={18} /></span>

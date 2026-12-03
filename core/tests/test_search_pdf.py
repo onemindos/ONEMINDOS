@@ -80,7 +80,9 @@ def test_a_malformed_pdf_does_not_break_indexing_and_a_body_only_word_finds_the_
     files = fc.app.state.search.providers()[0]
     files.extract_pdf = partial(pdftext.extract, prefix=[])
     assert titles(fc, OWNER, "zebracrossing", types="file") == {"plan.pdf"}  # the txt body is not read, the PDF's is
-    assert titles(fc, OWNER, "broken") == {"broken.pdf"}                       # still found by name
+    assert titles(fc, OWNER, "broken", types="file") == {"broken.pdf"}         # still found by name
+    # Without a type filter the Actions provider (I8) may add a tool whose text says "broken" (K4 run_selftest).
+    assert "broken.pdf" in titles(fc, OWNER, "broken")
     assert titles(fc, ADULT, "zebracrossing") == set()                         # another person's Home stays private
     [hit] = search(fc, OWNER, "zebracrossing")["hits"]
     assert "body" not in hit or not hit["body"]                                # text is searched, never returned

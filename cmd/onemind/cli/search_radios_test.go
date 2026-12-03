@@ -76,6 +76,12 @@ func TestSearchPrintsHitsAndSendsTheWordsOnce(t *testing.T) {
 	if r := run(t, "", false, "search", "zzz"); r.code != 0 || !strings.Contains(r.out, "Nothing found") {
 		t.Fatalf("empty %+v", r)
 	}
+	if r := run(t, "", false, "search", "tax", "--semantic"); r.code != 0 {
+		t.Fatalf("semantic %+v", r)
+	}
+	if last := g.requests("GET", "/v1/search"); !strings.Contains(last[len(last)-1].query, "semantic=true") || strings.Contains(got[0].query, "semantic") {
+		t.Fatalf("semantic flag %+v", last)
+	}
 	if r := run(t, "", false, "search", "x", "--limit", "500"); r.code != ExitUsage {
 		t.Fatalf("limit %+v", r)
 	}

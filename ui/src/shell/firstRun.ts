@@ -9,20 +9,31 @@ import type { ThemeChoice } from '../lib/theme';
 import { deployClass, type CategorySlug, type DeployClass } from './taxonomy';
 import { locationProblem, type PlaceLocation } from './onboarding/location';
 
-// The map draws itself (founder pick, 2026-11-28): the place first, so the map has something to draw,
-// then where it is (the map moves there), then the approval rule (the ring around the box). Each later
-// answer adds one honest thing to the same map, which the desktop Map then opens on.
+// "Build the map" (founder decision 2026-12-02, docs/design/onboarding/): the saved "The map draws
+// itself" concept with a little of "Desktop assembles". Welcome says what the box does; naming the place
+// is the signature beat ("Drawing your map"); each later answer adds one honest thing to the same map
+// (where it is, the first Space, waiting apps as dock tiles, the approval ring, a backup line), and setup
+// ends on the desktop Map. Spaces and "A few new things" are optional. Backups stay last before Ready:
+// the gateway closes the wizard once settings and the kit are saved, so nothing optional may come after.
 export const ONBOARDING_STEPS = [
-  { id: 'box', title: 'Name your place and box', short: 'Your place' },
+  { id: 'welcome', title: 'Welcome to OneMind', short: 'Welcome' },
+  { id: 'box', title: 'Name your place', short: 'Your place' },
   { id: 'address', title: 'Where is your place?', short: 'Address' },
-  { id: 'decide', title: 'AI can ask. Only you approve.', short: 'You decide' },
-  { id: 'owner', title: 'Create the owner', short: 'Owner' },
+  { id: 'owner', title: 'Become the owner', short: 'Owner' },
+  { id: 'spaces', title: 'Make your first Space', short: 'Spaces' },
   { id: 'appearance', title: 'Make it yours', short: 'Look' },
-  { id: 'apps', title: 'Pick starter apps', short: 'Apps' },
+  { id: 'apps', title: 'Pick your first apps', short: 'Apps' },
+  { id: 'decide', title: 'AI can ask. Only you approve.', short: 'Approvals' },
+  { id: 'features', title: 'A few new things', short: 'New' },
   { id: 'backups', title: 'Protect your data', short: 'Backups' },
-  { id: 'done', title: 'Ready', short: 'Done' },
+  { id: 'done', title: 'Your place is ready', short: 'Ready' },
 ] as const;
 export type StepId = (typeof ONBOARDING_STEPS)[number]['id'];
+
+/** The steps this wizard shows: the owner step only when no owner exists yet, Spaces only when the box can save one. */
+export function visibleSteps(opts: { ownerConfigured?: boolean; spaces?: boolean } = {}): ReadonlyArray<(typeof ONBOARDING_STEPS)[number]> {
+  return ONBOARDING_STEPS.filter(({ id }) => !(id === 'owner' && opts.ownerConfigured) && !(id === 'spaces' && !opts.spaces));
+}
 
 // ---------- accents ----------
 // The presets are the Appearance settings' own (src/customize), so a colour picked here is one
@@ -61,6 +72,12 @@ export interface OnboardingDraft {
   address: string;
   location?: PlaceLocation;
   practice: PracticeAnswer;
+  /** The second practice request (an install): a normal button, no hold. Calls no API. */
+  practiceInstall: boolean;
+  /** The starter Space or kit picked in the Spaces step; none means "not now". */
+  spaceKit?: string;
+  /** The OneMind brief on Overview (founder decision 2026-12-02: on by default, one tap off). */
+  brief: boolean;
   timeZone: string;
   ownerName: string;
   passkey: PasskeyState;
@@ -76,6 +93,8 @@ export function emptyDraft(timeZone = 'UTC'): OnboardingDraft {
     placeName: '',
     address: '',
     practice: 'none',
+    practiceInstall: false,
+    brief: true,
     timeZone,
     ownerName: '',
     passkey: 'none',
@@ -138,12 +157,12 @@ export function finishIssues(d: OnboardingDraft): Array<{ step: StepId; issue: s
   return ONBOARDING_STEPS.flatMap((s) => stepIssues(s.id, d).map((issue) => ({ step: s.id, issue })));
 }
 
-/** Furthest step a person may jump to: every step before it must be complete. */
-export function furthestReachable(d: OnboardingDraft): number {
-  for (let i = 0; i < ONBOARDING_STEPS.length; i++) {
-    if (stepIssues(ONBOARDING_STEPS[i]!.id, d).length > 0) return i;
+/** Furthest step a person may jump to in the shown list: every step before it must be complete. */
+export function furthestReachable(d: OnboardingDraft, steps: ReadonlyArray<{ id: StepId }> = ONBOARDING_STEPS): number {
+  for (let i = 0; i < steps.length; i++) {
+    if (stepIssues(steps[i]!.id, d).length > 0) return i;
   }
-  return ONBOARDING_STEPS.length - 1;
+  return steps.length - 1;
 }
 
 /** The requests the wizard creates on Finish (contract §3). Nothing installs without approval. */
