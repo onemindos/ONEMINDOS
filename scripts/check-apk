@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
-"""Check a phone APK before it is attached to a release (release.yml android job; issue #880).
+"""Check a phone APK before it is attached to a release (release-android.yml android job; issue #880).
 
   check-apk --apk FILE --version 1.2.0 [--version-code N] [--aapt2 PATH] [--apksigner PATH]
 

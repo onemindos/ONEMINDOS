@@ -447,6 +447,15 @@ func TestJoinMeshFallsBackToHubAddrAndNeedsAMeshBlock(t *testing.T) {
 	if !contains(ts.upArgs, "--shields-up") || strings.Join(sys.calls, "; ") != "restart tailscaled.service" {
 		t.Fatalf("up %v systemctl %v", ts.upArgs, sys.calls)
 	}
+	// S12 (mesh-vm M-5): the restarted client's first control URL is the hub's, never Tailscale Inc's.
+	pol, err := os.ReadFile(filepath.Join(root, TailscaleSyspolicyFile))
+	var doc map[string]string
+	if err != nil || json.Unmarshal(pol, &doc) != nil || doc["LoginURL"] != "https://control.onemind.internal:8444" || len(doc) != 1 {
+		t.Fatalf("syspolicy %q %v", pol, err)
+	}
+	if strings.Contains(string(pol), "tailscale.com") || strings.Contains(string(pol), "tailscale.io") {
+		t.Fatalf("syspolicy names Tailscale Inc: %s", pol)
+	}
 }
 
 // An edge that joined before the local sign-in (G1) has a leaf.conf with a passwordless user. The

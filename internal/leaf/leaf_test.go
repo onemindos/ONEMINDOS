@@ -130,7 +130,11 @@ func labLeaf(t *testing.T, c *Config) {
 	t.Helper()
 	p, seed := labProgram(t)
 	c.Local = []LocalProgram{p}
-	labSeeds.Store("nats://"+c.Listen, seed)
+	url := "nats://" + c.Listen
+	labSeeds.Store(url, seed)
+	// Forget the seed when this test ends: freePort can hand the same port to a later test whose server
+	// has no sign-in (the outbox lab's hub), and a stale seed would make dialLeaf offer an nkey there.
+	t.Cleanup(func() { labSeeds.Delete(url) })
 }
 
 func labOpts(url string) []nats.Option {

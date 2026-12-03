@@ -4,6 +4,7 @@
 index.py      the index file (a rebuildable cache on the box) and the Item and Writer types.
 service.py    Provider, register_provider, Asker and the query path of GET /v1/search.
 providers.py  the first two providers: files and settings.
+embed.py      the local Ollama embedder behind GET /v1/search?semantic=true (off unless a model is configured).
 """
 
 from .index import Item, SearchIndex, SearchUnavailable, Writer

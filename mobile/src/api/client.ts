@@ -143,6 +143,8 @@ export const OP = {
   /** #528: an install's declared secrets (names and set flags only) and the box key the form is sealed to. */
   appSecrets: 'GET /v1/apps/{}/secrets',
   secretsPublicKey: 'GET /v1/secrets/public-key',
+  /** G10: a one-time Headscale key for this device (owner session + step-up; mobile/src/mesh). */
+  meshDeviceKey: 'POST /v1/mesh/device-keys',
 } as const;
 
 export type Op = (typeof OP)[keyof typeof OP];
@@ -215,6 +217,8 @@ export type SavedRecording = operations['recorder.save']['responses'][200]['cont
 export type MessagesChat = operations['messages.chat.get']['responses'][200]['content']['application/json'];
 export type MessagesCommand = operations['messages.chat.submit']['requestBody']['content']['application/json'];
 export type MessagesReceipt = operations['messages.chat.submit']['responses'][200]['content']['application/json'];
+export type MeshDeviceKeyBody = operations['mesh.device_keys.create']['requestBody']['content']['application/json'];
+export type MeshDeviceKey = operations['mesh.device_keys.create']['responses'][201]['content']['application/json'];
 
 export type BuiltinApp = operations['builtinapps.list']['responses'][200]['content']['application/json'][number];
 export type BuiltinRecord = operations['builtinapps.get_record']['responses'][200]['content']['application/json'];
@@ -281,6 +285,8 @@ export interface OneMindApi {
   /** #528 (optional: only the live client has them; feature-detect with OP.appSecrets and OP.secretsPublicKey). */
   appSecrets?(appId: string): Promise<AppSecrets>;
   secretsPublicKey?(): Promise<SecretsPublicKey>;
+  /** G10 (optional: only the live client; feature-detect with OP.meshDeviceKey). The hub asks for the step-up. */
+  meshDeviceKey?(body: MeshDeviceKeyBody): Promise<MeshDeviceKey>;
   /** `me`: the newer `/v1/me/devices` routes (only when `features()` lists OP.meDevices). */
   deviceRequest(body: DeviceRequestBody, o?: { me?: boolean }): Promise<DeviceRequest>;
   deviceRequestStatus(id: string, pollCode?: string, o?: { me?: boolean }): Promise<DeviceRequest>;
@@ -980,6 +986,9 @@ export class HttpApi implements OneMindApi {
   }
   removeMyDevice(id: string) {
     return this.req<MyDeviceRemoved>('DELETE', `/v1/me/devices/${enc(id)}`);
+  }
+  meshDeviceKey(body: MeshDeviceKeyBody) {
+    return this.req<MeshDeviceKey>('POST', '/v1/mesh/device-keys', body);
   }
   eventsEndpoint() {
     return {

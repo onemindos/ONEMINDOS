@@ -16,7 +16,7 @@ import { Badge, Button, Card, H1, LinkChip, Notice, P, Screen, StateBadge, s } f
 import { font, touchTarget, useTheme } from '../ui/theme';
 import { AppLifecycle } from './AppLifecycle';
 import { TIER_TONE } from './AppsScreen';
-import { AppFacts, AppTrust, useAppPageDetails } from './AppPageFacts';
+import { AppFacts, AppRiskCard, AppTrust, useAppPageDetails } from './AppPageFacts';
 import { AppInstallWaiting } from './AppInstallWaiting';
 
 export function AppDetailScreen() {
@@ -113,6 +113,7 @@ export function AppDetailScreen() {
         {installWaiting && <AppInstallWaiting key={`${installWaiting.id}:${installWaiting.plan_sha256}`}
           action={installWaiting} now={now} blocked={scanBlock ?? licenceBlock}
           onDecision={(action, label) => setReply({ action, label })} />}
+        <AppRiskCard risk={extra?.risk} />
         <AppTrust app={app} details={extra?.details} plan={installWaiting?.plan} />
         <View style={s.wrap}>
           <LinkChip label="Docs" url={app.links.docs} />

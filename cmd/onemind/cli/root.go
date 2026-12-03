@@ -71,6 +71,7 @@ var groups = []func(a *App) []*cobra.Command{
 	actionsCommands,
 	auditCommands,
 	agentsCommands,
+	agentJoinCommands,
 	stopCommands,
 	updateCommands,
 	windowsCommands, // next to updates, which wait for them; kept apart from the list's end, where other PRs add groups
@@ -127,6 +128,7 @@ var groups = []func(a *App) []*cobra.Command{
 	searchCommands,
 	radiosCommands,
 	versionCommands,
+	selftestCommands,
 }
 
 // DefaultEngine is the real update engine constructor.
@@ -164,6 +166,9 @@ func NewRoot(env Env) (*cobra.Command, *App) {
 		SilenceErrors: true,
 		Args:          cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			if a.shellWanted() { // K1: a person at a terminal gets the OneMind shell
+				return a.runShell(cmd.Root())
+			}
 			return usageErr(cmd, "a command is required")
 		},
 	}
@@ -190,6 +195,8 @@ func NewRoot(env Env) (*cobra.Command, *App) {
 	root.AddCommand(callsCommand(a))
 	root.AddCommand(nearbyCommand(a))
 	root.AddCommand(recorderCommand(a))
+	root.AddCommand(commandsCommand(a))
+	addDynamicCompletions(root, a)
 	setUsageOnGroups(root)
 	return root, a
 }

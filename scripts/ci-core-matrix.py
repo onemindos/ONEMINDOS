@@ -4,9 +4,9 @@
 
 Why: the org shares 20 concurrent GitHub-hosted jobs (Free plan), and all seven shards on every PR
 push left runs queued for up to 85 minutes. Founder choice (2026-11-15): each PR push runs only the
-6 SQLite shards (fast feedback; 3 until 2026-11-28); the PostgreSQL + NATS shards run once per merge, in the merge
-queue, where the `merge-gate` check holds the merge until they pass. Pushes to main and manual runs
-still run all of them.
+6 SQLite shards (fast feedback; 3 until 2026-11-28); the 20 PostgreSQL + NATS shards (4, then 6, then 8 until
+2026-12-03) run once per merge, in the merge queue, where the `merge-gate` check holds the merge until they pass.
+Pushes to main and manual runs still run all 26.
 
   pull_request  -> 6 SQLite shards
   merge_group   -> 20 PostgreSQL shards, only if the queued change touches core/, sdk/ or this

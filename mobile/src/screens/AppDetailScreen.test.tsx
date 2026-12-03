@@ -3,7 +3,7 @@ import { NavigationContainer } from '@react-navigation/native';
 import { act, fireEvent, render, screen, within } from '@testing-library/react-native';
 import type { ReactNode } from 'react';
 import { Passkey } from 'react-native-passkey';
-import { Features, OP, type OneMindApi } from '../api/client';
+import { Features, OP, sdkOf, type OneMindApi } from '../api/client';
 import { makeActions, makeApps } from '../api/fixtures';
 import type { Action } from '../api/types';
 import { HubDataProvider } from '../data';
@@ -11,6 +11,7 @@ import { SessionProvider, useSession } from '../session';
 import { v0Api } from '../test/fakes';
 import { AppDetailScreen } from './AppDetailScreen';
 
+jest.mock('../api/client', () => ({ ...jest.requireActual('../api/client'), sdkOf: jest.fn() }));
 jest.mock('@react-navigation/native', () => ({
   ...jest.requireActual('@react-navigation/native'),
   useRoute: () => ({ params: { id: 'ollama' } }),
@@ -120,4 +121,20 @@ it('reserves high-risk updates for the Approvals screen', async () => {
   expect(screen.queryByTestId('app-approve')).toBeNull();
   expect(screen.getByText(/hold to approve/)).toBeTruthy();
   expect(screen.getByTestId('app-deny')).toBeEnabled();
+});
+
+it('shows the hub risk card on the app page from the real route, and none when the hub has no such route', async () => {
+  const call = jest.fn(async () => ({
+    app_id: 'ollama', level: 'red', approvable: false, approval: 'L2', standing_rule_allowed: false, red_enabled: false,
+    reasons: [{ code: 'critical_fixable', text: '2 CRITICAL vulnerabilities with a fix available.' }], fix: 'Wait for a rebuild.',
+    scan: null, unchecked: [],
+  }));
+  jest.mocked(sdkOf).mockReturnValue({ call } as unknown as ReturnType<typeof sdkOf>);
+  try {
+    await mount(action(), { features: async () => new Features([OP.me, OP.appPlan, OP.approveOptions, 'GET /v1/apps/{}/risk'], 'openapi') });
+    expect(await screen.findByTestId('app-risk')).toHaveTextContent(/2 CRITICAL vulnerabilities with a fix available/);
+    expect(call).toHaveBeenCalledWith({ method: 'GET', path: '/v1/apps/ollama/risk' });
+  } finally {
+    jest.mocked(sdkOf).mockReset();
+  }
 });

@@ -22,6 +22,8 @@ import { routeFor, ScreenRoutes } from './wm/ScreenRoutes';
 import './wm/wm.css';
 import { BrandMark, Icon, useOptionalCustomize, type NavItem, type PaletteCommand } from '@onemind/ui';
 import { Launchpad } from './Launchpad';
+import { EdgeSwipes } from './keys/EdgeSwipes';
+import { GESTURE_TARGETS, type GestureCommand } from './keys/gestures';
 import type { LauncherMachine } from './launcher';
 import { dockOrder, dockSplit } from './dock';
 import { orderDock } from './dockOrder';
@@ -86,7 +88,7 @@ export interface DesktopShellProps {
   /** The palette's commands, for the launcher's command lines and the run bar. */
   commands?: PaletteCommand[];
   /** Run a palette command: open its screen or file its reviewed request. */
-  onRunCommand?: (c: PaletteCommand) => void;
+  onRunCommand?: (c: PaletteCommand, heard?: string) => void;
   /** Open an in-app link (the run bar's "already waiting" request). */
   onOpen?: (href: string) => void;
   /** The run bar in the dock (Settings > Appearance; off by default). */
@@ -255,6 +257,22 @@ function DesktopShellContent(props: DesktopShellProps) {
     return trackBarHeight(bar, root, '--dsk-bar-real');
   }, []);
 
+  // Every touch gesture is an entry of shell/keys/gestures.ts: it opens a screen, never approves.
+  const gesture = (command: GestureCommand) => {
+    if (command === 'launchpad') setLaunchpad((o) => !o);
+    else navigate(GESTURE_TARGETS[command].path!);
+  };
+  // `onemind-desktop open launchpad` (lisgd, outside the browser) reaches an open dashboard as ?open=launchpad.
+  const openParam = new URLSearchParams(location.search).get('open');
+  useEffect(() => {
+    if (openParam !== 'launchpad') return;
+    setLaunchpad(true);
+    const next = new URLSearchParams(location.search);
+    next.delete('open');
+    navigate({ pathname: location.pathname, search: [...next].length ? `?${next}` : '' }, { replace: true });
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- runs once per ?open= value
+  }, [openParam]);
+
   // Every shortcut is an entry of shell/keys/keymap.ts; the palette (Ctrl/⌘ K) is bound in Shell.
   const [sheet, setSheet] = useState(false);
   const busy = () => launchpad || sheet || overlayOpen();
@@ -277,6 +295,7 @@ function DesktopShellContent(props: DesktopShellProps) {
       <a href="#om-main" className="om-skip">
         Skip to content
       </a>
+      <EdgeSwipes onCommand={gesture} />
       <div ref={barRef} className="dsk-stop-header">
       <header className={props.previewMenuBar ? 'dsk-bar dsk-preview-bar' : 'dsk-bar'}>
         {props.previewMenuBar ? (

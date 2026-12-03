@@ -118,6 +118,7 @@ CATALOG_KEYS = {
     "machine_needs",  # #724: requires / recommends / supports in one shape
     "aiPolicy",  # #165: may this app's data go to AI (null when the manifest declares none)
     "licence_class",  # #173: metadata.licenceClass, L1 and L2 are green
+    "attention",  # Market 3.0 task 8: why an installed app needs attention (empty here)
 }
 VALID_APPS = {"uptime-kuma", "whoami", "hermes-like", "vault-like"}
 
@@ -136,6 +137,7 @@ def test_apps_catalog_shape(client):
     assert ku["installed"] is False and ku["status"] == "not_installed"
     assert ku["browser"] is False
     assert ku["licence_class"] == "L1"
+    assert ku["attention"] == []  # not installed, so nothing to fix
 
 
 @pytest.mark.parametrize("path", ["/v1/apps/uptime-kuma/icon"])

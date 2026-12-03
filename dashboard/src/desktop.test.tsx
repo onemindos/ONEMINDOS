@@ -2,7 +2,7 @@
 // D-016: the Desktop frame is the default. "/" is the wallpaper desktop with a dock; every other
 // screen opens as a window over it (close button, Esc); the Console (sidebar) stays one click away
 // and is remembered per person.
-import { screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 import type { NavItem } from '@onemind/ui';
@@ -109,6 +109,32 @@ describe('desktop frame', () => {
     const { container } = renderApp({ token: 'owner-demo' });
     await screen.findByRole('navigation', { name: 'Main' }, T);
     expect(container.querySelector('.dsk-bar .dsk-demo')).toHaveTextContent('Demo data');
+  });
+
+  it('an edge swipe on the touch strips opens Launchpad and Approvals (I16)', async () => {
+    const { container } = renderApp({ token: 'owner-demo' });
+    await screen.findByRole('navigation', { name: 'Main' }, T);
+    const swipe = (edge: string, from: [number, number], to: [number, number]) => {
+      const el = container.querySelector(`[data-edge="${edge}"]`)!;
+      const event = (type: string, [x, y]: [number, number], at: number) => {
+        const e = new MouseEvent(type, { bubbles: true, clientX: x, clientY: y });
+        Object.defineProperties(e, { pointerType: { value: 'touch' }, pointerId: { value: 7 }, timeStamp: { value: at } });
+        fireEvent(el, e);
+      };
+      event('pointerdown', from, 0);
+      event('pointerup', to, 150);
+    };
+    swipe('bottom', [500, window.innerHeight - 4], [500, window.innerHeight - 200]);
+    expect(await screen.findByRole('dialog', { name: 'Launcher' }, T)).toBeInTheDocument();
+    swipe('bottom', [500, window.innerHeight - 4], [500, window.innerHeight - 200]);
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Launcher' })).toBeNull());
+    swipe('right', [window.innerWidth - 4, 300], [window.innerWidth - 200, 300]);
+    expect(await screen.findByRole('region', { name: /approvals/i }, T)).toBeInTheDocument();
+  });
+
+  it('opens the Launchpad when `onemind-desktop open launchpad` hands the page ?open=launchpad, then clears it', async () => {
+    renderApp({ token: 'owner-demo', route: '/?open=launchpad' });
+    expect(await screen.findByRole('dialog', { name: 'Launcher' }, T)).toBeInTheDocument();
   });
 
   it('the launcher lists your apps first, larger, and the system screens after in a smaller row', async () => {

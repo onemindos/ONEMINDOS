@@ -105,3 +105,9 @@ logrotate
 # every package here. Measured 56.3 MB closure on a bare trixie (research DEBIAN-PACKAGES.md row 2); the image
 # budget is 40 MB, so the real packages.txt closure is checked in CI and Zeus is asked if it is over.
 poppler-utils
+
+# I2: the box's own position. gpsd parses the NMEA from a USB GNSS receiver; the gateway reads its JSON on loopback
+# (GET /v1/system/position). Debian's gpsd.service and gpsd.socket are masked; a udev rule starts onemind-gpsd.service
+# only when a receiver appears. NOT gpsd-clients (+410 MB of GTK and SciPy) and NOT gpsd-tools (it pulls python3);
+# CI may use gpsfake from gpsd-clients in a CI container only. Read the real closure from packages.txt (budget 5 MB).
+gpsd

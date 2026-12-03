@@ -8,7 +8,12 @@
 // Wire rules: one JSON-RPC message per stdin line, forwarded in order; each answer written as one
 // line on stdout; HTTP 202 (a notification) writes nothing; 401/403/429 become a JSON-RPC error
 // for that id plus a hint on stderr. Logs go to stderr and carry only method, id, status and
-// duration: never the token, never a message body. Standard library only.
+// duration: never the token, never a message body.
+//
+// Transport: HTTP by default. With Config.NATS set (nats.go), the same bytes go as a NATS request
+// on onemind.request.agent.<agent>.mcp over a connection authenticated by the agent's NKEY seed
+// (META-HARNESS MH-8); there is no bearer token, the broker's account file decides what the key
+// may publish, and a reply is the gateway's JSON-RPC answer unchanged.
 package mcpbridge
 
 import (
@@ -22,6 +27,8 @@ import (
 	"net/http"
 	"strings"
 	"time"
+
+	"github.com/nats-io/nats.go"
 )
 
 // MaxMessage is the gateway's body limit; a longer line is refused locally.
@@ -35,6 +42,8 @@ type Config struct {
 	// Log receives one line per message (method, id, status, duration). Nil: no log.
 	Log     func(format string, args ...any)
 	Timeout time.Duration // per message, default 60 s
+	// NATS, when set, replaces HTTP: Hub and Token are then unused. Build with NewNATS.
+	NATS *NATSConfig
 }
 
 // Bridge forwards messages. Use Run for the stdio loop or Send for one message.
@@ -42,6 +51,8 @@ type Bridge struct {
 	cfg       Config
 	version   string // negotiated protocol revision, sent as MCP-Protocol-Version
 	sessionID string
+	nc        *nats.Conn
+	subject   string
 }
 
 // New returns a bridge for cfg.
@@ -54,6 +65,13 @@ func New(cfg Config) *Bridge {
 	}
 	cfg.Hub = strings.TrimRight(cfg.Hub, "/")
 	return &Bridge{cfg: cfg}
+}
+
+// Close releases the NATS connection, if any.
+func (b *Bridge) Close() {
+	if b.nc != nil {
+		b.nc.Close()
+	}
 }
 
 type envelope struct {
@@ -134,7 +152,7 @@ func (b *Bridge) Send(ctx context.Context, msg []byte) [][]byte {
 	}
 	isRequest := env.Method != "" && len(env.ID) > 0
 	start := time.Now()
-	status, ctype, body, sid, err := b.post(ctx, msg)
+	status, ctype, body, sid, err := b.post(ctx, msg, isRequest)
 	b.log("mcp %s id=%s status=%d %s", dash(env.Method), dash(string(env.ID)), status, time.Since(start).Round(time.Millisecond))
 	if err != nil {
 		b.log("mcp: cannot reach the hub (%v); run `onemind mcp doctor`", redactURL(err))
@@ -186,7 +204,10 @@ func (b *Bridge) Send(ctx context.Context, msg []byte) [][]byte {
 	return [][]byte{compact.Bytes()}
 }
 
-func (b *Bridge) post(ctx context.Context, msg []byte) (int, string, []byte, string, error) {
+func (b *Bridge) post(ctx context.Context, msg []byte, isRequest bool) (int, string, []byte, string, error) {
+	if b.nc != nil {
+		return b.natsPost(ctx, msg, isRequest)
+	}
 	pctx, cancel := context.WithTimeout(ctx, b.cfg.Timeout)
 	defer cancel()
 	req, err := http.NewRequestWithContext(pctx, http.MethodPost, b.cfg.Hub+"/mcp", bytes.NewReader(msg))

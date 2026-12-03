@@ -19,10 +19,20 @@ const BUILT_IN: Array<{ id: string; label: string; icon: ShellIconName }> = [
 
 export interface DockApp { id: string; name: string; category: string }
 
-export function SetupDock({ apps }: { apps: DockApp[] }) {
+export function SetupDock({ apps, phone = false }: { apps: DockApp[]; phone?: boolean }) {
   const reduced = useReducedMotion();
   const dock = useRef<HTMLDivElement>(null);
   const seen = useRef(new Set(apps.map((a) => a.id)));
+
+  // A paired phone settles into the dock once, when it really pairs while this dock is showing.
+  const phoneSeen = useRef(phone);
+  useEffect(() => {
+    const tile = phone && !phoneSeen.current && dock.current?.querySelector('[data-dock-phone]');
+    phoneSeen.current = phone;
+    if (!tile) return;
+    const run = animate(tile, [{ opacity: 0, transform: 'translateY(-12px)' }, { opacity: 1, transform: 'none' }], { duration: 240, easing: 'cubic-bezier(.2,0,0,1)', fill: 'backwards' }, reduced);
+    return () => run?.cancel();
+  }, [phone, reduced]);
 
   // Keyed on the ticked IDs, not the array, so an unrelated re-render never cancels a tile mid-drop.
   const key = apps.map((a) => a.id).join('\n');
@@ -41,8 +51,8 @@ export function SetupDock({ apps }: { apps: DockApp[] }) {
   }, [key, reduced]);
 
   const said = apps.length
-    ? `Your dock: ${BUILT_IN.map((b) => b.label).join(', ')}, then ${apps.map((a) => a.name).join(', ')}, each waiting for your approval.`
-    : `Your dock: ${BUILT_IN.map((b) => b.label).join(', ')}. Apps you tick join it, waiting for your approval.`;
+    ? `Your dock: ${BUILT_IN.map((b) => b.label).join(', ')}, then ${apps.map((a) => a.name).join(', ')}, each waiting for your approval.${phone ? ' Your paired phone is in it too.' : ''}`
+    : `Your dock: ${BUILT_IN.map((b) => b.label).join(', ')}. Apps you tick join it, waiting for your approval.${phone ? ' Your paired phone is in it too.' : ''}`;
 
   return (
     <div className="oms-setup-dock">
@@ -51,6 +61,7 @@ export function SetupDock({ apps }: { apps: DockApp[] }) {
         {BUILT_IN.map((b) => (
           <span key={b.id} className="oms-setup-dock-item" title={b.label}><ShellIcon name={b.icon} size={16} /></span>
         ))}
+        {phone && <span className="oms-setup-dock-item oms-setup-dock-phone" data-dock-phone="" title="Your phone, paired"><ShellIcon name="phone" size={16} /></span>}
         {apps.length > 0 && <span className="oms-setup-dock-sep" />}
         {apps.map((a) => (
           <span key={a.id} className="oms-setup-dock-app" data-dock-app={a.id} title={`${a.name}, waiting`}>

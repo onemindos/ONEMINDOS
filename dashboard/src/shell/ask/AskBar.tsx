@@ -8,11 +8,16 @@ import { openAppOrSay } from '../../lib/openApp';
 import { useGateway } from '../../lib/gateway';
 import { useSignedIn } from '../../session';
 import { useShell } from '../Shell';
+import { VoiceMic } from '../voice/VoiceMic';
+import { useTalkKey } from '../keys/useTalkKey';
+import { usePushToTalk } from '../voice/usePushToTalk';
 import { href } from '../routes';
 import { SpacesInfoContext } from '../spacesInfo';
 import { useOptionalSpacesController } from '../spaces/SpacesController';
-import { searchHub, type HubSearchResult } from './hubSearch';
+import { getJson } from '../../pages/records';
+import { searchHub, type HubAction, type HubSearchResult } from './hubSearch';
 import { findPanels, layoutCommand, normalize, openPanel, runLayoutCommand } from './layoutCommands';
+import { applyVoiceAction, previewVoiceAction, resolveVoicePanels, type VoiceAction } from './voicePanels';
 import './ask.css';
 
 function askIntent(value: string) {
@@ -35,7 +40,11 @@ function AskForm({ focus, onOpened }: { focus?: RefObject<HTMLInputElement | nul
   const [error, setError] = useState('');
   const [results, setResults] = useState<HubSearchResult[]>([]);
   const [searching, setSearching] = useState(false);
+  const [pending, setPending] = useState<{ action: VoiceAction; preview: string } | undefined>();
   const request = useRef<AbortController | undefined>(undefined);
+  // Push-to-talk fills the field with what was heard. Nothing is sent until the person presses Search.
+  const talk = usePushToTalk(api, () => [...nav.map(item => item.label), ...(apps.data ?? []).filter(app => app.installed).map(app => app.name ?? app.id)], heard => { setValue(heard.slice(0, 200)); setError(''); });
+  useTalkKey(talk);
   const { name, scope } = askIntent(value);
   const spaces = info?.spaces ?? [];
   const panels = scope === 'space' ? [] : findPanels(store?.doc, name).slice(0, 8);
@@ -63,6 +72,23 @@ function AskForm({ focus, onOpened }: { focus?: RefObject<HTMLInputElement | nul
     }
   }
 
+  // A read runs now; anything that changes something is never run from here: the person names the app
+  // ("start <app>") and the request goes to the approval queue like every other change.
+  async function runAction(label: string, action: HubAction) {
+    if (action.effect !== 'read') {
+      setError(`${label} needs your approval. Say which app, for example "restart <app>", and it is sent for approval.`);
+      return;
+    }
+    setError('');
+    try {
+      const body = await getJson<unknown>(gateway, action.route.slice('GET '.length) as Parameters<typeof getJson>[1]);
+      const count = Array.isArray(body) ? body.length : body && typeof body === 'object' ? Object.keys(body).length : 0;
+      setError(`${label}: the hub answered with ${count} ${Array.isArray(body) ? 'items' : 'fields'}.`);
+    } catch {
+      setError(`${label} could not run.`);
+    }
+  }
+
   function handToLegacy() {
     if (mock) {
       setError('Legacy is not connected yet. Enter an app or Space name.');
@@ -76,6 +102,13 @@ function AskForm({ focus, onOpened }: { focus?: RefObject<HTMLInputElement | nul
     event.preventDefault();
     if (!name || searching) return;
 
+    const voice = resolveVoicePanels(store?.doc, value);
+    if (voice) {
+      // Preview first; showing panels is a view change, so it needs a click but no approval.
+      if (voice.kind === 'ask') setError(voice.question);
+      else setPending({ action: voice.action, preview: previewVoiceAction(voice.action) });
+      return;
+    }
     const command = layoutCommand(value);
     if (command) {
       const result = runLayoutCommand(store?.doc, command);
@@ -153,11 +186,17 @@ function AskForm({ focus, onOpened }: { focus?: RefObject<HTMLInputElement | nul
       <LegacyMark size={24} />
       <label className="om-visually-hidden" htmlFor={fieldId}>Ask Legacy or open anything</label>
       <input id={fieldId} ref={focus} type="search" value={value} placeholder="Ask Legacy or open anything" maxLength={200}
-        onChange={event => { request.current?.abort(); setSearching(false); setResults([]); setValue(event.currentTarget.value); setError(''); }} />
+        onChange={event => { request.current?.abort(); setSearching(false); setResults([]); setValue(event.currentTarget.value); setError(''); setPending(undefined); }} />
+      <VoiceMic talk={talk} className="ask-bar-mic" />
       <Button type="submit" size="sm" disabled={searching}>{searching ? 'Searching…' : 'Search'}</Button>
     </div>
     <p className="om-hint"><strong>Legacy sees:</strong> {info?.name ?? 'Desktop'}, panels {info?.panels.length ? info.panels.join(', ') : 'none'}</p>
-    {error && <p role="status">{error}</p>}
+    {(error || talk.note) && <p role="status">{error || talk.note}</p>}
+    {pending && <p role="status" aria-label="Panel preview">{pending.preview}{' '}<Button type="button" size="sm" onClick={() => {
+      store?.update(current => applyVoiceAction(current, pending.action));
+      setPending(undefined);
+      open('/');
+    }}>Show</Button> <Button type="button" variant="ghost" size="sm" onClick={() => setPending(undefined)}>Cancel</Button></p>}
     {!!(matchingScreens.length + matchingSpaces.length + matchingApps.length + panels.length + results.length) && <ul className="ask-results" aria-label="Ask results">
       {matchingApps.map(app => <li key={`app:${app.id}`}><button type="button" onClick={() => openApp(app)}>{app.name ?? app.id}<span>Installed app</span></button></li>)}
       {matchingScreens.map(item => <li key={`screen:${item.id}`}><button type="button" onClick={() => open(item.href)}>{item.label}<span>App</span></button></li>)}
@@ -166,9 +205,12 @@ function AskForm({ focus, onOpened }: { focus?: RefObject<HTMLInputElement | nul
         store?.update(current => openPanel(current, panel.space.id, panel.index, panel.tab, panel.id));
         open('/');
       }}>{panel.label}<span>{panel.space.name} · Panel {panel.index + 1}</span></button></li>)}
-      {results.map(result => <li key={result.id}>{result.path
+      {results.map(result => <li key={result.id}>{result.action
+        ? <button type="button" onClick={() => void runAction(result.label, result.action!)}>{result.label}<span>{result.detail}</span></button>
+        : result.path
         ? <button type="button" onClick={() => open(result.path!)}>{result.label}<span>{result.detail}</span></button>
-        : <p>{result.label} · {result.detail}</p>}</li>)}
+        : <p>{result.label} · {result.detail}</p>}
+        <button type="button" onClick={() => open(`/graph?item=${encodeURIComponent(result.id)}`)}>Show links</button></li>)}
     </ul>}
     {!mock && name && (error || results.length > 0) && <Button type="button" variant="ghost" size="sm" onClick={handToLegacy}>Ask Legacy</Button>}
   </form>;

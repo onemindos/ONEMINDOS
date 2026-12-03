@@ -24,6 +24,7 @@ from ..catalog import APP_ID_RE
 from ..context import Gateway
 from ..errors import ApiError, error_responses
 from ..events import SEVERITIES
+from ..streamguard import END_REVOKED, StreamGuard, caller_check
 from ..ledger import iso, utc
 from ..monitoring import MonitoringService
 from ..monitoring import health as H
@@ -170,14 +171,20 @@ def register(app: FastAPI, gw: Gateway) -> None:
                                              "reason": "limit_reached", "retry_after_s": 60})
             streams[p.id] += 1
 
+        guard = StreamGuard(caller_check(request, principal, p))  # V-04: the caller is judged again while open
+
         def gen():
             r = Redactor()
+            guard.start()
             try:
-                with kube.follow(ns, pod, None, tail, FOLLOW_MAX_S) as lines:
+                with kube.follow(ns, pod, None, tail, FOLLOW_MAX_S, guard=guard) as lines:
                     for line in lines:
+                        if guard.revoked:
+                            break
                         yield f"data: {r.line(line)}\n\n"
-                yield "event: end\ndata: stream closed\n\n"
+                yield END_REVOKED if guard.revoked else "event: end\ndata: stream closed\n\n"
             finally:
+                guard.stop()
                 with streams_lock:
                     streams[p.id] -= 1
 

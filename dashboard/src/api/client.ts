@@ -21,6 +21,9 @@ export type AboutBox = components['schemas']['About'];
 
 /** `GET /v1/system/ups` (IMG-06): the UPS on the box, read only; present=false when it has none. */
 export type UpsStatus = components['schemas']['UpsStatus'];
+
+/** `GET /v1/system/position` (I2): where the box is, from a GNSS receiver plugged into it; read only. */
+export type BoxPosition = components['schemas']['BoxPosition'];
 import {
   ApiError,
   type Action,
@@ -80,6 +83,8 @@ export interface OneMindApi extends WiringApi {
   about?(): Promise<AboutBox>;
   /** IMG-06: absent on the mock gateway, which has no UPS. */
   ups?(): Promise<UpsStatus>;
+  /** I2: absent on the mock gateway, which has no GNSS receiver. */
+  position?(): Promise<BoxPosition>;
   /** MACH-01: absent on the mock gateway, which has no machines. */
   machines?(): Promise<MachineRecord[]>;
   machineCapabilities?(): Promise<MachineCapabilities>;
@@ -89,11 +94,15 @@ export interface OneMindApi extends WiringApi {
   tlsInfo?(): Promise<TlsInfo>;
   createJoinTicket?(role: 'worker' | 'leaf'): Promise<JoinTicket>;
   createPhoneJoinTicket?(): Promise<PhonePairing | undefined>;
+  /** True once the box has seen this phone pairing code used (GET /v1/fabric/join-tickets, owner only). */
+  phonePaired?(pairing: PhonePairing): Promise<boolean>;
   /** Where the open box CA certificate is served (GET /v1/tls/ca.crt); a plain link, no token needed. */
   caCertUrl?(format: 'der' | 'pem'): string;
   machineSnapshots?(name: string): Promise<MachineSnapshot[]>;
   appPlan?(id: string): Promise<PlanPreview>;
   previewAction?(type: ActionType, params: AppParams): Promise<PlanPreview>;
+  /** I15 push-to-talk: one short clip in, the words out. Text only: nothing is run or approved. */
+  voiceCommand?(clip: Blob, labels: string[]): Promise<string>;
   appSettings?(id: string): Promise<AppSettings>;
   appLogs?(id: string): Promise<string>;
   /** Which secret keys an app declares and whether each is set. Never a value. */
@@ -191,6 +200,9 @@ function stepUpIn(status: number, data: unknown): StepUpRequest | undefined {
 
 export type FetchLike = (input: string, init?: RequestInit) => Promise<Response>;
 
+/** Anything but a read (GET, HEAD, OPTIONS) may change what a shared read returns. */
+const isWrite = (method: string | undefined) => !['GET', 'HEAD', 'OPTIONS'].includes((method ?? 'GET').toUpperCase());
+
 /** Real client: talks to the gateway over HTTP with a bearer token. */
 export class HttpApi implements OneMindApi {
   private readonly sdk: OneMind;
@@ -239,8 +251,16 @@ export class HttpApi implements OneMindApi {
     this.token = opts.token;
     // Declares this build's protocol generation and watches the hub's range (lib/protocol.ts).
     // A read refused only for pace (429 with a short Retry-After) is sent again, at most twice (lib/rateLimit.ts);
-    // the same read asked for by several screens at once is one request (lib/coalesce.ts).
-    this.fetchFn = withProtocol(withReadCoalescing(withRateLimitRetry(opts.fetchFn ?? ((input, init) => fetch(input, init)))));
+    // the same read asked for by several screens at once is one request (lib/coalesce.ts; a write ends that sharing).
+    const transport = withProtocol(withReadCoalescing(withRateLimitRetry(opts.fetchFn ?? ((input, init) => fetch(input, init)))));
+    // Every request leaves through here (req, sdkCall and the SDK's own calls), so this is where a
+    // write drops the shared reads: before it is sent, and again once it settles, so a read that
+    // started while the write was in flight is not reused afterwards.
+    this.fetchFn = (input, init) => {
+      if (!isWrite(init?.method)) return transport(input, init);
+      this.dropShared();
+      return transport(input, init).finally(() => this.dropShared());
+    };
     this.sdk = new OneMind({ baseUrl: new URL(this.base || '/', globalThis.location?.origin ?? 'http://localhost').href, token: opts.token, fetch: (input, init) => this.fetchFn(String(input), init), retries: 1, stepUp: getPasskey, stepUpVerification: askVerification, boxCode: askBoxCode });
   }
 
@@ -249,7 +269,6 @@ export class HttpApi implements OneMindApi {
    * or SPA fallback, an empty body, the wrong JSON type) is an error, not data.
    */
   private async req<T>(method: string, path: string, body?: unknown, shape: 'object' | 'array' | 'text' = 'object', stepUpGrant?: string): Promise<T> {
-    if (method !== 'GET') this.dropShared();
     let res: Response;
     try {
       // The SDK's JSON-only call cannot decode text/plain logs; reuse its authenticated
@@ -374,10 +393,8 @@ export class HttpApi implements OneMindApi {
     });
   }
   private async sdkCall<T>(method: 'GET' | 'POST' | 'PUT' | 'PATCH', path: string, body?: unknown, shape: boolean | 'empty' = false, headers?: Record<string, string>, retry?: boolean): Promise<T> {
-    if (method !== 'GET') this.dropShared();
     try {
       const value = await this.sdk.call<T>({ method, path, body, ...(headers ? { headers } : {}), ...(retry !== undefined ? { retry } : {}) });
-      if (method !== 'GET') this.dropShared();
       const valid = shape === 'empty' ? value === undefined : !!value && typeof value === 'object' && Array.isArray(value) === shape;
       if (!valid) throw new ApiError(200, 'unknown', 'Unexpected response from the hub');
       return value;
@@ -411,7 +428,12 @@ export class HttpApi implements OneMindApi {
     if (qr.version !== 2 || qr.kind !== 'phone' || qr.code !== ticket.one_time?.join_code || !Number.isFinite(Date.parse(ticket.expires_at))) {
       throw new ApiError(201, 'unknown', 'Invalid gateway phone pairing ticket');
     }
-    return { payload: ticket.qr_payload_v2, code: qr.code, expiresAt: ticket.expires_at };
+    return { payload: ticket.qr_payload_v2, code: qr.code, expiresAt: ticket.expires_at, ticketId: ticket.ticket_id };
+  }
+  async phonePaired(pairing: PhonePairing): Promise<boolean> {
+    const tickets = await this.sdkCall<Array<{ ticket_id: string; role: string; expires_at: string; used_at: string | null; revoked: boolean }>>('GET', '/v1/fabric/join-tickets', undefined, true);
+    return tickets.some((t) => t.role === 'phone' && !t.revoked && !!t.used_at
+      && (pairing.ticketId ? t.ticket_id === pairing.ticketId : t.expires_at === pairing.expiresAt));
   }
   watchEvents(onEvent: (type: string) => void, signal: AbortSignal) {
     return this.sdk.events.subscribe({ signal }, (e) => onEvent(e.type)).catch((e: unknown) => {
@@ -424,6 +446,7 @@ export class HttpApi implements OneMindApi {
   osUpdates() { return this.sdkCall<Record<string, unknown>>('GET', '/v1/os/updates'); }
   about() { return this.req<AboutBox>('GET', '/v1/os/about'); }
   ups() { return this.sdkCall<UpsStatus>('GET', '/v1/system/ups'); }
+  position() { return this.sdkCall<BoxPosition>('GET', '/v1/system/position'); }
   plugins() { return this.sdkCall<PluginInfo[]>('GET', '/v1/plugins', undefined, true); }
   pluginSigningKeys() { return this.sdkCall<components["schemas"]["SigningKeys"]>('GET', '/v1/plugin-trust/keys'); }
   requestPluginSigningKey(body: PluginKeyInput) { return this.sdkCall<components["schemas"]["Action"]>('POST', '/v1/plugin-trust/keys/requests', body); }
@@ -433,6 +456,19 @@ export class HttpApi implements OneMindApi {
   machineSnapshots(name: string) { return this.req<MachineSnapshot[]>('GET', `/v1/machines/${encodeURIComponent(name)}/snapshots`, undefined, 'array'); }
   appPlan(id: string) { return this.sdkCall<PlanPreview>('GET', `/v1/apps/${encodeURIComponent(id)}/plan`); }
   previewAction(type: ActionType, params: AppParams) { return this.sdkCall<PlanPreview>('POST', '/v1/plans', { type, params }); }
+  async voiceCommand(clip: Blob, labels: string[]) {
+    const bytes = new Uint8Array(await new Promise<ArrayBuffer>((resolve, reject) => {
+      const read = new FileReader();
+      read.onload = () => resolve(read.result as ArrayBuffer);
+      read.onerror = () => reject(read.error);
+      read.readAsArrayBuffer(clip);
+    }));
+    let binary = '';
+    for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+    const body = { audio_base64: btoa(binary), labels } satisfies components['schemas']['VoiceCommandRequest'];
+    const out = await this.sdkCall<components['schemas']['VoiceCommandResponse']>('POST', '/v1/voice/command', body, false, { 'Idempotency-Key': uuidv4() }, false);
+    return out.text;
+  }
   async appSettings(id: string) {
     const raw = await this.sdkCall<operations['apps.settings']['responses'][200]['content']['application/json']>('GET', `/v1/apps/${encodeURIComponent(id)}/settings`);
     if (!raw || typeof raw !== 'object' || !('fields' in raw) || !Array.isArray(raw.fields) || !('values' in raw)) throw new ApiError(200, 'unknown', 'Invalid gateway settings');

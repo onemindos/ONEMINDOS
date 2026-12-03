@@ -40,7 +40,8 @@ onemind apps remove ntfy                  # asks you to type the app id
 onemind actions list --pending | info ID | watch | approve ID | deny ID
 onemind audit verify [--file audit.jsonl] # recompute every hash; exit 8 when broken
 onemind audit tail -n 50 [-f]
-onemind completion bash|zsh|fish|powershell
+onemind completion bash|zsh|fish|powershell   # also completes --context and app ids (apps info|install|remove)
+onemind commands [--json]                 # every command as data, for scripts, the shell and selftest
 ```
 `--json` works everywhere (gateway objects unchanged; errors as one JSON line on stderr), and the exit codes follow CLI.md §4.2 (3 unauthenticated, 4 permission denied, 5 not found, 6 conflict, 7 unreachable, 8 verify failed, 9 still pending, 10 refused, 11 failed). The config (`~/.config/onemind/config.yaml`) holds no secret; tokens are in `credentials.yaml` next to it, mode 0600 (OS keychain: follow-up).
 

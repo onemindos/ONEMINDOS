@@ -88,6 +88,8 @@ POLICY: dict[tuple[str, str], Row] = {
     ("GET", "/v1/nodes/{node_id}/wake"): Row(CHILD_CANNOT, lambda world: w.Req(f"/v1/nodes/{world.heartbeat()}/wake"),
                                              "#251 wake availability only; nodes:read, no actuation"),
     ("GET", "/v1/apps"): Row(ANY_PRINCIPAL, w.p_static("/v1/apps"), "§3; §12.6 apps:read (shared apps for a child)"),
+    ("GET", "/v1/app-state"): Row(ANY_PRINCIPAL, w.p_static("/v1/app-state"),
+                                  "Market 3.0: which app runs where, apps:read like the Market list; no handler role check"),
     ("GET", "/v1/actions"): Row(CHILD_CANNOT, w.p_static("/v1/actions"), "§3; §12.6 child has no actions:read"),
     ("GET", "/v1/actions/{action_id}"): Row(CHILD_CANNOT, w.p_action, "§3; §12.6 child has no actions:read"),
     # ---- the approval path (§3, §11.2: AI requests, a person approves) -------------------------------
@@ -611,6 +613,10 @@ POLICY |= {
         "nkey": new_user_key()[1]}), "#627: an agent never registers its own NATS key"),
     ("DELETE", "/v1/agents/{name}/nats-key"): Row(ONLY_OWNER, w.p_missing("/v1/agents/agent:probe/nats-key"),
                                                   "#627: only the owner removes an agent's NATS key"),
+    # MH-6: the lobby of unknown agent keys is the owner's; no key waits in the matrix world, so approval is 404
+    ("GET", "/v1/agents/lobby"): Row(ONLY_OWNER, w.p_static("/v1/agents/lobby"), "MH-6: only the owner reads the lobby"),
+    ("POST", "/v1/agents/lobby/approve"): Row(OWNER_ONLY_404, w.p_missing("/v1/agents/lobby/approve", json={
+        "pairing_code": "0000-0000", "name": "agent:probe"}), "MH-6: an agent never approves itself or another"),
     ("GET", "/v1/windows"): Row(READ_ANY, w.p_static("/v1/windows"), f"{_AUTOMATION}: any reader"),
     ("PUT", "/v1/windows/{window_id}"): Row(ONLY_OWNER, w.p_window_put, f"{_AUTOMATION}: only the owner edits windows"),
     # ---- offline content manager (NMD-02 #127). The security world has no Kiwix app in its catalogue, so the
@@ -639,7 +645,11 @@ POLICY |= {
     ("GET", "/v1/care/checkup"): Row(OWNER_ONLY, w.p_static("/v1/care/checkup"), "FD-08 owner-only box check-up"),
     ("GET", "/v1/status"): Row(HOUSEHOLD, w.p_static("/v1/status"),
                                "FD-01: needs-attention view; owner, adult, agent read; guest and child 403"),
+    ("GET", "/v1/selftest"): Row(HOUSEHOLD, w.p_static("/v1/selftest"),
+                                 "K4: walks the caller's own read tools; owner, adult, agent read; guest and child 403"),
     ("GET", "/v1/backups/status"): Row(HOUSEHOLD, w.p_static("/v1/backups/status"), f"{_BACKUPS}: owner, adult, agent read"),
+    ("GET", "/v1/backups/apps/{app_id}"): Row(HOUSEHOLD, w.p_static(f"/v1/backups/apps/{w.TARGET_APP}"),
+                                              f"{_BACKUPS}: one app's backup card (Market 3.0); owner, adult, agent read"),
     ("GET", "/v1/backups/destinations"): Row(grid(200, 200, 403, 403, 403), w.p_static("/v1/backups/destinations"),
                                              f"{_BACKUPS}: destination labels are for owner and adult"),
     ("POST", "/v1/backups/destinations"): Row(grid(422, 403, 403, 403, 403),
@@ -760,6 +770,8 @@ POLICY |= {
                                                "owner only (409: this fixture app declares no secrets); nobody else"),
     ("GET", "/v1/apps/{app_id}/owner-override"): Row(grid(200, 403, 403, 403, 403), w.p_static(f"/v1/apps/{w.TARGET_APP}/owner-override"),
                                                      "F-7 approval-card info: owner only"),
+    ("GET", "/v1/apps/{app_id}/risk"): Row(grid(200, 200, 200, 404, 200), w.p_static(f"/v1/apps/{w.TARGET_APP}/risk"),
+                                           "the app's risk level: any reader; a child sees only shared apps (404)"),
     ("GET", "/v1/apps/{app_id}/plan"): Row(grid(200, 200, 200, 404, 200), w.p_static(f"/v1/apps/{w.TARGET_APP}/plan"),
                                            "a preview of an install: any reader; a child sees only shared apps (404)"),
     ("POST", "/v1/plans"): Row(grid(200, 403, 403, 403, 200), w.p_missing("/v1/plans", json={"type": "app.install", "params": {"app_id": w.TARGET_APP}}),
@@ -1017,6 +1029,10 @@ POLICY |= {
                                           f"{_NET}: only the person who asked collects the key (once); an agent never does; no key is waiting here"),
     ("DELETE", "/v1/mesh/devices/key/{action_id}"): Row(grid(404, 404, 404, 403, 403), w.p_missing("/v1/mesh/devices/key/act-1"),
                                                         f"{_NET}: the person who asked, or an owner, expires an unused key; an agent never does"),
+    ("POST", "/v1/mesh/device-keys"): Row(cells(403, **GONE, **PENDING_DENY), w.p_missing("/v1/mesh/device-keys", json={
+        "label": "Probe", "platform": "android", "owner_approval": True, "biometric_step_up": True}),
+        f"{_NET}: G10, a mesh key for the owner's own device needs an owner session plus the step-up; static "
+        "tokens, other roles and agents are refused before anything is minted (refusals audited)"),
     ("GET", "/v1/tls"): Row(CHILD_CANNOT, w.p_static("/v1/tls"),
                             "contract §12.7: CA fingerprint and names to any signed-in caller; a child's role defaults do not cover it"),
     ("GET", "/v1/tls/ca.crt"): Row(cells(200), w.p_static("/v1/tls/ca.crt"),
@@ -1256,6 +1272,10 @@ POLICY |= {
     # reader gets 200 with present=false. Device health like /v1/os/about: a child has no nodes:read.
     ("GET", "/v1/system/ups"): Row(CHILD_CANNOT, w.p_static("/v1/system/ups"),
                                    "core/onemind_core/routers/ups.py: the UPS on this box, read from upsd on loopback; never a command"),
+    # The box's own position (I2: core/onemind_core/routers/position.py). Read only, from gpsd on loopback; no gpsd in
+    # this world, so a reader gets 200 with present=false. Same scope as the UPS: a child has no nodes:read.
+    ("GET", "/v1/system/position"): Row(CHILD_CANNOT, w.p_static("/v1/system/position"),
+                                        "core/onemind_core/routers/position.py: the box's GNSS position, read from gpsd on loopback; never sent to the receiver"),
 }
 
 # ---- Network screen (NET-UI-01, #239: core/onemind_core/routers/network.py) ---------------------------------
@@ -1418,6 +1438,12 @@ POLICY |= {
                                       "only the owner changes modes; Omni specifically also needs step-up"),
 }
 
+# ---- glance for small surfaces (watch, car) ---------------------------------------------------------------
+POLICY |= {
+    ("GET", "/v1/glance"): Row(grid(200, 200, 200, 200, 403), w.p_static("/v1/glance"),
+                               "people read their own role-filtered glance; machine and agent tokens cannot"),
+}
+
 # ---- rename the box (P-05: core/onemind_core/routers/instance_name.py) ---------------------------------------------
 POLICY |= {
     # The owner and agents pass authorization and get 409 (first-run setup not saved in this world, so nothing is
@@ -1447,6 +1473,18 @@ POLICY |= {
     ("POST", "/v1/bridges/{bridge_id}/resume"): Row(
         cells(403, **GONE, owner=404, plugin=DENIED, automation=DENIED, node=DENIED),
         w.p_static("/v1/bridges/not-a-bridge/resume"), f"{_BRIDGE}: only an owner lets a paused bridge in again"),
+}
+
+# ---- device integrations (lane J1: core/onemind_core/routers/integrations.py) -------------------------------------
+# Devices are public-class bridge assets: owners and adults read them, like GET /v1/bridges. An actuate command is
+# POST /v1/actions (integration.actuate), approved by a person at that moment; it has no route of its own.
+_INTEG = "core/onemind_core/routers/integrations.py"
+INTEG_READ = cells(403, **GONE, owner=200, adult=200, plugin=DENIED, automation=DENIED, node=DENIED)
+POLICY |= {
+    ("GET", "/v1/integrations"): Row(INTEG_READ, w.p_static("/v1/integrations"),
+                                     f"{_INTEG}: owners and adults see which integrations are joined"),
+    ("GET", "/v1/integrations/devices"): Row(INTEG_READ, w.p_static("/v1/integrations/devices"),
+                                             f"{_INTEG}: owners and adults read the devices integrations registered"),
 }
 
 # ---- radio-found cards (#732) ---------------------------------------------------------------------------------------
@@ -1609,4 +1647,43 @@ POLICY |= {
                                           "Vault: only the owner lists credential names and versions"),
     ("POST", "/v1/vault/credentials"): Row(grid(422, 403, 403, 403, 403), w.p_missing("/v1/vault/credentials", json={}, headers=_KEY),
                                            "Vault: only the owner requests a sealed credential change (422: empty probe body)"),
+}
+
+# ---- features train (train/features): routes whose PRs were built on a base without this table ----------------
+# Each row is read from the handler. Agent teams (MH-17, agent_teams.py) and run history (MH-13,
+# routers/agents.py) are the owner's alone: AgentTeams._owner / the agents router deny everyone else (audited).
+_TEAM = {"controller": "agent:probe", "scopes": ["nodes:read"]}
+POLICY |= {
+    ("GET", "/v1/agents/teams"): Row(ONLY_OWNER, w.p_static("/v1/agents/teams"),
+                                     "MH-17: only the owner reads agent teams; the fixture has none"),
+    ("PUT", "/v1/agents/teams/{team}"): Row(grid(422, 403, 403, 403, 403), w.p_missing("/v1/agents/teams/Not_A_Team", json=_TEAM),
+                                            "MH-17: only the owner creates or changes a team; the probe's team name is "
+                                            "invalid, so the owner gets 422 and nothing is created"),
+    ("DELETE", "/v1/agents/teams/{team}"): Row(OWNER_ONLY_404, w.p_missing("/v1/agents/teams/probe-missing"),
+                                               "MH-17: only the owner dissolves a team; no such team here"),
+    ("PUT", "/v1/agents/teams/{team}/members/{member}/budget"): Row(
+        OWNER_ONLY_404, w.p_missing("/v1/agents/teams/probe-missing/members/agent:probe/budget", json={"budget_per_day": 5}),
+        "MH-17: only the owner sets a member's budget; the agent is on no team here"),
+    ("DELETE", "/v1/agents/teams/{team}/members/{member}"): Row(
+        OWNER_ONLY_404, w.p_missing("/v1/agents/teams/probe-missing/members/agent:probe"),
+        "MH-17: only the owner takes a member off a team (a hire is an agent.team.hire action)"),
+    ("GET", "/v1/agents/{name}/runs"): Row(ONLY_OWNER, w.p_static("/v1/agents/hermes/runs"),
+                                           "MH-13: only the owner reads an agent's run history; the fixture has no bus (state off)"),
+    # I6: any signed-in caller; the walk shows only items the caller may open, and a start it may not see is 404
+    # (no difference between hidden and missing). The probe's tag is on nothing.
+    ("GET", "/v1/graph"): Row(grid(404, 404, 404, 404, 404), w.p_static("/v1/graph?item=%23nothing-here"),
+                              "I6 relation graph: any signed-in caller; a start the caller cannot see answers 404"),
+    ("GET", "/v1/map/packs/{pack_id}/tak"): Row(
+        cells(404, **GONE, child=403, plugin=DECIDE, automation=DECIDE, node=DECIDE),
+        w.p_static("/v1/map/packs/missing/tak"),
+        "Map tier 5: a TAK package of a pack uses nodes:read like the pack bytes; the fixture has no installed pack"),
+    ("GET", "/v1/starter-kit"): Row(ANY_PRINCIPAL, w.p_static("/v1/starter-kit"),
+                                    "L4: the starter kit is read with apps:read like the Market list; reading installs nothing"),
+    ("POST", "/v1/notifications/test"): Row(PEOPLE_WRITE, w.p_static("/v1/notifications/test"),
+                                            "NOTIFY-E2E: a person tests their own inbox, channels and phones "
+                                            "(notifications:write; only a person has them); rate-limited"),
+    ("POST", "/v1/voice/command"): Row(grid(422, 422, 422, 403, 403), w.p_missing(
+        "/v1/voice/command", json={"audio_base64": "AAAAAAAAAAAA"}, headers={"Idempotency-Key": "probe"}),
+        "I15 push-to-talk: a person with actions:request (owner, adult, guest; a child has none); an agent is refused (person_only). The probe's bytes are "
+        "no audio format, so a caller allowed past the gates gets 422 and nothing is sent to Whisper"),
 }

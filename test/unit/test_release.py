@@ -62,12 +62,17 @@ class CheckSigned(unittest.TestCase):
         self.assertEqual(run(self.d, self.pub).returncode, 2)
 
     def test_workflow_gates_on_the_public_key(self):
-        w = open(os.path.join(ROOT, ".github", "workflows", "release.yml")).read()
+        # The phone release (split out of release.yml on 2026-12-02) still signs the APK checksum under F-27.
+        w = open(os.path.join(ROOT, ".github", "workflows", "release-android.yml")).read()
         self.assertIn("os/release/release-pubkey.pem", w)
-        self.assertIn("check-signed.py", w)
         self.assertNotIn("pull_request", w)
         self.assertFalse(os.path.exists(os.path.join(ROOT, "os", "release", "release-pubkey.pem")))  # F-27 is the founder's
-
+        # OS images: release.yml publishes only after the signatures are checked (TUF targets under the committed
+        # root, the installer sums under the committed RAUC CA); test_release_promote.py pins the order.
+        p = open(os.path.join(ROOT, ".github", "workflows", "release.yml")).read()
+        self.assertNotIn("pull_request", p)
+        for check in ("promote.py check-signature", "installer-sums.sh verify"):
+            self.assertLess(p.index(check), p.index("gh release create"), check)
 
 COLLECT = os.path.join(ROOT, "scripts", "release", "collect.py")
 ONE_OF_EACH = ["onemind-x86_64-efi-0.1.0.img.xz", "onemind-vm-0.1.0.qcow2", "x86_64-efi-0.1.0.raucb",
@@ -158,15 +163,15 @@ class Collect(unittest.TestCase):
             self.assertIn(f"['{kind}',", page, kind)
         self.assertIn("r.signed === true", page.replace("(r) => r.signed === true", "r.signed === true"))  # unsigned is never listed
 
-    def test_workflow_order_collect_sign_verify_then_publish(self):
-        w = open(os.path.join(ROOT, ".github", "workflows", "release.yml"), encoding="utf-8").read()
-        order = [w.index(s) for s in ("collect.py", "openssl dgst -sha256 -sign", "check-signed.py", "gh release create")]
-        self.assertEqual(order, sorted(order))
-        self.assertEqual(w.count("gh release create"), 1)
-        self.assertIn("needs: gate", w)
-        self.assertIn("rel/*", w.split("gh release create")[1])     # only the verified directory is published
-        self.assertNotIn("-name '*.xz'", w)                         # no ad-hoc find that could miss a class
-
+    def test_no_workflow_rebuilds_an_os_release(self):
+        # Founder 2026-12-02: one pipeline (security-nightly.yml) builds; release.yml promotes the same bytes, and
+        # the phone release never publishes OS artefacts. test_release_promote.py holds the promote rules.
+        for wf in ("release.yml", "release-android.yml"):
+            w = open(os.path.join(ROOT, ".github", "workflows", wf), encoding="utf-8").read()
+            self.assertEqual(w.count("gh release create"), 1 if wf == "release-android.yml" else 2, wf)
+            for build in ("make image", "make release-image", "docker buildx", "build-release.sh", "collect.py"):
+                self.assertNotIn(build, w, f"{wf} must not build an OS image ({build})")
+            self.assertIn("needs: gate", w)
 
 if __name__ == "__main__":
     unittest.main()

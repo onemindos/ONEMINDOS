@@ -20,7 +20,7 @@ type Preview = { revision: number; requests: Rule[]; skipped: number; truncated:
 // The automation registry permits these lifecycle requests. The gateway validates every saved rule.
 const REQUESTS = {
   'app.install': 'Install app', 'app.restart': 'Restart app', 'app.update': 'Update app', 'app.remove': 'Remove app and keep its data',
-} as const satisfies Partial<Record<components['schemas']['PlainActionRequest']['type'], string>>;
+} as const satisfies Partial<Record<components['schemas']['PlainActionRequest']['type'] | components['schemas']['PlacedActionRequest']['type'], string>>;
 const FIELDS = ['resource.id', 'resource.kind', 'source_id', 'severity', 'data.'];
 const problem = (error: unknown) => error instanceof Error ? error.message : String(error);
 const blankAction = (): Action => ({ type: 'app.restart', appId: '' });

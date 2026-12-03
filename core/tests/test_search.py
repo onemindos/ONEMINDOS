@@ -39,7 +39,7 @@ def seed(c):
 def test_files_and_settings_providers_return_hits_with_deep_links(fc):
     seed(fc)
     out = search(fc, OWNER, "quarterly")
-    assert out["providers"] == ["files", "settings"]
+    assert out["providers"] == ["files", "settings", "actions"]
     [hit] = out["hits"]
     assert (hit["provider"], hit["app_id"], hit["type"], hit["title"]) == ("files", "files", "file", "quarterly-report.txt")
     assert hit["link"] == "onemind://app/files/open?root=home%3Aowner&path=%2FDocs%2Fquarterly-report.txt"
@@ -114,7 +114,7 @@ def test_a_disabled_apps_items_disappear_and_come_back(fc):
     registry.disabled = lambda: frozenset({"files"})
     try:
         out = search(fc, OWNER, "quarterly")
-        assert out == {"hits": [], "providers": ["settings"]}
+        assert out == {"hits": [], "providers": ["settings", "actions"]}
         assert search(fc, OWNER, "storage quotas")["hits"] == []  # its Settings page goes with it
     finally:
         registry.disabled = on
@@ -128,7 +128,7 @@ def test_only_a_descriptor_switches_a_provider_on(fc):
     files = registry.descriptors["files"]
     registry.descriptors["files"] = replace(files, spec={k: v for k, v in files.spec.items() if k != "search"})
     try:
-        assert search(fc, OWNER, "quarterly") == {"hits": [], "providers": ["settings"]}
+        assert search(fc, OWNER, "quarterly") == {"hits": [], "providers": ["settings", "actions"]}
     finally:
         registry.descriptors["files"] = files
     narrowed = {**files.spec, "search": {"provider": "files", "types": ["folder"]}}

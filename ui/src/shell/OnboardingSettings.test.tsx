@@ -3,9 +3,9 @@ import { act, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { expect, it, vi } from 'vitest';
 import { Onboarding } from './Onboarding';
-import { ONBOARDING_STEPS, emptyDraft } from './firstRun';
+import { emptyDraft } from './firstRun';
 
-const BACKUPS = ONBOARDING_STEPS.findIndex((s) => s.id === 'backups');
+const BACKUPS = 'backups' as const;
 
 it('awaits real settings persistence before summary, preserves failures for retry, and never claims protection', async () => {
   const user = userEvent.setup();
@@ -16,12 +16,12 @@ it('awaits real settings persistence before summary, preserves failures for retr
   expect(screen.queryByRole('button', { name: /Download emergency kit/ })).toBeNull();
   await user.click(screen.getByRole('button', { name: /Finish setup/ }));
   expect(await screen.findByRole('alert')).toHaveTextContent('Hub unavailable');
-  expect(screen.queryByText('You are all set')).toBeNull();
+  expect(screen.queryByRole('heading', { level: 2, name: 'Your place is ready' })).toBeNull();
   await user.click(screen.getByRole('button', { name: /Finish setup/ }));
   expect(screen.getByRole('button', { name: /Saving/ })).toBeDisabled();
   expect(finish).not.toHaveBeenCalled();
   await act(async () => resolve());
-  expect(screen.getByRole('heading', { level: 2, name: 'You are all set' })).toBeInTheDocument();
+  expect(screen.getByRole('heading', { level: 2, name: 'Your place is ready' })).toBeInTheDocument();
   expect(screen.getByText(/does not enable backups/)).toBeInTheDocument();
   expect(screen.queryByText(/emergency kit saved/)).toBeNull();
   await user.click(screen.getByRole('button', { name: /Go to Home/ }));
@@ -62,23 +62,25 @@ it('a wizard opened with an issued, unconfirmed kit can still skip it and finish
   expect(issue).toHaveBeenCalledTimes(1);
   await user.click(screen.getByRole('button', { name: 'Skip for now' }));
   await user.click(screen.getByRole('button', { name: /Finish setup/ }));
-  expect(await screen.findByRole('heading', { level: 2, name: 'You are all set' })).toBeInTheDocument();
+  expect(await screen.findByRole('heading', { level: 2, name: 'Your place is ready' })).toBeInTheDocument();
   expect(screen.getByText(/skipped for now/)).toBeInTheDocument();
   await user.click(screen.getByRole('button', { name: /Go to Home/ }));
   expect(finish).toHaveBeenCalledTimes(1);
 });
 it('continues from box name without creating another owner or requiring a passkey', async () => {
   render(<Onboarding apps={[]} ownerConfigured initial={{ boxName: 'home-hub', timeZone: 'UTC', ownerName: 'Dana' }} onSaveSettings={async () => {}} onFinish={() => {}} />);
-  expect(screen.getByRole('heading', { name: 'Name your place and box' })).toBeVisible();
+  // Build the map: a welcome first, then the place; the owner step stays skipped.
+  expect(screen.getByRole('heading', { name: 'Welcome to OneMind' })).toBeVisible();
   const user = userEvent.setup();
-  await user.click(screen.getByRole('button', { name: 'Continue' }));
-  // The setup map adds Your place (address) and You decide before the look step; the owner step stays skipped.
+  await user.click(screen.getByRole('button', { name: 'Start' }));
+  expect(await screen.findByRole('heading', { name: 'Name your place' })).toBeVisible();
+  await user.click(screen.getByRole('button', { name: 'Draw my map' }));
   expect(await screen.findByRole('heading', { name: 'Where is your place?' })).toBeVisible();
-  expect(screen.queryByRole('button', { name: 'Create the owner' })).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Become the owner' })).toBeNull();
   await user.click(screen.getByRole('button', { name: 'Skip' }));
-  expect(await screen.findByRole('heading', { name: 'AI can ask. Only you approve.' })).toBeVisible();
-  await user.click(screen.getByRole('button', { name: 'Continue' }));
+  // Without a way to save a Space, the Spaces step is not shown; the look comes next.
   expect(await screen.findByRole('heading', { name: 'Make it yours' })).toBeVisible();
-  expect(screen.queryByRole('button', { name: 'Create the owner' })).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Become the owner' })).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Make your first Space' })).toBeNull();
   expect(screen.queryByRole('button', { name: 'Create passkey' })).toBeNull();
 });

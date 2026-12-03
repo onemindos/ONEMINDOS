@@ -40,7 +40,7 @@ class Transcriber:
         self.origin = settings.whisper_origin
         self.slot = Lock()
 
-    def transcript(self, name, audio):
+    def transcript(self, name, audio, prompt=None):
         if self.origin is None:
             raise ApiError(503, "unavailable", "Local transcription is not set up", reason="engine_unavailable")
         if not self.slot.acquire(blocking=False):
@@ -48,7 +48,8 @@ class Transcriber:
         try:
             with httpx.Client(trust_env=False, timeout=httpx.Timeout(90, connect=3), transport=self.transport) as client:
                 with client.stream("POST", self.origin + "/inference",
-                                   data={"response_format": "json", "temperature": "0", "temperature_inc": "0"},
+                                   data={"response_format": "json", "temperature": "0", "temperature_inc": "0",
+                                         **({"prompt": prompt} if prompt else {})},
                                    files={"file": (name, audio, "application/octet-stream")}) as response:
                     response.raise_for_status()
                     chunks = bytearray()

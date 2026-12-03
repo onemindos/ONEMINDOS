@@ -27,9 +27,12 @@ BYTES = "bytes"
 DOOR = "door"
 WRITE = "write"
 FLEET = "fleet"
+APPSTATE = "app-state"
 CONSOLE = "console"
 LIBRARY = "library"
 MAP_DATA = "map-data"
+GRAPH = "graph"
+SETUP = "setup"
 
 REASONS: dict[str, str] = {
     OVERSIGHT: "Approving, denying, approval policies, the motion lockout, confirming what a found radio is and "
@@ -45,6 +48,7 @@ REASONS: dict[str, str] = {
           "share link); a tool over it adds nothing.",
     WRITE: "Changes the box directly. An agent never writes: it files a request (request_action or a "
            "request_<type> tool) that a person approves.",
+    APPSTATE: "Where each app runs and how it differs from what the owner approved (Market 3.0 task 12). An agent reads apps through list_apps and get_app, which apply each app's aiPolicy; this view does not, so it is the owner's console.",
     FLEET: "Fleet OS versions and staged rollouts (#156): a rollout starts only as an owner-approved action "
            "(os.rollout.start), which an agent follows through get_action; this is the owner's update console.",
     CONSOLE: "The owner's system console: host service logs (which can hold secrets until a redacted read tool "
@@ -55,6 +59,11 @@ REASONS: dict[str, str] = {
     LIBRARY: "The owner's offline library (#127): the Kiwix catalogue, sizes and update check are the owner's alone "
              "(403 to everyone else, 409 until Kiwix is installed). A change is filed as an app.configure request "
              "the owner approves; an agent has no tool for it.",
+    SETUP: "The first-run starter kit (L4) is a fixed offer of Market app ids and Space layouts for the person setting "
+           "the box up; installing still goes through an app.install request an owner approves, and an agent reads the "
+           "same apps through list_apps, so a tool over it adds nothing.",
+    GRAPH: "The relation graph (I6) is drawn over built-in records the signed-in person may open. The AI app policy "
+           "keeps built-in records out of an agent's view, so a tool over it would only ever return 404.",
 }
 
 # Per-app tools are expanded from each active record manifest at runtime.
@@ -105,9 +114,12 @@ def problems(keys: Iterable[str], tool_routes: dict[str, str]) -> list[str]:
 
 
 HUMAN_ONLY: dict[str, str] = {
+    "GET /v1/app-state": APPSTATE,
+    "GET /v1/graph": GRAPH,
     "GET /v1/map/packs/{pack_id}/archive": BYTES,
     "GET /v1/map/regions": MAP_DATA,
     "GET /v1/map/imports": MAP_DATA,
+    "GET /v1/map/packs/{pack_id}/tak": BYTES,
     "POST /v1/fabric/phone-pairings/claim": CREDENTIAL,
     "POST /v1/fabric/phone-pairings/display": OVERSIGHT,
     # #889 keeps Find locations, consent and sound requests inside the signed-in owner’s devices.
@@ -127,6 +139,8 @@ HUMAN_ONLY: dict[str, str] = {
     "GET /v1/recorder": PERSON,
     "POST /v1/recorder": WRITE,
     "GET /v1/recorder/requests/{action_id}": OVERSIGHT,
+    "GET /v1/glance": PERSON,  # The signed-in person's own small-surface summary; agents are refused.
+    "POST /v1/voice/command": PERSON,  # A person's own microphone; an agent has no voice to transcribe.
     "GET /v1/legacy/briefing": PERSON,
     "POST /v1/legacy/turns": PERSON,
     "GET /v1/builtin-apps/{app_id}/records/{record_id}/history": PERSON,
@@ -175,16 +189,24 @@ HUMAN_ONLY: dict[str, str] = {
     "DELETE /v1/stop/{stop_id}": OVERSIGHT,
     "GET /v1/agents/kill-switch": OVERSIGHT,
     "GET /v1/agents/discovered": OVERSIGHT,
+    "GET /v1/agents/{name}/runs": OVERSIGHT,
     "PUT /v1/agents/kill-switch": OVERSIGHT,
     "PUT /v1/agents/{name}/budget": OVERSIGHT,
     "GET /v1/agents/{name}/inputs": OVERSIGHT,
     "PUT /v1/agents/{name}/inputs": OVERSIGHT,
     "POST /v1/agents/{name}/cancel": OVERSIGHT,
     "POST /v1/agents/{name}/resume": OVERSIGHT,
+    "GET /v1/agents/teams": OVERSIGHT,  # MH-17: teams, ceilings and member budgets are the owner's
+    "PUT /v1/agents/teams/{team}": OVERSIGHT,
+    "DELETE /v1/agents/teams/{team}": OVERSIGHT,
+    "PUT /v1/agents/teams/{team}/members/{member}/budget": OVERSIGHT,
+    "DELETE /v1/agents/teams/{team}/members/{member}": OVERSIGHT,
     # an agent never gets a tool that issues, reads or revokes its own NATS key
     "GET /v1/agents/{name}/nats-key": CREDENTIAL,
     "PUT /v1/agents/{name}/nats-key": CREDENTIAL,
     "DELETE /v1/agents/{name}/nats-key": CREDENTIAL,
+    "GET /v1/agents/lobby": CREDENTIAL,  # MH-6: unknown keys waiting to be registered
+    "POST /v1/agents/lobby/approve": CREDENTIAL,
     "GET /v1/approval-policies": OVERSIGHT,
     "POST /v1/approval-policies": OVERSIGHT,
     "POST /v1/approval-policies/{policy_id}/confirm": OVERSIGHT,
@@ -356,6 +378,9 @@ HUMAN_ONLY: dict[str, str] = {
     "POST /v1/notifications/read-all": PERSON,
     "GET /v1/notifications/{notification_id}": PERSON,
     "POST /v1/notifications/{notification_id}/read": PERSON,
+    # NOTIFY-E2E: a labelled test to the caller's own inbox, channels and phones; only a person has them (_person()).
+    "POST /v1/notifications/test": PERSON,
+    "GET /v1/starter-kit": SETUP,
     "GET /v1/windows": PERSON,
     "PUT /v1/windows/{window_id}": PERSON,
     # tips (#669): how-to text for a person at a screen, filtered by role, with that person's seen state;
@@ -448,6 +473,7 @@ HUMAN_ONLY: dict[str, str] = {
     "PUT /v1/connectors/github/offline-backup": OVERSIGHT,
     "GET /v1/custom-apps": OVERSIGHT,  # repository URLs and deploy history are the owner's; an agent requests app.install
     "GET /v1/custom-apps/{app_id}": OVERSIGHT,
+    "GET /v1/apps/{app_id}/risk": OVERSIGHT,  # the approver's risk card (Market 3.0 task 4); an agent only asks, never approves
     "POST /v1/custom-apps/plan": OVERSIGHT,  # fetches a repository: an owner act, an agent only requests the install
     "POST /v1/custom-apps/{app_id}/rollback": OVERSIGHT,
     "POST /v1/studio/plan": OVERSIGHT,  # preparing and scanning an install candidate is an owner action
@@ -527,6 +553,8 @@ HUMAN_ONLY: dict[str, str] = {
     "GET /v1/bridges": CONSOLE,
     "GET /v1/bridges/{bridge_id}": CONSOLE,
     "GET /v1/bridges/{bridge_id}/latest": CONSOLE,
+    "GET /v1/integrations": CONSOLE,
+    "GET /v1/integrations/devices": CONSOLE,
     "GET /v1/engine": CONSOLE,
     "GET /v1/system/services/{unit}/logs": CONSOLE,
     "GET /v1/system/keyboard": CONSOLE,
@@ -536,6 +564,7 @@ HUMAN_ONLY: dict[str, str] = {
     "POST /v1/desktop-apps/{app_id}/launch": WRITE,
     "GET /v1/system/journal": CONSOLE,
     "GET /v1/system/ups": CONSOLE,
+    "GET /v1/system/position": CONSOLE,  # I2: the box's own GNSS position, read only
     "GET /v1/storage/housekeeping": CONSOLE,
     "GET /v1/system/time": CONSOLE,  # P-04: the hub's zone and clock sync state, owner only
     "GET /v1/system/hardware-keys": CONSOLE,  # I27: the TPM's PCR 7, security keys and NVMe sanitize support; owner only, read only
@@ -553,6 +582,7 @@ HUMAN_ONLY: dict[str, str] = {
     "DELETE /v1/mesh/devices/{device_id}": CREDENTIAL,
     "POST /v1/mesh/devices/key": CREDENTIAL,
     "DELETE /v1/mesh/devices/key/{action_id}": CREDENTIAL,
+    "POST /v1/mesh/device-keys": CREDENTIAL,  # G10: a one-time mesh key for the owner's own device
     # P-09 part 2: an owner allow rule (LAN or mesh only) reverts unless confirmed; owner writes, never an agent tool
     "POST /v1/network/firewall/allow": WRITE,
     "POST /v1/network/firewall/allow/{rule_id}/confirm": WRITE,
@@ -652,7 +682,6 @@ AWAITING_TOOL: frozenset[str] = frozenset({
     "GET /v1/shares/smb",
     "GET /v1/sources",
     "GET /v1/sources/{source_id}",
-    "GET /v1/status",
     "GET /v1/storage/devices",
     "GET /v1/storage/operations/{action_id}",
     "GET /v1/subjects",
@@ -673,7 +702,7 @@ READ_AREAS: dict[str, tuple[str, ...]] = {
     "backups": ("GET /v1/backups/status", "GET /v1/backups/runs", "GET /v1/backups/runs/{run_id}",
                 "GET /v1/backups/snapshots", "GET /v1/backups/snapshots/{snapshot_id}",
                 "GET /v1/backups/snapshots/{snapshot_id}/tree", "GET /v1/backups/verifications",
-                "GET /v1/backups/destinations", "GET /v1/backups/content"),
+                "GET /v1/backups/destinations", "GET /v1/backups/content", "GET /v1/backups/apps/{app_id}"),
     "os_updates": ("GET /v1/os/updates", "GET /v1/os/updates/history", "GET /v1/os/about"),
     "files_metadata": ("GET /v1/files/stat", "GET /v1/files/list", "GET /v1/files/roots"),
     "machines": ("GET /v1/machines", "GET /v1/machines/{name}", "GET /v1/machines/{name}/snapshots",

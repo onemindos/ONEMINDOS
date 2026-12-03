@@ -28,7 +28,7 @@ import urllib.parse
 import urllib.request
 
 INFORMATIONAL = frozenset({
-    "api-fuzz", "go-fuzz", "perf-smoke", "security-nightly", "net-2vm", "apps-gate-all", "restore-drill",
+    "api-fuzz", "go-fuzz", "perf-smoke", "security-nightly", "net-2vm", "net-mesh", "apps-gate-all", "restore-drill",
     # Founder decision 2026-12-02 (9:40 PM ET): the Market app gates no longer hold OS merges. An app
     # whose upstream image has an unfixed CVE is a catalogue problem, not an OS one: the gate still
     # runs and reports, the box refuses blocked apps at install (Market 3.0 checks on the box), and

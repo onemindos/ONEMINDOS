@@ -17,7 +17,7 @@
 # A pull request that changes this workflow or sdk/tools/ci/ runs it as a self-test on one canary app
 # (ntfy) on both architectures; that run never touches the issue.
 # How it differs from its neighbours: ci-apps.yml gates only the apps a PR changes (amd64);
-# apps-rescan.yml rescans daily on amd64 and writes the refreshed scan.json and tiers into a PR.
+# catalogue-publish.yml scans nightly on amd64 and publishes the results in the signed catalogue release.
 # This workflow writes nothing to the repository.
 name: apps-gate-all
 

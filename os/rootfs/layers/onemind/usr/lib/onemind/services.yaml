@@ -179,6 +179,10 @@ services:
      depends_on: [onemind-ups.service], description: "Watches the UPS battery. When the power is out and the battery runs low, it shuts the box down cleanly before the battery is empty."}
   - {unit: onemind-ups-shutdown.service, name: UPS clean shutdown, docs: docs/HARDWARE.md, restartable: false, risk: high,
      depends_on: [onemind-ups-monitor.service], description: "Runs only when the UPS battery is low: stops the apps, then Kubernetes, then closes the data disk, then switches the box off."}
+  - {unit: onemind-gpsd.service, name: Box position (GNSS), docs: docs/HARDWARE.md, restartable: true, risk: low, depends_on: [],
+     description: "Reads a USB GNSS (GPS) receiver plugged into the box, so the box knows where it is. Started only when a receiver appears; listens on loopback only and never sends anything to the receiver."}
+  - {unit: onemind-gpsd-add@.service, name: GNSS receiver attach, docs: docs/HARDWARE.md, restartable: false, risk: low, depends_on: [onemind-gpsd.service],
+     description: "Hands a newly plugged-in GNSS receiver to the position service, and takes it away again when the receiver is unplugged."}
 
   - {unit: chrony.service, name: Network time, docs: docs/learning/founder/12-clock-secure-boot-tools-and-the-cli.md, restartable: false, risk: medium, depends_on: [onemind-firewall.service], description: "Keeps the Debian box clock in sync and serves NTP to the LAN."}
   - {unit: unbound.service, name: Local DNS resolver, docs: docs/leap/core/IMAGES.md, restartable: false, risk: medium, depends_on: [onemind-data-layout.service], description: "Resolves DNS on the box over loopback and verifies signed answers."}

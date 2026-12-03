@@ -1,0 +1,71 @@
+{
+  "version": 1,
+  "apps": [
+    {
+      "id": "vaultwarden",
+      "why": "Passwords and passkeys in the Bitwarden apps you already know."
+    },
+    {
+      "id": "memos",
+      "why": "Quick notes that stay on your box."
+    },
+    {
+      "id": "actual-budget",
+      "why": "A budget that never leaves home."
+    },
+    {
+      "id": "uptime-kuma",
+      "why": "Watch that your own services are up."
+    }
+  ],
+  "spaces": [
+    {
+      "id": "starter-daily",
+      "name": "Daily",
+      "kind": "panels",
+      "layout": "two",
+      "split": 0.6,
+      "wallpaper": "tide",
+      "place_id": null,
+      "slots": [
+        {
+          "tabs": [
+            "installed",
+            "files"
+          ],
+          "active_tab": 0
+        },
+        {
+          "tabs": [
+            "approvals"
+          ],
+          "active_tab": 0
+        }
+      ]
+    },
+    {
+      "id": "starter-market",
+      "name": "Find apps",
+      "kind": "panels",
+      "layout": "main-side",
+      "split": 0.62,
+      "wallpaper": "dusk",
+      "place_id": null,
+      "slots": [
+        {
+          "tabs": [
+            "market"
+          ],
+          "active_tab": 0
+        },
+        {
+          "tabs": [
+            "approvals",
+            "activity"
+          ],
+          "active_tab": 0
+        }
+      ]
+    }
+  ]
+}

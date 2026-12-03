@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """onemind-nats-reload (#620): a reload cannot change the NATS system account, so a changed system_account
 line must restart NATS, or every later accounts change is ignored until the next reboot. Real nats-server."""
-import os, shutil, signal, socket, stat, subprocess, tempfile, time, unittest
+import base64, os, shutil, signal, socket, stat, subprocess, tempfile, time, unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 SCRIPT = os.path.join(ROOT, "os", "rootfs", "layers", "onemind", "usr", "lib", "onemind", "onemind-nats-reload")
@@ -11,6 +11,24 @@ PLAIN = 'accounts { ONEMIND { users: [{user: u1, password: p1}] } }\n'
 WITH_SYS = ('accounts {\n ONEMIND { users: [{user: u1, password: p1}] }\n SYS { users: [{user: s, password: sp}] }\n}\n'
             'system_account: SYS\n')
 WITH_SYS_AND_U2 = WITH_SYS.replace("{user: u1, password: p1}", "{user: u1, password: p1}, {user: u2, password: p2}")
+
+
+def account_key():
+    """A well-formed public account nkey (prefix A, CRC-16): nothing signs with it in these tests."""
+    raw, crc = bytes([0]) + os.urandom(32), 0
+    for b in raw:
+        crc ^= b << 8
+        for _ in range(8):
+            crc = ((crc << 1) ^ 0x1021) & 0xFFFF if crc & 0x8000 else (crc << 1) & 0xFFFF
+    return base64.b32encode(raw + crc.to_bytes(2, "little")).decode().rstrip("=")
+
+
+def with_callout(issuer, bypass):
+    """MH-5: the gateway writes the auth callout on one `authorization` line; `bypass` is its auth_users."""
+    users = ", ".join(bypass)
+    return ('accounts {\n ONEMIND { users: [{user: u1, password: p1}, {user: u2, password: p2}] }\n'
+            ' AUTH { users: [{user: auth, password: ap}] }\n}\n'
+            f'authorization {{auth_callout {{issuer: "{issuer}", account: "AUTH", auth_users: [{users}]}}}}\n')
 
 
 def can_sign_in(port, user, pw):
@@ -122,6 +140,36 @@ class NatsReload(unittest.TestCase):
         self.copy_in()
         self.put(self.src, PLAIN + "# a node joined\n")
         self.assertEqual(self.verb(), ["try-reload-or-restart"])
+
+    def test_the_premise_a_hup_cannot_change_the_auth_callout(self):
+        issuer = account_key()
+        self.put(self.src, with_callout(issuer, ["auth", "u1"]))
+        self.copy_in()
+        self.start()
+        self.assertTrue(can_sign_in(self.port, "u1", "p1"))
+        self.assertFalse(can_sign_in(self.port, "u2", "p2"))   # not bypassed, and no callout service answers
+        self.put(self.src, with_callout(issuer, ["auth", "u1", "u2"]))   # e.g. a node joined
+        self.copy_in()
+        self.hup()
+        self.assertFalse(can_sign_in(self.port, "u2", "p2"), "this nats-server applied the reload: the restart is not needed")
+
+    def test_a_changed_auth_callout_line_restarts_and_the_same_line_reloads(self):
+        issuer = account_key()
+        self.put(self.src, PLAIN)
+        self.copy_in()
+        self.put(self.src, with_callout(issuer, ["auth", "u1"]))   # the flag turned on
+        self.assertEqual(self.verb(), ["try-restart"])
+        self.copy_in()
+        self.put(self.src, with_callout(issuer, ["auth", "u1", "u2"]))
+        self.assertEqual(self.verb(), ["try-restart"])
+        self.copy_in()
+        self.stop()
+        self.start()                       # what the restart does
+        self.assertTrue(can_sign_in(self.port, "u2", "p2"))
+        self.put(self.src, with_callout(issuer, ["auth", "u1", "u2"]) + "# an agent changed\n")
+        self.assertEqual(self.verb(), ["try-reload-or-restart"])
+        self.put(self.src, PLAIN)          # the flag turned off
+        self.assertEqual(self.verb(), ["try-restart"])
 
     def test_the_unit_runs_the_script_and_the_script_is_executable(self):
         self.assertIn("ExecStart=/usr/lib/onemind/onemind-nats-reload", open(UNIT).read())

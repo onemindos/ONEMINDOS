@@ -105,7 +105,7 @@ class DoRunnerPolicy(unittest.TestCase):
 
     def test_signing_release_and_image_workflows_stay_off_it(self):
         for wf, _, name, _ in do_jobs():
-            self.assertNotIn(wf, {"release.yml", "security-nightly.yml", "apps-rescan.yml", "changes-collect.yml",
+            self.assertNotIn(wf, {"release.yml", "security-nightly.yml", "catalogue-publish.yml", "changes-collect.yml",
                                   "image.yml", "battery.yml", "dev-build.yml"})
 
     def test_jobs_with_secrets_stay_off_it(self):

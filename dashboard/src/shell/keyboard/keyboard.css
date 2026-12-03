@@ -1,0 +1,10 @@
+/* On-screen keyboard (I16): kiosk touchscreen only, drawn by the page itself. */
+.osk { position: fixed; left: 0; right: 0; bottom: 0; z-index: 2000; display: grid; gap: 6px; padding: 8px; background: var(--om-color-surface-raised, #1b1f24); border-top: 1px solid var(--om-color-border, #333); touch-action: manipulation; user-select: none; }
+.osk-row { display: flex; gap: 6px; justify-content: center; }
+.osk-key { all: unset; box-sizing: border-box; flex: 1 1 0; max-width: 84px; min-height: 52px; display: flex; align-items: center; justify-content: center; border-radius: 8px; background: var(--om-color-surface, #262b32); color: var(--om-color-text, #fff); font-size: 1.2rem; cursor: pointer; }
+.osk-key:active, .osk-key[aria-pressed='true'] { background: var(--om-color-accent, #3b82f6); color: #fff; }
+.osk-key:focus-visible { outline: 2px solid var(--om-color-focus, #3b82f6); }
+.osk-wide { flex: 1.6 1 0; max-width: 128px; font-size: 1rem; }
+.osk-space { flex: 5 1 0; max-width: none; font-size: 1rem; }
+html { scroll-padding-bottom: var(--dsk-osk-height, 0px); }
+body { padding-bottom: var(--dsk-osk-height, 0px); }

@@ -27,6 +27,7 @@ register_route_scope("GET,HEAD", r"/v1/map/packs", ("nodes:read",))
 register_route_scope("GET", r"/v1/map/packs/[^/]+/archive", ("nodes:read",))
 register_route_scope("GET,HEAD", r"/v1/map/regions", ("nodes:read",))
 register_route_scope("GET,HEAD", r"/v1/map/imports", ("nodes:read",))
+register_route_scope("GET", r"/v1/map/packs/[^/]+/tak", ("nodes:read",))
 
 PackPath = Annotated[str, Path(max_length=64, json_schema_extra={"pattern": PACK_ID_PATTERN})]
 ArchiveRange = Annotated[str | None, Header(alias="Range", max_length=256)]
@@ -80,3 +81,18 @@ def register(app: FastAPI, gw: Gateway) -> None:
         fd, stat, digest = opened
         return file_response(request, nullcontext((fd, stat, "archive.pmtiles")), inline=False,
                              cache="private, no-cache, no-transform", etag=f'"{digest}"')
+
+    def open_tak(pack_id: PackPath, _: Principal = Depends(gw.principal)):
+        with service.open_tak(pack_id) as opened:
+            yield opened
+
+    @app.get("/v1/map/packs/{pack_id}/tak", tags=["map"], operation_id="map.pack_tak",
+             openapi_extra={"security": [{"bearer": ["nodes:read"]}]},
+             response_class=StreamingResponse, responses={
+                 200: {"description": "TAK data package (MBTiles) exported from the pack", "content": ARCHIVE_CONTENT},
+                 206: {"description": "Partial content (Range)", "content": ARCHIVE_CONTENT},
+                 416: {"description": "Range not satisfiable", "model": ErrorBody},
+                 **error_responses(401, 403, 404, 422, 503),
+             })
+    def pack_tak(request: Request, opened=Depends(open_tak, scope="request"), _range: ArchiveRange = None):
+        return file_response(request, nullcontext(opened), inline=False, cache="private, no-cache, no-transform")

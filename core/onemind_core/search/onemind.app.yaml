@@ -7,9 +7,10 @@ metadata:
   description: Search across enabled apps the caller can access.
 spec:
   routes:
-    owns: [/v1/search]
+    owns: [/v1/search, /v1/graph]
     calls:
       - GET /v1/search
+      - GET /v1/graph
   backup:
     units: []
     none: index is rebuilt from providers; excluded from backups on purpose

@@ -23,10 +23,18 @@ join and removal, and a systemd path unit reloads NATS):
   nkey user per agent principal `agent:<token>`, STANDARD connections only. Its users carry
   permissions (that works for client users; only leaf users refuse them). A registered candidate
   may publish its own heartbeat, status and MCP join-status request. An admitted agent can publish and
-  subscribe its own Synadia Agent Protocol subjects `agents.{prompt,status,hb}.<token>.*.*`, its own
+  subscribe its own Synadia Agent Protocol subjects, its own
   inbox `_INBOX_<token>.>` and the `$SRV` discovery subjects, answer what it is sent
   (allow_responses), and send `onemind.request.agent.<token>.<type>`, a service the hub exports, so
-  the subject itself names the real sender. Nothing else: no onemind.event/asset/node/audit
+  the subject itself names the real sender. Its protocol subjects are bound to its NKEY (MH-3): a key
+  registered with a binding (harness, owner, instance) gets exactly
+  `agents.{prompt,status,hb}.<harness>.<owner>.<instance>` (instance `*` for a multi-session harness),
+  so two Claude Code agents can both be `cc`; a key registered before MH-3, or without a binding, keeps
+  `agents.{prompt,status,hb}.<token>.*.*`. No two users may hold overlapping protocol subjects
+  (agent_subjects_overlap). MH-4: an admitted agent may also serve the `agents` micro service that
+  every Synadia agent registers (`$SRV.*.agents`, `$SRV.*.agents.<id>`), and ONEMIND imports
+  `$SRV.INFO.agents` (stream responses, one per agent), so the gateway reads each registration and
+  checks its id_sig (agent_identity.py). Nothing else: no onemind.event/asset/node/audit
   subject, no JetStream (the account has none, and `$JS.>` is outside every allow list). ONEMIND
   imports the prompt service and the status and heartbeat streams, so the gateway talks to agents.
 - hub sourcing (#747): the hub keeps a copy of each node's leaf outbox in a source stream
@@ -40,8 +48,21 @@ join and removal, and a systemd path unit reloads NATS):
   `observer.pub`: one nkey user, the gateway's read-only observer, allowed on STANDARD connections
   only, that may subscribe to exactly the connect, disconnect and auth-error events of the server and
   may publish nothing. No other user is in SYS, so no app, agent or machine can read or send `$SYS`.
+  MH-15: with the auth callout on, SYS also holds the gateway's kick user (a seed the gateway makes next to
+  the callout's), which may only send `$SYS.REQ.SERVER.*.KICK` and read the answer on `_INBOX_kick.>`, and
+  `system_account: SYS` is written even without an observer key.
   The server then announces every client and leaf connection and every refused sign-in there, and the
   gateway turns those into `fabric.*` audit lines and alerts (core/onemind_core/fabricwatch.py).
+
+- MH-5 (D-029), only with ONEMIND_FABRIC_NATS_AUTH_CALLOUT=1 (default off; off, the file is byte for
+  byte as before): the AGENTS account is always written, account AUTH holds the callout service's own
+  user, and an `authorization { auth_callout }` line hands every AGENTS sign-in (and every unknown key)
+  to the gateway (agent_callout.py), which answers with exactly the permissions of the static user
+  line. The static lines stay, plus one "epoch" user whose key is a digest of them: nats-server
+  v2.15.3 asks the callout again for its clients only when a static user's key changes
+  (reload.go calloutInputsChanged), so a permission-only change (admission) must change a key too.
+  auth_users lists the callout user and every node key: in config mode a leaf connection is always
+  sent to the callout unless it is an auth user (auth.go), and nodes must not depend on the gateway.
 
 The file holds public keys only; no secret is written.
 """
@@ -49,6 +70,7 @@ The file holds public keys only; no secret is written.
 from __future__ import annotations
 
 import base64
+import hashlib
 import os
 import re
 from collections.abc import Iterable
@@ -81,6 +103,17 @@ NODE_IMPORTS = ("job.>",)
 AGENTS_ACCOUNT = "AGENTS"
 AGENT_TOKEN_RE = re.compile(r"^[a-z0-9_-]{1,63}$")
 AGENT_VERBS = ("prompt", "status", "hb")  # Synadia Agent Protocol 0.3.1: agents.<verb>.<agent>.<owner>.<name>
+AGENT_SERVICE = "agents"  # the protocol's one micro service name (§3.1)
+AGENT_REGISTRATIONS = f"$SRV.INFO.{AGENT_SERVICE}"  # MH-4: what the gateway asks to read registrations
+# MH-3: the owner binds a key to one harness token (Synadia's `cc`, `codex`, `hermes`), one owner label and
+# one instance name, or `*` for every session of a multi-session harness. One NATS token each: no dot,
+# wildcard, space or quote can reach the accounts file. `legacy` is the hub runtime's own harness
+# (legacy/bus.py), so no AGENTS user may hold it. MH-6: `lobby` is where unknown keys send their heartbeat
+# (agent_lobby.py), so no registered key may hold it either, as a harness or as an agent name.
+AGENT_HARNESS_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,62}$")  # the third-token shape agent_discovery reads
+AGENT_LABEL_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+LOBBY_HARNESS = "lobby"
+RESERVED_HARNESSES = frozenset({"legacy", LOBBY_HARNESS})
 # Account limits. Field names checked against nats-server v2.15.3 (server/opts.go parseAccountLimits:
 # max_connections, max_subscriptions, max_payload, max_leafnodes; any other name fails the config).
 AGENTS_LIMITS = (("max_connections", 64), ("max_subscriptions", 1024), ("max_payload", 262144), ("max_leafnodes", 0))
@@ -132,17 +165,25 @@ def _crc16(data: bytes) -> int:
     return crc
 
 
-def is_user_public_nkey(value: str) -> bool:
-    """True for a well-formed NATS *user* public nkey (prefix U, 56 base32 chars, valid CRC)."""
-    if not isinstance(value, str) or len(value) != 56 or not value.startswith("U") or not _B32.match(value):
-        return False
+USER_PREFIX, ACCOUNT_PREFIX, SERVER_PREFIX = 20 << 3, 0, 13 << 3  # nkeys PrefixByteUser, Account, Server
+
+
+def public_nkey_bytes(value: str, prefix: int = USER_PREFIX) -> bytes | None:
+    """The raw Ed25519 public key of a well-formed public nkey of that kind (56 base32 chars, valid CRC)."""
+    if not isinstance(value, str) or len(value) != 56 or not _B32.match(value):
+        return None
     try:
         raw = base64.b32decode(value)  # 56 characters = 35 bytes, no padding
     except ValueError:
-        return False
-    if len(raw) != 35 or raw[0] != 20 << 3:  # nkeys.PrefixByteUser
-        return False
-    return _crc16(raw[:-2]) == int.from_bytes(raw[-2:], "little")
+        return None
+    if len(raw) != 35 or raw[0] != prefix or _crc16(raw[:-2]) != int.from_bytes(raw[-2:], "little"):
+        return None
+    return raw[1:33]
+
+
+def is_user_public_nkey(value: str) -> bool:
+    """True for a well-formed NATS *user* public nkey (prefix U, 56 base32 chars, valid CRC)."""
+    return public_nkey_bytes(value) is not None
 
 
 @dataclass(frozen=True)
@@ -175,17 +216,46 @@ class ServiceKey:
 
 
 @dataclass(frozen=True)
+class AgentBinding:
+    """MH-3: the protocol subjects an agent's key is approved for, `agents.<verb>.<harness>.<owner>.<instance>`."""
+    harness: str
+    owner: str
+    instance: str  # one token, or "*" for every session of a multi-session harness
+
+    def __post_init__(self):
+        if not isinstance(self.harness, str) or not AGENT_HARNESS_RE.match(self.harness):
+            raise ValueError("harness: one token of a-z, 0-9, '_' and '-'")
+        if self.harness in RESERVED_HARNESSES:
+            raise ValueError(f"harness: {self.harness!r} is reserved for the hub")
+        if not isinstance(self.owner, str) or not AGENT_LABEL_RE.match(self.owner):
+            raise ValueError("owner: one token of letters, digits, '_' and '-'")
+        if not isinstance(self.instance, str) or not (self.instance == "*" or AGENT_LABEL_RE.match(self.instance)):
+            raise ValueError("instance: one token of letters, digits, '_' and '-', or '*' for every session")
+
+
+@dataclass(frozen=True)
 class AgentUser:
-    """An agent principal `agent:<token>` and the user public nkey it signs in to NATS with (#627)."""
+    """An agent principal `agent:<token>` and the user public nkey it signs in to NATS with (#627).
+
+    `binding` None is the pre-MH-3 grant: the third subject token is the principal token itself."""
     token: str
     nkey: str
     admitted: bool = True
+    binding: AgentBinding | None = None
 
     def __post_init__(self):
         if not isinstance(self.token, str) or not AGENT_TOKEN_RE.match(self.token):
             raise ValueError(f"agent {self.token!r}: a NATS agent name is one token of a-z, 0-9, '_', '-'")
         if not is_user_public_nkey(self.nkey):
             raise ValueError(f"agent {self.token}: not a NATS user public nkey")
+        if self.binding is not None and not isinstance(self.binding, AgentBinding):
+            raise ValueError(f"agent {self.token}: binding must be an AgentBinding")
+
+    @property
+    def protocol_tail(self) -> str:
+        """The last three tokens of every protocol subject this key may use."""
+        b = self.binding
+        return f"{self.token}.*.*" if b is None else f"{b.harness}.{b.owner}.{b.instance}"
 
     @property
     def principal_id(self) -> str:
@@ -197,41 +267,86 @@ class AgentUser:
 
     def subjects(self) -> list[str]:
         """What this agent may publish and subscribe on, besides replies and $SRV discovery."""
-        t = self.token
-        return [f"agents.{v}.{t}.*.*" for v in AGENT_VERBS] + [f"{self.inbox_prefix}.>"]
+        return [f"agents.{v}.{self.protocol_tail}" for v in AGENT_VERBS] + [f"{self.inbox_prefix}.>"]
 
     def request_subject(self) -> str:
         """The request subject names the sender. Candidates can only learn their join status."""
         return f"onemind.request.agent.{self.token}.{'*' if self.admitted else 'mcp'}"
 
-    def permissions(self) -> str:
+    def grants(self) -> tuple[list[str], list[str], tuple[int, str] | None]:
+        """(publish allow, subscribe allow, allow_responses or None). The static user line and the auth
+        callout's user JWT (MH-5, agent_callout.py) are both made from this, so they cannot differ."""
         own = self.subjects()
-        q = lambda xs: ", ".join(f'"{x}"' for x in xs)  # noqa: E731
         if not self.admitted:
             # Keep the subscriptions valid through admission so the existing connection can start
             # answering after reload. The pending user cannot publish prompts or dynamic replies.
-            pub = [f"agents.{v}.{self.token}.*.*" for v in ("status", "hb")] + [self.request_subject()]
-            return f"permissions: {{publish: {{allow: [{q(pub)}]}}, subscribe: {{allow: [{q(own)}]}}}}"
-        pub = [*own, self.request_subject()]
-        srv = ["$SRV.PING", "$SRV.INFO", "$SRV.STATS", f"$SRV.*.{self.token}", f"$SRV.*.{self.token}.*"]
-        n, ttl = AGENT_RESPONSES
-        return (f"permissions: {{publish: {{allow: [{q(pub)}]}}, subscribe: {{allow: [{q([*own, *srv])}]}}, "
-                f'allow_responses: {{max: {n}, expires: "{ttl}"}}}}')
+            pub = [f"agents.{v}.{self.protocol_tail}" for v in ("status", "hb")] + [self.request_subject()]
+            return pub, own, None
+        srv = ["$SRV.PING", "$SRV.INFO", "$SRV.STATS", f"$SRV.*.{self.token}", f"$SRV.*.{self.token}.*",
+               f"$SRV.*.{AGENT_SERVICE}", f"$SRV.*.{AGENT_SERVICE}.*"]
+        return [*own, self.request_subject()], [*own, *srv], AGENT_RESPONSES
+
+    def permissions(self) -> str:
+        pub, sub, resp = self.grants()
+        q = lambda xs: ", ".join(f'"{x}"' for x in xs)  # noqa: E731
+        out = f"permissions: {{publish: {{allow: [{q(pub)}]}}, subscribe: {{allow: [{q(sub)}]}}"
+        return out + (f', allow_responses: {{max: {resp[0]}, expires: "{resp[1]}"}}}}' if resp else "}")
 
 
-def render_agents_account(agents: list[AgentUser]) -> list[str]:
+def agent_subjects_overlap(a: AgentUser, b: AgentUser) -> bool:
+    """True when one protocol subject could be used by both keys (each token equal, or either is `*`).
+    The broker would then let one agent speak as, or listen as, the other."""
+    return all(x == y or "*" in (x, y) for x, y in zip(a.protocol_tail.split("."), b.protocol_tail.split(".")))
+
+
+# MH-5 (D-029): the auth callout. AUTH holds only the callout service's user; the subject is nats-server's
+# (v2.15.3 auth_callout.go AuthCalloutSubject). The service answers once per request and publishes nothing else.
+AUTH_ACCOUNT = "AUTH"
+CALLOUT_SUBJECT = "$SYS.REQ.USER.AUTH"
+NOBODY = 'permissions: {publish: {deny: [">"]}, subscribe: {deny: [">"]}}'
+# MH-15: the gateway's kick user in the system account (only with the callout on). It may ask the server to close
+# one connection by id (nats-server v2.15.3 events.go clientKickReqSubj, KickClientReq {cid}) and read the answer
+# on its own inbox; nothing else. The gateway picks the AGENTS connections to close (stop.py).
+KICK_SUBJECT = "$SYS.REQ.SERVER.*.KICK"
+KICK_INBOX = "_INBOX_kick"
+
+
+@dataclass(frozen=True)
+class Callout:
+    """The callout's public keys: `issuer` (an account nkey "A...") signs every answer; `user` signs in to AUTH."""
+    issuer: str
+    user: str
+    lobby_open: bool = False  # MH-6: part of the epoch, so closing the lobby (a Stop) re-asks for every candidate
+    kick: str | None = None  # MH-15: the system-account user that closes AGENTS connections on Stop and revoke
+
+    def __post_init__(self):
+        if public_nkey_bytes(self.issuer, ACCOUNT_PREFIX) is None:
+            raise ValueError("callout issuer: not a NATS account public nkey")
+        if not is_user_public_nkey(self.user):
+            raise ValueError("callout user: not a NATS user public nkey")
+        if self.kick is not None and not is_user_public_nkey(self.kick):
+            raise ValueError("callout kick user: not a NATS user public nkey")
+
+
+def render_agents_account(agents: list[AgentUser], callout: Callout | None = None) -> list[str]:
     """The AGENTS account block: one user per line, so removing a line removes exactly one agent."""
+    users = [f'      {{nkey: "{a.nkey}", allowed_connection_types: ["STANDARD"], {a.permissions()}}}  # {a.principal_id}'
+             for a in agents]
+    if callout is not None:  # a key nobody holds (a digest), that changes whenever any agent line changes
+        digest = "\n".join(users) + ("\nlobby open" if callout.lobby_open else "")
+        epoch = _encode(bytes([USER_PREFIX]), hashlib.sha256(digest.encode()).digest())
+        users.append(f'      {{nkey: "{epoch}", allowed_connection_types: ["STANDARD"], {NOBODY}}}  # callout epoch')
     return [
         f"  {AGENTS_ACCOUNT}: {{",
         "    users: [",
-        *[f'      {{nkey: "{a.nkey}", allowed_connection_types: ["STANDARD"], {a.permissions()}}}  # {a.principal_id}'
-          for a in agents],
+        *users,
         "    ]",
         "    limits: {" + ", ".join(f"{k}: {v}" for k, v in AGENTS_LIMITS) + "}",
         "    exports: [",
         f'      {{service: "agents.prompt.>", accounts: ["{HUB_ACCOUNT}"], response_type: "stream"}}',
         f'      {{stream: "agents.status.>", accounts: ["{HUB_ACCOUNT}"]}}',
         f'      {{stream: "agents.hb.>", accounts: ["{HUB_ACCOUNT}"]}}',
+        f'      {{service: "{AGENT_REGISTRATIONS}", accounts: ["{HUB_ACCOUNT}"], response_type: "stream"}}',
         "    ]",
         "    imports: [",
         f'      {{service: {{account: "{HUB_ACCOUNT}", subject: "onemind.request.agent.>"}}}}',
@@ -247,7 +362,8 @@ JETSTREAM_MAX_CONSUMERS = 128
 
 
 def render_accounts(nodes: Iterable[NodeAccount], services: Iterable[ServiceKey] = (),
-                    jetstream_max_bytes: int = 0, agents: Iterable[AgentUser] = ()) -> str:
+                    jetstream_max_bytes: int = 0, agents: Iterable[AgentUser] = (),
+                    callout: Callout | None = None) -> str:
     """The accounts include file. Deterministic: same nodes, services and agents, same bytes (no reload churn).
 
     jetstream_max_bytes > 0 turns JetStream on for the hub account with that file-storage cap. Node
@@ -258,6 +374,9 @@ def render_accounts(nodes: Iterable[NodeAccount], services: Iterable[ServiceKey]
     observer = next((s for s in services if s.name == OBSERVER_SERVICE), None)
     services = [s for s in services if s.name != OBSERVER_SERVICE]  # the observer lives in SYS, not ONEMIND
     agents = sorted({a.token: a for a in agents}.values(), key=lambda a: a.token)
+    for i, a in enumerate(agents):  # the registry refuses this (agents_nats.set); never write it either
+        if clash := next((b for b in agents[i + 1:] if agent_subjects_overlap(a, b)), None):
+            raise ValueError(f"{a.principal_id} and {clash.principal_id} would share protocol subjects")
     if services:  # strict: every hub-local client signs with its own key
         hub_users = [f'      {{nkey: "{s.nkey}", allowed_connection_types: ["STANDARD"]}}  # {s.name}'
                      for s in services]
@@ -285,11 +404,12 @@ def render_accounts(nodes: Iterable[NodeAccount], services: Iterable[ServiceKey]
         f'      {{stream: "onemind.node.{n.node_id}.{s}", accounts: ["{n.account}"]}}'
         for n in nodes for s in NODE_IMPORTS
     ]
-    if agents:  # the gateway prompts agents and hears their status and heartbeats; agents send requests
+    if agents or callout:  # the gateway prompts agents and hears their status and heartbeats; agents send requests
         imports += [
             f'      {{service: {{account: "{AGENTS_ACCOUNT}", subject: "agents.prompt.>"}}}}',
             f'      {{stream: {{account: "{AGENTS_ACCOUNT}", subject: "agents.status.>"}}}}',
             f'      {{stream: {{account: "{AGENTS_ACCOUNT}", subject: "agents.hb.>"}}}}',
+            f'      {{service: {{account: "{AGENTS_ACCOUNT}", subject: "{AGENT_REGISTRATIONS}"}}}}',
         ]
         exports.append(f'      {{service: "onemind.request.agent.>", accounts: ["{AGENTS_ACCOUNT}"]}}')
     out += ["    imports: [", *imports, "    ]"] if imports else []
@@ -310,19 +430,33 @@ def render_accounts(nodes: Iterable[NodeAccount], services: Iterable[ServiceKey]
             "    ]",
             "  }",
         ]
-    if agents:
-        out += render_agents_account(agents)
-    if observer is not None:
-        subs = ", ".join(f'"{x}"' for x in OBSERVER_SUBJECTS)
-        out += [
-            f"  {SYS_ACCOUNT}: {{",
-            f'    users: [{{nkey: "{observer.nkey}", allowed_connection_types: ["STANDARD"], '
-            f'permissions: {{publish: {{deny: [">"]}}, subscribe: {{allow: [{subs}]}}}}}}]  # {OBSERVER_SERVICE}',
-            "  }",
-        ]
+    if agents or callout:
+        out += render_agents_account(agents, callout)
+    if callout is not None:
+        out += [f"  {AUTH_ACCOUNT}: {{",
+                f'    users: [{{nkey: "{callout.user}", allowed_connection_types: ["STANDARD"], permissions: '
+                f'{{publish: {{deny: [">"]}}, subscribe: {{allow: ["{CALLOUT_SUBJECT}"]}}, '
+                f'allow_responses: {{max: 1, expires: "10s"}}}}}}]  # callout',
+                "  }"]
+    kick = callout.kick if callout is not None else None
+    subs = ", ".join(f'"{x}"' for x in OBSERVER_SUBJECTS)
+    observer_user = (f'{{nkey: "{observer.nkey}", allowed_connection_types: ["STANDARD"], '
+                     f'permissions: {{publish: {{deny: [">"]}}, subscribe: {{allow: [{subs}]}}}}}}') if observer else None
+    if kick is None and observer_user is not None:  # byte for byte as before MH-15
+        out += [f"  {SYS_ACCOUNT}: {{", f"    users: [{observer_user}]  # {OBSERVER_SERVICE}", "  }"]
+    elif kick is not None:
+        out += [f"  {SYS_ACCOUNT}: {{", "    users: [",
+                *([f"      {observer_user}  # {OBSERVER_SERVICE}"] if observer_user else []),
+                (f'      {{nkey: "{kick}", allowed_connection_types: ["STANDARD"], permissions: '
+                 f'{{publish: {{allow: ["{KICK_SUBJECT}"]}}, subscribe: {{allow: ["{KICK_INBOX}.>"]}}}}}}  # kick'),
+                "    ]", "  }"]
     out.append("}")
-    if observer is not None:
+    if observer is not None or kick is not None:
         out.append(f"system_account: {SYS_ACCOUNT}")
+    if callout is not None:  # one line: onemind-nats-reload restarts NATS when it changes (no reload for it)
+        bypass = ", ".join(f'"{k}"' for k in [callout.user, *(n.nkey for n in nodes)])
+        out.append(f'authorization {{auth_callout {{issuer: "{callout.issuer}", account: "{AUTH_ACCOUNT}", '
+                   f'auth_users: [{bypass}], allowed_accounts: ["{AGENTS_ACCOUNT}"]}}}}')
     if not services:
         out.append(f'no_auth_user: "{HUB_LOCAL_USER}"')
     out.append("")
@@ -342,24 +476,25 @@ def _encode(prefix: bytes, payload: bytes) -> str:
     return base64.b32encode(raw + _crc16(raw).to_bytes(2, "little")).decode().rstrip("=")
 
 
-def new_user_key() -> tuple[str, str]:
-    """A fresh NATS user nkey pair as (seed "SU...", public "U..."), in the nkeys encoding (Ed25519,
-    base32, CRC-16), made with `cryptography`. The seed is a secret; the public key is not."""
+def new_user_key(prefix: int = USER_PREFIX) -> tuple[str, str]:
+    """A fresh NATS nkey pair as (seed "SU...", public "U..."), in the nkeys encoding (Ed25519,
+    base32, CRC-16), made with `cryptography`. The seed is a secret; the public key is not.
+    `prefix` ACCOUNT_PREFIX makes an account pair ("SA...", "A..."), as the callout issuer (MH-5)."""
     from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
     from cryptography.hazmat.primitives.serialization import Encoding, NoEncryption, PrivateFormat, PublicFormat
 
     key = Ed25519PrivateKey.generate()
     seed = key.private_bytes(Encoding.Raw, PrivateFormat.Raw, NoEncryption())
     pub = key.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw)
-    user, seed_type = 20 << 3, 18 << 3  # nkeys PrefixByteUser, PrefixByteSeed
-    seed_prefix = bytes([seed_type | (user >> 5), (user & 31) << 3])
-    return _encode(seed_prefix, seed), _encode(bytes([user]), pub)
+    seed_type = 18 << 3  # nkeys PrefixByteSeed
+    seed_prefix = bytes([seed_type | (prefix >> 5), (prefix & 31) << 3])
+    return _encode(seed_prefix, seed), _encode(bytes([prefix]), pub)
 
 
-def load_seed(path: Path):
-    """Read a user nkey seed file: returns (public key "U...", sign(bytes) -> 64-byte Ed25519
-    signature). With `cryptography`, not the `nkeys` package, which has no wheel for the image's
-    --only-binary install (#269)."""
+def load_seed(path: Path, prefix: int = USER_PREFIX):
+    """Read a user (or, with `prefix`, account) nkey seed file: returns (public key "U...", sign(bytes) ->
+    64-byte Ed25519 signature). With `cryptography`, not the `nkeys` package, which has no wheel for the
+    image's --only-binary install (#269)."""
     from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
     from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 
@@ -368,12 +503,11 @@ def load_seed(path: Path):
         raw = base64.b32decode(text + "=" * (-len(text) % 8))
     except ValueError:
         raw = b""
-    user = 20 << 3
     if (len(raw) != 36 or _crc16(raw[:-2]) != int.from_bytes(raw[-2:], "little")
-            or raw[0] != (18 << 3 | user >> 5) or raw[1] != (user & 31) << 3):
-        raise ValueError(f"{path} is not a NATS user nkey seed")
+            or raw[0] != (18 << 3 | prefix >> 5) or raw[1] != (prefix & 31) << 3):
+        raise ValueError(f"{path} is not a NATS {'user' if prefix == USER_PREFIX else 'account'} nkey seed")
     key = Ed25519PrivateKey.from_private_bytes(raw[2:34])
-    pub = _encode(bytes([user]), key.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw))
+    pub = _encode(bytes([prefix]), key.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw))
     return pub, key.sign
 
 
@@ -399,9 +533,10 @@ def make_service_key(directory: Path, name: str) -> str:
 
 
 def write_accounts(path: Path, nodes: Iterable[NodeAccount], services: Iterable[ServiceKey] = (),
-                   jetstream_max_bytes: int = 0, agents: Iterable[AgentUser] = (), *, force_reload: bool = False) -> bool:
+                   jetstream_max_bytes: int = 0, agents: Iterable[AgentUser] = (), *, force_reload: bool = False,
+                   callout: Callout | None = None) -> bool:
     """Write the public include atomically. Return true when the watcher needs to reload it."""
-    body = render_accounts(nodes, services, jetstream_max_bytes, agents).encode()
+    body = render_accounts(nodes, services, jetstream_max_bytes, agents, callout).encode()
     try:
         if not force_reload and path.read_bytes() == body:
             return False

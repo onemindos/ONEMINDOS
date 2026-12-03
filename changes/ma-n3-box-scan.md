@@ -1,0 +1,7 @@
+---
+pr: pending
+branch: ma/n3-box-scan
+status_rows:
+  - CORE-DEPLOY-2 | in-review | Market 3.0 task 3, box scan per image digest when the CI record is stale
+---
+Market 3.0 task 3 (lands the ideas of PR #1486 M2-1 and Market 2.0 tasks 1 and 2): when an official catalogue app's CI scan record (apps/<id>/scan.json) is missing or older than 7 days, the box now scans the app itself when an install or update is requested or approved. For every image the app pins by digest it resolves the digest for this machine's CPU (a missing arm64 or amd64 build is refused with a clear reason), checks the registry served exactly the pinned bytes, copies the image onto the box, and scans that copy in a k3s Job with no network at all: Trivy for CVEs and secrets, a CycloneDX SBOM, and ClamAV for malware. The result is stored once per image digest and CPU arch in the gateway database (appstore_image_scans, SBOM included), shared by every app that runs the same bytes and reused for 7 days. The gate does not change: approval still needs a pass at most 7 days old, the owner still approves every install, a tier-blocked app stays blocked, and a failed CI scan is never lifted by the box. A failed box scan (fixable CRITICAL, a secret, malware) blocks with its reason; a scan that could not finish is never stored and refuses the approval with reason scan_unavailable. The real end-to-end scan on a k3s box is not run yet (UNVERIFIED).

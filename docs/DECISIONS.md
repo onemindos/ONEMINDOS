@@ -366,3 +366,11 @@ This number was drafted for a tile-system decision and removed before merge: it 
 - **Rejected:** Omarchy-style tiling and a fixed map home screen. This supersedes the tile-system draft (D-038, not used).
 - **Built today (on `main`):** Spaces saved on the hub (#1372), named layouts per Space (changes fragments `codex-d4b-spaces-layouts`, `codex-a11-saved-space-layouts`), Space kits created from built-in kits or a shared kit file (#1404, A12), the interactive offline OneMap in the overview (#1416, A14), and the Spaces desktop as the default on a real hub (`fix-spaces-default-on`, #1479).
 - **What this means for builders:** apps open in their own window inside a Space; new screens fit the Spaces model; no new tiling window manager.
+
+## D-042 · The Synadia Agent Protocol is OneMind's agent wire; the gateway stays the decision point
+**Date:** 2026-12-02 · **Decided by:** Zeus
+> Founder-requested entry (Meta harness MH-0). The two flags below are decided by the founder's standing recommendation of 2026-12-02 ("go with your recommendations"). Design: `META-HARNESS.md` §2.4.
+- **The Synadia Agent Protocol is OneMind's agent wire.** Agents talk to the hub over it. **The gateway stays the decision point** (D-029): nothing on the wire approves, and "AI never actuates without human approval" (D-027, D-028) is unchanged.
+- **Permission questions always go to a person.** When an agent asks "may I do this?", the answer comes from a human on the Approvals screen, never from another model. OneMind's agent-to-agent guard refuses a model-written answer to a permission question. The hub tells permission questions from clarifying ones by the harness's known question shapes; **a question of unknown shape counts as a permission** (fail closed).
+- **An agent keeps only its own machine's powers.** OneMind governs what it hands out (bus access, tools, data, devices) and contains the agents it installs (Market agents run sandboxed). For an agent it did not install, the Agents view says it acts on that machine with its own permissions and recommends the harness's permission mode. OneMind does not claim more control than that.
+- **Not decided here (stay open in `META-HARNESS.md` §2.4):** the spec is a 0.x draft (pin 0.3, expect a migration); do not copy the spec text into this repo; the manual paste-a-key path stays for air-gapped setups.

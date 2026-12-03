@@ -12,6 +12,8 @@ import httpx
 from sqlalchemy import JSON, DateTime, String, select
 from sqlalchemy.orm import Mapped, mapped_column
 
+from .agent_callout import KICK_SEED
+from .agent_kick import kick, pick
 from .agent_stop import is_agent
 from .agents_nats import agent_users
 from .auth import Principal
@@ -54,6 +56,7 @@ class StopService:
         self.gw, self.app = gw, app
         self._lock = threading.Lock()
         self.monitor_url = DEFAULT_URL
+        self.nats_url = gw.settings.nats_url  # MH-15: where the kick user signs in (system account)
         self._shutdown = threading.Event()
         kube = Kube(gw.settings.kubectl, timeout_s=5) if gw.settings.executor == "kubernetes" else None
         self.apps = AppStop(kube) if kube else None
@@ -212,6 +215,10 @@ class StopService:
                 return False, unconfirmed
             if not changed and retry_reload:
                 changed = self.reconcile_bus(force_reload=True)
+            callout = "auth_callout" in config
+            # MH-15: with the callout on, close the matching connections now instead of waiting for a reload; the
+            # callout refuses them when they sign in again, because the gateway's state already holds them.
+            kicked = callout and self._kick(client, path.parent / KICK_SEED, keys)
             try:
                 end = time.monotonic() + 3
                 while time.monotonic() < end:
@@ -220,17 +227,40 @@ class StopService:
                     if isinstance(accounts, list) and AGENTS_ACCOUNT not in accounts:
                         if not changed or load != start:
                             return True, "The live broker has no AGENTS account"
-                    if isinstance(accounts, list) and AGENTS_ACCOUNT in accounts and changed and load != start and keys:
+                    # MH-5: with the auth callout on, AGENTS stays when every agent is stopped; then no agent
+                    # connection may remain (the reload made each one ask the callout again, which refuses).
+                    # MH-15: or the kick closed them, and the callout refuses them when they sign in again.
+                    if (isinstance(accounts, list) and AGENTS_ACCOUNT in accounts and (keys or callout)
+                            and (kicked or (changed and load != start))):
                         conn = client.get("/connz", params={"acc": AGENTS_ACCOUNT, "auth": "true", "limit": 4096})
                         active = conn.raise_for_status().json()
                         rows = active.get("connections") or []
-                        if active.get("total") == len(rows) and all(
-                                r.get("authorized_user") and r["authorized_user"] not in keys for r in rows):
-                            return True, "The broker reloaded and the stopped key has no connection"
+                        if active.get("total") == len(rows) and (all(
+                                r.get("authorized_user") and r["authorized_user"] not in keys for r in rows) if keys
+                                else not rows):
+                            return True, ("The broker closed the stopped agents' connections and refuses them"
+                                          if kicked else "The broker reloaded and the stopped key has no connection")
                     time.sleep(0.15)
             except (httpx.HTTPError, KeyError, ValueError):
                 pass
         return False, unconfirmed
+
+    def _kick(self, client: httpx.Client, seed, keys: set[str] | None) -> bool:
+        """MH-15: ask the server, through the system account, to close every AGENTS connection of `keys` (None:
+        all of them). True when the request could be made; the caller still confirms against /connz."""
+        if not self.nats_url or not seed.exists():
+            return False
+        try:
+            server_id = client.get("/varz").raise_for_status().json()["server_id"]
+            conns = client.get("/connz", params={"acc": AGENTS_ACCOUNT, "auth": "true", "limit": 4096})
+            cids = pick(conns.raise_for_status().json().get("connections") or [], keys)
+            failed = {cid: why for cid, why in (kick(self.nats_url, seed, server_id, cids) if cids else {}).items() if why}
+        except Exception:  # no kick: the reload path below still applies
+            log.exception("could not kick agent connections through the system account")
+            return False
+        if failed:  # a connection that closed by itself in the meantime is fine; /connz decides
+            log.warning("agent kick: the server did not close %s", failed)
+        return True
 
     def confirm_agent_disconnect(self, keys: set[str]) -> bool:
         return self._broker_cutoff(keys, retry_reload=True)[0]
@@ -362,6 +392,10 @@ class StopService:
             results.append(target("network", "all", False, "No confirmed uplink or remote-access Stop adapter"))
         if "physical" in categories or freeze_everything:
             results.append(target("physical", "all", False, "Physical commands require their own human approval"))
+        integrations = getattr(self.app.state, "integrations", None)
+        if integrations is not None and ("physical" in categories or all_):
+            # Every device integration gets the stop at every level, with no approval (sdk/contracts/integrations.md).
+            results.extend(integrations.stop_all(stop_id, level))
         return results
 
     def resume(self, p: Principal, id: str) -> dict:

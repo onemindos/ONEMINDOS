@@ -186,7 +186,8 @@ uninstall() {
     /etc/systemd/system/onemind-nats.service.d /etc/systemd/system/k3s.service.d /etc/systemd/system/k3s-agent.service.d
   if [ "$ts" = 1 ]; then
     rm -rf /etc/systemd/system/tailscaled.service.d /var/lib/tailscale
-    rm -f /usr/bin/tailscale /usr/sbin/tailscaled /etc/default/tailscaled "$ETC/mesh-guard.nft"
+    rm -f /usr/bin/tailscale /usr/sbin/tailscaled /etc/default/tailscaled "$ETC/mesh-guard.nft" /etc/tailscale/syspolicy.json
+    rmdir /etc/tailscale 2>/dev/null || true
   fi
   systemctl daemon-reload
   rm -f "$BIN/onemindd" "$BIN/onemind" "$BIN/onemind-box-recovery" "$BIN/nats-server" "$BIN/headscale"
@@ -802,6 +803,11 @@ tailscale_install() {
 [Service]
 Environment=SSL_CERT_FILE=/etc/onemind/identity/ca.pem
 Environment=TS_NO_LOGS_NO_SUPPORT=true
+# S12: the coordinator speaks HTTPS on its own port only. Without this tailscaled first tries a plaintext control
+# dial to port 80 of the control name; where nothing answers there (the hub's own 127.0.0.1 at its first join) the
+# failed dial makes it ask Tailscale Inc's DERP servers for the name at addresses built into the binary, with no
+# DNS query (tailscale 1.104.7 net/dnscache shouldTryBootstrap -> net/dnsfallback; mesh-vm M-5).
+Environment=TS_FORCE_NOISE_443=true
 # Tailscale offers every local interface address as a path to its peers, and flannel's own interface
 # (flannel-wg, in the pod network) carries traffic inside tailscale0: a path through it is a loop.
 # Tailscale has no setting to leave an interface out (tailscale/tailscale#1552), so its UDP port is
@@ -919,6 +925,11 @@ mesh_hub() {
     return 0
   fi
   hosts_block 127.0.0.1
+  # S12: the client's first control URL is this hub's coordinator, from its very first start. Without it a
+  # fresh tailscaled defaults to controlplane.tailscale.com until `tailscale up --login-server` (mesh-vm M-5).
+  # tailscaled 1.104 reads this JSON system policy at start; internal/fabric writes the same file on a node.
+  install -d -m0755 /etc/tailscale
+  printf '{\n  "LoginURL": "https://control.onemind.internal:%s"\n}\n' "$HS_PORT" > /etc/tailscale/syspolicy.json
   systemctl restart tailscaled
   if ! /usr/local/bin/onemindd mesh wait-ip --timeout 5s >/dev/null 2>&1; then
     hs users list -o json | grep -q '"name": *"onemind-machines"' || hs users create onemind-machines >/dev/null
@@ -927,6 +938,15 @@ mesh_hub() {
           | "$PREFIX/venv/bin/python" -I -c 'import json,sys; print(json.load(sys.stdin)["key"])')
     install -d -m0700 /run/onemind
     (umask 077; printf '%s' "$key" > /run/onemind/hub-authkey)
+    # S12: the access policy the gateway pushes when it starts (no people yet), set before the hub's first join so
+    # its first minutes (k3s brings up flannel next) already carry disable-captive-portal-detection: without it a
+    # client probes controlplane.tailscale.com and login.tailscale.com whenever its connectivity looks broken.
+    if "$PREFIX/venv/bin/python" -I -c 'from onemind_core.mesh import render_policy; print(render_policy([]), end="")' \
+         > "$ETC/headscale/policy.initial.json" && hs policy set -f "$ETC/headscale/policy.initial.json" >/dev/null; then
+      :
+    else
+      warn "mesh: the first access policy was not set; the gateway sets it when it starts"
+    fi
     log "mesh: the hub joins its own coordinator"
     tailscale up --reset --login-server "https://control.onemind.internal:$HS_PORT" --auth-key file:/run/onemind/hub-authkey \
       --hostname hub --accept-routes=false --accept-dns=false --ssh=false --timeout 60s

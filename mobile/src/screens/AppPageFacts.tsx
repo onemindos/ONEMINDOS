@@ -5,7 +5,8 @@ import { useHubData } from '../data';
 import { sdkOf } from '../api/client';
 import { useLoad } from '../lib/useLoad';
 import { useSignedIn } from '../session';
-import { Card, H2, Row } from '../ui/bits';
+import { riskSummary, type RiskCard } from '../lib/risk';
+import { Badge, Card, H2, Row } from '../ui/bits';
 
 type CatalogDetails = components['schemas']['CatalogApp'];
 type Placement = components['schemas']['AppPlacement'];
@@ -15,14 +16,16 @@ export function useAppPageDetails(id: string) {
   const sdk = sdkOf(api);
   const hasDetail = features.has('GET /v1/apps/{}');
   const hasPlacement = features.has('GET /v1/apps/{}/placement');
+  const hasRisk = features.has('GET /v1/apps/{}/risk');
   const { data } = useLoad(async () => {
     const path = `/v1/apps/${encodeURIComponent(id)}`;
-    const [details, placement] = await Promise.all([
+    const [details, placement, risk] = await Promise.all([
       sdk && hasDetail ? sdk.call<CatalogDetails>({ method: 'GET', path }).catch(() => undefined) : undefined,
       sdk && hasPlacement ? sdk.call<Placement>({ method: 'GET', path: `${path}/placement` }).catch(() => undefined) : undefined,
+      sdk && hasRisk ? sdk.call<RiskCard>({ method: 'GET', path: `${path}/risk` }).catch(() => undefined) : undefined,
     ]);
-    return { id, details, placement };
-  }, [sdk, id, hasDetail, hasPlacement]);
+    return { id, details, placement, risk };
+  }, [sdk, id, hasDetail, hasPlacement, hasRisk]);
   return data?.id === id ? data : undefined;
 }
 
@@ -36,6 +39,22 @@ export function AppFacts({ app, placement }: { app: CatalogApp; placement?: Plac
       {app.version && <Row label="Version" value={app.version} />}
       {runsOn && <Row label={app.installed ? 'Placement' : 'Runs on'} value={runsOn} />}
       {!runsOn && !!app.archs?.length && <Row label="Supported architectures" value={app.archs.join(', ')} />}
+    </Card>
+  );
+}
+
+/** Market 3.0 task 4: the hub's risk level for the app, with its reasons. Shown only when the hub sent one; it approves nothing. */
+export function AppRiskCard({ risk }: { risk?: RiskCard }) {
+  if (!risk || !Array.isArray(risk.reasons)) return null;
+  const r = riskSummary(risk);
+  return (
+    <Card testID="app-risk">
+      <H2>Risk level</H2>
+      <Badge label={r.word} tone={r.tone} />
+      <Row label="Approval" value={r.headline} />
+      {r.reasons.map((t) => <Row key={t} label="Finding" value={t} />)}
+      {r.fix && <Row label="What would fix it" value={r.fix} />}
+      {r.notChecked && <Row label="Note" value={r.notChecked} />}
     </Card>
   );
 }

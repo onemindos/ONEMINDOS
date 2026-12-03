@@ -26,6 +26,7 @@ from ..errors import ApiError, error_responses
 from ..hostservices import UNIT_RE, HostServicesClient
 from ..identity.scopes import register_route_scope
 from ..journalfilter import JournalRedactor
+from ..streamguard import END_REVOKED, StreamGuard, caller_check
 from ..netconf import NetSettings
 from ..storage import StorageTimeout, StorageUnavailable
 
@@ -138,6 +139,9 @@ def register(app: FastAPI, gw: Gateway) -> None:
                 stream.close()
             return PlainTextResponse("\n".join(out) + ("\n" if out else ""), headers={"Cache-Control": "no-store"})
 
+        guard = StreamGuard(caller_check(request, gw.principal, p))  # V-04: the caller is judged again while open
+        guard.attach(stream.abort)  # a failed check ends the pump's blocked read, which hands over `done`
+
         async def gen():
             # The host stream is read by a thread and handed over through a queue. A viewer who leaves is seen
             # at once (the response is cancelled), and `finally` closes the host connection, which ends the
@@ -163,17 +167,21 @@ def register(app: FastAPI, gw: Gateway) -> None:
 
             threading.Thread(target=pump, daemon=True, name="journal-follow").start()
             size = 0
+            guard.start()
             try:
                 while True:
                     try:
                         raw = await asyncio.wait_for(queue.get(), FOLLOW_BEAT_S)
                     except asyncio.TimeoutError:
+                        if guard.revoked:
+                            yield END_REVOKED
+                            return
                         if request is not None and await request.is_disconnected():
                             return
                         yield ": keep-alive\n\n"
                         continue
-                    if raw is done:
-                        yield "event: end\ndata: stream closed\n\n"
+                    if raw is done or guard.revoked:
+                        yield END_REVOKED if guard.revoked else "event: end\ndata: stream closed\n\n"
                         return
                     line = r.line(raw)
                     size += len(line.encode()) + 1
@@ -183,6 +191,7 @@ def register(app: FastAPI, gw: Gateway) -> None:
                     yield f"data: {line}\n\n"
             finally:
                 stop.set()
+                guard.stop()
                 stream.close()
                 release(p, True)
 

@@ -226,3 +226,52 @@ func TestAgentsInputsStepUpAndDefaultWording(t *testing.T) {
 		t.Fatalf("step-up %+v", r)
 	}
 }
+
+// MH-6: the owner lists the lobby and approves the waiting agent by the code it shows; anyone else is refused.
+func TestAgentsLobbyListsAndApprovesByPairingCode(t *testing.T) {
+	isolate(t)
+	const key = "UFIXTURE"
+	approved := make(chan map[string]any, 1)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer "+ownerTok {
+			jsonOut(w, 403, map[string]string{"error": "permission_denied", "message": "only the owner"})
+			return
+		}
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/v1/agents/lobby":
+			jsonOut(w, 200, map[string]any{"enabled": true, "open": true, "ttl_seconds": 900, "limit": 16, "candidates": []map[string]any{{
+				"nkey": key, "pairing_code": "TGAB-6R7V", "first_seen": "2026-12-02T12:00:00Z", "expires_at": "2026-12-02T12:15:00Z",
+				"last_heartbeat": nil, "heartbeat_subject": "agents.hb.lobby." + key + ".*",
+			}}})
+		case r.Method == http.MethodPost && r.URL.Path == "/v1/agents/lobby/approve":
+			var body map[string]any
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			approved <- body
+			jsonOut(w, 200, map[string]any{"id": body["name"], "nkey": key, "account": "AGENTS"})
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	t.Setenv("ONEMIND_HUB", srv.URL)
+	t.Setenv("ONEMIND_TOKEN", ownerTok)
+	if r := run(t, "", false, "agents", "lobby"); r.code != 0 || !strings.Contains(r.out, "TGAB-6R7V") || !strings.Contains(r.out, "never") {
+		t.Fatalf("lobby %+v", r)
+	}
+	if r := run(t, "", false, "agents", "lobby", "approve", "tgab6r7v"); r.code == 0 || !strings.Contains(r.errOut, "name") {
+		t.Fatalf("approve without --name %+v", r)
+	}
+	if r := run(t, "", false, "agents", "lobby", "approve", "tgab6r7v", "--name", "newbie", "--harness", "cc"); r.code != ExitUsage {
+		t.Fatalf("half a binding %+v", r)
+	}
+	if r := run(t, "", false, "agents", "lobby", "approve", "tgab6r7v", "--name", "newbie"); r.code != 0 || !strings.Contains(r.out, "agent:newbie is registered") {
+		t.Fatalf("approve %+v", r)
+	}
+	if body := <-approved; body["pairing_code"] != "tgab6r7v" || body["name"] != "agent:newbie" || body["binding"] != nil {
+		t.Fatalf("approve body %+v", body)
+	}
+	t.Setenv("ONEMIND_TOKEN", agentTok)
+	if r := run(t, "", false, "agents", "lobby", "approve", "TGAB-6R7V", "--name", "agent:x"); r.code != ExitPermissionDenied {
+		t.Fatalf("agent approve %+v", r)
+	}
+}
