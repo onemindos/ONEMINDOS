@@ -156,6 +156,10 @@ class Paths:
         self.storage = j("data", "storage")
         self.k3s_data = j("data", "k3s")                # k3s --data-dir (a leaf removes it, retire_k3s)
         self.k3s_run = j("run", "k3s")                  # tmpfs: exists only if k3s started on this boot
+        # k3s's node password (a bind of /data/state/etc-rancher-node); written when k3s first starts.
+        self.node_password = j("etc", "rancher", "node", "password")
+        self.backup_secrets = j("data", "onemind", "backup", "secrets")  # the agent's device key (onemindd backup-init)
+        self.gateway_custodian = j("data", "onemind", "gateway", "custodian")  # the gateway's secret-store key
 
 
 # ------------------------------------------------------------------ settings
@@ -681,10 +685,25 @@ def backup_system_paths(p: Paths, has_storage: bool | None = None) -> list[str]:
     Add the path only after it exists because restic fails the unit on a missing source."""
     if has_storage is None:
         has_storage = os.path.isdir(p.storage)
-    paths = [p.etc, p.tls, p.nats_keys, p.backup_export, p.files]
+    paths = [p.etc, p.tls, p.nats_keys] + backup_identity_paths(p) + [p.backup_export, p.files]
     if os.path.isdir(p.pim_dav):
         paths.append(p.pim_dav)
     return paths + ([p.storage] if has_storage else [])
+
+
+def backup_identity_paths(p: Paths) -> list[str]:
+    """The files a whole-box restore needs back (Lane S, S-X; final review 2, C-03), in the order the image recovery
+    profile reads them (internal/backup/recoveryprofile.go): agent.json, the agent's device key, the gateway's
+    secret-store key and the backup job key. agent.json is written by ensure_backup in the same step; the others
+    are made by onemindd, the gateway and ensure_backup, so each joins once it exists (upgrade_agent_conf)."""
+    return [p.backup_conf] + [d for d in (p.backup_secrets, p.gateway_custodian, p.custodian) if os.path.isdir(d)]
+
+
+def backup_k3s_paths(p: Paths) -> list[str]:
+    """The k3s unit's files. The node password joins once k3s has written it: a whole-box restore needs it, or the
+    restored datastore refuses the new node (recoveryindex.go checks every k3s snapshot carries it)."""
+    paths = ["/data/k3s/server/token", "/data/k3s/server/tls", "/data/k3s/server/cred"]
+    return paths + (["/etc/rancher/node/password"] if os.path.isfile(p.node_password) else [])
 
 
 def backup_system_excludes(p: Paths, has_storage: bool | None = None) -> list[str]:
@@ -729,9 +748,10 @@ def backup_agent_conf(p: Paths, node_id: str) -> dict:
     s = p.backup
     return {
         "box_id": node_id, "node_id": node_id, "generation": 0,
-        # Exact whole-box recovery (PR 1407) activates on Debian developer hubs only; the image keeps it off
-        # until appliance recovery lands. The key stays so both installs write the same set.
-        "exact_recovery": False,
+        # Every complete run writes a recovery index, so a whole-box restore has a point to start from (C-03).
+        # The "image" profile fixes where that restore finds the live files (internal/backup/recoveryprofile.go).
+        # Activating it on the image waits for steps 4-6 of Lane S; staging and verifying works now.
+        "exact_recovery": True, "recovery_profile": "image",
         "state_dir": s, "scratch_dir": f"{s}/scratch", "device_key_file": f"{s}/secrets/device.key",
         "restic": {"binary": "/usr/lib/onemind/restic", "cache_dir": f"{s}/cache"},
         "sqlite3_binary": "/usr/bin/sqlite3",
@@ -747,8 +767,7 @@ def backup_agent_conf(p: Paths, node_id: str) -> dict:
                        **({"excludes": ex} if (ex := backup_system_excludes(p)) else {}),
                        "sqlite": [{"path": f"{p.gateway}/onemind.db", "name": "gateway.db"}],
                        "audit_log": f"{p.gateway}/audit.jsonl"},
-            "k3s": {"paths": ["/data/k3s/server/token", "/data/k3s/server/tls",
-                              "/data/k3s/server/cred"],
+            "k3s": {"paths": backup_k3s_paths(p),
                     "state_db": "/data/k3s/server/db/state.db", "version": K3S_BACKUP_VERSION},
         },
     }
@@ -763,12 +782,25 @@ def _append_missing(path: str, key: str, text: str) -> None:
 
 
 def upgrade_agent_conf(p: Paths) -> None:
-    """A box set up before #616 (or before its /data/storage existed, #1148) keeps its agent.json; add the system paths
-    and excludes it lacks, change nothing else."""
+    """A box set up before #616 (or before its /data/storage existed, #1148) keeps its agent.json; add the system and
+    k3s paths and excludes it lacks. A box set up before S-X (C-03) also gets the recovery index turned on with the
+    image profile. Change nothing else."""
     conf = json.loads(_read(p.backup_conf) or "{}")
     system = conf.get("units", {}).get("system")
     if not isinstance(system, dict):
         return
+    changed = False
+    # Only an agent.json this image wrote (its state on /data) gets the image profile.
+    if conf.get("state_dir") == p.backup and (conf.get("exact_recovery") is not True or conf.get("recovery_profile") != "image"):
+        conf["exact_recovery"], conf["recovery_profile"] = True, "image"
+        changed = True
+    k3s = conf.get("units", {}).get("k3s")
+    if isinstance(k3s, dict):
+        k3s_paths = list(k3s.get("paths") or [])
+        missing_k3s = [x for x in backup_k3s_paths(p) if x not in k3s_paths]
+        if missing_k3s:
+            k3s["paths"] = k3s_paths + missing_k3s
+            changed = True
     paths = list(system.get("paths") or [])
     excludes = list(system.get("excludes") or [])
     missing = [x for x in backup_system_paths(p) if x not in paths]
@@ -777,7 +809,7 @@ def upgrade_agent_conf(p: Paths) -> None:
         system["paths"] = paths + missing
     if missing_ex:
         system["excludes"] = excludes + missing_ex
-    if missing or missing_ex:
+    if missing or missing_ex or changed:
         write(p.backup_conf, json.dumps(conf, indent=2) + "\n")
 
 

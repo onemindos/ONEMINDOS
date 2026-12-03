@@ -29,6 +29,9 @@ type Config struct {
 	Generation int    `json:"generation"`
 	// ExactRecovery writes a complete-run index for supported clean-box restores.
 	ExactRecovery bool `json:"exact_recovery,omitempty"`
+	// RecoveryProfile names where a whole-box restore finds the live files:
+	// "developer" (the default) or "image" (recoveryprofile.go).
+	RecoveryProfile string `json:"recovery_profile,omitempty"`
 
 	StateDir   string `json:"state_dir"`   // state.json and hook staging
 	ScratchDir string `json:"scratch_dir"` // verified-restore scratch space
@@ -310,6 +313,9 @@ func (c *Config) Validate() error {
 	}
 	if c.JobPubKeyFile != "" && !filepath.IsAbs(c.JobPubKeyFile) {
 		return fmt.Errorf("job_pubkey_file must be an absolute path")
+	}
+	if _, err := recoveryProfileFor(*c); err != nil {
+		return err
 	}
 	if k := c.Units.K3s; k != nil && k.Version != "" && !tagValueRe.MatchString(k.Version) {
 		return fmt.Errorf("k3s version %q is not tag-safe", k.Version)

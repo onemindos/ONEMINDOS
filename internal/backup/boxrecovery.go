@@ -169,6 +169,16 @@ func StageExactRecovery(ctx context.Context, repo Repo, cfg Config, point BoxRec
 // RecoverExactUSB opens the existing repository with the kit's password.
 // Staging is read-only; explicit activation writes one fence to the USB disk.
 func RecoverExactUSB(ctx context.Context, cfg Config, mount, box, run string, key io.Reader, parent string, apply bool) (string, error) {
+	prof, err := recoveryProfileFor(cfg)
+	if err != nil {
+		return "", err
+	}
+	// Refuse an activation this install cannot do before reading the key or the disk.
+	if apply {
+		if _, err := activationProfile(cfg); err != nil {
+			return "", err
+		}
+	}
 	mount = filepath.Clean(mount)
 	if !filepath.IsAbs(mount) {
 		return "", errors.New("the USB mount must be an absolute path")
@@ -203,7 +213,7 @@ func RecoverExactUSB(ctx context.Context, cfg Config, mount, box, run string, ke
 	if len(text) < 32 || len(text) > 256 || strings.ContainsAny(text, "\r\n\x00") {
 		return "", errors.New("enter one recovery key from the kit on standard input")
 	}
-	keyFile, err := os.CreateTemp("/run", ".onemind-recovery-key-")
+	keyFile, err := os.CreateTemp(prof.live(prof.KeyDir), ".onemind-recovery-key-")
 	if err != nil {
 		return "", err
 	}

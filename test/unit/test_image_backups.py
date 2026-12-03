@@ -170,5 +170,135 @@ class StorageMount(unittest.TestCase):
                             r"(?m)\s%s(\s|$)" % re.escape(storage))
 
 
+UNIT = "os/rootfs/layers/onemind/usr/lib/systemd/system/onemind-box-recovery.service"
+
+
+def go_profile(name):
+    """One profile's literal fields from internal/backup/recoveryprofile.go."""
+    src = rd("internal", "backup", "recoveryprofile.go")
+    body = src[src.index("Recovery%s: {" % name.capitalize()):]
+    body = body[: body.index("\n\t},")]
+    out = dict(re.findall(r'(?m)^\t\t(\w+):\s+"([^"]*)",', body))
+    for key in ("Custodians", "Stop", "Start"):
+        out[key] = re.findall(r'"([^"]+)"', re.search(r"(?m)^\t\t%s:\s+\[\]string\{([^}]*)\}" % key, body).group(1))
+    return out
+
+
+def put(path, text):
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(text)
+
+
+class BoxRecovery(unittest.TestCase):
+    """Lane S, S-X (final review 2, C-03): the image writes the recovery index and ships the recovery tool, and the
+    image recovery profile in Go names the paths this image really uses. Activation stays off (steps 4-6)."""
+
+    def test_the_image_builds_and_ships_the_tool(self):
+        cf = rd("os", "rootfs", "Containerfile")
+        self.assertRegex(cf, r"RUN for b in [^;]*\bonemind-box-recovery\b[^;]*; do")
+        self.assertRegex(cf, r"COPY --from=onemind-go [^\n]*/out/onemind-box-recovery [^\n]*/usr/bin/")
+
+    def test_the_unit_only_writes_staging_and_its_request_folder(self):
+        u = rd(UNIT)
+        main = rd("cmd", "onemind-box-recovery", "main.go")
+        root = re.search(r'imageStagingRoot = "([^"]+)"', main).group(1)
+        req = re.search(r'requestDir\s+= "([^"]+)"', main).group(1)
+        self.assertEqual(re.findall(r"(?m)^ReadWritePaths=(.*)$", u), [f"{root} {req}"])
+        self.assertEqual(root, fb.Paths("/").backup)
+        self.assertIn("ProtectSystem=strict\n", u)
+        self.assertIn("PrivateNetwork=yes\n", u)
+        self.assertIn("Type=oneshot\n", u)
+        self.assertNotIn("[Install]", u)                   # never starts by itself
+        self.assertIn(f"ConditionPathExists={req}/request.env\n", u)
+        self.assertIn(f"StandardInput=file:{req}/key\n", u)
+        self.assertIn(f"EnvironmentFile={req}/request.env\n", u)
+        self.assertIn(f"Environment=ONEMIND_BACKUP_CONF={fb.Paths('/').backup_conf}\n", u)
+        self.assertIn("Environment=ONEMIND_BOX_RECOVERY_UNIT=1\n", u)
+        exec_start = re.search(r"(?m)^ExecStart=(.*)$", u).group(1)
+        self.assertNotIn("${", exec_start)                 # $NAME keeps each checked value one argument
+        self.assertNotIn("--confirm", exec_start)          # the unit never activates
+        for name in re.findall(r"ONEMIND_RECOVERY_\w+", main):
+            self.assertIn("$" + name, exec_start)
+
+    def test_the_go_image_profile_names_this_images_paths(self):
+        p, g = fb.Paths("/"), go_profile("image")
+        self.assertEqual(g["Etc"], p.etc)
+        self.assertEqual(g["AgentConf"], p.backup_conf)
+        self.assertEqual(g["AgentState"], p.backup)
+        self.assertEqual(g["GatewayDB"], p.gateway + "/onemind.db")
+        self.assertEqual(g["AuditLog"], p.gateway + "/audit.jsonl")
+        self.assertEqual(g["Custodians"], [p.gateway_custodian, p.custodian])
+        self.assertEqual(g["K3sData"], K3sPaths.data_dir(self))
+        conf = fb.backup_agent_conf(p, "0123456789ab")
+        self.assertEqual(conf["units"]["system"]["sqlite"][0]["path"], g["GatewayDB"])
+        self.assertEqual(conf["units"]["system"]["audit_log"], g["AuditLog"])
+        self.assertEqual(conf["units"]["k3s"]["state_db"], g["K3sData"] + "/server/db/state.db")
+        self.assertEqual(conf["device_key_file"], g["AgentState"] + "/secrets/device.key")
+        # The gateway's units on the image: no token timer, and every name is a unit this image ships.
+        for unit in g["Stop"] + g["Start"]:
+            self.assertNotIn("token.timer", unit)
+        self.assertEqual(sorted(g["Stop"]), sorted(g["Start"]))
+
+    def test_a_new_image_hub_writes_the_recovery_index_with_the_image_profile(self):
+        c = fb.backup_agent_conf(fb.Paths("/"), "0123456789ab")
+        self.assertIs(c["exact_recovery"], True)
+        self.assertEqual(c["recovery_profile"], "image")
+
+    def test_identity_files_and_node_password_join_once_they_exist(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as t:
+            p = fb.Paths(t)
+            c = fb.backup_agent_conf(p, "0123456789ab")
+            self.assertIn(p.backup_conf, c["units"]["system"]["paths"])     # written in the same step
+            for d in (p.backup_secrets, p.gateway_custodian, p.custodian):
+                self.assertNotIn(d, c["units"]["system"]["paths"])          # restic fails on a missing source
+            self.assertNotIn("/etc/rancher/node/password", c["units"]["k3s"]["paths"])
+            for d in (p.backup_secrets, p.gateway_custodian, p.custodian, os.path.dirname(p.node_password)):
+                os.makedirs(d)
+            put(p.node_password, "x")
+            c = fb.backup_agent_conf(p, "0123456789ab")
+            paths = c["units"]["system"]["paths"]
+            self.assertEqual(paths[3:7], [p.backup_conf, p.backup_secrets, p.gateway_custodian, p.custodian])
+            self.assertEqual(c["units"]["k3s"]["paths"][-1], "/etc/rancher/node/password")
+
+    def test_an_existing_box_gets_the_recovery_index_and_keeps_the_rest(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as t:
+            p = fb.Paths(t)
+            os.makedirs(os.path.dirname(p.node_password))
+            put(p.node_password, "x")
+            os.makedirs(p.backup)
+            old = fb.backup_agent_conf(p, "0123456789ab")
+            old["exact_recovery"] = False                                  # written before S-X
+            del old["recovery_profile"]
+            old["units"]["k3s"]["paths"] = old["units"]["k3s"]["paths"][:3]
+            old["retention"]["daily"] = 9                                  # an owner's own change
+            with open(p.backup_conf, "w") as f:
+                json.dump(old, f)
+            fb.upgrade_agent_conf(p)
+            fb.upgrade_agent_conf(p)                                       # idempotent
+            got = json.loads(rd(p.backup_conf))
+            self.assertIs(got["exact_recovery"], True)
+            self.assertEqual(got["recovery_profile"], "image")
+            self.assertEqual(got["units"]["k3s"]["paths"].count("/etc/rancher/node/password"), 1)
+            self.assertEqual(got["retention"]["daily"], 9)
+            self.assertEqual(got["units"]["k3s"]["state_db"], old["units"]["k3s"]["state_db"])
+
+    def test_an_agent_conf_from_elsewhere_is_not_given_the_image_profile(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as t:
+            p = fb.Paths(t)
+            os.makedirs(p.backup)
+            other = fb.backup_agent_conf(p, "0123456789ab")
+            other.update(state_dir="/var/lib/onemind-backup", exact_recovery=False)
+            del other["recovery_profile"]
+            with open(p.backup_conf, "w") as f:
+                json.dump(other, f)
+            fb.upgrade_agent_conf(p)
+            got = json.loads(rd(p.backup_conf))
+            self.assertIs(got["exact_recovery"], False)
+            self.assertNotIn("recovery_profile", got)
+
+
 if __name__ == "__main__":
     unittest.main()
