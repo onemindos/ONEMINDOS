@@ -41,6 +41,7 @@ from .jobs import AgentClient, AgentError, load_or_create_job_key
 from .kit import answer_ok, challenge, kit_text, new_owner_key, parse_typed_key, verifier, verifier_ok
 from .kube import DryKube, Kube, KubeError, Workload
 from .manifest import BackupSpec, backup_spec, database_spec
+from .nodes import NodeBackups
 from .settings import BackupsSettings
 from .units import EXPORT_FILE, public_view, unit_set, write_export
 from .store import (
@@ -141,6 +142,7 @@ class BackupService:
             self.agent = AgentClient(settings.agent_url, load_or_create_job_key(Path(key_file)), gw.clock,
                                      settings.job_timeout_s)
         self.worker = Worker(inline)
+        self.nodes = NodeBackups(gw, self.repo)  # apps that run on a worker machine (Market 3.0 task 10)
         # D-028: the disk (LUKS) recovery key is read ("peek", the node keeps it) while a kit is issued and destroyed
         # ("forget") when the owner confirms that kit, so a closed tab or a dropped connection loses nothing. The
         # router sets both to the storage service; None, or no key waiting, leaves the disk key out of the kit.
@@ -166,6 +168,7 @@ class BackupService:
         acts.register_type("backup.destination.remove", FeatureAction("destructive", self._act_dest_remove))
         acts.register_type("backup.kit.issue", FeatureAction("sensitive", self._act_kit_issue))
         acts.register_type("backup.content.set", FeatureAction("write", self._act_content_set))
+        acts.after_dispatch.append(self.nodes.after_dispatch)
 
     # ---- plumbing ---------------------------------------------------------------------------
     @property
@@ -334,6 +337,8 @@ class BackupService:
         failed: dict[str, str] = {}
         apps: list[dict] = []
         cold: list[tuple[AppEntry, list[Workload]]] = []
+        on_node = self.nodes.where()  # app id -> worker machine: their data is not on the hub's disk
+        node_entries: dict[str, list[dict]] = {}
         builtin_failed: dict[str, str] = {}
         state, error, units, added = "failed", None, [], None
         try:
@@ -344,7 +349,7 @@ class BackupService:
                     if problem and (only is None or only == app.id):
                         failed[f"app:{app.id}"] = problem
                     continue
-                apps.append(entry)
+                (node_entries.setdefault(on_node[app.id], []) if app.id in on_node else apps).append(entry)
                 if only is not None and only != app.id:
                     continue
                 unit = f"app:{app.id}"
@@ -370,7 +375,7 @@ class BackupService:
                         problem = f"could not stop the app for a cold copy: {e}"
                 if problem:
                     failed[unit] = problem
-            if only is not None and f"app:{only}" not in failed and not any(a["id"] == only for a in apps):
+            if only is not None and f"app:{only}" not in failed and not any(a["id"] == only for a in apps + [e for es in node_entries.values() for e in es]):
                 failed[f"app:{only}"] = "the app is not installed or has no volumes or database"
             if only is None:  # kept out of `failed` until the agent has run: skip_units is for its own units
                 self._export_builtins(hooks, builtin_failed)
@@ -381,11 +386,18 @@ class BackupService:
                 params["units"] = [f"app:{only}"]
             elif failed:
                 params["skip_units"] = sorted(failed)
-            if only is None or f"app:{only}" not in failed:
+            if only in on_node and f"app:{only}" not in failed:
+                units = self._send_nodes(node_entries, run_id, reason, action_id, failed)
+                # asked, not done: the machine's own report is on the app's card
+                state = "failed" if any(u["state"] == "failed" for u in units) else "partial"
+                error = units[0]["error"] if state == "failed" else f"machine {on_node[only]} was asked to back up {only}; see the app's backup card"
+            elif only is None or f"app:{only}" not in failed:
                 result = self._job("backup.run", params, action_id) or {}
                 state, error = result.get("state", "failed"), result.get("error") or None
                 units, added = result.get("units") or [], result.get("bytes_added")
                 destination_id = destination_id or result.get("target_id")
+                if only is None and node_entries:  # asked, not done: each machine's own report is on the app's card
+                    units += self._send_nodes(node_entries, run_id, reason, action_id, failed)
         except (AgentError, Unavailable) as e:
             error = str(e)
         finally:
@@ -418,6 +430,18 @@ class BackupService:
                                      "failed_units": [u["unit"] for u in units if u.get("state") != "succeeded"]},
                     severity=sev, action_id=action_id, dedupe_key=None if state == "succeeded" else "backup:run:failing")
         return run_json(row)
+
+    def _send_nodes(self, node_entries: dict[str, list[dict]], run_id: str, reason: str, action_id: str | None,
+                    failed: dict[str, str]) -> list[dict]:
+        """One signed backup.run job per worker machine, for its apps whose hooks did not fail (nodes.py)."""
+        out: list[dict] = []
+        for node_id, entries in sorted(node_entries.items()):
+            ok = [e for e in entries if f"app:{e['id']}" not in failed]
+            problem = self.nodes.send(self.agent.key, node_id, run_id, reason, ok, action_id) if ok else None
+            for e in ok:
+                out.append({"unit": f"app:{e['id']}", "node_id": node_id, "state": "failed" if problem else "requested",
+                            "error": problem})
+        return out
 
     def _act_run(self, a: Action, finish: Callable[[ExecResult], None]) -> None:
         def work() -> None:

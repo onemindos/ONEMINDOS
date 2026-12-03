@@ -1987,6 +1987,147 @@
         "title": "AppAccess",
         "type": "object"
       },
+      "AppBackupCard": {
+        "additionalProperties": false,
+        "description": "Market 3.0 task 10: where one app is backed up from, and what that machine last reported.",
+        "properties": {
+          "app_id": {
+            "title": "App Id",
+            "type": "string"
+          },
+          "hostname": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hostname"
+          },
+          "last_job_sent_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "when the gateway last asked the machine to back the app up",
+            "title": "Last Job Sent At"
+          },
+          "last_result": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "succeeded | partial | failed | none, as the machine reports it",
+            "title": "Last Result"
+          },
+          "last_run_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "the machine's own last backup run, from its heartbeat",
+            "title": "Last Run At"
+          },
+          "machine": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "that machine's presence: online | offline | unknown; null on the hub",
+            "title": "Machine"
+          },
+          "node_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "the worker machine whose disk holds the app's data; null on the hub",
+            "title": "Node Id"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "registered_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Registered At"
+          },
+          "state": {
+            "enum": [
+              "hub",
+              "ok",
+              "partial",
+              "failing",
+              "none",
+              "no_agent",
+              "unreachable"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "where": {
+            "enum": [
+              "hub",
+              "machine"
+            ],
+            "title": "Where",
+            "type": "string"
+          }
+        },
+        "required": [
+          "app_id",
+          "where",
+          "node_id",
+          "hostname",
+          "machine",
+          "registered_at",
+          "last_job_sent_at",
+          "last_run_at",
+          "last_result",
+          "state",
+          "reason"
+        ],
+        "title": "AppBackupCard",
+        "type": "object"
+      },
       "AppBuild": {
         "description": "metadata.build: OneMind rebuilt this app's image (sdk/tools/app-factory); upstream did not publish it.",
         "properties": {
@@ -29035,7 +29176,7 @@
     },
     "/mcp": {
       "post": {
-        "description": "One JSON-RPC 2.0 message per request: initialize, ping, tools/list, tools/call. Read tools (get_instance, list_nodes, get_node, list_apps, get_app, list_actions, get_action, search_audit, list_studio_templates, get_calls_status, get_weather, get_nearby_status, calculate, native_library_status, map_packs_list, work_tasks_list, work_task_get, get_backup_status, list_backup_runs, list_backup_snapshots, get_os_updates, get_os_update_history, stat_file, list_machines, get_machine, get_storage, list_alerts, get_alert, get_mesh, get_update_settings, read_app_logs), one request-only tool (request_action) and onemind:// resources. No approve tool. Notifications get 202; over the per-agent message limit, 429.",
+        "description": "One JSON-RPC 2.0 message per request: initialize, ping, tools/list, tools/call. Read tools (get_instance, list_nodes, get_node, list_apps, get_app, list_actions, get_action, search_audit, list_studio_templates, get_calls_status, get_weather, get_nearby_status, calculate, native_library_status, map_packs_list, work_tasks_list, work_task_get, get_backup_status, get_app_backup, list_backup_runs, list_backup_snapshots, get_os_updates, get_os_update_history, stat_file, list_machines, get_machine, get_storage, list_alerts, get_alert, get_mesh, get_update_settings, read_app_logs), one request-only tool (request_action) and onemind:// resources. No approve tool. Notifications get 202; over the per-agent message limit, 429.",
         "operationId": "mcp.post",
         "requestBody": {
           "content": {
@@ -38593,6 +38734,97 @@
         "summary": "Get State",
         "tags": [
           "automation"
+        ]
+      }
+    },
+    "/v1/backups/apps/{app_id}": {
+      "get": {
+        "description": "The app's backup card: from the hub, or from the worker machine it runs on (its own last report).",
+        "operationId": "backups.apps.get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "app_id",
+            "required": true,
+            "schema": {
+              "pattern": "^[a-z0-9]([a-z0-9-]{0,57}[a-z0-9])?$",
+              "title": "App Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppBackupCard"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "No such resource (not_found)"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request failed validation (conflict, with the bad fields in message)"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "unavailable: a feature is switched off or the service behind it cannot be used right now (see `reason` and Retry-After)"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "backups:read"
+            ]
+          }
+        ],
+        "summary": "App Backup",
+        "tags": [
+          "backups"
         ]
       }
     },

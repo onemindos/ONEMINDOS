@@ -17,7 +17,7 @@ import secrets
 from datetime import datetime, timedelta
 from typing import Annotated, Any, Literal
 
-from fastapi import Depends, FastAPI, Header, Query, Request, Response
+from fastapi import Depends, FastAPI, Header, Path, Query, Request, Response
 from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, field_validator
 
@@ -59,6 +59,22 @@ class _Request(JsonBody):
     reason: str | None = Field(default=None, max_length=500)
     expires_at: AwareDatetime | None = None
     approve: bool = False
+
+
+class AppBackupCard(BaseModel):
+    """Market 3.0 task 10: where one app is backed up from, and what that machine last reported."""
+    model_config = ConfigDict(extra="forbid")
+    app_id: str
+    where: Literal["hub", "machine"]
+    node_id: str | None = Field(description="the worker machine whose disk holds the app's data; null on the hub")
+    hostname: str | None
+    machine: str | None = Field(description="that machine's presence: online | offline | unknown; null on the hub")
+    registered_at: AwareDatetime | None
+    last_job_sent_at: AwareDatetime | None = Field(description="when the gateway last asked the machine to back the app up")
+    last_run_at: str | None = Field(description="the machine's own last backup run, from its heartbeat")
+    last_result: str | None = Field(description="succeeded | partial | failed | none, as the machine reports it")
+    state: Literal["hub", "ok", "partial", "failing", "none", "no_agent", "unreachable"]
+    reason: str | None
 
 
 class AppScope(BaseModel):
@@ -308,6 +324,15 @@ def register(app: FastAPI, gw: Gateway) -> None:
              response_model=BackupStatus, responses=error_responses(401, 403))
     def status(_: Principal = Depends(reader)):
         return svc.status()
+
+    @app.get("/v1/backups/apps/{app_id}", operation_id="backups.apps.get", tags=tags,
+             response_model=AppBackupCard, responses=error_responses(401, 403, 404),
+             openapi_extra={"security": [{"bearer": ["backups:read"]}]})
+    def app_backup(app_id: str = Path(pattern=APP_ID_RE.pattern), _: Principal = Depends(reader)):
+        """The app's backup card: from the hub, or from the worker machine it runs on (its own last report)."""
+        if app_id not in gw.catalog.load():
+            raise ApiError(404, "not_found", f"{app_id} is not in the catalogue")
+        return svc.nodes.card(app_id)
 
     @app.get("/v1/backups/destinations", operation_id="backups.destinations.list", tags=tags,
              response_model=list[BackupDestination], responses=error_responses(401, 403))
