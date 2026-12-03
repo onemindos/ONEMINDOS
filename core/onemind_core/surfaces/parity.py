@@ -337,6 +337,9 @@ HUMAN_ONLY: dict[str, str] = {
     # #693: the signed-in person's own quarantined browser downloads (an owner sees everyone's).
     "GET /v1/files/downloads": PERSON,
     "GET /v1/files/versions": PERSON,
+    "GET /v1/files/details": PERSON,                     # a photo's camera and GPS, or a video's codecs, read in the media sandbox
+    "GET /v1/photos/assets/{asset_id}/details": PERSON,  # the same, for the person's own photo (shares strip the location)
+    "GET /v1/photos/pins": PERSON,                       # where the person's own photos were taken
     "GET /v1/me": PERSON,
     "PATCH /v1/me": PERSON,
     "GET /v1/me/dashboard-card": PERSON,
@@ -370,6 +373,7 @@ HUMAN_ONLY: dict[str, str] = {
     "GET /v1/events": BYTES,
     "GET /v1/files/download": BYTES,
     "GET /v1/files/preview": BYTES,
+    "GET /v1/files/thumbnail": BYTES,
     "GET /v1/share/{token}/items/{index}": BYTES,
     "POST /v1/files/uploads": BYTES,
     "DELETE /v1/files/uploads/{upload_id}": BYTES,
@@ -392,6 +396,7 @@ HUMAN_ONLY: dict[str, str] = {
     "GET /v1/migrate/repo/{plan_id}/{typ}/{name}": BYTES,
     "POST /v1/migrate/repo/{plan_id}/{typ}/{name}": BYTES,
     "GET /v1/photos/assets/{asset_id}/content": BYTES,
+    "GET /v1/photos/assets/{asset_id}/thumbnail": BYTES,
     "POST /v1/photos/uploads": BYTES,
     "PATCH /v1/photos/uploads/{upload_id}": BYTES,
     "PUT /v1/sync/chunks/{chunk_hash}": BYTES,
