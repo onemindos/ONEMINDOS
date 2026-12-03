@@ -125,12 +125,53 @@ function OwnerAgents({ token }: { token: string }) {
         })}
       </div>;
     }}</Load>
+    <FoundOnMachines client={client} approvals={approvals.data ?? []} onFiled={() => void approvals.reload()} />
     <AgentLobby client={client} onApproved={() => void discovery.reload()} />
     {scope && <ScopeReview agent={scope} client={client} onClose={() => { setScope(undefined); void approvals.reload(); }} />}
     {selectedRevoke && <Dialog open onClose={() => setSelectedRevoke(undefined)} role="alertdialog"
       title={`Revoke ${labelFor(selectedRevoke.id)}?`} description="The hub will remove the agent’s key and verify that the broker disconnected it."
       actions={<><Button variant="ghost" onClick={() => setSelectedRevoke(undefined)}>Keep access</Button>
         <Button variant="danger" disabled={busy} onClick={() => void revoke(selectedRevoke)}>Revoke access</Button></>} />}
+  </Card>;
+}
+
+// MH-11: agent programs onemindd found installed on a machine (heartbeat agents_found, names only).
+// Connect files an owner approval card (agent.connect); nothing is set up until the owner approves.
+function FoundOnMachines({ client, approvals, onFiled }: { client: OneMind; approvals: Action[]; onFiled: () => void }) {
+  const nodes = usePoll(() => viaSdk(() => client.nodes.list()));
+  const run = useRun();
+  const [busy, doBusy] = useBusy();
+  const [filed, setFiled] = useState<Record<string, Action>>({});
+  const waiting = (node: string, harness: string) => filed[node + '/' + harness] ?? approvals.find((a) => a.type === 'agent.connect'
+    && a.state === 'awaiting_approval' && a.params.node_id === node && a.params.harness === harness);
+
+  function connect(node: string, harness: string) {
+    return doBusy(() => run(async () => {
+      await viaSdk(() => client.instance.get());
+      const body = { type: 'agent.connect', params: { node_id: node, harness }, idempotency_key: uuid4(), expires_at: new Date(client.hubNow() + 24 * 3600_000).toISOString() };
+      const action = await viaSdk(() => client.call<Action>({ method: 'POST', path: '/v1/actions', body, retry: true }));
+      setFiled((rows) => ({ ...rows, [node + '/' + harness]: action }));
+      onFiled();
+    }, 'Could not ask to connect ' + harness));
+  }
+
+  return <Card level={3} as="section" title="Found on machines">
+    <Load res={nodes} what="Reading the machines">{(list) => {
+      const rows = list.filter((n) => (n.agents_found ?? []).length > 0);
+      return rows.length === 0 ? <p>No agent program was found on your machines.</p> : <div className="dash-stack">
+        {rows.map((n) => <div key={n.node_id}>
+          <p><strong>{n.hostname ?? n.node_id}</strong>{n.presence === 'online' ? '' : ' (offline)'}</p>
+          {(n.agents_found ?? []).map((f) => {
+            const pending = waiting(n.node_id, f.harness);
+            return <div key={f.harness} className="om-row">
+              <span>{f.harness}: found, not connected{f.via === 'login_shell' ? ' (on the login shell path)' : ''}</span>
+              {pending ? <Link to={href.approval(pending.id)}>Review approval for {f.harness} on {n.hostname ?? n.node_id}</Link>
+                : <Button size="sm" variant="secondary" disabled={busy || n.presence !== 'online'} onClick={() => void connect(n.node_id, f.harness)}>Connect {f.harness} on {n.hostname ?? n.node_id}</Button>}
+            </div>;
+          })}
+        </div>)}
+      </div>;
+    }}</Load>
   </Card>;
 }
 

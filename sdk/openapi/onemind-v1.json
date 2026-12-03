@@ -1113,6 +1113,42 @@
         "title": "AgentDiscoveryView",
         "type": "object"
       },
+      "AgentFound": {
+        "description": "An agent program found on a machine (heartbeat `agents_found`). Never a path.",
+        "properties": {
+          "harness": {
+            "description": "the program name the machine probe looks for",
+            "enum": [
+              "claude",
+              "codex",
+              "hermes",
+              "opencode",
+              "pi",
+              "gemini",
+              "grok",
+              "openclaw",
+              "deerflow"
+            ],
+            "title": "Harness",
+            "type": "string"
+          },
+          "via": {
+            "description": "on the service's PATH, or only on the login shell's PATH",
+            "enum": [
+              "path",
+              "login_shell"
+            ],
+            "title": "Via",
+            "type": "string"
+          }
+        },
+        "required": [
+          "harness",
+          "via"
+        ],
+        "title": "AgentFound",
+        "type": "object"
+      },
       "AgentInputsBody": {
         "additionalProperties": false,
         "properties": {
@@ -9588,6 +9624,7 @@
           },
           "type": {
             "enum": [
+              "agent.connect",
               "agent.join",
               "app.disable",
               "app.enable",
@@ -15923,6 +15960,21 @@
         "additionalProperties": true,
         "description": "One node: the §2 heartbeat plus the gateway's `status` and `last_seen`. More fields may appear.",
         "properties": {
+          "agents_found": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/AgentFound"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "MH-11: agent programs installed on this machine (names only, not necessarily connected); absent from older agents",
+            "title": "Agents Found"
+          },
           "arch": {
             "anyOf": [
               {

@@ -24,6 +24,8 @@ const candidate = {
 };
 const lobbyOff = { enabled: false, open: false, ttl_seconds: 900, limit: 16, candidates: [] };
 let lobby: Record<string, unknown> = lobbyOff;
+let nodes: Record<string, unknown>[] = [];
+let filedAction: Record<string, unknown> | undefined;
 
 function gateway(joined = false, extra: Record<string, unknown> = {}) {
   let agents = [{ ...agent, state: joined ? 'joined' : agent.state, ...extra }];
@@ -33,11 +35,13 @@ function gateway(joined = false, extra: Record<string, unknown> = {}) {
     const path = new URL(url).pathname;
     if (path === '/v1/agents/discovered') return response({ connection: 'live', agents });
     if (path === '/v1/agents/lobby') return response(lobby);
+    if (path === '/v1/nodes') return response(nodes);
     if (path === '/v1/agents/lobby/approve' && init?.method === 'POST') {
       lobby = { ...lobby, candidates: [] };
       return response({ id: JSON.parse(String(init.body)).name, nkey: candidate.nkey });
     }
     if (path === '/v1/instance') return response({ name: 'Fixture hub' });
+    if (path === '/v1/actions' && init?.method === 'POST') filedAction = JSON.parse(String(init.body));
     if (path === '/v1/actions') return response(init?.method === 'POST' ? { id: 'act_1', state: 'awaiting_approval' } : []);
     if (path === '/v1/stop' && init?.method === 'POST') {
       stop = { ...JSON.parse(String(init.body)), id: 'stop_1', active: true, targets: [{ kind: 'nats', status: 'unconfirmed' }] };
@@ -64,7 +68,7 @@ function mount() {
   return userEvent.setup();
 }
 
-afterEach(() => { auth.role = 'owner'; lobby = lobbyOff; vi.unstubAllGlobals(); });
+afterEach(() => { auth.role = 'owner'; lobby = lobbyOff; nodes = []; filedAction = undefined; vi.unstubAllGlobals(); });
 
 it('says unknown keys are refused when the lobby is off', async () => {
   gateway();
@@ -162,4 +166,27 @@ it('does not query the owner registry for another household role', () => {
   mount();
   expect(screen.getByText('The hub owner manages agents on a connected hub.')).toBeInTheDocument();
   expect(fetch).not.toHaveBeenCalled();
+});
+
+const studio = { node_id: 'box-1', hostname: 'studio', presence: 'online', status: 'online', last_seen: '2026-11-30T12:00:00Z',
+  agents_found: [{ harness: 'claude', via: 'login_shell' }, { harness: 'codex', via: 'path' }] };
+
+it('says honestly that no agent program was found', async () => {
+  nodes = [{ ...studio, agents_found: undefined }];
+  gateway();
+  mount();
+  expect(await screen.findByText('No agent program was found on your machines.')).toBeInTheDocument();
+});
+
+it('lists programs found on a machine and files an approval for Connect, never connecting by itself', async () => {
+  nodes = [studio, { ...studio, node_id: 'box-2', hostname: 'nas', presence: 'offline', agents_found: [{ harness: 'hermes', via: 'path' }] }];
+  gateway();
+  const user = mount();
+  expect(await screen.findByText('claude: found, not connected (on the login shell path)')).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Connect hermes on nas' })).toBeDisabled();
+  expect(filedAction).toBeUndefined();
+  await user.click(screen.getByRole('button', { name: 'Connect claude on studio' }));
+  expect(await screen.findByRole('link', { name: 'Review approval for claude on studio' })).toBeInTheDocument();
+  expect(filedAction).toMatchObject({ type: 'agent.connect', params: { node_id: 'box-1', harness: 'claude' } });
+  expect(screen.getByRole('button', { name: 'Connect codex on studio' })).toBeEnabled();
 });
