@@ -189,10 +189,10 @@ def main():
             verdict = (re.findall(r"verdict=(\S+)", line6) or [None])[0]
             back = vm.wait_gate()
             vm.shell_ready()
-            grub = battery.envkv(vm.run(battery.ENV)[1])
+            env = battery.slot_env(vm)    # grubenv, or the firmware entries on the signed-UKI route
             record("EG6", rc6 == 0 and g6 == ("mark-bad", "A", "8") and verdict == "image-bad"
-                   and back == ("committed-boot", "B", "2") and "A_OK=0" in grub,
-                   f"install_rc={rc6} gate={g6} verdict={verdict} then={back} grubenv={grub}")
+                   and back == ("committed-boot", "B", "2") and "A_OK=0" in env,
+                   f"install_rc={rc6} gate={g6} verdict={verdict} then={back} slot_env={env}")
         rc = 0
     except (TimeoutError, RuntimeError) as e:
         record("HARNESS", False, f"aborted: {e}")

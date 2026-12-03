@@ -9,6 +9,7 @@
 #   make image   BOARD=x86_64-efi VERSION=0.1.0 KEYRING=rauc-ca.pem SECUREBOOT=0 -> GRUB-route image trusting the real RAUC CA (Step 5; public cert only)
 #   make release-image BOARD=x86_64-efi VERSION=... TRUST=<dir>  -> out/image-<board>/ with the release CA as keyring (installer stick)
 #   make fixtures BOARD=x86_64-efi [UPTO=T5] [HW=1]     -> out/fx-<board>/ (battery inputs; HW=1 for founder kits)
+#   make fixtures BOARD=x86_64-efi SECUREBOOT=0          -> GRUB-route fixtures (the default follows the board's route)
 #   make fixtures ... DATA_FS=luks2                      -> data partition left blank, encrypted on first boot
 #   make dataenc BOARD=x86_64-efi                       -> out/dataenc-<board>/ (E1-E7 and the reset tests R1-R2; DATAENC_ARGS='--only reset' runs just R1-R2)
 #   make battery BOARD=x86_64-efi [UPTO=T5]             -> out/battery-<board>/ (serial log, results.json)
@@ -105,9 +106,12 @@ release-image: tools
 	$(DOCKER_RUN) -v "$(abspath $(TRUST))":/trust:ro -e TRUSTDIR=/trust -e VERSION=$(VERSION) -e BOARD=$(BOARD) -e SECUREBOOT=$(SECUREBOOT) -e ROOTFS=/out/$(notdir $(ROOTFS)) -e SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) $(TOOLS) \
 	  /src/os/assemble/release-image.sh /out/image-$(BOARD)
 
+# The fixtures follow SECUREBOOT, i.e. the board's boot route (Lane S part S-K, CRITERIA.md section 5): signed-UKI-route
+# fixtures on x86_64-efi (throwaway db key), GRUB everywhere else and with SECUREBOOT=0. They record it in boot-route.
 fixtures: tools
 	@test -f $(ROOTFS) || $(MAKE) rootfs BOARD=$(BOARD) LEG=$(LEG)
 	$(DOCKER_RUN) -e HW=$(HW) -e DATA_FS=$(DATA_FS) -e EDGE=$(EDGE) -e SIGNED=$(SIGNED) -e US_OVERLAY=/out/us-$(BOARD)/overlay -e DEV_SIGNED=$(DEV_SIGNED) \
+	  -e SECUREBOOT=$(SECUREBOOT) \
 	  $(TOOLS) /src/test/qemu/mkfixtures.sh $(BOARD) /out/$(notdir $(ROOTFS)) /out/fx-$(BOARD) $(UPTO)
 
 battery:
@@ -161,7 +165,7 @@ wizard:
 	  rc=$$?; rm -rf $(OUT)/wizard-$(BOARD)/work; exit $$rc
 
 # Boot menu lock (test/qemu/bootlock.py): the GRUB menu asks for a login before it lets anyone edit a kernel
-# command line. Copies the fixture disk like `firstboot`.
+# command line. Copies the fixture disk like `firstboot`. GRUB route only: on x86_64-efi make the fixtures with SECUREBOOT=0.
 bootlock:
 	@test -f $(OUT)/fx-$(BOARD)/disk.img || $(MAKE) fixtures BOARD=$(BOARD)
 	mkdir -p $(OUT)/bootlock-$(BOARD)
@@ -230,6 +234,8 @@ dev-channel-image: tools
 # throwaway TUF root of the ceremony's shape is baked into fixtures made here with SIGNED=1, the channels are published
 # on this host with os/update/tuf-repo.py (pinned python-tuf in $(TUF_VENV); the private keys are deleted right after),
 # and the guest's updater fetches them over QEMU's user network. Always remakes the fixtures: run it on its own.
+# The fixtures stay on the GRUB route until UKI releases are signed and published (Lane S part S-CD): usrepo.py writes
+# the GRUB route's compatible into the release records.
 TUF_VENV ?= $(OUT)/tuf-venv
 .PHONY: update-signed
 update-signed: tools
@@ -237,7 +243,7 @@ update-signed: tools
 	  $(TUF_VENV)/bin/pip install -q --require-hashes --only-binary :all: -r os/update/requirements-tuf.txt; }
 	rm -rf $(OUT)/us-$(BOARD)
 	$(TUF_VENV)/bin/python -I test/qemu/usrepo.py keys $(OUT)/us-$(BOARD)
-	$(MAKE) fixtures BOARD=$(BOARD) SIGNED=1
+	$(MAKE) fixtures BOARD=$(BOARD) SIGNED=1 SECUREBOOT=0
 	$(TUF_VENV)/bin/python -I test/qemu/usrepo.py channels $(OUT)/us-$(BOARD) $(OUT)/fx-$(BOARD)/us $(BOARD)
 	mkdir -p $(OUT)/updatesigned-$(BOARD)
 	$(DOCKER_RUN) $(KVM) $(TOOLS) python3 -I /src/test/qemu/updatesigned.py --board $(BOARD) \
@@ -252,7 +258,7 @@ update-dev-signed: tools
 	  $(TUF_VENV)/bin/pip install -q --require-hashes --only-binary :all: -r os/update/requirements-tuf.txt; }
 	rm -rf $(OUT)/us-$(BOARD)
 	$(TUF_VENV)/bin/python -I test/qemu/usrepo.py keys $(OUT)/us-$(BOARD) --dev
-	$(MAKE) fixtures BOARD=$(BOARD) DEV_SIGNED=1
+	$(MAKE) fixtures BOARD=$(BOARD) DEV_SIGNED=1 SECUREBOOT=0
 	$(TUF_VENV)/bin/python -I test/qemu/usrepo.py channels $(OUT)/us-$(BOARD) $(OUT)/fx-$(BOARD)/us $(BOARD) --dev
 	mkdir -p $(OUT)/updatedev-$(BOARD)
 	$(DOCKER_RUN) $(KVM) $(TOOLS) python3 -I /src/test/qemu/updatesigned.py --dev --board $(BOARD) \
@@ -272,7 +278,8 @@ memory-test:
 	  rc=$$?; rm -f $(OUT)/memory-$(BOARD)/work/disk.img; exit $$rc
 
 
-# Encrypted data (test/qemu/dataenc.py, CRITERIA-DATAENC.md). Needs fixtures made with DATA_FS=luks2.
+# Encrypted data (test/qemu/dataenc.py, CRITERIA-DATAENC.md). Needs fixtures made with DATA_FS=luks2. On signed-UKI-route
+# fixtures it also runs ES1-ES3 (Secure Boot on with throwaway keys, a software TPM; section 5).
 dataenc:
 	@test -f $(OUT)/fx-$(BOARD)/disk.img || $(MAKE) fixtures BOARD=$(BOARD) UPTO=T5 DATA_FS=luks2
 	mkdir -p $(OUT)/dataenc-$(BOARD)
