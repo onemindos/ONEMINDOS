@@ -10498,6 +10498,109 @@
         "title": "Grid",
         "type": "object"
       },
+      "HardwareKeysView": {
+        "additionalProperties": false,
+        "description": "GET /v1/system/hardware-keys.",
+        "properties": {
+          "at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The hub's own clock now",
+            "title": "At"
+          },
+          "available": {
+            "title": "Available",
+            "type": "boolean"
+          },
+          "message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Message"
+          },
+          "nvme_available": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "nvme could run; false means the drives are unknown, not absent",
+            "title": "Nvme Available"
+          },
+          "nvme_drives": {
+            "items": {
+              "$ref": "#/components/schemas/NvmeDriveView"
+            },
+            "title": "Nvme Drives",
+            "type": "array"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "enum": [
+                  "host_service_unreachable",
+                  "host_service_error",
+                  "bad_response"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "security_keys": {
+            "items": {
+              "$ref": "#/components/schemas/SecurityKeyView"
+            },
+            "title": "Security Keys",
+            "type": "array"
+          },
+          "security_keys_available": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "fido2-token could run; false means the list is unknown, not empty",
+            "title": "Security Keys Available"
+          },
+          "tpm": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TpmView"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "available"
+        ],
+        "title": "HardwareKeysView",
+        "type": "object"
+      },
       "Healthz": {
         "properties": {
           "ok": {
@@ -16420,6 +16523,52 @@
         "title": "NotificationSummary",
         "type": "object"
       },
+      "NvmeDriveView": {
+        "additionalProperties": false,
+        "properties": {
+          "block_erase": {
+            "title": "Block Erase",
+            "type": "boolean"
+          },
+          "crypto_erase": {
+            "title": "Crypto Erase",
+            "type": "boolean"
+          },
+          "device": {
+            "title": "Device",
+            "type": "string"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
+          },
+          "overwrite": {
+            "title": "Overwrite",
+            "type": "boolean"
+          },
+          "sanitize": {
+            "description": "The drive offers at least one sanitize action (the fast wipe's hardware path)",
+            "title": "Sanitize",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "device",
+          "crypto_erase",
+          "block_erase",
+          "overwrite",
+          "sanitize"
+        ],
+        "title": "NvmeDriveView",
+        "type": "object"
+      },
       "Observation": {
         "properties": {
           "observed_at": {
@@ -20741,6 +20890,36 @@
           "name"
         ],
         "title": "SectionFields",
+        "type": "object"
+      },
+      "SecurityKeyView": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "product_id": {
+            "title": "Product Id",
+            "type": "string"
+          },
+          "vendor_id": {
+            "title": "Vendor Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "vendor_id",
+          "product_id"
+        ],
+        "title": "SecurityKeyView",
         "type": "object"
       },
       "Seen": {
@@ -26193,6 +26372,44 @@
           "one_time"
         ],
         "title": "TotpSetup",
+        "type": "object"
+      },
+      "TpmView": {
+        "additionalProperties": false,
+        "properties": {
+          "pcr7_sha256": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "PCR 7 (Secure Boot state) now, sha256 bank, hex; the encrypted /data unlock is bound to it",
+            "title": "Pcr7 Sha256"
+          },
+          "present": {
+            "description": "A TPM 2.0 resource manager (/dev/tpmrm0) exists on this box",
+            "title": "Present",
+            "type": "boolean"
+          },
+          "problem": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Problem"
+          }
+        },
+        "required": [
+          "present"
+        ],
+        "title": "TpmView",
         "type": "object"
       },
       "TrashEmptyBody": {
@@ -65208,6 +65425,55 @@
           }
         },
         "summary": "System Diagnostics",
+        "tags": [
+          "system"
+        ]
+      }
+    },
+    "/v1/system/hardware-keys": {
+      "get": {
+        "description": "The TPM's PCR 7, the security keys plugged in and each NVMe drive's sanitize support (read only, owner only).\n\n`available` is false, with a reason, when the host service cannot be reached; a part the box could\nnot read says so (`security_keys_available`, `nvme_available`, `tpm.problem`) instead of showing an empty list.",
+        "operationId": "system.hardware_keys.get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HardwareKeysView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "system:admin"
+            ]
+          }
+        ],
+        "summary": "Hardware Keys",
         "tags": [
           "system"
         ]

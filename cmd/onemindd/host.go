@@ -128,6 +128,7 @@ func runHost(args []string) int {
 	err = (&host.Server{S: svc, AllowUID: uid, AllowGID: -1, Ctx: ctx, Network: networkView, Firewall: firewallView(allow), FirewallAllow: allow,
 		Services: serviceCards, ServiceLogs: units.Logs, SystemJournal: units.SystemJournal,
 		Time:     func(ctx context.Context) (any, error) { return (&host.Timezone{}).Status(ctx), nil },
+		Keys:     func(ctx context.Context) (any, error) { return (&host.Keys{}).Status(ctx), nil },
 		Hostname: func() (string, error) { return host.CurrentHostname("") }}).Serve(ctx, l)
 	stop()
 	svc.Wait()

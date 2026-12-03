@@ -84,3 +84,29 @@ it('labels stale counters and links to Usage and Activity without sending a writ
   expect(screen.getByRole('link', { name: 'Usage history' })).toHaveAttribute('href', '/usage');
   expect(screen.getByRole('link', { name: 'Audit activity' })).toHaveAttribute('href', '/activity');
 });
+
+it('shows the TPM, plugged-in keys and NVMe sanitize support to an owner', async () => {
+  state.role = 'owner';
+  const hex = '3d458cfe55cc03ea1f443f1562beec8df51c75e14a9fcf9a7234a13f198e7969';
+  gateway({ '/v1/system/hardware-keys': { available: true, tpm: { present: true, pcr7_sha256: hex },
+    security_keys_available: true, security_keys: [{ vendor_id: '1050', product_id: '0407', name: 'Yubico YubiKey' }],
+    nvme_available: true, nvme_drives: [{ device: '/dev/nvme0', model: 'Samsung SSD 980', sanitize: true }] } });
+  render(<MemoryRouter><SettingsSecurity /></MemoryRouter>);
+  expect(await screen.findByText('3d458cfe 55cc03ea 1f443f15 62beec8d f51c75e1 4a9fcf9a 7234a13f 198e7969')).toBeVisible();
+  expect(screen.getByText('Yubico YubiKey')).toBeVisible();
+  expect(screen.getByText('Samsung SSD 980: sanitize supported')).toBeVisible();
+});
+
+it('says unknown, not none, when the security keys could not be listed, and hides the card from adults', async () => {
+  state.role = 'owner';
+  gateway({ '/v1/system/hardware-keys': { available: true, tpm: { present: false }, security_keys_available: false, nvme_available: false } });
+  const { unmount } = render(<MemoryRouter><SettingsSecurity /></MemoryRouter>);
+  expect(await screen.findByText('No TPM 2.0 on this box')).toBeVisible();
+  expect(screen.getAllByText('Unknown').length).toBeGreaterThanOrEqual(2);
+  unmount();
+  state.role = 'adult';
+  gateway({});
+  render(<MemoryRouter><SettingsSecurity /></MemoryRouter>);
+  await screen.findByText('Security status');
+  expect(screen.queryByText('TPM and security keys')).toBeNull();
+});
