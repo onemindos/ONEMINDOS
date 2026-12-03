@@ -465,3 +465,11 @@ group notify-test-dashboard issue=#1475 The test-everywhere button belongs on th
 dashboard notifications.test notify-test-dashboard
 group voice-command-cli issue=#1502 Push-to-talk needs a microphone in a person's session (the dashboard Ask bar, the phone); a terminal command has no audio to send.
 cli voice.command voice-command-cli
+
+# ---- Market 2.0 train: signed catalogue and one app registry (M2-6, M2-8) ---------------------------
+group market-catalogue-dashboard issue=#1515 M2-6 ships the signed catalogue of upstream references and the proposed app updates as API plus `onemind market` commands. The dashboard Market screen does not show the catalogue or the update proposals yet; that screen is a follow-up in the next Market train.
+dashboard market.catalogue market-catalogue-dashboard
+dashboard market.updates market-catalogue-dashboard
+dashboard market.updates_propose market-catalogue-dashboard
+group app-registry-dashboard issue=#1516 M2-8 ships the one registry of every app (Market, Flathub browsers, custom) as API plus `onemind app registry`. The dashboard Apps and Market screens still read their own lists; moving them onto the registry is a follow-up in the next Market train.
+dashboard apps.registry app-registry-dashboard
