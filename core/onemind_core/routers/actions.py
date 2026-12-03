@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 from contextlib import suppress
 from typing import Literal
 from urllib.parse import urlencode
@@ -72,6 +73,27 @@ class ApproveBody(JsonBody):
 
 # Route order in the app and in /openapi.json (routers/__init__.py).
 ORDER = 150
+
+# G-03: the one opt-out from plan binding on POST /v1/actions/{id}/approve. The value names the old
+# client (e.g. "onemind-cli/0.2") and only a name in LEGACY_CLIENTS counts: a missing, malformed or
+# unknown name means the approval must carry plan_sha256. The name is the part before the first "/"
+# (the version), compared case-insensitively. Each use logs a warning. Removal date: no later than the
+# 1.0 release; delete this set, the header and the opt-out together (docs/DECISIONS.md follow-up).
+LEGACY_CLIENT_HEADER = "OneMind-Legacy-Client"
+LEGACY_CLIENTS: frozenset[str] = frozenset({"onemind-cli", "onemind-secrets", "onemind-mobile", "onemind-sdk"})
+_LEGACY_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._/-]{0,63}")
+_log = logging.getLogger("onemind.actions")
+
+
+def legacy_client(request: Request) -> str | None:
+    name = request.headers.get(LEGACY_CLIENT_HEADER)
+    if name is None:
+        return None
+    if not _LEGACY_NAME.fullmatch(name) or name.split("/", 1)[0].lower() not in LEGACY_CLIENTS:
+        _log.warning("approve: %s names an unknown legacy client, plan_sha256 is required", LEGACY_CLIENT_HEADER)
+        return None
+    _log.warning("approve: legacy client %r approves without plan_sha256; it must be updated", name)
+    return name
 
 
 def register(app: FastAPI, gw: Gateway) -> None:
@@ -204,11 +226,18 @@ def register(app: FastAPI, gw: Gateway) -> None:
     def approve_action(
         action_id: str, request: Request, body: ApproveBody | None = None, p: Principal = Depends(principal)
     ):
+        """Approve an action (owner only). When the action has a plan_sha256, the body must name it: none is
+        409 plan_unchecked, another one 409 plan_changed. Only a client that names itself in the
+        OneMind-Legacy-Client header may leave it out; the audit line records that client."""
         for guard in gw.approval_guards:  # identity: passkey step-up (F-2); raises to refuse
             guard(p, action_id, body.model_dump() if body else {}, request)
-        # Clients that send OneMind-API-Version: 1 must name the plan they read (contract §12.4).
-        strict = request.headers.get("OneMind-API-Version") == "1"
+        # G-03: an approval names the plan the owner read (contract §12.4). Only a client that names
+        # itself in LEGACY_CLIENT_HEADER may approve unbound, and the audit line records which one;
+        # OneMind-API-Version: 1 always binds.
+        legacy = legacy_client(request)
+        strict = legacy is None or request.headers.get("OneMind-API-Version") == "1"
         extra = ApprovalInput(
+            legacy_client=None if strict else legacy,
             sealed=body.sealed.model_dump(exclude_none=True) if body and body.sealed else None,
             override=body.override.model_dump() if body and body.override else None,
             accept_licence=body.accept_licence if body else None,

@@ -59,7 +59,11 @@ func TestLiveGateway(t *testing.T) {
 	if _, err := agent.Actions.Approve(ctx, a.Id); !errors.Is(err, ErrPermissionDenied) {
 		t.Fatalf("agent approve: %v", err)
 	}
-	done, err := owner.Actions.Approve(ctx, a.Id)
+	plan := ""
+	if a.PlanSha256 != nil {
+		plan = *a.PlanSha256
+	}
+	done, err := owner.Actions.ApproveBound(ctx, a.Id, plan, "")
 	if err != nil || done.DecidedBy == nil || done.DecidedBy.Id != "owner" {
 		t.Fatal(done, err)
 	}

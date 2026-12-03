@@ -9,7 +9,7 @@ from datetime import timedelta
 import pytest
 from fastapi.testclient import TestClient
 
-from conftest import ADULT, AGENT, OWNER, ScriptedExecutor, action_body, write_scan
+from conftest import ADULT, AGENT, OWNER, ScriptedExecutor, action_body, owner_approve, write_scan
 from onemind_core.app import create_app
 from onemind_core.config import Settings
 from onemind_core.identity.crypto import totp_code
@@ -48,7 +48,7 @@ def request(c, clock, headers=OWNER, key="k1", app_id=APP, type_="app.install"):
 
 def approve(c, aid, override=None, **extra):
     body = {**({"override": override} if override is not None else {}), **extra}
-    return c.post(f"/v1/actions/{aid}/approve", json=body or None, headers=OWNER)
+    return owner_approve(c, aid, **body)
 
 
 OK = {"reason": REASON, "confirm": APP}
@@ -194,12 +194,13 @@ def test_action_bound_step_up_after_setup_works_without_passkeys(on, clock, sett
     signed_in = {"Authorization": f"Bearer {auth.json()['access_token']}"}
     # A fresh L1 session satisfies the ordinary action guard, but an override needs proof for this action.
     path = f"/v1/actions/{aid}/approve"
-    r = home.post(path, headers=signed_in, json={"override": OK})
+    plan = {"plan_sha256": on.get(f"/v1/actions/{aid}", headers=OWNER).json()["plan_sha256"]}  # G-03
+    r = home.post(path, headers=signed_in, json={"override": OK, **plan})
     assert r.status_code == 401 and r.json()["reason"] == "step_up_required" and "override" in r.json()["message"]
     opt = home.post(f"{path}-options", headers=signed_in, json={"method": "password+totp"})
     assert opt.status_code == 200, opt.text
     clock.advance(30)
-    r = home.post(path, headers=signed_in, json={"override": OK,
+    r = home.post(path, headers=signed_in, json={"override": OK, **plan,
                    "password_totp": {"challenge": opt.json()["challenge"], "password": PASSWORD,
                                      "totp": totp_code(secret, step + 2)}})
     assert r.status_code == 200 and r.json()["state"] == "succeeded", r.text

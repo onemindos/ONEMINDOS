@@ -27997,6 +27997,7 @@
     },
     "/v1/actions/{action_id}/approve": {
       "post": {
+        "description": "Approve an action (owner only). When the action has a plan_sha256, the body must name it: none is\n409 plan_unchecked, another one 409 plan_changed. Only a client that names itself in the\nOneMind-Legacy-Client header may leave it out; the audit line records that client.",
         "operationId": "actions.approve",
         "parameters": [
           {
@@ -44344,7 +44345,7 @@
     },
     "/v1/events": {
       "get": {
-        "description": "Server-Sent Events with the onemind.event/v1 envelope. `id` is the audit seq; resume with Last-Event-ID or since_id. node.status events carry no id. `: keepalive` every 15 s. At most 5 open streams per principal (429 rate_limited). Asset values are sent only when types names them (asset.*): first the current value of each asset the caller may see (asset.value, data.snapshot true), then stream.snapshot {count, state}, then changes, latest-wins per key; kind and bbox narrow them. A stream that falls too far behind gets stream.reset {reason: slow_client} and ends.",
+        "description": "Server-Sent Events with the onemind.event/v1 envelope. `id` is the audit seq; resume with Last-Event-ID or since_id. node.status events carry no id. `: keepalive` every 15 s. At most 5 open streams per principal (429 rate_limited). Asset values are sent only when types names them (asset.*): first the current value of each asset the caller may see (asset.value, data.snapshot true), then stream.snapshot {count, state}, then changes, latest-wins per key; kind and bbox narrow them. A stream that falls too far behind gets stream.reset {reason: slow_client} and ends. The caller is checked again at least every 15 s and at once after a sign-out, a revoked session or token, a disabled or changed account or the agent kill switch; when the check fails the stream gets stream.reset {reason: credential_revoked} and ends.",
         "operationId": "events.stream",
         "parameters": [
           {
