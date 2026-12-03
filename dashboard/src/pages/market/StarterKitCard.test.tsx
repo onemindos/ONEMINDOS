@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 // The starter kit card on Market: the layouts are the committed kit file (core/onemind_core/starter_kit.json),
 // the apps the gateway lists. Installing is only a reviewed request; layouts save through /v1/me/spaces.
-import kitFile from '../../../../core/onemind_core/starter_kit.json';
+// Read at test time (not imported) so `tsc` in the image and install.sh builds, which copy only dashboard/, ui/
+// and sdk/, does not need core/ to resolve the module; the test still checks the committed kit file itself.
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import type { Space, SpacesDocument } from '@onemind/sdk';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -10,7 +13,8 @@ import { renderApp } from '../../test/helpers';
 
 afterEach(() => vi.unstubAllGlobals());
 
-const KIT_SPACES = kitFile.spaces as Space[];
+const kitFile = JSON.parse(readFileSync(join(__dirname, '../../../../core/onemind_core/starter_kit.json'), 'utf8')) as { spaces: Space[] };
+const KIT_SPACES = kitFile.spaces;
 const base = (id: string): Space => ({ id, name: id, kind: 'panels', layout: 'one', split: 0.6, wallpaper: 'dusk', place_id: null, slots: [] });
 
 function gateway(opts: { apps?: Array<Record<string, unknown>>; spaces?: Space[] } = {}) {

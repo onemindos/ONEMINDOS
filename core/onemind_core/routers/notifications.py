@@ -492,7 +492,8 @@ def register(app: FastAPI, gw: Gateway) -> None:
         return Response(status_code=204)
 
     @app.post("/v1/notifications/test", operation_id="notifications.test", tags=[TAG],
-              responses={429: {"description": "rate_limited (Retry-After)"}, **error_responses(401, 403)})
+              responses=error_responses(401, 403, 429),
+              openapi_extra={"security": [{"bearer": ["notifications:write"]}]})
     def test_everywhere(p: Principal = Depends(principal)):
         """A labelled test to the caller's inbox (dashboard and desktop banner), every channel and every phone."""
         _person(p)

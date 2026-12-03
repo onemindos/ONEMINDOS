@@ -108,8 +108,11 @@ def tls_answers_via(cmd: list, timeout: float = 10.0) -> bool:
                 return answered                       # the server spoke TLS back, even if it then refused
             data = out.read()
             if data:
-                p.stdin.write(data)
-                p.stdin.flush()
+                try:
+                    p.stdin.write(data)
+                    p.stdin.flush()
+                except BrokenPipeError:
+                    return answered                   # the pipe command already exited: nothing answered
             if select.select([p.stdout], [], [], 0.5)[0]:
                 chunk = os.read(p.stdout.fileno(), 65536)
                 if not chunk:
@@ -119,6 +122,13 @@ def tls_answers_via(cmd: list, timeout: float = 10.0) -> bool:
         return answered
     finally:
         p.kill()
+
+
+def hs_field(node: dict, camel: str):
+    """A field of one `headscale nodes list -o json` entry. The CLI prints Go's snake_case (ip_addresses,
+    given_name); the REST API the gateway reads prints camelCase. Accept either."""
+    snake = re.sub(r"([A-Z])", lambda m: "_" + m.group(1).lower(), camel)
+    return node.get(camel) if camel in node else node.get(snake)
 
 
 def pins(path: str) -> dict:
@@ -268,7 +278,7 @@ echo "m5 started: v4=[$v4] v6=[$v6] left out (pkgs.tailscale.com)=[$(sed -n 3p /
     def m4(self):
         rc, out = self.hubrun(f"{HS} nodes list -o json", 30)
         try:
-            given = next(n["givenName"] for n in json.loads(out[out.index("["):]) if self.hub_mesh in (n.get("ipAddresses") or []))
+            given = next(hs_field(n, "givenName") for n in json.loads(out[out.index("["):]) if self.hub_mesh in (hs_field(n, "ipAddresses") or []))
         except (ValueError, StopIteration, KeyError) as e:
             return self.M.set("M-4", "FAIL", f"hub not found in headscale nodes list ({e})")
         q = "import socket, sys; sys.path.insert(0, '/opt/m'); import mesh_vm as m\n" \
@@ -321,7 +331,7 @@ echo "m5 started: v4=[$v4] v6=[$v6] left out (pkgs.tailscale.com)=[$(sed -n 3p /
         if not ip:
             return self.M.set("M-7", "FAIL", f"approved (HTTP {acode}) but the device got no mesh IP") or self.mblock(["M-6"], "M-7 did not pass")
         rc, nl = self.hubrun(f"{HS} nodes list -o json", 30)
-        node = next((n for n in json.loads(nl[nl.index("["):]) if ip in (n.get("ipAddresses") or [])), {})
+        node = next((n for n in json.loads(nl[nl.index("["):]) if ip in (hs_field(n, "ipAddresses") or [])), {})
         user = (node.get("user") or {}).get("name", "")
         self.helper()
         q443 = ("import sys; sys.path.insert(0, '/opt/m'); import mesh_vm as m; "
@@ -376,7 +386,7 @@ echo "m5 started: v4=[$v4] v6=[$v6] left out (pkgs.tailscale.com)=[$(sed -n 3p /
         ok = bool(ip) and "pong" in out
         self.M.set("M-8", "PASS" if ok else "FAIL", f"tailscale {ver} (newest stable) -> mesh IP {ip or 'none'}; pong: {'pong' in out}: {out.strip()[-160:]}")
         self.noderun(f"pkill -f 'socket={d}/sock' || true", 30)
-        self.hubrun(f"for id in $({HS} nodes list -o json | python3 -c 'import json,sys; print(\" \".join(str(n[\"id\"]) for n in json.load(sys.stdin) if n.get(\"givenName\") == \"m8-newest\"))'); "
+        self.hubrun(f"for id in $({HS} nodes list -o json | python3 -c 'import json,sys; print(\" \".join(str(n[\"id\"]) for n in json.load(sys.stdin) if (n.get(\"givenName\") or n.get(\"given_name\")) == \"m8-newest\"))'); "
                     f"do {HS} nodes delete -i $id --force >/dev/null; done", 60)
 
 

@@ -17,7 +17,7 @@ def register(app: FastAPI, gw: Gateway) -> None:
     kit = load_kit()
     principal = gw.principal
 
-    @app.get("/v1/starter-kit", tags=["apps"], operation_id="starter_kit.get", response_model=StarterKit,
+    @app.get("/v1/starter-kit", tags=["apps"], operation_id="apps.starter_kit.get", response_model=StarterKit,
              responses=error_responses(401), openapi_extra={"security": [{"bearer": ["*"]}]})
     def starter_kit(request: Request, p: Principal = Depends(principal)) -> StarterKit:
         """What the kit offers. Installing still goes through an app.install request an owner approves."""

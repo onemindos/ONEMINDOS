@@ -19584,33 +19584,7 @@
         "title": "PhoneClaim",
         "type": "object"
       },
-      "PlacementReason": {
-        "description": "Why a node cannot run an app (`blocking`), or runs it with a warning.",
-        "properties": {
-          "blocking": {
-            "title": "Blocking",
-            "type": "boolean"
-          },
-          "code": {
-            "description": "gpu_missing | gpu_unknown | memory_too_small | memory_busy | cpu_level_too_low | arch_unsupported | node_offline | node_stale | no_cluster | cluster_not_ready",
-            "title": "Code",
-            "type": "string",
-            "x-onemind-open-enum": true
-          },
-          "message": {
-            "title": "Message",
-            "type": "string"
-          }
-        },
-        "required": [
-          "code",
-          "message",
-          "blocking"
-        ],
-        "title": "PlacementReason",
-        "type": "object"
-      },
-      "PlainActionParams": {
+      "PlacedActionParams": {
         "additionalProperties": false,
         "properties": {
           "allow_sd_storage": {
@@ -19642,6 +19616,133 @@
               }
             ],
             "title": "Target Node"
+          }
+        },
+        "required": [
+          "app_id"
+        ],
+        "title": "PlacedActionParams",
+        "type": "object"
+      },
+      "PlacedActionRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "expires_at": {
+            "format": "date-time",
+            "title": "Expires At",
+            "type": "string"
+          },
+          "idempotency_key": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Idempotency Key",
+            "type": "string"
+          },
+          "input": {
+            "anyOf": [
+              {
+                "enum": [
+                  "voice",
+                  "gesture"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Input"
+          },
+          "params": {
+            "$ref": "#/components/schemas/PlacedActionParams"
+          },
+          "plan_sha256": {
+            "anyOf": [
+              {
+                "maxLength": 80,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Plan Sha256"
+          },
+          "type": {
+            "enum": [
+              "app.install",
+              "app.update"
+            ],
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "idempotency_key",
+          "expires_at",
+          "type",
+          "params"
+        ],
+        "title": "PlacedActionRequest",
+        "type": "object"
+      },
+      "PlacedPlanRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "params": {
+            "$ref": "#/components/schemas/PlacedActionParams"
+          },
+          "type": {
+            "enum": [
+              "app.install",
+              "app.update"
+            ],
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "params"
+        ],
+        "title": "PlacedPlanRequest",
+        "type": "object"
+      },
+      "PlacementReason": {
+        "description": "Why a node cannot run an app (`blocking`), or runs it with a warning.",
+        "properties": {
+          "blocking": {
+            "title": "Blocking",
+            "type": "boolean"
+          },
+          "code": {
+            "description": "gpu_missing | gpu_unknown | memory_too_small | memory_busy | cpu_level_too_low | arch_unsupported | node_offline | node_stale | no_cluster | cluster_not_ready",
+            "title": "Code",
+            "type": "string",
+            "x-onemind-open-enum": true
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "message",
+          "blocking"
+        ],
+        "title": "PlacementReason",
+        "type": "object"
+      },
+      "PlainActionParams": {
+        "additionalProperties": false,
+        "properties": {
+          "app_id": {
+            "maxLength": 59,
+            "minLength": 1,
+            "pattern": "^[a-z0-9]([a-z0-9-]{0,57}[a-z0-9])?$",
+            "title": "App Id",
+            "type": "string"
           }
         },
         "required": [
@@ -19696,12 +19797,10 @@
           },
           "type": {
             "enum": [
-              "app.install",
               "app.remove",
               "app.start",
               "app.stop",
-              "app.restart",
-              "app.update"
+              "app.restart"
             ],
             "title": "Type",
             "type": "string"
@@ -19724,12 +19823,10 @@
           },
           "type": {
             "enum": [
-              "app.install",
               "app.remove",
               "app.start",
               "app.stop",
-              "app.restart",
-              "app.update"
+              "app.restart"
             ],
             "title": "Type",
             "type": "string"
@@ -31157,6 +31254,9 @@
                 "oneOf": [
                   {
                     "$ref": "#/components/schemas/PlainActionRequest"
+                  },
+                  {
+                    "$ref": "#/components/schemas/PlacedActionRequest"
                   },
                   {
                     "$ref": "#/components/schemas/ConfigureActionRequest"
@@ -53919,6 +54019,13 @@
             "description": "The principal may not do this (permission_denied)"
           }
         },
+        "security": [
+          {
+            "bearer": [
+              "monitoring:read"
+            ]
+          }
+        ],
         "summary": "List Integrations",
         "tags": [
           "integrations"
@@ -53965,6 +54072,13 @@
             "description": "The principal may not do this (permission_denied)"
           }
         },
+        "security": [
+          {
+            "bearer": [
+              "monitoring:read"
+            ]
+          }
+        ],
         "summary": "List Devices",
         "tags": [
           "integrations"
@@ -61501,9 +61615,23 @@
             "description": "The principal may not do this (permission_denied)"
           },
           "429": {
-            "description": "rate_limited (Retry-After)"
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Too many requests, attempts or open streams, or the pending-action cap (rate_limited); see Retry-After"
           }
         },
+        "security": [
+          {
+            "bearer": [
+              "notifications:write"
+            ]
+          }
+        ],
         "summary": "Test Everywhere",
         "tags": [
           "notifications"
@@ -63508,18 +63636,21 @@
                   "mapping": {
                     "app.configure": "#/components/schemas/ConfigurePlanRequest",
                     "app.delete_data": "#/components/schemas/DeleteDataPlanRequest",
-                    "app.install": "#/components/schemas/PlainPlanRequest",
+                    "app.install": "#/components/schemas/PlacedPlanRequest",
                     "app.remove": "#/components/schemas/PlainPlanRequest",
                     "app.restart": "#/components/schemas/PlainPlanRequest",
                     "app.start": "#/components/schemas/PlainPlanRequest",
                     "app.stop": "#/components/schemas/PlainPlanRequest",
-                    "app.update": "#/components/schemas/PlainPlanRequest"
+                    "app.update": "#/components/schemas/PlacedPlanRequest"
                   },
                   "propertyName": "type"
                 },
                 "oneOf": [
                   {
                     "$ref": "#/components/schemas/PlainPlanRequest"
+                  },
+                  {
+                    "$ref": "#/components/schemas/PlacedPlanRequest"
                   },
                   {
                     "$ref": "#/components/schemas/ConfigurePlanRequest"
@@ -66061,6 +66192,13 @@
             "description": "The principal may not do this (permission_denied)"
           }
         },
+        "security": [
+          {
+            "bearer": [
+              "nodes:read"
+            ]
+          }
+        ],
         "summary": "Run Selftest",
         "tags": [
           "status"
@@ -67504,7 +67642,7 @@
     "/v1/starter-kit": {
       "get": {
         "description": "What the kit offers. Installing still goes through an app.install request an owner approves.",
-        "operationId": "starter_kit.get",
+        "operationId": "apps.starter_kit.get",
         "responses": {
           "200": {
             "content": {

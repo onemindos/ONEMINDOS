@@ -277,7 +277,13 @@ class _AppIdParams(BaseModel):
 
 
 class PlainActionParams(_AppIdParams):
-    target_node: str | None = Field(default=None, pattern=NODE_ID_PATTERN)  # app.install / app.update only
+    pass  # app.remove / start / stop / restart: the app id only
+
+
+class PlacedActionParams(_AppIdParams):
+    # app.install / app.update, Market 3.0 task 9 ("Run on..."): the machine the owner picked, and the owner's yes
+    # to app data on that machine's SD card or eMMC. Only these two types offer them, as the server takes them.
+    target_node: str | None = Field(default=None, pattern=NODE_ID_PATTERN)
     allow_sd_storage: bool | None = None  # with target_node only
 
 
@@ -297,7 +303,8 @@ def _fits(model) -> None:
     check_params_fit(model.type, ActionParams.model_validate(model.params.model_dump()))
 
 
-_PLAIN_TYPES = Literal["app.install", "app.remove", "app.start", "app.stop", "app.restart", "app.update"]
+_PLAIN_TYPES = Literal["app.remove", "app.start", "app.stop", "app.restart"]
+_PLACED_TYPES = Literal["app.install", "app.update"]
 
 
 class _ActionRequestFields(BaseModel):
@@ -316,6 +323,16 @@ class _ActionRequestFields(BaseModel):
 class PlainActionRequest(_ActionRequestFields):
     type: _PLAIN_TYPES
     params: PlainActionParams
+
+    @model_validator(mode="after")
+    def _params_fit_type(self):
+        _fits(self)
+        return self
+
+
+class PlacedActionRequest(_ActionRequestFields):
+    type: _PLACED_TYPES
+    params: PlacedActionParams
 
     @model_validator(mode="after")
     def _params_fit_type(self):
@@ -367,7 +384,8 @@ class FeatureActionRequest(_ActionRequestFields):
     params: dict[str, Any]
 
 
-_LIFECYCLE_TAGS = {**{t: "plain" for t in _PLAIN_TYPES.__args__}, "app.configure": "configure",
+_LIFECYCLE_TAGS = {**{t: "plain" for t in _PLAIN_TYPES.__args__}, **{t: "placed" for t in _PLACED_TYPES.__args__},
+                   "app.configure": "configure",
                    "app.delete_data": "delete_data"}
 
 
@@ -383,7 +401,8 @@ def _action_variant(body: Any) -> str:
 
 
 ActionRequestBody = Annotated[
-    Annotated[PlainActionRequest, Tag("plain")] | Annotated[ConfigureActionRequest, Tag("configure")]
+    Annotated[PlainActionRequest, Tag("plain")] | Annotated[PlacedActionRequest, Tag("placed")]
+    | Annotated[ConfigureActionRequest, Tag("configure")]
     | Annotated[DeleteDataActionRequest, Tag("delete_data")] | Annotated[FeatureActionRequest, Tag("feature")]
     | Annotated[DesktopInstallActionRequest, Tag("desktop_install")],
     Discriminator(_action_variant),
@@ -394,6 +413,17 @@ class PlainPlanRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     type: _PLAIN_TYPES
     params: PlainActionParams
+
+    @model_validator(mode="after")
+    def _params_fit_type(self):
+        _fits(self)
+        return self
+
+
+class PlacedPlanRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    type: _PLACED_TYPES
+    params: PlacedActionParams
 
     @model_validator(mode="after")
     def _params_fit_type(self):
@@ -423,7 +453,8 @@ class DeleteDataPlanRequest(BaseModel):
         return self
 
 
-PlanRequestBody = Annotated[PlainPlanRequest | ConfigurePlanRequest | DeleteDataPlanRequest, Field(discriminator="type")]
+PlanRequestBody = Annotated[PlainPlanRequest | PlacedPlanRequest | ConfigurePlanRequest | DeleteDataPlanRequest,
+                            Field(discriminator="type")]
 
 
 def _never_by_policy(a: Action) -> bool:

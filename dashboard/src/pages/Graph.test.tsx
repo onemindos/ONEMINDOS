@@ -79,5 +79,6 @@ it('asks for an item first when none is given and refuses an item that is not a 
   const fetch = gateway(() => json(GRAPH));
   mount('/graph');
   expect(await screen.findByText('Pick an item first')).toBeInTheDocument();
-  expect(fetch).not.toHaveBeenCalled();
+  // The screen asks the hub nothing; the only call allowed is the shell's own Spaces read (core train).
+  expect(fetch.mock.calls.map(([u]) => new URL(String(u)).pathname).filter((p) => p !== '/v1/me/spaces')).toEqual([]);
 });

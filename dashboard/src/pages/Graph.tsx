@@ -4,9 +4,9 @@
 // interface (keyboard and screen reader); the picture on top is decoration. Tap or press Enter to open an item.
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router';
-import { OneMind } from '@onemind/sdk';
 import { ApiError } from '../api/types';
 import { Card, EmptyState, PageHeader } from '@onemind/ui';
+import { useGateway } from '../lib/gateway';
 import { useSignedIn } from '../session';
 import { searchHitPath } from '../shell/ask/hubSearch';
 import { GraphCanvas } from './GraphCanvas';
@@ -30,7 +30,7 @@ export function Graph() {
 }
 
 function LiveGraph({ token }: { token: string }) {
-  const sdk = useMemo(() => new OneMind({ baseUrl: window.location.origin, token, retries: 1 }), [token]);
+  const sdk = useGateway(token);
   const [params] = useSearchParams();
   const item = params.get('item') ?? '';
   const navigate = useNavigate();

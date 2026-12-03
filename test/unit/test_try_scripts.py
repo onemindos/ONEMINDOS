@@ -281,8 +281,12 @@ class Hygiene(unittest.TestCase):
 
     @unittest.skipUnless(shutil.which("pwsh"), "pwsh not installed: try-windows.ps1 is checked statically only")
     def test_powershell_script_parses(self):
-        cmd = "$e=$null;[void][System.Management.Automation.Language.Parser]::ParseFile($args[0],[ref]$null,[ref]$e);if($e){$e;exit 1}"
-        r = subprocess.run(["pwsh", "-NoProfile", "-Command", cmd, str(TRY / "try-windows.ps1")], capture_output=True, text=True)
+        # pwsh joins every argument after -Command into the command text, so $args stays empty: the path goes
+        # in through the environment. Each parse error prints as "line: message".
+        cmd = ("$e=$null;[void][System.Management.Automation.Language.Parser]::ParseFile($env:ONEMIND_PS_FILE,[ref]$null,[ref]$e);"
+               "if($e){$e | ForEach-Object { [string]$_.Extent.StartLineNumber + ': ' + $_.Message };exit 1}")
+        env = {**os.environ, "ONEMIND_PS_FILE": str(TRY / "try-windows.ps1")}
+        r = subprocess.run(["pwsh", "-NoProfile", "-Command", cmd], capture_output=True, text=True, env=env)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 
     def test_the_windows_script_picks_virtualbox_ova_or_hyperv_vhdx(self):

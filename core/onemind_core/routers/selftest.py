@@ -22,7 +22,8 @@ def register(app: FastAPI, gw: Gateway) -> None:
         return p
 
     @app.get("/v1/selftest", tags=["status"], operation_id="selftest.run", response_model=SelftestView,
-             response_model_by_alias=True, responses=error_responses(401, 403))
+             response_model_by_alias=True, responses=error_responses(401, 403),
+             openapi_extra={"security": [{"bearer": ["nodes:read"]}]})
     def run_selftest(p: Principal = Depends(reader)):
         """Read every read tool this caller may use, once, and say per feature: works, partly (off, not set up
         or not allowed), broken or skipped (needs input). Read only: nothing on the box changes."""

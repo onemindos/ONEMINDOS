@@ -22,6 +22,8 @@ ORDER = 343  # after bridges (342): devices are read from the bridge intake's la
 TAGS = ["integrations"]
 
 register_route_scope("GET,HEAD", r"/v1/integrations(/devices)?", ("monitoring:read",))
+# The bearer token and the scope above, named in the contract (openapi-lint rule `security`).
+SECURITY = {"security": [{"bearer": ["monitoring:read"]}]}
 
 
 class IntegrationView(BaseModel):
@@ -51,14 +53,14 @@ def register(app: FastAPI, gw: Gateway) -> None:
     app.state.integrations = svc
 
     @app.get("/v1/integrations", operation_id="integrations.list", tags=TAGS, response_model=list[IntegrationView],
-             responses=error_responses(401, 403))
+             responses=error_responses(401, 403), openapi_extra=SECURITY)
     def list_integrations(p: Principal = Depends(gw.principal)):
         """Every running device integration with the number of devices it registered (owners and adults)."""
         svc.reader(p)
         return svc.listing()
 
     @app.get("/v1/integrations/devices", operation_id="integrations.devices", tags=TAGS,
-             response_model=list[DeviceView], responses=error_responses(401, 403))
+             response_model=list[DeviceView], responses=error_responses(401, 403), openapi_extra=SECURITY)
     def list_devices(p: Principal = Depends(gw.principal)):
         """Every device of every running integration: type, state, battery, position and its actuate
         commands, from the latest values the integration posted (owners and adults)."""

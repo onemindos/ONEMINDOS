@@ -37,6 +37,7 @@ from ..ledger import utc
 # What a scoped token needs for the content tier (BAK-03): reading the sizes is a backups read;
 # switching the tier is owner-only, and `backups:admin` is a scope only the owner role holds.
 register_route_scope("GET,HEAD", r"/v1/backups/content", ("backups:read",))
+register_route_scope("GET,HEAD", r"/v1/backups/apps/[^/]+", ("backups:read",))  # one app's backup card
 register_route_scope("POST", r"/v1/backups/content", ("backups:admin",))
 register_route_scope("POST", r"/v1/backups/kit/(request|[^/]+/claim)", ("backups:admin",))
 

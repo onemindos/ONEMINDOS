@@ -88,6 +88,8 @@ POLICY: dict[tuple[str, str], Row] = {
     ("GET", "/v1/nodes/{node_id}/wake"): Row(CHILD_CANNOT, lambda world: w.Req(f"/v1/nodes/{world.heartbeat()}/wake"),
                                              "#251 wake availability only; nodes:read, no actuation"),
     ("GET", "/v1/apps"): Row(ANY_PRINCIPAL, w.p_static("/v1/apps"), "§3; §12.6 apps:read (shared apps for a child)"),
+    ("GET", "/v1/app-state"): Row(ANY_PRINCIPAL, w.p_static("/v1/app-state"),
+                                  "Market 3.0: which app runs where, apps:read like the Market list; no handler role check"),
     ("GET", "/v1/actions"): Row(CHILD_CANNOT, w.p_static("/v1/actions"), "§3; §12.6 child has no actions:read"),
     ("GET", "/v1/actions/{action_id}"): Row(CHILD_CANNOT, w.p_action, "§3; §12.6 child has no actions:read"),
     # ---- the approval path (§3, §11.2: AI requests, a person approves) -------------------------------
@@ -646,6 +648,8 @@ POLICY |= {
     ("GET", "/v1/selftest"): Row(HOUSEHOLD, w.p_static("/v1/selftest"),
                                  "K4: walks the caller's own read tools; owner, adult, agent read; guest and child 403"),
     ("GET", "/v1/backups/status"): Row(HOUSEHOLD, w.p_static("/v1/backups/status"), f"{_BACKUPS}: owner, adult, agent read"),
+    ("GET", "/v1/backups/apps/{app_id}"): Row(HOUSEHOLD, w.p_static(f"/v1/backups/apps/{w.TARGET_APP}"),
+                                              f"{_BACKUPS}: one app's backup card (Market 3.0); owner, adult, agent read"),
     ("GET", "/v1/backups/destinations"): Row(grid(200, 200, 403, 403, 403), w.p_static("/v1/backups/destinations"),
                                              f"{_BACKUPS}: destination labels are for owner and adult"),
     ("POST", "/v1/backups/destinations"): Row(grid(422, 403, 403, 403, 403),

@@ -58,6 +58,7 @@ register_route_scope("GET,HEAD,PUT,POST", r"/v1/agents(/.*)?", ("users:admin",))
 register_route_scope("GET,HEAD", r"/v1/agents/kill-switch", ("instance:read",))
 register_route_scope("PUT", r"/v1/agents/kill-switch", ("*",))
 register_route_scope("DELETE", r"/v1/agents/[^/]+/nats-key", ("users:admin",))
+register_route_scope("DELETE", r"/v1/agents/teams/[^/]+(/members/[^/]+)?", ("users:admin",))  # MH-17, owner only
 register_route_scope("GET,HEAD", r"/v1/agents/[^/]+/inputs", ("users:admin",))
 register_route_scope("PUT", r"/v1/agents/[^/]+/inputs", ("*",))  # owner only: it can loosen an agent
 

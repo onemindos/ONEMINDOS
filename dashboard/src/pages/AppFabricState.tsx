@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
-import { useMemo } from 'react';
-import { OneMind, type components } from '@onemind/sdk';
+import { type components } from '@onemind/sdk';
 import { Card, StatusPill, type Tone } from '@onemind/ui';
+import { useGateway } from '../lib/gateway';
 import { usePoll } from '../lib/hooks';
 import { useSignedIn } from '../session';
 
@@ -37,7 +37,7 @@ export function AppStateList({ view, nameFor }: { view: View; nameFor: (id: stri
 
 export function AppFabricState({ nameFor }: { nameFor: (id: string) => string }) {
   const { token, mock } = useSignedIn();
-  const sdk = useMemo(() => new OneMind({ baseUrl: window.location.origin, token, retries: 1 }), [token]);
+  const sdk = useGateway(token);
   const response = usePoll(() => mock ? Promise.resolve(undefined) : sdk.call<View>({ method: 'GET', path: '/v1/app-state' }), 0);
   return <Card title="Where your apps run">
     {response.loading ? <p role="status">Reading app state…</p> :
