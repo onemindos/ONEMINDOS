@@ -3,11 +3,18 @@
 
 MH-3: a signal is attributed to the registered NATS key whose broker-pinned subjects it arrived on
 (agents_nats.binding_of), and kept under that key's registration, never under a token the agent wrote.
+
+MH-4 (Synadia Agent Protocol §13): a signal reads as `verified` only when its Agent-Sender header is
+signed by that registered key (agent_identity.SenderVerifier); otherwise it is `claimed`. A signature
+that fails, is replayed or is out of its time window is discarded, never downgraded to a claim
+(§13.11). A `$SRV.INFO.agents` record counts only when its `id_sig` verifies against the registered
+key whose subjects cover its prompt subject (§13.10); it then names the agent's prompt subject.
 """
 
 from __future__ import annotations
 
 import hashlib
+import json
 import re
 import threading
 from collections import OrderedDict
@@ -20,6 +27,7 @@ from sqlalchemy import JSON, String, and_, inspect, or_, select, text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from .actions import FeatureAction
+from .agent_identity import SENDER_HEADER, SenderRejected, SenderVerifier, Trust, verified_registration
 from .agent_principals import SCHEMA
 from .agents_nats import AgentNatsKeyRow, binding_of
 from .errors import ApiError
@@ -43,6 +51,7 @@ AppId = Annotated[str, Field(pattern=r"^[a-z0-9][a-z0-9-]{0,62}$")]
 # labels: validate their shape but never show or retain them. A bound key owns exactly
 # `agents.*.<harness>.<owner>.<instance>`, so those three tokens identify it.
 _SUBJECT = re.compile(r"agents\.(hb|status)\.([a-z0-9][a-z0-9_-]{0,62})\.[\w:@-]{1,128}\.[\w:@-]{1,128}", re.ASCII)
+_PROMPT = re.compile(r"agents\.prompt\.([a-z0-9][a-z0-9_-]{0,62})\.([\w:@-]{1,128})\.([\w:@-]{1,128})", re.ASCII)
 
 
 class AgentSubjectBinding(JsonBody):
@@ -68,6 +77,12 @@ class AgentObservation(BaseModel):
     tools_ready: bool = False
     binding: AgentSubjectBinding | None = Field(
         default=None, description="the subjects the registered key is bound to; null: agents.*.<id>.*.* (before MH-3)")
+    trust: Trust = Field(
+        default="claimed", description="MH-4: verified when the latest signal was signed by the registered key "
+        "(Synadia Agent Protocol §13.11); claimed otherwise, which is never proof and grants nothing")
+    prompt_subject: str | None = Field(
+        default=None, description="MH-4: the prompt subject of a recent $SRV.INFO.agents registration whose id_sig "
+        "verified against the registered key (§13.10); null: none")
 
 
 class AgentDiscoveryView(BaseModel):
@@ -187,6 +202,7 @@ class _Observation:
     first_seen: datetime
     last_seen: datetime
     signal: Signal
+    trust: Trust
 
 
 class AgentDiscovery:
@@ -198,9 +214,11 @@ class AgentDiscovery:
         self.rewrite = rewrite
         self.disconnect_confirmed = disconnect_confirmed
         self._observed: OrderedDict[str, _Observation] = OrderedDict()  # by key registration
+        self._services: OrderedDict[str, tuple[str, datetime]] = OrderedDict()  # registration -> verified prompt subject
+        self._senders = SenderVerifier(lambda: utc(self.clock()))
         self._lock = threading.Lock()
 
-    def ingest(self, subject: str, data: bytes, reply: str = "") -> None:
+    def ingest(self, subject: str, data: bytes, reply: str = "", headers: dict[str, str] | None = None) -> None:
         # SAP status uses request/reply. A query to an offline agent is not a signal from it.
         if reply or len(data) > MAX_SIGNAL_BYTES or (matched := _SUBJECT.fullmatch(subject)) is None:
             return
@@ -208,16 +226,39 @@ class AgentDiscovery:
         owner, instance = subject.split(".")[3:5]
         if (found := self._registered(matched[2], owner, instance)) is None:
             return  # no registered key can publish here; keep the bounded registry for real agents
-        pid, reg = found
+        pid, reg, nkey = found
+        try:
+            sender = self._senders.classify((headers or {}).get(SENDER_HEADER), subject, data, user=nkey)
+        except SenderRejected:
+            return  # §13.11: a heartbeat that fails verification is discarded, never downgraded to a claim
+        trust: Trust = "verified" if sender is not None and sender.trust == "verified" else "claimed"
         now = utc(self.clock())
         with self._lock:
             prior = self._observed.pop(reg, None)
             first = prior.first_seen if prior and now - prior.last_seen <= OBSERVATION_TTL else now
-            self._observed[reg] = _Observation(pid, first, now, signal)
+            self._observed[reg] = _Observation(pid, first, now, signal, trust)
             if len(self._observed) > MAX_OBSERVATIONS:
                 self._observed.popitem(last=False)
 
-    def _registered(self, third: str, owner: str, instance: str) -> tuple[str, str] | None:
+    def ingest_registration(self, data: bytes) -> None:
+        """One reply to `$SRV.INFO.agents`. Kept only when its id_sig verifies (§13.10) against the registered
+        key whose broker subjects cover its prompt subject; a claimed registration is dropped."""
+        try:
+            record = verified_registration(json.loads(data)) if len(data) <= MAX_SIGNAL_BYTES else None
+        except (ValueError, RecursionError):
+            return
+        if record is None or (matched := _PROMPT.fullmatch(record[1])) is None:
+            return
+        found = self._registered(*matched.groups())
+        if found is None or found[2] != record[0]:
+            return  # signed by a key that does not own this prompt subject
+        with self._lock:
+            self._services.pop(found[1], None)
+            self._services[found[1]] = (record[1], utc(self.clock()))
+            if len(self._services) > MAX_OBSERVATIONS:
+                self._services.popitem(last=False)
+
+    def _registered(self, third: str, owner: str, instance: str) -> tuple[str, str, str] | None:
         """The one registered key whose broker subjects cover agents.<verb>.<third>.<owner>.<instance>:
         a bound key by its three tokens, or the unbound key of principal agent:<third>."""
         with self.db.session() as session:
@@ -230,13 +271,14 @@ class AgentDiscovery:
             except ValueError:
                 continue
             if binding is None or (binding.owner == owner and binding.instance in ("*", instance)):
-                return row.principal_id, registration(row)
+                return row.principal_id, registration(row), row.nkey
         return None
 
     def view(self, connection: Connection) -> AgentDiscoveryView:
         now = utc(self.clock())
         with self._lock:
             recent = [(reg, row) for reg, row in self._observed.items() if now - row.last_seen <= OBSERVATION_TTL]
+            services = {reg: subject for reg, (subject, seen) in self._services.items() if now - seen <= OBSERVATION_TTL}
         if not recent:
             return AgentDiscoveryView(connection=connection, agents=[])
         with self.db.session() as session:
@@ -259,7 +301,8 @@ class AgentDiscovery:
                                    scopes=sorted(joins.get(pid, ())), registration=keys[pid][1],
                                    credential_issued=pid in grants, tools_ready=pid in approved,
                                    apps=approved[pid].apps if pid in approved else None,
-                                   places=approved[pid].places if pid in approved else None, binding=keys[pid][2])
+                                   places=approved[pid].places if pid in approved else None, binding=keys[pid][2],
+                                   trust=row.trust, prompt_subject=services.get(keys[pid][1]))
                   for pid, row in sorted(observed.items()) if pid in keys and keys[pid][0] <= row.last_seen]
         return AgentDiscoveryView(connection=connection, agents=agents)
 

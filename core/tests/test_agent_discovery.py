@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 from dataclasses import replace
 import asyncio
+import base64
 import hashlib
 import json
 import shutil
@@ -13,13 +14,17 @@ from sqlalchemy import text
 
 from onemind_core.agent_discovery import (AgentJoinRow, MAX_OBSERVATIONS, MAX_SIGNAL_BYTES, OBSERVATION_TTL,
                                           active_join, registration)
+from onemind_core import bus as bus_module
+from onemind_core.agent_identity import SENDER_HEADER, id_input, sender_header
 from onemind_core.agent_principals import SCHEMA
 from onemind_core.agents_nats import AgentNatsKeyRow, agent_users
 from onemind_core.ledger import iso, make_engine
 from onemind_core.store import Database, migrate
 from onemind_core.bus import SeedClient
-from onemind_core.natsconf import AgentUser, ServiceKey, new_user_key, render_accounts
+from onemind_core.natsconf import AgentBinding, AgentUser, ServiceKey, load_seed, new_user_key, render_accounts
 from onemind_core.netconf import FabricSettings
+from test_agent_identity import (VECTOR_HB, VECTOR_HB_HEADER, VECTOR_HB_SUBJECT, VECTOR_ID, VECTOR_ID_PROMPT,
+                                 VECTOR_TS, VECTOR_USER, info)
 from test_identity import SoftAuthenticator, csrf, setup_owner
 from test_identity_levels import AttestedAuthenticator, add_key, approve, file_action, lvc, root  # noqa: F401 (fixtures)
 from test_jetstream_core import Server
@@ -297,3 +302,120 @@ def test_pre_mh3_grants_keep_working_after_the_upgrade(tmp_path):
         assert migrate(engine, schemas=[SCHEMA])["agents"] == 3
     finally:
         engine.dispose()
+
+
+# ---- MH-4: §13 verification of heartbeats and registrations ---------------------------------------
+DEMO = {"harness": "demo-agent", "owner": "alice", "instance": "example"}  # the upstream vectors' subjects
+
+
+def test_signed_heartbeats_read_verified_and_forgeries_or_replays_are_discarded(client, clock, tmp_path):
+    clock.now = VECTOR_TS
+    r = client.put("/v1/agents/agent:demo/nats-key", headers=OWNER, json={"nkey": VECTOR_USER, "binding": DEMO})
+    assert r.status_code == 200, r.text
+    discovery = client.app.state.agent_discovery
+    discovery.ingest(VECTOR_HB_SUBJECT, VECTOR_HB)  # unsigned: the subject alone is a claim at the gateway
+    [unsigned] = discovery.view("live").agents
+    assert unsigned.trust == "claimed"
+
+    fields = json.loads(VECTOR_HB_HEADER)
+    other_seed, other_public = new_user_key()
+    (tmp_path / "other.nk").write_text(other_seed)
+    _, other_sign = load_seed(tmp_path / "other.nk")
+    clock.advance(1)
+    for header in (json.dumps({**fields, "sig": "A" + fields["sig"][1:]}),  # forged signature
+                   sender_header(other_sign, other_public, "AGENTS", VECTOR_HB_SUBJECT, VECTOR_HB, clock()),  # other key
+                   json.dumps({**fields, "sub": "agents.hb.demo-agent.alice.other"}),  # signed for another subject
+                   "{not json"):
+        discovery.ingest(VECTOR_HB_SUBJECT, VECTOR_HB, headers={SENDER_HEADER: header})
+    assert discovery.view("live").agents == [unsigned]  # discarded: not verified, not even a newer signal
+
+    discovery.ingest(VECTOR_HB_SUBJECT, VECTOR_HB, headers={SENDER_HEADER: VECTOR_HB_HEADER})
+    [verified] = discovery.view("live").agents
+    assert verified.trust == "verified" and verified.last_seen > unsigned.last_seen
+    assert client.get(PATH, headers=OWNER).json()["agents"][0]["trust"] == "verified"
+    clock.advance(1)
+    discovery.ingest(VECTOR_HB_SUBJECT, VECTOR_HB, headers={SENDER_HEADER: VECTOR_HB_HEADER})  # replayed
+    assert discovery.view("live").agents == [verified]
+    discovery.ingest(VECTOR_HB_SUBJECT, b'{"agent":"demo-agent"}', headers={SENDER_HEADER: VECTOR_HB_HEADER})
+    assert discovery.view("live").agents == [verified]  # the signature does not cover another payload
+    discovery.ingest(VECTOR_HB_SUBJECT, VECTOR_HB)
+    assert discovery.view("live").agents[0].trust == "claimed"  # the latest signal decides; a claim is no proof
+
+
+def test_registration_counts_only_with_a_valid_id_sig_from_the_registered_key(client, clock):
+    laptop, key = {"harness": "cc", "owner": "alice", "instance": "laptop"}, "/v1/agents/agent:cc-laptop/nats-key"
+    assert client.put(key, headers=OWNER, json={"nkey": new_user_key()[1], "binding": laptop}).status_code == 200
+    discovery = client.app.state.agent_discovery
+    discovery.ingest("agents.hb.cc.alice.laptop", b"{}")
+    valid = json.dumps(info(VECTOR_ID)).encode()
+    discovery.ingest_registration(valid)  # a good id_sig, but by a key that does not own this subject
+    assert discovery.view("live").agents[0].prompt_subject is None
+
+    clock.advance(1)
+    assert client.put(key, headers=OWNER, json={"nkey": VECTOR_USER, "binding": laptop}).status_code == 200
+    discovery.ingest("agents.hb.cc.alice.laptop", b"{}")
+    for claim in (info({**VECTOR_ID, "owner": "mallory"}), info({k: v for k, v in VECTOR_ID.items() if k != "id_sig"}),
+                  info(VECTOR_ID, prompt="agents.prompt.cc.alice.mac")):
+        discovery.ingest_registration(json.dumps(claim).encode())
+    for junk in (b"not json", b"[" * 60000, b"x" * (MAX_SIGNAL_BYTES + 1)):
+        discovery.ingest_registration(junk)
+    assert discovery.view("live").agents[0].prompt_subject is None
+
+    discovery.ingest_registration(valid)
+    [agent] = discovery.view("live").agents
+    assert agent.prompt_subject == VECTOR_ID_PROMPT and agent.trust == "claimed"  # its heartbeats are still unsigned
+    clock.advance(OBSERVATION_TTL.total_seconds() + 1)
+    discovery.ingest("agents.hb.cc.alice.laptop", b"{}")
+    assert discovery.view("live").agents[0].prompt_subject is None  # an old registration is not kept as current
+
+
+@pytest.mark.skipif(shutil.which("nats-server") is None, reason="needs nats-server")
+def test_gateway_verifies_a_signed_agent_over_real_nats(settings, clock, tmp_path, monkeypatch):
+    monkeypatch.setattr(bus_module, "REGISTRATION_SWEEP_S", 0.2)
+    gw_seed, gw_public = new_user_key()
+    agent_seed, agent_public = new_user_key()
+    (tmp_path / "gateway.nk").write_text(gw_seed)
+    (tmp_path / "agent.nk").write_text(agent_seed)
+    _, sign = load_seed(tmp_path / "agent.nk")
+    mac, hb, prompt = AgentBinding("cc", "zeus", "mac"), "agents.hb.cc.zeus.mac", "agents.prompt.cc.zeus.mac"
+    server = Server(tmp_path, 0)
+    server.conf.write_text(f'listen: "127.0.0.1:{server.port}"\n' + render_accounts(
+        [], [ServiceKey("gateway", gw_public)], agents=[AgentUser("cc-mac", agent_public, binding=mac)]))
+    fabric = replace(settings.section(FabricSettings), nats_nkey_seed=tmp_path / "gateway.nk")
+    settings = replace(settings, sections={**settings.sections, "fabric": fabric})
+    meta = {"agent": "claude-code", "owner": "zeus", "user_nkey": agent_public, "account": "AGENTS",
+            "id_sig": base64.urlsafe_b64encode(sign(id_input(agent_public, "AGENTS", "claude-code", "zeus", prompt)))
+            .rstrip(b"=").decode()}
+
+    async def run_agent(client):
+        agent = SeedClient()
+        await agent.connect(server.url, nkeys_seed=str(tmp_path / "agent.nk"), inbox_prefix=b"_INBOX_cc-mac")
+        record = json.dumps(info(meta, prompt=prompt)).encode()
+
+        async def answer(msg):
+            await msg.respond(record)
+
+        try:
+            await agent.subscribe("$SRV.INFO.agents", cb=answer)
+            for _ in range(100):
+                payload = json.dumps({"agent": "claude-code", "owner": "zeus", "ts": clock().isoformat()}).encode()
+                await agent.publish(hb, payload, headers={SENDER_HEADER: sender_header(
+                    sign, agent_public, "AGENTS", hb, payload, clock())})
+                await asyncio.sleep(0.1)
+                seen = await asyncio.to_thread(lambda: client.get(PATH, headers=OWNER).json()["agents"])
+                if seen and seen[0]["trust"] == "verified" and seen[0]["prompt_subject"]:
+                    return seen[0]
+            pytest.fail(f"the gateway never verified the agent: {seen}")
+        finally:
+            await agent.close()
+
+    try:
+        server.start()
+        with make_client(settings, clock, nats_url=server.url) as client:
+            r = client.put("/v1/agents/agent:cc-mac/nats-key", headers=OWNER,
+                           json={"nkey": agent_public, "binding": {"harness": "cc", "owner": "zeus", "instance": "mac"}})
+            assert r.status_code == 200, r.text
+            agent = asyncio.run(run_agent(client))
+            assert (agent["id"], agent["trust"], agent["prompt_subject"]) == ("agent:cc-mac", "verified", prompt)
+    finally:
+        server.stop()

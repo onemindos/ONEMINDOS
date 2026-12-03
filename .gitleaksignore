@@ -67,3 +67,7 @@ os/versions.lock.yaml:generic-api-key:169
 test/qemu/CRITERIA-FIRSTBOOT.md:generic-api-key:456
 # The same public Raspberry Pi archive key fingerprint; its line moved by one after the core train merges.
 os/versions.lock.yaml:generic-api-key:170
+# NATS user public nkeys in the AGENTS-account goldens, lines moved by the MH-4 $SRV.INFO.agents import; public by design, no seed is committed
+internal/leaf/testdata/hub-accounts-agents.golden.conf:generic-api-key:20
+internal/leaf/testdata/hub-accounts-agents-bound.golden.conf:generic-api-key:20
+internal/leaf/testdata/hub-accounts-agents-bound.golden.conf:generic-api-key:22

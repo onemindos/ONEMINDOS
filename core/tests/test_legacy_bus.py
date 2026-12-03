@@ -13,6 +13,7 @@ from datetime import UTC, datetime
 import pytest
 from nats.errors import Error as NatsError
 
+from onemind_core.agent_identity import SENDER_HEADER, SenderVerifier
 from onemind_core.bus import NatsBus, SeedClient
 from onemind_core.legacy.bus import (
     HEARTBEAT,
@@ -22,7 +23,7 @@ from onemind_core.legacy.bus import (
     TURN_HEADER,
     LegacyBus,
 )
-from onemind_core.natsconf import load_service_keys, make_service_key, render_accounts
+from onemind_core.natsconf import HUB_ACCOUNT, load_seed, load_service_keys, make_service_key, render_accounts
 from onemind_core.nodes import NodeRegistry
 
 NATS_SERVER = shutil.which("nats-server")
@@ -115,6 +116,7 @@ def test_legacy_bus_rejects_unbound_prompts_and_streams_authorized_turns(broker)
             assert end.data == b"" and not end.headers
 
             inboxes = await observer.subscribe("_INBOX.>")
+            prompts = await observer.subscribe(PROMPT)
             await observer.flush()
             release_second_chunk = asyncio.Event()
 
@@ -125,6 +127,11 @@ def test_legacy_bus_rejects_unbound_prompts_and_streams_authorized_turns(broker)
 
             async with asyncio.timeout(5), aclosing(legacy.turn(fake_model_events())) as stream:
                 assert await anext(stream) == {"type": "text", "text": "first "}
+                # MH-4: the prompt the hub sent is signed by the gateway's own key (Agent-Sender, §13.5).
+                sent = await prompts.next_msg(timeout=2)
+                sender = SenderVerifier(lambda: datetime.now(UTC)).classify(
+                    sent.headers[SENDER_HEADER], PROMPT, sent.data, user=load_seed(keys / "gateway.nk")[0])
+                assert (sender.trust, sender.account) == ("verified", HUB_ACCOUNT)
                 ack = await inboxes.next_msg(timeout=2)
                 assert json.loads(ack.data) == {"type": "status", "data": "ack"}
                 first = await inboxes.next_msg(timeout=2)

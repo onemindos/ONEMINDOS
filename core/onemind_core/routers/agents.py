@@ -178,6 +178,7 @@ def register(app: FastAPI, gw: Gateway) -> None:
                                rewrite=keys.rewrite, disconnect_confirmed=keys.confirm_pending)
     app.state.agent_discovery = discovery
     gw.bus.agent_observer = discovery.ingest
+    gw.bus.agent_registration = discovery.ingest_registration
     gw.bus.agent_rpc = AgentRpc(app, gw)
 
     def require_bound_credential(_request, caller: Principal):
