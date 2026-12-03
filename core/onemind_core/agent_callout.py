@@ -7,9 +7,10 @@ AGENTS sign-in and every key it does not know: an *authorization request* (a JWT
 nkey it claims (nats-server leaves that to the callout), looks the key up among exactly the users the static
 file holds now (FabricService.broker_agents), and answers with a user JWT carrying that user's permissions
 (AgentUser.grants, which the static line is made from too), in AGENTS, STANDARD connections only, signed by the
-callout issuer key. Anything else, or no answer at all (gateway down), is refused, as today. The lobby for
-unknown keys is MH-6. Formats: nats-server v2.15.3 server/auth_callout.go, nats-io/jwt v2.8.3 (ed25519-nkey
-JWTs, base64url without padding). Both seeds are made by the gateway next to accounts.conf (0600).
+callout issuer key. Anything else, or no answer at all (gateway down), is refused, as today. MH-6: an unknown
+key that proved itself gets candidate rights from the lobby instead (agent_lobby.py). Formats: nats-server
+v2.15.3 server/auth_callout.go, nats-io/jwt v2.8.3 (ed25519-nkey JWTs, base64url without padding). Both seeds
+are made by the gateway next to accounts.conf (0600).
 """
 
 from __future__ import annotations
@@ -25,6 +26,7 @@ import time
 from collections.abc import Callable, Iterable
 from pathlib import Path
 
+from .agent_lobby import AgentLobby, Candidate
 from .bus import SeedClient
 from .natsconf import (ACCOUNT_PREFIX, AGENTS_ACCOUNT, CALLOUT_SUBJECT, SERVER_PREFIX, USER_PREFIX, AgentUser,
                        Callout, load_seed, new_user_key, public_nkey_bytes)
@@ -141,13 +143,18 @@ def user_claims(user: AgentUser, subject: str) -> dict:
     return {"sub": subject, "aud": AGENTS_ACCOUNT, "nats": nats}
 
 
-def decide(token: str, users: Iterable[AgentUser], issuer: Issuer) -> tuple[str, AgentUser | None]:
-    """The signed answer to one request, and the user it admits (None: refused, as today)."""
+def decide(token: str, users: Iterable[AgentUser], issuer: Issuer,
+           lobby: AgentLobby | None = None) -> tuple[str, AgentUser | Candidate | None]:
+    """The signed answer to one request, and who it admits: a registered user, a lobby candidate (MH-6), or
+    None (refused, as today)."""
     req = read_request(token)
     subject, server = req.get("user_nkey"), req["server_id"]["id"]
     key = signed_key(req) if (req.get("client_info") or {}).get("kind") == "Client" else None
-    user = next((u for u in users if u.nkey == key), None) if key else None
-    answer = {"jwt": issuer.encode(user_claims(user, subject))} if user else {"error": REFUSED}
+    user: AgentUser | Candidate | None = next((u for u in users if u.nkey == key), None) if key else None
+    if key and user is None and lobby is not None:
+        user = lobby.admit(key)
+    claims = (user.claims(subject) if isinstance(user, Candidate) else user_claims(user, subject)) if user else None
+    answer = {"jwt": issuer.encode(claims)} if claims else {"error": REFUSED}
     return issuer.encode({"sub": subject, "aud": server,
                           "nats": {**answer, "type": "authorization_response", "version": 2}}), user
 
@@ -155,16 +162,19 @@ def decide(token: str, users: Iterable[AgentUser], issuer: Issuer) -> tuple[str,
 class CalloutService:
     """The gateway's callout connection (account AUTH). Started only when the flag is on."""
 
-    def __init__(self, url: str | None, directory: Path, users: Callable[[], list[AgentUser]]):
-        self.url, self.directory, self.users = url, directory, users
+    def __init__(self, url: str | None, directory: Path, users: Callable[[], list[AgentUser]],
+                 lobby: AgentLobby | None = None):
+        self.url, self.directory, self.users, self.lobby = url, directory, users, lobby
         self.issuer: Issuer | None = None
         self._stop = asyncio.Event()
         self._task: asyncio.Task | None = None
 
     async def _on_msg(self, msg) -> None:
         try:
-            token, user = await asyncio.to_thread(lambda: decide(msg.data.decode("ascii"), self.users(), self.issuer))
-            log.info("auth callout: %s", f"signed in {user.principal_id}" if user else "refused a key")
+            token, user = await asyncio.to_thread(
+                lambda: decide(msg.data.decode("ascii"), self.users(), self.issuer, self.lobby))
+            log.info("auth callout: %s", "refused a key" if user is None else f"lobby candidate {user.pairing_code}"
+                     if isinstance(user, Candidate) else f"signed in {user.principal_id}")
             await msg.respond(token.encode("ascii"))
         except Exception:  # no answer: nats-server refuses the sign-in when its auth timeout passes
             log.exception("auth callout: no answer; the sign-in is refused")

@@ -216,7 +216,10 @@ def register(app: FastAPI, gw: Gateway) -> None:
     ))
     gw.actions.register_handler("node.join", fabric)
     if fab_cfg.nats_auth_callout and fab_cfg.nats_accounts_file is not None:  # MH-5, default off
-        callout = CalloutService(settings.nats_url, fab_cfg.nats_accounts_file.parent, fabric.broker_agents)
+        lobby = getattr(app.state, "agent_lobby", None)  # MH-6 (routers/agents.py)
+        if lobby is not None:
+            lobby.enabled = True
+        callout = CalloutService(settings.nats_url, fab_cfg.nats_accounts_file.parent, fabric.broker_agents, lobby)
         gw.on_startup(callout.start)
         gw.on_shutdown(callout.stop)
     phone_display = PhoneDisplay(fabric, fab_cfg.screen_pairing_file) if fab_cfg.screen_pairing_file else None

@@ -186,6 +186,8 @@ HUMAN_ONLY: dict[str, str] = {
     "GET /v1/agents/{name}/nats-key": CREDENTIAL,
     "PUT /v1/agents/{name}/nats-key": CREDENTIAL,
     "DELETE /v1/agents/{name}/nats-key": CREDENTIAL,
+    "GET /v1/agents/lobby": CREDENTIAL,  # MH-6: unknown keys waiting to be registered
+    "POST /v1/agents/lobby/approve": CREDENTIAL,
     "GET /v1/approval-policies": OVERSIGHT,
     "POST /v1/approval-policies": OVERSIGHT,
     "POST /v1/approval-policies/{policy_id}/confirm": OVERSIGHT,

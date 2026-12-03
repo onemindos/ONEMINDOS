@@ -14,6 +14,7 @@ type Schemas = components['schemas'];
 type Agent = Schemas['AgentObservation'];
 type Action = Schemas['Action'];
 type Stop = Schemas['StopView'];
+type Lobby = Schemas['AgentLobbyView'];
 type Revocation = { id: string; registration?: string; confirmed: boolean };
 
 const READ_SCOPES = [
@@ -124,12 +125,63 @@ function OwnerAgents({ token }: { token: string }) {
         })}
       </div>;
     }}</Load>
+    <AgentLobby client={client} onApproved={() => void discovery.reload()} />
     {scope && <ScopeReview agent={scope} client={client} onClose={() => { setScope(undefined); void approvals.reload(); }} />}
     {selectedRevoke && <Dialog open onClose={() => setSelectedRevoke(undefined)} role="alertdialog"
       title={`Revoke ${labelFor(selectedRevoke.id)}?`} description="The hub will remove the agent’s key and verify that the broker disconnected it."
       actions={<><Button variant="ghost" onClick={() => setSelectedRevoke(undefined)}>Keep access</Button>
         <Button variant="danger" disabled={busy} onClick={() => void revoke(selectedRevoke)}>Revoke access</Button></>} />}
   </Card>;
+}
+
+// MH-6: unknown keys that signed in to the bus wait here with heartbeat-only rights until approved or expired.
+function AgentLobby({ client, onApproved }: { client: OneMind; onApproved: () => void }) {
+  const lobby = usePoll(() => viaSdk(() => client.call<Lobby>({ method: 'GET', path: '/v1/agents/lobby' })));
+  const [picked, setPicked] = useState<Lobby['candidates'][number]>();
+  return <Card level={3} as="section" title="Unknown agents waiting">
+    <Load res={lobby} what="Reading the agent lobby">{(view) => !view.enabled
+      ? <p className="om-hint">Unknown agent keys are refused on this hub (the lobby needs the NATS auth callout).</p>
+      : <div className="dash-stack">
+        {!view.open && <p role="status">The lobby is closed while agents are stopped.</p>}
+        {view.candidates.length === 0 && <p>No unknown agent is waiting.</p>}
+        {view.candidates.map((c) => <div key={c.nkey} className="om-row">
+          <span>Code {c.pairing_code}, key {c.nkey.slice(0, 12)}…, {c.last_heartbeat ? 'heartbeat heard' : 'no heartbeat yet'}, waits until <time dateTime={c.expires_at}>{new Date(c.expires_at).toLocaleTimeString()}</time></span>
+          <Button size="sm" variant="secondary" onClick={() => setPicked(c)}>Approve {c.pairing_code}</Button>
+        </div>)}
+      </div>}</Load>
+    {picked && <LobbyApprove client={client} onClose={(done) => {
+      setPicked(undefined);
+      void lobby.reload();
+      if (done) onApproved();
+    }} />}
+  </Card>;
+}
+
+function LobbyApprove({ client, onClose }: { client: OneMind; onClose: (done: boolean) => void }) {
+  const id = useId();
+  const run = useRun();
+  const [busy, doBusy] = useBusy();
+  const [code, setCode] = useState('');
+  const [name, setName] = useState('');
+  const valid = /^[a-z0-9_-]{1,63}$/.test(name) && code.trim().length > 0;
+
+  function submit(event: FormEvent) {
+    event.preventDefault();
+    if (busy || !valid) return;
+    void doBusy(() => run(async () => {
+      await viaSdk(() => client.call<Schemas['AgentNatsKey']>({ method: 'POST', path: '/v1/agents/lobby/approve', body: { pairing_code: code.trim(), name: `agent:${name}` } }));
+      onClose(true);
+    }, 'Could not approve this agent'));
+  }
+
+  return <Dialog open onClose={() => onClose(false)} title="Approve an unknown agent">
+    <form className="dash-form" onSubmit={submit}>
+      <p>Type the pairing code your agent shows. The hub registers its key under the name you choose; scopes still need an approval.</p>
+      <TextField id={`${id}-code`} label="Pairing code from the agent" value={code} onChange={setCode} />
+      <TextField id={`${id}-name`} label="Agent name (a-z, 0-9, _ and -)" value={name} onChange={setName} />
+      <Button type="submit" disabled={busy || !valid}>Approve</Button>
+    </form>
+  </Dialog>;
 }
 
 function scopeText(ids: string[] | null | undefined) {

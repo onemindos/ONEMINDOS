@@ -105,10 +105,12 @@ AGENT_REGISTRATIONS = f"$SRV.INFO.{AGENT_SERVICE}"  # MH-4: what the gateway ask
 # MH-3: the owner binds a key to one harness token (Synadia's `cc`, `codex`, `hermes`), one owner label and
 # one instance name, or `*` for every session of a multi-session harness. One NATS token each: no dot,
 # wildcard, space or quote can reach the accounts file. `legacy` is the hub runtime's own harness
-# (legacy/bus.py), so no AGENTS user may hold it.
+# (legacy/bus.py), so no AGENTS user may hold it. MH-6: `lobby` is where unknown keys send their heartbeat
+# (agent_lobby.py), so no registered key may hold it either, as a harness or as an agent name.
 AGENT_HARNESS_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,62}$")  # the third-token shape agent_discovery reads
 AGENT_LABEL_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
-RESERVED_HARNESSES = frozenset({"legacy"})
+LOBBY_HARNESS = "lobby"
+RESERVED_HARNESSES = frozenset({"legacy", LOBBY_HARNESS})
 # Account limits. Field names checked against nats-server v2.15.3 (server/opts.go parseAccountLimits:
 # max_connections, max_subscriptions, max_payload, max_leafnodes; any other name fails the config).
 AGENTS_LIMITS = (("max_connections", 64), ("max_subscriptions", 1024), ("max_payload", 262144), ("max_leafnodes", 0))
@@ -306,6 +308,7 @@ class Callout:
     """The callout's public keys: `issuer` (an account nkey "A...") signs every answer; `user` signs in to AUTH."""
     issuer: str
     user: str
+    lobby_open: bool = False  # MH-6: part of the epoch, so closing the lobby (a Stop) re-asks for every candidate
 
     def __post_init__(self):
         if public_nkey_bytes(self.issuer, ACCOUNT_PREFIX) is None:
@@ -319,7 +322,8 @@ def render_agents_account(agents: list[AgentUser], callout: Callout | None = Non
     users = [f'      {{nkey: "{a.nkey}", allowed_connection_types: ["STANDARD"], {a.permissions()}}}  # {a.principal_id}'
              for a in agents]
     if callout is not None:  # a key nobody holds (a digest), that changes whenever any agent line changes
-        epoch = _encode(bytes([USER_PREFIX]), hashlib.sha256("\n".join(users).encode()).digest())
+        digest = "\n".join(users) + ("\nlobby open" if callout.lobby_open else "")
+        epoch = _encode(bytes([USER_PREFIX]), hashlib.sha256(digest.encode()).digest())
         users.append(f'      {{nkey: "{epoch}", allowed_connection_types: ["STANDARD"], {NOBODY}}}  # callout epoch')
     return [
         f"  {AGENTS_ACCOUNT}: {{",

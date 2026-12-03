@@ -37,6 +37,7 @@ from .identity.models import TokenRow, UserRow
 from .identity.scopes import allowed_for_kind, expand, role_scopes, within
 from .jsonbody import JsonBody
 from .ledger import Base, iso, utc
+from .natsconf import LOBBY_HARNESS
 from .store import Database
 
 Signal = Literal["heartbeat", "status"]
@@ -213,6 +214,7 @@ class AgentDiscovery:
         self.enforce_role_scopes = enforce_role_scopes
         self.rewrite = rewrite
         self.disconnect_confirmed = disconnect_confirmed
+        self.lobby_heard = None  # MH-6: AgentLobby.heard, for agents.hb.lobby.<key>.<instance>
         self._observed: OrderedDict[str, _Observation] = OrderedDict()  # by key registration
         self._services: OrderedDict[str, tuple[str, datetime]] = OrderedDict()  # registration -> verified prompt subject
         self._senders = SenderVerifier(lambda: utc(self.clock()))
@@ -224,6 +226,10 @@ class AgentDiscovery:
             return
         signal: Signal = "heartbeat" if matched[1] == "hb" else "status"
         owner, instance = subject.split(".")[3:5]
+        if matched[2] == LOBBY_HARNESS:  # a candidate's heartbeat: only its own key may publish here
+            if signal == "heartbeat" and self.lobby_heard is not None:
+                self.lobby_heard(owner)
+            return
         if (found := self._registered(matched[2], owner, instance)) is None:
             return  # no registered key can publish here; keep the bounded registry for real agents
         pid, reg, nkey = found

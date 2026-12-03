@@ -74,6 +74,7 @@ func agentsCommands(a *App) []*cobra.Command {
 		set("resume", "Let AI agents work again (owner only; audited)", false),
 		agentsDiscovered(a),
 		agentsJoin(a),
+		agentsLobby(a),
 		agentInputsCommands(a))
 	return []*cobra.Command{root}
 }
@@ -147,6 +148,97 @@ func agentsJoin(a *App) *cobra.Command {
 	cmd.Flags().StringSliceVar(&scopes, "scope", nil, "Scopes to approve (repeatable or comma-separated)")
 	_ = cmd.MarkFlagRequired("scope")
 	return cmd
+}
+
+type agentLobbyView struct {
+	Enabled    bool `json:"enabled"`
+	Open       bool `json:"open"`
+	TTLSeconds int  `json:"ttl_seconds"`
+	Limit      int  `json:"limit"`
+	Candidates []struct {
+		NKey          string  `json:"nkey"`
+		PairingCode   string  `json:"pairing_code"`
+		FirstSeen     string  `json:"first_seen"`
+		ExpiresAt     string  `json:"expires_at"`
+		LastHeartbeat *string `json:"last_heartbeat"`
+	} `json:"candidates"`
+}
+
+// agentsLobby is `onemind agents lobby` (MH-6): unknown agent keys that signed in to the hub's bus and wait,
+// with heartbeat-only rights, until the owner approves one or its time runs out. Approval names the
+// agent and registers its key; scopes still go through `onemind agents join` and Approvals.
+func agentsLobby(a *App) *cobra.Command {
+	root := &cobra.Command{Use: "lobby", Short: "Unknown agent keys waiting for your approval (owner only)", Args: cobra.NoArgs,
+		RunE: func(*cobra.Command, []string) error {
+			c, _, err := a.client()
+			if err != nil {
+				return err
+			}
+			var view agentLobbyView
+			if err := c.Do(bg(), http.MethodGet, "/v1/agents/lobby", nil, &view); err != nil {
+				return err
+			}
+			if a.G.JSON {
+				return printJSON(a.Stdout, view)
+			}
+			if !a.G.Quiet && !view.Enabled {
+				fmt.Fprintln(a.Stdout, "The lobby is off on this hub: unknown agent keys are refused (it needs the NATS auth callout).")
+				return nil
+			}
+			if !a.G.Quiet && !view.Open {
+				fmt.Fprintln(a.Stdout, "The lobby is closed while agents are stopped: unknown agent keys are refused.")
+			}
+			rows := [][]string{}
+			for _, c := range view.Candidates {
+				heard := "never"
+				if c.LastHeartbeat != nil {
+					heard = *c.LastHeartbeat
+				}
+				rows = append(rows, []string{c.PairingCode, c.NKey, c.FirstSeen, c.ExpiresAt, heard})
+			}
+			if len(rows) == 0 {
+				if !a.G.Quiet {
+					fmt.Fprintln(a.Stdout, "No unknown agent is waiting.")
+				}
+				return nil
+			}
+			return table(a.Stdout, "PAIRING CODE	KEY	FIRST SEEN	EXPIRES	LAST HEARTBEAT", rows)
+		}}
+	var name, harness, owner, instance string
+	approve := &cobra.Command{Use: "approve PAIRING_CODE", Short: "Register the waiting agent that shows this code (owner only)", Args: cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if !strings.HasPrefix(name, "agent:") {
+				name = "agent:" + name
+			}
+			body := map[string]any{"pairing_code": args[0], "name": name}
+			if harness != "" || owner != "" || instance != "" {
+				if harness == "" || owner == "" || instance == "" {
+					return usageErr(cmd, "a binding needs --harness, --owner and --instance together")
+				}
+				body["binding"] = map[string]string{"harness": harness, "owner": owner, "instance": instance}
+			}
+			c, _, err := a.client()
+			if err != nil {
+				return err
+			}
+			var raw map[string]any
+			if err := c.Do(bg(), http.MethodPost, "/v1/agents/lobby/approve", body, &raw); err != nil {
+				return err
+			}
+			if a.G.JSON {
+				return printJSON(a.Stdout, raw)
+			}
+			id := sanitize(fmt.Sprint(raw["id"]))
+			fmt.Fprintf(a.Stdout, "%s is registered with key %s. Grant it scopes with `onemind agents join %s`.\n", id, sanitize(fmt.Sprint(raw["nkey"])), id)
+			return nil
+		}}
+	approve.Flags().StringVar(&name, "name", "", "the agent's name on this hub (agent:<name>)")
+	approve.Flags().StringVar(&harness, "harness", "", "optional MH-3 binding: harness token")
+	approve.Flags().StringVar(&owner, "owner", "", "optional MH-3 binding: owner label")
+	approve.Flags().StringVar(&instance, "instance", "", "optional MH-3 binding: instance, or * for every session")
+	_ = approve.MarkFlagRequired("name")
+	root.AddCommand(approve)
+	return root
 }
 
 // agentInputsCommands is `onemind agents inputs` (gateway permissions PR 6): what an agent can read

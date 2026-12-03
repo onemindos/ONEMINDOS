@@ -32,8 +32,8 @@ from .audit import AuditLog
 from .auth import Principal
 from .errors import ApiError
 from .ledger import Base, iso
-from .natsconf import (AGENT_TOKEN_RE, AGENTS_ACCOUNT, AgentBinding, AgentUser, agent_subjects_overlap,
-                       is_user_public_nkey)
+from .natsconf import (AGENT_TOKEN_RE, AGENTS_ACCOUNT, LOBBY_HARNESS, AgentBinding, AgentUser,
+                       agent_subjects_overlap, is_user_public_nkey)
 from .store import Database
 
 __all__ = ["AgentNatsKeyRow", "AgentNatsKeys", "agent_token", "agent_users", "binding_of", "disconnect_pending"]
@@ -222,6 +222,8 @@ class AgentNatsKeys:
         if not p.is_owner:
             raise self._deny(p, "set an agent NATS key")
         pid, token = self._pid(name)
+        if token == LOBBY_HARNESS:  # MH-6: agents.*.lobby.*.* is where unknown keys wait (agent_lobby.py)
+            raise ApiError(422, "conflict", "The name lobby is reserved for agents waiting for approval.")
         if not is_user_public_nkey(nkey):
             raise ApiError(422, "conflict", "nkey: a NATS user public key (U followed by 55 base32 characters)")
         wanted = AgentUser(token, nkey, binding=binding)
