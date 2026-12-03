@@ -119,7 +119,12 @@ export function Inbox({ preferences = false }: { preferences?: boolean }) {
           )
         }
       </Load>
-      <Card title={t('inbox.channels')} aside={<Button size="sm" icon="plus" onClick={() => setAdding(true)}>{t('inbox.channels.add')}</Button>}>
+      {preferences && <Card title={t('inbox.mail.title')} aside={
+        <Button size="sm" onClick={() => { setKind('email'); setAdding(true); }}>{t('inbox.mail.setup')}</Button>
+      }>
+        <p className="om-hint">{t('inbox.mail.hint')}</p>
+      </Card>}
+      <Card title={t('inbox.channels')} aside={<Button size="sm" icon="plus" onClick={() => { setKind('unifiedpush'); setAdding(true); }}>{t('inbox.channels.add')}</Button>}>
         <Load res={channels} what="Loading channels">
           {(rows) =>
             rows.length === 0 ? (
@@ -167,7 +172,7 @@ export function Inbox({ preferences = false }: { preferences?: boolean }) {
             <TextField id="chan-to" label="Recipient address" value={mail.to} onChange={(to) => setMail({ ...mail, to })} type="email" />
             <TextField id="chan-user" label="SMTP username" value={mail.username} onChange={(username) => setMail({ ...mail, username })} />
           </> : <TextField id="chan-url" label={sms ? t('inbox.channels.providerUrl') : t('inbox.channels.url')} value={url} onChange={setUrl} type="url" />}
-          <TextField id="chan-secret" label={sms ? t('inbox.channels.providerToken') : t('inbox.channels.secret')} value={secret} onChange={setSecret} type="password" />
+          <TextField id="chan-secret" label={sms ? t('inbox.channels.providerToken') : email ? 'SMTP password' : t('inbox.channels.secret')} value={secret} onChange={setSecret} type="password" />
           {sms && <TextField id="chan-cap" label={t('inbox.channels.cap')} value={cap} onChange={setCap} type="number" />}
           {sms && <p className="om-hint">{t('inbox.channels.smsHint')}</p>}
         </form>

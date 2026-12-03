@@ -48,6 +48,7 @@ import time
 from urllib.parse import parse_qs, urlsplit
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import onemind_files_storage as files_storage  # noqa: E402
 import onemind_k3s_state as durable  # noqa: E402  (atomic writes, syncfs; same folder, -I does not add it)
 
 ROLES = ("hub", "worker", "leaf")
@@ -146,6 +147,7 @@ class Paths:
         self.backup_export = j("data", "onemind", "gateway", "backup-export")  # the built-ins' export (#616)
         self.rescue_tls = j("data", "onemind", "tls")   # https.crt/https.key for onemind-rescue (CORE-UPDATE-9)
         self.files = j("data", "onemind", "files")      # the gateway's ONEMIND_FILES_ROOT (and Samba's shares)
+        self.pim_dav = j("data", "onemind", "pim-dav")
         self.map_packs = j("data", "onemind", "maps", "packs")
         # The @storage subvolume (the owner's files on a btrfs box, #152): data_encrypt.py makes its mount point, and
         # data-storage.mount mounts it here (Where=); snapper snapshots it. test_image_backups.py keeps the three equal.
@@ -627,12 +629,14 @@ K3S_BACKUP_VERSION = "v1.37.2-k3s1"     # os/versions.lock.yaml k3s.version, "+"
 
 def backup_system_paths(p: Paths, has_storage: bool | None = None) -> list[str]:
     """What the agent's `system` unit copies as files: settings, the box CA, NATS keys, and (#616) the
-    built-ins' table export the gateway writes before each run plus the built-in folders on this box, and (#1148) the
-    @storage mount (/data/storage) on a box that has one. Only then: the agent fails the whole unit when a source is
-    missing, and an ext4 box installed before #152 has no /data/storage. upgrade_agent_conf adds it on a later boot."""
+    built-ins' table export the gateway writes before each run, and /data/storage, including built-in app records.
+    Add the path only after it exists because restic fails the unit on a missing source."""
     if has_storage is None:
         has_storage = os.path.isdir(p.storage)
-    return [p.etc, p.tls, p.nats_keys, p.backup_export, p.files] + ([p.storage] if has_storage else [])
+    paths = [p.etc, p.tls, p.nats_keys, p.backup_export, p.files]
+    if os.path.isdir(p.pim_dav):
+        paths.append(p.pim_dav)
+    return paths + ([p.storage] if has_storage else [])
 
 
 def backup_system_excludes(p: Paths, has_storage: bool | None = None) -> list[str]:
@@ -640,7 +644,21 @@ def backup_system_excludes(p: Paths, has_storage: bool | None = None) -> list[st
     run, and they are on-disk undo copies of files the backup already holds, so the system unit leaves them out."""
     if has_storage is None:
         has_storage = os.path.isdir(p.storage)
-    return [os.path.join(p.storage, ".snapshots")] if has_storage else []
+    excludes = []
+    if has_storage:
+        excludes.append(os.path.join(p.storage, ".snapshots"))
+        work = os.path.join(p.storage, files_storage.WORK_NAME)
+        if os.path.lexists(work):
+            excludes.append(work)
+        if files_storage.committed(pathlib.Path(p.files)):
+            # Restic keeps the legacy path (including for restores from older
+            # snapshots). The bind mount already carries the live tree.
+            excludes.append(os.path.join(p.storage, "files"))
+    if os.path.isdir(p.pim_dav):
+        # Radicale replaces resources atomically. Its staging directories and rebuildable caches
+        # can disappear during a snapshot, so copy the calendars, contacts and collection metadata.
+        excludes.extend(os.path.join(p.pim_dav, "**", name) for name in (".Radicale.tmp-*", ".Radicale.cache"))
+    return excludes
 
 
 def builtin_backup_env(p: Paths) -> str:
@@ -663,6 +681,9 @@ def backup_agent_conf(p: Paths, node_id: str) -> dict:
     s = p.backup
     return {
         "box_id": node_id, "node_id": node_id, "generation": 0,
+        # Exact whole-box recovery (PR 1407) activates on Debian developer hubs only; the image keeps it off
+        # until appliance recovery lands. The key stays so both installs write the same set.
+        "exact_recovery": False,
         "state_dir": s, "scratch_dir": f"{s}/scratch", "device_key_file": f"{s}/secrets/device.key",
         "restic": {"binary": "/usr/lib/onemind/restic", "cache_dir": f"{s}/cache"},
         "sqlite3_binary": "/usr/bin/sqlite3",
@@ -1035,11 +1056,73 @@ def ensure_files_root(p: Paths) -> None:
     ReadWritePaths=, and systemd refuses to start a unit whose read-write path is missing (226/NAMESPACE):
     the mount namespace is set up before any ExecStartPre= runs, even a "+" one, so the unit cannot make it
     itself. Only the folder is (re-)owned, never its contents. Every boot, so updated boxes get it too."""
+    legacy = pathlib.Path(p.files)
+    legacy.parent.mkdir(parents=True, mode=0o755, exist_ok=True)
+    ids = onemind_ids()
+    try:
+        if files_storage.prepare(legacy, pathlib.Path(p.storage), log, ids=ids):
+            return  # The canonical directory already has the right ownership and mode.
+    except (OSError, RuntimeError, subprocess.SubprocessError) as exc:
+        if files_storage.committed(legacy) or legacy.is_symlink():
+            raise
+        reason = str(exc) if type(exc) is RuntimeError else type(exc).__name__
+        log(f"Files migration deferred; using the original tree ({reason})")
     os.makedirs(p.files, mode=0o750, exist_ok=True)
     os.chmod(p.files, 0o750)
-    ids = onemind_ids()
     if ids:
         os.chown(p.files, *ids)
+
+
+def ensure_files_history(p: Paths, ids: tuple[int, int] | None) -> None:
+    """Give the gateway read-only access to Snapper once Files uses the storage mount."""
+    if ids is None or not os.path.ismount(p.storage):
+        return
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    try:
+        if not os.path.samefile(p.files, os.path.join(p.storage, "files")):
+            return  # this slot has not moved Files into the snapshotted tree
+        storage = os.open(p.storage, flags)
+        try:
+            history = os.open(".snapshots", flags, dir_fd=storage)
+        finally:
+            os.close(storage)
+        try:
+            info = os.fstat(history)
+            if info.st_ino == 256 and info.st_uid == 0:  # root of a root-owned Btrfs subvolume
+                os.fchown(history, 0, ids[1])
+                os.fchmod(history, 0o750)
+        finally:
+            os.close(history)
+    except FileNotFoundError:
+        return  # a disk without Snapper still serves live Files
+    except OSError as exc:
+        log(f"Files history is unavailable: {exc}")
+
+
+def ensure_builtin_app_storage(p: Paths, ids: tuple[int, int] | None) -> None:
+    apps = os.path.join(p.storage, "apps")
+    plain = os.path.join(p.storage, ".onemind-plain-storage")
+    if any(os.path.islink(path) for path in (p.storage, apps, plain)):
+        log("ONEMIND-FIRSTBOOT: refusing symlink at the built-in app storage path")
+        return
+    if not os.path.exists(p.storage):
+        # Older ext4 images have no @storage mount point. Keep the same data layout on ext4.
+        os.makedirs(p.storage, mode=0o755)
+        with open(plain, "x", encoding="utf-8"):
+            pass
+    if not (os.path.isdir(os.path.join(p.storage, ".snapshots")) or os.path.isfile(plain)):
+        log("ONEMIND-FIRSTBOOT: built-in apps are waiting for the storage subvolume")
+        return
+    os.makedirs(apps, mode=0o700, exist_ok=True)
+    if ids:
+        os.chown(apps, *ids, follow_symlinks=False)
+
+
+def ensure_pim_dav_root(p: Paths) -> None:
+    if (ids := user_ids("onemind-pim-dav")) is not None:
+        os.makedirs(p.pim_dav, mode=0o700, exist_ok=True)
+        os.chmod(p.pim_dav, 0o700)
+        os.chown(p.pim_dav, *ids)
 
 
 def ensure_map_storage(p: Paths, ids: tuple[int, int] | None) -> None:
@@ -1093,7 +1176,10 @@ def start_units(p: Paths, st: dict) -> None:
         retire_k3s(p)
     if role == "hub":
         ensure_files_root(p)               # before the gateway: its sandbox needs the folder to exist
+        ensure_pim_dav_root(p)
         ids = onemind_ids()
+        ensure_files_history(p, ids)
+        ensure_builtin_app_storage(p, ids)
         ensure_map_storage(p, ids)
         ensure_rescue_tls(p)               # boxes configured before CORE-UPDATE-9 get their pair now
         # uid of "onemind" is fixed in the image (961), but re-own after an update anyway.

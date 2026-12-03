@@ -54,7 +54,7 @@ def link_or_copy(src, dst, *a, **kw):
     return dst
 
 
-def keys(d):
+def keys(d, dev=False):
     tr = tuf_repo()
     if os.path.exists(os.path.join(d, "keys")):
         raise SystemExit(f"{d}/keys exists; use a new directory")
@@ -65,7 +65,7 @@ def keys(d):
     tr.keygen(k("attacker"), list(ROLES))
     tr.init_root([k("root-a", "root.key"), k("root-b", "root.key")], [k("root-c", "root.pub")], 2,
                  *(k("online", f"{r}.pub") for r in ROLES), os.path.join(d, "root"))
-    dst = os.path.join(d, "overlay", ROOT_IN_IMAGE)
+    dst = os.path.join(d, "overlay", ROOT_IN_IMAGE.replace("/security/", "/dev/") if dev else ROOT_IN_IMAGE)
     os.makedirs(os.path.dirname(dst), exist_ok=True)
     shutil.copyfile(os.path.join(d, "root", "root.json"), dst)
     os.chmod(dst, 0o644)
@@ -80,7 +80,7 @@ def compatible(board):
     return m.group(1)
 
 
-def release(d, board, version, bundle):
+def release(d, board, version, bundle, dev=False):
     """A release-<board>.json as os/update/build-release.sh writes it, next to the bundle (hard-linked) and empty
     SBOM and CVE files. dry_run is true: the bundle is signed by the fixture's throwaway CA."""
     rel = os.path.join(d, "rel", version)
@@ -92,6 +92,8 @@ def release(d, board, version, bundle):
     doc = {"schema": "onemind.release/v1", "board": board, "version": version, "compatible": compatible(board),
            "min_from_version": "0.1.0", "security": True, "snapshot": "20261125T000000Z", "dry_run": True,
            "files": {"bundle": name + ".raucb", "sbom": name + ".spdx.json", "cve_report": name + ".cve-report.json"}}
+    if dev:
+        doc.update(channel="dev", compatible=compatible(board) + "-dev", security=False, files={"bundle": name + ".raucb"})
     p = os.path.join(rel, f"release-{board}.json")
     json.dump(doc, open(p, "w"), indent=1)
     return p
@@ -126,7 +128,7 @@ def resign(tr, src, dst, version, tk, sk, xk, targets=None):
     x.to_file(os.path.join(dst, "timestamp.json"), tr.SER)
 
 
-def channels(d, bundles, board, keep_keys=False):
+def channels(d, bundles, board, keep_keys=False, dev=False):
     tr = tuf_repo()
     shutil.copyfile = link_or_copy                     # the publisher's target copies become hard links
     k = lambda *p: os.path.join(d, "keys", *p)
@@ -137,6 +139,17 @@ def channels(d, bundles, board, keep_keys=False):
     if os.path.exists(ch):
         shutil.rmtree(ch)
     os.makedirs(ch)
+    if dev:
+        names = {"2": "good.raucb", "3": "bad-k3s.raucb"}
+        for name, previous, version in (("C1", None, "2"), ("C2", "C1", "3")):
+            rel = release(d, board, version, os.path.join(bundles, names[version]), dev=True)
+            tr.build(os.path.join(ch, name), root, previous and os.path.join(ch, previous), [rel],
+                     on["targets"], on["snapshot"], on["timestamp"], allow_dry_run=True, dev_only=True)
+        summary = {"root_sha256": sha256(root)}
+        with open(os.path.join(ch, "summary.json"), "w") as stream:
+            json.dump(summary, stream)
+        shutil.rmtree(os.path.join(d, "keys"))
+        return summary
     rel = {v: release(d, board, v, os.path.join(bundles, f)) for v, f in BUNDLES.items()}
     build = lambda repo, prev, r: tr.build(os.path.join(ch, repo), root, prev and os.path.join(ch, prev), [r],
                                            on["targets"], on["snapshot"], on["timestamp"], allow_dry_run=True)
@@ -180,14 +193,15 @@ def channels(d, bundles, board, keep_keys=False):
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
-    k = sub.add_parser("keys"); k.add_argument("dir")
+    k = sub.add_parser("keys"); k.add_argument("dir"); k.add_argument("--dev", action="store_true")
     c = sub.add_parser("channels"); c.add_argument("dir"); c.add_argument("bundles"); c.add_argument("board")
+    c.add_argument("--dev", action="store_true")
     c.add_argument("--keep-keys", action="store_true", help=argparse.SUPPRESS)
     a = ap.parse_args(argv)
     if a.cmd == "keys":
-        keys(a.dir)
+        keys(a.dir, a.dev)
     else:
-        channels(a.dir, a.bundles, a.board, a.keep_keys)
+        channels(a.dir, a.bundles, a.board, a.keep_keys, a.dev)
     return 0
 
 

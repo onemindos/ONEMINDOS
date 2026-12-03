@@ -21,7 +21,9 @@ type fakeSMB struct {
 	pwErr    error
 }
 
-func (f *fakeSMB) Unavailable() string { return f.why }
+func (f *fakeSMB) Unavailable() string             { return f.why }
+func (f *fakeSMB) Reconcile(context.Context) error { return nil }
+
 func (f *fakeSMB) Apply(_ context.Context, l []smb.Share) error {
 	f.applied = append(f.applied, l)
 	return f.applyErr

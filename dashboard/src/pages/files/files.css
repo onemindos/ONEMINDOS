@@ -25,3 +25,9 @@
 .dash-files-foot strong { color: var(--om-color-text); }
 .dash-files-drop { display: flex; align-items: center; gap: var(--om-space-2); padding: var(--om-space-4); border: 1px dashed var(--om-color-border-strong); border-radius: var(--om-radius-lg); color: var(--om-color-text-muted); font-size: var(--om-font-size-sm); }
 .dash-files-drop-over { border-color: var(--om-color-accent); background: var(--om-color-accent-soft); color: var(--om-color-text); }
+
+.om-office-frame {
+  width: 100%;
+  min-height: min(70vh, 48rem);
+  border: 0;
+}

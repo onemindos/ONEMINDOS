@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: Apache-2.0
+name: x86_64-efi-rt
+arch: amd64
+compatible: onemind-x86_64-efi-rt
+route: grub-efi
+rauc_bootloader: grub
+grub_target: x86_64-efi
+efi_binary: BOOTX64.EFI
+console: "console=tty0 console=ttyS0,115200"
+layout: ../x86_64-efi/layout.yaml
+outputs: [raw]
+network: networkmanager
+kernel: realtime

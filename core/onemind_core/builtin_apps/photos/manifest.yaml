@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: Apache-2.0
+id: photos
+name: Photos
+icon: Images
+color: '#A65923'
+route: /photos
+panels: [photos]
+cli_group: photos
+state: existing
+kinds: [photo, album]
+roles: [owner, adult, teen, child, guest]
+description: Phone backups and photos in Files.

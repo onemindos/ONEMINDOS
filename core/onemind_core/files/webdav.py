@@ -60,7 +60,7 @@ from ..netconf import NetSettings
 from ..netpath import PathClassifier, parse_networks, path_of_peer
 from ..sections import config_section
 from . import paths
-from .apppasswords import CREATE_ROLES, AppPasswordRow, AppPasswords
+from .apppasswords import CREATE_ROLES, PIM_SCOPE, AppPasswordRow, AppPasswords
 from .errors import FilesError, conflict, denied
 from .preview import guess_mime
 from .service import FilesService
@@ -153,8 +153,9 @@ class WebDav:
         return (self.gw.tokens.lookup(secret, include_retired=True) is not None
                 or self.gw.repo.agent_principal_for(token_hash(secret)) is not None)
 
-    def authenticate(self, headers: Headers, source: str) -> tuple[Principal, AppPasswordRow] | Response:
-        challenge = text(401, "An app password is needed (Settings > App passwords).", {"WWW-Authenticate": REALM})
+    def authenticate(self, headers: Headers, source: str, *, pim: bool = False,
+                     realm: str = REALM) -> tuple[Principal, AppPasswordRow] | Response:
+        challenge = text(401, "An app password is needed (Settings > App passwords).", {"WWW-Authenticate": realm})
         scheme, _, value = headers.get("authorization", "").partition(" ")
         if scheme.lower() != "basic":
             if scheme.lower() == "bearer":
@@ -171,6 +172,8 @@ class WebDav:
             if self.failures.failed(source):
                 self.gw.audit.append("auth.backoff", None, None, {"source": source, "via": "webdav",
                                                                   "backoff_s": self.settings.auth_backoff_s})
+            return challenge
+        if (row.scopes == PIM_SCOPE) != pim:
             return challenge
         role = self.passwords.role_of(row.person_id)
         if role not in CREATE_ROLES:  # the person left, or is now a guest or child: the password stops working

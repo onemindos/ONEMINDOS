@@ -44,7 +44,7 @@ LEVELS = ("opaque", "title", "full")
 DEFAULT_LEVEL = {"unifiedpush": "title", "webhook": "full", "email": "title", "sms": "title"}
 DEVICE_PLATFORMS = ("webpush", "unifiedpush")
 OPAQUE_TITLE = "OneMind: new notification"
-PRIORITY = {"info": "3", "warning": "4", "critical": "5"}
+PRIORITY = {"info": "3", "notice": "3", "warning": "4", "critical": "5", "emergency": "5"}
 MAX_RESPONSE = 64 * 1024
 
 
@@ -418,7 +418,7 @@ def push_payload(msg: Message) -> bytes:
 def send_push(endpoint: str, keys: dict | None, vapid: Vapid, subject: str, msg: Message,
               *, timeout: float, lan_ok: bool, now_s: int) -> None:
     payload = push_payload(msg)
-    headers = {"TTL": "86400", "Urgency": "high" if msg.severity == "critical" else "normal"}
+    headers = {"TTL": "86400", "Urgency": "high" if msg.severity in ("critical", "emergency") else "normal"}
     if keys is None:  # UnifiedPush distributor without Web Push keys: still ids only
         headers["Content-Type"] = "application/json"
         http_post(endpoint, payload, headers, timeout, lan_ok)

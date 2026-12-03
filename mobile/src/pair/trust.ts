@@ -6,9 +6,11 @@
 // (modules/onemind-box-trust): no certificate warning and no CA install in the phone's settings.
 import { sha256 } from '@noble/hashes/sha2.js';
 import { bytesToHex } from '@noble/hashes/utils.js';
+import { fetch as expoFetch } from 'expo/fetch';
 import { boxTrust, type BoxProbe } from '../../modules/onemind-box-trust';
 import type { FetchLike } from '../api/client';
 import { toB64url } from '../lib/device';
+import { PROTOCOL_HEADER, PROTOCOL_VERSION } from '../lib/protocol';
 
 export type { BoxProbe };
 
@@ -16,6 +18,7 @@ export interface BoxTrust {
   /** `pinned`: the app's own TLS trusts the pinned box CA (Android). `system`: only the OS trust store (iPhone, for now). */
   readonly mode: 'pinned' | 'system';
   probe(url: string): Promise<BoxProbe>;
+  claimPhone?(url: string, caDer: string, joinCode: string): Promise<number>;
   pin(caDer: string): void;
   clear(): void;
 }
@@ -23,27 +26,52 @@ export interface BoxTrust {
 export const caSha256 = (der: Uint8Array): string => bytesToHex(sha256(der));
 
 const PROBE_TIMEOUT_MS = 6_000;
+const CLAIM_TIMEOUT_MS = 10_000;
 
 /** Android: the native module fetches the CA without trusting it first, then checks the chain against it. */
 function nativeTrust(n: NonNullable<typeof boxTrust>): BoxTrust {
-  return { mode: 'pinned', probe: (url) => n.probe(url, PROBE_TIMEOUT_MS), pin: (der) => n.pin(der), clear: () => n.clear() };
+  const claimPhone = n.claimPhone?.bind(n);
+  return {
+    mode: 'pinned',
+    probe: (url) => n.probe(url, PROBE_TIMEOUT_MS),
+    ...(claimPhone ? { claimPhone: (url, der, code) => claimPhone(url, der, code, PROTOCOL_VERSION, CLAIM_TIMEOUT_MS) } : {}),
+    pin: (der) => n.pin(der),
+    clear: () => n.clear(),
+  };
 }
 
 /**
  * Without the module the OS checks the TLS chain itself (a box with only its own CA fails here and the next
  * address is tried); an answer that gets through still has to match the QR's sha256.
  */
-export function systemTrust(fetchFn: FetchLike = (u, i) => fetch(u, i)): BoxTrust {
+export function systemTrust(fetchFn?: FetchLike): BoxTrust {
+  const request = fetchFn ?? expoFetch;
   return {
     mode: 'system',
     async probe(url) {
       const ctl = new AbortController();
       const timer = setTimeout(() => ctl.abort(), PROBE_TIMEOUT_MS);
       try {
-        const res = await fetchFn(`${url}/v1/tls/ca.crt`, { signal: ctl.signal, headers: { Accept: 'application/x-x509-ca-cert' } });
+        const res = await request(`${url}/v1/tls/ca.crt`, {
+          credentials: 'omit', redirect: 'error', signal: ctl.signal, headers: { Accept: 'application/x-x509-ca-cert' },
+        });
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const der = new Uint8Array(await res.arrayBuffer());
         return { servedCa: caSha256(der), chainOk: true, caDer: toB64url(der) };
+      } finally {
+        clearTimeout(timer);
+      }
+    },
+    async claimPhone(url, _caDer, joinCode) {
+      const ctl = new AbortController();
+      const timer = setTimeout(() => ctl.abort(), CLAIM_TIMEOUT_MS);
+      try {
+        const res = await request(`${url}/v1/fabric/phone-pairings/claim`, {
+          method: 'POST', credentials: 'omit', redirect: 'error', signal: ctl.signal,
+          headers: { 'Content-Type': 'application/json', 'OneMind-API-Version': '1', [PROTOCOL_HEADER]: String(PROTOCOL_VERSION) },
+          body: JSON.stringify({ join_code: joinCode }),
+        });
+        return res.status;
       } finally {
         clearTimeout(timer);
       }

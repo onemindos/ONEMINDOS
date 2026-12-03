@@ -1,0 +1,79 @@
+// SPDX-License-Identifier: Apache-2.0
+import { act, render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { MemoryRouter } from 'react-router';
+import { beforeEach, expect, it, vi } from 'vitest';
+import { LegacyChat } from './LegacyChat';
+
+const fixture = vi.hoisted(() => ({
+  canDecide: 'yes',
+  turn: vi.fn(),
+  sites: vi.fn(async () => [{ id: 'yard', name: 'Service yard' }]),
+  signOut: vi.fn(),
+}));
+vi.mock('../../session', () => ({
+  useSignedIn: () => ({ token: 'fixture', canRequest: 'yes', canDecide: fixture.canDecide, signOut: fixture.signOut }),
+  useSession: () => ({ signOut: fixture.signOut }),
+}));
+vi.mock('../../lib/gateway', () => ({
+  useGateway: () => ({ legacy: { turn: fixture.turn }, maps: { sites: fixture.sites } }),
+  viaSdk: (call: () => Promise<unknown>) => call(),
+  sessionLapsed: () => false,
+}));
+
+beforeEach(() => { fixture.turn.mockReset(); fixture.canDecide = 'yes'; });
+
+it('streams the reply and renders verified source links and an approval reference', async () => {
+  let finish!: () => void;
+  const ready = new Promise<void>(resolve => { finish = resolve; });
+  fixture.turn.mockImplementation(async function* () {
+    yield { type: 'sources', sources: ['notes'], references: [
+      { kind: 'record', label: 'Equipment', href: '/apps/notes' },
+      { kind: 'panel', label: 'Workshop', href: 'https://elsewhere.example' },
+    ] };
+    yield { type: 'text', text: 'The yard ' };
+    await ready;
+    yield { type: 'text', text: 'has one note.' };
+    yield { type: 'approval', action_id: 'act_fixture', state: 'awaiting_approval' };
+    yield { type: 'done', conversation_id: 'conversation-fixture' };
+  });
+  const user = userEvent.setup();
+  render(<MemoryRouter><LegacyChat initialPrompt="Summarise this place" initialPlaceId="yard" /></MemoryRouter>);
+  await screen.findByRole('option', { name: 'Service yard' });
+  await user.click(screen.getByRole('checkbox', { name: 'Allow an approval request' }));
+  await user.click(screen.getByRole('button', { name: 'Send' }));
+  expect(await screen.findByText('The yard')).toBeVisible();
+  expect(screen.getByRole('status')).toHaveTextContent('Legacy is answering');
+  expect(fixture.turn).toHaveBeenCalledWith(expect.objectContaining({
+    prompt: 'Summarise this place', intent: 'place', place_id: 'yard', allow_action_request: true,
+  }), expect.any(String), expect.any(AbortSignal));
+  await act(async () => { finish(); });
+  expect(screen.getByText('The yard has one note.')).toBeVisible();
+  await user.click(screen.getByText('Sources'));
+  expect(screen.getByRole('link', { name: 'Record · Equipment' })).toHaveAttribute('href', '/apps/notes');
+  expect(screen.getByText('Panel · Workshop')).toBeVisible();
+  expect(screen.queryByRole('link', { name: 'Panel · Workshop' })).toBeNull();
+  expect(screen.getByRole('link', { name: 'Review approval act_fixture' })).toHaveAttribute('href', '/approvals?highlight=act_fixture');
+});
+
+it('retries a truncated response with the same key and keeps the confirmed conversation for a follow-up', async () => {
+  fixture.canDecide = 'no';
+  fixture.turn.mockImplementationOnce(async function* () { yield { type: 'text', text: 'Partial reply' }; });
+  fixture.turn.mockImplementation(async function* () {
+    yield { type: 'text', text: 'Full reply' };
+    yield { type: 'done', conversation_id: 'conversation-fixture' };
+  });
+  const user = userEvent.setup();
+  render(<MemoryRouter><LegacyChat initialPrompt="What happened overnight?" /></MemoryRouter>);
+  expect(screen.queryByRole('checkbox', { name: 'Allow an approval request' })).toBeNull();
+  await user.click(screen.getByRole('button', { name: 'Send' }));
+  expect(await screen.findByRole('alert')).toHaveTextContent('interrupted');
+  await user.click(screen.getByRole('button', { name: 'Retry reply' }));
+  expect(await screen.findByText('Full reply')).toBeVisible();
+  expect(screen.queryByText('Partial reply')).toBeNull();
+  expect(fixture.turn.mock.calls[1]?.slice(0, 2)).toEqual(fixture.turn.mock.calls[0]?.slice(0, 2));
+  expect(fixture.turn.mock.calls[1]?.[0]).toMatchObject({ intent: 'overnight', allow_action_request: false });
+  await user.type(screen.getByRole('textbox', { name: 'Message Legacy' }), 'Tell me more');
+  await user.click(screen.getByRole('button', { name: 'Send' }));
+  await waitFor(() => expect(fixture.turn.mock.calls[2]?.[0]).toMatchObject({ conversation_id: 'conversation-fixture' }));
+});

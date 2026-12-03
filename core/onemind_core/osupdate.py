@@ -30,6 +30,7 @@ from __future__ import annotations
 import logging
 import threading
 from collections import OrderedDict
+from dataclasses import dataclass
 from datetime import datetime
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -38,6 +39,7 @@ from sqlalchemy.orm import Mapped, mapped_column
 
 from .actions import FeatureAction
 from .auth import Principal
+from .sections import config_section
 from .errors import ApiError
 from .executors import ExecResult
 from .hostlink import UNREACHABLE, HostLink
@@ -62,6 +64,13 @@ ENGINE = {
     "message": "The gateway cannot reach the box's update engine yet, so an approved install does not run. "
                "Install at the box with `sudo onemind update apply --local`; it keeps the A/B rollback and the health gate.",
 }
+UNMANAGED = ("unsupported", "This deployment runs on a host-managed OS. Apply system updates through the host OS.")
+
+
+@config_section("osupdate")
+@dataclass(frozen=True)
+class OsUpdateSettings:
+    managed: bool = True  # ONEMIND_OSUPDATE_MANAGED: the image owns the RAUC slots
 
 
 def _text(v: object, n: int = 128) -> str | None:
@@ -211,6 +220,7 @@ class OsUpdateService:
     def __init__(self, gw, link: HostLink | None = None):
         self.gw = gw
         self.link = link
+        self.managed = gw.settings.section(OsUpdateSettings).managed
         self.repo = OsUpdateRepository(gw.db)
         self._lock = threading.Lock()
         # node -> last verdict written, so a heartbeat every 10 s writes once. An LRU of at most
@@ -221,17 +231,26 @@ class OsUpdateService:
     # ---- reads -----------------------------------------------------------------------------
     def install_problem(self) -> tuple[str, str] | None:
         """(reason, message) why an approved install cannot run on this box now, or None when it can."""
+        if not self.managed:
+            return UNMANAGED
         return self.link.problem(ACTION) if self.link is not None else (UNREACHABLE, ENGINE["message"])
 
     def rollback_problem(self) -> tuple[str, str] | None:
         """(reason, message) why an approved rollback cannot run on this box now, or None when it can."""
+        if not self.managed:
+            return UNMANAGED
         return self.link.problem(ROLLBACK) if self.link is not None else (UNREACHABLE, ROLLBACK_ENGINE["message"])
 
     def status(self) -> dict:
-        p = self.install_problem()
+        if not self.managed:
+            p = q = UNMANAGED
+        elif self.link is None:
+            p, q = self.install_problem(), self.rollback_problem()
+        else:
+            problems = self.link.read_problems(ACTION, ROLLBACK)
+            p, q = problems[ACTION], problems[ROLLBACK]
         install = INSTALL_READY if p is None else ENGINE if p[0] == UNREACHABLE else \
             {"available": False, "reason": p[0], "message": p[1]}
-        q = self.rollback_problem()
         rollback = ROLLBACK_READY if q is None else ROLLBACK_ENGINE if q[0] == UNREACHABLE else \
             {"available": False, "reason": q[0], "message": q[1]}
         return {"nodes": [node_view(n) for n in self.gw.registry.list()], "install": install, "rollback": rollback}
@@ -269,6 +288,8 @@ class OsUpdateService:
     # ---- os.update.install ----------------------------------------------------------------
     def refusal(self, params: dict) -> tuple[str, str] | None:
         """Why this install cannot be filed now, as (reason, message), or None."""
+        if not self.managed:
+            return UNMANAGED
         n = self.gw.registry.get(params["node_id"])
         if n is None:
             return "unknown_node", f"No node {params['node_id']} has reported to this hub."
@@ -292,6 +313,8 @@ class OsUpdateService:
     # ---- os.rollback ------------------------------------------------------------------------
     def rollback_refusal(self, params: dict) -> tuple[str, str] | None:
         """Why this rollback cannot be filed (or approved) now, as (reason, message), or None."""
+        if not self.managed:
+            return UNMANAGED
         n = self.gw.registry.get(params["node_id"])
         if n is None:
             return "unknown_node", f"No node {params['node_id']} has reported to this hub."

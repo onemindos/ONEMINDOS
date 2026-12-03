@@ -17,10 +17,10 @@ const page1 = { items: [
 const page2 = { items: [{ id: 'ast_4', file_name: 'OLD.JPG', taken_at: '2025-01-01T12:00:00Z', size: 100_000, level: 'on_box' }], next_cursor: null };
 const json = (v: unknown, status = 200) => new Response(JSON.stringify(v), { status, headers: { 'content-type': 'application/json' } });
 
-function mount(over?: (url: URL) => Response | undefined, who = 'owner-demo') {
-  const fetch = vi.fn(async (input: string | URL | Request) => {
+function mount(over?: (url: URL, init?: RequestInit) => Response | undefined, who = 'owner-demo') {
+  const fetch = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
     const url = new URL(String(input), 'http://hub.test');
-    const custom = over?.(url);
+    const custom = over?.(url, init);
     if (custom) return custom;
     if (url.pathname === '/v1/photos/library') return json(url.searchParams.get('cursor') === 'cur1' ? page2 : page1);
     if (url.pathname.endsWith('/content')) return new Response('x', { headers: { 'content-type': url.pathname.includes('ast_3') ? 'application/octet-stream' : 'image/jpeg' } });
@@ -88,4 +88,65 @@ it.each(['adult-demo', 'teen-demo', 'child-demo'])('shows %s their own library a
 it('tells a guest plainly that they have no photo library when the hub says so', async () => {
   mount((url) => url.pathname === '/v1/photos/library' ? json({ error: 'permission_denied', message: 'no' }, 403) : undefined, 'guest-demo');
   expect(await screen.findByText(/Your account does not have a photo library/)).toBeInTheDocument();
+});
+
+// Synthetic EXIF APP1 envelope: original camera date plus two GPS rationals. No actual photo or location.
+const EXIF = 'ffd8ffe100ba45786966000049492a0008000000020069870400010000002600000025880400010000003800000000000000010003900200140000006e00000000000000040001000200020000004e00000002000500030000008200000003000200020000005700000004000500030000009a00000000000000323032363a30353a30322031323a33343a35360001000000010000001e00000001000000000000000100000002000000010000000f000000010000000000000001000000ffd9';
+const image = { name: 'Photo.jpg', path: '/Trip/Photo.jpg', type: 'file', mime: 'image/jpeg', size: 192, mtime: '2026-05-02T12:00:00Z' };
+
+it('opens a Files folder as an album, reads image metadata and uses recoverable Files Trash', async () => {
+  let trashed = false;
+  const fetch = mount((url, init) => {
+    if (url.pathname === '/v1/files/roots') return json([{ root: 'home:owner', name: 'My files', path: '/', writable: true }]);
+    if (url.pathname === '/v1/files/list') {
+      if (url.searchParams.get('path') === '/') return json([{ name: 'Trip', path: '/Trip', type: 'dir' }]);
+      return json(trashed ? [] : [image, { ...image, name: 'Script.svg', mime: 'image/svg+xml' }]);
+    }
+    if (url.pathname === '/v1/files/download') {
+      const bytes = Uint8Array.from(EXIF.match(/../g)!, (byte) => Number.parseInt(byte, 16));
+      return new Response(bytes, { headers: { 'content-type': 'image/jpeg' } });
+    }
+    if (url.pathname === '/v1/files/ops' && init?.method === 'POST') {
+      trashed = true;
+      return json({ id: 'trash-test' });
+    }
+    return undefined;
+  });
+  const user = userEvent.setup();
+  await user.click(await screen.findByRole('button', { name: 'From Files' }));
+  await user.click(await screen.findByRole('button', { name: 'Trip' }));
+  expect(screen.queryByRole('button', { name: 'Script.svg' })).toBeNull();
+  await user.click(await screen.findByRole('button', { name: 'Photo.jpg' }));
+  const dialog = await screen.findByRole('dialog', { name: 'Photo.jpg' });
+  expect(await within(dialog).findByText('1.50000, -2.25000')).toBeInTheDocument();
+  expect(within(dialog).getByText('Camera date')).toBeInTheDocument();
+  expect(within(dialog).getByText(new Date(2026, 4, 2, 12, 34, 56).toLocaleString())).toBeInTheDocument();
+  await user.click(within(dialog).getByRole('button', { name: 'Move to Trash' }));
+  expect(trashed).toBe(false);
+  await user.click(within(dialog).getByRole('button', { name: 'Confirm move to Trash' }));
+  expect(await screen.findByText(/Photo.jpg moved to Trash/)).toBeInTheDocument();
+  await waitFor(() => expect(screen.queryByRole('button', { name: 'Photo.jpg' })).toBeNull());
+  const operation = fetch.mock.calls.find(([url]) => String(url).endsWith('/v1/files/ops'))?.[1];
+  expect(JSON.parse(String(operation?.body))).toEqual({ op: 'trash', root: 'home:owner', path: image.path });
+});
+
+it('pages granted Albums and offers no Trash action for a read-only File space', async () => {
+  const fetch = mount((url) => {
+    if (url.pathname === '/v1/files/roots') return json([{ root: 'shared', name: 'Shared photos', path: '/Trip', writable: false }]);
+    if (url.pathname === '/v1/files/list') {
+      if (url.searchParams.get('cursor') === 'next') return json([image]);
+      return new Response('[]', { headers: {
+        'content-type': 'application/json', Link: '</v1/files/list?root=shared&path=%2FTrip&cursor=next>; rel="next"',
+      } });
+    }
+    if (url.pathname === '/v1/files/download') return new Response('x', { headers: { 'content-type': 'image/jpeg' } });
+    return undefined;
+  }, 'teen-demo');
+  const user = userEvent.setup();
+  await user.click(await screen.findByRole('button', { name: 'From Files' }));
+  await user.click(await screen.findByRole('button', { name: 'Next page' }));
+  await user.click(await screen.findByRole('button', { name: 'Photo.jpg' }));
+  const dialog = await screen.findByRole('dialog', { name: 'Photo.jpg' });
+  expect(within(dialog).queryByRole('button', { name: /Trash/ })).toBeNull();
+  expect(fetch.mock.calls.some(([url]) => String(url).includes('cursor=next'))).toBe(true);
 });

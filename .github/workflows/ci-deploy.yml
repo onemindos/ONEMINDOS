@@ -78,6 +78,8 @@ jobs:
         run: |
           sudo touch /usr/local/bin/onemindd /usr/local/bin/nats-server && sudo chmod +x /usr/local/bin/onemindd /usr/local/bin/nats-server
           sudo install -d /opt/onemind/venv/bin && sudo ln -sf "$(command -v python3)" /opt/onemind/venv/bin/python
+          # The gateway unit's ExecStartPre runs the kubectl wrapper that install.sh writes; verify only needs it to exist and be executable.
+          sudo install -d /opt/onemind/bin && printf '#!/bin/sh\nexit 0\n' | sudo tee /opt/onemind/bin/kubectl >/dev/null && sudo chmod 0755 /opt/onemind/bin/kubectl
           systemd-analyze verify deploy/systemd/onemind-nats.service deploy/systemd/onemind-gateway.service deploy/systemd/onemindd.service
       - name: compose file is valid
         run: |

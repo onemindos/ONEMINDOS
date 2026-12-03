@@ -1,0 +1,106 @@
+// SPDX-License-Identifier: Apache-2.0
+import { ToastProvider } from '@onemind/ui';
+import { render, screen, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { MemoryRouter } from 'react-router';
+import { afterEach, expect, it, vi } from 'vitest';
+import { LegacyAgents } from './LegacyAgents';
+
+const auth = vi.hoisted(() => ({ role: 'owner', signOut: vi.fn() }));
+vi.mock('../../shell/Shell', () => ({ useShell: () => ({ role: auth.role }) }));
+vi.mock('../../session', () => ({ useSignedIn: () => ({ token: 'fixture', mock: false }), useSession: () => auth }));
+
+const agent = {
+  id: 'agent:hermes-agent', registration: 'a'.repeat(64), first_seen: '2026-11-30T12:00:00Z', last_seen: '2026-11-30T12:00:00Z',
+  signal: 'heartbeat', state: 'asks_to_join', scopes: ['nodes:read'], credential_issued: false,
+};
+const response = (body: unknown) => new Response(JSON.stringify(body), {
+  headers: { 'content-type': 'application/json', date: 'Mon, 30 Nov 2026 12:00:00 GMT' },
+});
+
+function gateway(joined = false) {
+  let agents = [{ ...agent, state: joined ? 'joined' : agent.state }];
+  let stop: Record<string, unknown> | undefined;
+  let attempts = 0;
+  const fetch = vi.fn(async (url: string, init?: RequestInit) => {
+    const path = new URL(url).pathname;
+    if (path === '/v1/agents/discovered') return response({ connection: 'live', agents });
+    if (path === '/v1/instance') return response({ name: 'Fixture hub' });
+    if (path === '/v1/actions') return response(init?.method === 'POST' ? { id: 'act_1', state: 'awaiting_approval' } : []);
+    if (path === '/v1/stop' && init?.method === 'POST') {
+      stop = { ...JSON.parse(String(init.body)), id: 'stop_1', active: true, targets: [{ kind: 'nats', status: 'unconfirmed' }] };
+      agents = []; // discovery no longer hears it
+      return response(stop);
+    }
+    if (path === '/v1/stop') return response(stop ? [stop] : []);
+    if (path === '/v1/stop/stop_1' && init?.method === 'DELETE') {
+      stop = { ...stop, active: false };
+      return response(stop);
+    }
+    if (path === '/v1/agents/agent%3Ahermes-agent/nats-key' && init?.method === 'DELETE') {
+      agents = [];
+      return response({ nkey: null, disconnect_confirmed: ++attempts === 2 });
+    }
+    throw new Error(`Unexpected request ${init?.method} ${path}`);
+  });
+  vi.stubGlobal('fetch', fetch);
+  return fetch;
+}
+
+function mount() {
+  render(<MemoryRouter><ToastProvider><LegacyAgents /></ToastProvider></MemoryRouter>);
+  return userEvent.setup();
+}
+
+afterEach(() => { auth.role = 'owner'; vi.unstubAllGlobals(); });
+
+it('files the selected scopes and limits for owner approval', async () => {
+  const fetch = gateway();
+  const user = mount();
+  await user.click(await screen.findByRole('button', { name: 'Review access for hermes-agent' }));
+  const dialog = within(screen.getByRole('dialog', { name: 'Access for hermes-agent' }));
+  await user.click(dialog.getByRole('checkbox', { name: 'Read nodes' }));
+  await user.click(dialog.getByRole('checkbox', { name: 'Request starting apps' }));
+  await user.type(dialog.getByLabelText('App IDs (comma separated)'), 'ntfy');
+  await user.click(dialog.getByRole('button', { name: 'Send to Approvals' }));
+  expect(await dialog.findByRole('link', { name: 'Review in Approvals' })).toHaveAttribute('href', '/approvals?highlight=act_1');
+  const calls = fetch.mock.calls.filter(([, init]) => init?.method === 'POST');
+  expect(calls).toHaveLength(1);
+  expect(new URL(calls[0]![0]).pathname).toBe('/v1/actions');
+  expect(JSON.parse(String(calls[0]![1]?.body))).toMatchObject({
+    type: 'agent.join', params: { agent_id: agent.id, registration: agent.registration,
+      scopes: ['actions:request:app.start', 'instance:read', 'nodes:read'], apps: ['ntfy'], places: [] },
+  });
+});
+
+it('pauses just one agent and keeps a scoped Resume after its heartbeat disappears', async () => {
+  const fetch = gateway(true);
+  const user = mount();
+  await user.click(await screen.findByRole('button', { name: 'Pause hermes-agent' }));
+  expect(await screen.findByText('The gateway is paused for this agent. The broker cutoff is unconfirmed.')).toBeInTheDocument();
+  const paused = fetch.mock.calls.find(([, init]) => init?.method === 'POST');
+  expect(JSON.parse(String(paused?.[1]?.body))).toEqual({ scope: { kind: 'started_by', id: agent.id }, level: 'pause', duration: 'until_resumed' });
+  await user.click(screen.getByRole('button', { name: 'Discover agents' }));
+  await user.click(await screen.findByRole('button', { name: 'Resume hermes-agent' }));
+  expect(await screen.findByText('Pause cleared for hermes-agent.')).toBeInTheDocument();
+  expect(fetch.mock.calls.some(([url, init]) => new URL(url).pathname === '/v1/stop/stop_1' && init?.method === 'DELETE')).toBe(true);
+});
+
+it('keeps a revoke unconfirmed until the broker readback verifies the cutoff', async () => {
+  const fetch = gateway(true);
+  const user = mount();
+  await user.click(await screen.findByRole('button', { name: 'Revoke hermes-agent' }));
+  expect(fetch.mock.calls.some(([, init]) => init?.method === 'DELETE')).toBe(false);
+  await user.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Revoke access' }));
+  expect(await screen.findByText('Broker cutoff unconfirmed')).toBeInTheDocument();
+  await user.click(screen.getByRole('button', { name: 'Retry broker cutoff for hermes-agent' }));
+  expect(await screen.findByText('The hub confirmed that the broker disconnected this agent.')).toBeInTheDocument();
+});
+
+it('does not query the owner registry for another household role', () => {
+  auth.role = 'adult';
+  const fetch = gateway();
+  mount();
+  expect(screen.getByText('The hub owner manages agents on a connected hub.')).toBeInTheDocument();
+  expect(fetch).not.toHaveBeenCalled();
+});

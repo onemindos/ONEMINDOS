@@ -9,7 +9,7 @@
 // docs/learning/umbrelos-2-teardown.md). OneMind's own look (founder picks 2026-11-21): today's logo, Atlas's
 // muted tiles, status first, approvals one click away.
 // Links are plain anchors: Shell's click handler routes them without a page reload.
-import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
+import { lazy, Suspense, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useLocation, useNavigate } from 'react-router';
 import { flushSync } from 'react-dom';
 import { WindowFrame } from './wm/WindowFrame';
@@ -26,6 +26,8 @@ import type { LauncherMachine } from './launcher';
 import { dockOrder, dockSplit } from './dock';
 import { orderDock } from './dockOrder';
 import { DockApps } from './DockApps';
+import { SpacesDock, SPACES_DOCK_ORDER } from './SpacesDock';
+import { useSpacesPreview } from './spacesPreview';
 import { RunBar, type WaitingRequest } from './RunBar';
 import { FleetCountsView, NeedsYouChip, type FleetCounts } from './StatusStrip';
 import { overlayOpen } from './overlay';
@@ -33,7 +35,17 @@ import { Badge, ScreenTile } from './tiles';
 export { dockSplit } from './dock';
 import { formatDate } from '../i18n';
 import './desktop.css';
+import './spacesDock.css';
+import './space-panel-style.css';
 import { trackBarHeight } from './trackBarHeight';
+import { SpacesController, useSpacesController } from './spaces/SpacesController';
+import { addPanel, editSpace } from './spaces/model';
+import { ModeChip, ModeEffects } from './modes/ModeControls';
+import { PreviewMenuBar } from './PreviewMenuBar';
+import { AskBar } from './ask/AskBar';
+import { StopNotice } from './stop/StopControls';
+
+const SpacesWorkspace = lazy(() => import('./spaces/SpacesWorkspace').then(module => ({ default: module.SpacesWorkspace })));
 
 export interface DockApp {
   id: string;
@@ -53,6 +65,10 @@ export interface DesktopShellProps {
   status?: ReactNode;
   /** The notification bell. */
   bell?: ReactNode;
+  previewMenuBar?: boolean;
+  controlCentre?: ReactNode;
+  knownAttention?: boolean;
+  canStop?: boolean;
   nav: NavItem[];
   /** Nav id of the current route ('home' = the desktop). */
   current: string;
@@ -64,6 +80,7 @@ export interface DesktopShellProps {
   fleet?: FleetCounts;
   /** Requests awaiting a decision, for the needs-you chip; undefined until GET /v1/actions answers. */
   waiting?: number;
+  canUseTrash?: boolean;
   /** Machines for the launcher (empty when this person cannot see Nodes). */
   machines?: LauncherMachine[];
   /** The palette's commands, for the launcher's command lines and the run bar. */
@@ -79,11 +96,15 @@ export interface DesktopShellProps {
   /** Hub clock (ms) and time zone, for the menu-bar clock. */
   now: number;
   timeZone: string;
+  /** The menu-bar weather item; it reads its own data, so it must be mounted only here. */
+  weatherItem?: ReactNode;
   person?: DesktopPerson;
   /** The greeted first name, when known: its initial fills the avatar while the account is still loading. */
   displayName?: string;
   demo?: boolean;
   onSearch: () => void;
+  askOpen?: boolean;
+  onAskClose?: () => void;
   onConsoleView: () => void;
   onSignOut: () => void;
   onLock?: () => void;
@@ -185,13 +206,20 @@ function PersonMenu({ person, displayName, demo, onConsoleView, onSignOut, onLoc
 }
 
 export function DesktopShell(props: DesktopShellProps) {
+  return <SpacesController><DesktopShellContent {...props} /></SpacesController>;
+}
+
+function DesktopShellContent(props: DesktopShellProps) {
   const { boxName, status, bell, nav, current, pinned = [], apps = [], now, timeZone, person, displayName, demo, onSearch, onConsoleView, onSignOut, onLock, children } = props;
   const { fleet, waiting, machines = [], commands = [], onRunCommand, onOpen, runBar = false, waitingRequests = [] } = props;
   const location = useLocation();
   const navigate = useNavigate();
-  const atHome = current === 'home';
+  const { enabled: spacesPreview } = useSpacesPreview();
+  const atHome = current === 'home' || (spacesPreview && current === 'spaces');
+  const { doc: spacesDoc, update: updateSpaces } = useSpacesController();
+  const activeSpace = spacesPreview ? spacesDoc?.spaces.find(space => space.id === spacesDoc?.active_space_id) : undefined;
   const wm = useWindows();
-  const managed = !!routeFor(location.pathname);
+  const managed = current !== 'spaces' && !!routeFor(location.pathname);
   // Home loads once the person has been on the desktop: a deep link opens just its window over the
   // wallpaper, and a phone (every window full screen) never pays for a Home nobody can see.
   const [desktopSeen, setDesktopSeen] = useState(atHome);
@@ -204,17 +232,20 @@ export function DesktopShell(props: DesktopShellProps) {
     } else wm.dismiss(id);
   }
   const rootRef = useRef<HTMLDivElement>(null);
-  const barRef = useRef<HTMLElement>(null);
+  const barRef = useRef<HTMLDivElement>(null);
   const [launchpad, setLaunchpad] = useState(false);
   const dockPreference = useOptionalCustomize()?.prefs.dockOrder;
-  const { dock, more } = useMemo(() => dockSplit(nav, orderDock(dockOrder(), dockPreference)), [nav, dockPreference]);
+  const { dock, more } = useMemo(() => dockSplit(nav, spacesPreview ? SPACES_DOCK_ORDER : orderDock(dockOrder(), dockPreference)), [nav, dockPreference, spacesPreview]);
   const openExtras = onWorkspace(wm.windows, wm.workspace).filter(w => !dock.some(item => item.id === w.id)).map(w => {
     const screen = routeFor(w.path)!.screen;
     return { id: w.id, label: screen.title, icon: screen.icon, href: w.path } as NavItem;
   });
   const moreBadge = more.reduce((s, n) => s + (n.badge ?? 0), 0);
-  const runBarOn = runBar && !!onRunCommand;
+  const runBarOn = !spacesPreview && runBar && !!onRunCommand;
   const runRef = useRef<HTMLInputElement>(null);
+  const front = wm.windows.find(item => item.id === wm.active);
+  const frontTitle = front ? routeFor(front.path)?.screen.title : undefined;
+  const account = <PersonMenu person={person} displayName={displayName} demo={demo} onConsoleView={onConsoleView} onSignOut={onSignOut} onLock={onLock} usageHref={nav.some((n) => n.id === 'usage') ? '/usage' : undefined} />;
 
   // The window starts under the menu bar, which can wrap on phones: track its height.
   useEffect(() => {
@@ -246,11 +277,34 @@ export function DesktopShell(props: DesktopShellProps) {
       <a href="#om-main" className="om-skip">
         Skip to content
       </a>
-      <header ref={barRef} className="dsk-bar">
+      <div ref={barRef} className="dsk-stop-header">
+      <header className={props.previewMenuBar ? 'dsk-bar dsk-preview-bar' : 'dsk-bar'}>
+        {props.previewMenuBar ? (
+          <PreviewMenuBar
+            workspace={wm.workspace}
+            onSwitchWorkspace={wm.switchWorkspace}
+            clock={<Clock now={now} timeZone={timeZone} />}
+            controlCentre={props.controlCentre}
+            notifications={bell}
+            account={account}
+            demo={demo}
+            attention={props.knownAttention}
+            canStop={props.canStop}
+            onSearch={onSearch}
+            front={front && frontTitle ? {
+              title: frontTitle,
+              maximised: front.maximised,
+              onMinimise: () => wm.dismiss(front.id, true),
+              onMaximise: wm.narrow ? undefined : () => wm.update(toggleMax(wm.windows, front.id)),
+              onClose: () => closeWindow(front.id),
+            } : undefined}
+          />
+        ) : <>
         <a href="/" className="dsk-brand" aria-label={`${boxName}: desktop`}>
           <BrandMark size={22} />
           <span className="dsk-box">{boxName}</span>
         </a>
+        <ModeChip />
         <div className="dsk-status">
           {fleet && <FleetCountsView counts={fleet} />}
           {status}
@@ -264,6 +318,7 @@ export function DesktopShell(props: DesktopShellProps) {
           )}
         </div>
         {waiting !== undefined && <NeedsYouChip waiting={waiting} />}
+        {props.weatherItem}
         <Clock now={now} timeZone={timeZone} />
         <div className="dsk-actions">
           <div className="wm-spaces" role="group" aria-label="Workspaces">
@@ -287,29 +342,53 @@ export function DesktopShell(props: DesktopShellProps) {
               <Icon name="gauge" size={18} />
             </a>
           )}
+          {props.controlCentre}
           {bell}
-          <PersonMenu person={person} displayName={displayName} demo={demo} onConsoleView={onConsoleView} onSignOut={onSignOut} onLock={onLock} usageHref={nav.some((n) => n.id === 'usage') ? '/usage' : undefined} />
+          {account}
         </div>
+        </>}
       </header>
+      {current !== 'stop' && <StopNotice />}
+      </div>
 
       {/* The desktop (Home) stays painted under the windows, so a window opens over the wallpaper and the
           tile column instead of replacing them. While a window has focus the desktop is inert, and a click on
           the bare wallpaper comes back to it. One element in both cases, so Home never remounts. */}
       {atHome || managed ? (
-        <div id={managed ? undefined : 'om-main'} role={managed ? undefined : 'main'} tabIndex={-1} className="dsk-desktop" inert={managed} aria-hidden={managed || undefined}>
-          {(atHome || (desktopSeen && !wm.narrow)) && <ScreenRoutes location="/" />}
+        <div id={managed ? undefined : 'om-main'} role={managed ? undefined : 'main'} tabIndex={-1} className={`dsk-desktop${spacesPreview ? ' dsk-spaces-desktop' : ''}`} inert={managed} aria-hidden={managed || undefined}>
+          {spacesPreview ? <Suspense fallback={<p role="status">Opening Spaces…</p>}><SpacesWorkspace nav={nav} captureWindows={wm.captureSpaceWindows} restoreWindows={wm.restoreSpaceWindows} /></Suspense>
+            : (atHome || (desktopSeen && !wm.narrow)) && <ScreenRoutes location="/" />}
         </div>
       ) : <main id="om-main" tabIndex={-1} className="dsk-desktop">{children}</main>}
       <div id={managed ? 'om-main' : undefined} role={managed ? 'main' : undefined} tabIndex={-1} className="dsk-stage wm-stage" hidden={!atHome && !managed}
         onClick={(e) => { if (managed && e.target === e.currentTarget) navigate('/'); }}>
         {[...wm.windows].reverse().map((item, index) => <WindowFrame z={wm.windows.length - index} key={item.id} item={item} active={wm.active === item.id} narrow={wm.narrow} here={item.ws === wm.workspace} tile={wm.tiles[item.id]}
+          onMakePanel={activeSpace?.kind === 'panels' && activeSpace.id !== 'overview' && item.id !== 'spaces' ? () => {
+            const next = addPanel(activeSpace, item.id);
+            if (!next) return;
+            updateSpaces(doc => editSpace(doc, next));
+            wm.dismiss(item.id);
+            navigate('/');
+          } : undefined}
           onSend={n => wm.sendWindow(item.id, n)}
           onPosition={rect => wm.update(position(wm.windows, item.id, rect))}
           onMax={() => wm.update(toggleMax(wm.windows, item.id))}
           onMinimise={() => wm.dismiss(item.id, true)} onClose={() => closeWindow(item.id)} />)}
       </div>
 
-      <nav className="dsk-dock" aria-label="Main">
+      {spacesPreview ? <SpacesDock
+        current={location.pathname === '/files/trash' ? 'trash' : current}
+        waiting={waiting}
+        canUseTrash={props.canUseTrash ?? false}
+        dock={dock.map(item => {
+          const win = wm.windows.find(w => w.id === item.id && w.ws === wm.workspace);
+          return { ...item, open: !!win, href: win?.minimised ? win.path : item.href };
+        })}
+        running={openExtras.map(item => {
+          const app = apps.find(entry => entry.href === item.href);
+          return { ...item, label: app?.name ?? item.label, open: true, app };
+        })}
+      /> : <nav className="dsk-dock" aria-label="Main">
         <button type="button" className="dsk-dock-item dsk-dock-launcher" aria-haspopup="dialog" aria-expanded={launchpad} onClick={() => setLaunchpad(true)} title="OneMind launcher: every screen, app and command (Ctrl /)">
           <span className="dsk-tile dsk-tile-mark" aria-hidden="true">
             <BrandMark size={30} />
@@ -342,10 +421,12 @@ export function DesktopShell(props: DesktopShellProps) {
             <RunBar ref={runRef} commands={commands} waiting={waitingRequests} onRun={onRunCommand!} onOpen={(href) => onOpen?.(href)} />
           </>
         )}
-      </nav>
+      </nav>}
 
       {launchpad && <Launchpad nav={nav} apps={apps} machines={machines} commands={commands} onRun={onRunCommand} onClose={() => setLaunchpad(false)} onShortcuts={() => { setLaunchpad(false); setSheet(true); }} />}
       <ShortcutSheet open={sheet} onClose={() => setSheet(false)} />
+      <ModeEffects />
+      {props.askOpen && props.onAskClose && <AskBar onClose={props.onAskClose} />}
     </div>
   );
 }

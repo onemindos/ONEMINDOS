@@ -402,10 +402,11 @@ type Accepted struct {
 
 // Credentials are delivered once after approval (§12.11).
 type Credentials struct {
-	Role     string `json:"role"`
-	NodeCert string `json:"node_cert"`
-	CACert   string `json:"ca_cert"`
-	NATS     struct {
+	Role      string `json:"role"`
+	NodeCert  string `json:"node_cert"`
+	CACert    string `json:"ca_cert"`
+	JobPubkey string `json:"job_pubkey"`
+	NATS      struct {
 		URL        string `json:"url"`
 		Account    string `json:"account"`
 		UserPubkey string `json:"user_pubkey"`

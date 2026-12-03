@@ -5,9 +5,12 @@ package host
 import (
 	"bytes"
 	"context"
+	"encoding/csv"
 	"errors"
 	"fmt"
 	"io"
+	"math"
+	"net/netip"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -21,8 +24,7 @@ import (
 // The image ships /etc/localtime as a symlink to /data/state/localtime (onemind-data-layout seeds it as
 // UTC), and setting the zone swaps that one symlink to the zone file in /usr/share/zoneinfo. The zone
 // therefore lives on /data: it is live at once for every process, survives a reboot, and survives an A/B
-// update. Reading the clock's sync state is `timedatectl show` and `timedatectl show-timesync`, which only
-// ask systemd-timedated and systemd-timesyncd.
+// update. timedatectl gives the kernel sync verdict. chronyc and timesyncd report the selected source.
 //
 // UNVERIFIED (needs a trixie box): systemd-timedated reads /etc/localtime one step and only recognises a
 // target under /usr/share/zoneinfo/, so with /etc/localtime -> /data/state/localtime `timedatectl` probably
@@ -191,10 +193,10 @@ type TimeStatus struct {
 	NTPEnabled *bool `json:"ntp_enabled"`
 	// NTPSynchronized is timedatectl's NTPSynchronized: the clock is currently set from a time server.
 	NTPSynchronized *bool `json:"ntp_synchronized"`
-	// Server is the time server systemd-timesyncd talked to last (null before it has reached one).
+	// Server is the selected time source when the active provider can report it.
 	Server  *string `json:"server"`
 	Stratum *int    `json:"stratum"`
-	// LastSyncAt is when systemd-timesyncd last set the clock.
+	// LastSyncAt is the provider's time of the last synchronisation or reference sample.
 	LastSyncAt *time.Time `json:"last_sync_at"`
 	At         time.Time  `json:"at"`
 	// Problem says why the clock state could not be read (timedatectl failed); the zone is still given.
@@ -248,7 +250,11 @@ func (t *Timezone) Status(ctx context.Context) TimeStatus {
 	}
 	props := parseProps(out)
 	st.NTPEnabled, st.NTPSynchronized = yesNo(props["NTP"]), yesNo(props["NTPSynchronized"])
-	// show-timesync is systemd-timesyncd's own answer; a box without it (or before it ran) just has no server.
+	if out, err := run(ctx, "chronyc", "-n", "-c", "tracking"); err == nil {
+		readChronyTracking(out, &st)
+		return st
+	}
+	// Ubuntu and older installed hubs may still use timesyncd.
 	if out, err := run(ctx, "timedatectl", "show-timesync"); err == nil {
 		ts := parseProps(out)
 		if name := ts["ServerName"]; name != "" && len(name) <= 253 && !strings.ContainsAny(name, " \t\x00") {
@@ -264,6 +270,27 @@ func (t *Timezone) Status(ctx context.Context) TimeStatus {
 		st.LastSyncAt = &at
 	}
 	return st
+}
+
+// chronyc -c prints the reference ID, numerical address, stratum and reference sample time.
+func readChronyTracking(out []byte, status *TimeStatus) {
+	fields, err := csv.NewReader(bytes.NewReader(out)).Read()
+	if err != nil || len(fields) != 14 || fields[13] == "Not synchronised" {
+		return
+	}
+	addr, err := netip.ParseAddr(fields[1])
+	stratum, stratumErr := strconv.Atoi(fields[2])
+	seconds, timeErr := strconv.ParseFloat(fields[3], 64)
+	if err != nil || addr.IsUnspecified() || stratumErr != nil || stratum < 1 || stratum > 15 {
+		return
+	}
+	server := addr.String()
+	status.Server, status.Stratum = &server, &stratum
+	if timeErr == nil && seconds > 0 && seconds < 253402300800 {
+		whole, fraction := math.Modf(seconds)
+		at := time.Unix(int64(whole), int64(fraction*1e9)).UTC()
+		status.LastSyncAt = &at
+	}
 }
 
 func execOutput(ctx context.Context, name string, args ...string) ([]byte, error) {

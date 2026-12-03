@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -281,5 +282,8 @@ func Report(c *Config) *heartbeat.Update {
 	}
 	u := st.Update
 	u.Channel = c.Channel
+	if slices.Contains(st.Warnings, noBackupDestinationWarning) {
+		u.LastResult += ". " + noBackupDestinationWarning
+	}
 	return &u
 }

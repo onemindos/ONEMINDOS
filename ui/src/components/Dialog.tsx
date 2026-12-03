@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Modal dialog: focus moves in on open, Tab stays inside, Escape closes, focus returns to
 // the element that opened it. `role="alertdialog"` for confirmations of risky actions.
-import { useEffect, useId, useRef, type ReactNode } from 'react';
+import { useEffect, useId, useRef, type ReactNode, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import { cx } from '../lib/cx';
 import { animate } from '../motion';
@@ -18,11 +18,13 @@ export interface DialogProps {
   /** alertdialog: a decision with consequences (approve, remove, restore). */
   role?: 'dialog' | 'alertdialog';
   size?: 'sm' | 'md' | 'lg';
+  /** Focus this control first when the dialog opens. */
+  initialFocus?: RefObject<HTMLElement | null>;
 }
 
 const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
-export function Dialog({ open, onClose, title, description, children, actions, role = 'dialog', size = 'md' }: DialogProps) {
+export function Dialog({ open, onClose, title, description, children, actions, role = 'dialog', size = 'md', initialFocus }: DialogProps) {
   const titleId = useId();
   const descId = useId();
   const panel = useRef<HTMLDivElement>(null);
@@ -34,7 +36,7 @@ export function Dialog({ open, onClose, title, description, children, actions, r
     const opener = document.activeElement as HTMLElement | null;
     const el = panel.current;
     const first = el?.querySelector<HTMLElement>(FOCUSABLE);
-    (first ?? el)?.focus();
+    (initialFocus?.current ?? first ?? el)?.focus();
     // The panel eases in; under reduced motion the shared helper turns this into a short fade only.
     if (el) animate(el, [{ opacity: 0, transform: 'translateY(8px)' }, { opacity: 1, transform: 'none' }], { duration: 180, easing: 'ease-out' });
     const onKey = (e: KeyboardEvent) => {
@@ -67,7 +69,7 @@ export function Dialog({ open, onClose, title, description, children, actions, r
       document.body.style.overflow = prevOverflow;
       opener?.focus?.();
     };
-  }, [open]);
+  }, [open, initialFocus]);
 
   if (!open) return null;
   return createPortal(

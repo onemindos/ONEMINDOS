@@ -64,3 +64,10 @@
   .omd-home, .omd-editing { grid-template-columns: minmax(0, 1fr); grid-template-areas: 'bar' 'col' 'tray'; }
   .omd-tray, .omd-editbar { position: static; max-height: none; }
 }
+
+.omd-hero .omh-weather {
+  width: fit-content;
+  max-width: 100%;
+  background: var(--om-color-surface);
+  border-color: var(--om-color-border);
+}

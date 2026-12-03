@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
-// The built-in Photos window (UMB-P12, #430): your own phone-backup library on this box, a timeline by
-// day, one photo large, and how safe each one is. Read only: GET /v1/photos/library and
-// GET /v1/photos/assets/{id}/content. There is no delete here yet (it waits for Trash, UMB-PHOTO-5).
+// The built-in Photos window (UMB-P12, #430): browse phone backups and photos in Files.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { OneMind, OneMindError, PROTOCOL_HEADER, PROTOCOL_VERSION } from '@onemind/sdk';
 import { Button, Dialog, PageHeader } from '@onemind/ui';
 import { useSignedIn } from '../session';
+import { FilesPhotos } from '../apps/photos/FilesPhotos';
+import { PhotoDetails, PhotoPreview, usePhotoPreview } from '../apps/photos/PhotoPreview';
 
 type Level = 'on_box' | 'in_backup' | 'in_verified_backup';
 interface Photo { id: string; file_name: string; taken_at: string; size: number; level: Level }
@@ -34,19 +34,15 @@ export function dayOf(iso: string): string {
 function size(bytes: number) { return bytes >= 1e6 ? `${(bytes / 1e6).toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1e3))} kB`; }
 
 /** The photo's bytes, fetched with the bearer token (an <img src> cannot send one), as an object URL. */
-function usePhotoUrl(token: string, id: string, enabled = true) {
-  const [state, setState] = useState<{ url?: string; failed?: boolean }>({});
-  useEffect(() => {
-    if (!enabled) return;
-    let url: string | undefined;
-    let live = true;
-    fetch(`/v1/photos/assets/${id}/content`, { headers: { Authorization: `Bearer ${token}`, [PROTOCOL_HEADER]: String(PROTOCOL_VERSION) } })
-      .then(async (r) => { if (!r.ok) throw new Error(String(r.status)); return r.blob(); })
-      .then((b) => { if (live && b.type.startsWith('image/')) { url = URL.createObjectURL(b); setState({ url }); } else if (live) setState({ failed: true }); })
-      .catch(() => { if (live) setState({ failed: true }); });
-    return () => { live = false; if (url) URL.revokeObjectURL(url); };
-  }, [token, id, enabled]);
-  return state;
+function usePhotoUrl(token: string, id: string, enabled = true, details = false) {
+  const read = useCallback(async () => {
+    const response = await fetch(`/v1/photos/assets/${encodeURIComponent(id)}/content`, {
+      headers: { Authorization: `Bearer ${token}`, [PROTOCOL_HEADER]: String(PROTOCOL_VERSION) },
+    });
+    if (!response.ok) throw new Error(String(response.status));
+    return response.blob();
+  }, [id, token]);
+  return usePhotoPreview(read, enabled, details);
 }
 
 function Tile({ token, photo, onOpen }: { token: string; photo: Photo; onOpen: () => void }) {
@@ -66,10 +62,11 @@ function Tile({ token, photo, onOpen }: { token: string; photo: Photo; onOpen: (
 }
 
 function Viewer({ token, photo, onClose }: { token: string; photo: Photo; onClose: () => void }) {
-  const { url, failed } = usePhotoUrl(token, photo.id);
+  const { url, failed, metadata } = usePhotoUrl(token, photo.id, true, true);
   const safety = SAFETY[photo.level];
   return <Dialog open onClose={onClose} title={photo.file_name} size="lg" description={`${dayOf(photo.taken_at)} · ${size(photo.size)}`} actions={<Button onClick={onClose}>Close</Button>}>
-    {url ? <img className="dash-photo-large" src={url} alt={photo.file_name} /> : <p role="status">{failed ? 'This browser cannot show this file (for example a HEIC original). It is safe on the box; open it from the Files app.' : 'Loading the photo'}</p>}
+    <PhotoPreview url={url} failed={failed} name={photo.file_name} />
+    <PhotoDetails metadata={metadata} />
     <p className={`om-note om-tone-${safety.tone}`} role="status">{safety.label}</p>
   </Dialog>;
 }
@@ -78,7 +75,19 @@ export function Photos() {
   const { token, person, mock } = useSignedIn();
   return mock
     ? <><PageHeader title="Photos" /><p role="status">Connect to a real hub to see your photos. Demo mode has no photo library.</p></>
-    : <Library key={person} token={token} />;
+    : <PhotoLibraries key={person} token={token} />;
+}
+
+function PhotoLibraries({ token }: { token: string }) {
+  const [view, setView] = useState<'backup' | 'files'>('backup');
+  return <div className="dash-stack">
+    <PageHeader title="Photos" />
+    <div className="dash-row" role="group" aria-label="Photo source">
+      <Button variant={view === 'backup' ? 'primary' : 'secondary'} aria-pressed={view === 'backup'} onClick={() => setView('backup')}>Phone backup</Button>
+      <Button variant={view === 'files' ? 'primary' : 'secondary'} aria-pressed={view === 'files'} onClick={() => setView('files')}>From Files</Button>
+    </div>
+    {view === 'backup' ? <Library token={token} /> : <FilesPhotos token={token} />}
+  </div>;
 }
 
 function Library({ token }: { token: string }) {
@@ -113,8 +122,7 @@ function Library({ token }: { token: string }) {
     return out;
   }, [photos]);
 
-  return <div className="dash-stack">
-    <PageHeader title="Photos" lede="Your photos from your phone's backup, on this box. Everyone has their own library; you only see yours. This window only looks: it cannot delete." />
+  return <>
     {state === 'error' && <p className="om-note om-tone-bad" role="status">{error} <Button size="sm" variant="ghost" onClick={() => void load(null)}>Retry</Button></p>}
     {state === 'loading' && photos.length === 0 && <p role="status">Loading your photos</p>}
     {state === 'ready' && photos.length === 0 && <p>No photos yet. Turn on photo backup in the OneMind phone app and they appear here.</p>}
@@ -124,5 +132,5 @@ function Library({ token }: { token: string }) {
     </section>)}
     {cursor && <Button onClick={() => void load(cursor)} disabled={state === 'loading'}>Show older photos</Button>}
     {open && <Viewer token={token} photo={open} onClose={() => setOpen(undefined)} />}
-  </div>;
+  </>;
 }

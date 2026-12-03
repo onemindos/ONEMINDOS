@@ -6,6 +6,7 @@
 // emergency kit (cannot be skipped, ONB-B2), then a summary with the headless twin (`onemind init`, ONB-B1).
 // Full-screen, no navigation; each step has one heading that receives focus.
 import { useEffect, useId, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { Check } from 'lucide-react';
 import { cx } from '../lib/cx';
 import { applyTheme, type ThemeChoice } from '../lib/theme';
 import { dark, light } from '../tokens/tokens';
@@ -711,7 +712,7 @@ export function Onboarding({
                 <circle className="oms-done-ring oms-done-ring-3" cx="80" cy="80" r="76" />
                 <circle className="oms-done-ring oms-done-ring-2" cx="80" cy="80" r="58" />
                 <circle className="oms-done-core" cx="80" cy="80" r="40" />
-                <path className="oms-done-check" d="M62 81l12 12 25-26" />
+                <Check className="oms-done-check" x={54} y={54} size={52} strokeWidth={3.2} />
               </svg>
             </div>
             <dl className="oms-summary">

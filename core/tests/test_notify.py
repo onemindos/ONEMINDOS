@@ -22,7 +22,7 @@ from fastapi.testclient import TestClient
 from conftest import ADULT, AGENT, GUEST, OWNER, action_body
 from fakes import FakeHttp, FakeSmtp
 from onemind_core.app import create_app
-from onemind_core.notify import NotifySettings
+from onemind_core.notify import NotifyService, NotifySettings
 from onemind_core.notify.crypto import b64u, b64u_decode
 
 ADDR_TO = "owner" + "@" + "box.invalid"     # built at runtime: no address-shaped strings in the repo
@@ -147,6 +147,93 @@ def test_flapping_reuses_the_alert(nclient, clock):
     publish(nclient, "node", "offline", data, "warning")
     alerts = nclient.get("/v1/alerts", headers=OWNER).json()
     assert len(alerts) == 1 and alerts[0]["flapping"] is True and alerts[0]["state"] == "open"
+
+
+def test_critical_repeats_and_escalates_from_persisted_state_until_acknowledged(nclient, clock):
+    gw = nclient.app.state.gateway
+    gw.people_sources.append(lambda: {"owner": "owner", "second-owner": "owner"})
+    publish(nclient, "storage", "disk.failing", {"node_id": "n1", "disk_key": "disk-a", "disk": "disk A"})
+    [alert] = open_alerts(nclient)
+    assert alert["severity"] == "critical" and alert["escalation_owner_id"] == "owner"
+
+    def second_owner_inbox():
+        return svc(nclient).repo.list_notifications("second-owner", unread=None, severities=None, topics=None,
+                                                   since=None, limit=10, cursor=None)
+
+    assert len(inbox(nclient, OWNER)) == 1 and second_owner_inbox() == []
+    clock.advance(svc(nclient).cfg.renotify_s - 1)
+    svc(nclient).pump()
+    assert len(inbox(nclient, OWNER)) == 1
+    clock.advance(1)
+    svc(nclient).pump()
+    assert len(inbox(nclient, OWNER)) == 2 and second_owner_inbox() == []
+
+    restarted = NotifyService(gw)
+    clock.advance(restarted.cfg.renotify_s)
+    restarted.pump()
+    [next_notice] = second_owner_inbox()
+    assert next_notice.alert_id == alert["id"]
+    [same] = open_alerts(nclient)
+    assert same["escalation_owner_id"] == "second-owner"
+    assert same["occurrences"] == 1 and same["noisy"] is False
+
+    ack = nclient.post(f"/v1/alerts/{alert['id']}/ack", headers=OWNER)
+    assert ack.status_code == 200 and ack.json()["state"] == "acknowledged"
+    clock.advance(restarted.cfg.renotify_s * 2)
+    restarted.pump()
+    assert len(inbox(nclient, OWNER)) == 2 and len(second_owner_inbox()) == 1
+
+
+def test_noise_counts_distinct_occurrences_in_a_recent_window(nclient, clock):
+    s = svc(nclient)
+
+    def raise_condition(event_id):
+        raw = json.dumps({"schema": "onemind.event/v1", "type": "disk.low", "id": event_id,
+                          "data": {"mount": "/data", "free_pct": 5, "free_gb": 3}}).encode()
+        assert s.on_node_event("onemind.node.n1.event.disk.low", raw)
+
+    raise_condition("old")
+    clock.advance(601)
+    for i in range(4):
+        raise_condition(f"event-{i}")
+        clock.advance(30)
+    raise_condition("event-2")  # broker replay, not a new occurrence
+    [alert] = open_alerts(nclient)
+    assert alert["occurrences"] == 5 and alert["noisy"] is False
+    raise_condition("event-4")
+    [alert] = nclient.get("/v1/alerts", params={"noisy": "true", "severity": "warning"}, headers=OWNER).json()
+    assert alert["occurrences"] == 6 and alert["noisy"] is True
+
+
+def test_notice_and_emergency_offer_without_any_action(nclient):
+    publish(nclient, "update", "available", {"node_id": "n1", "hostname": "hub", "version": "2.0.0"})
+    [notice] = nclient.get("/v1/alerts", params={"severity": "notice"}, headers=OWNER).json()
+    assert notice["omni_offer"] is False
+    publish(nclient, "app", "unhealthy", {"app_id": "whoami", "reason": "service unavailable"}, "emergency")
+    [emergency] = nclient.get("/v1/alerts", params={"severity": "emergency"}, headers=OWNER).json()
+    assert emergency["omni_offer"] is True
+    counts = nclient.get("/v1/notifications/summary", headers=OWNER).json()["by_severity"]
+    assert counts["notice"] == 1 and counts["emergency"] == 1
+    path = f"/v1/alerts/{emergency['id']}"
+    assert nclient.get(path, headers=ADULT).json()["omni_offer"] is False
+    assert nclient.post(path + "/ack", headers=OWNER).json()["omni_offer"] is False
+    assert nclient.app.state.actions.list() == []
+
+
+def test_acknowledging_an_urgent_alert_drops_an_unsent_reminder(nclient, http, clock):
+    add_channel(nclient, {"kind": "webhook", "label": "hook", "config": {"url": http.url}})
+    s = svc(nclient)
+    publish(nclient, "app", "scan_blocked", {"app_id": "whoami"}, "critical")
+    assert s.pump() == 1  # the first notice was delivered
+    [alert] = open_alerts(nclient)
+    clock.advance(s.cfg.renotify_s)
+    s._repeat_urgent_alerts(clock())  # commit the next alert and queue its delivery
+    [delivery] = s.repo.deliveries_for(inbox(nclient, OWNER)[0]["id"])
+    assert delivery.state == "queued"
+    assert nclient.post(f"/v1/alerts/{alert['id']}/ack", headers=OWNER).status_code == 200
+    assert s.pump() == 0 and len(http.requests) == 1
+    [delivery] = s.repo.deliveries_for(delivery.notification_id)
+    assert delivery.state == "dropped" and delivery.last_error == "alert already answered"
 
 
 def test_ack_by_adult_and_audience_filter(nclient):
@@ -374,9 +461,11 @@ def test_quiet_hours_hold_then_one_summary(nclient, http, clock):
     publish(nclient, "app", "scan_blocked", {"app_id": "whoami"}, "critical")
     assert s.pump() == 1                           # critical goes through quiet hours
     clock.advance(9 * 3600)                        # 07:00 next morning
-    assert s.pump() == 1
-    summary = json.loads(http.requests[-1]["body"])
+    assert s.pump() == 2                           # the warning summary and the unanswered critical reminder
+    morning = [json.loads(request["body"]) for request in http.requests[-2:]]
+    summary = next(message for message in morning if message.get("count") == 2)
     assert summary["count"] == 2 and summary["title"] == "[warning] 2 notifications"
+    assert any(message["title"] == "[critical] whoami failed its security scan" for message in morning)
 
 
 def test_digest_holds_info(nclient, http, clock):
@@ -438,6 +527,20 @@ def test_topic_mute_filters_queued_delivery_but_keeps_inbox_and_audit(nclient, h
     publish(nclient, "node", "offline", {"node_id": "second", "hostname": "second", "age_s": 1}, "warning")
     assert svc(nclient).pump() == 1
     assert len(inbox(nclient, OWNER)) == 2
+
+
+def test_quiet_mode_defers_already_queued_delivery(nclient, clock, http):
+    add_channel(nclient, {"kind": "webhook", "label": "alerts", "config": {"url": http.url}})
+    service = svc(nclient)
+    publish(nclient, "node", "offline", {"node_id": "sample", "hostname": "sample", "age_s": 1}, "warning")
+    service.mode_allows_external = lambda severity, _: severity in ("critical", "emergency")
+    assert service.pump() == 0
+    assert len(inbox(nclient, OWNER)) == 1
+    assert http.requests == []
+    service.mode_allows_external = lambda *_: True
+    clock.advance(60)
+    assert service.pump() == 1
+    assert len(http.requests) == 1
 
 
 def test_retention_prunes_only_the_persons_inbox(nclient, clock, settings):
@@ -522,6 +625,7 @@ def test_agent_send_rules_and_rate_limit(nclient):
     assert nclient.post("/v1/notifications/send", headers=OWNER, json=body).status_code == 403
     assert nclient.post("/v1/notifications/send", headers=AGENT, json={**body, "topic": "approvals"}).status_code == 403
     assert nclient.post("/v1/notifications/send", headers=AGENT, json={**body, "severity": "critical"}).status_code == 422
+    assert nclient.post("/v1/notifications/send", headers=AGENT, json={**body, "severity": "emergency"}).status_code == 422
     d = nclient.post("/v1/notifications/send", headers=AGENT, json={**body, "dedupe_key": "k"}).json()
     assert d["deduplicated"] is False
     assert nclient.post("/v1/notifications/send", headers=AGENT, json={**body, "dedupe_key": "k"}).json()["deduplicated"]
@@ -789,9 +893,10 @@ def test_node_outbox_cannot_raise_or_resolve_gateway_alerts(nclient):
     assert inbox(nclient, GUEST) == []
     # node conditions still work, and a node cannot attach an action or a recipient
     assert s.on_node_event("onemind.node.n7.event.disk.low",
-                           env("disk.low", free_pct=5, mount="/data", free_gb=3, action_id="act_x"))
+                           env("disk.low", free_pct=5, mount="/data", free_gb=3, action_id="act_x", severity="emergency"))
     disk = next(a for a in open_alerts(nclient) if a["type"] == "disk.low")
     assert disk["dedupe_key"] == "node:n7:disk" and "action_id" not in disk["subject"]
+    assert disk["severity"] == "warning" and disk["omni_offer"] is False
 
 
 def test_fix_can_be_requested_again_after_a_denial(nclient, clock):

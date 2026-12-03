@@ -127,3 +127,17 @@ it('every new route is feature-detectable', () => {
   for (const op of [OP.onboardingSettings, OP.appPlan, OP.backupStatus, OP.backupRequestRun, OP.automationRules, OP.filesRoots, OP.migratePlans])
     expect(op).toMatch(/^(GET|POST) \/v1\//);
 });
+
+it('pages built-in records using the cursor, on the same app and box', async () => {
+  const fetchFn = jest.fn<ReturnType<FetchLike>, Parameters<FetchLike>>(async () => new Response('[]', {
+    headers: { Link: '<https://external.example/ignored?cursor=after%2Bfirst>; rel="next"' },
+  }));
+  const client = new HttpApi({ baseUrl: 'https://hub.test', token: 't', fetchFn });
+  const first = await client.builtinRecords('notes');
+  expect(first).toEqual({ records: [], next: 'after+first' });
+  await client.builtinRecords('notes', first.next);
+  expect(fetchFn.mock.calls.map(([url]) => url)).toEqual([
+    'https://hub.test/v1/builtin-apps/notes/records',
+    'https://hub.test/v1/builtin-apps/notes/records?cursor=after%2Bfirst',
+  ]);
+});

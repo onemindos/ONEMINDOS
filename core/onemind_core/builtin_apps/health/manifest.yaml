@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: Apache-2.0
+id: health
+name: Health
+icon: Heartbeat
+color: '#38734E'
+route: /usage
+panels: [health]
+cli_group: health
+state: existing
+kinds: [reading]
+roles: [owner, adult]
+mcp_tools: [list_nodes, get_node]
+description: Live readings and last-seen status from the box's nodes.

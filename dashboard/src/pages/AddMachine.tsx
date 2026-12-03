@@ -64,9 +64,9 @@ export function AddMachine() {
           <p aria-busy="true">Reading the certificate…</p>
         )}
       </Card>
-      {isOwner && (
-        <AddDevice open={adding} onClose={() => { setAdding(false); reload(); }} mode={mesh.data?.mode ?? 'lan'} now={hub.now}
-          fabric={fabric.data ?? null} createTicket={(role) => (api.createJoinTicket as NonNullable<typeof api.createJoinTicket>)(role)}
+      {isOwner && adding && (
+        <AddDevice open onClose={() => { setAdding(false); reload(); }} mode={mesh.data?.mode ?? 'lan'} now={hub.now}
+          fabric={fabric.data ?? null} createPhonePairing={api.createPhoneJoinTicket?.bind(api)} createTicket={(role) => (api.createJoinTicket as NonNullable<typeof api.createJoinTicket>)(role)}
           onReview={(id) => { setAdding(false); navigate(href.approval(id)); }} />
       )}
     </>

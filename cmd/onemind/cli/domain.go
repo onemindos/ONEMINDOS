@@ -13,8 +13,7 @@ import (
 
 // domainCommands is `onemind domain` (NET-DOM-01, #238): your own domain on this box, through the gateway
 // (GET and POST /v1/domains). Owner only. `add` registers the domain and prints the TXT record to put at the
-// DNS provider; the dashboard's Network screen does the rest (check, remove). Approving a name records a
-// decision only: nothing is served from the domain yet.
+// DNS provider. The Network screen checks the proof and shows which app names are configured for HTTPS.
 func domainCommands(a *App) []*cobra.Command {
 	g := &cobra.Command{Use: "domain", Short: "Your own domain on this box (owner): list the domains, add one"}
 	g.AddCommand(&cobra.Command{
@@ -67,7 +66,7 @@ func domainCommands(a *App) []*cobra.Command {
 
 // domainHostCommands is `onemind domain host`: the names asked for under a verified domain. Approving a name is
 // the owner's own decision, so it needs the full hostname typed again (--confirm), exactly as the dashboard asks.
-// Approving records a decision only: nothing is served from the name yet.
+// Serving the approved name also requires a provisioned certificate and Public app exposure.
 func domainHostCommands(a *App) *cobra.Command {
 	h := &cobra.Command{Use: "host", Short: "Names under your domain: request one, approve it, or remove it (owner)"}
 	h.AddCommand(&cobra.Command{
@@ -111,7 +110,12 @@ func domainHostCommands(a *App) *cobra.Command {
 			if a.G.JSON {
 				return printJSON(a.Stdout, v)
 			}
-			fmt.Fprintf(a.Stdout, "Approved %s. This records your decision only: nothing is served from it yet.\n", sanitize(v.Hostname))
+			fmt.Fprintf(a.Stdout, "Approved %s.\n", sanitize(v.Hostname))
+			if v.Public {
+				fmt.Fprintln(a.Stdout, "The hub is configured to serve this name over HTTPS.")
+			} else {
+				fmt.Fprintln(a.Stdout, "The hub serves this name once its certificate and Public app exposure are in place.")
+			}
 			return nil
 		},
 	}
@@ -156,7 +160,11 @@ func DomainRows(v *onemind.DomainsSummary) [][]string {
 		}
 		names := make([]string, 0, len(d.Hosts))
 		for _, h := range d.Hosts {
-			names = append(names, h.Hostname+" ("+h.State+")")
+			state := h.State
+			if h.Public {
+				state = "configured for HTTPS"
+			}
+			names = append(names, h.Hostname+" ("+state+")")
 		}
 		rows = append(rows, []string{d.Domain, status, dash(strings.Join(names, ", "))})
 	}

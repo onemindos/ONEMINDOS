@@ -1,11 +1,15 @@
 # SPDX-License-Identifier: Apache-2.0
 """Contract §12.41: owner-only first-run software settings."""
+import asyncio
+import logging
 import secrets
+from contextlib import suppress
 from datetime import timedelta
 from typing import Annotated, Literal
 from zoneinfo import available_timezones
 
 from fastapi import Depends, FastAPI, Header, Request, Response
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
@@ -18,6 +22,9 @@ from ..jsonbody import JsonBody
 from ..ledger import utc
 from ..onboarding import OnboardingService
 
+log = logging.getLogger("onemind.onboarding")
+REMINDER_POLL_SECONDS = 300
+
 # Owner only (#323): the row asks for every scope, the same answer as the fail-closed fallback.
 register_route_scope("GET", r"/v1/onboarding/state", ("*",))
 
@@ -26,8 +33,9 @@ class OnboardingSettingsBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
     box_name: str = Field(min_length=1, max_length=63, pattern=r"^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$")
     time_zone: str = Field(min_length=1, max_length=128)
-    backup_choice: Literal["usb", "peer", "s3", "later"]
-    backup_destination_id: str | None = Field(default=None, pattern=r"^dst_[0-9a-f]{16}$")
+    backup_choice: Literal["usb", "peer", "s3", "later"] = Field(description="Choose an existing destination, or explicitly skip with 'later'.")
+    backup_destination_id: str | None = Field(default=None, pattern=r"^dst_[0-9a-f]{16}$",
+                                              description="Required for usb, peer and s3. Omit for 'later'.")
 
     @field_validator("time_zone")
     @classmethod
@@ -96,6 +104,11 @@ class OnboardingKit(BaseModel):
     positions: list[int]
 
 
+class OnboardingBackup(BaseModel):
+    state: Literal["required", "configured", "skipped", "removed"]
+    next_reminder_at: str | None
+
+
 class OnboardingStateView(BaseModel):
     """What the first-run wizard needs to decide whether to open: no browser flag involved."""
     complete: bool
@@ -103,6 +116,7 @@ class OnboardingStateView(BaseModel):
     backups_enabled: bool
     destinations: int
     kit: OnboardingKit
+    backup: OnboardingBackup | None = Field(default=None, description="The backup destination step and its next inbox reminder.")
 
 
 # Route order in the app and in /openapi.json (routers/__init__.py).
@@ -112,6 +126,32 @@ ORDER = 210
 def register(app: FastAPI, gw: Gateway) -> None:
     svc = OnboardingService(gw.db)
     app.state.onboarding = svc
+    reminder_task: asyncio.Task | None = None
+
+    async def check_backup_reminder() -> None:
+        try:
+            await run_in_threadpool(svc.remind_about_backup, app.state.notify, gw.clock())
+        except Exception:
+            log.exception("could not check the onboarding backup reminder")
+
+    async def reminder_loop() -> None:
+        while True:
+            await asyncio.sleep(REMINDER_POLL_SECONDS)
+            await check_backup_reminder()
+
+    @gw.on_startup
+    async def start_backup_reminders() -> None:
+        nonlocal reminder_task
+        if app.state.backups.enabled:
+            await check_backup_reminder()
+            reminder_task = asyncio.create_task(reminder_loop())
+
+    @gw.on_shutdown
+    async def stop_backup_reminders() -> None:
+        if reminder_task is not None:
+            reminder_task.cancel()
+            with suppress(asyncio.CancelledError):
+                await reminder_task
 
     def owner(p: Principal = Depends(gw.principal)) -> Principal:
         if not p.is_owner:
@@ -124,15 +164,27 @@ def register(app: FastAPI, gw: Gateway) -> None:
     @app.get("/v1/onboarding/state", operation_id="onboarding.state", tags=["onboarding"],
              response_model=OnboardingStateView, responses=error_responses(401, 403))
     def state(response: Response, _: Principal = Depends(owner)):
-        """The wizard is complete once the first-run settings are saved and, when a backup destination exists,
-        the emergency kit is typed back (confirmed). Read-only; the recovery key is never part of this answer."""
+        """Completion requires saved settings and a backup destination or an explicit skip. With a destination,
+        completion also requires the confirmed emergency kit. The response contains no recovery key."""
         response.headers["Cache-Control"] = "no-store"
         backups = app.state.backups
-        saved = svc.read()["saved"]
+        settings = svc.read()
+        saved = settings["saved"]
         kit = backups.kit_state()
         dests = len(backups.destinations())
-        return {"complete": saved and (dests == 0 or kit["state"] == "confirmed"), "settings_saved": saved,
+        if dests:
+            backup_state = "configured"
+        elif saved and settings["backup_choice"] == "later":
+            backup_state = "skipped"
+        elif settings["backup_destination_id"] is not None:
+            backup_state = "removed"  # later removal does not reopen the first-run wizard
+        else:
+            backup_state = "required"
+        complete = saved and backup_state != "required"
+        return {"complete": complete and (dests == 0 or kit["state"] == "confirmed"), "settings_saved": saved,
                 "backups_enabled": bool(backups.enabled), "destinations": dests,
+                "backup": {"state": backup_state,
+                           "next_reminder_at": settings["backup_reminder_at"] if backup_state == "skipped" and backups.enabled else None},
                 "kit": {k: kit[k] for k in ("state", "confirmed_at", "fingerprint", "positions")}}
 
     @app.get("/v1/onboarding/settings", operation_id="onboarding.settings.get", tags=["onboarding"],
@@ -145,13 +197,16 @@ def register(app: FastAPI, gw: Gateway) -> None:
              response_model=OnboardingSettingsView, responses=error_responses(401, 403, 422))
     def save(body: OnboardingSettingsBody, response: Response, p: Principal = Depends(owner)):
         dest = body.backup_destination_id
+        if dest is None and body.backup_choice != "later":
+            raise ApiError(422, "conflict", "choose a backup destination or skip for now",
+                           reason="backup_destination_required")
         if dest is not None:
             kind = {"usb": "usb", "peer": "box", "s3": "s3"}.get(body.backup_choice)
             if kind is None or not any(d["id"] == dest and d["kind"] == kind
                                        for d in app.state.backups.destinations()):
                 raise ApiError(422, "conflict", "choose an existing backup destination matching the choice")
         values = body.model_dump()
-        result = svc.save(values)
+        result = svc.save(values, now=gw.clock())
         gw.audit.append("onboarding.settings.saved", p.as_dict(), None, values)
         response.headers["Cache-Control"] = "no-store"
         return result

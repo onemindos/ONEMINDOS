@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // One app icon for every screen (CRITIQUE #20): Home, the Store, the jobs tray and the approval
-// card all draw the same tile, so one app never looks like two brands. Uses the manifest `icon`
-// when it is an http(s) or same-origin path; otherwise neutral initials.
+// card all draw the same tile. Built-ins use the registry’s named Phosphor glyph and color.
 import { useState, type CSSProperties } from 'react';
 import { safeHttpUrl } from '../lib/trust';
+import { appGlyph } from './appGlyphs';
 
 /**
  * The eight tile hues (each a gradient pair). Tiles keep their colour in both themes, like an
@@ -38,17 +38,24 @@ export function monogram(name: string): string {
 }
 
 export interface AppIconProps {
-  app: { id: string; name: string; icon?: string | null };
+  app: { id: string; name: string; icon?: string | null; color?: string | null };
   size?: number;
   className?: string;
 }
 
 /** Decorative (aria-hidden): the app's name is always written next to it. */
 export function AppIcon({ app, size = 48, className }: AppIconProps) {
-  const src = app.icon && (app.icon.startsWith('/') && !app.icon.startsWith('//') ? app.icon : safeHttpUrl(app.icon));
+  const icon = app.icon;
+  // Browsers normalize backslashes and control characters before following an image URL.
+  // eslint-disable-next-line no-control-regex
+  const local = icon?.startsWith('/') && !icon.startsWith('//') && !/[\\\u0000-\u001f\u007f]/.test(icon);
+  const src = local ? icon : safeHttpUrl(icon);
   const [failedSrc, setFailedSrc] = useState<string>();
   const hasIcon = Boolean(src && src !== failedSrc);
-  const hue = hasIcon ? TILE_HUES[tileHue(app.id)]! : SLATE;
+  const color = app.color && /^#[0-9a-f]{6}$/i.test(app.color) ? app.color : undefined;
+  const registryGlyph = !!color || (typeof icon === 'string' && /^[A-Z][A-Za-z0-9]{1,39}$/.test(icon));
+  const hue = color ? { name: 'registry', a: color, b: color } : hasIcon ? TILE_HUES[tileHue(app.id)]! : SLATE;
+  const Glyph = appGlyph(icon);
   return (
     <span
       className={className ? `om-app-icon ${className}` : 'om-app-icon'}
@@ -56,7 +63,9 @@ export function AppIcon({ app, size = 48, className }: AppIconProps) {
       style={{ width: size, height: size, fontSize: Math.round(size * 0.38), '--om-app-icon-a': hue.a, '--om-app-icon-b': hue.b, '--om-app-icon-fg': TILE_TEXT } as CSSProperties}
       aria-hidden="true"
     >
-      {hasIcon ? <img src={src ?? undefined} onError={() => setFailedSrc(src ?? undefined)} alt="" width={size} height={size} loading="lazy" /> : monogram(app.name)}
+      {hasIcon ? <img src={src ?? undefined} onError={() => setFailedSrc(src ?? undefined)} alt="" width={size} height={size} loading="lazy" /> : registryGlyph
+        ? <Glyph weight="duotone" size={Math.round(size * 0.6)} focusable="false" />
+        : monogram(app.name)}
     </span>
   );
 }

@@ -52,6 +52,7 @@ BOARDS = {  # QEMU settings per board (CRITERIA.md §3 item 6)
     "arm64-efi": dict(qemu="qemu-system-aarch64", machine="virt", arch="aarch64", console="ttyAMA0",
                       code="/usr/share/AAVMF/AAVMF_CODE.fd", vars="/usr/share/AAVMF/AAVMF_VARS.fd"),
 }
+BOARDS["x86_64-efi-rt"] = dict(BOARDS["x86_64-efi"], smp="4,sockets=1,cores=4,threads=1")
 
 
 def envkv(out):
@@ -91,7 +92,8 @@ class VM:
     def start(self):
         c = self.cfg
         cmd = [c["qemu"], "-machine", c["machine"], "-accel", self.accel, "-cpu", self.cpu,
-               "-smp", "4", "-m", os.environ.get("ONEMIND_QEMU_MEM", "3072"), "-nodefaults", "-display", "none", "-vga", "none",
+               "-smp", c.get("smp", "4"), "-m", os.environ.get("ONEMIND_QEMU_MEM", "3072"),
+               "-nodefaults", "-display", "none", "-vga", "none",
                "-nic", f"user,model=virtio-net-pci,restrict=on,hostfwd=tcp:127.0.0.1:{self.fwd}-:8080{self.nic_extra}",
                "-device", "i6300esb", "-action", "watchdog=reset"]
         cmd += self.extra_args

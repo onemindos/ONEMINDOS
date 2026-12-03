@@ -96,7 +96,7 @@ function ThisPhone({
           </>
         ) : state === 'pending' ? (
           <>
-            <Notice text="Waiting for the owner. The request is in Approvals; this screen updates when they decide." />
+            <Notice text="Waiting for the owner. The request is in Needs you; this screen updates when they decide." />
             <Row label="Request" value={link.requestId} />
             <View style={s.wrap}>
               <Button variant="secondary" label="Check now" onPress={() => void pollDevice(api, link).then(onLink).catch(() => undefined)} />

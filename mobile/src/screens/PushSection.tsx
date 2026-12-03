@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Settings → Push: turn content-free push on or off for this phone (mobile/docs/push.md). On Android a
-// three-step guide (§3.1 there): (1) ntfy on the box, asked for through Approvals; (2) the ntfy app on
-// this phone, pointed at the box's ntfy; (3) turn on, then the box's registration and the last ping.
+// Settings → Push: request ntfy on the box, set up a phone distributor, and check registration and ping delivery.
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { AppState, Linking, Platform, Share, View } from 'react-native';
 import type { PushRegistration } from '../api/types';
@@ -50,7 +48,7 @@ export function PushSection({
   const [rec, setRec] = useState<PushRecord>();
   const [blocker, setBlocker] = useState<PushBlocker>();
   const [ntfy, setNtfy] = useState<BoxNtfy | 'unknown'>();
-  const [reg, setReg] = useState<PushRegistration | null>();
+  const [reg, setReg] = useState<PushRegistration | 'unavailable' | null>();
   const [pinged, setPinged] = useState<string>();
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<Msg>();
@@ -66,7 +64,7 @@ export function PushSection({
     }
     if (r) {
       const regs = await api.pushRegistrations().catch(() => undefined);
-      setReg(regs ? (regs.find((x) => x.id === r.id) ?? null) : undefined);
+      setReg(regs ? (regs.find((x) => x.id === r.id) ?? null) : 'unavailable');
       setPinged(await lastPing().catch(() => undefined));
     }
   }, [hubUrl, transport, features, deviceApproved, android, api]);
@@ -86,7 +84,7 @@ export function PushSection({
     try {
       await requestAction(api, 'app.install', NTFY_APP);
       setNtfy('requested');
-      setMsg({ text: 'Request sent. ntfy is installed on the box only after an owner approves it in Approvals.', ok: true });
+      setMsg({ text: 'Request sent. An owner can review the ntfy install in Needs you.', ok: true });
     } catch (e) {
       setMsg({ text: `Could not send the request: ${String(e instanceof Error ? e.message : e)}`, ok: false });
     } finally {
@@ -100,7 +98,7 @@ export function PushSection({
     try {
       const me = phone ?? (await loadThisPhone());
       setRec(await enablePush(api, transport, { features, hubUrl: hubUrl!, label: me.name, installId: me.installId, deviceApproved }));
-      setMsg({ text: 'Push is on. The box will ping this phone with ids only; the text comes from the box.', ok: true });
+      setMsg({ text: 'Push registration saved. The box sends only IDs through push. The phone reads the message from the box.', ok: true });
     } catch (e) {
       setMsg({ text: e instanceof PushError ? blockerMessage(e.blocker, os) : `Push could not be turned on: ${String(e)}`, ok: false });
     } finally {
@@ -120,19 +118,20 @@ export function PushSection({
   }
 
   const how = android
-    ? 'Through UnifiedPush and the ntfy app, connected to your box. Google is not involved.'
-    : 'Through Apple\'s push service and the OneMind relay. Apple sees only that a ping arrived, never what it was about. Until the iPhone extension ships (F-4), the alert says "Something new on your box" and the app shows the text when opened.';
+    ? 'Android receives pings from your configured UnifiedPush server, such as ntfy.'
+    : 'Closed-app iPhone delivery requires an Apple push relay on the hub.';
   const hardBlock = blocker === 'hub_unsupported' || blocker === 'needs_device' || blocker === 'no_module';
   const address = boxNtfyAddress(hubUrl);
   const noDistributor = blocker === 'no_distributor';
-  const boxNotReady = ntfy === 'missing' || ntfy === 'requested';
-  const offBox = android && rec?.platform === 'unifiedpush' && address && urlHost(rec.handle) !== urlHost(address) ? urlHost(rec.handle) : undefined;
+  const distributorHost = android && rec?.platform === 'unifiedpush' ? urlHost(rec.handle) : undefined;
+  const usesBoxAddress = !!address && distributorHost === urlHost(address);
+  const boxAddressBlocked = android && address && (!rec || usesBoxAddress);
 
   const turnOnButton = (
     <Button
       testID="push-on"
       label={busy ? 'Turning on…' : 'Turn on push'}
-      disabled={busy || hardBlock || (android && (noDistributor || boxNotReady))}
+      disabled={busy || hardBlock || (android && noDistributor)}
       onPress={() => void turnOn()}
     />
   );
@@ -141,13 +140,15 @@ export function PushSection({
     <>
       <H2>Push</H2>
       <Card testID="push">
-        <Row label="Push" value={rec ? `on since ${rec.since.slice(0, 10)}` : 'off'} />
+        <Row label="Push setup" value={rec ? 'Saved on this phone' : 'Off'} />
         <P muted small>{how}</P>
         {!rec && blocker && (hardBlock || !android) && <Notice tone={blocker === 'hub_unsupported' ? 'info' : 'warn'} text={blockerMessage(blocker, os)} />}
         {msg && <Notice tone={msg.ok ? 'ok' : 'bad'} text={msg.text} />}
         {rec ? (
           <View testID="push-registration">
-            {reg ? (
+            {reg === 'unavailable' ? (
+              <P muted small>Could not verify this phone’s registration on the box.</P>
+            ) : reg ? (
               <>
                 <Row label="Registered as" value={reg.label || 'this phone'} />
                 <Row label="Registered since" value={(reg.created_at ?? rec.since).slice(0, 10)} />
@@ -155,27 +156,29 @@ export function PushSection({
             ) : reg === null ? (
               <Notice tone="warn" text="The box has no registration for this phone any more. Turn push off and on again." />
             ) : null}
-            {offBox && (
+            {distributorHost && !usesBoxAddress && (
               <Notice
-                tone="warn"
-                text={`Pings for this phone go through ${offBox}, not your box's ntfy. In the ntfy app set the default server to ${address}, then turn push off and on again.`}
+                text={`This phone’s endpoint uses ${distributorHost}. The box and phone both need to be able to reach that server.`}
               />
             )}
-            <Row label="Last ping" value={pinged ? pinged.replace('T', ' ').slice(0, 16) : 'none yet'} />
-            <P muted small>The box has no test-ping route yet; this shows when the last ping reached this phone, also while the app was closed.</P>
+            <Row label="Last ping seen by this phone" value={pinged ? `${pinged.replace('T', ' ').slice(0, 16)} UTC` : 'None recorded'} />
+            <P muted small>This time is shared across hub registrations on this phone, including pings received while OneMind was closed.</P>
           </View>
         ) : null}
+        {boxAddressBlocked && (
+          <Notice tone="warn" text="The box’s local ntfy address requires OneMind sign-in. The ntfy app needs a server it can reach without that sign-in to deliver closed-app pings." />
+        )}
         {!rec && android && !hardBlock ? (
           <>
             <View testID="push-step-box">
               <P>1. ntfy on your box</P>
               {ntfy === 'installed' ? (
-                <P muted small>ntfy is installed on the box. Pings for this phone go through it.</P>
+                <P muted small>ntfy is installed on the box.</P>
               ) : ntfy === 'requested' ? (
-                <P muted small>A request to install ntfy waits in Approvals. Push can be turned on once an owner approves it and it is running.</P>
+                <P muted small>An ntfy install request is open. Review pending requests in Needs you.</P>
               ) : ntfy === 'missing' ? (
                 <>
-                  <P muted small>Push travels through the box&apos;s own ntfy server, which is not installed yet. Installing it is an approval, like any change.</P>
+                  <P muted small>ntfy is available in the box’s Market. Installing it requires owner approval.</P>
                   {canRequest === 'no' ? (
                     <P muted small>Ask an owner to install ntfy from the Market.</P>
                   ) : (
@@ -206,13 +209,13 @@ export function PushSection({
               )}
               {noDistributor ? (
                 <>
-                  <P muted small>Install the ntfy app from F-Droid, open its Settings, set Default server to the box&apos;s ntfy address, then come back here.</P>
+                  <P muted small>Install the ntfy app from F-Droid and use its Default server setting to choose a reachable server.</P>
                   <View style={s.wrap}>
                     <Button testID="push-get-ntfy" variant="secondary" label="Get ntfy (F-Droid)" onPress={() => void Linking.openURL(NTFY_FDROID).catch(() => undefined)} />
                   </View>
                 </>
               ) : blocker === undefined || blocker === 'no_permission' ? (
-                <P muted small>ntfy is on this phone. Its Default server must be the box&apos;s ntfy address.</P>
+                <P muted small>A UnifiedPush distributor is available on this phone. Check its server settings before registering.</P>
               ) : null}
             </View>
             <View testID="push-step-on">

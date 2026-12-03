@@ -87,6 +87,14 @@ class Provider:
         self.app_id = descriptor.id
         self.types = frozenset(search["types"])
 
+    def active(self) -> bool:
+        """Whether this provider is switched on for the next query (checked per query, so keep it cheap).
+
+        A descriptor's provider always is. A provider handed to the service without a descriptor (a
+        built-in record app) says here whether it has anything to search: until it does it is off,
+        is not searched and is not named in OneMind-Search-Providers."""
+        return True
+
     def refresh(self, w: Writer) -> None:
         """Bring this provider's rows up to date. Called before every query, so make "nothing changed" cheap."""
         raise NotImplementedError
@@ -110,10 +118,11 @@ def register_provider(provider_id: str, factory: ProviderFactory) -> None:
 
 
 class SearchService:
-    def __init__(self, index: SearchIndex, builtins: Builtins, app: Any):
+    def __init__(self, index: SearchIndex, builtins: Builtins, app: Any, extra: tuple[Provider, ...] = ()):
         self.index = index
         self.builtins = builtins
         self.app = app
+        self.extra = extra
         self._built: dict[tuple[str, str], Provider | None] = {}
 
     def providers(self) -> list[Provider]:
@@ -134,7 +143,7 @@ class SearchService:
                     log.info("search: no provider %r for %s yet; its items are not searchable", *k)
             if self._built[k] is not None:
                 out.append(self._built[k])
-        return out
+        return [*out, *(p for p in self.extra if p.active())]
 
     def refresh(self, providers: list[Provider]) -> None:
         for prov in providers:
@@ -150,7 +159,7 @@ class SearchService:
         limit = max(1, min(limit, MAX_LIMIT))
         skip = max(0, min(skip, MAX_SKIP))
         providers = self.providers()
-        enabled = {d.id for d in self.builtins.enabled()}
+        enabled = ({d.id for d in self.builtins.enabled()} | {p.app_id for p in self.extra}) - self.builtins.disabled()
         visible_app: dict[str, bool] = {}
 
         def app_ok(app_id: str) -> bool:

@@ -35,6 +35,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -58,39 +59,53 @@ def now() -> str:
     return dt.datetime.now(dt.timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
 
 
-def export_image(crane: str, ref: str, arch: str, root: Path) -> int:
-    """Unpack the regular files of an image into root (emptied first, so a retry starts clean).
-    Raises ToolError with crane's stderr on failure; retry.retry_call repeats temporary errors."""
+def export_image(crane: str, ref: str, arch: str, root: Path, *, timeout: float = 1800) -> int:
+    """Stream an image into an empty root, with a deadline that includes extracting its tar."""
     for child in root.iterdir():
         shutil.rmtree(child) if child.is_dir() and not child.is_symlink() else child.unlink()
-    proc = subprocess.Popen([crane, "export", "--platform", f"linux/{arch}", ref, "-"],
-                            stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-    files, tar_error = 0, None
-    try:
-        with tarfile.open(fileobj=proc.stdout, mode="r|") as tar:
-            for member in tar:
-                if not member.isreg():
-                    continue
-                rel = PurePosixPath(member.name.lstrip("/"))
-                if ".." in rel.parts or not rel.parts:
-                    continue
-                dest = root.joinpath(*rel.parts)
-                dest.parent.mkdir(parents=True, exist_ok=True)
-                src = tar.extractfile(member)
-                if src is None:
-                    continue
-                with dest.open("wb") as fh:
-                    while chunk := src.read(1 << 20):
-                        fh.write(chunk)
-                files += 1
-    except tarfile.TarError as exc:  # a dropped connection truncates the stream
-        tar_error = exc
-        proc.stdout.close()
-    rc = proc.wait()
-    stderr = proc.stderr.read().decode(errors="replace")[-1000:]
-    proc.stderr.close()
-    if rc != 0 or tar_error:
-        raise common.ToolError(f"crane export {ref} ({arch}): {stderr or tar_error}")
+    # A pipe here can fill while tar waits for the next stdout block, deadlocking both processes.
+    with tempfile.TemporaryFile() as stderr, subprocess.Popen(
+        [crane, "export", "--platform", f"linux/{arch}", ref, "-"], stdout=subprocess.PIPE, stderr=stderr,
+    ) as proc:
+        expired = threading.Event()
+
+        def stop():
+            if proc.poll() is None:
+                expired.set()
+                proc.kill()
+
+        deadline = threading.Timer(timeout, stop)
+        deadline.start()
+        files, tar_error = 0, None
+        try:
+            with tarfile.open(fileobj=proc.stdout, mode="r|") as tar:
+                for member in tar:
+                    if not member.isreg():
+                        continue
+                    rel = PurePosixPath(member.name.lstrip("/"))
+                    if ".." in rel.parts or not rel.parts:
+                        continue
+                    dest = root.joinpath(*rel.parts)
+                    dest.parent.mkdir(parents=True, exist_ok=True)
+                    with tar.extractfile(member) as src, dest.open("wb") as fh:
+                        shutil.copyfileobj(src, fh, length=1 << 20)
+                    files += 1
+        except tarfile.TarError as exc:
+            tar_error = exc
+        except BaseException:
+            proc.kill()
+            raise
+        finally:
+            proc.stdout.close()
+            rc = proc.wait()
+            deadline.cancel()
+            deadline.join()
+        if expired.is_set():
+            raise common.ToolError(f"crane export {ref} ({arch}) exceeded {timeout:g}s")
+        if rc != 0 or tar_error:
+            stderr.seek(max(0, stderr.seek(0, 2) - 1000))
+            detail = stderr.read().decode(errors="replace")
+            raise common.ToolError(f"crane export {ref} ({arch}): {detail or tar_error}")
     return files
 
 
@@ -170,6 +185,7 @@ class Gate:
         vulns: dict[tuple, dict] = {}
         secrets: set[tuple] = set()
         for arch in archs:
+            print(f"{self.id}: Trivy {ref} ({arch})", file=sys.stderr, flush=True)
             argv = [exe, "image", "--quiet", "--format", "json", "--scanners", "vuln,secret",
                     "--platform", f"linux/{arch}", "--image-src", "remote", "--timeout", "60m",
                     "--skip-version-check"]
@@ -216,6 +232,7 @@ class Gate:
             c.fail("ClamAV signature database not found (run freshclam first)")
         infected = 0
         for arch in archs:
+            print(f"{self.id}: export and ClamAV {ref} ({arch})", file=sys.stderr, flush=True)
             with tempfile.TemporaryDirectory(prefix="onemind-clam-", dir=self.args.workdir) as tmp:
                 root = Path(tmp)
                 files = retry.retry_call(lambda: export_image(crane, ref, arch, root),
@@ -448,6 +465,7 @@ class Gate:
             for hit in bundle_scan["findings"]:
                 self.check("malware").fail("plugin bundle: " + hit)
             self.check("malware").note(f"plugin bundle: {bundle_scan['files']} files scanned")
+        print(f"{self.id}: smoke check", file=sys.stderr, flush=True)
         smoke = self.smoke(objects) if self.check("manifests").ok and self.check("pinning").ok else "fail"
         if smoke == "fail" and "smoke" not in self.checks:
             self.check("smoke").fail("not run because the manifest or pinning checks failed")

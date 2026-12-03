@@ -11,10 +11,11 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 
+from ..events import SEVERITIES
+
 CONTENT_TYPE = "text/plain; version=0.0.4; charset=utf-8"
 APP_STATES = ("healthy", "unhealthy", "starting", "stopped", "unknown")
 NODE_STATUSES = ("online", "stale", "offline")
-SEVERITIES = ("info", "warning", "critical")
 _MB, _GB = 1024 * 1024, 1e9
 
 
@@ -57,6 +58,12 @@ def render(nodes: list[dict], latest: dict[str, dict | None], app_states: dict[s
         ("onemind_node_disk_free_bytes", "Free space on the data volume.", "disk_free_gb", _GB),
         ("onemind_node_disk_total_bytes", "Size of the data volume.", "disk_total_gb", _GB),
         ("onemind_node_temperature_celsius", "Hottest sensor.", "temp_c", 1),
+        ("onemind_node_fan_rpm", "Fastest fan, in RPM.", "fan_rpm", 1),
+        ("onemind_node_edac_corrected", "Corrected memory controller errors since reset.", "edac_corrected", 1),
+        ("onemind_node_edac_uncorrected", "Uncorrected memory controller errors since reset.", "edac_uncorrected", 1),
+        ("onemind_node_ras_pcie_errors", "Recorded PCIe errors in the last 24 hours, within the newest 4096 rows.", "ras_pcie_errors", 1),
+        ("onemind_node_ras_machine_checks", "Recorded machine checks in the last 24 hours, within the newest 4096 rows.", "ras_machine_checks", 1),
+        ("onemind_node_on_battery", "Whether a machine is running on battery.", "on_battery", 1),
         ("onemind_node_load1", "One-minute load average.", "load1", 1),
     )
     for name, help_, key, scale in per_node:

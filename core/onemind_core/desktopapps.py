@@ -23,21 +23,20 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, Field
 
 from .actions import FeatureAction
 from .auth import Principal
 from .context import Gateway
+from .desktopapp_params import DESKTOP_APP_INSTALL, FlatpakAppParams
 from .errors import ApiError
 from .executors import ExecResult
-from .jsonbody import JsonBody
 from .sections import config_section
 from .storage import StorageClient, StorageTimeout, StorageUnavailable
 
 log = logging.getLogger("onemind.desktopapps")
-TYPES = {"install": "desktop.app.install", "update": "desktop.app.update", "remove": "desktop.app.remove"}
+TYPES = {"install": DESKTOP_APP_INSTALL, "update": "desktop.app.update", "remove": "desktop.app.remove"}
 LAUNCH = "desktop.app.launch"
-APP_ID_RE = r"^[A-Za-z_][A-Za-z0-9_-]*(\.[A-Za-z_][A-Za-z0-9_-]*){2,}$"
 STREAM_APP = "desktop-apps"  # the Neko app that streams the session (apps/_bases/desktop, #799)
 UNAVAILABLE = ("flatpak_unavailable",
                "This box cannot run desktop apps yet: the host service that drives Flatpak is not reachable.")
@@ -135,6 +134,7 @@ class FlathubApp(BaseModel):
     name: str = ""
     summary: str = ""
     version: str = ""
+    icon_png: str | None = Field(default=None, max_length=32 * 1024, description="Base64 PNG from the local AppStream cache.")
     installed: bool = False
     update_available: bool = False
     folder: str | None = None
@@ -161,11 +161,6 @@ class DesktopAppsView(BaseModel):
 
 class SearchResult(BaseModel):
     results: list[FlathubApp]
-
-
-class AppParams(JsonBody):
-    model_config = ConfigDict(extra="forbid")
-    app_id: str = Field(pattern=APP_ID_RE, max_length=255)
 
 
 class DesktopAppsService:
@@ -243,7 +238,7 @@ class DesktopAppsService:
         for kind, action in TYPES.items():
             # "actuate": the box downloads and runs software. Owners ask; an agent may ask too; only an owner approves.
             self.gw.actions.register_type(action, FeatureAction(
-                "actuate", self.runner(kind), frozenset({"agent"}), check=self.recheck(kind), params_model=AppParams,
+                "actuate", self.runner(kind), frozenset({"agent"}), check=self.recheck(kind), params_model=FlatpakAppParams,
                 check_request=self.check_request(kind), background=True))
         self.gw.actions.register_type(LAUNCH, FeatureAction(
             "actuate", self.runner("launch"), frozenset(), check=self.recheck("launch"), background=True))

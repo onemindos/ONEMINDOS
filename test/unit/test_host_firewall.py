@@ -25,7 +25,7 @@ class HostFirewall(unittest.TestCase):
 
     def test_lan_chain_has_only_the_allowed_ports(self):
         self.assertEqual(re.findall(r"tcp dport \{ ([\d, ]+) \}", lan_chain()), ["443, 8443, 8444, 7443"])
-        self.assertEqual(re.findall(r"udp dport \{ ([\d, ]+) \}", lan_chain()), ["5353, 3478, 41641"])
+        self.assertEqual(re.findall(r"udp dport \{ ([\d, ]+) \}", lan_chain()), ["123, 5353, 3478, 41641"])
 
     def test_k3s_ports_are_never_open_to_the_lan(self):
         for port in ("6443", "10250", "8472"):

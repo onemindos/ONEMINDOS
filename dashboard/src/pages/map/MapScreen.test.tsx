@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { MachineRecord, NodeRecord } from '../../api/types';
+import { ScreenRoutes } from '../../shell/wm/ScreenRoutes';
 import { labelHasAge } from './model';
 import { MapScreen } from './MapScreen';
 
@@ -13,6 +14,7 @@ const LAT = 45, LON = 10;
 const at = (x: number, y: number) => ({ x, y, lat: LAT + y / 110_574, lon: LON + x / (111_320 * Math.cos((LAT * Math.PI) / 180)) });
 
 const state = vi.hoisted(() => ({
+  signOut: vi.fn(),
   nodes: [] as NodeRecord[],
   machines: [] as MachineRecord[],
   sites: [] as unknown[],
@@ -26,7 +28,7 @@ const state = vi.hoisted(() => ({
 vi.mock('../../shell/Shell', () => ({ useShell: () => ({ view: state.view }) }));
 vi.mock('../../session', () => ({
   useSignedIn: () => ({ token: 'fixture', mock: false, api: { machines: async () => state.machines } }),
-  useSession: () => ({ signOut: vi.fn() }),
+  useSession: () => ({ signOut: state.signOut }),
 }));
 vi.mock('../../data/hub', () => ({
   useHub: () => ({
@@ -76,6 +78,31 @@ const show = () => render(<MemoryRouter><MapScreen /></MemoryRouter>);
 const asset = (cls: string, id: string, field: string, datapoint: Record<string, unknown>) => ({ type: 'asset.value', subject: { asset_class: cls, asset_id: id, field }, data: { snapshot: true, datapoint } });
 
 describe('Map', () => {
+  it('opens the place named in an overview link', async () => {
+    state.sites = [
+      { id: 'home', name: 'Home', anchors: [at(0, 0), at(40, 0), at(0, 30)] },
+      { id: 'shed', name: 'Workshop', anchors: [at(0, 0), at(40, 0), at(0, 30)] },
+    ];
+    render(<MemoryRouter initialEntries={['/map?site=shed']}><MapScreen /></MemoryRouter>);
+    expect(await screen.findByRole('region', { name: 'Plan of Workshop' })).toBeVisible();
+    expect(screen.getByRole('combobox', { name: 'Place' })).toHaveValue('shed');
+  });
+
+  it('honors a Spaces panel location and identifies a missing place before offering available places', async () => {
+    state.sites = [{ id: 'home', name: 'Home', anchors: [at(0, 0), at(40, 0), at(0, 30)] }];
+    const panel = (site: string) => <MemoryRouter initialEntries={['/spaces']}><ScreenRoutes location={`/map?site=${site}`} /></MemoryRouter>;
+    const { rerender } = render(panel('missing'));
+    expect(await screen.findByText('This place is unavailable.')).toBeVisible();
+    expect(screen.queryByRole('region', { name: 'Plan of Home' })).not.toBeInTheDocument();
+    const picker = screen.getByRole('combobox', { name: 'Place' });
+    expect(picker).toHaveValue('missing');
+    await userEvent.setup().selectOptions(picker, 'home');
+    expect(screen.getByRole('region', { name: 'Plan of Home' })).toBeVisible();
+    await act(async () => { rerender(panel('unknown')); });
+    expect(screen.getByText('This place is unavailable.')).toBeVisible();
+    expect(screen.queryByRole('region', { name: 'Plan of Home' })).not.toBeInTheDocument();
+  });
+
   it('shows an empty state, never sample assets, when nothing has reported and no place exists', async () => {
     show();
     expect(await screen.findByText('Draw your first place')).toBeVisible();

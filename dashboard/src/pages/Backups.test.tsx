@@ -48,6 +48,33 @@ it('reaches real backup status, targets and runs without inventing verified rest
   expect(screen.queryByRole('article', { name: 'Backups' })).not.toBeInTheDocument();
 });
 
+it('requires an explicit owner opt-in for the connected GitHub repository', async () => {
+  let enabled = false;
+  const writes: unknown[] = [];
+  transport((path, init) => {
+    if (path !== '/v1/connectors/github/offline-backup') return;
+    if (init?.method === 'PUT') {
+      expect(new Headers(init.headers).get('Idempotency-Key')).toBeTruthy();
+      const body = JSON.parse(String(init.body));
+      writes.push(body);
+      enabled = body.enabled;
+    }
+    return response({
+      connected: true, enabled, repository: 'example/work', next_run_at: null, last_success_at: null,
+      snapshot_path: null, error: null,
+    });
+  });
+  mount();
+  const user = userEvent.setup();
+  const card = within(await screen.findByRole('article', { name: 'GitHub Issues backup' }));
+  expect(await card.findByText('example/work')).toBeInTheDocument();
+  expect(writes).toEqual([]);
+  await user.click(card.getByRole('button', { name: 'Turn on daily backup' }));
+  await user.click(await card.findByRole('button', { name: 'Turn off daily backup' }));
+  expect(await card.findByRole('button', { name: 'Turn on daily backup' })).toBeInTheDocument();
+  expect(writes).toEqual([{ enabled: true, repository: 'example/work' }, { enabled: false }]);
+});
+
 it('requires confirmation and files only an unapproved whole-box backup request', async () => {
   const fetch = transport((path, init) => {
     if (path === '/v1/backups/runs' && init?.method === 'POST') {

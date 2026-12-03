@@ -7,7 +7,7 @@ import { Icon } from '../components/Icon';
 import { StatusPill } from '../components/StatusPill';
 import { cx } from '../lib/cx';
 import { AppGlyph, CategoryIcon, StatusDot, appState } from './parts';
-import { CATEGORIES, DEPLOY_CLASS, SOURCE_FILTERS, categoryOf, type CategorySlug, type SourceFilter } from './taxonomy';
+import { CATEGORIES, DEPLOY_CLASS, SOURCE_FILTERS, categoryOf, type CategoryInfo, type CategorySlug, type SourceFilter } from './taxonomy';
 import type { HomeApp } from './types';
 
 export interface AppGridProps {
@@ -44,7 +44,7 @@ export function AppGrid({ apps, hubLive, editing, pinned, onTogglePin, hrefFor, 
       const k = categoryOf(a.category)?.slug ?? 'none';
       counts.set(k, (counts.get(k) ?? 0) + 1);
     }
-    const list: Array<{ id: CatFilter; name: string; count: number; icon?: string }> = CATEGORIES.filter((c) => counts.has(c.slug)).map((c) => ({ id: c.slug, name: c.name, count: counts.get(c.slug)!, icon: c.icon }));
+    const list: Array<{ id: CatFilter; name: string; count: number; icon?: CategoryInfo['icon'] }> = CATEGORIES.filter((c) => counts.has(c.slug)).map((c) => ({ id: c.slug, name: c.name, count: counts.get(c.slug)!, icon: c.icon }));
     if (counts.has('none')) list.push({ id: 'none', name: 'Not categorised', count: counts.get('none')! });
     return list;
   }, [apps]);

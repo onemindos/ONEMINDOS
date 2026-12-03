@@ -29,7 +29,7 @@
 @keyframes oms-pop { from { opacity: 0; transform: translateY(-6px) scale(0.98); } }
 @keyframes oms-sheet { from { transform: translateY(100%); } }
 @keyframes oms-shimmer { from { background-position: 150% 0; } to { background-position: -50% 0; } }
-@keyframes oms-draw { from { stroke-dashoffset: 60; } }
+@keyframes oms-draw { from { stroke-dashoffset: 30; } }
 @keyframes oms-ring { from { opacity: 0; transform: scale(0.85); } }
 
 /* ---------- state system ---------- */
@@ -332,7 +332,8 @@
 .oms-done-ring-2 { opacity: 0.3; animation-delay: 60ms; }
 .oms-done-ring-3 { opacity: 0.14; stroke-dasharray: 3 7; animation-delay: 120ms; }
 .oms-done-core { fill: var(--om-color-accent); }
-.oms-done-check { fill: none; stroke: var(--om-color-accent-text); stroke-width: 7; stroke-linecap: round; stroke-linejoin: round; stroke-dasharray: 60; animation: oms-draw var(--om-motion-duration-slow) var(--om-motion-ease-standard) 160ms both; }
+.oms-done-check { color: var(--om-color-accent-text); }
+.oms-done-check path { stroke-dasharray: 30; animation: oms-draw var(--om-motion-duration-slow) var(--om-motion-ease-standard) 160ms both; }
 .oms-summary { margin: 0; display: flex; flex-direction: column; border-radius: var(--om-radius-lg); border: 1px solid var(--om-color-border); background: var(--om-color-surface); box-shadow: var(--om-shadow-1); }
 .oms-summary > div { display: grid; grid-template-columns: 140px 1fr; gap: var(--om-space-3); padding: var(--om-space-3) var(--om-space-4); border-bottom: 1px solid var(--om-color-border); font-size: var(--om-font-size-sm); }
 .oms-summary > div:last-child { border-bottom: 0; }

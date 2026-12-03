@@ -87,6 +87,12 @@ export interface JoinTicket {
   one_time: { join_code: string };
 }
 
+export interface PhonePairing {
+  payload: string;
+  code: string;
+  expiresAt: string;
+}
+
 /** How a panel receives data: honest loading, error and stale states (PRINCIPLES P2). */
 export type Loadable<T> =
   | { state: 'loading' }

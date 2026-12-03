@@ -1,0 +1,38 @@
+// SPDX-License-Identifier: Apache-2.0
+import { expect, test } from '@playwright/test';
+import { APPROVE_TIMEOUT_MS, hubEnv, type HubEnv } from '../lib/env';
+import { Hub } from '../lib/hub';
+import { signIn } from '../lib/session';
+
+const env = hubEnv();
+const E = env as HubEnv;
+const destination = process.env.E2E_BACKUP_DESTINATION_ID;
+test.skip('missing' in env, 'missing' in env ? env.missing : '');
+test.skip(process.env.E2E_DISPOSABLE_HUB !== '1' || !destination,
+  'requires a disposable VM with a real Restic destination and confirmed backup recovery kit');
+
+test('owner approves a whole-box backup and the report references its Restic snapshot', async ({ page, request }) => {
+  const hub = new Hub(request, E.url, E.ownerToken);
+  const targets = await hub.get<Array<{ id: string; primary: boolean }>>('/v1/backups/destinations');
+  expect(targets).toContainEqual(expect.objectContaining({ id: destination, primary: true }));
+  await signIn(page, E.ownerToken);
+  await page.goto('/backups');
+  await page.getByRole('button', { name: 'Request backup', exact: true }).click();
+  const dialog = page.getByRole('alertdialog', { name: 'Request a whole-box backup' });
+  await dialog.getByRole('button', { name: 'Send request', exact: true }).click();
+  await page.getByRole('link', { name: 'Open request in Approvals' }).click();
+  await expect(page).toHaveURL(/\/approvals\?highlight=/);
+  const id = new URL(page.url()).searchParams.get('highlight')!;
+  expect(await hub.get(`/v1/actions/${id}`)).toMatchObject({ type: 'backup.run', state: 'awaiting_approval' });
+  const card = page.getByRole('article', { name: 'Back up now', exact: true }).filter({ hasText: 'awaiting approval' });
+  await card.getByRole('button', { name: 'Approve Back up now', exact: true }).click();
+  await expect.poll(async () => (await hub.get<{ state: string }>(`/v1/actions/${id}`)).state,
+    { timeout: APPROVE_TIMEOUT_MS }).toBe('succeeded');
+
+  type Run = { id: string; action_id: string; state: string; units: Array<{ state: string; snapshot_id?: string }> };
+  const run = (await hub.get<Run[]>('/v1/backups/runs')).find((row) => row.action_id === id);
+  expect(run).toMatchObject({ state: 'succeeded' });
+  expect(run!.units).toContainEqual(expect.objectContaining({ state: 'succeeded', snapshot_id: expect.stringMatching(/^[0-9a-f]{8,64}$/) }));
+  await page.goto('/backups');
+  await expect(page.getByText(run!.id, { exact: true })).toBeVisible();
+});

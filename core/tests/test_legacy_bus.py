@@ -1,0 +1,118 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Legacy's prompt boundary and streaming frames on an isolated NATS broker."""
+
+import asyncio
+import json
+import shutil
+import socket
+import subprocess
+import time
+from contextlib import aclosing
+from datetime import UTC, datetime
+
+import pytest
+
+from onemind_core.bus import NatsBus, SeedClient
+from onemind_core.legacy.bus import HEARTBEAT, PROMPT, STATUS, TURN_HEADER, LegacyBus
+from onemind_core.natsconf import load_service_keys, make_service_key, render_accounts
+from onemind_core.nodes import NodeRegistry
+
+NATS_SERVER = shutil.which("nats-server")
+
+
+@pytest.fixture
+def broker(tmp_path):
+    keys = tmp_path / "keys"
+    make_service_key(keys, "gateway")
+    make_service_key(keys, "test-client")
+    with socket.socket() as listener:
+        listener.bind(("127.0.0.1", 0))
+        port = listener.getsockname()[1]
+    config = tmp_path / "nats.conf"
+    config.write_text(f"listen: 127.0.0.1:{port}\n" + render_accounts([], load_service_keys(keys)))
+    with (tmp_path / "broker.log").open("w+") as log:
+        with subprocess.Popen([NATS_SERVER, "-c", str(config)], stdout=log, stderr=log) as process:
+            try:
+                for _ in range(60):
+                    try:
+                        with socket.create_connection(("127.0.0.1", port), timeout=0.1):
+                            break
+                    except OSError:
+                        if process.poll() is not None:
+                            break
+                        time.sleep(0.05)
+                else:
+                    pytest.fail("NATS server did not start")
+                if process.poll() is not None:
+                    log.seek(0)
+                    pytest.fail(log.read())
+                yield f"nats://127.0.0.1:{port}", keys
+            finally:
+                if process.poll() is None:
+                    process.terminate()
+                    try:
+                        process.wait(timeout=3)
+                    except subprocess.TimeoutExpired:
+                        process.kill()
+
+
+@pytest.mark.skipif(NATS_SERVER is None, reason="nats-server is not installed")
+def test_legacy_bus_rejects_unbound_prompts_and_streams_authorized_turns(broker):
+    url, keys = broker
+
+    async def scenario():
+        gateway = NatsBus(url, NodeRegistry(lambda: datetime.now(UTC)), keys / "gateway.nk")
+        legacy = LegacyBus(gateway)
+        observer = SeedClient()
+        await observer.connect(url, nkeys_seed=str(keys / "test-client.nk"), allow_reconnect=False)
+        try:
+            heartbeats = await observer.subscribe(HEARTBEAT)
+            await observer.flush()
+            await gateway.start()
+            legacy.start()
+            heartbeat = json.loads((await heartbeats.next_msg(timeout=5)).data)
+            status = json.loads((await observer.request(STATUS, b"", timeout=2)).data)
+            assert heartbeat["agent"] == status["agent"] == "legacy"
+            assert heartbeat["capabilities"] == status["capabilities"] == ["chat"]
+            assert heartbeat["interval_s"] == status["interval_s"] == 30
+            assert heartbeat["instance_id"] == status["instance_id"]
+
+            inbox = observer.new_inbox()
+            denied = await observer.subscribe(inbox)
+            await observer.publish(PROMPT, b'{"prompt":"read a private record"}', reply=inbox,
+                                   headers={TURN_HEADER: "unbound"})
+            error = await denied.next_msg(timeout=2)
+            assert error.headers["Nats-Service-Error-Code"] == "403"
+            end = await denied.next_msg(timeout=2)
+            assert end.data == b"" and not end.headers
+
+            inboxes = await observer.subscribe("_INBOX.>")
+            await observer.flush()
+            release_second_chunk = asyncio.Event()
+
+            async def fake_model_events():
+                yield {"type": "text", "text": "first "}
+                await release_second_chunk.wait()
+                yield {"type": "text", "text": "second"}
+
+            async with asyncio.timeout(5), aclosing(legacy.turn(fake_model_events())) as stream:
+                assert await anext(stream) == {"type": "text", "text": "first "}
+                ack = await inboxes.next_msg(timeout=2)
+                assert json.loads(ack.data) == {"type": "status", "data": "ack"}
+                first = await inboxes.next_msg(timeout=2)
+                assert json.loads(first.data) == {"type": "response", "data": {"text": "first "}}
+                release_second_chunk.set()
+                assert await anext(stream) == {"type": "text", "text": "second"}
+                second = await inboxes.next_msg(timeout=2)
+                assert json.loads(second.data) == {"type": "response", "data": {"text": "second"}}
+                end = await inboxes.next_msg(timeout=2)
+                assert end.data == b"" and not end.headers
+                assert ack.subject == first.subject == second.subject == end.subject
+                with pytest.raises(StopAsyncIteration):
+                    await anext(stream)
+        finally:
+            await legacy.stop()
+            await gateway.stop()
+            await observer.close()
+
+    asyncio.run(scenario())

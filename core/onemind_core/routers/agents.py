@@ -12,10 +12,13 @@ from __future__ import annotations
 
 from typing import Literal
 
-from fastapi import Depends, FastAPI, Request
+from fastapi import Depends, FastAPI, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from ..agent_access import JoinedAgent
+from ..agent_discovery import JOIN_ACTION, AgentDiscovery, AgentDiscoveryView, AgentJoinRow, Connection
 from ..agent_principals import MAX_BUDGET_PER_DAY, AgentPrincipals
+from ..agent_rpc import AgentRpc
 from ..agents_nats import AgentNatsKeys
 from ..agent_stop import AgentStop
 from ..apimodels import PrincipalRef
@@ -24,6 +27,7 @@ from ..context import Gateway
 from ..errors import ApiError, error_responses
 from ..identity import ctx_of
 from ..identity.scopes import register_route_scope
+from ..identity.settings import IdentitySettings
 from ..jsonbody import JsonBody
 from ..taint_store import INPUT_KINDS, MAX_ACCEPT, NAME_RE, AgentInputs, TaintStore
 
@@ -51,6 +55,7 @@ class KillSwitch(BaseModel):
     changed_by: PrincipalRef | None = None
     changed_at: str | None = Field(default=None, description="RFC 3339 time of the last change; null if never changed")
     reason: str | None = None
+    broker_cutoff_confirmed: bool | None = None
 
 
 class KillSwitchBody(JsonBody):
@@ -93,7 +98,8 @@ class AgentNatsKey(BaseModel):
     inbox_prefix: str
     subjects: list[str] = Field(description="what the agent may publish and subscribe on, besides replies")
     request_subject: str | None = None
-    tools: list[str] = Field(description="always empty: talking on the bus grants no tool")
+    tools: list[str] = Field(description="Tools are checked through the approved gateway grant")
+    disconnect_confirmed: bool | None = None
 
 
 class NatsKeyBody(JsonBody):
@@ -153,12 +159,40 @@ def register(app: FastAPI, gw: Gateway) -> None:
         if fabric is not None:
             fabric.write_accounts()
 
-    keys = AgentNatsKeys(gw.db, gw.audit, gw.clock, rewrite_accounts)
+    keys = AgentNatsKeys(gw.db, gw.audit, gw.clock, apply=rewrite_accounts,
+                         confirm=lambda nkeys: app.state.stop.confirm_agent_disconnect(nkeys))
 
     @app.get("/v1/agents", operation_id="agents.list", tags=TAGS,
              responses={200: {"model": list[AgentView]}, **error_responses(401, 403)})
     def list_agents(p: Principal = Depends(principal)):
         return svc.list(p)
+
+    discovery = AgentDiscovery(gw.db, gw.clock, enforce_role_scopes=gw.settings.section(IdentitySettings).enforce_role_scopes,
+                               rewrite=keys.rewrite, disconnect_confirmed=keys.confirm_pending)
+    app.state.agent_discovery = discovery
+    gw.bus.agent_observer = discovery.ingest
+    gw.bus.agent_rpc = AgentRpc(app, gw)
+
+    def require_bound_credential(_request, caller: Principal):
+        if caller.kind != "agent" or isinstance(caller, JoinedAgent):
+            return
+        with gw.db.session() as session:
+            if session.get(AgentJoinRow, caller.id) is not None:
+                raise gw.actions._deny(caller, "use a credential outside the agent's approved registration")
+
+    gw.principal_guards.append(require_bound_credential)
+    gw.actions.register_type(JOIN_ACTION, discovery.action())
+
+    @app.get("/v1/agents/discovered", operation_id="agents.discovered", tags=TAGS,
+             response_model=AgentDiscoveryView, responses=error_responses(401, 403),
+             openapi_extra={"security": [{"bearer": ["users:admin"]}]})
+    def discovered_agents(response: Response, p: Principal = Depends(principal)):
+        """Recent broker signals from registered agent keys, and the scopes of active API grants."""
+        if not p.is_owner:
+            raise gw.actions._deny(p, "read agent discovery")
+        response.headers["Cache-Control"] = "no-store"
+        connection: Connection = "live" if gw.bus.connected else "disconnected" if gw.bus.url else "off"
+        return discovery.view(connection)
 
     @app.get("/v1/agents/{name}", operation_id="agents.get", tags=TAGS,
              responses={200: {"model": AgentView}, **error_responses(401, 403, 422)})
@@ -228,6 +262,8 @@ def register(app: FastAPI, gw: Gateway) -> None:
     @app.put("/v1/agents/{name}/nats-key", operation_id="agents.nats_key.set", tags=TAGS,
              responses={200: {"model": AgentNatsKey}, **error_responses(401, 403, 422, 503)})
     def set_nats_key(name: str, body: NatsKeyBody, p: Principal = Depends(principal)):
+        if name == "agent:legacy" and p.is_owner:
+            raise ApiError(422, "conflict", "Legacy's name belongs to the hub runtime")
         return keys.set(p, name, body.nkey)
 
     @app.delete("/v1/agents/{name}/nats-key", operation_id="agents.nats_key.delete", tags=TAGS,

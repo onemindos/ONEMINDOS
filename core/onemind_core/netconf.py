@@ -152,6 +152,7 @@ class FabricSettings:
     jetstream_path: Path | None = None      # ONEMIND_FABRIC_JETSTREAM_PATH
     k3s_ca_hash: str | None = None          # ONEMIND_FABRIC_K3S_CA_HASH: "K10<sha256 hex>" of k3s /cacerts
     k3s: bool = False                       # ONEMIND_FABRIC_K3S=1: workers get a 1-hour k3s bootstrap token
+    screen_pairing_file: Path | None = None # ONEMIND_FABRIC_SCREEN_PAIRING_FILE (appliance runtime directory)
     max_pending: int = 20                   # ONEMIND_FABRIC_MAX_PENDING join requests at once
 
     def validate(self) -> None:

@@ -3,17 +3,17 @@
 from __future__ import annotations
 
 from datetime import date
-from typing import Annotated
+from typing import Annotated, Literal
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from pydantic import ConfigDict, Field, field_validator, model_validator
-from sqlalchemy import JSON, String
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from sqlalchemy import JSON, String, select
 from sqlalchemy.orm import Mapped, mapped_column
 
 from .context import Gateway
 from .errors import ApiError
 from .identity import ctx_of
-from .identity.models import IdentityRepository
+from .identity.models import IdentityRepository, UserRow
 from .jsonbody import JsonBody
 from .ledger import Base
 from .store import FeatureSchema
@@ -67,6 +67,26 @@ class AppClassification(JsonBody):
     tags: list[Tag] = Field(default_factory=list, max_length=100)
 
 
+class FamilyEditorPerson(BaseModel):
+    id: str
+    display_name: str
+    role: Literal["adult", "guest", "child", "teen"]
+    disabled: bool
+    profile: FamilyProfile
+
+
+class FamilyEditorApp(BaseModel):
+    id: str
+    name: str
+    classification: AppClassification
+    manifest_min_age: int | None
+
+
+class FamilyEditor(BaseModel):
+    people: list[FamilyEditorPerson]
+    apps: list[FamilyEditorApp]
+
+
 class ProfileRow(Base):
     __tablename__ = "family_profiles"
     user_id: Mapped[str] = mapped_column(String(40), primary_key=True)
@@ -103,6 +123,27 @@ class FamilyService:
         if user is None:
             raise ApiError(404, "not_found", "no such user")
         return user
+
+    def editor(self, p) -> FamilyEditor:
+        self.identity._owner_only(p, "open the family controls editor")
+        catalog = self.gw.catalog.load()
+        with self.repo.db.session() as session:
+            profiles = {row.user_id: row.policy for row in session.scalars(select(ProfileRow))}
+            classifications = {row.app_id: row.policy for row in session.scalars(select(ClassificationRow))}
+            people = session.scalars(select(UserRow).where(UserRow.role != "owner").order_by(UserRow.created_at, UserRow.id))
+            members = [
+                FamilyEditorPerson(id=u.id, display_name=u.profile_name or u.display_name, role=u.role, disabled=u.disabled,
+                                   profile=FamilyProfile.model_validate(profiles.get(u.id, {})))
+                for u in people
+            ]
+        apps = []
+        for app_id, entry in sorted(catalog.items()):
+            metadata = entry.manifest["metadata"]
+            apps.append(FamilyEditorApp(
+                id=app_id, name=metadata["name"], manifest_min_age=self.manifest_age_rating(metadata),
+                classification=AppClassification.model_validate(classifications.get(app_id, {})),
+            ))
+        return FamilyEditor(people=members, apps=apps)
 
     def profile(self, p, user_id):
         self.target(p, user_id)
@@ -153,14 +194,18 @@ class FamilyService:
         An app with neither stays hidden under a rating limit.
         """
         entry = self.gw.catalog.get(app_id)
-        rating = ((entry.manifest.get("metadata") or {}).get("age_rating") if entry else None)
+        return self.manifest_age_rating(entry.manifest.get("metadata") or {}) if entry else None
+
+    @staticmethod
+    def manifest_age_rating(metadata: dict) -> int | None:
+        rating = metadata.get("age_rating")
         return rating if isinstance(rating, int) and not isinstance(rating, bool) else None
 
     def app_filter(self, request, p, app_id):
         # An owned agent token must not bypass its person's sharing or family restrictions.
         ctx = ctx_of(request)
         if p.kind != "person":
-            owner_id = ctx.token.owner_user_id if ctx and ctx.token else None
+            owner_id = ctx.token.owner_user_id if ctx and ctx.token else getattr(p, "owner_id", None)
             if owner_id is None:
                 return True
             owner = self.identity.user(owner_id)

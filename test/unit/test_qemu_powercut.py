@@ -68,6 +68,34 @@ class Helpers(unittest.TestCase):
         self.assertEqual(self.pc.recovery_listing(FakeVM("ls: no such file\n")), ([], {}))
         self.assertEqual(self.pc.app_uid(FakeVM("UID=1b2c-3d\n")), "1b2c-3d")
 
+    def test_f27_starting_state_is_confirmed(self):
+        # CI #1458: F35 rebooted the box just before F27; k3s had no kubeconfig yet, `k3s kubectl` reached the gateway
+        # on localhost:8080 ("invalid character '<'"), the delete failed silently and the repair rightly saw an owner app.
+        class Script:
+            def __init__(self, *outs):
+                self.outs, self.cmds = list(outs), []
+
+            def run(self, cmd, timeout=None):
+                self.cmds.append(cmd)
+                return 0, self.outs.pop(0)
+
+        gone = 'Error from server (NotFound): deployments.apps "broken-app" not found\nGONE=1\n'
+        vm = Script("K3S=ok\nLAST=ok\n", "UID=1b2c\n", 'deployment.apps "broken-app" deleted\n' + gone)
+        self.pc.delete_fixture_app(vm)
+        self.assertIn("onemind-k3s-check", vm.cmds[0])                    # the gate's own check comes first
+        self.assertIn("delete deployment broken-app", vm.cmds[2])
+        html = "error: invalid character '<' looking for beginning of value\nGONE=0\n"
+        with self.assertRaises(RuntimeError):
+            self.pc.delete_fixture_app(Script("K3S=ok\nLAST=ok\n", "UID=1b2c\n", html))
+        with self.assertRaises(RuntimeError):
+            self.pc.delete_fixture_app(Script("K3S=ok\nLAST=ok\n", "UID=\n"))
+        self.pc.diagnose = lambda vm, why: None
+        with self.assertRaises(RuntimeError):
+            self.pc.delete_fixture_app(Script("K3S=timeout\nLAST=fail G1: no kubeconfig on this boot\n"))
+        src = open(os.path.join(ROOT, "test", "qemu", "powercut.py")).read()
+        f27 = src[src.index('vm.mark("F27 corrupt'):src.index('record("F27"')]
+        self.assertLess(f27.index("delete_fixture_app(vm)"), f27.index("empty_and_cut(vm)"))
+
     def test_section_25_and_the_harness_agree(self):
         text = open(os.path.join(ROOT, "test", "qemu", "CRITERIA-FIRSTBOOT.md")).read()
         sec = text[text.index("## 25. Amendment (2026-11-25, evening): F28h"):]

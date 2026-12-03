@@ -36,9 +36,9 @@ def plan(args: argparse.Namespace) -> list[str]:
     keys = selection.inventory(args.apps_dir)
     changed: list[str] = []
     base = head = ""
-    if args.event == "pull_request" and args.base_ref not in selection.LANDING_BASES:
+    if args.event in selection.DIFF_EVENTS:
         if not (args.base_sha and args.head_sha):
-            raise ValueError("a pull request plan needs --base-sha and --head-sha")
+            raise ValueError(f"a {args.event} plan needs --base-sha and --head-sha")
         # What the PR itself changes: from the merge base, so commits that landed on the base branch after
         # the PR branched off do not count as the PR's changes. --no-renames lists both sides of a move.
         base = git(args.repo, "merge-base", args.base_sha, args.head_sha).strip()

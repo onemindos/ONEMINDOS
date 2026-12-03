@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: Apache-2.0
+id: recorder
+name: Recorder
+icon: Microphone
+color: '#975358'
+route: /apps/recorder
+panels: [recorder]
+cli_group: recorder
+state: existing
+kinds: [recording]
+roles: [owner, adult, teen, child]
+mcp_tools: [get_recorder_status]
+nats_subjects: [onemind.event.recorder.saved]

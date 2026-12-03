@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: Apache-2.0
+id: studio
+name: Studio
+icon: CubeFocus
+color: '#85448F'
+route: /studio
+panels: [studio]
+cli_group: studio
+state: existing
+kinds: [application]
+roles: [owner, adult]
+description: Prepare a custom app from a checked template.
+mcp_tools: [list_studio_templates]
+nats_subjects: [onemind.event.studio.planned]

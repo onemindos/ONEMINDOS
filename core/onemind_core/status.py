@@ -66,6 +66,8 @@ def _plural(n: int, one: str, many: str) -> str:
 def read_alerts(gw, state) -> tuple[State, str, int | None]:
     sev = NotifyRepository(gw.db).open_alert_counts()
     crit, warn = sev.get("critical", 0), sev.get("warning", 0)
+    if emergency := sev.get("emergency", 0):
+        return "critical", f"{_plural(emergency, 'emergency alert', 'emergency alerts')}, {crit} critical, {warn} warning", emergency + crit + warn
     if crit:
         return "critical", f"{_plural(crit, 'critical alert', 'critical alerts')}, {warn} warning", crit + warn
     if warn:

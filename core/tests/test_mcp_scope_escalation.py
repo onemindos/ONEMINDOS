@@ -62,3 +62,11 @@ def test_narrowed_request_token_can_file_its_own_type(idc):
     result = out.json()["result"]
     assert not result.get("isError"), result
     assert result["structuredContent"]["state"] == "awaiting_approval", result
+
+
+def test_node_reader_reaches_mcp_without_request_scope(idc):
+    setup_owner(idc)
+    bearer = mint(idc, ["nodes:read"], "nodes-only")
+    got = tools(idc, bearer)
+    assert "list_nodes" in got
+    assert "list_apps" not in got and "request_action" not in got

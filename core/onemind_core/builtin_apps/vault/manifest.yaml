@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: Apache-2.0
+id: vault
+name: Vault
+icon: Vault
+color: '#655D83'
+route: /vault
+panels: [vault]
+cli_group: vault
+state: existing
+kinds: [secret]
+roles: [owner]
+description: Owner-approved, sealed credentials stored on this box.
+nats_subjects: [onemind.event.vault.created, onemind.event.vault.rotated]

@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+id: contacts
+name: Contacts
+icon: AddressBook
+color: '#2F8071'
+route: /apps/contacts
+panels: [contacts]
+cli_group: contacts
+state: records
+kinds: [contact]
+roles: [owner, adult, teen, child, guest]

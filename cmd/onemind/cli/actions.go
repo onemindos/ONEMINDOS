@@ -180,6 +180,12 @@ func (a *App) showAction(c *onemind.Client, x *onemind.Action) {
 	if x.DecidedBy != nil {
 		pairs = append(pairs, [2]string{"decided by", x.DecidedBy.Kind + ":" + x.DecidedBy.Id})
 	}
+	if x.Progress != nil {
+		step := sanitize(str((*x.Progress)["step"]))
+		if pct, ok := (*x.Progress)["pct"].(float64); ok {
+			pairs = append(pairs, [2]string{"progress", fmt.Sprintf("%.0f%% %s", pct, step)})
+		}
+	}
 	if x.Result != nil {
 		if m, ok := (*x.Result)["message"].(string); ok {
 			pairs = append(pairs, [2]string{"result", m})

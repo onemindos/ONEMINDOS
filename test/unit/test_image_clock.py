@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Static checks that the image keeps a clock (Step 2 PR 1): systemd-timesyncd, tzdata and LANG=C.UTF-8.
+"""Static checks that the image keeps a clock (Step 2 PR 1): a time provider, tzdata and LANG=C.UTF-8.
 
 apt runs with recommends off, so a package that only another package recommends is never installed; that is how the
 image shipped without an NTP client while deploy/verify/node-check.sh reads NTPSynchronized. The booted proof is F17
@@ -23,17 +23,52 @@ def pkgs(path):
 
 class Clock(unittest.TestCase):
     def test_packages_are_listed_by_name(self):
-        for leg in ("debian", "ubuntu"):
-            got = pkgs(f"os/rootfs/packages/{leg}-common.txt")
-            self.assertIn("systemd-timesyncd", got, leg)
-            self.assertIn("tzdata", got, leg)
+        debian = pkgs("os/rootfs/packages/debian-common.txt")
+        self.assertTrue({"chrony", "unbound", "dns-root-data", "msmtp", "tzdata"} <= debian)
+        self.assertNotIn("systemd-timesyncd", debian)
+        self.assertTrue({"systemd-timesyncd", "tzdata"} <= pkgs("os/rootfs/packages/ubuntu-common.txt"))
 
-    def test_timesyncd_is_enabled_in_the_image(self):
+    def test_the_leg_selects_its_clock_provider(self):
         cf = rd("os/rootfs/Containerfile")
-        # every `systemctl enable` after the board hook: the NetworkManager boards enable their own stack first
-        enables = re.findall(r"systemctl enable ([^;]*?);", cf[cf.index("post-install.sh"):], re.S)
-        self.assertTrue(enables)
-        self.assertTrue(any("systemd-timesyncd.service" in e for e in enables), enables)
+        self.assertRegex(cf, r'systemctl enable chrony.service unbound.service[^;]+;')
+        self.assertRegex(cf, r'else systemctl enable systemd-timesyncd.service[^;]+;')
+        for name in ("chrony", "unbound"):
+            self.assertIn(f"/data/state/var-lib-{name} /var/lib/{name} none bind", cf)
+            unit = rd(f"os/rootfs/layers/debian-services/usr/lib/systemd/system/{name}.service")
+            self.assertIn(f"RequiresMountsFor=/var/lib/{name}", unit)
+            self.assertIn("ProtectSystem=strict", unit)
+
+    def test_chronyd_can_start_under_its_sandbox(self):
+        # F17 failed on first boot (CI run 46914733594): chronyd started as root ("!" prefix) under a bounding set
+        # without CAP_DAC_OVERRIDE, so it could not write its pidfile into the _chrony-owned 0700 /run/chrony, and
+        # -F 1's seccomp(2) call is outside @system-service. It now runs as _chrony from the start (-U) with only
+        # the capabilities it keeps after dropping root, and the allow-list admits seccomp.
+        unit = rd("os/rootfs/layers/debian-services/usr/lib/systemd/system/chrony.service")
+        directives = dict(re.findall(r"^(\w+)=(.*)$", unit, re.M))
+        execstart = directives["ExecStart"]
+        self.assertFalse(execstart[:1] in "!+", "chronyd must not start as root under a reduced bounding set")
+        self.assertEqual(directives["User"], "_chrony")
+        self.assertIn(" -U", execstart)
+        # The LAN NTP server binds UDP 123 (conf.d "allow"), and chronyd steers the clock.
+        needed = {"CAP_SYS_TIME", "CAP_NET_BIND_SERVICE"}
+        self.assertEqual(set(directives["AmbientCapabilities"].split()), needed)
+        self.assertEqual(set(directives["CapabilityBoundingSet"].split()), needed)
+        self.assertIn("RuntimeDirectory", directives)
+        if re.search(r"(^|\s)-F\s*[1-9]", execstart):
+            allowed = directives["SystemCallFilter"].split()
+            self.assertFalse(allowed[0].startswith("~"))
+            self.assertTrue({"seccomp", "@sandbox"} & set(allowed), "chronyd -F loads seccomp rules itself")
+        self.assertIn("NoNewPrivileges=yes", unit)
+
+    def test_dns_and_ntp_are_bound_to_their_intended_clients(self):
+        layer = "os/rootfs/layers/debian-services/etc"
+        resolver = rd(layer, "unbound/unbound.conf.d/zz-onemind.conf")
+        self.assertEqual(re.findall(r"^\s+interface: (.+)$", resolver, re.M), ["127.0.0.1", "::1"])
+        self.assertIn("DNS=127.0.0.1", rd(layer, "systemd/resolved.conf.d/20-onemind-unbound.conf"))
+        self.assertIn("cmdport 0", rd(layer, "chrony/conf.d/20-onemind-lan.conf"))
+        firewall = rd("os/rootfs/layers/onemind/usr/lib/onemind/host.nft")
+        self.assertEqual(len(re.findall(r"udp dport \{[^}]*\b123\b", firewall)), 1)
+        self.assertRegex(firewall, r"(?s)chain lan \{[^}]*?tcp dport \{[^}]*\}.*?udp dport \{[^}]*\b123\b")
 
     def test_locale_is_c_utf8(self):
         lines = [l for l in rd("os/rootfs/layers/base/etc/locale.conf").splitlines() if l and not l.startswith("#")]

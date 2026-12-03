@@ -5,10 +5,11 @@ import { getPasskey } from '../lib/webauthn';
 import { askBoxCode } from '../lib/boxcode';
 import { askVerification } from '../lib/verification';
 import { withProtocol } from '../lib/protocol';
+import { withRateLimitRetry } from '../lib/rateLimit';
 import { uuidv4 } from '../lib/uuid';
 import type * as W from './wiring';
-import { completeStepUp, OneMind, OneMindError, STEP_UP_HEADER, stepUpOf, type components, type operations, type StepUpRequest } from '@onemind/sdk';
-import type { FabricSummary, JoinTicket, MeshView } from '@onemind/ui';
+import { completeStepUp, OneMind, OneMindError, parseJoinQR, STEP_UP_HEADER, stepUpOf, type components, type operations, type StepUpRequest } from '@onemind/sdk';
+import type { FabricSummary, JoinTicket, MeshView, PhonePairing } from '@onemind/ui';
 import type { AppSecrets, SealedInput, SecretsPublicKey } from '@onemind/ui';
 
 /** `POST /v1/browsers/{app_id}/session` (#692): the person's own browser host and profile. */
@@ -86,6 +87,7 @@ export interface OneMindApi extends WiringApi {
   fabricSummary?(): Promise<FabricSummary>;
   tlsInfo?(): Promise<TlsInfo>;
   createJoinTicket?(role: 'worker' | 'leaf'): Promise<JoinTicket>;
+  createPhoneJoinTicket?(): Promise<PhonePairing | undefined>;
   /** Where the open box CA certificate is served (GET /v1/tls/ca.crt); a plain link, no token needed. */
   caCertUrl?(format: 'der' | 'pem'): string;
   machineSnapshots?(name: string): Promise<MachineSnapshot[]>;
@@ -216,12 +218,27 @@ export class HttpApi implements OneMindApi {
   private readonly token: string;
   private readonly fetchFn: FetchLike;
   private offsetMs: number | undefined;
+  /** Identical reads asked together share one request; an answer is reused for a few seconds (this client holds one token). */
+  private readonly shared = new Map<string, { at: number; value: Promise<unknown> }>();
+  private sharedRead<T>(key: string, ttlMs: number, read: () => Promise<T>): Promise<T> {
+    const hit = this.shared.get(key);
+    if (hit && Date.now() - hit.at < ttlMs) return hit.value as Promise<T>;
+    const value = read();
+    const entry = { at: Date.now(), value };
+    this.shared.set(key, entry);
+    // A failed read is never reused: the next caller asks again.
+    value.catch(() => { if (this.shared.get(key) === entry) this.shared.delete(key); });
+    return value;
+  }
+  /** Any write may change what a shared read returns, so the next read goes to the hub. */
+  private dropShared() { this.shared.clear(); }
 
   constructor(opts: { token: string; baseUrl?: string; fetchFn?: FetchLike }) {
     this.base = (opts.baseUrl ?? '').replace(/\/$/, '');
     this.token = opts.token;
     // Declares this build's protocol generation and watches the hub's range (lib/protocol.ts).
-    this.fetchFn = withProtocol(opts.fetchFn ?? ((input, init) => fetch(input, init)));
+    // A read refused only for pace (429 with a short Retry-After) is sent again, at most twice (lib/rateLimit.ts).
+    this.fetchFn = withProtocol(withRateLimitRetry(opts.fetchFn ?? ((input, init) => fetch(input, init))));
     this.sdk = new OneMind({ baseUrl: new URL(this.base || '/', globalThis.location?.origin ?? 'http://localhost').href, token: opts.token, fetch: (input, init) => this.fetchFn(String(input), init), retries: 1, stepUp: getPasskey, stepUpVerification: askVerification, boxCode: askBoxCode });
   }
 
@@ -230,6 +247,7 @@ export class HttpApi implements OneMindApi {
    * or SPA fallback, an empty body, the wrong JSON type) is an error, not data.
    */
   private async req<T>(method: string, path: string, body?: unknown, shape: 'object' | 'array' | 'text' = 'object', stepUpGrant?: string): Promise<T> {
+    if (method !== 'GET') this.dropShared();
     let res: Response;
     try {
       // The SDK's JSON-only call cannot decode text/plain logs; reuse its authenticated
@@ -354,8 +372,10 @@ export class HttpApi implements OneMindApi {
     });
   }
   private async sdkCall<T>(method: 'GET' | 'POST' | 'PUT' | 'PATCH', path: string, body?: unknown, shape: boolean | 'empty' = false, headers?: Record<string, string>, retry?: boolean): Promise<T> {
+    if (method !== 'GET') this.dropShared();
     try {
       const value = await this.sdk.call<T>({ method, path, body, ...(headers ? { headers } : {}), ...(retry !== undefined ? { retry } : {}) });
+      if (method !== 'GET') this.dropShared();
       const valid = shape === 'empty' ? value === undefined : !!value && typeof value === 'object' && Array.isArray(value) === shape;
       if (!valid) throw new ApiError(200, 'unknown', 'Unexpected response from the hub');
       return value;
@@ -374,6 +394,22 @@ export class HttpApi implements OneMindApi {
     const t = await this.sdkCall<JoinTicket>('POST', '/v1/fabric/join-tickets', { role });
     if (typeof t.ticket_id !== 'string' || t.role !== role || typeof t.qr_payload !== 'string' || typeof t.hub_ca_sha256 !== 'string' || !Number.isFinite(Date.parse(t.expires_at)) || typeof t.one_time?.join_code !== 'string') throw new ApiError(201, 'unknown', 'Invalid gateway join ticket');
     return t;
+  }
+  /** The declared v2 phone payload is used as returned, after checking its kind and expiry. */
+  async createPhoneJoinTicket(): Promise<PhonePairing | undefined> {
+    let ticket: components['schemas']['JoinTicketIssued'];
+    try {
+      ticket = await this.sdkCall('POST', '/v1/fabric/join-tickets', { role: 'phone' } satisfies Pick<components['schemas']['TicketRequest'], 'role'>);
+    } catch (e) {
+      if (e instanceof ApiError && (e.status === 404 || e.status === 422)) return undefined;
+      throw e;
+    }
+    if (typeof ticket.qr_payload_v2 !== 'string' || ticket.role !== 'phone') return undefined;
+    const qr = parseJoinQR(ticket.qr_payload_v2);
+    if (qr.version !== 2 || qr.kind !== 'phone' || qr.code !== ticket.one_time?.join_code || !Number.isFinite(Date.parse(ticket.expires_at))) {
+      throw new ApiError(201, 'unknown', 'Invalid gateway phone pairing ticket');
+    }
+    return { payload: ticket.qr_payload_v2, code: qr.code, expiresAt: ticket.expires_at };
   }
   watchEvents(onEvent: (type: string) => void, signal: AbortSignal) {
     return this.sdk.events.subscribe({ signal }, (e) => onEvent(e.type)).catch((e: unknown) => {
@@ -527,7 +563,7 @@ export class HttpApi implements OneMindApi {
     return this.sdkCall<W.LoginResult>('POST', '/v1/auth/enrol', { ...b, client: 'app' } satisfies components['schemas']['EnrolBody']);
   }
   me() {
-    return this.sdkCall<W.Me>('GET', '/v1/me');
+    return this.sharedRead('me', 3000, () => this.sdkCall<W.Me>('GET', '/v1/me'));
   }
   updateIdentityEmail = async (email: string | null) => { await this.sdkCall<unknown>('PATCH', '/v1/me', { email } satisfies components['schemas']['MePatchBody']); };
   emailOptions = () => this.sdkCall<components['schemas']['BoxChallenge']>('POST', '/v1/auth/email/options', {});
@@ -593,7 +629,7 @@ export class HttpApi implements OneMindApi {
     const q = new URLSearchParams();
     if (o.unread) q.set('unread', 'true');
     q.set('limit', String(o.limit ?? 100));
-    return this.req<W.NotificationItem[]>('GET', `/v1/notifications?${q}`, undefined, 'array');
+    return this.sharedRead(`notifications?${q}`, 2000, () => this.req<W.NotificationItem[]>('GET', `/v1/notifications?${q}`, undefined, 'array'));
   }
   markRead(id: string) {
     return this.req<W.NotificationItem>('POST', `/v1/notifications/${encodeURIComponent(id)}/read`, {});

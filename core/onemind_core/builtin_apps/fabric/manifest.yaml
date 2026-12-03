@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+id: fabric
+name: Fabric
+icon: Graph
+color: '#256A85'
+route: /control-hub
+panels: [fabric]
+cli_group: fabric
+state: existing
+kinds: []
+roles: [owner, adult]

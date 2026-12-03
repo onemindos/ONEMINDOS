@@ -106,6 +106,7 @@ export const ACTION_WORDS: Record<string, string> = {
   'service.restart': 'Restart a hub service',
   'users.invite': 'Invite',
   'users.reinvite': 'Replace invite for',
+  'builtin_record.change': 'Change a record in',
 };
 
 /** Plain words for an action type; an unknown one reads as its dotted name spaced out ("Backup destination add"). */

@@ -72,8 +72,81 @@ func agentsCommands(a *App) []*cobra.Command {
 	root.AddCommand(status,
 		set("stop", "Stop every AI agent now (owner only; audited)", true),
 		set("resume", "Let AI agents work again (owner only; audited)", false),
+		agentsDiscovered(a),
+		agentsJoin(a),
 		agentInputsCommands(a))
 	return []*cobra.Command{root}
+}
+
+type discoveredAgentsView struct {
+	Connection string `json:"connection"`
+	Agents     []struct {
+		ID               string   `json:"id"`
+		FirstSeen        string   `json:"first_seen"`
+		LastSeen         string   `json:"last_seen"`
+		Signal           string   `json:"signal"`
+		State            string   `json:"state"`
+		Scopes           []string `json:"scopes"`
+		Registration     string   `json:"registration"`
+		CredentialIssued bool     `json:"credential_issued"`
+	} `json:"agents"`
+}
+
+func (a *App) readDiscoveredAgents() (discoveredAgentsView, error) {
+	var view discoveredAgentsView
+	c, _, err := a.client()
+	if err != nil {
+		return view, err
+	}
+	err = c.Do(bg(), http.MethodGet, "/v1/agents/discovered", nil, &view)
+	return view, err
+}
+
+func agentsDiscovered(a *App) *cobra.Command {
+	return &cobra.Command{Use: "discovered", Short: "List agent signals observed on the hub's message bus (owner)", Args: cobra.NoArgs,
+		RunE: func(*cobra.Command, []string) error {
+			view, err := a.readDiscoveredAgents()
+			if err != nil {
+				return err
+			}
+			if a.G.JSON {
+				return printJSON(a.Stdout, view)
+			}
+			if !a.G.Quiet && view.Connection != "live" {
+				fmt.Fprintf(a.Stdout, "Agent discovery bus is %s\n", sanitize(view.Connection))
+			}
+			rows := [][]string{}
+			for _, agent := range view.Agents {
+				rows = append(rows, []string{agent.ID, strings.ReplaceAll(agent.State, "_", " "), agent.Signal, agent.LastSeen, strings.Join(agent.Scopes, ", ")})
+			}
+			if len(rows) == 0 {
+				if !a.G.Quiet {
+					fmt.Fprintln(a.Stdout, "No registered agents have sent a recent signal.")
+				}
+				return nil
+			}
+			return table(a.Stdout, "AGENT\tSTATE\tSIGNAL\tLAST SEEN\tGRANTED SCOPES", rows)
+		}}
+}
+
+func agentsJoin(a *App) *cobra.Command {
+	var scopes []string
+	cmd := &cobra.Command{Use: "join AGENT_ID", Short: "Request scopes for a discovered agent; approve in the dashboard", Args: cobra.ExactArgs(1),
+		RunE: func(_ *cobra.Command, args []string) error {
+			view, err := a.readDiscoveredAgents()
+			if err != nil {
+				return err
+			}
+			for _, agent := range view.Agents {
+				if agent.ID == args[0] && agent.State == "asks_to_join" {
+					return a.fileAction("agent.join", map[string]any{"agent_id": agent.ID, "registration": agent.Registration, "scopes": scopes}, "", "Agent join")
+				}
+			}
+			return fmt.Errorf("choose an agent marked asks to join in onemind agents discovered")
+		}}
+	cmd.Flags().StringSliceVar(&scopes, "scope", nil, "Scopes to approve (repeatable or comma-separated)")
+	_ = cmd.MarkFlagRequired("scope")
+	return cmd
 }
 
 // agentInputsCommands is `onemind agents inputs` (gateway permissions PR 6): what an agent can read

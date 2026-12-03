@@ -4,16 +4,15 @@
 // and state filters; the plan (a metre grid, north up) or a list in the middle; the asset card on the right.
 // Every value label prints its age. Read only: the Map never moves anything (D-027); a change is a request that
 // waits in Approvals, made from the screen that owns the thing (Machines, Nodes).
-// Base layer: none in v0. The plan is drawn from the site record itself, so no map library is loaded; an
-// offline base map (MapLibre over the installed packs, #1020/#1066) is a follow-up.
-import { useMemo, useState, type CSSProperties } from 'react';
-import { Link } from 'react-router';
+import { lazy, Suspense, useMemo, useState, type CSSProperties } from 'react';
+import { Link, useSearchParams } from 'react-router';
 import { type components } from '@onemind/sdk';
 import { EmptyState, FRESHNESS_GLYPH, PageHeader, StatusGlyph, type Freshness } from '@onemind/ui';
+import { useFindDevices } from '../../apps/find/FindScreen';
 import type { MachineRecord } from '../../api/types';
 import { useHub } from '../../data/hub';
 import { useGateway, viaSdk } from '../../lib/gateway';
-import { usePoll } from '../../lib/hooks';
+import { usePoll, type Polled } from '../../lib/hooks';
 import { useSignedIn } from '../../session';
 import { counts, gridStep, labelOf, layerName, mapItems, planBounds, shortAge, type GeoSite, type MapItem } from './model';
 import { useAssetStream, type AssetsState, type FeedState } from './useAssetStream';
@@ -21,7 +20,9 @@ import { useShell } from '../../shell/Shell';
 import './map.css';
 
 type Packs = components['schemas']['Packs'];
-type View = 'plan' | 'list';
+type View = 'street' | 'plan' | 'list';
+const VIEW_LABEL: Record<View, string> = { street: 'Street map', plan: 'Plan', list: 'List' };
+const StreetMap = lazy(() => import('./StreetMap'));
 
 const STATE_WORD: Record<Freshness, string> = { live: 'Fresh', stale: 'Stale', offline: 'Offline', unknown: 'Unknown' };
 const FEED_WORD: Record<FeedState, string> = {
@@ -46,27 +47,48 @@ function feedWord(feed: FeedState, assets: AssetsState | undefined): string {
 }
 
 export function MapScreen() {
+  const { token, mock } = useSignedIn();
+  const sdk = useGateway(token);
+  const sites = usePoll(() => mock ? Promise.resolve([] as GeoSite[]) : viaSdk(sdk.maps.sites), 60_000);
+  const [params] = useSearchParams();
+  const initialSite = params.get('site') ?? undefined;
+  return <OneMap key={initialSite} sites={sites} initialSite={initialSite} />;
+}
+
+/** Shared interactive map for the full screen and the Overview card. */
+export function OneMap({ sites, initialSite, compact = false }: { sites: Polled<GeoSite[]>; initialSite?: string; compact?: boolean }) {
   const { token, api, mock } = useSignedIn();
   const hub = useHub();
   const sdk = useGateway(token);
-  const sites = usePoll(() => (mock ? Promise.resolve([] as GeoSite[]) : viaSdk(() => sdk.call<GeoSite[]>({ method: 'GET', path: '/v1/sites' }))), 60_000);
   const packs = usePoll(() => (mock ? Promise.resolve(undefined) : viaSdk(() => sdk.call<Packs>({ method: 'GET', path: '/v1/map/packs' }))), 300_000);
   const machines = usePoll(async () => (api.machines ? api.machines() : ([] as MachineRecord[])), 15_000);
   const { values, feed, assets } = useAssetStream(sdk, !mock);
+  const find = useFindDevices();
+  const devices = find.enabled && !find.view.error ? find.view.data?.devices : undefined;
   const pro = useShell().view === 'pro';
 
-  const [siteId, setSiteId] = useState<string>();
+  const [siteId, setSiteId] = useState(initialSite);
   const [floor, setFloor] = useState<string>();
   const [hidden, setHidden] = useState<ReadonlySet<string>>(new Set());
   const [states, setStates] = useState<ReadonlySet<Freshness>>(new Set());
-  const [view, setView] = useState<View>('plan');
+  const [preferredView, setView] = useState<View>();
+  const [packId, setPackId] = useState<string>();
+  const [showSites, setShowSites] = useState(true);
   const [selected, setSelected] = useState<string>();
 
-  const site = sites.data?.find((s) => s.id === siteId) ?? sites.data?.[0];
+  const archive = packs.data?.packs.find((p) => p.id === packId) ?? packs.data?.packs[0];
+  const view = archive ? (preferredView ?? 'street') : preferredView === 'list' ? 'list' : 'plan';
+  const site = siteId === undefined ? sites.data?.[0] : sites.data?.find(s => s.id === siteId);
+  const missingPlace = siteId !== undefined && !site;
+  function selectPlace(id: string) {
+    setSiteId(id);
+    setFloor(undefined);
+    setSelected(undefined);
+  }
   const all = useMemo(() => mapItems({
     now: hub.now, nodes: hub.nodes.data ?? [], nodeStatus: hub.nodeStatus, hubNodeId: hub.instance.data?.hub_node_id,
-    machines: machines.data ?? [], assets: values, site,
-  }), [hub.now, hub.nodes.data, hub.nodeStatus, hub.instance.data, machines.data, values, site]);
+    machines: machines.data ?? [], assets: values, site, devices,
+  }), [hub.now, hub.nodes.data, hub.nodeStatus, hub.instance.data, machines.data, values, site, devices]);
 
   const layers = useMemo(() => {
     const byLayer = new Map<string, number>();
@@ -75,7 +97,23 @@ export function MapScreen() {
   }, [all]);
   const shown = all.filter((it) => !hidden.has(it.layer) && (states.size === 0 || states.has(it.state)));
   const onPlan = shown.filter((it) => it.place && (!floor || it.place.frame === floor));
-  const shelf = shown.filter((it) => !it.place);
+  const shelf = shown.filter((it) => view === 'street' ? !it.coordinate : !it.place);
+  const anchor = site?.anchors[0];
+  const center: [number, number] | undefined = anchor && [anchor.lon, anchor.lat];
+  const points = view === 'street' ? [
+    ...(showSites ? (sites.data ?? []).flatMap((place) => {
+      const a = place.anchors[0];
+      return a && Math.abs(a.lat) <= 85.051129 ? [{
+        id: `site:${place.id}`, coordinate: [a.lon, a.lat] as [number, number],
+        label: <button type="button" className="dash-map-marker" aria-pressed={site?.id === place.id}
+          onClick={() => selectPlace(place.id)}>{place.name}</button>,
+      }] : [];
+    }) : []),
+    ...shown.flatMap((item) => item.coordinate && (!floor || item.place?.frame === floor) ? [{
+      id: item.key, coordinate: item.coordinate,
+      label: <Marker item={item} selected={selected === item.key} onSelect={setSelected} />,
+    }] : []),
+  ] : [];
   const filteredOut = all.length - shown.length;
   const otherFloors = floor ? shown.filter((it) => it.place && it.place.frame !== floor).length : 0;
   const tally = counts(all);
@@ -94,27 +132,45 @@ export function MapScreen() {
     return `${assets && assets !== 'ready' ? ASSETS_WORD[assets] : 'The hub did not say whether asset values are available'}.`;
   };
 
+  const plan = site ? <Plan site={site} items={onPlan} selected={selected} onSelect={setSelected} /> : sites.error ? null : sites.data === undefined ? (
+    <p role="status">Loading places…</p>
+  ) : (
+    <EmptyState icon="map" title="Draw your first place">
+      <p>A place is a plan in metres fixed to the earth by three surveyed points. Once one exists, everything that reports a position shows up on it. Until then, what this box knows is listed below.</p>
+    </EmptyState>
+  );
+
+  const placePicker = sites.data && (sites.data.length > 1 || (missingPlace && sites.data.length > 0)) && (
+    <label className="dash-map-site">Place
+      <select value={site?.id ?? siteId} onChange={e => selectPlace(e.target.value)}>
+        {missingPlace && <option value={siteId} disabled>Unavailable place</option>}
+        {sites.data.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}
+      </select>
+    </label>
+  );
+  const viewPicker = !missingPlace && (
+    <div className="dash-map-views" role="group" aria-label="View">
+      {(archive ? ['street', 'plan', 'list'] as const : ['plan', 'list'] as const).map(v => (
+        <button key={v} type="button" aria-pressed={view === v} onClick={() => setView(v)}>{VIEW_LABEL[v]}</button>
+      ))}
+    </div>
+  );
+  const feedStatus = <span className={`dash-map-feed dash-map-feed-${feed === 'live' && assets && assets !== 'ready' ? 'unavailable' : feed}`} role="status">{feedWord(feed, assets)}</span>;
+
   return (
-    <div className="dash-map">
-      <PageHeader title="Map" lede={<>
-        {site ? site.name : 'No place drawn yet'} · {all.length} {all.length === 1 ? 'item' : 'items'}
-        {' · '}<span className={`dash-map-feed dash-map-feed-${feed === 'live' && assets && assets !== 'ready' ? 'unavailable' : feed}`} role="status">{feedWord(feed, assets)}</span>
-      </>} actions={
-        <div className="dash-map-views" role="group" aria-label="View">
-          {(['plan', 'list'] as const).map((v) => (
-            <button key={v} type="button" aria-pressed={view === v} onClick={() => setView(v)}>{v === 'plan' ? 'Plan' : 'List'}</button>
-          ))}
-        </div>
-      } />
+    <div className={compact ? 'dash-map dash-map-compact' : 'dash-map'}>
+      {compact ? <div className="dash-map-compact-toolbar">
+        {placePicker}
+        {viewPicker}
+        {feedStatus}
+        <Link to={site ? `/map?site=${encodeURIComponent(site.id)}` : '/map'}>Open full map</Link>
+      </div> : <PageHeader title="Map" lede={<>
+        {site?.name ?? (missingPlace ? 'Selected place' : 'No place drawn yet')} · {all.length} {all.length === 1 ? 'item' : 'items'}
+        {' · '}{feedStatus}
+      </>} actions={viewPicker} />}
       <div className={`dash-map-body${current ? ' has-card' : ''}`}>
-        <aside className="dash-map-rail" aria-label="Places, layers and states">
-          {sites.data && sites.data.length > 1 && (
-            <label className="dash-map-site">Place
-              <select value={site?.id} onChange={(e) => { setSiteId(e.target.value); setFloor(undefined); }}>
-                {sites.data.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
-              </select>
-            </label>
-          )}
+        {!compact && <aside className="dash-map-rail" aria-label="Places, layers and states">
+          {placePicker}
           {site && (
             <section>
               <h2>Floors and areas</h2>
@@ -144,7 +200,21 @@ export function MapScreen() {
                 ))}
               </ul>
             )}
-            <p className="om-note dash-map-base">{baseMapNote(packs.data, packs.error?.status)}</p>
+            {view === 'street' && !!sites.data?.length && (
+              <label className="dash-map-site-layer">
+                <input type="checkbox" role="switch" checked={showSites} onChange={(e) => setShowSites(e.target.checked)} />
+                Sites
+              </label>
+            )}
+            {archive ? (
+              packs.data && packs.data.packs.length > 1 && (
+                <label className="dash-map-site">Offline region
+                  <select value={archive.id} onChange={(e) => setPackId(e.target.value)}>
+                    {packs.data.packs.map((p) => <option key={p.id} value={p.id}>{p.region}</option>)}
+                  </select>
+                </label>
+              )
+            ) : <p className="om-note dash-map-base">{baseMapNote(packs.data, packs.error?.status, mock)}</p>}
           </section>
           <section>
             <h2>State</h2>
@@ -157,19 +227,18 @@ export function MapScreen() {
             </div>
             <p className="om-note">Each item counts once. The shape tells the state, not only the colour.</p>
           </section>
-        </aside>
+        </aside>}
 
-        <section className="dash-map-main" aria-label={view === 'plan' ? 'Plan' : 'List'}>
-          {loading ? <p role="status">Loading the box and its nodes…</p> : view === 'plan' ? (
+        <section className="dash-map-main" aria-label={VIEW_LABEL[view]}>
+          {missingPlace ? <p role="status">{sites.loading ? 'Loading the selected place…' : 'This place is unavailable.'}</p>
+            : loading ? <p role="status">Loading the box and its nodes…</p> : view !== 'list' ? (
             <>
-              {site ? <Plan site={site} items={onPlan} selected={selected} onSelect={setSelected} /> : sites.error ? null : sites.data === undefined ? (
-                <p role="status">Loading places…</p>
-              ) : (
-                <EmptyState icon="map" title="Draw your first place">
-                  <p>A place is a plan in metres fixed to the earth by three surveyed points. Once one exists, everything that reports a position shows up on it. Until then, what this box knows is listed below.</p>
-                </EmptyState>
-              )}
-              {sites.error && <p className="om-note" role="alert">Could not read places: {sites.error.message}{sites.data ? ' Showing the places last read.' : ''}</p>}
+              {view === 'street' && archive ? (
+                <Suspense fallback={plan}>
+                  <StreetMap key={`${archive.id}:${archive.sha256}:${center?.join(',') ?? ''}`}
+                    sdk={sdk} packId={archive.id} sha256={archive.sha256} center={center} points={points} fallback={plan} scrollZoom={!compact} />
+                </Suspense>
+              ) : plan}
               {(filteredOut > 0 || otherFloors > 0) && (
                 <p className="om-note" role="status">
                   {filteredOut > 0 && `${filteredOut} hidden by the layer and state filters. `}
@@ -186,6 +255,7 @@ export function MapScreen() {
           ) : (
             <ItemList items={shown} empty={all.length === 0 ? nothingYet() : 'Nothing passes the layer and state filters.'} selected={selected} onSelect={setSelected} />
           )}
+          {sites.error && <p className="om-note" role="alert">Could not read places: {sites.error.message}{sites.data ? ' Showing the places last read.' : ''}</p>}
         </section>
 
         {current && <AssetCard item={current} pro={pro} onClose={() => setSelected(undefined)} />}
@@ -194,11 +264,11 @@ export function MapScreen() {
   );
 }
 
-function baseMapNote(packs: Packs | undefined, status: number | undefined): string {
-  if (status === 503) return 'Base map: off. Offline maps are not set up on this box.';
-  if (!packs) return 'Base map: off. The plan is drawn from your own place.';
-  const n = packs.packs.length;
-  return n === 0 ? 'Base map: off. No offline map packs are installed.' : `Base map: off. ${n} offline map ${n === 1 ? 'pack' : 'packs'} installed (${packs.packs.map((p) => p.region).join(', ')}); drawing them on the plan comes next.`;
+function baseMapNote(packs: Packs | undefined, status: number | undefined, mock: boolean): string {
+  if (status === 503) return 'Offline maps are not set up or cannot be read on this box.';
+  if (status !== undefined) return 'Could not read offline map packs.';
+  if (packs) return 'No offline map packs are installed.';
+  return mock ? 'No offline map in demo mode.' : 'Checking for offline map packs…';
 }
 
 function Marker({ item, selected, onSelect, style }: { item: MapItem; selected: boolean; onSelect: (k: string) => void; style?: CSSProperties }) {

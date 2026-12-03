@@ -114,7 +114,7 @@ func (c *Collector) Collect(ctx context.Context) heartbeat.Status {
 	st.CPULevel = c.CPULevel(arch)
 	st.MemTotalMB, st.MemAvailableMB = c.Memory()
 	st.DiskTotalGB, st.DiskFreeGB = c.Disk()
-	st.Metrics = c.Metrics()
+	st.Metrics = c.Metrics(ctx)
 	st.Capabilities = c.capabilities(ctx, board, st.MemTotalMB, st.GPU)
 	return st
 }

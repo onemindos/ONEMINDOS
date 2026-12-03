@@ -5,7 +5,7 @@
 // its own error mapping (ApiError), session renewal and response-shape checks on top. Binary transfers
 // (tus uploads, downloads) stay on fetch: the JSON client cannot carry them.
 // contract.ts checks the hand-written types in types.ts against the generated schema at compile time.
-import { completeStepUp, OneMind, OneMindError, NetworkError, STEP_UP_HEADER, stepUpOf, type StepUpRequest } from '@onemind/sdk';
+import { completeStepUp, nextCursor, OneMind, OneMindError, NetworkError, STEP_UP_HEADER, stepUpOf, type StepUpRequest, type SpacesDocument, type operations } from '@onemind/sdk';
 import { PasskeyError, type Passkeys } from '../lib/webauthn';
 import { noteProtocol, PROTOCOL_HEADER, PROTOCOL_VERSION } from '../lib/protocol';
 import {
@@ -27,6 +27,7 @@ import {
   type DeviceRequest,
   type DeviceRequestBody,
   type FileEntry,
+  type FileVersions,
   type FileRoot,
   type FirstRunSettings,
   type FirstRunSettingsBody,
@@ -74,6 +75,7 @@ import {
  */
 export const OP = {
   me: 'GET /v1/me',
+  builtinApps: 'GET /v1/builtin-apps',
   events: 'GET /v1/events',
   approveOptions: 'POST /v1/actions/{}/approve-options',
   preview: 'GET /v1/actions/{}/preview',
@@ -96,6 +98,7 @@ export const OP = {
   tips: 'GET /v1/tips',
   /** UMB-P07: the person's own Home (appearance, layout, dock) kept on the hub. */
   homeGet: 'GET /v1/me/home',
+  spaces: 'GET /v1/me/spaces',
   /** §12.40. */
   appPlan: 'GET /v1/apps/{}/plan',
   backupStatus: 'GET /v1/backups/status',
@@ -108,6 +111,7 @@ export const OP = {
   filesRoots: 'GET /v1/files/roots',
   filesList: 'GET /v1/files/list',
   filesDownload: 'GET /v1/files/download',
+  filesVersions: 'GET /v1/files/versions',
   filesUploads: 'POST /v1/files/uploads',
   migratePlans: 'GET /v1/migrate/plans',
   /** §12.6 users (owner), FAM-01 family limits, CORE-SEC-6 agent kill switch. */
@@ -205,12 +209,38 @@ function readUploadOffset(res: Response): number {
 /** A file-backed PATCH handed to the OS, with the same origin check and token renewal as fetch. */
 export type TusTransport = (url: string, headers: Record<string, string>, bytes: Uint8Array) => Promise<Response>;
 
+export type RecorderStatus = operations['recorder.status']['responses'][200]['content']['application/json'];
+export type SaveRecording = operations['recorder.save']['requestBody']['content']['application/json'];
+export type SavedRecording = operations['recorder.save']['responses'][200]['content']['application/json'];
+export type MessagesChat = operations['messages.chat.get']['responses'][200]['content']['application/json'];
+export type MessagesCommand = operations['messages.chat.submit']['requestBody']['content']['application/json'];
+export type MessagesReceipt = operations['messages.chat.submit']['responses'][200]['content']['application/json'];
+
+export type BuiltinApp = operations['builtinapps.list']['responses'][200]['content']['application/json'][number];
+export type BuiltinRecord = operations['builtinapps.get_record']['responses'][200]['content']['application/json'];
+type BuiltinRecordInput = operations['builtinapps.create_record']['requestBody']['content']['application/json'];
+type Calculation = operations['calculator.calculate']['responses'][200]['content']['application/json'];
+export type BuiltinRecordPage = {
+  records: operations['builtinapps.list_records']['responses'][200]['content']['application/json'];
+  next?: string;
+};
+
 export interface OneMindApi {
   healthz(): Promise<{ ok: boolean }>;
   instance(): Promise<Instance>;
   nodes(): Promise<NodeRecord[]>;
   node(nodeId: string): Promise<NodeRecord>;
   apps(): Promise<CatalogApp[]>;
+  builtinApps?(): Promise<BuiltinApp[]>;
+  builtinRecords?(appId: string, cursor?: string): Promise<BuiltinRecordPage>;
+  builtinRecord?(appId: string, recordId: string): Promise<BuiltinRecord>;
+  messagesChat?(room?: string, before?: string): Promise<MessagesChat>;
+  submitMessagesChat?(body: MessagesCommand, key: string): Promise<MessagesReceipt>;
+  recorderStatus?(): Promise<RecorderStatus>;
+  saveRecording?(body: SaveRecording, key: string): Promise<SavedRecording>;
+  createBuiltinRecord?(appId: string, body: BuiltinRecordInput, key: string): Promise<BuiltinRecord>;
+  deleteBuiltinRecord?(appId: string, id: string, version: number): Promise<void>;
+  calculate?(expression: string): Promise<Calculation>;
   createAction(req: ActionRequest): Promise<Action>;
   actions(): Promise<Action[]>;
   action(id: string): Promise<Action>;
@@ -259,6 +289,7 @@ export interface OneMindApi {
 
   // §12.41 first-run settings, owner only (403 for everyone else).
   /** UMB-P07: the person's Home and the ETag to send back with the next save. */
+  spaces?(): Promise<SpacesDocument>;
   home(): Promise<{ home: HomeView; etag: string }>;
   saveHome(doc: HomeBody, etag: string): Promise<{ home: HomeView; etag: string }>;
   onboardingSettings(): Promise<FirstRunSettings>;
@@ -281,6 +312,8 @@ export interface OneMindApi {
   // Files and migration, read only on the phone.
   filesRoots(): Promise<FileRoot[]>;
   filesList(root: string, path: string): Promise<FileEntry[]>;
+  /** Earlier copies of one file from the box's snapshots (read only here: restoring is on the dashboard). */
+  filesVersions(root: string, path: string): Promise<FileVersions>;
   /** Where and how to fetch one file's bytes (the native layer streams it to disk; the token never goes to another origin). */
   filesDownloadRequest(root: string, path: string): { url: string; headers: Record<string, string> };
   /** tus 1.0.0 (docs/leap/core/FILES.md section 3): create the upload; returns its absolute URL. 403 no write access, 409 name taken, 413 quota. */
@@ -522,7 +555,7 @@ export class HttpApi implements OneMindApi {
     path: string,
     body?: unknown,
     shape: Shape = 'object',
-    opts: { auth?: boolean; headers?: Record<string, string>; retried?: boolean; steppedUp?: boolean; onHeaders?: (h: Headers) => void } = {},
+    opts: { auth?: boolean; timeoutMs?: number; headers?: Record<string, string>; retried?: boolean; steppedUp?: boolean; onHeaders?: (h: Headers) => void } = {},
   ): Promise<T> {
     const bearer = opts.auth === false ? undefined : this.tokens.current();
     const id = String(++this.seq);
@@ -530,7 +563,7 @@ export class HttpApi implements OneMindApi {
     this.exchanges.set(id, ex);
     let failure: unknown;
     try {
-      const sdkReq = { method, path, body, retry: false, headers: { ...opts.headers, [CALL_HEADER]: id } } as SdkRequest;
+      const sdkReq = { method, path, body, retry: false, timeoutMs: opts.timeoutMs, headers: { ...opts.headers, [CALL_HEADER]: id } } as SdkRequest;
       await this.sdk.call<unknown>(sdkReq);
     } catch (e) {
       // The SDK throws for every non-2xx answer and for a 2xx without JSON; the phone decides from the answer itself.
@@ -540,7 +573,7 @@ export class HttpApi implements OneMindApi {
     }
     const res = ex.res;
     if (!res) {
-      if (failure instanceof NetworkError && failure.timedOut) throw new ApiError(0, 'network', `The hub did not answer within ${this.timeoutMs / 1000} s`);
+      if (failure instanceof NetworkError && failure.timedOut) throw new ApiError(0, 'network', `The hub did not answer within ${(opts.timeoutMs ?? this.timeoutMs) / 1000} s`);
       const cause = ex.thrown ?? failure;
       throw new ApiError(0, 'network', cause instanceof Error ? cause.message : 'Network error');
     }
@@ -602,6 +635,44 @@ export class HttpApi implements OneMindApi {
   }
   apps() {
     return this.req<CatalogApp[]>('GET', '/v1/apps', undefined, 'array');
+  }
+  builtinApps() {
+    return this.req<BuiltinApp[]>('GET', '/v1/builtin-apps', undefined, 'array');
+  }
+  async builtinRecords(appId: string, cursor?: string): Promise<BuiltinRecordPage> {
+    const query = cursor ? `?cursor=${enc(cursor)}` : '';
+    let next: string | undefined;
+    const records = await this.req<BuiltinRecordPage['records']>(
+      'GET', `/v1/builtin-apps/${enc(appId)}/records${query}`, undefined, 'array',
+      { onHeaders: (headers) => { next = nextCursor(headers); } },
+    );
+    return { records, next };
+  }
+  createBuiltinRecord(appId: string, body: BuiltinRecordInput, key: string) {
+    return this.req<BuiltinRecord>('POST', `/v1/builtin-apps/${enc(appId)}/records`, body, 'object',
+      { headers: { 'Idempotency-Key': key } });
+  }
+  deleteBuiltinRecord(appId: string, id: string, version: number) {
+    return this.req<void>('DELETE', `/v1/builtin-apps/${enc(appId)}/records/${enc(id)}?version=${version}`);
+  }
+  calculate(expression: string) {
+    return this.req<Calculation>('GET', '/v1/calculator?expression=' + enc(expression));
+  }
+  builtinRecord(appId: string, recordId: string) {
+    return this.req<BuiltinRecord>('GET', `/v1/builtin-apps/${enc(appId)}/records/${enc(recordId)}`);
+  }
+  messagesChat(room?: string, before?: string) {
+    const query = room ? '?room=' + enc(room) + (before ? '&before=' + enc(before) : '') : '';
+    return this.req<MessagesChat>('GET', '/v1/messages/chat' + query);
+  }
+  submitMessagesChat(body: MessagesCommand, key: string) {
+    return this.req<MessagesReceipt>('POST', '/v1/messages/chat', body, 'object', { headers: { 'Idempotency-Key': key } });
+  }
+  recorderStatus() {
+    return this.req<RecorderStatus>('GET', '/v1/recorder');
+  }
+  saveRecording(body: SaveRecording, key: string) {
+    return this.req<SavedRecording>('POST', '/v1/recorder', body, 'object', { timeoutMs: 110000, headers: { 'Idempotency-Key': key } });
   }
   createAction(req: ActionRequest) {
     return this.req<Action>('POST', '/v1/actions', req);
@@ -719,6 +790,9 @@ export class HttpApi implements OneMindApi {
       headers: { DPoP: dpopProof },
     });
   }
+  spaces() {
+    return this.req<SpacesDocument>('GET', '/v1/me/spaces', undefined, 'object');
+  }
   async home() {
     let etag = '';
     const home = await this.req<HomeView>('GET', '/v1/me/home', undefined, 'object', { onHeaders: (h) => void (etag = h.get('ETag') ?? '') });
@@ -783,6 +857,9 @@ export class HttpApi implements OneMindApi {
   }
   filesList(root: string, path: string) {
     return this.req<FileEntry[]>('GET', `/v1/files/list?root=${enc(root)}&path=${enc(path)}&limit=200`, undefined, 'array');
+  }
+  filesVersions(root: string, path: string) {
+    return this.req<FileVersions>('GET', `/v1/files/versions?root=${enc(root)}&path=${enc(path)}`);
   }
   filesDownloadRequest(root: string, path: string) {
     const bearer = this.tokens.current();

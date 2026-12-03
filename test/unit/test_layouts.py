@@ -27,6 +27,13 @@ class Layouts(unittest.TestCase):
     def test_x86_64_efi_is_01_layout(self):
         self.assertEqual(self.rows("x86_64-efi"), X86_BLANK_DATA)
 
+    def test_x86_realtime_reuses_efi_layout_with_its_own_rauc_compatibility(self):
+        realtime = board("x86_64-efi-rt")
+        stock = board("x86_64-efi")
+        self.assertEqual(realtime["layout_data"], stock["layout_data"])
+        self.assertEqual(realtime["kernel"], "realtime")
+        self.assertNotEqual(realtime["compatible"], stock["compatible"])
+
     def test_arm64_efi_same_as_x86(self):
         self.assertEqual(self.rows("arm64-efi"), X86)
 
@@ -42,7 +49,7 @@ class Layouts(unittest.TestCase):
         self.assertLessEqual(size_gib * 1.073741824, 25.0)   # GiB -> GB; DO's smallest droplet disk is 25 GB
 
     def test_system_slots_hold_a_rootfs_with_headroom(self):
-        for name in ("x86_64-efi", "arm64-efi", "vm", "vm-do"):
+        for name in ("x86_64-efi", "x86_64-efi-rt", "arm64-efi", "vm", "vm-do"):
             lay = board(name)["layout_data"]
             for s in ("onemind-system-a", "onemind-system-b"):
                 self.assertGreaterEqual(assemble.mib(assemble.part(lay, s)["size"]), 4096, name)
@@ -58,7 +65,7 @@ class Layouts(unittest.TestCase):
         self.assertEqual(assemble.esp_fsuuid(board("x86_64-efi")["layout_data"]), "4F4E-454D")
 
     def test_grub_cfg_renders_every_placeholder(self):
-        for name in ("x86_64-efi", "arm64-efi", "vm", "vm-do"):
+        for name in ("x86_64-efi", "x86_64-efi-rt", "arm64-efi", "vm", "vm-do"):
             cfg = assemble.render_grub_cfg(board(name))
             self.assertIsNone(re.search(r"@[A-Z_]+@", cfg), name)
             self.assertIn("rauc.slot=A", cfg)

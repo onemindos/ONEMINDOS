@@ -1,0 +1,27 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+.om-legacy-chat, .om-legacy-turns, .om-legacy-turns > li, .om-legacy-composer {
+  display: grid;
+  gap: var(--om-space-3);
+}
+.om-legacy-turns { padding: 0; margin: 0; list-style: none; }
+.om-legacy-bubble {
+  display: grid;
+  gap: var(--om-space-1);
+  justify-self: start;
+  width: fit-content;
+  max-width: min(92%, 72ch);
+  min-width: 0;
+  margin: 0;
+  padding: var(--om-space-2) var(--om-space-3);
+  border-radius: var(--om-radius-md);
+  background: var(--om-color-surface-sunken);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.om-legacy-bubble-user { justify-self: end; background: var(--om-color-info-bg); }
+.om-legacy-sources { color: var(--om-color-text-muted); }
+.om-legacy-sources summary { cursor: pointer; }
+.om-legacy-error { margin: 0; color: var(--om-color-danger-fg); }
+.om-legacy-composer textarea { display: block; width: 100%; resize: vertical; }
+.om-legacy-controls { display: flex; flex-wrap: wrap; align-items: center; gap: var(--om-space-3); }
+.om-legacy-controls select { margin-inline-start: var(--om-space-2); max-width: min(14rem, 60vw); }

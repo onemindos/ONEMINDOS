@@ -1,0 +1,71 @@
+// SPDX-License-Identifier: Apache-2.0
+import { screen, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { afterEach, expect, it, vi } from 'vitest';
+import { makeActions } from '../api/fixtures';
+import { MockApi } from '../api/mock';
+import { renderApp } from '../test/helpers';
+
+const labels = ['OneMind', 'Legacy', 'Home', 'OneMap', 'Approvals', 'Files', 'Market', 'Backups', 'Machines', 'Fabric', 'Trash'];
+
+async function dock() {
+  return screen.findByRole('navigation', { name: 'Main' });
+}
+
+async function enablePreview(user: ReturnType<typeof userEvent.setup>) {
+  const toggle = await screen.findByRole('checkbox', { name: 'Spaces (preview)' });
+  expect(toggle).not.toBeChecked();
+  await user.click(toggle);
+  expect(toggle).toBeChecked();
+}
+
+afterEach(() => vi.restoreAllMocks());
+
+it('leaves the regular desktop dock in place while the preview is off', async () => {
+  renderApp({ token: 'owner-demo' });
+  const main = within(await dock());
+  expect(main.getByRole('button', { name: /screens and apps/ })).toBeInTheDocument();
+  expect(main.getByRole('link', { name: 'Map' })).toBeInTheDocument();
+  expect(main.queryByText('Legacy')).not.toBeInTheDocument();
+  expect(main.queryByText('Fabric')).not.toBeInTheDocument();
+  expect(main.queryByText('Trash')).not.toBeInTheDocument();
+});
+
+it('uses the demo dock order and labels when Spaces is enabled in Desktop settings', async () => {
+  const user = userEvent.setup();
+  renderApp({ token: 'owner-demo', route: '/settings/desktop' });
+  await enablePreview(user);
+  const main = await dock();
+  expect(Array.from(main.querySelectorAll('.dsk-dock-label'), (label) => label.textContent))
+    .toEqual([...labels.slice(0, -1), 'Settings', 'Trash']);
+  await user.click(await screen.findByRole('button', { name: 'Close Settings' }));
+  const shown = Array.from(main.querySelectorAll('.dsk-dock-label'));
+  expect(shown.map((label) => label.textContent)).toEqual(labels);
+  for (const label of shown) expect(label).toBeVisible();
+  expect(within(main).getByRole('link', { name: 'OneMap' })).toHaveAttribute('href', '/map');
+  expect(within(main).getByRole('link', { name: 'Trash' })).toHaveAttribute('href', '/files/trash');
+});
+
+it('counts only awaiting approvals returned by the gateway client', async () => {
+  const [waiting, ...decided] = makeActions(Date.now());
+  vi.spyOn(MockApi.prototype, 'actions').mockResolvedValue([
+    waiting!,
+    { ...waiting!, id: 'another-pending-action' },
+    ...decided,
+  ]);
+  const user = userEvent.setup();
+  renderApp({ token: 'owner-demo', route: '/settings/desktop' });
+  await enablePreview(user);
+  const approvals = await within(await dock()).findByRole('link', { name: /^Approvals.*2 waiting$/ });
+  expect(within(approvals).getByText('2')).toBeVisible();
+});
+
+it('opens Trash for an owner whose role was resolved by the gateway', async () => {
+  const user = userEvent.setup();
+  renderApp({ token: 'owner-demo', route: '/settings/desktop', knownRole: false });
+  await enablePreview(user);
+  const trash = await within(await dock()).findByRole('link', { name: 'Trash' });
+  expect(trash).toHaveAttribute('href', '/files/trash');
+  await user.click(trash);
+  expect(await screen.findByRole('heading', { name: 'Trash' })).toBeVisible();
+});

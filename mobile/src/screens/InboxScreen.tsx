@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // One inbox (contract §12.14, docs/design/IA.md §2.9): open alerts, then this person's notifications.
 // The text comes from the hub over HTTPS. A notification never approves anything: one tied to a
-// request opens the Approvals tab, where approving needs the owner (and a passkey when required).
+// request opens the Needs you tab, where approving needs the owner and a signing credential.
 import { useNavigation } from '@react-navigation/native';
 import { useState } from 'react';
 import { Linking, Pressable, Text, View } from 'react-native';
@@ -107,7 +107,7 @@ export function InboxScreen() {
 
   async function open(n: InboxItem) {
     if (!n.read_at) await api.markRead(n.id).catch(() => undefined);
-    if (n.action_id) nav.navigate('Tabs', { screen: 'Approvals' });
+    if (n.action_id) nav.navigate('Tabs', { screen: 'Approvals', params: { id: n.action_id, reviewKey: Date.now() } });
     else {
       const url = safeHttpUrl(n.link);
       if (url?.startsWith('https://')) await Linking.openURL(url);
@@ -121,7 +121,7 @@ export function InboxScreen() {
   return (
     <Screen testID="inbox">
       <H1>Inbox</H1>
-      <P muted small>What needs your attention, read from your own box. Tapping a request opens it in Approvals; nothing is approved from here.</P>
+      <P muted small>Tap a request to review it in Needs you.</P>
       {!hasInbox && (
         <Notice text="This hub has no inbox yet; it comes with the notifications module. Until then the phone alerts you itself while the app is open." />
       )}
@@ -136,7 +136,7 @@ export function InboxScreen() {
           canAck={canAck}
           canFix={canFix}
           onAck={() => void run(async () => (await api.ackAlert(a.id), `Acknowledged: ${a.title}.`))}
-          onFix={() => void run(async () => `Asked to fix: ${actionTitle(await api.fixAlert(a.id))}. It waits in Approvals.`)}
+          onFix={() => void run(async () => `Asked to fix: ${actionTitle(await api.fixAlert(a.id))}. Review it in Needs you.`)}
         />
       ))}
       {hasInbox && (

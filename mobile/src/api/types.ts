@@ -678,6 +678,21 @@ export interface FileRoot {
   quota_bytes?: number | null;
   free_bytes?: number | null;
 }
+/** `GET /v1/files/versions`: earlier copies of one file, newest first. `enabled` false means the box keeps no snapshot history. */
+export interface FileVersion {
+  version: string;
+  cadence: string;
+  taken_at: string;
+  size: number;
+  mtime: string;
+}
+export interface FileVersions {
+  root: string;
+  path: string;
+  enabled: boolean;
+  exists: boolean;
+  versions: FileVersion[];
+}
 export interface FileEntry {
   name: string;
   type: 'file' | 'dir' | (string & {});

@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+id: machines
+name: Machines
+icon: DesktopTower
+color: '#47536B'
+route: /machines
+panels: [machines]
+cli_group: machines
+state: existing
+kinds: []
+roles: [owner, adult]

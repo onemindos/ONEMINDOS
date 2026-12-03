@@ -1,0 +1,3 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+.notes-markdown { overflow-wrap: anywhere; }
+.notes-markdown pre { overflow: auto; }

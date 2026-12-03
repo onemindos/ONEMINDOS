@@ -45,6 +45,35 @@ ADULT = {"Authorization": "Bearer dev-adult-token-change-me"}
 GUEST = {"Authorization": "Bearer dev-guest-token-change-me"}
 AGENT = {"Authorization": "Bearer dev-agent-token-change-me"}
 
+# The header dicts above are shared by every test in a worker process, so a test that changes one
+# changes it for every later test. Starlette's TestClient.websocket_connect does exactly that: it
+# setdefault()s connection, sec-websocket-key and sec-websocket-version into the dict it is given.
+# A leaked OWNER then sent a second Sec-WebSocket-Key on a real WebSocket handshake, and uvicorn
+# refused it with 400 (test_domain_ingress, core train #1627). Pass a copy: headers={**OWNER}.
+# (train/core also has LEGACY_CLIENT and OWNER_BOUND: list them here too when it merges in.)
+SHARED_HEADERS = {"OWNER": OWNER, "ADULT": ADULT, "GUEST": GUEST, "AGENT": AGENT}
+_SHARED_HEADERS_AT_IMPORT = {name: dict(value) for name, value in SHARED_HEADERS.items()}
+
+
+def restore_shared_headers() -> list[str]:
+    """Put every shared header dict back as conftest defined it; return the names a test had changed."""
+    changed = []
+    for name, value in SHARED_HEADERS.items():
+        if value != _SHARED_HEADERS_AT_IMPORT[name]:
+            changed.append(name)
+            value.clear()
+            value.update(_SHARED_HEADERS_AT_IMPORT[name])
+    return changed
+
+
+@pytest.fixture(autouse=True)
+def _shared_headers_stay_unchanged():
+    """Fail the test that changes a shared header dict (and undo it), instead of a later test elsewhere."""
+    yield
+    if changed := restore_shared_headers():
+        pytest.fail(f"this test changed the shared header dict(s) {', '.join(changed)} from conftest; "
+                    "pass a copy (headers={**OWNER}), e.g. to TestClient.websocket_connect", pytrace=False)
+
 
 class Clock:
     """Controllable clock so expiry and node staleness are tested without sleeping."""
@@ -138,6 +167,27 @@ def pytest_collection_modifyitems(config, items):
     if drop:
         config.hook.pytest_deselected(items=drop)
     items[:] = keep
+
+
+def write_property_shard_summary(root: Path, items, shard: str) -> Path:
+    """Write <root>/shard.json: how many of this run's tests use property_resources.
+
+    ci-core uploads the allocation manifests as evidence that the property tests ran on the
+    retained backend, and fails when they are missing. With 20 PostgreSQL shards some shards hold
+    no property test, so they rightly write no manifest; the summary lets the workflow tell
+    "none expected" from "missing" (a shard with property tests and no manifest still fails)."""
+    root.mkdir(parents=True, exist_ok=True)
+    count = sum(1 for item in items if "property_resources" in getattr(item, "fixturenames", ()))
+    target = root / "shard.json"
+    tmp = root / f".shard.json.{os.getpid()}"  # every xdist worker writes the same summary
+    tmp.write_text(json.dumps({"shard": shard, "property_tests": count}) + "\n", encoding="utf-8")
+    tmp.replace(target)
+    return target
+
+
+def pytest_collection_finish(session):
+    if root := os.environ.get("ONEMIND_PROPERTY_ARTIFACTS"):
+        write_property_shard_summary(Path(root), session.items, os.environ.get("ONEMIND_TEST_SHARD", "").strip())
 
 
 @pytest.fixture(autouse=True)

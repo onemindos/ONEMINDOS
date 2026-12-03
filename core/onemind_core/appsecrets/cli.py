@@ -24,7 +24,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import TextIO
 
-from .crypto import seal_values
+from .crypto import VAULT_NAMESPACE, seal_values
 
 Http = Callable[[str, str, str, dict | None], tuple[int, dict]]
 
@@ -81,6 +81,8 @@ def main(argv: list[str] | None = None, *, http: Http = urllib_http, stdin: Text
     c.add_argument("--generate", action="append", default=[], metavar="SECRET/KEY")
     c.add_argument("--clear", action="append", default=[], metavar="SECRET/KEY")
     c.add_argument("--reason")
+    vault = sub.add_parser("vault-seal", help="seal a Vault credential for onemind vault add or rotate")
+    vault.add_argument("name")
     args = p.parse_args(argv)
     try:
         token = (args.token_file.read_text().strip() if args.token_file else env.get("ONEMIND_TOKEN", "")).strip()
@@ -101,6 +103,8 @@ def main(argv: list[str] | None = None, *, http: Http = urllib_http, stdin: Text
 
         if args.cmd == "show":
             out = call("GET", f"/v1/apps/{args.app}/secrets")
+        elif args.cmd == "vault-seal":
+            out = sealed_body(f"{VAULT_NAMESPACE}/{args.name}", ["credential/value"])
         elif args.cmd == "approve":
             action = call("GET", f"/v1/actions/{args.action_id}")
             sealed = sealed_body(action["params"]["app_id"], args.refs)

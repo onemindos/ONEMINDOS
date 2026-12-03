@@ -176,7 +176,10 @@ def main():
     os.makedirs(logs, exist_ok=True)
     transcript, abort, boot_s, vms = [], None, None, []
     try:
-        tgz, _src = net.build_tree(work, os.environ.get("ONEMIND_DRILL_SRC_REF"))
+        tgz, _src = net.build_tree(
+            work, os.environ.get("ONEMIND_DRILL_SRC_REF"),
+            extra_binaries=(("onemind-box-recovery-linux-amd64", "./cmd/onemind-box-recovery"),),
+        )
         img, pin = net.fetch_image(a.cache)
         key = os.path.join(work, "ssh_key")
         subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", key], check=True)

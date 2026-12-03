@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: Apache-2.0
+id: weather
+name: Weather
+icon: CloudSun
+color: '#466F9B'
+route: /apps/weather
+panels: [weather]
+cli_group: weather
+state: existing
+kinds: [observation, forecast]
+roles: [owner, adult]
+mcp_tools: [get_weather]
+nats_subjects: [onemind.event.weather.forecast_updated]

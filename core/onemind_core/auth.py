@@ -48,11 +48,14 @@ MCP_SCOPES = (
     "actions:request:app.configure", "actions:request:app.delete_data",
     # Area read tools (#632, surfaces/core.py AREA_TOOLS), named as in identity/scopes.py.
     "backups:read", "updates:read", "alerts:read", "files:read", "logs:read", "work:read",
+    "builtin-records:read", "weather:read",
 )
+MCP_FEATURE_SCOPES = frozenset({"actions:request:builtin_record.change"})
 ALWAYS_GRANTED = frozenset({"instance:read"})
 # File metadata, app logs and Work are granted by name only: never by v0 or a bundle, so an agent that
 # had no `scopes:` before reads exactly what it read before (REST refuses agents app logs, too).
-MCP_BY_NAME_ONLY = frozenset({"files:read", "logs:read", "work:read"})
+MCP_BY_NAME_ONLY = frozenset({"files:read", "logs:read", "work:read", "builtin-records:read",
+                             "actions:request:builtin_record.change", "weather:read"})
 _READER = ("instance:read", "nodes:read", "apps:read", "actions:read:own", "audit:read:own",
            "backups:read", "updates:read", "alerts:read")
 # One scope per request_action type (the lifecycle.TYPES keys; a test keeps the two in step), so a
@@ -135,7 +138,7 @@ def _principal(entry: dict, where: str) -> Principal:
         for x in scopes:
             if x in MCP_BUNDLES:
                 granted |= MCP_BUNDLES[x]
-            elif x in MCP_SCOPES:
+            elif x in MCP_SCOPES or x in MCP_FEATURE_SCOPES:
                 granted.add(x)
             else:
                 raise ValueError(f"{where}: unknown scopes [{x!r}]; known: {sorted(MCP_SCOPES)} "

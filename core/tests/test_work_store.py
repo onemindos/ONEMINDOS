@@ -7,6 +7,7 @@ from threading import Barrier
 
 import pytest
 from pydantic import ValidationError
+from sqlalchemy import text
 
 from onemind_core.auth import Principal
 from onemind_core.errors import ApiError
@@ -26,7 +27,7 @@ NOW = datetime(2026, 1, 1, tzinfo=UTC)
 def work(settings):
     engine = make_engine(settings.db_url)
     try:
-        assert migrate(engine, [SCHEMA]) == {"work": 3}
+        assert migrate(engine, [SCHEMA]) == {"work": 4}
         yield WorkService(Database(engine), clock=lambda: NOW, person_role=lambda _: "adult")
     finally:
         engine.dispose()
@@ -52,6 +53,19 @@ def test_projects_and_tasks_are_private_to_members(work):
                 access()
             assert (refused.value.status, refused.value.error) == (404, "not_found")
     assert work.get_task(CREATOR, project.id, task.id) == task
+
+
+def test_v3_project_and_create_receipt_survive_place_migration(work):
+    original = work.create_project(CREATOR, ProjectFields(name="Older project"), key="old-project")
+    engine = work.db.engine
+    with engine.begin() as connection:
+        connection.execute(text("ALTER TABLE work_projects DROP COLUMN place_id"))
+        connection.execute(text("UPDATE schema_versions SET version = 3 WHERE feature = 'work'"))
+    assert migrate(engine, [SCHEMA]) == {"work": 4}
+    assert work.get_project(CREATOR, original.id).place_id is None
+    assert work.create_project_once(CREATOR, ProjectFields(name="Older project"), key="old-project") == (
+        original, False,
+    )
 
 
 def test_membership_controls_assignment_and_can_only_be_added_by_creator(work):

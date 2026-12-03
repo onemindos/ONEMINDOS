@@ -44,6 +44,7 @@ from ..ledger import Base, iso, utc
 from ..store import FeatureSchema, SqlRepository
 from . import paths
 from .errors import FilesError, conflict, not_found
+from .office import OfficeEditor
 from .service import FilesService, Target
 from .store import new_id
 
@@ -161,7 +162,8 @@ class WopiHost:
         self.clock = files.clock
 
     # ---- tokens -------------------------------------------------------------------------------
-    def issue(self, p: Principal, session_id: str | None, root: str | None, path: str | None) -> dict:
+    def issue(self, p: Principal, session_id: str | None, root: str | None, path: str | None, *,
+              editor: OfficeEditor | None = None) -> dict:
         """Mint a token for one file. `session_id` is the caller's live sign-in session, None otherwise."""
         if p.kind != "person":
             raise self.files._deny(p, "files wopi token", "only a person opens a document in the editor", "not_a_person")
@@ -175,9 +177,12 @@ class WopiHost:
             raise conflict("a space is a folder, not a file", "not_a_file")
         st = self._stat_file(t)
         can_write = self.files.access(p, t.root, t.parts).write
+        file_id = file_id_for(t.root.id, t.path)
+        wopi_src = f"/v1/files/wopi/files/{file_id}"
+        launch_url, can_write = editor.launch(t.path, can_write, wopi_src) if editor else (None, can_write)
         now = self.clock()
         secret = TOKEN_PREFIX + secrets.token_urlsafe(32)
-        row = WopiTokenRow(id=new_id("wtk"), secret_hash=_hash(secret), file_id=file_id_for(t.root.id, t.path),
+        row = WopiTokenRow(id=new_id("wtk"), secret_hash=_hash(secret), file_id=file_id,
                            person_id=p.id, session_id=session_id, root=t.root.id, path=t.path, can_write=can_write,
                            created_at=now, expires_at=now + TOKEN_TTL)
         self.repo.drop_expired_tokens(now - timedelta(days=1))
@@ -186,7 +191,7 @@ class WopiHost:
                                                    "can_write": can_write, "session_id": session_id, "size": st.st_size})
         return {"access_token": secret, "access_token_ttl": int(row.expires_at.timestamp() * 1000),
                 "expires_at": iso(row.expires_at), "file_id": row.file_id,
-                "wopi_src": f"/v1/files/wopi/files/{row.file_id}", "can_write": can_write}
+                "wopi_src": wopi_src, "can_write": can_write, **({"launch_url": launch_url} if launch_url else {})}
 
     def resolve(self, access_token: str | None, file_id: str, need: str = "read") -> Grant:
         """Every WOPI call starts here: token, file, session, person and role are checked again."""

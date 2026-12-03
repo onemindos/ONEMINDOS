@@ -4,14 +4,21 @@
 
 Why: the org shares 20 concurrent GitHub-hosted jobs (Free plan), and all seven shards on every PR
 push left runs queued for up to 85 minutes. Founder choice (2026-11-15): each PR push runs only the
-6 SQLite shards (fast feedback; 3 until 2026-11-28); the 4 PostgreSQL + NATS shards run once per merge, in the merge
+6 SQLite shards (fast feedback; 3 until 2026-11-28); the PostgreSQL + NATS shards run once per merge, in the merge
 queue, where the `merge-gate` check holds the merge until they pass. Pushes to main and manual runs
-still run all seven.
+still run all of them.
 
   pull_request  -> 6 SQLite shards
-  merge_group   -> 4 PostgreSQL shards, only if the queued change touches core/, sdk/ or this
+  merge_group   -> 20 PostgreSQL shards, only if the queued change touches core/, sdk/ or this
                    workflow (merge_group events have no `paths:` filter, so we filter here)
-  push, workflow_dispatch -> all 10
+  push, workflow_dispatch -> all 26
+
+PostgreSQL shard count (2026-12-03, PR 1458): on the 4-vCPU onemind-kvm droplets the PostgreSQL leg is
+about 13,900 tests and about 340 runner-minutes of pytest (manual run 47046717662: 12 shards took 24 to 40
+minutes each, the slowest on one slower droplet; 4 shards hit the 60-minute timeout at about 60% in merge-queue
+run 47038411657). 20 shards aim at about 17 minutes of pytest plus about 3 minutes of setup per job, and still
+fit the timeout on a droplet 1.4x slower. 20 jobs per queue entry fit the pool of about 50 self-hosted runners;
+the shards run only in the merge queue (and on main and manual runs), never on PR pushes.
 
 CI-13 (issue 299): the SQLite shards need no Docker services, so they may run on the Mac's local
 runner; the PostgreSQL shards need the postgres and nats service containers and stay GitHub-hosted.
@@ -30,7 +37,8 @@ import sys
 import urllib.request
 
 SQLITE = [{"backend": "sqlite", "shard": f"{i}/6"} for i in range(1, 7)]  # 6 since 2026-11-28 (was 3)
-POSTGRES = [{"backend": "postgresql", "shard": f"{i}/4"} for i in (1, 2, 3, 4)]
+POSTGRES_SHARDS = 20  # 20 since 2026-12-03 (was 4); see the docstring
+POSTGRES = [{"backend": "postgresql", "shard": f"{i}/{POSTGRES_SHARDS}"} for i in range(1, POSTGRES_SHARDS + 1)]
 WATCHED = ("core/", "sdk/", ".github/workflows/ci-core.yml", "scripts/ci-core-matrix.py")
 COMPARE_LIMIT = 300  # the compare API lists at most 300 files; past that, assume core changed
 

@@ -151,6 +151,31 @@ def test_private_birth_date_permissions_and_persistence(family, settings, clock,
         assert restarted.get(path, headers=OWNER).json()["birth_date"] == "2018-02-03"
 
 
+def test_owner_editor_loads_existing_controls_and_only_editable_targets(family):
+    owner, child, uid = family
+    path = "/v1/family/editor"
+    guest = enrol(owner, "guest", "gus")
+    assert child.get(path).status_code == 403
+    assert guest.get(path).status_code == 403
+    assert owner.get(path, headers=AGENT).status_code == 403
+    assert put(owner, uid, allowed_apps=["whoami"], max_age_rating=12).status_code == 200
+    response = owner.get(path)
+    assert response.status_code == 200, response.text
+    assert response.headers["cache-control"] == "no-store"
+    members = {m["id"]: m for m in response.json()["people"]}
+    assert set(members) == {uid, guest.get("/v1/me").json()["principal"]["id"]}
+    assert set(members[uid]) == {"id", "display_name", "role", "disabled", "profile"}
+    assert members[uid]["display_name"] == "Kid"
+    assert members[uid]["role"] == "child"
+    assert members[uid]["profile"] == owner.get(f"/v1/family/profiles/{uid}").json()
+    apps = {a["id"]: a for a in response.json()["apps"]}
+    assert apps["whoami"]["classification"] == {"min_age": None, "tags": []}
+    change = owner.put("/v1/family/apps/whoami", headers=csrf(owner), json={"min_age": 12, "tags": ["games"]})
+    assert change.status_code == 200
+    updated = {a["id"]: a for a in owner.get(path).json()["apps"]}
+    assert updated["whoami"]["classification"] == change.json()
+
+
 def test_invalid_policies_and_owner_lockout(family):
     owner, child, uid = family
     for policy in [
@@ -196,6 +221,7 @@ def test_scoped_owner_token_cannot_manage_profiles(family):
     r = owner.post("/v1/tokens", headers=csrf(owner), json={"name": "reader", "scopes": ["apps:read"]})
     assert r.status_code == 201
     bearer = {"Authorization": "Bearer " + r.json()["one_time"]["token"]}
+    assert owner.get("/v1/family/editor", headers=bearer).status_code == 403
     assert owner.get(f"/v1/family/profiles/{uid}", headers=bearer).status_code == 403
     assert owner.put(f"/v1/family/profiles/{uid}", headers=bearer, json={}).status_code == 403
 

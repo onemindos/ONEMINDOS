@@ -79,6 +79,25 @@ class Box(unittest.TestCase):
 
 
 class Parsing(unittest.TestCase):
+    def test_builtin_storage_uses_apps_directory_on_plain_and_snapshotted_disks(self):
+        for btrfs in (False, True):
+            with self.subTest(btrfs=btrfs), tempfile.TemporaryDirectory() as root:
+                p = fb.Paths(root)
+                if btrfs:
+                    os.makedirs(os.path.join(p.storage, ".snapshots"))
+                fb.ensure_builtin_app_storage(p, None)
+                fb.ensure_builtin_app_storage(p, None)
+                self.assertEqual(stat.S_IMODE(os.stat(os.path.join(p.storage, "apps")).st_mode), 0o700)
+                self.assertEqual(os.path.exists(os.path.join(p.storage, ".onemind-plain-storage")), not btrfs)
+                self.assertIn(p.storage, fb.backup_system_paths(p))
+
+    def test_builtin_storage_does_not_write_below_a_missing_subvolume_mount(self):
+        with tempfile.TemporaryDirectory() as root:
+            p = fb.Paths(root)
+            os.makedirs(p.storage)
+            fb.ensure_builtin_app_storage(p, None)
+            self.assertEqual(os.listdir(p.storage), [])
+
     def test_conf_lines_comments_quotes(self):
         self.assertEqual(fb.parse_conf("# c\nrole = hub  # inline\nname = \"My box\"\n\n"),
                          {"role": "hub", "name": "My box"})
@@ -224,6 +243,22 @@ class Files(unittest.TestCase):
         env = fb.gateway_env(p, {"box": "b", "node_id": "n1", "name": "n"}, js_max_bytes=cap)
         self.assertIn(f"ONEMIND_FABRIC_JETSTREAM_MAX_BYTES={cap}", env)
         self.assertIn("ONEMIND_FABRIC_JETSTREAM_PATH=/var/lib/onemind-nats\n", env)
+
+    def test_installer_enables_the_same_capped_file_store(self):
+        with open(os.path.join(ROOT, "deploy", "install.sh")) as file:
+            installer = file.read()
+        extract = lambda name: re.search(rf"^{name}\(\) \{{\n.*?^\}}", installer, re.M | re.S).group()
+        cap = 3 << 30
+        env = subprocess.check_output(["bash", "-c", extract("gateway_env") +
+            "\nNATS_STATE=/var/lib/onemind-nats NATS_JS_CAP=$1 gateway_env ''", "test", str(cap)], text=True)
+        native_env = fb.gateway_env(fb.Paths("/x"), {"box": "b", "node_id": "n1", "name": "n"}, js_max_bytes=cap)
+        values = lambda text: [line for line in text.splitlines() if line.startswith("ONEMIND_FABRIC_JETSTREAM_")]
+        self.assertEqual(values(env), values(native_env))
+        nats = extract("nats_install")
+        self.assertIn("cap_for_path", nats)
+        self.assertIn("ONEMIND_FABRIC_JETSTREAM_MAX_BYTES=\"$NATS_JS_CAP\"", nats)
+        self.assertIn("  max_file_store: $NATS_JS_CAP", installer)
+        self.assertIn("  max_memory_store: 0", installer)
 
     def test_jetstream_cap_is_a_share_of_the_data_disk_and_never_missing(self):
         # #601: the cap follows /data (10 %, clamped), not a fixed 4 GiB; nats.conf and gateway.env agree.
@@ -495,7 +530,8 @@ class Hub(Box):
         # agent's system unit copies it with the files root, so photos and files reach restic.
         st = self.first_boot()
         system = json.load(open(self.p.backup_conf))["units"]["system"]
-        self.assertEqual(system["paths"][-2:], [self.p.backup_export, self.p.files])
+        self.assertEqual(system["paths"][-3:], [self.p.backup_export, self.p.files, self.p.storage])
+        self.assertTrue(os.path.isdir(os.path.join(self.p.storage, "apps")))
         self.assertEqual(self.mode(self.p.backup_export), 0o700)
         for gw in (self.etc("gateway.env"), fb.gateway_env(self.p, st, MESH_IP)):
             self.assertIn(f"ONEMIND_BACKUPS_EXPORT_DIR={self.p.backup_export}\n", gw)
@@ -518,6 +554,20 @@ class Hub(Box):
         self.assertEqual(got["retention"]["daily"], 9)
         self.assertEqual({k: v for k, v in got.items() if k != "units"}, {k: v for k, v in conf.items() if k != "units"})
         self.assertEqual(self.etc("gateway.env").count("ONEMIND_BACKUPS_EXPORT_DIR="), 1)
+
+    def test_calendar_and_contacts_storage_joins_the_backup_on_upgrade(self):
+        self.first_boot()
+        self.assertNotIn(self.p.pim_dav, fb.backup_system_paths(self.p))
+        user_ids = fb.user_ids
+        with mock.patch.object(fb, "user_ids", side_effect=lambda user:
+                               (os.getuid(), os.getgid()) if user == "onemind-pim-dav" else user_ids(user)):
+            fb.apply(self.p)
+            fb.apply(self.p)
+        self.assertEqual(self.mode(self.p.pim_dav), 0o700)
+        with open(self.p.backup_conf) as handle:
+            system = json.load(handle)["units"]["system"]
+        self.assertEqual(system["paths"].count(self.p.pim_dav), 1)
+        self.assertIn(os.path.join(self.p.pim_dav, "**", ".Radicale.cache"), system["excludes"])
         self.assertEqual(self.etc("gateway.env").count("ONEMIND_BACKUPS_ENABLED=1"), 1)
 
     def test_a_failed_job_key_leaves_backups_off_but_the_box_boots(self):

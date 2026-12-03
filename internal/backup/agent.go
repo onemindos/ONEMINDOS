@@ -206,6 +206,7 @@ func (a *Agent) runLocked(ctx context.Context, req RunRequest) (Run, error) {
 					s.Runs[i] = run
 				}
 			}
+			s.recordDestinationRun(run)
 		})
 		a.Log.Info("backup run finished", "run", run.ID, "target", t.ID, "state", state, "error", msg)
 		return run, err
@@ -245,6 +246,16 @@ func (a *Agent) runLocked(ctx context.Context, req RunRequest) (Run, error) {
 		}
 		if ctx.Err() != nil {
 			break
+		}
+	}
+	if a.conf().ExactRecovery && ctx.Err() == nil && len(req.Units) == 0 && failed == 0 && succeeded == len(units) {
+		if err := a.recordRecoveryPoint(ctx, repo, t, run); err != nil {
+			return finish(StatePartial, "recovery point was not recorded: "+err.Error())
+		}
+		if !t.AppendOnly {
+			if err := a.forget(ctx, repo, recoveryUnit, keepClass(run.Reason)); err != nil {
+				a.Log.Warn("recovery index retention failed", "error", err)
+			}
 		}
 	}
 	if !t.AppendOnly {
@@ -541,15 +552,17 @@ func HeartbeatFromState(st State) Heartbeat {
 // Status is the agent's part of GET /v1/backups/status: badges for the
 // units it backs up, the last run and the next hourly run.
 type Status struct {
-	Box          Badge                   `json:"box"`
-	Units        map[string]Badge        `json:"units"`
-	LastRun      *Run                    `json:"last_run"`
-	NextRun      time.Time               `json:"next_run"`
-	Running      string                  `json:"running,omitempty"`
-	Generation   int                     `json:"generation"`
-	Fenced       bool                    `json:"fenced"`
-	Copies       int                     `json:"copies"`
-	LastVerified map[string]Verification `json:"last_verified"`
+	Box                Badge                        `json:"box"`
+	Units              map[string]Badge             `json:"units"`
+	LastRun            *Run                         `json:"last_run"`
+	NextRun            time.Time                    `json:"next_run"`
+	Running            string                       `json:"running,omitempty"`
+	Generation         int                          `json:"generation"`
+	Fenced             bool                         `json:"fenced"`
+	Copies             int                          `json:"copies"`
+	LastVerified       map[string]Verification      `json:"last_verified"`
+	Destinations       map[string]DestinationStatus `json:"destinations"`
+	VerificationHealth []Verification               `json:"verification_health"`
 	// StateWriteErrors counts failed writes of the agent's own state file since start; non-zero means
 	// the disk is full or read-only and records would be lost on a restart.
 	StateWriteErrors int64 `json:"state_write_errors"`
@@ -563,9 +576,36 @@ func (a *Agent) Status(ctx context.Context) (Status, error) {
 	if err != nil {
 		return Status{}, err
 	}
+	targets := a.conf().Targets
 	s := Status{Units: map[string]Badge{}, NextRun: a.nextHourly(now), Running: a.Running(),
-		Generation: a.Cfg.Generation, Fenced: st.FencedBy > a.Cfg.Generation, Copies: len(a.conf().Targets),
+		Generation: a.Cfg.Generation, Fenced: st.FencedBy > a.Cfg.Generation, Copies: len(targets),
+		Destinations: make(map[string]DestinationStatus, len(targets)),
 		LastVerified: st.LastVerified, StateWriteErrors: a.stateErrs.Load()}
+	for _, target := range targets {
+		dest, present := st.Destinations[target.ID]
+		if !present {
+			dest.Status = BadgeNone
+		}
+		s.Destinations[target.ID] = dest
+	}
+	// Send the newest result of every check, including failures followed by
+	// a full weekly run with more entries than the API's recent-history page.
+	seen := map[[3]string]bool{}
+	for i := len(st.Verifications) - 1; i >= 0; i-- {
+		v := st.Verifications[i]
+		key := [3]string{v.TargetID, v.Kind, v.Unit}
+		if _, included := s.Destinations[v.TargetID]; !included || seen[key] {
+			continue
+		}
+		seen[key] = true
+		if v.Verdict != VerdictPassed {
+			dest := s.Destinations[v.TargetID]
+			dest.Status = StateFailed
+			s.Destinations[v.TargetID] = dest
+		}
+		v.Details = nil // credentials and local paths never belong in an alert
+		s.VerificationHealth = append(s.VerificationHealth, v)
+	}
 	order := map[string]int{BadgeFailing: 4, BadgeStale: 3, BadgeUnverified: 2, BadgeVerified: 1, BadgeNone: 0}
 	s.Box.State = BadgeNone
 	for _, u := range units {

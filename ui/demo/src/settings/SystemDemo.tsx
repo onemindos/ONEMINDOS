@@ -63,7 +63,9 @@ const EMPTY = {
   storage: { disks: [], apps: [] },
 };
 
-const SECTION_IDS = new Set(SETTINGS_SECTIONS.map((s) => s.id));
+// Desktop preferences are managed by the signed-in dashboard.
+const HIDDEN_SECTIONS = new Set<SettingsSectionId>(['desktop']);
+const SECTION_IDS = new Set(SETTINGS_SECTIONS.filter((s) => !HIDDEN_SECTIONS.has(s.id)).map((s) => s.id));
 
 export function SystemDemo({ arg }: { arg?: string }) {
   const toast = useToast();
@@ -159,6 +161,7 @@ export function SystemDemo({ arg }: { arg?: string }) {
         explicit={explicit}
         hrefFor={(id) => `#/system/${id}`}
         indexHref="#/system"
+        hidden={HIDDEN_SECTIONS}
         hints={{
           backups: rb.tone === 'ok' ? undefined : { tone: rb.tone, label: rb.label },
           updates: { tone: 'warn', label: '5 waiting' },

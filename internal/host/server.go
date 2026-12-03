@@ -96,6 +96,14 @@ type ctxKey struct{}
 
 // Serve runs the API on l until ctx ends.
 func (s *Server) Serve(ctx context.Context, l net.Listener) error {
+	if s.S.SMB != nil {
+		reconcile, cancel := context.WithTimeout(ctx, 15*time.Second)
+		err := s.S.SMB.Reconcile(reconcile)
+		cancel()
+		if err != nil {
+			s.S.log().Error("refreshing approved Samba shares", "err", err)
+		}
+	}
 	hs := &http.Server{
 		Handler:           s.Handler(),
 		ReadHeaderTimeout: 10 * time.Second,
@@ -308,6 +316,7 @@ func (s *Server) Handler() http.Handler {
 	s.firewallAllowRoutes(mux)
 	s.flatpakRoutes(mux)
 	s.netRoutes(mux)
+	s.modeRoutes(mux)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !s.peerAllowed(r) {
 			apiError(w, http.StatusForbidden, "permission_denied", "peer", "this socket serves root and the gateway only")

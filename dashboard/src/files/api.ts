@@ -2,7 +2,7 @@
 // The Files window's client for /v1/files/*. Paths are typed against the generated OpenAPI `paths`
 // (a route renamed in core/ stops compiling here after `make -C sdk gen`); bodies use the generated
 // `components` types. Responses are checked at the edge: the spec leaves most of them as `unknown`.
-import { OneMind, OneMindError, PROTOCOL_HEADER, PROTOCOL_VERSION, type components, type paths } from '@onemind/sdk';
+import { nextCursor, OneMind, OneMindError, PROTOCOL_HEADER, PROTOCOL_VERSION, type components, type paths } from '@onemind/sdk';
 import { ApiError } from '../api/types';
 import { approveWithStepUp } from '../lib/approve';
 
@@ -53,6 +53,9 @@ export interface Quota { person_id: string | null; root: string; limit_bytes: nu
 export interface ShareLink { id: string; name: string; created_by: string; state: 'active' | 'expired' | 'revoked' | string; items: { kind: string; root?: string; path?: string; hidden?: boolean }[]; password: boolean; created_at: string; expires_at: string; opened_count: number }
 export interface CreatedShare { id: string; state: 'awaiting_approval'; one_time: { token: string; path: string; url: string } }
 type ShareLinkBody = Omit<components['schemas']['ShareBody'], 'items'> & { items: components['schemas']['ShareFileItem'][] };
+/** One earlier copy of a file from the box's local snapshots (GET /v1/files/versions). */
+export type FileVersion = components['schemas']['FileVersion'];
+export type FileVersions = components['schemas']['FileVersions'];
 export interface Preview { mime: string; kind: string; size: number; inline_safe: boolean; image?: { width: number; height: number } | null; text?: { excerpt: string; truncated: boolean } }
 
 function obj(v: unknown, what: string): Json {
@@ -75,7 +78,7 @@ async function failure(res: Response): Promise<ApiError> {
   try { b = await res.json(); } catch { /* not JSON */ }
   return new ApiError(res.status, res.status === 401 ? 'unauthenticated' : res.status === 403 ? 'permission_denied' : res.status === 409 ? 'stale_precondition' : 'unknown', b.message ?? `HTTP ${res.status}`, b.reason);
 }
-const q = (params: Record<string, string | undefined>) => {
+const q = (params: Record<string, string | undefined>): `?${string}` => {
   const s = new URLSearchParams();
   for (const [k, v] of Object.entries(params)) if (v !== undefined) s.set(k, v);
   return `?${s}`;
@@ -104,12 +107,52 @@ export class FilesApi {
 
   async roots() { return list<FileRoot>(await this.get(P.roots), 'space', (j) => str(j.root) && str(j.name)); }
   async list(root: string, path: string) { return list<Entry>(await this.get(P.list + q({ root, path, limit: '500' })), 'entry', (j) => str(j.name) && str(j.path) && str(j.type)); }
+  async officeEditor() {
+    try {
+      return await this.sdk.call<components['schemas']['OfficeEngineView']>({ method: 'GET', path: '/v1/files/wopi/editor' });
+    } catch (e) { throw toApiError(e); }
+  }
+  async openDocument(root: string, path: string) {
+    try {
+      return await this.sdk.call<components['schemas']['WopiTokenGrant']>({
+        method: 'POST', path: '/v1/files/wopi/tokens', body: { root, path, editor: true },
+      });
+    } catch (e) { throw toApiError(e); }
+  }
+  async listPage(root: string, path: string, cursor?: string) {
+    try {
+      const { body, headers } = await this.sdk.callWithHeaders<unknown>({
+        method: 'GET', path: P.list + q({ root, path, cursor }),
+      });
+      return { entries: list<Entry>(body, 'entry', (j) => str(j.name) && str(j.path) && str(j.type)), next: nextCursor(headers) };
+    } catch (e) { throw toApiError(e); }
+  }
+  async stat(root: string, path: string): Promise<Entry> {
+    const entry = obj(await this.get(`/v1/files/stat${q({ root, path })}` satisfies `${keyof paths}?${string}`), 'file entry');
+    if (entry.root !== root || entry.path !== path || typeof entry.name !== 'string' || typeof entry.type !== 'string'
+      || typeof entry.mtime !== 'string' || (entry.size !== null && typeof entry.size !== 'number')) {
+      throw new Error('The hub returned an invalid file entry.');
+    }
+    return entry as unknown as Entry;
+  }
   async preview(root: string, path: string) { return obj(await this.get(P.preview + q({ root, path })), 'preview') as unknown as Preview; }
   /** Owner only: every space's limit and use. */
   async quotas() { return list<Quota>(await this.get(P.quotas), 'quota', (j) => str(j.root) && typeof j.used_bytes === 'number'); }
   /** Owner only: set a person's limit in bytes, or null for no limit. */
   async setQuota(personId: string, limitBytes: number | null) {
     try { return obj(await this.sdk.call<unknown>({ method: 'PUT', path: fill(P.quota, 'person_id', personId), body: { limit_bytes: limitBytes } }), 'quota') as unknown as Quota; } catch (e) { throw toApiError(e); }
+  }
+  /** Earlier copies of one file, newest first. `enabled` false means this box keeps no snapshot history. */
+  async versions(root: string, path: string): Promise<FileVersions> {
+    let out: unknown;
+    try { out = await this.sdk.call<unknown>({ method: 'GET', path: `/v1/files/versions${q({ root, path })}` }); } catch (e) { throw toApiError(e); }
+    const v = obj(out, 'version list');
+    if (typeof v.enabled !== 'boolean' || typeof v.exists !== 'boolean') throw new Error('The hub returned an invalid version list.');
+    return { ...v, versions: list<FileVersion>(v.versions, 'version', (j) => str(j.version) && str(j.taken_at) && typeof j.size === 'number') } as unknown as FileVersions;
+  }
+  /** Brings one earlier copy back as a new file next to the original; nothing is overwritten. */
+  async restoreVersion(root: string, path: string, version: string) {
+    return obj(await this.post(P.ops, { op: 'restore_version', root, path, version }), 'restored file') as unknown as Entry & { root: string; restored_from: string };
   }
   async rename(root: string, path: string, name: string) {
     return this.pendingRequest(await this.post(P.ops, { op: 'rename', root, path, name }));

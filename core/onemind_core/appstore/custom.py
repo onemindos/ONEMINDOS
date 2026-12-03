@@ -21,8 +21,11 @@ none can reach a log) and a signing policy for custom apps (not decided; see Sig
 from __future__ import annotations
 
 import hashlib
+import json
 import logging
+import os
 import shutil
+from tempfile import TemporaryDirectory
 import threading
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -45,6 +48,7 @@ log = logging.getLogger("onemind.appstore")
 
 KEEP_CHECKOUTS = 5  # newest revisions whose checkout stays on disk (plus the served and deployed ones)
 CONTAINERFILES = ("Containerfile", "Dockerfile")
+STUDIO_SCHEME = "studio://"
 
 
 class SigningPolicy(Protocol):
@@ -85,6 +89,14 @@ class CustomAppEntry(AppEntry):
 
 def _refuse(status: int, message: str, reason: str | None = None, details: list | None = None) -> ApiError:
     return ApiError(status, "conflict" if status == 422 else "stale_precondition", message, reason=reason, details=details)
+
+
+def _sync_dir(path: Path) -> None:
+    fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
 
 
 def revision_json(rev: CustomRevision, app: CustomApp) -> dict:
@@ -179,6 +191,47 @@ class CustomApps:
                 raise _refuse(422, str(exc), reason="custom_fetch_failed") from exc
             return self._record(p, url, ref, commit, root)
 
+    def plan_studio(self, p: Principal, template: str, app_id: str, files: dict[str, str]) -> dict:
+        if not p.is_owner:
+            raise ApiError(403, "permission_denied", "only an owner can plan a Studio app")
+        url = f"{STUDIO_SCHEME}{template}/{app_id}"
+        commit = hashlib.sha256(json.dumps(files, sort_keys=True).encode()).hexdigest()[:40]
+        root = self.store.fetcher.path(self.key(url), commit)
+        with self._lock:
+            clash = self._id_clash(app_id, url)
+            if clash:
+                raise _refuse(409, clash, reason="app_id_taken")
+            self._save_studio_checkout(root, files)
+            return self._record(p, url, template, commit, root)
+
+    @staticmethod
+    def _save_studio_checkout(root: Path, files: dict[str, str]) -> None:
+        if not root.exists() and not root.is_symlink():
+            root.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+            with TemporaryDirectory(prefix=".studio-", dir=root.parent) as directory:
+                staging = Path(directory)
+                for relative, body in files.items():  # from the bundled template and Compose converter
+                    path = staging / relative
+                    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+                    with path.open("x", encoding="utf-8") as stream:
+                        stream.write(body)
+                        stream.flush()
+                        os.fsync(stream.fileno())
+                for folder in (staging / "manifests", staging):
+                    _sync_dir(folder)
+                staging.rename(root)
+                for folder in (root.parent, root.parent.parent, root.parent.parent.parent):
+                    _sync_dir(folder)
+            return
+        if not root.is_symlink() and root.is_dir():
+            paths = list(root.rglob("*"))
+            if not any(path.is_symlink() for path in paths):
+                saved = {path.relative_to(root).as_posix(): path.read_text(encoding="utf-8")
+                         for path in paths if path.is_file()}
+                if saved == files:
+                    return
+        raise _refuse(409, "Studio files no longer match their generated revision", reason="revision_changed")
+
     def _checks(self, entry: AppEntry) -> tuple[str, dict, list[str]]:
         problems, images = static_scan(entry)
         verdict, detail = ("skipped", "static checks failed") if problems else self.store.image_scanner.scan(images)
@@ -248,6 +301,8 @@ class CustomApps:
             return
         keep = {r.commit for r in revs[-KEEP_CHECKOUTS:]}
         keep |= {r.commit for r in revs if r.revision in (app.current_revision, app.deployed_revision)}
+        if app.url.startswith(STUDIO_SCHEME):
+            keep |= {r.commit for r in revs if r.deployed_at is not None}  # no remote source for rollback
         base = self.store.fetcher.path(self.key(app.url), "x").parent
         if not base.is_dir():
             return
@@ -303,7 +358,12 @@ class CustomApps:
                     raise _refuse(409, "that revision is already running", reason="already_deployed")
             fetcher = self.store.fetcher
             try:
-                root = fetcher.fetch(self.key(app.url), app.url, target.commit)  # a no-op while the checkout exists
+                if app.url.startswith(STUDIO_SCHEME):
+                    root = fetcher.path(self.key(app.url), target.commit)
+                    if root.is_symlink() or not root.is_dir():
+                        raise FetchError("the local Studio revision is missing")
+                else:
+                    root = fetcher.fetch(self.key(app.url), app.url, target.commit)
             except FetchError as exc:
                 raise _refuse(409, f"revision {target.revision} cannot be fetched again: {exc}", reason="checkout_missing") from exc
             doc, errs = self._read_manifest(root)

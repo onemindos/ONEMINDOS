@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -72,4 +72,53 @@ it('completes a task with the revision it was read at, and reports a conflict', 
   await user.click(await screen.findByRole('button', { name: 'Done' }));
   await waitFor(() => expect(calls).toEqual([{ ifMatch: '3', body: { status: 'done' } }]));
   expect(await screen.findByText(/changed meanwhile/)).toBeInTheDocument();
+});
+
+it('creates a project at a surveyed place and edits task status, assignee and due date through Work', async () => {
+  const created: { body: unknown; key: string | null }[] = [];
+  const edits: { body: unknown; revision: string | null }[] = [];
+  const project = { id: 'prj_1', name: 'Workshop', place_id: 'yard' };
+  let saved: ReturnType<typeof task> | undefined;
+  mount((method, path, query, body, headers) => {
+    if (path === '/v1/sites') return json([{ id: 'yard', name: 'Service yard' }]);
+    if (path === '/v1/work/projects' && method === 'POST') {
+      created.push({ body, key: headers.get('Idempotency-Key') });
+      return json(project, 201);
+    }
+    if (path === '/v1/work/projects') return json(created.length ? [project] : []);
+    if (path === '/v1/work/projects/prj_1/members') return json(['member-1']);
+    if (path === '/v1/work/capture') {
+      const captured = body as Record<string, unknown>;
+      saved = task('tsk_1', String(captured.title), { ...captured, revision: 1 });
+      return json(saved, 201);
+    }
+    if (path === '/v1/work/projects/prj_1/tasks/tsk_1' && method === 'PATCH') {
+      edits.push({ body, revision: headers.get('If-Match') });
+      saved = { ...saved!, ...(body as object), revision: 2 };
+      return json(saved);
+    }
+    if (path === '/v1/work/tasks') return json(query.includes('project_id=prj_1') && saved ? [saved] : []);
+    return json({});
+  });
+  const user = userEvent.setup();
+  await user.click(await screen.findByRole('button', { name: 'New project' }));
+  await user.type(screen.getByLabelText('Project name'), 'Workshop');
+  await user.selectOptions(await screen.findByLabelText('Place'), 'yard');
+  await user.click(screen.getByRole('button', { name: 'Create project' }));
+  expect(await screen.findByText('Place Service yard')).toBeInTheDocument();
+  expect(created).toEqual([{ body: { name: 'Workshop', ai_access: 'none', place_id: 'yard' }, key: expect.stringMatching(/\S{8,}/) }]);
+  await user.click(screen.getByRole('button', { name: 'New task' }));
+  await user.type(screen.getByLabelText('Task title'), 'Check door');
+  await user.selectOptions(screen.getByLabelText('Status'), 'in_progress');
+  await user.selectOptions(screen.getByLabelText('Assignee'), 'member-1');
+  const date = '2027-01-08T10:30';
+  fireEvent.change(screen.getByLabelText('Due date and time'), { target: { value: date } });
+  await user.click(screen.getByRole('button', { name: 'Create task' }));
+  await user.click(await screen.findByRole('button', { name: 'Edit Check door' }));
+  expect(screen.getByLabelText('Due date and time')).toHaveValue(date);
+  await user.selectOptions(screen.getByLabelText('Status'), 'done');
+  await user.click(screen.getByRole('button', { name: 'Save task' }));
+  await waitFor(() => expect(edits).toEqual([{ revision: '1', body: {
+    title: 'Check door', status: 'done', due_at: new Date(date).toISOString(), assignee: { id: 'member-1', kind: 'person' },
+  } }]));
 });

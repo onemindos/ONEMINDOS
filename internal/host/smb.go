@@ -16,6 +16,7 @@ import (
 type SMBManager interface {
 	Unavailable() string
 	Apply(ctx context.Context, list []smb.Share) error
+	Reconcile(ctx context.Context) error
 	SetPassword(ctx context.Context, user, password string) error
 	Current() []smb.Share
 }

@@ -19,7 +19,8 @@ UMask=0077
 ExecStartPre=-/usr/bin/plymouth quit
 ExecStart=/usr/lib/onemind/onemind-firstboot apply
 StandardOutput=journal
-TimeoutStartSec=5min
+# Existing hubs verify every file once before switching to the Snapper subvolume.
+TimeoutStartSec=30min
 
 [Install]
 WantedBy=multi-user.target
