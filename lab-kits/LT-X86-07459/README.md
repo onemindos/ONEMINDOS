@@ -29,7 +29,7 @@ If `free -h` shows less than 8 GiB available after the worker joins, move light 
 
 ## 1. Pre-install check (from the live USB, before erasing anything)
 1. Boot the Dell from the Debian live stick. Open the BIOS with **F2** at power-on, and the one-time boot menu with **F12** (UNVERIFIED for this model: Dell usually uses these; if not, watch the on-screen hint).
-2. In the BIOS (page names vary), write down: BIOS version, **Boot mode = UEFI** (not Legacy), **Secure Boot = Disabled**, SATA mode (AHCI is best; "RAID On" can hide the disk from Linux, so switch to AHCI if the disk is missing later). Save with **F10**.
+2. In the BIOS (page names vary), write down: BIOS version, **Boot mode = UEFI** (not Legacy), **Secure Boot = Disabled** for the install (the live stick and the installer stick are not signed yet), SATA mode (AHCI is best; "RAID On" can hide the disk from Linux, so switch to AHCI if the disk is missing later). Save with **F10**. On the Secure Boot page, also write down whether it has **Expert Key Management**, **Custom Mode**, and options to **append** or **import from file** for db, KEK and PK. Section 2b needs them (UNVERIFIED for this model).
 3. In the live system open a terminal, mount the small stick, and run:
    ```bash
    sh /path/to/LT-X86-07459/preinstall-check.sh | tee precheck.txt
@@ -43,7 +43,7 @@ If `free -h` shows less than 8 GiB available after the worker joins, move light 
 | Memory | `free -h` | more than 8 GiB (16 GB machine: expect about 15 GiB shown) |
 | Disk type | `lsblk -d -o NAME,ROTA,SIZE,MODEL` (`ROTA 1` = spinning hard disk, `0` = SSD or NVMe) | 32 GiB or more; **SSD recommended** |
 | UEFI mode | `ls /sys/firmware/efi` exists | UEFI |
-| Secure Boot / TPM | `mokutil --sb-state` (if installed); `ls /sys/class/tpm` | Secure Boot **off** for dev builds; a TPM is not needed yet, write it down |
+| Secure Boot / TPM | `mokutil --sb-state` (if installed); `ls /sys/class/tpm` | Secure Boot **off** for the install (the sticks are unsigned); the installed system can turn it on later (section 2b). A TPM is not needed yet, write it down |
 | Wired Ethernet | `ip -br link` shows a non-`wl` port; `UP` with the cable in | wired link up |
 
 5. **If the disk is a hard disk (ROTA 1): fit an SSD before installing.** OneMind runs k3s (the app scheduler), a database and the update system on one disk. They do many small writes, and a spinning disk answers those about 100 times slower than an SSD, so the dashboard feels stuck and the 5-minute boot checks in the pass table can time out. A 1 TB SATA SSD is cheap. The 2017 all-in-one models are usually opened from the back or bottom and the drive swaps like a laptop drive (UNVERIFIED for this model: check the service manual first).
@@ -52,9 +52,26 @@ If `free -h` shows less than 8 GiB available after the worker joins, move light 
 ## 2. Install from the installer image
 Follow **sections A to D of [../LT-X86-01/INSTALL-BEELINK.md](../LT-X86-01/INSTALL-BEELINK.md)** with these changes:
 - The target is the Dell's internal disk. Boot menu key: **F12** (UNVERIFIED).
-- BIOS settings: Secure Boot **Disabled**, boot mode **UEFI**, USB boot enabled (you already set these in step 1).
+- BIOS settings: Secure Boot **Disabled**, boot mode **UEFI**, USB boot enabled (you already set these in step 1). If you turn Secure Boot on at this install, do section 2b **after the installer finishes and before the first start from disk**.
 - Pick the **internal** disk by size (about 1 TB) and model, not the stick. Role: **`hub`**. Name: for example `OneMind`. Type `ERASE`.
 - If the all-in-one has no extra USB ports free for the keyboard and stick at once, use a USB hub.
+
+## 2b. Turn Secure Boot on (optional, only with a signed release)
+The x86 image boots a **signed kernel image (UKI)** for each slot (D-019; Lane S, D-041). It also runs with Secure Boot off, so this step is optional and can be done later without a re-install. **Secure Boot** makes the firmware refuse any boot file not signed by a key in its **db** list, so nobody can boot a changed kernel or add `init=/bin/sh` at the keyboard.
+
+**Do it only when both are true:** the image is a release on the signed-UKI route (its release record names the `efi` route; dev images are signed with throwaway keys, and today's nightly is still the GRUB route), and you have OneMind's enrolment files from the key ceremony ([CEREMONY.md, Secure Boot keys](../../os/update/CEREMONY.md#secure-boot-keys-lane-s-rehearsal)). Otherwise skip this section and keep Secure Boot off.
+
+**Best time:** right after the install, before the first start from disk. First boot then seals the disk key in the TPM in its final state. Doing it later works, but turning Secure Boot on or off changes what the TPM measures (PCR 7), so the box asks for the recovery key from your kit. Until the re-seal step lands (Lane S part S-G), it keeps asking at every start until you re-seal by hand ([os/secureboot/README.md](../../os/secureboot/README.md), TPM section, point 3).
+
+Steps (Dell menu names UNVERIFIED for this model; write down the real ones):
+1. Copy `db.cer`, `KEK.cer` and `PK.cer` (and the `.auth` files, for BIOS menus that want them) to a FAT-formatted USB stick.
+2. When the installer says it is done, power off and pull the installer stick. Open the BIOS with **F2**; do not start from disk yet.
+3. Secure Boot → **Expert Key Management** → turn on **Custom Mode**. **Keep the factory keys** (they include Microsoft's, which graphics firmware may need to show a picture at power-on). Append OneMind's `db.cer` to **db**, then `KEK.cer` to **KEK**, then replace **PK** with `PK.cer` last. Writing PK leaves setup mode.
+   - If the BIOS can only replace whole lists (no append), stop here, leave Secure Boot off, and write it in RESULT.md. The installer will handle that case once Lane S part S-F lands.
+   - Appending only `db.cer` and keeping Dell's PK also boots. OneMind then cannot change this box's db with a signed update later.
+4. Set **Secure Boot = Enabled** and set a **BIOS admin password**, so nobody can turn Secure Boot off at the keyboard. Keep the password in your kit, never in RESULT.md. Save with **F10**.
+5. Start from disk and go on with section 3. Then check: `od -An -t u1 -j4 -N1 /sys/firmware/efi/efivars/SecureBoot-8be4df61-93ca-11d2-aa0d-00e098032b8c` prints `1` (the 5th byte of that firmware variable is the Secure Boot state).
+6. **If it does not start** (a black screen or a "security violation" message): BIOS → Secure Boot → **Disabled**. The box starts again. If it asks for the recovery key, type it from your kit. Write down what you saw.
 
 ## 3. First boot, owner sign-in and the box's own screen
 1. After the reboot (pull the stick) wait a few minutes. The built-in display shows `ONEMIND-FIRSTBOOT:` lines and a line `ONEMIND OWNER TOKEN:`. **Photograph or copy the token now; it is shown once.** Never write it into the results.
@@ -99,7 +116,8 @@ Every line needs a yes without touching the Dell after the install reboot.
 ## 6. If it fails
 | You see | Try |
 |---|---|
-| Live stick does not boot | F12, pick the USB entry; Secure Boot off; boot mode UEFI. Still no: BLOCKED, photograph the BIOS pages |
+| Live stick does not boot | F12, pick the USB entry; Secure Boot off (the sticks are not signed yet); boot mode UEFI. Still no: BLOCKED, photograph the BIOS pages |
+| No picture or a "security violation" after section 2b | Section 2b step 6: Secure Boot off, then the recovery key if asked; photograph the Secure Boot page |
 | Check says no internal disk | Set SATA mode to AHCI in the BIOS and re-run |
 | Check says Legacy boot | Switch the boot mode to UEFI; the installer cannot boot Legacy |
 | CPU below x86-64-v2 | Stop: the image will not run on this chip. Send `precheck.txt`; the Dell cannot be the hub |
