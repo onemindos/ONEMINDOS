@@ -363,6 +363,7 @@ RUN set -eu; \
     /usr/bin/nats-server --version; \
     /usr/sbin/tailscaled --version | head -1; /usr/bin/tailscale --version | head -1; /usr/bin/headscale version; \
     /usr/lib/onemind/restic version | grep -q 'restic 0.19.1'; command -v sqlite3 >/dev/null; \
+    command -v wg >/dev/null || { echo "missing wg (wireguard-tools)"; exit 1; }; \
     for t in smartctl sgdisk btrfs jq htop rsync nano less ethtool dmidecode lspci lsusb ping; do command -v $t >/dev/null || { echo "missing $t"; exit 1; }; done; \
     for t in loadkeys dumpkeys ckbcomp setupcon; do command -v $t >/dev/null || { echo "missing $t"; exit 1; }; done; \
     test -f /usr/share/X11/xkb/symbols/de; test -f /usr/share/X11/xkb/rules/base.lst; \
@@ -372,7 +373,7 @@ RUN set -eu; \
       systemctl enable NetworkManager.service NetworkManager-wait-online.service systemd-resolved.service >/dev/null; \
       if systemctl is-enabled systemd-networkd.service systemd-networkd-wait-online.service 2>/dev/null | grep -qx enabled; then \
         echo "ERROR: systemd-networkd is enabled on a NetworkManager board" >&2; exit 1; fi; \
-    else systemctl enable systemd-networkd.service systemd-resolved.service >/dev/null; fi; \
+    else systemctl enable systemd-networkd.service systemd-resolved.service onemind-relay-link.service >/dev/null; fi; \
     rm -f /etc/ssh/ssh_host_*; systemctl mask ssh.socket >/dev/null 2>&1 || true; \
     if getent passwd admin >/dev/null; then \
       rm -f /usr/lib/systemd/system/ssh.service.d/20-onemind-owner-key.conf; \
