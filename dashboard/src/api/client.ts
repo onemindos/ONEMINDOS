@@ -21,6 +21,9 @@ export type AboutBox = components['schemas']['About'];
 
 /** `GET /v1/system/ups` (IMG-06): the UPS on the box, read only; present=false when it has none. */
 export type UpsStatus = components['schemas']['UpsStatus'];
+
+/** `GET /v1/system/position` (I2): where the box is, from a GNSS receiver plugged into it; read only. */
+export type BoxPosition = components['schemas']['BoxPosition'];
 import {
   ApiError,
   type Action,
@@ -80,6 +83,8 @@ export interface OneMindApi extends WiringApi {
   about?(): Promise<AboutBox>;
   /** IMG-06: absent on the mock gateway, which has no UPS. */
   ups?(): Promise<UpsStatus>;
+  /** I2: absent on the mock gateway, which has no GNSS receiver. */
+  position?(): Promise<BoxPosition>;
   /** MACH-01: absent on the mock gateway, which has no machines. */
   machines?(): Promise<MachineRecord[]>;
   machineCapabilities?(): Promise<MachineCapabilities>;
@@ -432,6 +437,7 @@ export class HttpApi implements OneMindApi {
   osUpdates() { return this.sdkCall<Record<string, unknown>>('GET', '/v1/os/updates'); }
   about() { return this.req<AboutBox>('GET', '/v1/os/about'); }
   ups() { return this.sdkCall<UpsStatus>('GET', '/v1/system/ups'); }
+  position() { return this.sdkCall<BoxPosition>('GET', '/v1/system/position'); }
   plugins() { return this.sdkCall<PluginInfo[]>('GET', '/v1/plugins', undefined, true); }
   pluginSigningKeys() { return this.sdkCall<components["schemas"]["SigningKeys"]>('GET', '/v1/plugin-trust/keys'); }
   requestPluginSigningKey(body: PluginKeyInput) { return this.sdkCall<components["schemas"]["Action"]>('POST', '/v1/plugin-trust/keys/requests', body); }

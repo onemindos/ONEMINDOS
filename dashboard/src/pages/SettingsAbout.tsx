@@ -14,6 +14,7 @@ import { RenameBoxCard } from './RenameBoxCard';
 import { SettingsBusEvents } from './SettingsBusEvents';
 import { SettingsEngine } from './SettingsEngine';
 import { SettingsSubjects } from './SettingsSubjects';
+import { PositionCard } from './PositionCard';
 import { UpsCard } from './UpsCard';
 
 export function SettingsAbout() {
@@ -33,6 +34,7 @@ export function SettingsAbout() {
       )}
       <RenameBoxCard current={i?.name} />
       <UpsCard />
+      <PositionCard />
       <PrivacyCard />
       <details className="dash-tech">
         <summary>Technical details</summary>
