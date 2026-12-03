@@ -22,6 +22,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field, model_validator
 
+from .jsonbody import JsonBody
 from .ledger import iso
 from .nodes import node_status
 
@@ -34,7 +35,7 @@ MAX_PHONES = 64
 MAX_REQUESTS = 32
 
 
-class PhoneReport(BaseModel):
+class PhoneReport(JsonBody):
     """What the phone sends: only what it chose to share. No serial, MAC, IP or contacts exist here."""
     model_config = {"extra": "forbid"}
     label: str = Field(min_length=1, max_length=80)
@@ -99,13 +100,13 @@ class SensorRequest(BaseModel):
     state: Literal["pending", "allowed", "denied", "expired"]
 
 
-class SensorAsk(BaseModel):
+class SensorAsk(JsonBody):
     model_config = {"extra": "forbid"}
     sensor: Sensor
     reason: str = Field(min_length=1, max_length=200)
 
 
-class SensorAnswer(BaseModel):
+class SensorAnswer(JsonBody):
     model_config = {"extra": "forbid"}
     allow: bool
 

@@ -32,6 +32,8 @@ import { SpacesDock, SPACES_DOCK_ORDER } from './SpacesDock';
 import { useSpacesDesktop } from './spacesDesktop';
 import { DiscProvider } from './disc/DiscProvider';
 import { Ambient } from './ambient/Ambient';
+import { ambientEnabled } from './ambient/ambientRules';
+import { inKiosk } from './lock/state';
 import { RunBar, type WaitingRequest } from './RunBar';
 import { FleetCountsView, NeedsYouChip, type FleetCounts } from './StatusStrip';
 import { overlayOpen } from './overlay';
@@ -297,7 +299,7 @@ function DesktopShellContent(props: DesktopShellProps) {
   });
 
   return (
-    <DiscProvider>
+    <DiscProvider enabled={spacesOn || ambientEnabled(inKiosk())}>
     <div ref={rootRef} className={atHome ? 'dsk dsk-at-home' : 'dsk dsk-in-window'}>
       <a href="#om-main" className="om-skip">
         Skip to content

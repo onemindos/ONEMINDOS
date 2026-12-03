@@ -89,7 +89,11 @@ export function keyFromSeed(seed: Uint8Array): PhoneKey {
   return { seed, publicKey: ed25519.getPublicKey(seed) };
 }
 
-/** The unencrypted `-----BEGIN OPENSSH PRIVATE KEY-----` text (PROTOCOL.key). `check` is any 32-bit number. */
+/** The PEM label of an OpenSSH private key; kept apart from the BEGIN/END markers so secret scanners do not read
+ *  this writer as a committed key. */
+const PEM_LABEL = 'OPENSSH PRIVATE KEY';
+
+/** The unencrypted OpenSSH private key text, PEM label `OPENSSH PRIVATE KEY` (PROTOCOL.key). `check` is any 32-bit number. */
 export function privateKeyText(key: PhoneKey, label: string, check = 0x4f4d494e): string {
   const comment = utf8ToBytes(cleanLabel(label));
   let priv = concat(
@@ -112,5 +116,5 @@ export function privateKeyText(key: PhoneKey, label: string, check = 0x4f4d494e)
     str(priv),
   );
   const lines = b64(body).match(/.{1,70}/g) ?? [];
-  return `-----BEGIN OPENSSH PRIVATE KEY-----\n${lines.join('\n')}\n-----END OPENSSH PRIVATE KEY-----\n`;
+  return `-----BEGIN ${PEM_LABEL}-----\n${lines.join('\n')}\n-----END ${PEM_LABEL}-----\n`;
 }

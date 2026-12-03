@@ -465,3 +465,54 @@ group notify-test-dashboard issue=#1475 The test-everywhere button belongs on th
 dashboard notifications.test notify-test-dashboard
 group voice-command-cli issue=#1502 Push-to-talk needs a microphone in a person's session (the dashboard Ask bar, the phone); a terminal command has no audio to send.
 cli voice.command voice-command-cli
+group client-apps-own-routes issue=#1654 Phone and desktop client train: routes whose caller is the phone app (mobile/src/api/client.ts) or the desktop app (desktop/src-tauri/src), for that device itself. A dashboard tab is not the device, and the CLI has no device state, microphone or theme to send. Founder to confirm per row.
+dashboard appearance.get client-apps-own-routes
+dashboard desktop.update_check client-apps-own-routes
+dashboard desktop.update_file client-apps-own-routes
+dashboard dictation.status client-apps-own-routes
+dashboard dictation.history client-apps-own-routes
+dashboard dictation.choose_model client-apps-own-routes
+dashboard dictation.transcribe client-apps-own-routes
+cli dictation.choose_model client-apps-own-routes
+cli dictation.transcribe client-apps-own-routes
+dashboard me.phone_node.report client-apps-own-routes
+dashboard me.phone_node.requests client-apps-own-routes
+dashboard me.phone_node.answer client-apps-own-routes
+cli me.phone_node.report client-apps-own-routes
+cli me.phone_node.answer client-apps-own-routes
+dashboard mesh.reach_get client-apps-own-routes
+dashboard mesh.reach_set client-apps-own-routes
+dashboard mesh.reach_test client-apps-own-routes
+cli mesh.reach_set client-apps-own-routes
+cli mesh.reach_test client-apps-own-routes
+dashboard move.kinds client-apps-own-routes
+dashboard move.list_jobs client-apps-own-routes
+dashboard move.start client-apps-own-routes
+dashboard move.get_job client-apps-own-routes
+dashboard move.report_found client-apps-own-routes
+dashboard move.import_items client-apps-own-routes
+dashboard move.import_file client-apps-own-routes
+cli move.start client-apps-own-routes
+cli move.report_found client-apps-own-routes
+cli move.import_items client-apps-own-routes
+cli move.import_file client-apps-own-routes
+dashboard vault.request_import client-apps-own-routes
+cli vault.request_import client-apps-own-routes
+group client-train-owner-views issue=#1654 Phone and desktop client train: the owner-side views of phones as light nodes (G8) have no dashboard screen or `onemind` command yet; the phone app is the only caller today.
+dashboard phones.list client-train-owner-views
+dashboard phones.request_sensor client-train-owner-views
+cli phones.request_sensor client-train-owner-views
+group client-train-no-caller-yet issue=#1654 Phone and desktop client train: the API landed with its feature (X3a moments, pick up where you left off, Legacy speech) but no screen, phone view or command calls it yet. Build the callers next; until then nothing in the product reaches these routes.
+dashboard moments.list client-train-no-caller-yet
+dashboard moments.settings.get client-train-no-caller-yet
+dashboard moments.settings.put client-train-no-caller-yet
+dashboard moments.dismiss client-train-no-caller-yet
+cli moments.settings.put client-train-no-caller-yet
+cli moments.dismiss client-train-no-caller-yet
+dashboard me.continuity.list client-train-no-caller-yet
+dashboard me.continuity.publish client-train-no-caller-yet
+dashboard me.continuity.stop client-train-no-caller-yet
+cli me.continuity.publish client-train-no-caller-yet
+cli me.continuity.stop client-train-no-caller-yet
+dashboard legacy.speak client-train-no-caller-yet
+cli legacy.speak client-train-no-caller-yet

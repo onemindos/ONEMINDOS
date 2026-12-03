@@ -79,13 +79,13 @@ def register(app: FastAPI, gw: Gateway) -> None:
             raise ApiError(409, "conflict", "this request is no longer waiting")
         return res
 
-    @app.get("/v1/phone-nodes", operation_id="phone_nodes.list", tags=["nodes"], openapi_extra=SECURITY, response_model=list[PhoneNode],
+    @app.get("/v1/phone-nodes", operation_id="phones.list", tags=["nodes"], openapi_extra=SECURITY, response_model=list[PhoneNode],
              responses=error_responses(401, 403))
     def list_phones(request: Request, p: Principal = principal):
         """Your phones as light nodes, with the sensors each lends right now."""
         return store.list(owner(request, p))
 
-    @app.post("/v1/phone-nodes/{phone_id}/sensor-requests", operation_id="phone_nodes.request_sensor", tags=["nodes"], openapi_extra=SECURITY,
+    @app.post("/v1/phone-nodes/{phone_id}/sensor-requests", operation_id="phones.request_sensor", tags=["nodes"], openapi_extra=SECURITY,
               response_model=SensorRequest, responses=error_responses(401, 403, 404, 409, 422))
     def ask(phone_id: PhoneId, body: SensorAsk, request: Request, key: Key, p: Principal = principal):
         """Ask to use one sensor the phone lends. Nothing is used until its person allows it on the phone."""

@@ -55,7 +55,7 @@ class SwitchRequest(JsonBody):
 
 
 class SessionReport(JsonBody):
-    """What the owner's phone says about a terminal session it opened or closed (G9)."""
+    """What the owner's phone says about an SSH session it opened or closed (G9)."""
 
     model_config = ConfigDict(extra="forbid")
     event: str = Field(pattern=r"^(opened|closed|refused)$")
@@ -198,7 +198,7 @@ def register(app: FastAPI, gw: Gateway) -> None:
     @app.post("/v1/ssh/sessions", tags=["system"], operation_id="ssh.sessions.report", response_model=SessionRecorded,
               responses=error_responses(401, 403, 422), openapi_extra=ASK)
     def ssh_session_report(req: SessionReport, p: Principal = Depends(gw.principal)):
-        """Write one phone terminal session event to the audit log (owner only). It is the phone's own account: the box's
+        """Write one phone SSH session event to the audit log (owner only). It is the phone's own account: the box's
         sshd journal remains the record of what actually logged in. Nothing here changes any access."""
         owner(p, "report an SSH session")
         gw.audit.append(f"ssh.session.{req.event}", p.as_dict(), None,

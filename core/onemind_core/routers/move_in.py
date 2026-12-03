@@ -12,6 +12,7 @@ from ..auth import Principal
 from ..context import Gateway
 from ..errors import error_responses
 from ..identity.scopes import register_route_scope
+from ..jsonbody import JsonBody
 from ..movein.parsers import Entry
 from ..movein.service import MoveService
 from ..movein.settings import MoveInSettings
@@ -74,7 +75,7 @@ class MoveJob(BaseModel):
     kinds: list[MoveKindProgress]
 
 
-class FoundReport(BaseModel):
+class FoundReport(JsonBody):
     model_config = ConfigDict(extra="forbid")
     kind: Kind
     path: Path
@@ -83,7 +84,7 @@ class FoundReport(BaseModel):
         default=None, description="photos only: this phone's /v1/photos/sources id; its receipts are the counts")
 
 
-class ContactIn(BaseModel):
+class ContactIn(JsonBody):
     model_config = ConfigDict(extra="forbid")
     source_id: SourceId = Field(description="The phone's own id for this contact, stable between runs")
     name: Annotated[str, StringConstraints(max_length=200)] = ""
@@ -94,7 +95,7 @@ class ContactIn(BaseModel):
     notes: Annotated[str, StringConstraints(max_length=20_000)] = ""
 
 
-class EventIn(BaseModel):
+class EventIn(JsonBody):
     model_config = ConfigDict(extra="forbid")
     source_id: SourceId = Field(description="The phone's id for this event (plus the start, for one time of a repeat)")
     title: Annotated[str, StringConstraints(max_length=200)] = ""
@@ -105,7 +106,7 @@ class EventIn(BaseModel):
     notes: Annotated[str, StringConstraints(max_length=20_000)] = ""
 
 
-class ItemsIn(BaseModel):
+class ItemsIn(JsonBody):
     model_config = ConfigDict(extra="forbid")
     kind: Literal["contacts", "calendar"]
     found: int | None = Field(default=None, ge=0, le=10_000_000, description="What the phone holds in all")
@@ -113,7 +114,7 @@ class ItemsIn(BaseModel):
     events: list[EventIn] = Field(default_factory=list, max_length=500)
 
 
-class FileIn(BaseModel):
+class FileIn(JsonBody):
     model_config = ConfigDict(extra="forbid")
     kind: Literal["contacts", "calendar"]
     file_name: Annotated[str, StringConstraints(max_length=200)] = ""

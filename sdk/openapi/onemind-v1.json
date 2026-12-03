@@ -25808,7 +25808,7 @@
       },
       "SessionReport": {
         "additionalProperties": false,
-        "description": "What the owner's phone says about a terminal session it opened or closed (G9).",
+        "description": "What the owner's phone says about an SSH session it opened or closed (G9).",
         "properties": {
           "detail": {
             "anyOf": [
@@ -67361,7 +67361,7 @@
     "/v1/phone-nodes": {
       "get": {
         "description": "Your phones as light nodes, with the sensors each lends right now.",
-        "operationId": "phone_nodes.list",
+        "operationId": "phones.list",
         "responses": {
           "200": {
             "content": {
@@ -67370,7 +67370,7 @@
                   "items": {
                     "$ref": "#/components/schemas/PhoneNode"
                   },
-                  "title": "Response Phone Nodes.List",
+                  "title": "Response Phones.List",
                   "type": "array"
                 }
               }
@@ -67414,7 +67414,7 @@
     "/v1/phone-nodes/{phone_id}/sensor-requests": {
       "post": {
         "description": "Ask to use one sensor the phone lends. Nothing is used until its person allows it on the phone.",
-        "operationId": "phone_nodes.request_sensor",
+        "operationId": "phones.request_sensor",
         "parameters": [
           {
             "in": "path",
@@ -72873,7 +72873,7 @@
     },
     "/v1/ssh/sessions": {
       "post": {
-        "description": "Write one phone terminal session event to the audit log (owner only). It is the phone's own account: the box's\nsshd journal remains the record of what actually logged in. Nothing here changes any access.",
+        "description": "Write one phone SSH session event to the audit log (owner only). It is the phone's own account: the box's\nsshd journal remains the record of what actually logged in. Nothing here changes any access.",
         "operationId": "ssh.sessions.report",
         "requestBody": {
           "content": {

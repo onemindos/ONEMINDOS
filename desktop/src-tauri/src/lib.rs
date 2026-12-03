@@ -40,7 +40,6 @@ use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, Rect, State, WebviewU
 use tauri_plugin_autostart::ManagerExt as AutostartExt;
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
 use tauri_plugin_deep_link::DeepLinkExt;
-use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
 use tauri_plugin_notification::NotificationExt;
 use tauri_plugin_opener::OpenerExt;
 
@@ -1297,7 +1296,6 @@ fn update_tray(app_handle: &AppHandle) {
     let app = app_handle.state::<App>();
     let last = app.last.lock().unwrap();
     let pending: usize = last.values().map(|s| s.pending.len()).sum();
-    let unread: usize = last.values().map(|s| s.inbox.as_ref().map_or(0, Vec::len)).sum();
     let down = last.values().filter(|s| !s.reachable).count();
     let alerts: usize = last.values().map(|s| s.alerts.as_ref().map_or(0, |a| a.iter().filter(|x| x.state == "open").count())).sum();
     let needs = pending + alerts;

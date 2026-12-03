@@ -1715,3 +1715,70 @@ POLICY |= {
         "I15 push-to-talk: a person with actions:request (owner, adult, guest; a child has none); an agent is refused (person_only). The probe's bytes are "
         "no audio format, so a caller allowed past the gates gets 422 and nothing is sent to Whisper"),
 }
+
+
+# ---- phone and desktop client train (train/apps-2) -----------------------------------------------------------
+_CONT = "core/onemind_core/routers/continuity.py"
+_DICT = "core/onemind_core/routers/dictation.py"
+_PHONE = "core/onemind_core/routers/phone_nodes.py"
+_MOVE = "core/onemind_core/routers/move_in.py, movein/service.py"
+_VAULT = "core/onemind_core/routers/vault.py"
+_IDEM = {"Idempotency-Key": "probe-key"}
+_PICKUP = {"device": {"id": "probe-phone", "label": "Probe", "kind": "phone"},
+           "pointer": {"kind": "space", "link": "onemind://spaces/home", "title": "Home"}}
+_MOVE_JOB = "/v1/move/jobs/mvj_missing"
+PERSON_ONLY_204 = cells(204, **GONE, **AGENTS_DENIED)
+# A phone's own app session (bearer session with an install id) is the only caller; static tokens have none.
+PHONE_SESSION = cells(403, **GONE, **PENDING_DENY)
+# Move to OneMind: a person with a Home (owner, adult, teen, child); a guest has none; agents never move in.
+MOVE_PEOPLE = grid(200, 200, 403, 200, 403)
+MOVE_PEOPLE_404 = grid(404, 404, 403, 404, 403)
+POLICY |= {
+    ("PUT", "/v1/me/continuity"): Row(PEOPLE_READ, lambda _w: w.Req("/v1/me/continuity", json=_PICKUP),
+                                      f"{_CONT}: a person tells the box what this device has open (their own pointer); agents have no devices"),
+    ("GET", "/v1/me/continuity"): Row(PEOPLE_READ, w.p_static("/v1/me/continuity?device=probe-mac"),
+                                      f"{_CONT}: a person reads only their own other devices' pointers; agents have none"),
+    ("DELETE", "/v1/me/continuity"): Row(PERSON_ONLY_204, w.p_static("/v1/me/continuity?device=probe-mac"),
+                                         f"{_CONT}: a person stops sharing from one of their own devices; agents have none"),
+    ("GET", "/v1/dictation"): Row(grid(200, 200, 403, 403, 403), w.p_static("/v1/dictation"),
+                                  f"{_DICT}: a person the Recorder app is open to (owner, adult) reads the dictation status"),
+    ("GET", "/v1/dictation/history"): Row(grid(200, 200, 200, 403, 403), w.p_static("/v1/dictation/history"),
+                                          f"{_DICT}: past dictations are notes, so a person the Notes app is open to reads their own"),
+    ("PUT", "/v1/dictation/model"): Row(grid(404, 403, 403, 403, 403), lambda _w: w.Req("/v1/dictation/model", json={"id": "not-a-model"}),
+                                        f"{_DICT}: only an owner picks the box's speech model; the probe names no model, so 404"),
+    ("POST", "/v1/dictation/transcribe"): Row(grid(422, 422, 403, 403, 403), lambda _w: w.Req(
+        "/v1/dictation/transcribe", json={"audio": "AAAAAAAA", "format": "wav", "save": False}),
+        f"{_DICT}: a person with Recorder access dictates; the probe's bytes are no audio, so 422 and nothing is transcribed"),
+    ("PUT", "/v1/me/phone-node"): Row(PHONE_SESSION, lambda _w: w.Req("/v1/me/phone-node", json={"label": "Probe"}, headers=_IDEM),
+                                      f"{_PHONE}: G8, only the owner's phone app session reports the phone as a light node"),
+    ("GET", "/v1/me/phone-node/requests"): Row(PHONE_SESSION, w.p_static("/v1/me/phone-node/requests"),
+                                               f"{_PHONE}: G8, the sensor requests waiting on this phone, to its own app session only"),
+    ("POST", "/v1/me/phone-node/requests/{request_id}"): Row(PHONE_SESSION, lambda _w: w.Req(
+        "/v1/me/phone-node/requests/psr_00000000000000000000", json={"allow": False}, headers=_IDEM),
+        f"{_PHONE}: G8, a sensor request is allowed or denied on the phone itself, by its app session only"),
+    ("GET", "/v1/phone-nodes"): Row(PHONE_SESSION, w.p_static("/v1/phone-nodes"),
+                                    f"{_PHONE}: G8, an owner's signed-in session lists their own phones; static tokens have no session"),
+    ("POST", "/v1/phone-nodes/{phone_id}/sensor-requests"): Row(
+        cells(403, **GONE, agent=404, app_agent=404, **PENDING_DENY), lambda _w: w.Req(
+            "/v1/phone-nodes/mdv_000000000000000000000000/sensor-requests", json={"sensor": "gps", "reason": "probe"}, headers=_IDEM),
+        f"{_PHONE}: G8, an owner session or an agent that may request actions asks (the person still allows it on the "
+        "phone); static person tokens have no session; the probed phone does not exist, so the agent gets 404"),
+    ("GET", "/v1/move/kinds"): Row(MOVE_PEOPLE, w.p_static("/v1/move/kinds"), f"{_MOVE}: what can move in, for a person with a Home"),
+    ("GET", "/v1/move/jobs"): Row(MOVE_PEOPLE, w.p_static("/v1/move/jobs"), f"{_MOVE}: a person's own moves only"),
+    ("POST", "/v1/move/jobs"): Row(grid(201, 201, 403, 201, 403), w.p_static("/v1/move/jobs"),
+                                   f"{_MOVE}: a person with a Home starts their own move"),
+    ("GET", "/v1/move/jobs/{job_id}"): Row(MOVE_PEOPLE_404, w.p_static(_MOVE_JOB), f"{_MOVE}: a person's own move; the probed one does not exist"),
+    ("PUT", "/v1/move/jobs/{job_id}/found"): Row(MOVE_PEOPLE_404, lambda _w: w.Req(
+        _MOVE_JOB + "/found", json={"kind": "contacts", "path": "phone", "found": 1}), f"{_MOVE}: counts for a person's own move; none here"),
+    ("POST", "/v1/move/jobs/{job_id}/items"): Row(MOVE_PEOPLE_404, lambda _w: w.Req(_MOVE_JOB + "/items", json={"kind": "contacts"}),
+                                                  f"{_MOVE}: contacts or events into a person's own move; none here"),
+    ("POST", "/v1/move/jobs/{job_id}/files"): Row(MOVE_PEOPLE_404, lambda _w: w.Req(_MOVE_JOB + "/files", json={"kind": "contacts", "text": ""}),
+                                                  f"{_MOVE}: a .vcf or .ics into a person's own move; the caller and the move are "
+                                                  "checked before the file is read; none here"),
+    ("POST", "/v1/ssh/sessions"): Row(ONLY_OWNER, lambda _w: w.Req("/v1/ssh/sessions", json={
+        "event": "opened", "fingerprint": "SHA256:" + "A" * 43, "host": "home.mesh.example"}),
+        f"{_SSH}: G9, the owner's phone writes its own SSH session event to the audit log; nothing changes access"),
+    ("POST", "/v1/vault/imports"): Row(grid(422, 403, 403, 403, 403), lambda _w: w.Req("/v1/vault/imports", json={
+        "sealed": [{"alg": "X25519-AES256GCM", "epk": "AAAA", "ct": "AAAA"}]}, headers=_IDEM),
+        f"{_VAULT}: only an owner files a password import for approval; the probe's sealed part does not open, so 422"),
+}

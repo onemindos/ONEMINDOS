@@ -220,6 +220,7 @@ class MoveService:
         return None, utc(self.gw.clock())
 
     def import_file(self, p: Principal, job_id: str, kind: str, text: str, time_zone: str | None) -> dict:
+        self._job(p, job_id)  # who and which move first: a caller who may not move in never gets the box to read a file
         if len(text.encode("utf-8", "replace")) > self.s.max_file_bytes:
             raise ApiError(413, "too_large", "The export file is larger than this box reads in one go")
         entries = read_vcards(text) if kind == "contacts" else read_icalendar(text, time_zone) if kind == "calendar" else None

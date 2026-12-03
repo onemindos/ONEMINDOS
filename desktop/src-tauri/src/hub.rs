@@ -27,7 +27,7 @@
 
 use std::collections::BTreeMap;
 use std::sync::Mutex;
-use tauri::http::{header, HeaderMap, HeaderValue, Method, Request, Response, StatusCode};
+use tauri::http::{header, HeaderMap, HeaderValue, Method, Request, Response};
 use tauri::Url;
 
 pub const SCHEME: &str = "onemind-box";

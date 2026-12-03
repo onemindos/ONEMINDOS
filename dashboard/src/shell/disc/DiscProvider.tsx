@@ -17,7 +17,13 @@ export function useDisc(): DiscState | undefined {
   return useContext(DiscContext) ?? undefined;
 }
 
-export function DiscProvider({ children }: { children: ReactNode }) {
+/** `enabled` is false when nothing on screen draws the disc (classic desktop, no box screen): then it reads nothing
+ *  and gives no state, so the screens keep their own requests and fall back to the plain mark. */
+export function DiscProvider({ children, enabled = true }: { children: ReactNode; enabled?: boolean }) {
+  return enabled ? <DiscPoll>{children}</DiscPoll> : <>{children}</>;
+}
+
+function DiscPoll({ children }: { children: ReactNode }) {
   const hub = useHub();
   const { token, mock } = useSignedIn();
   const sdk = useGateway(token);
@@ -25,7 +31,7 @@ export function DiscProvider({ children }: { children: ReactNode }) {
   const alerts = usePoll(() => mock ? Promise.resolve(undefined) : viaSdk(() => sdk.call<Alert[]>({ method: 'GET', path: '/v1/alerts?state=open' })), 15_000);
   const state = useMemo(() => {
     const approvals = hub.actionList.filter(a => a.state === 'awaiting_approval').length;
-    const serious = (alerts.data ?? []).filter(a => a.state === 'open' && a.type !== 'approval.requested' && a.severity !== 'info').length;
+    const serious = (Array.isArray(alerts.data) ? alerts.data : []).filter(a => a.state === 'open' && a.type !== 'approval.requested' && a.severity !== 'info').length;
     return pickDisc({
       stopped: kill.data?.on === true,
       // Reachable once the hub's own read has answered, and until it fails with nothing to show.
