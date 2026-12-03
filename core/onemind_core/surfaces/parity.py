@@ -531,6 +531,13 @@ HUMAN_ONLY: dict[str, str] = {
     "POST /v1/system/keyboard": WRITE,
     "POST /v1/system/services/{unit}/restart": WRITE,
     "PUT /v1/mesh/settings": WRITE,
+    # People's phones and laptops (NETWORKING §5.5): adding one hands out a mesh key, removing one is device
+    # trust. An agent never requests, lists, collects or revokes them; it reads the mesh through get_mesh.
+    "GET /v1/mesh/devices": CREDENTIAL,
+    "POST /v1/mesh/devices": CREDENTIAL,
+    "DELETE /v1/mesh/devices/{device_id}": CREDENTIAL,
+    "POST /v1/mesh/devices/key": CREDENTIAL,
+    "DELETE /v1/mesh/devices/key/{action_id}": CREDENTIAL,
     # P-09 part 2: an owner allow rule (LAN or mesh only) reverts unless confirmed; owner writes, never an agent tool
     "POST /v1/network/firewall/allow": WRITE,
     "POST /v1/network/firewall/allow/{rule_id}/confirm": WRITE,
@@ -600,7 +607,6 @@ AWAITING_TOOL: frozenset[str] = frozenset({
     "GET /v1/instance/name",
     "GET /v1/machines/capabilities",
     "GET /v1/machines/{name}/snapshots",
-    "GET /v1/mesh",
     "GET /v1/migrate/plans",
     "GET /v1/migrate/plans/{plan_id}",
     "GET /v1/migrate/plans/{plan_id}/helper",

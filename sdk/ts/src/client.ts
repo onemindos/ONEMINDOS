@@ -30,6 +30,14 @@ export type NetworkConfigBody = components["schemas"]["NetworkConfigBody"];
 export type NetworkConfirmBody = components["schemas"]["NetworkConfirmBody"];
 /** The answer of `POST /v1/network/{iface}/confirm`. */
 export type NetworkConfirm = components["schemas"]["NetworkConfirm"];
+/** People's phones and laptops on the mesh and the one-time keys waiting for the caller (`GET /v1/mesh/devices`). */
+export type MeshDeviceList = components["schemas"]["MeshDeviceList"];
+/** One person's device on the mesh (a user-owned, untagged Headscale node). */
+export type MeshDevice = components["schemas"]["MeshDevice"];
+/** Ask to add a device (`POST /v1/mesh/devices`): it files `mesh.device.add`, which an owner approves. */
+export type MeshDeviceAddBody = components["schemas"]["MeshDeviceAddBody"];
+/** The approved one-time key, answered once to the person who asked (`POST /v1/mesh/devices/key`). */
+export type MeshDeviceKey = components["schemas"]["MeshDeviceKey"];
 /** The box's own screen as the full-screen dashboard (`/v1/instance/kiosk`, owner only). */
 export type KioskState = components["schemas"]["KioskState"];
 
@@ -321,6 +329,28 @@ export class OneMind {
     /** Keep the identified change after verifying the dashboard loads at the interface's new IPv4 address. */
     confirm: (iface: string, body: NetworkConfirmBody) =>
       this.call<NetworkConfirm>({ method: "POST", path: `/v1/network/${encodeURIComponent(iface)}/confirm`, body }),
+  };
+
+  /** People's phones and laptops on the mesh (NETWORKING.md §5.5). Adding one is an action an owner approves;
+   * the key it mints is collected once by the person who asked and never stored by the box. */
+  readonly mesh = {
+    devices: () => this.call<MeshDeviceList>({ method: "GET", path: "/v1/mesh/devices" }),
+    /** mesh.device_add: files `mesh.device.add`. Safe to retry (one idempotency key). */
+    addDevice: (body: Omit<MeshDeviceAddBody, "idempotency_key">, idempotencyKey: string = uuid4()) =>
+      this.call<Action>({ method: "POST", path: "/v1/mesh/devices", body, retry: true, headers: { "Idempotency-Key": idempotencyKey } }),
+    /** mesh.device_key_collect: the key, once. Never retried: the box keeps no copy, so a repeat with the same
+     * key answers 409 mesh_key_collected and any other repeat 404 mesh_key_gone. */
+    collectKey: (actionId: string, idempotencyKey: string = uuid4()) =>
+      this.call<MeshDeviceKey>({ method: "POST", path: "/v1/mesh/devices/key", body: { action_id: actionId },
+        headers: { "Idempotency-Key": idempotencyKey } }),
+    /** mesh.device_key_revoke: expire an approved key nobody used yet. Safe to retry (one idempotency key). */
+    revokeKey: (actionId: string, idempotencyKey: string = uuid4()) =>
+      this.call<void>({ method: "DELETE", path: `/v1/mesh/devices/key/${encodeURIComponent(actionId)}`, retry: true,
+        headers: { "Idempotency-Key": idempotencyKey } }),
+    /** mesh.device_remove: take a device off the mesh at once (owner, or the device's own person). Safe to retry. */
+    removeDevice: (deviceId: string, idempotencyKey: string = uuid4()) =>
+      this.call<void>({ method: "DELETE", path: `/v1/mesh/devices/${encodeURIComponent(deviceId)}`, retry: true,
+        headers: { "Idempotency-Key": idempotencyKey } }),
   };
 
   // Tips are served by the hub. Do not follow a redirect out to a content host.
