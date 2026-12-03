@@ -22,6 +22,7 @@ from ..datagrants import STREAM_POLL_S, DataClass, DataGrants, RecordIn
 from ..errors import ApiError, error_responses
 from ..eventstream import KEEPALIVE_S, StreamSlots
 from ..identity import ctx_of
+from .. import streamguard
 from ..identity.scopes import register_route_scope
 
 ORDER = 320
@@ -172,12 +173,25 @@ def register(app: FastAPI, gw: Gateway) -> None:
         def end(reason: str) -> bytes:
             return f"event: end\ndata: {json.dumps({'reason': reason})}\n\n".encode()
 
+        still_valid = streamguard.caller_check(request, gw.principal, p)  # V-04
+
         async def body():
             nonlocal last
             try:
                 yield b"retry: 5000\n\n"
                 quiet, first = 0.0, True
+                loop = asyncio.get_running_loop()
+                checked = loop.time()
                 while True:
+                    if loop.time() - checked >= streamguard.RECHECK_S:
+                        checked = loop.time()
+                        try:
+                            ok = await asyncio.to_thread(still_valid)
+                        except Exception:  # fail closed
+                            ok = False
+                        if not ok:
+                            yield end("credential_revoked")
+                            return
                     if not svc.access(p, data_class, scopes=ceiling).read:
                         yield end("no_grant" if first else "revoked")
                         return

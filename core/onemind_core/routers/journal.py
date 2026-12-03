@@ -16,7 +16,7 @@ import time
 from collections import defaultdict, deque
 from typing import Annotated
 
-from fastapi import Depends, FastAPI, Query
+from fastapi import Depends, FastAPI, Query, Request
 from fastapi.responses import JSONResponse, PlainTextResponse, StreamingResponse
 
 from ..auth import Principal
@@ -25,6 +25,7 @@ from ..errors import ApiError, error_responses
 from ..hostservices import UNIT_RE, HostServicesClient
 from ..identity.scopes import register_route_scope
 from ..journalfilter import JournalRedactor
+from ..streamguard import END_REVOKED, StreamGuard, caller_check
 from ..netconf import NetSettings
 from ..storage import StorageTimeout, StorageUnavailable
 
@@ -86,6 +87,7 @@ def register(app: FastAPI, gw: Gateway) -> None:
                         **error_responses(401, 403, 409, 422, 429)},
              openapi_extra={"security": [{"bearer": ["system:admin"]}]})
     def system_journal(
+        request: Request,
         unit: Annotated[str | None, Query(max_length=100, description="a systemd unit such as sshd.service; all units when omitted")] = None,
         priority: Annotated[str | None, Query(pattern=PRIORITY_RE, description="0-7 or emerg..debug: that level and more severe")] = None,
         boot: Annotated[int, Query(ge=-MAX_BOOTS_BACK, le=0, description="0 is this boot, -1 the previous one")] = 0,
@@ -135,18 +137,25 @@ def register(app: FastAPI, gw: Gateway) -> None:
                 stream.close()
             return PlainTextResponse("\n".join(out) + ("\n" if out else ""), headers={"Cache-Control": "no-store"})
 
+        guard = StreamGuard(caller_check(request, gw.principal, p))  # V-04: the caller is judged again while open
+        guard.attach(stream.abort)
+
         def gen():
             size = 0
+            guard.start()
             try:
                 for raw in stream.lines():
+                    if guard.revoked:
+                        break
                     line = r.line(raw)
                     size += len(line) + 1
                     if size > MAX_FOLLOW_BYTES:
                         yield "event: end\ndata: stream cut at its size limit\n\n"
                         return
                     yield f"data: {line}\n\n"
-                yield "event: end\ndata: stream closed\n\n"
+                yield END_REVOKED if guard.revoked else "event: end\ndata: stream closed\n\n"
             finally:
+                guard.stop()
                 stream.close()
                 release(p, True)
 

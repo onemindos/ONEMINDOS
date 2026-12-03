@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import json
 import re
+import socket
 from collections.abc import Iterator
 from datetime import datetime
 from urllib.parse import quote
@@ -163,6 +164,14 @@ class LogStream:
                 yield raw.decode("utf-8", "replace").rstrip("\r\n")
         except (OSError, ValueError):  # the host closed or the follow timed out: the stream ends
             return
+
+    def abort(self) -> None:
+        """From another thread: make a blocked lines() return (shutdown wakes a blocked read; close does not)."""
+        try:
+            if self.conn.sock is not None:
+                self.conn.sock.shutdown(socket.SHUT_RDWR)
+        except OSError:
+            pass
 
     def close(self) -> None:
         self.conn.close()

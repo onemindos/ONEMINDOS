@@ -33,6 +33,7 @@ from ..executors import ExecResult
 from ..hostservices import UNIT_RE, HostServicesClient, ServicesView, find_card, never_restart, read_view
 from ..identity.scopes import register_route_scope
 from ..monitoring.redact import Redactor
+from ..streamguard import END_REVOKED, StreamGuard, caller_check
 from ..netconf import NetSettings
 from ..storage import StorageTimeout, StorageUnavailable
 
@@ -118,7 +119,7 @@ def register(app: FastAPI, gw: Gateway) -> None:
              response_class=PlainTextResponse,
              responses={200: {"content": {"text/plain": {}, "text/event-stream": {}}},
                         **error_responses(401, 403, 404, 409, 429)})
-    def system_service_logs(unit: str, tail: int = Query(default=200, ge=1, le=MAX_LINES), follow: bool = False,
+    def system_service_logs(request: Request, unit: str, tail: int = Query(default=200, ge=1, le=MAX_LINES), follow: bool = False,
                             p: Principal = Depends(gw.principal)):
         """The last `tail` journal lines of a unit the registry lists, every line redacted (tokens, keys,
         passwords, e-mail and IP addresses). `follow=true` streams new lines as server-sent events for at
@@ -154,12 +155,19 @@ def register(app: FastAPI, gw: Gateway) -> None:
                 stream.close()
             return PlainTextResponse("\n".join(out) + ("\n" if out else ""), headers={"Cache-Control": "no-store"})
 
+        guard = StreamGuard(caller_check(request, gw.principal, p))  # V-04: the caller is judged again while open
+        guard.attach(stream.abort)
+
         def gen():
+            guard.start()
             try:
                 for line in stream.lines():
+                    if guard.revoked:
+                        break
                     yield f"data: {r.line(line)}\n\n"
-                yield "event: end\ndata: stream closed\n\n"
+                yield END_REVOKED if guard.revoked else "event: end\ndata: stream closed\n\n"
             finally:
+                guard.stop()
                 stream.close()
                 release(p, True)
 
