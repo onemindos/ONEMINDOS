@@ -62,6 +62,7 @@ profile onemind-gateway {
   /data/onemind/files/ rw,
   /data/onemind/files/** rwlk,
   /data/onemind/kiosk/{,**} rw,
+  /data/onemind/display/{,**} rw,
   /data/onemind/maps/packs/{,**} rwk,
   /data/storage/ r,
   /data/storage/** r,
