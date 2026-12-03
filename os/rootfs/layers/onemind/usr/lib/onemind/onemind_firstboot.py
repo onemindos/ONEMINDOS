@@ -337,7 +337,8 @@ def write(path: str, data: str, mode: int = 0o600, owner: tuple[int, int] | None
 
 def user_ids(name: str) -> tuple[int, int] | None:
     """uid/gid of a system user made at image build time (onemind 961, onemind-nats 962,
-    onemind-headscale 963); None where it does not exist (tests, a developer machine)."""
+    onemind-headscale 963; onemind-pim-dav from sysusers.d); None where it does not exist (tests, a
+    developer machine)."""
     try:
         pw = pwd.getpwnam(name)
         return pw.pw_uid, pw.pw_gid
@@ -1138,10 +1139,23 @@ def ensure_builtin_app_storage(p: Paths, ids: tuple[int, int] | None) -> None:
 
 
 def ensure_pim_dav_root(p: Paths) -> None:
-    if (ids := user_ids("onemind-pim-dav")) is not None:
-        os.makedirs(p.pim_dav, mode=0o700, exist_ok=True)
-        os.chmod(p.pim_dav, 0o700)
-        os.chown(p.pim_dav, *ids)
+    """Radicale's storage, owned by onemind-pim-dav. That id comes from sysusers.d at image build time
+    (gate review #1458), so a later image may pick another one: then everything stored under the old id
+    is re-owned. The root goes last, so an interrupted pass is finished on the next boot."""
+    if (ids := user_ids("onemind-pim-dav")) is None:
+        return
+    os.makedirs(p.pim_dav, mode=0o700, exist_ok=True)
+    os.chmod(p.pim_dav, 0o700)
+    st = os.stat(p.pim_dav)
+    if (st.st_uid, st.st_gid) == ids:
+        return
+    for dirpath, _dirs, files in os.walk(p.pim_dav, topdown=False):  # bottom-up: each folder after its files
+        for n in [*(os.path.join(dirpath, f) for f in files), *([dirpath] if dirpath != p.pim_dav else [])]:
+            try:
+                os.chown(n, *ids, follow_symlinks=False)
+            except FileNotFoundError:
+                pass
+    os.chown(p.pim_dav, *ids)
 
 
 def ensure_map_storage(p: Paths, ids: tuple[int, int] | None) -> None:

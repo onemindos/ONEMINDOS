@@ -347,9 +347,8 @@ RUN set -eu; \
     if [ "${TARGETARCH}" = amd64 ]; then command -v thermald >/dev/null || { echo "missing thermald"; exit 1; }; fi; \
     systemctl disable rpcbind.service rpcbind.socket nfs-client.target nfs-blkmap.service >/dev/null 2>&1; \
     if [ "${LEG}" = debian ]; then \
-      groupadd --system --gid 966 onemind-pim-dav; \
-      useradd --system --uid 966 --gid onemind-pim-dav --no-create-home --home-dir /nonexistent \
-        --shell /usr/sbin/nologin onemind-pim-dav; \
+      systemd-sysusers /usr/lib/sysusers.d/onemind-pim-dav.conf; \
+      getent passwd onemind-pim-dav >/dev/null; getent group onemind-pim-dav >/dev/null; \
       systemctl enable snapper-timeline.timer snapper-cleanup.timer btrfs-scrub.timer >/dev/null; \
       systemctl disable snapperd.service >/dev/null 2>&1 || true; \
       systemctl mask snapper-boot.timer snapper-boot.service btrfs-balance.timer btrfs-defrag.timer btrfs-trim.timer \
@@ -358,7 +357,7 @@ RUN set -eu; \
       systemctl enable onemind-node-exporter.service >/dev/null; \
       command -v prometheus-node-exporter >/dev/null; \
       systemctl mask radicale.service >/dev/null; \
-    fi; \
+    else rm -f /usr/lib/sysusers.d/onemind-pim-dav.conf; fi; \
     for db in passwd group shadow; do \
       grep -Eq "^$db:.*extrausers" /etc/nsswitch.conf || sed -i -E "s/^($db:.*)$/\\1 extrausers/" /etc/nsswitch.conf; \
     done; \
