@@ -12,8 +12,14 @@ from fastapi import Depends, FastAPI, Request
 from fastapi.responses import StreamingResponse
 from pydantic import ConfigDict, Field, StringConstraints, TypeAdapter
 
+from ..agent_query import AgentQueries
 from ..auth import Principal
-from ..builtin_apps.records import CreateRecordRequest, RecordInput, RecordUpdate, UpdateRecordRequest
+from ..builtin_apps.records import (
+    CreateRecordRequest,
+    RecordInput,
+    RecordUpdate,
+    UpdateRecordRequest,
+)
 from ..context import Gateway
 from ..errors import ApiError, error_responses
 from ..identity import ctx_of
@@ -85,6 +91,7 @@ def register(app: FastAPI, gw: Gateway) -> None:
     bus = LegacyBus(gw.bus)
     runtime = Runtime(app, gw, Ollama(cfg))
     app.state.legacy = runtime
+    app.state.agent_queries = AgentQueries(gw)
     if cfg.model:
         gw.on_startup(bus.start)
         gw.on_shutdown(bus.stop)
