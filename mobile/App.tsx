@@ -67,6 +67,7 @@ import { useUpdateNeeded } from './src/lib/protocol';
 import { UpdateNeededScreen } from './src/screens/UpdateNeededScreen';
 import { onForgetHub, SessionProvider, useSession, useSignedIn, type SessionDeps } from './src/session';
 import { PrefsProvider } from './src/prefs';
+import { DiscTabButton } from './src/disc/DiscTabButton';
 import { TabIcon } from './src/ui/TabIcon';
 import { useIsDark, useTheme } from './src/ui/theme';
 
@@ -145,12 +146,13 @@ function Tabs() {
     >
       <Tab.Screen name="Home" component={SpacesTab} options={{ title: 'Spaces', tabBarButtonTestID: 'tab-spaces' }} />
       <Tab.Screen name="Map" component={MapScreen} options={{ tabBarButtonTestID: 'tab-map' }} />
-      {/* Ask is the centre tab; a long press opens it with the push-to-talk entry (`talk`). */}
+      {/* The centre of the bar is the living OneMind disc (P1), not an icon: it opens OneMind and shows the box's state. A hold is the push-to-talk entry (`talk`). */}
       <Tab.Screen
         name="Ask"
         component={AskScreen}
-        options={{ tabBarButtonTestID: 'tab-ask' }}
-        listeners={({ navigation }) => ({ tabLongPress: () => navigation.navigate('Ask', { talk: Date.now() }) })}
+        options={({ navigation }) => ({
+          tabBarButton: (p) => <DiscTabButton onPress={p.onPress} onTalk={() => navigation.navigate('Ask', { talk: Date.now() })} />,
+        })}
       />
       <Tab.Screen name="Apps" component={AppsScreen} options={{ tabBarButtonTestID: 'tab-apps' }} />
       <Tab.Screen name="Inbox" component={InboxTab} options={{ tabBarBadge: inboxBadge, tabBarButtonTestID: 'tab-inbox' }} />
