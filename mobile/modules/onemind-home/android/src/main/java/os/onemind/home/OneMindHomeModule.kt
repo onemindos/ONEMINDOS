@@ -26,11 +26,36 @@ class OneMindHomeModule : Module() {
       HomeStore.refreshAll(context)
     }
 
-    // Forget everything the widgets hold (the person disconnected from the box).
+    // The state line for the ongoing notification and the Quick Settings tiles: one of stopped, needs, calm, off.
+    Function("setStatus") { state: String, title: String, text: String, count: Int, at: Double ->
+      val context = appContext.reactContext ?: throw Exceptions.ReactContextLost()
+      val known = setOf(StatusSurface.STATE_STOPPED, StatusSurface.STATE_NEEDS, StatusSurface.STATE_CALM)
+      HomeStore.prefs(context).edit().putString(HomeStore.STATUS_STATE, if (state in known) state else StatusSurface.STATE_OFF)
+        .putString(HomeStore.STATUS_TITLE, title.take(60)).putString(HomeStore.STATUS_TEXT, text.take(90))
+        .putInt(HomeStore.STATUS_COUNT, count.coerceAtLeast(0)).putLong(HomeStore.STATUS_AT, at.toLong()).apply()
+      StatusSurface.refresh(context)
+    }
+
+    Function("setStatusNotification") { enabled: Boolean ->
+      val context = appContext.reactContext ?: throw Exceptions.ReactContextLost()
+      HomeStore.prefs(context).edit().putBoolean(HomeStore.STATUS_NOTIFY, enabled).apply()
+      StatusSurface.refresh(context)
+    }
+
+    Function("statusNotificationEnabled") {
+      val context = appContext.reactContext ?: throw Exceptions.ReactContextLost()
+      HomeStore.prefs(context).getBoolean(HomeStore.STATUS_NOTIFY, false)
+    }
+
+    // Forget everything the widgets, tiles and notification hold (the person disconnected from the box).
+    // Their choice to show the notification stays.
     Function("clear") {
       val context = appContext.reactContext ?: throw Exceptions.ReactContextLost()
-      HomeStore.prefs(context).edit().clear().apply()
+      val prefs = HomeStore.prefs(context)
+      val notify = prefs.getBoolean(HomeStore.STATUS_NOTIFY, false)
+      prefs.edit().clear().putBoolean(HomeStore.STATUS_NOTIFY, notify).apply()
       HomeStore.refreshAll(context)
+      StatusSurface.refresh(context)
     }
 
     Function("canPin") {

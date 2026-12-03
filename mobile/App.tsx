@@ -30,6 +30,9 @@ import { PhotoBackupScreen } from './src/photos/PhotoBackupScreen';
 import { usePushPings } from './src/pushPings';
 import { clearWidgets, saveNeedsYou, type Target } from './src/lib/homeScreen';
 import { useHomeShortcuts } from './src/lib/useHomeShortcuts';
+import { requestStopSheet } from './src/lib/stopIntent';
+import { publishStatus, statusFor } from './src/lib/statusSurface';
+import { useStopActive } from './src/lib/stopState';
 import { IncomingFiles } from './src/files/IncomingFiles';
 import { allowNavigationLink, isRequestId } from './src/lock/actions';
 import { LockProvider } from './src/lock/LockProvider';
@@ -123,11 +126,14 @@ function Tabs() {
   const t = useTheme();
   const { pendingCount, actions } = useHubData();
   const inboxBadge = useInboxBadge();
+  const stopActive = useStopActive();
   useEffect(() => {
     void setBadge(pendingCount);
     // The Needs you widget shows this same count, but never a zero the app has not read yet.
     if (actions !== undefined) saveNeedsYou(pendingCount);
-  }, [pendingCount, actions]);
+    // The status notification and the Quick Settings tiles say the same thing in the same words as the disc.
+    publishStatus(statusFor({ signedIn: true, stopActive, pending: actions === undefined ? undefined : pendingCount }));
+  }, [pendingCount, actions, stopActive]);
   return (
     <Tab.Navigator
       screenOptions={({ route }) => ({
@@ -198,6 +204,11 @@ function SignedIn() {
   // A tapped app shortcut (long-press the icon, or an iPhone quick action) opens one fixed place.
   const pendingTarget = useRef<Target | undefined>(undefined);
   const openTarget = useCallback((t: Target) => {
+    // The hold sheet does not need the navigator: the request waits for the sheet's owner.
+    if (t.name === 'StopSheet') {
+      requestStopSheet();
+      return;
+    }
     if (!navRef.isReady()) {
       pendingTarget.current = t;
       return;

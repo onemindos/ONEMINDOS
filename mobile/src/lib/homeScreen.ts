@@ -6,7 +6,7 @@ import * as QuickActions from 'expo-quick-actions';
 import { homeNative, type HomeNative } from '../../modules/onemind-home';
 import type { RootParams } from '../nav';
 
-export type ShortcutId = 'ask-legacy' | 'needs-you' | 'map';
+export type ShortcutId = 'ask-legacy' | 'needs-you' | 'map' | 'stop';
 export interface ShortcutDef {
   id: ShortcutId;
   title: string;
@@ -23,11 +23,15 @@ export const SHORTCUTS: ReadonlyArray<ShortcutDef> = [
   { id: 'ask-legacy', title: 'Ask Legacy', icon: 'compose', url: 'onemind://builtins/legacy' },
   { id: 'needs-you', title: 'Needs you', icon: 'task', url: 'onemind://approvals' },
   { id: 'map', title: 'Map', icon: 'location', url: 'onemind://map' },
+  // Opens the two-second hold sheet; the shortcut itself stops nothing (N2).
+  { id: 'stop', title: 'Stop everything', icon: 'pause', url: 'onemind://stop' },
 ];
 
 export type Target =
   | { name: 'BuiltinApp'; params: RootParams['BuiltinApp'] }
-  | { name: 'Tabs'; params: { screen: 'Approvals' | 'Map' } };
+  | { name: 'Tabs'; params: { screen: 'Approvals' | 'Map' | 'Ask' } }
+  /** Open the Stop hold sheet (lib/stopIntent). Never stops by itself. */
+  | { name: 'StopSheet' };
 
 /** Where a tapped shortcut goes. Unknown ids (an old or forged one) go nowhere. */
 export function targetFor(id: string | undefined): Target | undefined {
@@ -35,6 +39,7 @@ export function targetFor(id: string | undefined): Target | undefined {
     case 'ask-legacy': return { name: 'BuiltinApp', params: { id: 'legacy' } };
     case 'needs-you': return { name: 'Tabs', params: { screen: 'Approvals' } };
     case 'map': return { name: 'Tabs', params: { screen: 'Map' } };
+    case 'stop': return { name: 'StopSheet' };
     default: return undefined;
   }
 }

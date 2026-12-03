@@ -2,7 +2,7 @@
 import { appPageLink, canPinIcons, clearWidgets, pinToHome, publishShortcuts, saveNeedsYou, saveSpacePanel, SHORTCUTS, spaceLink, targetFor } from './homeScreen';
 
 it('has the shortcuts that open something real, each with a distinct id', () => {
-  expect(SHORTCUTS.map((x) => x.title)).toEqual(['Ask Legacy', 'Needs you', 'Map']);
+  expect(SHORTCUTS.map((x) => x.title)).toEqual(['Ask Legacy', 'Needs you', 'Map', 'Stop everything']);
   expect(new Set(SHORTCUTS.map((x) => x.id)).size).toBe(SHORTCUTS.length);
   for (const x of SHORTCUTS) expect(targetFor(x.id)).toBeDefined();
 });
@@ -11,6 +11,7 @@ it('sends each shortcut to its place and nothing else anywhere', () => {
   expect(targetFor('needs-you')).toEqual({ name: 'Tabs', params: { screen: 'Approvals' } });
   expect(targetFor('map')).toEqual({ name: 'Tabs', params: { screen: 'Map' } });
   expect(targetFor('ask-legacy')).toEqual({ name: 'BuiltinApp', params: { id: 'legacy' } });
+  expect(targetFor('stop')).toEqual({ name: 'StopSheet' });
   expect(targetFor('delete-everything')).toBeUndefined();
   expect(targetFor(undefined)).toBeUndefined();
 });

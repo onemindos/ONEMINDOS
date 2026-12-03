@@ -15,5 +15,17 @@
       <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
       <meta-data android:name="android.appwidget.provider" android:resource="@xml/onemind_widget_space" />
     </receiver>
+    <!-- Quick Settings tiles (N2). The system binds to them, so they are exported but guarded by the tile
+         permission only the system holds. They show saved state and open a link into this app. -->
+    <service android:name="os.onemind.home.StopTileService" android:exported="true"
+      android:icon="@drawable/onemind_tile" android:label="@string/onemind_tile_stop"
+      android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+      <intent-filter><action android:name="android.service.quicksettings.action.QS_TILE" /></intent-filter>
+    </service>
+    <service android:name="os.onemind.home.NeedsYouTileService" android:exported="true"
+      android:icon="@drawable/onemind_tile" android:label="@string/onemind_tile_needs_you"
+      android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+      <intent-filter><action android:name="android.service.quicksettings.action.QS_TILE" /></intent-filter>
+    </service>
   </application>
 </manifest>

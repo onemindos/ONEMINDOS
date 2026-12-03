@@ -19,6 +19,7 @@ import { BoxSettingsSection } from './BoxSettingsSection';
 import { DeviceSection } from './DeviceSection';
 import { IdentitySection } from './IdentitySection';
 import { PushSection } from './PushSection';
+import { StatusSurfaceSection } from './StatusSurfaceSection';
 
 const LIVE_LABEL: Record<string, string> = {
   open: 'live (event stream)',
@@ -72,6 +73,7 @@ export function SettingsScreen() {
         onPermissions={() => nav.navigate('Permissions' as never)} />
       <PushSection deviceApproved={link?.state === 'active'} phone={phone} />
       <MeshSection name={name} />
+      <StatusSurfaceSection />
       <H2>Notifications on this phone</H2>
       <Card>
         <Row label="Allowed" value={notif === undefined ? 'checking…' : notif ? 'yes' : 'no'} />
