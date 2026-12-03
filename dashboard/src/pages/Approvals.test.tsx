@@ -566,10 +566,10 @@ describe('approveWithStepUp', () => {
     expect(approve).not.toHaveBeenCalled();
   });
 
-  it('falls back to a plain approve on a gateway without approve-options', async () => {
+  it('falls back to a plain approve, bound to the plan, on a gateway without approve-options', async () => {
     const approve = vi.fn(async () => ({ id: 'x' }));
     await approveWithStepUp({ approve } as never, act);
-    expect(approve).toHaveBeenCalledWith('x', undefined);
+    expect(approve).toHaveBeenCalledWith('x', { plan_sha256: SHA });
   });
 });
 

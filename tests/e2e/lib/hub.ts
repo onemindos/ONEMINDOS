@@ -66,6 +66,8 @@ export class Hub {
     const a = (await created.json()) as Action;
     const approved = await this.request.post(`${this.url}/v1/actions/${encodeURIComponent(a.id)}/approve`, {
       headers: this.headers(),
+      // An approval names the plan the owner read (G-03).
+      data: { plan_sha256: a.plan_sha256 },
       timeout,
     });
     expect(approved.status(), `approve ${type}`).toBe(200);

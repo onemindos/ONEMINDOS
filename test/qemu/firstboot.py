@@ -998,7 +998,9 @@ if phase == "file":
                                        "same_boot": boot() == b0, "boot": b0}))
 elif phase == "approve":
     st = json.load(open("/data/onemind/f20-state"))
-    code, _ = call("POST", "/v1/actions/" + st["id"] + "/approve", {})
+    # An approval names the plan the owner read (G-03): read the filed action, send its plan_sha256.
+    _, filed = call("GET", "/v1/actions/" + st["id"])
+    code, _ = call("POST", "/v1/actions/" + st["id"] + "/approve", {"plan_sha256": (filed or {}).get("plan_sha256")})
     json.dump({**st, "approve": code}, open("/data/onemind/f20-state", "w"))
     time.sleep(600)
 else:
@@ -1110,7 +1112,8 @@ def settle(a):
         time.sleep(1)
     return "timeout"
 def approve(a):
-    c, d = api("POST", "/v1/actions/%s/approve" % a["id"])
+    # An approval names the plan the owner read (G-03): send the fingerprint the filed action carries.
+    c, d = api("POST", "/v1/actions/%s/approve" % a["id"], {"plan_sha256": (a or {}).get("plan_sha256")})
     return settle(a) if c == 200 else "approve_%s" % c
 def fp(pub): return sh("ssh-keygen -l -f %s | cut -d' ' -f2" % pub)[1]
 

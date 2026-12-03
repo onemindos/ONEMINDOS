@@ -307,6 +307,7 @@ func fabricApprove(args []string, out io.Writer) error {
 		Type   string         `json:"type"`
 		State  string         `json:"state"`
 		Params map[string]any `json:"params"`
+		Plan   string         `json:"plan_sha256"`
 	}
 	base := "/v1/actions/" + url.PathEscape(id)
 	if err := httpSend(http.MethodGet, *hub, base, *token, nil, &a); err != nil {
@@ -316,7 +317,12 @@ func fabricApprove(args []string, out io.Writer) error {
 		return fmt.Errorf("action %s is %s, not node.join", id, a.Type)
 	}
 	fmt.Fprintf(out, "Approving %s %v (%v, %v) code %v\n", a.Type, a.Params["hostname"], a.Params["role"], a.Params["arch"], a.Params["match_code"])
-	if err := httpSend(http.MethodPost, *hub, base+"/approve", *token, nil, &a); err != nil {
+	// An approval names the plan the owner read (G-03): send the fingerprint of the action just read.
+	var body any
+	if a.Plan != "" {
+		body = map[string]string{"plan_sha256": a.Plan}
+	}
+	if err := httpSend(http.MethodPost, *hub, base+"/approve", *token, body, &a); err != nil {
 		return err
 	}
 	fmt.Fprintf(out, "%s\n", a.State)
