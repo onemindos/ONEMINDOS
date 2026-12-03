@@ -126,6 +126,9 @@ class ApprovalInput:
     # How long the owner held the approve control, in ms (hold-to-approve). A physical action needs
     # at least HOLD_MIN_MS; the passkey assertion, not this number, is the proof of presence.
     hold_ms: int | None = None
+    # G-03: the named legacy client that opted out of plan binding (routers/actions.py
+    # LEGACY_CLIENT_HEADER). Recorded with plan_unchecked on the approval's audit line.
+    legacy_client: str | None = None
 
 
 def _fingerprinted(plan: dict) -> tuple[dict, str]:
@@ -778,7 +781,10 @@ class ActionService:
         self, principal: Principal, action_id: str, plan_sha256: str | None = None, strict: bool = False,
         extra: ApprovalInput | None = None,
     ) -> dict:
-        """strict=True (the client sent OneMind-API-Version: 1) refuses an approval without plan_sha256."""
+        """strict=True refuses an approval without plan_sha256 when the action has a plan fingerprint
+        (lifecycle, feature and handled types). POST /v1/actions/{id}/approve always passes strict=True
+        unless a named legacy client opts out (G-03). strict=False stays for in-process callers that file
+        and approve the owner's own request in one call, where no card was read."""
         return self._audited(
             principal, "approve action", action_id, {},
             lambda: self._approve(principal, action_id, plan_sha256, strict, extra=extra or ApprovalInput()),
@@ -1011,6 +1017,22 @@ class ActionService:
             raise ApiError(409, "stale_precondition", "the approval names a different plan than the one requested",
                            reason="plan_changed")
 
+    @staticmethod
+    def _check_plan_bound(a: Action, plan_sha256: str | None, strict: bool, extra: ApprovalInput) -> dict:
+        """G-03: a person's approval names the plan they read. Feature and handled types; lifecycle
+        types check the same inline. Returns the audit facts of an unbound (legacy) approval."""
+        if a.plan_sha256 is None:
+            return {}  # nothing was fingerprinted: there is no plan to bind to
+        if plan_sha256 is None:
+            if strict:
+                raise ApiError(409, "stale_precondition", "send plan_sha256 so the approval is bound to the plan you read",
+                               reason="plan_unchecked")
+            return {"plan_unchecked": True, **({"legacy_client": extra.legacy_client} if extra.legacy_client else {})}
+        if plan_sha256 != a.plan_sha256:
+            raise ApiError(409, "stale_precondition", "the approval names a different plan than the one requested",
+                           reason="plan_changed")
+        return {}
+
     def _tainted_target_check(self, principal: Principal, app: AppEntry) -> None:
         """A tainted agent may only ask about apps the app's own aiPolicy shows to AI (#165, deny by default)."""
         try:
@@ -1103,6 +1125,8 @@ class ActionService:
                 fresh = None if spec.physical else feature_plan(a.type, a.params, details)[1]
                 self._check_tainted_approval(a, plan_sha256, standing, fresh)
                 facts = {**(facts or {}), "tainted": True, "plan_sha256": a.plan_sha256}
+            if standing is None and (unbound := self._check_plan_bound(a, plan_sha256, strict, extra)):
+                facts = {**(facts or {}), **unbound}
             if spec.plan_for and plan_sha256 is not None and plan_sha256 != a.plan_sha256:
                 raise ApiError(409, "stale_precondition", "the approval plan changed; review it again")
             return self._approve_feature(principal, a, spec, standing, facts)
@@ -1110,7 +1134,8 @@ class ActionService:
         if handler is not None:
             if plan_taint(a.plan):
                 self._check_tainted_approval(a, plan_sha256, standing, feature_plan(a.type, a.params)[1])
-            return self._approve_handled(principal, a, handler, standing)
+            unbound = {} if standing is not None else self._check_plan_bound(a, plan_sha256, strict, extra)
+            return self._approve_handled(principal, a, handler, standing, unbound)
         if a.type not in APP_CLAIMS:
             raise ApiError(409, "conflict", f"no handler for action type {a.type!r} is running")
 
@@ -1183,8 +1208,11 @@ class ActionService:
             problem = self._precondition(a.type, app_id)[1] or f"app {app_id!r} changed state concurrently"
             raise ApiError(409, "stale_precondition", problem)
         ids = {"requested_by": a.requested_by.get("id"), "approved_by": principal.id, **(standing or {})}
-        # Contract §12.4: an approval that named no plan fingerprint is allowed for old clients, but recorded.
+        # Contract §12.4, G-03: an approval that named no plan fingerprint (a named legacy client, or an
+        # in-process owner shortcut) is allowed only when not strict, and recorded.
         unchecked = {"plan_unchecked": True} if plan_sha256 is None and a.plan_sha256 is not None else {}
+        if unchecked and extra.legacy_client:
+            unchecked["legacy_client"] = extra.legacy_client
         self.audit.append(
             "action.approved", principal.as_dict(), a.id,
             {"type": a.type, "params": a.params, **ids, **unchecked, **({"owner_override": True} if override else {})},
@@ -1230,7 +1258,7 @@ class ActionService:
         self.audit.append("app.licence_accepted", principal.as_dict(), a.id, {"app_id": app.id, "licence_class": cls})
 
     def _approve_handled(self, principal: Principal, a: Action, handler: ActionHandler,
-                         standing: dict | None = None) -> dict:
+                         standing: dict | None = None, facts: dict | None = None) -> dict:
         problem = handler.recheck(a)
         if problem:
             raise ApiError(409, "stale_precondition", problem)
@@ -1241,7 +1269,8 @@ class ActionService:
         if accepted is None:
             raise ApiError(409, "conflict", "action was decided concurrently")
         ids = {"requested_by": a.requested_by.get("id"), "approved_by": principal.id, **(standing or {})}
-        self.audit.append("action.approved", principal.as_dict(), a.id, {"type": a.type, "params": a.params, **ids})
+        self.audit.append("action.approved", principal.as_dict(), a.id,
+                          {"type": a.type, "params": a.params, **ids, **(facts or {})})
         dispatched = self.repo.transition(a.id, {"accepted"}, "dispatched", self.clock())
         if dispatched is None:
             self._mark_outcome_unknown(accepted, "accepted action could not move to dispatched")

@@ -521,7 +521,8 @@ def test_owner_approval_needs_passkey_once_registered(idc, clock, settings):
     assert opts["action_sha256"].startswith("sha256:")
     assert opts["publicKey"]["allowCredentials"][0]["id"] == b64url(key.cred_id)
     assertion = key.assert_(opts["challenge"], flat=True)
-    r = idc.post(f"/v1/actions/{aid}/approve", json={"webauthn": assertion}, headers=csrf(idc))
+    r = idc.post(f"/v1/actions/{aid}/approve", json={"webauthn": assertion, "plan_sha256": opts["plan_sha256"]},
+                 headers=csrf(idc))
     assert r.status_code == 200 and r.json()["state"] in ("succeeded", "dispatched", "accepted"), r.text
     events = audit_events(settings)
     assert any(e["event"] == "auth.step_up.succeeded" and e["data"]["payload"]["action_id"] == aid for e in events)

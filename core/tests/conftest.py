@@ -40,7 +40,11 @@ def _signed_list_for_tests() -> None:
 
 _signed_list_for_tests()
 
-OWNER = {"Authorization": "Bearer dev-owner-token-change-me"}
+# G-03: approvals bind to plan_sha256 unless the client names itself as a legacy client. The suite's
+# owner approves the way pre-binding clients did; tests of the default send no such header
+# (test_plan_bound_approval.py). Remove once every approval in the suite sends plan_sha256.
+LEGACY_CLIENT = {"OneMind-Legacy-Client": "core-tests"}
+OWNER = {"Authorization": "Bearer dev-owner-token-change-me", **LEGACY_CLIENT}
 ADULT = {"Authorization": "Bearer dev-adult-token-change-me"}
 GUEST = {"Authorization": "Bearer dev-guest-token-change-me"}
 AGENT = {"Authorization": "Bearer dev-agent-token-change-me"}

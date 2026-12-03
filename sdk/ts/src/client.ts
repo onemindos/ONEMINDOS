@@ -381,7 +381,8 @@ export class OneMind {
     },
     list: () => this.call<Action[]>({ method: "GET", path: "/v1/actions" }),
     get: (id: string) => this.call<Action>({ method: "GET", path: `/v1/actions/${encodeURIComponent(id)}` }),
-    approve: (id: string) => this.decide(id, "approve"),
+    /** planSha256: the plan the approver was shown (Action.plan_sha256); an action with a plan is refused without it (409 plan_unchecked). */
+    approve: (id: string, planSha256?: string | null) => this.decide(id, "approve", planSha256),
     deny: (id: string) => this.decide(id, "deny"),
     /** Poll until the action is terminal (or the signal aborts). */
     wait: async (id: string, opts: { everyMs?: number; signal?: AbortSignal; onChange?: (a: Action) => void } = {}) => {
@@ -459,9 +460,10 @@ export class OneMind {
   };
 
   // ---- transport ---------------------------------------------------------------------------------
-  private async decide(id: string, verb: "approve" | "deny"): Promise<Action> {
+  private async decide(id: string, verb: "approve" | "deny", planSha256?: string | null): Promise<Action> {
     try {
-      return await this.call<Action>({ method: "POST", path: `/v1/actions/${encodeURIComponent(id)}/${verb}` });
+      return await this.call<Action>({ method: "POST", path: `/v1/actions/${encodeURIComponent(id)}/${verb}`,
+        ...(planSha256 ? { body: { plan_sha256: planSha256 } } : {}) });
     } catch (e) {
       if (e instanceof OneMindError && e.status !== 0 && e.status < 500) throw e;
       let got: Action;

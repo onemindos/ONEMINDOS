@@ -164,15 +164,17 @@ class _Actions(_Ns):
     def get(self, action_id: str) -> Action:
         return Action.model_validate(self.c.call(core.Req("GET", f"/v1/actions/{core.pid(action_id)}", retry=True)))
 
-    def approve(self, action_id: str) -> Action:
-        return self._decide(action_id, "approve")
+    def approve(self, action_id: str, plan_sha256: str | None = None) -> Action:
+        """plan_sha256: the plan the approver was shown (Action.plan_sha256). The gateway refuses an
+        approval of an action that has a plan without it (409 plan_unchecked)."""
+        return self._decide(action_id, "approve", {"plan_sha256": plan_sha256} if plan_sha256 else None)
 
     def deny(self, action_id: str) -> Action:
         return self._decide(action_id, "deny")
 
-    def _decide(self, action_id: str, verb: str) -> Action:
+    def _decide(self, action_id: str, verb: str, body: dict | None = None) -> Action:
         try:
-            return Action.model_validate(self.c.call(core.Req("POST", f"/v1/actions/{core.pid(action_id)}/{verb}")))
+            return Action.model_validate(self.c.call(core.Req("POST", f"/v1/actions/{core.pid(action_id)}/{verb}", body)))
         except OneMindError as e:
             if e.status and e.status < 500:
                 raise
