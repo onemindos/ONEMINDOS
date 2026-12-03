@@ -227,6 +227,16 @@ def hold_state(vm):
             "db": [get(f"DB{i}") for i in range(len(DB_FILES))]}
 
 
+def gateway_journal(vm, why):
+    """The gateway never answered (CI #1627: a crash loop after the cut, and no traceback in the log): put its
+    journal in the log so the cause is visible. Keeps the run's fail-fast setting as it was."""
+    ff = getattr(vm, "failfast", False)
+    try:
+        fb.diagnose(vm, why)
+    finally:
+        vm.failfast = ff
+
+
 def owner_ok(vm, token):
     return fb.http_code(vm, f"{fb.GW}/v1/nodes", token, timeout=600) == "200"
 
@@ -240,6 +250,7 @@ def f35(vm, token):
     ready = fb.http_code(vm, files, token, timeout=120) if token else "missing-owner-token"
     if ready != "200":
         record("F35", False, f"the Files gateway was unavailable before setup (status={ready})")
+        gateway_journal(vm, f"F35: the Files gateway was unavailable (status={ready})")
         return
     control = "powercut-control.txt"
     filename = "powercut-upload.bin"
@@ -364,6 +375,8 @@ def main():
         _, out = vm.run(f"echo TOKSHA=$(grep -c {sha} /data/onemind/gateway/tokens.yaml)")
         tok_in_file = "TOKSHA=1" in out
         tok_200 = bool(token) and owner_ok(vm, token)
+        if token and not tok_200:
+            gateway_journal(vm, "F26: the gateway did not answer the owner's token after the power cut")
         recovered = RECOVERY.search(vm.since(0))
         # Recorded, not judged: the filesystem and options of /data (nodelalloc on ext4, flushoncommit on btrfs, set by
         # data-durable) and whether onemind-k3s-settle wrote its marker on this boot (it waits for the OS's own pods).

@@ -37,6 +37,18 @@ describe('normalizeHubUrl', () => {
 });
 
 describe('HttpApi', () => {
+  it('keeps a request awaiting approval that is older than the newest page of the paged action list', async () => {
+    const urls: string[] = [];
+    const fn: FetchLike = async (url) => {
+      urls.push(url);
+      const rows = url.includes('state=awaiting_approval') ? [{ id: 'new' }, { id: 'old-pending' }] : [{ id: 'new' }, { id: 'done' }];
+      return new Response(JSON.stringify(rows), { status: 200 });
+    };
+    const got = await new HttpApi({ token: 't', baseUrl: 'http://h', fetchFn: fn }).actions();
+    expect(got.map((x) => x.id)).toEqual(['new', 'done', 'old-pending']);
+    expect(urls.some((u) => u.includes('state=awaiting_approval'))).toBe(true);
+  });
+
   it('sends the bearer token to the §3 path on the hub URL', async () => {
     const { fn, calls } = fakeFetch(200, { name: 'Home', version: '0.1.0', hub_node_id: 'abc' });
     const api = new HttpApi({ token: 'tok', baseUrl: 'https://hub.example:8080/', fetchFn: fn });

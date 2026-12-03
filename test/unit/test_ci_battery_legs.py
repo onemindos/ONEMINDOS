@@ -94,8 +94,13 @@ class BatteryLegs(unittest.TestCase):
         }
         for prefix, cond in want.items():
             self.assertEqual(step(steps, prefix)["if"], cond, prefix)
-        # Same commands and the same pass/fail rule as before the split.
-        self.assertIs(step(steps, "Secure Boot and signed UKI")["continue-on-error"], True)
+        # Same commands and the same pass/fail rule as before the split. On this branch the Secure Boot step blocks
+        # (PR #1607, rv9 T1; test_check_release_runs pins it too): the leg fails when an SB verdict is not PASS.
+        sb = step(steps, "Secure Boot and signed UKI")
+        self.assertNotIn("continue-on-error", sb)
+        self.assertEqual(sb["timeout-minutes"], 90)  # the real step took 56 min (lanes-all) and 41 min (main nightly); 20 killed it every run
+        # The battery step keeps the rootfs tar for a Secure Boot step in the same job (part all).
+        self.assertEqual(step(steps, "Battery up to")["env"]["SECUREBOOT"], "${{ inputs.secureboot }}")
         self.assertIn("make battery BOARD=${{ inputs.board }} UPTO=${{ inputs.upto }}", step(steps, "Battery up to")["run"])
         self.assertIn("make firstboot BOARD=${{ inputs.board }}", step(steps, "First boot into OneMind")["run"])
         self.assertIn("make firewall BOARD=${{ inputs.board }}", step(steps, "Host firewall scan")["run"])

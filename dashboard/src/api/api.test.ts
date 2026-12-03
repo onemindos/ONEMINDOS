@@ -103,8 +103,21 @@ describe('HttpApi (contract §3)', () => {
   it('rejects a list route whose 2xx body is not an array', async () => {
     const api = new HttpApi({ token: 't', fetchFn: vi.fn().mockResolvedValue(jsonResponse(200, { nodes: [] })) });
     await expect(api.nodes()).rejects.toMatchObject({ status: 200, code: 'unknown' });
-    const empty = new HttpApi({ token: 't', fetchFn: vi.fn().mockResolvedValue(new Response('', { status: 200 })) });
+    const empty = new HttpApi({ token: 't', fetchFn: vi.fn().mockImplementation(async () => new Response('', { status: 200 })) });
     await expect(empty.actions()).rejects.toMatchObject({ code: 'unknown' });
+  });
+
+  it('reads the newest page and every waiting request of the paged action list, without duplicates', async () => {
+    const urls: string[] = [];
+    const fetchFn = vi.fn().mockImplementation(async (url: string) => {
+      urls.push(String(url));
+      return jsonResponse(200, String(url).includes('state=awaiting_approval')
+        ? [{ id: 'new' }, { id: 'old-pending' }] : [{ id: 'new' }, { id: 'done' }]);
+    });
+    const api = new HttpApi({ token: 't', fetchFn });
+    expect((await api.actions()).map((a) => a.id)).toEqual(['new', 'done', 'old-pending']);
+    expect(urls.some((u) => u.includes('/v1/actions?limit=500'))).toBe(true);
+    expect(urls.some((u) => u.includes('state=awaiting_approval'))).toBe(true);
   });
 
   it('URL-encodes path ids', async () => {

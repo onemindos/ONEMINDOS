@@ -177,7 +177,9 @@ def test_install_alias_requires_a_flatpak_app_id_and_desktop_kind(box, params):
 
 
 def test_update_and_remove_are_approvals_too(box):
-    approve(box, ask(box, "install"))
+    install = ask(box, "install")
+    approve(box, install)
+    assert settled(box, install)["state"] == "succeeded"     # the worker thread ends it; do not race it
     box.svc.host.installed[OBSIDIAN]["update_available"] = True
     up = ask(box, "update")
     approve(box, up)
@@ -204,7 +206,9 @@ def test_an_agent_may_ask_but_never_approve_and_others_are_out(box):
 def test_requests_are_refused_not_filed_when_they_could_not_run(box):
     assert ask(box, "remove").json()["reason"] == "not_installed"
     assert ask(box, "update").json()["reason"] == "not_installed"
-    approve(box, ask(box, "install"))
+    install = ask(box, "install")
+    approve(box, install)
+    assert settled(box, install)["state"] == "succeeded"     # the worker thread ends it; do not race it
     assert ask(box, "install").json()["reason"] == "already_installed"
     assert ask(box, "update").json()["reason"] == "up_to_date"
     box.svc.host.up = False

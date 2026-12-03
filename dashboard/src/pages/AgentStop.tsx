@@ -3,14 +3,14 @@
 // Everyone signed in sees whether AI agents are stopped; only the owner gets the button. The
 // gateway is the boundary (it refuses anyone else, and refuses every agent while the switch is
 // on); the page only avoids offering what would be refused.
-import { useMemo, useState } from 'react';
-import { OneMind } from '@onemind/sdk';
+import { useState } from 'react';
 import { Button, Card, Dialog, StatusPill } from '@onemind/ui';
 import { agentKillSwitch } from '../data/agentStop';
 import { usePoll } from '../lib/hooks';
 import { useSignedIn } from '../session';
 import { useShell } from '../shell/Shell';
 import { Load, TextField, useRun } from './parts';
+import { useGateway } from '../lib/gateway';
 
 export function AgentStop() {
   const { token, mock } = useSignedIn();
@@ -20,7 +20,7 @@ export function AgentStop() {
 }
 
 function LiveAgentStop({ token, owner, roleKnown }: { token: string; owner: boolean; roleKnown: boolean }) {
-  const sdk = useMemo(() => new OneMind({ baseUrl: window.location.origin, token, retries: 1 }), [token]);
+  const sdk = useGateway(token);
   const state = usePoll(() => agentKillSwitch(sdk, 'GET'), 15_000);
   const run = useRun();
   const [confirm, setConfirm] = useState<boolean>();

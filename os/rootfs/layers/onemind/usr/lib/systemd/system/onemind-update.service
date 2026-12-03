@@ -5,8 +5,9 @@
 # onemind-firstboot has configured the box. Not enabled in the image.
 [Unit]
 Description=OneMind OS update service (TUF check, restic snapshot, RAUC install)
-After=network-online.target rauc.service onemind-health-gate.service onemind-firstboot.service
-Wants=network-online.target
+# time-sync.target (rv7 OS-11): start with a synchronised clock, waiting at most 60 s (onemind-clock-wait).
+After=network-online.target time-sync.target rauc.service onemind-health-gate.service onemind-firstboot.service
+Wants=network-online.target time-sync.target
 ConditionPathExists=/etc/onemind/update.conf
 ConditionPathExists=/data/onemind/firstboot/state.json
 ConditionPathExistsGlob=/usr/lib/onemind/tuf/*/root.json

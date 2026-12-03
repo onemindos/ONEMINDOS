@@ -15,7 +15,7 @@ const space = {
   kind: 'panels', place_id: null, split: 0.6, wallpaper: 'default',
 } as const;
 const doc: SpacesDocument = {
-  version: 1, active_space_id: 'daily',
+  version: 1, active_space_id: 'daily', classic_desktop: false,
   spaces: [
     { ...space, id: 'overview', name: 'Overview', layout: 'one', slots: [] },
     { ...space, id: 'daily', name: 'Daily', layout: 'two', slots: [

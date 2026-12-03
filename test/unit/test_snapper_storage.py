@@ -18,6 +18,12 @@ def sysconfig(text):
     return dict(re.findall(r'^([A-Z_0-9]+)="(.*)"\s*$', text, re.M))
 
 
+def limit_range(value):
+    """A snapper limit, "N" or "MIN-MAX" (snapper's Range), as (min, max)."""
+    lo, _, hi = value.partition("-")
+    return int(lo), int(hi or lo)
+
+
 class SnapperConfig(unittest.TestCase):
     def test_one_config_and_it_snapshots_storage_only(self):
         cfgs = sysconfig(rd(BASE, "etc/default/snapper"))
@@ -38,10 +44,25 @@ class SnapperConfig(unittest.TestCase):
 
     def test_retention_is_bounded_so_snapshots_cannot_fill_the_disk(self):
         c = sysconfig(rd(BASE, "etc/snapper/configs/storage"))
-        total = sum(int(c[f"TIMELINE_LIMIT_{k}"]) for k in ("HOURLY", "DAILY", "WEEKLY", "MONTHLY", "YEARLY"))
+        total = sum(limit_range(c[f"TIMELINE_LIMIT_{k}"])[1] for k in ("HOURLY", "DAILY", "WEEKLY", "MONTHLY", "YEARLY"))
         self.assertTrue(0 < total <= 60, total)
         self.assertEqual(c["BACKGROUND_COMPARISON"], "no")
         self.assertGreaterEqual(float(c["FREE_LIMIT"]), 0.1)
+
+    def test_free_space_cleanup_can_run_so_deleting_files_frees_space(self):
+        """rv7 OS-06: snapper runs the FREE_LIMIT cleanup only when the timeline limits are not all "degenerated"
+        (min == max; snapper client/cleanup.cc TimelineParameters::is_degenerated, Cleaner::is_free_aware), and
+        QGROUP="" disables SPACE_LIMIT. So the four timeline limits that keep snapshots are ranges, each lower bound
+        still keeps a short undo window, and FREE_LIMIT is on."""
+        c = sysconfig(rd(BASE, "etc/snapper/configs/storage"))
+        self.assertEqual(c["QGROUP"], "")                                 # so FREE_LIMIT is the only space guard
+        self.assertTrue(0 < float(c["FREE_LIMIT"]) < 1)
+        for k in ("HOURLY", "DAILY", "WEEKLY", "MONTHLY"):
+            self.assertRegex(c[f"TIMELINE_LIMIT_{k}"], r"^\d+-\d+$", k)
+            lo, hi = limit_range(c[f"TIMELINE_LIMIT_{k}"])
+            self.assertLess(lo, hi, k)                                   # not degenerated
+        self.assertGreaterEqual(limit_range(c["TIMELINE_LIMIT_HOURLY"])[0], 1)   # a mistake an hour ago can be undone
+        self.assertGreaterEqual(limit_range(c["TIMELINE_LIMIT_DAILY"])[0], 1)
 
     def test_the_root_is_never_snapshotted_and_apt_hooks_are_off(self):
         self.assertEqual(sysconfig(rd(BASE, "etc/default/snapper"))["DISABLE_APT_SNAPSHOT"], "yes")

@@ -99,7 +99,11 @@ func switchCommand(a *App, typ, use, short string) *cobra.Command {
 			if !ok {
 				return exitWith(ExitPending, "pending", fmt.Sprintf("left waiting for approval: onemind actions approve %s", act.Id))
 			}
-			if _, err := c.Actions.Approve(bg(), act.Id); err != nil {
+			plan := "" // bound to the plan this request was filed with (G-03)
+			if act.PlanSha256 != nil {
+				plan = *act.PlanSha256
+			}
+			if _, err := c.Actions.ApproveBound(bg(), act.Id, plan, ""); err != nil {
 				if errors.Is(err, onemind.ErrPermissionDenied) {
 					return exitWith(ExitPermissionDenied, "permission_denied",
 						fmt.Sprintf("requested %s, but this principal may not approve; an owner runs: onemind actions approve %s", act.Id, act.Id))

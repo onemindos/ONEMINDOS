@@ -148,7 +148,7 @@ func recoveryCommands(a *App) []*cobra.Command {
 		}}
 	root.AddCommand(contacts, settings, invitations)
 	root.AddCommand(recoveryFlowCommands(a)...)
-	root.AddCommand(recoveryKitCommand(a))
+	root.AddCommand(recoveryKitCommand(a), contactCommands(a, "recovery"))
 	return []*cobra.Command{root}
 }
 

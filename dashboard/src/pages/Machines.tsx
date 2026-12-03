@@ -6,7 +6,8 @@
 // unknown); the screen never guesses a better one.
 import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router';
-import { OneMind, type components, type paths } from '@onemind/sdk';
+import { type components, type paths } from '@onemind/sdk';
+import { useGateway } from '../lib/gateway';
 import { MachineCreateForm } from './MachineCreateForm';
 import { Button, Card, Dialog, EmptyState, PageHeader, StatusPill, useToast, type Tone } from '@onemind/ui';
 import type { Action, MachineActionType, MachineParams, MachineRecord, MachineSnapshot } from '../api/types';
@@ -242,6 +243,7 @@ function MachineCard({ m, pending, disabled, onSend, onRemove, onSnapshot, onClo
 
 function TransferMedia({ machine, disabled, onTransferred }: { machine: MachineRecord; disabled: boolean; onTransferred: () => void }) {
   const { token } = useSignedIn();
+  const sdk = useGateway(token);
   const { role } = useShell();
   const [transferring, setTransferring] = useState(false);
   const [result, setResult] = useState('');
@@ -252,8 +254,7 @@ function TransferMedia({ machine, disabled, onTransferred }: { machine: MachineR
     setResult('');
     try {
       const route = '/v1/machines/{name}/upload' satisfies keyof paths;
-      const sdk = new OneMind({ baseUrl: window.location.origin, token, timeoutMs: 2 * 60 * 60 * 1000, retries: 1 });
-      const response = await sdk.call<components['schemas']['MachineUploadResult']>({ method: 'POST', path: route.replace('{name}', encodeURIComponent(machine.name)) });
+      const response = await sdk.call<components['schemas']['MachineUploadResult']>({ method: 'POST', path: route.replace('{name}', encodeURIComponent(machine.name)), timeoutMs: 2 * 60 * 60 * 1000 });
       setResult(response.media.map((m) => `${m.volume} · SHA-256 ${m.sha256}`).join(' · '));
       onTransferred();
     } catch (e) { setResult(e instanceof Error ? e.message : 'The media transfer failed.'); }

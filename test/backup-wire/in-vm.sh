@@ -61,8 +61,10 @@ cp -r "$REPO/test/backup-wire/backup-probe" /opt/onemind/apps/backup-probe
 printf '{"scanned_at":"%s","result":"pass","images":[],"licence":{"spdx":"Apache-2.0","class":"L1"},"smoke":"skipped"}\n' \
   "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > /opt/onemind/apps/backup-probe/scan.json
 EXP=$(date -u -d '+1 hour' +%Y-%m-%dT%H:%M:%SZ)
-A=$(api -X POST "$GW/v1/actions" -d "{\"type\":\"app.install\",\"params\":{\"app_id\":\"backup-probe\"},\"idempotency_key\":\"e2e-install\",\"expires_at\":\"$EXP\"}" | jq -r .id)
-INSTALL=$(api -X POST "$GW/v1/actions/$A/approve")
+FILED=$(api -X POST "$GW/v1/actions" -d "{\"type\":\"app.install\",\"params\":{\"app_id\":\"backup-probe\"},\"idempotency_key\":\"e2e-install\",\"expires_at\":\"$EXP\"}")
+A=$(echo "$FILED" | jq -r .id)
+# An approval names the plan the owner read (G-03): send the fingerprint the filed action carries.
+INSTALL=$(api -X POST "$GW/v1/actions/$A/approve" -d "$(echo "$FILED" | jq -c '{plan_sha256: .plan_sha256}')")
 check "install succeeded (database, role and Secret first)" '[ "$(echo "$INSTALL" | jq -r .state)" = succeeded ]'
 check "no password in the install result" '! echo "$INSTALL" | grep -qi "password\":\|PGPASSWORD=\|postgresql://"'
 check "shared PostgreSQL is running" 'k -n onemind-db rollout status statefulset/postgres --timeout=300s >/dev/null'

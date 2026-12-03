@@ -2,12 +2,12 @@
 import { expect, test } from '@playwright/test';
 import { DASH_TOKEN, DASH_URL, FIXED_TIME } from './screens';
 
-test('Spaces preview keeps four top bar groups on one line at 1000 px with an app menu open', async ({ page, baseURL }, info) => {
+test('Spaces desktop keeps four top bar groups on one line at 1000 px with an app menu open', async ({ page, baseURL }, info) => {
   await page.setViewportSize({ width: 1000, height: 720 });
   await page.clock.setFixedTime(FIXED_TIME);
   await page.addInitScript(token => sessionStorage.setItem('onemind.token', token), DASH_TOKEN);
   await page.goto(new URL('settings/desktop', baseURL ?? DASH_URL).href);
-  const preview = page.getByRole('checkbox', { name: 'Spaces (preview)' });
+  const preview = page.getByRole('checkbox', { name: 'Spaces desktop' });
   await expect(preview).not.toBeChecked();
   await expect(page.locator('.dsk-preview-bar')).toHaveCount(0);
   await preview.check();

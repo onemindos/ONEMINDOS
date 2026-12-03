@@ -28,3 +28,9 @@
 
 - **x86_64** (OVMF) runs I1–I5. On a host without x86 KVM the run uses TCG and says so; a timeout missed only because TCG is slower is **BLOCKED (TCG timing)** with measured times, and must then pass on a KVM host (CI) before it counts.
 - Required for this task's "done": I1–I5 PASS on x86_64. An arm64 installer, if built, is reported, never required.
+
+## 4. Amendment (2026-12-02): the installed box's serial port is opted in for the owner token (rv7 OS-03)
+
+**Status:** PRE-REGISTERED in its own commit, before the change to `onemind_firstboot.py` and the harness. No criterion's PASS or FAIL text changes.
+
+From this change first boot shows the owner token only on the screen's own terminals and in `/run/onemind/owner-token`, never on a serial console, unless the machine booted with the systemd system credential `onemind.secrets-serial=yes` (`CRITERIA-FIRSTBOOT.md` section 33 has the reason). The installer test's VM (`installer.py`) carries that credential (`-smbios type=11,value=io.systemd.credential:onemind.secrets-serial=yes`) on every boot, the stick's and the installed disk's; the stick and the disk image are unchanged. So I5's "exactly one `ONEMIND OWNER TOKEN: <64 hex>` line" is read from the console as before.

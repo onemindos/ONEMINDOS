@@ -12,7 +12,7 @@ import contextlib, copy, io, os, shutil, subprocess, sys, tempfile, unittest
 import unittest.mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from _load import UPDATE, load  # noqa: E402
+from _load import UPDATE, load, with_net  # noqa: E402
 from test_tuf_repo import release  # noqa: E402
 
 try:
@@ -57,10 +57,11 @@ def make_key(label):
 
 
 def script_env(**extra):
-    env = {k: v for k, v in os.environ.items() if k not in ("CI", "GITHUB_ACTIONS", "ONEMIND_TUF_PASSPHRASE")}
+    env = {k: v for k, v in os.environ.items()
+           if k not in ("CI", "GITHUB_ACTIONS", "ONEMIND_TUF_PASSPHRASE", "ONEMIND_CEREMONY_ALLOW_NETWORK")}
     env["PYTHON"] = sys.executable
     env.update(extra)
-    return env
+    return with_net(env)                # offline (scripts/ceremony-offline.sh, V-1611-3)
 
 
 class Installed(unittest.TestCase):

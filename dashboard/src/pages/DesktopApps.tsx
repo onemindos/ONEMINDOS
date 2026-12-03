@@ -3,7 +3,7 @@
 // open an installed one in a browser tab. Reads GET /v1/desktop-apps and /search. The desktop install shorthand
 // and the other desktop actions all file requests for owner approval. Every app runs in
 // its own sandbox with one folder of its own. While the box cannot run Flatpak the screen says so.
-import { useMemo, useState } from 'react';
+import { useState } from 'react';
 import { Link } from 'react-router';
 import { OneMind, OneMindError, type components, type paths } from '@onemind/sdk';
 import { Button, Card, PageHeader } from '@onemind/ui';
@@ -13,6 +13,7 @@ import { uuidv4 } from '../lib/uuid';
 import { useSignedIn } from '../session';
 import { href } from '../shell/routes';
 import { Load } from './parts';
+import { useGateway } from '../lib/gateway';
 
 type Rec = Record<string, unknown>;
 function record(v: unknown, what: string): Rec {
@@ -38,7 +39,7 @@ export function DesktopApps() {
 
 function LiveDesktopApps({ token }: { token: string }) {
   const { canDecide } = useSignedIn();
-  const client = useMemo(() => new OneMind({ baseUrl: window.location.origin, token, retries: 1 }), [token]);
+  const client = useGateway(token);
   const status = usePoll(async () => {
     const s = record(await call(client, 'GET', '/v1/desktop-apps'), 'desktop apps status');
     return { service: record(s.service, 'desktop apps status'), installed: list(s.installed, 'desktop apps status'), stream: record(s.stream, 'desktop apps status') };

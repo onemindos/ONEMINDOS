@@ -21,3 +21,6 @@ __pycache__/
 /sdk/ts/src/gen/schema.ts
 # local agent sessions and worktrees (Claude Code); never shared
 /.claude/
+
+# Offline map glyphs and sprites: fetched and sha256-checked by the image build (I3), never committed
+/dashboard/public/map-assets/

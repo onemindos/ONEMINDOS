@@ -14,13 +14,16 @@ The interface between this pipeline and the updater is **[CHANNEL.md](CHANNEL.md
 |---|---|---|
 | `unit` | Unit tests for everything here (also on every PR touching `os/update/`) | `tests/` |
 | `check` (per board) | Package list of the **last published** build (channel assets `current-<board>.*`), or of a fresh rootfs build when nothing is published yet | — |
+| `rauc-keys` | Environment `rauc-signing`. Are the RAUC release keys usable: signer present, `ONEMIND_RAUC_KEYRING_CERT` is the CA and not the signer, the signer chains to it with 30+ days left (warns at 60). Its verdict feeds `decide`'s switch | `check-rauc-keys.sh` |
 | `decide` | Debian security tracker JSON → per-board report; choose a newer snapshot.debian.org timestamp that carries the fixes; publish switch | `check-security.py`, `pick-snapshot.py` |
 | `build` (per board: x86_64-efi, vm, vm-do, arm64-efi) | Rootfs from the commit plus the generated snapshot change; post-build check; OpenVEX from the tracker; SBOM (syft); CVE scan (Trivy v0.76.2 with the VEX); ClamAV with fresh signatures; scan gate; signed RAUC bundle | `scan-rootfs.sh`, `debian-vex.py`, `scan-gate.py`, `build-release.sh` |
 | `battery-*` | QEMU battery through `battery.yml` (new optional `snapshot` input): T0–T5 incl. T4v/T5v on x86_64-efi and vm-do (+TC1), T0–T1 on arm64-efi. Any FAIL fails the job, and `tuf`/`publish` depend on it | `test/qemu/` (unchanged) |
 | `installer` | The USB installer stick (I1-I5). Release-signed build: the `x86_64-efi` image with the release CA (the bundle's public `keyring.pem`) as its keyring, no key used, so a box installed from it takes every later release ([UPDATES.md](../boards/installer-x86_64/UPDATES.md)). The image's keyring (read back from the assembled tree) must accept this run's bundle (`rauc info`) and its packages must equal the signed build's. Dry run: the dev stick, built like image.yml's, plus a rehearsal of the release image with the dry run's public throwaway keyring. Reads no secret; not a publishing gate | `scripts/release/installer-payload.py`, `os/assemble/release-image.sh`, `scripts/release/check-release-image.sh` |
 | `tuf` | TUF targets/snapshot/timestamp on top of the published channel; a python-tuf client then verifies every new file. The downloaded channel metadata is verified against the committed root first (never re-signed blind), an existing channel must download completely (restarting at version 1 would freeze every box), and only throwaway-key runs may list `dry_run` bundles (`--allow-dry-run`) | `tuf-repo.py` |
 | `publish` | Only when the switch is on (below). Tags the exact source, creates release `os-security-<version>`, updates the rolling release `os-channel-security` (targets first, `timestamp.json` last) | — |
-| `timestamp` (every 6 h) | Re-signs `timestamp.json` (1-day expiry), and `snapshot`/`targets` near expiry | `tuf-repo.py refresh` |
+| `installer-sign`, `installer-attach` | Publishing runs only, after `publish`: sign the release stick's checksums with the RAUC signer (environment `rauc-signing`), then attach the stick, its CA and the signed sums to `os-security-<version>` (rv8 F17) | `scripts/release/installer-sums.sh` |
+| `timestamp` (every 6 h) | Re-signs `timestamp.json` (1-day expiry), and `snapshot`/`targets` near expiry; puts a newly committed root (`<N>.root.json`) on the channel without a rebuild (rv8 F14) | `tuf-repo.py refresh`, `add-root` |
+| `root-expiry` | Red 60 days before the committed TUF root, RAUC signer or RAUC CA expires (rv8 F13) | `root-expiry.py`, `cert-expiry.sh` |
 
 **Triggers and permissions:**
 - **Triggers:** cron nightly at 02:23 UTC, plus 6-hourly for re-signing.
@@ -52,15 +55,15 @@ These are founder decisions ([CHANNEL.md §6–7](CHANNEL.md)). The pipeline nam
 
 | Repository setting | Kind | Purpose |
 |---|---|---|
-| `ONEMIND_RAUC_SIGNING_KEY` | secret | PEM private key that signs RAUC bundles (K-RAUC-SIGN; certificate with EKU codeSigning) |
-| `ONEMIND_RAUC_SIGNING_CERT` | secret | Its certificate (PEM) |
-| `ONEMIND_RAUC_KEYRING_CERT` | secret (public content), optional | The CA certificate the image trusts (`/etc/rauc/keyring.pem`, K-RAUC-CA); defaults to the signing cert |
+| `ONEMIND_RAUC_SIGNING_KEY` | secret of the Environment `rauc-signing` (`main` only; rv8 F3) | PEM private key that signs RAUC bundles (K-RAUC-SIGN; certificate with keyUsage digitalSignature, `os/assemble/signer.ext`) |
+| `ONEMIND_RAUC_SIGNING_CERT` | secret of `rauc-signing` | Its certificate (PEM), issued by the CA, 1 year |
+| `ONEMIND_RAUC_KEYRING_CERT` | secret of `rauc-signing` (public content), **required to publish** | The RAUC CA certificate the image trusts (`/etc/rauc/keyring.pem`, K-RAUC-CA). Never the signer: `rauc-keys`/`decide` and `build-release.sh` refuse it (rv8 F4, `check-rauc-keys.sh`) |
 | `ONEMIND_TUF_TARGETS_KEY` / `_SNAPSHOT_KEY` / `_TIMESTAMP_KEY` | secrets of the Environment `tuf-signing` (`main` only; D-010) | ed25519 PKCS#8 PEM private keys of the online TUF roles (K-TUF-ONLINE) |
 | `ONEMIND_TUF_ROOT_KEY` | — | **Deliberately not used.** The root signs offline (K-ROOT, 2-of-3). CI never holds it |
 | `ONEMIND_SECURITY_PUBLISH` | variable | `true` turns publishing on |
 
 **Publishing happens only when all of these hold:**
-- the RAUC and online TUF secrets exist;
+- the RAUC and online TUF secrets exist, and the RAUC keyring is the CA the signer chains to, with 30+ days left;
 - `os/rootfs/layers/base/usr/lib/onemind/tuf/security/root.json` is committed;
 - the variable is `true`;
 - the run is not a `dry_run` dispatch.
@@ -70,7 +73,7 @@ These are founder decisions ([CHANNEL.md §6–7](CHANNEL.md)). The pipeline nam
 - Results stay as workflow artifacts (`release-<board>`, `tuf-security-metadata`, `decide`).
 - Nothing is uploaded to a release.
 
-**The TUF keys live in the Environment `tuf-signing`** (D-010), restricted to `main`; the jobs that read them declare it, and `test/unit/test_tuf_secrets.py` fails if anything else does. A required reviewer on that environment would stop the nightly automation, so there is none. The RAUC secrets are not part of this: put them in an Environment the same way when the founder decides.
+**The TUF keys live in the Environment `tuf-signing`** (D-010), restricted to `main`; the jobs that read them declare it, and `test/unit/test_tuf_secrets.py` fails if anything else does. A required reviewer on that environment would stop the nightly automation, so there is none. The RAUC secrets live the same way in the Environment `rauc-signing` (`main` only, no reviewer), declared only by `rauc-keys`, `build` and `installer-sign` (same test). They are made by `scripts/rauc-ca.sh` at the ceremony (CEREMONY.md).
 
 **Bootstrapping the root (offline, once per channel).** The full runbook is [CEREMONY.md](CEREMONY.md); print [CEREMONY-CHECKLIST.md](CEREMONY-CHECKLIST.md).
 1. Practise first: `scripts/tuf-bootstrap-root.sh rehearse <dir>` (a VM or container with networking off). It does the whole 2-of-3 ceremony on throwaway keys.
@@ -119,6 +122,7 @@ V/bin/python -I os/update/tuf-repo.py verify --repo chan --root root/root.json
 | `pick-snapshot.py` | Choose the snapshot timestamp (`pick`), write the generated change (`apply`), print the release version (`version`) |
 | `debian-vex.py` | OpenVEX v0.2.0 from tracker states: `not_affected` (fixed_version 0), `fixed`, `affected` with Debian's no-dsa/ignored/postponed reason |
 | `scan-rootfs.sh`, `fetch-tools.sh`, `scan-gate.py` | Scans and the gate; Trivy and syft pinned by version + sha256, ClamAV by image digest (`os/versions.lock.yaml`) |
+| `licence-gate.py`, `licence-watch.txt` | Task I29: debian/copyright of every Lane I package in the built rootfs (section non-free/contrib or a non-open licence fails; unreadable = UNVERIFIED), model and voice list licences, SBOM annotations; runs in every `image.yml` build and in `scan-rootfs.sh`, next to a `debsecan` report from the tools image |
 | `build-release.sh` | Tree → ext4 → signed verity bundle + `release-<board>.json`, in the tools container |
 | `tuf-repo.py`, `requirements-tuf.txt` | TUF tool on python-tuf 7.0.1 (hash-pinned): keygen, offline `init-root`, `build`, `refresh`, `verify` |
 | `tests/` | `unittest` suites with a recorded tracker fixture (subset of the 2026-11-12 tracker JSON plus synthetic states) |

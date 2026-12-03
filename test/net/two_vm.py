@@ -481,10 +481,11 @@ class Suite:
         body = json.dumps({"type": "app.install", "params": {"app_id": APP}, "idempotency_key": "net2vm-app", "expires_at": exp})
         code, out = self.api("/v1/actions", f"-H 'Content-Type: application/json' -d {sh_q(body)}")
         try:
-            aid = json.loads(out)["id"]
+            filed = json.loads(out)
+            aid = filed["id"]
         except Exception:
             return self.block(["N2-6", "N2-7"], f"app.install could not be filed (HTTP {code}): {out[:150]}")
-        code, out = self.api(f"/v1/actions/{aid}/approve", "-X POST")
+        code, out = self.api(f"/v1/actions/{aid}/approve", "-X POST -H 'Content-Type: application/json' -d " + sh_q(json.dumps({"plan_sha256": filed.get("plan_sha256")})))
         rc, pods = self.hubrun(f"for i in $(seq 1 60); do k3s kubectl -n app-{APP} get pods --no-headers 2>/dev/null | grep -q '1/1 *Running' && echo ready && break; sleep 5; done", 330)
         if "ready" not in pods:
             return self.R.set("N2-6", "FAIL", f"{APP} not running after approved app.install (approve HTTP {code})") or self.block(["N2-7"], "N2-6 failed")

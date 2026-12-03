@@ -384,6 +384,132 @@ def static_scan(entry: AppEntry) -> tuple[list[str], list[str]]:
     return problems + found, images
 
 
+KUSTOMIZATION_FILES = ("kustomization.yaml", "kustomization.yml", "Kustomization")
+CONTAINER_LISTS = ("containers", "initContainers", "ephemeralContainers")
+
+
+def _has_key(node: Any, key: str) -> bool:
+    if isinstance(node, dict):
+        return key in node or any(_has_key(v, key) for v in node.values())
+    if isinstance(node, list):
+        return any(_has_key(v, key) for v in node)
+    return False
+
+
+def _json6902_rewrites_image(op: dict) -> bool:
+    """A JSON patch operation that sets, moves, adds or removes a container image or a whole container."""
+    for ptr in (op.get("path"), op.get("from")):
+        if not isinstance(ptr, str):
+            continue
+        segs = ptr.strip("/").split("/")
+        if segs[-1] == "image" or segs[-1] in CONTAINER_LISTS or (len(segs) > 1 and segs[-2] in CONTAINER_LISTS):
+            return True
+    return _has_key(op.get("value"), "image")
+
+
+def _patch_rewrites_image(docs: list[Any]) -> bool:
+    for doc in docs:
+        if isinstance(doc, list):                                      # JSON 6902: a list of operations
+            if any(not isinstance(op, dict) or _json6902_rewrites_image(op) for op in doc):
+                return True
+        elif isinstance(doc, dict):                                    # strategic merge: any image, or a $patch directive
+            if _has_key(doc, "image") or _has_key(doc, "$patch"):
+                return True
+        elif doc is not None:
+            return True
+    return False
+
+
+def image_rewrites(entry: AppEntry) -> list[str]:
+    """Why the images in the manifests are not the images that would run (second review V-1614-1), read as data.
+
+    plan_images() reads the images from resources/bases/components; kustomize can still change them after that:
+    an `images:` field, a patch that sets an image or adds or removes a container, or a replacement into an image
+    field. The approval card would then show one image and the box run another, so such an app is refused at plan
+    time (the owner sees why before approving), in every kustomization the render reaches (overlays, components).
+    An empty list means the plan's images are the ones that run; the executor's I-02 check stays as the backstop."""
+    try:
+        mdir = entry.manifests_dir
+    except ValueError as exc:
+        return [f"Z-02 {exc}"]
+    app_root = entry.dir.resolve()
+    problems: list[str] = []
+    todo, seen = [mdir.resolve()], set()
+    while todo:
+        d = todo.pop()
+        if d in seen:
+            continue
+        seen.add(d)
+        kfile = next((d / n for n in KUSTOMIZATION_FILES if (d / n).is_file()), None)
+        if kfile is None:
+            continue
+        rel = os.path.relpath(kfile, app_root)
+        try:
+            kust = next(iter(_yaml_docs(kfile)), None) or {}
+        except (ValueError, yaml.YAMLError, OSError) as exc:
+            problems.append(f"I-03 {rel}: cannot be read ({exc.__class__.__name__}), so its images cannot be known")
+            continue
+        if not isinstance(kust, dict):
+            problems.append(f"I-03 {rel}: not a mapping, so its images cannot be known")
+            continue
+        if kust.get("images"):
+            problems.append(f"I-03 {rel}: `images:` changes images after the plan reads them; write the final image "
+                            "(with its digest) in the manifest instead")
+        for key in ("patches", "patchesStrategicMerge", "patchesJson6902"):
+            for i, ref in enumerate(kust.get(key) or []):
+                text, where = None, f"{key}[{i}]"
+                if isinstance(ref, dict) and isinstance(ref.get("patch"), str):
+                    text = ref["patch"]
+                else:
+                    path = ref.get("path") if isinstance(ref, dict) else ref
+                    if isinstance(path, str) and "\n" not in path and not path.lstrip().startswith(("{", "[", "-")):
+                        target = (d / path).resolve()
+                        if not target.is_relative_to(app_root) or not target.is_file():
+                            problems.append(f"I-03 {rel} {where}: {path!r} cannot be read, so its images cannot be known")
+                            continue
+                        where = f"{where} ({path})"
+                        try:
+                            docs = list(_yaml_docs(target))
+                        except (ValueError, yaml.YAMLError, OSError) as exc:
+                            problems.append(f"I-03 {rel} {where}: cannot be read ({exc.__class__.__name__})")
+                            continue
+                        if _patch_rewrites_image(docs):
+                            problems.append(f"I-03 {rel} {where}: the patch sets an image or adds or removes a "
+                                            "container; put that container in the manifest itself")
+                        continue
+                    text = path if isinstance(path, str) else None
+                if text is None:
+                    problems.append(f"I-03 {rel} {where}: unreadable patch, so its images cannot be known")
+                    continue
+                try:
+                    docs = list(yaml.safe_load_all(text))
+                except yaml.YAMLError:
+                    problems.append(f"I-03 {rel} {where}: the inline patch cannot be read")
+                    continue
+                if _patch_rewrites_image(docs):
+                    problems.append(f"I-03 {rel} {where}: the patch sets an image or adds or removes a container; "
+                                    "put that container in the manifest itself")
+        for i, rep in enumerate(kust.get("replacements") or []):
+            body: Any = rep
+            if isinstance(rep, dict) and isinstance(rep.get("path"), str):
+                target = (d / rep["path"]).resolve()
+                try:
+                    body = list(_yaml_docs(target)) if target.is_relative_to(app_root) and target.is_file() else None
+                except (ValueError, yaml.YAMLError, OSError):
+                    body = None
+            if body is None or "image" in yaml.safe_dump(body) or any(c in yaml.safe_dump(body) for c in CONTAINER_LISTS):
+                problems.append(f"I-03 {rel} replacements[{i}]: may write into an image or a container; "
+                                "write the final image in the manifest instead")
+        for key in ("resources", "bases", "components"):
+            for ref in kust.get(key) or []:
+                path = ref.get("path") if isinstance(ref, dict) else ref
+                if isinstance(path, str) and "://" not in path:
+                    target = (d / path).resolve()
+                    if target.is_dir() and target.is_relative_to(app_root):
+                        todo.append(target)
+    return problems
+
+
 @dataclass(frozen=True)
 class SourceAppEntry(AppEntry):
     """A catalog app that comes from a community source (read from its pinned checkout)."""

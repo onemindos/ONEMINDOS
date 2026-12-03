@@ -7,7 +7,7 @@
 // test forbids any button there whose name contains "set".
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router';
-import { OneMind, OneMindError } from '@onemind/sdk';
+import { OneMindError } from '@onemind/sdk';
 import { Button, Dialog, Icon, formatAgo, useOptionalCustomize } from '@onemind/ui';
 import { ApiError } from '../../api/types';
 import { personStorage } from '../../data/prefs';
@@ -18,6 +18,7 @@ import { PRO_ROLES, type View } from '../roles';
 import { backupTile, networkTile, storageTile, updatesTile, UNKNOWN, type TileValue } from './quickData';
 import { type ViewChoice } from './viewPref';
 import './quick.css';
+import { useGateway } from '../../lib/gateway';
 
 export interface QuickSettingsProps {
   /** The signed-in role (roles.ts); undefined until known. */
@@ -31,7 +32,7 @@ export interface QuickSettingsProps {
 
 function useSdk() {
   const { token } = useSignedIn();
-  return useMemo(() => new OneMind({ baseUrl: window.location.origin, token, retries: 1 }), [token]);
+  return useGateway(token);
 }
 
 export function QuickSettings(props: QuickSettingsProps) {

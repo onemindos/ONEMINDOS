@@ -23,6 +23,8 @@ export function signInError(e: unknown): string {
     if (e.reason === 'bad_credentials') return 'That password is not right. Nothing was changed.';
     if (e.reason === 'weak_password') return 'The new password must be at least 12 characters long.';
     if (e.reason === 'totp_invalid') return 'That code does not match. Type the 6 digits your app shows now; if it keeps failing, check the time on your phone.';
+    if (e.reason === 'password_required') return 'Type your current password first. Nothing was changed.';
+    if (e.reason === 'step_up_required') return 'This change needs a fresh check with your passkey, or your password and authenticator code. Nothing was changed; try again and confirm when asked.';
     if (e.reason === 'session_required') return 'This needs you to be signed in on this device. Sign out, sign in again and try once more.';
     if (e.status === 429) return 'Too many tries. Wait a minute, then try again.';
     if (e.status === 409) return e.message.charAt(0).toUpperCase() + e.message.slice(1) + '.';
@@ -115,15 +117,26 @@ function AuthenticatorCard({ sdk, methods, reload }: { sdk: Sdk; methods: Method
   const [secret, setSecret] = useState<Secret>();
   const [code, setCode] = useState('');
   const [password, setPassword] = useState('');
+  const [setupPassword, setSetupPassword] = useState('');
   const [turningOff, setTurningOff] = useState(false);
   const [note, setNote] = useState<string>();
   const { busy, failed, run } = useJob();
 
+  // #1281: the gateway asks for the current password, and once the box has passkeys a step-up that the SDK
+  // (useGateway) completes in place with the passkey prompt or the password and authenticator code.
   const start = () => void run(async () => {
     setNote(undefined);
-    const r = await viaSdk(() => sdk.call<components['schemas']['TotpSetup']>({ method: 'POST', path: '/v1/auth/totp/setup' }));
+    const r = await viaSdk(() => sdk.call<components['schemas']['TotpSetup']>({ method: 'POST', path: '/v1/auth/totp/setup', body: { password: setupPassword } }));
+    setSetupPassword('');
     setSecret(r.one_time);
   });
+  const setupForm = (
+    <form className="dash-form" onSubmit={(e) => { e.preventDefault(); start(); }} aria-label="Set up an authenticator code">
+      <label htmlFor="totp-setup-password">Your current password</label>
+      <input id="totp-setup-password" type="password" autoComplete="current-password" value={setupPassword} maxLength={1024} onChange={(e) => setSetupPassword(e.target.value)} />
+      <Button type="submit" variant="ghost" disabled={busy || !setupPassword}>Set up an authenticator code</Button>
+    </form>
+  );
   const confirm = (e: FormEvent) => {
     e.preventDefault();
     void run(async () => {
@@ -186,12 +199,12 @@ function AuthenticatorCard({ sdk, methods, reload }: { sdk: Sdk; methods: Method
         <details>
           <summary>You sign in with a passkey, so you do not need this. Set one up anyway</summary>
           <p className="om-hint">Only useful if you also sign in with your password somewhere a passkey does not work.</p>
-          <Button variant="ghost" disabled={busy} onClick={start}>Set up an authenticator code</Button>
+          {setupForm}
         </details>
       ) : (
         <>
           <p className="om-hint">The safer step is a passkey: add one under Passkeys on this page. Use an authenticator code only if you keep signing in with your password.</p>
-          <Button variant="ghost" disabled={busy} onClick={start}>Set up an authenticator code</Button>
+          {setupForm}
         </>
       )}
     </Card>

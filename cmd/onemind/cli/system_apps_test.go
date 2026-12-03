@@ -15,11 +15,19 @@ const systemBody = `[{"id":"files","name":"Files","kind":"native","update":"os",
 {"id":"notebook","name":"Notebook","kind":"container","update":"own","disable":"allowed","enabled":false,"can_disable":true,
 "status":"stopped","version":"1.2.0","license":"MIT","update_channel":"stable"}]`
 
+const systemPlan = "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+
 func systemHub(t *testing.T) (*sync.Mutex, *[]map[string]any) {
 	t.Helper()
 	isolate(t)
 	var mu sync.Mutex
 	var filed []map[string]any
+	done := func(w http.ResponseWriter) {
+		jsonOut(w, 200, map[string]any{"id": "act-1", "type": "app.enable", "params": map[string]any{"app_id": "notebook"},
+			"state": "succeeded", "requested_by": map[string]any{"id": "owner", "kind": "person"},
+			"decided_by": map[string]any{"id": "owner", "kind": "person"}, "idempotency_key": "k",
+			"created_at": "2026-11-12T09:00:00Z", "updated_at": "t", "expires_at": "2026-11-13T09:00:00Z", "version": 3})
+	}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		mu.Lock()
 		defer mu.Unlock()
@@ -33,7 +41,15 @@ func systemHub(t *testing.T) (*sync.Mutex, *[]map[string]any) {
 			filed = append(filed, b)
 			jsonOut(w, 201, map[string]any{"id": "act-1", "type": b["type"], "params": b["params"], "state": "awaiting_approval",
 				"requested_by": map[string]any{"id": "owner", "kind": "person"}, "idempotency_key": b["idempotency_key"],
-				"created_at": "2026-11-12T09:00:00Z", "updated_at": "t", "expires_at": b["expires_at"], "version": 1})
+				"created_at": "2026-11-12T09:00:00Z", "updated_at": "t", "expires_at": b["expires_at"], "version": 1,
+				"plan_sha256": systemPlan})
+		case r.URL.Path == "/v1/actions/act-1/approve" && r.Method == http.MethodPost:
+			var b map[string]any
+			_ = json.NewDecoder(r.Body).Decode(&b)
+			filed = append(filed, map[string]any{"approve": b})
+			done(w)
+		case r.URL.Path == "/v1/actions/act-1" && r.Method == http.MethodGet:
+			done(w)
 		case r.URL.Path == "/v1/instance":
 			jsonOut(w, 200, map[string]any{"name": "Test", "version": "0.1.0", "hub_node_id": "abc"})
 		default:
@@ -69,5 +85,20 @@ func TestDisableFilesAnApprovalRequestForTheOwner(t *testing.T) {
 	// no TTY and no flag: nothing is filed
 	if r := run(t, "", false, "apps", "enable", "notebook"); r.code != ExitUsage || len(*filed) != 1 {
 		t.Fatalf("enable without a flag %+v", r)
+	}
+}
+
+// G-03: the owner's --yes approval is bound to the plan the request was filed with.
+func TestYesApprovesBoundToThePlanItFiled(t *testing.T) {
+	mu, filed := systemHub(t)
+	r := run(t, "", false, "apps", "enable", "notebook", "--yes", "--json")
+	mu.Lock()
+	defer mu.Unlock()
+	if r.code != 0 || len(*filed) != 2 {
+		t.Fatalf("enable --yes %+v filed=%v", r, *filed)
+	}
+	body, _ := (*filed)[1]["approve"].(map[string]any)
+	if body["plan_sha256"] != systemPlan {
+		t.Fatalf("approve body %v: want plan_sha256 %s", body, systemPlan)
 	}
 }

@@ -8,6 +8,7 @@ import { renderApp } from '../../test/helpers';
 const kiosk = '/display/HDMI-A-1?kiosk=1';
 const doc: SpacesDocument = {
   version: 1,
+  classic_desktop: false,
   active_space_id: 'overview',
   display_pins: { 'HDMI-A-1': 'office' },
   spaces: [

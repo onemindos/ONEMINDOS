@@ -1,0 +1,47 @@
+# SPDX-License-Identifier: Apache-2.0
+# The fixed WireGuard link to the owner's relay (NETWORKING.md §4.4, CORE-NET-7). The read-only root has no
+# writable /etc/systemd/network, so the link saved on /data is rendered into /run/systemd/network at every boot,
+# before systemd-networkd reads it. A box with no saved link skips this. Set up with `onemindd relay link set`.
+[Unit]
+Description=OneMind relay link (systemd-networkd WireGuard)
+Documentation=https://github.com/onemindos/onemindos/blob/main/docs/architecture/NETWORKING.md
+DefaultDependencies=no
+RequiresMountsFor=/data
+After=local-fs.target
+Before=systemd-networkd.service
+ConditionPathExists=/data/onemind/relay/link.json
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/bin/onemindd relay link apply
+ProtectHome=yes
+PrivateTmp=yes
+NoNewPrivileges=yes
+# Score gate (test_unit_security). It reads/creates the key under /data/onemind/relay, writes /run/systemd/network and
+# hands them to group systemd-network (chown/chmod), so root keeps only those file capabilities and nothing else.
+ProtectSystem=strict
+ReadWritePaths=/data/onemind/relay /run/systemd/network
+CapabilityBoundingSet=CAP_CHOWN CAP_FOWNER CAP_DAC_OVERRIDE
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+ProcSubset=pid
+LockPersonality=yes
+RestrictRealtime=yes
+RestrictNamespaces=yes
+RestrictSUIDSGID=yes
+RestrictAddressFamilies=AF_UNIX
+MemoryDenyWriteExecute=yes
+RemoveIPC=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+IPAddressDeny=any
+
+[Install]
+WantedBy=systemd-networkd.service

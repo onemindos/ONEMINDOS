@@ -35,6 +35,10 @@ def strip_escapes(text):
 # The version stops at whitespace or ";": the fell-back line reads "version=2; slot B (v2) marked bad ...".
 GATE = r"HEALTH-GATE: \S+ RESULT (\S+) slot=(\w) version=([^\s;]+)([^\n]*)"
 ENV = "grub-editenv /boot/efi/EFI/BOOT/grubenv list"
+# First boot shows the owner token and the boot menu password on the screen only, never on a serial console, unless
+# the machine booted with this systemd credential (rv7 OS-03, CRITERIA-FIRSTBOOT.md section 34). The battery reads
+# them from the serial log, so every test VM opts in; the image itself is booted unmodified.
+SECRETS_SERIAL = ["-smbios", "type=11,value=io.systemd.credential:onemind.secrets-serial=yes"]
 B = "/run/onemind-test/bundles"
 ORDER = ["T1", "TC1", "T2", "T11", "T3", "T4", "T5", "T6", "T7", "T8", "T9", "T10"]
 # Data disk failure (CRITERIA-DATAFAIL.md): the GPT name the box mounts /data by, and the renamed one.
@@ -96,7 +100,7 @@ class VM:
                "-nodefaults", "-display", "none", "-vga", "none",
                "-nic", f"user,model=virtio-net-pci,restrict=on,hostfwd=tcp:127.0.0.1:{self.fwd}-:8080{self.nic_extra}",
                "-device", "i6300esb", "-action", "watchdog=reset"]
-        cmd += self.extra_args
+        cmd += self.extra_args + SECRETS_SERIAL
         if c["code"]:
             cmd += ["-drive", f"if=pflash,format=raw,readonly=on,file={c['code']}",
                     "-drive", f"if=pflash,format=raw,file={self.vars}"]
@@ -291,6 +295,14 @@ def tag(out, name):
     return real[-1] if real else (vals[-1] if vals else None)
 
 
+# The guest's first global IPv4 address, waiting up to 60 s for the DHCP lease (#955): on a loaded host the lease
+# arrives after the shell prompt, and an empty address sent the guest-side curl to http://:8080/ and failed TD1/TD2.
+# Recovery still has to get an address and serve the 503 page; only the moment we read it moved.
+IP_WAIT_CMD = ("IPADDR=; for i in $(seq 60); do "
+               "IPADDR=$(ip -4 -o addr show scope global | awk '{print $4}' | cut -d/ -f1 | head -n1); "
+               "[ -n \"$IPADDR\" ] && break; sleep 1; done; echo \"IP=$IPADDR\"")
+
+
 def recovery_check(vm, full=True):
     """One recovery boot: the console line, then (full) the recovery state and reachability (§1)."""
     m = vm.expect_line(RECOV, 600)
@@ -301,7 +313,7 @@ def recovery_check(vm, full=True):
         return d
     _, o = vm.run("for u in onemind-recovery.target emergency.target rescue.target; do echo \"ACT_${u%%.*}=$(systemctl is-active $u)\"; done; "
                   "for u in onemind-health-gate k3s; do echo \"RAN_$u=$(systemctl show -p InactiveExitTimestampMonotonic --value $u.service)\"; done; "
-                  "echo \"IP=$(ip -4 -o addr show scope global | awk '{print $4}' | cut -d/ -f1 | head -n1)\"")
+                  + IP_WAIT_CMD, 120)
     d["recovery_active"] = tag(o, "ACT_onemind-recovery") == "active"
     d["no_emergency"] = tag(o, "ACT_emergency") != "active" and tag(o, "ACT_rescue") != "active"
     d["gate_k3s_never_started"] = tag(o, "RAN_onemind-health-gate") == "0" and tag(o, "RAN_k3s") == "0"

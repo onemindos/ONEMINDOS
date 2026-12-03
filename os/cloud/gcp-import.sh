@@ -23,6 +23,6 @@ Image $NAME. The uploaded object can be deleted: gcloud storage rm $BUCKET/$N.ta
 Launch a hub (Shielded VM Secure Boot must stay off: GRUB is unsigned):
   gcloud compute instances create onemind-hub --image $NAME --machine-type e2-medium --boot-disk-size 40GB \\
     --metadata-from-file user-data=hub.yaml --metadata "ssh-keys=admin:\$(cat ~/.ssh/id_ed25519.pub)"
-Owner token: gcloud compute instances get-serial-port-output onemind-hub | grep 'ONEMIND OWNER TOKEN'
-         or: ssh admin@<ip> sudo cat /run/onemind/owner-token   (until the first reboot)
+Owner token (never printed on the serial console, so not in get-serial-port-output):
+  ssh admin@<ip> sudo cat /run/onemind/owner-token   (until the first reboot)
 HINT

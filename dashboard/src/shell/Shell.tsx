@@ -38,7 +38,7 @@ import { useKeymap } from './keys/useKeymap';
 import { DesktopShell, type DockApp } from './DesktopShell';
 import { fleetCounts } from './StatusStrip';
 import { useLayoutMode, type LayoutMode } from './layoutMode';
-import { SpacesPreviewProvider, useSpacesPreview } from './spacesPreview';
+import { SpacesDesktopProvider, useSpacesDesktop } from './spacesDesktop';
 import { HubModeProvider } from './modes/hubMode';
 import { overlayOpen } from './overlay';
 import { StopProvider } from './stop/StopControls';
@@ -78,7 +78,7 @@ const CONTRACT_TYPES = new Set(['app.install', 'app.remove', 'app.start', 'app.s
 
 export function Shell({ children }: { children: ReactNode }) {
   const { person } = useSignedIn();
-  return <SpacesPreviewProvider key={person} person={person}><HubModeProvider><ShellContent>{children}</ShellContent></HubModeProvider></SpacesPreviewProvider>;
+  return <SpacesDesktopProvider key={person} person={person}><HubModeProvider><ShellContent>{children}</ShellContent></HubModeProvider></SpacesDesktopProvider>;
 }
 
 function ShellContent({ children }: { children: ReactNode }) {
@@ -91,7 +91,7 @@ function ShellContent({ children }: { children: ReactNode }) {
   const { requestApp, reviewDialog } = useAppRequest();
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [askOpen, setAskOpen] = useState(false);
-  const { enabled: previewEnabled } = useSpacesPreview();
+  const { enabled: spacesEnabled } = useSpacesDesktop();
   const [tipQuery, setTipQuery] = useState('');
   const tipResults: PaletteCommand[] = useTipSearch(paletteOpen ? tipQuery : '').map(tip => ({
     ...tip, id: `tip:${tip.id}`, group: 'Tips', icon: 'info',
@@ -107,16 +107,16 @@ function ShellContent({ children }: { children: ReactNode }) {
   const runBar = useOptionalCustomize()?.prefs.commandBar === true;
 
   const openPalette = () => { if (!display) setPaletteOpen(true); };
-  const spacesPreview = previewEnabled && layout === 'desktop';
+  const spacesOn = spacesEnabled && layout === 'desktop';
   useEffect(() => {
-    if (!spacesPreview && routeFor(location.pathname)?.screen.previewOnly) navigate('/', { replace: true });
-  }, [location.pathname, navigate, spacesPreview]);
+    if (!spacesOn && routeFor(location.pathname)?.screen.spacesOnly) navigate('/', { replace: true });
+  }, [location.pathname, navigate, spacesOn]);
 
   // A wall display (the display screen) takes no shell shortcuts.
   useKeymap(display ? {} : {
     palette: openPalette,
     ask: () => {
-      if (!spacesPreview || overlayOpen()) return false;
+      if (!spacesOn || overlayOpen()) return false;
       setAskOpen(true);
     },
   });
@@ -146,7 +146,7 @@ function ShellContent({ children }: { children: ReactNode }) {
   const go = (link: string) => {
     const to = toRoute(link);
     if (!to) return false;
-    if (to === '/ask' && spacesPreview) {
+    if (to === '/ask' && spacesOn) {
       setAskOpen(true);
       return true;
     }
@@ -239,7 +239,7 @@ function ShellContent({ children }: { children: ReactNode }) {
   const lockNow = () => lock({ boxName, waiting, ...(displayName ? { person: displayName } : {}) });
   const idle = useIdleLockPreference(knownPerson?.kind === 'person' ? knownPerson.id : undefined, role === 'owner');
   useIdleLock(canLock && knownPerson ? idle : 0, lockNow);
-  const previewMenu = layout === 'desktop' && spacesPreview;
+  const previewMenu = layout === 'desktop' && spacesOn;
   const openAlerts = feed.alertsKnown && feed.alerts ? countOpenAlerts(feed.alerts) : undefined;
   const attention = !mock && ((!hub.actions.error && waiting > 0) || (openAlerts ?? 0) > 0);
   const attentionCount = !mock && hub.actions.data !== undefined && !hub.actions.error && openAlerts !== undefined
@@ -315,7 +315,7 @@ function ShellContent({ children }: { children: ReactNode }) {
   const waitingRequests = pending.map((a) => ({ id: a.id, type: a.type, appId: appIdOf(a.params) }));
   return (
     <ShellCtx.Provider value={api}>
-      <StopProvider active={spacesPreview && !mock} owner={role === 'owner'} showing={location.pathname === '/stop'}>
+      <StopProvider active={spacesOn && !mock} owner={role === 'owner'} showing={location.pathname === '/stop'}>
       <div onClickCapture={onClickCapture} className={layout === 'desktop' ? 'dash-root dash-desktop' : 'dash-root'} data-jobs={jobsShown ? '' : undefined} style={jobsStackStyle(jobsShown)}>
         {layout === 'desktop' ? (
           <DesktopShell
@@ -346,7 +346,7 @@ function ShellContent({ children }: { children: ReactNode }) {
             displayName={displayName}
             demo={mock}
             onSearch={() => setPaletteOpen(true)}
-            askOpen={spacesPreview && askOpen}
+            askOpen={spacesOn && askOpen}
             onAskClose={() => setAskOpen(false)}
             onConsoleView={() => setLayout('console')}
             onSignOut={signOut}

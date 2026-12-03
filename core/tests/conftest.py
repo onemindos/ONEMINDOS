@@ -14,6 +14,7 @@ from onemind_core import systemlist
 from onemind_core.app import create_app
 from onemind_core.config import Settings
 from onemind_core.guard import LimitSettings
+from onemind_core.routers import actions as actions_router
 from onemind_core.executors import ExecResult, Executor, NoopExecutor
 
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -40,7 +41,15 @@ def _signed_list_for_tests() -> None:
 
 _signed_list_for_tests()
 
-OWNER = {"Authorization": "Bearer dev-owner-token-change-me"}
+# G-03: approvals bind to plan_sha256 unless the client names itself as a legacy client.
+# OWNER_BOUND is the owner as every current client is: it must send plan_sha256 (use owner_approve).
+# OWNER is the owner as a legacy client: it still approves unbound, so it does NOT exercise the
+# default. BLOCKING before 1.0: move the files that still approve through OWNER to owner_approve
+# (list in the PR body of #1615), then delete LEGACY_CLIENT, OWNER's header and the allow-list entry.
+LEGACY_CLIENT = {"OneMind-Legacy-Client": "core-tests"}
+actions_router.LEGACY_CLIENTS = actions_router.LEGACY_CLIENTS | {"core-tests"}
+OWNER_BOUND = {"Authorization": "Bearer dev-owner-token-change-me"}
+OWNER = {**OWNER_BOUND, **LEGACY_CLIENT}
 ADULT = {"Authorization": "Bearer dev-adult-token-change-me"}
 GUEST = {"Authorization": "Bearer dev-guest-token-change-me"}
 AGENT = {"Authorization": "Bearer dev-agent-token-change-me"}
@@ -50,8 +59,8 @@ AGENT = {"Authorization": "Bearer dev-agent-token-change-me"}
 # setdefault()s connection, sec-websocket-key and sec-websocket-version into the dict it is given.
 # A leaked OWNER then sent a second Sec-WebSocket-Key on a real WebSocket handshake, and uvicorn
 # refused it with 400 (test_domain_ingress, core train #1627). Pass a copy: headers={**OWNER}.
-# (train/core also has LEGACY_CLIENT and OWNER_BOUND: list them here too when it merges in.)
-SHARED_HEADERS = {"OWNER": OWNER, "ADULT": ADULT, "GUEST": GUEST, "AGENT": AGENT}
+SHARED_HEADERS = {"LEGACY_CLIENT": LEGACY_CLIENT, "OWNER_BOUND": OWNER_BOUND, "OWNER": OWNER,
+                  "ADULT": ADULT, "GUEST": GUEST, "AGENT": AGENT}
 _SHARED_HEADERS_AT_IMPORT = {name: dict(value) for name, value in SHARED_HEADERS.items()}
 
 
@@ -73,6 +82,19 @@ def _shared_headers_stay_unchanged():
     if changed := restore_shared_headers():
         pytest.fail(f"this test changed the shared header dict(s) {', '.join(changed)} from conftest; "
                     "pass a copy (headers={**OWNER}), e.g. to TestClient.websocket_connect", pytrace=False)
+
+
+def plan_body(client, action_id: str) -> dict:
+    """{"plan_sha256": ...} of the plan the owner is shown, or {} for an action with no fingerprint."""
+    r = client.get(f"/v1/actions/{action_id}", headers=OWNER_BOUND)
+    assert r.status_code == 200, r.text
+    plan = r.json().get("plan_sha256")
+    return {"plan_sha256": plan} if plan else {}
+
+
+def owner_approve(client, action_id: str, headers=OWNER_BOUND, **body):
+    """Approve as a current client does: read the plan, send its plan_sha256 (G-03). Returns the response."""
+    return client.post(f"/v1/actions/{action_id}/approve", headers=headers, json={**plan_body(client, action_id), **body})
 
 
 class Clock:

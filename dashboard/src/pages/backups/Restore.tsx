@@ -21,7 +21,7 @@ function snap(r: Record<string, unknown>): Snap {
 const folderOk = (path: string, paths: string[]) => paths.some((p) => path === p || path.startsWith(p.replace(/\/+$/, '') + '/'))
   && !path.split('/').slice(1).some((s) => s === '' || s === '.' || s === '..') ;
 
-export function RestoreSection({ sdk, token }: { sdk: OneMind; token: string }) {
+export function RestoreSection({ sdk }: { sdk: OneMind }) {
   const snaps = usePoll(async () => rows(await read(sdk, '/v1/backups/snapshots')).map(snap), 30_000);
   const restores = usePoll(async () => rows(await read(sdk, '/v1/restores')), 15_000);
   const [pick, setPick] = useState<Snap>();
@@ -42,12 +42,12 @@ export function RestoreSection({ sdk, token }: { sdk: OneMind; token: string }) 
         {typeof r.action_id === 'string' && r.state === 'awaiting_approval' && <> · <Link to={href.approval(r.action_id)}>Approve in Approvals</Link></>}
       </li>)}</ul>
     </Card>}</Load>
-    {pick && <Wizard key={pick.id} sdk={sdk} token={token} snap={pick} onClose={() => { setPick(undefined); void restores.reload(); }} />}
+    {pick && <Wizard key={pick.id} sdk={sdk} snap={pick} onClose={() => { setPick(undefined); void restores.reload(); }} />}
   </>;
 }
 
-function Wizard({ sdk, token, snap: s, onClose }: { sdk: OneMind; token: string; snap: Snap; onClose: () => void }) {
-  const { file, busy, error } = useFiling(sdk, token);
+function Wizard({ sdk, snap: s, onClose }: { sdk: OneMind; snap: Snap; onClose: () => void }) {
+  const { file, busy, error } = useFiling(sdk);
   const [whole, setWhole] = useState(true);
   const [path, setPath] = useState(s.paths[0] ?? '');
   const [filed, setFiled] = useState<{ id: string; restore: Record<string, unknown> | undefined }>();

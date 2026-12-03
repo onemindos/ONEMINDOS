@@ -113,6 +113,31 @@ func TestSupervisorLinkAndRestartAfterRepeatedFailures(t *testing.T) {
 	}
 }
 
+// roundTripFunc lets a test control exactly when an HTTP request ends.
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+// A stop that lands while a health check is in flight must not count as a failed check: the request fails
+// with "context canceled", which used to be recorded as no_server/down and could restart a healthy leaf (#1149).
+func TestSupervisorStopDuringCheckIsNotAFailure(t *testing.T) {
+	inFlight := make(chan struct{})
+	var restarts atomic.Int32
+	s := &Supervisor{Config: validConfig(), ReadOnly: true, Interval: time.Hour, RestartAfter: 1,
+		HTTP: &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			close(inFlight)
+			<-r.Context().Done()
+			return nil, r.Context().Err()
+		})},
+		Restart: func(context.Context) error { restarts.Add(1); return nil }}
+	stop := runAsync(s)
+	<-inFlight
+	stop()
+	if s.Link() != "none" || restarts.Load() != 0 {
+		t.Fatalf("stop mid-check: link %s, restarts %d, last %+v", s.Link(), restarts.Load(), s.Last())
+	}
+}
+
 func TestSupervisorRestartErrorDoesNotStopRun(t *testing.T) {
 	var up atomic.Bool
 	c := validConfig()

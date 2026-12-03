@@ -100,15 +100,11 @@ func (a *App) streamLogs(path string, q url.Values, what string, follow bool) er
 	if follow {
 		q.Set("follow", "true")
 	}
-	u := strings.TrimRight(t.hub, "/") + path + "?" + q.Encode()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
+	c, err := a.clientFor(t)
 	if err != nil {
-		return exitWith(ExitUsage, "usage", err.Error())
+		return err
 	}
-	if t.token != "" {
-		req.Header.Set("Authorization", "Bearer "+t.token)
-	}
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := c.Raw(ctx, http.MethodGet, path+"?"+q.Encode(), nil, nil)
 	if err != nil {
 		if ctx.Err() != nil {
 			return nil // Ctrl-C

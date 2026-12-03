@@ -10,7 +10,7 @@ import { useSignedIn } from '../../session';
 import { showsNav } from '../../shell/roles';
 import { href } from '../../shell/routes';
 import { useShell } from '../../shell/Shell';
-import { useSpacesPreview } from '../../shell/spacesPreview';
+import { useSpacesDesktop } from '../../shell/spacesDesktop';
 import { ScreenTile } from '../../shell/tiles';
 import './spacesPages.css';
 
@@ -27,9 +27,9 @@ const APPS: readonly (readonly [id: string, name: string, screenId?: string])[] 
 const SHOWN_IDS = new Set(APPS.map(([id]) => id));
 
 export function AppsSpace() {
-  const { enabled } = useSpacesPreview();
+  const { enabled } = useSpacesDesktop();
   return <div className="dash-stack"><PageHeader title="Apps" />
-    {enabled ? <LauncherGrid /> : <Link to="/settings/desktop">Enable Spaces preview in Desktop settings</Link>}
+    {enabled ? <LauncherGrid /> : <Link to="/settings/desktop">Turn on the Spaces desktop in Desktop settings</Link>}
   </div>;
 }
 

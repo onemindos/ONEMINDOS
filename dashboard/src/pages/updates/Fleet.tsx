@@ -3,9 +3,9 @@
 // (GET /v1/os/rollouts). Starting or resuming a rollout only FILES a request in Approvals: nothing is
 // offered to any machine until an owner approves it. Cancelling stops offering the version to more
 // machines (owner only); machines already updated stay updated.
-import { useMemo, useRef, useState } from 'react';
+import { useRef, useState } from 'react';
 import { Link } from 'react-router';
-import { OneMind, OneMindError } from '@onemind/sdk';
+import { OneMindError } from '@onemind/sdk';
 import { Button, Card, Dialog, StatusPill } from '@onemind/ui';
 import { usePoll } from '../../lib/hooks';
 import { uuidv4 } from '../../lib/uuid';
@@ -14,6 +14,7 @@ import { useShell } from '../../shell/Shell';
 import { href } from '../../shell/routes';
 import { Load } from '../parts';
 import { getJson, record, records, str } from '../records';
+import { useGateway } from '../../lib/gateway';
 
 const VERSION = /^[0-9]{1,10}(\.[0-9]{1,20}){0,5}(-dev)?$/;
 const ACTIVE = ['running', 'paused'];
@@ -30,7 +31,7 @@ export function Fleet() {
 }
 
 function LiveFleet({ token, owner }: { token: string; owner: boolean }) {
-  const sdk = useMemo(() => new OneMind({ baseUrl: window.location.origin, token, retries: 1 }), [token]);
+  const sdk = useGateway(token);
   const fleet = usePoll(async () => { const f = record(await getJson(sdk, '/v1/os/fleet')); return { machines: records(f.machines), versions: records(f.versions) }; }, 30_000);
   const rollouts = usePoll(async () => records(await getJson(sdk, '/v1/os/rollouts')), 30_000);
   const [version, setVersion] = useState('');

@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
-import { useMemo, useState, type FormEvent } from 'react';
-import { OneMind } from '@onemind/sdk';
+import { useState, type FormEvent } from 'react';
 import { Button, Card } from '@onemind/ui';
 import { useNow, usePoll } from '../lib/hooks';
 import { useSignedIn } from '../session';
+import { useGateway } from '../lib/gateway';
 
 export function TopicDeliverySettings({ channels }: { channels: readonly { id: string; label: string }[] }) {
   const { token } = useSignedIn();
-  const sdk = useMemo(() => new OneMind({ baseUrl: window.location.origin, token, retries: 1 }), [token]);
+  const sdk = useGateway(token);
   const preferences = usePoll(() => sdk.notifications.preferences.get(), 0);
   const devices = usePoll(() => sdk.notifications.devices(), 0);
   const [topic, setTopic] = useState('');

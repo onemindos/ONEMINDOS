@@ -35,7 +35,7 @@ export interface Filed { id: string; state: string; body: Record<string, unknown
  * retried as the same request and can never become two. The body (which may hold credentials) lives
  * in memory only and is dropped on success.
  */
-export function useFiling(sdk: OneMind, token: string) {
+export function useFiling(sdk: OneMind) {
   const sending = useRef(false);
   const pending = useRef<{ key: string; sig: string; expires: string } | undefined>(undefined);
   const [busy, setBusy] = useState(false);
@@ -47,13 +47,8 @@ export function useFiling(sdk: OneMind, token: string) {
     if (pending.current?.sig !== sig) pending.current = { key: uuid4(), sig, expires: new Date(sdk.hubNow() + 24 * 60 * 60 * 1000).toISOString() };
     const p = pending.current;
     const body = { ...fields, approve: false, expires_at: p.expires };
-    const client = new OneMind({ baseUrl: sdk.baseUrl, token, retries: 1, fetch: (url, init) => {
-      const headers = new Headers(init?.headers);
-      headers.set('Idempotency-Key', p.key);
-      return fetch(url, { ...init, headers });
-    } });
     try {
-      const reply = object(await client.call<unknown>({ method: 'POST', path, body }));
+      const reply = object(await sdk.call<unknown>({ method: 'POST', path, body, retry: true, headers: { 'Idempotency-Key': p.key } }));
       if (typeof reply.id !== 'string' || !reply.id.trim() || reply.type !== type || reply.idempotency_key !== p.key
         || typeof reply.state !== 'string' || !ACTION_STATES.includes(reply.state)) throw new Error('The hub returned an incomplete or mismatched request reply');
       pending.current = undefined;

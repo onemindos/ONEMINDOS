@@ -17,7 +17,7 @@ export const KEYMAP: readonly KeyEntry[] = [
   { id: 'launchpad', group: 'Open', description: 'Launcher: every screen, app, machine and command', keys: 'Ctrl/⌘ /', bindings: [{ mod: 'cmd', key: '/' }] },
   // The browser may receive a non-breaking space on macOS, so Ask matches the physical key.
   // Windows and many Linux desktops reserve Alt Space, where Ask is still available from the top bar.
-  { id: 'ask', group: 'Open', description: 'Ask Legacy or open anything (Spaces preview)', keys: 'Option Space', bindings: [{ mod: 'alt', code: 'Space' }] },
+  { id: 'ask', group: 'Open', description: 'Ask Legacy or open anything (Spaces desktop)', keys: 'Option Space', bindings: [{ mod: 'alt', code: 'Space' }] },
   { id: 'run-bar', group: 'Open', description: 'Run bar in the dock (when switched on in Appearance)', keys: 'Alt R', bindings: [{ mod: 'alt', code: 'KeyR' }] },
   { id: 'close', group: 'Windows', description: 'Close the open window (back to the desktop)', keys: 'Esc', bindings: [{ mod: 'none', key: 'Escape' }] },
   { id: 'cycle-next', group: 'Windows', description: 'Next window on this workspace', keys: 'Alt ]', bindings: [{ mod: 'alt', code: 'BracketRight' }] },

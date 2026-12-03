@@ -3,7 +3,9 @@
 """Port scan of the host firewall (os/.../onemind/host.nft) from a second machine, with real nftables.
 
 A "box" network namespace gets the ruleset and a listener on every port we care about. Two "client"
-namespaces stand in for second machines: one on a LAN address, one on a public address. Each port is probed:
+namespaces stand in for second machines: one on a LAN address, one on a public address. A third stands in for an
+app pod: it reaches the box over an interface named cni0 from a k3s pod address (10.42.x, inside the LAN's 10/8) and
+dials the box's LAN address, as a pod does. Each port is probed:
 a listener that answers means the firewall let it through, silence (timeout) means it was dropped. A
 refused connection would mean "no listener", which is why every port has one. Needs root, `ip` and `nft`:
 
@@ -14,12 +16,14 @@ import os, re, shlex, subprocess, sys, time
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 RULES = os.path.join(ROOT, "os/rootfs/layers/onemind/usr/lib/onemind/host.nft")
 SMB_UNIT = os.path.join(ROOT, "os/rootfs/layers/onemind/usr/lib/systemd/system/onemind-smb.service")
-TCP = [22, 80, 445, 443, 8080, 8443, 8444, 7443, 6443, 10250, 4222, 7422]
+TCP = [22, 80, 445, 443, 631, 8080, 8443, 8444, 7443, 6443, 10250, 4222, 7422]
 UDP = [5353, 3478, 41641, 8472, 51820, 9999]
 # Expected from each client (everything else must be dropped).
-LAN_TCP, LAN_UDP = {443, 8443, 8444, 7443}, {5353, 3478, 41641}
+LAN_TCP, LAN_UDP = {443, 631, 8443, 8444, 7443}, {5353, 3478, 41641}
 PUB_TCP, PUB_UDP = set(), set()
-NS = {"box": "ofw-box", "lan": "ofw-lan", "pub": "ofw-pub"}
+POD_TCP, POD_UDP = {443, 8443, 6443}, set()   # the gateway and the k3s API; never rescue, CUPS, Headscale, Samba
+NS = {"box": "ofw-box", "lan": "ofw-lan", "pub": "ofw-pub", "pod": "ofw-pod"}
+BOX_LAN, BOX_PUB = "172.31.250.1", "198.51.100.1"
 
 
 def sh(*a, check=True, **k):
@@ -43,6 +47,15 @@ def setup():
         for n, dev in (("box", f"v{peer}b"), (peer, f"v{peer}c")):
             ns(n, "ip", "link", "set", dev, "up")
             ns(n, "ip", "link", "set", "lo", "up")
+    # The pod: the box end is named cni0, like the k3s bridge, and the pod routes everything through it.
+    sh("ip", "link", "add", "cni0", "type", "veth", "peer", "name", "vpodc")
+    sh("ip", "link", "set", "cni0", "netns", NS["box"])
+    sh("ip", "link", "set", "vpodc", "netns", NS["pod"])
+    ns("box", "ip", "addr", "add", "10.42.0.1/24", "dev", "cni0")
+    ns("pod", "ip", "addr", "add", "10.42.0.5/24", "dev", "vpodc")
+    for n, dev in (("box", "cni0"), ("pod", "vpodc"), ("pod", "lo")):
+        ns(n, "ip", "link", "set", dev, "up")
+    ns("pod", "ip", "route", "add", "default", "via", "10.42.0.1")
     ns("box", "nft", "-f", RULES)
 
 
@@ -102,10 +115,10 @@ def setup_wizard_phase():
             ns("box", "nft", "add", "rule", "inet", "onemind_host", "setup", "tcp", "dport", "8080", "accept")
         else:
             ns("box", "nft", "flush", "chain", "inet", "onemind_host", "setup")
-        lan, pub = tcp_open("lan", "172.31.250.1", 8080), tcp_open("pub", "198.51.100.1", 8080)
-        good = lan == want_lan and not pub
+        lan, pub, pod = tcp_open("lan", BOX_LAN, 8080), tcp_open("pub", BOX_PUB, 8080), tcp_open("pod", BOX_LAN, 8080)
+        good = lan == want_lan and not pub and not pod
         ok &= good
-        print(f"8080 {label}: lan={lan} want={want_lan} public={pub} want=False -> {'PASS' if good else 'FAIL'}")
+        print(f"8080 {label}: lan={lan} want={want_lan} public={pub} pod={pod} want=False -> {'PASS' if good else 'FAIL'}")
     return ok
 
 
@@ -125,10 +138,10 @@ def samba_phase():
                                  ("Samba stopped", "ExecStopPost", False)):
         for cmd in smb_unit_nft(key) if key else []:
             ns("box", *cmd)
-        lan, pub = tcp_open("lan", "172.31.250.1", 445), tcp_open("pub", "198.51.100.1", 445)
-        good = lan == want_lan and not pub
+        lan, pub, pod = tcp_open("lan", BOX_LAN, 445), tcp_open("pub", BOX_PUB, 445), tcp_open("pod", BOX_LAN, 445)
+        good = lan == want_lan and not pub and not pod
         ok &= good
-        print(f"445 {label}: lan={lan} want={want_lan} public={pub} want=False -> {'PASS' if good else 'FAIL'}")
+        print(f"445 {label}: lan={lan} want={want_lan} public={pub} pod={pod} want=False -> {'PASS' if good else 'FAIL'}")
     return ok
 
 
@@ -143,7 +156,8 @@ def main():
                                stdout=subprocess.PIPE, text=True)
         assert srv.stdout.readline().strip() == "ready"
         time.sleep(0.3)
-        for client, ip, wt, wu in (("lan", "172.31.250.1", LAN_TCP, LAN_UDP), ("pub", "198.51.100.1", PUB_TCP, PUB_UDP)):
+        for client, ip, wt, wu in (("lan", BOX_LAN, LAN_TCP, LAN_UDP), ("pub", BOX_PUB, PUB_TCP, PUB_UDP),
+                                   ("pod", BOX_LAN, POD_TCP, POD_UDP)):
             t, u = probe(client, ip)
             good = t == wt and u == wu
             ok &= good

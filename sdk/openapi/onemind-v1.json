@@ -4602,6 +4602,47 @@
         "title": "CatalogueImage",
         "type": "object"
       },
+      "CatalogueRegion": {
+        "additionalProperties": false,
+        "properties": {
+          "bytes": {
+            "exclusiveMinimum": 0.0,
+            "maximum": 9.223372036854776e+18,
+            "title": "Bytes",
+            "type": "integer"
+          },
+          "id": {
+            "maxLength": 64,
+            "pattern": "^[a-z0-9][a-z0-9-]{0,63}$",
+            "title": "Id",
+            "type": "string"
+          },
+          "installed": {
+            "title": "Installed",
+            "type": "boolean"
+          },
+          "region": {
+            "maxLength": 160,
+            "minLength": 1,
+            "title": "Region",
+            "type": "string"
+          },
+          "sha256": {
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Sha256",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "region",
+          "bytes",
+          "sha256",
+          "installed"
+        ],
+        "title": "CatalogueRegion",
+        "type": "object"
+      },
       "CatalogueView": {
         "properties": {
           "engine": {
@@ -4998,6 +5039,26 @@
           "status"
         ],
         "title": "CheckAnswer",
+        "type": "object"
+      },
+      "CheckBody": {
+        "additionalProperties": false,
+        "properties": {
+          "target": {
+            "anyOf": [
+              {
+                "maxLength": 253,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "An IP address or host name; default 1.1.1.1.",
+            "title": "Target"
+          }
+        },
+        "title": "CheckBody",
         "type": "object"
       },
       "CheckIn": {
@@ -7984,6 +8045,99 @@
         "title": "DiskKeyKit",
         "type": "object"
       },
+      "DisplayChange": {
+        "additionalProperties": false,
+        "description": "PUT /v1/system/display: the whole setting, replaced.",
+        "properties": {
+          "blank_after_minutes": {
+            "description": "the screen goes dark after this many minutes without input; 0 never blanks it",
+            "maximum": 720.0,
+            "minimum": 0.0,
+            "title": "Blank After Minutes",
+            "type": "integer"
+          },
+          "brightness_percent": {
+            "anyOf": [
+              {
+                "maximum": 100.0,
+                "minimum": 5.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "backlight level for a built-in panel; null leaves it as the hardware has it",
+            "title": "Brightness Percent"
+          },
+          "outputs": {
+            "items": {
+              "$ref": "#/components/schemas/OutputSetting"
+            },
+            "maxItems": 8,
+            "title": "Outputs",
+            "type": "array"
+          }
+        },
+        "required": [
+          "blank_after_minutes"
+        ],
+        "title": "DisplayChange",
+        "type": "object"
+      },
+      "DisplayView": {
+        "properties": {
+          "apply": {
+            "default": "The screen picks the change up within a few seconds.",
+            "title": "Apply",
+            "type": "string"
+          },
+          "blank_after_minutes": {
+            "title": "Blank After Minutes",
+            "type": "integer"
+          },
+          "brightness_percent": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Brightness Percent"
+          },
+          "monitors": {
+            "description": "the monitors connected now; empty when the box has no screen session running",
+            "items": {
+              "$ref": "#/components/schemas/Monitor"
+            },
+            "title": "Monitors",
+            "type": "array"
+          },
+          "monitors_known": {
+            "description": "false when the screen session has not reported its monitors, so modes cannot be offered",
+            "title": "Monitors Known",
+            "type": "boolean"
+          },
+          "outputs": {
+            "items": {
+              "$ref": "#/components/schemas/OutputSetting"
+            },
+            "title": "Outputs",
+            "type": "array"
+          }
+        },
+        "required": [
+          "blank_after_minutes",
+          "brightness_percent",
+          "outputs",
+          "monitors",
+          "monitors_known"
+        ],
+        "title": "DisplayView",
+        "type": "object"
+      },
       "DomainBody": {
         "additionalProperties": false,
         "properties": {
@@ -9205,13 +9359,17 @@
               "machine.stop",
               "machines.disable",
               "machines.enable",
+              "map.catalogue.set",
               "map.pack.add",
+              "map.pack.import",
               "map.pack.remove",
+              "mesh.device.add",
               "node.wake",
               "os.rollback",
               "os.rollout.resume",
               "os.rollout.start",
               "os.update.install",
+              "os.update.settings",
               "plugin.configure",
               "plugin.invoke",
               "plugin.key.enroll",
@@ -10454,6 +10612,109 @@
         "title": "Grid",
         "type": "object"
       },
+      "HardwareKeysView": {
+        "additionalProperties": false,
+        "description": "GET /v1/system/hardware-keys.",
+        "properties": {
+          "at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The hub's own clock now",
+            "title": "At"
+          },
+          "available": {
+            "title": "Available",
+            "type": "boolean"
+          },
+          "message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Message"
+          },
+          "nvme_available": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "nvme could run; false means the drives are unknown, not absent",
+            "title": "Nvme Available"
+          },
+          "nvme_drives": {
+            "items": {
+              "$ref": "#/components/schemas/NvmeDriveView"
+            },
+            "title": "Nvme Drives",
+            "type": "array"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "enum": [
+                  "host_service_unreachable",
+                  "host_service_error",
+                  "bad_response"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "security_keys": {
+            "items": {
+              "$ref": "#/components/schemas/SecurityKeyView"
+            },
+            "title": "Security Keys",
+            "type": "array"
+          },
+          "security_keys_available": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "fido2-token could run; false means the list is unknown, not empty",
+            "title": "Security Keys Available"
+          },
+          "tpm": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TpmView"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "available"
+        ],
+        "title": "HardwareKeysView",
+        "type": "object"
+      },
       "Healthz": {
         "properties": {
           "ok": {
@@ -11116,6 +11377,96 @@
         "title": "ImportBody",
         "type": "object"
       },
+      "ImportFile": {
+        "additionalProperties": false,
+        "properties": {
+          "bytes": {
+            "minimum": 0.0,
+            "title": "Bytes",
+            "type": "integer"
+          },
+          "format": {
+            "enum": [
+              "pmtiles",
+              "mbtiles",
+              "unknown"
+            ],
+            "title": "Format",
+            "type": "string"
+          },
+          "max_zoom": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Zoom"
+          },
+          "min_zoom": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Min Zoom"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "ok": {
+            "title": "Ok",
+            "type": "boolean"
+          },
+          "problem": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Problem"
+          }
+        },
+        "required": [
+          "name",
+          "bytes",
+          "format",
+          "ok"
+        ],
+        "title": "ImportFile",
+        "type": "object"
+      },
+      "Imports": {
+        "additionalProperties": false,
+        "properties": {
+          "files": {
+            "items": {
+              "$ref": "#/components/schemas/ImportFile"
+            },
+            "title": "Files",
+            "type": "array"
+          },
+          "folder": {
+            "title": "Folder",
+            "type": "string"
+          }
+        },
+        "required": [
+          "folder",
+          "files"
+        ],
+        "title": "Imports",
+        "type": "object"
+      },
       "InstalledPack": {
         "additionalProperties": false,
         "properties": {
@@ -11145,6 +11496,15 @@
           "sha256": {
             "pattern": "^[0-9a-f]{64}$",
             "title": "Sha256",
+            "type": "string"
+          },
+          "source": {
+            "default": "catalogue",
+            "enum": [
+              "catalogue",
+              "import"
+            ],
+            "title": "Source",
             "type": "string"
           }
         },
@@ -13586,6 +13946,236 @@
         "title": "MePatchBody",
         "type": "object"
       },
+      "MeshDevice": {
+        "properties": {
+          "id": {
+            "description": "Headscale's node id",
+            "title": "Id",
+            "type": "string"
+          },
+          "label": {
+            "description": "The name the device gave itself",
+            "title": "Label",
+            "type": "string"
+          },
+          "mine": {
+            "description": "The device belongs to the caller",
+            "title": "Mine",
+            "type": "boolean"
+          },
+          "online": {
+            "title": "Online",
+            "type": "boolean"
+          },
+          "person_id": {
+            "description": "The OneMind person the device belongs to",
+            "title": "Person Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "label",
+          "person_id",
+          "online",
+          "mine"
+        ],
+        "title": "MeshDevice",
+        "type": "object"
+      },
+      "MeshDeviceAddBody": {
+        "additionalProperties": false,
+        "description": "POST /v1/mesh/devices. person_id defaults to the caller; an adult may only name themselves.",
+        "properties": {
+          "auth_id": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "minLength": 8,
+                "pattern": "^[A-Za-z0-9_-]{8,128}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Auth Id"
+          },
+          "idempotency_key": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Idempotency Key"
+          },
+          "label": {
+            "maxLength": 40,
+            "minLength": 1,
+            "pattern": "^[\\w][\\w .'()-]{0,39}$",
+            "title": "Label",
+            "type": "string"
+          },
+          "method": {
+            "default": "auth_key",
+            "enum": [
+              "auth_key",
+              "register"
+            ],
+            "title": "Method",
+            "type": "string"
+          },
+          "person_id": {
+            "anyOf": [
+              {
+                "maxLength": 56,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Person Id"
+          }
+        },
+        "required": [
+          "label"
+        ],
+        "title": "MeshDeviceAddBody",
+        "type": "object"
+      },
+      "MeshDeviceKey": {
+        "description": "The one-time answer of POST /v1/mesh/devices/key. Shown once; the box keeps no copy.",
+        "properties": {
+          "action_id": {
+            "title": "Action Id",
+            "type": "string"
+          },
+          "auth_key": {
+            "description": "Single use; expires at expires_at",
+            "title": "Auth Key",
+            "type": "string"
+          },
+          "control_url": {
+            "description": "The server to enter in the Tailscale app (custom coordination server)",
+            "title": "Control Url",
+            "type": "string"
+          },
+          "expires_at": {
+            "title": "Expires At",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "user": {
+            "description": "The Headscale user the device joins as (person-<id>)",
+            "title": "User",
+            "type": "string"
+          }
+        },
+        "required": [
+          "action_id",
+          "label",
+          "user",
+          "control_url",
+          "auth_key",
+          "expires_at"
+        ],
+        "title": "MeshDeviceKey",
+        "type": "object"
+      },
+      "MeshDeviceList": {
+        "description": "GET /v1/mesh/devices: an owner sees every person's devices, anyone else only their own.",
+        "properties": {
+          "control": {
+            "enum": [
+              "up",
+              "down",
+              "off"
+            ],
+            "title": "Control",
+            "type": "string"
+          },
+          "devices": {
+            "items": {
+              "$ref": "#/components/schemas/MeshDevice"
+            },
+            "title": "Devices",
+            "type": "array"
+          },
+          "mesh": {
+            "enum": [
+              "on",
+              "off"
+            ],
+            "title": "Mesh",
+            "type": "string"
+          },
+          "pending_keys": {
+            "description": "Approved keys waiting for the caller to collect them once",
+            "items": {
+              "$ref": "#/components/schemas/MeshPendingKey"
+            },
+            "title": "Pending Keys",
+            "type": "array"
+          }
+        },
+        "required": [
+          "mesh",
+          "control",
+          "devices",
+          "pending_keys"
+        ],
+        "title": "MeshDeviceList",
+        "type": "object"
+      },
+      "MeshKeyCollect": {
+        "additionalProperties": false,
+        "properties": {
+          "action_id": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Action Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "action_id"
+        ],
+        "title": "MeshKeyCollect",
+        "type": "object"
+      },
+      "MeshPendingKey": {
+        "properties": {
+          "action_id": {
+            "title": "Action Id",
+            "type": "string"
+          },
+          "expires_at": {
+            "title": "Expires At",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          }
+        },
+        "required": [
+          "action_id",
+          "label",
+          "expires_at"
+        ],
+        "title": "MeshPendingKey",
+        "type": "object"
+      },
       "MeshSettingsBody": {
         "additionalProperties": false,
         "description": "The owner's mesh choice. Fields left out keep their value; provider \"none\" clears the choice.",
@@ -13732,6 +14322,91 @@
         "title": "MkdirOp",
         "type": "object"
       },
+      "Mode": {
+        "properties": {
+          "current": {
+            "title": "Current",
+            "type": "boolean"
+          },
+          "mode": {
+            "title": "Mode",
+            "type": "string"
+          },
+          "preferred": {
+            "title": "Preferred",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "mode",
+          "preferred",
+          "current"
+        ],
+        "title": "Mode",
+        "type": "object"
+      },
+      "Monitor": {
+        "properties": {
+          "connector": {
+            "description": "the port it is on now, e.g. eDP-1 or HDMI-A-1",
+            "title": "Connector",
+            "type": "string"
+          },
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "id": {
+            "description": "what a saved setting is matched on: make, model and serial; the connector name when the monitor reports none",
+            "title": "Id",
+            "type": "string"
+          },
+          "modes": {
+            "items": {
+              "$ref": "#/components/schemas/Mode"
+            },
+            "title": "Modes",
+            "type": "array"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "rotation": {
+            "anyOf": [
+              {
+                "enum": [
+                  "normal",
+                  "90",
+                  "180",
+                  "270"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rotation"
+          }
+        },
+        "required": [
+          "id",
+          "connector",
+          "enabled",
+          "rotation",
+          "modes"
+        ],
+        "title": "Monitor",
+        "type": "object"
+      },
       "MotionLockoutChange": {
         "additionalProperties": false,
         "properties": {
@@ -13851,6 +14526,149 @@
           "to_path"
         ],
         "title": "MoveOp",
+        "type": "object"
+      },
+      "MtrHop": {
+        "additionalProperties": false,
+        "properties": {
+          "avg_ms": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Avg Ms"
+          },
+          "best_ms": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Best Ms"
+          },
+          "host": {
+            "description": "Address of the hop, or ??? when it did not answer.",
+            "title": "Host",
+            "type": "string"
+          },
+          "last_ms": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Ms"
+          },
+          "loss_pct": {
+            "description": "Percent of probes this hop did not answer, 0 to 100.",
+            "title": "Loss Pct",
+            "type": "number"
+          },
+          "n": {
+            "description": "Hop number, 1 is the box's own router.",
+            "title": "N",
+            "type": "integer"
+          },
+          "sent": {
+            "title": "Sent",
+            "type": "integer"
+          },
+          "worst_ms": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Worst Ms"
+          }
+        },
+        "required": [
+          "n",
+          "host",
+          "loss_pct",
+          "sent"
+        ],
+        "title": "MtrHop",
+        "type": "object"
+      },
+      "MtrReport": {
+        "additionalProperties": false,
+        "properties": {
+          "dropped": {
+            "default": 0,
+            "description": "Hops the gateway refused because they failed a check.",
+            "title": "Dropped",
+            "type": "integer"
+          },
+          "hops": {
+            "items": {
+              "$ref": "#/components/schemas/MtrHop"
+            },
+            "title": "Hops",
+            "type": "array"
+          },
+          "message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "One plain sentence for the owner when not ok.",
+            "title": "Message"
+          },
+          "ok": {
+            "description": "True when the run produced hops.",
+            "title": "Ok",
+            "type": "boolean"
+          },
+          "problem": {
+            "anyOf": [
+              {
+                "enum": [
+                  "no_network",
+                  "name_not_found",
+                  "no_probe",
+                  "failed",
+                  "host_service_unreachable",
+                  "host_service_error",
+                  "bad_response"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why there are no hops; null when ok.",
+            "title": "Problem"
+          },
+          "target": {
+            "title": "Target",
+            "type": "string"
+          }
+        },
+        "required": [
+          "target",
+          "ok",
+          "hops"
+        ],
+        "title": "MtrReport",
         "type": "object"
       },
       "MyDevice": {
@@ -16047,6 +16865,52 @@
         "title": "NotificationSummary",
         "type": "object"
       },
+      "NvmeDriveView": {
+        "additionalProperties": false,
+        "properties": {
+          "block_erase": {
+            "title": "Block Erase",
+            "type": "boolean"
+          },
+          "crypto_erase": {
+            "title": "Crypto Erase",
+            "type": "boolean"
+          },
+          "device": {
+            "title": "Device",
+            "type": "string"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
+          },
+          "overwrite": {
+            "title": "Overwrite",
+            "type": "boolean"
+          },
+          "sanitize": {
+            "description": "The drive offers at least one sanitize action (the fast wipe's hardware path)",
+            "title": "Sanitize",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "device",
+          "crypto_erase",
+          "block_erase",
+          "overwrite",
+          "sanitize"
+        ],
+        "title": "NvmeDriveView",
+        "type": "object"
+      },
       "Observation": {
         "properties": {
           "observed_at": {
@@ -16453,6 +17317,100 @@
           }
         },
         "title": "Options",
+        "type": "object"
+      },
+      "OsSettingsBody": {
+        "additionalProperties": false,
+        "description": "PUT /v1/os/settings (REL-02, #154). A field left out keeps the value the node reports now.",
+        "properties": {
+          "node_id": {
+            "pattern": "^[A-Za-z0-9_-]{1,64}$",
+            "title": "Node Id",
+            "type": "string"
+          },
+          "policy": {
+            "anyOf": [
+              {
+                "pattern": "^(auto|notify|off)$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "notify: tell the owner and wait for approval (the default, Z-02); auto: install by themselves inside the window (opt-in); off: do not check",
+            "title": "Policy"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "window": {
+            "anyOf": [
+              {
+                "maxLength": 11,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "local-time maintenance window \"HH:MM-HH:MM\" (may wrap past midnight) or \"any\"",
+            "title": "Window"
+          }
+        },
+        "required": [
+          "node_id"
+        ],
+        "title": "OsSettingsBody",
+        "type": "object"
+      },
+      "OutputSetting": {
+        "additionalProperties": false,
+        "properties": {
+          "mode": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9]{3,5}x[0-9]{3,5}(@[0-9]{1,3}(\\.[0-9]{1,3})?Hz)?$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "WIDTHxHEIGHT or WIDTHxHEIGHT@HzHz from the monitor's own modes; null keeps its preferred mode",
+            "title": "Mode"
+          },
+          "output": {
+            "description": "the monitor as GET /v1/system/display lists it: its `id` (make, model and serial)",
+            "pattern": "^[A-Za-z0-9._,/() +-]{1,120}$",
+            "title": "Output",
+            "type": "string"
+          },
+          "rotation": {
+            "default": "normal",
+            "enum": [
+              "normal",
+              "90",
+              "180",
+              "270"
+            ],
+            "title": "Rotation",
+            "type": "string"
+          }
+        },
+        "required": [
+          "output"
+        ],
+        "title": "OutputSetting",
         "type": "object"
       },
       "OverrideInput": {
@@ -18835,6 +19793,79 @@
         "title": "RefreshBody",
         "type": "object"
       },
+      "Regions": {
+        "additionalProperties": false,
+        "properties": {
+          "fetched_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fetched At"
+          },
+          "key_sha256": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Key Sha256"
+          },
+          "problem": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Problem"
+          },
+          "regions": {
+            "items": {
+              "$ref": "#/components/schemas/CatalogueRegion"
+            },
+            "title": "Regions",
+            "type": "array"
+          },
+          "state": {
+            "enum": [
+              "not_configured",
+              "unavailable",
+              "ready"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Url"
+          }
+        },
+        "required": [
+          "state",
+          "regions"
+        ],
+        "title": "Regions",
+        "type": "object"
+      },
       "RemoteRecoveryBody": {
         "properties": {
           "recovery_code": {
@@ -20295,6 +21326,36 @@
           "name"
         ],
         "title": "SectionFields",
+        "type": "object"
+      },
+      "SecurityKeyView": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "product_id": {
+            "title": "Product Id",
+            "type": "string"
+          },
+          "vendor_id": {
+            "title": "Vendor Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "vendor_id",
+          "product_id"
+        ],
+        "title": "SecurityKeyView",
         "type": "object"
       },
       "Seen": {
@@ -22065,6 +23126,11 @@
             "pattern": "^[a-z0-9][a-z0-9-]{0,63}$",
             "title": "Active Space Id",
             "type": "string"
+          },
+          "classic_desktop": {
+            "default": false,
+            "title": "Classic Desktop",
+            "type": "boolean"
           },
           "display_pins": {
             "maxProperties": 16,
@@ -25744,6 +26810,63 @@
         "title": "TotpSetup",
         "type": "object"
       },
+      "TotpSetupBody": {
+        "properties": {
+          "password": {
+            "anyOf": [
+              {
+                "maxLength": 1024,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "your current password; asked when you have one (#1281)",
+            "title": "Password"
+          }
+        },
+        "title": "TotpSetupBody",
+        "type": "object"
+      },
+      "TpmView": {
+        "additionalProperties": false,
+        "properties": {
+          "pcr7_sha256": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "PCR 7 (Secure Boot state) now, sha256 bank, hex; the encrypted /data unlock is bound to it",
+            "title": "Pcr7 Sha256"
+          },
+          "present": {
+            "description": "A TPM 2.0 resource manager (/dev/tpmrm0) exists on this box",
+            "title": "Present",
+            "type": "boolean"
+          },
+          "problem": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Problem"
+          }
+        },
+        "required": [
+          "present"
+        ],
+        "title": "TpmView",
+        "type": "object"
+      },
       "TrashEmptyBody": {
         "additionalProperties": false,
         "properties": {
@@ -27619,7 +28742,7 @@
     },
     "/mcp": {
       "post": {
-        "description": "One JSON-RPC 2.0 message per request: initialize, ping, tools/list, tools/call. Read tools (get_instance, list_nodes, get_node, list_apps, get_app, list_actions, get_action, search_audit, list_studio_templates, get_calls_status, get_weather, get_nearby_status, calculate, native_library_status, map_packs_list, work_tasks_list, work_task_get, get_backup_status, list_backup_runs, list_backup_snapshots, get_os_updates, get_os_update_history, stat_file, list_machines, get_machine, get_storage, list_alerts, get_alert, get_update_settings, read_app_logs), one request-only tool (request_action) and onemind:// resources. No approve tool. Notifications get 202; over the per-agent message limit, 429.",
+        "description": "One JSON-RPC 2.0 message per request: initialize, ping, tools/list, tools/call. Read tools (get_instance, list_nodes, get_node, list_apps, get_app, list_actions, get_action, search_audit, list_studio_templates, get_calls_status, get_weather, get_nearby_status, calculate, native_library_status, map_packs_list, work_tasks_list, work_task_get, get_backup_status, list_backup_runs, list_backup_snapshots, get_os_updates, get_os_update_history, stat_file, list_machines, get_machine, get_storage, list_alerts, get_alert, get_mesh, get_update_settings, read_app_logs), one request-only tool (request_action) and onemind:// resources. No approve tool. Notifications get 202; over the per-agent message limit, 429.",
         "operationId": "mcp.post",
         "requestBody": {
           "content": {
@@ -27693,6 +28816,70 @@
     "/v1/actions": {
       "get": {
         "operationId": "actions.list",
+        "parameters": [
+          {
+            "description": "Page size, newest first",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 100,
+              "description": "Page size, newest first",
+              "maximum": 500,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Opaque; from the Link rel=next of the previous page",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Opaque; from the Link rel=next of the previous page",
+              "title": "Cursor"
+            }
+          },
+          {
+            "description": "Only actions in this state",
+            "in": "query",
+            "name": "state",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "requested",
+                    "awaiting_approval",
+                    "accepted",
+                    "dispatched",
+                    "succeeded",
+                    "failed",
+                    "outcome_unknown",
+                    "expired",
+                    "cancelled"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only actions in this state",
+              "title": "State"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -27706,7 +28893,15 @@
                 }
               }
             },
-            "description": "Successful Response"
+            "description": "Successful Response",
+            "headers": {
+              "Link": {
+                "description": "rel=next when more pages follow",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
           },
           "401": {
             "content": {
@@ -27717,6 +28912,16 @@
               }
             },
             "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request failed validation (conflict, with the bad fields in message)"
           }
         },
         "summary": "List Actions",
@@ -27915,6 +29120,7 @@
     },
     "/v1/actions/{action_id}/approve": {
       "post": {
+        "description": "Approve an action (owner only). When the action has a plan_sha256, the body must name it: none is\n409 plan_unchecked, another one 409 plan_changed. Only a client that names itself in the\nOneMind-Legacy-Client header may leave it out; the audit line records that client.",
         "operationId": "actions.approve",
         "parameters": [
           {
@@ -36040,7 +37246,25 @@
     },
     "/v1/auth/totp/setup": {
       "post": {
+        "description": "Start an authenticator: asks for your current password, and once the box has passkeys a step-up (#1281).",
         "operationId": "auth.totp.setup",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/TotpSetupBody"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "content": {
@@ -36081,6 +37305,36 @@
               }
             },
             "description": "stale_precondition, expired, conflict or policy_refused"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request body over its limit (payload_too_large)"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request failed validation (conflict, with the bad fields in message)"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Too many requests, attempts or open streams, or the pending-action cap (rate_limited); see Retry-After"
           }
         },
         "summary": "Totp Setup",
@@ -44262,7 +45516,7 @@
     },
     "/v1/events": {
       "get": {
-        "description": "Server-Sent Events with the onemind.event/v1 envelope. `id` is the audit seq; resume with Last-Event-ID or since_id. node.status events carry no id. `: keepalive` every 15 s. At most 5 open streams per principal (429 rate_limited). Asset values are sent only when types names them (asset.*): first the current value of each asset the caller may see (asset.value, data.snapshot true), then stream.snapshot {count, state}, then changes, latest-wins per key; kind and bbox narrow them. A stream that falls too far behind gets stream.reset {reason: slow_client} and ends.",
+        "description": "Server-Sent Events with the onemind.event/v1 envelope. `id` is the audit seq; resume with Last-Event-ID or since_id. node.status events carry no id. `: keepalive` every 15 s. At most 5 open streams per principal (429 rate_limited). Asset values are sent only when types names them (asset.*): first the current value of each asset the caller may see (asset.value, data.snapshot true), then stream.snapshot {count, state}, then changes, latest-wins per key; kind and bbox narrow them. A stream that falls too far behind gets stream.reset {reason: slow_client} and ends. The caller is checked again at least every 15 s and at once after a sign-out, a revoked session or token, a disabled or changed account or the agent kill switch; when the check fails the stream gets stream.reset {reason: credential_revoked} and ends.",
         "operationId": "events.stream",
         "parameters": [
           {
@@ -51329,6 +52583,75 @@
         ]
       }
     },
+    "/v1/map/imports": {
+      "get": {
+        "description": "Map files the owner copied into the .incoming folder of the packs volume, each checked.",
+        "operationId": "map.imports_list",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Imports"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "stale_precondition, expired, conflict or policy_refused"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "unavailable: a feature is switched off or the service behind it cannot be used right now (see `reason` and Retry-After)"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "nodes:read"
+            ]
+          }
+        ],
+        "summary": "List Imports",
+        "tags": [
+          "map"
+        ]
+      }
+    },
     "/v1/map/packs": {
       "get": {
         "description": "List installed packs and optionally preview a region from the signed catalogue.",
@@ -51556,6 +52879,55 @@
           }
         ],
         "summary": "Pack Archive",
+        "tags": [
+          "map"
+        ]
+      }
+    },
+    "/v1/map/regions": {
+      "get": {
+        "description": "The signed catalogue of regions this box can add, or why it has none (state not_configured).",
+        "operationId": "map.regions_list",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Regions"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "nodes:read"
+            ]
+          }
+        ],
+        "summary": "List Regions",
         "tags": [
           "map"
         ]
@@ -52409,6 +53781,513 @@
           }
         },
         "summary": "Mesh View",
+        "tags": [
+          "mesh"
+        ]
+      }
+    },
+    "/v1/mesh/devices": {
+      "get": {
+        "description": "People's devices on the mesh: an owner sees everyone's, anyone else only their own, plus the\napproved one-time keys waiting for the caller to collect.",
+        "operationId": "mesh.device_list",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MeshDeviceList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "fabric:read"
+            ]
+          }
+        ],
+        "summary": "List Mesh Devices",
+        "tags": [
+          "mesh"
+        ]
+      },
+      "post": {
+        "description": "Ask to add a phone or laptop to the mesh (the action mesh.device.add). It waits for an owner's\napproval; then the person who asked collects the one-time key with POST /v1/mesh/devices/key.\n\nperson_id defaults to the caller. An owner may name any household person who may hold mesh devices;\nan adult only themselves. method register (iOS) approves the auth id the device shows instead.",
+        "operationId": "mesh.device_add",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Idempotency-Key"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MeshDeviceAddBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Action"
+                }
+              }
+            },
+            "description": "Idempotent replay"
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Action"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "stale_precondition, expired, conflict or policy_refused"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request body over its limit (payload_too_large)"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request failed validation (conflict, with the bad fields in message)"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Too many requests, attempts or open streams, or the pending-action cap (rate_limited); see Retry-After"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "actions:request"
+            ]
+          }
+        ],
+        "summary": "Add Mesh Device",
+        "tags": [
+          "mesh"
+        ]
+      }
+    },
+    "/v1/mesh/devices/key": {
+      "post": {
+        "description": "The approved one-time key, once, to the person who asked for it. The box keeps no copy, so a\nrepeat with the same Idempotency-Key answers 409 mesh_key_collected, never the key again.",
+        "operationId": "mesh.device_key_collect",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Idempotency-Key"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MeshKeyCollect"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MeshDeviceKey"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "No such resource (not_found)"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "stale_precondition, expired, conflict or policy_refused"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request body over its limit (payload_too_large)"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request failed validation (conflict, with the bad fields in message)"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "actions:request"
+            ]
+          }
+        ],
+        "summary": "Collect Mesh Device Key",
+        "tags": [
+          "mesh"
+        ]
+      }
+    },
+    "/v1/mesh/devices/key/{action_id}": {
+      "delete": {
+        "description": "Expire an approved key that was not used yet (the person who asked, or an owner). A repeat with\nthe same Idempotency-Key answers 204 again.",
+        "operationId": "mesh.device_key_revoke",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "action_id",
+            "required": true,
+            "schema": {
+              "title": "Action Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Idempotency-Key"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "No such resource (not_found)"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "stale_precondition, expired, conflict or policy_refused"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request failed validation (conflict, with the bad fields in message)"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "actions:request"
+            ]
+          }
+        ],
+        "summary": "Revoke Mesh Device Key",
+        "tags": [
+          "mesh"
+        ]
+      }
+    },
+    "/v1/mesh/devices/{device_id}": {
+      "delete": {
+        "description": "Take a person's device off the mesh at once (owner, or the device's own person). Audited; not an\naction, because removing only reduces reach. Machines are removed as nodes, never here. A repeat\nwith the same Idempotency-Key answers 204 again.",
+        "operationId": "mesh.device_remove",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "device_id",
+            "required": true,
+            "schema": {
+              "title": "Device Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Idempotency-Key"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "No such resource (not_found)"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "stale_precondition, expired, conflict or policy_refused"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request failed validation (conflict, with the bad fields in message)"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "unavailable: a feature is switched off or the service behind it cannot be used right now (see `reason` and Retry-After)"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "actions:request"
+            ]
+          }
+        ],
+        "summary": "Remove Mesh Device",
         "tags": [
           "mesh"
         ]
@@ -54097,6 +55976,85 @@
           }
         },
         "summary": "Network View",
+        "tags": [
+          "net"
+        ]
+      }
+    },
+    "/v1/network/check": {
+      "post": {
+        "description": "\"Check my connection\": ten probes from the box to `target` (default 1.1.1.1), the hops on the way and the\nloss at each. Owner only; it sends a few small packets and changes nothing. A box with no network, an unknown\nname or an image without the checker answers 200 with `ok` false and a plain `message`.",
+        "operationId": "network.check",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/CheckBody"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MtrReport"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request body over its limit (payload_too_large)"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request failed validation (conflict, with the bad fields in message)"
+          }
+        },
+        "summary": "Network Check",
         "tags": [
           "net"
         ]
@@ -56707,6 +58665,125 @@
           }
         },
         "summary": "Os Rollout Cancel",
+        "tags": [
+          "os"
+        ]
+      }
+    },
+    "/v1/os/settings": {
+      "put": {
+        "description": "Request a new OS update policy or maintenance window for one node (owner only). Nothing changes until\nthe owner approves the `os.update.settings` action with a passkey.",
+        "operationId": "os.settings.update",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 128,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Idempotency-Key"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OsSettingsBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Action"
+                }
+              }
+            },
+            "description": "Idempotent replay"
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Action"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "stale_precondition, expired, conflict or policy_refused"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request body over its limit (payload_too_large)"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request failed validation (conflict, with the bad fields in message)"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "updates:admin"
+            ]
+          }
+        ],
+        "summary": "Os Settings",
         "tags": [
           "os"
         ]
@@ -64049,6 +66126,191 @@
           }
         },
         "summary": "System Diagnostics",
+        "tags": [
+          "system"
+        ]
+      }
+    },
+    "/v1/system/display": {
+      "get": {
+        "description": "The screen's saved settings and the monitors connected now with the modes each lists.",
+        "operationId": "system.display.get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DisplayView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "instance:read"
+            ]
+          }
+        ],
+        "summary": "Get Display",
+        "tags": [
+          "system"
+        ]
+      },
+      "put": {
+        "description": "Replace the screen settings. A mode must be one a connected monitor lists; the screen applies it within seconds.",
+        "operationId": "system.display.set",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DisplayChange"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DisplayView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request body over its limit (payload_too_large)"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request failed validation (conflict, with the bad fields in message)"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "unavailable: a feature is switched off or the service behind it cannot be used right now (see `reason` and Retry-After)"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "users:admin"
+            ]
+          }
+        ],
+        "summary": "Set Display",
+        "tags": [
+          "system"
+        ]
+      }
+    },
+    "/v1/system/hardware-keys": {
+      "get": {
+        "description": "The TPM's PCR 7, the security keys plugged in and each NVMe drive's sanitize support (read only, owner only).\n\n`available` is false, with a reason, when the host service cannot be reached; a part the box could\nnot read says so (`security_keys_available`, `nvme_available`, `tpm.problem`) instead of showing an empty list.",
+        "operationId": "system.hardware_keys.get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HardwareKeysView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "system:admin"
+            ]
+          }
+        ],
+        "summary": "Hardware Keys",
         "tags": [
           "system"
         ]

@@ -96,6 +96,11 @@ def diag_credentials():
     return out
 
 
+# The owner token goes to a serial console only with this credential (rv7 OS-03, CRITERIA-CLOUD.md section 7); C1 reads
+# it there. A real cloud never sets it: there the owner reads /run/onemind/owner-token over SSH.
+SECRETS_SERIAL = ["-smbios", "type=11,value=io.systemd.credential:onemind.secrets-serial=yes"]
+
+
 def expect_from(vm, pattern, start, timeout):
     """vm.expect, but searching from a known point of the console log (a gate line may come before
     or after the first-boot line)."""
@@ -158,7 +163,7 @@ def qemu_cmd(cloud, disk, seed, extra_disks, ports, accel, cpu):
         qemu += ["-device", "virtio-scsi-pci,id=scsi0", "-device", "scsi-hd,drive=root,bus=scsi0.0,bootindex=0"]
     for i, d in enumerate([seed] + list(extra_disks)):
         qemu += ["-drive", f"if=none,id=x{i},format=raw,readonly=on,file={d}", "-device", f"virtio-blk-pci,drive=x{i}"]
-    return qemu + diag_credentials() + ["-serial", "stdio", "-monitor", "none"]
+    return qemu + diag_credentials() + SECRETS_SERIAL + ["-serial", "stdio", "-monitor", "none"]
 
 
 def artifact(image_dir, cloud):
