@@ -532,3 +532,47 @@ func TestGlobalFlagsBeforeStorageAndMesh(t *testing.T) {
 		t.Errorf("unknown storage flag accepted")
 	}
 }
+
+// Lane K2: completion offers saved contexts and the box's app ids, and the command tree is data.
+func TestDynamicCompletionAndCommandsList(t *testing.T) {
+	isolate(t)
+	g := newFakeGW(t)
+	t.Setenv("ONEMIND_HUB", g.srv.URL)
+	t.Setenv("ONEMIND_TOKEN", ownerTok)
+	r := run(t, "", false, "__complete", "apps", "remove", "")
+	if r.code != 0 || !strings.Contains(r.out, "kuma\tUptime Kuma") || strings.Contains(r.out, "ntfy") {
+		t.Fatalf("remove offers installed apps only: %+v", r)
+	}
+	r = run(t, "", false, "__complete", "apps", "install", "")
+	if !strings.Contains(r.out, "ntfy") || strings.Contains(r.out, "kuma") {
+		t.Fatalf("install offers available apps only: %+v", r)
+	}
+	r = run(t, "", false, "__complete", "apps", "info", "es")
+	if !strings.Contains(r.out, "esphome") || strings.Contains(r.out, "kuma") {
+		t.Fatalf("prefix filter: %+v", r)
+	}
+	// No box and no token: nothing offered, no error.
+	t.Setenv("ONEMIND_HUB", "")
+	t.Setenv("ONEMIND_TOKEN", "")
+	if r = run(t, "", false, "__complete", "apps", "info", ""); r.code != 0 || strings.Contains(r.out, "kuma") {
+		t.Fatalf("no box: %+v", r)
+	}
+	r = run(t, "", false, "commands", "--json")
+	var doc struct {
+		Schema   string `json:"schema"`
+		Commands []struct {
+			Path string `json:"path"`
+			Leaf bool   `json:"leaf"`
+		} `json:"commands"`
+	}
+	if err := json.Unmarshal([]byte(r.out), &doc); err != nil || doc.Schema != "onemind.cli.commands/v1" {
+		t.Fatalf("commands json: %v %q", err, r.out)
+	}
+	found := false
+	for _, c := range doc.Commands {
+		found = found || (c.Path == "apps info" && c.Leaf)
+	}
+	if !found || len(doc.Commands) < 100 {
+		t.Fatalf("tree incomplete: %d commands", len(doc.Commands))
+	}
+}
