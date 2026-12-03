@@ -9,6 +9,8 @@ export interface Action {
   state: string;
   params: { app_id: string };
   requested_by?: { id: string; kind: string };
+  /** The fingerprint of the plan an approval must name (G-03); absent when the action has no plan. */
+  plan_sha256?: string | null;
 }
 export interface CatalogApp {
   id: string;
@@ -67,7 +69,7 @@ export class Hub {
     const approved = await this.request.post(`${this.url}/v1/actions/${encodeURIComponent(a.id)}/approve`, {
       headers: this.headers(),
       // An approval names the plan the owner read (G-03).
-      data: { plan_sha256: a.plan_sha256 },
+      data: a.plan_sha256 ? { plan_sha256: a.plan_sha256 } : {},
       timeout,
     });
     expect(approved.status(), `approve ${type}`).toBe(200);
