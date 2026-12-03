@@ -1,0 +1,51 @@
+# SPDX-License-Identifier: Apache-2.0
+# AppArmor profile for the setup wizard's root helper behind /run/onemind-setup-helper.sock
+# (onemind-setup-helper@.service, #578, Lane I I28). Enforce mode. Attached by name only
+# (AppArmorProfile=onemind-setup-helper). It answers three fixed requests and applies the checked form with
+# onemind_firstboot.configure(): chown the data tree to the service users, write /boot/efi, the setup code and owner
+# token in /run and on /dev/console, and /etc/hosts. It reads the caller's /proc/<pid>/cgroup to check that the caller
+# is the wizard (SO_PEERCRED + cgroup), hence ptrace read. Programs run under this profile (ix), only from the slot.
+abi <abi/4.0>,
+include <tunables/global>
+
+profile onemind-setup-helper {
+  include <abstractions/base>
+  include <abstractions/nameservice>
+  include <abstractions/ssl_certs>
+
+  # The unit's three capabilities: chown/chmod files it does not own.
+  capability chown,
+  capability dac_override,
+  capability fowner,
+  # lan_addr() asks the kernel for the route (UDP connect, no packet); AF_UNIX for its connection and systemd.
+  network inet dgram,
+  network inet6 dgram,
+  network inet stream,
+  network inet6 stream,
+  # AF_UNIX: the journal on stdout and stderr, D-Bus, the sockets named below (unix: for kernels that mediate it finely).
+  network unix,
+  unix,
+  ptrace (read),
+
+  /usr/** mrix,
+  /etc/** r,
+  deny /etc/{shadow,gshadow}* r,
+  deny /etc/ssh/ssh_host_*_key r,
+  @{PROC}/** r,
+  /sys/** r,
+  signal (send, receive) peer=onemind-setup-helper,
+  signal (receive) peer=unconfined,
+
+  # Writes: the unit's ReadWritePaths (/data, /run, /boot/efi, /etc/hosts) and the console.
+  /data/ rw,
+  /data/** rwlk,
+  /run/{,**} rwk,
+  /boot/efi/ rw,
+  /boot/efi/** rw,
+  /etc/hosts rw,
+  /dev/console w,
+
+  # PrivateTmp=yes.
+  owner /tmp/{,**} rwk,
+  owner /var/tmp/{,**} rwk,
+}

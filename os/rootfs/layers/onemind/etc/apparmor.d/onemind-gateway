@@ -1,0 +1,84 @@
+# SPDX-License-Identifier: Apache-2.0
+# AppArmor profile for the OneMind gateway (onemind-gateway.service, Lane I I28). Enforce mode.
+# Attached by name only: the unit sets AppArmorProfile=onemind-gateway, so no other Python on the box is confined by it.
+# Derived from the unit (ReadWritePaths, sockets, capability), gateway.env (onemind_firstboot.gateway_env) and the
+# programs core/onemind_core runs. Children run under this same profile (ix); nothing leaves it (no ux, Px or Cx).
+abi <abi/4.0>,
+include <tunables/global>
+
+profile onemind-gateway {
+  include <abstractions/base>
+  include <abstractions/nameservice>
+  include <abstractions/ssl_certs>
+  include <abstractions/dbus-strict>
+
+  # HTTPS on :443/:8443 (the unit's only capability), local HTTP :8080, NATS and Headscale on loopback.
+  capability net_bind_service,
+  network inet stream,
+  network inet6 stream,
+  network inet dgram,
+  network inet6 dgram,
+  # AF_UNIX: the journal on stdout and stderr, D-Bus, the sockets named below (unix: for kernels that mediate it finely).
+  network unix,
+  unix,
+
+  # The read-only slot: Python, the venv, the dashboard, apps, schemas.
+  /usr/** mr,
+  /etc/** r,
+  deny /etc/{shadow,gshadow}* r,
+  deny /etc/ssh/ssh_host_*_key r,
+  deny /etc/rancher/node/** r,
+  @{PROC}/** r,
+  /sys/** r,
+  /var/lib/dbus/machine-id r,
+  /var/lib/clamav/{,**} r,
+
+  # Programs it runs (core/onemind_core): kubectl (the k3s wrapper, which k3s extracts under HOME), git for app
+  # sources, ClamAV for downloads, avahi-publish for the .local names, uname for Python's platform module.
+  /usr/lib/onemind/gateway/venv/bin/python3* ix,
+  /usr/bin/python3* ix,
+  /usr/bin/{,da}sh ix,
+  /usr/bin/uname ix,
+  /usr/lib/onemind/bin/kubectl ix,
+  /usr/local/bin/k3s ix,
+  /data/onemind/gateway/.rancher/k3s/data/*/bin/* ix,
+  /usr/bin/git ix,
+  /usr/lib/git-core/* ix,
+  /usr/bin/{clamdscan,clamscan} ix,
+  /usr/bin/avahi-publish ix,
+  dbus send bus=system peer=(name=org.freedesktop.Avahi),
+  dbus receive bus=system,
+  signal (send, receive) peer=onemind-gateway,
+  signal (receive) peer=unconfined,
+  ptrace (read) peer=onemind-gateway,
+
+  # /data: reads its settings and keys; writes only the unit's ReadWritePaths.
+  /data/ r,
+  /data/onemind/ r,
+  /data/onemind/** r,
+  deny /data/onemind/nats/keys/onemindd.nk r,
+  /data/onemind/gateway/ rw,
+  /data/onemind/gateway/** rwlk,
+  /data/onemind/files/ rw,
+  /data/onemind/files/** rwlk,
+  /data/onemind/kiosk/{,**} rw,
+  /data/onemind/maps/packs/{,**} rwk,
+  /data/storage/ r,
+  /data/storage/** r,
+  /data/storage/apps/{,**} rwlk,
+
+  # /run: the phone pairing code, the recovery key handed over by systemd (OpenFile=), and the sockets it connects to.
+  /run/onemind/ r,
+  /run/onemind/*.json r,
+  /run/onemind/data-recovery-key rw,
+  /run/onemind/{host,storage}.sock rw,
+  /run/onemind-dav/radicale.sock rw,
+  /run/cups/cups.sock rw,
+  /run/clamav/clamd.ctl rw,
+  /run/onemind-phone-pair/{,**} rw,
+
+  # PrivateTmp=yes: its own /tmp and /var/tmp.
+  owner /tmp/{,**} rwk,
+  owner /var/tmp/{,**} rwk,
+  owner /dev/shm/{,**} rwk,
+}

@@ -24,6 +24,9 @@ User=root
 CapabilityBoundingSet=CAP_CHOWN CAP_DAC_OVERRIDE CAP_FOWNER
 AmbientCapabilities=
 NoNewPrivileges=yes
+# Confined by /etc/apparmor.d/onemind-setup-helper in enforce mode (I28). No "-": if the profile is not loaded, the unit fails
+# instead of running unconfined (systemd ignores this line only where the kernel has no AppArmor).
+AppArmorProfile=onemind-setup-helper
 
 # --- filesystem: read-only except the data tree, /run (setup code, owner token) and the ESP (boot lock) ---
 ProtectSystem=strict

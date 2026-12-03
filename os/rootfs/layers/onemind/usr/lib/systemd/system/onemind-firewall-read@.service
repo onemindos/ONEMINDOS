@@ -21,6 +21,9 @@ User=root
 CapabilityBoundingSet=CAP_NET_ADMIN
 AmbientCapabilities=
 NoNewPrivileges=yes
+# Confined by /etc/apparmor.d/onemind-firewall-read in enforce mode (I28). No "-": if the profile is not loaded, the unit fails
+# instead of running unconfined (systemd ignores this line only where the kernel has no AppArmor).
+AppArmorProfile=onemind-firewall-read
 
 # --- filesystem: read-only everywhere ---
 ProtectSystem=strict

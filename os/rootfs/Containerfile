@@ -327,6 +327,9 @@ RUN set -eu; \
     useradd --system --uid 965 --gid onemind-kiosk --no-create-home --home-dir /nonexistent \
       --shell /usr/sbin/nologin --comment "OneMind kiosk" onemind-kiosk; \
     systemctl enable onemind-firstboot.service onemind-firewall.service avahi-daemon.service onemind-mdns-aliases.service >/dev/null; \
+    # The OneMind AppArmor profiles (I28) must compile here, not first at boot: their units refuse to start without them. \
+    for f in /etc/apparmor.d/onemind*; do apparmor_parser --skip-kernel-load --skip-cache --skip-read-cache "$f"; done; \
+    systemctl enable apparmor.service >/dev/null; \
     systemctl mask smbd.service nmbd.service winbind.service samba-ad-dc.service wsdd2.service >/dev/null; \
     systemctl mask console-setup.service keyboard-setup.service console-setup.sh.service keyboard-setup.sh.service >/dev/null; \
     systemctl enable onemind-smb.service >/dev/null; \
