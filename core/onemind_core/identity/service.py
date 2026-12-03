@@ -1551,6 +1551,9 @@ class IdentityService:
                                     {"revoked_at": now})
         tokens = self.repo.update(TokenRow, [or_(TokenRow.owner_user_id == u.id, TokenRow.principal_id == u.id),
                                              TokenRow.revoked_at.is_(None)], {"revoked_at": now})
+        for agent in sorted({t.principal_id for t in self.repo.all(select(TokenRow).where(TokenRow.id.in_(tokens)))
+                             if t.kind == "agent"}):
+            self.gw.actions.retire_agent(agent, "owner_disabled")  # best effort: the tokens are revoked either way
         self.emit("user", "disabled", {"user_id": u.id, "sessions_revoked": len(sessions),
                                        "tokens_revoked": len(tokens)}, p, severity="warning")
         return self.user_json(self.user(u.id))
@@ -1692,6 +1695,8 @@ class IdentityService:
     def revoke_token(self, ctx: AuthContext | None, p: Principal, token_id: str) -> None:
         t = self._token_for_write(ctx, p, token_id, "revoke tokens")
         self.repo.update(TokenRow, [TokenRow.id == t.id], {"revoked_at": self.now(), "prev_hash": None})
+        if t.kind == "agent":  # "this credential may be in the wrong hands": what its identity was granted ends
+            self.gw.actions.retire_agent(t.principal_id, "token_revoked")
         self.emit("auth", "token.revoked", {"token_id": t.id, "principal_id": t.principal_id}, p)
 
     # ---- per-app sharing ---------------------------------------------------------------------------

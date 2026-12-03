@@ -3,6 +3,10 @@
 AIG-03 (#167): owner controls for AI agent principals (budget, cancel, resume), owner only.
 #627: the owner registers or removes an agent's NATS public key (account AGENTS, agents_nats.py);
 cancelling an agent removes its key too, so it is refused on its next NATS connect.
+#1322 review (D-028, D-029): Resume after a cancel, a budget raise and registering or replacing a NATS
+key add power, so each needs the owner's body-bound L2 step-up (levels.STEP_UP_ROWS). Cancel, a lower
+budget and removing a key stay immediate. When an agent identity ends (ActionService.retire_agent) its
+raised budget and standing approvals end with it, and its NATS user is revoked and the cutoff confirmed.
 
 Any signed-in person may read it (an adult or guest should see why the AI went quiet); only the
 owner changes it. While it is on, every agent principal is refused at the door, this route included.
@@ -35,6 +39,8 @@ from ..taint_store import INPUT_KINDS, MAX_ACCEPT, NAME_RE, AgentInputs, TaintSt
 ORDER = 155  # right after actions: its approval guard must see the actions it refuses
 
 TAGS = ["agents"]
+# Identity endings the owner's own key routes cause: the route revokes the old key itself.
+OWN_KEY_CHANGES = frozenset({"nats_key_replaced", "nats_key_removed"})
 
 # Scope rows are registered once, at import (#323): register() runs per app and must not grow the
 # global registry. PUT is owner only: its row asks for every scope. Later rows override earlier
@@ -86,6 +92,9 @@ class AgentView(BaseModel):
 class AgentCancelled(AgentView):
     requests_cancelled: int
     tokens_revoked: int
+    nats_disconnect_confirmed: bool | None = Field(
+        default=None, description="null: the agent had no NATS user; false: its user is removed from the "
+                                  "accounts file but the broker has not confirmed the cutoff yet")
 
 
 class AgentNatsKey(BaseModel):
@@ -162,6 +171,16 @@ def register(app: FastAPI, gw: Gateway) -> None:
     keys = AgentNatsKeys(gw.db, gw.audit, gw.clock, apply=rewrite_accounts,
                          confirm=lambda nkeys: app.state.stop.confirm_agent_disconnect(nkeys))
 
+    def revoke_bus_access(pid: str, reason: str) -> None:
+        if reason not in OWN_KEY_CHANGES:  # the owner's key route has already taken the old key out
+            keys.revoke(pid, reason)
+
+    gw.actions.agent_retired.extend([svc.retire, revoke_bus_access])
+
+    def step_up(request: Request, p: Principal, what: str, op: str, target: str, body: dict) -> str:
+        """The owner's body-bound step-up at the row levels.STEP_UP_ROWS names for op (L2 by default)."""
+        return request.app.state.identity.require_step_up(ctx_of(request), p, what, op=op, target=target, body=body)
+
     @app.get("/v1/agents", operation_id="agents.list", tags=TAGS,
              responses={200: {"model": list[AgentView]}, **error_responses(401, 403)})
     def list_agents(p: Principal = Depends(principal)):
@@ -234,25 +253,37 @@ def register(app: FastAPI, gw: Gateway) -> None:
 
     @app.put("/v1/agents/{name}/budget", operation_id="agents.budget.set", tags=TAGS,
              responses={200: {"model": AgentView}, **error_responses(401, 403, 422)})
-    def set_budget(name: str, body: BudgetBody, p: Principal = Depends(principal)):
-        return svc.set_budget(p, name, body.budget_per_day)
+    def set_budget(name: str, body: BudgetBody, request: Request, p: Principal = Depends(principal)):
+        svc.owner_only(p, "set an agent budget")
+        pid = AgentPrincipals.principal_id(name)
+        via = None  # lowering only tightens (L0); a raise needs L2
+        if body.budget_per_day > svc.budget(pid):
+            via = step_up(request, p, "raise an agent's budget", "agents.budget.set", pid, body.model_dump(mode="json"))
+        return svc.set_budget(p, pid, body.budget_per_day, via=via)
 
     @app.post("/v1/agents/{name}/cancel", operation_id="agents.cancel", tags=TAGS,
               responses={200: {"model": AgentCancelled}, **error_responses(401, 403, 422, 503)})
     def cancel_agent(name: str, p: Principal = Depends(principal)):
         out = svc.cancel(p, name)
-        if name.startswith("agent:"):
-            try:
-                keys.remove(None, name, why="agent_cancelled")
-            except ApiError as exc:  # the cancel stands; a dotted name never had a NATS user
-                if exc.status != 422:
-                    raise
-        return out
+        # The cancel stands even if a listener fails; a failed accounts write is reported (503) and a
+        # retried cancel takes the user line out (the revocation stays pending until confirmed).
+        gw.actions.retire_agent(out["id"], "agent_cancelled", strict=True)
+        return {**svc.view(out["id"]), "requests_cancelled": out["requests_cancelled"],
+                "tokens_revoked": out["tokens_revoked"], "nats_disconnect_confirmed": bus_cutoff(out["id"])}
+
+    def bus_cutoff(pid: str) -> bool | None:
+        try:
+            return keys.view(pid)["disconnect_confirmed"]
+        except ValueError:  # a static or dotted id never had a NATS user
+            return None
 
     @app.post("/v1/agents/{name}/resume", operation_id="agents.resume", tags=TAGS,
               responses={200: {"model": AgentView}, **error_responses(401, 403, 422)})
-    def resume_agent(name: str, p: Principal = Depends(principal)):
-        return svc.resume(p, name)
+    def resume_agent(name: str, request: Request, p: Principal = Depends(principal)):
+        svc.owner_only(p, "resume an agent")
+        pid = AgentPrincipals.principal_id(name)
+        via = step_up(request, p, "resume an agent", "agents.resume", pid, {}) if svc.cancelled(pid) else None
+        return svc.resume(p, pid, via=via)
 
     @app.get("/v1/agents/{name}/nats-key", operation_id="agents.nats_key.get", tags=TAGS,
              responses={200: {"model": AgentNatsKey}, **error_responses(401, 403, 422)})
@@ -261,12 +292,21 @@ def register(app: FastAPI, gw: Gateway) -> None:
 
     @app.put("/v1/agents/{name}/nats-key", operation_id="agents.nats_key.set", tags=TAGS,
              responses={200: {"model": AgentNatsKey}, **error_responses(401, 403, 422, 503)})
-    def set_nats_key(name: str, body: NatsKeyBody, p: Principal = Depends(principal)):
+    def set_nats_key(name: str, body: NatsKeyBody, request: Request, p: Principal = Depends(principal)):
         if name == "agent:legacy" and p.is_owner:
             raise ApiError(422, "conflict", "Legacy's name belongs to the hub runtime")
-        return keys.set(p, name, body.nkey)
+        pid = keys.validate_set(p, name, body.nkey)
+        saved = keys.saved_key(pid)
+        if saved == body.nkey:  # already approved and saved: sending it again only retries the broker write
+            return keys.set(p, pid, body.nkey)
+        via = step_up(request, p, "register an agent's NATS key", "agents.nats_key.set", pid, body.model_dump(mode="json"))
+        if saved is not None:  # a new key is a new holder: what the old identity was granted ends first
+            gw.actions.retire_agent(pid, "nats_key_replaced", strict=True)
+        return keys.set(p, pid, body.nkey, via=via)
 
     @app.delete("/v1/agents/{name}/nats-key", operation_id="agents.nats_key.delete", tags=TAGS,
                 responses={200: {"model": AgentNatsKey}, **error_responses(401, 403, 422, 503)})
     def delete_nats_key(name: str, p: Principal = Depends(principal)):
+        if keys.get(p, name)["nkey"] is not None:  # owner only; ends the identity before the key goes
+            gw.actions.retire_agent(name, "nats_key_removed", strict=True)
         return keys.remove(p, name)
