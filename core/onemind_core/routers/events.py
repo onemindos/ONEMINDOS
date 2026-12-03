@@ -58,6 +58,21 @@ SSE_RECORD_SCHEMA = {
 ORDER = 230
 
 
+class _OpenStream(StreamingResponse):
+    """A stream opened before its response: `close` releases it (live-feed subscription and stream
+    slot) even when the response ends before its body is read, e.g. the client is already gone."""
+
+    def __init__(self, content, close, **kwargs):
+        super().__init__(content, **kwargs)
+        self._close = close
+
+    async def __call__(self, scope, receive, send) -> None:
+        try:
+            await super().__call__(scope, receive, send)
+        finally:
+            await self._close()
+
+
 def register(app: FastAPI, gw: Gateway) -> None:
     principal = gw.principal
     files = FilesService(gw)
@@ -82,23 +97,46 @@ def register(app: FastAPI, gw: Gateway) -> None:
     task: dict[str, asyncio.Task] = {}
     cards = SubjectCards(gw.db)
 
-    def start_stream(request: Request, p: Principal, **options):
+    async def start_stream(request: Request, p: Principal, **options):
         key = f"{p.kind}:{p.id}"
         if not slots.take(key):
             return JSONResponse(
                 {"error": "rate_limited", "message": "too many open event streams", "retry_after_s": 30},
                 status_code=429, headers={"Retry-After": "30"},
             )
+        # Open the stream before answering. Its first chunk comes after it has joined the live feed
+        # and read the audit head, so a client that has the response headers misses nothing written
+        # after them. Before 2026-12-03 the headers went out first, and an event written between the
+        # headers and the join counted as "before this stream" and was never sent (CI #1458).
+        chunks = stream.stream(p, is_disconnected=request.is_disconnected, **options)
+        closed = False
+
+        async def close() -> None:
+            nonlocal closed
+            if not closed:
+                closed = True
+                try:
+                    await chunks.aclose()
+                finally:
+                    slots.give(key)
+
+        try:
+            first = await anext(chunks, None)
+        except BaseException:
+            await close()
+            raise
 
         async def body():
             try:
-                async for chunk in stream.stream(p, is_disconnected=request.is_disconnected, **options):
-                    yield chunk
+                if first is not None:
+                    yield first
+                    async for chunk in chunks:
+                        yield chunk
             finally:
-                slots.give(key)
+                await close()
 
-        return StreamingResponse(
-            body(), media_type="text/event-stream",
+        return _OpenStream(
+            body(), close, media_type="text/event-stream",
             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
         )
 
@@ -166,7 +204,7 @@ def register(app: FastAPI, gw: Gateway) -> None:
                     and cards.get(p.id) == subject)
 
         resume = int(last_event_id) if last_event_id and last_event_id.isascii() and last_event_id.isdigit() else None
-        return start_stream(request, p, types=None, since_id=resume, subject_card=(pattern, still_allowed))
+        return await start_stream(request, p, types=None, since_id=resume, subject_card=(pattern, still_allowed))
 
     def bucket_ready() -> bool:
         core = gw.jetstream
@@ -286,5 +324,5 @@ def register(app: FastAPI, gw: Gateway) -> None:
         resume = since_id
         if resume is None and last_event_id and last_event_id.isdigit():
             resume = int(last_event_id)
-        return start_stream(request, p, types=types, since_id=resume, resource_allowed=resource_allowed,
+        return await start_stream(request, p, types=types, since_id=resume, resource_allowed=resource_allowed,
                             kinds=kinds, bbox=box, asset_allowed=asset_allowed)
