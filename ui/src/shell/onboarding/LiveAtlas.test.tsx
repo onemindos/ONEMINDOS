@@ -57,13 +57,18 @@ it('shows the real map when the host reports tiles, and no pin before a place is
 it('a phone appears only when the box says its code was used, and the box is asked again until then', async () => {
   const pairing = { payload: 'onemind://pair', code: 'ABCD-1234', expiresAt: new Date(Date.now() + 600_000).toISOString(), ticketId: 't1' };
   const check = vi.fn().mockResolvedValueOnce(false).mockRejectedValueOnce(new Error('hub busy')).mockResolvedValue(true);
-  const paired = vi.fn();
+  // The wizard's own onPaired does work (map, dock); a slow one lets the next poll tick come due before React re-renders.
+  const paired = vi.fn(() => { const t0 = Date.now(); while (Date.now() - t0 < 25) { /* the host is busy */ } });
   render(<FeaturesStep theme="system" brief canSaveBrief={false} onPairPhone={async () => pairing} onCheckPhone={check} onPaired={paired}
     onTheme={vi.fn()} onBrief={vi.fn()} pollMs={5} />);
   await userEvent.setup().click(screen.getByRole('button', { name: /Show the pairing code/ }));
   expect(await screen.findByText('ABCD-1234')).toBeInTheDocument();
   await waitFor(() => expect(paired).toHaveBeenCalledTimes(1));
   expect(check).toHaveBeenCalledTimes(3);
+  // Once the box said yes it is not asked again, and the phone is reported once, however many poll periods pass.
+  await new Promise((r) => setTimeout(r, 60));
+  expect(check).toHaveBeenCalledTimes(3);
+  expect(paired).toHaveBeenCalledTimes(1);
   expect(check).toHaveBeenCalledWith(pairing);
   expect(screen.getByText(/Your phone paired with this box/)).toBeInTheDocument();
 });
