@@ -160,3 +160,36 @@ describe('formatting', () => {
     expect(gridStep(400)).toBe(50);
   });
 });
+
+describe('integration devices on the map (J3)', () => {
+  const base = { integration_id: 'sim-adapter', capabilities: [], updated_at: ago(5) };
+  const drone = { ...base, id: 'drone-1', name: 'Loop drone', type: 'drone' as const, simulated: true, battery: 71, health: 'ok' as const,
+    fix: { lat: at(10, 10).lat, lon: at(10, 10).lon, heading: 270, speed: 4.5, at: ago(5) },
+    trail: [[at(0, 0).lat, at(0, 0).lon], [at(5, 5).lat, at(5, 5).lon], [at(10, 10).lat, at(10, 10).lon]] };
+  const quiet = { ...base, id: 'cam-1', name: 'Gate camera', type: 'camera' as const, simulated: false, trail: [] };
+
+  it('draws a device with a fix on the plan with its type, heading, trail and a simulator mark', () => {
+    const items = mapItems({ now: NOW, nodes: [], nodeStatus: () => 'online', machines: [], assets: new Map(), site: SITE, integrationDevices: [drone] });
+    const [it] = items;
+    expect(it).toMatchObject({ key: 'device:drone-1', layer: 'device', deviceType: 'drone', heading: 270, simulated: true, state: 'live' });
+    expect(it!.place!.x).toBeCloseTo(10, 0);
+    expect(it!.trail).toHaveLength(3);
+    expect(it!.trailPlan!.at(-1)!.y).toBeCloseTo(10, 0);
+    expect(it!.value).toBe('heading 270°, 4.5 m/s');
+    expect(labelHasAge(labelOf(it!))).toBe(true);
+  });
+
+  it('never invents a position: a device without a fix waits on the shelf as unknown', () => {
+    const [it] = mapItems({ now: NOW, nodes: [], nodeStatus: () => 'online', machines: [], assets: new Map(), site: SITE, integrationDevices: [quiet] });
+    expect(it).toMatchObject({ state: 'unknown', unplaced: 'It has not reported a position yet.' });
+    expect(it!.place).toBeUndefined();
+    expect(it!.coordinate).toBeUndefined();
+  });
+
+  it('ages a silent device to stale and an offline one to offline', () => {
+    const old = { ...drone, fix: { ...drone.fix, at: ago(400) } };
+    const items = mapItems({ now: NOW, nodes: [], nodeStatus: () => 'online', machines: [], assets: new Map(), site: SITE,
+      integrationDevices: [old, { ...drone, id: 'drone-2', health: 'offline' as const }] });
+    expect(items.map((i) => i.state)).toEqual(['stale', 'offline']);
+  });
+});

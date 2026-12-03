@@ -256,3 +256,27 @@ func (s *WorkService) AddSection(ctx context.Context, project, name, key string)
 func (s *WorkService) DeleteSection(ctx context.Context, project, id string) error {
 	return s.c.Do(ctx, http.MethodDelete, projectPath(project)+"/sections/"+url.PathEscape(id), nil, nil)
 }
+
+// UpdateTask is operation work.task_update: changes holds only the fields to change (title, body,
+// priority, due_at, status, labels). It reads the task first for the revision the gateway wants in
+// If-Match, so a task edited meanwhile fails with a conflict instead of being overwritten.
+func (s *WorkService) UpdateTask(ctx context.Context, project, id string, changes map[string]any) (*WorkTask, error) {
+	var t WorkTask
+	if err := s.c.Do(ctx, http.MethodGet, taskPath(project, id), nil, &t); err != nil {
+		return nil, err
+	}
+	_, err := s.c.do(ctx, request{method: http.MethodPatch, path: taskPath(project, id), body: changes,
+		headers: map[string]string{"If-Match": strconv.Itoa(t.Revision)}}, &t)
+	return &t, err
+}
+
+// DeleteTask is operation work.task_delete. Like UpdateTask it sends the revision it just read.
+func (s *WorkService) DeleteTask(ctx context.Context, project, id string) error {
+	var t WorkTask
+	if err := s.c.Do(ctx, http.MethodGet, taskPath(project, id), nil, &t); err != nil {
+		return err
+	}
+	_, err := s.c.do(ctx, request{method: http.MethodDelete, path: taskPath(project, id),
+		headers: map[string]string{"If-Match": strconv.Itoa(t.Revision)}}, nil)
+	return err
+}

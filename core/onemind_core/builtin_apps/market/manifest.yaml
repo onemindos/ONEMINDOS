@@ -9,3 +9,4 @@ cli_group: market
 state: existing
 kinds: []
 roles: [owner, adult, teen, child, guest]
+mcp_tools: [market_catalogue, market_updates]

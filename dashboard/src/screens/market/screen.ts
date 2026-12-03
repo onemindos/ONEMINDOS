@@ -18,6 +18,9 @@ const screen: ScreenDef = {
     { path: '/sources', load: () => import('../../pages/AppSources').then((m) => ({ default: m.Sources })), owner: 'Community sources' },
     { path: '/custom', load: () => import('../../pages/AppCustom').then((m) => ({ default: m.CustomApps })), owner: 'Custom apps' },
     { path: '/compose', load: () => import('../../pages/AppSources').then((m) => ({ default: m.ComposeImport })), owner: 'Import Compose' },
+    { path: '/bring', load: () => import('../../pages/market/BringAnyApp').then((m) => ({ default: m.BringAnyApp })), owner: 'Bring any app' },
+    { path: '/kits', load: () => import('../../pages/market/Kits').then((m) => ({ default: m.Kits })) },
+    { path: '/kits/:kitId', load: () => import('../../pages/market/Kits').then((m) => ({ default: m.Kits })) },
   ],
 };
 export default screen;

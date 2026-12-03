@@ -1,0 +1,5 @@
+---
+pr: 1515
+branch: codex/m2-6-signed-catalogue
+---
+Market 2.0 task 6, the signed catalogue as upstream references with updates the box proposes. `GET /v1/market/catalogue` lists every app the signed OS image or the signed catalog channel offers, with the registry reference, tag and digest of each image it runs; community, Git, Compose and Helm apps are not on it because nobody signed them for this box. When the signed catalogue carries other bytes for an installed app than the ones it runs, `GET /v1/market/updates` shows it as ready or blocked (missing, failed or stale scan, or tier blocked) and the box files one `app.update` request for each ready one every 6 hours, after the catalog sync timer, as the `automation:market-watch` principal. It only ever requests: an owner approves in Approvals or a standing rule they made covers it, a blocked app is never proposed, and a denied update is not filed again until the catalogue changes. Reachable through `onemind market catalogue`, `onemind market updates [--propose]` and the `market_catalogue` and `market_updates` MCP read tools. Following an upstream tag on the box with skopeo waits for Market 2.0 tasks 1 to 4.

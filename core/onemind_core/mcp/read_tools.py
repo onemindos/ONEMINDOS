@@ -122,6 +122,20 @@ class AreaReads:
     def list_studio_templates(self, p: Principal, a: dict):
         return studio_templates()
 
+    def _ai_app_ids(self, p: Principal) -> set[str]:  # the apps list_apps shows this agent (sharing and AI policy)
+        from ..ai_policy import catalog_visible_to_ai
+        from .tools import app_in_grant
+
+        return {r["id"] for r in self.app_rows() if app_in_grant(p, r["id"]) and catalog_visible_to_ai(r)}
+
+    def market_catalogue(self, p: Principal, a: dict):
+        ids = self._ai_app_ids(p)
+        return [r for r in self.svc("appstore").watch.references() if r["id"] in ids]
+
+    def market_updates(self, p: Principal, a: dict):
+        ids = self._ai_app_ids(p)
+        return [c for c in self.svc("appstore").watch.candidates() if c["app_id"] in ids]
+
     def get_weather(self, p: Principal, a: dict):
         weather = self.svc("weather")
         if not weather.entry or "weather" in self.gw.disabled_apps():
@@ -305,6 +319,8 @@ class Shape:
 
 SHAPES: dict[str, Shape] = {
     "list_studio_templates": Shape(),
+    "market_catalogue": Shape(kind="app"),
+    "market_updates": Shape(id_field="app_id", kind="app"),
     "get_calls_status": Shape(),
     "get_weather": Shape(),
     "get_nearby_status": Shape(),

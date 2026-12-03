@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 """Contract §12.22 app store depth: settings, dependencies, host ports, exposure, Compose
 conversion and community sources (app logs are §12.15, routers/monitoring.py). The writes are action types (appstore/service.py); these routes
-only read, except POST /v1/deploy/compose, which converts and writes nothing."""
+only read, except POST /v1/deploy/compose, which converts and writes nothing, and the plan routes (custom apps,
+Compose and Helm plans), which record a revision and install nothing."""
 
 from __future__ import annotations
 
@@ -105,6 +106,65 @@ class CustomPlanResult(BaseModel):
     next: str | None = None
 
 
+class ComposePlanBody(JsonBody):
+    model_config = ConfigDict(extra="forbid")
+    app_id: str = Field(min_length=1, max_length=59, pattern=APP_ID_RE.pattern)
+    name: str | None = Field(default=None, min_length=1, max_length=80)
+    compose: str = Field(min_length=1, max_length=MAX_COMPOSE_BYTES)
+
+
+class HelmPlanBody(JsonBody):
+    model_config = ConfigDict(extra="forbid")
+    app_id: str = Field(min_length=1, max_length=59, pattern=APP_ID_RE.pattern)
+    name: str | None = Field(default=None, min_length=1, max_length=80)
+    chart: str = Field(min_length=1, max_length=300, description="A chart name in `repo`, or an oci:// reference")
+    version: str = Field(min_length=5, max_length=80, description="One exact chart version, never a range")
+    repo: str | None = Field(default=None, min_length=9, max_length=300, description="https URL of the chart repository")
+
+
+class ComposeRefusal(BaseModel):
+    service: str | None = None
+    rule: str
+    field: str
+    message: str
+
+
+class PlanWorkload(BaseModel):
+    kind: str
+    name: str
+    container: str
+    image: str
+    ports: list[int]
+
+
+class PlanService(BaseModel):
+    name: str
+    type: str
+    ports: list[int]
+
+
+class PlanStorage(BaseModel):
+    name: str
+    size: str | None = None
+
+
+class PlanFacts(BaseModel):
+    """What will run, which ports open and what storage is claimed, read from the recorded files."""
+
+    workloads: list[PlanWorkload] = []
+    services: list[PlanService] = []
+    storage: list[PlanStorage] = []
+
+
+class DeployPlanResult(CustomPlanResult):
+    """A Compose or Helm plan (Market 2.0 task 7): the custom app plan, plus what the conversion said."""
+
+    source: Literal["compose", "helm"]
+    refusals: list[ComposeRefusal] = []
+    warnings: list[str] = []
+    facts: PlanFacts = PlanFacts()
+
+
 class CustomRollbackResult(BaseModel):
     app_id: str
     from_revision: int | None = None
@@ -120,6 +180,55 @@ class CustomRollbackResult(BaseModel):
 class CustomRollbackBody(JsonBody):
     model_config = ConfigDict(extra="forbid")
     revision: int | None = Field(default=None, ge=1)
+
+
+class UpstreamImage(BaseModel):
+    ref: str
+    tag: str | None = None
+    digest: str | None = None
+
+
+class MarketCatalogueEntry(BaseModel):
+    """One app of the signed catalogue (appstore/upstream.py): where it is signed and which upstream images it runs."""
+
+    id: str
+    name: str
+    version: str | None = None
+    licence: str | None = None
+    licence_class: str
+    source: str | None = None
+    signed_by: Literal["image", "channel"]
+    bundle_sha256: str | None = None
+    images: list[UpstreamImage]
+
+
+class UpdateCandidate(BaseModel):
+    app_id: str
+    name: str
+    signed_by: Literal["image", "channel"]
+    from_version: str | None = None
+    to_version: str | None = None
+    from_bundle: str
+    to_bundle: str
+    verdict: Literal["ready", "blocked"]
+    reason: str | None = None
+    action_id: str | None = None
+
+
+class ProposedUpdate(BaseModel):
+    app_id: str
+    action_id: str
+    state: str
+
+
+class SkippedUpdate(BaseModel):
+    app_id: str
+    reason: str
+
+
+class ProposeResult(BaseModel):
+    filed: list[ProposedUpdate]
+    skipped: list[SkippedUpdate]
 
 
 class SystemAppRow(BaseModel):
@@ -148,12 +257,17 @@ register_route_scope("GET,HEAD", r"/v1/system-apps", ("apps:read",))
 register_route_scope("GET,HEAD", r"/v1/custom-apps(/.*)?", ("actions:approve",))  # repository URLs: the owner's
 register_route_scope("POST", r"/v1/custom-apps/plan", ("actions:approve",))
 register_route_scope("POST", r"/v1/custom-apps/[^/]+/rollback", ("actions:approve",))
+# Market 2.0 task 7: a Compose or Helm plan pins images and renders a chart on the box, then records a revision.
+register_route_scope("POST", r"/v1/deploy/(compose|helm)/plan", ("actions:approve",))
 
 _BEARER = HTTPBearer(scheme_name="bearer", auto_error=False, description="A gateway token or a signed-in session (contract §3)")
 CUSTOM_READ = [Security(_BEARER, scopes=["actions:approve"])]
 CUSTOM_WRITE = [Security(_BEARER, scopes=["actions:approve"])]
 
 log = logging.getLogger("onemind.appstore.recheck")
+# Market 2.0 task 6: the signed catalogue and its proposed updates read like the app list; proposing files requests.
+register_route_scope("GET,HEAD", r"/v1/market/(catalogue|updates)", ("apps:read",))
+register_route_scope("POST", r"/v1/market/updates/propose", ("actions:approve",))
 
 # Route order in the app and in /openapi.json (routers/__init__.py).
 ORDER = 130
@@ -191,6 +305,7 @@ class AppStateView(BaseModel):
 def register(app: FastAPI, gw: Gateway) -> None:
     store = AppStore(gw)
     store.install()
+    store.watch.attach()  # proposes app updates from the signed catalogue every interval (MarketWatchSettings)
     app.state.appstore = store
     gw.appstore = store
     principal = gw.principal
@@ -290,6 +405,50 @@ def register(app: FastAPI, gw: Gateway) -> None:
     @app.post("/v1/deploy/compose", operation_id="deploy.compose", tags=["deploy"], responses=error_responses(401, 403, 409, 422))
     def deploy_compose(body: ComposeBody, p: Principal = Depends(principal)):
         return store.convert_compose(p, body.app_id, body.name, body.compose)
+
+    def not_builtin(p: Principal, app_id: str) -> None:
+        if not p.is_owner:
+            raise store._deny(p, "plan an app")
+        registry = getattr(getattr(app.state, "builtin_apps", None), "registry", None) or {}
+        if app_id in registry:
+            raise ApiError(409, "stale_precondition", "the app ID belongs to a built-in app", reason="app_id_taken")
+
+    @app.post("/v1/deploy/compose/plan", operation_id="deploy.compose_plan", tags=["deploy"], dependencies=CUSTOM_WRITE,
+              response_model=DeployPlanResult, responses=error_responses(401, 403, 409, 422))
+    def plan_compose(body: ComposePlanBody, p: Principal = Depends(principal)):
+        """Convert a Compose file, pin tag-only images to the digests this box finds, and check and scan the result
+        like a Git repo. Nothing is installed: an owner approves the app.install the plan names."""
+        not_builtin(p, body.app_id)
+        return store.bring.plan_compose(p, body.app_id, body.name, body.compose)
+
+    @app.post("/v1/deploy/helm/plan", operation_id="deploy.helm_plan", tags=["deploy"], dependencies=CUSTOM_WRITE,
+              response_model=DeployPlanResult, responses=error_responses(401, 403, 409, 422))
+    def plan_helm(body: HelmPlanBody, p: Principal = Depends(principal)):
+        """Render a Helm chart in a sandboxed Job (never through the HelmChart CRD), pin its images, and check and
+        scan the objects like a Git repo: ClusterRoles, hostPath and the rest are refused with their rule id."""
+        not_builtin(p, body.app_id)
+        return store.bring.plan_helm(p, body.app_id, body.name, body.chart, body.version, body.repo)
+    @app.get("/v1/market/catalogue", operation_id="market.catalogue", tags=["apps"], response_model=list[MarketCatalogueEntry],
+             openapi_extra={"security": [{"bearer": ["apps:read"]}]}, responses=error_responses(401))
+    def market_catalogue(request: Request, p: Principal = Depends(principal)):
+        """The signed catalogue as upstream references: every app the OS image or the signed catalog channel offers,
+        with the registry reference, tag and digest of each image. Community, Git, Compose and Helm apps are not on it."""
+        return [r for r in store.watch.references() if all(f(request, p, r["id"]) for f in gw.app_filters)]
+
+    @app.get("/v1/market/updates", operation_id="market.updates", tags=["apps"], response_model=list[UpdateCandidate],
+             openapi_extra={"security": [{"bearer": ["apps:read"]}]}, responses=error_responses(401))
+    def market_updates(request: Request, p: Principal = Depends(principal)):
+        """Installed apps the signed catalogue has other bytes for, each ready (scanned, not blocked) or blocked with why,
+        and the open app.update request if one is filed."""
+        return [c for c in store.watch.candidates() if all(f(request, p, c["app_id"]) for f in gw.app_filters)]
+
+    @app.post("/v1/market/updates/propose", operation_id="market.updates_propose", tags=["apps"], dependencies=CUSTOM_WRITE,
+              response_model=ProposeResult, responses=error_responses(401, 403))
+    def market_updates_propose(p: Principal = Depends(principal)):
+        """File the proposals now instead of at the next interval (owner only). Each is an app.update request that
+        waits for an owner's approval; nothing is approved or applied here."""
+        owner_only(p, "propose app updates")
+        return store.watch.propose()
 
     @app.get("/v1/system-apps", operation_id="apps.system", tags=["apps"], response_model=list[SystemAppRow],
              responses=error_responses(401))

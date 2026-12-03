@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
-import { Map, Marker, NavigationControl, ScaleControl, addProtocol, setWorkerUrl, type LineLayerSpecification, type StyleSpecification } from 'maplibre-gl';
+import { Map, Marker, type GeoJSONSource, NavigationControl, ScaleControl, addProtocol, setWorkerUrl, type LineLayerSpecification, type StyleSpecification } from 'maplibre-gl';
 import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url';
 import { EtagMismatch, PMTiles, Protocol, TileType, type Source } from 'pmtiles';
 import type { OneMind } from '@onemind/sdk';
@@ -103,12 +103,14 @@ export function streetStyle(key: string, schema: TileSchema = 'protomaps'): Styl
   };
 }
 
-export default function StreetMap({ sdk, packId, sha256, center, points, fallback, scrollZoom }: {
+export default function StreetMap({ sdk, packId, sha256, center, points, trails = [], fallback, scrollZoom }: {
   sdk: OneMind;
   packId: string;
   sha256: string;
   center?: Coordinate;
   points: Point[];
+  /** Where a device has been, oldest first, each a line on the map. */
+  trails?: { id: string; line: Coordinate[] }[];
   fallback: ReactNode;
   scrollZoom: boolean;
 }) {
@@ -153,6 +155,18 @@ export default function StreetMap({ sdk, packId, sha256, center, points, fallbac
       protocol.tiles.delete(key);
     };
   }, [sdk, packId, sha256, lon, lat, scrollZoom]);
+
+  const trailData = JSON.stringify(trails);
+  useEffect(() => {
+    if (!map) return;
+    const data = { type: 'FeatureCollection', features: (JSON.parse(trailData) as typeof trails).map((t) => ({
+      type: 'Feature', properties: { id: t.id }, geometry: { type: 'LineString', coordinates: t.line } })) } as const;
+    const source = map.getSource<GeoJSONSource>('device-trails');
+    if (source) { source.setData(data as never); return; }
+    map.addSource('device-trails', { type: 'geojson', data: data as never });
+    map.addLayer({ id: 'device-trails', type: 'line', source: 'device-trails',
+      paint: { 'line-color': '#2f6f9f', 'line-width': 3, 'line-dasharray': [2, 1] } });
+  }, [map, trailData]);
 
   return (
     <>
