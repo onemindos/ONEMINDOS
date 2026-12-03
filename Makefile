@@ -7,7 +7,7 @@
 #   make image   BOARD=x86_64-efi [VERSION=...]         -> out/image-<board>/ (disk .img, .raucb, SHA256SUMS)
 #   make image   BOARD=x86_64-efi [SECUREBOOT=0]        -> the board's boot route: signed UKI per slot on x86_64-efi (dev db key), GRUB with SECUREBOOT=0
 #   make image   BOARD=x86_64-efi VERSION=0.1.0 KEYRING=rauc-ca.pem SECUREBOOT=0 -> GRUB-route image trusting the real RAUC CA (Step 5; public cert only)
-#   make release-image BOARD=x86_64-efi VERSION=... TRUST=<dir>  -> out/image-<board>/ with the release CA as keyring (installer stick)
+#   make release-image BOARD=x86_64-efi VERSION=... TRUST=<dir> SBKEYS=<dir> -> out/image-<board>/ with the release CA as keyring, UKIs signed with the db key (installer stick)
 #   make fixtures BOARD=x86_64-efi [UPTO=T5] [HW=1]     -> out/fx-<board>/ (battery inputs; HW=1 for founder kits)
 #   make fixtures ... DATA_FS=luks2                      -> data partition left blank, encrypted on first boot
 #   make dataenc BOARD=x86_64-efi                       -> out/dataenc-<board>/ (E1-E7 and the reset tests R1-R2; DATAENC_ARGS='--only reset' runs just R1-R2)
@@ -94,15 +94,16 @@ image: tools
 # The installer stick's release payload (os/boards/installer-x86_64/UPDATES.md, #234): BOARD's disk image with the
 # release CA as its keyring. TRUST=<dir> holds ONLY keyring.pem, the public CA certificate; no signing key is used and no
 # bundle is made (the channel's bundles come from os/update/build-release.sh). Without release keys use `make image`.
-# SECUREBOOT is passed on so release-image.sh refuses SECUREBOOT=1 instead of quietly building the GRUB route. On
-# x86_64-efi SECUREBOOT is 1 by default (the signed-UKI route), so a release image there is refused until the release
-# Secure Boot signing path exists (Lane S part S-CD); an interim GRUB-route release must say SECUREBOOT=0 explicitly.
-#   make release-image BOARD=x86_64-efi VERSION=0.1.20261112025704 TRUST=<dir>   -> out/image-<board>/ (disk .img, SHA256SUMS)
+# SECUREBOOT is passed on: on x86_64-efi it is 1 by default (the signed-UKI route), and release-image.sh then needs the
+# db key: SBKEYS=<dir> (db.crt + db.key, or db.crt + db.uri for a pkcs11: token; os/assemble/sbrelease.py), mounted
+# read-only as SBDIR, never next to TRUST. Without SBKEYS it refuses instead of quietly building the GRUB route; an
+# interim GRUB-route release must say SECUREBOOT=0 explicitly. REHEARSAL=1: the dry-run rehearsal, throwaway db key only.
+#   make release-image BOARD=x86_64-efi VERSION=0.1.20261112025704 TRUST=<dir> SBKEYS=<dir>   -> out/image-<board>/ (disk .img, db.crt, SHA256SUMS)
 .PHONY: release-image
 release-image: tools
-	@test -n "$(TRUST)" || { echo "usage: make release-image BOARD=x86_64-efi VERSION=<release> TRUST=<dir with keyring.pem only>"; exit 1; }
+	@test -n "$(TRUST)" || { echo "usage: make release-image BOARD=x86_64-efi VERSION=<release> TRUST=<dir with keyring.pem only> [SBKEYS=<db key dir>]"; exit 1; }
 	@test -f $(ROOTFS) || $(MAKE) rootfs BOARD=$(BOARD) LEG=$(LEG)
-	$(DOCKER_RUN) -v "$(abspath $(TRUST))":/trust:ro -e TRUSTDIR=/trust -e VERSION=$(VERSION) -e BOARD=$(BOARD) -e SECUREBOOT=$(SECUREBOOT) -e ROOTFS=/out/$(notdir $(ROOTFS)) -e SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) $(TOOLS) \
+	$(DOCKER_RUN) -v "$(abspath $(TRUST))":/trust:ro -e TRUSTDIR=/trust $(if $(SBKEYS),-v "$(abspath $(SBKEYS))":/sb:ro -e SBDIR=/sb )$(if $(REHEARSAL),-e REHEARSAL=$(REHEARSAL) )-e VERSION=$(VERSION) -e BOARD=$(BOARD) -e SECUREBOOT=$(SECUREBOOT) -e ROOTFS=/out/$(notdir $(ROOTFS)) -e SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) $(TOOLS) \
 	  /src/os/assemble/release-image.sh /out/image-$(BOARD)
 
 fixtures: tools
