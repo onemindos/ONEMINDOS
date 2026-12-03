@@ -48,7 +48,7 @@ REASONS: dict[str, str] = {
     FLEET: "Fleet OS versions and staged rollouts (#156): a rollout starts only as an owner-approved action "
            "(os.rollout.start), which an agent follows through get_action; this is the owner's update console.",
     CONSOLE: "The owner's system console: host service logs (which can hold secrets until a redacted read tool "
-             "exists), the message-bus monitor (#619), bridge status (#610), the UPS battery (#244) and the keyboard layout (P-11). Agents read the world through the "
+             "exists), the message-bus monitor (#619), bridge status (#610), the UPS battery (#244), the keyboard layout (P-11), the TPM and security keys (I27) and the connection check (I26, which sends probe packets from the box). Agents read the world through the "
              "data commons doors and request changes as actions.",
     MAP_DATA: "The map catalogue's trust settings and the owner's import folder are the owner's alone; a change is "
               "filed as an owner-approved action (map.catalogue.set, map.pack.import).",
@@ -533,6 +533,8 @@ HUMAN_ONLY: dict[str, str] = {
     "GET /v1/system/ups": CONSOLE,
     "GET /v1/storage/housekeeping": CONSOLE,
     "GET /v1/system/time": CONSOLE,  # P-04: the hub's zone and clock sync state, owner only
+    "GET /v1/system/hardware-keys": CONSOLE,  # I27: the TPM's PCR 7, security keys and NVMe sanitize support; owner only, read only
+    "POST /v1/network/check": CONSOLE,  # I26: ten probes from the box to a target; owner only, audited, changes nothing
     "GET /v1/network/firewall": CONSOLE,  # P-09: the live host firewall explained, owner only, read only
     "GET /v1/fabric/events": CONSOLE,  # N3 (#620): the NATS system account's sign-ins and refusals, audit:read
     "POST /v1/bridges/{bridge_id}/resume": WRITE,

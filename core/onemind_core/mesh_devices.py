@@ -382,6 +382,8 @@ class MeshDevices:
         return {"mesh": "on", "control": "up", "devices": rows, "pending_keys": pending}
 
     def remove_device(self, p: Principal, device_id: str, idem: str | None = None) -> None:
+        if p.kind != "person":  # an agent, plugin or automation never removes a person's device, whatever the mesh state
+            raise self._deny(p, "remove a mesh device")
         if self.replays.check(p, "remove", idem, device_id):
             return  # this caller already removed it with this key
         svc = self.mesh()
@@ -402,6 +404,8 @@ class MeshDevices:
 
     def collect_key(self, p: Principal, action_id: str, idem: str | None = None) -> dict:
         """The key, once, to the person who asked. Nothing is written but an audit line without it."""
+        if p.kind != "person":  # the key goes to the person who asked; no other kind may even probe for one
+            raise self._deny(p, "collect a mesh key")
         if self.replays.check(p, "collect", idem, action_id):
             raise ApiError(409, "conflict", "You already collected this key; the box keeps no copy. If it was "
                            "lost, revoke it and ask again.", reason="mesh_key_collected")
@@ -422,6 +426,8 @@ class MeshDevices:
 
     def revoke_key(self, p: Principal, action_id: str, idem: str | None = None) -> None:
         """Expire a key nobody used yet: the person who asked, or an owner."""
+        if p.kind != "person":
+            raise self._deny(p, "revoke a mesh key")
         if self.replays.check(p, "revoke", idem, action_id):
             return
         held = self.locker.peek(action_id)

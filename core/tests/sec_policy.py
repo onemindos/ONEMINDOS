@@ -996,6 +996,20 @@ POLICY |= {
                              f"{_NET}: the mesh view (nodes, devices, app URLs); a child has no nodes:read; mesh addresses are owner only (?addresses)"),
     ("PUT", "/v1/mesh/settings"): Row(ONLY_OWNER, w.p_missing("/v1/mesh/settings", json={}),
                                       f"{_NET}: CORE-NET-8, only the owner turns the mesh on or off or picks its provider (refusals audited)"),
+    # ---- people's phones and laptops (#1498: routers/net.py, mesh_devices.py). In this world the mesh is off, so a
+    # caller allowed past the role gates gets 409 mesh_off and nothing is filed or removed. Agents and every
+    # other non-person kind are refused before any lookup (MeshDevices: kind person only); a guest holds and removes their own
+    # devices like an adult (PERSON_GROUPS), so a guest reaches 409/404; a child has no actions:request scope.
+    ("GET", "/v1/mesh/devices"): Row(READ_ANY, w.p_static("/v1/mesh/devices"),
+                                     f"{_NET}: scope fabric:read; an owner sees every device, anyone else only their own (an agent has none), never a key"),
+    ("POST", "/v1/mesh/devices"): Row(grid(409, 409, 403, 403, 403), w.p_missing("/v1/mesh/devices", json={"method": "auth_key", "label": "Phone"}),
+                                      f"{_NET}: an owner asks for anyone, an adult only for themselves; the owner approves; an agent never asks"),
+    ("DELETE", "/v1/mesh/devices/{device_id}"): Row(grid(409, 409, 409, 403, 403), w.p_missing("/v1/mesh/devices/1"),
+                                                    f"{_NET}: the owner, or the device's own person (an adult or guest for their own); an agent never removes a device"),
+    ("POST", "/v1/mesh/devices/key"): Row(grid(404, 404, 404, 403, 403), w.p_missing("/v1/mesh/devices/key", json={"action_id": "act-1"}),
+                                          f"{_NET}: only the person who asked collects the key (once); an agent never does; no key is waiting here"),
+    ("DELETE", "/v1/mesh/devices/key/{action_id}"): Row(grid(404, 404, 404, 403, 403), w.p_missing("/v1/mesh/devices/key/act-1"),
+                                                        f"{_NET}: the person who asked, or an owner, expires an unused key; an agent never does"),
     ("GET", "/v1/tls"): Row(CHILD_CANNOT, w.p_static("/v1/tls"),
                             "contract §12.7: CA fingerprint and names to any signed-in caller; a child's role defaults do not cover it"),
     ("GET", "/v1/tls/ca.crt"): Row(cells(200), w.p_static("/v1/tls/ca.crt"),
@@ -1181,6 +1195,9 @@ POLICY |= {
 POLICY |= {
     # Owner only, read only (scope system:admin, like /v1/system/controls). In this world there is no host
     # socket, so the owner gets 200 with available=false; everyone else is refused first.
+    # Owner only, read only (scope system:admin): the TPM's PCR 7, security keys and NVMe sanitize support. No host socket here.
+    ("GET", "/v1/system/hardware-keys"): Row(ONLY_OWNER, w.p_static("/v1/system/hardware-keys"),
+                                             "core/onemind_core/routers/hostkeys.py: the TPM and security keys of this box; owner only, refusals audited"),
     ("GET", "/v1/system/services"): Row(OWNER_ONLY, w.p_static("/v1/system/services"),
                                         "core/onemind_core/routers/services.py: every systemd unit on the box and its state; owner only"),
     # #636: logs are owner only; with no host socket in this world the owner gets 409 host_unavailable.
@@ -1242,6 +1259,9 @@ POLICY |= {
                                          "core/onemind_core/routers/network.py: every rule of the box's firewall (P-09 part 1); owner only, read only"),
     # P-09 part 2: the matrix world has no host socket, so an owner (or an agent, for the request) passes authorization
     # and gets 409 (nothing is filed); the switched-on paths are in tests/test_firewall_allow.py.
+    ("POST", "/v1/network/check"): Row(grid(200, 403, 403, 403, 403), w.p_missing("/v1/network/check", json={}),
+                                       "core/onemind_core/routers/network.py: 'Check my connection' sends a few probes from the box; owner only, audited; "
+                                       "no host socket in this world, so the owner gets 200 with ok false"),
     ("POST", "/v1/network/firewall/allow"): Row(
         cells(403, **GONE, owner=409, agent=409, app_agent=409, plugin=DENIED, automation=DENIED, node=DENIED),
         lambda _w: w.Req("/v1/network/firewall/allow", json={"proto": "tcp", "port": 8123, "scope": "lan"}),
