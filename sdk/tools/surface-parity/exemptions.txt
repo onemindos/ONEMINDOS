@@ -441,6 +441,11 @@ group phone-pairing-handshake issue=#1292 The phone submits the one-use code onl
 dashboard fabric.phone_claim phone-pairing-handshake
 cli fabric.phone_claim phone-pairing-handshake
 
+# ---- G10: the OneMind app is the mesh client ---------------------------------------------------
+group g10-mesh-device-self issue=#1498 G10: the one-time mesh key is for the device that asks for it, behind that device's owner session and body-bound passkey step-up. A dashboard tab cannot join a mesh, and the CLI signs in with an API token, which never steps up (the route refuses tokens). The phone app is the caller (mobile/src/mesh); the desktop app follows.
+dashboard mesh.device_keys.create g10-mesh-device-self
+cli mesh.device_keys.create g10-mesh-device-self
+
 # ---- Lane E (Legacy, #778) ---------------------------------------------------------------
 group legacy-runtime-clients issue=#778 The E1 gateway endpoints serve authenticated clients. Lane A owns the Legacy shell and Overview; Lane E5 connects those screens. The turn returns an interactive NDJSON stream and does not use the existing JSON-only CLI action client.
 cli legacy.turn legacy-runtime-clients

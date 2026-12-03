@@ -556,6 +556,7 @@ HUMAN_ONLY: dict[str, str] = {
     "DELETE /v1/mesh/devices/{device_id}": CREDENTIAL,
     "POST /v1/mesh/devices/key": CREDENTIAL,
     "DELETE /v1/mesh/devices/key/{action_id}": CREDENTIAL,
+    "POST /v1/mesh/device-keys": CREDENTIAL,  # G10: a one-time mesh key for the owner's own device
     # P-09 part 2: an owner allow rule (LAN or mesh only) reverts unless confirmed; owner writes, never an agent tool
     "POST /v1/network/firewall/allow": WRITE,
     "POST /v1/network/firewall/allow/{rule_id}/confirm": WRITE,

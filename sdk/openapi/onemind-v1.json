@@ -14482,6 +14482,49 @@
         "title": "MeshDeviceKey",
         "type": "object"
       },
+      "MeshDeviceKeyBody": {
+        "additionalProperties": false,
+        "description": "G10: the signed-in owner asks for a mesh key for the device sending this (the OneMind app is the\nHeadscale client). Both flags are part of the contract and must be true: the owner approved on this\ndevice's screen, and the app confirms with a biometric-unlocked passkey. The gateway does not take the\nflags as proof: the body-bound step-up (operation mesh.device_keys.create, row admin.high_risk, sent\nas OneMind-Step-Up) is the proof, and its grant is single-use.",
+        "properties": {
+          "biometric_step_up": {
+            "const": true,
+            "title": "Biometric Step Up",
+            "type": "boolean"
+          },
+          "label": {
+            "description": "This device's name as the owner sees it",
+            "maxLength": 64,
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9 ._'()-]*$",
+            "title": "Label",
+            "type": "string"
+          },
+          "owner_approval": {
+            "const": true,
+            "title": "Owner Approval",
+            "type": "boolean"
+          },
+          "platform": {
+            "enum": [
+              "android",
+              "ios",
+              "macos",
+              "windows",
+              "linux"
+            ],
+            "title": "Platform",
+            "type": "string"
+          }
+        },
+        "required": [
+          "label",
+          "platform",
+          "owner_approval",
+          "biometric_step_up"
+        ],
+        "title": "MeshDeviceKeyBody",
+        "type": "object"
+      },
       "MeshDeviceList": {
         "description": "GET /v1/mesh/devices: an owner sees every person's devices, anyone else only their own.",
         "properties": {
@@ -14541,6 +14584,84 @@
           "action_id"
         ],
         "title": "MeshKeyCollect",
+        "type": "object"
+      },
+      "MeshOwnerDeviceKey": {
+        "description": "The mesh join payload, handed out once (Cache-Control: no-store). `ca_sha256` is the box CA the\njoin QR (onemind-join:v2 `ca=`) pinned; the app refuses a payload whose CA differs.",
+        "properties": {
+          "auth_key": {
+            "title": "Auth Key",
+            "type": "string"
+          },
+          "ca_sha256": {
+            "title": "Ca Sha256",
+            "type": "string"
+          },
+          "control_url": {
+            "title": "Control Url",
+            "type": "string"
+          },
+          "expires_at": {
+            "title": "Expires At",
+            "type": "string"
+          },
+          "hub_name": {
+            "title": "Hub Name",
+            "type": "string"
+          },
+          "key_id": {
+            "title": "Key Id",
+            "type": "string"
+          },
+          "names": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Names",
+            "type": "array"
+          },
+          "provider": {
+            "const": "headscale",
+            "title": "Provider",
+            "type": "string"
+          },
+          "routes": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Routes",
+            "type": "array"
+          },
+          "single_use": {
+            "const": true,
+            "title": "Single Use",
+            "type": "boolean"
+          },
+          "user": {
+            "title": "User",
+            "type": "string"
+          },
+          "v": {
+            "const": 1,
+            "title": "V",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "v",
+          "provider",
+          "control_url",
+          "ca_sha256",
+          "auth_key",
+          "key_id",
+          "expires_at",
+          "single_use",
+          "user",
+          "hub_name",
+          "names",
+          "routes"
+        ],
+        "title": "MeshOwnerDeviceKey",
         "type": "object"
       },
       "MeshPendingKey": {
@@ -55111,6 +55232,105 @@
           }
         },
         "summary": "Mesh View",
+        "tags": [
+          "mesh"
+        ]
+      }
+    },
+    "/v1/mesh/device-keys": {
+      "post": {
+        "description": "A single-use, 10-minute Headscale pre-auth key for the signed-in owner's own device (G10).\n\nOwner session only (never an API token or an agent), behind the body-bound step-up the 401 names.\nAudited (mesh.key.minted; the key itself never). The box's own Headscale only: the payload names\nno other coordinator.",
+        "operationId": "mesh.device_keys.create",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MeshDeviceKeyBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MeshOwnerDeviceKey"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "stale_precondition, expired, conflict or policy_refused"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request body over its limit (payload_too_large)"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request failed validation (conflict, with the bad fields in message)"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "unavailable: a feature is switched off or the service behind it cannot be used right now (see `reason` and Retry-After)"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "fabric:admin"
+            ]
+          }
+        ],
+        "summary": "Issue Device Key",
         "tags": [
           "mesh"
         ]

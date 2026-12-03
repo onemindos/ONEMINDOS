@@ -1014,6 +1014,10 @@ POLICY |= {
                                           f"{_NET}: only the person who asked collects the key (once); an agent never does; no key is waiting here"),
     ("DELETE", "/v1/mesh/devices/key/{action_id}"): Row(grid(404, 404, 404, 403, 403), w.p_missing("/v1/mesh/devices/key/act-1"),
                                                         f"{_NET}: the person who asked, or an owner, expires an unused key; an agent never does"),
+    ("POST", "/v1/mesh/device-keys"): Row(cells(403, **GONE, **PENDING_DENY), w.p_missing("/v1/mesh/device-keys", json={
+        "label": "Probe", "platform": "android", "owner_approval": True, "biometric_step_up": True}),
+        f"{_NET}: G10, a mesh key for the owner's own device needs an owner session plus the step-up; static "
+        "tokens, other roles and agents are refused before anything is minted (refusals audited)"),
     ("GET", "/v1/tls"): Row(CHILD_CANNOT, w.p_static("/v1/tls"),
                             "contract §12.7: CA fingerprint and names to any signed-in caller; a child's role defaults do not cover it"),
     ("GET", "/v1/tls/ca.crt"): Row(cells(200), w.p_static("/v1/tls/ca.crt"),

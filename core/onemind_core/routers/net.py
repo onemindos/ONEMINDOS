@@ -30,23 +30,24 @@ from urllib.parse import urlsplit
 
 from fastapi import Body, Depends, FastAPI, Header, Request, Response
 from fastapi.responses import JSONResponse
-from pydantic import ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from ..agent_callout import CalloutService
 from ..auth import Principal
-from ..ca import BoxCA, box_name_from_hostname
+from ..ca import MESH_NETS, BoxCA, box_name_from_hostname
 from ..context import Gateway
 from ..errors import ApiError, error_responses
 from ..backups.jobs import load_or_create_job_key, public_pem
 from ..backups.settings import BackupsSettings
 from ..fabric import FabricDeps, FabricService, JoinRequestBody, JoinTicketIssued, K3sBootstrapTokens, TicketRequest
+from ..identity import ctx_of
 from ..identity.scopes import register_route_scope
 from ..jsonbody import JsonBody
 from ..lan import AvahiPublisher, desired_names
 from ..apimodels import Action
 from ..mesh import (
-    NEXT_PICK, TAG_HUB, HeadscaleClient, HeadscaleError, MeshService, MeshState, MeshStateRepository, setup_view,
-    tls_transport,
+    NEXT_PICK, OWNER_DEVICE_OP, TAG_HUB, HeadscaleClient, HeadscaleError, MeshPerson, MeshRefused, MeshService,
+    MeshState, MeshStateRepository, mesh_person_id, setup_view, tls_transport,
 )
 from ..mesh_devices import (
     ACTION as MESH_DEVICE_ADD, MeshDeviceAddBody, MeshDeviceAddParams, MeshDeviceKey, MeshDeviceList, MeshDevices,
@@ -146,6 +147,41 @@ register_route_scope("DELETE", r"/v1/mesh/devices/[^/]+", ("actions:request",))
 register_route_scope("POST", r"/v1/mesh/devices/key", ("actions:request",))
 register_route_scope("DELETE", r"/v1/mesh/devices/key/[^/]+", ("actions:request",))
 DEVICE_REQUEST_TTL = timedelta(hours=24)
+register_route_scope("POST", r"/v1/mesh/device-keys", ("fabric:admin",))
+HUB_MESH_NAME = "hub.onemind.internal"
+
+
+class MeshDeviceKeyBody(JsonBody):
+    """G10: the signed-in owner asks for a mesh key for the device sending this (the OneMind app is the
+    Headscale client). Both flags are part of the contract and must be true: the owner approved on this
+    device's screen, and the app confirms with a biometric-unlocked passkey. The gateway does not take the
+    flags as proof: the body-bound step-up (operation mesh.device_keys.create, row admin.high_risk, sent
+    as OneMind-Step-Up) is the proof, and its grant is single-use."""
+
+    model_config = ConfigDict(extra="forbid")
+    label: str = Field(min_length=1, max_length=64, pattern=r"^[A-Za-z0-9][A-Za-z0-9 ._'()-]*$",
+                       description="This device's name as the owner sees it")
+    platform: Literal["android", "ios", "macos", "windows", "linux"]
+    owner_approval: Literal[True]
+    biometric_step_up: Literal[True]
+
+
+class MeshOwnerDeviceKey(BaseModel):
+    """The mesh join payload, handed out once (Cache-Control: no-store). `ca_sha256` is the box CA the
+    join QR (onemind-join:v2 `ca=`) pinned; the app refuses a payload whose CA differs."""
+
+    v: Literal[1]
+    provider: Literal["headscale"]
+    control_url: str
+    ca_sha256: str
+    auth_key: str
+    key_id: str
+    expires_at: str
+    single_use: Literal[True]
+    user: str
+    hub_name: str
+    names: list[str]
+    routes: list[str]
 
 
 class MeshSettingsBody(JsonBody):
@@ -250,7 +286,8 @@ def register(app: FastAPI, gw: Gateway) -> None:
                 out.setdefault(pid, role)
         return out
 
-    devices = MeshDevices(gw, lambda: mesh, lambda: mesh_cfg.control_url, people)
+    # G10: the owners' own app devices (POST /v1/mesh/device-keys) join the policy with the household's (#1498).
+    devices = MeshDevices(gw, lambda: mesh, lambda: mesh_cfg.control_url, people, owner_devices=lambda: mesh_people())
     app.state.mesh_devices = devices
 
     def mesh_settings_json() -> dict:
@@ -303,9 +340,22 @@ def register(app: FastAPI, gw: Gateway) -> None:
         gw.events.publish_event("lan", "name_conflict", {"name": name, "fallback": f"{box}.local"},
                                 severity="warning", dedupe_key=f"lan:{name}")
 
+    def mesh_people() -> list[MeshPerson]:
+        """The active owners whose own app devices join through POST /v1/mesh/device-keys (G10), named by
+        mesh_person_id. People's devices added through mesh.device.add (#1498) come from MeshDevices."""
+        ident = getattr(app.state, "identity", None)
+        out = []
+        for uid in (ident.active_owner_ids() if ident is not None else []):
+            try:
+                out.append(MeshPerson(mesh_person_id(uid), "owner"))
+            except MeshRefused:
+                log.warning("owner account id cannot name a mesh user; left out of the mesh policy")
+        return out
+
     def push_policy() -> None:
         """The mesh access rules from OneMind roles (NETWORKING §6): the machine grants plus the group of
-        every household person who holds a mesh user. A rejected policy leaves the old one in force (audited)."""
+        every household person who holds a mesh user, and the owners' own devices (G10) to the hub's port 443.
+        A rejected policy leaves the old one in force (audited)."""
         svc = mesh
         if svc is None:
             return
@@ -565,6 +615,42 @@ def register(app: FastAPI, gw: Gateway) -> None:
                 if svc is not None:
                     push_policy()
         return mesh_settings_json()
+
+    @app.post("/v1/mesh/device-keys", operation_id=OWNER_DEVICE_OP, tags=["mesh"], status_code=201,
+              response_model=MeshOwnerDeviceKey, responses=error_responses(401, 403, 409, 422, 503),
+              openapi_extra={"security": [{"bearer": ["fabric:admin"]}]})
+    def issue_device_key(body: MeshDeviceKeyBody, request: Request, response: Response,
+                         p: Principal = Depends(principal)):
+        """A single-use, 10-minute Headscale pre-auth key for the signed-in owner's own device (G10).
+
+        Owner session only (never an API token or an agent), behind the body-bound step-up the 401 names.
+        Audited (mesh.key.minted; the key itself never). The box's own Headscale only: the payload names
+        no other coordinator."""
+        ident, ctx = getattr(app.state, "identity", None), ctx_of(request)
+        if ident is None or not p.is_owner or p.kind != "person" or ctx is None or ctx.session is None:
+            gw.audit.append("authz.denied", p.as_dict(), None,
+                            {"attempted": "get a mesh key for a device", "reason": "owner_session_required"})
+            raise ApiError(403, "permission_denied", "only a signed-in owner gets a mesh key for their own device",
+                           reason="owner_session_required")
+        svc = mesh
+        if svc is None:
+            raise ApiError(409, "conflict", f"The mesh is not on. {setup_view(mesh_state(), installed)['detail']}",
+                           reason="mesh_off")
+        via = ident.require_step_up(ctx, p, "add a device to the mesh", op=OWNER_DEVICE_OP, body=body.model_dump())
+        try:
+            minted = svc.issue_owner_device_key(p.as_dict(), label=body.label, platform=body.platform, via=via)
+        except HeadscaleError:
+            raise ApiError(503, "unavailable", "The mesh coordinator did not answer; no key was issued.",
+                           reason="mesh_control_down") from None
+        except MeshRefused as exc:
+            raise ApiError(409, "conflict", str(exc), reason="mesh_refused") from None
+        push_policy()
+        response.headers["Cache-Control"] = "no-store"
+        return {"v": 1, "provider": "headscale", "control_url": mesh_cfg.control_url,
+                "ca_sha256": box_ca.ca_fingerprint(), "auth_key": minted.key, "key_id": minted.key_id,
+                "expires_at": minted.expiration or "", "single_use": True, "user": minted.user,
+                "hub_name": HUB_MESH_NAME, "names": [f"{a}.apps.onemind.internal" for a in web_apps(gw)],
+                "routes": [str(n) for n in MESH_NETS]}
 
     # ---- forward-auth for an edge in front of the gateway (§9.3) ---------------------------------------
     @app.get("/v1/auth/forward", operation_id="auth.forward", tags=["auth"], status_code=204, responses=error_responses(401, 403, 404))
