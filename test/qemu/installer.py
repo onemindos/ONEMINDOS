@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
-"""OneMind QEMU battery, USB installer (I1-I5). Criteria: test/qemu/CRITERIA-INSTALLER.md
+"""OneMind QEMU battery, USB installer (I1-I5, and I7 in the same run). Criteria: test/qemu/CRITERIA-INSTALLER.md
 (pre-registered; never edited to make a result pass). Reuses run-tests.py's VM driver.
 
 Two disks: the installer stick (`make installer`, USB mass storage, copy-on-write so the file never
@@ -36,6 +36,9 @@ TOKEN = re.compile(r"ONEMIND OWNER TOKEN: ([0-9a-f]{64})")
 TARGET_GIB = 40
 WRITE_BUDGET = 3600   # CRITERIA-INSTALLER.md §1: write + verify from the confirmation
 TCG_SLACK = 4         # TCG only: wait this many budgets, then report BLOCKED (TCG timing) with the time (§3)
+SB_ASK = r"Enrol OneMind's Secure Boot keys[^\n]*: "    # the installer's Secure Boot question (setup mode only)
+SB_LINE = r"ONEMIND-INSTALLER: secure boot: [^\n]*"
+SB_STATE = r"ONEMIND-INSTALLER: secure boot state=(\S+)"
 RESULTS = []
 
 
@@ -51,15 +54,18 @@ class InstVM(battery.VM):
     def __init__(self, work, logf, stick, target):
         super().__init__("x86_64-efi", work, logf, work)
         self.stick, self.target, self.with_stick = stick, target, True
+        self.code, self.smm = None, False     # installersb.py: the Secure Boot OVMF build, whose variables need SMM
 
     def start(self):
         c = self.cfg
-        cmd = [c["qemu"], "-machine", c["machine"], "-accel", self.accel, "-cpu", self.cpu,
+        machine = (["-machine", "q35,smm=on", "-global", "driver=cfi.pflash01,property=secure,value=on"] if self.smm
+                   else ["-machine", c["machine"]])
+        cmd = [c["qemu"], *machine, "-accel", self.accel, "-cpu", self.cpu,
                "-smp", "4", "-m", "3072", "-nodefaults", "-display", "none", "-vga", "none",
                "-nic", f"user,model=virtio-net-pci,restrict=on,hostfwd=tcp:127.0.0.1:{PORT}-:8080,"
                f"hostfwd=tcp:127.0.0.1:{TLS_PORT}-:8443",
                "-device", "i6300esb", "-action", "watchdog=reset",
-               "-drive", f"if=pflash,format=raw,readonly=on,file={c['code']}",
+               "-drive", f"if=pflash,format=raw,readonly=on,file={self.code or c['code']}",
                "-drive", f"if=pflash,format=raw,file={self.vars}",
                "-drive", f"if=none,id=tgt,format=raw,cache=writeback,discard=unmap,detect-zeroes=unmap,file={self.target}",
                "-device", "nvme,drive=tgt,serial=onemind-target,bootindex=1"]
@@ -139,6 +145,17 @@ def answer(vm, prompt, text, timeout=120):
     vm.expect(prompt, timeout)
     time.sleep(0.5)
     vm.send(text)
+
+
+def confirm(vm, word, sb_answer="no"):
+    """The ERASE question, answering the Secure Boot question first if the menu asks it. -> whether it was asked."""
+    m = vm.expect(rf"({SB_ASK}|Type ERASE to erase this disk and install OneMind: )", 120)
+    asked = m.group(0).startswith("Enrol")
+    if asked:
+        time.sleep(0.5); vm.send(sb_answer)
+        vm.expect(r"Type ERASE to erase this disk and install OneMind: ", 120)
+    time.sleep(0.5); vm.send(word)
+    return asked
 
 
 def gpt(path):
@@ -227,7 +244,7 @@ def main():
         vm.send("1")
         answer(vm, r"Role: [^\n]*: ", "hub")
         answer(vm, r"Name shown in the dashboard[^\n]*: ", "")
-        answer(vm, r"Type ERASE to erase this disk and install OneMind: ", "yes")
+        sb_asked = confirm(vm, "yes")
         refused = vm.expect(r"ONEMIND-INSTALLER: not confirmed; nothing was written", 60) is not None
         vm.expect(PROMPT, 120)
         b_word = blocks(target)
@@ -239,7 +256,7 @@ def main():
         vm.send("1")
         answer(vm, r"Role: [^\n]*: ", "hub")
         answer(vm, r"Name shown in the dashboard[^\n]*: ", "")
-        answer(vm, r"Type ERASE to erase this disk and install OneMind: ", "ERASE")
+        sb_asked = confirm(vm, "ERASE") or sb_asked
         slack = 1 if vm.accel == "kvm" else TCG_SLACK
         pv = vm.expect(r"ONEMIND-INSTALLER: payload verified sha256=[0-9a-f]{64}", WRITE_BUDGET * slack).group(0)
         ver = vm.expect(r"ONEMIND-INSTALLER: verified sha256=([0-9a-f]{64}) bytes=(\d+)", WRITE_BUDGET * slack)
@@ -253,6 +270,12 @@ def main():
         record("I3", ("BLOCKED (TCG timing)" if t_ver > WRITE_BUDGET else True) if ok3 else False,
                f"'{pv[:60]}...' readback_sha={ver.group(1)} expected={want_sha} bytes={ver.group(2)} '{done}' "
                f"rebooted={rb} next_boot={nb} data={grown} confirm_to_verified_s={t_ver:.0f} budget_s={WRITE_BUDGET} accel={vm.accel}")
+        # I7 (section 4): firmware without Secure Boot, so no question and a "not enrolled ... Secure Boot off" line.
+        states = re.findall(SB_STATE, menu)
+        sbl = re.findall(SB_LINE, out)
+        record("I7", bool(states) and "setup" not in states and not sb_asked and len(sbl) == 1
+               and "not enrolled (" in sbl[0] and "Secure Boot off" in sbl[0] and "secure boot: enrolled" not in out,
+               f"states={sorted(set(states))} question_asked={sb_asked} lines={sbl}")
 
         vm.mark("I5 installed disk boots into OneMind")
         seg = vm.here()

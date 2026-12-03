@@ -16,7 +16,9 @@ The install (one function, used by both front ends):
   3. the disk's cache is dropped and the whole image range is read back: sha256 must match again;
   4. the GPT backup header is moved to the end of the disk and onemind-data grows to fill it;
   5. onemind.conf on the target's ESP gets the role (onemind-firstboot reads it, IMAGES.md §3);
-  6. the firmware's next boot is set to the target (efibootmgr), then the machine reboots.
+  6. Secure Boot: when the firmware is in setup mode and the person said yes, OneMind's keys are enrolled
+     (sb_enrol.py; only if the installed boot file is signed by one of them), else the box runs with it off;
+  7. the firmware's next boot is set to the target (efibootmgr), then the machine reboots.
 """
 from __future__ import annotations
 
@@ -36,6 +38,8 @@ import sys
 import threading
 import time
 import urllib.parse
+
+import sb_enrol
 
 PREFIX = "ONEMIND-INSTALLER:"
 CONFIRM_WORD = "ERASE"
@@ -315,6 +319,47 @@ def set_role(disk: str, conf: str) -> None:
         raise InstallError("onemind.conf read back from the ESP differs from what was written")
 
 
+def secureboot_step(disk: str, wanted: bool | None, ev=None, certs=None) -> str:
+    """Enrol the Secure Boot keys when the firmware is in setup mode and the person said yes. Never raises: any
+    problem leaves the firmware as it was and the box installs with Secure Boot off. Returns the console line."""
+    ev = ev or sb_enrol.Efivars()
+    st, off = sb_enrol.state(ev), "; OneMind installs with Secure Boot off"
+    if st != "setup":
+        return f"secure boot: not enrolled ({sb_enrol.REASONS[st]}){off}"
+    certs = certs if certs is not None else sb_enrol.load_certs()
+    if not certs:
+        return f"secure boot: not enrolled (this stick carries no Secure Boot keys){off}"
+    if not wanted:
+        return f"secure boot: not enrolled (you chose not to; the firmware stays in setup mode){off}"
+    try:
+        esp = partitions(disk).get("onemind-esp")
+        if not esp:
+            raise InstallError("onemind-esp partition not found on the written disk")
+        boot = os.path.join(RUN_DIR, "installed-BOOTX64.EFI")
+        _run("mcopy", "-o", "-i", esp[1], "::/EFI/BOOT/BOOTX64.EFI", boot)
+        if not sb_enrol.signed_by(boot, certs["db_paths"], _run):
+            raise InstallError("the installed boot file is not signed by a key on this stick, so Secure Boot would refuse it")
+        plan = sb_enrol.build_plan(ev, certs)
+        sb_enrol.enrol(ev, plan)
+    except (sb_enrol.EnrolError, InstallError, OSError) as exc:
+        return f"secure boot: not enrolled ({exc}){off}"
+    return (f"secure boot: enrolled db, KEK, PK ({plan['note']}); Secure Boot is on from the next boot "
+            "(if the firmware setup shows it off, turn it on there)")
+
+
+def secureboot_offer(ev=None, certs=None) -> dict:
+    """What the menu and the page show: the firmware state and whether to offer enrolment (setup mode + keys)."""
+    st = sb_enrol.state(ev or sb_enrol.Efivars())
+    certs = (certs if certs is not None else sb_enrol.load_certs()) if st == "setup" else None
+    return {"state": st, "offer": bool(certs), "throwaway": bool(certs and certs["throwaway"])}
+
+
+SB_EXPLAIN = ("This computer's firmware is in Secure Boot setup mode (it holds no keys). OneMind can enrol its keys now "
+              "(keeping the firmware maker's keys), so only signed OneMind boot files start. Turn it off later in the "
+              "firmware setup if you need to.")
+SB_THROWAWAY = "These are THROWAWAY TEST keys from a development stick: answer yes only on a test machine."
+
+
 def set_next_boot(disk: str) -> str:
     """Point the firmware at the installed disk (stick left in or not). Best effort."""
     if not os.path.isdir("/sys/firmware/efi/efivars"):
@@ -341,8 +386,10 @@ class Progress:
             self.sink(f"{what} {pct}%")
 
 
-def install(disk: str, settings: dict | None, payload: dict, progress=None, open_stream=None) -> dict:
-    """The whole install onto the block device `disk`. Caller holds the lock and has confirmed."""
+def install(disk: str, settings: dict | None, payload: dict, progress=None, open_stream=None,
+            secureboot: bool | None = None) -> dict:
+    """The whole install onto the block device `disk`. Caller holds the lock and has confirmed. secureboot: the
+    person's answer to the enrolment question (None: not asked)."""
     progress = progress or Progress()
     t0 = time.time()
     say(f"install start target={disk} role={settings['role'] if settings else 'setup'} image={payload['image']}")
@@ -384,10 +431,12 @@ def install(disk: str, settings: dict | None, payload: dict, progress=None, open
         say(f"first-boot role set: role={settings['role']} (onemind.conf on the ESP)")
     else:
         say("first-boot role left open: the setup wizard runs at http://onemind.local:8080/")
+    sb = secureboot_step(disk, secureboot)
+    say(sb)
     say(set_next_boot(disk))
     os.sync()
     res = {"target": disk, "role": settings["role"] if settings else "setup", "sha256": back,
-           "minutes": round((time.time() - t0) / 60, 1)}
+           "secureboot": sb.startswith("secure boot: enrolled"), "minutes": round((time.time() - t0) / 60, 1)}
     say(f"done target={disk} role={res['role']} in {res['minutes']} min")
     return res
 
@@ -435,10 +484,12 @@ class PlainUI:
         return a or default
 
 
-def tui_once(ui, payload, scan=scan_disks, do_install=install, lock=None) -> dict | None:
+def tui_once(ui, payload, scan=scan_disks, do_install=install, lock=None, offer=secureboot_offer) -> dict | None:
     """One pass of the menu. Returns the install result, or None if nothing was written."""
     out = ui.out
     targets, skipped = scan(payload["image_size"])
+    sb = offer()
+    say(f"secure boot state={sb['state']}")
     out("")
     out(f"OneMind installer: writes OneMind {payload['version']} ({payload['board']}) to a disk of this computer.")
     out(lan_hint())
@@ -469,6 +520,11 @@ def tui_once(ui, payload, scan=scan_disks, do_install=install, lock=None) -> dic
     except InstallError as exc:
         out(f"Not installed: {exc}")
         return None
+    kw = {}
+    if sb["offer"]:
+        out(SB_EXPLAIN + (" " + SB_THROWAWAY if sb["throwaway"] else ""))
+        a = ui.ask("Enrol OneMind's Secure Boot keys in this computer's firmware (yes/no)", "no" if sb["throwaway"] else "yes")
+        kw["secureboot"] = a.strip().lower() in ("y", "yes")
     out("")
     out("!" * 72)
     out(f"  ALL DATA ON {describe(disk)}")
@@ -482,7 +538,7 @@ def tui_once(ui, payload, scan=scan_disks, do_install=install, lock=None) -> dic
         say("another install is already running (console or LAN page); nothing was written")
         return None
     try:
-        return do_install(disk["path"], settings, payload)
+        return do_install(disk["path"], settings, payload, **kw)
     except InstallError as exc:
         say(f"FAILED: {exc}")
         out("The disk may be incomplete. Fix the cause and install again.")
@@ -528,7 +584,7 @@ class WebState:
             s = make_settings(form.get("role", ""), form.get("name", ""), form.get("join_code", ""), form.get("hub_addr", ""))
         except InstallError as exc:
             return 400, str(exc), None
-        return 202, "install started", {"disk": disk, "settings": s}
+        return 202, "install started", {"disk": disk, "settings": s, "secureboot": form.get("secureboot") == "yes"}
 
 
 PAGE = """<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -538,8 +594,12 @@ PAGE = """<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name=
 <p><b>Status:</b> {status}</p>{body}</body></html>"""
 
 
-def render_page(payload: dict, targets: list, skipped: list, status: str) -> str:
+def render_page(payload: dict, targets: list, skipped: list, status: str, sb: dict | None = None) -> str:
     e = html.escape
+    sbox = ""
+    if sb and sb.get("offer"):
+        sbox = (f'<p>{e(SB_EXPLAIN)}{" <b>" + e(SB_THROWAWAY) + "</b>" if sb["throwaway"] else ""}</p><label><input type="checkbox" '
+                f'name="secureboot" value="yes"{"" if sb["throwaway"] else " checked"}> Enrol OneMind\'s Secure Boot keys</label>')
     rows = "".join(f'<label><input type="radio" name="disk" value="{e(d["path"])}"{" checked" if i == 0 else ""}> {e(describe(d))}</label>'
                    for i, d in enumerate(targets))
     rows += "".join(f"<p>Not offered: {e(describe(d))} ({e(d['reason'])})</p>" for d in skipped)
@@ -550,7 +610,7 @@ def render_page(payload: dict, targets: list, skipped: list, status: str) -> str
             '<label>Name (hub) <input name="name" value="OneMind"></label>'
             '<label>Join code (worker, leaf; on the hub: onemind fabric ticket --ttl 1h) <input name="join_code" autocomplete="off"></label>'
             '<label>Hub IP address (worker, leaf; optional) <input name="hub_addr"></label>'
-            '<label>One-time code (on this computer\'s screen) <input name="code" autocomplete="off" required></label>'
+            f'{sbox}<label>One-time code (on this computer\'s screen) <input name="code" autocomplete="off" required></label>'
             f'<p class="warn">The chosen disk will be <b>erased</b>: every file on it is lost. '
             f'Type <b>{CONFIRM_WORD}</b> to confirm.</p><label><input name="confirm" autocomplete="off" required></label>'
             '<button type="submit">Erase the disk and install OneMind</button></form>')
@@ -575,7 +635,8 @@ def cmd_web(a) -> int:
             return
         try:
             res = install(req["disk"]["path"], req["settings"], payload,
-                          progress=Progress(lambda m: (say(m), setattr(st, "status", m))))
+                          progress=Progress(lambda m: (say(m), setattr(st, "status", m))),
+                          secureboot=req.get("secureboot") and secureboot_offer()["offer"])
             st.status = f"done: {res['target']} role={res['role']} sha256 verified; rebooting"
             reboot()
         except InstallError as exc:
@@ -600,7 +661,7 @@ def cmd_web(a) -> int:
             if self.path != "/":
                 return self._send(404, "not found", "text/plain")
             t, s = scan_disks(payload["image_size"])
-            self._send(200, render_page(payload, t, s, st.status))
+            self._send(200, render_page(payload, t, s, st.status, secureboot_offer()))
 
         def do_POST(self):
             if self.path != "/install":
