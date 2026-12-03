@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { fireEvent, render, screen, within } from '@testing-library/react-native';
 import { AccessibilityInfo } from 'react-native';
+import * as Haptics from 'expo-haptics';
 import { Passkey } from 'react-native-passkey';
 import { ApiError } from '../api/types';
 import { v0Api } from '../test/fakes';
@@ -109,10 +110,15 @@ describe('Approvals screen', () => {
       await fireEvent(button, 'longPress');
       await fireEvent(button, 'longPress');
       expect(await screen.findByText(/Approved.*Install ollama/)).toBeTruthy();
+      // Haptics: a tap at the start, a heavy beat when the two seconds are up, success once the box accepted it.
+      expect(Haptics.impactAsync).toHaveBeenCalledWith('light');
+      expect(Haptics.impactAsync).toHaveBeenCalledWith('heavy');
+      expect(Haptics.notificationAsync).toHaveBeenCalledWith('success');
       expect(approve).toHaveBeenCalledTimes(1);
       expect(approve).toHaveBeenCalledWith(a.id, expect.objectContaining({ hold_ms: 2000, plan_sha256: PLAN, webauthn: expect.objectContaining({ signature: 'sig' }) }));
       await fireEvent.press(screen.getByTestId('deny-act-0001'));
       expect(deny).toHaveBeenCalledTimes(1);
+      expect(Haptics.notificationAsync).toHaveBeenCalledWith('warning');
     } finally {
       clock.mockRestore();
       jest.mocked(Passkey.isSupported).mockReturnValue(false);

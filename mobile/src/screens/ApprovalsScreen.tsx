@@ -5,6 +5,7 @@ import { NavigationContext, NavigationRouteContext } from '@react-navigation/nat
 import type { TabParams } from '../nav';
 import type { components } from '@onemind/sdk';
 import { OP, type OneMindApi } from '../api/client';
+import { pulse } from '../device/haptics';
 import { HoldButton, requiresHold } from '../ui/HoldButton';
 import { approvalKeyNative, type ApprovalKeyNative } from '../../modules/onemind-approval-key';
 import { forget } from '../approvalKey';
@@ -322,6 +323,7 @@ export function ApprovalsScreen({ keyNative = approvalKeyNative }: { keyNative?:
       await forget(api, key.rec, keyNative).catch(() => undefined);
       key.set(null);
     }
+    pulse(!r.ok ? 'failed' : d === 'approve' ? 'approved' : 'denied');
     setMsg({ text: r.message, ok: r.ok });
     await reload();
     deciding.current = false;
