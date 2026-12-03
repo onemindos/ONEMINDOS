@@ -85,6 +85,16 @@ it('labels stale counters and links to Usage and Activity without sending a writ
   expect(screen.getByRole('link', { name: 'Audit activity' })).toHaveAttribute('href', '/activity');
 });
 
+it('says plainly what the disk encryption protects, from the box itself (rv7 OS-05)', async () => {
+  state.role = 'owner';
+  gateway({ '/v1/storage': { node_id: 'n', enabled: false, available: false, encryption: {
+    state: 'encrypted', secure_boot: 'off', tpm_sealed: true, protects: 'removed-disk',
+    summary: 'This protects a disk taken out of the box, not a stolen box.', firmware_change: 'Keep the recovery key at hand.' } } });
+  render(<MemoryRouter><SettingsSecurity /></MemoryRouter>);
+  expect(await screen.findByText('This protects a disk taken out of the box, not a stolen box. Keep the recovery key at hand.')).toBeVisible();
+  expect(screen.getByRole('link', { name: 'Disk encryption' })).toHaveAttribute('href', '/storage');
+});
+
 it('shows the TPM, plugged-in keys and NVMe sanitize support to an owner', async () => {
   state.role = 'owner';
   const hex = '3d458cfe55cc03ea1f443f1562beec8df51c75e14a9fcf9a7234a13f198e7969';

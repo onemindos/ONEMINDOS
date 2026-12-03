@@ -105,3 +105,22 @@ it('shows a refusal from the box instead of failing silently', async () => {
   await user.click(await screen.findByRole('button', { name: 'Ask to remove Obsidian' }));
   expect(await screen.findByText(/Could not ask to remove: .*already installed/)).toBeInTheDocument();
 });
+
+it('suggests Flathub-checked browsers with their publisher and files an install request for one', async () => {
+  const sent: unknown[] = [];
+  const curated = [
+    { app_id: 'com.brave.Browser', name: 'Brave', category: 'browser', licence: 'MPL-2.0', verified_by: 'Brave Software', risk: 'green', note: 'Verified on Flathub by its publisher.', installed: false },
+    { app_id: 'org.chromium.Chromium', name: 'Chromium', category: 'browser', licence: 'BSD-3-Clause and others', verified_by: null, risk: 'amber', note: 'Community build, not verified on Flathub.', installed: true },
+  ];
+  mount((method, path, _query, body) => {
+    if (method === 'POST' && path === '/v1/actions') { sent.push(body); return response({ id: 'act-9', state: 'awaiting_approval' }, 201); }
+    return response({ ...on, curated });
+  });
+  const list = await screen.findByRole('list', { name: 'Suggested browsers' });
+  expect(list).toHaveTextContent('Verified by Brave Software');
+  expect(list).toHaveTextContent('Community build, not verified on Flathub. · installed');
+  expect(screen.queryByRole('button', { name: 'Ask to install Chromium' })).not.toBeInTheDocument();
+  await userEvent.setup().click(screen.getByRole('button', { name: 'Ask to install Brave' }));
+  expect(await screen.findByText(/Request act-9 to install com\.brave\.Browser is waiting for an owner/)).toBeInTheDocument();
+  expect(sent).toEqual([expect.objectContaining({ type: 'app.install', params: { kind: 'desktop', app_id: 'com.brave.Browser' } })]);
+});

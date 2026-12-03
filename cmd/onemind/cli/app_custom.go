@@ -7,13 +7,14 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"os"
 	"strings"
 
 	"github.com/spf13/cobra"
 )
 
-// Custom apps (PLG-GIT-01, D-026): an app linked from a Git repository goes through the same checks
-// as a Market app. `deploy` plans a revision on the gateway (a fetch, the checks, a recorded
+// Custom apps (PLG-GIT-01, D-026; Market 2.0 task 7): an app from a Git repository, a Compose file or a
+// Helm chart goes through the same checks as a Market app. `deploy` plans a revision on the gateway (a fetch, the checks, a recorded
 // revision; nothing runs), then files the ordinary app.install or app.update request, which waits
 // for an owner. `rollback` does the same for the previously deployed revision.
 
@@ -21,6 +22,9 @@ import (
 // printed unchanged with --json.
 type customPlan struct {
 	AppID      string   `json:"app_id"`
+	Source     string   `json:"source"`
+	Ref        string   `json:"ref"`
+	Warnings   []string `json:"warnings"`
 	Name       string   `json:"name"`
 	Version    string   `json:"version"`
 	Revision   int      `json:"revision"`
@@ -70,17 +74,67 @@ func addRequestFlags(cmd *cobra.Command) {
 	cmd.Flags().String("accept-licence", "", "APP_ID: accept a blocked or unknown licence class for this install (the owner, in person)")
 }
 
+// deployInput turns the flags into the plan route and its body: exactly one of a Git repository, a Compose
+// file or a Helm chart (Market 2.0 task 7). All three answer with the same plan.
+func deployInput(gitURL, ref, composePath, chart, version, repo, appID, name string) (string, map[string]any, error) {
+	given := 0
+	for _, v := range []string{gitURL, composePath, chart} {
+		if v != "" {
+			given++
+		}
+	}
+	if given != 1 {
+		return "", nil, exitWith(ExitUsage, "usage", "give exactly one of --git, --compose or --helm-chart")
+	}
+	switch {
+	case gitURL != "":
+		if u, err := url.Parse(gitURL); err != nil || u.Scheme != "https" || u.User != nil || u.RawQuery != "" || u.Host == "" {
+			return "", nil, exitWith(ExitUsage, "usage", "--git must be an https:// URL with no user name, password or query")
+		}
+		if ref == "" {
+			return "", nil, exitWith(ExitUsage, "usage", "--git needs --ref")
+		}
+		return "/v1/custom-apps/plan", map[string]any{"url": gitURL, "ref": ref}, nil
+	case appID == "":
+		return "", nil, exitWith(ExitUsage, "usage", "--compose and --helm-chart need --app-id")
+	case composePath != "":
+		text, err := os.ReadFile(composePath)
+		if err != nil {
+			return "", nil, exitWith(ExitUsage, "usage", "cannot read the Compose file: "+err.Error())
+		}
+		body := map[string]any{"app_id": appID, "compose": string(text)}
+		if name != "" {
+			body["name"] = name
+		}
+		return "/v1/deploy/compose/plan", body, nil
+	default:
+		if version == "" {
+			return "", nil, exitWith(ExitUsage, "usage", "--helm-chart needs --helm-version (one exact version)")
+		}
+		body := map[string]any{"app_id": appID, "chart": chart, "version": version}
+		if repo != "" {
+			body["repo"] = repo
+		}
+		if name != "" {
+			body["name"] = name
+		}
+		return "/v1/deploy/helm/plan", body, nil
+	}
+}
+
 func appDeployCommand(a *App) *cobra.Command {
-	var gitURL, ref string
+	var gitURL, ref, composePath, chart, version, repo, appID, name string
 	cmd := &cobra.Command{
-		Use:   "deploy --git URL --ref REF",
-		Short: "Deploy a custom app from a Git repository (checks it, then waits for an owner's approval)",
-		Long: "Fetches the repository at the ref in the gateway's sandbox, checks onemind.app.yaml and the manifests like a Market app, " +
-			"and records a revision. Nothing is installed until an owner approves the install or update request this files.",
+		Use:   "deploy (--git URL --ref REF | --compose FILE --app-id ID | --helm-chart CHART --helm-version V [--helm-repo URL] --app-id ID)",
+		Short: "Deploy a custom app from a Git repository, a Compose file or a Helm chart (checks it, then waits for an owner's approval)",
+		Long: "The box fetches the repository, converts the Compose file (pinning tag-only images to the digests it finds) or renders " +
+			"the Helm chart in a sandboxed job, then checks the result like a Market app, scans its images and records a revision. " +
+			"Nothing is installed until an owner approves the install or update request this files.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			if u, err := url.Parse(gitURL); err != nil || u.Scheme != "https" || u.User != nil || u.RawQuery != "" || u.Host == "" {
-				return exitWith(ExitUsage, "usage", "--git must be an https:// URL with no user name, password or query")
+			path, body, err := deployInput(gitURL, ref, composePath, chart, version, repo, appID, name)
+			if err != nil {
+				return err
 			}
 			noApprove, _ := cmd.Flags().GetBool("no-approve")
 			yes, _ := cmd.Flags().GetBool("yes")
@@ -92,7 +146,7 @@ func appDeployCommand(a *App) *cobra.Command {
 				return err
 			}
 			var raw map[string]any
-			if err := c.Do(bg(), http.MethodPost, "/v1/custom-apps/plan", map[string]any{"url": gitURL, "ref": ref}, &raw); err != nil {
+			if err := c.Do(bg(), http.MethodPost, path, body, &raw); err != nil {
 				return err
 			}
 			plan := decodeInto[customPlan](raw)
@@ -101,6 +155,9 @@ func appDeployCommand(a *App) *cobra.Command {
 			if a.G.JSON {
 				out = a.Stderr
 			}
+			for _, w := range plan.Warnings {
+				fmt.Fprintf(out, "Warning: %s\n", w)
+			}
 			if plan.Verdict != "ready" {
 				if a.G.JSON {
 					_ = printJSON(a.Stdout, raw)
@@ -108,9 +165,9 @@ func appDeployCommand(a *App) *cobra.Command {
 				for _, p := range plan.Problems {
 					fmt.Fprintf(a.Stderr, "  - %s\n", p)
 				}
-				return exitWith(ExitVerifyFailed, "validation_failed", "the repository did not pass the checks; nothing was installed")
+				return exitWith(ExitVerifyFailed, "validation_failed", "the app did not pass the checks; nothing was installed")
 			}
-			fmt.Fprintf(out, "Planned %s %s as revision %d (commit %s), scan %s.\n", plan.AppID, plan.Version, plan.Revision, shortCommit(plan.Commit), plan.Scan.Result)
+			fmt.Fprintf(out, "Planned %s %s as revision %d (%s), scan %s.\n", plan.AppID, plan.Version, plan.Revision, sourceLabel(plan), plan.Scan.Result)
 			if plan.Signature != nil {
 				fmt.Fprintf(out, "Signature: %s (%s). %s\n", plan.Signature.Status, plan.Signature.Policy, plan.Signature.Detail)
 			}
@@ -120,12 +177,26 @@ func appDeployCommand(a *App) *cobra.Command {
 			return delegateRequest(a, cmd, plan.ActionType, plan.AppID)
 		},
 	}
-	cmd.Flags().StringVar(&gitURL, "git", "", "https URL of the Git repository (required)")
-	cmd.Flags().StringVar(&ref, "ref", "", "branch, tag or full commit id to deploy (required)")
-	_ = cmd.MarkFlagRequired("git")
-	_ = cmd.MarkFlagRequired("ref")
+	cmd.Flags().StringVar(&gitURL, "git", "", "https URL of the Git repository")
+	cmd.Flags().StringVar(&ref, "ref", "", "with --git: branch, tag or full commit id to deploy")
+	cmd.Flags().StringVar(&composePath, "compose", "", "a Docker Compose file to convert")
+	cmd.Flags().StringVar(&chart, "helm-chart", "", "a chart name in --helm-repo, or an oci:// chart reference")
+	cmd.Flags().StringVar(&version, "helm-version", "", "with --helm-chart: one exact chart version")
+	cmd.Flags().StringVar(&repo, "helm-repo", "", "with --helm-chart: https URL of the chart repository")
+	cmd.Flags().StringVar(&appID, "app-id", "", "with --compose or --helm-chart: the new app's id")
+	cmd.Flags().StringVar(&name, "name", "", "with --compose or --helm-chart: the app's display name")
 	addRequestFlags(cmd)
 	return cmd
+}
+
+func sourceLabel(p customPlan) string {
+	switch p.Source {
+	case "compose":
+		return "from Compose"
+	case "helm":
+		return "from Helm chart " + p.Ref
+	}
+	return "commit " + shortCommit(p.Commit)
 }
 
 func appRollbackCommand(a *App) *cobra.Command {

@@ -19,7 +19,7 @@ RUN set -eu; onemind-configure-apt debian "$SNAPSHOT"; \
       *) echo "unsupported arch $TARGETARCH" >&2; exit 1 ;; esac; \
     apt-get update; apt-get -y upgrade; \
     apt-get install -y $K initramfs-tools grub-common systemd systemd-sysv udev dbus kmod \
-      util-linux mount iproute2 procps gdisk e2fsprogs dosfstools mtools zstd efibootmgr python3 avahi-daemon; \
+      util-linux mount iproute2 procps gdisk e2fsprogs dosfstools mtools zstd efibootmgr sbsigntool python3 avahi-daemon; \
     rm -rf /var/lib/apt/lists/* /usr/local/sbin/onemind-configure-apt
 COPY os/boards/installer-x86_64/rootfs/ /
 RUN set -eu; \
@@ -27,7 +27,7 @@ RUN set -eu; \
     for t in tty1 ttyS0; do systemctl enable "onemind-installer@$t.service" >/dev/null; done; \
     t=tty1; systemctl mask "getty@$t.service" serial-getty@ttyS0.service systemd-firstboot.service >/dev/null; \
     passwd -l root >/dev/null; \
-    python3 -I -c "import ast,sys; ast.parse(open('/usr/lib/onemind-installer/onemind_installer.py').read())"; \
+    for f in onemind_installer sb_enrol; do python3 -I -c "import ast,sys; ast.parse(open(sys.argv[1]).read())" "/usr/lib/onemind-installer/$f.py"; done; \
     kver=$(ls /lib/modules | sort -V | tail -n1); \
     ln -sf "vmlinuz-$kver" /boot/vmlinuz; ln -sf "initrd.img-$kver" /boot/initrd.img; \
     update-initramfs -u -k "$kver"; \

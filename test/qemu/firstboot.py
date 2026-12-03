@@ -59,11 +59,13 @@ def reboot_and_wait(vm, timeout=900, gate_timeout=1800):
 def make_work(fx, work):
     os.makedirs(work, exist_ok=True)
     subprocess.run(["cp", "--sparse=always", os.path.join(fx, "disk.img"), os.path.join(work, "disk.img")], check=True)
-    for f in ("bundles.img",):
+    # boot-route: the fixtures' boot route (slotstate.py), so a VM on this work copy reads slot state the right way.
+    for f in ("bundles.img", "boot-route"):
         dst = os.path.join(work, f)
         if os.path.lexists(dst):
             os.remove(dst)
-        os.symlink(os.path.abspath(os.path.join(fx, f)), dst)
+        if f == "bundles.img" or os.path.exists(os.path.join(fx, f)):
+            os.symlink(os.path.abspath(os.path.join(fx, f)), dst)
     seed = os.path.join(work, "seed.img")
     d = os.path.join(work, "seed")
     os.makedirs(d, exist_ok=True)

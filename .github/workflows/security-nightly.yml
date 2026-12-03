@@ -3,7 +3,9 @@
 #   check   the image's packages against the Debian security tracker (os/update/check-security.py)
 #   decide  pick a newer snapshot.debian.org timestamp that carries the fixes (pick-snapshot.py)
 #   build   rootfs per board from the commit + that generated change; SBOM, Trivy + Debian VEX,
-#           ClamAV, scan gate; signed RAUC bundle (os/update/scan-rootfs.sh, build-release.sh)
+#           ClamAV, scan gate; signed RAUC bundle (os/update/scan-rootfs.sh, build-release.sh). x86_64-efi (signed
+#           UKIs) in three jobs: build stages the tree and the UKIs unsigned, secureboot-sign signs the UKIs with the db
+#           key, bundle-x86_64-efi RAUC-signs the bundle that carries them (one environment per job; see below)
 #   battery QEMU battery via battery.yml: T0-T5 (+T4v/T5v; TC1 on vm-do) on x86_64-efi and vm-do,
 #           T0-T1 on arm64-efi; any FAIL blocks publishing
 #   installer the USB installer stick (I1-I5): the x86_64-efi image with the release CA as its keyring when the
@@ -18,12 +20,27 @@
 # (D-010), which only `main` may deploy to: the jobs that read them (decide, tuf, timestamp) declare
 # it, and test/unit/test_tuf_secrets.py fails if any other job or workflow reads them. So a manual
 # dispatch from another branch stops at `decide`; use a dry run on main.
+# The Secure Boot db key (ONEMIND_SB_DB_KEY, ONEMIND_SB_DB_CERT; Lane S part S-CD, D-019) is a secret of the
+# Environment `secureboot-signing`, main only: it signs the UKIs of the x86_64-efi bundle (secureboot-sign) and of the
+# release stick's image (installer). Both jobs first prove the environment's branch policy with
+# scripts/release/check-env-policy.py, and read the key only on a publishing run; test/unit/test_sb_release_signing.py
+# keeps it that way. os/secureboot/RELEASE-SIGNING.md has the whole path.
 # The RAUC release keys (ONEMIND_RAUC_*) are secrets of the GitHub Environment `rauc-signing` (main only; rv8 F3).
-# Only `rauc-keys`, `build` and `installer-sign` (rv8 F17) declare it (a job has one environment, so `decide` gets rauc-keys' verdict as an
-# output), and test/unit/test_tuf_secrets.py pins that. Publishing needs ONEMIND_RAUC_KEYRING_CERT = the RAUC CA,
-# never the signer (rv8 F4, os/update/check-rauc-keys.sh): `decide` refuses a publishing run otherwise.
+# Only `rauc-keys`, `build`, `bundle-x86_64-efi` and `installer-sign` (rv8 F17) declare it (a job has one environment,
+# so `decide` gets rauc-keys' verdict as an output), and test/unit/test_tuf_secrets.py pins that. Publishing needs
+# ONEMIND_RAUC_KEYRING_CERT = the RAUC CA, never the signer (rv8 F4, os/update/check-rauc-keys.sh): `decide` refuses a
+# publishing run otherwise.
 # Before reading a RAUC secret, `rauc-keys` checks with the GitHub API that rauc-signing may deploy from `main` only
 # (os/update/check-env-policy.py, V-1611-4); if not, no secret is read and publishing is refused.
+# x86_64-efi needs both keys, and a job has one environment, so its bundle is made in three jobs that hand artifacts on
+# (the pattern of installer / installer-sign, rv8 F17), and no job holds both keys:
+#   build (rauc-signing)            build-release.sh STAGE=prepare: tree + system.ext4 + the two UKIs UNSIGNED
+#                                   -> stage-x86_64-efi, uki-unsigned-x86_64-efi, scan-x86_64-efi (no release-x86_64-efi)
+#   secureboot-sign (secureboot-signing)  sbrelease.py sign-ukis with the db key (release: the pinned ceremony key only;
+#                                   dry run: a throwaway made in the job, no secret read) -> uki-signed-x86_64-efi
+#   bundle-x86_64-efi (rauc-signing)  build-release.sh STAGE=finish: checks the UKIs against the committed db.crt, puts
+#                                   them in the bundle, RAUC-signs it, reads them back -> release-x86_64-efi
+# Never add ONEMIND_SB_DB_* to rauc-signing or as a repository secret, and never give a job an environment expression.
 name: security-nightly
 on:
   schedule:
@@ -255,7 +272,10 @@ jobs:
           - {board: vm-do,      runner: ubuntu-24.04}
           - {board: arm64-efi,  runner: ubuntu-24.04-arm}
     runs-on: ${{ matrix.runner }}
-    environment: rauc-signing   # rv8 F3: reads the RAUC signing secrets (only when publishing)
+    environment: rauc-signing   # rv8 F3: reads the RAUC signing secrets (only when publishing); never the db key
+    permissions:
+      contents: read
+      actions: read                   # check-env-policy.py reads the environment's branch policy
     timeout-minutes: 120
     env:
       BOARD: ${{ matrix.board }}
@@ -305,13 +325,23 @@ jobs:
           printf '%s\n' "$RAUC_CERT" > "$RUNNER_TEMP/keys/signer.pem"
           printf '%s\n' "$RAUC_KEYRING" > "$RUNNER_TEMP/keys/keyring.pem"
           os/update/check-rauc-keys.sh "$RUNNER_TEMP/keys/keyring.pem" "$RUNNER_TEMP/keys/signer.pem"   # rv8 F4, again
-      - name: Assemble and sign the RAUC bundle
+      # x86_64-efi: STAGE=prepare stages the tree and the UKIs unsigned; secureboot-sign and bundle-x86_64-efi finish it.
+      - name: Assemble and sign the RAUC bundle (x86_64-efi - stage it for secureboot-sign)
         run: |
           k=(); [ -d "$RUNNER_TEMP/keys" ] && k=(-v "$RUNNER_TEMP/keys:/keys:ro" -e KEYDIR=/keys)
-          docker run --rm -v "$PWD":/src:ro -v "$PWD/out":/out -v "$PWD/rel":/rel "${k[@]}" \
-            -e BOARD -e VERSION -e SNAPSHOT -e ROOTFS=/out/rootfs.tar onemind-tools:ci /src/os/update/build-release.sh /rel
+          if [ "$BOARD" = x86_64-efi ]; then
+            mkdir -p stage uki-unsigned
+            docker run --rm -v "$PWD":/src:ro -v "$PWD/out":/out -v "$PWD/stage":/stage -v "$PWD/uki-unsigned":/uki "${k[@]}" \
+              -e BOARD -e VERSION -e SNAPSHOT -e ROOTFS=/out/rootfs.tar -e STAGE=prepare -e UKIOUT=/uki \
+              onemind-tools:ci /src/os/update/build-release.sh /stage
+            rec=stage/stage.json
+          else
+            docker run --rm -v "$PWD":/src:ro -v "$PWD/out":/out -v "$PWD/rel":/rel "${k[@]}" \
+              -e BOARD -e VERSION -e SNAPSHOT -e ROOTFS=/out/rootfs.tar onemind-tools:ci /src/os/update/build-release.sh /rel
+            rec=rel/release-$BOARD.json
+          fi
           rm -rf "$RUNNER_TEMP/keys"
-          if [ "$PUBLISH" = true ] && grep -q '"dry_run": true' "rel/release-$BOARD.json"; then
+          if [ "$PUBLISH" = true ] && grep -q '"dry_run": true' "$rec"; then
             echo "publishing run produced a dry-run bundle" >&2; exit 1; fi
           sudo rm -rf out "$RUNNER_TEMP/rootfs"
           ls -la rel; cat "rel/onemind-$BOARD-$VERSION.gate.json" >> "$GITHUB_STEP_SUMMARY"
@@ -319,8 +349,176 @@ jobs:
         if: always()
         run: rm -rf "$RUNNER_TEMP/keys"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: matrix.board != 'x86_64-efi'
         with:
           name: release-${{ matrix.board }}
+          path: rel/
+          retention-days: 14
+          compression-level: 0
+      # x86_64-efi: never a release-* artifact here (tuf and publish take release-*): bundle-x86_64-efi makes it.
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: matrix.board == 'x86_64-efi'
+        with:
+          name: scan-x86_64-efi
+          path: rel/
+          retention-days: 3
+          compression-level: 0
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: matrix.board == 'x86_64-efi'
+        with:
+          name: stage-x86_64-efi
+          path: stage/
+          retention-days: 3
+          compression-level: 0
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: matrix.board == 'x86_64-efi'
+        with:
+          name: uki-unsigned-x86_64-efi
+          path: uki-unsigned/
+          retention-days: 3
+          compression-level: 0
+
+  # The db key signs the x86_64-efi UKIs here, and only here for the channel: this job holds no RAUC key and makes no
+  # bundle; build (rauc-signing) staged the UKIs unsigned and bundle-x86_64-efi (rauc-signing) RAUC-signs the bundle.
+  # On a dry run no secret is read: a throwaway db key made in the job signs them (sbrelease.py --mode rehearsal), so the
+  # hand-off between the three jobs runs on every rebuild, not first on a publishing run.
+  secureboot-sign:
+    needs: [decide, build]
+    if: needs.decide.outputs.rebuild == 'true'
+    runs-on: ubuntu-24.04
+    environment: secureboot-signing   # the db key, publishing runs only; main only
+    permissions:
+      contents: read
+      actions: read                   # check-env-policy.py reads the environment's branch policy
+    timeout-minutes: 45
+    env:
+      SNAPSHOT: ${{ needs.decide.outputs.snapshot }}
+      PUBLISH: ${{ needs.decide.outputs.publish }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - name: Apply the security snapshot (generated change; the tools image below is built from it)
+        run: python3 -I os/update/pick-snapshot.py apply --snapshot "$SNAPSHOT" && git diff --stat
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: uki-unsigned-x86_64-efi
+          path: uki-unsigned
+      - name: Secure Boot environment is main only (before its key is read)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if python3 -I scripts/release/check-env-policy.py --env secureboot-signing --branch main \
+               --repo "$GITHUB_REPOSITORY" --ref "$GITHUB_REF"; then :
+          elif [ "$PUBLISH" = true ]; then exit 1
+          else echo "::warning::secureboot-signing is not main-only (or unreadable); a publishing run would stop here"; fi
+      - name: Secure Boot db key (publishing runs only; private temp dir, removed below)
+        if: env.PUBLISH == 'true'
+        env:
+          SB_DB_KEY: ${{ secrets.ONEMIND_SB_DB_KEY }}
+          SB_DB_CERT: ${{ secrets.ONEMIND_SB_DB_CERT }}
+        run: |
+          [ -n "$SB_DB_KEY" ] && [ -n "$SB_DB_CERT" ] || { echo "REFUSED: the secureboot-signing environment has no db key" >&2; exit 1; }
+          umask 077; mkdir -p "$RUNNER_TEMP/sbkeys"
+          printf '%s\n' "$SB_DB_KEY" > "$RUNNER_TEMP/sbkeys/db.key"
+          printf '%s\n' "$SB_DB_CERT" > "$RUNNER_TEMP/sbkeys/db.crt"
+      - name: Throwaway db key (dry runs only; no secret is read)
+        if: env.PUBLISH != 'true'
+        run: python3 -I os/assemble/sbrelease.py throwaway --dir "$RUNNER_TEMP/sbkeys"
+      - uses: docker/setup-buildx-action@e468171a9de216ec08956ac3ada2f0791b6bd435 # v3.11.1
+      - name: Tools image (sbsign, sbverify; from build's cache)
+        run: |
+          mapfile -t args < <(sed -n 's/^\([A-Z]*=.*\)/--build-arg\n\1/p' os/rootfs/debian.args)
+          docker buildx build -f os/rootfs/Containerfile --target tools --progress plain \
+            "${args[@]}" --cache-from type=gha,scope=tools-ubuntu-24.04 --load -t onemind-tools:ci .
+      # Release: sbrelease.py refuses a throwaway or short-lived db.crt and any db.crt that is not the committed
+      # os/secureboot/trust/db.crt. Rehearsal: it refuses anything but a throwaway.
+      - name: Sign the UKIs with the db key and read each signature back
+        run: |
+          mode=rehearsal; [ "$PUBLISH" = true ] && mode=release
+          mkdir -p uki-signed
+          docker run --rm -v "$PWD":/src:ro -v "$PWD/uki-unsigned":/in:ro -v "$PWD/uki-signed":/out \
+            -v "$RUNNER_TEMP/sbkeys":/sb:ro onemind-tools:ci python3 -I /src/os/assemble/sbrelease.py sign-ukis \
+            --in /in --out /out --sbdir /sb --mode "$mode" --pin /src/os/secureboot/trust/db.crt
+          rm -rf "$RUNNER_TEMP/sbkeys"
+          sudo chown -R "$(id -u):$(id -g)" uki-signed
+          ls -la uki-signed
+      - name: Remove the Secure Boot db key
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/sbkeys"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: uki-signed-x86_64-efi
+          path: uki-signed/
+          retention-days: 3
+          compression-level: 0
+
+  # The x86_64-efi bundle: the staged system.ext4 + the UKIs secureboot-sign signed, RAUC-signed here (rauc-signing; no
+  # db key). A release refuses UKIs that do not verify against the committed db.crt and a staged tree that trusts
+  # another CA than the release keyring (build-release.sh STAGE=finish). Output: release-x86_64-efi, as before.
+  bundle-x86_64-efi:
+    needs: [decide, build, secureboot-sign]
+    if: needs.decide.outputs.rebuild == 'true'
+    runs-on: ubuntu-24.04
+    environment: rauc-signing   # rv8 F3: reads the RAUC signing secrets (only when publishing); never the db key
+    permissions:
+      contents: read
+    timeout-minutes: 60
+    env:
+      BOARD: x86_64-efi
+      SNAPSHOT: ${{ needs.decide.outputs.snapshot }}
+      VERSION: ${{ needs.decide.outputs.version }}
+      PUBLISH: ${{ needs.decide.outputs.publish }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - name: Free disk space
+        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL || true
+      - name: Apply the security snapshot (generated change; the tools image below is built from it)
+        run: python3 -I os/update/pick-snapshot.py apply --snapshot "$SNAPSHOT" && git diff --stat
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: scan-x86_64-efi
+          path: rel
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: stage-x86_64-efi
+          path: stage
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: uki-signed-x86_64-efi
+          path: uki-signed
+      - name: Release keys (only when publishing; written to a private temp dir, removed below)
+        if: env.PUBLISH == 'true'
+        env:
+          RAUC_KEY: ${{ secrets.ONEMIND_RAUC_SIGNING_KEY }}
+          RAUC_CERT: ${{ secrets.ONEMIND_RAUC_SIGNING_CERT }}
+          RAUC_KEYRING: ${{ secrets.ONEMIND_RAUC_KEYRING_CERT }}
+        run: |
+          umask 077; mkdir -p "$RUNNER_TEMP/keys"
+          printf '%s\n' "$RAUC_KEY" > "$RUNNER_TEMP/keys/signer.key"
+          printf '%s\n' "$RAUC_CERT" > "$RUNNER_TEMP/keys/signer.pem"
+          printf '%s\n' "$RAUC_KEYRING" > "$RUNNER_TEMP/keys/keyring.pem"
+          os/update/check-rauc-keys.sh "$RUNNER_TEMP/keys/keyring.pem" "$RUNNER_TEMP/keys/signer.pem"   # rv8 F4, again
+      - uses: docker/setup-buildx-action@e468171a9de216ec08956ac3ada2f0791b6bd435 # v3.11.1
+      - name: Tools image (rauc, mtools, sbverify; from build's cache)
+        run: |
+          mapfile -t args < <(sed -n 's/^\([A-Z]*=.*\)/--build-arg\n\1/p' os/rootfs/debian.args)
+          docker buildx build -f os/rootfs/Containerfile --target tools --progress plain \
+            "${args[@]}" --cache-from type=gha,scope=tools-ubuntu-24.04 --load -t onemind-tools:ci .
+      - name: Bundle the signed UKIs and RAUC-sign the bundle
+        run: |
+          k=(); [ -d "$RUNNER_TEMP/keys" ] && k=(-v "$RUNNER_TEMP/keys:/keys:ro" -e KEYDIR=/keys)
+          docker run --rm -v "$PWD":/src:ro -v "$PWD/stage":/stage:ro -v "$PWD/uki-signed":/ukis:ro -v "$PWD/rel":/rel "${k[@]}" \
+            -e BOARD -e VERSION -e SNAPSHOT -e STAGE=finish -e STAGEDIR=/stage -e UKIDIR=/ukis \
+            onemind-tools:ci /src/os/update/build-release.sh /rel
+          rm -rf "$RUNNER_TEMP/keys"
+          if [ "$PUBLISH" = true ] && grep -q '"dry_run": true' "rel/release-$BOARD.json"; then
+            echo "publishing run produced a dry-run bundle" >&2; exit 1; fi
+          ls -la rel
+      - name: Remove release keys
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/keys"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: release-x86_64-efi
           path: rel/
           retention-days: 14
           compression-level: 0
@@ -342,13 +540,14 @@ jobs:
     with: {board: arm64-efi, upto: T1, runner: ubuntu-24.04-arm, snapshot: '${{ needs.decide.outputs.snapshot }}'}
 
   # The installer stick of this build (#234, D-010, D-031; os/boards/installer-x86_64/UPDATES.md): install once, update
-  # forever. When `build` signed with the release keys, the stick carries the x86_64-efi image whose RAUC keyring is
+  # forever. When the bundle was signed with the release keys, the stick carries the x86_64-efi image whose RAUC keyring is
   # the release CA: the public keyring.pem the bundle was verified against, taken from the release-x86_64-efi artifact
   # (scripts/release/installer-payload.py, make release-image). A box installed from it takes every later release of
   # the channel as an update. On a dry run (no keys) the stick is built exactly like image.yml's installer job
-  # (`make image`, throwaway CA). This job reads no secret and declares no environment: it never sees a key, and it
-  # stays GitHub-hosted like the rest of this workflow. Not a publishing gate: a red stick never holds back a
-  # security fix for boxes already installed.
+  # (`make image`, throwaway CA). It never sees a RAUC or TUF key, and it stays GitHub-hosted like the rest of this
+  # workflow. Its one secret is the Secure Boot db key (environment `secureboot-signing`, main only), read only in
+  # release mode, after check-env-policy.py, to sign the UKIs on the stick's image (Lane S part S-CD). Not a publishing
+  # gate: a red stick never holds back a security fix for boxes already installed.
   # A release-keyed image must pass scripts/release/check-release-image.sh: the keyring read back from the image is the
   # bundle's, RAUC accepts this run's bundle with it, and its packages are the scanned and signed build's. On every dry
   # run the same release path (make release-image + those checks) is rehearsed with the dry run's public throwaway
@@ -356,9 +555,13 @@ jobs:
   installer:
     # Waits on the whole build matrix (needs cannot name one matrix leg): a failed vm, vm-do or arm64-efi build also
     # skips this x86 stick. Accepted, because the stick is not a publishing gate; the build's own red is the signal.
-    needs: [decide, build]
+    needs: [decide, build, bundle-x86_64-efi]
     if: needs.decide.outputs.rebuild == 'true'
     runs-on: ubuntu-24.04
+    environment: secureboot-signing   # the db key, release mode only; main only
+    permissions:
+      contents: read
+      actions: read                   # check-env-policy.py reads the environment's branch policy
     timeout-minutes: 150
     env:
       SNAPSHOT: ${{ needs.decide.outputs.snapshot }}
@@ -387,8 +590,27 @@ jobs:
         id: payload
         run: |
           mode=$(python3 -I scripts/release/installer-payload.py --release-dir rel --version "$VERSION" \
-            --publish "$PUBLISH" --trust-dir "$RUNNER_TEMP/trust")
+            --publish "$PUBLISH" --trust-dir "$RUNNER_TEMP/trust" --secureboot-dir "$RUNNER_TEMP/secureboot")
           echo "$mode" | tee -a "$GITHUB_OUTPUT" "$GITHUB_STEP_SUMMARY"
+      - name: Secure Boot environment is main only (before its key is read)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MODE: ${{ steps.payload.outputs.mode }}
+        run: |
+          if python3 -I scripts/release/check-env-policy.py --env secureboot-signing --branch main \
+               --repo "$GITHUB_REPOSITORY" --ref "$GITHUB_REF"; then :
+          elif [ "$MODE" = release ]; then exit 1
+          else echo "::warning::secureboot-signing is not main-only (or unreadable); a release-mode stick would stop here"; fi
+      - name: Secure Boot db key (release mode only; private temp dir, removed below)
+        if: steps.payload.outputs.mode == 'release'
+        env:
+          SB_DB_KEY: ${{ secrets.ONEMIND_SB_DB_KEY }}
+          SB_DB_CERT: ${{ secrets.ONEMIND_SB_DB_CERT }}
+        run: |
+          [ -n "$SB_DB_KEY" ] && [ -n "$SB_DB_CERT" ] || { echo "REFUSED: the secureboot-signing environment has no db key" >&2; exit 1; }
+          umask 077; mkdir -p "$RUNNER_TEMP/sbkeys"
+          printf '%s\n' "$SB_DB_KEY" > "$RUNNER_TEMP/sbkeys/db.key"
+          printf '%s\n' "$SB_DB_CERT" > "$RUNNER_TEMP/sbkeys/db.crt"
       - uses: docker/setup-buildx-action@e468171a9de216ec08956ac3ada2f0791b6bd435 # v3.11.1
       - name: Build the x86_64-efi rootfs and tools image
         run: |
@@ -399,28 +621,37 @@ jobs:
             --output type=tar,dest=out/rootfs-debian-x86_64-efi.tar .
           docker buildx build -f os/rootfs/Containerfile --target tools --progress plain \
             "${args[@]}" --cache-from type=gha,scope=tools-ubuntu-24.04 --load -t onemind-tools:ci .
+      # Both release images below are on x86_64-efi's default route, the signed-UKI route, like the channel's bundle
+      # (build-release.sh): the two routes have different RAUC compatibles, so the stick and the channel must agree.
       # Dry runs only: the dry-run record carries a PUBLIC throwaway keyring (build-release.sh), so the release path runs
-      # for real with it, into its own OUT, under the same checks as a publishing run. The stick below is still the dev
-      # stick from `make image`; this image is deleted again and never packed.
-      - name: Rehearse the release image with the dry run's public keyring (no key; not the stick)
+      # for real with it, into its own OUT, under the same checks as a publishing run. Its UKIs are signed with a
+      # THROWAWAY db key made here (REHEARSAL=1 refuses any other). The stick below is still the dev stick from
+      # `make image`; this image is deleted again and never packed.
+      - name: Rehearse the release image with the dry run's public keyring and a throwaway db key (not the stick)
         if: steps.payload.outputs.mode == 'dev'
         run: |
           mkdir -p out-rehearsal "$RUNNER_TEMP/rehearsal-trust"
           cp "rel/onemind-x86_64-efi-$VERSION.keyring.pem" "$RUNNER_TEMP/rehearsal-trust/keyring.pem"
+          python3 -I os/assemble/sbrelease.py throwaway --dir "$RUNNER_TEMP/rehearsal-sb"
           ln out/rootfs-debian-x86_64-efi.tar out-rehearsal/rootfs-debian-x86_64-efi.tar
           make release-image BOARD=x86_64-efi TOOLS=onemind-tools:ci VERSION="$VERSION" OUT=out-rehearsal \
-            TRUST="$RUNNER_TEMP/rehearsal-trust"
+            TRUST="$RUNNER_TEMP/rehearsal-trust" SBKEYS="$RUNNER_TEMP/rehearsal-sb" REHEARSAL=1
           scripts/release/check-release-image.sh out-rehearsal/image-x86_64-efi rel x86_64-efi "$VERSION"
-          sudo rm -rf out-rehearsal "$RUNNER_TEMP/rehearsal-trust"
+          sudo rm -rf out-rehearsal "$RUNNER_TEMP/rehearsal-trust" "$RUNNER_TEMP/rehearsal-sb"
       - name: The image the stick carries, then the stick
         env:
           MODE: ${{ steps.payload.outputs.mode }}
         run: |
           if [ "$MODE" = release ]; then
-            make release-image BOARD=x86_64-efi TOOLS=onemind-tools:ci VERSION="$VERSION" TRUST="$RUNNER_TEMP/trust"
+            make release-image BOARD=x86_64-efi TOOLS=onemind-tools:ci VERSION="$VERSION" TRUST="$RUNNER_TEMP/trust" SBKEYS="$RUNNER_TEMP/sbkeys"
+            rm -rf "$RUNNER_TEMP/sbkeys"
             # The stick trusts exactly the CA the channel's bundle was verified against, and carries no dev CA.
             cmp out/image-x86_64-efi/release-ca.cert.pem "rel/onemind-x86_64-efi-$VERSION.keyring.pem"
             test ! -e out/image-x86_64-efi/dev-ca.cert.pem
+            # Its UKIs verified against the committed db certificate, the one the channel's UKIs were signed for; the
+            # stick carries that certificate and the enrolment files (installer-payload.py --secureboot-dir).
+            cmp <(openssl x509 -in out/image-x86_64-efi/db.crt -outform DER) <(openssl x509 -in "$RUNNER_TEMP/secureboot/db.crt" -outform DER)
+            sudo cp -r "$RUNNER_TEMP/secureboot" out/image-x86_64-efi/secureboot
             # That keyring is read back from the image; RAUC accepts this run's bundle with it; same packages as signed;
             # the image carries the committed TUF root (rv8 F16: without it the box never updates).
             REQUIRE_TUF_ROOT=1 scripts/release/check-release-image.sh out/image-x86_64-efi rel x86_64-efi "$VERSION"
@@ -432,6 +663,9 @@ jobs:
             echo "publishing run produced a dev-keyed installer image" >&2; exit 1; fi
           rm -f out/rootfs-debian-*.tar
           make installer BOARD=installer-x86_64 TOOLS=onemind-tools:ci
+      - name: Remove the Secure Boot db key
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/sbkeys"
       - name: Installer test (I1-I5)
         run: make installer-test BOARD=installer-x86_64 TOOLS=onemind-tools:ci
       - name: Keep the CA certificate the installed box trusts (public; no key)
@@ -468,7 +702,7 @@ jobs:
           compression-level: 0
 
   tuf:
-    needs: [decide, build, battery-x86_64-efi, battery-vm-do, battery-arm64-efi]
+    needs: [decide, build, bundle-x86_64-efi, battery-x86_64-efi, battery-vm-do, battery-arm64-efi]
     runs-on: ubuntu-24.04
     environment: tuf-signing
     timeout-minutes: 30

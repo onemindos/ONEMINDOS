@@ -24,6 +24,7 @@ const state = vi.hoisted(() => ({
   /** Events per connection; the last one is repeated. null for a connection that ends after its events. */
   connections: undefined as { events: unknown[]; close?: boolean }[] | undefined,
   snapshotState: 'ready' as string | undefined,
+  joined: [] as unknown[],
 }));
 vi.mock('../../shell/Shell', () => ({ useShell: () => ({ view: state.view }) }));
 vi.mock('../../session', () => ({
@@ -55,11 +56,12 @@ let connection = 0;
 
 beforeEach(() => {
   state.nodes = []; state.machines = []; state.sites = []; state.assets = []; state.paths = [];
-  state.view = 'pro'; state.connections = undefined; state.snapshotState = 'ready'; connection = 0;
+  state.view = 'pro'; state.connections = undefined; state.snapshotState = 'ready'; state.joined = []; connection = 0;
   vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
     const u = new URL(url);
     state.paths.push(`${u.pathname}${u.search}`);
     if (u.pathname === '/v1/sites') return Response.json(state.sites);
+    if (u.pathname === '/v1/integration-devices') return Response.json(state.joined);
     if (u.pathname === '/v1/map/packs') return Response.json({ packs: [], free_bytes: null });
     if (u.pathname === '/v1/events') {
       if (state.connections) {
@@ -259,5 +261,19 @@ describe('Map', () => {
     show();
     await u.click(await screen.findByRole('switch', { name: /Box and nodes/ }));
     expect(screen.getByText(/1 hidden by the layer and state filters/)).toBeVisible();
+  });
+
+  it('draws a joined device with its icon, heading and trail, and marks a simulator', async () => {
+    state.sites = [{ id: 'home', name: 'Home', anchors: [at(0, 0), at(40, 0), at(0, 30)] }];
+    state.joined = [{ id: 'drone-1', name: 'Loop drone', type: 'drone', integration_id: 'sim-adapter', simulated: true, capabilities: [],
+      health: 'ok', battery: 70, updated_at: ago(3), fix: { lat: at(10, 10).lat, lon: at(10, 10).lon, heading: 90, speed: 3, at: ago(3) },
+      trail: [[at(0, 0).lat, at(0, 0).lon], [at(10, 10).lat, at(10, 10).lon]] }];
+    show();
+    const plan = await screen.findByRole('region', { name: 'Plan of Home' });
+    const marker = await within(plan).findByRole('button', { name: /Loop drone/ });
+    expect(within(marker).getByText('simulated')).toBeVisible();
+    expect(marker.querySelector('[data-heading="90"]')).not.toBeNull();
+    expect(plan.querySelector('[data-trail="device:drone-1"]')).not.toBeNull();
+    expect(screen.getByText('Integration devices')).toBeVisible();
   });
 });

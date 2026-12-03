@@ -184,7 +184,7 @@ def cmd_bundle(a):
             os.link(src, dst) if A.same_fs(src, d) else shutil.copyfile(src, dst)
         open(os.path.join(d, "manifest.raucm"), "w").write(
             f"[update]\ncompatible={board['compatible']}\nversion={a.version}\n\n[bundle]\nformat={a.format}\n\n"
-            f"[image.boot]\nfilename={BOOT_IMG}\n\n[image.rootfs]\nfilename=rootfs.ext4\n")
+            f"[image.boot]\nfilename={BOOT_IMG}\n\n[image.rootfs]\nfilename=rootfs.ext4\n" + A.bundle_meta())
         if os.path.exists(a.out):
             os.remove(a.out)
         A.run("rauc", "bundle", f"--cert={a.cert}", f"--key={a.key}", d, a.out, stdout=subprocess.DEVNULL)

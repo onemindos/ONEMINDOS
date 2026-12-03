@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
-"""OneMind QEMU battery, encrypted and btrfs data. Criteria: test/qemu/CRITERIA-DATAENC.md (E1-E4) and
+"""OneMind QEMU battery, encrypted and btrfs data. Criteria: test/qemu/CRITERIA-DATAENC.md (E1-E4, E9) and
 test/qemu/CRITERIA-DATABTRFS.md (E5-E7) and test/qemu/CRITERIA-DATARESET.md (R1-R2), all pre-registered; never edited to make a result pass. Reuses
-run-tests.py's VM driver and adds a software TPM (swtpm).
+run-tests.py's VM driver and adds a software TPM (swtpm). On signed-UKI-route fixtures (Lane S) it also runs ES1-ES3
+(CRITERIA-DATAENC.md section 6): the same encrypted /data with Secure Boot on, throwaway keys enrolled here.
 
 Input: fixtures made with `make fixtures` (the data partition is blank in the image, the default for x86_64-efi since
 D-020). The disk is copied into --work (E5 and E7 copy it again, to start from a blank partition). Runs in the tools
@@ -16,6 +17,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 _spec = importlib.util.spec_from_file_location("battery", os.path.join(HERE, "run-tests.py"))
 battery = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(battery)
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(HERE)), "os", "assemble"))
+import uki  # noqa: E402  (throwaway PK/KEK and enrolment into a copy of the firmware variable store, ES1-ES3)
 # run-tests.py gives every battery VM the onemind.secrets-serial credential (PR #1612, CRITERIA-FIRSTBOOT.md section
 # 34), which also lets data_encrypt.py show the recovery key on the serial port. E1 and R2 check the default box, where
 # the key never reaches the serial console (CRITERIA-DATAENC.md section 4), so these VMs boot without that opt-in.
@@ -87,10 +90,12 @@ class Tpm:
 def make_work(fx, work):
     os.makedirs(work, exist_ok=True)
     subprocess.run(["cp", "--sparse=always", os.path.join(fx, "disk.img"), os.path.join(work, "disk.img")], check=True)
-    dst = os.path.join(work, "bundles.img")
-    if os.path.lexists(dst):
-        os.remove(dst)
-    os.symlink(os.path.abspath(os.path.join(fx, "bundles.img")), dst)
+    for f in ("bundles.img", "boot-route"):        # boot-route: the fixtures' boot route (slotstate.py)
+        dst = os.path.join(work, f)
+        if os.path.lexists(dst):
+            os.remove(dst)
+        if f == "bundles.img" or os.path.exists(os.path.join(fx, f)):
+            os.symlink(os.path.abspath(os.path.join(fx, f)), dst)
 
 
 def guest_vals(vm, cmd, timeout=180):
@@ -320,6 +325,115 @@ def reset_case(a, logf, tag, tpm):
             os.remove(os.path.join(w, "disk.img"))
 
 
+# ES1-ES3 (CRITERIA-DATAENC.md section 6): Secure Boot on. The firmware build and stock variable store are the ones
+# SB1-SB7 use (secureboot.py); the store gets throwaway PK and KEK made here and the fixtures' db.crt.
+SB_CODE = "/usr/share/OVMF/OVMF_CODE_4M.secboot.fd"
+SB_VARS = "/usr/share/OVMF/OVMF_VARS_4M.fd"
+SB_SMM = ["-global", "driver=cfi.pflash01,property=secure,value=on"]   # with -machine q35,smm=on
+SB_ON = r"EFI stub: UEFI Secure Boot is enabled"
+UNLOCKED = r"ONEMIND-DATA-CRYPT: data disk unlocked \((\w[\w-]*)\)"
+# The data byte of the SecureBoot variable (4 attribute bytes, then the value), or "absent".
+SB_VAR_CMD = ("f=/sys/firmware/efi/efivars/SecureBoot-8be4df61-93ca-11d2-aa0d-00e098032b8c; "
+              "if [ -e $f ]; then echo SBVAR=$(od -An -tu1 $f | awk '{print $5}'); else echo SBVAR=absent; fi")
+# The PCRs of every systemd-tpm2 token in the LUKS2 header, ";" between tokens: "7" or "7;7,11".
+PCRS_PY = r"""
+import json, subprocess
+m = json.loads(subprocess.check_output(["cryptsetup", "luksDump", "--dump-json-metadata", "/dev/disk/by-partlabel/onemind-data"]))
+print("TPM2PCRS=" + ";".join(",".join(str(p) for p in t.get("tpm2-pcrs", [])) for t in m.get("tokens", {}).values()
+                              if t.get("type") == "systemd-tpm2"))
+"""
+PCRS_CMD = "echo " + base64.b64encode(PCRS_PY.encode()).decode() + " | base64 -d | python3 -"
+
+
+def pcr7_bound(value):
+    """True when some systemd-tpm2 token's PCR list (PCRS_PY's "7;7,11" form) contains PCR 7."""
+    return any("7" in tok.split(",") for tok in (value or "").split(";"))
+
+
+def es_tests(a, logf):
+    """ES1-ES3 (CRITERIA-DATAENC.md section 6) on a fresh copy of signed-UKI-route fixtures. Returns False when a step
+    could not run to its end. On GRUB-route fixtures it says so and returns True: that is not a verdict."""
+    if battery.slotstate.for_fixtures(a.fixtures).name != "efi" or not os.path.exists(os.path.join(a.fixtures, "db.crt")):
+        print("ES1-ES3 not run: these are GRUB-route fixtures (section 6 runs them on the signed-UKI route only)", flush=True)
+        return True
+    kd = a.work + "-es-keys"
+    shutil.rmtree(kd, ignore_errors=True)
+    own = uki.make_test_keys(os.path.join(kd, "own"))           # throwaway PK and KEK, gone with the work directory
+    for n in ("PK", "KEK"):
+        shutil.copy(own[n][1], os.path.join(kd, f"{n}.crt"))
+    shutil.copy(os.path.join(a.fixtures, "db.crt"), os.path.join(kd, "db.crt"))
+    enrolled = uki.enroll(SB_VARS, os.path.join(kd, "VARS-enrolled.fd"), kd)
+    tpm5, vm, w, ok = Tpm(a.work, "tpm5"), None, None, True
+
+    def boot_fw(secure, tag):
+        tpm5.start()
+        if secure:
+            vm.cfg.update(code=SB_CODE, machine="q35,smm=on")
+            vm.extra_args = SB_SMM + tpm5.args()
+        else:   # the T-battery's firmware without Secure Boot, and a fresh copy of its stock store (no keys, no entries)
+            vm.cfg.update(code=battery.BOARDS["x86_64-efi"]["code"], machine="q35")
+            shutil.copy(battery.BOARDS["x86_64-efi"]["vars"], vm.vars)
+            vm.extra_args = tpm5.args()
+        vm.restart(tag) if vm.proc else vm.start()
+
+    try:
+        vm, w = fresh_vm(a, logf, "es")
+        vm.failfast = False
+        shutil.copy(enrolled, vm.vars)
+        vm.mark("ES1 first boot with Secure Boot on encrypts /data (swtpm #5)")
+        boot_fw(True, "ES1 boot")
+        vm.expect(SB_ON, 600)
+        vm.expect(KEY_MADE, 900)
+        vm.pos = 0
+        g1 = vm.wait_gate()
+        s1 = vm.since(0)
+        vm.shell_ready()
+        key = read_key(vm)
+        serial_key = key_on_serial(s1, key)
+        v = guest_vals(vm, "echo SRC=$(findmnt -n -o SOURCE /data); " + SB_VAR_CMD + "; " + PCRS_CMD)
+        mark = guest_vals(vm, MARK_CMD.format(path="/data/onemind/e-marker", name="MARK")).get("MARK", "")
+        record("ES1", g1 == ("committed-boot", "A", "1") and "/dev/mapper/onemind-data" in v.get("SRC", "")
+               and pcr7_bound(v.get("TPM2PCRS")) and v.get("SBVAR") == "1" and bool(key) and not serial_key and len(mark) == 64,
+               f"secure_boot_line=True gate={g1} data_source={v.get('SRC')} tpm2_pcrs={v.get('TPM2PCRS')} "
+               f"secureboot_var={v.get('SBVAR')} key_in_ram={bool(key)} key_on_serial={serial_key}")
+        power_off(vm)
+
+        vm.mark("ES2 reboot with Secure Boot on unlocks unattended (swtpm #5)")
+        boot_fw(True, "ES2 boot")
+        seg = vm.here()
+        vm.expect(SB_ON, 600)
+        vm.expect(UNLOCKED, 900)
+        g2 = vm.wait_gate(); s2 = vm.since(seg); vm.shell_ready()
+        m2 = guest_vals(vm, "echo MARK=$(sha256sum /data/onemind/e-marker 2>&1 | cut -c1-64)").get("MARK")
+        record("ES2", g2 == ("committed-boot", "A", "1") and "unlocked (tpm2)" in s2 and not re.search(PROMPT, s2) and m2 == mark,
+               f"gate={g2} unlocked_with_tpm2={'unlocked (tpm2)' in s2} prompted={bool(re.search(PROMPT, s2))} marker_kept={m2 == mark}")
+        power_off(vm)
+
+        vm.mark("ES3 Secure Boot turned off: the TPM refuses, the recovery key opens the disk (swtpm #5)")
+        boot_fw(False, "ES3 boot")
+        seg = vm.here()
+        vm.expect(PROMPT, 900)
+        vm.send(key)
+        vm.expect(r"ONEMIND-DATA-CRYPT: data disk unlocked \((recovery-key)\)", 900)
+        g3 = vm.wait_gate(); s3 = vm.since(seg); vm.shell_ready()
+        v3 = guest_vals(vm, "echo MARK=$(sha256sum /data/onemind/e-marker 2>&1 | cut -c1-64); " + SB_VAR_CMD)
+        record("ES3", g3 == ("committed-boot", "A", "1") and v3.get("MARK") == mark and v3.get("SBVAR") in ("absent", "0")
+               and "unlocked (tpm2)" not in s3,
+               f"prompted=True gate={g3} marker_kept={v3.get('MARK') == mark} secureboot_var={v3.get('SBVAR')} "
+               f"tpm2_unlocked={'unlocked (tpm2)' in s3}")
+    except (TimeoutError, RuntimeError, ValueError, subprocess.CalledProcessError) as e:
+        record("ES", False, f"aborted: {e}")
+        ok = False
+    finally:
+        if vm is not None and vm.proc and vm.proc.poll() is None:
+            vm.kill()
+        if w and os.path.lexists(os.path.join(w, "disk.img")):
+            os.remove(os.path.join(w, "disk.img"))
+        tpm5.stop()
+        shutil.rmtree(kd, ignore_errors=True)
+    return ok
+
+
 def reset_tests(a, logf):
     """R1 and R2 (CRITERIA-DATARESET.md). Returns False when a step could not run to its end."""
     ok1, d1 = reset_case(a, logf, "r1", None)
@@ -496,8 +610,33 @@ def main():
         vm.send(recovery)
         vm.expect(r"ONEMIND-DATA-CRYPT: data disk unlocked \((recovery-key)\)", 600)
         vm.wait_gate(); vm.shell_ready()
+        s3 = vm.since(seg)
         _, o = vm.run(check)
-        record("E3", g("MARK", o) == mark, f"prompted=True marker_kept={g('MARK', o) == mark}")
+        # Section 5 (Lane S item G): the same boot re-seals the TPM with the key typed once.
+        _, rs = vm.run("dev=$(cryptsetup status onemind-data | sed -n 's/^ *device: *//p'); "
+                       "echo TPMTOK=$(cryptsetup luksDump $dev | grep -c systemd-tpm2); "
+                       "echo RECTOK=$(cryptsetup luksDump $dev | grep -c systemd-recovery); "
+                       "echo RSOK=$(grep -c '\"ok\": true' /run/onemind/tpm-reseal.json 2>/dev/null); "
+                       "echo RSBOOT=$(grep -c '\"trigger\": \"boot\"' /run/onemind/tpm-reseal.json 2>/dev/null); "
+                       "echo RSKEY=$(grep -c " + (recovery or "no-key-read") + " /run/onemind/tpm-reseal.json 2>/dev/null)")
+        resealed = ("ONEMIND-DATA-CRYPT: TPM re-sealed" in s3 and g("TPMTOK", rs) == "1" and g("RECTOK", rs) == "1"
+                    and g("RSOK", rs) == "1" and g("RSBOOT", rs) == "1" and g("RSKEY", rs) == "0")
+        record("E3", g("MARK", o) == mark and resealed,
+               f"prompted=True marker_kept={g('MARK', o) == mark} resealed_line={'TPM re-sealed' in s3} "
+               f"tpm2_tokens={g('TPMTOK', rs)} recovery_tokens={g('RECTOK', rs)} record_ok={g('RSOK', rs)} "
+               f"record_boot={g('RSBOOT', rs)} key_in_record={g('RSKEY', rs)}")
+        power_off(vm)
+
+        # E9: the re-sealed disk opens with TPM #2 and nobody typing.
+        vm.mark("E9 re-sealed disk unlocks unattended (swtpm #2)")
+        boot(vm, tpm2, "E9 boot")
+        seg = vm.here()
+        vm.expect(r"ONEMIND-DATA-CRYPT: data disk unlocked \((\w[\w-]*)\)", 900)
+        vm.wait_gate(); vm.shell_ready()
+        s9 = vm.since(seg)
+        _, o = vm.run(check)
+        record("E9", g("MARK", o) == mark and "unlocked (tpm2)" in s9 and not re.search(PROMPT, s9),
+               f"marker_kept={g('MARK', o) == mark} unlocked_with_tpm2={'unlocked (tpm2)' in s9} prompted={bool(re.search(PROMPT, s9))}")
         power_off(vm)
 
         # E4: no TPM at all and a wrong key: stays locked, recovery mode, nothing formatted.
@@ -521,6 +660,7 @@ def main():
         vm.kill()
     rc = rc if e57(a, logf, env) else 1
     rc = rc if reset_tests(a, logf) else 1
+    rc = rc if es_tests(a, logf) else 1
     tpm1.stop(); tpm2.stop()
     total = (time.time() - t0) / 60
     print("\nSUMMARY (total %.0f min, accel=%s)" % (total, env["accel"]))
@@ -528,7 +668,7 @@ def main():
         print(" | ".join((r["test"], r["verdict"], r["detail"])))
     logf.close()
     if a.results:
-        json.dump({"env": env, "minutes": round(total, 1), "criteria": "test/qemu/CRITERIA-DATAENC.md, CRITERIA-DATABTRFS.md, CRITERIA-DATARESET.md",
+        json.dump({"env": env, "minutes": round(total, 1), "criteria": "test/qemu/CRITERIA-DATAENC.md (E1-E4, E9, ES1-ES3), CRITERIA-DATABTRFS.md, CRITERIA-DATARESET.md",
                    "results": RESULTS}, open(a.results, "w"), indent=2)
     return 0 if rc == 0 and RESULTS and all(r["verdict"] == "PASS" for r in RESULTS) else 1
 

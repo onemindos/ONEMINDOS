@@ -2,7 +2,8 @@
 """image.yml runs its heavy jobs beside the smoke, and the x86_64-efi battery as parallel legs (founder, 2026-12-02).
 
 The split must not drop or repeat a test: the legs `boot` (first boot F0-F4, firewall FW1-FW4), `secureboot`
-(SB1-SB7) and `tests` (the T tests up to T5) together run every step the single battery job ran, each once, and
+(Lane S: SB1-SB9, the UKI-route flows U1-U5, the rescue system RS1-RS5) and `tests` (the T tests up to T5) together
+run every step the single battery job ran, each once, and
 battery.yml's default part `all` keeps the nightly and security-nightly callers exactly as they were.
 """
 import json
@@ -58,9 +59,11 @@ class BatteryLegs(unittest.TestCase):
         self.assertEqual(sb["with"]["part"], "secureboot")
         self.assertIs(sb["with"]["secureboot"], True)
         self.assertEqual(sb["with"]["board"], "x86_64-efi")
-        # Same condition the old `secureboot:` input had: only when scope's sb says so.
-        self.assertIn("needs.scope.outputs.sb == 'true'", sb["if"])
+        # Same condition the old `secureboot:` input had on this branch: Lane S (D-019) runs the Secure Boot steps in
+        # every x86_64-efi battery, so the leg runs whenever the battery does (scope has no `sb` output here).
+        self.assertEqual(sb["if"], self.jobs["battery"]["if"])
         self.assertIn("needs.scope.outputs.os == 'true'", sb["if"])
+        self.assertNotIn("outputs.sb", json.dumps(self.jobs))
         bat = self.jobs["battery"]
         self.assertIs(bat["with"]["secureboot"], False)   # the Secure Boot leg is battery-secureboot only
         self.assertEqual(bat["with"]["part"], "${{ matrix.part }}")
@@ -89,26 +92,41 @@ class BatteryLegs(unittest.TestCase):
             "Fixtures": "inputs.part != 'secureboot'",
             "First boot into OneMind": "inputs.firstboot && (inputs.part == 'all' || inputs.part == 'boot')",
             "Secure Boot and signed UKI": "inputs.secureboot && (inputs.part == 'all' || inputs.part == 'secureboot')",
+            # Whenever the Secure Boot step ran (it carries the inputs condition), also after it failed: one run
+            # reports every failure of the leg instead of skipping U1-U5 and RS1-RS5.
+            "Boot lock, rollback, recovery and reset on the UKI route":
+                "${{ !cancelled() && (steps.sbtest.outcome == 'success' || steps.sbtest.outcome == 'failure') }}",
+            "Rescue system in the recovery partition":
+                "${{ !cancelled() && (steps.sbtest.outcome == 'success' || steps.sbtest.outcome == 'failure') }}",
             "Host firewall scan": "inputs.firewall && (inputs.part == 'all' || inputs.part == 'boot')",
             "Battery up to": "inputs.part == 'all' || inputs.part == 'tests'",
         }
         for prefix, cond in want.items():
             self.assertEqual(step(steps, prefix)["if"], cond, prefix)
-        # Same commands and the same pass/fail rule as before the split. On this branch the Secure Boot step blocks
-        # (PR #1607, rv9 T1; test_check_release_runs pins it too): the leg fails when an SB verdict is not PASS.
+        # Same commands and the same pass/fail rules as before the split, Lane S's on this branch: SB1-SB9 and U1-U5
+        # block (PR #1607, rv9 T1; test_check_release_runs pins it too), the rescue system (RS1-RS5) is non-blocking
+        # until its first green run.
         sb = step(steps, "Secure Boot and signed UKI")
         self.assertNotIn("continue-on-error", sb)
         self.assertEqual(sb["timeout-minutes"], 90)  # the real step took 56 min (lanes-all) and 41 min (main nightly); 20 killed it every run
         # The battery step keeps the rootfs tar for a Secure Boot step in the same job (part all).
         self.assertEqual(step(steps, "Battery up to")["env"]["SECUREBOOT"], "${{ inputs.secureboot }}")
+        self.assertNotIn("continue-on-error", step(steps, "Boot lock, rollback, recovery and reset on the UKI route"))
+        self.assertIs(step(steps, "Rescue system in the recovery partition")["continue-on-error"], True)
+        self.assertIn("make ukiflows-test", step(steps, "Boot lock, rollback, recovery and reset on the UKI route")["run"])
+        self.assertIn("make rescue-test", step(steps, "Rescue system in the recovery partition")["run"])
+        # The Lane S boot route still reaches the fixtures (nightly's GRUB-route Ubuntu leg passes route: grub).
+        self.assertIn("inputs.route == 'grub' && 'SECUREBOOT=0'", step(steps, "Fixtures")["run"])
         self.assertIn("make battery BOARD=${{ inputs.board }} UPTO=${{ inputs.upto }}", step(steps, "Battery up to")["run"])
         self.assertIn("make firstboot BOARD=${{ inputs.board }}", step(steps, "First boot into OneMind")["run"])
         self.assertIn("make firewall BOARD=${{ inputs.board }}", step(steps, "Host firewall scan")["run"])
         self.assertIn("make secureboot-test", step(steps, "Secure Boot and signed UKI")["run"])
+        self.assertEqual(step(steps, "Secure Boot and signed UKI")["id"], "sbtest")
 
     def test_legs_never_cancel_each_other_or_clash_on_artifacts(self):
         d = load("battery.yml")
         self.assertIn("inputs.part", d["concurrency"]["group"])
+        self.assertIn("inputs.route", d["concurrency"]["group"])
         upload = [s for s in d["jobs"]["battery"]["steps"] if "upload-artifact" in str(s.get("uses", ""))]
         self.assertEqual(len(upload), 1)
         self.assertIn("inputs.part", upload[0]["with"]["name"])

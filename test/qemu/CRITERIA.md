@@ -47,3 +47,34 @@
 | TC1 | Cloud first boot (`vm-do` only) | With a NoCloud seed disk attached (no ConfigDrive in QEMU), `cloud-init status` reports `done`; the seed's public key is in `~onemind/.ssh/authorized_keys`; `ssh.service` is active; the SSH host keys live under `/data` (not in the read-only slot) | Any of these missing within 600 s of the first boot, or host keys inside the slot image |
 
 **Battery verdicts per board for this build session's "done" (task scope):** `x86_64-efi` and `vm-do` must PASS T0–T5 (T0, T1, T2, T11, T3, T4, T5) plus T4v and T5v, and `vm-do` also TC1. `arm64-efi` must PASS T0 and T1. Every other cell is reported, never required.
+
+## 5. Amendment 2026-12-03: the battery on the signed-UKI route (Lane S, part S-K)
+
+**Written before the battery ran on the signed-UKI route.** T0–T11 and their PASS/FAIL text above are unchanged, and they still judge the GRUB route. Why this section: since Lane S part S-B, `x86_64-efi` builds the signed-UKI route by default (founder decision D-019). `make fixtures` now follows the board's route. `x86_64-efi` fixtures are on the signed-UKI route; `make fixtures SECUREBOOT=0` still makes GRUB-route fixtures. `vm`, `vm-do`, the cloud boards, `x86_64-efi-nvidia` and `x86_64-efi-rt` stay on GRUB. This section says how the same tests are judged on the UKI route.
+
+**Starting state on the UKI route.**
+- The tree is built with `--boot efi`. The disk carries one UKI per slot, signed with a **throwaway** db key made inside the fixture build and deleted with it. Only its public certificate (`db.crt`) is kept next to the fixtures. Every bundle carries the signed UKIs of the root it writes (`[image.efi]`, file `efi.vfat`).
+- Firmware: the same OVMF build as the GRUB route, **without** Secure Boot. Secure Boot is optional per box; `CRITERIA-SECUREBOOT.md` (SB1–SB9) tests it on and off.
+- The fixtures directory holds a file `boot-route` with the word `efi` or `grub`. The harness reads the route from it, never from the board name.
+
+**Slot state on the UKI route.** Where a test reads "grubenv", it reads the firmware boot entries (`efibootmgr`) the way the health gate does (`os/gate/gate-slot-env-efi`):
+- `<S>_OK=1` when the entry labelled `<S>` is in `BootOrder`, else `<S>_OK=0`;
+- `<S>_TRY=1` when `BootNext` points at that entry, else `<S>_TRY=0`;
+- `ORDER=` the labels `A` and `B` in `BootOrder` order (a slot not in `BootOrder` is not listed).
+
+"grubenv unchanged" (T2, T11) means these five values are the same before and after, and they could be read (at least one entry labelled `A` or `B` exists).
+
+**What differs, and why.** The firmware gives a new slot **exactly one** trial boot. `rauc install` sets `BootNext`; the firmware clears it when it uses it; any boot that ends without a commit lands on `BootOrder`'s first entry, which is the committed slot. GRUB gives three tries. So these tests are judged differently on the UKI route:
+
+| ID | Test | PASS if (UKI route) | FAIL if |
+|---|---|---|---|
+| T0 | Build | As in §2, plus: the tree's RAUC system.conf says `bootloader=efi`, and every verity bundle that verifies carries the signed UKI image (`efi.vfat`) | As in §2, a GRUB-route tree, or a verifying verity bundle without the UKI image |
+| T6 | Kernel panic | `bad-boot` to A: exactly **1** boot attempt (`BAD-BOOT` ×1), then the firmware boots B; the gate on B logs `RESULT fell-back slot=B version=2`; the slot state shows `A_OK=0`; the next reboot does not try A again | No attempt or more than 1, no fall-back, or A retried |
+| T7 | Hang + watchdog | `bad-hang` to A: exactly **1** watchdog reset (`BAD-HANG` ×1), then the same fall-back as T6 | As T6 |
+| T9 | Power cut in commit window | `good` installs to the other slot (B in the standard order). QEMU is killed after the first trial check on B and before the commit. The next boot is the slot `C` that was committed before the install (A after T8), and the gate logs `RESULT fell-back slot=C version=<C's version before the install>`; no gate `start slot=B` line appears after the cut; the slot state shows `B_OK=0`; no input | B started again, a commit of B, any other gate result, or input needed |
+
+T1, T2, T3, T4, T5, T8, T10, T10r, T11, T4v and T5v keep their text; "grubenv shows `A_OK=0`" reads the slot state above. TC1 is a cloud-board test and stays on GRUB.
+
+**Recorded, not judged:** on the UKI route a power cut during the trial (T9) ends the trial. The gate marks the update bad (`verdict=image-bad` unless that boot ran in recovery mode), so it is not retried on its own. The GRUB route retries it. T9 does not judge the verdict; this goes to the founder.
+
+**Verdicts per board for this change's "done":** `x86_64-efi` (UKI route) must PASS T0–T5 plus T4v and T5v, as §4 asks. The nightly T6–T10 on the UKI route are reported. The GRUB route keeps the nightly `vm-do` run (T0–T10) and the Ubuntu-leg nightly on `x86_64-efi` with `SECUREBOOT=0` (T0–T5).

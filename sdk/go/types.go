@@ -26,6 +26,7 @@ type (
 	Usage          = gen.Usage
 	ServicesView   = gen.ServicesView
 	ServiceCard    = gen.ServiceCard
+	DiskEncryption = gen.DiskEncryption
 
 	KeyboardView    = gen.KeyboardView
 	KeyboardLayout  = gen.KeyboardLayout

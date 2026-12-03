@@ -230,6 +230,7 @@ class Harness(unittest.TestCase):
         cmds = []
 
         class VM:
+            route = rt.slotstate.GRUB   # the battery VM's slot-state route (Lane S); recovery_check ends with slot_env(vm)
             def expect_line(self, pat, t):
                 return re.search(rt.RECOV, "ONEMIND-RECOVERY: entered slot=A version=1 reason=data-disk decision=fell-back")
             def shell_ready(self): pass

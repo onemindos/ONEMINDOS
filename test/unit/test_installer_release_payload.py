@@ -222,8 +222,12 @@ class ReleaseImage(unittest.TestCase):
                 os.remove(p)
 
     def test_the_script_never_takes_a_signing_key(self):
+        # No RAUC signing key, ever. Since Lane S part S-CD the one key it may take is the Secure Boot db key, from
+        # SBDIR only, checked by sbrelease.py (test_sb_release_signing.py, RS6); the assembler gets it as --sb-key.
         code = "\n".join(l for l in read(RELEASE_IMAGE).splitlines() if not l.lstrip().startswith("#"))
-        self.assertNotRegex(code, r"--cert|--key\b|signer|KEYDIR|openssl")
+        self.assertNotRegex(code, r"(?<![-\w])--cert(?! \"\$SBDIR/db\.crt\")|--key\b|signer|KEYDIR|openssl")
+        self.assertNotRegex(code, r"--sb-key \"\$(?!SBKEY\")")
+        self.assertIn('SBKEY=$(python3 -I "$SRC/os/assemble/sbrelease.py" keys --dir "$SBDIR"', code)
 
     def test_the_ca_kept_next_to_the_image_is_read_back_from_the_assembled_tree(self):
         r = self.run_script(STUB_KEYRING="copy")
@@ -428,10 +432,11 @@ def docker_runs(out):
 
 
 class DryRunDevPathIsUnchanged(unittest.TestCase):
-    """Without release keys the stick's image is `make image` with dev-image.sh, exactly as image.yml runs it."""
+    """Without release keys the stick's image is `make image` with dev-image.sh, exactly as image.yml runs it. Since
+    Lane S that image is on x86_64-efi's default boot route, the signed-UKI route (SECUREBOOT=1, throwaway db key)."""
 
     DEV = (r'docker run --rm --platform linux/amd64 -v "{root}":/src:ro -v "{root}/{out}":/out -e VERSION={v} '
-           r'-e BOARD=x86_64-efi -e SECUREBOOT=0 -e ROOTFS=/out/rootfs-debian-x86_64-efi.tar -e SOURCE_DATE_EPOCH=\d* '
+           r'-e BOARD=x86_64-efi -e SECUREBOOT=1 -e ROOTFS=/out/rootfs-debian-x86_64-efi.tar -e SOURCE_DATE_EPOCH=\d* '
            r'onemind-tools:ci\s+/src/os/assemble/dev-image.sh /out/image-x86_64-efi')
 
     def setUp(self):
@@ -456,20 +461,36 @@ class DryRunDevPathIsUnchanged(unittest.TestCase):
         self.assertNotRegex(out, r"TRUSTDIR|release-image")
 
     def test_make_release_image_mounts_only_the_trust_folder(self):
-        out = make_n(self.out, "release-image", "BOARD=x86_64-efi", "TOOLS=onemind-tools:ci", f"VERSION={V}", "TRUST=/tmp/trust-x")
+        # SECUREBOOT=0: an explicit GRUB-route release (a founder exception since Lane S part S-CD): no db key mount.
+        out = make_n(self.out, "release-image", "BOARD=x86_64-efi", "TOOLS=onemind-tools:ci", f"VERSION={V}", "TRUST=/tmp/trust-x",
+                     "SECUREBOOT=0")
         runs = docker_runs(out)
         self.assertEqual(len(runs), 1, out)
         self.assertIn('-v "/tmp/trust-x":/trust:ro -e TRUSTDIR=/trust', runs[0])
         self.assertRegex(runs[0], r"onemind-tools:ci\s+/src/os/assemble/release-image.sh /out/image-x86_64-efi$")
-        self.assertNotRegex(runs[0], r"KEYDIR|SECUREBOOT=1|\.key\b|dev-image")
+        self.assertNotRegex(runs[0], r"KEYDIR|SECUREBOOT=1|SBDIR|/sb\b|\.key\b|dev-image")
 
-    def test_make_release_image_passes_secureboot_on_so_the_script_refuses_it(self):
+    def test_x86_release_image_without_sbkeys_is_refused_never_grub(self):
+        # x86_64-efi defaults to the signed-UKI route (Lane S, D-019). Without SBKEYS the script gets SECUREBOOT=1 and
+        # no SBDIR, and refuses: no release ever falls back to GRUB without saying so (run-tested in ReleaseImage).
+        out = make_n(self.out, "release-image", "BOARD=x86_64-efi", "TOOLS=onemind-tools:ci", f"VERSION={V}", "TRUST=/tmp/trust-x")
+        runs = docker_runs(out)
+        self.assertIn(" -e SECUREBOOT=1 ", runs[0])
+        self.assertNotRegex(runs[0], r"SBDIR|/sb\b")
+        self.assertIn('1) [ -n "${SBDIR:-}" ] || die', read(RELEASE_IMAGE))
+        self.assertIn("SECUREBOOT=0", read(RELEASE_IMAGE))      # the refusal names the explicit GRUB switch
+
+    def test_make_release_image_mounts_the_db_key_folder_read_only_apart_from_trust(self):
         out = make_n(self.out, "release-image", "BOARD=x86_64-efi", "TOOLS=onemind-tools:ci", f"VERSION={V}",
-                     "TRUST=/tmp/trust-x", "SECUREBOOT=1")
+                     "TRUST=/tmp/trust-x", "SBKEYS=/tmp/sb-x")
         runs = docker_runs(out)
         self.assertEqual(len(runs), 1, out)
         self.assertIn(" -e SECUREBOOT=1 ", runs[0])
-        self.assertIn('[ "${SECUREBOOT:-0}" = 0 ] || die', read(RELEASE_IMAGE))
+        self.assertIn('-v "/tmp/sb-x":/sb:ro -e SBDIR=/sb ', runs[0])
+        self.assertIn('-v "/tmp/trust-x":/trust:ro -e TRUSTDIR=/trust', runs[0])
+        self.assertNotRegex(runs[0], r"REHEARSAL|KEYDIR|dev-image")
+        self.assertIn(" -e REHEARSAL=1 ", docker_runs(make_n(self.out, "release-image", "BOARD=x86_64-efi", "TOOLS=onemind-tools:ci",
+                                                            f"VERSION={V}", "TRUST=/tmp/trust-x", "SBKEYS=/tmp/sb-x", "REHEARSAL=1"))[0])
 
     def test_make_n_shows_the_dev_image_even_when_the_checkout_already_built_one(self):
         # The case that broke the first version of these tests on a developer machine (review of #1320): OUT is fresh.
@@ -507,12 +528,17 @@ class Wiring(unittest.TestCase):
         self.assertNotIn("environment", job)
         self.assertNotRegex(json.dumps(job), r"secrets\.|TRUST|release-image|installer-payload")
 
-    def test_the_security_stick_job_reads_no_secret_and_stays_hosted(self):
+    def test_the_security_stick_job_reads_no_rauc_or_tuf_secret_and_stays_hosted(self):
+        # Since Lane S part S-CD its one secret is the Secure Boot db key, in the main-only environment
+        # secureboot-signing, read in release mode only after the branch-policy check (test_sb_release_signing.py, RS8).
         job = nightly_installer()
-        self.assertNotIn("environment", job)
-        self.assertNotRegex(json.dumps(job), r"secrets\.|KEYDIR|signer\.key")
+        self.assertEqual(job["environment"], "secureboot-signing")
+        text = json.dumps(job)
+        self.assertEqual(sorted(set(re.findall(r"secrets\.(\w+)", text))), ["ONEMIND_SB_DB_CERT", "ONEMIND_SB_DB_KEY"])
+        self.assertNotRegex(text, r"KEYDIR|signer\.key|RAUC_KEY|RAUC_CERT")
         self.assertEqual(job["runs-on"], "ubuntu-24.04")
-        self.assertEqual(set(job["needs"]), {"decide", "build"})
+        # bundle-x86_64-efi makes release-x86_64-efi since the db-key signing split (security-nightly.yml, Lane S).
+        self.assertEqual(set(job["needs"]), {"decide", "build", "bundle-x86_64-efi"})
         self.assertEqual(job["if"], "needs.decide.outputs.rebuild == 'true'")
 
     def test_the_security_stick_job_selects_then_checks_the_keyring(self):

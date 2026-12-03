@@ -5,16 +5,19 @@
 #   make rootfs  BOARD=x86_64-efi [LEG=debian|ubuntu]   -> out/rootfs-<leg>-<board>.tar
 #   make repro-check BOARD=x86_64-efi                   -> builds the rootfs twice and compares (reproducible build)
 #   make image   BOARD=x86_64-efi [VERSION=...]         -> out/image-<board>/ (disk .img, .raucb, SHA256SUMS)
-#   make image   BOARD=x86_64-efi SECUREBOOT=1          -> the Secure Boot route (efi backend, signed UKI per slot, dev key; off by default)
-#   make image   BOARD=x86_64-efi VERSION=0.1.0 KEYRING=rauc-ca.pem -> an image that trusts the real RAUC CA (Step 5; public cert only)
-#   make release-image BOARD=x86_64-efi VERSION=... TRUST=<dir>  -> out/image-<board>/ with the release CA as keyring (installer stick)
+#   make image   BOARD=x86_64-efi [SECUREBOOT=0]        -> the board's boot route: signed UKI per slot on x86_64-efi (dev db key), GRUB with SECUREBOOT=0
+#   make image   BOARD=x86_64-efi VERSION=0.1.0 KEYRING=rauc-ca.pem SECUREBOOT=0 -> GRUB-route image trusting the real RAUC CA (Step 5; public cert only)
+#   make release-image BOARD=x86_64-efi VERSION=... TRUST=<dir> SBKEYS=<dir> -> out/image-<board>/ with the release CA as keyring, UKIs signed with the db key (installer stick)
 #   make fixtures BOARD=x86_64-efi [UPTO=T5] [HW=1]     -> out/fx-<board>/ (battery inputs; HW=1 for founder kits)
+#   make fixtures BOARD=x86_64-efi SECUREBOOT=0          -> GRUB-route fixtures (the default follows the board's route)
 #   make fixtures ... DATA_FS=luks2                      -> data partition left blank, encrypted on first boot
 #   make dataenc BOARD=x86_64-efi                       -> out/dataenc-<board>/ (E1-E7 and the reset tests R1-R2; DATAENC_ARGS='--only reset' runs just R1-R2)
 #   make battery BOARD=x86_64-efi [UPTO=T5]             -> out/battery-<board>/ (serial log, results.json)
 #   make firstboot BOARD=x86_64-efi [FUPTO=F4]          -> out/firstboot-<board>/ (F0-F4, CRITERIA-FIRSTBOOT.md)
 #   make realtime BOARD=x86_64-efi-rt                  -> out/realtime-<board>/ (RT1-RT3, CRITERIA-REALTIME.md)
-#   make secureboot-test                                -> out/secureboot-x86_64-efi/ (SB1-SB7, CRITERIA-SECUREBOOT.md)
+#   make secureboot-test                                -> out/secureboot-x86_64-efi/ (SB1-SB9, CRITERIA-SECUREBOOT.md)
+#   make ukiflows-test                                  -> out/ukiflows-x86_64-efi/ (U1-U5, CRITERIA-UKIFLOWS.md: boot lock, rollback, recovery, reset on the UKI route)
+#   make rescue-test                                    -> out/rescue-x86_64-efi/ (RS1-RS5, CRITERIA-RESCUE.md)
 #   make bootlock  BOARD=x86_64-efi                     -> out/bootlock-<board>/ (B1-B6, CRITERIA-BOOTLOCK.md)
 #   make rollback  BOARD=x86_64-efi                     -> out/rollback-<board>/ (RB0-RB4, CRITERIA-ROLLBACK.md)
 #   make powercut  BOARD=x86_64-efi                     -> out/powercut-<board>/ (F26-F28 and F33, CRITERIA-FIRSTBOOT.md sections 21, 22 and 25)
@@ -31,7 +34,11 @@ LEG        ?= debian
 UPTO       ?= T5
 HW         ?= 0
 DATA_FS    ?=
-SECUREBOOT ?= 0
+# Boot route (D-019, Lane S): the board's default from board.yaml `boot:`. efi on x86_64-efi (one signed UKI per slot,
+# RAUC efi backend); GRUB where the line is absent (vm, cloud, cloud-proxmox, x86_64-efi-nvidia, x86_64-efi-rt, ...).
+# SECUREBOOT=0 or SECUREBOOT=1 on the command line overrides it.
+BOOT_DEFAULT = $(shell sed -n 's/^boot: *\([a-z]*\).*/\1/p' os/boards/$(BOARD)/board.yaml 2>/dev/null)
+SECUREBOOT ?= $(if $(filter efi,$(BOOT_DEFAULT)),1,0)
 EDGE       ?= 0
 SIGNED     ?= 0
 DEV_SIGNED ?= 0
@@ -65,7 +72,7 @@ KVM         = $(shell [ -w /dev/kvm ] && echo --device /dev/kvm)
 BUILDX_CACHE ?=
 CACHED      = BUILDX_CACHE="$(BUILDX_CACHE)" sh os/rootfs/buildx-cache.sh
 
-.PHONY: help tools rootfs repro-check image fixtures battery firstboot bootlock rollback sysextguard dataenc convert hygiene hygiene-selftest lint test kit clean secureboot-image secureboot-test
+.PHONY: help tools rootfs repro-check image fixtures battery firstboot bootlock rollback sysextguard dataenc convert hygiene hygiene-selftest lint test kit clean secureboot-image secureboot-test ukiflows-test rescue-test
 
 help:
 	@sed -n 's/^#   make/make/p' Makefile
@@ -96,18 +103,24 @@ image: tools
 # The installer stick's release payload (os/boards/installer-x86_64/UPDATES.md, #234): BOARD's disk image with the
 # release CA as its keyring. TRUST=<dir> holds ONLY keyring.pem, the public CA certificate; no signing key is used and no
 # bundle is made (the channel's bundles come from os/update/build-release.sh). Without release keys use `make image`.
-# SECUREBOOT is passed on so release-image.sh refuses SECUREBOOT=1 instead of quietly building the GRUB route.
-#   make release-image BOARD=x86_64-efi VERSION=0.1.20261112025704 TRUST=<dir>   -> out/image-<board>/ (disk .img, SHA256SUMS)
+# SECUREBOOT is passed on: on x86_64-efi it is 1 by default (the signed-UKI route), and release-image.sh then needs the
+# db key: SBKEYS=<dir> (db.crt + db.key, or db.crt + db.uri for a pkcs11: token; os/assemble/sbrelease.py), mounted
+# read-only as SBDIR, never next to TRUST. Without SBKEYS it refuses instead of quietly building the GRUB route; an
+# interim GRUB-route release must say SECUREBOOT=0 explicitly. REHEARSAL=1: the dry-run rehearsal, throwaway db key only.
+#   make release-image BOARD=x86_64-efi VERSION=0.1.20261112025704 TRUST=<dir> SBKEYS=<dir>   -> out/image-<board>/ (disk .img, db.crt, SHA256SUMS)
 .PHONY: release-image
 release-image: tools
-	@test -n "$(TRUST)" || { echo "usage: make release-image BOARD=x86_64-efi VERSION=<release> TRUST=<dir with keyring.pem only>"; exit 1; }
+	@test -n "$(TRUST)" || { echo "usage: make release-image BOARD=x86_64-efi VERSION=<release> TRUST=<dir with keyring.pem only> [SBKEYS=<db key dir>]"; exit 1; }
 	@test -f $(ROOTFS) || $(MAKE) rootfs BOARD=$(BOARD) LEG=$(LEG)
-	$(DOCKER_RUN) -v "$(abspath $(TRUST))":/trust:ro -e TRUSTDIR=/trust -e VERSION=$(VERSION) -e BOARD=$(BOARD) -e SECUREBOOT=$(SECUREBOOT) -e ROOTFS=/out/$(notdir $(ROOTFS)) -e SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) $(TOOLS) \
+	$(DOCKER_RUN) -v "$(abspath $(TRUST))":/trust:ro -e TRUSTDIR=/trust $(if $(SBKEYS),-v "$(abspath $(SBKEYS))":/sb:ro -e SBDIR=/sb )$(if $(REHEARSAL),-e REHEARSAL=$(REHEARSAL) )-e VERSION=$(VERSION) -e BOARD=$(BOARD) -e SECUREBOOT=$(SECUREBOOT) -e ROOTFS=/out/$(notdir $(ROOTFS)) -e SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) $(TOOLS) \
 	  /src/os/assemble/release-image.sh /out/image-$(BOARD)
 
+# The fixtures follow SECUREBOOT, i.e. the board's boot route (Lane S part S-K, CRITERIA.md section 5): signed-UKI-route
+# fixtures on x86_64-efi (throwaway db key), GRUB everywhere else and with SECUREBOOT=0. They record it in boot-route.
 fixtures: tools
 	@test -f $(ROOTFS) || $(MAKE) rootfs BOARD=$(BOARD) LEG=$(LEG)
 	$(DOCKER_RUN) -e HW=$(HW) -e DATA_FS=$(DATA_FS) -e EDGE=$(EDGE) -e SIGNED=$(SIGNED) -e US_OVERLAY=/out/us-$(BOARD)/overlay -e DEV_SIGNED=$(DEV_SIGNED) \
+	  -e SECUREBOOT=$(SECUREBOOT) \
 	  $(TOOLS) /src/test/qemu/mkfixtures.sh $(BOARD) /out/$(notdir $(ROOTFS)) /out/fx-$(BOARD) $(UPTO)
 
 battery:
@@ -161,7 +174,7 @@ wizard:
 	  rc=$$?; rm -rf $(OUT)/wizard-$(BOARD)/work; exit $$rc
 
 # Boot menu lock (test/qemu/bootlock.py): the GRUB menu asks for a login before it lets anyone edit a kernel
-# command line. Copies the fixture disk like `firstboot`.
+# command line. Copies the fixture disk like `firstboot`. GRUB route only: on x86_64-efi make the fixtures with SECUREBOOT=0.
 bootlock:
 	@test -f $(OUT)/fx-$(BOARD)/disk.img || $(MAKE) fixtures BOARD=$(BOARD)
 	mkdir -p $(OUT)/bootlock-$(BOARD)
@@ -219,7 +232,9 @@ sysextguard:
 # Opt-in lab image. The mount contains only the public dev TUF root and RAUC CA.
 .PHONY: dev-channel-image
 dev-channel-image: tools
-	@test "$(BOARD)" = x86_64-efi -a "$(LEG)" = debian -a "$(SECUREBOOT)" = 0 -a -n "$(DEV_TRUST)"
+	@test "$(BOARD)" = x86_64-efi -a "$(LEG)" = debian -a -n "$(DEV_TRUST)"
+	@case "$(origin SECUREBOOT)" in "command line"|environment) test "$(SECUREBOOT)" = 0 || \
+	  { echo "dev-channel images are GRUB-route only (dev updates ship no Secure Boot trust chain)" >&2; exit 1; } ;; esac
 	@test -f $(ROOTFS) || $(MAKE) rootfs BOARD=$(BOARD) LEG=$(LEG)
 	$(DOCKER_RUN) -v "$(abspath $(DEV_TRUST))":/devtrust:ro -e DEV_TRUST=/devtrust -e VERSION=$(VERSION) \
 	  -e ROOTFS=/out/$(notdir $(ROOTFS)) $(TOOLS) /src/os/assemble/dev-channel-image.sh /out/image-dev-$(BOARD)
@@ -228,6 +243,8 @@ dev-channel-image: tools
 # throwaway TUF root of the ceremony's shape is baked into fixtures made here with SIGNED=1, the channels are published
 # on this host with os/update/tuf-repo.py (pinned python-tuf in $(TUF_VENV); the private keys are deleted right after),
 # and the guest's updater fetches them over QEMU's user network. Always remakes the fixtures: run it on its own.
+# The fixtures stay on the GRUB route until UKI releases are signed and published (Lane S part S-CD): usrepo.py writes
+# the GRUB route's compatible into the release records.
 TUF_VENV ?= $(OUT)/tuf-venv
 .PHONY: update-signed
 update-signed: tools
@@ -235,7 +252,7 @@ update-signed: tools
 	  $(TUF_VENV)/bin/pip install -q --require-hashes --only-binary :all: -r os/update/requirements-tuf.txt; }
 	rm -rf $(OUT)/us-$(BOARD)
 	$(TUF_VENV)/bin/python -I test/qemu/usrepo.py keys $(OUT)/us-$(BOARD)
-	$(MAKE) fixtures BOARD=$(BOARD) SIGNED=1
+	$(MAKE) fixtures BOARD=$(BOARD) SIGNED=1 SECUREBOOT=0
 	$(TUF_VENV)/bin/python -I test/qemu/usrepo.py channels $(OUT)/us-$(BOARD) $(OUT)/fx-$(BOARD)/us $(BOARD)
 	mkdir -p $(OUT)/updatesigned-$(BOARD)
 	$(DOCKER_RUN) $(KVM) $(TOOLS) python3 -I /src/test/qemu/updatesigned.py --board $(BOARD) \
@@ -250,7 +267,7 @@ update-dev-signed: tools
 	  $(TUF_VENV)/bin/pip install -q --require-hashes --only-binary :all: -r os/update/requirements-tuf.txt; }
 	rm -rf $(OUT)/us-$(BOARD)
 	$(TUF_VENV)/bin/python -I test/qemu/usrepo.py keys $(OUT)/us-$(BOARD) --dev
-	$(MAKE) fixtures BOARD=$(BOARD) DEV_SIGNED=1
+	$(MAKE) fixtures BOARD=$(BOARD) DEV_SIGNED=1 SECUREBOOT=0
 	$(TUF_VENV)/bin/python -I test/qemu/usrepo.py channels $(OUT)/us-$(BOARD) $(OUT)/fx-$(BOARD)/us $(BOARD) --dev
 	mkdir -p $(OUT)/updatedev-$(BOARD)
 	$(DOCKER_RUN) $(KVM) $(TOOLS) python3 -I /src/test/qemu/updatesigned.py --dev --board $(BOARD) \
@@ -270,7 +287,8 @@ memory-test:
 	  rc=$$?; rm -f $(OUT)/memory-$(BOARD)/work/disk.img; exit $$rc
 
 
-# Encrypted data (test/qemu/dataenc.py, CRITERIA-DATAENC.md). Needs fixtures made with DATA_FS=luks2.
+# Encrypted data (test/qemu/dataenc.py, CRITERIA-DATAENC.md). Needs fixtures made with DATA_FS=luks2. On signed-UKI-route
+# fixtures it also runs ES1-ES3 (Secure Boot on with throwaway keys, a software TPM; section 6).
 dataenc:
 	@test -f $(OUT)/fx-$(BOARD)/disk.img || $(MAKE) fixtures BOARD=$(BOARD) UPTO=T5 DATA_FS=luks2
 	mkdir -p $(OUT)/dataenc-$(BOARD)
@@ -284,7 +302,8 @@ dataenc:
 local-firstboot:
 	test/qemu/local-firstboot.sh BOARD=$(BOARD) FUPTO=$(FUPTO)
 
-# Secure Boot + signed UKI (S-13, os/secureboot/README.md): a test image on the efi route with signed UKIs, then SB1-SB7
+# Secure Boot + signed UKI (S-13, os/secureboot/README.md): a test image on the efi route with signed UKIs, then SB1-SB9
+# (SB8 and SB9: the same image with Secure Boot off, Lane S)
 # under OVMF Secure Boot with throwaway keys. KVM host (CI image workflow) for the SB1 gate; TCG is BLOCKED-slow.
 secureboot-image: tools
 	@test -f $(OUT)/rootfs-$(LEG)-x86_64-efi.tar || $(MAKE) rootfs BOARD=x86_64-efi LEG=$(LEG)
@@ -296,6 +315,24 @@ secureboot-test:
 	$(DOCKER_RUN) $(KVM) $(TOOLS) python3 -I /src/test/qemu/secureboot.py --disk /out/secureboot-image/disk.img \
 	  --keys /out/secureboot-image --work /out/secureboot-x86_64-efi/work --log /out/secureboot-x86_64-efi/serial.log \
 	  --results /out/secureboot-x86_64-efi/results.json; rc=$$?; rm -rf $(OUT)/secureboot-x86_64-efi/work; exit $$rc
+
+# Lane S part S-IJ: the GRUB route's boot lock, owner rollback, recovery mode and factory reset asked again on the
+# signed-UKI route (U1-U5), on the same Secure Boot test image and throwaway keys. KVM host (CI image workflow).
+ukiflows-test:
+	@test -f $(OUT)/secureboot-image/disk.img || $(MAKE) secureboot-image BOARD=x86_64-efi
+	mkdir -p $(OUT)/ukiflows-x86_64-efi
+	$(DOCKER_RUN) $(KVM) $(TOOLS) python3 -I /src/test/qemu/ukiflows.py --images /out/secureboot-image \
+	  --work /out/ukiflows-x86_64-efi/work --log /out/ukiflows-x86_64-efi/serial.log \
+	  --results /out/ukiflows-x86_64-efi/results.json $(UKIFLOWS_ARGS); rc=$$?; rm -rf $(OUT)/ukiflows-x86_64-efi/work; exit $$rc
+
+# The rescue system in the recovery partition (Lane S part S-R, test/qemu/CRITERIA-RESCUE.md RS1-RS5): the same
+# Secure Boot test image (its disk step writes the signed rescue UKI), plus a software TPM.
+rescue-test:
+	@test -f $(OUT)/secureboot-image/disk.img || $(MAKE) secureboot-image BOARD=x86_64-efi
+	mkdir -p $(OUT)/rescue-x86_64-efi
+	$(DOCKER_RUN) $(KVM) $(TOOLS) python3 -I /src/test/qemu/rescue.py --disk /out/secureboot-image/disk.img \
+	  --keys /out/secureboot-image --work /out/rescue-x86_64-efi/work --log /out/rescue-x86_64-efi/serial.log \
+	  --results /out/rescue-x86_64-efi/results.json; rc=$$?; rm -rf $(OUT)/rescue-x86_64-efi/work; exit $$rc
 
 convert: tools
 	$(DOCKER_RUN) $(TOOLS) /src/os/assemble/convert.sh /out/image-$(BOARD)
@@ -328,9 +365,10 @@ clean:
 # USB installer (os/boards/installer-x86_64/README.md): a live stick that writes the target board's
 # image to an internal disk, verified by sha256, with the first-boot role set.
 #   make installer      BOARD=installer-x86_64   -> out/installer-x86_64/ (stick .img, SHA256SUMS)
-#   make installer-test BOARD=installer-x86_64   -> out/test-installer-x86_64/ (I1-I5, CRITERIA-INSTALLER.md)
+#   make installer-test BOARD=installer-x86_64   -> out/test-installer-x86_64/ (I1-I5 and I7, CRITERIA-INSTALLER.md)
+#   make installer-sb-test BOARD=installer-x86_64 -> out/test-installer-x86_64/sb-* (I6, I8: Secure Boot enrolment, signed stick)
 TARGET_OF   = $(shell sed -n 's/^target_board: *\([^ #]*\).*/\1/p' os/boards/$(BOARD)/board.yaml)
-.PHONY: installer installer-test
+.PHONY: installer installer-test installer-sb-test
 installer: tools
 	@test -n "$(TARGET_OF)" || { echo "usage: make installer BOARD=installer-x86_64"; exit 1; }
 	@test -f $(OUT)/image-$(TARGET_OF)/SHA256SUMS || $(MAKE) image BOARD=$(TARGET_OF)
@@ -345,6 +383,14 @@ installer-test:
 	  --image-dir /out/image-$(TARGET_OF) --work /out/test-$(BOARD)/work \
 	  --log /out/test-$(BOARD)/serial.log --results /out/test-$(BOARD)/results.json; \
 	  rc=$$?; rm -f $(OUT)/test-$(BOARD)/work/target.img; exit $$rc
+
+installer-sb-test:
+	@test -f $(OUT)/$(BOARD)/SHA256SUMS || $(MAKE) installer BOARD=$(BOARD)
+	mkdir -p $(OUT)/test-$(BOARD)
+	$(DOCKER_RUN) $(KVM) $(TOOLS) python3 -I /src/test/qemu/installersb.py --stick-dir /out/$(BOARD) \
+	  --image-dir /out/image-$(TARGET_OF) --work /out/test-$(BOARD)/sb-work \
+	  --log /out/test-$(BOARD)/sb-serial.log --results /out/test-$(BOARD)/sb-results.json; \
+	  rc=$$?; rm -rf $(OUT)/test-$(BOARD)/sb-work; exit $$rc
 
 # Jetson Orin (os/boards/jetson-orin/README.md): only the OneMind layer is built here (arm64, Docker in
 # the Lima VM or CI). The flash package is built on the owner's x86 Linux host from NVIDIA's own files.

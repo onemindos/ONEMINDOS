@@ -55,7 +55,8 @@ class NToNPlusOne(unittest.TestCase):
     def test_compat_record_for_the_installer_board(self):
         r = dr.compat_record("x86_64-efi", "o/onemind-x86_64-efi-0.1.0-dev.7.raucb",
                              "o/onemind-x86_64-efi-0.1.0-dev.7-next.raucb", pem(b"ca"))
-        self.assertEqual((r["compatible"], r["version"], r["next_version"]), ("onemind-x86_64-efi", "0.1.0-dev.7", "0.1.0-dev.7-next"))
+        # The stick's image is on x86_64-efi's default boot route, the signed-UKI route, with its own compatible (Lane S).
+        self.assertEqual((r["compatible"], r["version"], r["next_version"]), ("onemind-x86_64-efi-uki", "0.1.0-dev.7", "0.1.0-dev.7-next"))
         self.assertEqual(r["installs"], [{"from": "0.1.0-dev.7", "to": "0.1.0-dev.7-next"}])
         self.assertEqual(r["signing"], "dev-throwaway")
         self.assertNotIn("PRIVATE", json.dumps(r))
@@ -68,6 +69,13 @@ class NToNPlusOne(unittest.TestCase):
     def test_compatible_string_comes_from_the_board_file(self):
         self.assertEqual(dr.board_field("x86_64-efi", "compatible"), "onemind-x86_64-efi")
         self.assertEqual(dr.board_field("vm-do", "compatible"), read_board("vm-do")["compatible"])
+
+    def test_the_box_compatible_follows_the_boards_boot_route(self):
+        x86 = read_board("x86_64-efi")
+        self.assertEqual(x86["boot"], "efi")
+        self.assertEqual(dr.box_compatible("x86_64-efi"), x86["efi_compatible"])
+        self.assertNotEqual(dr.box_compatible("x86_64-efi"), x86["compatible"])
+        self.assertEqual(dr.box_compatible("vm-do"), read_board("vm-do")["compatible"])   # no boot: line, GRUB
 
 
 def read_board(b):

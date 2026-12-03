@@ -29,7 +29,7 @@ import {
   type Action,
   type ActionRequest,
   type ActionType, type AppParams, type ApproveBody, type PlanPreview, type AppSettings,
-  type AppDependencies, type AppHostPorts, type CommunitySource, type ComposeResult, type CustomApp, type CustomPlan, type CustomRollbackPlan,
+  type AppDependencies, type AppHostPorts, type CommunitySource, type ComposeResult, type CustomApp, type CustomPlan, type CustomRollbackPlan, type DeployPlan, type Kit,
   type ApiErrorBody,
   type CatalogApp,
   type Instance,
@@ -125,6 +125,14 @@ export interface OneMindApi extends WiringApi {
   /** Files a `source.add` request; it waits in Approvals until the owner approves it. */
   requestSourceAdd?(params: SourceAddParams, key: { idempotency_key: string; expires_at: string }): Promise<Action>;
   convertCompose?(body: { app_id: string; name?: string; compose: string }): Promise<ComposeResult>;
+  /** Market 2.0 task 7 (owner only): pins images, checks and scans a Compose file; installs nothing. */
+  planCompose?(body: { app_id: string; name?: string; compose: string }): Promise<DeployPlan>;
+  /** Market 2.0 task 7 (owner only): renders a Helm chart in a locked-down job, checks and scans it; installs nothing. */
+  planHelm?(body: { app_id: string; name?: string; chart: string; version: string; repo?: string }): Promise<DeployPlan>;
+  /** Market 3.0 task 13: the kits on this box with each member's status, tier and risk level. Read only. */
+  kits?(): Promise<Kit[]>;
+  /** One kit with the state of each member (GET /v1/kits/{kit_id}); 404 when the box has no such kit. */
+  kit?(id: string): Promise<Kit>;
   /** PLG-GIT-01: apps linked from a Git repository, with their revisions. */
   customApps?(): Promise<CustomApp[]>;
   /** Fetches and checks a repository (owner only). Records a revision; installs nothing. */
@@ -523,6 +531,30 @@ export class HttpApi implements OneMindApi {
   async rollbackCustomApp(appId: string, revision?: number) {
     const raw = await this.sdkCall<CustomRollbackPlan>('POST', `/v1/custom-apps/${encodeURIComponent(appId)}/rollback`, revision === undefined ? {} : { revision }, false, undefined, false);
     if (raw.app_id !== appId || !Number.isInteger(raw.to_revision) || !Number.isInteger(raw.from_revision) || raw.action_type !== 'app.update') throw new ApiError(200, 'unknown', 'Invalid gateway rollback plan');
+    return raw;
+  }
+  /** One POST, never retried: each call looks images up and records a revision. */
+  async planCompose(body: { app_id: string; name?: string; compose: string }) {
+    return this.checkedPlan(await this.sdkCall<DeployPlan>('POST', '/v1/deploy/compose/plan', body, false, undefined, false), 'compose');
+  }
+  async planHelm(body: { app_id: string; name?: string; chart: string; version: string; repo?: string }) {
+    return this.checkedPlan(await this.sdkCall<DeployPlan>('POST', '/v1/deploy/helm/plan', body, false, undefined, false), 'helm');
+  }
+  private checkedPlan(raw: DeployPlan, source: 'compose' | 'helm') {
+    const facts = raw.facts;
+    if (raw.source !== source || (raw.verdict !== 'ready' && raw.verdict !== 'blocked') || !Array.isArray(raw.problems) || !Array.isArray(raw.notes) || !Array.isArray(raw.warnings) || !Array.isArray(raw.refusals)
+      || (raw.verdict === 'ready' && (typeof raw.app_id !== 'string' || !raw.action_type))
+      || !facts || !Array.isArray(facts.workloads) || !Array.isArray(facts.services) || !Array.isArray(facts.storage)) throw new ApiError(200, 'unknown', 'Invalid gateway app plan');
+    return raw;
+  }
+  async kit(id: string) {
+    const raw = await this.sdkCall<Kit>('GET', `/v1/kits/${encodeURIComponent(id)}`, undefined, false);
+    if (!raw || raw.id !== id || !Array.isArray(raw.apps)) throw new ApiError(200, 'unknown', 'Invalid gateway kit');
+    return raw;
+  }
+  async kits() {
+    const raw = await this.sdkCall<Kit[]>('GET', '/v1/kits', undefined, true);
+    if (!Array.isArray(raw) || raw.some((k) => !k || typeof k.id !== 'string' || typeof k.name !== 'string' || !Array.isArray(k.apps) || k.apps.some((m) => !m || typeof m.id !== 'string' || typeof m.status !== 'string'))) throw new ApiError(200, 'unknown', 'Invalid gateway kits');
     return raw;
   }
   async convertCompose(body: { app_id: string; name?: string; compose: string }) {

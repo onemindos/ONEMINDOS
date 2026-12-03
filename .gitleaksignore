@@ -46,6 +46,8 @@ research-output/evidence/lab/acct-kanidm/run-1/AK-3.txt:generic-api-key:68
 dd47c170b08577f4b352d8a3c1f4792cba9326f4:research-output/evidence/lab/acct-kanidm/run-1/AK-3.txt:generic-api-key:68
 # G1 local sign-in tests: NATS user public nkeys (the seeds were thrown away; a public key cannot sign in), shown in a golden leaf.conf block
 internal/leaf/leaf_test.go:generic-api-key:444
+# The same public test nkey; the G1 leaf sign-in tests (train/combined) moved it to line 448
+internal/leaf/leaf_test.go:generic-api-key:448
 test/unit/test_edge_profile.py:generic-api-key:236
 # 25d recovery contacts: a Python type annotation of the box's invite-key attribute (the class name only), not a secret; renamed in the next commit.
 848cc0656b41e739055ef2b35e6d3ddf02445a0e:core/onemind_core/recovery/crypto.py:generic-api-key:70
@@ -67,12 +69,14 @@ os/versions.lock.yaml:generic-api-key:169
 test/qemu/CRITERIA-FIRSTBOOT.md:generic-api-key:456
 # The same public Raspberry Pi archive key fingerprint; its line moved by one after the core train merges.
 os/versions.lock.yaml:generic-api-key:170
+# The same onemind.secrets-serial credential lines (rv7 OS-03); they moved after the merge of main into train lane-s
+# (Lane S's section 4 of CRITERIA-INSTALLER.md comes first; Lane S's ENV line sits above SECRETS_SERIAL in run-tests.py).
+test/qemu/CRITERIA-INSTALLER.md:generic-api-key:55
+test/qemu/run-tests.py:generic-api-key:46
 # NATS user public nkeys in the AGENTS-account goldens, lines moved by the MH-4 $SRV.INFO.agents import; public by design, no seed is committed
 internal/leaf/testdata/hub-accounts-agents.golden.conf:generic-api-key:20
 internal/leaf/testdata/hub-accounts-agents-bound.golden.conf:generic-api-key:20
 internal/leaf/testdata/hub-accounts-agents-bound.golden.conf:generic-api-key:22
-# The same G1 local sign-in public NATS nkey (no seed committed), its line moved from 444 to 448; reviewed false positive.
-internal/leaf/leaf_test.go:generic-api-key:448
 # Phone places store (train/apps-2): the SecureStore item name 'onemind.places.v1' under a constant named KEY, not a secret; renamed in a later commit (history only).
 55eec3b64b3ea5bcfd5317b5fa45d5924d84fdd5:mobile/src/places/store.ts:generic-api-key:8
 # Phone SSH (G9, train/apps-2): the OpenSSH PEM BEGIN/END header literals in the key writer and its test, no key material; restructured in a later commit (history only).

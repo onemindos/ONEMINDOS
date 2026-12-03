@@ -62,6 +62,16 @@ class Context:
             ],
         }
 
+    async def devices(self):
+        """Joined integration devices (J3), read only. A simulator says so; a command is never filed from here:
+        a person requests it from the Devices panel and approves it (device.command is a physical action)."""
+        rows = await self.read("devices", "/v1/integration-devices")
+        return {"devices": None if rows is None else [
+            {**pick(d, "id", "name", "type", "integration_id", "simulated", "health", "battery", "updated_at"),
+             "position": pick(d["fix"], "lat", "lon", "heading", "speed", "at") if d.get("fix") else None}
+            for d in rows
+        ], "requests": "Commands are requested from the Devices panel and need a person's approval."}
+
     async def window(self, start: datetime, end: datetime):
         """Box activity between two times; None when the person may not read the activity feed."""
         code, events = await self.fetch("feed", "/v1/audit/events", event=AUDIT_EVENTS,

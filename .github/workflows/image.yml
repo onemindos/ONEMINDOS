@@ -73,7 +73,6 @@ jobs:
     outputs:
       os: ${{ steps.s.outputs.os }}
       full: ${{ steps.full.outputs.full }}
-      sb: ${{ steps.sb.outputs.sb }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
       - id: full
@@ -100,16 +99,8 @@ jobs:
             echo os=true | tee -a "$GITHUB_OUTPUT"; exit 0
           fi
           python3 -I scripts/ci-image-scope.py < files.txt | tee -a "$GITHUB_OUTPUT"
-      # S-13: the Secure Boot test (SB1-SB4) is slow, so on a PR it runs only when the files it covers change.
-      # Push, dispatch and any API error run it.
-      - id: sb
-        name: Secure Boot files changed?
-        run: |
-          if [ ! -s files.txt ] || grep -Eq '^(os/secureboot/|os/rootfs/|os/assemble/|test/qemu/(secureboot|uki|CRITERIA-SECUREBOOT)|Makefile$|\.github/workflows/(image|battery)\.yml$)' files.txt; then
-            echo sb=true | tee -a "$GITHUB_OUTPUT"
-          else
-            echo sb=false | tee -a "$GITHUB_OUTPUT"
-          fi
+      # Lane S (D-019): the signed-UKI route is the x86_64-efi default, so its Secure Boot test (SB1-SB9) runs in every
+      # x86_64-efi battery, i.e. on every OS change, not only when the Secure Boot files change.
   image:
     needs: scope
     if: ${{ !github.event.pull_request.draft && needs.scope.outputs.os == 'true' }}
@@ -165,8 +156,15 @@ jobs:
           path: ${{ runner.temp }}/licence/out/
           retention-days: 14
           if-no-files-found: ignore
+      # x86_64-efi builds its default boot route, the signed-UKI route (Lane S, D-019; throwaway db key). vm and
+      # arm64-efi stay on GRUB: the vm image is the GRUB-route x86 image (the route vm, cloud, cloud-proxmox, the GPU
+      # variant and the realtime board keep).
       - name: Assemble (throwaway dev keys, destroyed in the container)
         run: make image BOARD=${{ matrix.board }} TOOLS=onemind-tools:ci VERSION=0.1.0-dev.${{ github.run_number }}
+      - name: Boot route (x86_64-efi signed-UKI route with its db certificate; every other board GRUB, without one)
+        run: |
+          if [ "${{ matrix.board }}" = x86_64-efi ]; then test -s out/image-x86_64-efi/db.crt
+          else test ! -e "out/image-${{ matrix.board }}/db.crt"; fi
       - name: Convert (raw.xz; VM formats for vm / vm-do)
         run: |
           rm -f out/rootfs-*.tar
@@ -266,14 +264,14 @@ jobs:
           sh os/rootfs/buildx-cache.sh tools-ubuntu-24.04 -- docker buildx build -f os/rootfs/Containerfile --target tools --progress plain \
             $(sed -n 's/^\([A-Z]*=.*\)/--build-arg \1/p' os/rootfs/debian.args) \
             --load -t onemind-tools:ci .
+      # The fixtures follow the board's boot route (Lane S part S-K, CRITERIA.md section 5): x86_64-efi makes
+      # signed-UKI-route fixtures (throwaway db key, booted with Secure Boot off), so first boot, rollback and power cut
+      # run on the route the box ships. GRUB coverage: the boot menu lock below on SECUREBOOT=0 fixtures, the vm-do
+      # battery, and the Ubuntu-leg nightly.
       - name: Fixtures
         run: make fixtures BOARD=x86_64-efi UPTO=T5 TOOLS=onemind-tools:ci
       - name: First boot into OneMind (F0-F4)
         run: make firstboot BOARD=x86_64-efi FUPTO=F4 TOOLS=onemind-tools:ci
-      # Boot menu lock (B1-B6, test/qemu/CRITERIA-BOOTLOCK.md): `e` at GRUB asks for a login. Runs after firstboot
-      # because `make firstboot` removes the work disk it copied, and this copies the fixture disk again.
-      - name: Boot menu lock (B1-B6)
-        run: make bootlock BOARD=x86_64-efi TOOLS=onemind-tools:ci
       # Go back to the previous OS version (RB0-RB4, test/qemu/CRITERIA-ROLLBACK.md, P-16): a good update, then an
       # approved os-rollback through the host service boots slot A again and the gate commits it. Copies the fixture disk.
       - name: Go back to the previous version (RB0-RB4)
@@ -282,6 +280,14 @@ jobs:
       # VM 501 bug 1): own VM, own work dir.
       - name: Power cut in the first minute, k3s repair (F26-F28, F33)
         run: make powercut BOARD=x86_64-efi TOOLS=onemind-tools:ci
+      # The boot menu lock tests GRUB's menu, which the signed-UKI route does not have (vm, cloud, the GPU variant and
+      # the realtime board still ship it). It needs GRUB-route fixtures, so they are remade here, last: no KVM, a few
+      # minutes of container time.
+      - name: GRUB-route fixtures for the boot menu lock
+        run: make fixtures BOARD=x86_64-efi UPTO=T1 SECUREBOOT=0 TOOLS=onemind-tools:ci
+      # Boot menu lock (B1-B6, test/qemu/CRITERIA-BOOTLOCK.md): `e` at GRUB asks for a login.
+      - name: Boot menu lock (B1-B6)
+        run: make bootlock BOARD=x86_64-efi TOOLS=onemind-tools:ci
       - name: Summary and trimmed log
         if: always()
         run: |
@@ -350,7 +356,8 @@ jobs:
           retention-days: 14
   # The battery, in legs that run side by side (battery.yml, input `part`). x86_64-efi to T5 is two legs here:
   # `boot` (fixtures, first boot F0-F4, firewall FW1-FW4) and `tests` (fixtures, the T tests up to T5); its third leg,
-  # Secure Boot, is the battery-secureboot job below because it runs only when scope says so. Together the three run
+  # Secure Boot (SB1-SB9, the UKI-route flows U1-U5, the rescue system RS1-RS5), is the battery-secureboot job below.
+  # Together the three run
   # exactly the steps the single x86_64-efi battery job ran. The tier 3 boards keep one job each (part all, as before).
   battery:
     if: ${{ !github.event.pull_request.draft && needs.scope.outputs.os == 'true' }}
@@ -370,10 +377,11 @@ jobs:
       firstboot: ${{ matrix.firstboot }}
       secureboot: false   # the x86_64-efi Secure Boot leg is battery-secureboot; the other boards never ran it
       firewall: ${{ matrix.firewall }}
-  # The Secure Boot leg of the x86_64-efi battery (SB1-SB7, S-13; blocking, as battery.yml has it since #1607). Same
-  # condition as before: on a PR only when scope's `sb` says its files changed; push, dispatch and nightly always.
+  # The Secure Boot leg of the x86_64-efi battery: SB1-SB9 and the UKI-route flows (U1-U5) block, the rescue system
+  # (RS1-RS5) does not until its first green run, all as battery.yml has them. Lane S (D-019): it runs in every
+  # x86_64-efi battery, i.e. on every OS change, like the battery itself (scope no longer has an `sb` output).
   battery-secureboot:
-    if: ${{ !github.event.pull_request.draft && needs.scope.outputs.os == 'true' && needs.scope.outputs.sb == 'true' }}
+    if: ${{ !github.event.pull_request.draft && needs.scope.outputs.os == 'true' }}
     needs: scope
     uses: ./.github/workflows/battery.yml
     with:
@@ -500,8 +508,13 @@ jobs:
           make image BOARD=x86_64-efi TOOLS=onemind-tools:ci VERSION=0.1.0-dev.${{ github.run_number }}
           rm -f out/rootfs-debian-*.tar
           make installer BOARD=installer-x86_64 TOOLS=onemind-tools:ci
-      - name: Installer test (I1-I5)
+      - name: Installer test (I1-I5, I7)
         run: make installer-test BOARD=installer-x86_64 TOOLS=onemind-tools:ci
+      - name: Installer Secure Boot test (I6 enrolment in setup mode, I8 signed stick)
+        # New in Lane S part S-F: not blocking until I6 and I8 have passed on CI (then drop this line, as PR #1607
+        # does for the SB step). The verdicts are in the step summary either way.
+        continue-on-error: true
+        run: make installer-sb-test BOARD=installer-x86_64 TOOLS=onemind-tools:ci
       - name: Keep the update bundles and the dev CA of this stick's image (same throwaway CA as the stick; see os/boards/installer-x86_64/UPDATES.md)
         if: success()
         run: |
@@ -528,8 +541,10 @@ jobs:
             sudo chmod -R a+rw out
           fi
           if [ -f $d/results.json ]; then python3 -I test/qemu/summary.py $d/results.json >> "$GITHUB_STEP_SUMMARY"; fi
+          if [ -f $d/sb-results.json ]; then python3 -I test/qemu/summary.py $d/sb-results.json >> "$GITHUB_STEP_SUMMARY"; fi
           if [ -f $d/serial.log ]; then test/qemu/trim-log.sh $d/serial.log > $d/serial-trimmed.log; rm -f $d/serial.log; fi
-          rm -rf $d/work
+          if [ -f $d/sb-serial.log ]; then test/qemu/trim-log.sh $d/sb-serial.log > $d/sb-serial-trimmed.log; rm -f $d/sb-serial.log; fi
+          rm -rf $d/work $d/sb-work
           for f in out/installer-x86_64/*.img; do [ -f "$f" ] && xz -T0 -3 "$f"; done
           cat out/installer-x86_64/SHA256SUMS || true
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2

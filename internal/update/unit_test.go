@@ -175,6 +175,32 @@ func TestSelectRules(t *testing.T) {
 	}
 }
 
+// Lane S (D-019): x86_64-efi has two boot routes, each with its own RAUC compatible
+// (os/boards/x86_64-efi/board.yaml compatible and efi_compatible). A box on one route is never
+// offered the other route's bundle, even when it is the same board and a newer version.
+func TestSelectNeverCrossesBootRoutes(t *testing.T) {
+	c := &Config{Channel: ChannelSecurity}
+	const grub, uki = "onemind-x86_64-efi", "onemind-x86_64-efi-uki"
+	tg := func(v, compat string) Target {
+		return Target{Path: "x86_64-efi/" + v + "/onemind-x86_64-efi-" + v + ".raucb",
+			Meta: TargetMeta{Board: "x86_64-efi", Version: v, Compatible: compat, Security: true}}
+	}
+	for _, tc := range []struct{ box, other string }{{grub, uki}, {uki, grub}} {
+		box := Box{Board: "x86_64-efi", Compatible: tc.box, Version: "0.1.0"}
+		idx := &Index{Targets: []Target{tg("0.3.0", tc.other), tg("0.2.0", tc.box)}}
+		got, skips := Select(c, idx, box, BadReleases{})
+		if got == nil || got.Meta.Version != "0.2.0" || got.Meta.Compatible != tc.box {
+			t.Fatalf("%s box: got %+v; skips %+v", tc.box, got, skips)
+		}
+		if len(skips) != 1 || !strings.Contains(skips[0].Why, "compatible") {
+			t.Errorf("%s box: the other route's bundle was not skipped for its compatible: %+v", tc.box, skips)
+		}
+		if only, _ := Select(c, &Index{Targets: []Target{tg("0.3.0", tc.other)}}, box, BadReleases{}); only != nil {
+			t.Errorf("%s box: offered the other route's bundle %+v", tc.box, only)
+		}
+	}
+}
+
 func TestDownloadURL(t *testing.T) {
 	tg := &Target{Path: "vm/0.1.1/onemind-vm-0.1.1.raucb", Hashes: map[string]string{"sha256": "ab"},
 		Meta: TargetMeta{Board: "vm", Version: "0.1.1"}}

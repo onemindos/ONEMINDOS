@@ -1,0 +1,217 @@
+#!/bin/bash
+# SPDX-License-Identifier: Apache-2.0
+# The rescue menu (os/recovery/rescue/README.md, test/qemu/CRITERIA-RESCUE.md). The rescue init starts one per console.
+# Lines that start with RESCUE- are for people and for the QEMU harness alike; keep their words stable.
+# Rules: status and the disk check only read. /data is opened only for a reinstall the owner picked here, with the
+# recovery key typed here, read-only until the owner types the confirmation. Bundles are verified by RAUC against the
+# image's own keyring (/etc/rauc/keyring.pem, the same CA normal updates use).
+export PATH=/usr/bin:/usr/sbin
+BY=${ONEMIND_RESCUE_BYPARTLABEL:-/dev/disk/by-partlabel}
+RUN=/run/onemind-rescue
+CONF=/etc/rauc/system.conf
+EFI_GLOBAL=8be4df61-93ca-11d2-aa0d-00e098032b8c
+DATA_MAP=onemind-data-rescue
+
+# Prompts go to stderr (the same console) so that $(ask ...) captures only the answer.
+ask() { local a; printf '%s ' "$1" >&2; IFS= read -r a || exit 0; printf '%s' "$a"; }
+efi() { efibootmgr 2>/dev/null | sed -n "s/^$1: //p"; }
+efinum() {
+  efibootmgr 2>/dev/null | awk -v l="$1" '/^Boot[0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f][* ] / {
+    r = substr($0, 11); sub(/\t.*$/, "", r); if (r == l) { print substr($0, 5, 4); exit } }'
+}
+fstype() { blkid -p -o value -s TYPE "$1" 2>/dev/null; }
+
+fw_line() {
+  local sb=0 f=/sys/firmware/efi/efivars/SecureBoot-$EFI_GLOBAL
+  [ -r "$f" ] && sb=$(od -An -tu1 "$f" | awk '{ print $NF }')
+  echo "RESCUE-FW secure_boot=$sb current=$(efi BootCurrent) next=$(efi BootNext) order=$(efi BootOrder)" \
+       "A=$(efinum A) B=$(efinum B) rescue=$(efinum Rescue)"
+}
+
+# Read-only look at one slot: its root's filesystem and ONEMIND_VERSION, and whether its UKI is on its boot partition.
+slot_line() {
+  local s=$1 l root boot m v uki=absent state
+  l=$(echo "$s" | tr AB ab); root=$BY/onemind-system-$l; boot=$BY/onemind-boot-$l; m=$RUN/look
+  mkdir -p "$m"
+  case $(fstype "$root") in
+    "") state=empty; v=- ;;
+    ext4)
+      if mount -o ro,noload -t ext4 "$root" "$m" 2>/dev/null; then
+        v=$(sed -n 's/^ONEMIND_VERSION="\{0,1\}\([^"]*\)"\{0,1\}$/\1/p' "$m/usr/lib/os-release" 2>/dev/null)
+        state=ok; [ -n "$v" ] || { state=bad; v=-; }
+        umount "$m"
+      else state=bad; v=-; fi ;;
+    *) state=bad; v=- ;;
+  esac
+  if [ "$(fstype "$boot")" = vfat ] && mount -o ro -t vfat "$boot" "$m" 2>/dev/null; then
+    [ -f "$m/EFI/Linux/onemind-$s.efi" ] && uki=present
+    umount "$m"
+  fi
+  echo "RESCUE-SLOT $s root=$state version=$v uki=$uki"
+}
+
+data_line() {
+  local d=$BY/onemind-data t state
+  t=$(fstype "$d"); t=${t:-none}
+  case $t in
+    crypto_LUKS) if [ -e "/dev/mapper/$DATA_MAP" ]; then state=unlocked; else state=locked; fi ;;
+    none) state=empty ;;
+    *) state=plain ;;
+  esac
+  echo "RESCUE-DATA type=$t state=$state"
+}
+
+status() {
+  echo "RESCUE-STATUS $(sed -n 's/^PRETTY_NAME=//p' /usr/lib/os-release | tr -d '"') kernel=$(uname -r)" \
+       "disk=$(cat $RUN/disk 2>/dev/null) tpm_sealed=$(cat $RUN/sealed 2>/dev/null)"
+  slot_line A; slot_line B; data_line; fw_line
+}
+
+# Read-only checks: -n everywhere, so nothing is repaired; repairs are the owner's call from the console.
+check() {
+  local p t r d
+  for p in onemind-esp onemind-boot-a onemind-boot-b onemind-system-a onemind-system-b onemind-data; do
+    [ -e "$BY/$p" ] || { echo "RESCUE-CHECK $p missing"; continue; }
+    t=$(fstype "$BY/$p")
+    case $t in
+      ext4) e2fsck -n -f "$BY/$p" >/dev/null 2>&1; r=$? ;;
+      vfat) fsck.fat -n "$BY/$p" >/dev/null 2>&1; r=$? ;;
+      btrfs) btrfs check --readonly "$BY/$p" >/dev/null 2>&1; r=$? ;;
+      crypto_LUKS) echo "RESCUE-CHECK $p locked (the filesystem inside needs the recovery key; not checked)"; continue ;;
+      "") echo "RESCUE-CHECK $p empty"; continue ;;
+      *) echo "RESCUE-CHECK $p unknown type=$t"; continue ;;
+    esac
+    if [ "$r" = 0 ]; then echo "RESCUE-CHECK $p ok"; else echo "RESCUE-CHECK $p errors rc=$r"; fi
+  done
+  for d in $(lsblk -dnro NAME,TYPE 2>/dev/null | awk '$2 == "disk" { print $1 }'); do
+    r=$(smartctl -H "/dev/$d" 2>/dev/null | sed -n 's/^SMART overall-health self-assessment test result: //p')
+    echo "RESCUE-SMART $d ${r:-n/a}"
+  done
+  echo "RESCUE-CHECK done"
+}
+
+# /data, read-only, for the bundle list. An encrypted /data needs the recovery key, typed here (never echoed).
+open_data() {
+  local d=$BY/onemind-data key t
+  mkdir -p /data
+  t=$(fstype "$d")
+  if [ "$t" = crypto_LUKS ]; then
+    if [ ! -e "/dev/mapper/$DATA_MAP" ]; then
+      stty -echo 2>/dev/null; printf 'RESCUE-KEY> '; IFS= read -r key; stty echo 2>/dev/null; echo
+      # The mapping itself writes nothing; the filesystem on it is mounted read-only until the owner confirms.
+      if ! printf '%s' "$key" | cryptsetup open --type luks2 --key-file - "$d" "$DATA_MAP" 2>/dev/null; then
+        key=""; echo "RESCUE-DATA key refused"; return 1
+      fi
+      key=""
+    fi
+    d=/dev/mapper/$DATA_MAP; t=$(fstype "$d")
+  fi
+  echo "$d $t" >"$RUN/data"
+  case $t in
+    btrfs) mount -t btrfs -o ro,nologreplay "$d" /data ;;   # @ is the default subvolume (data_encrypt.py)
+    ext4) mount -t ext4 -o ro,noload "$d" /data ;;          # noload: not even the journal is replayed
+    *) echo "RESCUE-DATA cannot open type=${t:-none}"; return 1 ;;
+  esac
+}
+
+# After the owner's confirmation only: /data again, writable (the same options the box's fstab uses).
+data_rw() {
+  local d t
+  read -r d t <"$RUN/data" || return 1
+  umount /data && mount -t "$t" -o noatime "$d" /data
+}
+
+close_data() {
+  mountpoint -q /boot/efi && umount /boot/efi
+  mountpoint -q /data && { sync; umount /data; }
+  [ -e "/dev/mapper/$DATA_MAP" ] && cryptsetup close "$DATA_MAP"
+  rm -f "$RUN/data"; rmdir "$RUN/busy" 2>/dev/null
+  return 0
+}
+
+# RAUC needs D-Bus (its client talks to `rauc service`). It is started once, with RAUC's booted slot set to the slot
+# that is NOT the target: RAUC then writes the target, gives it BootNext (one trial boot) and the pending marker.
+start_rauc() {
+  local target=$1 other
+  other=$(echo "$target" | tr AB BA)
+  echo "$(cat /proc/cmdline) rauc.slot=$other" >"$RUN/cmdline"
+  grep -q ' /proc/cmdline ' /proc/self/mountinfo && umount /proc/cmdline
+  mount --bind "$RUN/cmdline" /proc/cmdline
+  [ -S /run/dbus/system_bus_socket ] || dbus-daemon --config-file=/etc/onemind-rescue/dbus.conf --fork
+  [ -s "$RUN/rauc.pid" ] && kill "$(cat "$RUN/rauc.pid")" 2>/dev/null && sleep 1   # it read the old booted slot
+  rauc service --conf="$CONF" >"$RUN/rauc-service.log" 2>&1 &
+  echo $! >"$RUN/rauc.pid"
+  sleep 3
+}
+
+reinstall() {
+  local src n pick slot conf f v sig files=() vers=()
+  mkdir "$RUN/busy" 2>/dev/null || { echo "RESCUE: another screen is working on this box; try again when it is done"; return; }
+  echo "Sources: [d] a bundle on /data (/data/onemind/rescue/*.raucb). USB stick and network: not built yet."
+  src=$(ask "RESCUE-SOURCE>")
+  [ "$src" = d ] || { echo "RESCUE-REINSTALL cancelled (source)"; close_data; return; }
+  open_data || { close_data; return; }
+  n=0
+  for f in /data/onemind/rescue/*.raucb; do
+    [ -f "$f" ] || continue
+    if v=$(rauc info --conf="$CONF" --keyring=/etc/rauc/keyring.pem --output-format=shell "$f" 2>/dev/null \
+           | sed -n "s/^RAUC_MF_VERSION='\{0,1\}\([^']*\)'\{0,1\}$/\1/p") && [ -n "$v" ]; then sig=ok; else sig=bad; v=-; fi
+    n=$((n + 1)); files[n]=$f; vers[n]=$v
+    echo "RESCUE-BUNDLE $n $(basename "$f") version=$v signature=$sig"
+    [ "$sig" = ok ] || files[n]=""
+  done
+  [ "$n" -gt 0 ] || { echo "RESCUE-REINSTALL no bundles in /data/onemind/rescue"; close_data; return; }
+  pick=$(ask "RESCUE-PICK>")
+  case $pick in ''|*[!0-9]*) pick=0 ;; esac
+  [ -n "${files[pick]:-}" ] || { echo "RESCUE-REINSTALL cancelled (no verified bundle $pick)"; close_data; return; }
+  slot=$(ask "RESCUE-SLOT> (A or B)")
+  case $slot in A|B) ;; *) echo "RESCUE-REINSTALL cancelled (slot)"; close_data; return ;; esac
+  echo "This writes slot $slot (its root and its boot partition) and a trial marker on /data. Your files stay."
+  conf=$(ask "RESCUE-CONFIRM> type: reinstall $slot")
+  [ "$conf" = "reinstall $slot" ] || { echo "RESCUE-REINSTALL cancelled (not confirmed)"; close_data; return; }
+  # Confirmed by the owner at the machine: now /data may change (the trial marker the health gate reads).
+  data_rw || { echo "RESCUE-REINSTALL FAILED /data would not open for writing"; close_data; return; }
+  mkdir -p /boot/efi
+  mount -t vfat -o umask=0077 "$BY/onemind-esp" /boot/efi 2>/dev/null || true
+  start_rauc "$slot"
+  if rauc install "${files[pick]}" >"$RUN/install.log" 2>&1; then
+    echo "RESCUE-REINSTALL ok slot=$slot version=${vers[pick]}"
+  else
+    echo "RESCUE-REINSTALL FAILED slot=$slot: $(tail -n 3 "$RUN/install.log" | tr '\n' ' ')"
+  fi
+  fw_line
+  close_data
+}
+
+console() {
+  if [ "$(cat $RUN/sealed 2>/dev/null)" != 1 ]; then
+    echo "RESCUE: the TPM could not be locked this boot, so the console stays closed (os/recovery/rescue/README.md)"
+    return
+  fi
+  echo "RESCUE: console. Type exit to come back to the menu."
+  bash -i
+}
+
+power() {
+  close_data; sync
+  for m in $(awk '$2 ~ "^/(data|boot/efi|run/onemind-rescue/look)$" { print $2 }' /proc/mounts); do umount "$m"; done
+  echo "RESCUE-$1"
+  sleep 1
+  case $1 in RESTART) echo b >/proc/sysrq-trigger ;; *) echo o >/proc/sysrq-trigger ;; esac
+}
+
+stty sane 2>/dev/null
+echo
+echo "OneMind rescue. Your files on /data are never changed unless you choose a reinstall and confirm it."
+while :; do
+  echo "[s] status  [c] check the disks  [r] reinstall a slot  [x] rescue console  [b] restart  [p] power off"
+  case $(ask "RESCUE-MENU>") in
+    s) status ;;
+    c) check ;;
+    r) reinstall ;;
+    x) console ;;
+    b) power RESTART ;;
+    p) power POWEROFF ;;
+    *) ;;
+  esac
+done

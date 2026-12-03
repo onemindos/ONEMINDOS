@@ -188,14 +188,34 @@ class ReleaseCheck(unittest.TestCase):
             shutil.copy(os.path.join(self.d, keyring), os.path.join(k, "keyring.pem"))
         return k
 
+    def build_release(self, **env):
+        base = dict(os.environ, ROOTFS="/nonexistent.tar", VERSION="0.1.0", SNAPSHOT="20261201T000000Z")
+        return subprocess.run(["sh", os.path.join(REPO, "os", "update", "build-release.sh"), os.path.join(self.d, "out")],
+                              env=dict(base, **env), capture_output=True, text=True)
+
     def test_build_release_refuses_release_keys_without_the_ca(self):
-        env = dict(os.environ, BOARD="x86_64-efi", ROOTFS="/nonexistent.tar", VERSION="0.1.0", SNAPSHOT="20261201T000000Z")
-        for keyring, why in ((None, "without keyring.pem"), ("signer.pem", "IS the signer"), ("other.pem", "does not verify")):
-            r = subprocess.run(["sh", os.path.join(REPO, "os", "update", "build-release.sh"), os.path.join(self.d, "out")],
-                               env=dict(env, KEYDIR=self.keydir(keyring)), capture_output=True, text=True)
-            self.assertEqual(r.returncode, 1, r.stderr)
-            self.assertIn(why, r.stderr)
-            self.assertFalse(os.path.exists(os.path.join(self.d, "out")))           # refused before anything is built
+        # On every route that reaches the RAUC key check: a GRUB board (vm), x86_64-efi on the GRUB route (SECUREBOOT=0),
+        # and the security nightly's split x86_64-efi stage (STAGE=prepare: no db key there, see security-nightly.yml).
+        # The default x86_64-efi release also needs the db key; that refusal is checked separately below.
+        routes = (dict(BOARD="vm"), dict(BOARD="x86_64-efi", SECUREBOOT="0"),
+                  dict(BOARD="x86_64-efi", STAGE="prepare", UKIOUT=os.path.join(self.d, "uki")))
+        for route in routes:
+            for keyring, why in ((None, "without keyring.pem"), ("signer.pem", "IS the signer"), ("other.pem", "does not verify")):
+                with self.subTest(route=route, keyring=keyring):
+                    r = self.build_release(KEYDIR=self.keydir(keyring), **route)
+                    self.assertEqual(r.returncode, 1, r.stderr)
+                    self.assertIn(why, r.stderr)
+                    self.assertFalse(os.path.exists(os.path.join(self.d, "out")))   # refused before anything is built
+                    self.assertFalse(os.path.exists(os.path.join(self.d, "uki")))
+
+    def test_build_release_of_the_uki_route_still_needs_the_db_key(self):
+        # Lane S (D-019): an x86_64-efi release in one go without SBDIR is refused, whatever the RAUC keys are.
+        for keyring in (None, "ca.pem"):
+            with self.subTest(keyring=keyring):
+                r = self.build_release(BOARD="x86_64-efi", KEYDIR=self.keydir(keyring))
+                self.assertEqual(r.returncode, 2, r.stderr)
+                self.assertIn("needs the db key (SBDIR)", r.stderr)
+                self.assertFalse(os.path.exists(os.path.join(self.d, "out")))
 
     def rauc_keys_step(self, **secrets):
         with open(os.path.join(REPO, ".github", "workflows", "security-nightly.yml")) as f:

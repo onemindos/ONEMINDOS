@@ -37,8 +37,12 @@ sed 's#^data-directory=.*#data-directory=/run/onemind-recovery/rauc#' /etc/rauc/
 printf '[Service]\nExecStart=\nExecStart=/usr/bin/rauc --conf=%s --mount=/run/rauc/mnt service\n' "$RUN/rauc/system.conf" \
   > /run/systemd/system/rauc.service.d/50-onemind-recovery.conf
 systemctl daemon-reload
-case $DECISION in
-  committed|fell-back)
+case $REASON:$DECISION in
+  data-too-new:*)
+    # #1117: this version cannot read the disk a newer one made. Never reset the try counter: after 3 restarts GRUB
+    # goes back to the other slot by itself (the newer version, when it is still installed). Nothing else is touched.
+    SLOTMSG="slot $SLOT (version $VER) is older than the data disk: try counter NOT reset, so the box returns to the other slot after 3 restarts if that slot still works" ;;
+  *:committed|*:fell-back)
     # Same as the gate's committed mode: reset this (already committed) slot's try counter, so restarts
     # with a dead disk never walk the box back to the other, older slot. The other slot is not touched.
     if e=$(rauc status mark-good booted 2>&1); then
@@ -47,7 +51,7 @@ case $DECISION in
       SLOTMSG="slot $SLOT: could not reset the try counter: $(echo "$e" | tail -n1)"
     fi
     [ "$DECISION" = fell-back ] && SLOTMSG="$SLOTMSG; the update to slot $P (v$PV) is left undecided until /data works" ;;
-  trial)
+  *:trial)
     SLOTMSG="trial of version $VER on slot $SLOT left undecided: the health gate decides when /data works again" ;;
 esac
 log "slots: $SLOTMSG"
@@ -74,8 +78,11 @@ case $REASON in
   read-only)   WHAT="The data disk opened read-only, which usually means the system found errors on it." ;;
   unwritable)  WHAT="The data disk opened, but a test write to it failed." ;;
   layout)      WHAT="The data disk opened, but the folders OneMind keeps on it could not be connected." ;;
+  data-too-new) WHAT="This data disk was made by a newer OneMind version than the one running now (version $VER). This version cannot read it safely, so it does not touch it." ;;
   *)           WHAT="The data disk could not be used." ;;
 esac
+TODO="check that the disk is connected and powered, then restart the box. If it comes back here, the disk may be damaged: do not format it. Restore from your backup onto a new disk, or ask for help."
+[ "$REASON" = data-too-new ] && TODO="go back to the newer OneMind version: restart the box up to three times and it returns to the other system slot by itself if the newer version is still there. Otherwise install the current OneMind update. Do not format the disk: your data is intact."
 cat > "$RUN/index.html.new" <<H
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
@@ -92,7 +99,7 @@ small{color:var(--muted)}
 <h1>OneMind is in recovery mode: data disk problem</h1>
 <p>$WHAT</p>
 <p>Your apps and files are offline while the data disk cannot be used. <strong>Nothing has been erased.</strong> OneMind never formats or repairs the data disk by itself.</p>
-<p><strong>What to do:</strong> check that the disk is connected and powered, then restart the box. If it comes back here, the disk may be damaged: do not format it. Restore from your backup onto a new disk, or ask for help.</p>
+<p><strong>What to do:</strong> $TODO</p>
 <dl><dt>Reason</dt><dd>$REASON</dd><dt>Since</dt><dd>$SINCE</dd><dt>OneMind OS</dt><dd>version $VER, slot ${SLOT:-?}</dd></dl>
 <small>The box keeps its network, so you can reach this page at onemind.local:8080.</small>
 </div></main></body></html>

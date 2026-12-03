@@ -7,7 +7,8 @@
 # as parallel legs instead of one long serial job, with the same steps and the same pass/fail rules:
 #   all        (default) every step below, in order, exactly as before: nightly, security-nightly, dispatch
 #   boot       fixtures, first boot (F0-F4, if `firstboot`) and the firewall scan (FW1-FW4, if `firewall`)
-#   secureboot Secure Boot and signed UKI (SB1-SB7, if `secureboot`); it builds from the rootfs tar, no fixtures
+#   secureboot the Secure Boot test image's steps, if `secureboot`: SB1-SB9, the UKI-route flows (U1-U5) and the
+#              rescue system (RS1-RS5); they build from the rootfs tar, no fixtures
 #   tests      fixtures and `make battery` up to `upto` (the T tests)
 # Every leg builds its own rootfs and tools image, so no leg waits for another or shares a disk with it. The
 # fixture build (with its T0 build checks) runs in each leg that boots the fixture disk: boot and tests.
@@ -23,6 +24,9 @@ on:
       firstboot: {type: boolean, default: false}
       secureboot: {type: boolean, default: false}
       firewall: {type: boolean, default: false}
+      # Boot route of the fixtures (Lane S part S-K, CRITERIA.md section 5): '' = the board's default (the signed-UKI
+      # route on x86_64-efi, GRUB on vm-do), 'grub' = GRUB-route fixtures (SECUREBOOT=0) on x86_64-efi too.
+      route: {type: string, default: ''}
       part: {type: string, default: all}
   workflow_dispatch:
     inputs:
@@ -30,6 +34,7 @@ on:
       upto: {type: string, default: T5}
       leg: {type: string, default: debian}
       runner: {type: string, default: ubuntu-24.04}
+      route: {type: string, default: ''}
       part: {type: string, default: all}
 permissions:
   contents: read
@@ -37,7 +42,7 @@ permissions:
 # (image-<ref>), otherwise a called workflow would cancel its own caller. Main, nightly and tags never cancel.
 # The part is in the group too: the legs of one board run side by side and must never cancel each other.
 concurrency:
-  group: battery-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}-${{ inputs.board }}-${{ inputs.leg }}-${{ inputs.upto }}-${{ inputs.snapshot != '' }}-${{ inputs.part }}
+  group: battery-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}-${{ inputs.board }}-${{ inputs.leg }}-${{ inputs.upto }}-${{ inputs.snapshot != '' }}-${{ inputs.route }}-${{ inputs.part }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 # Build cache (os/rootfs/buildx-cache.sh): every image build reads the GitHub Actions cache; pushes, the nightly and
 # manual runs also write it. Pull requests write none, so they cannot push the base branch's layers out of the 10 GB.
@@ -96,7 +101,7 @@ jobs:
             --load -t onemind-tools:ci .
       - name: Fixtures (T0 build checks)
         if: inputs.part != 'secureboot'
-        run: make fixtures BOARD=${{ inputs.board }} LEG=${{ inputs.leg }} UPTO=${{ inputs.upto }} TOOLS=onemind-tools:ci
+        run: make fixtures BOARD=${{ inputs.board }} LEG=${{ inputs.leg }} UPTO=${{ inputs.upto }} ${{ inputs.route == 'grub' && 'SECUREBOOT=0' || '' }} TOOLS=onemind-tools:ci
       - name: First boot into OneMind (F0-F4, test/qemu/CRITERIA-FIRSTBOOT.md)
         if: inputs.firstboot && (inputs.part == 'all' || inputs.part == 'boot')
         run: make firstboot BOARD=${{ inputs.board }} TOOLS=onemind-tools:ci
@@ -120,9 +125,13 @@ jobs:
       # The limit is 90 minutes (SIGINT at 85): the real leg took 56 minutes on train/lanes-all and 41 on main's
       # nightly, so the first limit of 20 minutes (set while the step could not fail the job) would have killed
       # every blocking run. If the kept tar is missing, `make secureboot-image` rebuilds the rootfs.
+      # Since Lane S the signed-UKI route is x86_64-efi's default (D-019): SB8 and SB9 boot the same image with
+      # Secure Boot off and in setup mode.
       # In the `secureboot` leg (image.yml battery-secureboot) the steps above it are skipped, so the rootfs tar is
-      # still in out/ and this step is the leg's only test; it blocks there exactly as it does in part `all`.
-      - name: Secure Boot and signed UKI (SB1-SB7)
+      # still in out/. This step and the two after it (SB1-SB9, U1-U5, RS1-RS5) use only the Secure Boot test image
+      # built from the rootfs tar, never the fixtures, so they are that leg's tests and block there exactly as in `all`.
+      - name: Secure Boot and signed UKI (SB1-SB9)
+        id: sbtest
         if: inputs.secureboot && (inputs.part == 'all' || inputs.part == 'secureboot')
         timeout-minutes: 90
         run: |
@@ -130,6 +139,18 @@ jobs:
           # SIGINT at 85 minutes, 5 before the step limit: docker forwards it, secureboot.py writes the verdicts it
           # has so far (its finally block) and stops QEMU, so no VM is left running on a self-hosted runner.
           timeout --signal=INT --kill-after=90s 85m make secureboot-test TOOLS=onemind-tools:ci
+      # Lane S part S-IJ (test/qemu/CRITERIA-UKIFLOWS.md): boot lock, owner rollback, recovery mode and factory reset
+      # on the signed-UKI route, on the image the step above built. Blocking, like the step above. It and the rescue step
+      # run whenever the Secure Boot step ran, also after it failed, so one run reports every failure of the leg.
+      - name: Boot lock, rollback, recovery and reset on the UKI route (U1-U5)
+        if: ${{ !cancelled() && (steps.sbtest.outcome == 'success' || steps.sbtest.outcome == 'failure') }}
+        run: make ukiflows-test TOOLS=onemind-tools:ci
+      # Lane S part S-R (test/qemu/CRITERIA-RESCUE.md RS1-RS5): the rescue system on the same Secure Boot image. Not
+      # blocking until its first green run (new harness, never booted yet); then continue-on-error goes, as for SB.
+      - name: Rescue system in the recovery partition (RS1-RS5)
+        if: ${{ !cancelled() && (steps.sbtest.outcome == 'success' || steps.sbtest.outcome == 'failure') }}
+        continue-on-error: true
+        run: make rescue-test TOOLS=onemind-tools:ci
       - name: Trim and mask the serial log
         if: always()
         run: |
@@ -142,6 +163,12 @@ jobs:
           sb=out/secureboot-${{ inputs.board }}
           if [ -f $sb/results.json ]; then python3 -I test/qemu/summary.py $sb/results.json >> "$GITHUB_STEP_SUMMARY"; fi
           if [ -f $sb/serial.log ]; then test/qemu/trim-log.sh $sb/serial.log > $sb/serial-trimmed.log; rm -f $sb/serial.log; fi
+          u=out/ukiflows-${{ inputs.board }}
+          if [ -f $u/results.json ]; then python3 -I test/qemu/summary.py $u/results.json >> "$GITHUB_STEP_SUMMARY"; fi
+          if [ -f $u/serial.log ]; then test/qemu/trim-log.sh $u/serial.log > $u/serial-trimmed.log; rm -f $u/serial.log; fi
+          r=out/rescue-${{ inputs.board }}
+          if [ -f $r/results.json ]; then python3 -I test/qemu/summary.py $r/results.json >> "$GITHUB_STEP_SUMMARY"; fi
+          if [ -f $r/serial.log ]; then test/qemu/trim-log.sh $r/serial.log > $r/serial-trimmed.log; rm -f $r/serial.log; fi
           w=out/firewall-${{ inputs.board }}
           if [ -f $w/results.json ]; then python3 -I test/qemu/summary.py $w/results.json >> "$GITHUB_STEP_SUMMARY"; fi
           if [ -f $w/serial.log ]; then test/qemu/trim-log.sh $w/serial.log > $w/serial-trimmed.log; rm -f $w/serial.log; fi
@@ -159,6 +186,10 @@ jobs:
             out/firstboot-${{ inputs.board }}/serial-trimmed.log
             out/secureboot-${{ inputs.board }}/results.json
             out/secureboot-${{ inputs.board }}/serial-trimmed.log
+            out/ukiflows-${{ inputs.board }}/results.json
+            out/ukiflows-${{ inputs.board }}/serial-trimmed.log
+            out/rescue-${{ inputs.board }}/results.json
+            out/rescue-${{ inputs.board }}/serial-trimmed.log
             out/firewall-${{ inputs.board }}/results.json
             out/firewall-${{ inputs.board }}/serial-trimmed.log
             out/fx-${{ inputs.board }}/t0.json

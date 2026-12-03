@@ -56,7 +56,7 @@ class Turn(JsonBody):
 
     prompt: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=3000)]
     conversation_id: UUID | None = None
-    intent: Literal["chat", "attention", "overnight", "place"] = "chat"
+    intent: Literal["chat", "attention", "overnight", "devices", "place"] = "chat"
     place_id: Annotated[str, Field(min_length=1, max_length=128)] | None = None
     timezone: Annotated[str, Field(min_length=1, max_length=64)] = "UTC"
     allow_action_request: bool = False
@@ -299,6 +299,8 @@ def register(app: FastAPI, gw: Gateway) -> None:
                 intent = "attention"
             elif wording in {"what happened overnight", "what happened last night"}:
                 intent = "overnight"
+            elif wording in {"what devices are out", "where are my devices", "where are my robots", "where are my drones"}:
+                intent = "devices"
         input_ = body.model_dump(mode="json", exclude={"conversation_id"})
         replay = next((item for item in turns if item["key"] == key), None)
         if replay and replay["input"] != input_:
@@ -328,6 +330,8 @@ def register(app: FastAPI, gw: Gateway) -> None:
                     data = await context.attention()
                 elif intent == "overnight":
                     data = await context.overnight(zone)
+                elif intent == "devices":
+                    data = await context.devices()
                 elif body.place_id:
                     data = await context.place(body.place_id)
                     if data is None:

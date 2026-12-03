@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: Apache-2.0
+# The newest data disk format this OneMind version can read (#1117). Sourced by onemind-data-check;
+# os/assemble/assemble.py copies it into every update bundle ([meta.onemind] data-format=), and
+# rauc-pre-install refuses a bundle whose number is lower than the box's data disk.
+#   1  ext4 on the onemind-data partition (every box installed before #975)
+#   2  btrfs with the @ and @storage subvolumes, plain or inside LUKS2 (#975, #152)
+# Raise it only when an older version could no longer open, or could damage, the disk a newer one makes;
+# then teach onemind-data-check and rauc-pre-install the new format in the same change.
+ONEMIND_DATA_FORMAT=2

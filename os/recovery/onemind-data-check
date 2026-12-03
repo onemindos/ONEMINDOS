@@ -3,12 +3,23 @@
 # OneMind: is the data partition usable on this boot? (os/recovery/README.md §2 steps 2-3)
 # Exit 0: yes, the normal boot goes on. Exit 1: no; the reason is in /run/onemind-recovery/status,
 # writable paths get temporary tmpfs state, and the unit's OnFailure= isolates onemind-recovery.target.
-# Never formats, repairs or writes anything on the data disk except the boot probe below.
+# Never formats, repairs or writes anything on the data disk except the boot probe and the format marker below.
+# A data disk made by a newer OneMind version (#1117) is never written to: recovery mode says so instead.
 set -u
-RUN=/run/onemind-recovery
+RUN=${ONEMIND_RECOVERY_RUN:-/run/onemind-recovery}
 DATA=${ONEMIND_DATA:-/data}
-reason=""; detail=""
+FSTAB=${ONEMIND_FSTAB:-/etc/fstab}
+# The newest data disk format this version reads (/usr/lib/onemind/data-format lists them).
+ONEMIND_DATA_FORMAT=1
+# shellcheck disable=SC1090
+. "${ONEMIND_DATA_FORMAT_FILE:-/usr/lib/onemind/data-format}" 2>/dev/null
+reason=""; detail=""; frozen=""
 bad() { reason=$1; detail=$2; }
+# The format a filesystem signature means (0: not one OneMind makes). Keep in step with data-format.
+format_of() { case $1 in ext4) echo 1 ;; btrfs|crypto_LUKS) echo 2 ;; *) echo 0 ;; esac; }
+too_new() { bad data-too-new "this data disk was made by a newer OneMind version (data format $1; this version reads up to $ONEMIND_DATA_FORMAT)"; }
+MARK=$DATA/onemind/data-format
+marked=$(sed -n 's/^format=//p' "$MARK" 2>/dev/null | head -n1); case $marked in ''|*[!0-9]*) marked=0 ;; esac
 
 src=$(findmnt --fstab -n -o SOURCE "$DATA" 2>/dev/null)
 ESP=${ONEMIND_ESP:-/boot/efi}
@@ -21,7 +32,12 @@ elif ! mountpoint -q "$DATA"; then
     bad missing "no partition matches $src"
   else
     bad unmountable "the data partition is there, but its filesystem could not be checked or mounted"
+    f=$(format_of "$(blkid -o value -s TYPE "$(findfs "$src" 2>/dev/null)" 2>/dev/null)")
+    [ "$f" -gt "$ONEMIND_DATA_FORMAT" ] && too_new "$f"
   fi
+elif [ "$marked" -gt "$ONEMIND_DATA_FORMAT" ]; then
+  # Mounted, but its marker names a format this version does not know: no write at all, not even the probe.
+  too_new "$marked"; frozen=1
 elif ! findmnt -n -o OPTIONS "$DATA" | grep -qE '(^|,)rw(,|$)'; then
   bad read-only "the data partition is mounted read-only (the kernel may have found filesystem errors)"
 else
@@ -34,18 +50,32 @@ else
       case $what in "$DATA"/*) ;; *) continue ;; esac
       case ,$opts, in *,bind,*) ;; *) continue ;; esac
       mountpoint -q "$where" || { bad layout "$where is not bound to the data partition"; break; }
-    done < <(grep -v '^[[:space:]]*#' /etc/fstab)
+    done < <(grep -v '^[[:space:]]*#' "$FSTAB")
   fi
 fi
 
-if [ -z "$reason" ]; then echo "data partition ok"; exit 0; fi
+if [ -z "$reason" ]; then
+  # The format marker (#1117): what this disk is, for older versions and for rauc-pre-install. Raised, never lowered.
+  f=$(format_of "$(findmnt -n -o FSTYPE "$DATA" 2>/dev/null)")
+  case $(findmnt -n -o SOURCE "$DATA" 2>/dev/null) in /dev/mapper/*) [ "$f" -ge 2 ] || f=2 ;; esac
+  if [ "$f" -gt "$marked" ]; then
+    # shellcheck disable=SC1091
+    { printf 'format=%s\nwritten_by=%s\n' "$f" "$(. /usr/lib/os-release 2>/dev/null; echo "${ONEMIND_VERSION:-unknown}")" > "$MARK.new" &&
+      sync "$MARK.new" && mv "$MARK.new" "$MARK"; } 2>/dev/null || echo "could not write the data format marker (not fatal)"
+  fi
+  echo "data partition ok"; exit 0
+fi
 
 mkdir -p "$RUN"; chmod 0755 "$RUN"
 { printf 'REASON=%s\n' "$reason"; printf 'DETAIL=%q\n' "$detail"; printf 'SOURCE=%q\n' "${src:-unknown}"
   printf 'SINCE=%s\n' "$(date -u +%FT%TZ)"; } > "$RUN/status.new" && mv "$RUN/status.new" "$RUN/status"
+# A newer version's disk that did mount: make it read-only (every bind shares that filesystem), so nothing in
+# recovery mode can write to it, and lay the RAM state over the binds below.
+[ -n "$frozen" ] && { mount -o remount,ro "$DATA" || echo "could not remount $DATA read-only"; }
 # Temporary state in RAM for the paths ordinary services write to; /data itself stays unmounted.
 for t in /var/tmp /var/lib/systemd /var/log /home /root; do
-  [ -d "$t" ] && ! mountpoint -q "$t" && mount -t tmpfs -o "mode=$(stat -c %a "$t"),nosuid,nodev,size=64m" onemind-recovery "$t"
+  [ -d "$t" ] && { [ -n "$frozen" ] || ! mountpoint -q "$t"; } &&
+    mount -t tmpfs -o "mode=$(stat -c %a "$t"),nosuid,nodev,size=64m" onemind-recovery "$t"
 done
 echo "ONEMIND-DATA: data partition unusable, reason=$reason ($detail): starting recovery mode" | tee /dev/console
 exit 1
