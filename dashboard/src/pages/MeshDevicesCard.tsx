@@ -64,8 +64,7 @@ function AddForm({ client, done }: { client: OneMind; done: (text: string, tone:
         e.preventDefault();
         if (!ok || busy) return;
         setBusy(true);
-        client.mesh
-          .addDevice(method === 'register' ? { label, method, auth_id: authId } : { label, method })
+        client.mesh.addDevice(method === 'register' ? { label, method, auth_id: authId } : { label, method })
           .then(
             () => done(method === 'register'
               ? `Request filed. Once an owner approves it on the Approvals screen, ${label} joins the mesh.`

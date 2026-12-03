@@ -25,12 +25,12 @@ export function MapData({ sdk, packs }: { sdk: OneMind; packs: Polled<Packs | un
     try { await job(); setProblem(undefined); } catch (e) { setProblem(`${title}: ${e instanceof Error ? e.message : 'try again'}`); }
   };
   const regions = usePoll(async () => {
-    const r = await viaSdk(sdk.maps.regions);
+    const r = await viaSdk(() => sdk.maps.regions());
     if (!r || !Array.isArray(r.regions)) throw new Error('The hub returned an invalid region list.');
     return r;
   }, 120_000);
   const imports = usePoll(async () => {
-    const r = await viaSdk(sdk.maps.imports);
+    const r = await viaSdk(() => sdk.maps.imports());
     if (!r || !Array.isArray(r.files)) throw new Error('The hub returned an invalid import list.');
     return r;
   }, 120_000);
