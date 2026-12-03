@@ -249,6 +249,21 @@ def test_ack_by_adult_and_audience_filter(nclient):
     assert nclient.post(f"/v1/alerts/{alert['id']}/resolve", headers=OWNER).status_code == 409  # auto-resolving
 
 
+def test_app_needs_attention_reaches_owners_and_adults_for_both_causes(nclient):
+    """Founder 2026-12-03: the shared app.needs_attention keeps owners AND adults for drift and re-check."""
+    from onemind_core.notify import catalogue
+
+    spec = catalogue.CATALOGUE["app.needs_attention"]
+    for cause in ("drift", "attention"):
+        data = {"app_id": "whoami", "reason": f"{cause} found.", "cause": cause}
+        assert svc(nclient)._audience(spec, data) == {"roles": ["owner", "adult"], "persons": []}
+        publish(nclient, "app", "needs_attention", data, "warning")
+    for who in (OWNER, ADULT):
+        mine = [a for a in open_alerts(nclient, who) if a["type"] == "app.needs_attention"]
+        assert sorted(a["dedupe_key"].rsplit(":", 1)[1] for a in mine) == ["attention", "drift"], who
+    assert [a for a in open_alerts(nclient, GUEST) if a["type"] == "app.needs_attention"] == []
+
+
 def test_fix_files_a_normal_request(nclient, clock):
     nclient.post("/v1/actions", headers=OWNER, json=action_body(clock))
     a = nclient.get("/v1/actions", headers=OWNER).json()[0]

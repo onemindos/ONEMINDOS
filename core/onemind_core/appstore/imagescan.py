@@ -97,6 +97,7 @@ NOT_REACHABLE = tuple(f"{a}.{b}.0.0/{n}" for a, b, n in ((10, 0, 8), (172, 16, 1
                                                         (100, 64, 10)))
 ANY_V4 = "0.0.0.0/0"
 
+UID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")  # a Kubernetes object uid
 IMAGE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/-]{0,200}@sha256:[0-9a-f]{64}$")
 MAX_LOG_BYTES = 32 * 1024 * 1024
 MAX_CVES = 5000  # CVE ids kept per image entry
@@ -274,6 +275,18 @@ def vex_map_doc(docs: dict[str, str]) -> dict:
     """The ConfigMap holding the mirrored VEX documents (empty when the release has none)."""
     return {"apiVersion": "v1", "kind": "ConfigMap",
             "metadata": {"name": VEX_MAP, "namespace": NAMESPACE, "labels": _labels("vex")}, "data": dict(docs)}
+
+
+def sbom_map_doc(job_name: str, job_uid: str, sbom_json: str) -> dict:
+    """The rematch SBOM as a ConfigMap owned by its Job (same name), so it is removed with the Job.
+    blockOwnerDeletion is false: true would need update on jobs/finalizers under
+    OwnerReferencesPermissionEnforcement, and nothing has to wait for this ConfigMap."""
+    return {"apiVersion": "v1", "kind": "ConfigMap",
+            "metadata": {"name": job_name, "namespace": NAMESPACE, "labels": _labels("rematch"),
+                         "ownerReferences": [{"apiVersion": "batch/v1", "kind": "Job", "name": job_name,
+                                              "uid": job_uid, "controller": False,
+                                              "blockOwnerDeletion": False}]},
+            "data": {"sbom.json": sbom_json}}
 
 
 def offline_scan_doc(name: str, ref: str, deadline_s: int, vex: tuple[str, ...] | list[str] = ()) -> dict:
@@ -473,14 +486,22 @@ class KubeJobImageScanner:
             self._apply(namespace_docs() + [offline_policy_doc()])
             self._ready = True
 
-    def _run_job(self, doc: dict, wait_s: int, containers: tuple[str, ...] = ()) -> tuple[bool, Any]:
+    def _run_job(self, doc: dict, wait_s: int, containers: tuple[str, ...] = (),
+                 on_created: Callable[[str], None] | None = None) -> tuple[bool, Any]:
         """Create the Job, wait, return (succeeded, stdout of its pod), or with `containers` a dict of
-        each named container's stdout. Always deletes the Job."""
+        each named container's stdout. Always deletes the Job. `on_created` gets the new Job's uid
+        before the wait (rematch_sbom hangs its ConfigMap on it)."""
         name = doc["metadata"]["name"]
         try:
-            cp = self._kc("create", "-f", "-", stdin=yaml.safe_dump(doc))
+            extra = ("-o", "jsonpath={.metadata.uid}") if on_created else ()
+            cp = self._kc("create", "-f", "-", *extra, stdin=yaml.safe_dump(doc))
             if cp.returncode != 0:
                 raise ScanError(f"could not start the scan job: {_last(cp.stderr)}")
+            if on_created:
+                uid = (cp.stdout or "").strip()
+                if not UID_RE.match(uid):
+                    raise ScanError("the scan job came back without a usable uid")
+                on_created(uid)
             ok, why = self._await_job(name, wait_s)
             if containers:
                 return ok, {c: (self._kc("logs", "-n", NAMESPACE, f"job/{name}", "-c", c, timeout=120).stdout
@@ -657,21 +678,24 @@ class KubeJobImageScanner:
         tmpl["metadata"]["labels"][OFFLINE] = "true"
         tmpl["spec"]["volumes"].append({"name": "sbom", "configMap": {"name": name}})
         tmpl["spec"]["containers"][0]["volumeMounts"].append({"name": "sbom", "mountPath": "/sbom", "readOnly": True})
-        cm = {"apiVersion": "v1", "kind": "ConfigMap",
-              "metadata": {"name": name, "namespace": NAMESPACE, "labels": _labels("rematch")},
-              "data": {"sbom.json": sbom.decode("utf-8", "replace")}}
+        text = sbom.decode("utf-8", "replace")
+
+        def hand_over(job_uid: str) -> None:
+            # The Job exists first, then its ConfigMap is created already owned by it: Kubernetes
+            # garbage-collects the ConfigMap when the Job goes (the delete in _run_job, or the Job's
+            # TTL). Only `create` on configmaps is used; the gateway has no delete there (on purpose)
+            # and patching an owner in later would be a change OwnerReferencesPermissionEnforcement
+            # checks. The pod waits in ContainerCreating until the ConfigMap appears.
+            cp = self._kc("create", "-f", "-", stdin=yaml.safe_dump(sbom_map_doc(name, job_uid, text)))
+            if cp.returncode != 0:
+                raise ScanError(f"could not hand the SBOM to the scanner: {_last(cp.stderr)}")
+
         with self._lock:
             self.ensure_namespace()
             if self._synced_at is None or self._clock() - self._synced_at > CLAM_SYNC_EVERY_S:
                 self._sync_locked()
                 self._synced, self._synced_at = True, self._clock()
-            try:
-                cp = self._kc("create", "-f", "-", stdin=yaml.safe_dump(cm))
-                if cp.returncode != 0:
-                    raise ScanError(f"could not hand the SBOM to the scanner: {_last(cp.stderr)}")
-                ok, out = self._run_job(doc, self.job_timeout_s)
-            finally:
-                self._kc("delete", "-n", NAMESPACE, "configmap", name, "--ignore-not-found", "--wait=false")
+            ok, out = self._run_job(doc, self.job_timeout_s, on_created=hand_over)
         if not ok:
             raise ScanError(f"the SBOM match did not finish: {_last(out)}")
         return fixable_critical(out)
