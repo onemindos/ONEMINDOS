@@ -219,6 +219,17 @@ _SPECS = [
          "{reason}", dedupe="app:{app_id}:scan_stale", link="/apps/{app_id}",
          fix=lambda _d: {"type": "catalog.refresh", "params": {}}),
     Spec("app.scan_ok", "resolve", "security", resolves=("app:{app_id}:scan", "app:{app_id}:scan_stale")),
+    # ---- Market 3.0 task 8: the daily and weekly re-check (appstore/recheck.py). Nothing here stops an app. ----
+    Spec("app.needs_attention", "open", "security", "warning", "{app_id} needs attention", "{reason}",
+         dedupe="app:{app_id}:attention", link="/apps/{app_id}", notify_resolve=True),
+    Spec("app.attention_cleared", "resolve", "security", resolves=("app:{app_id}:attention",)),
+    Spec("app.malware_found", "open", "security", "critical", "Malware found in {app_id}",
+         "{reason}. Approving the request below stops {app_id}; until you do, it keeps running.",
+         dedupe="app:{app_id}:malware", link="/apps/{app_id}", fix=_fix("app.stop", "app_id"), auto_resolve=False),
+    Spec("app.update_available", "open", "apps", "notice", "{app_id} {version} is available",
+         "You have {installed}; the {channel} track offers {version}. Updating is your decision.",
+         dedupe="app:{app_id}:update", link="/apps/{app_id}"),
+    Spec("app.update_applied", "resolve", "apps", resolves=("app:{app_id}:update",)),
     # ---- bridges (#610: core/onemind_core/bridges.py) ------------------------------------
     Spec("bridge.paused", "open", "apps", "warning", "{app_id} was paused",
          "It sent {rejects} events OneMind refused within {window_min} minutes (last: {reason}). Nothing more "

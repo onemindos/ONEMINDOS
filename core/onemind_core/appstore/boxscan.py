@@ -92,6 +92,10 @@ class BoxScans:
         self._lock = threading.Lock()
         self._claims: dict[Path, tuple[dict[str, prov.Claim], str | None]] = {}
 
+    def forget(self) -> None:
+        with self._lock:
+            self._rows = None  # the next read goes to the database
+
     def arch(self) -> str:
         return str(getattr(self.store.image_scanner, "arch", "") or host_arch())
 
