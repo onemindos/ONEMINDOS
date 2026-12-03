@@ -125,17 +125,18 @@ describe('built-in apps', () => {
     await screen.findByText('Home OneMind');
     for (const name of ['Spaces', 'Map', 'OneMind', 'Apps', 'Inbox']) expect(screen.getAllByRole('button', { name: new RegExp(`^${name}`) }).length).toBeGreaterThan(0);
     expect(screen.queryByTestId('tab-me')).toBeNull();
-    for (const tab of ['tab-map', 'tab-ask', 'tab-apps', 'tab-inbox', 'tab-spaces']) {
+    for (const tab of ['tab-map', 'tab-apps', 'tab-inbox', 'tab-spaces']) {
       await fireEvent.press(screen.getByTestId(tab));
       expect(await screen.findByTestId('box-button')).toBeTruthy();
       expect(screen.getByTestId('path-dot')).toBeTruthy();
       expect(screen.getByTestId('avatar')).toBeTruthy();
       expect(screen.getByTestId('tab-needs-you')).toBeTruthy();
     }
+    // The disc opens the OneMind sheet; closing it leaves the bar as it was.
     await fireEvent.press(screen.getByTestId('tab-ask'));
-    expect(await screen.findByTestId('ask')).toBeTruthy();
-    // Push-to-talk lives on the Ask screen itself (AskScreen.test.tsx); the disc's hold opens its state sheet.
-    // From the Ask tab, the sheet lists what is waiting and a row opens its review.
+    expect(await screen.findByTestId('onemind-sheet')).toBeTruthy();
+    await fireEvent.press(screen.getByTestId('sheet-close'));
+    // From any tab, the Needs you sheet lists what is waiting and a row opens its review.
     await fireEvent.press(screen.getByTestId('tab-needs-you'));
     expect(await screen.findByTestId('needs-you-sheet')).toBeTruthy();
     await fireEvent.press(await screen.findByTestId('needs-you-act-0001'));
@@ -323,11 +324,11 @@ describe('the OneMind disc in the bar', () => {
     await render(<AppRoot deps={{ ...deps(), load: async () => box, makeApi: () => api }} />);
   };
 
-  it('is Calm when nothing waits, and a tap opens OneMind (the Ask tab until the sheet is mounted)', async () => {
+  it('is Calm when nothing waits, and a tap opens the OneMind sheet', async () => {
     await open({ actions: async () => [] });
     expect(await screen.findByRole('button', { name: 'OneMind. All calm.' })).toBeTruthy();
     await fireEvent.press(screen.getByTestId('tab-ask'));
-    expect(await screen.findByTestId('ask')).toBeTruthy();
+    expect(await screen.findByTestId('onemind-sheet')).toBeTruthy();
   });
 
   it('says Decisions are waiting when a request waits, from the real action list', async () => {
