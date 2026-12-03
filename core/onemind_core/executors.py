@@ -42,7 +42,7 @@ from . import placement
 from .ca import MESH_DOMAIN
 from .hostgrants.kinds import NO_HOST, HostAllowance
 from .catalog import AppEntry
-from .lifecycle import AppCredentialGrant, ExecContext, report_progress
+from .lifecycle import AppCredentialGrant, ExecContext, plan_images, report_progress
 from .netconf import MeshSettings
 from .policy import (
     APP_ID,
@@ -696,6 +696,11 @@ class KubernetesExecutor(Executor):
         plan.update(summarize(docs))
         plan["rendered_sha256"] = rendered_sha256(rendered)
         violations = check_objects(docs, app.id, app.manifest, rules, host) + ev
+        # S-02: the approval showed plan_images(app); a render that runs any other image (a kustomize images: or
+        # patch rewrite) is not what the owner approved.
+        shown = set(plan_images(app))
+        violations += [Violation("I-02", "App", app.id, rules.msg("I-02", i), "spec.manifests")
+                       for i in plan["images"] if i not in shown]
         if violations:
             return _refused(app, violations, plan, steps)
         return rendered, level, egress, plan
