@@ -36,6 +36,7 @@ from ..ledger import Action
 from ..sections import config_section
 from . import map_import
 from .map_import import ImportProblem
+from . import map_extract
 
 PACK_ID_PATTERN = r"^[a-z0-9][a-z0-9-]{0,63}$"
 PackID = Annotated[str, Field(pattern=PACK_ID_PATTERN, max_length=64)]
@@ -59,6 +60,11 @@ class MapSettings:
     packs_dir: Path | None = None
     region_catalog: Path | None = None
     region_key_file: Path = Path("/usr/lib/onemind/keys/map-regions.pub")
+    # Where `map.pack.extract` cuts regions from: a local planet .pmtiles file (USB or disk, no network) or an
+    # HTTPS URL of any host. Unset means extraction is not set up. The owner picks it; no host is built in.
+    planet_source: str | None = None
+    pmtiles_bin: str = "pmtiles"
+    extract_timeout_s: float = 6 * 3600.0
 
 
 class Record(BaseModel):
@@ -69,6 +75,15 @@ class AddPack(Record):
     region_id: PackID
     expected_bytes: PackBytes | None = None
     expected_sha256: Digest | None = None
+
+
+class ExtractPack(Record):
+    """Cut a region from the planet source: by catalogue area name, or by a custom box (west,south,east,north)."""
+    name: PackID | None = None
+    bbox: list[float] | None = Field(default=None, min_length=4, max_length=4)
+    pack_id: PackID | None = None
+    maxzoom: int = Field(default=map_extract.MAX_ZOOM, ge=0, le=map_extract.MAX_ZOOM)
+    verify_source: bool = False
 
 
 class RemovePack(Record):
@@ -83,6 +98,10 @@ class InstalledPack(Record):
     installed_at: AwareDatetime
     # Where the archive came from: the signed region catalogue, or a file the owner put on the box.
     source: Literal["catalogue", "import"] = "catalogue"
+    # Only set on packs cut on this box: "extracted" (cut from a source the box did not hash-check) or
+    # "extracted-verified" (cut from a local planet whose SHA-256 matched the signed catalogue).
+    provenance: Literal["extracted", "extracted-verified"] | None = None
+    bbox: list[float] | None = None
 
 
 class AvailableRegion(Record):
@@ -170,11 +189,29 @@ class ImportPack(Record):
     file: Annotated[str, Field(pattern=map_import.FILE_PATTERN, max_length=200)]
     id: PackID | None = None
     region: RegionName | None = None
+class Area(Record):
+    """A named box a pack can be cut from. Signed with the catalogue, so a name always means the same box."""
+    id: PackID
+    region: RegionName
+    bbox: list[float] = Field(min_length=4, max_length=4)
+
+    @field_validator("bbox")
+    @classmethod
+    def _box(cls, value: list[float]) -> list[float]:
+        return list(map_extract.parse_bbox(value))
+
+
+class Planet(Record):
+    """The signed hash of the planet file, so a local copy can be checked before it is trusted as a source."""
+    bytes: PackBytes
+    sha256: Digest
 
 
 class RegionCatalog(Record):
     format: Literal["onemind.map.regions/v1"] = Field(alias="schema")
     regions: list[Region] = Field(max_length=4096)
+    areas: list[Area] = Field(default_factory=list, max_length=4096)
+    planet: Planet | None = None
 
 
 def _limited(path: Path, limit: int) -> bytes:
@@ -197,12 +234,19 @@ def _key_sha256(key: Ed25519PublicKey) -> str:
     return hashlib.sha256(raw).hexdigest()
 
 
-def _load_catalog(path: Path, key_path: Path) -> dict[str, Region]:
+def _load_signed(path: Path, key_path: Path) -> RegionCatalog:
     key = _parse_key(_limited(key_path, 4096))
     data = _limited(path, MAX_REGIONS_BYTES)
     sig = base64.b64decode(_limited(path.with_name(path.name + ".sig"), 512).strip(), validate=True)
     key.verify(sig, data)
-    regions = RegionCatalog.model_validate_json(data).regions
+    catalog = RegionCatalog.model_validate_json(data)
+    if len({area.id for area in catalog.areas}) != len(catalog.areas):
+        raise ValueError("duplicate map area ids")
+    return catalog
+
+
+def _load_catalog(path: Path, key_path: Path) -> dict[str, Region]:
+    regions = _load_signed(path, key_path).regions
     indexed = {region.id: region for region in regions}
     if len(indexed) != len(regions):
         raise ValueError("duplicate map region ids")
@@ -239,6 +283,10 @@ class MapPacks:
         gateway.actions.register_type("map.pack.add", FeatureAction(
             "write", self._add, requesters, check=self._check_add, params_model=AddPack,
             plan_for=self._render_add, background=True,
+        ))
+        gateway.actions.register_type("map.pack.extract", FeatureAction(
+            "write", self._extract, requesters, check=self._check_extract, params_model=ExtractPack,
+            plan_for=self._render_extract, background=True,
         ))
         gateway.actions.register_type("map.pack.remove", FeatureAction(
             "write", self._remove, requesters, check=self._check_remove, params_model=RemovePack,
@@ -297,6 +345,11 @@ class MapPacks:
         return data if isinstance(data, dict) else {}
 
     def _catalog(self) -> dict[str, Region]:
+        return self._verified(_load_catalog)
+
+    def _verified(self, load):
+        """Run `load` (the region index, or the whole signed catalogue with areas and planet) on the catalogue
+        in force; not set up is a 409, a catalogue that fails verification a 503."""
         files = self._catalog_files()
         if files is None:
             # A fresh box ships no signed region catalogue or key until the owner provisions them:
@@ -305,7 +358,7 @@ class MapPacks:
             raise ApiError(409, "conflict", "Offline map regions are not set up on this box: "
                            "no signed region catalogue and key are installed", reason="map_catalog_not_configured")
         try:
-            return _load_catalog(*files)
+            return load(*files)
         except (OSError, ValueError, InvalidSignature, UnsupportedAlgorithm, RecursionError):
             raise ApiError(503, "unavailable", "No verified map region catalog is available",
                            reason="map_catalog_unavailable") from None
@@ -420,6 +473,114 @@ class MapPacks:
             raise ApiError(409, "conflict", "Installing this map pack would leave less than 10% free disk",
                            reason="map_disk_reserve")
         return root, region
+
+    def _extract_plan(self, params: dict) -> tuple[Path, dict]:
+        """Everything an extract needs, checked now. Returns the packs root and the plan the owner approves."""
+        root = self._root()
+        body = ExtractPack.model_validate(params)
+        if (body.name is None) == (body.bbox is None):
+            raise ApiError(422, "conflict", "Give either a region name or a bounding box, not both")
+        try:
+            source = map_extract.check_source(self.settings.planet_source)
+        except ValueError as exc:
+            raise ApiError(409, "conflict", f"Map extraction is not set up on this box: {exc}",
+                           reason="map_source_not_configured") from None
+        signed = None
+        if body.name is not None:
+            signed = self._verified(_load_signed)
+            area = next((a for a in signed.areas if a.id == body.name), None)
+            if area is None:
+                raise ApiError(404, "not_found", "Map area not found in the signed catalogue")
+            bbox, pack_id, label = area.bbox, area.id, area.region
+        else:
+            try:
+                bbox = list(map_extract.parse_bbox(body.bbox))
+            except ValueError as exc:
+                raise ApiError(422, "conflict", str(exc)) from None
+            pack_id = body.pack_id or map_extract.bbox_pack_id(bbox)
+            label = f"custom area {map_extract.bbox_arg(bbox)}"
+        kind = map_extract.source_kind(source)
+        if body.verify_source:
+            if kind != "local":
+                raise ApiError(409, "conflict", "Only a local planet file can be hash-checked",
+                               reason="map_source_unverifiable")
+            signed = signed or self._verified(_load_signed)
+            if signed.planet is None:
+                raise ApiError(409, "conflict", "The signed catalogue has no planet hash to check against",
+                               reason="map_source_unverifiable")
+        target = root / pack_id
+        if target.exists() or target.is_symlink():
+            raise ApiError(409, "conflict", "That map pack is already installed", reason="map_pack_exists")
+        usage = self._usage(root)
+        if usage.free <= (usage.total + 9) // 10:
+            raise ApiError(409, "conflict", "There is less than 10% free disk for a new map pack",
+                           reason="map_disk_reserve")
+        origin = "a local planet file" if kind == "local" else "a remote planet source"
+        trust = "hash-checked" if body.verify_source else "checked, not signed"
+        return root, {
+            "summary": f"Cut {label} at zoom 0-{body.maxzoom} from {origin} ({trust}).",
+            "extract": {
+                "pack_id": pack_id, "region": label, "bbox": bbox, "maxzoom": body.maxzoom,
+                "source_kind": kind, "verify_source": body.verify_source,
+                "source_sha256": hashlib.sha256(source.encode()).hexdigest(),
+            },
+        }
+
+    def _render_extract(self, params: dict) -> dict:
+        return self._extract_plan(params)[1]
+
+    def _check_extract(self, action: Action) -> str | None:
+        try:
+            _, plan = self._extract_plan(action.params)
+        except ApiError as exc:
+            return str(exc)
+        if (action.plan or {}).get("extract") != plan["extract"]:
+            return "The map extract plan changed. Request it again."
+        return None
+
+    def _extract(self, action: Action, finish: Callable[[ExecResult], None]) -> None:
+        with self._mutations:
+            try:
+                root, plan = self._extract_plan(action.params)
+                if (action.plan or {}).get("extract") != plan["extract"]:
+                    raise ApiError(409, "stale_precondition", "The map extract plan changed. Request it again.",
+                                   reason="map_region_changed")
+                job, report = plan["extract"], self.gateway.actions.progress_reporter(action)
+                source = self.settings.planet_source
+                provenance = "extracted"
+                if job["verify_source"]:
+                    report("Checking the planet file against the signed hash", 1)
+                    planet = self._verified(_load_signed).planet
+                    digest, size = map_extract.file_sha256(Path(source))
+                    if (digest, size) != (planet.sha256, planet.bytes):
+                        raise ValueError("the local planet file does not match the signed hash")
+                    provenance = "extracted-verified"
+                with tempfile.TemporaryDirectory(prefix=".map-stage-", dir=root) as stage:
+                    staged = Path(stage) / "pack"
+                    staged.mkdir()
+                    report("Cutting the map region", 10)
+                    map_extract.extract(self.settings.pmtiles_bin, source, staged / PACK_FILE, job["bbox"],
+                                        job["maxzoom"], self.settings.extract_timeout_s)
+                    report("Verifying the new pack", 90)
+                    sha, size = map_extract.file_sha256(staged / PACK_FILE)
+                    pack = InstalledPack(id=job["pack_id"], region=job["region"], bytes=size, sha256=sha,
+                                         installed_at=self.gateway.clock(), provenance=provenance,
+                                         bbox=job["bbox"])
+                    (staged / RECORD_FILE).write_text(pack.model_dump_json(), encoding="utf-8")
+                    staged.chmod(0o755)
+                    for file in (PACK_FILE, RECORD_FILE):
+                        (staged / file).chmod(0o644)
+                    staged.rename(root / pack.id)
+            except ApiError as exc:
+                finish(ExecResult("failed", str(exc)))
+                return
+            except (OSError, ValueError) as exc:
+                finish(ExecResult("failed", f"Map region could not be cut: {exc}"[:300]))
+                return
+            self.gateway.events.publish_event("map", "pack_added", {"pack_id": pack.id, "bytes": pack.bytes},
+                                              action_id=action.id)
+            report("Map pack installed", 100)
+            finish(ExecResult("succeeded", "Map pack installed"))
 
     def _remove_plan(self, pack_id: str) -> tuple[Path, InstalledPack]:
         root = self._root()
