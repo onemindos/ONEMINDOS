@@ -90,3 +90,11 @@ button.dash-map-state { cursor: pointer; }
 .dash-map-compact .dash-map-main { overflow-x: auto; }
 .dash-map-compact .dash-map-plan { max-height: 20rem; }
 .dash-map-compact .dash-map-streets { height: clamp(12rem, 36vh, 20rem); }
+
+.dash-mapdata { display: grid; gap: var(--om-space-2, 0.5rem); padding: var(--om-space-3, 0.75rem); border: 1px solid var(--om-border, currentColor); border-radius: var(--om-radius, 8px); margin-block-end: var(--om-space-3, 0.75rem); }
+.dash-mapdata h2, .dash-mapdata h3 { margin: 0; }
+.dash-mapdata ul { margin: 0; padding-inline-start: 1.25rem; display: grid; gap: 0.35rem; }
+.dash-mapdata-form { display: grid; gap: 0.5rem; max-inline-size: 40rem; }
+.dash-mapdata-form label { display: grid; gap: 0.25rem; }
+.dash-mapdata-form input, .dash-mapdata-form textarea { font: inherit; inline-size: 100%; }
+.dash-mapdata-action progress { inline-size: 10rem; vertical-align: middle; }

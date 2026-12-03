@@ -29,6 +29,7 @@ WRITE = "write"
 FLEET = "fleet"
 CONSOLE = "console"
 LIBRARY = "library"
+MAP_DATA = "map-data"
 
 REASONS: dict[str, str] = {
     OVERSIGHT: "Approving, denying, approval policies, the motion lockout, confirming what a found radio is and "
@@ -49,6 +50,8 @@ REASONS: dict[str, str] = {
     CONSOLE: "The owner's system console: host service logs (which can hold secrets until a redacted read tool "
              "exists), the message-bus monitor (#619), bridge status (#610), the UPS battery (#244) and the keyboard layout (P-11). Agents read the world through the "
              "data commons doors and request changes as actions.",
+    MAP_DATA: "The map catalogue's trust settings and the owner's import folder are the owner's alone; a change is "
+              "filed as an owner-approved action (map.catalogue.set, map.pack.import).",
     LIBRARY: "The owner's offline library (#127): the Kiwix catalogue, sizes and update check are the owner's alone "
              "(403 to everyone else, 409 until Kiwix is installed). A change is filed as an app.configure request "
              "the owner approves; an agent has no tool for it.",
@@ -103,6 +106,8 @@ def problems(keys: Iterable[str], tool_routes: dict[str, str]) -> list[str]:
 
 HUMAN_ONLY: dict[str, str] = {
     "GET /v1/map/packs/{pack_id}/archive": BYTES,
+    "GET /v1/map/regions": MAP_DATA,
+    "GET /v1/map/imports": MAP_DATA,
     "POST /v1/fabric/phone-pairings/claim": CREDENTIAL,
     "POST /v1/fabric/phone-pairings/display": OVERSIGHT,
     # #889 keeps Find locations, consent and sound requests inside the signed-in owner’s devices.
