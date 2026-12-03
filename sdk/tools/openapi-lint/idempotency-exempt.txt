@@ -27,6 +27,8 @@ DELETE /v1/auth/authenticator-allowlist/{aaguid}  # removing a trusted model twi
 DELETE /v1/auth/approver-keys/{key_id}  # revoking twice is the same as once: a repeat finds no live key and changes nothing (#702)
 POST /v1/sites  # The caller supplies a unique site ID. A retry with that ID returns 409 before writing a site or a second creation audit record.
 PUT /v1/me/spaces  # a required If-Match is consumed by the first save, so a replay cannot write a second revision
+PUT /v1/me/continuity  # replaces this device's one pointer; a replay writes the same pointer and only moves its 12 h clock
+DELETE /v1/me/continuity  # deleting an absent pointer is a no-op (204 again)
 PUT /v1/me/dashboard-card  # replaces the caller's single card; identical saves leave state and audit unchanged
 DELETE /v1/me/devices/{device_id}  # Lost this device (#715) is idempotent by design: a repeat revokes nothing and answers removed: false
 PATCH /v1/files/uploads/{upload_id}  # tus: the Upload-Offset header makes a retried chunk safe
