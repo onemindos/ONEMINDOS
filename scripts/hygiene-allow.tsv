@@ -112,3 +112,14 @@ internal/firewall/testdata/*	(10\.0\.0\.0|172\.16\.0\.0|192\.168\.0\.0|100\.64\.
 # QEMU user-network (slirp) guest-side forward address: exists only inside the test VM, never a real host (CRITERIA-UPDATE-SIGNED.md)
 test/qemu/updatesigned.py	10\.0\.2\.100	B-FP-qemu-slirp
 test/qemu/usrelay.py	10\.0\.2\.100	B-FP-qemu-slirp
+# B-FP-16: k3s's default pod and service networks (10.42.0.0/16, 10.43.0.0/16; documented k3s defaults the image keeps), named so the host firewall, the gateway path rule, the rescue console and CUPS refuse app pods (rv6 S-01), and test addresses inside or just outside them. Not a real network.
+core/onemind_core/netpath.py	10\.4[1-4]\.[0-9]+\.[0-9]+	B-FP-16
+core/tests/test_app_exposure_sharing.py	10\.4[1-4]\.[0-9]+\.[0-9]+	B-FP-16
+core/tests/test_identity_signin.py	10\.4[1-4]\.[0-9]+\.[0-9]+	B-FP-16
+internal/rescue/*	10\.4[1-4]\.[0-9]+\.[0-9]+	B-FP-16
+os/rootfs/layers/onemind/usr/lib/onemind/host.nft	10\.4[1-4]\.[0-9]+\.[0-9]+	B-FP-16
+os/rootfs/layers/onemind/usr/lib/onemind/cupsd.conf.onemind	10\.4[1-4]\.[0-9]+\.[0-9]+	B-FP-16
+test/net/*	10\.4[1-4]\.[0-9]+\.[0-9]+	B-FP-16
+test/unit/test_host_firewall.py	10\.4[1-4]\.[0-9]+\.[0-9]+	B-FP-16
+test/unit/test_print_image.py	10\.4[1-4]\.[0-9]+\.[0-9]+	B-FP-16
+scripts/hygiene-allow.tsv	10\.4[23]\.0\.0	B-FP-16

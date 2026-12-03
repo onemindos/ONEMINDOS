@@ -34,6 +34,18 @@ class HostFirewall(unittest.TestCase):
             if re.search(r"\b(6443|10250|8472)\b", line) and not line.lstrip().startswith("#"):
                 self.assertRegex(line, r'iifname "(tailscale0|flannel\*|cni0)"', line)
 
+    def test_app_pods_are_sent_to_the_pods_chain_before_the_lan(self):
+        # S-01: a k3s pod (10.42.0.0/16, inside lan4's 10/8) arriving on cni0 or flannel must never reach the lan chain.
+        r = rd(RULES)
+        inp = re.search(r"chain input \{(.*?)\n  \}", r, re.S).group(1)
+        jumps = [l.strip() for l in inp.splitlines() if "jump pods" in l or "jump lan" in l]
+        self.assertEqual(jumps, ['iifname "cni0" jump pods', 'iifname "flannel*" jump pods', "ip saddr @pod4 jump pods",
+                                 "ip saddr @lan4 jump lan", "ip6 saddr @lan6 jump lan"])
+        self.assertRegex(r, r"set pod4 \{[^}]*elements = \{ 10\.42\.0\.0/16, 10\.43\.0\.0/16 \}")
+        pods = re.search(r"chain pods \{(.*?)\n  \}", r, re.S).group(1)
+        self.assertEqual([l.strip() for l in pods.splitlines() if l.strip() and not l.strip().startswith("#")],
+                         ["tcp dport { 443, 8443 } accept", "drop"])
+
     def test_unit_loads_before_network_and_is_enabled(self):
         u = rd(UNIT)
         self.assertIn("Before=network-pre.target", u)

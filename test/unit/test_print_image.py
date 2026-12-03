@@ -135,6 +135,13 @@ class Config(unittest.TestCase):
         self.assertIn("Allow @LOCAL", block)
         self.assertNotRegex(block, r"Allow (all|\*)")
 
+    def test_app_pods_are_denied_although_local_covers_the_cni_bridge(self):
+        # S-01: @LOCAL includes cni0's subnet. Under "Order allow,deny" a matching Deny overrides the Allow.
+        block = re.search(r"<Location />(.*?)</Location>", CONF, re.S).group(1)
+        self.assertIn("Order allow,deny", block)
+        lines = [l.strip() for l in block.strip().splitlines()]
+        self.assertEqual(lines[-2:], ["Deny 10.42.0.0/16", "Deny 10.43.0.0/16"])
+
     def test_adding_a_printer_needs_an_administrator(self):
         pol = re.search(r"<Policy default>(.*)</Policy>", CONF, re.S).group(1)
         m = re.search(r"<Limit ([^>]*CUPS-Add-Modify-Printer[^>]*)>(.*?)</Limit>", pol, re.S)
