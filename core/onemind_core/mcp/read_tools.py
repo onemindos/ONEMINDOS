@@ -188,6 +188,14 @@ class AreaReads:
             raise ApiError(403, "permission_denied", f"{p.kind}/{p.role} may not read the box status")
         return build_status(self.gw, self.state).model_dump(mode="json", by_alias=True)
 
+    def run_selftest(self, p: Principal, a: dict):
+        from ..selftest import walk
+
+        endpoint = getattr(self.state, "mcp_endpoint", None)
+        if endpoint is None:
+            raise ApiError(503, "unavailable", "the MCP endpoint is not running on this box")
+        return walk(endpoint, p)
+
     def get_os_updates(self, p: Principal, a: dict):
         return self.svc("osupdate").status()
 
@@ -310,6 +318,7 @@ SHAPES: dict[str, Shape] = {
     "list_backup_snapshots": Shape(("paths.*", "tags.*"), kind="snapshot"),
     "get_box_status": Shape(("alerts.summary", "approvals.summary", "apps.summary", "storage.summary",
                              "backups.summary", "updates.summary", "mesh.summary")),
+    "run_selftest": Shape(("features.*.detail",), kind="feature"),
     "get_os_updates": Shape(("install.message",)),
     "get_os_update_history": Shape(("requests.*.message", "events.*.message")),
     "stat_file": Shape(("name", "path")),

@@ -643,6 +643,8 @@ POLICY |= {
     ("GET", "/v1/care/checkup"): Row(OWNER_ONLY, w.p_static("/v1/care/checkup"), "FD-08 owner-only box check-up"),
     ("GET", "/v1/status"): Row(HOUSEHOLD, w.p_static("/v1/status"),
                                "FD-01: needs-attention view; owner, adult, agent read; guest and child 403"),
+    ("GET", "/v1/selftest"): Row(HOUSEHOLD, w.p_static("/v1/selftest"),
+                                 "K4: walks the caller's own read tools; owner, adult, agent read; guest and child 403"),
     ("GET", "/v1/backups/status"): Row(HOUSEHOLD, w.p_static("/v1/backups/status"), f"{_BACKUPS}: owner, adult, agent read"),
     ("GET", "/v1/backups/destinations"): Row(grid(200, 200, 403, 403, 403), w.p_static("/v1/backups/destinations"),
                                              f"{_BACKUPS}: destination labels are for owner and adult"),

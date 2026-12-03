@@ -128,6 +128,7 @@ var groups = []func(a *App) []*cobra.Command{
 	searchCommands,
 	radiosCommands,
 	versionCommands,
+	selftestCommands,
 }
 
 // DefaultEngine is the real update engine constructor.
