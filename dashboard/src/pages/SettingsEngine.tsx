@@ -4,12 +4,12 @@
 // its message store is. The owner also gets each machine's link and how far behind it is, and the
 // per-account connections under "Technical details". Everything is the hub's own reading of its
 // NATS server; nothing is made up, and a number nobody reported is a dash. Refreshes every 5 s.
-import { useMemo } from 'react';
-import { OneMind, OneMindError, type components } from '@onemind/sdk';
+import { OneMindError, type components } from '@onemind/sdk';
 import { Card, Meter, StatusPill, Table, type Column } from '@onemind/ui';
 import { ApiError } from '../api/types';
 import { usePoll } from '../lib/hooks';
 import { useSignedIn } from '../session';
+import { useGateway } from '../lib/gateway';
 
 type Engine = components['schemas']['EngineView'];
 type EngineNode = components['schemas']['EngineNode'];
@@ -55,7 +55,7 @@ export function SettingsEngine() {
 }
 
 function LiveEngine({ token }: { token: string }) {
-  const client = useMemo(() => new OneMind({ baseUrl: window.location.origin, token, retries: 1 }), [token]);
+  const client = useGateway(token);
   const res = usePoll(async () => {
     try {
       return await client.call<Engine>({ method: 'GET', path: '/v1/engine' });

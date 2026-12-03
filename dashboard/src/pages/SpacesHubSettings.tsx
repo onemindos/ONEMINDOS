@@ -1,17 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
-import { useId, useMemo, useState } from 'react';
-import { OneMind, OneMindError, type SpacesDocument } from '@onemind/sdk';
+import { useId, useState } from 'react';
+import { OneMindError, type SpacesDocument } from '@onemind/sdk';
 import { Button, Card } from '@onemind/ui';
 import { usePoll } from '../lib/hooks';
 import { useOptionalSpacesController } from '../shell/spaces/SpacesController';
 import { useSignedIn } from '../session';
+import { useGateway } from '../lib/gateway';
 
 const DISPLAY_ID = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,79}$/;
 const MAX_PINS = 16;
 
 export function SpacesHubSettings() {
   const { token, mock } = useSignedIn();
-  const client = useMemo(() => new OneMind({ baseUrl: window.location.origin, token }), [token]);
+  const client = useGateway(token);
   // On the desktop the shell holds the same document: it reads again after a save made here.
   const desktop = useOptionalSpacesController();
   const current = usePoll(() => mock ? Promise.resolve(undefined) : client.me.spaces.get(), 0);

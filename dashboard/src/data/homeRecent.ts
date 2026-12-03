@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
-import { useMemo, useRef } from 'react';
+import { useRef } from 'react';
 import { matchPath } from 'react-router';
 import { OneMind, OneMindError } from '@onemind/sdk';
 import { SCREENS, navIdFor } from '../screens/registry';
 import { useSignedIn } from '../session';
 import { showsNav, type View } from '../shell/roles';
+import { useGateway } from '../lib/gateway';
 
 const MAX_RECENT = 8;
 export const RECENT_UPDATED = 'onemind-home-recent';
@@ -37,7 +38,7 @@ export async function rememberVisit(api: OneMind['me']['home'], item: string): P
 /** Record a person's activated links in order. Direct loads, redirects and browser history stay read-only. */
 export function useRecordVisit(view: View, role?: string | null) {
   const { token, mock } = useSignedIn();
-  const sdk = useMemo(() => new OneMind({ baseUrl: window.location.origin, token }), [token]);
+  const sdk = useGateway(token);
   const queue = useRef(Promise.resolve());
   return (path: string) => {
     const item = recentItem(path.split(/[?#]/, 1)[0] ?? '', view, role);

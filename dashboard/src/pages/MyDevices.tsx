@@ -36,7 +36,7 @@ export function holds(d: Pick<Device, 'credentials'>): string {
 
 function removeError(e: unknown): string {
   if (e instanceof ApiError) {
-    if (e.reason === 'step_up_required') return 'Removing a device needs a fresh passkey sign-in. Sign out, sign in with your passkey, then try again.';
+    if (e.reason === 'step_up_required') return 'Removing a device needs an identity check and it did not finish, so nothing was removed. Try again and confirm when asked.';
     if (e.reason === 'current_device') return 'This is the device you are using. Sign out here instead.';
     if (e.reason === 'last_owner') return 'This device holds the last owner passkey on the box. Add a passkey on another device first.';
     if (e.reason === 'session_required') return 'This needs you to be signed in on this device. Sign out, sign in again and try once more.';

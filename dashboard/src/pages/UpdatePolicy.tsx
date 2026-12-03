@@ -2,13 +2,14 @@
 // OS updates page, below the slots: the owner's update policy for apps (NMD-07, #132). Reads and writes
 // /v1/update-policy through @onemind/sdk; the dry run answers "what would update tonight" and files
 // nothing. The knobs only ever hold an update back; approving stays with the owner.
-import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { OneMind, OneMindError, type components } from '@onemind/sdk';
 import { Button, Card, StatusPill } from '@onemind/ui';
 import { ApiError } from '../api/types';
 import { usePoll } from '../lib/hooks';
 import { useSignedIn } from '../session';
 import { Load, useRun } from './parts';
+import { useGateway } from '../lib/gateway';
 
 export type UpdatePolicyBody = components['schemas']['UpdatePolicyBody'];
 type Range = { days?: string[]; start: string; end: string };
@@ -78,7 +79,7 @@ export function UpdatePolicy() {
 function LiveUpdatePolicy({ token }: { token: string }) {
   const { canDecide } = useSignedIn();
   const run = useRun();
-  const client = useMemo(() => new OneMind({ baseUrl: window.location.origin, token, retries: 1 }), [token]);
+  const client = useGateway(token);
   const current = usePoll(async () => policy(await call(client, 'GET', '/v1/update-policy')), 60_000);
   const dry = usePoll(async () => dryRun(await call(client, 'GET', '/v1/update-policy/dry-run')), 60_000);
   const [draft, setDraft] = useState<UpdatePolicyBody>();

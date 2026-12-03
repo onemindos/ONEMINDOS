@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { useEffect, useMemo, useState } from 'react';
-import { OneMind, type operations } from '@onemind/sdk';
+import { type operations } from '@onemind/sdk';
+import { useGateway } from '../lib/gateway';
 import { deepLinkToPath } from '../lib/appLinks';
 import { useSignedIn } from '../session';
 
@@ -9,18 +10,18 @@ type TipMatch = { id: string; title: string; href: string };
 
 export function useTipSearch(query: string): TipMatch[] {
   const { token, mock } = useSignedIn();
+  const sdk = useGateway(token);
   const text = query.trim().slice(0, 200);
   const request = useMemo(() => ({ text, token, mock }), [text, token, mock]);
   const [result, setResult] = useState<{ request: typeof request; tips: TipMatch[] }>();
 
   useEffect(() => {
-    const { text, token, mock } = request;
+    const { text, mock } = request;
     if (!text || mock) return;
     let current = true;
     const timer = window.setTimeout(() => {
-      const client = new OneMind({ baseUrl: window.location.origin, token, retries: 0 });
       const params = new URLSearchParams({ q: text, types: 'tip', limit: '6' });
-      void client.call<Hits>({ method: 'GET', path: `/v1/search?${params}` }).then(hits => {
+      void sdk.call<Hits>({ method: 'GET', path: `/v1/search?${params}` }).then(hits => {
         if (!current) return;
         const tips = hits.flatMap(hit => {
           const href = deepLinkToPath(hit.link);
@@ -36,7 +37,7 @@ export function useTipSearch(query: string): TipMatch[] {
       current = false;
       window.clearTimeout(timer);
     };
-  }, [request]);
+  }, [request, sdk]);
 
   return result?.request === request ? result.tips : [];
 }

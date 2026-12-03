@@ -25,14 +25,14 @@ const FIELDS: Record<Kind, { cfg: [string, string][]; cred: [string, string][] }
 };
 const OPTIONAL = new Set(['prefix', 'region']);
 
-export function DestinationForm({ sdk, token }: { sdk: OneMind; token: string }) {
+export function DestinationForm({ sdk }: { sdk: OneMind }) {
   const [open, setOpen] = useState(false);
   const [kind, setKind] = useState<Kind>('s3');
   const [label, setLabel] = useState('');
   const [primary, setPrimary] = useState(false);
   const [vals, setVals] = useState<Record<string, string>>({});
   const [receipt, setReceipt] = useState<{ id: string; state: string }>();
-  const { file, busy, error } = useFiling(sdk, token);
+  const { file, busy, error } = useFiling(sdk);
   const f = FIELDS[kind];
   const all = [...f.cfg, ...f.cred];
   const missing = !label.trim() || all.some(([k]) => !OPTIONAL.has(k) && !(vals[k] ?? '').trim());

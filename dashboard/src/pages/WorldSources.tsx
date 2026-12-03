@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
-import { useMemo, useState } from 'react';
+import { useState } from 'react';
 import { OneMind, OneMindError, type components } from '@onemind/sdk';
 import { Button, Card, PageHeader } from '@onemind/ui';
 import { ApiError } from '../api/types';
 import { usePoll } from '../lib/hooks';
 import { useSignedIn } from '../session';
+import { useGateway } from '../lib/gateway';
 
 type Bridge = components['schemas']['BridgeStatus'];
 type Latest = components['schemas']['LatestValue'];
@@ -48,7 +49,7 @@ function SourceItems({ sdk, bridge }: { sdk: OneMind; bridge: Bridge }) {
 
 export function WorldSources() {
   const { token } = useSignedIn();
-  const sdk = useMemo(() => new OneMind({ baseUrl: window.location.origin, token, retries: 1 }), [token]);
+  const sdk = useGateway(token);
   const sources = usePoll(() => read<Bridge[]>(sdk, '/v1/bridges'), 30_000);
   const [selected, setSelected] = useState<string>();
   const source = sources.data?.find((bridge) => bridge.id === selected);

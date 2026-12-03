@@ -3,7 +3,7 @@
 // over /v1/migrate/plans. Plan reads the old cluster (GET only); import, copy, cutover and revert
 // each file an approval request and never run from this page. The kubeconfig is a secret input: it
 // lives in component state only (never storage, never logged) and is sent only with the step that needs it.
-import { useMemo, useRef, useState } from 'react';
+import { useRef, useState } from 'react';
 import { Link } from 'react-router';
 import { OneMind, OneMindError, uuid4, type components, type paths } from '@onemind/sdk';
 import { Button, Card, Dialog, PageHeader, StatusPill } from '@onemind/ui';
@@ -12,6 +12,7 @@ import { usePoll } from '../lib/hooks';
 import { useSignedIn } from '../session';
 import { href } from '../shell/routes';
 import { Load } from './parts';
+import { useGateway } from '../lib/gateway';
 
 type Rec = Record<string, unknown>;
 type PlanBody = components['schemas']['PlanBody'];
@@ -72,17 +73,12 @@ async function get(sdk: OneMind, path: string) {
   }
 }
 /** One POST with a stable Idempotency-Key, so a lost reply is retried as the same request. */
-async function post(sdk: OneMind, token: string, key: string, path: string, body: unknown) {
-  const client = new OneMind({ baseUrl: sdk.baseUrl, token, retries: 1, fetch: (url, init) => {
-    const headers = new Headers(init?.headers);
-    headers.set('Idempotency-Key', key);
-    return fetch(url, { ...init, headers });
-  } });
-  return rec(await client.call<unknown>({ method: 'POST', path, body }), 'reply');
+async function post(sdk: OneMind, _token: string, key: string, path: string, body: unknown) {
+  return rec(await sdk.call<unknown>({ method: 'POST', path, body, retry: true, headers: { 'Idempotency-Key': key } }), 'reply');
 }
 
 function Live({ token }: { token: string }) {
-  const sdk = useMemo(() => new OneMind({ baseUrl: window.location.origin, token, retries: 1 }), [token]);
+  const sdk = useGateway(token);
   const plans = usePoll(async () => recs(await get(sdk, ROUTE.plans), 'plan list'), 5_000);
   const [selected, setSelected] = useState<string>();
   // The secret: held in memory only, re-typed after a reload.

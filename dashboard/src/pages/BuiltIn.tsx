@@ -5,7 +5,7 @@
 // stops, then files an app.disable request that waits in Approvals: nothing changes until an owner
 // approves it there. Apps that can never be switched off (Files, Approvals, Settings, Market...) show
 // no switch at all.
-import { useMemo, useState } from 'react';
+import { useState } from 'react';
 import { useNavigate } from 'react-router';
 import { OneMind, OneMindError } from '@onemind/sdk';
 import { Button, Card, Dialog, PageHeader, StatusPill, useToast } from '@onemind/ui';
@@ -20,6 +20,7 @@ import { href } from '../shell/routes';
 import { useSpacesPreview } from '../shell/spacesPreview';
 import { StoreTabs } from './Market';
 import { Load, useRun } from './parts';
+import { useGateway } from '../lib/gateway';
 
 interface Dependent { id: string; name: string | null }
 /** What else stops when an app is switched off, read before anything is filed. */
@@ -81,7 +82,7 @@ export function BuiltInApps({ showKinds = false }: { showKinds?: boolean } = {})
 }
 
 function LiveBuiltIn({ token, showKinds }: { token: string; showKinds: boolean }) {
-  const client = useMemo(() => new OneMind({ baseUrl: window.location.origin, token, retries: 1 }), [token]);
+  const client = useGateway(token);
   const rows = usePoll(() => readSystemApps(client), 30_000);
   const hub = useHub();
   const run = useRun();

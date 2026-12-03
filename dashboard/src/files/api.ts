@@ -4,6 +4,9 @@
 // `components` types. Responses are checked at the edge: the spec leaves most of them as `unknown`.
 import { nextCursor, OneMind, OneMindError, PROTOCOL_HEADER, PROTOCOL_VERSION, type components, type paths } from '@onemind/sdk';
 import { ApiError } from '../api/types';
+import { getPasskey } from '../lib/webauthn';
+import { askBoxCode } from '../lib/boxcode';
+import { askVerification } from '../lib/verification';
 import { approveWithStepUp } from '../lib/approve';
 
 const P = {
@@ -97,7 +100,7 @@ function uploadOffset(header: string | null, min: number, max: number): number {
 export class FilesApi {
   private readonly sdk: OneMind;
   constructor(private readonly token: string, private readonly fetchImpl: typeof fetch = (...a) => fetch(...a)) {
-    this.sdk = new OneMind({ baseUrl: window.location.origin, token, retries: 1, fetch: (...a) => this.fetchImpl(...a) });
+    this.sdk = new OneMind({ baseUrl: window.location.origin, token, retries: 1, fetch: (...a) => this.fetchImpl(...a), stepUp: getPasskey, stepUpVerification: askVerification, boxCode: askBoxCode });
   }
   private async get(path: string) { try { return await this.sdk.call<unknown>({ method: 'GET', path }); } catch (e) { throw toApiError(e); } }
   private async post<T = unknown>(path: string, body: unknown, key?: string) {

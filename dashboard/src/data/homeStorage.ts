@@ -2,12 +2,12 @@
 // Home's Storage widget, fed by GET /v1/storage (read-only; owner and admin screens only). Every
 // field is checked here and nothing is invented: member capacity is a raw device value, so Home
 // shows used data and the disk count, never a "free space" figure.
-import { useMemo } from 'react';
-import { OneMind, OneMindError } from '@onemind/sdk';
+import { OneMindError } from '@onemind/sdk';
 import type { HomeLoadable, StorageStatus } from '@onemind/ui';
 import { ApiError } from '../api/types';
 import { usePoll } from '../lib/hooks';
 import { useSignedIn } from '../session';
+import { useGateway } from '../lib/gateway';
 
 /** The widget's shape from the gateway's answer; throws when the answer is not a storage status. */
 export function toStorageStatus(raw: unknown, observedAt: string): StorageStatus {
@@ -31,7 +31,7 @@ export const NO_STORAGE = (observedAt: string): StorageStatus => ({ state: null,
 /** Polls storage every 30 s; `enabled` is false for people who may not read it. */
 export function useHomeStorage(enabled: boolean): { value: HomeLoadable<StorageStatus>; reload: () => Promise<void> } {
   const { token, mock } = useSignedIn();
-  const sdk = useMemo(() => new OneMind({ baseUrl: window.location.origin, token, retries: 1 }), [token]);
+  const sdk = useGateway(token);
   const p = usePoll(async () => {
     if (mock || !enabled) return NO_STORAGE(new Date().toISOString());
     try {

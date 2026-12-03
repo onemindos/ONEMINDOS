@@ -36,7 +36,7 @@ export function useRun() {
       } catch (e) {
         const { code, message } = errorText(e);
         const stepUp = e instanceof ApiError && e.reason === 'step_up_required';
-        toast.show({ tone: 'bad', title, body: stepUp ? 'This needs a fresh passkey sign-in. Sign out and sign in with your passkey, then try again.' : `${message} (${code})` });
+        toast.show({ tone: 'bad', title, body: stepUp ? 'The identity check did not finish, so nothing changed. Try again and confirm when asked.' : `${message} (${code})` });
         return undefined;
       }
     },

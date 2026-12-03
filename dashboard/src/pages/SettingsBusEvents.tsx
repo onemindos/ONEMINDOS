@@ -4,12 +4,12 @@
 // change a key. Alerts for an unknown device, a removed machine that keeps trying and a machine that keeps
 // dropping go to the inbox under "security" (Settings > Notifications turns that topic on or off).
 // Needs audit:read: a child, teen or guest has none, so the card is simply not there for them.
-import { useMemo } from 'react';
-import { OneMind, OneMindError, type components } from '@onemind/sdk';
+import { OneMindError, type components } from '@onemind/sdk';
 import { Card, StatusPill, Table, type Column } from '@onemind/ui';
 import { ApiError } from '../api/types';
 import { usePoll } from '../lib/hooks';
 import { useSignedIn } from '../session';
+import { useGateway } from '../lib/gateway';
 
 type BusEvents = components['schemas']['FabricEvents'];
 type BusEvent = components['schemas']['FabricEvent'];
@@ -55,7 +55,7 @@ export function SettingsBusEvents() {
 }
 
 function LiveBusEvents({ token }: { token: string }) {
-  const client = useMemo(() => new OneMind({ baseUrl: window.location.origin, token, retries: 1 }), [token]);
+  const client = useGateway(token);
   const res = usePoll(async () => {
     try {
       return await client.call<BusEvents>({ method: 'GET', path: '/v1/fabric/events?count=20' });
