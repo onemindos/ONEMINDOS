@@ -8,6 +8,8 @@ Boots the board's test disk under QEMU with user-mode networking (restrict=on: n
 forwarded port to the guest's :8080 for the off-box check) and an i6300esb watchdog, drives the
 serial console, runs T1..T11 (+ TC1 on cloud boards), then TD1..TD3 (test/qemu/CRITERIA-DATAFAIL.md)
 when --upto is T5 or later; with the same condition TN0..TN2 (CRITERIA-NAS.md, nasmount.py) right after T1.
+The fixtures' boot route (slotstate.py; GRUB, or the signed-UKI route of CRITERIA.md section 5) says where the slot
+state is read and how many trial boots a new slot gets.
 Power cut = SIGKILL of the QEMU process. Runs in the tools container (QEMU + firmware pinned):
 
   python3 -I run-tests.py --board x86_64-efi --fixtures DIR --log serial.log [--upto T5] [--results r.json]
@@ -21,6 +23,9 @@ _ff.loader.exec_module(failfast)
 _nas = importlib.util.spec_from_file_location("nasmount", os.path.join(os.path.dirname(os.path.abspath(__file__)), "nasmount.py"))
 nasmount = importlib.util.module_from_spec(_nas)
 _nas.loader.exec_module(nasmount)
+_ss = importlib.util.spec_from_file_location("slotstate", os.path.join(os.path.dirname(os.path.abspath(__file__)), "slotstate.py"))
+slotstate = importlib.util.module_from_spec(_ss)
+_ss.loader.exec_module(slotstate)
 
 ANSI = re.compile(rb"\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b\[[0-9;?]*[A-Za-z]|\x1b[()][0-9A-B]|\r")
 # Escape sequences that can sit in front of a command's first output line on the serial console.
@@ -34,7 +39,7 @@ def strip_escapes(text):
     return ESC_SEQ.sub("", text)
 # The version stops at whitespace or ";": the fell-back line reads "version=2; slot B (v2) marked bad ...".
 GATE = r"HEALTH-GATE: \S+ RESULT (\S+) slot=(\w) version=([^\s;]+)([^\n]*)"
-ENV = "grub-editenv /boot/efi/EFI/BOOT/grubenv list"
+ENV = slotstate.GRUB.env_cmd      # GRUB route; harnesses read the fixtures' route with slot_env(vm)
 B = "/run/onemind-test/bundles"
 ORDER = ["T1", "TC1", "T2", "T11", "T3", "T4", "T5", "T6", "T7", "T8", "T9", "T10"]
 # Data disk failure (CRITERIA-DATAFAIL.md): the GPT name the box mounts /data by, and the renamed one.
@@ -55,11 +60,13 @@ BOARDS = {  # QEMU settings per board (CRITERIA.md §3 item 6)
 BOARDS["x86_64-efi-rt"] = dict(BOARDS["x86_64-efi"], smp="4,sockets=1,cores=4,threads=1")
 
 
-def envkv(out):
-    # Compare only grubenv KEY=VALUE lines; escape fragments split across serial reads can leak
-    # into captured text (lab rauc-1152 deviation 4).
-    out = strip_escapes(out)
-    return sorted(x.strip() for x in re.findall(r"^(?:ORDER=[AB ]+|[AB]_(?:OK|TRY)=\d+)[ \t]*$", out, re.M))
+envkv = slotstate.grub_env      # GRUB-route reading, kept for callers that parse grubenv text themselves
+
+
+def slot_env(vm):
+    """The slot state of the running guest on the fixtures' route, as sorted KEY=VALUE lines (A_OK, A_TRY, B_OK,
+    B_TRY, ORDER): grubenv on GRUB, firmware boot entries on the signed-UKI route (CRITERIA.md section 5)."""
+    return vm.route.env(vm)
 
 
 def accel_for(cfg):
@@ -78,6 +85,7 @@ class VM:
             if os.environ.get(f"ONEMIND_FW_{k.upper()}"):
                 self.cfg[k] = os.environ[f"ONEMIND_FW_{k.upper()}"]
         self.buf, self.pos, self.lock, self.proc = "", 0, threading.Lock(), None
+        self.route = slotstate.for_fixtures(fx)   # where slot state lives and how many trial boots a slot gets
         self.accel, self.cpu = accel_for(self.cfg)
         # Opt-in fail-fast (failfast.py): the boot harnesses set it; the T-battery must not (T6/T7 panic on purpose).
         self.failfast, self._watch = False, failfast.Watch()
@@ -231,11 +239,18 @@ def record(tid, ok, detail):
 
 
 def state(vm, tag):
-    vm.run("echo '--- state:" + tag + "'; grep ONEMIND_VERSION /usr/lib/os-release; " + ENV +
+    """Log the box's state for the record and return its slot state (slot_env)."""
+    vm.run("echo '--- state:" + tag + "'; grep ONEMIND_VERSION /usr/lib/os-release; " + vm.route.env_cmd +
            "; rauc status 2>&1 | grep -E 'Booted from|boot status|rootfs\\.[01]'; "
            "cat /data/onemind/pending 2>/dev/null || echo 'pending: none'; "
            "k3s kubectl get pods -A --no-headers 2>&1 | head -8")
-    return vm.run(ENV)[1]
+    return slot_env(vm)
+
+
+def booted(vm):
+    """(slot, version) the guest booted: rauc.slot= on the kernel command line (GRUB and the signed UKIs both set it)."""
+    _, o = vm.run("echo \"SLOT=$(sed -n 's/.*rauc\\.slot=\\([AB]\\).*/\\1/p' /proc/cmdline)\"; . /usr/lib/os-release; echo \"VER=$ONEMIND_VERSION\"")
+    return tag(o, "SLOT"), tag(o, "VER")
 
 
 def install(vm, bundle, timeout=2400):
@@ -328,7 +343,7 @@ def recovery_check(vm, full=True):
                   f"echo \"MARKER=$(cat /boot/efi/onemind/pending 2>/dev/null | tr ' ' :)\"")
     d["esp_note"] = (tag(o, "NOTE") or "0") != "0"
     d["esp_marker"] = tag(o, "MARKER") or ""
-    d["env"] = envkv(vm.run(ENV)[1])
+    d["env"] = slot_env(vm)
     return d
 
 
@@ -341,10 +356,21 @@ def other(slot):
     return "B" if slot == "A" else "A"
 
 
+BAD_LINES = ("echo \"IMG2=$(grep -c 'version=2 verdict=image-bad' /data/onemind/bad-releases 2>/dev/null)\"; "
+             "echo \"ENV2=$(grep -c 'version=2 verdict=environment-bad' /data/onemind/bad-releases 2>/dev/null)\"")
+
+
+def bad_lines(vm):
+    """(image-bad, environment-bad) line counts for version 2 in bad-releases."""
+    _, o = vm.run(BAD_LINES)
+    return int(tag(o, "IMG2") or 0), int(tag(o, "ENV2") or 0)
+
+
 def datafail(vm):
-    """TD1-TD3 (CRITERIA-DATAFAIL.md), from whatever committed state the earlier tests left."""
-    _, o = vm.run("echo \"SLOT=$(sed -n 's/.*rauc\\.slot=\\([AB]\\).*/\\1/p' /proc/cmdline)\"; . /usr/lib/os-release; echo \"VER=$ONEMIND_VERSION\"")
-    S, V = tag(o, "SLOT"), tag(o, "VER")
+    """TD1-TD3 (CRITERIA-DATAFAIL.md), from whatever committed state the earlier tests left. On the signed-UKI route
+    (section 4) a new slot gets one trial boot, so TD2 and TD3 end in the gate's fell-back mode."""
+    efi = vm.route.name == "efi"
+    S, V = booted(vm)
 
     vm.mark(f"TD1 data disk detached, committed slot {S} v{V}")
     vm.poweroff(); set_data(vm, False); vm.restart("TD1 boot with the data disk detached")
@@ -365,35 +391,50 @@ def datafail(vm):
     # recorded one legitimately. TD2 only asks that this trial adds none (#226).
     _, o = vm.run("echo \"BAD2=$(cat /data/onemind/bad-releases 2>/dev/null | grep -c 'version=2 ')\"")
     bad2_before = int(tag(o, "BAD2") or 0)
+    lines_before = bad_lines(vm)
     rc, _ = install(vm, "good.raucb")
     vm.poweroff(); set_data(vm, False); vm.restart("TD2 trial boot with the data disk detached")
     d = recovery_check(vm)
     vm.poweroff(); set_data(vm, True); vm.restart("TD2 trial boot with the data disk restored")
-    g = vm.wait_gate(); vm.shell_ready()
+    g = vm.wait_gate(); line = vm.last_gate; vm.shell_ready()
     _, o = vm.run("echo \"BAD2=$(cat /data/onemind/bad-releases 2>/dev/null | grep -c 'version=2 ')\"")
-    record("TD2", rc == 0 and d["slot"] == T and d["decision"] == "trial" and reachable(d) and f"{T}_OK=1" in d["env"]
-           and d["esp_marker"] == f"{T}:2" and g == ("mark-good", T, "2") and int(tag(o, "BAD2") or 0) == bad2_before,
-           f"rc={rc} recovery={ {k: v for k, v in d.items() if k != 'env'} } env={d['env']} restored={g} "
-           f"bad_v2_lines={bad2_before}->{tag(o, 'BAD2')}")
+    lines_after = bad_lines(vm)
+    detail = (f"rc={rc} route={vm.route.name} recovery={ {k: v for k, v in d.items() if k != 'env'} } env={d['env']} "
+              f"restored={g} bad_v2_lines={bad2_before}->{tag(o, 'BAD2')} image_bad,env_bad={lines_before}->{lines_after}")
+    trial_ok = rc == 0 and d["slot"] == T and d["decision"] == "trial" and reachable(d) and d["esp_marker"] == f"{T}:2"
+    if efi:   # the trial used its one boot in recovery: back on S, verdict environment-bad (section 4)
+        record("TD2", trial_ok and f"{S}_OK=1" in d["env"] and g == ("fell-back", S, V)
+               and "verdict=environment-bad" in line
+               and lines_after == (lines_before[0], lines_before[1] + 1), detail)
+    else:
+        record("TD2", trial_ok and f"{T}_OK=1" in d["env"]
+               and g == ("mark-good", T, "2") and int(tag(o, "BAD2") or 0) == bad2_before, detail)
 
-    T2, O = other(T), T
+    # The slot committed now: T after TD2 on GRUB, still S on the UKI route.
+    T2, O = other(g[1]), g[1]
+    O_ver = V if efi else "2"
     vm.mark(f"TD3 good -> {T2}, data disk detached for the whole trial")
+    lines_before = bad_lines(vm)
     rc, _ = install(vm, "good.raucb")
     vm.poweroff(); set_data(vm, False); vm.restart("TD3 trial boots with the data disk detached")
+    want = slotstate.td3_boots(vm.route, T2, O)
     seen = []
-    for i in range(4):
+    for i in range(len(want)):
         d = recovery_check(vm, full=False)
         seen.append((d["slot"], d["decision"]))
-        if i < 3:
+        if i < len(want) - 1:
             vm.send("systemctl reboot")
     vm.poweroff(); set_data(vm, True); vm.restart("TD3 boot with the data disk restored")
     g = vm.wait_gate(); line = vm.last_gate; vm.shell_ready()
     _, o = vm.run("echo \"LAST_BAD=$(tail -n1 /data/onemind/bad-releases | cut -d' ' -f2- | tr ' ' :)\"")
-    want = [(T2, "trial")] * 3 + [(O, "fell-back")]
+    lines_after = bad_lines(vm)
     verdict = re.search(r"verdict=(\S+)", line)
-    record("TD3", rc == 0 and seen == want and g == ("fell-back", O, "2") and "verdict=environment-bad" in line
-           and tag(o, "LAST_BAD") == "version=2:verdict=environment-bad",
-           f"rc={rc} boots={seen} restored={g} verdict={verdict.group(1) if verdict else None} last_bad={tag(o, 'LAST_BAD')}")
+    # UKI route: TD2 already wrote an environment-bad v2 line, so TD3 must add one more (section 4).
+    added = lines_after[1] == lines_before[1] + 1 if efi else True
+    record("TD3", rc == 0 and seen == want and g == ("fell-back", O, O_ver) and "verdict=environment-bad" in line
+           and tag(o, "LAST_BAD") == "version=2:verdict=environment-bad" and added,
+           f"rc={rc} route={vm.route.name} boots={seen} want={want} restored={g} verdict={verdict.group(1) if verdict else None} "
+           f"last_bad={tag(o, 'LAST_BAD')} image_bad,env_bad={lines_before}->{lines_after}")
 
 
 def main():
@@ -455,23 +496,23 @@ def main():
 
     if want("T2"):
         vm.mark("T2 wrong-key bundle")
-        before = vm.run(ENV)[1]
+        before = slot_env(vm)
         rc, out = install(vm, "wrong-key.raucb", 900)
-        after = vm.run(ENV)[1]
+        after = slot_env(vm)
         sig = re.search(r"(?i)signature|verif|certificate", out) is not None
         _, pend = vm.run("cat /data/onemind/pending 2>/dev/null || echo none")
-        record("T2", rc != 0 and sig and envkv(before) == envkv(after) != [] and "none" in pend,
-               f"rc={rc} sig_error={sig} env_unchanged={envkv(before)==envkv(after)!=[]} marker_written={'none' not in pend}")
+        record("T2", rc != 0 and sig and before == after != [] and "none" in pend,
+               f"rc={rc} sig_error={sig} env_unchanged={before == after != []} env={after} marker_written={'none' not in pend}")
 
     if want("T11"):
         vm.mark("T11 plain-format bundle, valid signature, verity-only policy")
-        before = vm.run(ENV)[1]
+        before = slot_env(vm)
         rc, out = install(vm, "plain-good.raucb", 900)
-        after = vm.run(ENV)[1]
+        after = slot_env(vm)
         fmt = "Bundle format 'plain' not allowed" in out
         _, pend = vm.run("cat /data/onemind/pending 2>/dev/null || echo none")
-        record("T11", rc != 0 and fmt and envkv(before) == envkv(after) != [] and "none" in pend,
-               f"rc={rc} format_error={fmt} env_unchanged={envkv(before)==envkv(after)!=[]} marker_written={'none' not in pend}")
+        record("T11", rc != 0 and fmt and before == after != [] and "none" in pend,
+               f"rc={rc} format_error={fmt} env_unchanged={before == after != []} marker_written={'none' not in pend}")
 
     try:
         if want("T3"):
@@ -513,15 +554,18 @@ def main():
             rc, seg = update_and_reboot(vm, bundle)
             ts = time.time()
             g = vm.wait_gate(3000); s = vm.since(seg)
-            attempts = s.count(mark); grub = re.findall(r"GRUB-RAUC: [^\n]*", s)
+            attempts = s.count(mark)
+            boot = re.findall(vm.route.boot_line, s) if vm.route.boot_line else []
             vm.shell_ready(); env = state(vm, f"{tid}-end")
             seg2 = vm.here(); vm.send("systemctl reboot")
             g2 = vm.wait_gate(); s2 = vm.since(seg2)
             retried = mark in s2
             vm.shell_ready()
-            record(tid, rc == 0 and attempts == 3 and g == ("fell-back", "B", "2") and "A_OK=0" in env
+            # GRUB tries a new slot 3 times; the firmware's BootNext gives it one boot (CRITERIA.md section 5).
+            record(tid, rc == 0 and attempts == vm.route.trial_boots and g == ("fell-back", "B", "2") and "A_OK=0" in env
                    and not retried and g2 == ("committed-boot", "B", "2"),
-                   f"rc={rc} attempts={attempts} in {time.time()-ts:.0f}s grub={grub[-1] if grub else ''} result={g} retried_next_boot={retried}")
+                   f"rc={rc} route={vm.route.name} attempts={attempts}/{vm.route.trial_boots} in {time.time()-ts:.0f}s "
+                   f"boot_line={boot[-1] if boot else ''} env={env} result={g} retried_next_boot={retried}")
 
         if want("T8"):
             vm.mark("T8 power cut during write (target A)")
@@ -547,16 +591,26 @@ def main():
 
         if want("T9"):
             vm.mark("T9 power cut in commit window (target B)")
+            c_slot, c_ver = booted(vm)          # the committed slot before the install (UKI route: where it lands)
             rc, seg = update_and_reboot(vm, "good.raucb")
             vm.expect(r"HEALTH-GATE: \S+ start slot=B version=2 mode=trial", 1500)
             vm.expect(r"CHECK (pass|fail)", 900)
             committed_before = "RESULT mark-good" in vm.since(seg)
             vm.kill()
             vm.restart("T9 restart")
-            grub = vm.expect(r"GRUB-RAUC: [^\n]*", 300).group(0)
-            g = vm.wait_gate(); vm.shell_ready(); state(vm, "T9-end")
-            record("T9", rc == 0 and not committed_before and "B_TRY=2" in grub and g == ("mark-good", "B", "2"),
-                   f"rc={rc} killed_before_commit={not committed_before} next_boot='{grub.strip()}' result={g}")
+            if vm.route.name == "grub":
+                grub = vm.expect(r"GRUB-RAUC: [^\n]*", 300).group(0)
+                g = vm.wait_gate(); vm.shell_ready(); state(vm, "T9-end")
+                record("T9", rc == 0 and not committed_before and "B_TRY=2" in grub and g == ("mark-good", "B", "2"),
+                       f"rc={rc} killed_before_commit={not committed_before} next_boot='{grub.strip()}' result={g}")
+            else:
+                # One trial boot (CRITERIA.md section 5): the cut ends it, the firmware boots the committed slot.
+                g = vm.wait_gate(); vm.shell_ready(); env = state(vm, "T9-end")
+                b_again = re.search(r"HEALTH-GATE: \S+ start slot=B ", vm.since(0)) is not None
+                record("T9", rc == 0 and not committed_before and g == ("fell-back", c_slot, c_ver) and not b_again
+                       and "B_OK=0" in env,
+                       f"rc={rc} killed_before_commit={not committed_before} committed_before_install={c_slot}/v{c_ver} "
+                       f"result={g} b_started_again={b_again} env={env} gate='{vm.last_gate.strip()[:160]}'")
 
         if want("T10"):
             vm.mark("T10 naive gate observation (target A)")

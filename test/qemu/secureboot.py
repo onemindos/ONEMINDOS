@@ -119,22 +119,9 @@ def fresh_disk(src, work, name):
     return dst
 
 
-def parse_efi(text):
-    """efibootmgr output -> {"BootCurrent", "BootNext", "BootOrder": [...], "A"/"B": boot number, "A_line"/"B_line"}.
-    Entry labels are the RAUC bootnames; the label ends at the tab before the device path (as RAUC reads it)."""
-    text = battery.strip_escapes(text)
-    st = {"BootCurrent": None, "BootNext": None, "BootOrder": [], "A": None, "B": None, "A_line": "", "B_line": ""}
-    for k in ("BootCurrent", "BootNext"):
-        m = re.search(rf"^{k}: ([0-9A-Fa-f]{{4}})\s*$", text, re.M)
-        st[k] = m.group(1).upper() if m else None
-    m = re.search(r"^BootOrder: (\S+)", text, re.M)
-    st["BootOrder"] = [x.upper() for x in m.group(1).split(",")] if m else []
-    for m in re.finditer(r"^Boot([0-9A-Fa-f]{4})[* ] (.+)$", text, re.M):
-        # The label ends at the tab before the device path; a console that expands tabs leaves spaces instead.
-        label = re.split(r"\t|\s{2,}|\s+(?=HD\()", m.group(2))[0].strip()
-        if label in ("A", "B") and st[label] is None:
-            st[label], st[label + "_line"] = m.group(1).upper(), m.group(0).strip()
-    return st
+# efibootmgr output -> {"BootCurrent", "BootNext", "BootOrder": [...], "A"/"B": boot number, "A_line"/"B_line"}. One
+# parser for every harness: the battery reads slot state on the signed-UKI route with it too (slotstate.py, Lane S).
+parse_efi = battery.slotstate.parse_efi
 
 
 def sb5_verdict(installed, gate1, gate2, after):

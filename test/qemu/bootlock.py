@@ -115,6 +115,10 @@ def main():
     ap.add_argument("--log", required=True)
     ap.add_argument("--results")
     a = ap.parse_args()
+    if battery.slotstate.for_fixtures(a.fixtures).name != "grub":
+        # Not a verdict: the signed-UKI route has no GRUB menu to lock (Lane S part S-IJ covers its boot lock).
+        sys.exit("bootlock.py tests the GRUB boot menu, but these fixtures are on the signed-UKI route. "
+                 "Make GRUB-route fixtures first: make fixtures BOARD=x86_64-efi SECUREBOOT=0")
     fb.make_work(a.fixtures, a.work)
     logf = open(a.log, "w")
     t0 = time.time()

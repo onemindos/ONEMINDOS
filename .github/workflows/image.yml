@@ -191,18 +191,14 @@ jobs:
             $(sed -n 's/^\([A-Z]*=.*\)/--build-arg \1/p' os/rootfs/debian.args) \
             --cache-from type=gha,scope=tools-ubuntu-24.04 --cache-to type=gha,mode=max,scope=tools-ubuntu-24.04 \
             --load -t onemind-tools:ci .
-      # The fixtures (test/qemu/mkfixtures.sh) are still the GRUB route: first boot, boot lock, rollback and power cut
-      # below, and the T-battery, keep testing the GRUB route that vm, cloud, cloud-proxmox, the GPU variant and the
-      # realtime board ship. Lane S part S-K ports them to the signed-UKI route; until then SB1-SB9 (battery job) and
-      # the installer job (I1-I5 install and boot the default x86_64-efi image) test the UKI route.
+      # The fixtures follow the board's boot route (Lane S part S-K, CRITERIA.md section 5): x86_64-efi makes
+      # signed-UKI-route fixtures (throwaway db key, booted with Secure Boot off), so first boot, rollback and power cut
+      # run on the route the box ships. GRUB coverage: the boot menu lock below on SECUREBOOT=0 fixtures, the vm-do
+      # battery, and the Ubuntu-leg nightly.
       - name: Fixtures
         run: make fixtures BOARD=x86_64-efi UPTO=T5 TOOLS=onemind-tools:ci
       - name: First boot into OneMind (F0-F4)
         run: make firstboot BOARD=x86_64-efi FUPTO=F4 TOOLS=onemind-tools:ci
-      # Boot menu lock (B1-B6, test/qemu/CRITERIA-BOOTLOCK.md): `e` at GRUB asks for a login. Runs after firstboot
-      # because `make firstboot` removes the work disk it copied, and this copies the fixture disk again.
-      - name: Boot menu lock (B1-B6)
-        run: make bootlock BOARD=x86_64-efi TOOLS=onemind-tools:ci
       # Go back to the previous OS version (RB0-RB4, test/qemu/CRITERIA-ROLLBACK.md, P-16): a good update, then an
       # approved os-rollback through the host service boots slot A again and the gate commits it. Copies the fixture disk.
       - name: Go back to the previous version (RB0-RB4)
@@ -211,6 +207,14 @@ jobs:
       # VM 501 bug 1): own VM, own work dir.
       - name: Power cut in the first minute, k3s repair (F26-F28, F33)
         run: make powercut BOARD=x86_64-efi TOOLS=onemind-tools:ci
+      # The boot menu lock tests GRUB's menu, which the signed-UKI route does not have (vm, cloud, the GPU variant and
+      # the realtime board still ship it). It needs GRUB-route fixtures, so they are remade here, last: no KVM, a few
+      # minutes of container time.
+      - name: GRUB-route fixtures for the boot menu lock
+        run: make fixtures BOARD=x86_64-efi UPTO=T1 SECUREBOOT=0 TOOLS=onemind-tools:ci
+      # Boot menu lock (B1-B6, test/qemu/CRITERIA-BOOTLOCK.md): `e` at GRUB asks for a login.
+      - name: Boot menu lock (B1-B6)
+        run: make bootlock BOARD=x86_64-efi TOOLS=onemind-tools:ci
       - name: Summary and trimmed log
         if: always()
         run: |
