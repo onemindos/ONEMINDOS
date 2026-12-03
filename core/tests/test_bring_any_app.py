@@ -75,6 +75,8 @@ def test_compose_plan_pins_tags_then_scans_and_waits_for_one_owner_approval(clie
     pinned = f"ghcr.io/example/web:1.4@{INDEX_DIGEST}"
     assert tools.resolved == ["ghcr.io/example/web:1.4"] and store.image_scanner.seen == [[pinned]]
     assert any("pinned to" in w for w in plan["warnings"])
+    assert plan["facts"]["workloads"] == [{"kind": "Deployment", "name": "web", "container": "web", "image": pinned, "ports": [3000]}]
+    assert plan["facts"]["services"] == [{"name": "web", "type": "ClusterIP", "ports": [3000]}] and plan["facts"]["storage"] == []
     root = store.fetcher.path(store.custom.key(plan["url"]), plan["commit"])
     image = yaml.safe_load((root / "manifests/web-deployment.yaml").read_text())["spec"]["template"]["spec"]["containers"][0]["image"]
     assert image == pinned and not executor.calls
@@ -212,3 +214,20 @@ def test_kube_job_tools_run_hardened_jobs_with_pinned_images():
         assert spec["automountServiceAccountToken"] is False and spec["hostNetwork"] is False
         sec = spec["containers"][0]["securityContext"]
         assert sec["runAsNonRoot"] and sec["readOnlyRootFilesystem"] and sec["capabilities"] == {"drop": ["ALL"]}
+
+
+def test_plan_facts_name_what_runs_the_ports_and_the_storage():
+    files = {
+        "manifests/a.yaml": yaml.safe_dump(deployment("db", "ghcr.io/example/db@" + DIGEST)),
+        "manifests/b.yaml": yaml.safe_dump({"apiVersion": "v1", "kind": "PersistentVolumeClaim", "metadata": {"name": "data"},
+                                            "spec": {"resources": {"requests": {"storage": "5Gi"}}}}),
+        "manifests/c.yaml": yaml.safe_dump({**SERVICE, "spec": {"type": "NodePort", "ports": [{"port": 5432}, {"port": "x"}]}}),
+        "manifests/d.yaml": "{ not: [valid",
+        "manifests/kustomization.yaml": yaml.safe_dump({"kind": "Kustomization"}),
+        "onemind.app.yaml": yaml.safe_dump({"kind": "App"}),
+    }
+    facts = bringany.plan_facts(files)
+    assert [(w["kind"], w["name"], w["image"].startswith("ghcr.io/example/db@")) for w in facts["workloads"]] == [("Deployment", "db", True)]
+    assert facts["storage"] == [{"name": "data", "size": "5Gi"}]
+    assert facts["services"] == [{"name": "web", "type": "NodePort", "ports": [5432]}]
+    assert bringany.plan_facts({}) == {"workloads": [], "services": [], "storage": []}

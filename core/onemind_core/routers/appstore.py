@@ -122,12 +122,40 @@ class ComposeRefusal(BaseModel):
     message: str
 
 
+class PlanWorkload(BaseModel):
+    kind: str
+    name: str
+    container: str
+    image: str
+    ports: list[int]
+
+
+class PlanService(BaseModel):
+    name: str
+    type: str
+    ports: list[int]
+
+
+class PlanStorage(BaseModel):
+    name: str
+    size: str | None = None
+
+
+class PlanFacts(BaseModel):
+    """What will run, which ports open and what storage is claimed, read from the recorded files."""
+
+    workloads: list[PlanWorkload] = []
+    services: list[PlanService] = []
+    storage: list[PlanStorage] = []
+
+
 class DeployPlanResult(CustomPlanResult):
     """A Compose or Helm plan (Market 2.0 task 7): the custom app plan, plus what the conversion said."""
 
     source: Literal["compose", "helm"]
     refusals: list[ComposeRefusal] = []
     warnings: list[str] = []
+    facts: PlanFacts = PlanFacts()
 
 
 class CustomRollbackResult(BaseModel):

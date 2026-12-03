@@ -7722,6 +7722,14 @@
             "title": "Commit",
             "type": "string"
           },
+          "facts": {
+            "$ref": "#/components/schemas/PlanFacts",
+            "default": {
+              "services": [],
+              "storage": [],
+              "workloads": []
+            }
+          },
           "images": {
             "default": [],
             "items": {
@@ -18617,6 +18625,37 @@
         "title": "PlanBody",
         "type": "object"
       },
+      "PlanFacts": {
+        "description": "What will run, which ports open and what storage is claimed, read from the recorded files.",
+        "properties": {
+          "services": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/PlanService"
+            },
+            "title": "Services",
+            "type": "array"
+          },
+          "storage": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/PlanStorage"
+            },
+            "title": "Storage",
+            "type": "array"
+          },
+          "workloads": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/PlanWorkload"
+            },
+            "title": "Workloads",
+            "type": "array"
+          }
+        },
+        "title": "PlanFacts",
+        "type": "object"
+      },
       "PlanPreview": {
         "description": "GET /v1/apps/{id}/plan and POST /v1/plans (contract §12.4): what an action would do. Files nothing.",
         "properties": {
@@ -18676,6 +18715,92 @@
           "plan_sha256"
         ],
         "title": "PlanPreview",
+        "type": "object"
+      },
+      "PlanService": {
+        "properties": {
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "ports": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "Ports",
+            "type": "array"
+          },
+          "type": {
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "type",
+          "ports"
+        ],
+        "title": "PlanService",
+        "type": "object"
+      },
+      "PlanStorage": {
+        "properties": {
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "size": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Size"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "title": "PlanStorage",
+        "type": "object"
+      },
+      "PlanWorkload": {
+        "properties": {
+          "container": {
+            "title": "Container",
+            "type": "string"
+          },
+          "image": {
+            "title": "Image",
+            "type": "string"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "ports": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "Ports",
+            "type": "array"
+          }
+        },
+        "required": [
+          "kind",
+          "name",
+          "container",
+          "image",
+          "ports"
+        ],
+        "title": "PlanWorkload",
         "type": "object"
       },
       "PluginSlot": {

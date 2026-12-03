@@ -232,6 +232,53 @@ def helm_files(app_id: str, name: str | None, rendered: str, chart_label: str, p
     return files, warnings
 
 
+WORKLOAD_KINDS = {"Deployment", "StatefulSet", "DaemonSet", "Job", "CronJob"}
+
+
+def _int(v: Any) -> int | None:
+    return v if isinstance(v, int) and not isinstance(v, bool) else None
+
+
+def plan_facts(files: dict[str, str]) -> dict[str, list[dict]]:
+    """What an owner is asked to approve, read back from the files the plan recorded: what will run (with its
+    images and ports), the Services that open ports, and the storage it claims. Facts only: the sandbox rules and the
+    scan judge them. Output the reader cannot parse is simply left out, never guessed."""
+    out: dict[str, list[dict]] = {"workloads": [], "services": [], "storage": []}
+    for path, body in sorted(files.items()):
+        if not path.startswith("manifests/") or path.endswith("kustomization.yaml"):
+            continue
+        try:
+            docs = [d for d in yaml.safe_load_all(body) if isinstance(d, dict)]
+        except (yaml.YAMLError, RecursionError):
+            continue
+        for doc in docs:
+            kind = str(doc.get("kind") or "")
+            meta = doc.get("metadata") if isinstance(doc.get("metadata"), dict) else {}
+            name = str(meta.get("name") or "")[:100]
+            spec = doc.get("spec") if isinstance(doc.get("spec"), dict) else {}
+            if kind in WORKLOAD_KINDS:
+                containers = ((_pod_spec(doc) or {}).get("containers") or [])
+                for c in (c for c in containers if isinstance(c, dict)):
+                    ports = [n for n in (_int(p.get("containerPort")) for p in c.get("ports") or [] if isinstance(p, dict)) if n]
+                    out["workloads"].append({"kind": kind, "name": name, "container": str(c.get("name") or "")[:100],
+                                             "image": str(c.get("image") or "")[:300], "ports": ports})
+                for claim in spec.get("volumeClaimTemplates") or []:
+                    if isinstance(claim, dict):
+                        out["storage"].append(_claim(claim, f"{name} (per replica)"))
+            elif kind == "Service":
+                ports = [n for n in (_int(p.get("port")) for p in spec.get("ports") or [] if isinstance(p, dict)) if n]
+                out["services"].append({"name": name, "type": str(spec.get("type") or "ClusterIP")[:30], "ports": ports})
+            elif kind == "PersistentVolumeClaim":
+                out["storage"].append(_claim(doc, name))
+    return out
+
+
+def _claim(doc: dict, name: str) -> dict:
+    spec = doc.get("spec") if isinstance(doc.get("spec"), dict) else {}
+    size = ((spec.get("resources") or {}).get("requests") or {}).get("storage")
+    return {"name": name[:120], "size": str(size)[:30] if size is not None else None}
+
+
 class BringAny:
     """POST /v1/deploy/compose/plan and /v1/deploy/helm/plan: one plan shape for every input."""
 
@@ -274,7 +321,7 @@ class BringAny:
         if not res.ok:
             return self._blocked(p, "compose", url, app_id, [], res.refusals, warnings)
         plan = self.store.custom.plan_local(p, url, "compose", app_id, res.files)
-        return {**plan, "source": "compose", "refusals": [], "warnings": warnings}
+        return {**plan, "source": "compose", "refusals": [], "warnings": warnings, "facts": plan_facts(res.files)}
 
     def plan_helm(self, p: Principal, app_id: str, name: str | None, chart: str, version: str, repo: str | None) -> dict:
         problems = chart_problems(chart, version, repo)
@@ -295,7 +342,7 @@ class BringAny:
             return self._blocked(p, "helm", url, app_id, [f"the rendered chart was refused: {exc}"], [], [])
         warnings += [f"{r}: only one architecture is published" for r in pin.single_arch]
         plan = self.store.custom.plan_local(p, url, f"{chart}@{version}", app_id, files)
-        return {**plan, "source": "helm", "refusals": [], "warnings": warnings}
+        return {**plan, "source": "helm", "refusals": [], "warnings": warnings, "facts": plan_facts(files)}
 
 
 def chart_problems(chart: str, version: str, repo: str | None) -> list[str]:

@@ -160,6 +160,11 @@ export type CustomPlan = components['schemas']['CustomPlanResult'];
 export type CustomRevision = components['schemas']['CustomRevisionOut'];
 export type CustomApp = components['schemas']['CustomAppRow'];
 export type CustomRollbackPlan = components['schemas']['CustomRollbackResult'];
+/** POST /v1/deploy/compose/plan and /v1/deploy/helm/plan (Market 2.0 task 7): the custom plan plus what will run. */
+export type DeployPlan = components['schemas']['DeployPlanResult'];
+/** GET /v1/kits (Market 3.0 task 13): a kit and the state of each member app. */
+export type Kit = components['schemas']['Kit'];
+export type KitMember = components['schemas']['KitMember'];
 
 /** POST /v1/deploy/compose (PD-13): a conversion only; it writes nothing on the box. */
 export interface ComposeResult {

@@ -20,7 +20,7 @@ export const WAYS: Way[] = [
   {
     title: 'A Compose file',
     body: 'OneMind converts it, pins every image to the exact version it finds, checks and scans the result, then asks you once before it installs.',
-    to: href.compose,
+    to: href.bring,
     icon: 'storage',
     command: 'onemind app deploy --compose FILE --app-id ID',
     open: 'Import a Compose file',
@@ -28,7 +28,7 @@ export const WAYS: Way[] = [
   {
     title: 'A Helm chart',
     body: 'The box renders the chart in a locked-down job. Anything that reaches outside the app, such as cluster roles or host folders, is refused.',
-    to: href.custom,
+    to: href.bring,
     icon: 'apps',
     command: 'onemind app deploy --helm-chart CHART --helm-version V --helm-repo URL --app-id ID',
     open: 'Deploy a Helm chart',
