@@ -16,6 +16,7 @@ import { formatAgo, secondsSince } from '../lib/time';
 import { useSignedIn } from '../session';
 import { AppPasswords } from './AppPasswords';
 import { SshKeys } from './SshKeys';
+import { ContactSide } from './ContactSide';
 import { RecoveryContacts } from './RecoveryContacts';
 import { IdentityFactors } from './IdentityFactors';
 import { MyDevices } from './MyDevices';
@@ -147,6 +148,7 @@ export function Account() {
         </Load>
       </Card>
       <RecoveryContacts />
+      <ContactSide />
       <MyDevices />
       <AppPasswords />
       <SshKeys />

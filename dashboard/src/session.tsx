@@ -4,6 +4,7 @@ import { HttpApi, type OneMindApi } from './api/client';
 import { DEMO_TOKENS } from './api/fixtures';
 import { MockApi } from './api/mock';
 import type { Principal } from './api/types';
+import { clearContactVault } from './data/contactVault';
 import { personKey } from './data/prefs';
 import type { PrincipalInfo } from './api/wiring';
 import { readLock, saveLock, type LockSummary } from './shell/lock/state';
@@ -154,6 +155,7 @@ export function SessionProvider({ deps, children }: { deps: SessionDeps; childre
     const current = sessionRef.current;
     sessionRef.current = null;
     writeStored(null);
+    void clearContactVault(); // a contact token and key belong to this sign-in only
     saveLock(summary);
     setLocked(summary);
     setSession(null);
