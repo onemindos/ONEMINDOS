@@ -108,11 +108,9 @@ cli work.comment_add s6-work
 cli work.comment_delete s6-work
 cli work.member_add s6-work
 cli work.member_remove s6-work
-cli work.project_delete s6-work
 cli work.section_create s6-work
 cli work.section_delete s6-work
 cli work.section_update s6-work
-cli work.task_delete s6-work
 group s8-cli-groups issue=#1232 S8: these settings have a dashboard screen but no `onemind` command group yet (automation, alerts, family, onboarding, files, sharing, plugins and others).
 cli alerts.ack s8-cli-groups
 cli alerts.resolve s8-cli-groups
