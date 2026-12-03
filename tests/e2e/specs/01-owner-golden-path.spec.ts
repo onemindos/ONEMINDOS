@@ -74,9 +74,14 @@ test('the Market lists the app with its trust facts, and blocks an unscanned one
   const blocked = (await hub.apps()).find((a) => a.id === E.unscannedApp);
   // The harness removes this app's scan record, so it is there and unscanned; if not, the harness is broken: fail (E2E_HUB_EXPECTED=1).
   skipUnlessExpected(!blocked || !!blocked.scan, `${E.unscannedApp} is not in the catalog unscanned on this hub`);
-  const bcard = page.getByRole('article', { name: blocked!.name, exact: true });
-  await expect(bcard.getByRole('button', { name: `Install ${blocked!.name}` })).toBeDisabled();
-  await expect(bcard).toContainText('Not scanned yet');
+  // The Discover page shows only a few apps per rail, so the unscanned app may not be on it: open its own page.
+  // There the app must be visibly marked not scanned and offer no way to install (the Request install button is
+  // disabled, with the reason beside it), and no other enabled request button may exist on the page.
+  await page.goto(`/market/${blocked!.id}`);
+  const install = page.getByRole('button', { name: `Request install ${blocked!.name}` });
+  await expect(install).toBeDisabled();
+  await expect(page.getByRole('main')).toContainText('Not scanned yet');
+  await expect(page.getByRole('button', { name: /^Request (install|deploy)/i, disabled: false })).toHaveCount(0);
 });
 
 test('the owner requests the install, approves it and sees it succeed', async ({ page, request }) => {
