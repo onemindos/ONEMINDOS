@@ -21,8 +21,8 @@ concurrency:
 
 jobs:
   # Which shards run (scripts/ci-core-matrix.py): a PR push runs the 6 SQLite shards; the merge
-  # queue runs the 4 PostgreSQL shards once per merge (founder, 2026-11-15: the org's 20 shared
-  # runners were the bottleneck); pushes to main and manual runs run all 7.
+  # queue runs the 8 PostgreSQL shards once per merge (founder, 2026-11-15: the org's 20 shared
+  # runners were the bottleneck; 8 shards instead of 4 since 2026-12-02); pushes to main and manual runs run all 14.
   plan:
     if: ${{ !github.event.pull_request.draft }}
     # CI-13 (#299): arm64-safe, no secrets, no Docker. Local Mac runner when LOCAL_RUNNER=on and the event is
@@ -52,14 +52,15 @@ jobs:
         run: python3 scripts/ci-core-matrix.py
 
   # CI-03 (#228): the suite used to run twice in one job, SQLite (~33 min) then PostgreSQL + NATS
-  # (~106 min). Now each backend is split into shards (6 SQLite since 2026-11-28, 4 PostgreSQL; one SQLite job on
+  # (~106 min). Now each backend is split into shards (6 SQLite since 2026-11-28, 8 PostgreSQL since 2026-12-02; one SQLite job on
   # 4 cores still took over 30 min in CI)
   # (ONEMIND_TEST_SHARD, tests/conftest.py), and every job runs pytest-xdist on all runner cores.
   # Each xdist worker gets its own PostgreSQL database; real-NATS tests share one worker.
   # Together the jobs run exactly the tests the old single job ran.
   # CI-13 (#299): one job per backend. The SQLite shards need no service containers, so they may run
   # on the Mac's local runner (arm64, no Docker); the PostgreSQL shards need postgres and nats
-  # containers and stay GitHub-hosted. The check names are unchanged: test (<backend> <k>/<n>).
+  # containers: they run on runners with Docker (merge-queue pool in the queue, onemind-kvm elsewhere) or GitHub-hosted.
+  # The check names keep the form test (<backend> <k>/<n>); main requires only merge-gate, never a shard name.
   test:
     name: test (${{ matrix.backend }} ${{ matrix.shard }})
     needs: plan
@@ -119,7 +120,10 @@ jobs:
     name: test (${{ matrix.backend }} ${{ matrix.shard }})
     needs: plan
     if: needs.plan.outputs.run_postgresql == 'true'
-    runs-on: ${{ (vars.KVM_RUNNER == 'on' && (contains(fromJSON('["push","schedule","workflow_dispatch","merge_group"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository))) && fromJSON('["self-hosted","onemind-kvm"]') || 'ubuntu-24.04' }}
+    # Merge queue first (MQ_RUNNER, merge_group only): these shards are the longest job of a queue entry, so they take the
+    # merge-queue pool, which pull requests can never select, instead of waiting behind PR image and battery jobs on
+    # onemind-kvm. The pool's runners must have Docker for the service containers (scripts/ci-runner/README.md).
+    runs-on: ${{ (vars.MQ_RUNNER == 'on' && github.event_name == 'merge_group') && fromJSON('["self-hosted","onemind-mq"]') || (vars.KVM_RUNNER == 'on' && (contains(fromJSON('["push","schedule","workflow_dispatch","merge_group"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository))) && fromJSON('["self-hosted","onemind-kvm"]') || 'ubuntu-24.04' }}
     timeout-minutes: 60   # a safety net (raised from 40, founder 2026-11-23); a shard takes about 15 min (CI-03 target: under 20)
     strategy:
       fail-fast: false
