@@ -339,7 +339,7 @@ def test_photos_switch_blocks_new_and_existing_photo_shares_only(pfc, clock):
     phone.upload(phone.key("a1"), data)
     photo = {"photo": sha(data)}
     file = put(pfc, ADULT, "shared", "/", "notes.txt", b"trip notes")
-    token = ok(share(pfc, ADULT, clock, [photo, file]), 201)["one_time"]["token"]
+    token = make_share(pfc, ADULT, clock, [photo, file])["one_time"]["token"]
     url = f"/v1/share/{token}"
     assert pfc.get(f"{url}/items/0").content == data
 
@@ -348,10 +348,10 @@ def test_photos_switch_blocks_new_and_existing_photo_shares_only(pfc, clock):
     assert pfc.get(f"{url}/items/0").status_code == 404
     assert [item["available"] for item in ok(pfc.get(url))["items"]] == [False, True]
     assert pfc.get(f"{url}/items/1").content == b"trip notes"
-    assert share(pfc, ADULT, clock, [file]).status_code == 201
+    assert make_share(pfc, ADULT, clock, [file])["id"]
 
     assert run(pfc, clock, "app.enable", {"app_id": "photos"}).json()["state"] == "succeeded"
-    assert share(pfc, ADULT, clock, [photo]).status_code == 201
+    assert make_share(pfc, ADULT, clock, [photo])["id"]
     assert pfc.get(f"{url}/items/0").content == data
 
 
