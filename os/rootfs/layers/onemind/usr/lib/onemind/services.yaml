@@ -12,7 +12,9 @@ services:
      depends_on: [onemind-nats.service, onemind-host.socket],
      description: "The front door: dashboard, phone app, CLI and agents all talk to it. It holds the approval queue and the audit log."}
   - {unit: onemind-gateway-kube.service, name: Gateway Kubernetes access, docs: docs/leap/core/IMAGES.md, restartable: false, risk: low,
-     depends_on: [k3s.service], description: "Waits for Kubernetes at boot and gives the gateway its limited access file, so it can install and run apps."}
+     depends_on: [k3s.service], description: "Gives the gateway its limited Kubernetes access file with a 24-hour key, at boot and every 6 hours, so it can install and run apps."}
+  - {unit: onemind-gateway-kube.timer, name: Gateway Kubernetes key renewal, docs: docs/leap/core/SECURITY.md, restartable: false, risk: low,
+     depends_on: [onemind-gateway-kube.service], description: "Renews the gateway's 24-hour Kubernetes key every 6 hours, so a stolen key stops working within a day."}
   - {unit: onemind-pim-dav.socket, name: Calendar and contacts socket, docs: docs/leap/core/FILE-SHARING.md, restartable: false, risk: low,
      depends_on: [], description: "Lets only the gateway reach the calendar and contacts service on this box."}
   - {unit: onemind-pim-dav.service, name: Calendar and contacts sync, docs: docs/leap/core/FILE-SHARING.md, restartable: true, risk: medium,
