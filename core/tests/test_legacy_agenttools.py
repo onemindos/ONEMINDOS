@@ -30,6 +30,9 @@ from onemind_core.nodes import NodeRegistry
 NATS_SERVER = shutil.which("nats-server")
 needs_server = pytest.mark.skipif(NATS_SERVER is None, reason="nats-server is not installed")
 SUBJECT = "agents.prompt.cc.owner.one"
+# How long a message the scenario is sure to get may take on a loaded CI runner. next_msg returns as soon as it
+# arrives, so this only moves the deadline; the "nothing else went out" checks keep their short windows.
+DELIVERY_S = 10
 
 
 def observation(name, *, state="joined", ready=True, subject=SUBJECT, harness=None, trust="verified"):
@@ -90,7 +93,7 @@ def run(broker, scenario, roster=None, **kw):
         await agent.connect(url, nkeys_seed=str(keys / "test-client.nk"), allow_reconnect=False)
         tools = AgentTools(bus, roster, **kw)
         try:
-            async with asyncio.timeout(20):
+            async with asyncio.timeout(60):
                 await scenario(tools, tools.session(), agent, keys)
         finally:
             await tools.aclose()
@@ -143,7 +146,7 @@ def test_prompt_is_signed_the_reply_arrives_and_the_run_is_listed(broker):
         prompts = await agent.subscribe(SUBJECT)
         await agent.flush()
         started = await s.call("prompt", {"agent": "cc", "text": "summarise the logs"})
-        sent = await prompts.next_msg(timeout=3)
+        sent = await prompts.next_msg(timeout=DELIVERY_S)
         assert json.loads(sent.data) == {"prompt": "summarise the logs"}
         who = SenderVerifier(lambda: datetime.now(UTC)).classify(
             sent.headers[SENDER_HEADER], SUBJECT, sent.data, user=load_seed(keys / "gateway.nk")[0])
@@ -179,7 +182,7 @@ def test_budgets_and_loop_guards_refuse_before_anything_is_sent(broker):
         assert "already got" in (await s.call("prompt", {"agent": "cc", "text": "one"}))["error"]
         assert "run_id" in await s.call("prompt", {"agent": "hermes", "text": "two"})
         assert "budget" in (await s.call("prompt", {"agent": "cc", "text": "three"}))["error"]
-        assert [(await seen.next_msg(timeout=3)).subject for _ in range(2)] == [SUBJECT, "agents.prompt.hermes.owner.one"]
+        assert [(await seen.next_msg(timeout=DELIVERY_S)).subject for _ in range(2)] == [SUBJECT, "agents.prompt.hermes.owner.one"]
         with pytest.raises(TimeoutError):
             await seen.next_msg(timeout=0.3)  # nothing else went out
         # a new turn has a fresh turn budget but the hub's hourly count carries over
@@ -218,7 +221,7 @@ def test_only_a_clarification_can_be_answered_and_an_approval_is_left_to_a_perso
         prompts = await agent.subscribe(SUBJECT)
         await agent.flush()
         started = await s.call("prompt", {"agent": "cc", "text": "tidy up"})
-        sent = await prompts.next_msg(timeout=3)
+        sent = await prompts.next_msg(timeout=DELIVERY_S)
         rid = started["run_id"]
         assert "error" in await s.call("answer_agent", {"run_id": rid, "text": "yes"})  # nothing asked yet
 
@@ -236,7 +239,7 @@ def test_only_a_clarification_can_be_answered_and_an_approval_is_left_to_a_perso
         waited = await s.call("wait", {"run_id": rid, "seconds": 5})
         assert waited["state"] == "asking" and waited["question"] == {"text": "Which folder?"}
         assert (await s.call("answer_agent", {"run_id": rid, "text": "Photos"}))["state"] == "running"
-        got = await answers.next_msg(timeout=3)
+        got = await answers.next_msg(timeout=DELIVERY_S)
         assert json.loads(got.data) == {"type": "answer", "data": {"id": "q2", "text": "Photos"}}
         assert SENDER_HEADER in got.headers
         assert "error" in await s.call("answer_agent", {"run_id": rid, "text": "again"})  # answered once
@@ -251,7 +254,7 @@ def test_cancel_closes_the_run_and_says_the_agent_may_still_act(broker):
         prompts = await agent.subscribe(SUBJECT)
         await agent.flush()
         rid = (await s.call("prompt", {"agent": "cc", "text": "long job"}))["run_id"]
-        sent = await prompts.next_msg(timeout=3)
+        sent = await prompts.next_msg(timeout=DELIVERY_S)
         cancelled = await s.call("cancel", {"run_id": rid})
         assert cancelled["state"] == "failed" and "may still act" in cancelled["note"]
         await agent.publish(sent.reply, wire("response", {"text": "late"}))
@@ -291,7 +294,7 @@ def test_a_permission_question_the_agent_labels_clarification_goes_to_a_person(b
         decisions = await agent.subscribe("_INBOX.decide")
         await agent.flush()
         rid = (await s.call("prompt", {"agent": "cc", "text": "tidy up"}))["run_id"]
-        sent = await prompts.next_msg(timeout=3)
+        sent = await prompts.next_msg(timeout=DELIVERY_S)
         await agent.publish(sent.reply, wire("question", {
             "id": "q1", "kind": "clarification", "text": "Which do you want: delete the backups or keep them?"}),
             reply="_INBOX.decide")
@@ -306,7 +309,7 @@ def test_a_permission_question_the_agent_labels_clarification_goes_to_a_person(b
         assert "person" in refused["error"]
         r = await asyncio.to_thread(client.post, f"/v1/actions/{card['id']}/deny", headers=OWNER)
         assert r.status_code == 200, r.text
-        got = await decisions.next_msg(timeout=5)
+        got = await decisions.next_msg(timeout=DELIVERY_S)
         assert json.loads(got.data) == {"type": "decision",
                                         "data": {"id": "q1", "decision": "deny", "action_id": card["id"]}}
         who = SenderVerifier(lambda: datetime.now(UTC)).classify(
@@ -325,15 +328,16 @@ def test_the_owner_approving_the_card_sends_allow(broker, client):
         prompts = await agent.subscribe(SUBJECT)
         decisions = await agent.subscribe("_INBOX.decide")
         await agent.flush()
-        await s.call("prompt", {"agent": "cc", "text": "tidy up"})
-        sent = await prompts.next_msg(timeout=3)
+        started = await s.call("prompt", {"agent": "cc", "text": "tidy up"})
+        assert "run_id" in started, started  # a refused prompt sends nothing: say why instead of timing out
+        sent = await prompts.next_msg(timeout=DELIVERY_S)
         await agent.publish(sent.reply, wire("question", {"id": "q9", "kind": "permission", "text": "Run rm -r tmp?"}),
                             reply="_INBOX.decide")
         card = (await _card(client))[0]
         r = await asyncio.to_thread(client.post, f"/v1/actions/{card['id']}/approve", headers=OWNER,
                                     json={"plan_sha256": card.get("plan_sha256")})
         assert r.status_code == 200, r.text
-        got = await decisions.next_msg(timeout=5)
+        got = await decisions.next_msg(timeout=DELIVERY_S)
         assert json.loads(got.data)["data"] == {"id": "q9", "decision": "allow", "action_id": card["id"]}
 
     run(broker, scenario, Roster(observation("cc", harness="cc")), queries=queries)
@@ -345,11 +349,12 @@ def test_without_a_queue_a_permission_question_is_denied_at_once(broker):
         prompts = await agent.subscribe(SUBJECT)
         decisions = await agent.subscribe("_INBOX.decide")
         await agent.flush()
-        await s.call("prompt", {"agent": "cc", "text": "tidy up"})
-        sent = await prompts.next_msg(timeout=3)
+        started = await s.call("prompt", {"agent": "cc", "text": "tidy up"})
+        assert "run_id" in started, started  # a refused prompt sends nothing: say why instead of timing out
+        sent = await prompts.next_msg(timeout=DELIVERY_S)
         await agent.publish(sent.reply, wire("question", {"id": "q1", "kind": "clarification", "text": "Delete?"}),
                             reply="_INBOX.decide")
-        got = await decisions.next_msg(timeout=5)
+        got = await decisions.next_msg(timeout=DELIVERY_S)
         assert json.loads(got.data)["data"]["decision"] == "deny"
 
     run(broker, scenario)
@@ -365,7 +370,7 @@ def test_stop_blocks_the_prompt_and_ends_the_open_run(broker):
         prompts = await agent.subscribe("agents.prompt.>")
         await agent.flush()
         rid = (await s.call("prompt", {"agent": "cc", "text": "long job"}))["run_id"]
-        sent = await prompts.next_msg(timeout=3)
+        sent = await prompts.next_msg(timeout=DELIVERY_S)
         stop["held"] = {None}
         await asyncio.to_thread(tools.on_stop, {"type": "agents.stopped"})  # published from another thread
         for _ in range(50):
@@ -397,7 +402,7 @@ def test_a_stop_for_one_agent_blocks_only_that_agent_and_ends_its_run_on_the_nex
         prompts = await agent.subscribe(SUBJECT)
         await agent.flush()
         rid = (await s.call("prompt", {"agent": "cc", "text": "job"}))["run_id"]
-        sent = await prompts.next_msg(timeout=3)
+        sent = await prompts.next_msg(timeout=DELIVERY_S)
         stop["held"] = {"agent:cc"}  # no event this time: the listener checks before it takes a frame
         await agent.publish(sent.reply, wire("response", {"text": "after stop"}))
         assert (await s.call("wait", {"run_id": rid, "seconds": 5}))["reason"] == "stopped"
