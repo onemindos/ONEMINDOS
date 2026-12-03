@@ -89,6 +89,11 @@ jobs:
           sha=$(python3 -I trusted/scripts/release/check-image-run.py --run-json "$RUNNER_TEMP/image-run.json" \
             --run-id "$RUN_ID" --repo "$GITHUB_REPOSITORY" --git trusted)
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ steps.commit.outputs.sha }}
+          path: app
+          persist-credentials: false
       - name: The image and battery ran and passed for this exact commit (rv9 T2; a skipped job is not a pass here)
         env:
           GH_TOKEN: ${{ github.token }}
@@ -99,11 +104,6 @@ jobs:
           gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID/jobs" --paginate --jq '.jobs[]' | jq -s '{jobs: .}' > "$RUNNER_TEMP/image-jobs.json"
           python3 -I trusted/scripts/release/check-release-runs.py --sha "$SHA" \
             --run-json "$RUNNER_TEMP/image-run.json" --jobs-json "$RUNNER_TEMP/image-jobs.json"
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
-        with:
-          ref: ${{ steps.commit.outputs.sha }}
-          path: app
-          persist-credentials: false
       - name: Refuse an unsigned phone build
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
