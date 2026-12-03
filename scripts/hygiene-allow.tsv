@@ -130,3 +130,5 @@ test/unit/test_os_upkeep_b.py	(10\.0\.0\.0|100\.64\.0\.0)	B-FP-6
 test/unit/test_signing_upkeep.py	t@example\.invalid	B-FP-4
 # B-FP-6: QEMU's built-in user network gives every test guest the same fixed, non-routable address; the recovery-check test (#955) uses it and its broadcast.
 test/unit/test_data_recovery.py	10\.0\.2\.(15|255)	B-FP-6
+# B-FP-6: the LAN-only TAK tile kit names the RFC 1918 ranges its NetworkPolicy allows in; range definitions, not hosts of this project.
+tools/maps/tak-raster-kit/networkpolicy.yaml	(10\.0\.0\.0|172\.16\.0\.0|192\.168\.0\.0)	B-FP-6
