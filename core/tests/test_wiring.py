@@ -14,7 +14,10 @@ from pathlib import Path
 PKG = Path(__file__).resolve().parent.parent / "onemind_core"
 
 # module (dotted, relative to onemind_core) -> the epic that mounts it. Delete the line when wired.
-NOT_MOUNTED_YET: dict[str, str] = {}
+NOT_MOUNTED_YET: dict[str, str] = {
+    "boxbundle": "#1285 box export and import: the package; mounted with the phase 3 routes",
+    "boxbundle.box_config": "#1285 box export and import: phase 1 is data only; the export and import routes are phase 3 and 4",
+}
 # Kit tools a person or a first-boot unit runs with `python -m onemind_core.<module>`: nothing imports them on
 # purpose. Each must keep its `if __name__ == "__main__":` block (test below), so a dead file cannot hide here.
 RUN_AS_MODULE: dict[str, str] = {
