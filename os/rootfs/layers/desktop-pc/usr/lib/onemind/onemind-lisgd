@@ -1,0 +1,47 @@
+#!/usr/lib/onemind/gateway/venv/bin/python3 -I
+# SPDX-License-Identifier: Apache-2.0
+"""Edge swipes outside the browser (I16): lisgd reads the touchscreen and runs `onemind-desktop open <id>`.
+
+labwc has no gesture bindings and passes every touch point to the focused window, so a swipe that should
+open Launchpad, Approvals or Spaces while another app is in front needs lisgd (MIT, Debian). It reads one
+node, /dev/input/onemind-touchscreen, which udev (70-onemind-touchscreen.rules) names and opens to the
+seat user for the touchscreen only. A gesture opens a screen; nothing here can approve anything.
+Started by the labwc desktop session. The cage kiosk does not start it: there the dashboard reads the same
+gestures itself (dashboard/src/shell/keys/gestures.ts, which test/unit/test_touch_gestures.py keeps in step).
+"""
+import os
+from pathlib import Path
+import sys
+import time
+
+DEVICE = "/dev/input/onemind-touchscreen"
+OPEN = "/usr/lib/onemind/onemind-desktop open"
+# (command id, edge, lisgd gesture): left edge to the right, right edge to the left, bottom edge up.
+GESTURES = [
+    ("spaces", "L", "LR"),
+    ("approvals", "R", "RL"),
+    ("launchpad", "B", "DU"),
+]
+
+
+def argv() -> list[str]:
+    out = ["/usr/bin/lisgd", "-d", DEVICE]
+    for command, edge, gesture in GESTURES:
+        out += ["-g", f"1,{gesture},{edge},*,R,{OPEN} {command}"]
+    return out
+
+
+def main() -> int:
+    # No touchscreen, no lisgd: wait a little for udev, then leave quietly (a box without touch is normal).
+    for _ in range(20):
+        if Path(DEVICE).exists():
+            break
+        time.sleep(0.5)
+    else:
+        return 0
+    args = argv()
+    os.execv(args[0], args)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -18,6 +18,7 @@ import { BoxCodeHost } from './lib/boxcode';
 import { VerificationHost } from './lib/verification';
 import { Shell } from './shell/Shell';
 import { LockScreen } from './shell/lock/LockScreen';
+import { KioskKeyboard } from './shell/keyboard/KioskKeyboard';
 
 const IdentitySetup = lazy(() => import('./pages/IdentitySetup').then(({ IdentitySetup }) => ({ default: IdentitySetup })));
 
@@ -79,6 +80,7 @@ export function App({ mock }: { mock: boolean }) {
       <ErrorBoundary>
         <ToastProvider key={locked ? 'locked' : 'unlocked'}>
           {session && <><BoxCodeHost /><VerificationHost /></>}
+          <KioskKeyboard />
           {locked ? <LockScreen summary={locked} mock={mock} /> : update ? <UpdateNeeded state={update} /> : session ? <SignedInApp key={session.token} newMember={newMember} onEnrolled={() => setNewMember(false)} /> : <SignIn mock={mock} onEnrolled={() => setNewMember(true)} />}
         </ToastProvider>
       </ErrorBoundary>
