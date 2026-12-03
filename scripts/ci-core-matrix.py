@@ -4,19 +4,19 @@
 
 Why: the org shares 20 concurrent GitHub-hosted jobs (Free plan), and all seven shards on every PR
 push left runs queued for up to 85 minutes. Founder choice (2026-11-15): each PR push runs only the
-6 SQLite shards (fast feedback; 3 until 2026-11-28); the PostgreSQL + NATS shards run once per merge, in the merge
-queue, where the `merge-gate` check holds the merge until they pass. Pushes to main and manual runs
-still run all of them.
+6 SQLite shards (fast feedback; 3 until 2026-11-28); the 8 PostgreSQL + NATS shards (4, then 6 until 2026-12-02) run
+once per merge, in the merge queue, where the `merge-gate` check holds the merge until they pass. Pushes to main and
+manual runs still run all 14.
 
   pull_request  -> 6 SQLite shards
-  merge_group   -> 6 PostgreSQL shards, only if the queued change touches core/, sdk/ or this
+  merge_group   -> 8 PostgreSQL shards, only if the queued change touches core/, sdk/ or this
                    workflow (merge_group events have no `paths:` filter, so we filter here)
-  push, workflow_dispatch -> all 12
+  push, workflow_dispatch -> all 14
 
 Shard sizes (2026-11-25, pytest-xdist on 4-core ubuntu-24.04 runners): 4 PostgreSQL shards took 15 to
 28 minutes each (the per-example property tests, and one slower runner), over the CI-03 target of 20;
 6 shards took 10.5 to 16.5 minutes (runs 45731312430 and 45734929171). The PostgreSQL shards run only in the merge queue, so the
-two extra jobs cost the shared 20-job pool once per merge, never on PR pushes.
+extra jobs cost the shared 20-job pool once per merge, never on PR pushes.
 
 CI-13 (issue 299): the SQLite shards need no Docker services, so they may run on the Mac's local
 runner; the PostgreSQL shards need the postgres and nats service containers and stay GitHub-hosted.
@@ -35,7 +35,9 @@ import sys
 import urllib.request
 
 SQLITE = [{"backend": "sqlite", "shard": f"{i}/6"} for i in range(1, 7)]  # 6 since 2026-11-28 (was 3)
-POSTGRES_SHARDS = 6
+# 8 since 2026-12-02 (4, then 6): in the queue each shard is about 2,700 tests, none over 25 s, so the time is spread
+# evenly over the suite and shrinks with more shards (measured: 4 shards 23-30 min, 6 shards 10-15 min).
+POSTGRES_SHARDS = 8
 POSTGRES = [{"backend": "postgresql", "shard": f"{i}/{POSTGRES_SHARDS}"} for i in range(1, POSTGRES_SHARDS + 1)]
 WATCHED = ("core/", "sdk/", ".github/workflows/ci-core.yml", "scripts/ci-core-matrix.py")
 COMPARE_LIMIT = 300  # the compare API lists at most 300 files; past that, assume core changed

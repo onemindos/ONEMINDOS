@@ -23,26 +23,27 @@ class Shards(unittest.TestCase):
     def test_pr_runs_only_the_six_sqlite_shards(self):
         self.assertEqual(backends(cm.shards("pull_request")), (["sqlite"], 6))
 
-    def test_merge_queue_runs_the_six_postgres_shards_for_a_core_change(self):
-        self.assertEqual(backends(cm.shards("merge_group", ["core/onemind_core/app.py"])), (["postgresql"], 6))
-        self.assertEqual(len(cm.shards("merge_group", ["sdk/python/x.py"])), 6)
-        self.assertEqual(len(cm.shards("merge_group", [".github/workflows/ci-core.yml"])), 6)
+    def test_merge_queue_runs_the_eight_postgres_shards_for_a_core_change(self):
+        # 8 since 2026-12-02 (was 4): the queue's longest job, halved (changes/codex-ci-queue-speed.md)
+        self.assertEqual(backends(cm.shards("merge_group", ["core/onemind_core/app.py"])), (["postgresql"], 8))
+        self.assertEqual(len(cm.shards("merge_group", ["sdk/python/x.py"])), 8)
+        self.assertEqual(len(cm.shards("merge_group", [".github/workflows/ci-core.yml"])), 8)
 
     def test_merge_queue_skips_a_change_outside_core(self):
         self.assertEqual(cm.shards("merge_group", ["docs/README.md", "os/rootfs/Containerfile"]), [])
         self.assertEqual(cm.shards("merge_group", ["score/x"]), [])  # prefix match, not substring
 
     def test_merge_queue_runs_when_the_change_list_is_unknown_or_truncated(self):
-        self.assertEqual(len(cm.shards("merge_group", None)), 6)
-        self.assertEqual(len(cm.shards("merge_group", ["docs/x"] * cm.COMPARE_LIMIT)), 6)
+        self.assertEqual(len(cm.shards("merge_group", None)), 8)
+        self.assertEqual(len(cm.shards("merge_group", ["docs/x"] * cm.COMPARE_LIMIT)), 8)
 
-    def test_main_and_manual_runs_run_all_nine(self):
+    def test_main_and_manual_runs_run_all_fourteen(self):
         for ev in ("push", "workflow_dispatch"):
-            self.assertEqual(backends(cm.shards(ev)), (["postgresql", "sqlite"], 12))
+            self.assertEqual(backends(cm.shards(ev)), (["postgresql", "sqlite"], 14))
 
     def test_shards_cover_what_the_suite_splits_into(self):
         # conftest.py splits by ONEMIND_TEST_SHARD=k/n; every k from 1..n must be present once.
-        for backend, n in (("sqlite", 6), ("postgresql", 6)):
+        for backend, n in (("sqlite", 6), ("postgresql", 8)):
             got = sorted(j["shard"] for j in cm.shards("push") if j["backend"] == backend)
             self.assertEqual(got, [f"{k}/{n}" for k in range(1, n + 1)])
 
@@ -67,7 +68,7 @@ class Main(unittest.TestCase):
 
     def test_writes_one_matrix_per_backend(self):
         """CI-13: the SQLite job (may run on the Mac) and the PostgreSQL job (hosted) each get their own."""
-        for event, want in (("pull_request", (6, 0)), ("push", (6, 6))):
+        for event, want in (("pull_request", (6, 0)), ("push", (6, 8))):
             out = self.run_main({"EVENT": event})
             sq, pg = json.loads(out["sqlite"])["include"], json.loads(out["postgresql"])["include"]
             self.assertEqual((len(sq), len(pg)), want, event)

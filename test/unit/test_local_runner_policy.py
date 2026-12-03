@@ -34,6 +34,9 @@ TRUSTED = ("(vars.%s == 'on' && (github.event_name != 'pull_request' || "
 # trusted and needs no fork check. It sits FIRST in the expression and only for merge_group.
 MQ_FIRST = ("(vars.MQ_RUNNER == 'on' && github.event_name == 'merge_group') && "
             "fromJSON('[\"self-hosted\",\"onemind-mq\"]') || ")
+# The merge queue's required Docker jobs, which also try the merge-queue pool first on merge_group (and nothing else
+# that is not a local-pool job may). The pool's runners must then have Docker: scripts/ci-runner/README.md.
+MQ_DOCKER_JOBS = {("ci-core.yml", "test-postgresql"), ("ci.yml", "mqtt-bridge"), ("ci.yml", "rauc-build")}
 # Triggers that run with the base repo's context on behalf of someone else's code or comment: a workflow
 # with any of them must never send a job to the Mac.
 UNTRUSTED_TRIGGERS = {"pull_request_target", "workflow_run", "issue_comment"}
@@ -117,12 +120,30 @@ class LocalRunnerPolicy(unittest.TestCase):
             self.assertTrue(ro[len("${{ " + MQ_FIRST):].startswith(TRUSTED % "LOCAL_RUNNER"), where)
 
     def test_no_job_outside_the_local_pool_can_reach_the_merge_queue_pool(self):
+        # The one reviewed exception: the merge queue's required Docker jobs (founder-approved 2026-12-02,
+        # changes/codex-ci-queue-speed.md). Their whole expressions are pinned in test_kvm_runner_policy.py; here
+        # each must be exactly one of them, keep the onemind-kvm routing after the merge-queue branch, and never
+        # reach a Mac pool.
+        docker_mq = set()
         for wf, d in workflows():
             for name, job in d["jobs"].items():
                 ro = str(job.get("runs-on", ""))
-                if "onemind-mq" in ro:
-                    self.assertIn("onemind-local", ro, f"{wf}:{name}")
-                    self.assertNotIn("onemind-gate", ro, f"{wf}:{name}")
+                if "onemind-mq" not in ro:
+                    continue
+                where = f"{wf}:{name}"
+                self.assertNotIn("onemind-gate", ro, where)
+                if (wf, name) in MQ_DOCKER_JOBS:
+                    docker_mq.add((wf, name))
+                    self.assertIn("onemind-kvm", ro, where)
+                    self.assertNotIn("onemind-local", ro, where)
+                    first = ro.split("||")[0]
+                    self.assertIn("vars.MQ_RUNNER == 'on' && github.event_name == 'merge_group'", first, where)
+                    self.assertNotIn("pull_request", first, where)
+                    self.assertEqual(ro.count("onemind-mq"), 1, where)
+                    self.assertLess(ro.index("onemind-mq"), ro.index("onemind-kvm"), where)
+                else:
+                    self.assertIn("onemind-local", ro, where)
+        self.assertEqual(docker_mq, MQ_DOCKER_JOBS)
 
     def test_merge_queue_pool_is_not_a_pull_request_pool(self):
         """Evaluate the routing: a pull_request event never lands on onemind-mq, whatever the variables say."""
