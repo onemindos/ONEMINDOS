@@ -84,6 +84,12 @@ jobs:
       - name: Secure Boot and signed UKI (SB1-SB9)
         if: inputs.secureboot
         run: make secureboot-test TOOLS=onemind-tools:ci
+      # Lane S part S-R (test/qemu/CRITERIA-RESCUE.md RS1-RS5): the rescue system on the same Secure Boot image. Not
+      # blocking until its first green run (new harness, never booted yet); then continue-on-error goes, as for SB.
+      - name: Rescue system in the recovery partition (RS1-RS5)
+        if: inputs.secureboot
+        continue-on-error: true
+        run: make rescue-test TOOLS=onemind-tools:ci
       - name: Host firewall scan from a second VM (FW1-FW4, test/qemu/CRITERIA-FIREWALL.md)
         if: inputs.firewall
         run: make firewall BOARD=${{ inputs.board }} TOOLS=onemind-tools:ci
@@ -103,6 +109,9 @@ jobs:
           sb=out/secureboot-${{ inputs.board }}
           if [ -f $sb/results.json ]; then python3 -I test/qemu/summary.py $sb/results.json >> "$GITHUB_STEP_SUMMARY"; fi
           if [ -f $sb/serial.log ]; then test/qemu/trim-log.sh $sb/serial.log > $sb/serial-trimmed.log; rm -f $sb/serial.log; fi
+          r=out/rescue-${{ inputs.board }}
+          if [ -f $r/results.json ]; then python3 -I test/qemu/summary.py $r/results.json >> "$GITHUB_STEP_SUMMARY"; fi
+          if [ -f $r/serial.log ]; then test/qemu/trim-log.sh $r/serial.log > $r/serial-trimmed.log; rm -f $r/serial.log; fi
           w=out/firewall-${{ inputs.board }}
           if [ -f $w/results.json ]; then python3 -I test/qemu/summary.py $w/results.json >> "$GITHUB_STEP_SUMMARY"; fi
           if [ -f $w/serial.log ]; then test/qemu/trim-log.sh $w/serial.log > $w/serial-trimmed.log; rm -f $w/serial.log; fi
@@ -119,6 +128,8 @@ jobs:
             out/firstboot-${{ inputs.board }}/serial-trimmed.log
             out/secureboot-${{ inputs.board }}/results.json
             out/secureboot-${{ inputs.board }}/serial-trimmed.log
+            out/rescue-${{ inputs.board }}/results.json
+            out/rescue-${{ inputs.board }}/serial-trimmed.log
             out/firewall-${{ inputs.board }}/results.json
             out/firewall-${{ inputs.board }}/serial-trimmed.log
             out/fx-${{ inputs.board }}/t0.json
