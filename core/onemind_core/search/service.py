@@ -26,7 +26,7 @@ from ..auth import Principal
 from ..builtins import Builtins, Descriptor
 from ..identity import scopes as sc
 from ..sections import config_section
-from .index import Item, SearchIndex, Writer, match_expression
+from .index import Item, SearchIndex, Writer, match_expression, trigram_expression
 
 log = logging.getLogger("onemind.search")
 
@@ -159,7 +159,8 @@ class SearchService:
         limit = max(1, min(limit, MAX_LIMIT))
         skip = max(0, min(skip, MAX_SKIP))
         providers = self.providers()
-        enabled = ({d.id for d in self.builtins.enabled()} | {p.app_id for p in self.extra}) - self.builtins.disabled()
+        enabled = ({d.id for d in self.builtins.enabled()}
+                   | {a for p in self.extra for a in getattr(p, "app_ids", (p.app_id,))}) - self.builtins.disabled()
         visible_app: dict[str, bool] = {}
 
         def app_ok(app_id: str) -> bool:
@@ -176,18 +177,24 @@ class SearchService:
             self.refresh(live)
         by_id = {p.id: p for p in live}
         tests = {p.id: p.visible(asker) for p in live}
-        hits: list[Item] = []
-        seen = 0
-        for item in self.index.matches(expr, list(by_id)):
-            prov = by_id[item.provider]
-            if item.type not in prov.types or (types and item.type not in types):
-                continue
-            if not app_ok(item.app_id) or not tests[item.provider](item):
-                continue
-            seen += 1
-            if seen <= skip:
-                continue
-            if len(hits) == limit:  # one more visible hit than the page holds: there is a next page
-                return SearchPage(hits, searched, more=skip + limit <= MAX_SKIP)
-            hits.append(item)
+        # Words first; only when no hit the asker may see comes back is a part of a title tried (trigram).
+        tri = trigram_expression(q)
+        for rows in (self.index.matches(expr, list(by_id)),
+                     self.index.matches(tri, list(by_id), trigram=True) if tri else iter(())):
+            hits: list[Item] = []
+            seen = 0
+            for item in rows:
+                prov = by_id[item.provider]
+                if item.type not in prov.types or (types and item.type not in types):
+                    continue
+                if not app_ok(item.app_id) or not tests[item.provider](item):
+                    continue
+                seen += 1
+                if seen <= skip:
+                    continue
+                if len(hits) == limit:  # one more visible hit than the page holds: there is a next page
+                    return SearchPage(hits, searched, more=skip + limit <= MAX_SKIP)
+                hits.append(item)
+            if seen:
+                break
         return SearchPage(hits, searched)
