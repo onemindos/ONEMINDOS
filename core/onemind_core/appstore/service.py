@@ -47,6 +47,8 @@ from .boxscan import BoxScans
 from .channelindex import ChannelIndexCheck
 from .imagescan import ARCHES
 from .custom import CustomApps
+from .desired import DesiredStates
+from .fabricmirror import AppMirror
 from .system import SystemApps
 from .sources import (
     COMMIT_RE, FetchError, GitFetcher, ImageScanner, NoImageScanner, SourceAppEntry, SourceCatalog,
@@ -131,6 +133,8 @@ class AppStore:
         self.sources = SourceCatalog(self.repo, self.fetcher, gw.catalog.validate)
         self.custom = CustomApps(self)  # PLG-GIT-01: apps linked from a Git repository
         self.box = BoxScans(self, self.repo)  # Market 3.0 task 3: scan official apps on the box when stale
+        self.desired = DesiredStates(gw, self.repo)  # Market 3.0 task 12: what the owner approved, reconciled
+        self.mirror = AppMirror(gw, self.desired)    # ... and its copy in the JetStream KV bucket `apps`
         self._job_key = None  # the gateway job key, loaded at the first image.fetch job (Market 3.0 task 9)
         self.reserved = hostports.load_reserved()
         # Built-in apps: the signed list is the only authority (systemlist.py).
@@ -432,6 +436,7 @@ class AppStore:
     def after_dispatch(self, a: Action, outcome: str) -> None:
         """A removal (or a fresh install) starts from private again; a configure records the typed values."""
         self.custom.after_dispatch(a, outcome)
+        self.desired.record(a, outcome)
         if a.type == "app.configure" and outcome == "succeeded":
             self._record_settings(a)
         if a.type in ("app.install", "app.remove") and outcome == "succeeded":

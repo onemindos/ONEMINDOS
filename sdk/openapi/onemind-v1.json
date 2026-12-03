@@ -2387,6 +2387,117 @@
         "title": "AppScope",
         "type": "object"
       },
+      "AppStateRow": {
+        "description": "One value of the `apps` KV bucket (appstore/fabricmirror.py).",
+        "properties": {
+          "app": {
+            "title": "App",
+            "type": "string"
+          },
+          "drift": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Drift",
+            "type": "array"
+          },
+          "node": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Node"
+          },
+          "revision": {
+            "title": "Revision",
+            "type": "integer"
+          },
+          "risk": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Risk"
+          },
+          "state": {
+            "enum": [
+              "running",
+              "starting",
+              "needs_attention",
+              "unknown"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "update_available": {
+            "title": "Update Available",
+            "type": "boolean"
+          },
+          "updated_at": {
+            "title": "Updated At",
+            "type": "string"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version"
+          }
+        },
+        "required": [
+          "app",
+          "state",
+          "update_available",
+          "revision",
+          "drift",
+          "updated_at"
+        ],
+        "title": "AppStateRow",
+        "type": "object"
+      },
+      "AppStateView": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/AppStateRow"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "reason": {
+            "default": "",
+            "title": "Reason",
+            "type": "string"
+          },
+          "source": {
+            "enum": [
+              "kv",
+              "local"
+            ],
+            "title": "Source",
+            "type": "string"
+          }
+        },
+        "required": [
+          "source",
+          "items"
+        ],
+        "title": "AppStateView",
+        "type": "object"
+      },
       "Appearance": {
         "additionalProperties": false,
         "properties": {
@@ -31766,6 +31877,55 @@
         "summary": "Resolve Alert",
         "tags": [
           "alerts"
+        ]
+      }
+    },
+    "/v1/app-state": {
+      "get": {
+        "description": "Which app runs where, in what state. Read from the `apps` JetStream bucket, the copy phones and other\nmachines read; when it cannot be reached, from the database, and `source` says so.",
+        "operationId": "apps.state",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppStateView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "apps:read"
+            ]
+          }
+        ],
+        "summary": "App State",
+        "tags": [
+          "apps"
         ]
       }
     },

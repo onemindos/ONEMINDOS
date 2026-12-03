@@ -200,6 +200,11 @@ _SPECS = [
          "{restarts} restarts in {window_min} minutes. Last exit: {last_exit_reason}.",
          dedupe="app:{app_id}:crashloop", link="/apps/{app_id}", fix=_fix("app.restart", "app_id")),
     Spec("app.crashloop_ended", "resolve", "apps", resolves=("app:{app_id}:crashloop",)),
+    # Market 3.0 task 12: what runs differs from what the owner approved. Reported only, so no `fix`.
+    Spec("app.needs_attention", "open", "apps", "warning", "{app_id} needs attention",
+         "{reason} Nothing was changed; you decide what to do.", dedupe="app:{app_id}:drift",
+         audience=OWNERS_AND_ADULTS, link="/apps/{app_id}"),
+    Spec("app.attention_ended", "resolve", "apps", resolves=("app:{app_id}:drift",)),
     Spec("app.restarted", "inbox", "apps", "info", "{app_id} restarted",
          "Component {component} restarted ({last_exit_reason}).", link="/apps/{app_id}"),
     Spec("app.oom_killed", "notify", "apps", "warning", "{app_id} ran out of memory",
