@@ -5,9 +5,9 @@
 set -euo pipefail
 d=$(mktemp -d); trap 'kill "${pid:-0}" 2>/dev/null || true; rm -rf "$d"' EXIT
 swtpm_setup --tpm2 --tpmstate "$d" --create-ek-cert --create-platform-cert --lock-nvram >/dev/null 2>&1 || swtpm_setup --tpm2 --tpmstate "$d" >/dev/null
-swtpm socket --tpm2 --tpmstate dir="$d" --ctrl type=unixio,path="$d/ctrl" --server type=unixio,path="$d/sock" --flags not-need-init,startup-clear &
+swtpm socket --tpm2 --tpmstate dir="$d" --ctrl type=unixio,path="$d/sock.ctrl" --server type=unixio,path="$d/sock" --flags not-need-init,startup-clear &
 pid=$!
-for _ in $(seq 50); do [ -S "$d/sock" ] && break; sleep 0.1; done
+for _ in $(seq 50); do [ -S "$d/sock" ] && [ -S "$d/sock.ctrl" ] && break; sleep 0.1; done
 export TPM2TOOLS_TCTI="swtpm:path=$d/sock"
 cd "$d"
 tpm2_pcrread sha256:7 | grep -Eq '7 *: 0x[0-9A-Fa-f]{64}'

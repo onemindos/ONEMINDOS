@@ -11,7 +11,7 @@ import (
 
 // recorded is the shape `mtr --report --json -n -c 10 1.1.1.1` printed on the research box (mtr 0.95).
 const recorded = `{"report":{"mtr":{"src":"box","dst":"1.1.1.1","tos":"0x0","tests":"10","psize":"64","bitpattern":"0x00"},
-"hubs":[{"count":"1","host":"192.168.1.1","Loss%":0.0,"Snt":10,"Last":0.9,"Avg":1.1,"Best":0.8,"Wrst":2.0,"StDev":0.3},
+"hubs":[{"count":"1","host":"192.0.2.1","Loss%":0.0,"Snt":10,"Last":0.9,"Avg":1.1,"Best":0.8,"Wrst":2.0,"StDev":0.3},
 {"count":"2","host":"???","Loss%":100.0,"Snt":10,"Last":0.0,"Avg":0.0,"Best":0.0,"Wrst":0.0,"StDev":0.0},
 {"count":3,"host":"1.1.1.1","Loss%":10.0,"Snt":10,"Last":9.5,"Avg":9.9,"Best":9.1,"Wrst":12.4,"StDev":1.0}]}}`
 
@@ -32,7 +32,7 @@ func TestParsesARecordedReport(t *testing.T) {
 	if err != nil || !r.OK || len(r.Hops) != 3 {
 		t.Fatalf("report = %+v err=%v", r, err)
 	}
-	if r.Hops[0].Host != "192.168.1.1" || r.Hops[2].N != 3 || r.Hops[2].LossPc != 10 || *r.Hops[2].AvgMs != 9.9 {
+	if r.Hops[0].Host != "192.0.2.1" || r.Hops[2].N != 3 || r.Hops[2].LossPc != 10 || *r.Hops[2].AvgMs != 9.9 {
 		t.Fatalf("hops = %+v", r.Hops)
 	}
 	if got := strings.Join(f.args, " "); got != "mtr --report --json -n -c 10 1.1.1.1" {
