@@ -168,11 +168,23 @@ DB_FILES = ("/data/k3s/server/db/state.db", "/data/k3s/server/db/state.db-wal")
 
 
 def app_uid(vm, wait=300):
-    """Waits until the fixture's apps/broken-app answers; returns its metadata.uid ("" if it never did)."""
-    _, out = vm.run(f"t0=$SECONDS; until k3s kubectl -n apps get deployment broken-app >/dev/null 2>&1; do "
-                    f"[ $((SECONDS - t0)) -ge {wait} ] && break; sleep 5; done; "
-                    "echo UID=$(k3s kubectl -n apps get deployment broken-app -o jsonpath='{.metadata.uid}' 2>/dev/null)", wait + 60)
+    """Waits until the fixture's apps/broken-app answers; returns its metadata.uid ("" if it never did).
+    The uid comes from the same call that answered: a second kubectl call after the wait could fail on its own
+    and read as a missing app (F28 in CI #1458, where the wait had just succeeded)."""
+    _, out = vm.run(f"t0=$SECONDS; uid=; until uid=$(k3s kubectl -n apps get deployment broken-app "
+                    "-o jsonpath='{.metadata.uid}' 2>/dev/null) && [ -n \"$uid\" ]; do "
+                    f"uid=; [ $((SECONDS - t0)) -ge {wait} ] && break; sleep 5; done; echo UID=$uid", wait + 60)
     return (re.findall(r"^UID=(\S*)\s*$", out, re.M) or [""])[-1]
+
+
+def owner_app_present(vm, wait=300):
+    """F28: True once the fixture's apps/broken-app answers, False if it never did within `wait` seconds.
+    The answer comes from the wait loop itself (APP=present or APP=absent): a second kubectl call after the
+    wait failed on its own in CI #1458 and read as a missing app although the wait had just succeeded."""
+    _, out = vm.run("t0=$SECONDS; app=absent; until k3s kubectl -n apps get deployment broken-app >/dev/null 2>&1 "
+                    f"&& app=present; do [ $((SECONDS - t0)) -ge {wait} ] && break; sleep 5; done; echo APP=$app",
+                    wait + 60)
+    return (re.findall(r"^APP=(\S*)\s*$", out, re.M) or [""])[-1] == "present"
 
 
 def delete_fixture_app(vm):
@@ -450,10 +462,7 @@ def main():
 
         # ---- F28: an owner's app in the cluster: no automatic repair; the owner approves the reset (§22)
         vm.mark("F28 owner app in the cluster: needs approval, then Reset k3s state")
-        _, out = vm.run("t0=$SECONDS; until k3s kubectl -n apps get deployment broken-app >/dev/null 2>&1; do "
-                        "[ $((SECONDS - t0)) -ge 300 ] && break; sleep 5; done; "
-                        "echo APP=$(k3s kubectl -n apps get deployment broken-app -o name 2>&1 | head -1)", 360)
-        app = (re.findall(r"^APP=(.*)$", out, re.M) or [""])[-1]
+        app = owner_app_present(vm)
         ids = fb.ident(vm)
         qd0, _, _ = quarantine_dirs(vm)
         marks = write_markers(vm)
@@ -489,7 +498,7 @@ def main():
         ids2 = fb.ident(vm)
         tok_200 = bool(token) and owner_ok(vm, token)
         hz = fb.http_code(vm, f"{fb.GW}/healthz", timeout=600)
-        c = {"app_present": "broken-app" in app, "emptied_enough": emptied >= 8, "not_repaired_line": notrep is not None,
+        c = {"app_present": app, "emptied_enough": emptied >= 8, "not_repaired_line": notrep is not None,
              "needs_approval_record": action == "needs-approval" and action_after_refused == "needs-approval",
              "nothing_moved": qd1 == qd0 and len(still_bad) >= 8, "status_json_says_so": status_action == "needs-approval",
              "no_token_401": no_token == "401", "no_csrf_403": no_csrf == "403", "approved_200": approved == "200",
