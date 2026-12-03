@@ -158,6 +158,22 @@ it('lists hub matches, carries an unmatched draft to Legacy and creates no autom
   expect(await getApi().actions()).toEqual(before);
 });
 
+it('offers Show links on a hub match and opens that item in the Links screen', async () => {
+  const user = userEvent.setup();
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+    const target = new URL(url);
+    if (target.pathname === '/v1/search') return Response.json([{ provider: 'files', id: 'report', type: 'file', title: 'Field file', link: 'onemind://app/files/open?root=shared&path=%2Freport.pdf' }]);
+    if (target.pathname === '/v1/graph') return Response.json({ nodes: [], edges: [], truncated: false });
+    return Response.json({}, { status: 404 });
+  }));
+  renderApp({ token: 'owner-demo', route: '/settings/desktop', mock: false });
+  await enablePreview(user);
+  const { dialog, field } = await ask();
+  await user.type(field, 'Field file{Enter}');
+  await user.click(await within(dialog).findByRole('button', { name: 'Show links' }));
+  expect(await screen.findByRole('region', { name: 'Links' })).toBeVisible();
+});
+
 it('reviews a supported app change before sending an approval request', async () => {
   const user = userEvent.setup();
   vi.stubGlobal('fetch', vi.fn(async (url: string) => new URL(url).pathname === '/v1/me/spaces' ? spacesResponse() : Response.json({}, { status: 404 })));

@@ -154,3 +154,6 @@
 }
 .dash-trial-panel p { margin: 0 0 var(--om-space-2); }
 .dash-trial-panel p:last-child { margin-bottom: 0; }
+
+/* Links screen (pages/Graph.tsx): the picture is decoration over the list. */
+.graph-canvas { width: 100%; height: min(60vh, 28rem); border-radius: var(--om-radius-md); background: var(--om-color-surface); }
