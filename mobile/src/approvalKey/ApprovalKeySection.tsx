@@ -36,6 +36,7 @@ export function useApprovalKey(native: ApprovalKeyNative | undefined, hubUrl: st
 const WHERE: Record<ApprovalKeyRecord['securityLevel'], string> = {
   strongbox: 'StrongBox secure chip',
   tee: 'secure hardware',
+  'secure-enclave': 'Secure Enclave',
   software: 'app storage (no secure hardware on this phone)',
 };
 

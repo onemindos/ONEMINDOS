@@ -1,6 +1,9 @@
 {
-  "platforms": ["android"],
+  "platforms": ["android", "apple"],
   "android": {
     "modules": ["os.onemind.approvalkey.ApprovalKeyModule"]
+  },
+  "apple": {
+    "modules": ["OneMindApprovalKeyModule"]
   }
 }

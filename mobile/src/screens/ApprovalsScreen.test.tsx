@@ -198,6 +198,28 @@ describe('Approvals screen', () => {
   });
 });
 
+describe('Approvals screen: iPhone without an associated domain (A1)', () => {
+  it('does not offer "Approve with passkey": says the phone cannot approve yet and still lets the owner refuse', async () => {
+    const { passkeysLinked } = jest.requireMock('../lib/passkeyLink') as { passkeysLinked: jest.Mock };
+    passkeysLinked.mockReturnValue(false);
+    try {
+      const approveOptions = jest.fn();
+      const deny = jest.fn(v0Api().deny);
+      const api = v0Api({ features: async () => new Features([OP.me, OP.approveOptions], 'openapi'), me: async () => owner(2), approveOptions, deny });
+      await renderApprovals(deps(mockConnection('owner-demo'), () => api));
+      expect(await screen.findByText(/This phone cannot approve yet: passkeys are not available/)).toBeTruthy();
+      expect(screen.queryByText('Approve with passkey')).toBeNull();
+      expect(screen.getByTestId('approve-act-0001')).toBeDisabled();
+      await fireEvent.press(screen.getByTestId('approve-act-0001'));
+      expect(approveOptions).not.toHaveBeenCalled();
+      await fireEvent.press(screen.getByTestId('deny-act-0001'));
+      expect(deny).toHaveBeenCalledTimes(1);
+    } finally {
+      passkeysLinked.mockReturnValue(true);
+    }
+  });
+});
+
 describe('Approvals screen: approval key (#703)', () => {
   it('an owner sets up the key, then approving signs the plan inside the biometric prompt', async () => {
     const k = fakeKey();

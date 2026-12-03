@@ -9,6 +9,7 @@
 // onemind.local cannot prove that, so passkeys work only once the app is linked to the name the box
 // uses (mobile/README.md, "Passkeys"; a founder decision). Until then this reports `not_configured`.
 import { Platform } from 'react-native';
+import { passkeysLinked } from './passkeyLink';
 import { assertionFrom, attestationFrom, PasskeyError, type PasskeyFailure, type Passkeys } from './webauthn';
 
 type Lib = typeof import('react-native-passkey');
@@ -45,6 +46,7 @@ function load(): Lib | null {
 
 export function platformPasskeys(): Passkeys | undefined {
   if (Platform.OS !== 'ios' && Platform.OS !== 'android') return undefined;
+  if (!passkeysLinked()) return undefined; // iPhone without an associated domain: use the approval key
   const l = load();
   if (!l) return undefined;
   return {

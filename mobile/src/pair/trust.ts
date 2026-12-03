@@ -29,10 +29,11 @@ const PROBE_TIMEOUT_MS = 6_000;
 const CLAIM_TIMEOUT_MS = 10_000;
 
 /** Android: the native module fetches the CA without trusting it first, then checks the chain against it. */
-function nativeTrust(n: NonNullable<typeof boxTrust>): BoxTrust {
+export function nativeTrust(n: NonNullable<typeof boxTrust>): BoxTrust {
   const claimPhone = n.claimPhone?.bind(n);
   return {
-    mode: 'pinned',
+    // iPhone's module verifies the CA for the pairing probe and claim but cannot pin the app's other HTTPS.
+    mode: n.pinsAppTraffic === false ? 'system' : 'pinned',
     probe: (url) => n.probe(url, PROBE_TIMEOUT_MS),
     ...(claimPhone ? { claimPhone: (url, der, code) => claimPhone(url, der, code, PROTOCOL_VERSION, CLAIM_TIMEOUT_MS) } : {}),
     pin: (der) => n.pin(der),
