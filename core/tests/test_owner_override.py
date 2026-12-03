@@ -9,7 +9,7 @@ from datetime import timedelta
 import pytest
 from fastapi.testclient import TestClient
 
-from conftest import ADULT, AGENT, OWNER, ScriptedExecutor, action_body, write_scan
+from conftest import ADULT, AGENT, OWNER, ScriptedExecutor, action_body, owner_approve, write_scan
 from onemind_core.app import create_app
 from onemind_core.config import Settings
 from onemind_core.identity.crypto import totp_code
@@ -48,7 +48,7 @@ def request(c, clock, headers=OWNER, key="k1", app_id=APP, type_="app.install"):
 
 def approve(c, aid, override=None, **extra):
     body = {**({"override": override} if override is not None else {}), **extra}
-    return c.post(f"/v1/actions/{aid}/approve", json=body or None, headers=OWNER)
+    return owner_approve(c, aid, **body)
 
 
 OK = {"reason": REASON, "confirm": APP}

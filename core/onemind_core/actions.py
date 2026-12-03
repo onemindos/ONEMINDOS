@@ -1157,7 +1157,7 @@ class ActionService:
                 409, "stale_precondition", "the approval names a different plan than the one requested",
                 reason="plan_changed",
             )
-        if plan_sha256 is None and strict:
+        if plan_sha256 is None and strict and a.plan_sha256 is not None:  # no fingerprint: nothing to bind
             raise ApiError(
                 409, "stale_precondition", "send plan_sha256 so the approval is bound to the plan you read",
                 reason="plan_unchecked",

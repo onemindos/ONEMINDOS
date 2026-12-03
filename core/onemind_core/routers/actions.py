@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import logging
 import re
 
 from fastapi import Depends, FastAPI, Request
@@ -63,14 +64,25 @@ class ApproveBody(JsonBody):
 ORDER = 150
 
 # G-03: the one opt-out from plan binding on POST /v1/actions/{id}/approve. The value names the old
-# client (e.g. "onemind-cli/0.2"); a missing or malformed name means the approval must carry plan_sha256.
+# client (e.g. "onemind-cli/0.2") and only a name in LEGACY_CLIENTS counts: a missing, malformed or
+# unknown name means the approval must carry plan_sha256. The name is the part before the first "/"
+# (the version), compared case-insensitively. Each use logs a warning. Removal date: no later than the
+# 1.0 release; delete this set, the header and the opt-out together (docs/DECISIONS.md follow-up).
 LEGACY_CLIENT_HEADER = "OneMind-Legacy-Client"
+LEGACY_CLIENTS: frozenset[str] = frozenset({"onemind-cli", "onemind-secrets", "onemind-mobile", "onemind-sdk"})
 _LEGACY_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._/-]{0,63}")
+_log = logging.getLogger("onemind.actions")
 
 
 def legacy_client(request: Request) -> str | None:
     name = request.headers.get(LEGACY_CLIENT_HEADER)
-    return name if name is not None and _LEGACY_NAME.fullmatch(name) else None
+    if name is None:
+        return None
+    if not _LEGACY_NAME.fullmatch(name) or name.split("/", 1)[0].lower() not in LEGACY_CLIENTS:
+        _log.warning("approve: %s names an unknown legacy client, plan_sha256 is required", LEGACY_CLIENT_HEADER)
+        return None
+    _log.warning("approve: legacy client %r approves without plan_sha256; it must be updated", name)
+    return name
 
 
 def register(app: FastAPI, gw: Gateway) -> None:

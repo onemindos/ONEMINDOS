@@ -223,7 +223,9 @@ def test_scopes_asked_for_in_a_manifest_never_become_approval_power(settings, cl
         if AGENT_APP not in listed:
             return  # refused at the catalog (the DEV-MCP-2 behaviour): nothing to install
         r = w.client.post("/v1/actions", json=w.action_body(AGENT_APP), headers=w.static("owner"))
-        install = w.client.post(f"/v1/actions/{r.json()['id']}/approve", headers=w.static("owner")).json()
+        install = w.client.post(
+            f"/v1/actions/{r.json()['id']}/approve", headers=w.static("owner"), json=w.plan_of(r.json()["id"])
+        ).json()
         if install["state"] != "succeeded":
             return  # refused at install
         token = w.executor.agents[-1].token

@@ -73,6 +73,16 @@ def test_only_a_named_legacy_client_approves_unbound_and_the_audit_names_it(clie
     assert data["plan_unchecked"] is True and data["legacy_client"] == "onemind-cli/0.2"
 
 
+def test_a_self_chosen_legacy_name_does_not_opt_out_and_a_real_one_logs(client, clock, caplog):
+    a = client.post("/v1/actions", json=action_body(clock), headers=OWNER).json()
+    caplog.set_level("WARNING", logger="onemind.actions")
+    assert_refused(approve(client, a["id"], headers={**CURRENT, LEGACY_CLIENT_HEADER: "my-own-script/1"}), "plan_unchecked")
+    assert "unknown legacy client" in caplog.text
+    caplog.clear()
+    assert approve(client, a["id"], headers={**CURRENT, LEGACY_CLIENT_HEADER: "ONEMIND-CLI/0.2"}).status_code == 200
+    assert "legacy client 'ONEMIND-CLI/0.2'" in caplog.text
+
+
 class PokeParams(BaseModel):
     app_id: str
 
@@ -98,10 +108,10 @@ def test_a_feature_approval_binds_to_the_plan_by_default(client, clock, settings
     legacy = client.post("/v1/actions", headers=OWNER, json={
         "type": "demo.poke", "params": {"app_id": "whoami"}, "idempotency_key": "poke-2",
         "expires_at": (clock.now + timedelta(minutes=5)).isoformat().replace("+00:00", "Z")}).json()
-    ok = approve(client, legacy["id"], headers={**CURRENT, LEGACY_CLIENT_HEADER: "old-phone"})
+    ok = approve(client, legacy["id"], headers={**CURRENT, LEGACY_CLIENT_HEADER: "onemind-mobile/0.1"})
     assert ok.status_code == 200, ok.text
     data = approved_line(settings, legacy["id"])["data"]
-    assert data["plan_unchecked"] is True and data["legacy_client"] == "old-phone"
+    assert data["plan_unchecked"] is True and data["legacy_client"] == "onemind-mobile/0.1"
 
 
 def test_a_feature_action_without_a_plan_has_nothing_to_bind(client, clock):

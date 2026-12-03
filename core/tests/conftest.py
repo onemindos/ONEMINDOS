@@ -14,6 +14,7 @@ from onemind_core import systemlist
 from onemind_core.app import create_app
 from onemind_core.config import Settings
 from onemind_core.guard import LimitSettings
+from onemind_core.routers import actions as actions_router
 from onemind_core.executors import ExecResult, Executor, NoopExecutor
 
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -40,14 +41,31 @@ def _signed_list_for_tests() -> None:
 
 _signed_list_for_tests()
 
-# G-03: approvals bind to plan_sha256 unless the client names itself as a legacy client. The suite's
-# owner approves the way pre-binding clients did; tests of the default send no such header
-# (test_plan_bound_approval.py). Remove once every approval in the suite sends plan_sha256.
+# G-03: approvals bind to plan_sha256 unless the client names itself as a legacy client.
+# OWNER_BOUND is the owner as every current client is: it must send plan_sha256 (use owner_approve).
+# OWNER is the owner as a legacy client: it still approves unbound, so it does NOT exercise the
+# default. BLOCKING before 1.0: move the files that still approve through OWNER to owner_approve
+# (list in the PR body of #1615), then delete LEGACY_CLIENT, OWNER's header and the allow-list entry.
 LEGACY_CLIENT = {"OneMind-Legacy-Client": "core-tests"}
-OWNER = {"Authorization": "Bearer dev-owner-token-change-me", **LEGACY_CLIENT}
+actions_router.LEGACY_CLIENTS = actions_router.LEGACY_CLIENTS | {"core-tests"}
+OWNER_BOUND = {"Authorization": "Bearer dev-owner-token-change-me"}
+OWNER = {**OWNER_BOUND, **LEGACY_CLIENT}
 ADULT = {"Authorization": "Bearer dev-adult-token-change-me"}
 GUEST = {"Authorization": "Bearer dev-guest-token-change-me"}
 AGENT = {"Authorization": "Bearer dev-agent-token-change-me"}
+
+
+def plan_body(client, action_id: str) -> dict:
+    """{"plan_sha256": ...} of the plan the owner is shown, or {} for an action with no fingerprint."""
+    r = client.get(f"/v1/actions/{action_id}", headers=OWNER_BOUND)
+    assert r.status_code == 200, r.text
+    plan = r.json().get("plan_sha256")
+    return {"plan_sha256": plan} if plan else {}
+
+
+def owner_approve(client, action_id: str, headers=OWNER_BOUND, **body):
+    """Approve as a current client does: read the plan, send its plan_sha256 (G-03). Returns the response."""
+    return client.post(f"/v1/actions/{action_id}/approve", headers=headers, json={**plan_body(client, action_id), **body})
 
 
 class Clock:
