@@ -194,10 +194,21 @@ def register(app: FastAPI, gw: Gateway):
         return Dictated(text=text, record_id=record_id)
 
     @app.get(PATH + "/history", operation_id="dictation.history", tags=["dictation"],
-             openapi_extra={"security": [{"bearer": [READ]}]}, response_model=list[DictationEntry], responses=errors)
+             openapi_extra={"security": [{"bearer": [READ]}]}, response_model=list[DictationEntry],
+             responses={200: {"description": "Dictations, newest first",
+                              "headers": {"Link": {"description": 'The next page: `<...?cursor=...>; rel="next"` (contract §12.1)',
+                                                   "schema": {"type": "string"}}}},
+                        **errors})
     def history(request: Request, response: Response, p: Principal = principal,
-                limit: Annotated[int, Query(ge=1, le=200)] = 50):
+                limit: Annotated[int, Query(ge=1, le=200)] = 50,
+                cursor: Annotated[str | None, Query(max_length=10)] = None):
         notes = authorize(request, p, "notes")
         response.headers["Cache-Control"] = "no-store"
-        rows = sorted(records.list(notes, p, "", "", tag=TAG), key=lambda r: r.created_at, reverse=True)[:limit]
+        if cursor is not None and not cursor.isdigit():
+            raise ApiError(422, "conflict", "bad cursor", reason="invalid_cursor")
+        start = int(cursor or 0)
+        everything = sorted(records.list(notes, p, "", "", tag=TAG), key=lambda r: r.created_at, reverse=True)
+        rows = everything[start:start + limit]
+        if start + limit < len(everything):
+            response.headers["Link"] = f'<{request.url.path}?limit={limit}&cursor={start + limit}>; rel="next"'
         return [DictationEntry(id=str(r.id), created_at=r.created_at, text=unquote(r.body)) for r in rows]

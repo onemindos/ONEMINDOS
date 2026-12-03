@@ -119,3 +119,7 @@ POST /v1/move/jobs/{job_id}/items  # each entry is keyed by its source id, so a 
 POST /v1/move/jobs/{job_id}/files  # each entry is keyed by its UID or content hash, so a repeat never copies anything twice
 PUT /v1/me/moments/settings  # replaces the caller's own choices; repeating the same document changes nothing
 POST /v1/me/moments/{moment_id}/dismiss  # hiding or muting the same card twice is the same as once
+PUT /v1/dictation/model  # sets the chosen speech model; the same body twice leaves the same state
+POST /v1/dictation/transcribe  # only listens: the same clip gives the same words and nothing is stored, except with save=true, where a repeat files one more labelled note (flagged for review)
+POST /v1/legacy/speak  # makes audio from the text with the box's own voice and stores nothing; a repeat makes the same audio
+POST /v1/ssh/sessions  # reports one phone terminal session to the audit log and changes no access; a repeat adds a second audit line (flagged for review)
