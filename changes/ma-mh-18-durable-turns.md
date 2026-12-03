@@ -1,0 +1,5 @@
+---
+pr: pending
+branch: ma/mh-18-durable-turns
+---
+Meta harness MH-18: a Legacy turn now survives a gateway restart. The turn is a loop of steps (ask the model, file a request, ask again) and each finished step is written to a JetStream KV bucket, LEGACY_TURNS (file storage, one-day TTL, size cap), under an id made from the conversation and the Idempotency-Key. When the client retries the same turn after a crash, the driver replays the recorded steps: a finished model step is not asked again, and a request step is stored as begun before it is filed and done after, so a request is never filed twice. A request found begun with no reply is not repeated; the model is told its outcome is unknown, because a repeat could file a second approval. With no message bus, or KV unavailable, the turn runs as before and is just not resumable. Proven against a real nats-server: a crash between steps resumes with no second model call and no second request, a finished turn replays whole, and a begun request is left alone.

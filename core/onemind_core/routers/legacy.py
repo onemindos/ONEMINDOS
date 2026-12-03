@@ -29,6 +29,7 @@ from ..legacy.agenttools import SCOPE as AGENTS_SCOPE, AgentTools
 from ..legacy.bus import LegacyBus
 from ..legacy.context import Context, context_references, safe_context
 from ..legacy.model import LegacySettings, ModelError, Ollama
+from ..legacy.durable import TurnJournal, turn_id
 from ..legacy.runtime import LEGACY, Runtime
 from .builtin_apps import IdempotencyKey
 
@@ -100,6 +101,7 @@ def register(app: FastAPI, gw: Gateway) -> None:
     gw.events.subscribe("agents.stopped", agent_tools.on_stop)  # the kill switch
     gw.events.subscribe("system.stop", agent_tools.on_stop)     # Stop (any scope); ends only the runs it covers
     gw.on_shutdown(agent_tools.aclose)
+    journal = TurnJournal(gw.bus) if gw.bus.url else None  # MH-18: resumable turns in JetStream KV
     app.state.legacy = runtime
     if cfg.model:
         gw.on_startup(bus.start)
@@ -217,7 +219,8 @@ def register(app: FastAPI, gw: Gateway) -> None:
                              {"role": "assistant", "content": item["answer"]}]
             messages.append({"role": "user", "content": body.prompt})
             chunks, approval_refs = [], []
-            async for event in runtime.stream(request, p, messages, context_data, allow, agents):
+            async for event in runtime.stream(request, p, messages, context_data, allow, journal,
+                                              turn_id(str(record_id), key), agents=agents):
                 if event["type"] == "text":
                     chunks.append(event["text"])
                 elif event["type"] == "approval":
