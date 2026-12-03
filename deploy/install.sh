@@ -803,6 +803,11 @@ tailscale_install() {
 [Service]
 Environment=SSL_CERT_FILE=/etc/onemind/identity/ca.pem
 Environment=TS_NO_LOGS_NO_SUPPORT=true
+# S12: the coordinator speaks HTTPS on its own port only. Without this tailscaled first tries a plaintext control
+# dial to port 80 of the control name; where nothing answers there (the hub's own 127.0.0.1 at its first join) the
+# failed dial makes it ask Tailscale Inc's DERP servers for the name at addresses built into the binary, with no
+# DNS query (tailscale 1.104.7 net/dnscache shouldTryBootstrap -> net/dnsfallback; mesh-vm M-5).
+Environment=TS_FORCE_NOISE_443=true
 # Tailscale offers every local interface address as a path to its peers, and flannel's own interface
 # (flannel-wg, in the pod network) carries traffic inside tailscale0: a path through it is a loop.
 # Tailscale has no setting to leave an interface out (tailscale/tailscale#1552), so its UDP port is
@@ -936,9 +941,12 @@ mesh_hub() {
     # S12: the access policy the gateway pushes when it starts (no people yet), set before the hub's first join so
     # its first minutes (k3s brings up flannel next) already carry disable-captive-portal-detection: without it a
     # client probes controlplane.tailscale.com and login.tailscale.com whenever its connectivity looks broken.
-    "$PREFIX/venv/bin/python" -I -c 'from onemind_core.mesh import render_policy; print(render_policy([]), end="")' \
-      > "$ETC/headscale/policy.initial.json" && hs policy set -f "$ETC/headscale/policy.initial.json" >/dev/null \
-      || warn "mesh: the first access policy was not set; the gateway sets it when it starts"
+    if "$PREFIX/venv/bin/python" -I -c 'from onemind_core.mesh import render_policy; print(render_policy([]), end="")' \
+         > "$ETC/headscale/policy.initial.json" && hs policy set -f "$ETC/headscale/policy.initial.json" >/dev/null; then
+      :
+    else
+      warn "mesh: the first access policy was not set; the gateway sets it when it starts"
+    fi
     log "mesh: the hub joins its own coordinator"
     tailscale up --reset --login-server "https://control.onemind.internal:$HS_PORT" --auth-key file:/run/onemind/hub-authkey \
       --hostname hub --accept-routes=false --accept-dns=false --ssh=false --timeout 60s

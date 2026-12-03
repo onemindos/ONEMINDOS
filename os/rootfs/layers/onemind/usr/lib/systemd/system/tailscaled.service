@@ -14,6 +14,9 @@ ConditionPathExists=/data/onemind/identity/ca.pem
 [Service]
 Environment=SSL_CERT_FILE=/data/onemind/identity/ca.pem
 Environment=TS_NO_LOGS_NO_SUPPORT=true
+# S12: control over HTTPS on the coordinator's own port only. A plaintext dial to port 80 that fails makes
+# tailscaled ask Tailscale Inc's DERP servers for the control name at built-in addresses (net/dnsfallback).
+Environment=TS_FORCE_NOISE_443=true
 # Tailscale offers flannel's interfaces as paths; drop its UDP port there (/usr/lib/onemind/mesh-guard.nft).
 ExecStartPre=/usr/sbin/nft -f /usr/lib/onemind/mesh-guard.nft
 ExecStart=/usr/sbin/tailscaled --no-logs-no-support --port=41641 --state=/var/lib/tailscale/tailscaled.state --statedir=/var/lib/tailscale --socket=/run/tailscale/tailscaled.sock

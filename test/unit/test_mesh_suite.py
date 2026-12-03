@@ -174,6 +174,8 @@ class NoTailscaleInc(unittest.TestCase):
         self.assertIn("render_policy([])", hub)
         self.assertIn('FLAGS="--no-logs-no-support"', sh)
         self.assertIn("Environment=TS_NO_LOGS_NO_SUPPORT=true", sh)
+        # a failed port-80 control dial makes tailscaled ask Tailscale Inc's DERP servers (bootstrap DNS, M-5)
+        self.assertIn("Environment=TS_FORCE_NOISE_443=true", sh)
 
     def test_headscale_never_points_at_tailscale_inc(self):
         sh = rd("deploy", "install.sh")
