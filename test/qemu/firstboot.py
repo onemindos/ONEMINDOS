@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
-"""OneMind QEMU battery, first boot (F0-F25, F29-F32, F34, FP1-FP3; F26-F28 are powercut.py's). Criteria:
+"""OneMind QEMU battery, first boot (F0-F25, F29-F32, F34, F37, FP1-FP3; F26-F28 are powercut.py's). Criteria:
 test/qemu/CRITERIA-FIRSTBOOT.md
 (pre-registered; never edited to make a result pass). Reuses run-tests.py's VM driver.
 
@@ -544,6 +544,44 @@ def f13(vm):
          "bash_completion": get("BASHCOMP_RC") == "0"}  # smartd is no longer masked: CRITERIA-FIRSTBOOT.md section 19 (F25)
     record("F13", all(c.values()), " ".join(f"{k}={v}" for k, v in c.items()) + f" disk={get('DISK')} tools={tools}")
 
+# F37 (section 33): the OneMind AppArmor profiles (os/rootfs/layers/onemind/etc/apparmor.d) and the units they confine.
+AA_PROFILES = ("onemind-gateway", "onemindd", "onemind-host", "onemind-firewall-read", "onemind-setup-helper")
+AA_RUNNING = ("onemind-gateway", "onemindd", "onemind-host")      # unit name == profile name
+F37_FW = ("import json,socket\ns=socket.socket(socket.AF_UNIX);s.settimeout(15);s.connect('/run/onemind/firewall-read.sock')\n"
+          "b=b''\nwhile True:\n c=s.recv(65536)\n if not c: break\n b+=c\n"
+          "try: print('FWJSON=%d' % isinstance(json.loads(b).get('nftables'), list))\nexcept Exception: print('FWJSON=0')\n")
+
+
+def f37_judge(out):
+    """F37's verdict from the guest's output (pure, so test/unit can feed it canned text)."""
+    g = lambda k: (re.findall(rf"^{k}=(.*?)\s*$", out, re.M) or [""])[-1]
+    loaded = dict(re.findall(r"^AAPROF (\S+) \((\w+)\)\s*$", out, re.M))
+    c = {"apparmor_enabled": g("AAENABLED") == "Y",
+         "profiles_enforce": all(loaded.get(p) == "enforce" for p in AA_PROFILES)}
+    for u in AA_RUNNING:
+        c[u + "_confined"] = g("ACTIVE_" + u) == "active" and g("LABEL_" + u) == f"{u} (enforce)"
+    c["firewall_reader_works"] = g("FWJSON") == "1"
+    c["gateway_healthz"] = g("HEALTHZ") == "200"
+    return c
+
+
+def f37(vm):
+    """The five profiles are loaded in enforce mode and the gateway, the agent and the host helper run under them."""
+    send_file(vm, "/tmp/f37fw.py", F37_FW)
+    cmd = ["echo AAENABLED=$(cat /sys/module/apparmor/parameters/enabled 2>/dev/null)",
+           "grep -E '^onemind' /sys/kernel/security/apparmor/profiles 2>/dev/null | sed 's/^/AAPROF /'"]
+    for u in AA_RUNNING:
+        cmd += [f"echo ACTIVE_{u}=$(systemctl is-active {u}.service)",
+                f"P=$(systemctl show -p MainPID --value {u}.service); A=/proc/$P/attr/apparmor/current; "
+                f"[ -r $A ] || A=/proc/$P/attr/current; echo LABEL_{u}=$(tr -d '\\0' < $A 2>/dev/null)"]
+    cmd += [f"{PY} -I /tmp/f37fw.py", f"echo HEALTHZ=$(curl -s -o /dev/null -w '%{{http_code}}' {GW}/healthz)",
+            "echo DENIED=$(journalctl -k -b --no-pager -o cat 2>/dev/null | grep 'apparmor=\"DENIED\"' | grep -c 'profile=\"onemind')",
+            "rm -f /tmp/f37fw.py; true"]
+    _, out = vm.run("; ".join(cmd), 120)
+    c = f37_judge(out)
+    denied = (re.findall(r"^DENIED=(\d+)\s*$", out, re.M) or ["?"])[-1]
+    record("F37", all(c.values()), " ".join(f"{k}={v}" for k, v in c.items()) + f" denied_lines={denied} (information)")
+
 # F15's pseudo-terminal login, run in the guest (section 11): what a getty on tty2 does, with login(1) and PAM.
 # The password arrives in the environment (F15_PW) and is never printed; only the parsed results are.
 F15_PY = r"""
@@ -574,8 +612,15 @@ def login(password, shell):
     os.write(fd, password.encode() + b"\n")
     if shell:
         got["shell"] = read_until([b"$ ", b"# "], 60)
-        os.write(fd, b"echo WHO=$(id -un) MARK$((1+1))\n")
-        got["who"] = read_until([b"MARK2"], 30)
+        # The shell prompt can show up before the session is ready to read input (login and PAM are still setting up
+        # the tty), and a command typed that early can be lost (#1217). Ask again every 6 s until the answer comes;
+        # the echoed command line itself says MARK$((1+1)), never MARK2, so only a real answer counts.
+        got["who"] = False
+        for _ in range(5):
+            os.write(fd, b"echo WHO=$(id -un) MARK$((1+1))\n")
+            if read_until([b"MARK2"], 6):
+                got["who"] = True
+                break
         os.write(fd, ("echo SUDOID=$(echo '%s' | sudo -S -p '' id -u) DONE$((2+3))\n" % password).encode())
         got["sudo"] = read_until([b"DONE5"], 60)
         os.write(fd, b"exit\n")
@@ -595,9 +640,10 @@ def login(password, shell):
     except OSError:
         pass
     return {"who": who and who.group(1), "sudo": sud and sud.group(1), "denied": b"Login incorrect" in buf,
-            "reached_shell": bool(who)}
+            "reached_shell": bool(who), "got": got}
 good = login(pw, True)
 bad = login(pw + "-wrong", False)
+print("F15GOT good=%s bad=%s" % (good["got"], bad["got"]))  # which waits were met: where a failed login stopped (#1217)
 print("F15LOGIN good_who=%s good_sudo=%s bad_denied=%s bad_shell=%s" % (good["who"], good["sudo"], bad["denied"], bad["reached_shell"]))
 """
 
@@ -954,7 +1000,9 @@ if phase == "file":
                                        "same_boot": boot() == b0, "boot": b0}))
 elif phase == "approve":
     st = json.load(open("/data/onemind/f20-state"))
-    code, _ = call("POST", "/v1/actions/" + st["id"] + "/approve", {})
+    # An approval names the plan the owner read (G-03): read the filed action, send its plan_sha256.
+    _, filed = call("GET", "/v1/actions/" + st["id"])
+    code, _ = call("POST", "/v1/actions/" + st["id"] + "/approve", {"plan_sha256": (filed or {}).get("plan_sha256")})
     json.dump({**st, "approve": code}, open("/data/onemind/f20-state", "w"))
     time.sleep(600)
 else:
@@ -1066,7 +1114,8 @@ def settle(a):
         time.sleep(1)
     return "timeout"
 def approve(a):
-    c, d = api("POST", "/v1/actions/%s/approve" % a["id"])
+    # An approval names the plan the owner read (G-03): send the fingerprint the filed action carries.
+    c, d = api("POST", "/v1/actions/%s/approve" % a["id"], {"plan_sha256": (a or {}).get("plan_sha256")})
     return settle(a) if c == 200 else "approve_%s" % c
 def fp(pub): return sh("ssh-keygen -l -f %s | cut -d' ' -f2" % pub)[1]
 
@@ -1724,6 +1773,7 @@ def main():
         vm.mark("F11 starting page, then the gateway, never a refused connection"); f11(vm, (os.path.dirname(a.results) or ".") if a.results else None)
         vm.mark("F12 the gateway reaches the host helper, and says missing without it (#875)"); f12(vm, token)
         vm.mark("F13 disk and admin tools run (Step 2; smartd is no longer masked, F25)"); f13(vm)
+        vm.mark("F37 the OneMind AppArmor profiles are loaded and enforced (I28)"); f37(vm)
         vm.mark("NW1-NW4 NetworkManager: wired DHCP, k3s order, unmanaged k3s links, saved profile")
         netcheck.nw1(vm, record); netcheck.nw2(vm, record); netcheck.nw3(vm, record)
         nw4 = netcheck.nw4_before(vm)

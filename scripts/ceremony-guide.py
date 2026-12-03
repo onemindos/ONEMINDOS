@@ -11,11 +11,12 @@ verifies each result before moving on, and prints the final sheet.
     python3 scripts/ceremony-guide.py --rehearsal     the same walk with throwaway keys in a temp
                                                       directory; ends with REHEARSAL PASSED
     python3 scripts/ceremony-guide.py --work DIR      resume an interrupted ceremony (same DIR)
-    python3 scripts/ceremony-guide.py --yubikey       the root keys are made ON three YubiKeys instead of
-                                                      key files on sticks (os/update/CEREMONY.md "Ceremony
-                                                      on YubiKeys (D-031)"); ONE person, three YubiKeys
     python3 scripts/ceremony-guide.py --yubikey --rehearsal
-                                                      the same walk on three throwaway SoftHSM tokens
+                                                      the YubiKey walk (D-031) on three throwaway SoftHSM tokens
+
+SUPERSEDED for the real ceremony (rv8 F11): the real D-031 run follows os/update/CEREMONY.md "Rehearsal checklist"
+and CEREMONY-CHECKLIST.md part Y, not this guide. --yubikey without --rehearsal refuses until the guide matches
+that checklist (transfer drive copy list, shred, test-sign with YubiKey C, the RAUC CA). The stick walk is D-010's.
 
 D-010: THREE holders, three encrypted sticks, any 2 of the 3 sign. If one person must do it alone,
 pass --solo-differs-from-d010: the keys are the same, but custody is NOT what D-010 asks for and the
@@ -76,7 +77,7 @@ WHAT YOU NEED AND HOW LONG IT TAKES  (YubiKey ceremony; one page, read it before
   People    You alone (D-031: the founder is the sole key holder). Only two YubiKeys sign, but all
             three make a key; the three YubiKeys are kept in three different places afterwards.
   Things    - 3 YubiKeys (YubiKey 5 series, PIV), each ALREADY PREPARED the day before
-              (os/update/CEREMONY.md "Prepare each YubiKey"): own PIN and PUK set, management key
+              (os/update/CEREMONY.md "Rehearsal checklist" step 3): own PIN and PUK set, management key
               changed and PIN-protected, slot 9c empty. Plug in only the one asked for.
             - 1 USB stick (the "transfer stick") for root.json (public) and, only for the GitHub step,
               the three online PRIVATE keys; it is wiped after that.
@@ -794,6 +795,10 @@ def main(argv=None):
             raise Stop(f"{PIN_ENV} is set in this shell. A real PIN is typed, never kept in the environment: unset it and run again.")
         if os.environ.get(PASSPHRASE_ENV) and not a.rehearsal:
             raise Stop(f"{PASSPHRASE_ENV} is set in this shell. A real passphrase is typed, never kept in the environment: unset it and run again.")
+        if a.yubikey and not a.rehearsal:
+            raise Stop("the real YubiKey ceremony follows os/update/CEREMONY.md \"Rehearsal checklist\" and "
+                       "CEREMONY-CHECKLIST.md part Y; this guide's real run is superseded (it lacks the transfer-drive "
+                       "copy list, shred, the YubiKey C test-sign and the RAUC CA). Use --yubikey --rehearsal to practise.")
         if not a.rehearsal and not (sys.stdin.isatty() and sys.stdout.isatty()):
             raise Stop("the real ceremony needs a person at a terminal (passphrases are typed at no-echo prompts).")
         work = a.work or os.path.join(tempfile.mkdtemp(prefix="onemind-ceremony-"), "work")

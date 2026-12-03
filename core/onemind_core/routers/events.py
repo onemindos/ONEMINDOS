@@ -12,6 +12,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
+from collections.abc import Awaitable, Callable
 
 from fastapi import Depends, FastAPI, Header, Query, Request, Response
 from fastapi.responses import JSONResponse, StreamingResponse
@@ -58,19 +59,36 @@ SSE_RECORD_SCHEMA = {
 ORDER = 230
 
 
-class _OpenStream(StreamingResponse):
-    """A stream opened before its response: `close` releases it (live-feed subscription and stream
-    slot) even when the response ends before its body is read, e.g. the client is already gone."""
+class SlotStreamingResponse(StreamingResponse):
+    """G-07: gives the stream slot back on every exit path. A generator's own `finally` does not run
+    when the client is gone before its first read (the body is never started), which leaked a slot.
+    `on_close` closes a stream opened before its response (its live-feed subscription), on the same
+    paths, before the slot is given back (CI #1458)."""
 
-    def __init__(self, content, close, **kwargs):
+    def __init__(self, content, *, release: Callable[[], None],
+                 on_close: Callable[[], Awaitable[None]] | None = None, **kwargs):
         super().__init__(content, **kwargs)
-        self._close = close
+        self._release: Callable[[], None] | None = release
+        self._on_close: Callable[[], Awaitable[None]] | None = on_close
+
+    def release(self) -> None:
+        release, self._release = self._release, None
+        if release is not None:
+            release()
+
+    async def close(self) -> None:
+        on_close, self._on_close = self._on_close, None
+        try:
+            if on_close is not None:
+                await on_close()
+        finally:
+            self.release()
 
     async def __call__(self, scope, receive, send) -> None:
         try:
             await super().__call__(scope, receive, send)
         finally:
-            await self._close()
+            await self.close()
 
 
 def register(app: FastAPI, gw: Gateway) -> None:
@@ -109,21 +127,13 @@ def register(app: FastAPI, gw: Gateway) -> None:
         # after them. Before 2026-12-03 the headers went out first, and an event written between the
         # headers and the join counted as "before this stream" and was never sent (CI #1458).
         chunks = stream.stream(p, is_disconnected=request.is_disconnected, **options)
-        closed = False
-
-        async def close() -> None:
-            nonlocal closed
-            if not closed:
-                closed = True
-                try:
-                    await chunks.aclose()
-                finally:
-                    slots.give(key)
-
         try:
             first = await anext(chunks, None)
         except BaseException:
-            await close()
+            try:
+                await chunks.aclose()
+            finally:
+                slots.give(key)
             raise
 
         async def body():
@@ -133,11 +143,11 @@ def register(app: FastAPI, gw: Gateway) -> None:
                     async for chunk in chunks:
                         yield chunk
             finally:
-                await close()
+                await chunks.aclose()
 
-        return _OpenStream(
-            body(), close, media_type="text/event-stream",
-            headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+        return SlotStreamingResponse(
+            body(), release=lambda: slots.give(key), on_close=chunks.aclose,
+            media_type="text/event-stream", headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
         )
 
     def own_card(p: Principal = Depends(principal)) -> Principal:
@@ -242,7 +252,10 @@ def register(app: FastAPI, gw: Gateway) -> None:
             "types names them (asset.*): first the current value of each asset the caller may see "
             "(asset.value, data.snapshot true), then stream.snapshot {count, state}, then changes, "
             "latest-wins per key; kind and bbox narrow them. A stream that falls too far behind gets "
-            "stream.reset {reason: slow_client} and ends."
+            "stream.reset {reason: slow_client} and ends. The caller is checked again at least every 15 s "
+            "and at once after a sign-out, a revoked session or token, a disabled or changed account or the "
+            "agent kill switch; when the check fails the stream gets stream.reset {reason: credential_revoked} "
+            "and ends."
         ),
         responses={
             200: {"content": {"text/event-stream": {"schema": SSE_RECORD_SCHEMA}},
@@ -321,8 +334,21 @@ def register(app: FastAPI, gw: Gateway) -> None:
                 return app_id in gw.catalog.load() and app_id not in gw.disabled_apps() and all(f(request, p, app_id) for f in gw.app_filters)
             return True
 
+        def still_valid() -> bool:
+            # G-01: resolve the live credential again (signed out, disabled, revoked, kill switch and
+            # every other principal guard). The same caller with the same grant keeps the stream; any
+            # change ends it, and the reconnect is judged afresh.
+            request.state.identity = None
+            try:
+                current = principal(request)
+            except ApiError:
+                return False
+            live = ctx_of(request)
+            return (current == p and current.scopes == p.scopes and (live is None) == (ctx is None)
+                    and (ctx is None or live.scopes == ctx.scopes))
+
         resume = since_id
         if resume is None and last_event_id and last_event_id.isdigit():
             resume = int(last_event_id)
         return await start_stream(request, p, types=types, since_id=resume, resource_allowed=resource_allowed,
-                            kinds=kinds, bbox=box, asset_allowed=asset_allowed)
+                                  kinds=kinds, bbox=box, asset_allowed=asset_allowed, still_valid=still_valid)

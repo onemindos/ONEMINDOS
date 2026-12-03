@@ -272,3 +272,29 @@ def test_from_env_ca_reaches_the_async_client():
         await om._http.aclose()
 
     asyncio.run(scenario())
+
+
+def _paged(req: httpx.Request):
+    q = dict(req.url.params)
+    rows = {"": ["a1", "a2"], "c1": ["a3", "a4"], "c2": ["a5"]}[q.get("cursor", "")]
+    link = {"": "c1", "c1": "c2"}.get(q.get("cursor", ""))
+    h = {"Link": f'</v1/actions?limit=2&state={q["state"]}&cursor={link}>; rel="next"'} if link else {}
+    assert q.get("state") == "awaiting_approval"
+    return httpx.Response(200, json=[{**action("awaiting_approval"), "id": i} for i in rows], headers=h)
+
+
+def test_actions_list_all_follows_link_cursors_and_passes_the_state():
+    om = make(_paged)
+    assert [a.id for a in om.actions.list(state="awaiting_approval")] == ["a1", "a2"]  # one page only
+    page, nxt = om.actions.list_page(state="awaiting_approval", limit=2)
+    assert len(page) == 2 and nxt == "c1"
+    assert [a.id for a in om.actions.list_all(state="awaiting_approval", limit=2)] == ["a1", "a2", "a3", "a4", "a5"]
+    assert [a.id for a in om.actions.list_all(state="awaiting_approval", limit=2, max=3)] == ["a1", "a2", "a3"]
+
+
+def test_actions_list_all_async():
+    async def go():
+        async with aio.Client("http://localhost", TOKEN, transport=httpx.MockTransport(_paged)) as om:
+            return [a.id for a in await om.actions.list_all(state="awaiting_approval", limit=2)]
+
+    assert asyncio.run(go()) == ["a1", "a2", "a3", "a4", "a5"]

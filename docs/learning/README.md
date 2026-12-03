@@ -27,6 +27,8 @@ Read in order: each builds on the one before.
 | 13 | [Identity and passkeys](13-identity-and-passkeys.md) | contract and code on `main` (PR #41); browser sign-in needs HTTPS or localhost |
 | 14 | [Notifications and alerts](14-notifications.md) | event plumbing, contract and notifier on `main` (PR #44) |
 | 15 | [The design system and the dashboard](15-design-system-and-dashboard.md) | yes |
+| 16 | [Secure Boot and the chain of trust](founder/16-secure-boot-and-the-chain-of-trust.md) (what Secure Boot, UKIs, the TPM and PCRs are; the stolen-box test; the two boot routes; what the full path needs; the founder's schedule call; the other links in the chain; 2026-12-02) |
+| 17 | [The OS engineering standard](founder/17-the-os-engineering-standard.md) (what a production appliance OS must have, 30 rows marked have, partly or gap with file evidence and when each is fixed; HAOS, Fedora CoreOS and Ubuntu Core compared; gaps with no plan; ten rules of thumb; the release readiness checklist; 2026-12-02) |
 | 16 | [How we test](16-testing-strategy.md) | unit to system tests yes; fuzz, property and browser e2e not yet |
 
 ## Robotics: documented target, not shipped support (2026-11-14)

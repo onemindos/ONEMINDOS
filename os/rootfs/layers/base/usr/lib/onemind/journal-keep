@@ -1,0 +1,48 @@
+#!/bin/bash
+# SPDX-License-Identifier: Apache-2.0
+# Keep the journal across reboots, within a size budget (rv7 OS-02). Run by onemind-data-layout.service on every
+# boot, after the state folders exist and before /var/log is bound and journald flushes to it.
+#
+# Why: /var/log is a bind of /data/state/var-log, which starts empty. journald's default Storage=auto writes to disk
+# only when /var/log/journal exists, and neither journald nor Debian's tmpfiles creates it ("z" lines only adjust it),
+# so every boot's log stayed in RAM and was lost at the reboot that needed explaining (a watchdog or panic reboot).
+# Making the folder here, not Storage=persistent, keeps recovery mode as it is: there /var/log is a small tmpfs
+# without the folder, so the journal stays in /run as before (os/recovery/onemind-data-check).
+#
+# The budget: /etc/machine-id is new at every boot on the read-only root (os/assemble/assemble.py reset_machine_id),
+# and journald writes /var/log/journal/<machine-id>/ and vacuums only that one folder to SystemMaxUse. Older boots'
+# folders would pile up. So the newest older folders are kept while together they stay within KEEP_KIB (the same
+# 500M as SystemMaxUse in journald.conf.d/10-onemind.conf), the newest one always (`journalctl -b -1` works), and
+# the rest are removed. The current machine-id's folder is journald's own and never touched.
+set -u
+J=${1:-/data/state/var-log/journal}
+KEEP_KIB=${ONEMIND_JOURNAL_KEEP_KIB:-512000}
+CUR=$(cat "${ONEMIND_MACHINE_ID_FILE:-/etc/machine-id}" 2>/dev/null)
+[ -L "$J" ] && { echo "journal-keep: $J is a symlink; left alone" >&2; exit 0; }
+if [ ! -d "$J" ]; then
+  mkdir -m 2755 "$J" || exit 0
+  chgrp systemd-journal "$J" 2>/dev/null || :     # systemd-tmpfiles sets the group and ACLs again later
+fi
+# The older boots' folders: 32 hex characters, a real folder (never a symlink), not the current id.
+list=""
+for p in "$J"/*; do
+  d=${p##*/}
+  case $d in *[!0-9a-f]*) continue ;; esac
+  if [ ${#d} -eq 32 ] && [ "$d" != "$CUR" ] && [ -d "$p" ] && [ ! -L "$p" ]; then list="$list $d"; fi
+done
+# Newest first, by modification time (a few folders: a plain selection with bash's test -nt; no parsing of ls).
+used=0; kept=0
+while [ -n "$list" ]; do
+  d=""
+  for c in $list; do
+    if [ -z "$d" ] || [ "$J/$c" -nt "$J/$d" ]; then d=$c; fi
+  done
+  rest=""
+  for c in $list; do [ "$c" = "$d" ] || rest="$rest $c"; done
+  list=$rest
+  kib=$(du -sk "$J/$d" | cut -f1)
+  used=$((used + kib))
+  if [ "$kept" -eq 0 ] || [ "$used" -le "$KEEP_KIB" ]; then kept=$((kept + 1)); continue; fi
+  rm -rf "${J:?}/$d" && echo "journal-keep: removed the journal of an older boot ($d, ${kib} KiB)"
+done
+exit 0

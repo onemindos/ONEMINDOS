@@ -163,3 +163,20 @@ def test_a_rule_never_fires_on_the_configure_with_secrets_path(client, clock):
 def test_a_rule_for_a_type_nothing_files_is_refused(client, clock):
     r = rule(client, clock, ["node.drain"])  # no handler is registered in this gateway
     assert r.status_code == 422, r.text
+
+
+@pytest.mark.parametrize("egress,consulted", [(["internet"], True), (["none"], True), (None, True),
+                                             (["internet", "203.0.113.0/24"], False)])
+def test_an_update_plan_that_names_an_egress_range_always_waits_for_a_person(client, clock, egress, consulted):
+    # S-02 (rv6): a range the app named itself is shown on the card; no standing rule may accept it unseen. Install is
+    # sensitive (never covered by a rule); update is write, and a new version can add a range.
+    from onemind_core.ledger import Action
+    asked = []
+    acts = client.app.state.actions
+    acts.standing_approvals = [lambda a: asked.append(a.id)]  # would decide; returns None, so nothing is approved
+    plan = {"summary": "Update x.", **({"egress": egress} if egress is not None else {})}
+    a = Action(id="act_sp_egress", type="app.update", params={"app_id": "whoami"}, state="awaiting_approval",
+               requested_by={"id": "hermes", "kind": "agent"}, idempotency_key="sp-egress", created_at=clock.now,
+               updated_at=clock.now, expires_at=clock.now + timedelta(minutes=10), plan=plan, risk="write")
+    assert acts._standing_approve(a) is None
+    assert bool(asked) is consulted, (egress, asked)

@@ -81,7 +81,9 @@ class SBVM(battery.VM):
                "-drive", f"if=virtio,format=raw,cache=writeback,file={self.disk}"]
         if self.bundles:   # SB5-SB8: the bundles disk (ext4 "onemind-test"), read-only, as in the T-battery
             cmd += ["-drive", f"if=virtio,format=raw,readonly=on,file={self.bundles}"]
-        return cmd + ["-serial", "stdio", "-monitor", "none"]
+        # Like every battery VM, opt in to the first-boot secrets on serial (run-tests.py SECRETS_SERIAL, CRITERIA-FIRSTBOOT.md
+        # section 34): U1 counts boot menu password lines on the console, which only means something if one could reach it.
+        return cmd + battery.SECRETS_SERIAL + ["-serial", "stdio", "-monitor", "none"]
 
     def start(self):
         cmd = self.qemu_cmd()

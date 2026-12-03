@@ -29,6 +29,9 @@ ExecStartPre=/bin/mkdir -p /data/onemind/update-home /data/onemind/update-cache
 # --- identity / privileges: root; read the gateway's files (restic snapshot) ---
 User=root
 NoNewPrivileges=yes
+# Confined by /etc/apparmor.d/onemind-host in enforce mode (I28). No "-": if the profile is not loaded, the unit fails
+# instead of running unconfined (systemd ignores this line only where the kernel has no AppArmor).
+AppArmorProfile=onemind-host
 CapabilityBoundingSet=CAP_DAC_READ_SEARCH
 AmbientCapabilities=
 

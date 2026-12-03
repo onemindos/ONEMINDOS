@@ -31,6 +31,10 @@ const RAW_FETCH_ALLOWED = new Set([
   'api/client.ts', 'pages/Backups.tsx', 'pages/Migrate.tsx', 'files/api.ts', 'pages/Photos.tsx', 'pages/backups/shared.ts',
   'pages/troubleshoot/LogViewer.tsx',
   'pages/map/useAssetStream.ts',
+  // The shared gateway client's one wrapped transport (protocol header and rate-limit retry); fetch is looked up per call.
+  'lib/gateway.ts',
+  // The legacy contact's export is a binary tar download the JSON client cannot carry, read with the contact token.
+  'pages/ContactSide.tsx',
 ]);
 
 describe('one API client (CI-08)', () => {

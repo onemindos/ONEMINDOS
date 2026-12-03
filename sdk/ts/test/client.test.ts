@@ -482,6 +482,29 @@ describe("maps and subjects", () => {
   });
 });
 
+describe("maps data flow", () => {
+  it("reads regions and imports, and files add, import and catalogue requests without approving", async () => {
+    const { om, calls } = client((url, init) => {
+      if (url.endsWith("/v1/instance")) return json(200, { name: "b", version: "0.1.0", hub_node_id: "n" });
+      if (init.method === "POST") return json(201, action("awaiting_approval"));
+      return json(200, url.endsWith("/v1/map/regions") ? { state: "not_configured", regions: [] } : { folder: ".incoming", files: [] });
+    });
+    expect((await om.maps.regions()).state).toBe("not_configured");
+    expect((await om.maps.imports()).folder).toBe(".incoming");
+    await om.maps.requestPackAdd({ id: "us-east", bytes: 9, sha256: "a".repeat(64) }, "k1");
+    await om.maps.requestPackImport({ file: "planet.pmtiles", region: "World" }, "k2");
+    await om.maps.requestCatalogue({ url: "https://maps.example.test/r.json", publicKey: "PEM" }, "k3");
+    await om.maps.requestCatalogue({}, "k4");
+    const bodies = calls.filter((c) => c.init.method === "POST").map((c) => JSON.parse(String(c.init.body)));
+    expect(bodies.map((b) => b.type)).toEqual(["map.pack.add", "map.pack.import", "map.catalogue.set", "map.catalogue.set"]);
+    expect(bodies[0].params).toEqual({ region_id: "us-east", expected_bytes: 9, expected_sha256: "a".repeat(64) });
+    expect(bodies[1].params).toEqual({ file: "planet.pmtiles", region: "World" });
+    expect(bodies[2].params).toEqual({ url: "https://maps.example.test/r.json", public_key: "PEM" });
+    expect(bodies[3].params).toEqual({});
+    expect(calls.some((c) => c.url.includes("/approve"))).toBe(false);
+  });
+});
+
 describe("domains hosts and tips.whatsNew", () => {
   it("sends the typed confirmation, escapes names, and refuses redirects for what's new", async () => {
     const { om, calls } = client((url, init) => {
@@ -514,5 +537,26 @@ describe("call with DELETE (P-06)", () => {
     const { om: down, calls: n } = client(() => json(503, { error: "unavailable", message: "later" }));
     await expect(down.call({ method: "DELETE", path: "/v1/ssh/keys/x" })).rejects.toBeInstanceOf(OneMindError);
     expect(n).toHaveLength(1);
+  });
+});
+
+describe("actions.list paging", () => {
+  const page = (url: string) => {
+    const q = new URL(url).searchParams;
+    const cursor = q.get("cursor") ?? "";
+    const rows = ({ "": ["a1", "a2"], c1: ["a3", "a4"], c2: ["a5"] } as Record<string, string[]>)[cursor];
+    const next = ({ "": "c1", c1: "c2" } as Record<string, string>)[cursor];
+    const link: Record<string, string> = next ? { Link: `</v1/actions?limit=2&state=${q.get("state")}&cursor=${next}>; rel="next"` } : {};
+    return json(200, (rows ?? []).map((id) => ({ ...action("awaiting_approval"), id })), link);
+  };
+
+  it("list is one page, listAll follows the Link cursors, and the state filter is sent", async () => {
+    const { om, calls } = client((url) => page(url));
+    expect((await om.actions.list({ state: "awaiting_approval" })).map((a) => a.id)).toEqual(["a1", "a2"]);
+    expect((await om.actions.listPage({ state: "awaiting_approval", limit: 2 })).next).toBe("c1");
+    const all = await om.actions.listAll({ state: "awaiting_approval", limit: 2 });
+    expect(all.map((a) => a.id)).toEqual(["a1", "a2", "a3", "a4", "a5"]);
+    expect((await om.actions.listAll({ state: "awaiting_approval", limit: 2 }, 3)).map((a) => a.id)).toEqual(["a1", "a2", "a3"]);
+    expect(calls.every((c) => c.url.includes("state=awaiting_approval"))).toBe(true);
   });
 });

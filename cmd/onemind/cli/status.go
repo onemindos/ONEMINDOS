@@ -40,7 +40,7 @@ func statusCommands(a *App) []*cobra.Command {
 				counts[n.Status]++
 			}
 			var pending *int
-			if acts, err := c.Actions.List(ctx); err == nil {
+			if acts, err := c.Actions.ListAll(ctx, onemind.ActionsQuery{State: "awaiting_approval", Limit: 500}, 0); err == nil {
 				p := 0
 				for _, x := range acts {
 					if x.State == "awaiting_approval" {

@@ -43,6 +43,11 @@ it('reaches real backup status, targets and runs without inventing verified rest
   expect(within(summary).getByText('backed_up')).toBeInTheDocument();
   expect(within(summary).getByText('Not verified')).toBeInTheDocument();
   expect(await screen.findByText('run-1')).toBeInTheDocument();
+  // Honest restore scope (final review 2): per app and per file today; no one-step whole-box restore promised.
+  const scope = screen.getByRole('region', { name: 'What a restore covers today' });
+  expect(scope).toHaveTextContent('restores one app at a time');
+  expect(scope).toHaveTextContent('Restoring the whole box in one step');
+  expect(scope).toHaveTextContent('is not on this image yet');
   expect(fetch.mock.calls.every(([, init]) => new Headers(init?.headers).get('authorization') === 'Bearer ' + token)).toBe(true);
   await openScreen(userEvent.setup(), 'Activity');
   expect(screen.queryByRole('article', { name: 'Backups' })).not.toBeInTheDocument();

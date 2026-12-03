@@ -189,6 +189,10 @@ class FirstBoot(unittest.TestCase):
         self.assertTrue(mk.endswith(" /dev/mapper/onemind-data"))
         self.assertFalse(any("mkfs.ext4" in l for l in L))
         self.assertEqual(res, {"recovery_key": RECOVERY, "tpm2": True, "passphrase": False})
+        # rv7 OS-12: discards are allowed and stored in the LUKS2 header with the other persistent flags.
+        op = next(c for c, _ in r.calls if c[:2] == ["cryptsetup", "open"])
+        self.assertIn("--allow-discards", op)
+        self.assertIn("--persistent", op)
 
     def test_the_luks2_header_gets_the_onemind_token_the_factory_reset_looks_for(self):
         """internal/host/reset.go lists a LUKS2 data partition only with token id 30 of type onemind-storage whose
@@ -536,6 +540,17 @@ class Unlock(unittest.TestCase):
             self.assertEqual(de.unlock("/dev/vda7", False, r), "recovery-key")
         self.assertEqual(len(r.calls), 1)
         self.assertIn("passphrase or the recovery key", say.call_args.args[0])   # an opted-in box has both
+
+    def test_every_attach_passes_trim_to_the_ssd(self):
+        """rv7 OS-12: without "discard" the weekly fstrim and btrfs's async discard stop at dm-crypt. On the attach
+        line (not only in the header) so boxes encrypted before the fix get TRIM at their next boot too."""
+        for tpm, fail in ((True, None), (True, "tpm2-device"), (False, None)):
+            r = FakeRunner(fail=fail)
+            de.unlock("/dev/vda7", tpm, r)
+            for line in r.lines():
+                opts = line.split()[-1].split(",")
+                self.assertEqual(opts[0], "luks", line)
+                self.assertIn("discard", opts, line)
 
     def test_three_wrong_keys_leave_it_locked(self):
         self.assertIsNone(de.unlock("/dev/vda7", False, FakeRunner(fail="tries=3")))
@@ -1050,6 +1065,93 @@ class Assembler(unittest.TestCase):
         self.assertIn("reset_tests(a, logf)", harness)
         for tid in ("R1", "R2"):
             self.assertIn(f'record("{tid}"', harness)
+
+
+class SecretsSerialOptIn(unittest.TestCase):
+    """The recovery key follows the owner token's serial rule (PR #1612): the onemind.secrets-serial credential or
+    `secrets_serial = yes` in onemind.conf also opt in, beside the kernel word onemind.recovery_key=serial."""
+    NAMES = ["tty0", "ttyS0", "hvc0"]
+
+    def cred(self, value):
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp, True)
+        path = os.path.join(tmp, "onemind.secrets-serial")
+        if value is not None:
+            with open(path, "w") as f:
+                f.write(value)
+        return mock.patch.object(de, "SECRETS_SERIAL_CREDENTIAL", path)
+
+    def test_no_credential_or_a_no_keeps_the_key_off_the_serial_port(self):
+        for value in (None, "no\n", "", "yess"):
+            with self.cred(value):
+                self.assertFalse(de.credential_opted_in())
+                self.assertEqual(de.key_terminals(self.NAMES, "console=ttyS0"), ["/dev/tty0"])
+
+    def test_the_credential_opts_the_serial_port_in(self):
+        for value in ("yes\n", "YES", "true", "1", "on"):
+            with self.cred(value):
+                self.assertTrue(de.credential_opted_in())
+                self.assertEqual(de.key_terminals(self.NAMES, "console=ttyS0"), ["/dev/tty0", "/dev/ttyS0"])  # never hvc0
+
+    def test_an_explicit_answer_wins_over_the_credential_but_never_over_the_kernel_word(self):
+        with self.cred("yes"):
+            self.assertEqual(de.key_terminals(self.NAMES, "quiet", opted_in=False), ["/dev/tty0"])
+        with self.cred(None):
+            self.assertEqual(de.key_terminals(self.NAMES, "quiet", opted_in=True), ["/dev/tty0", "/dev/ttyS0"])
+            self.assertEqual(de.key_terminals(self.NAMES, "onemind.recovery_key=serial", opted_in=False),
+                             ["/dev/tty0", "/dev/ttyS0"])
+
+    def test_onemind_conf_uses_first_boots_syntax(self):
+        self.assertTrue(de.conf_opted_in("role = hub\nsecrets_serial = yes\n"))
+        self.assertTrue(de.conf_opted_in("Secrets-Serial='on'  # my own cable"))
+        for text in ("", "role = hub", "secrets_serial = no", "# secrets_serial = yes", "secrets_serial yes",
+                     "secrets_serial = yesplease"):
+            self.assertFalse(de.conf_opted_in(text), text)
+
+    def esp(self, conf, mount_rc=0):
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp, True)
+        node, probe = os.path.join(tmp, "esp-node"), os.path.join(tmp, "probe")
+        open(node, "w").close()
+        calls = []
+
+        def runner(cmd, input=None, check=True):
+            calls.append(cmd)
+            if cmd[0] == "mount" and mount_rc == 0 and conf is not None:
+                os.makedirs(probe, exist_ok=True)
+                with open(os.path.join(probe, "onemind.conf"), "w") as f:
+                    f.write(conf)
+            return subprocess.CompletedProcess(cmd, mount_rc if cmd[0] == "mount" else 0, stdout="", stderr="")
+        return de.esp_conf_opted_in(runner, node, probe), calls
+
+    def test_the_esp_is_read_only_and_unmounted_again(self):
+        yes, calls = self.esp("secrets_serial = yes\n")
+        self.assertTrue(yes)
+        self.assertIn("ro", calls[0][2].split(","))
+        self.assertEqual(calls[-1][0], "umount")
+        self.assertFalse(self.esp("role = hub\n")[0])
+        self.assertFalse(self.esp(None)[0])                      # no onemind.conf
+        self.assertFalse(self.esp("secrets_serial = yes", mount_rc=32)[0])
+        self.assertFalse(de.esp_conf_opted_in(lambda *a, **k: self.fail("no ESP: nothing to mount"),
+                                              "/nonexistent/esp", "/nonexistent/p"))
+
+    def test_first_boot_shows_the_key_on_serial_when_onemind_conf_opts_in(self):
+        sent = []
+        main = Main("run_main")  # Main.run_main drives de.main with the disk, TPM and prompts faked
+        with self.cred(None), mock.patch.object(de, "esp_conf_opted_in", return_value=True), \
+                mock.patch.object(de, "console_devices", return_value=["/dev/tty0", "/dev/ttyS0"]), \
+                mock.patch.object(de, "to_consoles", side_effect=lambda line, devices=None, fallback=True:
+                                  sent.append((line, devices, fallback)) or len(devices or [])):
+            main.run_main("", True, tpm=True, cmdline="console=ttyS0,115200")
+        main.doCleanups()
+        self.assertEqual([d for line, d, f in sent if RECOVERY in line], [["/dev/tty0", "/dev/ttyS0"]])
+
+    def test_the_dataenc_battery_strips_the_credential_so_e1_still_boots_without_an_opt_in(self):
+        """run-tests.py gives every battery VM the onemind.secrets-serial credential (PR #1612). E1 and R2 check that
+        the key never reaches the serial console by default (CRITERIA-DATAENC.md section 4), so dataenc.py's VMs
+        must boot without it, now that the recovery key honours it."""
+        with open(os.path.join(ROOT, "test", "qemu", "dataenc.py")) as f:
+            self.assertIn("battery.SECRETS_SERIAL = []", f.read())
 
 
 class ResetArmed(unittest.TestCase):

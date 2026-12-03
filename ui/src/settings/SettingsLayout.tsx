@@ -23,7 +23,7 @@ export interface SettingsSectionMeta {
 export const SETTINGS_SECTIONS: SettingsSectionMeta[] = [
   { id: 'accessibility', label: 'Accessibility and motion', icon: 'eye', group: 'You', keywords: ['reduce motion', 'text size', 'contrast', 'focus', 'underline'] },
   { id: 'appearance', label: 'Appearance', icon: 'eye', group: 'You', keywords: ['theme', 'dark', 'light', 'accent', 'wallpaper', 'colour', 'color', 'density', 'font'] },
-  { id: 'desktop', label: 'Desktop', icon: 'monitor', group: 'You', keywords: ['spaces', 'preview', 'dock'] },
+  { id: 'desktop', label: 'Desktop', icon: 'monitor', group: 'You', keywords: ['spaces', 'dock'] },
   { id: 'region', label: 'Language & region', icon: 'globe', group: 'You', keywords: ['keyboard', 'layout', 'azerty', 'qwerty', 'qwertz', 'language', 'locale', 'console', 'dvorak'] },
   { id: 'default-apps', label: 'Default apps', icon: 'settings', group: 'You', keywords: ['open with', 'preferred', 'browser'] },
   { id: 'account', label: 'Account & security', icon: 'lock', group: 'People and access', keywords: ['passkey', 'password', 'sessions', 'tokens', 'sign in', '2fa', 'totp', 'my devices', 'lost phone'] },

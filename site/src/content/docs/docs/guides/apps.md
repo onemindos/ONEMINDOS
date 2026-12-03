@@ -103,10 +103,10 @@ and browse to `http://127.0.0.1:8081` on the laptop.
 
 ## Remove an app
 
-Press **Remove *app*** in the Market or on the app's page, then approve the request. OneMind deletes the app and its whole `app-<id>` namespace.
+Press **Remove *app*** in the Market or on the app's page, then approve the request. OneMind deletes the app's workloads and keeps its data volumes; deleting the data is a separate action.
 
-:::danger[Removing an app deletes its data]
-On `main` today, an app's data lives inside its namespace, and removing the app deletes it. OneMind has no backups yet ([Backups](../backups/)). Before you remove an app you care about, save what you need with the app's own export or backup feature.
+:::note[Removing an app keeps its data]
+A plain removal keeps the app's volumes (contract §12.5); only the separate delete-data action removes them. Uninstalling OneMind deletes everything. Set up [Backups](../backups/) to keep a copy off the box.
 :::
 
 ## Updating an installed app <span class="om-tag om-tag--unknown">coming soon</span>

@@ -36,6 +36,8 @@ type (
 	FirewallRule    = gen.FirewallRule
 	AllowRule       = gen.AllowRule
 	AllowRequest    = gen.AllowRequest
+	MtrReport       = gen.MtrReport
+	MtrHop          = gen.MtrHop
 )
 
 // Action types the gateway accepts today (contract §3; §12.5 adds more).

@@ -133,10 +133,32 @@ func (a *App) clientFor(t *target, extra ...onemind.Option) (*onemind.Client, er
 		if _, err := secureAccountHub(t.hub); err != nil {
 			return nil, err
 		}
-		opts = append(opts, onemind.WithNoRedirects())
 	}
+	// A redirect would carry the bearer token to another origin: never follow one.
+	opts = append(opts, onemind.WithNoRedirects())
 	opts = append(opts, extra...)
 	c, err := onemind.New(t.hub, opts...)
+	if err != nil {
+		return nil, exitWith(ExitUsage, "usage", err.Error())
+	}
+	return c, nil
+}
+
+// gatewayClient is the checked client for commands that name the hub and token themselves
+// (fabric): ONEMIND_GATEWAY_CA, no redirects and the plain-http warning all apply.
+func gatewayClient(hub, token string, timeout time.Duration) (*onemind.Client, error) {
+	opts := []onemind.Option{
+		onemind.WithToken(token), onemind.WithTimeout(timeout), onemind.WithUserAgent("onemind-cli/" + version.Version),
+	}
+	if ca := strings.TrimSpace(os.Getenv("ONEMIND_GATEWAY_CA")); ca != "" {
+		o, err := onemind.WithGatewayCA([]byte(ca))
+		if err != nil {
+			return nil, err
+		}
+		opts = append(opts, o)
+	}
+	opts = append(opts, onemind.WithNoRedirects())
+	c, err := onemind.New(hub, opts...)
 	if err != nil {
 		return nil, exitWith(ExitUsage, "usage", err.Error())
 	}

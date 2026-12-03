@@ -42,7 +42,7 @@ it('never passes empty: no build, no entry or no three.js at all is a failure', 
 });
 
 it('merges small chunks, so a cold load stays under the gateway read limit (golden path, flow 01)', () => {
-  // core guard.py allows 20 unauthenticated GETs a second, burst 60, per address. Split by import alone, a cold
+  // core guard.py allows 20 unauthenticated GETs a second, burst 180, per address. Split by import alone, a cold
   // load fetched about 40 files and a second load seconds later got 429 on lazy chunks.
   // Read as text: the build config cannot load in the jsdom test environment.
   const size = /experimentalMinChunkSize:\s*([\d_]+)/.exec(viteConfig)?.[1];

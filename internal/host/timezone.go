@@ -23,8 +23,10 @@ import (
 // Time zone and clock (P-04). The root is read-only, so systemd-timedated cannot rewrite /etc/localtime.
 // The image ships /etc/localtime as a symlink to /data/state/localtime (onemind-data-layout seeds it as
 // UTC), and setting the zone swaps that one symlink to the zone file in /usr/share/zoneinfo. The zone
-// therefore lives on /data: it is live at once for every process, survives a reboot, and survives an A/B
-// update. timedatectl gives the kernel sync verdict. chronyc and timesyncd report the selected source.
+// therefore lives on /data: it survives a reboot and an A/B update. libc readers see a change at once; a Go
+// process keeps the time.Local it loaded at start, so onemindd reads the zone again through internal/boxclock
+// for the update window and the backup schedule (final review 2, C-07). timedatectl gives the kernel sync
+// verdict. chronyc and timesyncd report the selected source.
 //
 // UNVERIFIED (needs a trixie box): systemd-timedated reads /etc/localtime one step and only recognises a
 // target under /usr/share/zoneinfo/, so with /etc/localtime -> /data/state/localtime `timedatectl` probably

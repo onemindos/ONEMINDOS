@@ -1,0 +1,58 @@
+# SPDX-License-Identifier: Apache-2.0
+# AppArmor profile for the host action helper behind /run/onemind/host.sock (onemind-host.service, `onemindd host
+# serve`, Lane I I28). Enforce mode. Attached by name only (AppArmorProfile=onemind-host).
+# It acts only for actions an owner approved in the gateway; the work is asked of systemd, RAUC, NetworkManager,
+# hostnamed, timedated and localed over D-Bus, so it reads widely but writes only the unit's ReadWritePaths (/data,
+# /boot/efi). Programs (nmcli, busctl, rauc, cryptsetup, journalctl, systemd-run, flatpak, avahi-publish) run under
+# this profile (ix) and only from the read-only slot.
+abi <abi/4.0>,
+include <tunables/global>
+
+profile onemind-host {
+  include <abstractions/base>
+  include <abstractions/nameservice>
+  include <abstractions/ssl_certs>
+
+  # Its only capability: read the gateway's files for the pre-update restic snapshot.
+  capability dac_read_search,
+  # HTTPS to the update channel, AF_NETLINK to list interfaces (GET /v1/network), D-Bus.
+  network inet stream,
+  network inet6 stream,
+  network inet dgram,
+  network inet6 dgram,
+  network netlink raw,
+  # AF_UNIX: the journal on stdout and stderr, D-Bus, the sockets named below (unix: for kernels that mediate it finely).
+  network unix,
+  unix,
+  dbus,
+
+  # Reads: the box it reports on, including the LUKS headers of block devices (DeviceAllow=block-* r).
+  /usr/** mr,
+  /etc/** r,
+  deny /etc/{shadow,gshadow}* r,
+  deny /etc/ssh/ssh_host_*_key r,
+  @{PROC}/** r,
+  /sys/** r,
+  /run/** r,
+  /var/** r,
+  /dev/ r,
+  /dev/** r,
+
+  # Programs: from the slot only.
+  /usr/** ix,
+  /run/systemd/private rw,
+  /run/onemind/firewall-read.sock rw,
+  signal (send, receive) peer=onemind-host,
+  signal (receive) peer=unconfined,
+  ptrace (read) peer=onemind-host,
+
+  # Writes: the unit's ReadWritePaths (/data, and /boot/efi for the factory reset marker).
+  /data/ rw,
+  /data/** rwlk,
+  /boot/efi/ rw,
+  /boot/efi/** rw,
+
+  # PrivateTmp=yes.
+  owner /tmp/{,**} rwk,
+  owner /var/tmp/{,**} rwk,
+}

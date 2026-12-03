@@ -1,6 +1,8 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Step 5: the key ceremony, then the first real signed update on the Dell
 
+> **SUPERSEDED (2026-12-02, rv8 F12). Historical, do not follow.** It predates D-031's sole holder and the RAUC CA procedure, and its raw `openssl` commands, repository secrets and `ceremony-guide.py --yubikey` real run are replaced. Follow [CEREMONY.md](CEREMONY.md#rehearsal-checklist) and [CEREMONY-CHECKLIST.md](CEREMONY-CHECKLIST.md) part Y (the order of the day: [CEREMONY-RUNBOOK.md](CEREMONY-RUNBOOK.md)). Sections 4 and 5 below still describe the update and rollback test of CEREMONY.md online step 8.
+
 **One page for the day.** Goal: make OneMind's real update keys, put the trust in the Dell's image, publish one real signed update, and watch the Dell install it and go back. Every step names its command. Nothing here is done by an agent: **you (Zeus) and the two other holders run it**; agents built and rehearsed the tools.
 
 **Words.** *TUF root*: the file every box trusts first, signed by 2 of 3 root keys. *Online keys*: the three keys the nightly signs with. *RAUC CA*: the certificate the image trusts for bundles; the *signer* is the yearly key it vouches for. *Channel*: the signed list of updates, on GitHub Releases.

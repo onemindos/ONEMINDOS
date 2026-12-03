@@ -5,7 +5,7 @@ import { StateView } from '@onemind/ui';
 import { SCREENS, SETTINGS_PAGES } from '../../screens/registry';
 import type { ScreenLoader } from '../../screens/types';
 import { OwnerOnly, ProOnly } from '../ProOnly';
-import { useSpacesPreview } from '../spacesPreview';
+import { useSpacesDesktop } from '../spacesDesktop';
 
 // One lazy component per distinct loader, made once so a re-render never remounts a screen.
 const lazies = new Map<ScreenLoader, LazyExoticComponent<ComponentType>>();
@@ -54,7 +54,7 @@ export function ScreenRoutes({ location }: { location?: string }) {
   // An active window shares the browser location (including transient navigation state).
   // Other windows only render their own saved path.
   const routedLocation = location && createPath(current) === location ? current : location;
-  const { enabled } = useSpacesPreview();
+  const { enabled } = useSpacesDesktop();
   useEffect(() => {
     const route = routeFor(active);
     if (route?.screen.id !== 'settings') return;
@@ -62,7 +62,7 @@ export function ScreenRoutes({ location }: { location?: string }) {
     const section = route.section ?? (/^\/settings\/?$/.test(active) ? 'appearance' : undefined);
     if (section) void SETTINGS_PAGES.get(section)?.load?.().catch(() => undefined);
   }, [active]);
-  if (routeFor(active)?.screen.previewOnly && !enabled) return null;
+  if (routeFor(active)?.screen.spacesOnly && !enabled) return null;
   return <Suspense fallback={loading}>
     <Routes location={routedLocation}>{screens}<Route path="*" element={<Navigate to="/" replace />} /></Routes>
   </Suspense>;

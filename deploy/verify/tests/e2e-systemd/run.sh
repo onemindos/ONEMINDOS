@@ -209,7 +209,11 @@ def call(path, body=None):
     return json.load(urllib.request.urlopen(rq, timeout=420))
 exp = (datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(minutes=10)).strftime("%Y-%m-%dT%H:%M:%SZ")
 a = call("/v1/actions", {"type": "app.install", "params": {"app_id": app}, "idempotency_key": "e2e-" + uuid.uuid4().hex, "expires_at": exp})
-sys.exit(0 if call("/v1/actions/%s/approve" % a["id"]).get("state") == "succeeded" else 1)' "$APP"
+# An approval names the plan the owner read (G-03): send the fingerprint the action carries.
+plan = a.get("plan_sha256")
+if not plan:
+    sys.exit("the action carries no plan_sha256: " + json.dumps(a)[:300])
+sys.exit(0 if call("/v1/actions/%s/approve" % a["id"], {"plan_sha256": plan}).get("state") == "succeeded" else 1)' "$APP"
 check "$APP becomes Available in k3s" \
   on "$HUB" k3s kubectl -n "app-$APP" wait --for=condition=Available "deploy/$APP" --timeout=300s
 

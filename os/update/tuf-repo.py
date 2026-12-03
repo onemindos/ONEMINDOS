@@ -44,6 +44,9 @@ A YubiKey can be named by its serial, hsm:2?yubikey=<serial> (its PKCS#11 token 
             new targets/snapshot/timestamp versions on top of the previous channel metadata
   refresh   --repo DIR --timestamp-key K [--snapshot-key K] [--targets-key K]
             re-sign the roles that are near expiry (the daily timestamp job)
+  add-root  --repo DIR --root root.json
+            put the committed root on the channel as <N>.root.json when it is missing (rv8 F14: a renewed
+            root goes out with the next 6-hourly timestamp run, no rebuild); prints the files written
   verify    --repo DIR --root root.json [--metadata-only] [--allow-absent]
             a python-tuf client (ngclient) refreshes from the repo over HTTP on 127.0.0.1 and
             downloads + hash-checks every target, as a box would
@@ -648,6 +651,34 @@ def refresh(repo, xk, sk=None, tk=None, force=False, root_path=None):
     return done
 
 
+# ------------------------------------------------------------------ add-root (the 6-hourly job; rv8 F14)
+def add_root(repo, root_path):
+    """Write the committed root into the channel `repo` as <N>.root.json and root.json when the channel lacks it, so
+    a renewed root reaches boxes without waiting for a rebuild. A box walks <N>.root.json one version at a time: the
+    channel must already hold N-1, and a box holding N-1 must accept N (box_accepts). A different file already
+    published as version N is refused. Returns the names written (empty: the channel already has it)."""
+    new_md = Metadata[Root].from_file(root_path)
+    n = new_md.signed.version
+    name = f"{n}.root.json"
+    have = os.path.join(repo, name)
+    if os.path.exists(have):
+        if Metadata.from_file(have).to_dict() != new_md.to_dict():
+            raise SystemExit(f"the channel's {name} is not the committed root version {n}; refusing (a version is "
+                             f"published once, and boxes may already hold it)")
+        return []
+    if n > 1:
+        prev = os.path.join(repo, f"{n - 1}.root.json")
+        if not os.path.exists(prev):
+            raise SystemExit(f"the channel lacks {n - 1}.root.json: a box walks one version at a time, so it cannot "
+                             f"reach the committed version {n}; publish the missing version first")
+        problems = box_accepts(Metadata[Root].from_file(prev), new_md)
+        if problems:
+            raise SystemExit(f"a box holding version {n - 1} would refuse the committed root: {'; '.join(problems)}")
+    new_md.to_file(have, SER)
+    new_md.to_file(os.path.join(repo, "root.json"), SER)
+    return [name, "root.json"]
+
+
 # ------------------------------------------------------------------ verify (a client's view)
 class _Quiet(http.server.SimpleHTTPRequestHandler):
     def log_message(self, *a):
@@ -749,6 +780,7 @@ def main(argv=None):
     f.add_argument("--root", help="trusted root.json (default: the repo's copy)")
     f.add_argument("--timestamp-key", required=True); f.add_argument("--snapshot-key"); f.add_argument("--targets-key")
     f.add_argument("--force", action="store_true")
+    ar = sub.add_parser("add-root"); ar.add_argument("--repo", required=True); ar.add_argument("--root", required=True)
     v = sub.add_parser("verify"); v.add_argument("--repo", required=True); v.add_argument("--root", required=True)
     v.add_argument("--metadata-only", action="store_true")
     v.add_argument("--allow-absent", action="store_true", help="skip targets whose file is not in --repo")
@@ -791,6 +823,8 @@ def main(argv=None):
     elif a.cmd == "refresh":
         print("re-signed: " + ", ".join(refresh(a.repo, a.timestamp_key, a.snapshot_key, a.targets_key, a.force,
                                                 a.root)))
+    elif a.cmd == "add-root":
+        print("\n".join(add_root(a.repo, a.root)))
     elif a.cmd == "verify":
         checked, problems = verify(a.repo, a.root, a.metadata_only, a.allow_absent, a.dev_only)
         for p in problems:

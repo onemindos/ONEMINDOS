@@ -16,7 +16,6 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
-import os
 import re
 import secrets
 import socket
@@ -33,6 +32,7 @@ from sqlalchemy import DateTime, String, select
 from sqlalchemy.orm import Mapped, mapped_column
 
 from .domain_tls import DomainCertificates
+from .keyfile import create_once
 from .ledger import Base
 from .sections import FALSE, TRUE, config_section
 from .store import FeatureSchema, SqlRepository
@@ -119,9 +119,7 @@ class AcmeAccount:
             self.tls_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
             pem = ec.generate_private_key(ec.SECP256R1()).private_bytes(
                 serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption())
-            fd = os.open(self.path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-            with os.fdopen(fd, "wb") as f:
-                f.write(pem)
+            create_once(self.path, pem)  # whole or absent after a power cut; never replaced
         key = serialization.load_pem_private_key(self.path.read_bytes(), None)
         assert isinstance(key, ec.EllipticCurvePrivateKey)
         return key

@@ -127,6 +127,27 @@ class Workflow(unittest.TestCase):
         self.assertIn('"${checksum[@]}" -c -', installer)
         self.assertIn('"$bin/nats-server" --version', installer)
 
+    def test_property_evidence_is_still_required_where_property_tests_ran(self):
+        """20 PostgreSQL shards: some hold no property test and write no manifest (merge-queue run
+        47083263489 failed its upload on 3 shards that passed every test). shard.json says how many
+        ran; a shard that ran any must still have allocation manifests, and the upload still errors
+        when it finds nothing at all."""
+        import yaml
+        jobs = yaml.safe_load((ROOT / ".github" / "workflows" / "ci-core.yml").read_text(encoding="utf-8"))["jobs"]
+        for job in (jobs["test"], jobs["test-postgresql"]):
+            names = [s.get("name", "") for s in job["steps"]]
+            check = names.index("A shard that ran property tests kept their allocation manifests")
+            upload = names.index("Retain property backend allocation manifests (never key files or databases)")
+            self.assertLess(check, upload)
+            run = job["steps"][check]["run"]
+            self.assertIn('"$EVIDENCE/shard.json"', run)
+            self.assertIn('[ "$n" -gt 0 ] && ! ls "$EVIDENCE"/allocations-*.jsonl', run)
+            self.assertIn("exit 1", run)
+            self.assertEqual(job["steps"][check]["if"], "always()")
+            up = job["steps"][upload]["with"]
+            self.assertEqual(up["if-no-files-found"], "error")
+            self.assertEqual(up["path"].split(), ["property-evidence/*/allocations-*.jsonl", "property-evidence/*/shard.json"])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1,0 +1,11 @@
+{
+  "_about": "The only tests the harness run (tests/e2e/harness/run.sh) may skip. Any other skipped test fails the run (harness/check-skips.mjs); a listed test that is missing from the report or failed fails it too. A listed test that runs and passes is fine (the entry is then stale: delete it). Each spec's skip must read its reason from here (lib/expected.ts, expectedSkipReason).",
+  "skips": [
+    {
+      "project": "golden",
+      "file": "03d-backup.spec.ts",
+      "title": "owner approves a whole-box backup and the report references its Restic snapshot",
+      "reason": "The installer VM has no primary Restic destination. The product's destinations are a USB disk (needs a block device with a filesystem UUID, which the QEMU and Lima guests do not have), a box or REST server over https, or S3; a whole-box run also needs the shared PostgreSQL provisioned and a confirmed recovery kit. test/restore-drill (monthly, KVM) covers that path. Set E2E_BACKUP_DESTINATION_ID to a verified disposable primary destination to run it here."
+    }
+  ]
+}

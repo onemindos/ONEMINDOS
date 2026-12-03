@@ -77,7 +77,8 @@ def add_key(c: TestClient, phone: PhoneKey, label="Pixel 9", kind="hardware-repo
 def signed(c: TestClient, aid: str, key_id: str, phone: PhoneKey, raw: bool = False) -> dict:
     opts = c.post(f"/v1/actions/{aid}/approve-options", headers=csrf(c)).json()
     return {"device_signature": {"key_id": key_id, "challenge": opts["challenge"],
-                                 "signature": phone.sign(opts["device_payload"], raw)}}
+                                 "signature": phone.sign(opts["device_payload"], raw)},
+            "plan_sha256": opts["plan_sha256"]}  # bound to the plan, as the phone sends it (G-03)
 
 
 def new_action(c: TestClient, clock, key: str, app_id="uptime-kuma") -> str:

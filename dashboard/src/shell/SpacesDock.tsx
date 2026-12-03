@@ -24,7 +24,7 @@ function DockItem({ item, current, onUnavailable, children }: {
   );
 }
 
-function previewLink(id: string, label: string, icon: NavItem['icon']): DockLink {
+function spacesLink(id: string, label: string, icon: NavItem['icon']): DockLink {
   const href = `/${id}`;
   // TODO(spaces): The overview, Legacy and Fabric routes arrive in D3, D7 and D6.
   return { id, label, icon, href: routeFor(href) ? href : '' };
@@ -35,12 +35,12 @@ export function SpacesDock({ dock, running, current, waiting, canUseTrash }: {
 }) {
   const [unavailable, setUnavailable] = useState('');
   const spacesAvailable = !!routeFor('/spaces');
-  const overview = { ...previewLink('overview', 'OneMind', 'home'), badge: waiting, badgeLabel: waiting ? `${waiting} need you` : undefined };
+  const overview = { ...spacesLink('overview', 'OneMind', 'home'), badge: waiting, badgeLabel: waiting ? `${waiting} need you` : undefined };
   if (spacesAvailable) overview.href = '/spaces?show=overview';
-  const legacy = { ...previewLink('legacy', 'Legacy', 'agent'), open: running.some(item => item.id === 'legacy') };
+  const legacy = { ...spacesLink('legacy', 'Legacy', 'agent'), open: running.some(item => item.id === 'legacy') };
   const extras = running.filter(item => !['legacy', 'overview', 'fabric'].includes(item.id));
   const places = SPACES_DOCK_ORDER.flatMap(id => {
-    if (id === 'fabric') return [dock.find(item => item.id === id) ?? previewLink('fabric', 'Fabric', 'hub')];
+    if (id === 'fabric') return [dock.find(item => item.id === id) ?? spacesLink('fabric', 'Fabric', 'hub')];
     const item = dock.find(entry => entry.id === id);
     if (!item) return [];
     if (id === 'home' && spacesAvailable) return [{ ...item, href: '/spaces?show=home' }];

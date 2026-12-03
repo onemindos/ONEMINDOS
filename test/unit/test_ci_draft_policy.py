@@ -92,7 +92,8 @@ INFORMATIONAL_PR_PATHS = {
     "perf-smoke.yml": {"test/perf/**", ".github/workflows/perf-smoke.yml"},
     "net-2vm.yml": {"test/net/**", ".github/workflows/net-2vm.yml"},
     "restore-drill.yml": {"test/restore-drill/**", ".github/workflows/restore-drill.yml"},
-    "security-nightly.yml": {"os/update/**", "scripts/tuf-bootstrap-root.sh", "scripts/ceremony-guide.py",
+    "security-nightly.yml": {"os/update/**", "scripts/tuf-bootstrap-root.sh", "scripts/rauc-ca.sh",
+                             "scripts/ceremony-offline.sh", "scripts/ceremony-guide.py",
                              ".github/workflows/security-nightly.yml"},
     "apps-gate-all.yml": {"sdk/tools/ci/**", ".github/workflows/apps-gate-all.yml"},
     # Founder decision 2026-12-02: the Market app gates report but no longer hold OS merges (an upstream

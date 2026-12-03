@@ -219,6 +219,9 @@ AREA_TOOLS: tuple[ToolSurface, ...] = (
           {"state": {"type": "string", "maxLength": 40}}, key="alerts"),
     _area("get_alert", "One alert", "One alert by id. Same data as GET /v1/alerts/{alert_id}.",
           "GET /v1/alerts/{alert_id}", "alerts:read", {"alert_id": ID}, ["alert_id"]),
+    _area("get_mesh", "Mesh", "Whether the mesh is on, the coordinator's state, the machines and people's devices "
+          "on it with online state (no addresses), the box's names and the app links. Same data as GET /v1/mesh.",
+          "GET /v1/mesh", "nodes:read"),
     _area("get_update_settings", "Update settings", "The owner's app update settings and the apps whose "
           "auto-update is paused. Same data as GET /v1/update-policy.", "GET /v1/update-policy", "updates:read"),
     _area("read_app_logs", "App logs", f"The last lines of an installed app's log for troubleshooting, at most "

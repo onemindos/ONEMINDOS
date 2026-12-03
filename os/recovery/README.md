@@ -92,6 +92,7 @@ Guard 3 only exists in versions with this change; a version from before it still
 | File | Installed as | Role |
 |---|---|---|
 | `onemind-data-check` + `.service` | `/usr/lib/onemind/`, `/usr/lib/systemd/system/` | the check (§2 steps 2–3), enabled |
+| `onemind-data-check-order` | build only (`/tmp/onemind/`) | writes `onemind-data-check.service.d/10-fstab-binds.conf` from the image's final `/etc/fstab`: the check waits for every bind from `/data` (rv7 OS-01) |
 | `onemind-recovery.target` | `/usr/lib/systemd/system/` | the recovery boot target (not enabled; reached only by isolate) |
 | `onemind-recovery` + `.service` | same | note, slot decision, alert, page (§2 step 5, §3, §4) |
 | `onemind-recovery-respond`, `onemind-recovery-web.service` | same | the status page on :8080 |

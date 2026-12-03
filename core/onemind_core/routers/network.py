@@ -6,6 +6,7 @@ and listening ports of this box, from the host service, hostnet.py) and the wire
 
 Owner only: the answer names every address, MAC and open port of the box. Wi-Fi changes (with the same
 automatic revert) come later.
+`POST /v1/network/check` (I26, "Check my connection") runs one `mtr` report from the box and returns the hops and loss.
 `GET /v1/network/firewall` (P-09 part 1) shows the live firewall in plain words, read only.
 
 P-09 part 2, allow rules with automatic revert (fwallow.py):
@@ -25,6 +26,7 @@ from typing import Annotated
 
 from fastapi import Depends, FastAPI, Header, Request
 from fastapi.responses import JSONResponse
+from pydantic import BaseModel, ConfigDict, Field
 
 from ..actions import FeatureAction
 from ..apimodels import Action
@@ -35,6 +37,7 @@ from ..fwallow import (ACTION as ALLOW_ACTION, RULE_ID_RE, AllowParams, AllowReq
                        phrase, run_allow)
 from ..hostfw import FirewallView
 from ..hostfw import read_view as read_firewall
+from ..hostmtr import DEFAULT_TARGET, TIMEOUT_S, MtrReport, run_check, valid_target
 from ..hostnet import HostNetClient, NetworkView, read_view
 from ..identity.scopes import register_route_scope
 from ..netchange import (ACTION as NET_ACTION, IFACE_RE, HostNetChangeClient, NetChangeService, NetworkConfigBody,
@@ -50,11 +53,17 @@ register_route_scope("GET,HEAD", r"/v1/network/firewall", ("*",))
 register_route_scope("POST", r"/v1/network/firewall/allow", ("actions:request",))
 register_route_scope("POST", r"/v1/network/firewall/allow/[^/]+/confirm", ("*",))
 register_route_scope("DELETE", r"/v1/network/firewall/allow/[^/]+", ("*",))
+register_route_scope("POST", r"/v1/network/check", ("*",))
 register_route_scope("PUT", r"/v1/network/[^/]+", ("*",))
 register_route_scope("POST", r"/v1/network/[^/]+/confirm", ("*",))
 
 REQUESTERS = frozenset({"agent"})  # besides the owner; an agent asks, only an owner approves
 REQUEST_TTL = timedelta(hours=24)
+
+
+class CheckBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    target: str | None = Field(default=None, max_length=253, description="An IP address or host name; default 1.1.1.1.")
 
 
 def network_step_up(gw: Gateway):
@@ -87,6 +96,7 @@ def network_step_up(gw: Gateway):
 def register(app: FastAPI, gw: Gateway) -> None:
     cfg = gw.settings.section(NetSettings)
     client = HostNetClient(str(cfg.host_socket), cfg.host_timeout_s)
+    probe_client = HostNetClient(str(cfg.host_socket), TIMEOUT_S)  # a report takes ten seconds or more
     allow_client = HostAllowClient(cfg.host_socket, cfg.host_timeout_s)
 
     def deny(p: Principal, what: str, msg: str) -> ApiError:
@@ -142,6 +152,20 @@ def register(app: FastAPI, gw: Gateway) -> None:
         if view.available:
             view.changes = svc.changes()
         return view
+
+    @app.post("/v1/network/check", tags=["net"], operation_id="network.check", response_model=MtrReport,
+              responses=error_responses(401, 403, 422))
+    def network_check(body: CheckBody | None = None, p: Principal = Depends(gw.principal)) -> MtrReport:
+        """"Check my connection": ten probes from the box to `target` (default 1.1.1.1), the hops on the way and the
+        loss at each. Owner only; it sends a few small packets and changes nothing. A box with no network, an unknown
+        name or an image without the checker answers 200 with `ok` false and a plain `message`."""
+        owner(p, "check connection")
+        target = (body.target if body and body.target else DEFAULT_TARGET)
+        if not valid_target(target):
+            raise ApiError(422, "conflict", "the target must be an IP address or a host name, such as 1.1.1.1 or example.com", reason="invalid_target")
+        rep = run_check(probe_client, target)
+        gw.audit.append("network.check", p.as_dict(), None, {"target": target, "ok": rep.ok, "problem": rep.problem})
+        return rep
 
     @app.get("/v1/network/firewall", tags=["net"], operation_id="network.firewall", response_model=FirewallView,
              responses=error_responses(401, 403))

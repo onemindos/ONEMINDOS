@@ -142,7 +142,12 @@ COPY sdk/openapi/ /src/sdk/openapi/
 COPY sdk/scripts/ /src/sdk/scripts/
 COPY sdk/ts/ /src/sdk/ts/
 RUN sh /src/sdk/scripts/gen-code.sh ts
-RUN npm run build && test -f dist/index.html
+# Map labels offline (I3, MAP-2): the pinned Noto glyphs and sprites (sha256-checked) ship inside the dashboard,
+# so the gateway serves them at /map-assets/ and the map never asks a CDN. A hash mismatch fails the build here.
+RUN fetch-onemind map-assets "$BUILDARCH" /tmp/map-assets \
+ && mkdir -p public/map-assets && cp -R /tmp/map-assets/fonts /tmp/map-assets/sprites public/map-assets/ \
+ && test -f "public/map-assets/fonts/Noto Sans Regular/0-255.pbf"
+RUN npm run build && test -f dist/index.html && test -f "dist/map-assets/fonts/Noto Sans Regular/0-255.pbf"
 
 FROM onemind-buildbase AS onemind-pyprep
 ARG BUILDARCH
@@ -283,6 +288,7 @@ COPY os/rootfs/layers/machines/ /
 COPY --from=machines-fetch /opt/machines/ /usr/lib/onemind/extensions/machines/
 COPY os/boards/${BOARD}/rootfs/ /
 COPY os/rootfs/layers/debian-services/ /tmp/onemind/debian-services/
+COPY os/recovery/onemind-data-check-order /tmp/onemind/
 # Printing (Step 3, docs/learning/printing.md): the OneMind cupsd.conf is the image default and the seed for the copy on
 # /data; the bind-mount points exist; cupsd runs from boot; cups-browsed is not installed (checked), so no queue is
 # ever added without the owner.
@@ -322,13 +328,18 @@ RUN set -eu; \
     useradd --system --uid 965 --gid onemind-kiosk --no-create-home --home-dir /nonexistent \
       --shell /usr/sbin/nologin --comment "OneMind kiosk" onemind-kiosk; \
     systemctl enable onemind-firstboot.service onemind-firewall.service avahi-daemon.service onemind-mdns-aliases.service >/dev/null; \
-    systemctl mask smbd.service nmbd.service winbind.service samba-ad-dc.service >/dev/null; \
+    # The OneMind AppArmor profiles (I28) must compile here, not first at boot: their units refuse to start without them. \
+    for f in /etc/apparmor.d/onemind*; do apparmor_parser --skip-kernel-load --skip-cache --skip-read-cache "$f"; done; \
+    systemctl enable apparmor.service >/dev/null; \
+    systemctl mask smbd.service nmbd.service winbind.service samba-ad-dc.service wsdd2.service >/dev/null; \
     systemctl mask console-setup.service keyboard-setup.service console-setup.sh.service keyboard-setup.sh.service >/dev/null; \
     systemctl enable onemind-smb.service >/dev/null; \
     systemctl mask nut-server.service nut-monitor.service nut-client.service ups-monitor.service \
       nut-driver-enumerator.service nut-driver-enumerator.path nut-driver@.service >/dev/null; \
     systemctl enable onemind-ups.service onemind-ups-monitor.service >/dev/null; \
     systemctl mask fwupd-refresh.timer fwupd-refresh.service >/dev/null; \
+    systemctl mask sleep.target suspend.target hibernate.target hybrid-sleep.target suspend-then-hibernate.target >/dev/null; \
+    systemctl enable logrotate.timer >/dev/null; \
     systemctl enable fstrim.timer >/dev/null; \
     systemctl enable smartmontools.service >/dev/null; \
     test -x /usr/lib/onemind/smartd-notify; \
@@ -337,9 +348,8 @@ RUN set -eu; \
     if [ "${TARGETARCH}" = amd64 ]; then command -v thermald >/dev/null || { echo "missing thermald"; exit 1; }; fi; \
     systemctl disable rpcbind.service rpcbind.socket nfs-client.target nfs-blkmap.service >/dev/null 2>&1; \
     if [ "${LEG}" = debian ]; then \
-      groupadd --system --gid 966 onemind-pim-dav; \
-      useradd --system --uid 966 --gid onemind-pim-dav --no-create-home --home-dir /nonexistent \
-        --shell /usr/sbin/nologin onemind-pim-dav; \
+      systemd-sysusers /usr/lib/sysusers.d/onemind-pim-dav.conf; \
+      getent passwd onemind-pim-dav >/dev/null; getent group onemind-pim-dav >/dev/null; \
       systemctl enable snapper-timeline.timer snapper-cleanup.timer btrfs-scrub.timer >/dev/null; \
       systemctl disable snapperd.service >/dev/null 2>&1 || true; \
       systemctl mask snapper-boot.timer snapper-boot.service btrfs-balance.timer btrfs-defrag.timer btrfs-trim.timer \
@@ -348,14 +358,16 @@ RUN set -eu; \
       systemctl enable onemind-node-exporter.service >/dev/null; \
       command -v prometheus-node-exporter >/dev/null; \
       systemctl mask radicale.service >/dev/null; \
-    fi; \
+    else rm -f /usr/lib/sysusers.d/onemind-pim-dav.conf; fi; \
     for db in passwd group shadow; do \
       grep -Eq "^$db:.*extrausers" /etc/nsswitch.conf || sed -i -E "s/^($db:.*)$/\\1 extrausers/" /etc/nsswitch.conf; \
     done; \
     rm -rf /var/lib/extrausers; ln -s /data/onemind/samba/extrausers /var/lib/extrausers; \
     /usr/bin/nats-server --version; \
     /usr/sbin/tailscaled --version | head -1; /usr/bin/tailscale --version | head -1; /usr/bin/headscale version; \
+    /usr/lib/onemind/onemind-firstboot headscale-configtest; \
     /usr/lib/onemind/restic version | grep -q 'restic 0.19.1'; command -v sqlite3 >/dev/null; \
+    command -v wg >/dev/null || { echo "missing wg (wireguard-tools)"; exit 1; }; \
     for t in smartctl sgdisk btrfs jq htop rsync nano less ethtool dmidecode lspci lsusb ping; do command -v $t >/dev/null || { echo "missing $t"; exit 1; }; done; \
     for t in loadkeys dumpkeys ckbcomp setupcon; do command -v $t >/dev/null || { echo "missing $t"; exit 1; }; done; \
     test -f /usr/share/X11/xkb/symbols/de; test -f /usr/share/X11/xkb/rules/base.lst; \
@@ -365,7 +377,7 @@ RUN set -eu; \
       systemctl enable NetworkManager.service NetworkManager-wait-online.service systemd-resolved.service >/dev/null; \
       if systemctl is-enabled systemd-networkd.service systemd-networkd-wait-online.service 2>/dev/null | grep -qx enabled; then \
         echo "ERROR: systemd-networkd is enabled on a NetworkManager board" >&2; exit 1; fi; \
-    else systemctl enable systemd-networkd.service systemd-resolved.service >/dev/null; fi; \
+    else systemctl enable systemd-networkd.service systemd-resolved.service onemind-relay-link.service >/dev/null; fi; \
     rm -f /etc/ssh/ssh_host_*; systemctl mask ssh.socket >/dev/null 2>&1 || true; \
     if getent passwd admin >/dev/null; then \
       rm -f /usr/lib/systemd/system/ssh.service.d/20-onemind-owner-key.conf; \
@@ -377,13 +389,14 @@ RUN set -eu; \
     if [ "${LEG}" = debian ]; then \
       cp -a /tmp/onemind/debian-services/. /; \
       mkdir -p /var/lib/chrony /var/lib/unbound; \
-      printf '%s\n' \
-        '/data/state/var-lib-chrony /var/lib/chrony none bind,nofail,x-systemd.requires=onemind-data-layout.service 0 0' \
-        '/data/state/var-lib-unbound /var/lib/unbound none bind,nofail,x-systemd.requires=onemind-data-layout.service 0 0' >> /etc/fstab; \
+      cat /usr/lib/onemind/fstab.debian-services >> /etc/fstab; \
       chmod 0644 /etc/unbound/unbound.conf.d/zz-onemind.conf; \
       systemctl mask unbound-resolvconf.service >/dev/null; \
       systemctl enable chrony.service unbound.service >/dev/null; \
     else systemctl enable systemd-timesyncd.service >/dev/null; fi; \
+    # /etc/fstab is final here: order the data check after every bind from /data in it (rv7 OS-01). \
+    mkdir -p /usr/lib/systemd/system/onemind-data-check.service.d; \
+    sh /tmp/onemind/onemind-data-check-order /etc/fstab > /usr/lib/systemd/system/onemind-data-check.service.d/10-fstab-binds.conf; \
     systemctl enable onemind-data-layout.service onemind-update-jobs.service \
       k3s.service onemind-offline-maps-rebind.timer onemind-local-api.service onemind-health-gate.service onemind-data-check.service onemind-leaf-local.service \
       onemind-factory-reset.service systemd-sysext.service systemd-confext.service >/dev/null; \
@@ -410,13 +423,31 @@ RUN set -eu; \
     # Build-run leftovers that differ between two builds of one commit and that nothing reads: a random machine id \
     # (os/assemble/assemble.py reset_machine_id empties it again per image), ldconfig's cache of directory mtimes \
     # (rebuilt by ldconfig on demand) and update-alternatives' timestamped log. \
+    # nvme-cli's postinst also writes a random NVMe host identity (/etc/nvme/hostnqn, /etc/nvme/hostid): same size, \
+    # new UUID every build, and every box from one image would share it. Only NVMe over Fabrics uses it, and nvme-cli \
+    # derives one from the machine when the files are missing; local sanitize and id-ctrl (I27) do not read it. \
     rm -f /etc/machine-id /var/lib/dbus/machine-id /var/cache/ldconfig/aux-cache /var/log/alternatives.log; : > /etc/machine-id; \
+    rm -f /etc/nvme/hostnqn /etc/nvme/hostid; \
     # The build-time policy-rc.d and dpkg speedup (stage base), and any container-image leftovers a stock Ubuntu base \
     # brings: none may ship (a policy-rc.d would stop every service start on the box). \
     rm -f /usr/sbin/policy-rc.d /etc/dpkg/dpkg.cfg.d/onemind-build-speedup /etc/apt/apt.conf.d/docker-* /etc/dpkg/dpkg.cfg.d/docker-*; \
     test ! -e /etc/ssl/private/ssl-cert-snakeoil.key -a ! -e /etc/ssl/certs/ssl-cert-snakeoil.pem; \
     test -z "$(find /etc/cups/ssl /usr/lib/onemind/cups-default/ssl -mindepth 1 -print -quit)"; \
     cat /usr/lib/onemind/build-info.txt
+
+# Third-party notices (final review 2, C-06): written from what this image really holds (the dpkg list above, each
+# package's copyright file, the pinned upstream binaries, go.mod, the gateway venv and the dashboard lockfile) to
+# /usr/share/doc/onemind/THIRD-PARTY-NOTICES.txt, next to the GPL source offer (SOURCE-OFFER.txt, from the onemind
+# layer). -B: no bytecode written, so two builds of one commit stay identical.
+COPY go.mod os/versions.lock.yaml dashboard/package-lock.json os/rootfs/notices/third_party_notices.py /tmp/onemind-notices/
+RUN set -eu; \
+    /usr/lib/onemind/gateway/venv/bin/python3 -I -B /tmp/onemind-notices/third_party_notices.py \
+      --packages /usr/lib/onemind/packages.txt --doc-root /usr/share/doc \
+      --site-packages "$(echo /usr/lib/onemind/gateway/venv/lib/python3*/site-packages)" \
+      --versions-lock /tmp/onemind-notices/versions.lock.yaml --go-mod /tmp/onemind-notices/go.mod \
+      --npm-lock /tmp/onemind-notices/package-lock.json --out /usr/share/doc/onemind/THIRD-PARTY-NOTICES.txt; \
+    test -s /usr/share/doc/onemind/THIRD-PARTY-NOTICES.txt; test -s /usr/share/doc/onemind/SOURCE-OFFER.txt; \
+    rm -rf /tmp/onemind-notices
 
 # ---------------------------------------------------------------- assembler / test toolbox
 FROM base AS tools
@@ -425,6 +456,7 @@ RUN apt-get update && apt-get install -y python3 python3-yaml gdisk dosfstools m
       libglib2.0-0t64 libssl3t64 libcurl4t64 libjson-glib-1.0-0 libfdisk1 libnl-genl-3-200 \
       qemu-system-x86 qemu-system-arm ovmf qemu-efi-aarch64 seabios ipxe-qemu swtpm \
       systemd-ukify systemd-boot-efi sbsigntool python3-virt-firmware \
+ && apt-get install -y --no-install-recommends debsecan \
  && rm -rf /var/lib/apt/lists/*
 COPY --from=rauc-build /opt/rauc-dest/ /
 RUN rauc --version | grep -qxE 'rauc v?1\.15\.2' && rauc --version

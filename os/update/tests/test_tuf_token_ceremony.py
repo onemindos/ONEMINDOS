@@ -20,7 +20,7 @@ import datetime, importlib.util, io, json, os, shutil, stat, subprocess, sys, te
 import unittest.mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from _load import UPDATE, load  # noqa: E402
+from _load import UPDATE, load, with_net  # noqa: E402
 
 try:
     from cryptography import x509
@@ -51,12 +51,13 @@ PIN, SO_PIN = "123456", "87654321"                                      # throwa
 
 def clean_env(**extra):
     env = {k: v for k, v in os.environ.items()
-           if k not in ("CI", "GITHUB_ACTIONS", "ONEMIND_TUF_PASSPHRASE", "ONEMIND_TUF_PIN", "SOFTHSM2_CONF", "PYKCS11LIB")}
+           if k not in ("CI", "GITHUB_ACTIONS", "ONEMIND_TUF_PASSPHRASE", "ONEMIND_TUF_PIN", "SOFTHSM2_CONF", "PYKCS11LIB",
+                        "ONEMIND_CEREMONY_ALLOW_NETWORK")}
     env["PYTHON"] = sys.executable
     if SOFTHSM_LIB:
         env["SOFTHSM2_LIB"] = SOFTHSM_LIB
     env.update(extra)
-    return env
+    return with_net(env)                # offline (scripts/ceremony-offline.sh); the network tests are in test_tuf_ceremony
 
 
 def run_script(*args, **env):
@@ -314,6 +315,8 @@ class Rehearsal(unittest.TestCase):
         renewed = json.load(open(os.path.join(D, "renewed", "root.json")))["signed"]
         self.assertEqual((renewed["version"], renewed["roles"]["root"]["keyids"]), (2, signed["roles"]["root"]["keyids"]))
         self.assertFalse(os.path.exists(os.path.join(D, "refused", "root.json")))
+        self.assertIn("a test-sign by token c", r.stderr)                   # rv8 F5: the third key signs once
+        self.assertFalse(os.path.exists(os.path.join(D, "test-sign")))      # and its scratch copy is gone
         self.go_box_check(os.path.join(D, "channel"), os.path.join(D, "out", "root.json"))
         again = run_script("rehearse-tokens", D)
         self.assertEqual(again.returncode, 2)

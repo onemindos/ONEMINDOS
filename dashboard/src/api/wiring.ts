@@ -220,7 +220,7 @@ export interface WiringApi {
   updateIdentityEmail?(email: string | null): Promise<void>;
   emailOptions?(): Promise<components['schemas']['BoxChallenge']>;
   verifyIdentityEmail?(body: components['schemas']['EmailCodeBody']): Promise<void>;
-  setupTotp?(): Promise<components['schemas']['TotpSetup']>;
+  setupTotp?(body?: { password?: string }): Promise<components['schemas']['TotpSetup']>;
   confirmTotp?(body: components['schemas']['onemind_core__routers__identity__CodeBody']): Promise<void>;
   disableTotp?(body: components['schemas']['PasswordOnlyBody']): Promise<void>;
   changePassword?(body: components['schemas']['PasswordBody']): Promise<void>;

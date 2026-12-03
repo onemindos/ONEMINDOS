@@ -128,14 +128,22 @@ func (a *App) accountPasswordCmd(stdin *bool) *cobra.Command {
 // accountTotpCmd manages the authenticator code (TOTP), asked after the password (D-034).
 func (a *App) accountTotpCmd(stdin *bool) *cobra.Command {
 	g := &cobra.Command{Use: "totp", Short: "Authenticator code (TOTP), asked after your password; passkeys are recommended"}
-	g.AddCommand(&cobra.Command{Use: "setup", Short: "Start setting up an authenticator code: prints the key once",
+	var setupStdin bool
+	setup := &cobra.Command{Use: "setup", Short: "Start setting up an authenticator code: prints the key once (asks for your password)",
+		Long: "Asks for your current password without echo (or reads it from stdin with --password-stdin), as the box\n" +
+			"requires (#1281). Once the box has passkeys it also needs a fresh check: sign in again with your password\n" +
+			"and authenticator code, or set it up in the dashboard, which asks for your passkey.",
 		Args: cobra.NoArgs, RunE: func(*cobra.Command, []string) error {
+			got, err := a.secrets(setupStdin || *stdin, "Your current password")
+			if err != nil {
+				return err
+			}
 			c, err := a.selectedAccountClient(false)
 			if err != nil {
 				return err
 			}
 			var s totpSetup
-			if err := c.Do(bg(), http.MethodPost, "/v1/auth/totp/setup", nil, &s); err != nil {
+			if err := c.Do(bg(), http.MethodPost, "/v1/auth/totp/setup", map[string]string{"password": got[0]}, &s); err != nil {
 				return explainAccount(err)
 			}
 			if s.OneTime.OtpauthURI == "" {
@@ -148,7 +156,9 @@ func (a *App) accountTotpCmd(stdin *bool) *cobra.Command {
 			fmt.Fprintf(a.Stdout, "Key (shown once): %s\nLink for a QR code: %s\n", s.OneTime.Secret, s.OneTime.OtpauthURI)
 			fmt.Fprintln(a.Stderr, "Add the key to your authenticator app, then run: onemind account totp confirm <6-digit code>")
 			return nil
-		}})
+		}}
+	setup.Flags().BoolVar(&setupStdin, "password-stdin", false, "read your current password from stdin")
+	g.AddCommand(setup)
 	g.AddCommand(&cobra.Command{Use: "confirm [CODE]", Short: "Turn the authenticator code on with the 6 digits your app shows now",
 		Long: "Pass the code as an argument, or leave it out to be asked for it (or read it from stdin with --secrets-stdin).",
 		Args: cobra.MaximumNArgs(1), RunE: func(_ *cobra.Command, args []string) error {

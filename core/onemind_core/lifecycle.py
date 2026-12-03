@@ -20,7 +20,6 @@ from __future__ import annotations
 import hashlib
 import json
 import math
-import os
 import re
 import secrets
 from contextvars import ContextVar
@@ -34,6 +33,7 @@ from sqlalchemy import DateTime, String, Text, delete, select
 from sqlalchemy.orm import Mapped, mapped_column
 
 from .catalog import AppEntry
+from .keyfile import create_once
 from .ledger import AppRuntime, Base
 from .store import Database, FeatureSchema, SqlRepository
 
@@ -181,6 +181,41 @@ def _describe_grant(grant: str) -> str:
             }.get(grant, f"holds the grant {grant}")
 
 
+def plan_images(app: AppEntry) -> list[str]:
+    """The container images the app's manifests name, read as data (no render). The executor refuses a render
+    that runs an image not in this list (I-02), so the plan cannot show one image and deploy another."""
+    from .appstore.sources import static_scan
+    return static_scan(app)[1]
+
+
+def plan_images_problem(app: AppEntry) -> str | None:
+    """Why plan_images(app) may not be the images that would run (kustomize `images:`, an image-changing patch or
+    replacement; second review V-1614-1), or None. An install or update with a problem is refused at plan time, so
+    the approval card never shows one image while the box would run another."""
+    from .appstore.sources import image_rewrites
+    found = image_rewrites(app)
+    if not found:
+        return None
+    return ("the images this app would run cannot be read from its manifests, so the approval could not show them: "
+            + "; ".join(found))
+
+
+def plan_egress(app: AppEntry) -> list[str]:
+    """spec.network.egress as declared, or the rule file's default (`internet`). The executor refuses a CIDR into the
+    LAN, the mesh or link-local unless reviewed for the app (policy.egress_entries, X-02)."""
+    net = (app.manifest.get("spec") or {}).get("network")
+    declared = net.get("egress") if isinstance(net, dict) else None
+    return [str(e) for e in declared] if isinstance(declared, list) else ["internet"]
+
+
+def _egress_warning(entry: str) -> str:
+    if entry == "internet":
+        return "Network access: the internet, but not your home network, the mesh or cloud metadata addresses."
+    if entry == "none":
+        return "Network access: none outside the app itself."
+    return f"Network access: also {entry}, which the app named itself."
+
+
 def render_plan(action_type: str, params: dict, app: AppEntry, runtime: AppRuntime | None, status: str | None,
                 network: tuple[list[dict], list[str]] | None = None,
                 streams: list[dict] | None = None, sched: dict | None = None) -> dict:
@@ -231,6 +266,22 @@ def render_plan(action_type: str, params: dict, app: AppEntry, runtime: AppRunti
                     warnings.append(f"Plugin tool {tool['name']} ({tool['effect']}): " + (
                         "runs at once with no approval, so only approve it if it truly changes nothing."
                         if tool["effect"] == "read" else "waits for your approval each time it is used."))
+    images: list[str] = []
+    if action_type in ("app.install", "app.update"):
+        # S-02 (rv6): hashed with the plan, so the owner approves what the app runs, what it reaches and who it acts as.
+        images = plan_images(app)
+        obj["images"] = images
+        unknown = plan_images_problem(app)
+        if unknown:  # V-1614-1: refused before approval (ActionService.render and create say so)
+            obj["images_unknown"] = unknown
+            warnings.append("Refused: " + unknown)
+        obj["egress"] = plan_egress(app)
+        warnings.extend(_egress_warning(e) for e in obj["egress"])
+        agent = app.agent
+        if agent is not None:
+            obj["agent"] = {"principal": agent.principal_id, "secret": agent.secret}
+            warnings.append(f"Agent: the app gets its own principal {agent.principal_id} and a token in Secret "
+                            f"{agent.secret}. It can reach the hub and ask for actions; each still needs your approval.")
     paths: list[dict] = []
     if network is not None and action_type in OPENS_PATHS:
         paths, net_warnings = network
@@ -261,11 +312,15 @@ def render_plan(action_type: str, params: dict, app: AppEntry, runtime: AppRunti
     target = {"kind": "app", "id": app.id}
     plan = {
         "summary": _SUMMARY[action_type].format(name=name, to=to_version or "", frm=frm or "the current version"),
-        "objects": objects, "images": [], "volumes": volumes, "nodes": nodes, "warnings": warnings,
+        "objects": objects, "images": images, "volumes": volumes, "nodes": nodes, "warnings": warnings,
         "app_status": status or "not_installed",
     }
     if paths:
         plan["network_paths"] = paths
+    if "egress" in obj:
+        plan["egress"] = obj["egress"]
+    if "agent" in obj:
+        plan["agent"] = obj["agent"]
     return {"plan": plan, "plan_sha256": plan_hash(action_type, params, target, objects), "target": target}
 
 
@@ -354,19 +409,12 @@ class CredentialStore(SqlRepository):
             pass
         self.key_path.parent.mkdir(parents=True, exist_ok=True)
         key = secrets.token_bytes(32)
-        # Write the whole key to a private temp file, then hard-link it into place: the link is
-        # atomic and fails if the key exists, so a concurrent reader never sees a half-written key
-        # and nobody overwrites a key that already sealed passwords.
-        tmp = self.key_path.with_name(f".{self.key_path.name}.{secrets.token_hex(4)}.tmp")
-        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-        with os.fdopen(fd, "w") as f:
-            f.write(key.hex())
-        try:
-            os.link(tmp, self.key_path)
-        except FileExistsError:  # another request created it first: use theirs
+        # Write the whole key to a private temp file, flush it to the disk, then hard-link it into
+        # place (keyfile.py): the link is atomic and fails if the key exists, so neither a concurrent
+        # reader nor the next start after a power cut sees a half-written key, and nobody overwrites
+        # a key that already sealed passwords.
+        if not create_once(self.key_path, key.hex().encode()):  # another request created it first
             return bytes.fromhex(self.key_path.read_text().strip())
-        finally:
-            tmp.unlink(missing_ok=True)
         return key
 
     def has(self, app_id: str) -> bool:

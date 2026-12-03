@@ -10,7 +10,7 @@ import { viaSdk, useGateway } from '../../lib/gateway';
 import { usePoll, type Polled } from '../../lib/hooks';
 import { useSignedIn } from '../../session';
 import { useShell } from '../../shell/Shell';
-import { useSpacesPreview } from '../../shell/spacesPreview';
+import { useSpacesDesktop } from '../../shell/spacesDesktop';
 import { routeFor } from '../../shell/wm/ScreenRoutes';
 import { OneMap } from '../map/MapScreen';
 import './overview.css';
@@ -35,7 +35,7 @@ function OverviewData<T>({ source, name, children }: { source: Polled<T>; name: 
 }
 
 export function Overview() {
-  const { enabled } = useSpacesPreview();
+  const { enabled } = useSpacesDesktop();
   const { mock } = useSignedIn();
   if (!enabled) return <Navigate to="/" replace />;
   if (mock) return <div className="om-overview">

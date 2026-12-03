@@ -595,6 +595,8 @@ class SecureBootOffHarness(unittest.TestCase):
             self.assertIn("property=secure,value=on", cmd)
             self.assertIn(f"file={self.sb.CODE}", cmd)
             self.assertIn("readonly=on,file=b.img", cmd)
+            self.assertIn(" ".join(self.sb.battery.SECRETS_SERIAL), cmd)   # the serial opt-in, as every battery VM (U1's password count)
+            self.assertTrue(self.sb.battery.SECRETS_SERIAL)
 
     def test_criteria_section_6_is_preregistered_and_names_both_tests(self):
         import hashlib

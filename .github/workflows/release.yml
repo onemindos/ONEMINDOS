@@ -37,6 +37,8 @@ jobs:
         run: python3 -I -m unittest discover -s test/unit -p 'test_release.py'
       - name: Phone APK checks self-test (#880)
         run: python3 -I -m unittest discover -s test/unit -p 'test_check_apk.py'
+      - name: Release run checks self-test (rv9 T2, T1)
+        run: python3 -I -m unittest discover -s test/unit -p 'test_check_release_runs.py'
       - name: Image run checks self-test (#880)
         run: python3 -I -m unittest discover -s test/unit -p 'test_check_image_run.py'
       - name: Refuse a development version
@@ -92,6 +94,16 @@ jobs:
           ref: ${{ steps.commit.outputs.sha }}
           path: app
           persist-credentials: false
+      - name: The image and battery ran and passed for this exact commit (rv9 T2; a skipped job is not a pass here)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ inputs.image_run_id }}
+          SHA: ${{ steps.commit.outputs.sha }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID/jobs" --paginate --jq '.jobs[]' | jq -s '{jobs: .}' > "$RUNNER_TEMP/image-jobs.json"
+          python3 -I trusted/scripts/release/check-release-runs.py --sha "$SHA" \
+            --run-json "$RUNNER_TEMP/image-run.json" --jobs-json "$RUNNER_TEMP/image-jobs.json"
       - name: Refuse an unsigned phone build
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}

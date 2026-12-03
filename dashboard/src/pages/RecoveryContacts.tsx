@@ -8,15 +8,16 @@
 // it at once (no step-up), and picks the waits: after a contact confirms, and with no contact.
 // 25f: legacy contacts (a read-only copy of your files after your death, after a wait you pick) and the
 // household's view of claims: owners cancel (and may block), an adult can be the second person.
-import { useMemo, useState } from 'react';
+import { useState } from 'react';
 import { Link } from 'react-router';
-import { OneMind, OneMindError, type components } from '@onemind/sdk';
+import { OneMindError, type components } from '@onemind/sdk';
 import { Button, Card } from '@onemind/ui';
 import { ApiError } from '../api/types';
 import { usePoll } from '../lib/hooks';
 import { useSignedIn } from '../session';
 import { useShell } from '../shell/Shell';
 import { href } from '../shell/routes';
+import { useGateway } from '../lib/gateway';
 
 type Contact = components['schemas']['ContactView'];
 type Added = components['schemas']['ContactAdded'];
@@ -46,7 +47,7 @@ function checked<T>(request: Promise<T>): Promise<T> {
 
 function why(error: unknown): string {
   if (error instanceof OneMindError || error instanceof ApiError) {
-    if (error.reason === 'step_up_required') return 'This needs a fresh passkey sign-in. Sign out and sign in with your passkey, then try again.';
+    if (error.reason === 'step_up_required') return 'The identity check did not finish, so nothing changed. Try again and confirm when asked.';
     if (error.status === 403) return 'Only an owner, signed in on this device, can manage recovery contacts.';
     return error.message;
   }
@@ -55,7 +56,7 @@ function why(error: unknown): string {
 
 function useSdk() {
   const { token } = useSignedIn();
-  return useMemo(() => new OneMind({ baseUrl: window.location.origin, token, retries: 1 }), [token]);
+  return useGateway(token);
 }
 
 // D-028 holds new invites and invite pickup until the shared enrollment checks are available.

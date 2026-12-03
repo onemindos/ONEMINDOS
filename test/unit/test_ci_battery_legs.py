@@ -104,8 +104,13 @@ class BatteryLegs(unittest.TestCase):
         for prefix, cond in want.items():
             self.assertEqual(step(steps, prefix)["if"], cond, prefix)
         # Same commands and the same pass/fail rules as before the split, Lane S's on this branch: SB1-SB9 and U1-U5
-        # block, the rescue system (RS1-RS5) is non-blocking until its first green run.
-        self.assertNotIn("continue-on-error", step(steps, "Secure Boot and signed UKI"))
+        # block (PR #1607, rv9 T1; test_check_release_runs pins it too), the rescue system (RS1-RS5) is non-blocking
+        # until its first green run.
+        sb = step(steps, "Secure Boot and signed UKI")
+        self.assertNotIn("continue-on-error", sb)
+        self.assertEqual(sb["timeout-minutes"], 90)  # the real step took 56 min (lanes-all) and 41 min (main nightly); 20 killed it every run
+        # The battery step keeps the rootfs tar for a Secure Boot step in the same job (part all).
+        self.assertEqual(step(steps, "Battery up to")["env"]["SECUREBOOT"], "${{ inputs.secureboot }}")
         self.assertNotIn("continue-on-error", step(steps, "Boot lock, rollback, recovery and reset on the UKI route"))
         self.assertIs(step(steps, "Rescue system in the recovery partition")["continue-on-error"], True)
         self.assertIn("make ukiflows-test", step(steps, "Boot lock, rollback, recovery and reset on the UKI route")["run"])

@@ -37,7 +37,7 @@ import sys
 import urllib.request
 
 SQLITE = [{"backend": "sqlite", "shard": f"{i}/6"} for i in range(1, 7)]  # 6 since 2026-11-28 (was 3)
-POSTGRES_SHARDS = 20  # 20 since 2026-12-03 (was 4); see the docstring
+POSTGRES_SHARDS = 20  # 20 since 2026-12-03 (was 4 on main, 6 on the core train); see the docstring
 POSTGRES = [{"backend": "postgresql", "shard": f"{i}/{POSTGRES_SHARDS}"} for i in range(1, POSTGRES_SHARDS + 1)]
 WATCHED = ("core/", "sdk/", ".github/workflows/ci-core.yml", "scripts/ci-core-matrix.py")
 COMPARE_LIMIT = 300  # the compare API lists at most 300 files; past that, assume core changed

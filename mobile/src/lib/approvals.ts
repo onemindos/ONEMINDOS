@@ -154,7 +154,9 @@ function keyPrompt(a: Action, opts: { plan_sha256: string | null }): { title: st
 /** v0 approval (no approve-options). A §12 hub that wants the plan hash says `plan_unchecked`; then send it. */
 async function approvePlain(api: OneMindApi, a: Action, ctx: StepUp): Promise<Action> {
   try {
-    return await api.approve(a.id, ctx.sealed ? { sealed: ctx.sealed } : undefined);
+    // G-03: name the plan the owner read (the card's own fingerprint); an action with no plan sends none.
+    const body: ApproveBody = { ...(a.plan_sha256 ? { plan_sha256: a.plan_sha256 } : {}), ...(ctx.sealed ? { sealed: ctx.sealed } : {}) };
+    return await api.approve(a.id, Object.keys(body).length ? body : undefined);
   } catch (e) {
     if (e instanceof ApiError && e.reason === 'plan_unchecked' && ctx.features.has(OP.preview)) {
       const p = await api.preview(a.id);

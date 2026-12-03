@@ -1,15 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 // Nodes: one card per machine from GET /v1/nodes. Status is the gateway's verdict aged on the
 // hub clock, so a stale or offline machine keeps its last values but never looks live.
-import { useMemo, useRef, useState } from 'react';
+import { useRef, useState } from 'react';
 import { Link } from 'react-router';
-import { OneMind, OneMindError, uuid4, type components } from '@onemind/sdk';
+import { OneMindError, uuid4, type components } from '@onemind/sdk';
 import { Button, Dialog, EmptyState, NodeCard, PageHeader, StateView } from '@onemind/ui';
 import { useHub } from '../data/hub';
 import { usePoll } from '../lib/hooks';
 import { useSignedIn } from '../session';
 import { href } from '../shell/routes';
 import { Radios } from './nodes/Radios';
+import { useGateway } from '../lib/gateway';
 
 type WakeRequest = components['schemas']['FeatureActionRequest'];
 const pending = new Map<string, WakeRequest>();
@@ -21,7 +22,7 @@ function WakeControls({ nodeId, disabled }: { nodeId: string; disabled: boolean 
 }
 
 function LiveWake({ nodeId, token, person, disabled }: { nodeId: string; token: string; person: string; disabled: boolean }) {
-  const sdk = useMemo(() => new OneMind({ baseUrl: window.location.origin, token, retries: 1 }), [token]);
+  const sdk = useGateway(token);
   const capability = usePoll(() => sdk.call<components['schemas']['WakeCapability']>({ method: 'GET', path: `/v1/nodes/${encodeURIComponent(nodeId)}/wake` }));
   const slot = `${person}:${nodeId}`;
   const { reloadAll } = useHub();

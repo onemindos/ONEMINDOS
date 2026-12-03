@@ -103,8 +103,12 @@ it('sets up an authenticator code: shows the key once, then turns it on with a c
   const user = userEvent.setup();
   render(<AccountSignIn />);
   expect(await screen.findByText(/The safer step is a passkey/)).toBeInTheDocument();
+  // #1281: the current password comes first; the button waits for it.
+  expect(screen.getByRole('button', { name: 'Set up an authenticator code' })).toBeDisabled();
+  await user.type(screen.getByLabelText('Your current password'), 'my password 1');
   await user.click(screen.getByRole('button', { name: 'Set up an authenticator code' }));
   expect(await screen.findByText('JBSWY3DPEHPK3PXP')).toBeInTheDocument();
+  expect(calls.find((c) => c.path === '/v1/auth/totp/setup')?.body).toEqual({ password: 'my password 1' });
   expect(screen.getByRole('img', { name: 'QR code for your authenticator app' })).toBeInTheDocument();
   const on = screen.getByRole('button', { name: 'Turn on' });
   await user.type(screen.getByLabelText('The 6-digit code your app shows'), '12a3456');
@@ -114,6 +118,17 @@ it('sets up an authenticator code: shows the key once, then turns it on with a c
   expect(await screen.findByText('On')).toBeInTheDocument();
   expect(screen.queryByText('JBSWY3DPEHPK3PXP')).toBeNull();
   expect(calls.find((c) => c.path === '/v1/auth/totp/confirm')?.body).toEqual({ code: '123456' });
+});
+
+it('explains a refused step-up in plain words and shows no key (#1281)', async () => {
+  gateway({ password: true, totp: false, passkeys: 0, passkeys_active: true }, (c) =>
+    c.path === '/v1/auth/totp/setup' ? Response.json({ error: 'unauthenticated', reason: 'step_up_required', message: 'confirm' }, { status: 401 }) : undefined);
+  const user = userEvent.setup();
+  render(<AccountSignIn />);
+  await user.type(await screen.findByLabelText('Your current password'), 'my password 1');
+  await user.click(screen.getByRole('button', { name: 'Set up an authenticator code' }));
+  expect(await screen.findByRole('alert')).toHaveTextContent(/needs a fresh check with your passkey/);
+  expect(screen.queryByText('JBSWY3DPEHPK3PXP')).toBeNull();
 });
 
 it('turns the authenticator code off only with the password', async () => {

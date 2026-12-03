@@ -5,16 +5,16 @@ import { formatDate, formatNumber } from '../../i18n';
 import { useGateway } from '../../lib/gateway';
 import { usePoll } from '../../lib/hooks';
 import { useSignedIn } from '../../session';
-import { useSpacesPreview } from '../../shell/spacesPreview';
+import { useSpacesDesktop } from '../../shell/spacesDesktop';
 import { connectedNodes, GROUPS, shownOrigins, type Origin, type WireEvent } from './model';
 import { useFabricWire, WIRE_LIMIT } from './useFabricWire';
 import './fabric.css';
 
 export function FabricScreen() {
-  const { enabled } = useSpacesPreview();
+  const { enabled } = useSpacesDesktop();
   if (!enabled) return <div className="dash-stack">
     <PageHeader title="Fabric" />
-    <Card><p>Turn on Spaces preview to open NATS Fabric.</p><a href="/settings/desktop">Desktop settings</a></Card>
+    <Card><p>Turn on the Spaces desktop to open NATS Fabric.</p><a href="/settings/desktop">Desktop settings</a></Card>
   </div>;
   return <FabricPanel />;
 }

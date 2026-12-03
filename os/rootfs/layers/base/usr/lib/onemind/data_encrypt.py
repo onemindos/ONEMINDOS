@@ -35,8 +35,8 @@ A factory reset armed on the ESP (reset_armed) makes it do nothing at all this b
 partition and restarts the box, and THAT boot finds a blank partition and formats it as above.
 
 What it will never do: format a partition that holds anything, or write the recovery key or the passphrase to disk,
-the journal, a serial console (unless the owner opted in, #1118) or a command line (secrets go on stdin or in a 0600
-file in RAM).
+the journal, a serial console (unless the owner opted in, #1118, with the same opt-in as the owner token's) or a
+command line (secrets go on stdin or in a 0600 file in RAM).
 Exit status is always 0: a locked disk is reported by the data check (recovery mode), not by a failed unit.
 
 PCR 7 alone is a weak binding on a box without Secure Boot (anyone who boots another OS on the same
@@ -151,23 +151,75 @@ AGENT = "/usr/bin/systemd-tty-ask-password-agent"
 SERIAL_RX = re.compile(r"^(ttyS|ttyAMA|ttyUSB|ttyGS)\d+$")
 SCREEN_RX = re.compile(r"^tty\d+$")              # the screen's virtual terminals (tty0 = the one in front)
 KEY_SERIAL_OPT_IN = "onemind.recovery_key=serial"
+# The same opt-in first boot uses for the owner token, the boot menu password and the setup code
+# (onemind_firstboot.py SECRETS_SERIAL_CREDENTIAL and `secrets_serial = yes`, rv7 OS-03, PR #1612): the systemd system
+# credential onemind.secrets-serial=yes (SMBIOS type 11 or systemd.set_credential=, set by whoever runs the machine),
+# or the owner's `secrets_serial = yes` in onemind.conf on the ESP. PID 1 imports system credentials before any unit.
+SECRETS_SERIAL_CREDENTIAL = "/run/credentials/@system/onemind.secrets-serial"
+ESP_CONF = "onemind.conf"
+YES = ("yes", "true", "1", "on")
 
 
-def key_terminals(names=None, text=None):
+def credential_opted_in(path=None):
+    """The machine booted with the onemind.secrets-serial credential set to yes (true, 1, on)."""
+    try:
+        with open(path or SECRETS_SERIAL_CREDENTIAL) as f:
+            return f.read(64).strip().lower() in YES
+    except OSError:
+        return False
+
+
+def conf_opted_in(text):
+    """The owner wrote `secrets_serial = yes` in onemind.conf (key = value lines, '#' comments, first boot's syntax)."""
+    for line in (text or "").splitlines():
+        line = line.split("#", 1)[0].strip()
+        if "=" not in line:
+            continue
+        k, v = (x.strip() for x in line.split("=", 1))
+        if k.lower().replace("-", "_") == "secrets_serial":
+            return v.strip("\"'").strip().lower() in YES
+    return False
+
+
+def esp_conf_opted_in(runner=None, node=ESP_NODE, probe=ESP_PROBE):
+    """onemind.conf on the ESP says secrets_serial = yes. This unit runs before the ESP is mounted, so it looks the
+    way reset_armed does: read-only, only for this look, and any doubt answers False (the screen only)."""
+    runner = runner or run
+    if not os.path.exists(node):
+        return False
+    try:
+        os.makedirs(probe, exist_ok=True)
+    except OSError:
+        return False
+    if runner(["mount", "-o", "ro,nosuid,nodev,noexec", "-t", "vfat", node, probe], check=False).returncode != 0:
+        return False
+    try:
+        with open(os.path.join(probe, ESP_CONF), errors="replace") as f:
+            return conf_opted_in(f.read(65536))
+    except OSError:
+        return False
+    finally:
+        runner(["umount", probe], check=False)
+
+
+def key_terminals(names=None, text=None, opted_in=None):
     """Where the recovery key may be shown (#1118): the screen's own terminals (tty0, tty1) only. A serial console is
     often logged on another machine (a hypervisor serial log, a terminal server, QEMU `-serial file:`), so the key goes
-    to a serial port only when the owner booted the first time with `onemind.recovery_key=serial` (a headless box
-    whose serial line the owner trusts). Anything else (hvc0, a USB console, /dev/console) never gets it."""
+    to a serial port only when the owner opted in: the first boot had `onemind.recovery_key=serial`, or the same
+    opt-in as the owner token's (the onemind.secrets-serial credential, or `secrets_serial = yes` in onemind.conf;
+    `opted_in` carries the onemind.conf answer, else the credential is read). Anything else (hvc0, a USB console,
+    /dev/console) never gets it."""
     if names is None:
         names = [d[len("/dev/"):] for d in console_devices()]
-    serial_ok = KEY_SERIAL_OPT_IN in (cmdline() if text is None else text).split()
+    serial_ok = KEY_SERIAL_OPT_IN in (cmdline() if text is None else text).split() or \
+        (credential_opted_in() if opted_in is None else opted_in)
     return ["/dev/" + n for n in names if SCREEN_RX.match(n) or (serial_ok and SERIAL_RX.match(n))]
 
 
-def show_recovery_key(key, devices=None):
+def show_recovery_key(key, devices=None, opted_in=None):
     """Show the key once on the terminals key_terminals allows, never the journal and never /dev/console. Returns
     how many terminals took it (0 on a box with no screen and no opt-in: the key is then only in RECOVERY_FILE)."""
-    devs = key_terminals() if devices is None else devices
+    devs = key_terminals(opted_in=opted_in) if devices is None else devices
     if not devs:
         return 0
     return to_consoles("ONEMIND-DATA-CRYPT: RECOVERY KEY (write it down now, it is shown once): " + key, devs,
@@ -568,8 +620,11 @@ def first_boot_encrypt(node, has_tpm, runner=run, rand=os.urandom, passphrase=No
                 "--key-size", "512", "--pbkdf", "pbkdf2", "--pbkdf-force-iterations", "1000",
                 "--key-file", KEYFILE, node])
         write_token(node, set_uuid, runner)
+        # --allow-discards is stored in the header with the other --persistent flags (rv7 OS-12): TRIM reaches the
+        # SSD, so it stays fast and wears evenly on a box that runs day and night. The cost is a small leak: someone
+        # holding the disk can see which blocks are free, never what is in the used ones (docs/learning/box-care.md).
         runner(["cryptsetup", "open", "--key-file", KEYFILE, "--perf-no_read_workqueue",
-                "--perf-no_write_workqueue", "--persistent", node, NAME])
+                "--perf-no_write_workqueue", "--allow-discards", "--persistent", node, NAME])
         opened = True
         make_btrfs(dev, runner, force=True, set_uuid=set_uuid)
         out = runner(["systemd-cryptenroll", "--unlock-key-file=" + KEYFILE, "--recovery-key", node]).stdout
@@ -607,8 +662,9 @@ def first_boot_encrypt(node, has_tpm, runner=run, rand=os.urandom, passphrase=No
 def unlock(node, has_tpm, runner=run, out=None):
     """Returns 'tpm2', 'recovery-key' or None. Without a TPM, systemd-cryptsetup does the asking (console and plymouth).
     On a TPM box whose TPM refused, recovery_and_reseal asks once and re-seals; `out` (a dict) then gets 'reseal'."""
+    # "discard" on every attach (rv7 OS-12): boxes made before --allow-discards was stored in the header pass TRIM too.
     if has_tpm:
-        r = runner([CRYPTSETUP, "attach", NAME, node, "none", "luks,tpm2-device=auto,headless=true"], check=False)
+        r = runner([CRYPTSETUP, "attach", NAME, node, "none", "luks,tpm2-device=auto,headless=true,discard"], check=False)
         if r.returncode == 0:
             return "tpm2"
         say("the TPM did not unlock the data disk (moved disk, firmware change or no key); asking for the recovery key")
@@ -618,7 +674,7 @@ def unlock(node, has_tpm, runner=run, out=None):
         return how
     say("no TPM here: type the passphrase or the recovery key to unlock the data disk")
     with serial_prompt_agent():
-        r = runner([CRYPTSETUP, "attach", NAME, node, "none", "luks,tries=3"], check=False)
+        r = runner([CRYPTSETUP, "attach", NAME, node, "none", "luks,tries=3,discard"], check=False)
     return "recovery-key" if r.returncode == 0 else None
 
 
@@ -729,8 +785,10 @@ def main(runner=run):
         keep_recovery_key(res["recovery_key"])
         write_state(state="encrypted", fs="btrfs", unlock=how, tpm2=res["tpm2"], sealed=res["tpm2"],
                     secure_boot=secure_boot())
-        shown = show_recovery_key(res["recovery_key"])
-        say(f"recovery key made: shown on {shown} terminal(s): the screen, and a serial console only with {KEY_SERIAL_OPT_IN}; "
+        opted_in = credential_opted_in() or esp_conf_opted_in(runner)
+        shown = show_recovery_key(res["recovery_key"], opted_in=opted_in)
+        say(f"recovery key made: shown on {shown} terminal(s): the screen, and a serial console only with {KEY_SERIAL_OPT_IN}, "
+            "the onemind.secrets-serial credential or secrets_serial = yes in onemind.conf; "
             "kept in RAM for the recovery kit until the next restart")
         runner(["udevadm", "settle", "--timeout=20"], check=False)
     elif kind == "luks":

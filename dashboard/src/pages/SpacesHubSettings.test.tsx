@@ -24,26 +24,26 @@ it('reads and saves the selected space using the hub revision', async () => {
       active = JSON.parse(String(options.body)).active_space_id;
       revision = '"second"';
     }
-    return Response.json({ version: 1, spaces, active_space_id: active }, { headers: { ETag: revision } });
+    return Response.json({ version: 1, classic_desktop: false, spaces, active_space_id: active }, { headers: { ETag: revision } });
   }));
 
   renderApp({ token: 'owner-demo', mock: false, route: '/settings/desktop' });
   await user.click(await screen.findByRole('button', { name: /Account/ }));
   await user.click(screen.getByRole('button', { name: 'Console view' }));
-  await user.click(await screen.findByRole('checkbox', { name: 'Spaces (preview)' }));
+  expect(await screen.findByRole('checkbox', { name: 'Spaces desktop' })).toBeChecked();
   const selector = await screen.findByRole('combobox', { name: 'Active space' });
   expect(selector).toHaveValue('overview');
   await user.selectOptions(selector, 'work');
   await waitFor(() => expect(selector).toHaveValue('work'));
   expect(writes).toHaveLength(1);
   expect(new Headers(writes[0]!.headers).get('If-Match')).toBe('"first"');
-  expect(JSON.parse(String(writes[0]!.body))).toMatchObject({ version: 1, active_space_id: 'work', spaces });
+  expect(JSON.parse(String(writes[0]!.body))).toMatchObject({ version: 1, classic_desktop: false, active_space_id: 'work', spaces });
 });
 
 it('pins and unpins a kiosk display without changing the account’s active Space', async () => {
   const user = userEvent.setup();
   const shared = { place_id: null, kind: 'panels', layout: 'one', split: 0.5, wallpaper: 'default', slots: [] } as const;
-  let doc: SpacesDocument = { version: 1, active_space_id: 'overview', display_pins: {}, spaces: [
+  let doc: SpacesDocument = { version: 1, classic_desktop: false, active_space_id: 'overview', display_pins: {}, spaces: [
     { ...shared, slots: [], id: 'overview', name: 'Overview' },
     { ...shared, slots: [], id: 'c2', name: 'C2' },
   ] };
@@ -63,7 +63,7 @@ it('pins and unpins a kiosk display without changing the account’s active Spac
   }));
 
   renderApp({ token: 'owner-demo', mock: false, route: '/settings/desktop' });
-  const toggle = await screen.findByRole<HTMLInputElement>('checkbox', { name: 'Spaces (preview)' });
+  const toggle = await screen.findByRole<HTMLInputElement>('checkbox', { name: 'Spaces desktop' });
   if (!toggle.checked) await user.click(toggle);
   const id = await screen.findByRole('textbox', { name: 'Display ID' });
   await user.type(id, '../wall');
