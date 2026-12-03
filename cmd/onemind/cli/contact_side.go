@@ -37,7 +37,6 @@ type contactCred struct {
 	ContactID string `json:"contact_id"`
 	Token     string `json:"token"`
 	Key       string `json:"key"` // PKCS#8 DER, base64url: a software key (key_kind "software")
-	AccessKey string `json:"access_key,omitempty"`
 }
 
 var b64url = base64.RawURLEncoding
@@ -184,7 +183,7 @@ func contactCommands(a *App, role string) *cobra.Command {
 				return err
 			}
 			saved, _ := json.Marshal(contactCred{Hub: strings.TrimRight(t.hub, "/"), ContactID: str(r["contact_id"]),
-				Token: str(one["contact_token"]), Key: b64url.EncodeToString(keyDER), AccessKey: str(one["access_key"])})
+				Token: str(one["contact_token"]), Key: b64url.EncodeToString(keyDER)})
 			if err := writeFile0600(path, saved); err != nil {
 				return err
 			}
@@ -195,7 +194,7 @@ func contactCommands(a *App, role string) *cobra.Command {
 			fmt.Fprintf(a.Stdout, "You are a %s contact for %s. You count from %s (the owner's cooling-off).\n", role,
 				sanitize(str(r["owner_display_name"])), sanitize(str(r["usable_at"])))
 			if k := str(one["access_key"]); k != "" {
-				fmt.Fprintf(a.Stdout, "Your legacy access key (shown once; print it and keep it safe, it is saved in %s):\n%s\n", path, sanitize(k))
+				fmt.Fprintf(a.Stdout, "Your legacy access key (shown once; print it and keep it safe; it is not saved on this computer, and `claim` asks you for it):\n%s\n", sanitize(k))
 			}
 			return nil
 		}}
@@ -365,12 +364,12 @@ func contactCommands(a *App, role string) *cobra.Command {
 			if certFile == "" {
 				return usageErr(cmd, "--certificate <file> is the death certificate (PDF, JPEG or PNG)")
 			}
-			cred, do, err := load()
+			_, do, err := load()
 			if err != nil {
 				return err
 			}
-			if accessKey == "" {
-				accessKey = cred.AccessKey
+			if strings.TrimSpace(accessKey) == "" {
+				return usageErr(cmd, "--access-key <key> is the legacy access key printed when you accepted; it is not saved on this computer")
 			}
 			data, err := os.ReadFile(certFile)
 			if err != nil {
@@ -393,7 +392,7 @@ func contactCommands(a *App, role string) *cobra.Command {
 			})
 		}}
 	claim.Flags().StringVar(&certFile, "certificate", "", "the death certificate file")
-	claim.Flags().StringVar(&accessKey, "access-key", "", "your legacy access key (default: the one saved when you accepted)")
+	claim.Flags().StringVar(&accessKey, "access-key", "", "your legacy access key, as printed when you accepted (never saved)")
 	confirm := &cobra.Command{Use: "confirm <claim-id>", Short: "Confirm another contact's claim as the second person", Args: cobra.ExactArgs(1),
 		RunE: func(_ *cobra.Command, args []string) error {
 			_, do, err := load()

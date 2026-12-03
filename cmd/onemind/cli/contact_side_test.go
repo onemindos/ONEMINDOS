@@ -166,6 +166,9 @@ func TestLegacyContactSide(t *testing.T) {
 	if st, err := os.Stat(filepath.Join(cfg, "onemind", "contact", "legacy.json")); err != nil || st.Mode().Perm() != 0o600 {
 		t.Fatalf("credential file %v %v", st, err)
 	}
+	if raw, _ := os.ReadFile(filepath.Join(cfg, "onemind", "contact", "legacy.json")); strings.Contains(string(raw), "legacy-key-1") {
+		t.Fatalf("the legacy access key must not be saved: %s", raw)
+	}
 	cert := filepath.Join(t.TempDir(), "certificate.pdf")
 	if err := os.WriteFile(cert, []byte("%PDF-1.4 certificate"), 0o600); err != nil {
 		t.Fatal(err)
@@ -173,7 +176,10 @@ func TestLegacyContactSide(t *testing.T) {
 	if r := run(t, "", false, "legacy", "contact", "claim"); r.code != ExitUsage {
 		t.Fatalf("claim needs a certificate %+v", r)
 	}
-	if r := run(t, "", false, "legacy", "contact", "claim", "--certificate", cert); r.code != 0 || !strings.Contains(r.out, "lcl_1") {
+	if r := run(t, "", false, "legacy", "contact", "claim", "--certificate", cert); r.code != ExitUsage || !strings.Contains(r.errOut, "--access-key") {
+		t.Fatalf("claim must ask for the access key, it is not saved: %+v", r)
+	}
+	if r := run(t, "", false, "legacy", "contact", "claim", "--certificate", cert, "--access-key", "legacy-key-1"); r.code != 0 || !strings.Contains(r.out, "lcl_1") {
 		t.Fatalf("claim %+v", r)
 	}
 	if r := run(t, "", false, "legacy", "contact", "claims"); r.code != 0 || !strings.Contains(r.out, "granted") {

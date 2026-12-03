@@ -5,11 +5,12 @@
 // steps down and, for a legacy contact, files a claim and downloads the export. The contact token (omc_...) reaches
 // only the contact routes, so these calls use it and not the signed-in session; they never use usePoll, because a
 // 401 there would sign the person out of the dashboard. Nothing here approves for anyone: the person types or picks.
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { OneMind, OneMindError, type components } from '@onemind/sdk';
 import { Button, Card } from '@onemind/ui';
 import { useSignedIn } from '../session';
-import { certificateBase64, loadContacts, makeAccept, saveContacts, signVouch, type ContactCred } from './contactKeys';
+import { loadContacts, saveContacts } from '../data/contactVault';
+import { certificateBase64, makeAccept, signVouch, type ContactCred } from './contactKeys';
 
 type Self = components['schemas']['ContactSelf'];
 type Notice = components['schemas']['Notice'];
@@ -21,19 +22,32 @@ const why = (e: unknown) => (e instanceof OneMindError ? e.message : e instanceo
 const when = (s?: string | null) => (s ? new Date(s).toLocaleString() : '');
 
 export function ContactSide() {
-  const [creds, setCreds] = useState<ContactCred[]>(loadContacts);
-  const update = (next: ContactCred[]) => { saveContacts(next); setCreds(next); };
+  const { person } = useSignedIn();
+  const [creds, setCreds] = useState<ContactCred[]>([]);
+  // The legacy access key lives only here, in memory: shown once after accepting, never saved (V-1606-2).
+  const [accessKey, setAccessKey] = useState<string>();
+  const loaded = useRef('');
+  // The vault is scoped to the signed-in person: another person on this browser starts from nothing.
+  useEffect(() => {
+    let live = true;
+    setCreds([]);
+    setAccessKey(undefined);
+    loaded.current = '';
+    void loadContacts(person).then((rows) => { if (live) { loaded.current = person; setCreds(rows); } });
+    return () => { live = false; };
+  }, [person]);
+  const update = (next: ContactCred[]) => { setCreds(next); if (loaded.current === person) void saveContacts(person, next); };
   return (
     <>
-      <AcceptInvite creds={creds} onAccepted={(c) => update([...creds.filter((x) => x.role !== c.role), c])} />
+      <AcceptInvite creds={creds} onAccepted={(c, key) => { update([...creds.filter((x) => x.role !== c.role), c]); setAccessKey(key); }} />
       {creds.map((c) => c.role === 'recovery'
         ? <RecoveryContact key={c.role} cred={c} onResigned={() => update(creds.filter((x) => x.role !== c.role))} />
-        : <LegacyContact key={c.role} cred={c} onResigned={() => update(creds.filter((x) => x.role !== c.role))} />)}
+        : <LegacyContact key={c.role} cred={c} shownKey={accessKey} onDismissKey={() => setAccessKey(undefined)} onResigned={() => { setAccessKey(undefined); update(creds.filter((x) => x.role !== c.role)); }} />)}
     </>
   );
 }
 
-function AcceptInvite({ creds, onAccepted }: { creds: ContactCred[]; onAccepted: (c: ContactCred) => void }) {
+function AcceptInvite({ creds, onAccepted }: { creds: ContactCred[]; onAccepted: (c: ContactCred, accessKey?: string) => void }) {
   const { token } = useSignedIn();
   const [invite, setInvite] = useState('');
   const [label, setLabel] = useState('this browser');
@@ -50,7 +64,7 @@ function AcceptInvite({ creds, onAccepted }: { creds: ContactCred[]; onAccepted:
       const r = await sdk.call<{ contact_id: string; one_time: { contact_token: string; access_key?: string } }>({
         method: 'POST', path: made.role === 'legacy' ? `/v1/legacy/invites/${encodeURIComponent(made.inviteId)}/accept` : `/v1/recovery/invites/${encodeURIComponent(made.inviteId)}/accept`, body: made.body,
       });
-      onAccepted({ role: made.role, contactId: r.contact_id, token: r.one_time.contact_token, key: made.key, accessKey: r.one_time.access_key });
+      onAccepted({ role: made.role, contactId: r.contact_id, token: r.one_time.contact_token, key: made.key }, r.one_time.access_key);
       setInvite('');
     } catch (e) {
       setError(why(e));
@@ -59,7 +73,7 @@ function AcceptInvite({ creds, onAccepted }: { creds: ContactCred[]; onAccepted:
     }
   };
   return (
-    <Card title="Be someone's recovery or legacy contact" subtitle="Paste the invite they sent you. The contact key is made here and stays in this browser; you count only after the owner's cooling-off.">
+    <Card title="Be someone's recovery or legacy contact" subtitle="Paste the invite they sent you. The contact key is made here, cannot be copied out of this browser and is forgotten when you sign out; you count only after the owner's cooling-off.">
       <form onSubmit={(e) => { e.preventDefault(); void accept(); }}>
         <label>Invite <textarea value={invite} onChange={(e) => setInvite(e.target.value)} rows={3} required placeholder="omri1...." /></label>
         <label>Name this device <input value={label} onChange={(e) => setLabel(e.target.value)} maxLength={100} /></label>
@@ -137,7 +151,7 @@ function RecoveryContact({ cred, onResigned }: { cred: ContactCred; onResigned: 
   );
 }
 
-function LegacyContact({ cred, onResigned }: { cred: ContactCred; onResigned: () => void }) {
+function LegacyContact({ cred, shownKey, onDismissKey, onResigned }: { cred: ContactCred; shownKey?: string; onDismissKey: () => void; onResigned: () => void }) {
   const load = useCallback(async (sdk: OneMind) => {
     const [self, notices, claims] = await Promise.all([
       sdk.call<Self>({ method: 'GET', path: '/v1/legacy/contact' }),
@@ -150,7 +164,7 @@ function LegacyContact({ cred, onResigned }: { cred: ContactCred; onResigned: ()
   }, []);
   const { sdk, data, error, setError, reload } = useContact(cred, load);
   const [file, setFile] = useState<File>();
-  const [key, setKey] = useState(cred.accessKey ?? '');
+  const [key, setKey] = useState('');
   const act = async (job: () => Promise<unknown>) => {
     try { await job(); await reload(); } catch (e) { setError(why(e)); }
   };
@@ -172,7 +186,10 @@ function LegacyContact({ cred, onResigned }: { cred: ContactCred; onResigned: ()
   return (
     <Card title="You are a legacy contact" subtitle="After an owner's death you may ask for a read-only copy of their files. OneMind cannot check the certificate: the wait and the owner's household are the check.">
       {!data && !error && <p role="status">Loading…</p>}
-      {cred.accessKey && <p>Your legacy access key (keep a printed copy; it is also saved in this browser): <code>{cred.accessKey}</code></p>}
+      {shownKey && (
+        <p role="status">Your legacy access key, shown only now: <code>{shownKey}</code>. Print it or write it down. It is not saved anywhere, and you type it in to ask for access.{' '}
+          <Button size="sm" variant="ghost" onClick={onDismissKey}>I have it</Button></p>
+      )}
       {data && <Common cred={cred} self={data.self} notices={data.notices} sdk={sdk} onResigned={onResigned} setError={setError} />}
       {data && data.claims.length === 0 && <p className="om-hint">No claims yet.</p>}
       {data?.claims.map((c) => <p key={c.id}>Claim {c.id} · {c.state}{c.state === 'granted' ? ` · export open until ${when(c.access_until)}` : ` · can be granted after ${when(c.ends_at)}`}{c.needs_second && !c.second_confirmed ? ' · needs a second person' : ''}</p>)}
