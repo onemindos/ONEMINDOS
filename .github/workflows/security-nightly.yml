@@ -495,8 +495,8 @@ jobs:
           cd rel
           gh release create "os-$CHANNEL-$VERSION" -R "$GITHUB_REPOSITORY" --verify-tag --latest=false \
             --title "OneMind OS $VERSION ($CHANNEL)" \
-            --notes "Security rebuild from snapshot.debian.org $SNAPSHOT. Install through the $CHANNEL channel (TUF-verified); see os/update/CHANNEL.md." \
-            ./*.raucb ./*.spdx.json ./*.cve-report.json ./*.vex.json ./*.gate.json ./*.packages.txt ../meta/*.json
+            --notes "Security rebuild from snapshot.debian.org $SNAPSHOT. Install through the $CHANNEL channel (TUF-verified); see os/update/CHANNEL.md. Debian debsecan report per board: *.debsecan.txt; licences of the Lane I packages (also in the SBOM): *.licences.json." \
+            ./*.raucb ./*.spdx.json ./*.cve-report.json ./*.vex.json ./*.gate.json ./*.packages.txt ./*.debsecan.txt ./*.licences.json ../meta/*.json
       - name: Update the channel (targets first, timestamp.json last)
         run: |
           gh release view "$CHANNEL_TAG" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1 || \
