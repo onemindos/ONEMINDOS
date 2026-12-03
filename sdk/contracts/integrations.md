@@ -91,3 +91,27 @@ Most hardware joins through an existing standard, mapped once by a reference ada
 drones and rovers), ROS 2 topics, CoT for TAK, ONVIF and RTSP cameras, MQTT, Modbus. The identity's `standard` field
 names it. Closed vendor SDKs never enter this repo: they run in their own adapter process, and any vendor cloud
 account is optional and marked.
+
+## 6. The SDK and the simulator (lane J2)
+
+`sdk/integrations/python` (package `onemind_integrations`; Go and TypeScript follow) wraps this contract:
+
+```python
+from onemind_integrations import Adapter, DispatchVerifier, Door, SimulatedRover
+
+door = Door.from_env()                       # ONEMIND_GATEWAY_URL, ONEMIND_PLUGIN_TOKEN, ONEMIND_APP_ID
+rover = SimulatedRover(f"{door.app_id}-rover-1", lat, lon)
+verifier = DispatchVerifier(os.environ["ONEMIND_DISPATCH_PUBKEY"].encode(), door.app_id)
+Adapter(verifier, actuate=rover.actuate, stop=rover.stop).serve(8080)
+door.register(rover.device)                  # identity: type robot, simulator true, command drive_to
+door.post(rover.telemetry(door))             # position, state, battery, all quality simulated
+```
+
+- `Door` registers devices and posts telemetry through the bridge intake, with a strictly rising revision per field.
+- `Adapter` serves `/onemind/v1/integration/actuate` and `/stop`. It checks every dispatch token (signature, audience,
+  verb, body hash, expiry, single use, approved `action_id`) before a handler runs, and runs each action once.
+- `SimulatedRover` (`python -m onemind_integrations.sim --lat … --lon …`) moves only on an approved `drive_to` and
+  halts on stop. It is marked as a simulator everywhere and is for tests and developers without hardware.
+
+Once registered, a device shows up as a Fabric node of kind `device` in `GET /v1/fabric` (owners and adults),
+in `GET /v1/integrations/devices`, and on OneMap with the name and type from its identity.

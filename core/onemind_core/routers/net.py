@@ -437,8 +437,14 @@ def register(app: FastAPI, gw: Gateway) -> None:
         return JSONResponse(content=out, headers={"Cache-Control": "no-store"})
 
     @app.get("/v1/fabric", operation_id="fabric.get", tags=["fabric"], responses=error_responses(401))
-    def fabric_summary(_: Principal = Depends(principal)):
-        return fabric.summary()
+    def fabric_summary(request: Request, p: Principal = Depends(principal)):
+        """The hub, its nodes and joins, and (owners and adults) every device a joined integration registered,
+        each as a Fabric node of kind device (sdk/contracts/integrations.md)."""
+        out = fabric.summary()
+        integrations = getattr(request.app.state, "integrations", None)
+        out["devices"] = integrations.fabric_nodes() if integrations is not None and integrations.may_read(p) else []
+        out["counts"]["device"] = len(out["devices"])
+        return out
 
     # ---- box CA and HTTPS (§12.7) -----------------------------------------------------------------------
     @app.get("/v1/tls", operation_id="tls.get", tags=["tls"], responses=error_responses(401))
