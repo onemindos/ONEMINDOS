@@ -190,3 +190,32 @@ it('lists programs found on a machine and files an approval for Connect, never c
   expect(filedAction).toMatchObject({ type: 'agent.connect', params: { node_id: 'box-1', harness: 'claude' } });
   expect(screen.getByRole('button', { name: 'Connect codex on studio' })).toBeEnabled();
 });
+
+it('lists a waiting key under Asking to join with its pairing code and an unknown-key badge', async () => {
+  lobby = { ...lobbyOff, enabled: true, open: true, candidates: [candidate] };
+  gateway(false, { trust: 'claimed' });
+  mount();
+  const asking = within(await screen.findByRole('region', { name: 'Asking to join' }));
+  expect(await asking.findByText(/Code TGAB-6R7V/)).toBeInTheDocument();
+  expect(asking.getByText('Unknown key')).toBeInTheDocument();
+  expect(asking.getByText('Claimed, not proven')).toBeInTheDocument();
+});
+
+it('groups joined agents by machine and splits Allowed, Ask first and Off grid with physical locked', async () => {
+  gateway(true, { trust: 'verified', scopes: ['nodes:read', 'actions:request:app.start'], binding: { harness: 'hermes', owner: 'workstation', instance: 'main' } });
+  mount();
+  const machine = within(await screen.findByRole('region', { name: 'Machine workstation' }));
+  expect(machine.getByText('Verified')).toBeInTheDocument();
+  const access = within(machine.getByLabelText('Access'));
+  expect(access.getByText('Read nodes')).toBeInTheDocument();
+  expect(access.getByText('Request starting apps')).toBeInTheDocument();
+  expect(access.getByText('Read apps')).toBeInTheDocument();
+  expect(access.getByText('Locked: a person always approves.')).toBeInTheDocument();
+  expect(screen.queryByRole('region', { name: 'Asking to join' })?.textContent).not.toContain('hermes-agent');
+});
+
+it('says honestly when nothing has joined and a key without a binding has no machine', async () => {
+  gateway(true, { binding: null });
+  mount();
+  expect(await screen.findByRole('region', { name: 'Machine Machine not reported' })).toBeInTheDocument();
+});

@@ -8,6 +8,7 @@ import { usePoll } from '../../lib/hooks';
 import { useSignedIn } from '../../session';
 import { useShell } from '../../shell/Shell';
 import { href } from '../../shell/routes';
+import { AccessColumns, TrustBadge, groupByMachine, machineOf } from './AgentAccess';
 import { Load, TextField, useBusy, useRun } from '../parts';
 
 type Schemas = components['schemas'];
@@ -26,7 +27,6 @@ const WRITE_SCOPES = [
   ['actions:request:app.stop', 'Request stopping apps'], ['actions:request:app.restart', 'Request restarting apps'],
   ['actions:request:app.update', 'Request updating apps'], ['actions:request:app.remove', 'Request removing apps'],
 ] as const;
-const SCOPE_LABELS = new Map<string, string>([...READ_SCOPES, ...WRITE_SCOPES]);
 const labelFor = (id: string) => id.replace(/^agent:/, '');
 const keyPath = (id: string) => `/v1/agents/${encodeURIComponent(id)}/nats-key`;
 // MH-3: a key bound to harness subjects; the broker lets it use nothing else on the agent bus.
@@ -94,8 +94,7 @@ function OwnerAgents({ token }: { token: string }) {
       const ids = [...new Set([...byId.keys(), ...byAgent.keys(), ...revocations.map(({ id }) => id)])];
       return <div className="dash-stack">
         {connection !== 'live' && <p role="status">{connection === 'off' ? 'Agent discovery is off on this hub.' : 'The hub is disconnected from the agent bus.'}</p>}
-        {ids.length === 0 && connection === 'live' && <p>No agents have announced themselves yet.</p>}
-        {ids.map((id) => {
+        {(() => { const cards = ids.map((id) => {
           const agent = byId.get(id);
           const stop = byAgent.get(id);
           const revoked = revocations.find((row) => row.id === id && (!agent || !row.registration || agent.registration === row.registration));
@@ -103,12 +102,15 @@ function OwnerAgents({ token }: { token: string }) {
           const brokerStopped = stop?.targets.some((target) => target.kind === 'nats' && target.status === 'confirmed');
           const status = revoked ? (revoked.confirmed ? 'Revoked' : 'Broker cutoff unconfirmed')
             : stop || broadStop ? 'Paused' : agent?.state === 'asks_to_join' ? 'Asks to join' : 'Joined';
-          return <Card key={id} level={3} as="article" title={labelFor(id)}
+          const asking = !revoked && agent?.state === 'asks_to_join';
+          const node = <Card key={id} level={3} as="article" title={labelFor(id)}
             variant={connection !== 'live' ? 'stale' : 'default'}
-            aside={<StatusPill tone={status === 'Joined' && connection === 'live' ? 'ok' : status === 'Revoked' ? 'neutral' : 'warn'} label={status} />}>
+            aside={<><StatusPill tone={status === 'Joined' && connection === 'live' ? 'ok' : status === 'Revoked' ? 'neutral' : 'warn'} label={status} />{agent && <TrustBadge trust={agent.trust ?? 'claimed'} />}</>}>
             {agent?.binding && <p className="om-hint">{subjectText(agent.binding)}</p>}
             {agent && <p className="om-hint">Last signal <time dateTime={agent.last_seen}>{new Date(agent.last_seen).toLocaleString()}</time></p>}
-            {agent?.state === 'joined' && !revoked && <p>{agent.scopes.map((item) => SCOPE_LABELS.get(item) ?? item).join(', ')}. Apps {scopeText(agent.apps)}. Places {scopeText(agent.places)}.</p>}
+            {agent?.state === 'joined' && !revoked && <>
+              <AccessColumns granted={agent.scopes} read={READ_SCOPES} write={WRITE_SCOPES} />
+              <p>Apps {scopeText(agent.apps)}. Places {scopeText(agent.places)}.</p></>}
             {stop && !brokerStopped && !revoked && <p role="status">The gateway is paused for this agent. The broker cutoff is unconfirmed.</p>}
             {broadStop && !stop && !revoked && <p>Paused by a hub-wide Stop.</p>}
             {revoked?.confirmed && <p role="status">The hub confirmed that the broker disconnected this agent.</p>}
@@ -122,11 +124,26 @@ function OwnerAgents({ token }: { token: string }) {
               {agent && <Button size="sm" variant="ghost" disabled={busy} onClick={() => setSelectedRevoke({ id, registration: agent.registration })}>Revoke {labelFor(id)}</Button>}
             </div>}
           </Card>;
-        })}
+          return { id, agent, asking, node };
+        });
+        const asking = cards.filter((c) => c.asking);
+        const joined = groupByMachine(cards.filter((c) => !c.asking), (c) => machineOf(c.agent?.binding));
+        return <>
+          <section aria-label="Asking to join" className="dash-stack">
+            <h3>Asking to join</h3>
+            {asking.map((c) => c.node)}
+            <AgentLobby client={client} onApproved={() => void discovery.reload()} />
+          </section>
+          <section aria-label="Joined" className="dash-stack">
+            <h3>Joined</h3>
+            {joined.length === 0 && connection === 'live' && <p>No agent has joined yet.</p>}
+            {joined.map(([machine, rows]) => <section key={machine} aria-label={`Machine ${machine}`} className="dash-stack">
+              <h4>{machine}</h4>{rows.map((c) => c.node)}</section>)}
+          </section></>; })()}
       </div>;
     }}</Load>
     <FoundOnMachines client={client} approvals={approvals.data ?? []} onFiled={() => void approvals.reload()} />
-    <AgentLobby client={client} onApproved={() => void discovery.reload()} />
+    {discovery.error && !discovery.data && <AgentLobby client={client} onApproved={() => void discovery.reload()} />}
     {scope && <ScopeReview agent={scope} client={client} onClose={() => { setScope(undefined); void approvals.reload(); }} />}
     {selectedRevoke && <Dialog open onClose={() => setSelectedRevoke(undefined)} role="alertdialog"
       title={`Revoke ${labelFor(selectedRevoke.id)}?`} description="The hub will remove the agent’s key and verify that the broker disconnected it."
@@ -179,14 +196,14 @@ function FoundOnMachines({ client, approvals, onFiled }: { client: OneMind; appr
 function AgentLobby({ client, onApproved }: { client: OneMind; onApproved: () => void }) {
   const lobby = usePoll(() => viaSdk(() => client.call<Lobby>({ method: 'GET', path: '/v1/agents/lobby' })));
   const [picked, setPicked] = useState<Lobby['candidates'][number]>();
-  return <Card level={3} as="section" title="Unknown agents waiting">
+  return <div className="dash-stack">
     <Load res={lobby} what="Reading the agent lobby">{(view) => !view.enabled
       ? <p className="om-hint">Unknown agent keys are refused on this hub (the lobby needs the NATS auth callout).</p>
       : <div className="dash-stack">
         {!view.open && <p role="status">The lobby is closed while agents are stopped.</p>}
         {view.candidates.length === 0 && <p>No unknown agent is waiting.</p>}
         {view.candidates.map((c) => <div key={c.nkey} className="om-row">
-          <span>Code {c.pairing_code}, key {c.nkey.slice(0, 12)}…, {c.last_heartbeat ? 'heartbeat heard' : 'no heartbeat yet'}, waits until <time dateTime={c.expires_at}>{new Date(c.expires_at).toLocaleTimeString()}</time></span>
+          <span><TrustBadge trust="unknown" /> Code {c.pairing_code}, key {c.nkey.slice(0, 12)}…, {c.last_heartbeat ? 'heartbeat heard' : 'no heartbeat yet'}, waits until <time dateTime={c.expires_at}>{new Date(c.expires_at).toLocaleTimeString()}</time></span>
           <Button size="sm" variant="secondary" onClick={() => setPicked(c)}>Approve {c.pairing_code}</Button>
         </div>)}
       </div>}</Load>
@@ -195,7 +212,7 @@ function AgentLobby({ client, onApproved }: { client: OneMind; onApproved: () =>
       void lobby.reload();
       if (done) onApproved();
     }} />}
-  </Card>;
+  </div>;
 }
 
 function LobbyApprove({ client, onClose }: { client: OneMind; onClose: (done: boolean) => void }) {
