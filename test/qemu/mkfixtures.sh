@@ -160,7 +160,9 @@ json.dump(res, open(out, "w"), indent=2); print(json.dumps(res["checks"], indent
 PY
 
 log "bundles disk (label onemind-test)"
-BSIZE=$(( $(du -s -B1M "$W/bundles" | cut -f1) + 256 ))
+# ext4's own overhead (inode tables, about 1/64 of the size, and the journal) grows with the filesystem: a fixed 256 MiB
+# margin ran out once the bundles passed about 8 GiB (smoke's GRUB-route fixtures). 1/8 extra plus 256 MiB covers it.
+BUSED=$(du -s -B1M "$W/bundles" | cut -f1); BSIZE=$(( BUSED + BUSED / 8 + 256 ))
 mkdir -p "$W/bdisk"; mv "$W/bundles" "$W/bdisk/bundles"
 mke2fs -q -t ext4 -L onemind-test -d "$W/bdisk" "$OUT/bundles.img" "${BSIZE}M"
 
