@@ -2,7 +2,7 @@
 """Integration devices (J3): register, telemetry with trail and heading, CoT for TAK, and the approval-only command."""
 import xml.etree.ElementTree as ET
 
-from conftest import AGENT, GUEST, OWNER, action_body
+from conftest import ADULT, AGENT, GUEST, OWNER, action_body
 
 BASE = "/v1/integration-devices"
 DRONE = {"name": "Loop drone", "type": "drone", "integration_id": "sim-adapter", "simulated": True, "capabilities": ["goto"]}
@@ -19,9 +19,12 @@ def test_only_an_owner_writes_and_a_device_without_a_fix_has_no_position(client)
     assert client.put(f"{BASE}/drone-1", json=DRONE, headers=AGENT).status_code == 403
     assert client.get(BASE).status_code == 401
     register(client)
-    [device] = client.get(BASE, headers=GUEST).json()
+    # reads are owners and adults (the reader gate); a guest is refused, not shown an empty or partial list
+    assert client.get(BASE, headers=GUEST).status_code == 403
+    assert client.get(BASE + "/cot", headers=GUEST).status_code == 403
+    [device] = client.get(BASE, headers=ADULT).json()
     assert device["fix"] is None and device["trail"] == [] and device["simulated"] is True
-    assert ET.fromstring(client.get(BASE + "/cot", headers=GUEST).text).findall("event") == []
+    assert ET.fromstring(client.get(BASE + "/cot", headers=ADULT).text).findall("event") == []
 
 
 def test_telemetry_keeps_a_trail_heading_and_battery_and_ignores_a_half_position(client):
