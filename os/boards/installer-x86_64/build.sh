@@ -4,12 +4,19 @@
 # (os/rootfs/Containerfile target "tools"), like os/assemble/:
 #   build.sh <installer-rootfs.tar> <image-dir> <out-dir>
 # <image-dir> is a `make image BOARD=<target_board>` output: the disk .img and its SHA256SUMS.
-# Output in <out-dir>: onemind-installer-<arch>-<version>.img (GPT: ESP with GRUB + kernel,
-# read-only ext4 root with the compressed image) and SHA256SUMS. No keys are made or used here:
-# the payload is the already-signed image, checked against its SHA256SUMS before it is packed.
+# Output in <out-dir>: onemind-installer-<arch>-<version>.img (GPT: ESP with the boot file,
+# read-only ext4 root with the compressed image) and SHA256SUMS. The payload is the already-signed
+# image, checked against its SHA256SUMS before it is packed.
+# Secure Boot (Lane S part S-F, README.md "Secure Boot"): the stick's boot file is a UKI signed with a db key, and the
+# stick carries the PUBLIC PK, KEK and db certificates its installer enrols in setup mode. Two ways to get them:
+#   release: SB_KEY + SB_CERT (the db key that signs every UKI) and SB_ENROL=<dir with the public PK.crt, KEK.crt>;
+#   dev/test (default when <image-dir>/db.crt exists, i.e. a signed-UKI dev image; SB_TEST_KEYS=0 turns it off):
+#     THROWAWAY PK, KEK and db made here, private halves deleted with the work directory on exit.
+# Neither: the unsigned GRUB stick as before (Secure Boot must be off to boot it). The public certificates are also
+# copied to <out-dir>/secureboot/ (for the QEMU test) and to the stick's ESP as onemind-keys/ (for manual import).
 set -euo pipefail
 ROOTFS=$1; IMGDIR=$2; OUT=$3
-HERE=$(cd "$(dirname "$0")" && pwd)
+HERE=$(cd "$(dirname "$0")" && pwd); SRC=$(cd "$HERE/../../.." && pwd)
 val() { sed -n "s/^$1: *\([^ #]*\).*/\1/p" "$HERE/board.yaml"; }
 NAME=$(val name); ARCH=$(val arch); TARGET=$(val target_board); GRUBT=$(val grub_target)
 EFI=$(val efi_binary); VOLID=$(val esp_volume_id); CONSOLE=$(sed -n 's/^console: *"\(.*\)"/\1/p' "$HERE/board.yaml")
@@ -50,8 +57,45 @@ pu() { python3 -I -c 'import sys,uuid; print(uuid.uuid5(uuid.UUID("6e0a8b0e-0000
 PU_ESP=$(pu onemind-installer-esp); PU_ROOT=$(pu onemind-installer-root)
 FSUUID="${VOLID:0:4}-${VOLID:4:4}"
 
-log "GRUB ($GRUBT) from the tree's own GRUB packages"
-mkdir -p "$T/tmp/g" "$W/esp/EFI/BOOT"
+log "Secure Boot keys for the stick"
+SBD=$T/usr/share/onemind-installer/secureboot; SIGN_KEY=${SB_KEY:-}; SIGN_CERT=${SB_CERT:-}
+if [ -n "$SIGN_KEY" ]; then
+  [ -f "$SIGN_CERT" ] && [ -f "${SB_ENROL:-}/PK.crt" ] && [ -f "$SB_ENROL/KEK.crt" ] || {
+    echo "SB_KEY needs SB_CERT and SB_ENROL=<dir with the public PK.crt and KEK.crt>" >&2; exit 2; }
+  if grep -q "PRIVATE KEY" "$SIGN_CERT" "$SB_ENROL/PK.crt" "$SB_ENROL/KEK.crt"; then
+    echo "SB_CERT and SB_ENROL must hold public certificates only" >&2; exit 2; fi
+  mkdir -p "$SBD"; cp "$SB_ENROL/PK.crt" "$SB_ENROL/KEK.crt" "$SBD/"; cp "$SIGN_CERT" "$SBD/db.crt"
+elif [ -f "$IMGDIR/db.crt" ] && [ "${SB_TEST_KEYS:-1}" = 1 ]; then
+  python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import uki; uki.make_test_keys(sys.argv[2])' \
+    "$SRC/os/assemble" "$W/sbkeys" >/dev/null
+  SIGN_KEY=$W/sbkeys/db.key; SIGN_CERT=$W/sbkeys/db.crt
+  mkdir -p "$SBD"; cp "$W/sbkeys/PK.crt" "$W/sbkeys/KEK.crt" "$SBD/"; cp "$SIGN_CERT" "$SBD/db-installer.crt"
+  echo "Throwaway test keys made by build.sh. Their private halves are gone: never enrol them on a box you keep." > "$SBD/THROWAWAY"
+fi
+# The image's own db certificate, when it differs from the stick's (a dev image has its own throwaway db key).
+if [ -n "$SIGN_KEY" ] && [ -f "$IMGDIR/db.crt" ] && ! cmp -s "$IMGDIR/db.crt" "$SIGN_CERT"; then cp "$IMGDIR/db.crt" "$SBD/db-image.crt"; fi
+mkdir -p "$W/esp/EFI/BOOT"
+if [ -n "$SIGN_KEY" ]; then
+  rm -rf "$OUT/secureboot"; cp -r "$SBD" "$OUT/secureboot"; mkdir -p "$W/esp/onemind-keys"
+  # DER (.cer) and EFI signature list (.esl): what firmware "import key from file" screens accept.
+  python3 -I -c 'import os, sys
+sys.path.insert(0, sys.argv[1]); import sb_enrol
+src, dst = sys.argv[2:]
+for n in sorted(os.listdir(src)):
+    if n.endswith(".crt"):
+        der = sb_enrol.pem_to_der(open(os.path.join(src, n), encoding="ascii").read())
+        open(os.path.join(dst, n[:-4] + ".cer"), "wb").write(der)
+        open(os.path.join(dst, n[:-4] + ".esl"), "wb").write(sb_enrol.esl([der]))' \
+    "$HERE/rootfs/usr/lib/onemind-installer" "$SBD" "$W/esp/onemind-keys"
+  log "signed UKI as the stick's boot file (boots with Secure Boot on or off)"
+  python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import uki; uki.build_uki(*sys.argv[2:])' \
+    "$SRC/os/assemble" "$T/boot/vmlinuz" "$T/boot/initrd.img" \
+    "root=PARTUUID=$PU_ROOT ro rootwait $CONSOLE systemd.show_status=error" "$T/usr/lib/os-release" \
+    "$W/esp/EFI/BOOT/$EFI" "$SIGN_KEY" "$SIGN_CERT"
+  sbverify --cert "$SIGN_CERT" "$W/esp/EFI/BOOT/$EFI"
+else
+log "GRUB ($GRUBT) from the tree's own GRUB packages (unsigned: Secure Boot must be off)"
+mkdir -p "$T/tmp/g"
 printf 'insmod part_gpt\ninsmod fat\nsearch --no-floppy --fs-uuid --set=root %s\nconfigfile ($root)/EFI/BOOT/grub.cfg\n' "$FSUUID" > "$T/tmp/g/embed.cfg"
 chroot "$T" grub-mkstandalone -O "$GRUBT" -o "/tmp/g/$EFI" "boot/grub/grub.cfg=/tmp/g/embed.cfg"
 cp "$T/tmp/g/$EFI" "$W/esp/EFI/BOOT/$EFI"; rm -rf "$T/tmp/g"
@@ -69,6 +113,7 @@ menuentry "Install OneMind $VERSION ($TARGET)" {
 }
 EOF
 cp -L "$T/boot/vmlinuz" "$W/esp/vmlinuz"; cp -L "$T/boot/initrd.img" "$W/esp/initrd.img"
+fi
 cat > "$W/esp/README.txt" <<EOF
 OneMind USB installer ($NAME) for OneMind $VERSION ($TARGET).
 Boot a computer from this stick, pick the disk to install to, confirm, and it reboots into OneMind.
