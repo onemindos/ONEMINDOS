@@ -1,0 +1,17 @@
+OneMind OS: written offer for source code
+
+Status: draft wording, to be confirmed by the founder before the first public release (2026-12-02).
+
+This image contains software under the GNU General Public License (GPL) and the GNU Lesser General
+Public License (LGPL), mostly Debian 13 packages. They are listed at the end of
+/usr/share/doc/onemind/THIRD-PARTY-NOTICES.txt, and the exact versions are in /usr/lib/onemind/packages.txt.
+
+For at least three years after OneMind last distributes this image, OneMind will give anyone who
+receives it the complete corresponding source code of every GPL and LGPL component in it, for no more
+than the cost of providing it. To ask, open an issue at:
+
+  https://github.com/onemindos/ONEMINDOS/issues
+
+and give the version from /usr/lib/onemind/build-info.txt. The image is built from Debian packages at a
+pinned snapshot (os/versions.lock.yaml in the repository); `apt-get source <package>=<version>` against
+that snapshot fetches the same sources. OneMind's own code is Apache-2.0 at https://github.com/onemindos/ONEMINDOS.
