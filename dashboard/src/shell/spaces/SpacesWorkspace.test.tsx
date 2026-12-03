@@ -140,9 +140,10 @@ it('exports and installs a file with named layouts and creates a Space from a bu
     return within(screen.getByRole('dialog', { name: 'New space from kit' }));
   };
   const download = vi.fn(() => 'blob:kit');
+  const revoke = vi.fn();
   vi.stubGlobal('URL', class extends URL {
     static createObjectURL = download;
-    static revokeObjectURL = vi.fn();
+    static revokeObjectURL = revoke;
   });
   const clicked = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
   await user.click(screen.getByRole('button', { name: 'Customize' }));
@@ -150,6 +151,9 @@ it('exports and installs a file with named layouts and creates a Space from a bu
   expect(download).toHaveBeenCalledWith(expect.objectContaining({ type: 'application/json' }));
   expect(clicked.mock.contexts[0]).toHaveProperty('download', 'workshop.onemind-space.json');
   clicked.mockRestore();
+  // the download link revokes its blob URL after 1 s; wait for that while the stub is still in place,
+  // or the timer fires after unstubAllGlobals and jsdom has no URL.revokeObjectURL
+  await vi.waitFor(() => expect(revoke).toHaveBeenCalledWith('blob:kit'), { timeout: 5000 });
   await user.keyboard('{Escape}');
 
   const kits = await openKits();
