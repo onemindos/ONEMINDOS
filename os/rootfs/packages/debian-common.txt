@@ -82,3 +82,9 @@ power-profiles-daemon
 
 # Log rotation (OS-15): Debian's stock logrotate.conf rotates wtmp and btmp, which grow on /data; our drop-in caps the gate logs.
 logrotate
+
+# I7: PDF text for search. The gateway reads a PDF and pipes it through pdftotext inside a systemd-run sandbox
+# (core/onemind_core/sandbox.py: no network, memory and time limits). Installed with --no-install-recommends like
+# every package here. Measured 56.3 MB closure on a bare trixie (research DEBIAN-PACKAGES.md row 2); the image
+# budget is 40 MB, so the real packages.txt closure is checked in CI and Zeus is asked if it is over.
+poppler-utils
