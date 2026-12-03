@@ -5,6 +5,9 @@
 # first setup done (/data/onemind/firstboot/k3s-settled). k3s writes its keys and certificates without fsync, so
 # without this a power cut in the first minute leaves them empty. Started by onemind-firstboot on the hub role
 # every boot; it exits at once when the marker exists. Type=simple: it never holds the login prompt back.
+# While it waits, an OS pod stuck on a missing image-store file (#1649) gets the damaged images k3s imports from its
+# own archive removed and k3s restarted once (k3s ctr over containerd's socket, systemctl), recorded in
+# /data/onemind/k3s-recovery/last.json (made by tmpfiles.d/onemind-k3s-recovery.conf).
 [Unit]
 Description=OneMind: sync k3s's first setup to the data disk
 After=onemind-firstboot.service
@@ -17,7 +20,8 @@ ExecStart=/usr/lib/onemind/onemind-k3s-state settle
 TimeoutStartSec=20min
 Nice=10
 UMask=0077
-# Sandbox: it writes only the marker under /data and syncs; it reads k3s's kubeconfig and calls kubectl.
+# Sandbox: it writes only the marker and the image repair's record under /data and syncs; it reads k3s's kubeconfig
+# and calls kubectl, k3s ctr (containerd removes the images) and systemctl (restarts k3s).
 ProtectKernelModules=yes
 ProtectKernelLogs=yes
 ProtectClock=yes
@@ -33,6 +37,6 @@ NoNewPrivileges=yes
 PrivateTmp=yes
 ProtectHome=yes
 ProtectSystem=strict
-ReadWritePaths=/data/onemind/firstboot
+ReadWritePaths=/data/onemind/firstboot -/data/onemind/k3s-recovery
 CapabilityBoundingSet=
 RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6

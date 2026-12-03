@@ -219,6 +219,293 @@ class FirstSetupDone(unittest.TestCase):
                 self.assertEqual(run.call_args_list[1].args[0][-4:], ["pods", "-A", "-o", "json"])
 
 
+COREDNS = "docker.io/rancher/mirrored-coredns-coredns:1.13.1"
+D1, D2, D3 = ("sha256:" + c * 64 for c in "abc")
+CHECK_OUT = (
+    "REF TYPE DIGEST STATUS SIZE UNPACKED \n"
+    f"{COREDNS} application/vnd.oci.image.index.v1+json {D1} incomplete (2/3) 20.1 MiB/22.4 MiB true\n"
+    f"docker.io/rancher/mirrored-coredns-coredns@{D1} application/vnd.oci.image.index.v1+json {D1} incomplete (2/3) 20.1 MiB/22.4 MiB true\n"
+    f"docker.io/rancher/mirrored-pause:3.10.2 application/vnd.oci.image.index.v1+json {D2} complete (3/3) 300.0 KiB/300.0 KiB true\n"
+    f"docker.io/rancher/local-path-provisioner:v0.0.32 application/vnd.oci.image.index.v1+json {D3} complete (4/4) 17.2 MiB/17.2 MiB false\n")
+STUCK_MSG = ("failed to create containerd container: open /data/k3s/agent/containerd/io.containerd.snapshotter.v1."
+             "overlayfs/snapshots/41/fs/etc/passwd: no such file or directory")
+
+
+def stuck_pod(ns="kube-system", reason="CreateContainerError", msg=STUCK_MSG, image="rancher/mirrored-coredns-coredns:1.13.1",
+              init=False):
+    cs = {"name": "coredns", "image": image, "ready": False, "state": {"waiting": {"reason": reason, "message": msg}}}
+    key = "initContainerStatuses" if init else "containerStatuses"
+    return {"metadata": {"namespace": ns, "name": "coredns-577d995dff-hbfng"},
+            "status": {"phase": "Pending", "conditions": [{"type": "Ready", "status": "False"}], key: [cs]}}
+
+
+class FakeRun:
+    """subprocess.run for k3s ctr and systemctl: records every call, answers from a table."""
+
+    def __init__(self, check=CHECK_OUT, check_rc=0, check_err="", active="active", rm_ok=True, restart_rc=0, raises=None):
+        self.calls, self.check, self.check_rc, self.check_err = [], check, check_rc, check_err
+        self.active, self.rm_ok, self.restart_rc, self.raises = active, rm_ok, restart_rc, raises
+
+    def __call__(self, cmd, **kw):
+        self.calls.append(cmd)
+        self.assert_bounded(kw)
+        if self.raises and self.raises in cmd:
+            raise FileNotFoundError(2, "No such file or directory", cmd[0])
+        if cmd[:2] == ["systemctl", "is-active"]:
+            return mock.Mock(returncode=0 if self.active == "active" else 3, stdout=self.active + "\n", stderr="")
+        if cmd[:2] == ["systemctl", "restart"]:
+            return mock.Mock(returncode=self.restart_rc, stdout="", stderr="")
+        sub = cmd[cmd.index("k8s.io") + 1:]
+        if sub[:2] == ["images", "check"]:
+            return mock.Mock(returncode=self.check_rc, stdout=self.check, stderr=self.check_err)
+        if sub[:2] == ["images", "rm"]:
+            refs = [a for a in sub[2:] if not a.startswith("--")]
+            return mock.Mock(returncode=0 if self.rm_ok else 1, stdout="\n".join(refs) + "\n" if self.rm_ok else "",
+                             stderr="" if self.rm_ok else "ctr: permission denied")
+        raise AssertionError(f"unexpected command {cmd}")
+
+    @staticmethod
+    def assert_bounded(kw):
+        assert kw.get("timeout"), "every call needs a timeout"
+
+    def removed(self):
+        return [c for c in self.calls if "rm" in c and "images" in c]
+
+    def restarts(self):
+        return [c for c in self.calls if c[:2] == ["systemctl", "restart"]]
+
+
+class ImageStore(Box):
+    """#1649: a power cut while k3s unpacks its images left coredns in CreateContainerError for good (image run
+    47159585455). settle repairs the image store once per boot: only damaged images k3s imports from its own archive."""
+
+    def setUp(self):
+        super().setUp()
+        self.put(self.p.boot_id, "boot-1\n")
+        self.console = mock.patch.object(ks, "console")
+        self.console.start()
+        self.addCleanup(self.console.stop)
+
+    def last(self):
+        with open(self.p.last) as f:
+            return json.load(f)
+
+    def stuck(self):
+        return ks.stuck_image_pods({"items": [stuck_pod()]})
+
+    def test_finds_only_the_os_pods_stuck_on_a_missing_store_file(self):
+        found = self.stuck()
+        self.assertEqual(len(found), 1)
+        self.assertEqual((found[0]["pod"], found[0]["reason"]), ("kube-system/coredns-577d995dff-hbfng", "CreateContainerError"))
+        self.assertEqual(len(ks.stuck_image_pods({"items": [stuck_pod(init=True)]})), 1)
+        for reason in ("ErrImagePull", "ImageInspectError"):
+            self.assertEqual(len(ks.stuck_image_pods({"items": [stuck_pod(reason=reason)]})), 1, reason)
+        blob = "blob sha256:ab expected at /data/k3s/agent/containerd/io.containerd.content.v1.content/blobs/sha256/ab: not found"
+        self.assertEqual(len(ks.stuck_image_pods({"items": [stuck_pod(msg=blob)]})), 1)
+        # never an owner's app, never another reason or another error, never a healthy pod
+        none = [stuck_pod(ns="apps"), stuck_pod(reason="CrashLoopBackOff"), stuck_pod(reason="ImagePullBackOff"),
+                stuck_pod(msg="failed to create containerd container: context deadline exceeded"),
+                stuck_pod(msg="open /data/onemind/x: no such file or directory"), pod("kube-system")]
+        self.assertEqual(ks.stuck_image_pods({"items": none}), [])
+        self.assertEqual(ks.stuck_image_pods(None), [])
+        self.assertEqual(ks.stuck_image_pods({"items": [{"metadata": {"namespace": "kube-system"}}]}), [])
+
+    def test_parses_images_check(self):
+        rows = ks.parse_images_check(CHECK_OUT)
+        self.assertEqual([r["status"] for r in rows], ["incomplete", "incomplete", "complete", "complete"])
+        self.assertEqual(rows[0]["ref"], COREDNS)
+        self.assertEqual(rows[0]["digest"], D1)
+        self.assertEqual(ks.parse_images_check("ctr: failed to dial\n"), [])
+        self.assertEqual(ks.parse_images_check(f"busybox:1 x {D2} unavailable (0/?) 0 B/? false")[0]["status"], "unavailable")
+
+    def test_normalize_ref(self):
+        self.assertEqual(ks.normalize_ref("rancher/mirrored-coredns-coredns:1.13.1"), COREDNS)
+        self.assertEqual(ks.normalize_ref("busybox:1"), "docker.io/library/busybox:1")
+        self.assertEqual(ks.normalize_ref("registry.k8s.io/pause:3.10"), "registry.k8s.io/pause:3.10")
+        self.assertEqual(ks.normalize_ref("localhost/x:1"), "localhost/x:1")
+        self.assertEqual(ks.normalize_ref(""), "")
+
+    def test_removes_only_the_incomplete_images_restarts_k3s_once_and_records_it(self):
+        run = FakeRun()
+        rec = ks.repair_image_store(self.p, self.stuck(), run=run, now=0)
+        self.assertEqual(rec["action"], "image-repaired")
+        want = sorted([COREDNS, f"docker.io/rancher/mirrored-coredns-coredns@{D1}"])
+        self.assertEqual(rec["removed"], want)
+        self.assertEqual(rec["failed"], [])
+        rm = run.removed()
+        self.assertEqual(len(rm), 1)
+        self.assertIn("--sync", rm[0])
+        self.assertFalse([a for a in rm[0] if "pause" in a or "local-path" in a])     # complete images are kept
+        self.assertEqual(run.restarts(), [["systemctl", "restart", "--no-block", "k3s.service"]])
+        check = [c for c in run.calls if "check" in c][0]
+        self.assertIn(ks.K3S_PINNED, check)                                            # only images k3s imports again
+        self.assertEqual(check[:2], [ks.K3S, "ctr"])
+        last = self.last()
+        self.assertEqual((last["action"], last["boot_id"], last["found_by"]), ("image-repaired", "boot-1", "images check"))
+        self.assertEqual(last["removed"], want)
+        self.assertEqual(last["stuck_pods"][0]["pod"], "kube-system/coredns-577d995dff-hbfng")
+        self.assertTrue(last["restarted"])
+
+    def test_never_touches_owner_data_or_k3s_state(self):
+        def snapshot():
+            out = {}
+            for f in ks._walk(self.p.data):
+                if "k3s-recovery" not in f:
+                    with open(f, "rb") as fh:
+                        out[f] = fh.read()
+            return out
+        before = snapshot()
+        ks.repair_image_store(self.p, self.stuck(), run=FakeRun(), now=0)
+        self.assertEqual(before, snapshot())
+        self.assertEqual(os.listdir(self.p.recovery), ["last.json"])                 # no quarantine folder (F27/F28 count them)
+
+    def test_one_attempt_per_boot(self):
+        ks.repair_image_store(self.p, self.stuck(), run=FakeRun(), now=0)
+        run = FakeRun()
+        self.assertIsNone(ks.repair_image_store(self.p, self.stuck(), run=run, now=60))
+        self.assertEqual(run.calls, [])
+        self.put(self.p.boot_id, "boot-2\n")                                          # a new boot may try again
+        self.assertEqual(ks.repair_image_store(self.p, self.stuck(), run=run, now=120)["action"], "image-repaired")
+
+    def test_a_failed_attempt_still_counts_for_this_boot(self):
+        rec = ks.repair_image_store(self.p, self.stuck(), run=FakeRun(rm_ok=False), now=0)
+        self.assertEqual(rec["action"], "image-not-repaired")
+        self.assertEqual(rec["removed"], [])
+        run = FakeRun()
+        self.assertIsNone(ks.repair_image_store(self.p, self.stuck(), run=run, now=60))
+        self.assertEqual(run.calls, [])
+
+    def test_ctr_unavailable_does_not_crash_and_removes_nothing(self):
+        for run in (FakeRun(raises="ctr"), FakeRun(check="", check_rc=1, check_err="ctr: connection refused")):
+            os.unlink(self.p.last) if os.path.exists(self.p.last) else None
+            rec = ks.repair_image_store(self.p, self.stuck(), run=run, now=0)
+            self.assertEqual(rec["action"], "image-not-repaired")
+            self.assertIn("image check", rec["reason"])
+            self.assertEqual(run.removed(), [])
+            self.assertEqual(run.restarts(), [])
+            self.assertEqual(self.last()["action"], "image-not-repaired")
+
+    def test_k3s_binary_missing_does_not_crash(self):
+        def run(cmd, **kw):
+            raise FileNotFoundError(2, "No such file or directory", cmd[0])
+        rec = ks.repair_image_store(self.p, self.stuck(), run=run, now=0)
+        self.assertEqual(rec["action"], "image-not-repaired")
+
+    def test_all_complete_falls_back_to_the_stuck_pods_own_image_only(self):
+        """Unpacked files lost while containerd's records still list them: images check sees complete blobs, so the
+        stuck pod's own image (one k3s imports) is the damaged one."""
+        complete = CHECK_OUT.replace("incomplete (2/3)", "complete (3/3)")
+        rec = ks.repair_image_store(self.p, self.stuck(), run=FakeRun(check=complete), now=0)
+        self.assertEqual(rec["action"], "image-repaired")
+        self.assertEqual(rec["found_by"], "stuck pod's own image")
+        self.assertEqual(rec["removed"], sorted([COREDNS, f"docker.io/rancher/mirrored-coredns-coredns@{D1}"]))
+
+    def test_image_k3s_does_not_import_is_never_removed(self):
+        complete = CHECK_OUT.replace("incomplete (2/3)", "complete (3/3)")
+        stuck = ks.stuck_image_pods({"items": [stuck_pod(image="ghcr.io/someone/else:1")]})
+        run = FakeRun(check=complete)
+        rec = ks.repair_image_store(self.p, stuck, run=run, now=0)
+        self.assertEqual(rec["action"], "image-not-repaired")
+        self.assertEqual(run.removed(), [])
+
+    def test_nothing_removed_when_k3s_is_not_running_or_keeps_an_import_cache(self):
+        run = FakeRun(active="inactive")
+        self.assertEqual(ks.repair_image_store(self.p, self.stuck(), run=run, now=0)["action"], "image-not-repaired")
+        self.assertEqual(run.removed(), [])
+        self.put(self.p.boot_id, "boot-2\n")
+        self.put(os.path.join(self.p.k3s_images, ".cache.json"), "{}")
+        run = FakeRun()
+        rec = ks.repair_image_store(self.p, self.stuck(), run=run, now=0)
+        self.assertIn("import cache", rec["reason"])
+        self.assertEqual(run.calls, [])
+
+    def test_restart_failure_is_recorded(self):
+        rec = ks.repair_image_store(self.p, self.stuck(), run=FakeRun(restart_rc=1), now=0)
+        self.assertEqual(rec["action"], "image-not-repaired")
+        self.assertFalse(rec["restarted"])
+        self.assertTrue(rec["removed"])
+
+    def test_no_record_no_repair(self):
+        run = FakeRun()
+        with mock.patch.object(ks, "_record", side_effect=OSError(30, "Read-only file system")):
+            self.assertIsNone(ks.repair_image_store(self.p, self.stuck(), run=run, now=0))
+        self.assertEqual(run.calls, [])
+
+    def test_keeps_what_the_last_repair_was(self):
+        ks._record(self.p, {"action": "repaired", "at": "2026-12-03T18:00:00Z"})
+        ks.repair_image_store(self.p, self.stuck(), run=FakeRun(), now=0)
+        self.assertEqual(self.last()["previous"], {"action": "repaired", "at": "2026-12-03T18:00:00Z"})
+
+    def test_get_pods_is_bounded_and_survives_errors(self):
+        self.assertIsNone(ks.get_pods(self.p, run=mock.Mock()))                       # no kubeconfig: kubectl not called
+        self.put(self.p.kubeconfig, "x")
+        run = mock.Mock(return_value=mock.Mock(returncode=0, stdout=json.dumps({"items": [stuck_pod()]}).encode()))
+        self.assertEqual(len(ks.get_pods(self.p, run=run)["items"]), 1)
+        self.assertTrue(run.call_args.kwargs["timeout"])
+        self.assertIsNone(ks.get_pods(self.p, run=mock.Mock(side_effect=ks.subprocess.TimeoutExpired("k3s", 30))))
+        self.assertIsNone(ks.get_pods(self.p, run=mock.Mock(return_value=mock.Mock(returncode=0, stdout=b"not json"))))
+
+
+class SettleRepairsTheImageStore(Box):
+    def go(self, ready, stuck, timeout=120):
+        calls = []
+        rc = ks.settle(self.p, timeout=timeout, sleep=lambda s: None, ready=ready, sync=lambda: True, stuck=stuck,
+                       repair=lambda pods: calls.append(pods))
+        return rc, calls
+
+    def test_healthy_is_a_no_op(self):
+        rc, calls = self.go(ready=lambda: True, stuck=lambda: self.fail("not looked at once k3s is ready"))
+        self.assertEqual((rc, calls), (0, []))
+        rc, calls = self.go(ready=lambda: False, stuck=lambda: [], timeout=60)
+        self.assertEqual(calls, [])
+
+    def test_stuck_pod_is_repaired_once_after_it_stays_stuck(self):
+        pods = ks.stuck_image_pods({"items": [stuck_pod()]})
+        looks = []
+        rc, calls = self.go(ready=lambda: False, stuck=lambda: looks.append(1) or pods, timeout=300)
+        self.assertEqual(rc, 1)
+        self.assertEqual(calls, [pods])                    # once, not every look
+        self.assertGreaterEqual(len(looks), 1 + ks.IMAGE_STUCK_S // ks.IMAGE_CHECK_EVERY_S)
+
+    def test_a_stuck_pod_that_recovers_by_itself_is_left_alone(self):
+        answers = iter([[{"pod": "kube-system/x", "reason": "CreateContainerError", "message": "m"}]] + [[]] * 100)
+        rc, calls = self.go(ready=lambda: False, stuck=lambda: next(answers), timeout=200)
+        self.assertEqual(calls, [])
+
+    def test_repaired_then_k3s_comes_back_and_settle_marks_done(self):
+        pods = ks.stuck_image_pods({"items": [stuck_pod()]})
+        state = {"repaired": False}
+        calls = []
+
+        def repair(p):
+            calls.append(p)
+            state["repaired"] = True
+        rc = ks.settle(self.p, timeout=300, sleep=lambda s: None, sync=lambda: True,
+                       ready=lambda: state["repaired"], stuck=lambda: pods, repair=repair)
+        self.assertEqual((rc, len(calls)), (0, 1))
+        self.assertTrue(os.path.isfile(self.p.settled))
+
+    def test_errors_while_looking_or_repairing_never_end_the_wait(self):
+        rc, _ = self.go(ready=lambda: False, stuck=mock.Mock(side_effect=RuntimeError("kubectl gone")), timeout=40)
+        self.assertEqual(rc, 1)
+        pods = ks.stuck_image_pods({"items": [stuck_pod()]})
+        with mock.patch.object(ks, "console"):
+            rc = ks.settle(self.p, timeout=100, sleep=lambda s: None, ready=lambda: False, sync=lambda: True,
+                           stuck=lambda: pods, repair=mock.Mock(side_effect=OSError("boom")))
+        self.assertEqual(rc, 1)
+
+
+class SettleUnitMayWriteTheRecord(unittest.TestCase):
+    def test_unit_and_tmpfiles(self):
+        with open(os.path.join(ROOT, "os/rootfs/layers/onemind/usr/lib/systemd/system/onemind-k3s-settle.service")) as f:
+            unit = f.read()
+        rw = [l for l in unit.splitlines() if l.startswith("ReadWritePaths=")]
+        self.assertEqual(rw, ["ReadWritePaths=/data/onemind/firstboot -/data/onemind/k3s-recovery"])
+        with open(os.path.join(ROOT, "os/rootfs/layers/onemind/usr/lib/tmpfiles.d/onemind-k3s-recovery.conf")) as f:
+            tmp = f.read()
+        self.assertIn("d /data/onemind/k3s-recovery 0700 root root -", tmp)
+
+
 class DataMountedWithoutDelayedAllocation(unittest.TestCase):
     """/data never uses delayed allocation: with it a power cut leaves files whose metadata reached the disk but whose
     data did not (0-byte certificates, torn image binaries; VM 501 bug 1). The ext4-only boards say nodelalloc in their
