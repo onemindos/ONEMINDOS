@@ -19,7 +19,10 @@ spec = importlib.util.spec_from_file_location("ci_core_matrix", ROOT / "scripts"
 cm = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(cm)
 
-SHARD_TIMEOUT_MAX = 30   # minutes: a shard takes well under 20 (CI-03 target); the timeout only catches a hang
+# Minutes. The timeout only catches a hang. A SQLite shard takes well under 20 (CI-03 target). A PostgreSQL
+# shard takes about 17 min of pytest plus about 3 of setup on the onemind-kvm droplets even at 20 shards
+# (PR 1458: 4 shards hit 60 min at about 60%), so its job keeps the 60-minute net, not the SQLite 30.
+SHARD_TIMEOUT_MAX = {"test": 30, "test-postgresql": 60}
 
 
 def load(name):
@@ -50,7 +53,7 @@ class CoreShards(unittest.TestCase):
             self.assertIn("--dist loadgroup", suite["run"], name)   # keeps the real-NATS group on one worker
             self.assertIn("--durations=", suite["run"], name)       # the slowest tests show in every log
             self.assertEqual(suite["env"]["ONEMIND_TEST_SHARD"], "${{ matrix.shard }}", name)
-            self.assertLessEqual(job["timeout-minutes"], SHARD_TIMEOUT_MAX, name)
+            self.assertLessEqual(job["timeout-minutes"], SHARD_TIMEOUT_MAX[name], name)
 
     def test_shard_counts_match_the_matrix(self):
         for backend in ("sqlite", "postgresql"):
@@ -58,6 +61,13 @@ class CoreShards(unittest.TestCase):
             n = len(shards)
             self.assertGreaterEqual(n, 3, backend)
             self.assertEqual(sorted(shards), sorted(f"{k}/{n}" for k in range(1, n + 1)), backend)
+
+    def test_postgresql_shards_fit_their_timeout(self):
+        # 20 shards (scripts/ci-core-matrix.py) at about 20 min each on the droplets: 4 shards hit the
+        # 60-minute timeout (PR 1458), and a 30-minute net leaves no room for a droplet 1.4x slower.
+        jobs = load("ci-core.yml")["jobs"]
+        self.assertEqual(jobs["test-postgresql"]["timeout-minutes"], 60)
+        self.assertEqual(cm.POSTGRES_SHARDS, 20)
 
     def test_runner_routing_is_unchanged(self):
         jobs = load("ci-core.yml")["jobs"]

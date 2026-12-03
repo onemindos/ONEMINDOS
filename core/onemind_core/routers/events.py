@@ -12,7 +12,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 
 from fastapi import Depends, FastAPI, Header, Query, Request, Response
 from fastapi.responses import JSONResponse, StreamingResponse
@@ -61,22 +61,34 @@ ORDER = 230
 
 class SlotStreamingResponse(StreamingResponse):
     """G-07: gives the stream slot back on every exit path. A generator's own `finally` does not run
-    when the client is gone before its first read (the body is never started), which leaked a slot."""
+    when the client is gone before its first read (the body is never started), which leaked a slot.
+    `on_close` closes a stream opened before its response (its live-feed subscription), on the same
+    paths, before the slot is given back (CI #1458)."""
 
-    def __init__(self, content, *, release: Callable[[], None], **kwargs):
+    def __init__(self, content, *, release: Callable[[], None],
+                 on_close: Callable[[], Awaitable[None]] | None = None, **kwargs):
         super().__init__(content, **kwargs)
         self._release: Callable[[], None] | None = release
+        self._on_close: Callable[[], Awaitable[None]] | None = on_close
 
     def release(self) -> None:
         release, self._release = self._release, None
         if release is not None:
             release()
 
+    async def close(self) -> None:
+        on_close, self._on_close = self._on_close, None
+        try:
+            if on_close is not None:
+                await on_close()
+        finally:
+            self.release()
+
     async def __call__(self, scope, receive, send) -> None:
         try:
             await super().__call__(scope, receive, send)
         finally:
-            self.release()
+            await self.close()
 
 
 def register(app: FastAPI, gw: Gateway) -> None:
@@ -103,15 +115,38 @@ def register(app: FastAPI, gw: Gateway) -> None:
     task: dict[str, asyncio.Task] = {}
     cards = SubjectCards(gw.db)
 
-    def start_stream(request: Request, p: Principal, **options):
+    async def start_stream(request: Request, p: Principal, **options):
         key = f"{p.kind}:{p.id}"
         if not slots.take(key):
             return JSONResponse(
                 {"error": "rate_limited", "message": "too many open event streams", "retry_after_s": 30},
                 status_code=429, headers={"Retry-After": "30"},
             )
+        # Open the stream before answering. Its first chunk comes after it has joined the live feed
+        # and read the audit head, so a client that has the response headers misses nothing written
+        # after them. Before 2026-12-03 the headers went out first, and an event written between the
+        # headers and the join counted as "before this stream" and was never sent (CI #1458).
+        chunks = stream.stream(p, is_disconnected=request.is_disconnected, **options)
+        try:
+            first = await anext(chunks, None)
+        except BaseException:
+            try:
+                await chunks.aclose()
+            finally:
+                slots.give(key)
+            raise
+
+        async def body():
+            try:
+                if first is not None:
+                    yield first
+                    async for chunk in chunks:
+                        yield chunk
+            finally:
+                await chunks.aclose()
+
         return SlotStreamingResponse(
-            stream.stream(p, is_disconnected=request.is_disconnected, **options), release=lambda: slots.give(key),
+            body(), release=lambda: slots.give(key), on_close=chunks.aclose,
             media_type="text/event-stream", headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
         )
 
@@ -179,7 +214,7 @@ def register(app: FastAPI, gw: Gateway) -> None:
                     and cards.get(p.id) == subject)
 
         resume = int(last_event_id) if last_event_id and last_event_id.isascii() and last_event_id.isdigit() else None
-        return start_stream(request, p, types=None, since_id=resume, subject_card=(pattern, still_allowed))
+        return await start_stream(request, p, types=None, since_id=resume, subject_card=(pattern, still_allowed))
 
     def bucket_ready() -> bool:
         core = gw.jetstream
@@ -315,5 +350,5 @@ def register(app: FastAPI, gw: Gateway) -> None:
         resume = since_id
         if resume is None and last_event_id and last_event_id.isdigit():
             resume = int(last_event_id)
-        return start_stream(request, p, types=types, since_id=resume, resource_allowed=resource_allowed,
-                            kinds=kinds, bbox=box, asset_allowed=asset_allowed, still_valid=still_valid)
+        return await start_stream(request, p, types=types, since_id=resume, resource_allowed=resource_allowed,
+                                  kinds=kinds, bbox=box, asset_allowed=asset_allowed, still_valid=still_valid)
