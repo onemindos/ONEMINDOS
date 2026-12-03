@@ -72,6 +72,8 @@ Creates a q35 + OVMF VM without pre-enrolled Secure Boot keys, imports the disk 
 1. **User-data** (`os/cloud/user-data.hub.yaml`): a plain `#cloud-config` with an `onemind:` mapping, as in `IMAGES.md` §3. It must not be MIME multipart or gzip, because first boot reads that mapping from the stored user-data.
 2. **The owner token** (hub only) is shown once on the VM's **screen** (the VGA or noVNC console) and kept in `/run/onemind/owner-token` until the first reboot. It is **never** printed on the serial console (rv7 OS-03): a cloud's stored serial log (get-console-output, boot diagnostics) is readable by anyone in the account allowed to read console output.
    - Every cloud: `ssh admin@<address> sudo cat /run/onemind/owner-token` before the first reboot.
+   - Or make the token yourself and put only its hash in the user-data: `owner_token_sha256: <sha256 of the token>` under `onemind:` (make it with `openssl rand -hex 32`); then nothing secret is shown anywhere.
+   - Proxmox: the noVNC console shows it once; `qm terminal <vmid>` (serial) does not, unless the user-data says `secrets_serial: yes` (anyone allowed to open the VM's serial console then sees it). Full table: `IMAGES.md` section 3, "No screen".
    - Only the token's sha256 is stored on the box.
 3. **Firewall:** open 22 to yourself. The gateway answers on 8080 (dashboard + API behind the owner token); open it to your address only, or use `ssh -L 8080:localhost:8080 admin@<address>`. NATS (4222, 7422) is user/password without TLS in v0 (`IMAGES.md` §5): open it only to your own workers and leaves.
 4. **No user-data:** first boot starts the setup wizard, which answers only on the instance: `ssh -L 8080:localhost:8080 admin@<address>` and open `http://localhost:8080/`.

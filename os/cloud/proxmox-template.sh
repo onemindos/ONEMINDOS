@@ -27,4 +27,5 @@ user-data, so it carries your SSH key too: see docs/leap/core/CLOUD-IMAGES.md §
   qm resize 200 scsi0 +24G && qm start 200
 Owner token: on the VM's display (noVNC console) once, never on its serial port (qm terminal);
   or ssh admin@<ip> sudo cat /run/onemind/owner-token until the first reboot
+  or (best for a lab) owner_token_sha256: <sha256 of a token you made> under onemind: in the snippet
 HINT

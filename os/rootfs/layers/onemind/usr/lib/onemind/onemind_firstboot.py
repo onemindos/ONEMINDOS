@@ -72,7 +72,13 @@ LEGACY_ROLE_UNITS = {
     "worker": ["onemindd.service"],
     "leaf": ["onemind-nats.service", "onemindd.service"],
 }
-KEYS = ("role", "name", "join_code", "hub_addr", "kiosk")
+# The setup wizard's form takes WIZARD_KEYS only. The two owner-only keys come from a file the owner wrote before the
+# first boot (onemind.conf on the ESP, or the user-data): how a box with no screen hands over its owner token (rv7
+# OS-03, second review V-1612-1). owner_token_sha256 = the sha256 of a token the owner made (`openssl rand -hex 32`),
+# so nothing secret is shown anywhere; secrets_serial = yes shows the token, the boot menu password and the setup
+# code on the kernel console's serial ports too (the same opt-in as the onemind.secrets-serial credential).
+WIZARD_KEYS = ("role", "name", "join_code", "hub_addr", "kiosk")
+KEYS = WIZARD_KEYS + ("owner_token_sha256", "secrets_serial")
 # The kiosk switch (onemind-kiosk.service and onemind-screen.service test the flag; core routers/kiosk.py and
 # `onemind kiosk` write the same file). The marker records that first boot set the default, so it does so once.
 KIOSK_ON = ("on", "yes", "true", "1")
@@ -248,6 +254,20 @@ def validate(cfg: dict) -> dict:
         if kiosk not in KIOSK_ON + KIOSK_OFF:
             raise ConfigError("kiosk: on or off (whether a monitor on this box shows the OneMind desktop)")
         out["kiosk"] = "on" if kiosk in KIOSK_ON else "off"
+    serial = str(cfg.get("secrets_serial", "") or "").strip().lower()
+    if serial:
+        if serial not in KIOSK_ON + KIOSK_OFF:
+            raise ConfigError("secrets_serial: yes or no (whether first-boot secrets are also shown on a serial port)")
+        if serial in KIOSK_ON:
+            out["secrets_serial"] = "yes"
+    owner_sha = str(cfg.get("owner_token_sha256", "") or "").strip()
+    if owner_sha:
+        if role != "hub":
+            raise ConfigError("owner_token_sha256 is for a hub (a worker or leaf has no owner token)")
+        if not SHA_RE.match(owner_sha):
+            raise ConfigError("owner_token_sha256: the 64 hex characters of sha256 of your token "
+                              "(make one: openssl rand -hex 32; hash it: printf %s TOKEN | sha256sum)")
+        out["owner_token_sha256"] = owner_sha.lower()
     code, addr = cfg.get("join_code", "").strip(), cfg.get("hub_addr", "").strip()
     if role == "hub":
         if code or addr:
@@ -969,8 +989,12 @@ def configure(p: Paths, cfg: dict, source: str) -> str | None:
         os.makedirs(p.gateway, mode=0o750, exist_ok=True)
         if ids:
             os.chown(p.gateway, *ids)
-        owner = token()
-        h = hashlib.sha256(owner.encode()).hexdigest()
+        if cfg.get("owner_token_sha256"):        # the owner made the token and already has it: nothing to show
+            h = cfg["owner_token_sha256"]
+            st["owner_token"] = "owner_token_sha256"
+        else:
+            owner = token()
+            h = hashlib.sha256(owner.encode()).hexdigest()
         write(os.path.join(p.gateway, "tokens.yaml"),
               "# OneMind gateway principals (written by onemind-firstboot; only sha256 of each token).\n"
               f"tokens:\n  \"sha256:{h}\": {{id: owner, kind: person, role: owner, retire_on_setup: true}}\n", 0o600, ids)
@@ -1046,19 +1070,25 @@ SCREEN_TTY = re.compile(r"^tty\d+$")                          # the screen's vir
 SERIAL_TTY = re.compile(r"^(ttyS|ttyAMA|ttyUSB|ttyGS)\d+$")
 
 
-def secret_terminals(p: Paths) -> list[str]:
+def secret_terminals(p: Paths, serial: bool = False) -> list[str]:
     """The terminals a secret may be shown on: the kernel console's screen terminals, plus its serial ports only with
-    the opt-in credential. Never /dev/console, and nothing (the secret is then only in /run) when unknown."""
+    the opt-in credential or `serial` (the owner's `secrets_serial = yes` in onemind.conf or the user-data). Never
+    /dev/console, and nothing (the secret is then only in /run) when unknown."""
     names = (_read(p.console_active) or "").split()
-    serial_ok = (_read(p.secrets_serial) or "").strip().lower() in ("yes", "true", "1", "on")
+    serial_ok = serial or serials_opted_in(p)
     return [os.path.join(p.dev, n) for n in names if SCREEN_TTY.match(n) or (serial_ok and SERIAL_TTY.match(n))]
 
 
-def show_secret(p: Paths, msg: str) -> int:
+def serials_opted_in(p: Paths) -> bool:
+    """The machine booted with the onemind.secrets-serial credential (set by whoever runs the machine)."""
+    return (_read(p.secrets_serial) or "").strip().lower() in ("yes", "true", "1", "on")
+
+
+def show_secret(p: Paths, msg: str, serial: bool = False) -> int:
     """Write one line to every terminal secret_terminals allows; returns how many took it. Never raises, never
     blocks (O_NONBLOCK: a serial port nobody listens on must not hang first boot), never creates a file."""
     n = 0
-    for dev in secret_terminals(p):
+    for dev in secret_terminals(p, serial):
         try:
             fd = os.open(dev, os.O_WRONLY | os.O_APPEND | os.O_NOCTTY | os.O_NONBLOCK)
         except OSError:
@@ -1284,20 +1314,29 @@ def finish(p: Paths, cfg: dict, source: str) -> int:
     st = load_state(p)
     msg = f"ONEMIND-FIRSTBOOT: configured role={cfg['role']} source={source} node_id={st['node_id']}"
     log(msg); console(p, msg)
+    serial = cfg.get("secrets_serial") == "yes"     # the owner's own opt-in (onemind.conf or user-data)
+    where = "this box's screen and its serial console" if serial or serials_opted_in(p) else \
+        "this box's screen, never on a serial console"
     boot_pw = ensure_boot_lock(p)
     if boot_pw:
         run_dir(p)
         write(os.path.join(p.run, "boot-menu-password"), boot_pw + "\n")   # tmpfs: for the recovery kit, gone at reboot
-        show_secret(p, f"ONEMIND BOOT MENU PASSWORD (user {BOOT_USER}, shown once, only its hash is stored): {boot_pw}")
-        console(p, "ONEMIND-FIRSTBOOT: the boot menu password is shown once on this box's screen, never on a serial "
-                   "console; until the next reboot it is also in /run/onemind/boot-menu-password")
+        show_secret(p, f"ONEMIND BOOT MENU PASSWORD (user {BOOT_USER}, shown once, only its hash is stored): {boot_pw}",
+                    serial)
+        console(p, f"ONEMIND-FIRSTBOOT: the boot menu password is shown once on {where}; "
+                   "until the next reboot it is also in /run/onemind/boot-menu-password")
     if owner:
         run_dir(p)
         write(os.path.join(p.run, "owner-token"), owner + "\n")  # tmpfs: for the wizard, gone at reboot
-        show_secret(p, "ONEMIND-FIRSTBOOT: the owner token below is shown once; only its sha256 is stored.")
-        show_secret(p, f"ONEMIND OWNER TOKEN: {owner}")
-        console(p, "ONEMIND-FIRSTBOOT: the owner token is shown once on this box's screen or setup page, never on a "
-                   "serial console; without a screen read it over SSH: sudo cat /run/onemind/owner-token (gone at reboot)")
+        show_secret(p, "ONEMIND-FIRSTBOOT: the owner token below is shown once; only its sha256 is stored.", serial)
+        show_secret(p, f"ONEMIND OWNER TOKEN: {owner}", serial)
+        console(p, f"ONEMIND-FIRSTBOOT: the owner token is shown once (on the setup page, or on {where}); without a "
+                   "screen read it over SSH: sudo cat /run/onemind/owner-token (gone at reboot), or set "
+                   "owner_token_sha256 in onemind.conf before the first boot (docs/leap/core/IMAGES.md section 3)")
+    elif cfg["role"] == "hub":
+        console(p, "ONEMIND-FIRSTBOOT: the owner token is the one whose sha256 you set as owner_token_sha256; "
+                   "none was made or shown")
+    if cfg["role"] == "hub":
         ca = f"ONEMIND-FIRSTBOOT: box CA sha256 {st.get('ca_sha256', '?')} (https://{st.get('box')}.local/v1/tls/ca.crt)"
         log(ca); console(p, ca)
         hint = join_hint(p)
