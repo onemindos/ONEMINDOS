@@ -279,6 +279,27 @@ class Stick(unittest.TestCase):
         self.assertIn("PRIVATE KEY", b)                              # release certificates must be public
         self.assertIn("sbsigntool", open(os.path.join(INST, "Containerfile")).read())
 
+    def test_a_release_stick_never_gets_throwaway_keys(self):
+        # security-nightly removes the db key before `make installer`, and a release image has a db.crt: the release
+        # branch (<image-dir>/secureboot/, from installer-payload.py) must be taken before the throwaway one, and it
+        # puts the ceremony's public PK/KEK and the release db certificate where sb_enrol.load_certs reads them.
+        b = open(os.path.join(INST, "build.sh")).read()
+        rel = b.index('elif [ -d "$IMGDIR/secureboot" ]; then')
+        self.assertLess(b.index('if [ -n "$SIGN_KEY" ]; then'), rel)
+        self.assertLess(rel, b.index('elif [ -f "$IMGDIR/db.crt" ] && [ "${SB_TEST_KEYS:-1}" = 1 ]; then'))
+        branch = b[rel:b.index("elif [ -f \"$IMGDIR/db.crt\"")]
+        self.assertIn('cp "$IMGDIR/secureboot/PK.crt" "$IMGDIR/secureboot/KEK.crt" "$IMGDIR/secureboot/db.crt" "$SBD/"', branch)
+        self.assertNotIn("make_test_keys", branch)
+        self.assertNotIn("THROWAWAY", branch)
+        self.assertNotIn("SIGN_KEY=", branch)                       # no key, so the stick stays the GRUB one
+        self.assertIn('SBD=$T/usr/share/onemind-installer/secureboot', b)
+        self.assertEqual(sb.CERT_DIR, "/usr/share/onemind-installer/secureboot")
+        with tempfile.TemporaryDirectory() as d:                    # the three names it copies are what load_certs takes
+            for n, der in (("PK.crt", PK), ("KEK.crt", KEK), ("db.crt", DB1)):
+                open(os.path.join(d, n), "w").write(PEM(der))
+            got = sb.load_certs(d)
+        self.assertEqual((got["PK"], got["KEK"], got["db"], got["throwaway"]), (PK, KEK, [DB1], False))
+
     def test_starts_the_way_systemd_starts_it(self):
         # The units run the file itself (shebang `python3 -I`): isolated mode leaves the script's folder off sys.path,
         # so `import sb_enrol` must still work from a foreign working directory (the first CI boot died there).

@@ -10,6 +10,8 @@
 # Secure Boot (Lane S part S-F, README.md "Secure Boot"): the stick's boot file is a UKI signed with a db key, and the
 # stick carries the PUBLIC PK, KEK and db certificates its installer enrols in setup mode. Two ways to get them:
 #   release: SB_KEY + SB_CERT (the db key that signs every UKI) and SB_ENROL=<dir with the public PK.crt, KEK.crt>;
+#   release without the key (<image-dir>/secureboot/ exists): the ceremony's public PK.crt, KEK.crt and the release
+#     db.crt from there, never throwaway keys; the stick's boot file is then the unsigned GRUB one;
 #   dev/test (default when <image-dir>/db.crt exists, i.e. a signed-UKI dev image; SB_TEST_KEYS=0 turns it off):
 #     THROWAWAY PK, KEK and db made here, private halves deleted with the work directory on exit.
 # Neither: the unsigned GRUB stick as before (Secure Boot must be off to boot it). The public certificates are also
@@ -82,6 +84,17 @@ if [ -n "$SIGN_KEY" ]; then
   if grep -q "PRIVATE KEY" "$SIGN_CERT" "$SB_ENROL/PK.crt" "$SB_ENROL/KEK.crt"; then
     echo "SB_CERT and SB_ENROL must hold public certificates only" >&2; exit 2; fi
   mkdir -p "$SBD"; cp "$SB_ENROL/PK.crt" "$SB_ENROL/KEK.crt" "$SBD/"; cp "$SIGN_CERT" "$SBD/db.crt"
+elif [ -d "$IMGDIR/secureboot" ]; then
+  # A release image (installer-payload.py filled <image-dir>/secureboot/, checked above) and no db key here: never
+  # throwaway keys on such a stick. The installer offers the ceremony's PK and KEK with the release db certificate
+  # when all three are public files there. Without the db key the stick's own boot file is the unsigned GRUB one: it
+  # starts with Secure Boot off and in setup mode, the only states the installer installs in.
+  if [ -s "$IMGDIR/secureboot/PK.crt" ] && [ -s "$IMGDIR/secureboot/KEK.crt" ]; then
+    mkdir -p "$SBD"; cp "$IMGDIR/secureboot/PK.crt" "$IMGDIR/secureboot/KEK.crt" "$IMGDIR/secureboot/db.crt" "$SBD/"
+    log "Secure Boot enrolment from the release: PK.crt KEK.crt db.crt"
+  else
+    log "the release carries no PK.crt and KEK.crt: the installer will not offer Secure Boot enrolment"
+  fi
 elif [ -f "$IMGDIR/db.crt" ] && [ "${SB_TEST_KEYS:-1}" = 1 ]; then
   python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import uki; uki.make_test_keys(sys.argv[2])' \
     "$SRC/os/assemble" "$W/sbkeys" >/dev/null
