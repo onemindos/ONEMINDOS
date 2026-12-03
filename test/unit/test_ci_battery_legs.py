@@ -98,7 +98,7 @@ class BatteryLegs(unittest.TestCase):
         # (PR #1607, rv9 T1; test_check_release_runs pins it too): the leg fails when an SB verdict is not PASS.
         sb = step(steps, "Secure Boot and signed UKI")
         self.assertNotIn("continue-on-error", sb)
-        self.assertEqual(sb["timeout-minutes"], 20)
+        self.assertEqual(sb["timeout-minutes"], 90)  # the real step took 56 min (lanes-all) and 41 min (main nightly); 20 killed it every run
         # The battery step keeps the rootfs tar for a Secure Boot step in the same job (part all).
         self.assertEqual(step(steps, "Battery up to")["env"]["SECUREBOOT"], "${{ inputs.secureboot }}")
         self.assertIn("make battery BOARD=${{ inputs.board }} UPTO=${{ inputs.upto }}", step(steps, "Battery up to")["run"])

@@ -116,18 +116,20 @@ jobs:
       # S-13 (test/qemu/CRITERIA-SECUREBOOT.md): signed UKI under OVMF Secure Boot with throwaway keys. Blocking:
       # secureboot.py exits non-zero unless every SB verdict is PASS (no continue-on-error: a broken signed-boot
       # path must not ship green, rv9 T1). It runs after the required firewall and battery steps and has its own
-      # timeout, so a slow or hung SB boot (one ran about 50 minutes) fails this step instead of holding the job,
-      # and a red required step skips it. If the kept tar is missing, `make secureboot-image` rebuilds the rootfs.
+      # timeout, so a hung SB boot fails this step instead of holding the job, and a red required step skips it.
+      # The limit is 90 minutes (SIGINT at 85): the real leg took 56 minutes on train/lanes-all and 41 on main's
+      # nightly, so the first limit of 20 minutes (set while the step could not fail the job) would have killed
+      # every blocking run. If the kept tar is missing, `make secureboot-image` rebuilds the rootfs.
       # In the `secureboot` leg (image.yml battery-secureboot) the steps above it are skipped, so the rootfs tar is
       # still in out/ and this step is the leg's only test; it blocks there exactly as it does in part `all`.
       - name: Secure Boot and signed UKI (SB1-SB7)
         if: inputs.secureboot && (inputs.part == 'all' || inputs.part == 'secureboot')
-        timeout-minutes: 20
+        timeout-minutes: 90
         run: |
           if ls out/sb-keep/rootfs-*.tar >/dev/null 2>&1; then mv out/sb-keep/rootfs-*.tar out/; fi
-          # SIGINT at 18 minutes, before the step limit: docker forwards it, secureboot.py writes the verdicts it
+          # SIGINT at 85 minutes, 5 before the step limit: docker forwards it, secureboot.py writes the verdicts it
           # has so far (its finally block) and stops QEMU, so no VM is left running on a self-hosted runner.
-          timeout --signal=INT --kill-after=90s 18m make secureboot-test TOOLS=onemind-tools:ci
+          timeout --signal=INT --kill-after=90s 85m make secureboot-test TOOLS=onemind-tools:ci
       - name: Trim and mask the serial log
         if: always()
         run: |

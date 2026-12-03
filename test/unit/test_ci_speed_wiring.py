@@ -88,13 +88,16 @@ class SecureBootStep(unittest.TestCase):
         # Blocking since the final review (rv9 T1, core train #1627): a broken signed-boot path must not ship green.
         _, sb = step(self.steps, "Secure Boot and signed UKI")
         self.assertNotIn("continue-on-error", sb)
-        self.assertEqual(sb["timeout-minutes"], 20)
+        self.assertEqual(sb["timeout-minutes"], 90)  # the real step took 56 min (lanes-all) and 41 min (main nightly); 20 killed it every run
         # Since the fast pipeline (2026-12-02) the step also runs only in battery.yml part `all` or `secureboot` (the
         # battery-secureboot leg of image.yml); it is still gated by inputs.secureboot exactly as before.
         self.assertEqual(sb["if"], "inputs.secureboot && (inputs.part == 'all' || inputs.part == 'secureboot')")
         m = re.search(r"timeout --signal=INT --kill-after=\S+ (\d+)m make secureboot-test", sb["run"])
         self.assertIsNotNone(m, "SIGINT first, so secureboot.py writes partial verdicts and stops QEMU")
         self.assertLess(int(m.group(1)), sb["timeout-minutes"])
+        # Room to write the verdicts and stop QEMU after the SIGINT, and headroom over the slowest real run (56 min).
+        self.assertGreaterEqual(sb["timeout-minutes"] - int(m.group(1)), 5)
+        self.assertGreaterEqual(int(m.group(1)), 56 + 15)
 
     def test_rootfs_tar_survives_the_battery_cleanup(self):
         _, bat = step(self.steps, "Battery up to")
