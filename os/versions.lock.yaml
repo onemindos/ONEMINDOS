@@ -132,6 +132,10 @@ onemind_layer:      # the OneMind layer of the image (os/rootfs/fetch-onemind.sh
     amd64: {archive: f415415624dcc452f2a02b8c33641791a8c6d6d3b65bbb3543fcf9a25151585c, binary: 20d4142678d0d95ec11a4759def1b73fd9190abc9ca19e4b62d067c0b387e639}
     arm64: {archive: a5f64aaab53d51e311fa3829124c5b703f2d14cf187d8640b6be3b2b49376465, binary: 2fb45ac6f9071b6f20eb883953a188f9e7c7cb6bbe43c67a2e47ada4e85ee7f0}
     source: restic_0.19.1_linux_<arch>.bz2 from the v0.19.1 release; same values as deploy/pins.env and internal/backup/pins.go (IMG-BACKUP-01)
+  map_assets:       # offline map glyphs and sprites, served at /map-assets/ by the dashboard (I3, MAP-2; fetch-onemind.sh map-assets)
+    commit: 028c18f713baecad011301ff7a69acc39bcc2ae7   # protomaps/basemaps-assets: fonts/ (Noto Sans, SIL OFL 1.1) and sprites/ (MIT)
+    sha256: 57e40e8c512bd8042d0a3a251f19d0d1c8523ad963c666c3c6643bada4dc92d0   # the codeload tarball, same digest the Offline Maps app pins
+    source: https://codeload.github.com/protomaps/basemaps-assets/tar.gz/<commit>, hashed 2026-12-02
   headscale:        # ships in the image as /usr/bin/headscale (only the hub runs it)
     version: 0.29.8
     amd64: 4f55dc066924bdc234a4b300c7330df4fbd89d42ba180176b6335d4a3c19759b

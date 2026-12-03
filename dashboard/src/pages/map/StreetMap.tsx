@@ -6,6 +6,7 @@ import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url';
 import { EtagMismatch, PMTiles, Protocol, TileType, type Source } from 'pmtiles';
 import type { OneMind } from '@onemind/sdk';
 import 'maplibre-gl/dist/maplibre-gl.css';
+import { GLYPHS_PATH, SPRITE_PATH, localStyle, placeLabelLayer } from './mapAssets';
 
 export type Coordinate = [lon: number, lat: number];
 type Point = { id: string; coordinate: Coordinate; label: ReactNode };
@@ -72,6 +73,8 @@ export function streetStyle(key: string, schema: TileSchema = 'protomaps'): Styl
     // The OpenMapTiles schema names its layers water, building and transportation. Its licence requires the credit.
     return {
       version: 8,
+      glyphs: GLYPHS_PATH,
+      sprite: SPRITE_PATH,
       sources: {
         streets: { type: 'vector', url: `pmtiles://${key}`, attribution: `<a href="https://openmaptiles.org/">© OpenMapTiles</a> ${OSM}` },
       },
@@ -80,17 +83,21 @@ export function streetStyle(key: string, schema: TileSchema = 'protomaps'): Styl
         { id: 'water', type: 'fill', source: 'streets', 'source-layer': 'water', paint: { 'fill-color': '#a9c9da' } },
         { id: 'buildings', type: 'fill', source: 'streets', 'source-layer': 'building', paint: { 'fill-color': '#cdc6b6' } },
         { id: 'roads', type: 'line', source: 'streets', 'source-layer': 'transportation', layout: { 'line-cap': 'round' }, paint: road() },
+        placeLabelLayer('streets', 'omt'),
       ],
     };
   }
   return {
     version: 8,
+    glyphs: GLYPHS_PATH,
+    sprite: SPRITE_PATH,
     sources: { streets: { type: 'vector', url: `pmtiles://${key}`, attribution: `${OSM} · Protomaps` } },
     layers: [
       { id: 'ground', type: 'background', paint: { 'background-color': '#edf0e8' } },
       { id: 'water', type: 'fill', source: 'streets', 'source-layer': 'water', paint: { 'fill-color': '#a9c9da' } },
       { id: 'buildings', type: 'fill', source: 'streets', 'source-layer': 'buildings', paint: { 'fill-color': '#cdc6b6' } },
       { id: 'roads', type: 'line', source: 'streets', 'source-layer': 'roads', layout: { 'line-cap': 'round' }, paint: road() },
+      placeLabelLayer('streets', 'protomaps'),
     ],
   };
 }
@@ -128,7 +135,7 @@ export default function StreetMap({ sdk, packId, sha256, center, points, fallbac
       const siteInPack = lon !== undefined && lat !== undefined && lon >= minLon && lon <= maxLon && lat >= minLat && lat <= maxLat;
       instance = new Map({
         container: element,
-        style: streetStyle(key, schema),
+        style: localStyle(streetStyle(key, schema), window.location.origin),
         ...(siteInPack ? { center: [lon, lat], zoom: Math.min(15, header.maxZoom + 2) } : { bounds: [minLon, minLat, maxLon, maxLat], fitBoundsOptions: { padding: 20 } }),
         renderWorldCopies: false,
         scrollZoom,

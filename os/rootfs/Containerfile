@@ -142,7 +142,12 @@ COPY sdk/openapi/ /src/sdk/openapi/
 COPY sdk/scripts/ /src/sdk/scripts/
 COPY sdk/ts/ /src/sdk/ts/
 RUN sh /src/sdk/scripts/gen-code.sh ts
-RUN npm run build && test -f dist/index.html
+# Map labels offline (I3, MAP-2): the pinned Noto glyphs and sprites (sha256-checked) ship inside the dashboard,
+# so the gateway serves them at /map-assets/ and the map never asks a CDN. A hash mismatch fails the build here.
+RUN fetch-onemind map-assets "$BUILDARCH" /tmp/map-assets \
+ && mkdir -p public/map-assets && cp -R /tmp/map-assets/fonts /tmp/map-assets/sprites public/map-assets/ \
+ && test -f "public/map-assets/fonts/Noto Sans Regular/0-255.pbf"
+RUN npm run build && test -f dist/index.html && test -f "dist/map-assets/fonts/Noto Sans Regular/0-255.pbf"
 
 FROM onemind-buildbase AS onemind-pyprep
 ARG BUILDARCH

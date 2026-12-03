@@ -150,11 +150,11 @@ describe('street map schema', () => {
 
   it('draws OpenMapTiles layers with the required credit, and Protomaps layers as before', () => {
     const omt = streetStyle('k', 'openmaptiles');
-    expect(omt.layers.map((l) => ('source-layer' in l ? l['source-layer'] : l.id))).toEqual(['ground', 'water', 'building', 'transportation']);
+    expect(omt.layers.map((l) => ('source-layer' in l ? l['source-layer'] : l.id))).toEqual(['ground', 'water', 'building', 'transportation', 'place']);
     expect((omt.sources.streets as { attribution: string }).attribution).toContain('© OpenMapTiles');
     expect((omt.sources.streets as { attribution: string }).attribution).toContain('© OpenStreetMap contributors');
     const pm = streetStyle('k');
-    expect(pm.layers.map((l) => ('source-layer' in l ? l['source-layer'] : l.id))).toEqual(['ground', 'water', 'buildings', 'roads']);
+    expect(pm.layers.map((l) => ('source-layer' in l ? l['source-layer'] : l.id))).toEqual(['ground', 'water', 'buildings', 'roads', 'places']);
     expect((pm.sources.streets as { attribution: string }).attribution).not.toContain('OpenMapTiles');
   });
 });
