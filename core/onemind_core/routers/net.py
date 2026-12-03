@@ -32,6 +32,7 @@ from fastapi import Body, Depends, FastAPI, Header, Request, Response
 from fastapi.responses import JSONResponse
 from pydantic import ConfigDict, Field, field_validator
 
+from ..agent_callout import CalloutService
 from ..auth import Principal
 from ..ca import BoxCA, box_name_from_hostname
 from ..context import Gateway
@@ -214,6 +215,10 @@ def register(app: FastAPI, gw: Gateway) -> None:
         hub_node_id=settings.node_id, job_pubkey=job_pubkey,
     ))
     gw.actions.register_handler("node.join", fabric)
+    if fab_cfg.nats_auth_callout and fab_cfg.nats_accounts_file is not None:  # MH-5, default off
+        callout = CalloutService(settings.nats_url, fab_cfg.nats_accounts_file.parent, fabric.broker_agents)
+        gw.on_startup(callout.start)
+        gw.on_shutdown(callout.stop)
     phone_display = PhoneDisplay(fabric, fab_cfg.screen_pairing_file) if fab_cfg.screen_pairing_file else None
     app.state.phone_display = phone_display
 

@@ -6,13 +6,17 @@
 # ErrConfigReloadNotSupported), and systemd still sees the HUP succeed. So when the system_account line of the
 # new file differs from the copy the running NATS loaded (a box updated through RAUC gets its SYS account and
 # observer key this way, #620), restart instead; otherwise every later accounts change would be ignored until
-# the next reboot. Nothing happens when NATS is not running.
+# the next reboot. The same holds for the auth callout (MH-5): a reload refuses any change to it ("config reload
+# not supported for AuthCallout", reload.go diffOptions), and the gateway writes it on one `authorization` line
+# whose bypass list grows when a node joins, so a changed line restarts too. Nothing happens when NATS is not running.
 set -eu
 run=${ONEMIND_NATS_RUN:-/run/onemind-nats}
 src=${ONEMIND_NATS_ACCOUNTS_SRC:-/data/onemind/gateway/nats/accounts.conf}
 systemctl=${ONEMIND_SYSTEMCTL:-/bin/systemctl}
 sysacct() { sed -n 's/^[[:space:]]*system_account[[:space:]]*[:=]*[[:space:]]*//p' "$1" 2>/dev/null | head -n 1; }
-if [ "$(sysacct "$run/nats-accounts.conf")" != "$(sysacct "$src")" ]; then
+callout() { grep -m 1 '^authorization ' "$1" 2>/dev/null || true; }
+if [ "$(sysacct "$run/nats-accounts.conf")" != "$(sysacct "$src")" ] ||
+   [ "$(callout "$run/nats-accounts.conf")" != "$(callout "$src")" ]; then
   exec "$systemctl" try-restart onemind-nats.service
 fi
 exec "$systemctl" try-reload-or-restart onemind-nats.service
