@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"text/tabwriter"
 	"time"
@@ -67,6 +68,16 @@ func catalogCmd(sub, conf string, asJSON bool, out io.Writer) error {
 		fmt.Fprintf(tw, "active\tnone yet (the apps in the OS image are used)\n")
 	} else {
 		fmt.Fprintf(tw, "active\t%s (applied %s)\n", act.Version, act.AppliedAt)
+		if act.BuiltAt != "" { // from the release's signed index.json
+			fmt.Fprintf(tw, "built\t%s\n", act.BuiltAt)
+			var states []string
+			for _, st := range []string{"listed", "deprecated", "incompatible", "withdrawn"} {
+				if act.States[st] > 0 {
+					states = append(states, fmt.Sprintf("%d %s", act.States[st], st))
+				}
+			}
+			fmt.Fprintf(tw, "apps\t%s\n", strings.Join(states, ", "))
+		}
 	}
 	return tw.Flush()
 }

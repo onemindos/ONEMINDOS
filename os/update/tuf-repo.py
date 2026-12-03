@@ -42,6 +42,10 @@ A YubiKey can be named by its serial, hsm:2?yubikey=<serial> (its PKCS#11 token 
   build     --repo OUT --root root.json [--prev DIR] --release release-<board>.json ...
             --targets-key K --snapshot-key K --timestamp-key K [--keep 3]
             new targets/snapshot/timestamp versions on top of the previous channel metadata
+  catalog   --repo OUT --root root.json [--prev DIR] --bundle catalog-<version>.tar.gz
+            --targets-key K --snapshot-key K --timestamp-key K [--keep 2]
+            sign one Market catalogue release onto the catalogue channel (its own root and keys,
+            internal/update/catalog.go); versions must increase, and an OS bundle is never accepted
   refresh   --repo DIR --timestamp-key K [--snapshot-key K] [--targets-key K]
             re-sign the roles that are near expiry (the daily timestamp job)
   add-root  --repo DIR --root root.json
@@ -622,6 +626,61 @@ def build(repo, root_path, prev, releases, tk, sk, xk, keep=None, allow_dry_run=
     return {"targets": t.version, "snapshot": s.version, "timestamp": x.version, "files": sorted(t.targets)}
 
 
+# ------------------------------------------------------------------ catalog (the Market catalogue channel)
+CATALOG_NAME = re.compile(r"catalog-([0-9]+(?:\.[0-9]+)*)\.tar\.gz")
+
+
+def catalog(repo, root_path, prev, bundle, tk, sk, xk, keep=2):
+    """Sign one catalogue release (catalog/catalog-<version>.tar.gz, custom {"version"}) on top of the
+    previous channel metadata. The box (internal/update/catalog.go) trusts the custom version only
+    when it agrees with the file name, and refuses anything older than what it runs; this side
+    refuses to sign a version that is not newer than every one the channel lists."""
+    m = CATALOG_NAME.fullmatch(os.path.basename(bundle))
+    if not m:
+        raise SystemExit(f"{bundle}: the name must be catalog-<version>.tar.gz (digits and dots)")
+    ver = m.group(1)
+    if keep < 1:
+        raise SystemExit("--keep must be at least 1")
+    os.makedirs(repo, exist_ok=True)
+    root_md = Metadata[Root].from_file(root_path)
+    tsig, ssig, xsig = load_signer(tk), load_signer(sk), load_signer(xk)
+    for role, sig in ((Targets.type, tsig), (Snapshot.type, ssig), (Timestamp.type, xsig)):
+        _check_signer(root_md.signed, role, sig)
+    old = [_load(os.path.join(prev, f"{r}.json")) if prev else None for r in ("targets", "snapshot", "timestamp")]
+    old_t, old_s, old_x = old
+    if any(old):
+        if not all(old):
+            raise SystemExit(f"{prev}: incomplete channel metadata (need targets, snapshot and timestamp.json)")
+        verify_existing(root_md, old_t, old_s, old_x, os.path.join(prev, "snapshot.json"))
+    targets = dict(old_t.signed.targets) if old_t else {}
+    if any(not p.startswith("catalog/") for p in targets):
+        raise SystemExit("previous metadata lists a target outside catalog/; a catalogue channel never carries OS bundles")
+    if any(_vkey((tf.custom or {}).get("version", "")) >= _vkey(ver) for tf in targets.values()):
+        raise SystemExit(f"catalogue {ver}: the channel already lists this or a newer version (anti-rollback)")
+    tpath = f"catalog/catalog-{ver}.tar.gz"
+    tf = TargetFile.from_file(tpath, bundle, ["sha256"])
+    tf.unrecognized_fields["custom"] = {"version": ver}
+    targets[tpath] = tf
+    newest = sorted(targets, key=lambda p: _vkey(targets[p].custom["version"]))[-keep:]
+    t = Targets(version=(old_t.signed.version + 1) if old_t else 1, spec_version=SPEC, expires=expires("targets"),
+                targets={p: targets[p] for p in sorted(newest)})
+    shutil.copyfile(bundle, os.path.join(repo, os.path.basename(tpath)))
+    tmd = Metadata(t)
+    tmd.sign(tsig)
+    _write(tmd, repo, "targets.json")
+    s = Snapshot(version=(old_s.signed.version + 1) if old_s else 1, spec_version=SPEC, expires=expires("snapshot"),
+                 meta={"targets.json": MetaFile(version=t.version)})
+    smd = Metadata(s)
+    smd.sign(ssig)
+    sp = _write(smd, repo, "snapshot.json")
+    xmd = Metadata(Timestamp(version=(old_x.signed.version + 1) if old_x else 1, spec_version=SPEC,
+                             expires=expires("timestamp"), snapshot_meta=_meta_for(sp, s.version)))
+    xmd.sign(xsig)
+    _write(xmd, repo, "timestamp.json")
+    copy_roots(prev, repo, root_md)
+    return {"version": ver, "targets": t.version, "files": sorted(t.targets)}
+
+
 # ------------------------------------------------------------------ refresh (daily job)
 def refresh(repo, xk, sk=None, tk=None, force=False, root_path=None):
     """root_path: the TRUSTED root (committed); defaults to the repo's copy (local use only)."""
@@ -776,6 +835,11 @@ def main(argv=None):
     b.add_argument("--keep", type=int)
     b.add_argument("--allow-dry-run", action="store_true", help="accept dry_run releases (throwaway keys only)")
     b.add_argument("--dev-only", action="store_true", help="only x86_64 lab dev releases")
+    c = sub.add_parser("catalog")
+    c.add_argument("--repo", required=True); c.add_argument("--root", required=True); c.add_argument("--prev")
+    c.add_argument("--bundle", required=True); c.add_argument("--keep", type=int, default=2)
+    for role in ("targets", "snapshot", "timestamp"):
+        c.add_argument(f"--{role}-key", required=True)
     f = sub.add_parser("refresh"); f.add_argument("--repo", required=True)
     f.add_argument("--root", help="trusted root.json (default: the repo's copy)")
     f.add_argument("--timestamp-key", required=True); f.add_argument("--snapshot-key"); f.add_argument("--targets-key")
@@ -820,6 +884,9 @@ def main(argv=None):
         res = build(a.repo, a.root, a.prev, a.release, a.targets_key, a.snapshot_key, a.timestamp_key, a.keep,
                     a.allow_dry_run, a.dev_only)
         print(json.dumps(res, indent=1))
+    elif a.cmd == "catalog":
+        print(json.dumps(catalog(a.repo, a.root, a.prev, a.bundle, a.targets_key, a.snapshot_key, a.timestamp_key,
+                                 a.keep), indent=1))
     elif a.cmd == "refresh":
         print("re-signed: " + ", ".join(refresh(a.repo, a.timestamp_key, a.snapshot_key, a.targets_key, a.force,
                                                 a.root)))

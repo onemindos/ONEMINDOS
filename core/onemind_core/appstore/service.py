@@ -41,6 +41,7 @@ from ..sections import config_section
 from .. import systemlist
 from . import appsettings, compose, deps, exposure, hostports
 from .boxscan import BoxScans
+from .channelindex import ChannelIndexCheck
 from .custom import CustomApps
 from .system import SystemApps
 from .sources import (
@@ -577,6 +578,8 @@ class AppStore:
         self.gw.catalog.system_ids = self.system.list.ids
         self.gw.catalog.box_scans = self.box.record_for
         self.gw.disabled_apps = self.system.disabled_ids
+        # N-03: the signed index's state and CI observation decide a channel app before anything else.
+        actions.app_checks.append(ChannelIndexCheck(lambda: self.gw.catalog.channel_dir))
         actions.app_checks.append(self.check_app)
         actions.after_dispatch.append(self.after_dispatch)
         actions.settings_transform = self.settings_transform

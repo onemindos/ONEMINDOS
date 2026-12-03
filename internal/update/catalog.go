@@ -29,11 +29,18 @@ import (
 // the same machinery as the OS updater, unpacks it into a private directory and only then swaps
 // one symlink. The gateway reads the newest verified catalog and falls back to the image's own.
 //
+// Every release carries index.json (Market 3.0 task 5, MARKET-3.md §4.2): for each app its state
+// (listed, deprecated, incompatible, withdrawn) and, per image, what the nightly catalogue job
+// observed (tag, index digest, CPU archs), its provenance class (P1, P2, P3) and the CI scan as a
+// hint. Scan results that change every day travel in this signed release, never in git. The box
+// refuses a release whose index is missing, names another version than the signed target, or does
+// not describe exactly the apps the tarball holds.
+//
 // Layout under StateDir (default /data/onemind/catalog):
 //
 //	current              symlink -> releases/<version> (swapped atomically)
-//	current.json         {"version","sha256","applied_at"} of the active release
-//	releases/<version>/  apps/<id>/onemind.app.yaml ... (what the gateway reads)
+//	current.json         {"version","sha256","applied_at","built_at","states"} of the active release
+//	releases/<version>/  index.json, apps/<id>/onemind.app.yaml ... (what the gateway reads)
 //	incoming/            verified tarballs, deleted after unpacking
 //	tuf/catalog/         go-tuf trusted metadata (rollback and freeze protection)
 const (
@@ -45,19 +52,52 @@ const (
 	catalogMaxTotal  = 256 << 20
 	catalogMaxFiles  = 20000
 	catalogKeep      = 2 // newest releases kept (the active one and one to fall back to)
+	catalogIndex     = "index.json"
+	catalogAPI       = "onemind.catalogue/v1"
 )
 
 var (
 	catalogNameRE    = regexp.MustCompile(`^catalog-([0-9]+(\.[0-9]+)*)\.tar\.gz$`)
 	catalogVersionRE = regexp.MustCompile(`^[0-9]+(\.[0-9]+)*$`)
 	catalogEntryRE   = regexp.MustCompile(`^apps/[a-z0-9][a-z0-9-]{0,58}(/[A-Za-z0-9._@+=-]+)+$`)
+	catalogDigestRE  = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
+	catalogArchRE    = regexp.MustCompile(`^[a-z0-9]{1,16}$`)
+	catalogStates    = map[string]bool{"listed": true, "deprecated": true, "incompatible": true, "withdrawn": true}
+	catalogClasses   = map[string]bool{"P1": true, "P2": true, "P3": true}
 )
+
+// CatalogIndex is the part of index.json the box checks before it activates a release. Other fields
+// (the CI observation, provenance details) are carried for the gateway and never trusted alone.
+type CatalogIndex struct {
+	APIVersion string                     `json:"apiVersion"`
+	Version    string                     `json:"version"`
+	BuiltAt    string                     `json:"built_at"`
+	Apps       map[string]CatalogIndexApp `json:"apps"`
+}
+
+// CatalogIndexApp is one app of index.json.
+type CatalogIndexApp struct {
+	State  string `json:"state"`
+	Images []struct {
+		Ref      string `json:"ref"`
+		Observed struct {
+			IndexDigest string   `json:"index_digest"`
+			Archs       []string `json:"archs"`
+		} `json:"observed"`
+		Provenance struct {
+			Class string `json:"class"`
+		} `json:"provenance"`
+	} `json:"images"`
+}
 
 // CatalogActive is current.json.
 type CatalogActive struct {
 	Version   string `json:"version"`
 	SHA256    string `json:"sha256"`
 	AppliedAt string `json:"applied_at"`
+	// From the release's index.json: when the catalogue job built it, and how many apps per state.
+	BuiltAt string         `json:"built_at,omitempty"`
+	States  map[string]int `json:"states,omitempty"`
 }
 
 // CatalogResult is what a sync did.
@@ -131,7 +171,7 @@ func SyncCatalog(ctx context.Context, c *Config, hc *http.Client, now time.Time)
 		return nil, err
 	}
 	defer os.RemoveAll(stage) // no-op after the rename
-	n, err := unpackCatalog(file, stage)
+	n, index, err := unpackCatalog(file, stage, bestV)
 	if err != nil {
 		return nil, fmt.Errorf("catalog %s refused: %w", bestV, err)
 	}
@@ -145,7 +185,12 @@ func SyncCatalog(ctx context.Context, c *Config, hc *http.Client, now time.Time)
 	if err := swapSymlink(filepath.Join(c.StateDir, "current"), filepath.Join("releases", bestV)); err != nil {
 		return nil, err
 	}
-	rec, _ := json.Marshal(CatalogActive{Version: bestV, SHA256: best.Hashes["sha256"], AppliedAt: now.UTC().Format(time.RFC3339)})
+	states := map[string]int{}
+	for _, app := range index.Apps {
+		states[app.State]++
+	}
+	rec, _ := json.Marshal(CatalogActive{Version: bestV, SHA256: best.Hashes["sha256"], AppliedAt: now.UTC().Format(time.RFC3339),
+		BuiltAt: index.BuiltAt, States: states})
 	if err := writeFileAtomic(filepath.Join(c.StateDir, "current.json"), rec); err != nil {
 		return nil, err
 	}
@@ -177,19 +222,77 @@ func pickCatalog(idx *Index) (*Target, string) {
 	return best, bestV
 }
 
-// unpackCatalog extracts the verified tarball into dir and returns how many apps it holds.
-// Only regular files under apps/<id>/ are allowed: no links, devices, absolute or .. paths,
-// no oversize files, no duplicates. The tarball is already signed; these rules bound the damage
-// of a signing mistake and keep the unpacker simple to audit.
-func unpackCatalog(file, dir string) (int, error) {
+// unpackCatalog extracts the verified tarball into dir and returns how many apps it holds and its
+// checked index.json. Only index.json and regular files under apps/<id>/ are allowed: no links,
+// devices, absolute or .. paths, no oversize files, no duplicates. The tarball is already signed;
+// these rules bound the damage of a signing mistake and keep the unpacker simple to audit.
+func unpackCatalog(file, dir, version string) (int, *CatalogIndex, error) {
+	apps, err := unpackCatalogFiles(file, dir)
+	if err != nil {
+		return 0, nil, err
+	}
+	b, err := os.ReadFile(filepath.Join(dir, catalogIndex))
+	if err != nil {
+		return 0, nil, errors.New("no index.json inside")
+	}
+	idx, err := checkCatalogIndex(b, version, apps)
+	return len(apps), idx, err
+}
+
+// checkCatalogIndex refuses an index that is not this release's, or that does not describe exactly
+// the apps the tarball holds, each with a known state, sha256 digests and a known provenance class.
+func checkCatalogIndex(b []byte, version string, apps map[string]bool) (*CatalogIndex, error) {
+	var idx CatalogIndex
+	if err := json.Unmarshal(b, &idx); err != nil {
+		return nil, fmt.Errorf("index.json: %w", err)
+	}
+	if idx.APIVersion != catalogAPI {
+		return nil, fmt.Errorf("index.json: apiVersion %q is not %s", idx.APIVersion, catalogAPI)
+	}
+	if idx.Version != version { // the signed target's version is the truth; the index must agree
+		return nil, fmt.Errorf("index.json names version %q, the signed target is %s", idx.Version, version)
+	}
+	if _, err := time.Parse(time.RFC3339, idx.BuiltAt); err != nil {
+		return nil, fmt.Errorf("index.json: built_at: %w", err)
+	}
+	if len(idx.Apps) != len(apps) {
+		return nil, fmt.Errorf("index.json lists %d apps, the tarball holds %d", len(idx.Apps), len(apps))
+	}
+	for id, app := range idx.Apps {
+		if !apps[id] {
+			return nil, fmt.Errorf("index.json lists %q, which the tarball does not hold", id)
+		}
+		if !catalogStates[app.State] {
+			return nil, fmt.Errorf("%s: state %q is not listed, deprecated, incompatible or withdrawn", id, app.State)
+		}
+		for _, img := range app.Images {
+			o := img.Observed
+			if img.Ref == "" || strings.ContainsAny(img.Ref, " @\t\n") || !catalogDigestRE.MatchString(o.IndexDigest) {
+				return nil, fmt.Errorf("%s: image %q needs a reference and a sha256 index digest", id, img.Ref)
+			}
+			for _, a := range o.Archs {
+				if !catalogArchRE.MatchString(a) {
+					return nil, fmt.Errorf("%s: arch %q is not allowed", id, a)
+				}
+			}
+			if !catalogClasses[img.Provenance.Class] {
+				return nil, fmt.Errorf("%s: provenance class %q is not P1, P2 or P3", id, img.Provenance.Class)
+			}
+		}
+	}
+	return &idx, nil
+}
+
+// unpackCatalogFiles does the extraction and returns the ids of the apps that carry a manifest.
+func unpackCatalogFiles(file, dir string) (map[string]bool, error) {
 	f, err := os.Open(file)
 	if err != nil {
-		return 0, err
+		return nil, err
 	}
 	defer f.Close()
 	gz, err := gzip.NewReader(f)
 	if err != nil {
-		return 0, err
+		return nil, err
 	}
 	tr := tar.NewReader(gz)
 	seen := map[string]bool{}
@@ -201,64 +304,67 @@ func unpackCatalog(file, dir string) (int, error) {
 			break
 		}
 		if err != nil {
-			return 0, err
+			return nil, err
 		}
 		name := strings.TrimSuffix(h.Name, "/")
 		if h.Typeflag == tar.TypeDir {
 			if name != "apps" && !strings.HasPrefix(name, "apps/") || path.Clean(name) != name {
-				return 0, fmt.Errorf("directory %q is outside apps/", h.Name)
+				return nil, fmt.Errorf("directory %q is outside apps/", h.Name)
 			}
 			continue
 		}
 		if h.Typeflag != tar.TypeReg {
-			return 0, fmt.Errorf("%q is not a regular file", h.Name)
+			return nil, fmt.Errorf("%q is not a regular file", h.Name)
 		}
-		if !catalogEntryRE.MatchString(h.Name) || path.Clean(h.Name) != h.Name {
-			return 0, fmt.Errorf("file name %q is not allowed", h.Name)
+		if h.Name != catalogIndex && !catalogEntryRE.MatchString(h.Name) || path.Clean(h.Name) != h.Name {
+			return nil, fmt.Errorf("file name %q is not allowed", h.Name)
 		}
 		if seen[h.Name] {
-			return 0, fmt.Errorf("duplicate entry %q", h.Name)
+			return nil, fmt.Errorf("duplicate entry %q", h.Name)
 		}
 		if seen[h.Name] = true; len(seen) > catalogMaxFiles {
-			return 0, errors.New("too many files")
+			return nil, errors.New("too many files")
 		}
 		if h.Size < 0 || h.Size > catalogMaxFile {
-			return 0, fmt.Errorf("%q is too large", h.Name)
+			return nil, fmt.Errorf("%q is too large", h.Name)
 		}
 		if total += h.Size; total > catalogMaxTotal {
-			return 0, errors.New("unpacked size is too large")
+			return nil, errors.New("unpacked size is too large")
 		}
 		dst := filepath.Join(dir, filepath.FromSlash(h.Name))
 		if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
-			return 0, err
+			return nil, err
 		}
 		out, err := os.OpenFile(dst, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
 		if err != nil {
-			return 0, err
+			return nil, err
 		}
 		n, err := io.Copy(out, io.LimitReader(tr, h.Size+1))
 		if cerr := out.Close(); err == nil {
 			err = cerr
 		}
 		if err != nil {
-			return 0, err
+			return nil, err
 		}
 		if n != h.Size {
-			return 0, fmt.Errorf("%q is larger than its header says", h.Name)
+			return nil, fmt.Errorf("%q is larger than its header says", h.Name)
 		}
 		if parts := strings.Split(h.Name, "/"); len(parts) == 3 && parts[2] == "onemind.app.yaml" {
 			apps[parts[1]] = true
 		}
 	}
 	if len(apps) == 0 {
-		return 0, errors.New("no app (apps/<id>/onemind.app.yaml) inside")
+		return nil, errors.New("no app (apps/<id>/onemind.app.yaml) inside")
 	}
 	for _, id := range sortedKeys(seen) { // every app folder must carry its manifest
+		if id == catalogIndex {
+			continue
+		}
 		if id2 := strings.Split(id, "/")[1]; !apps[id2] {
-			return 0, fmt.Errorf("apps/%s has no onemind.app.yaml", id2)
+			return nil, fmt.Errorf("apps/%s has no onemind.app.yaml", id2)
 		}
 	}
-	return len(apps), nil
+	return apps, nil
 }
 
 func sortedKeys(m map[string]bool) []string {

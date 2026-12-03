@@ -176,7 +176,7 @@ class InstallToolsPins(unittest.TestCase):
 
     def test_k3s_image_matches_workflows(self):
         image = yaml.safe_load((ROOT / "os" / "versions.lock.yaml").read_text())["tools"]["app_gate"]["k3s_image"]
-        for wf in ("ci-apps.yml", "apps-rescan.yml", "apps-gate-all.yml"):
+        for wf in ("ci-apps.yml", "catalogue-publish.yml", "apps-gate-all.yml"):
             text = (ROOT / ".github" / "workflows" / wf).read_text()
             refs = set(re.findall(r"docker\.io/rancher/k3s:\S+", text))
             self.assertEqual(refs, {image}, wf)
