@@ -36523,6 +36523,13 @@
             "description": "The principal may not do this (permission_denied)"
           }
         },
+        "security": [
+          {
+            "bearer": [
+              "auth"
+            ]
+          }
+        ],
         "summary": "Read",
         "tags": [
           "me"

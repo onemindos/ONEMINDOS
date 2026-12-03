@@ -603,6 +603,19 @@ HUMAN_ONLY: dict[str, str] = {
     "DELETE /v1/mesh/devices/key/{action_id}": CREDENTIAL,
     "POST /v1/mesh/device-keys": CREDENTIAL,  # G10: a one-time mesh key for the owner's own device
     "GET /v1/mesh/reach": CREDENTIAL,
+    # Dictation (mic audio in, words out), the box's voice, the phone's terminal report and phone nodes are the owner's
+    # own devices and voice: no agent tool for any of them (an agent never listens through a microphone or speaks for a person).
+    "GET /v1/dictation": PERSON,
+    "GET /v1/dictation/history": PERSON,
+    "PUT /v1/dictation/model": WRITE,
+    "POST /v1/dictation/transcribe": PERSON,
+    "POST /v1/legacy/speak": PERSON,
+    "POST /v1/ssh/sessions": CREDENTIAL,  # the phone's own terminal session report; an owner's audit line
+    "GET /v1/phone-nodes": FLEET,
+    "POST /v1/phone-nodes/{phone_id}/sensor-requests": FLEET,
+    "GET /v1/me/phone-node/requests": PERSON,
+    "POST /v1/me/phone-node/requests/{request_id}": PERSON,
+    "PUT /v1/me/phone-node": PERSON,
     "POST /v1/mesh/reach": WRITE,
     "POST /v1/mesh/reach/test": CONSOLE,  # the live reach test probes the router and the box from inside, owner only
     # P-09 part 2: an owner allow rule (LAN or mesh only) reverts unless confirmed; owner writes, never an agent tool

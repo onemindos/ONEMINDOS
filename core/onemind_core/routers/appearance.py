@@ -26,6 +26,7 @@ def register(app: FastAPI, gw: Gateway) -> None:
     principal = gw.principal
 
     @app.get("/v1/appearance", operation_id="appearance.get", tags=["me"], response_model=AppearanceView,
+             openapi_extra={"security": [{"bearer": ["auth"]}]},
              responses={304: {"description": "The ETag still matches."}, **error_responses(401, 403)})
     def read(request: Request, response: Response, p: Principal = Depends(principal)):
         if p.kind != "person":
