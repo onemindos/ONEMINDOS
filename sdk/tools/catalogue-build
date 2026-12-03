@@ -3,7 +3,7 @@
 """Build one signed-catalogue release: index.json and catalog-<version>.tar.gz (Market 3.0 task 5).
 
   python3 -I sdk/tools/catalogue-build --version V --built-at T --results DIR --out OUT
-                                       [--apps-dir apps] [--previous OLD/index.json]
+                                       [--apps-dir apps] [--previous OLD/index.json] [--trusted-root FILE]
 
 MARKET-3.md section 4.2. The release holds every catalogue app's reviewed git entry (apps/<id>/, the
 committed scan.json left out) plus index.json: per app its state, and per image what the nightly scan
@@ -22,7 +22,12 @@ DIR holds one folder per app from the scan jobs, catalogue-scan-<id>/, with exac
   that is CVEs alone stays "listed", because the box re-scans the CVEs itself (second review N-03). A cosign
   verify failure is proof of tampering, so it is also reported in summary.json "errors" (the run fails).
 An app whose files the box would refuse (a link, an odd name, an image without a sha256 digest) is left
-out of the release and reported. Nothing here writes to the repository. Exit 2 on a usage problem.
+out of the release and reported, and so is one that breaks a provenance rule (Market 3.0 task 6): a Bitnami
+image, or an image the scan saw without a CPU arch the app declares. An image is P1 only when the gate verified
+its signature against the signer the app pins in spec.provenance, and only in a release that carries the
+Sigstore trust root (--trusted-root, shipped as trusted_root.json) the box verifies it with offline; a signed
+image without a pinned signer is reported in unpinned_signers. Nothing here writes to the repository. Exit 2
+on a usage problem.
 """
 from __future__ import annotations
 
@@ -38,16 +43,15 @@ from pathlib import Path
 import yaml
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from applib import common, selection  # noqa: E402
+from applib import common, provenance, selection  # noqa: E402
 
 API = "onemind.catalogue/v1"
 VERSION = re.compile(r"[0-9]+(\.[0-9]+)*")
 SEGMENT = re.compile(r"[A-Za-z0-9._@+=-]+")  # internal/update/catalog.go catalogEntryRE
 DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
 RESULT_FILES = {"status", "scan.json"}
-# P2, known publisher (MARKET-3.md 4.2): Docker Official Images, Docker Hardened Images, LinuxServer.io.
-KNOWN_PUBLISHERS = ("docker.io/library/", "dhi.io/", "lscr.io/linuxserver/", "ghcr.io/linuxserver/")
 MAX_FILE, MAX_TOTAL = 8 << 20, 256 << 20
+TRUST_ROOT_TYPE = "application/vnd.dev.sigstore.trustedroot+json"
 
 
 def pinned_images(app_dir: Path) -> list[str]:
@@ -83,16 +87,28 @@ def read_result(d: Path) -> tuple[dict | None, str | None]:
     return scan, None
 
 
-def image_entry(ref: str, scan: dict | None) -> dict:
+def image_entry(ref: str, scan: dict | None, spec: dict | None = None, p1: bool = False) -> dict:
+    """One index.json image. spec is the app's manifest spec (declared archs, pinned signers); p1 says the
+    release carries the trust root, without which no image is P1."""
+    spec = spec or {}
     name, tag, digest = common.split_image(ref)
     if not digest or not DIGEST.fullmatch(digest) or not name or re.search(r"[\s@]", name):
         raise ValueError(f"image {ref!r} is not pinned by a sha256 digest")
+    if provenance.BITNAMI.match(name):
+        raise ValueError(f"image {name}: Bitnami images are not allowed")
     seen = next((i for i in (scan or {}).get("images", []) if isinstance(i, dict) and i.get("ref") == ref), None)
     cosign = (seen or {}).get("cosign")
     archs = [a for a in (seen or {}).get("archs", []) if isinstance(a, str) and re.fullmatch(r"[a-z0-9]{1,16}", a)]
-    klass = "P1" if cosign == "verified" else "P2" if name.startswith(KNOWN_PUBLISHERS) else "P3"
+    missing = [a for a in spec.get("archs") or [] if a not in archs]
+    if seen is not None and missing:  # an index digest with every declared arch (MARKET-3.md section 6)
+        raise ValueError(f"image {name}: the scan found no {', '.join(missing)} build at the pinned digest")
+    pin = provenance.declared(spec).get(name)
+    klass = "P1" if cosign == "verified" and pin and p1 else "P2" if name.startswith(provenance.KNOWN_PUBLISHERS) else "P3"
+    prov = {"class": klass, "cosign": cosign}
+    if klass == "P1":
+        prov.update({k: pin[k] for k in ("kind", "identity", "issuer")})
     entry = {"ref": name, "observed": {"tag": tag, "index_digest": digest, "archs": archs},
-             "provenance": {"class": klass, "cosign": cosign}, "ci_observation": None}
+             "provenance": prov, "ci_observation": None}
     if seen is not None:
         trivy, clam = seen.get("trivy") or {}, seen.get("clamav") or {}
         entry["ci_observation"] = {
@@ -153,7 +169,13 @@ def build(args: argparse.Namespace) -> dict:
     previous = json.loads(args.previous.read_text()) if args.previous and args.previous.is_file() else {"apps": {}}
     index = {"apiVersion": API, "version": args.version, "built_at": args.built_at, "apps": {}}
     summary = {"version": args.version, "errors": {}, "failing": [], "newly_failing": [], "left_out": {},
-               "withdrawn": {}}
+               "withdrawn": {}, "unpinned_signers": []}
+    root = args.trusted_root.read_bytes() if args.trusted_root else None
+    if root is not None:
+        doc = json.loads(root)
+        if not isinstance(doc, dict) or not str(doc.get("mediaType", "")).startswith(TRUST_ROOT_TYPE):
+            raise ValueError(f"{args.trusted_root} is not a Sigstore trusted root")
+        index["sigstore_trusted_root"] = "trusted_root.json"
     members: list[tuple[str, Path]] = []
     for key in selection.inventory(args.apps_dir):
         if key.startswith(selection.SYSTEM_PREFIX):
@@ -163,9 +185,10 @@ def build(args: argparse.Namespace) -> dict:
         if error:
             summary["errors"][key] = error
         try:
-            images = [image_entry(ref, scan) for ref in pinned_images(app_dir)]
+            spec = (yaml.safe_load((app_dir / common.MANIFEST_NAME).read_text(encoding="utf-8")) or {}).get("spec") or {}
+            images = [image_entry(ref, scan, spec, root is not None) for ref in pinned_images(app_dir)]
             files = app_files(app_dir)
-        except (OSError, ValueError, yaml.YAMLError) as exc:
+        except (OSError, ValueError, AttributeError, yaml.YAMLError) as exc:
             summary["left_out"][key] = str(exc)
             continue
         index["apps"][key] = {"state": "listed", "images": images}
@@ -175,6 +198,9 @@ def build(args: argparse.Namespace) -> dict:
             summary["withdrawn"][key] = "; ".join(withdrawn)
             if any(i.get("cosign") == "failed" for i in (scan or {}).get("images", []) if isinstance(i, dict)):
                 summary["errors"][key] = "cosign verify failed: withdrawn from the release"
+        pins = provenance.declared(spec)
+        summary["unpinned_signers"] += [f"{key}: {i['ref']}" for i in images
+                                        if i["provenance"]["cosign"] in provenance.SIGNED and i["ref"] not in pins]
         members += [(f"apps/{key}/{p.relative_to(app_dir).as_posix()}", p) for p in files]
         if scan and scan["result"] == "fail":
             summary["failing"].append(key)
@@ -195,6 +221,8 @@ def build(args: argparse.Namespace) -> dict:
             info.size, info.mode, info.mtime = len(data), 0o644, int(stamp.timestamp())
             tar.addfile(info, io.BytesIO(data))
         add("index.json", body)
+        if root is not None:
+            add("trusted_root.json", root)
         for name, p in members:
             add(name, p.read_bytes())
     summary["apps"] = len(index["apps"])
@@ -210,6 +238,7 @@ def main(argv: list[str]) -> int:
     p.add_argument("--out", type=Path, required=True)
     p.add_argument("--apps-dir", type=Path, default=common.APPS_DIR)
     p.add_argument("--previous", type=Path, help="the channel's current index.json, for newly_failing")
+    p.add_argument("--trusted-root", type=Path, help="Sigstore trusted_root.json the box verifies P1 images with")
     args = p.parse_args(argv)
     try:
         s = build(args)

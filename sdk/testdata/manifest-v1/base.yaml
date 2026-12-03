@@ -25,6 +25,8 @@ metadata:
   tier: community
 spec:
   archs: [amd64, arm64]
+  provenance:
+    - {image: ghcr.io/example/plugin, kind: cosign, identity: "https://github.com/example/plugin/.github/workflows/release.yml@refs/tags/", issuer: "https://token.actions.githubusercontent.com"}
   requires: {gpu: false, minMemoryMb: 128}
   recommends: {memoryMb: 256, storageFreeGb: 2}
   supports: {radios: [lora]}

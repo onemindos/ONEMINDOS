@@ -361,6 +361,13 @@ func TestCatalogIndexRules(t *testing.T) {
 		"unknown class":     files(indexJSON(t, "1.1", []string{"alpha"}, image(func(i map[string]any) { i["provenance"] = map[string]any{"class": "P0"} })), "alpha"),
 		"odd arch":          files(indexJSON(t, "1.1", []string{"alpha"}, image(func(i map[string]any) { i["observed"].(map[string]any)["archs"] = []string{"../x"} })), "alpha"),
 		"index in a folder": append(files(indexJSON(t, "1.1", []string{"alpha"}, nil), "alpha"), tarEntry{name: "apps/index.json", body: "{}"}),
+		// Market 3.0 task 6: a P1 claim names who signs, and the release carries the trust root to check it.
+		"P1 without identity":   append(files(indexJSON(t, "1.1", []string{"alpha"}, p1(t, false)), "alpha"), trustRoot),
+		"P1 without root":       files(indexJSON(t, "1.1", []string{"alpha"}, func(d map[string]any) { p1(t, true)(d); delete(d, "sigstore_trusted_root") }), "alpha"),
+		"root not named":        append(files(indexJSON(t, "1.1", []string{"alpha"}, nil), "alpha"), trustRoot),
+		"root named, not held":  files(indexJSON(t, "1.1", []string{"alpha"}, set("sigstore_trusted_root", "trusted_root.json")), "alpha"),
+		"root of another kind":  append(files(indexJSON(t, "1.1", []string{"alpha"}, p1(t, true)), "alpha"), tarEntry{name: "trusted_root.json", body: `{"mediaType":"application/json"}`}),
+		"root in another place": append(files(indexJSON(t, "1.1", []string{"alpha"}, set("sigstore_trusted_root", "../root.json")), "alpha"), trustRoot),
 	}
 	for name, es := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -376,6 +383,34 @@ func TestCatalogIndexRules(t *testing.T) {
 				t.Fatal("nothing may be activated")
 			}
 		})
+	}
+}
+
+var trustRoot = tarEntry{name: "trusted_root.json", body: `{"mediaType":"application/vnd.dev.sigstore.trustedroot+json;version=0.1","tlogs":[]}`}
+
+// p1 makes alpha's image a P1 claim (with or without who signs it) and names the trust root.
+func p1(t *testing.T, signer bool) func(map[string]any) {
+	return func(d map[string]any) {
+		d["sigstore_trusted_root"] = "trusted_root.json"
+		img := d["apps"].(map[string]any)["alpha"].(map[string]any)["images"].([]any)[0].(map[string]any)
+		img["provenance"] = map[string]any{"class": "P1", "kind": "cosign"}
+		if signer {
+			img["provenance"] = map[string]any{"class": "P1", "kind": "cosign", "issuer": "https://token.actions.githubusercontent.com",
+				"identity": "https://github.com/example/alpha/.github/workflows/release.yml@refs/tags/"}
+		}
+	}
+}
+
+func TestCatalogP1CarriesTrustRoot(t *testing.T) {
+	f := newCatFixture(t)
+	f.add("1.1", catalogTar(t, tarEntry{name: "index.json", body: indexJSON(t, "1.1", []string{"alpha"}, p1(t, true))},
+		trustRoot, tarEntry{name: "apps/alpha/onemind.app.yaml", body: "x"}))
+	f.publish()
+	if _, err := f.sync(); err != nil {
+		t.Fatal(err)
+	}
+	if b, err := os.ReadFile(filepath.Join(f.cfg.StateDir, "current", "trusted_root.json")); err != nil || string(b) != trustRoot.body {
+		t.Fatal("the gateway reads trusted_root.json next to index.json:", err)
 	}
 }
 

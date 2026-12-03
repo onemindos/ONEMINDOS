@@ -47,6 +47,8 @@ from typing import Any
 
 import yaml
 
+from . import provenance as prov
+
 log = logging.getLogger("onemind.imagescan")
 
 NAMESPACE = "onemind-scan"
@@ -66,6 +68,8 @@ COSIGN_IMAGE = "ghcr.io/sigstore/cosign/cosign@sha256:0f06154836d2de34f887a5c273
 REGCTL_IMAGE = "ghcr.io/regclient/regctl@sha256:45b57933c2b67bb1e280b4baaa220ef1ab212c81268ab19589fa1e83719c7c82"
 CLAMAV_IMAGE = "docker.io/clamav/clamav@sha256:806639a6e3a45ae1d6f3932722c3e016e5b93452f93d444538f697c39d6af16b"
 OFFLINE = "onemind.io/offline"  # a pod with this label gets no network at all (offline_policy_doc)
+TRUST_ANNOTATION = "onemind.io/sigstore-trusted-root"  # Market 3.0 task 6: the release's trust root, for cosign
+MAX_TRUST_ROOT = 128 * 1024  # well inside the 256 KiB a pod's annotations may hold
 IMAGES_DIR, CLAM_DIR = "/cache/images", "/cache/clamav"
 CLAM_SYNC_EVERY_S = 86400.0  # fresh ClamAV signatures at most a day old
 ARCHES = {"x86_64": "amd64", "amd64": "amd64", "aarch64": "arm64", "arm64": "arm64"}
@@ -288,6 +292,19 @@ def parse_sbom(raw: str) -> bytes:
     return gzip.compress(json.dumps(doc, separators=(",", ":")).encode(), mtime=0)
 
 
+def provenance_doc(name: str, ref: str, claim: prov.Claim, trusted_root: str) -> dict:
+    """Market 3.0 task 6: cosign checks a P1 claim. It reaches only the registry (scan-egress) and reads the
+    signed release's trust root from a pod annotation through a downward API volume, so the gateway's narrow
+    rights in onemind-scan (Jobs, policy, volume) stay as they are."""
+    doc = job_doc(name, "provenance", COSIGN_IMAGE, prov.cosign_args(ref, claim), deadline_s=300, cache=False)
+    tmpl = doc["spec"]["template"]
+    tmpl["metadata"]["annotations"] = {TRUST_ANNOTATION: trusted_root}
+    tmpl["spec"]["volumes"].append({"name": "trust", "downwardAPI": {"items": [
+        {"path": prov.TRUST_FILE, "fieldRef": {"fieldPath": f"metadata.annotations['{TRUST_ANNOTATION}']"}}]}})
+    tmpl["spec"]["containers"][0]["volumeMounts"].append({"name": "trust", "mountPath": prov.TRUST_DIR, "readOnly": True})
+    return doc
+
+
 def cosign_args(ref: str) -> list[str]:
     # "Is there any valid keyless signature?" Informational, like app-gate: unsigned does not fail.
     return ["verify", "--certificate-identity-regexp", ".*", "--certificate-oidc-issuer-regexp", ".*", ref]
@@ -498,9 +515,12 @@ class KubeJobImageScanner:
         return result, detail, entries
 
     # -- Market 3.0 task 3: resolve, copy, then scan the copy with no network (one image digest at a time)
-    def scan_digest(self, ref: str, arch: str) -> tuple[str, str, dict | None]:
+    def scan_digest(self, ref: str, arch: str, claim: prov.Claim | None = None,
+                    trusted_root: str | None = None) -> tuple[str, str, dict | None]:
         """(pass | fail | unavailable, detail, record). The record holds arch_digest, the images[] entry
-        (with ClamAV) and the gzip CycloneDX SBOM; it is None unless the scan finished."""
+        (with ClamAV and the provenance) and the gzip CycloneDX SBOM; it is None unless the scan finished.
+        With a P1 claim from the signed catalogue, cosign checks it first (provenance.py): a refused claim is a
+        fail (Blocked) and the image is never copied; a check that could not finish makes the scan unavailable."""
         if not IMAGE_RE.match(ref) or arch not in ARCHES.values():
             return "unavailable", "the image reference is not digest-pinned or has odd characters", None
         short = ref.split("@")[0]
@@ -512,6 +532,11 @@ class KubeJobImageScanner:
                 if not ok:
                     raise ScanError(f"could not resolve {short}: {_last(raw)}")
                 arch_digest = parse_manifest(raw, ref, arch)
+                said = self._provenance(ref, claim, trusted_root) if claim is not None else "unchecked"
+                if said == "refused":
+                    entry = {"ref": ref, "cosign": said, "provenance": prov.record(ref, claim, said)}
+                    why = f"{short}: the catalogue says {claim.identity} signs it, but no such signature verifies (Blocked)"
+                    return "fail", why[:300], {"arch_digest": arch_digest, "entry": entry, "sbom": None}
                 ok, out = self._run_job(job_doc(self._job_name("fetch", ref), "fetch", REGCTL_IMAGE,
                                                 fetch_args(ref, arch), deadline_s=self.job_timeout_s), self.job_timeout_s)
                 if not ok:
@@ -531,7 +556,8 @@ class KubeJobImageScanner:
                     why = next((_last(v) for v in logs.values() if v.strip()), "the job failed")
                     raise ScanError(f"offline scan of {short} did not finish: {why}")
                 entry = parse_trivy(logs["vuln"], ref)
-                entry["clamav"], entry["cosign"] = parse_clamscan(logs["clamav"]), "unchecked"
+                entry["clamav"], entry["cosign"] = parse_clamscan(logs["clamav"]), said
+                entry["provenance"] = prov.record(ref, claim, said)
                 sbom = parse_sbom(logs["sbom"])
         except ScanError as exc:
             log.warning("image scan unavailable: %s", exc)
@@ -541,6 +567,16 @@ class KubeJobImageScanner:
             hits = f"{short}: {entry['clamav']['infected']} malware hit(s)"
             result, detail = "fail", (hits + ("; " + detail if result == "fail" else ""))[:300]
         return result, detail, {"arch_digest": arch_digest, "entry": entry, "sbom": sbom}
+
+    def _provenance(self, ref: str, claim: prov.Claim, trusted_root: str | None) -> str:
+        """verified | refused for a P1 claim; ScanError when the box cannot tell (never a pass)."""
+        if not claim.valid() or not trusted_root or len(trusted_root) > MAX_TRUST_ROOT:
+            raise ScanError("the catalogue claims a signature but its release has no usable claim or trust root")
+        ok, out = self._run_job(provenance_doc(self._job_name("provenance", ref), ref, claim, trusted_root), 300)
+        said = prov.outcome(ok, out, ref, claim)
+        if said == "unavailable":
+            raise ScanError(f"could not check the signature of {ref.split('@')[0]}: {_last(out)}")
+        return said
 
     def _offline(self, ref: str) -> tuple[bool, dict[str, str]]:
         return self._run_job(offline_scan_doc(self._job_name("offscan", ref), ref, self.job_timeout_s),
