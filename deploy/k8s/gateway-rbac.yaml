@@ -137,9 +137,9 @@ rules:
   - apiGroups: [""]
     resources: [persistentvolumeclaims]
     verbs: [get, list, watch, create, update, patch]
-  - apiGroups: [""]   # the mirrored VEX documents of the catalogue release (Market 3.0 task 7), one ConfigMap
-    resources: [configmaps]
-    verbs: [get, create, update, patch]
+  - apiGroups: [""]   # ConfigMaps in onemind-scan only: the release's mirrored VEX documents (Market 3.0 task 7, one
+    resources: [configmaps]   # ConfigMap kept up to date) and the stored SBOM of one re-match job (task 8, created, then deleted)
+    verbs: [get, create, update, patch, delete]
   - apiGroups: [""]
     resources: [pods]
     verbs: [get, list, watch]
