@@ -12,7 +12,7 @@ One pure-ASGI middleware, added by routers/guard.py:
   refused with 413 and the route's change never happens; a 413 never hides a 2xx that already
   changed state. Routes that read the raw stream themselves carry @reads_body and are left alone.
 - **Rate:** a token bucket per principal (the bearer token's hash) or, without a token, per
-  source address. Reads 20/s burst 60; action requests (`POST /v1/actions`, `/v1/plans`) 2/s
+  source address. Reads 20/s burst 180; action requests (`POST /v1/actions`, `/v1/plans`) 2/s
   burst 10. Over the limit: 429 `rate_limited` with Retry-After.
 - **Wrong tokens:** more than `auth_failures_per_min` 401s from one source in a minute starts a
   15-minute back-off for that source (429, audited once as `auth.backoff`). /healthz stays open.
@@ -105,7 +105,9 @@ class LimitSettings:
     enabled: bool = True                 # ONEMIND_LIMITS_ENABLED=0 turns rate limits off (not headers or body size)
     max_body_bytes: int = 256 * 1024     # ONEMIND_LIMITS_MAX_BODY_BYTES
     read_rate: float = 20.0              # ONEMIND_LIMITS_READ_RATE (per second)
-    read_burst: int = 60
+    # 3 cold loads of the desktop (about 60 reads each, golden-path run 47028183001) before the person waits;
+    # the sustained 20/s, the only thing that bounds a flood, is unchanged.
+    read_burst: int = 180
     request_rate: float = 2.0            # action requests per second
     request_burst: int = 10
     max_pending: int = 10                # awaiting_approval actions per non-owner requester (0 = no cap)

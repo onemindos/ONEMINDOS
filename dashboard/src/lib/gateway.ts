@@ -9,10 +9,11 @@ import { askBoxCode } from './boxcode';
 import { askVerification } from './verification';
 import { withProtocol } from './protocol';
 import { withRateLimitRetry } from './rateLimit';
+import { withReadCoalescing } from './coalesce';
 
 // One wrapped transport for every screen: it declares this build's protocol (so a 'protocol too old' answer reaches
 // useUpdateNeeded) and resends a read refused only for pace. fetch is looked up per call so tests can replace it.
-const transport = withProtocol(withRateLimitRetry((input: string, init?: RequestInit) => fetch(input, init)));
+const transport = withProtocol(withReadCoalescing(withRateLimitRetry((input: string, init?: RequestInit) => fetch(input, init))));
 
 /** Confirm a change in place with the proof required by the hub (D-034). */
 export function useGateway(token: string): OneMind {
