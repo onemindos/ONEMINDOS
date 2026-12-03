@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: Apache-2.0
+# I2: hands one GNSS receiver (the tty named in %i, started by 71-onemind-gnss.rules) to onemind-gpsd.service, and
+# takes it away again when the device goes. BindsTo the device node: unplugging stops this unit, which runs the remove.
+[Unit]
+Description=OneMind gpsd: add GNSS receiver /dev/%I
+Requires=onemind-gpsd.service
+After=onemind-gpsd.service
+BindsTo=dev-%i.device
+After=dev-%i.device
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/sbin/gpsdctl add /dev/%I
+ExecStop=-/usr/sbin/gpsdctl remove /dev/%I

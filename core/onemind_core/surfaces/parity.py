@@ -531,6 +531,7 @@ HUMAN_ONLY: dict[str, str] = {
     "POST /v1/desktop-apps/{app_id}/launch": WRITE,
     "GET /v1/system/journal": CONSOLE,
     "GET /v1/system/ups": CONSOLE,
+    "GET /v1/system/position": CONSOLE,  # I2: the box's own GNSS position, read only
     "GET /v1/storage/housekeeping": CONSOLE,
     "GET /v1/system/time": CONSOLE,  # P-04: the hub's zone and clock sync state, owner only
     "GET /v1/system/hardware-keys": CONSOLE,  # I27: the TPM's PCR 7, security keys and NVMe sanitize support; owner only, read only
