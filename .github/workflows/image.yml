@@ -211,8 +211,8 @@ jobs:
         with:
           name: image-debian-${{ matrix.board }}
           path: trial-src
-      - name: Install qemu-img
-        run: sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends qemu-utils xz-utils
+      - name: Install qemu-img and mtools (mtools stamps trial = yes on the ESP)
+        run: sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends qemu-utils xz-utils mtools
       - name: Make the trial files
         run: python3 -I os/assemble/trial-images.py --board ${{ matrix.board }} --src trial-src --out trial-out
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2

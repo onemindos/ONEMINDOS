@@ -151,6 +151,8 @@ class Paths:
         self.kiosk_flag = j("data", "onemind", "kiosk", "enabled")
         self.kiosk_marker = j("data", "onemind", "firstboot", "kiosk-default")
         self.trial_flag = j("data", "onemind", "firstboot", "trial.json")  # the gateway reads it (ONEMIND_TRIAL_FILE)
+        self.trial_light = j("data", "onemind", "firstboot", "trial-light")  # exists = heavy optional units stay off (drop-ins test it)
+        self.trial_full = j("data", "onemind", "firstboot", "trial-full")    # the owner's switch: everything on, as on a real box
         self.cmdline = j("proc", "cmdline")
         self.compositor = j(KIOSK_COMPOSITOR.lstrip("/"))
         self.esp_conf = j("boot", "efi", "onemind.conf")
@@ -1141,6 +1143,38 @@ def trial_source(p: Paths) -> str | None:
     return None
 
 
+# The lighter trial profile (L5, founder 2026-12-02): a trial box is a 4 GB / 2 core VM, so the heavy OPTIONAL services stay
+# off until the owner turns them on. Each unit below has a drop-in (20-onemind-trial-light.conf) with
+# ConditionPathExists=!<trial-light>, so a real box (no such file) starts them exactly as before. Kept running on a trial
+# box: the gateway and its database, NATS, the mesh, the dashboard, Market and k3s (apps need them), the firewall,
+# mDNS, SSH and the kiosk screen. Turn the rest on: `touch /data/onemind/firstboot/trial-full` and reboot (or remove
+# the trial-light file and `systemctl start <unit>` for one service).
+TRIAL_LIGHT_UNITS = ("onemind-smb.service", "cups.service", "onemind-ups.service", "onemind-ups-monitor.service",
+                     "smartmontools.service", "bluetooth.service")
+
+
+def trial_profile(p: Paths) -> str | None:
+    """Decide the lighter profile on every boot, before the units start: "light" (trial box, owner has not asked for
+    everything: the trial-light file exists), "full" (trial box, trial-full exists), or None (a real box: the file
+    is never written and a stale one is removed, so a real box can never run light by accident)."""
+    try:
+        if not os.path.exists(p.trial_flag):
+            state = None
+        elif os.path.exists(p.trial_full):
+            state = "full"
+        else:
+            state = "light"
+        if state == "light":
+            os.makedirs(os.path.dirname(p.trial_light), mode=0o755, exist_ok=True)
+            write(p.trial_light, "heavy optional services stay off on this trial box; touch trial-full to turn them on\n", 0o644)
+        elif os.path.exists(p.trial_light):
+            os.unlink(p.trial_light)
+    except OSError as exc:  # never blocks boot: worst case everything starts, as on a real box
+        log(f"trial profile not applied: {exc.__class__.__name__}")
+        return None
+    return state
+
+
 def mark_trial(p: Paths) -> bool:
     """Write the "Trial box" flag at first boot of a trial image. Once only: an existing flag is left alone, so the
     date stays the first boot. The folder is the gateway's to read (0755, the file 0644, no secrets in it).
@@ -1504,10 +1538,15 @@ def apply(p: Paths) -> int:
                 ensure_observer_key(p)
             except Exception as exc:   # never blocks boot: the bus stays unwatched, nothing else changes
                 log(f"observer key not made: {exc.__class__.__name__}")
+        if trial_profile(p) == "light":
+            log("trial box: heavy optional services stay off (" + ", ".join(TRIAL_LIGHT_UNITS) + ")")
         start_units(p, st)
         return 0
     if mark_trial(p):
         msg = "ONEMIND-FIRSTBOOT: this is a trial box (first boot from a trial image); the dashboard says so, and a factory reset starts it over"
+        log(msg); console(p, msg)
+    if trial_profile(p) == "light":
+        msg = "ONEMIND-FIRSTBOOT: trial box runs light: file sharing, printing, UPS, disk health and Bluetooth stay off until you turn them on"
         log(msg); console(p, msg)
     if kiosk_default(p):
         msg = "ONEMIND-FIRSTBOOT: a monitor on this box shows the OneMind desktop (kiosk on; `onemind kiosk disable` turns it off)"
