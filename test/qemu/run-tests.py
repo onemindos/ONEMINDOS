@@ -295,6 +295,14 @@ def tag(out, name):
     return real[-1] if real else (vals[-1] if vals else None)
 
 
+# The guest's first global IPv4 address, waiting up to 60 s for the DHCP lease (#955): on a loaded host the lease
+# arrives after the shell prompt, and an empty address sent the guest-side curl to http://:8080/ and failed TD1/TD2.
+# Recovery still has to get an address and serve the 503 page; only the moment we read it moved.
+IP_WAIT_CMD = ("IPADDR=; for i in $(seq 60); do "
+               "IPADDR=$(ip -4 -o addr show scope global | awk '{print $4}' | cut -d/ -f1 | head -n1); "
+               "[ -n \"$IPADDR\" ] && break; sleep 1; done; echo \"IP=$IPADDR\"")
+
+
 def recovery_check(vm, full=True):
     """One recovery boot: the console line, then (full) the recovery state and reachability (§1)."""
     m = vm.expect_line(RECOV, 600)
@@ -305,7 +313,7 @@ def recovery_check(vm, full=True):
         return d
     _, o = vm.run("for u in onemind-recovery.target emergency.target rescue.target; do echo \"ACT_${u%%.*}=$(systemctl is-active $u)\"; done; "
                   "for u in onemind-health-gate k3s; do echo \"RAN_$u=$(systemctl show -p InactiveExitTimestampMonotonic --value $u.service)\"; done; "
-                  "echo \"IP=$(ip -4 -o addr show scope global | awk '{print $4}' | cut -d/ -f1 | head -n1)\"")
+                  + IP_WAIT_CMD, 120)
     d["recovery_active"] = tag(o, "ACT_onemind-recovery") == "active"
     d["no_emergency"] = tag(o, "ACT_emergency") != "active" and tag(o, "ACT_rescue") != "active"
     d["gate_k3s_never_started"] = tag(o, "RAN_onemind-health-gate") == "0" and tag(o, "RAN_k3s") == "0"

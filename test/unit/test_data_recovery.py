@@ -187,6 +187,58 @@ class Harness(unittest.TestCase):
         self.assertEqual(m.groups()[:3], ("fell-back", "A", "2"))
         m = re.search(rt.GATE, "HEALTH-GATE: 19:58:46 RESULT committed-boot slot=A version=1")
         self.assertEqual(m.groups()[:3], ("committed-boot", "A", "1"))
+    def _rt(self, name):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location(name, os.path.join(ROOT, "test", "qemu", "run-tests.py"))
+        rt = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(rt)
+        return rt
+
+    @unittest.skipUnless(shutil.which("bash"), "needs bash")
+    def test_recovery_ip_read_waits_for_the_dhcp_lease(self):
+        # #955: the guest had no address yet when recovery_check read it, so curl went to http://:8080/ and TD1/TD2
+        # failed although recovery was fine. The read must retry until an address shows up. A fake `ip` returns nothing
+        # for the first three calls, then an address; a fake `sleep` keeps the test instant.
+        rt = self._rt("rt955")
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d)
+        fake = lambda n, body: (open(os.path.join(d, n), "w").write("#!/bin/bash\n" + body), os.chmod(os.path.join(d, n), 0o755))
+        fake("ip", f'n=$(cat {d}/n 2>/dev/null || echo 0); echo $((n+1)) > {d}/n; '
+                   f'[ "$n" -ge 3 ] && echo "2: eth0    inet 10.0.2.15/24 brd 10.0.2.255 scope global eth0"')
+        fake("sleep", "exit 0")
+        r = subprocess.run(["bash", "-c", rt.IP_WAIT_CMD], capture_output=True, text=True, timeout=20,
+                           env={"PATH": d + ":" + os.environ["PATH"]})
+        self.assertEqual(rt.tag(r.stdout, "IP"), "10.0.2.15", r.stdout + r.stderr)
+        self.assertEqual(open(os.path.join(d, "n")).read().strip(), "4", "three empty reads, then the lease")
+
+    @unittest.skipUnless(shutil.which("bash"), "needs bash")
+    def test_recovery_ip_read_still_reports_no_address(self):
+        # The check stays as strict: with no lease at all the IP is empty and recovery_check's "ip" check fails.
+        rt = self._rt("rt955b")
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d)
+        for n, body in (("ip", "exit 0"), ("sleep", "exit 0")):
+            open(os.path.join(d, n), "w").write("#!/bin/bash\n" + body)
+            os.chmod(os.path.join(d, n), 0o755)
+        r = subprocess.run(["bash", "-c", rt.IP_WAIT_CMD], capture_output=True, text=True, timeout=20,
+                           env={"PATH": d + ":" + os.environ["PATH"]})
+        self.assertEqual(rt.tag(r.stdout, "IP"), "")
+
+    def test_recovery_check_uses_the_waiting_ip_read(self):
+        rt = self._rt("rt955c")
+        cmds = []
+
+        class VM:
+            def expect_line(self, pat, t):
+                return re.search(rt.RECOV, "ONEMIND-RECOVERY: entered slot=A version=1 reason=data-disk decision=fell-back")
+            def shell_ready(self): pass
+            def run(self, cmd, timeout=None):
+                cmds.append(cmd)
+                return 0, ""
+        rt.host_get = lambda path: (0, "")
+        rt.time.sleep = lambda s: None
+        rt.recovery_check(VM())
+        self.assertIn(rt.IP_WAIT_CMD, cmds[0])
 
     def test_wait_gate_waits_for_the_whole_serial_line(self):
         # #324: the gate line can arrive in two serial reads. wait_gate must not return the half line,
