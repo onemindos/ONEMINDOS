@@ -707,3 +707,26 @@ def test_live_and_replayed_sse_on_the_signed_hub_bus(settings, clock, executor, 
                 ]
     finally:
         srv.stop()
+
+
+def test_a_stream_whose_headers_arrived_gets_every_later_event(settings, clock, executor, monkeypatch):
+    """CI #1458: the response headers used to go out before the stream joined the live feed and read
+    the audit head, so an event written right after the client had the headers counted as "before
+    this stream" and was never sent. Reading the head is slowed here to make that window wide."""
+    real = EventStream._snapshot
+
+    def slow_snapshot(self, replay):
+        time.sleep(1.0)
+        return real(self, replay)
+
+    monkeypatch.setattr(EventStream, "_snapshot", slow_snapshot)
+    with serving(settings, clock, executor) as (app, url), httpx.Client(base_url=url, timeout=10) as client:
+        with client.stream("GET", "/v1/events?types=audit.*", headers=OWNER) as response:
+            assert response.status_code == 200
+            written = app.state.audit.append("test.after_headers")
+            got = next(json.loads(line[6:]) for line in response.iter_lines() if line.startswith("data: "))
+            assert got["id"] == str(written["seq"])
+        # and a closed stream gives its slot back: five more streams open one after another
+        for _ in range(5):
+            with client.stream("GET", "/v1/events?types=audit.*", headers=OWNER) as response:
+                assert response.status_code == 200
