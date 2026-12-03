@@ -361,6 +361,9 @@ export interface OneMindApi {
   // §12.41 first-run settings, owner only (403 for everyone else).
   /** UMB-P07: the person's Home and the ETag to send back with the next save. */
   spaces?(): Promise<SpacesDocument>;
+  /** Spaces with the ETag to send back; `saveSpaces` is a full replacement (412 when the box's copy moved on). */
+  spacesRead?(): Promise<{ doc: SpacesDocument; etag: string }>;
+  saveSpaces?(doc: SpacesDocument, etag: string): Promise<{ doc: SpacesDocument; etag: string }>;
   home(): Promise<{ home: HomeView; etag: string }>;
   saveHome(doc: HomeBody, etag: string): Promise<{ home: HomeView; etag: string }>;
   onboardingSettings(): Promise<FirstRunSettings>;
@@ -944,6 +947,19 @@ export class HttpApi implements OneMindApi {
   }
   spaces() {
     return this.req<SpacesDocument>('GET', '/v1/me/spaces', undefined, 'object');
+  }
+  async spacesRead() {
+    let etag = '';
+    const doc = await this.req<SpacesDocument>('GET', '/v1/me/spaces', undefined, 'object', { onHeaders: (h) => void (etag = h.get('ETag') ?? '') });
+    return { doc, etag };
+  }
+  async saveSpaces(doc: SpacesDocument, etag: string) {
+    let next = '';
+    const saved = await this.req<SpacesDocument>('PUT', '/v1/me/spaces', doc, 'object', {
+      headers: { 'If-Match': etag },
+      onHeaders: (h) => void (next = h.get('ETag') ?? ''),
+    });
+    return { doc: saved, etag: next };
   }
   async home() {
     let etag = '';
