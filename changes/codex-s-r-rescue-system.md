@@ -1,5 +1,5 @@
 ---
-pr: pending
+pr: 1639
 branch: codex/s-r-rescue-system
 ---
 Lane S, part S-R (rv7 OS-16): the 1 GiB recovery partition is no longer empty on the signed-UKI route. It holds a small signed rescue system (the image's own Debian kernel and a small initrd of Debian tools from the image), and the box gives it a third firmware boot entry, Rescue, right after the slot entries, so the firmware falls through to it when both slot kernels refuse to load. Like a phone's recovery mode it offers a menu on the screen and the serial port: show status, check the disks read-only, reinstall a slot from a signed bundle on /data (verified by RAUC with the same keys as normal updates, then one trial boot judged by the health gate), a rescue console, restart and power off. It locks the TPM (PCR 7) before it shows anything, so it can never unlock /data on its own, and it changes /data only after the owner types the recovery key and the confirmation. New pre-registered QEMU tests RS1 to RS5; USB and network sources, factory reset and the automatic fall-back after failed boots are the next slices.
