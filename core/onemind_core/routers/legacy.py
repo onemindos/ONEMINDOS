@@ -12,8 +12,14 @@ from fastapi import Depends, FastAPI, Request
 from fastapi.responses import StreamingResponse
 from pydantic import ConfigDict, Field, StringConstraints, TypeAdapter
 
+from ..agent_query import AgentQueries
 from ..auth import Principal
-from ..builtin_apps.records import CreateRecordRequest, RecordInput, RecordUpdate, UpdateRecordRequest
+from ..builtin_apps.records import (
+    CreateRecordRequest,
+    RecordInput,
+    RecordUpdate,
+    UpdateRecordRequest,
+)
 from ..context import Gateway
 from ..errors import ApiError, error_responses
 from ..identity import ctx_of
@@ -85,8 +91,14 @@ def register(app: FastAPI, gw: Gateway) -> None:
     cfg = gw.settings.section(LegacySettings)
     bus = LegacyBus(gw.bus, getattr(app.state, "agent_runs", None))  # MH-13: set by routers/agents.py
     runtime = Runtime(app, gw, Ollama(cfg))
-    agent_tools = AgentTools(gw.bus, app.state.agent_discovery, getattr(app.state, "agent_runs", None))  # MH-14
+    app.state.agent_queries = AgentQueries(gw)  # MH-10: an agent's permission question becomes an Approvals card
+    # MH-14: the hub prompts from its own account, so cutting agent users does not stop it; the tools read the
+    # same Stop/kill switch the gateway enforces (agent_stop.held covers both) before every prompt and answer.
+    agent_tools = AgentTools(gw.bus, app.state.agent_discovery, getattr(app.state, "agent_runs", None),
+                             queries=app.state.agent_queries, held=lambda pid: app.state.agent_stop.held(pid))
     app.state.legacy_agent_tools = agent_tools
+    gw.events.subscribe("agents.stopped", agent_tools.on_stop)  # the kill switch
+    gw.events.subscribe("system.stop", agent_tools.on_stop)     # Stop (any scope); ends only the runs it covers
     gw.on_shutdown(agent_tools.aclose)
     app.state.legacy = runtime
     if cfg.model:

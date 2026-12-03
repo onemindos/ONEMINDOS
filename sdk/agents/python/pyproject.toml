@@ -4,7 +4,7 @@ version = "0.1.0"
 description = "Run a scoped OneMind agent using NATS and gateway MCP tools"
 requires-python = ">=3.12"
 license = "Apache-2.0"
-dependencies = ["httpx>=0.27,<1", "nats-py[nkeys]>=2.11,<3"]
+dependencies = ["httpx>=0.27,<1", "nats-py[nkeys]>=2.11,<3", "synadia-ai-agent-service>=0.5,<0.6"]
 
 [project.optional-dependencies]
 test = ["pytest>=8,<10"]
