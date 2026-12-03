@@ -91,7 +91,14 @@ HOSTNAME_RE = re.compile(r"^[A-Za-z0-9]([A-Za-z0-9.-]{0,251}[A-Za-z0-9])?$")
 
 HS_PORT = 8444            # Headscale's own TLS listener until onemind-edge fronts it on :443 (deploy/install.sh)
 CONTROL_URL = f"https://control.onemind.internal:{HS_PORT}"
+MESH_BASE_DOMAIN = "onemind.internal"   # MagicDNS names: node-<id>.onemind.internal, hub.onemind.internal
+# How devices away from home reach the hub (NETWORKING.md §4; ui/src/network/types.ts ReachMode). Only these three
+# run a coordinator on the box: "hosted" and "off" have none, so there is no Headscale config to write.
+REACH_MODES = ("lan", "relay", "direct")
+HS_RECORDS_PATH = "/data/onemind/etc/headscale/extra-records.json"   # Headscale's dns.extra_records_path
 MESH_V4 = ipaddress.ip_network("100.64.0.0/10")
+# RFC 1918 (10/8, 172.16/12, 192.168/16), as (network, prefix) pairs.
+LAN_V4 = tuple(ipaddress.ip_network(n) for n in ((0x0A000000, 8), (0xAC100000, 12), (0xC0A80000, 16)))
 HOSTS_BEGIN = "# BEGIN onemind fabric (managed by onemind fabric join)"   # same markers as install.sh and
 HOSTS_END = "# END onemind fabric"                                      # internal/fabric/install.go
 ONEMIND_CLI = "/usr/bin/onemind"
@@ -121,6 +128,7 @@ class Paths:
         self.accounts = j("data", "onemind", "gateway", "nats", "accounts.conf")
         self.nats_keys = j("data", "onemind", "nats", "keys")
         self.hs_conf = j("data", "onemind", "etc", "headscale", "config.yaml")
+        self.hs_records = j(HS_RECORDS_PATH.lstrip("/"))
         self.hs_key = j("data", "onemind", "etc", "headscale.key")
         self.hs_sock = j("run", "onemind-headscale", "headscale.sock")
         self.ts_state = j("var", "lib", "tailscale", "tailscaled.state")  # tailscaled's own state (bind from /data)
@@ -791,10 +799,79 @@ def ensure_backup(p: Paths, st: dict) -> None:
         log(f"backups not set up: {e}")
 
 
-def headscale_config(lan: str) -> str:
-    """deploy/install.sh headscale_install's config, port 8444, with the image's state directory."""
+class UnsafeControlURL(ValueError):
+    """Headscale would refuse this server_url at start (dive-mesh R1)."""
+
+
+def _go_hostname(host_port: str) -> str:
+    """Go's url.URL.Hostname(): drop a trailing ":port" (digits only) and the brackets of an IPv6 literal."""
+    colon = host_port.rfind(":")
+    if colon != -1 and re.fullmatch(r"[0-9]*", host_port[colon + 1:]):   # Go's validOptionalPort
+        host_port = host_port[:colon]
+    if host_port.startswith("[") and host_port.endswith("]"):
+        host_port = host_port[1:-1]
+    return host_port
+
+
+def server_url_problem(server_url: str, base_domain: str = MESH_BASE_DOMAIN) -> str | None:
+    """A line-for-line mirror of Headscale v0.29.8 isSafeServerURL (hscontrol/types/config.go), which makes
+    `headscale serve` exit when the control name sits inside the MagicDNS domain: MagicDNS answers every
+    *.<base_domain> name itself, so a client could lose its route to control. Returns Headscale's error text, or None.
+
+    The quirk this keeps (on purpose, so the test catches it): Headscale splits url.Host, which still carries the
+    port, so "control.onemind.internal:8444" passes only because its last label is "internal:8444", not "internal".
+    Without the port ("https://control.onemind.internal", control behind the edge on :443) Headscale refuses to start.
+    """
+    host_port = urlsplit(server_url).netloc.rpartition("@")[2]     # Go's url.Host: no user info, port kept
+    if _go_hostname(host_port) == base_domain:
+        return ("server_url cannot use the same domain as base_domain in a way that could make the DERP "
+                "and headscale server unreachable")
+    server_parts, base_parts = host_port.split("."), base_domain.split(".")
+    if len(server_parts) <= len(base_parts):
+        return None
+    for i in range(len(base_parts)):
+        if server_parts[-i - 1] != base_parts[-i - 1]:
+            return None
+    return "server_url cannot be part of base_domain in a way that could make the DERP and headscale server unreachable"
+
+
+def derp_ipv4(mode: str, lan: str, public: str | None = None) -> str | None:
+    """The address the embedded DERP relay advertises in the DERP map (dive-mesh R2). Every device gets this map,
+    so it must be one the device can dial from where it is:
+      lan     the hub's LAN address (every device is at home);
+      relay   none: devices dial the DERP host name (the control name), which a home node resolves through its
+              /etc/hosts block and a device away from home reaches through the owner's relay; a LAN address there
+              would send it to a private IP it cannot reach;
+      direct  the hub's public address when the owner gave one, else none (the host name is used)."""
+    if mode not in REACH_MODES:
+        raise ValueError(f"reach mode must be one of {', '.join(REACH_MODES)}, got {mode!r}")
+    if mode == "lan":
+        addr = ipaddress.IPv4Address(lan)
+        if addr in MESH_V4 or addr.is_loopback or addr.is_unspecified or addr.is_multicast:
+            raise ValueError(f"lan mode needs the hub's LAN address, got {lan}")
+        return str(addr)
+    if mode == "direct" and public:
+        addr = ipaddress.IPv4Address(public)
+        if any(addr in n for n in LAN_V4) or addr in MESH_V4 or addr.is_loopback or addr.is_link_local \
+                or addr.is_multicast or addr.is_unspecified:
+            raise ValueError(f"direct mode needs the hub's public IPv4 address, got {public}")
+        return str(addr)
+    return None
+
+
+def headscale_config(lan: str, mode: str = "lan", public: str | None = None, control_url: str = CONTROL_URL) -> str:
+    """deploy/install.sh headscale_install's config, port 8444, with the image's state directory, for one reach mode.
+    Refuses (UnsafeControlURL) a control URL Headscale itself would refuse at start, so a bad name fails here, at
+    render time, with the reason, instead of as a coordinator that never comes up."""
+    problem = server_url_problem(control_url)
+    if problem:
+        raise UnsafeControlURL(f"{control_url}: {problem} (the control name must move out of {MESH_BASE_DOMAIN}, "
+                               f"or base_domain must change: founder call, dive-mesh R1)")
+    ipv4 = derp_ipv4(mode, lan, public)
+    derp_addr = f"    ipv4: {ipv4}\n" if ipv4 else ""
     return f"""# Written by onemind-firstboot (NETWORKING.md §4.2; same as deploy/install.sh). Do not edit.
-server_url: {CONTROL_URL}
+# Reach mode: {mode}.
+server_url: {control_url}
 listen_addr: 0.0.0.0:{HS_PORT}
 metrics_listen_addr: 127.0.0.1:9091
 grpc_listen_addr: 127.0.0.1:50443
@@ -817,12 +894,13 @@ derp:
     stun_listen_addr: 0.0.0.0:3478
     private_key_path: /var/lib/onemind-headscale/derp_server_private.key
     automatically_add_embedded_derp_region: true
-    ipv4: {lan}
-  urls: []
+{derp_addr}  urls: []
   paths: []
   auto_update_enabled: false
 disable_check_updates: true
-ephemeral_node_inactivity_timeout: 30m
+node:
+  ephemeral:
+    inactivity_timeout: 30m
 database:
   type: sqlite
   sqlite:
@@ -832,10 +910,11 @@ policy:
   mode: database
 dns:
   magic_dns: true
-  base_domain: onemind.internal
+  base_domain: {MESH_BASE_DOMAIN}
   override_local_dns: false
   nameservers:
     global: []
+  extra_records_path: {HS_RECORDS_PATH}
 unix_socket: /run/onemind-headscale/headscale.sock
 unix_socket_permission: "0770"
 logtail:
@@ -843,6 +922,63 @@ logtail:
 log:
   level: info
 """
+
+
+APP_LABEL_RE = re.compile(r"^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$")
+
+
+def mesh_extra_records(hub_ip: str | None, apps: tuple[str, ...] | list[str] = ()) -> str:
+    """Headscale's extra-records file (NETWORKING §10): hub.onemind.internal and <app>.apps.onemind.internal point at
+    the hub's mesh address. Headscale reloads it when its checksum changes, so keys and records are sorted and the
+    same input always gives the same bytes. Before the hub has a mesh address the file is an empty list: Headscale
+    refuses to start when the file is missing. Only A records reach clients (Headscale docs, ref/dns)."""
+    if not hub_ip:
+        return "[]\n"
+    if ipaddress.IPv4Address(hub_ip) not in MESH_V4:
+        raise ValueError(f"{hub_ip} is not a mesh address")
+    names = [f"hub.{MESH_BASE_DOMAIN}"]
+    for a in apps:
+        if not APP_LABEL_RE.match(a):
+            raise ValueError(f"app id {a!r} is not a DNS label")
+        names.append(f"{a}.apps.{MESH_BASE_DOMAIN}")
+    recs = [{"name": n, "type": "A", "value": hub_ip} for n in sorted(set(names))]
+    return json.dumps(recs, indent=2, sort_keys=True) + "\n"
+
+
+def reach_mode(st: dict) -> tuple[str, str | None]:
+    """The reach mode first boot set up, and the owner's public address for direct mode. A box set up before reach
+    modes existed has neither key, and was set up for its own LAN."""
+    mode = st.get("reach") or "lan"
+    if mode not in REACH_MODES:
+        raise MeshError(f"reach mode {mode!r} has no coordinator on the box (one of {', '.join(REACH_MODES)})")
+    return mode, st.get("public_addr") or None
+
+
+def headscale_configtest(headscale: str = HEADSCALE, modes: tuple[str, ...] = REACH_MODES) -> int:
+    """Image smoke test (dive-mesh M-1): render the config for every reach mode and run `headscale configtest` on it.
+    configtest builds the whole server (keys, database), so state goes to a temp folder; nothing else changes."""
+    import tempfile
+    samples = {"lan": ("192.0.2.10", None), "relay": ("192.0.2.10", None), "direct": ("192.0.2.10", "203.0.113.7")}  # RFC 5737
+    bad = 0
+    for mode in modes:
+        lan, public = samples[mode]
+        with tempfile.TemporaryDirectory(prefix="hs-configtest-") as t:
+            conf = headscale_config(lan, mode, public)
+            for real, tmp in (("/var/lib/onemind-headscale", "state"), ("/run/onemind-headscale", "run"),
+                              (HS_RECORDS_PATH, "extra-records.json")):
+                conf = conf.replace(real, os.path.join(t, tmp))
+            os.makedirs(os.path.join(t, "state"), mode=0o700)
+            os.makedirs(os.path.join(t, "run"), mode=0o700)
+            pathlib.Path(t, "extra-records.json").write_text(mesh_extra_records(None))
+            pathlib.Path(t, "config.yaml").write_text(conf)
+            r = subprocess.run([headscale, "configtest", "-c", os.path.join(t, "config.yaml")],
+                               capture_output=True, text=True, timeout=60)
+            ok = r.returncode == 0 and "Error" not in r.stdout + r.stderr and "deprecated" not in r.stdout + r.stderr
+            print(f"headscale configtest {mode}: {'ok' if ok else 'FAILED'}")
+            if not ok:
+                print((r.stdout + r.stderr).strip()[-2000:], file=sys.stderr)
+                bad += 1
+    return 1 if bad else 0
 
 
 def set_hosts(path: str, addr: str) -> bool:
@@ -1358,8 +1494,16 @@ def _mesh(p: Paths, st: dict, sleep) -> str:
     os.chmod(hs_dir, 0o750)
     if hs_ids:
         os.chown(hs_dir, *hs_ids)
-    if write(p.hs_conf, headscale_config(lan), 0o640, hs_ids):
-        log("mesh: Headscale config written")
+    mode, public = reach_mode(st)
+    try:
+        conf = headscale_config(lan, mode, public)
+    except ValueError as exc:
+        raise MeshError(f"Headscale config for reach mode {mode}: {exc}") from None
+    # The extra-records file must exist before Headscale starts (it refuses a missing one); names come in step 6.
+    if not os.path.exists(p.hs_records):
+        write(p.hs_records, mesh_extra_records(None), 0o640, hs_ids)
+    if write(p.hs_conf, conf, 0o640, hs_ids):
+        log(f"mesh: Headscale config written (reach mode {mode})")
         systemctl("restart", "onemind-headscale.service")
     else:
         systemctl("start", "onemind-headscale.service")
@@ -1414,6 +1558,9 @@ def _mesh(p: Paths, st: dict, sleep) -> str:
     except ValueError:
         raise MeshError("the hub did not get a mesh address (tailscale status)") from None
     log(f"mesh: hub is {ip} on the mesh")
+    # hub.onemind.internal for every device on the mesh (Headscale reloads the file by itself; NETWORKING §10).
+    if write(p.hs_records, mesh_extra_records(ip), 0o640, hs_ids):
+        log("mesh: hub.onemind.internal points at the hub's mesh address")
     # 7. The NATS leaf listener's certificate for that address, from the same box CA.
     box_ca(p, st["box"]).ensure_nats_cert(ip)
     chown_tree(p.tls, onemind_ids())
@@ -1574,7 +1721,8 @@ def main(argv=None) -> int:
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--root", default=os.environ.get("ONEMIND_FIRSTBOOT_ROOT", "/"))
     sp = ap.add_subparsers(dest="cmd", required=True)
-    handlers = {"apply": apply, "kubeconfig": kubeconfig, "mesh": mesh, "join": join}
+    handlers = {"apply": apply, "kubeconfig": kubeconfig, "mesh": mesh, "join": join,
+                "headscale-configtest": lambda _p: headscale_configtest()}
     for c in handlers:
         sp.add_parser(c)
     c = sp.add_parser("configure")

@@ -364,6 +364,7 @@ RUN set -eu; \
     rm -rf /var/lib/extrausers; ln -s /data/onemind/samba/extrausers /var/lib/extrausers; \
     /usr/bin/nats-server --version; \
     /usr/sbin/tailscaled --version | head -1; /usr/bin/tailscale --version | head -1; /usr/bin/headscale version; \
+    /usr/lib/onemind/onemind-firstboot headscale-configtest; \
     /usr/lib/onemind/restic version | grep -q 'restic 0.19.1'; command -v sqlite3 >/dev/null; \
     command -v wg >/dev/null || { echo "missing wg (wireguard-tools)"; exit 1; }; \
     for t in smartctl sgdisk btrfs jq htop rsync nano less ethtool dmidecode lspci lsusb ping; do command -v $t >/dev/null || { echo "missing $t"; exit 1; }; done; \
