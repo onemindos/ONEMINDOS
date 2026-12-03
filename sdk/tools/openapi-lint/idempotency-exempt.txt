@@ -117,3 +117,5 @@ POST /v1/move/jobs  # one move per person: a repeat answers 200 with the same mo
 PUT /v1/move/jobs/{job_id}/found  # sets the source's count; a repeat sets the same value
 POST /v1/move/jobs/{job_id}/items  # each entry is keyed by its source id, so a repeat never copies anything twice
 POST /v1/move/jobs/{job_id}/files  # each entry is keyed by its UID or content hash, so a repeat never copies anything twice
+PUT /v1/me/moments/settings  # replaces the caller's own choices; repeating the same document changes nothing
+POST /v1/me/moments/{moment_id}/dismiss  # hiding or muting the same card twice is the same as once

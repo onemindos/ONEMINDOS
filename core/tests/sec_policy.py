@@ -376,6 +376,16 @@ POLICY |= {
                                                   "§12.14 own preferences"),
     ("PUT", "/v1/notifications/preferences"): Row(PEOPLE_WRITE, w.p_preferences_put,
                                                   "§12.14 own preferences; a child holds no notifications:write"),
+    # X3a moments: the person's own rail and choices; agents have no rail. A child reads and dismisses
+    # (notifications:read is enough, as for its inbox) but holds no notifications:write to change settings.
+    ("GET", "/v1/me/moments"): Row(PEOPLE_READ, w.p_static("/v1/me/moments"), "own moments rail"),
+    ("GET", "/v1/me/moments/settings"): Row(PEOPLE_READ, w.p_static("/v1/me/moments/settings"), "own push budget"),
+    ("PUT", "/v1/me/moments/settings"): Row(PEOPLE_WRITE, lambda _: w.Req("/v1/me/moments/settings",
+                                                                      json={"push_limit": 3, "muted": []}),
+                                            "own push budget; a child holds no notifications:write"),
+    ("POST", "/v1/me/moments/{moment_id}/dismiss"): Row(
+        cells(404, **GONE, **AGENTS_DENIED), w.p_missing("/v1/me/moments/mom_none/dismiss", json={"scope": "this"}),
+        "own moments rail: a missing card is 404 for every person"),
     ("GET", "/v1/notifications/sources"): Row(PEOPLE_READ, w.p_static("/v1/notifications/sources"),
                                               "§12.14 #613 people read the notification sources (App notifications page)"),
     ("PUT", "/v1/notifications/sources/{source_id}"): Row(

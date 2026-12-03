@@ -315,6 +315,24 @@ describe("legacy", () => {
   });
 });
 
+describe("moments", () => {
+  it("reads the rail, previews a mode and dismisses for the caller only", async () => {
+    const rail = { mode: "calm", moments: [], held: 0, more: 0 };
+    const { om, calls } = client(() => json(200, rail));
+    expect(await om.me.moments.list()).toEqual(rail);
+    await om.me.moments.list("focus");
+    await om.me.moments.dismiss("mom_0123456789abcdef01234567", "kind");
+    await om.me.moments.settings.save({ push_limit: 1, muted: ["photos"] });
+    expect(calls.map(({ url, init }) => `${init.method} ${url}`)).toEqual([
+      "GET http://localhost:8080/v1/me/moments",
+      "GET http://localhost:8080/v1/me/moments?mode=focus",
+      "POST http://localhost:8080/v1/me/moments/mom_0123456789abcdef01234567/dismiss",
+      "PUT http://localhost:8080/v1/me/moments/settings",
+    ]);
+    expect(JSON.parse(String(calls[2]?.init.body))).toEqual({ scope: "kind" });
+  });
+});
+
 describe("fromEnv", () => {
   it("prefers the CLI names, then the agent Secret", () => {
     expect(OneMind.fromEnv({ ONEMIND_GATEWAY_URL: "http://gw:8080", ONEMIND_AGENT_TOKEN: "t" }).baseUrl).toBe("http://gw:8080");

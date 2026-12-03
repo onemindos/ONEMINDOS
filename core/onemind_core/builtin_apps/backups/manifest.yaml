@@ -9,3 +9,5 @@ cli_group: backups
 state: existing
 kinds: []
 roles: [owner, adult]
+moments:
+  - {kind: needs_look, class: attention, title: Backup needs a look}
