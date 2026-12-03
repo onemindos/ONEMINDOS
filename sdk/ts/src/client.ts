@@ -22,6 +22,8 @@ export type AuditRecord = components["schemas"]["AuditRecord"];
 export type AuditVerify = components["schemas"]["AuditVerify"];
 export type LegacyTurnEvent = paths["/v1/legacy/turns"]["post"]["responses"][200]["content"]["application/x-ndjson"];
 export type LegacyBriefing = paths["/v1/legacy/briefing"]["get"]["responses"][200]["content"]["application/json"];
+/** One section of the brief: its state, source and the lines (each with an in-app link and an age). */
+export type BriefSection = components["schemas"]["BriefSection"];
 /** This box's interfaces, gateway, DNS and listening ports, read only (`/v1/network`, owner only). */
 export type NetworkView = components["schemas"]["NetworkView"];
 /** What to change on a wired interface (`PUT /v1/network/{iface}`, P-08): a fixed IPv4 setup or back to DHCP. */
@@ -433,9 +435,16 @@ export class OneMind {
     /** Streams events from one chat turn, with a caller-supplied key for replaying the same turn. */
     turn: (body: components["schemas"]["Turn"], key: string, signal?: AbortSignal): AsyncIterable<LegacyTurnEvent> =>
       this.legacyTurn(body, key, signal),
-    briefing: (timezone?: string) => {
-      const query = timezone === undefined ? "" : `?timezone=${encodeURIComponent(timezone)}`;
-      return this.call<LegacyBriefing>({ method: "GET", path: `/v1/legacy/briefing${query}` });
+    /**
+     * The brief made by rules from the box's own views (sections with sources, ages and links).
+     * `words: "legacy"` also asks the on-box model to word the same facts; without a model it stays plain.
+     */
+    briefing: (timezone?: string, opts: { words?: "rules" | "legacy" } = {}) => {
+      const params = new URLSearchParams();
+      if (timezone !== undefined) params.set("timezone", timezone);
+      if (opts.words !== undefined) params.set("words", opts.words);
+      const query = params.toString();
+      return this.call<LegacyBriefing>({ method: "GET", path: `/v1/legacy/briefing${query ? `?${query}` : ""}` });
     },
   };
 

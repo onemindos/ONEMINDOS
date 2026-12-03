@@ -4,6 +4,7 @@
 import asyncio
 import json
 from contextlib import aclosing
+from datetime import datetime
 from typing import Annotated, Literal, NotRequired, TypedDict
 from uuid import UUID
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -26,6 +27,7 @@ from ..identity import ctx_of
 from ..identity.scopes import register_route_scope, within
 from ..jsonbody import JsonBody
 from ..legacy.agenttools import SCOPE as AGENTS_SCOPE, AgentTools
+from ..legacy import brief
 from ..legacy.bus import LegacyBus
 from ..legacy.context import Context, context_references, safe_context
 from ..legacy.model import LegacySettings, ModelError, Ollama
@@ -34,6 +36,9 @@ from ..legacy.runtime import LEGACY, Runtime
 from .builtin_apps import IdempotencyKey
 
 ORDER = 349
+SUMMARY_CHARS = 700
+WORDING = ("Word these brief facts for the person in at most four short sentences. Use only these facts, "
+           "keep every number, and say plainly when something could not be read.")
 TURNS = "/v1/legacy/turns"
 BRIEFING = "/v1/legacy/briefing"
 register_route_scope("POST", TURNS, ("builtin-records:write",))
@@ -51,8 +56,29 @@ class Turn(JsonBody):
     allow_action_request: bool = False
 
 
-class Briefing(JsonBody):
+class BriefLine(JsonBody):
     text: str
+    href: str | None = Field(default=None, description="In-app link to the record or screen the fact came from")
+    as_of: datetime | None = Field(default=None, description="When the source last reported this fact")
+
+
+class BriefSection(JsonBody):
+    id: Literal["waiting", "overnight", "today", "day", "backups", "updates", "weather"]
+    title: str
+    state: Literal["ok", "attention", "empty", "unavailable", "not_set_up"]
+    source: str
+    lines: list[BriefLine]
+
+
+class Briefing(JsonBody):
+    text: str = Field(description="One line: the greeting and the counts of alerts and approvals")
+    period: Literal["morning", "afternoon", "evening"]
+    generated_at: datetime
+    sections: list[BriefSection] = Field(description="Facts assembled by fixed rules, each with its source and link")
+    legacy: Literal["ready", "not_set_up", "unavailable"] = Field(
+        description="not_set_up: the box has no on-box model, so the brief is the plain facts")
+    worded_by: Literal["rules", "legacy"]
+    summary: str | None = Field(default=None, description="Legacy's wording of the same facts (words=legacy only)")
 
 
 class LegacyEvent(JsonBody):
@@ -115,27 +141,49 @@ def register(app: FastAPI, gw: Gateway) -> None:
         app.state.agent_stop.refuse_agent_request(request, LEGACY)
         return app.state.builtin_apps.entry("legacy", request, p)
 
+    async def word(request, p, sections):
+        """Legacy words the rule-made facts, or the brief stays plain. Returns (legacy state, summary)."""
+        if not cfg.model:
+            return "not_set_up", None
+        text = []
+        try:
+            async with asyncio.timeout(30):
+                async for event in runtime.stream(request, p, [{"role": "user", "content": WORDING}],
+                                                  {"brief": brief.facts(sections)}, False):
+                    if event["type"] == "text":
+                        text.append(event["text"])
+        except (ModelError, TimeoutError):
+            return "unavailable", None
+        summary = "".join(text).strip()[:SUMMARY_CHARS]
+        return ("ready", summary) if summary else ("unavailable", None)
+
     @app.get(BRIEFING, tags=["legacy"], operation_id="legacy.briefing", response_model=Briefing,
              responses=error_responses(401, 403, 404, 409, 422),
              openapi_extra={"security": [{"bearer": ["builtin-records:read"]}]})
     async def briefing(request: Request, p: Principal = Depends(gw.principal),
-                       timezone: Annotated[str, Field(min_length=1, max_length=64)] = "UTC"):
+                       timezone: Annotated[str, Field(min_length=1, max_length=64)] = "UTC",
+                       words: Literal["rules", "legacy"] = "rules"):
+        """The morning or evening brief: sections made by fixed rules from views the person can open.
+
+        It works with no model. With `words=legacy` and an on-box model, Legacy also words the same facts."""
         zone = user_timezone(timezone)
         author(request, p)
         context = Context(app, gw, request, p)
         async with context.http:
-            data = await context.attention()
-        hour = gw.clock().astimezone(zone).hour
-        day = "morning" if hour < 12 else "afternoon" if hour < 18 else "evening"
+            period, attention, sections = await brief.assemble(context, zone)
         identity = ctx_of(request)
         name = identity.user.display_name if identity and identity.user else None
-        greeting = f"Good {day}" + (f", {name}" if name else "")
+        greeting = f"Good {period}" + (f", {name}" if name else "")
         parts = []
         for label in ("alert", "approval"):
-            rows = data[label + "s"]
+            rows = attention[label + "s"]
             parts.append(f"{label.capitalize()}s unavailable" if rows is None else
                          f"{len(rows)} {label}" + ("" if len(rows) == 1 else "s"))
-        return Briefing(text=f"{greeting}. {' · '.join(parts)}.")
+        legacy, summary = ("ready" if cfg.model else "not_set_up"), None
+        if words == "legacy":
+            legacy, summary = await word(request, p, sections)
+        return Briefing(text=f"{greeting}. {' · '.join(parts)}.", period=period, generated_at=gw.clock(),
+                        sections=sections, legacy=legacy, worded_by="legacy" if summary else "rules", summary=summary)
 
     @app.post(TURNS, tags=["legacy"], operation_id="legacy.turn", response_class=StreamingResponse,
               responses={200: {"content": {"application/x-ndjson": {"schema": LegacyEvent.model_json_schema()}}},
