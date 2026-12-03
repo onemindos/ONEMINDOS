@@ -82,12 +82,14 @@ ca)
   [ $# -eq 1 ] || { echo "usage: $0 ca <dir>" >&2; exit 2; }
   if online; then echo "refusing: this machine has a network route; the RAUC CA is made on the offline ceremony machine" >&2; exit 2; fi
   [ -t 0 ] || { echo "refusing: run it in a terminal; you type the CA passphrase at openssl's prompt" >&2; exit 2; }
+  sh "$HERE/os/update/clock-check.sh" || exit 1   # rv8 F19: the certificate dates come from this clock
   make_ca "$1"
   ;;
 signer)
   [ $# -eq 3 ] || { echo "usage: $0 signer <ca-dir> <out-dir> <year>" >&2; exit 2; }
   if online; then echo "refusing: this machine has a network route; the CA key is only ever used offline" >&2; exit 2; fi
   [ -t 0 ] || { echo "refusing: run it in a terminal; you type the CA passphrase at openssl's prompt" >&2; exit 2; }
+  sh "$HERE/os/update/clock-check.sh" || exit 1   # rv8 F19: the certificate dates come from this clock
   make_signer "$1" "$2" "$3"
   ;;
 check)

@@ -87,6 +87,39 @@ class Renewal(unittest.TestCase):
         with self.assertRaises(Exception):
             tr.verify(self.p("chan"), self.v1, metadata_only=True)
 
+    # ---- rv8 F14: the 6-hourly job puts a renewed root on the channel, no rebuild needed
+    def test_add_root_publishes_a_renewed_root_and_an_old_box_walks_to_it(self):
+        self._channel()
+        self.renew("bc")
+        self.assertEqual(tr.add_root(self.p("chan"), self.p("v2", "root.json")), ["2.root.json", "root.json"])
+        tr.refresh(self.p("chan"), self.p("online", "timestamp.key"), root_path=self.p("v2", "root.json"))
+        checked, problems = tr.verify(self.p("chan"), self.v1, metadata_only=True)   # a box holding only v1
+        self.assertEqual(problems, [])
+        self.assertEqual(self.md(self.p("chan", "root.json")).signed.version, 2)
+        self.assertEqual(tr.add_root(self.p("chan"), self.p("v2", "root.json")), [])   # already there: nothing to do
+
+    def test_add_root_refuses_a_gap_a_bad_signature_or_a_different_published_version(self):
+        self._channel()
+        self.renew("ab")
+        tr.renew_root(self.p("v2", "root.json"), [self.key["a"], self.key["c"]], self.p("v3"))
+        with self.assertRaises(SystemExit) as e:              # v2 was never published: an old box cannot reach v3
+            tr.add_root(self.p("chan"), self.p("v3", "root.json"))
+        self.assertIn("lacks 2.root.json", str(e.exception))
+        self.assertFalse(os.path.exists(self.p("chan", "3.root.json")))
+        forged = tr.Root.from_dict(self.md(self.v1).signed.to_dict())
+        forged.version, forged.expires = 2, tr.now() + tr.datetime.timedelta(days=365)
+        bad = tr.Metadata(forged)
+        bad.sign(tr.load_signer(self.key["c"]), append=True)   # one holder only
+        bad.to_file(self.p("forged.json"), tr.SER)
+        with self.assertRaises(SystemExit) as e:
+            tr.add_root(self.p("chan"), self.p("forged.json"))
+        self.assertIn("would refuse", str(e.exception))
+        self.assertFalse(os.path.exists(self.p("chan", "2.root.json")))
+        tr.add_root(self.p("chan"), self.p("v2", "root.json"))
+        with self.assertRaises(SystemExit) as e:              # a second, different v2 is never swapped in
+            tr.add_root(self.p("chan"), self.p("forged.json"))
+        self.assertIn("published once", str(e.exception))
+
     def test_the_same_holder_twice_or_a_stranger_does_not_count(self):
         with self.assertRaises(SystemExit) as e:
             tr.renew_root(self.v1, [self.key["a"], self.key["a"]], self.p("v2"))

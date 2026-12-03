@@ -21,7 +21,9 @@ The interface between this pipeline and the updater is **[CHANNEL.md](CHANNEL.md
 | `installer` | The USB installer stick (I1-I5). Release-signed build: the `x86_64-efi` image with the release CA (the bundle's public `keyring.pem`) as its keyring, no key used, so a box installed from it takes every later release ([UPDATES.md](../boards/installer-x86_64/UPDATES.md)). The image's keyring (read back from the assembled tree) must accept this run's bundle (`rauc info`) and its packages must equal the signed build's. Dry run: the dev stick, built like image.yml's, plus a rehearsal of the release image with the dry run's public throwaway keyring. Reads no secret; not a publishing gate | `scripts/release/installer-payload.py`, `os/assemble/release-image.sh`, `scripts/release/check-release-image.sh` |
 | `tuf` | TUF targets/snapshot/timestamp on top of the published channel; a python-tuf client then verifies every new file. The downloaded channel metadata is verified against the committed root first (never re-signed blind), an existing channel must download completely (restarting at version 1 would freeze every box), and only throwaway-key runs may list `dry_run` bundles (`--allow-dry-run`) | `tuf-repo.py` |
 | `publish` | Only when the switch is on (below). Tags the exact source, creates release `os-security-<version>`, updates the rolling release `os-channel-security` (targets first, `timestamp.json` last) | — |
-| `timestamp` (every 6 h) | Re-signs `timestamp.json` (1-day expiry), and `snapshot`/`targets` near expiry | `tuf-repo.py refresh` |
+| `installer-sign`, `installer-attach` | Publishing runs only, after `publish`: sign the release stick's checksums with the RAUC signer (environment `rauc-signing`), then attach the stick, its CA and the signed sums to `os-security-<version>` (rv8 F17) | `scripts/release/installer-sums.sh` |
+| `timestamp` (every 6 h) | Re-signs `timestamp.json` (1-day expiry), and `snapshot`/`targets` near expiry; puts a newly committed root (`<N>.root.json`) on the channel without a rebuild (rv8 F14) | `tuf-repo.py refresh`, `add-root` |
+| `root-expiry` | Red 60 days before the committed TUF root, RAUC signer or RAUC CA expires (rv8 F13) | `root-expiry.py`, `cert-expiry.sh` |
 
 **Triggers and permissions:**
 - **Triggers:** cron nightly at 02:23 UTC, plus 6-hourly for re-signing.
@@ -71,7 +73,7 @@ These are founder decisions ([CHANNEL.md §6–7](CHANNEL.md)). The pipeline nam
 - Results stay as workflow artifacts (`release-<board>`, `tuf-security-metadata`, `decide`).
 - Nothing is uploaded to a release.
 
-**The TUF keys live in the Environment `tuf-signing`** (D-010), restricted to `main`; the jobs that read them declare it, and `test/unit/test_tuf_secrets.py` fails if anything else does. A required reviewer on that environment would stop the nightly automation, so there is none. The RAUC secrets live the same way in the Environment `rauc-signing` (`main` only, no reviewer), declared only by `rauc-keys` and `build` (same test). They are made by `scripts/rauc-ca.sh` at the ceremony (CEREMONY.md).
+**The TUF keys live in the Environment `tuf-signing`** (D-010), restricted to `main`; the jobs that read them declare it, and `test/unit/test_tuf_secrets.py` fails if anything else does. A required reviewer on that environment would stop the nightly automation, so there is none. The RAUC secrets live the same way in the Environment `rauc-signing` (`main` only, no reviewer), declared only by `rauc-keys`, `build` and `installer-sign` (same test). They are made by `scripts/rauc-ca.sh` at the ceremony (CEREMONY.md).
 
 **Bootstrapping the root (offline, once per channel).** The full runbook is [CEREMONY.md](CEREMONY.md); print [CEREMONY-CHECKLIST.md](CEREMONY-CHECKLIST.md).
 1. Practise first: `scripts/tuf-bootstrap-root.sh rehearse <dir>` (a VM or container with networking off). It does the whole 2-of-3 ceremony on throwaway keys.
