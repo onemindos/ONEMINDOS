@@ -9,10 +9,20 @@
 //! uses. The box's page and the dashboard's API calls therefore share one origin, as they do in a
 //! browser, and a box that does not present its pinned certificate is simply unreachable.
 //!
-//! What it does not do (first slice): it does not forward `text/event-stream` requests (a custom
-//! scheme answers whole bodies only; the dashboard falls back to its own refresh), and passkey
-//! approvals stay in the browser (`open_approvals`), because WebAuthn needs the box's real origin.
-//! The window has no Tauri permissions at all (capabilities/default.json names only `main`), so
+//! Single sign-on (H2b). The window is never asked to sign in again: the app already holds this person's
+//! access and refresh tokens in the keychain. The page is told it has a session with a placeholder
+//! (`SSO_PLACEHOLDER`, set by `sso_script` before the page runs); `forward` swaps the placeholder for the
+//! current real access token on every request, and lib.rs renews it with the refresh token when the box
+//! says 401. The real token never enters the page.
+//!
+//! Live updates (H2f). A custom scheme answers whole bodies only, so the dashboard's `GET /v1/events`
+//! stream is answered as a long poll: `poll_stream` waits on the box's own stream (over the same pinned
+//! client) until events arrive or twenty seconds pass, returns the complete events it has plus
+//! `retry: 300`, and ends. The dashboard's client (`sdk/ts/src/events.ts`) reconnects after the retry
+//! time with `Last-Event-ID`, which `forward` passes on, so no event is skipped.
+//!
+//! Passkey approvals stay in the browser (`open_approvals`), because WebAuthn needs the box's real
+//! origin. The window has no Tauri permissions at all (capabilities/default.json names only `main`), so
 //! a page from the box cannot call any app command.
 
 use std::collections::BTreeMap;
@@ -21,6 +31,16 @@ use tauri::http::{header, HeaderMap, HeaderValue, Method, Request, Response, Sta
 use tauri::Url;
 
 pub const SCHEME: &str = "onemind-box";
+/// What the page believes its access token is (dashboard `session.tsx` keeps it in sessionStorage as
+/// `onemind.token`). Not a secret: `forward` replaces it with the real token.
+pub const SSO_PLACEHOLDER: &str = "desktop-sso";
+/// How long one event poll waits for the box before it answers with nothing new.
+const POLL_WAIT: std::time::Duration = std::time::Duration::from_secs(20);
+/// After the first event, how long to collect more so a burst arrives in one answer.
+const POLL_BURST: std::time::Duration = std::time::Duration::from_millis(100);
+/// The reconnect delay the page's event client is told to use, in milliseconds.
+const POLL_RETRY_MS: u32 = 300;
+const POLL_MAX: usize = 256 * 1024;
 pub const LABEL: &str = "hub";
 /// Largest body forwarded either way.
 pub const MAX_BODY: usize = 64 * 1024 * 1024;
@@ -97,10 +117,15 @@ pub fn target(base: &str, path_and_query: &str) -> Option<String> {
     ok.then(|| format!("{base}{p}"))
 }
 
+/// Script run before the page: gives the dashboard a session, so it does not show its sign-in screen.
+pub fn sso_script() -> String {
+    format!("try {{ window.sessionStorage.setItem('onemind.token', '{SSO_PLACEHOLDER}'); }} catch (e) {{}}")
+}
+
 fn request_header_ok(name: &str) -> bool {
     matches!(
         name,
-        "accept" | "accept-language" | "content-type" | "authorization" | "if-none-match" | "if-modified-since" | "range"
+        "accept" | "accept-language" | "content-type" | "authorization" | "if-none-match" | "if-modified-since" | "range" | "last-event-id"
     ) || name.starts_with("x-onemind")
         || name.starts_with("x-csrf")
 }
@@ -206,11 +231,66 @@ pub fn plain(status: u16, text: &str) -> Response<Vec<u8>> {
         .expect("static response")
 }
 
-/// Answer one request of the window by forwarding it to the box over `http` (the pinned client).
-pub async fn forward(http: &reqwest::Client, base: &str, jar: &Jar, req: Request<Vec<u8>>) -> Response<Vec<u8>> {
-    if wants_stream(req.headers()) {
-        return plain(503, "stream_unavailable");
+/// True when `buf` holds at least one complete event (a block ended by a blank line that has data).
+pub fn has_event(buf: &[u8]) -> bool {
+    String::from_utf8_lossy(complete_part(buf)).lines().any(|l| l.starts_with("data:"))
+}
+
+/// The bytes of `buf` up to and including its last blank line: whole events only, never a cut one.
+/// Both `\n\n` and `\r\n\r\n` end a block.
+pub fn complete_part(buf: &[u8]) -> &[u8] {
+    let lf = buf.windows(2).rposition(|w| w == b"\n\n").map(|i| i + 2);
+    let crlf = buf.windows(4).rposition(|w| w == b"\r\n\r\n").map(|i| i + 4);
+    &buf[..lf.max(crlf).unwrap_or(0)]
+}
+
+/// The answer to one event poll: the complete events collected, or a comment when there were none,
+/// then the reconnect hint.
+pub fn poll_body(collected: &[u8]) -> Vec<u8> {
+    let mut out = complete_part(collected).to_vec();
+    if out.is_empty() {
+        out.extend_from_slice(b": idle\n\n");
     }
+    out.extend_from_slice(format!("retry: {POLL_RETRY_MS}\n\n").as_bytes());
+    out
+}
+
+/// Wait on the box's event stream for events (see the module notes) and answer once.
+async fn poll_stream(rb: reqwest::RequestBuilder) -> Response<Vec<u8>> {
+    let mut resp = match rb.send().await {
+        Ok(r) => r,
+        Err(_) => return plain(502, "unreachable"),
+    };
+    if !resp.status().is_success() {
+        return plain(resp.status().as_u16(), "stream_unavailable");
+    }
+    let mut buf: Vec<u8> = Vec::new();
+    let deadline = tokio::time::Instant::now() + POLL_WAIT;
+    let mut burst: Option<tokio::time::Instant> = None;
+    while buf.len() < POLL_MAX {
+        let until = burst.unwrap_or(deadline).min(deadline);
+        match tokio::time::timeout_at(until, resp.chunk()).await {
+            Ok(Ok(Some(chunk))) => {
+                buf.extend_from_slice(&chunk);
+                if burst.is_none() && has_event(&buf) {
+                    burst = Some(tokio::time::Instant::now() + POLL_BURST);
+                }
+            }
+            _ => break,
+        }
+    }
+    Response::builder()
+        .status(200)
+        .header(header::CONTENT_TYPE, "text/event-stream")
+        .header(header::CACHE_CONTROL, "no-store")
+        .body(poll_body(&buf))
+        .unwrap_or_else(|_| plain(502, "bad_response"))
+}
+
+/// Answer one request of the window by forwarding it to the box over `http` (the pinned client; a
+/// stream client for an event poll). `auth` is the current real access token: it replaces whatever
+/// `Authorization` the page sent (the placeholder), and is absent only when the keychain has none.
+pub async fn forward(http: &reqwest::Client, base: &str, jar: &Jar, auth: Option<&str>, req: &Request<Vec<u8>>) -> Response<Vec<u8>> {
     let pq = req.uri().path_and_query().map(|p| p.as_str()).unwrap_or("/");
     let Some(url) = target(base, pq) else { return plain(400, "bad_path") };
     if req.body().len() > MAX_BODY {
@@ -219,9 +299,12 @@ pub async fn forward(http: &reqwest::Client, base: &str, jar: &Jar, req: Request
     let method = req.method().clone();
     let mut rb = http.request(method.clone(), &url);
     for (k, v) in req.headers() {
-        if request_header_ok(k.as_str()) {
+        if request_header_ok(k.as_str()) && !(auth.is_some() && k == header::AUTHORIZATION) {
             rb = rb.header(k, v);
         }
+    }
+    if let Some(a) = auth {
+        rb = rb.bearer_auth(a);
     }
     let page_cookie = req.headers().get(header::COOKIE).and_then(|v| v.to_str().ok());
     if let Some(c) = jar.header(page_cookie) {
@@ -233,6 +316,9 @@ pub async fn forward(http: &reqwest::Client, base: &str, jar: &Jar, req: Request
     }
     if !req.body().is_empty() {
         rb = rb.body(req.body().clone());
+    }
+    if wants_stream(req.headers()) {
+        return poll_stream(rb).await;
     }
     let resp = match rb.send().await {
         Ok(r) => r,
@@ -328,11 +414,46 @@ mod tests {
     }
 
     #[test]
-    fn event_streams_are_not_forwarded() {
+    fn an_event_stream_request_is_recognised() {
         let mut h = HeaderMap::new();
         assert!(!wants_stream(&h));
         h.insert(header::ACCEPT, HeaderValue::from_static("text/event-stream"));
         assert!(wants_stream(&h));
+    }
+
+    #[test]
+    fn a_poll_answers_whole_events_only() {
+        let two = b"id: 7\ndata: {\"type\":\"a\"}\n\nid: 8\ndata: {\"type\":\"b\"}\n\nid: 9\ndata: {\"ty";
+        assert_eq!(complete_part(two), &two[..two.len() - "id: 9\ndata: {\"ty".len()]);
+        assert!(has_event(two));
+        assert_eq!(complete_part(b"id: 1\r\ndata: x\r\n\r\ntail"), b"id: 1\r\ndata: x\r\n\r\n");
+        assert_eq!(complete_part(b"no boundary yet"), b"");
+        assert_eq!(complete_part(b""), b"");
+    }
+
+    #[test]
+    fn keepalive_comments_are_not_events() {
+        assert!(!has_event(b": keepalive\n\n"));
+        assert!(!has_event(b"retry: 1000\n\n"));
+        assert!(!has_event(b"data: half"));
+        assert!(has_event(b": keepalive\n\ndata: {}\n\n"));
+    }
+
+    #[test]
+    fn the_poll_body_always_carries_the_reconnect_hint() {
+        let with = poll_body(b"id: 1\ndata: {}\n\nid: 2\nda");
+        assert_eq!(String::from_utf8(with).unwrap(), "id: 1\ndata: {}\n\nretry: 300\n\n");
+        let idle = String::from_utf8(poll_body(b"")).unwrap();
+        assert_eq!(idle, ": idle\n\nretry: 300\n\n");
+        assert!(!has_event(idle.as_bytes()), "an idle poll delivers no event");
+    }
+
+    #[test]
+    fn the_page_is_given_a_placeholder_session_never_a_token() {
+        let s = sso_script();
+        assert!(s.contains("onemind.token") && s.contains(SSO_PLACEHOLDER));
+        assert!(!s.contains("Bearer") && !s.contains("ses_"));
+        assert!(request_header_ok("last-event-id"));
     }
 
     #[test]
@@ -376,5 +497,82 @@ mod tests {
         assert!(!request_header_ok("host") && !request_header_ok("origin") && !request_header_ok("cookie"));
         assert!(response_header_ok("content-type") && response_header_ok("etag"));
         assert!(!response_header_ok("set-cookie") && !response_header_ok("content-length") && !response_header_ok("location"));
+    }
+
+    /// A one-connection stand-in for the box on loopback: records the request head, answers `reply`, and
+    /// keeps the connection open for `hold` before closing (as a live event stream does).
+    fn box_stub(reply: &'static str, hold: std::time::Duration) -> (String, std::sync::mpsc::Receiver<String>) {
+        use std::io::{Read, Write};
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}", l.local_addr().unwrap());
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let (mut s, _) = l.accept().unwrap();
+            let mut head = vec![0u8; 4096];
+            let n = s.read(&mut head).unwrap();
+            tx.send(String::from_utf8_lossy(&head[..n]).to_lowercase()).unwrap();
+            s.write_all(reply.as_bytes()).unwrap();
+            s.flush().unwrap();
+            std::thread::sleep(hold);
+        });
+        (base, rx)
+    }
+
+    fn run<F: std::future::Future>(f: F) -> F::Output {
+        tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap().block_on(f)
+    }
+
+    #[test]
+    fn the_placeholder_is_swapped_for_the_real_token_on_the_way_out() {
+        let (base, seen) = box_stub("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}", std::time::Duration::ZERO);
+        let req = Request::builder()
+            .uri("/v1/me")
+            .header(header::AUTHORIZATION, format!("Bearer {SSO_PLACEHOLDER}"))
+            .body(Vec::new())
+            .unwrap();
+        let resp = run(forward(&reqwest::Client::new(), &base, &Jar::default(), Some("real-access-token"), &req));
+        assert_eq!(resp.status(), 200);
+        let head = seen.recv().unwrap();
+        assert!(head.contains("authorization: bearer real-access-token"), "{head}");
+        assert!(!head.contains(SSO_PLACEHOLDER), "the placeholder must not reach the box: {head}");
+        assert_eq!(head.matches("authorization:").count(), 1);
+    }
+
+    #[test]
+    fn without_a_stored_token_the_page_header_goes_on_and_the_box_decides() {
+        let (base, seen) = box_stub("HTTP/1.1 401 Unauthorized\r\nContent-Length: 0\r\nConnection: close\r\n\r\n", std::time::Duration::ZERO);
+        let req = Request::builder().uri("/v1/me").header(header::AUTHORIZATION, "Bearer from-page").body(Vec::new()).unwrap();
+        let resp = run(forward(&reqwest::Client::new(), &base, &Jar::default(), None, &req));
+        assert_eq!(resp.status(), 401);
+        assert!(seen.recv().unwrap().contains("authorization: bearer from-page"));
+    }
+
+    #[test]
+    fn an_event_poll_returns_the_events_at_once_and_resumes_from_the_page_id() {
+        let events = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\nid: 7\ndata: {\"type\":\"action.created\"}\n\nid: 8\ndata: {\"type\":\"alert.opened\"}\n\nid: 9\ndata: {\"ty";
+        let (base, seen) = box_stub(events, std::time::Duration::from_secs(3));
+        let req = Request::builder()
+            .uri("/v1/events")
+            .header(header::ACCEPT, "text/event-stream")
+            .header("last-event-id", "6")
+            .body(Vec::new())
+            .unwrap();
+        let started = std::time::Instant::now();
+        let resp = run(forward(&reqwest::Client::new(), &base, &Jar::default(), Some("t"), &req));
+        assert!(started.elapsed() < std::time::Duration::from_secs(2), "events must not wait for the stream to end");
+        assert_eq!(resp.status(), 200);
+        assert_eq!(resp.headers()[header::CONTENT_TYPE], "text/event-stream");
+        let body = String::from_utf8(resp.into_body()).unwrap();
+        assert!(body.starts_with("id: 7\n") && body.contains("id: 8\n") && !body.contains("id: 9"), "{body}");
+        assert!(body.ends_with("retry: 300\n\n"));
+        assert!(seen.recv().unwrap().contains("last-event-id: 6"), "the page's resume point reaches the box");
+    }
+
+    #[test]
+    fn an_event_poll_refused_by_the_box_keeps_its_status() {
+        let (base, _seen) = box_stub("HTTP/1.1 401 Unauthorized\r\nContent-Length: 0\r\nConnection: close\r\n\r\n", std::time::Duration::ZERO);
+        let req = Request::builder().uri("/v1/events").header(header::ACCEPT, "text/event-stream").body(Vec::new()).unwrap();
+        let resp = run(forward(&reqwest::Client::new(), &base, &Jar::default(), Some("stale"), &req));
+        assert_eq!(resp.status(), 401, "lib.rs renews the token on 401 and asks again");
     }
 }

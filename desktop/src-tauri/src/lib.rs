@@ -10,6 +10,7 @@ mod api;
 mod approvals;
 mod controls;
 mod dictation;
+mod deeplink;
 mod discovery;
 mod events;
 mod files;
@@ -35,6 +36,8 @@ use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent}
 use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, Rect, State, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent};
 use tauri_plugin_autostart::ManagerExt as AutostartExt;
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
+use tauri_plugin_deep_link::DeepLinkExt;
+use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
 use tauri_plugin_notification::NotificationExt;
 use tauri_plugin_opener::OpenerExt;
 
@@ -73,6 +76,8 @@ struct App {
     /// Choices that belong to this computer (the global key), and where they are saved.
     prefs: Mutex<shortcut::Prefs>,
     config_dir: std::path::PathBuf,
+    /// Held while a refresh token is traded (renew_token).
+    renewing: tokio::sync::Mutex<()>,
 }
 
 #[derive(Serialize)]
@@ -339,7 +344,9 @@ fn hub_ready(b: &store::SavedBox) -> bool {
     b.ca_der.is_some() && b.url.starts_with("https://")
 }
 
-/// Answers one request of the hub window's scheme over the pinned connection of the box shown.
+/// Answers one request of the hub window's scheme over the pinned connection of the box shown, signed in
+/// with this person's own token from the keychain (hub.rs: single sign-on). When the box refuses the
+/// token, it is renewed once with the refresh token and the request is asked again.
 async fn hub_answer(app_handle: &AppHandle, req: tauri::http::Request<Vec<u8>>) -> tauri::http::Response<Vec<u8>> {
     let app = app_handle.state::<App>();
     let Some(id) = app.hub_box.lock().unwrap().clone() else { return hub::plain(404, "no_box") };
@@ -348,9 +355,17 @@ async fn hub_answer(app_handle: &AppHandle, req: tauri::http::Request<Vec<u8>>) 
     if !hub_ready(&b) {
         return hub::plain(403, "needs_pinned_box");
     }
-    match http_for(&app, &b, false) {
-        Ok(http) => hub::forward(&http, &b.url, &app.hub_jar, req).await,
-        Err(_) => hub::plain(503, "ca_invalid"),
+    let (Ok(http), Ok(plain_http)) = (http_for(&app, &b, hub::wants_stream(req.headers())), http_for(&app, &b, false)) else {
+        return hub::plain(503, "ca_invalid");
+    };
+    let token = store::token(&b.id);
+    let resp = hub::forward(&http, &b.url, &app.hub_jar, token.as_deref(), &req).await;
+    if resp.status() != 401 {
+        return resp;
+    }
+    match renew_token(&app, &b, &plain_http, token.as_deref()).await {
+        Some(fresh) => hub::forward(&http, &b.url, &app.hub_jar, Some(&fresh), &req).await,
+        None => resp,
     }
 }
 
@@ -394,6 +409,7 @@ fn open_hub_at(app_handle: &AppHandle, id: &str, path: Option<&str>) -> Result<(
         .inner_size(1280.0, 820.0)
         .min_inner_size(640.0, 480.0)
         .on_navigation(hub::allowed_navigation)
+        .initialization_script(hub::sso_script())
         .build()
         .map_err(|_| "open_failed".to_string())?;
     hub_presence(app_handle, true);
@@ -448,6 +464,49 @@ fn with_hub(app_handle: &AppHandle, script: String) {
 /// window of the box in use, then focus the bar.
 fn focus_runbar(app_handle: &AppHandle) {
     with_hub(app_handle, hub::RUNBAR_SCRIPT.to_string());
+}
+
+// ---- links and banner clicks (deeplink.rs) ----
+
+/// The box a link is about: the one the banner named, else (for an approval) the box that has that
+/// request waiting, else the box in the hub window, else the first box that can open the hub.
+fn link_box(app: &App, hint: Option<&str>, approval: Option<&str>) -> Option<String> {
+    if let Some(h) = hint.filter(|h| app.store.get(h).is_some()) {
+        return Some(h.to_string());
+    }
+    if let Some(a) = approval {
+        let last = app.last.lock().unwrap();
+        if let Some(id) = app.store.list().into_iter().map(|b| b.id).find(|id| last.get(id).is_some_and(|s| s.pending.iter().any(|p| p.id == a))) {
+            return Some(id);
+        }
+    }
+    let shown = app.hub_box.lock().unwrap().clone();
+    shown.or_else(|| app.store.list().into_iter().find(hub_ready).map(|b| b.id)).or_else(|| app.store.list().into_iter().next().map(|b| b.id))
+}
+
+/// Open what a `onemind://` link (from a banner click, Mail, Messages or the phone) points at. Unknown or
+/// unsafe links do nothing. A link only shows something: a card, a page, a form.
+fn route_link(app_handle: &AppHandle, raw: &str, box_hint: Option<&str>) {
+    let Some(target) = deeplink::parse(raw) else { return };
+    let app = app_handle.state::<App>();
+    match target {
+        deeplink::Target::Approval(action) => {
+            show_popover(app_handle);
+            if let Some(id) = link_box(&app, box_hint, Some(&action)) {
+                let _ = app_handle.emit("open-approval", json!({ "box_id": id, "action_id": action }));
+            }
+        }
+        deeplink::Target::Hub(path) => match link_box(&app, box_hint, None) {
+            Some(id) if open_hub_at(app_handle, &id, Some(&path)).is_ok() => {}
+            _ => show_popover(app_handle),
+        },
+        deeplink::Target::Space(n) => go_space(app_handle, n),
+        deeplink::Target::Needs => show_popover(app_handle),
+        deeplink::Target::Join(link) => {
+            show_popover(app_handle);
+            let _ = app_handle.emit("join-link", json!({ "link": link }));
+        }
+    }
 }
 
 // ---- the global key (shortcut.rs) ----
@@ -1016,6 +1075,9 @@ async fn refresh_one(app_handle: &AppHandle, b: &store::SavedBox) {
                 };
                 if st.reachable && b.ca_der.is_some() {
                     learn_away(&app, b, &http, &t).await;
+                match renew(&app, b, &http, &st, &t).await {
+                    Some(fresh) => api::status(&http, &b.id, &b.url, &fresh).await,
+                    None => st,
                 }
                 st
             }
@@ -1034,9 +1096,19 @@ async fn refresh_one(app_handle: &AppHandle, b: &store::SavedBox) {
 
 /// A joined box's access token lives minutes; when the box refuses it, trade the refresh token
 /// for a new pair (once) and keep both in the keychain. Returns the new access token.
-async fn renew(b: &store::SavedBox, http: &reqwest::Client, st: &api::Status) -> Option<String> {
+async fn renew(app: &App, b: &store::SavedBox, http: &reqwest::Client, st: &api::Status, stale: &str) -> Option<String> {
     if st.error.as_deref() != Some("unauthorized") || b.ca_der.is_none() {
         return None;
+    }
+    renew_token(app, b, http, Some(stale)).await
+}
+
+/// One renewal at a time per app: a refresh token works once, so the popover's poll and the hub window
+/// must not both spend it. A caller that waited finds the new token already in the keychain and uses it.
+async fn renew_token(app: &App, b: &store::SavedBox, http: &reqwest::Client, stale: Option<&str>) -> Option<String> {
+    let _one = app.renewing.lock().await;
+    if let Some(now) = store::token(&b.id).filter(|t| Some(t.as_str()) != stale) {
+        return Some(now);
     }
     let t = join::refresh(http, &b.url, &store::refresh_token(&b.id)?).await.ok()?;
     store::save_token(&b.id, &t.access_token).ok()?;
@@ -1057,7 +1129,9 @@ fn notify_new(app_handle: &AppHandle, b: &store::SavedBox, st: &api::Status) {
         inbox::banners(&b.id, name, &st.pending, st.inbox.as_deref(), st.alerts.as_deref(), &mut seen, quiet_backlog)
     };
     for x in banners {
-        let _ = app_handle.notification().builder().title(plain(&x.title)).body(plain(&x.body)).show();
+        // `open` and `box` ride along so a click on the banner opens the item (route_link). The banner has
+        // no buttons and a click only shows the item; nothing is approved by it.
+        let _ = app_handle.notification().builder().title(plain(&x.title)).body(plain(&x.body)).extra("open", x.open).extra("box", &b.id).show();
     }
 }
 
@@ -1252,7 +1326,10 @@ fn show_popover(app_handle: &AppHandle) {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        // The single-instance plugin comes first and, with its `deep-link` feature, hands a link opened on
+        // Windows or Linux (a second launch) to the deep-link plugin below.
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| toggle_popover(app, None)))
+        .plugin(tauri_plugin_deep_link::init())
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
@@ -1294,6 +1371,7 @@ pub fn run() {
                 reach_read: Mutex::new(HashMap::new()),
                 hub_box: Mutex::new(None),
                 hub_jar: hub::Jar::default(),
+                renewing: tokio::sync::Mutex::new(()),
             });
 
             let needs = MenuItem::with_id(app, "needs", "Nothing needs you", true, None::<&str>)?;
@@ -1402,6 +1480,40 @@ pub fn run() {
                     let _ = w.show();
                 }
             }
+            // Links: `onemind://` and `onemind-join:` (deeplink.rs). macOS delivers them to the running app;
+            // Windows and Linux register the schemes at run time.
+            #[cfg(any(windows, target_os = "linux"))]
+            let _ = app.deep_link().register_all();
+            let links = app.handle().clone();
+            app.deep_link().on_open_url(move |ev| {
+                for u in ev.urls() {
+                    route_link(&links, u.as_str(), None);
+                }
+            });
+            // The app was started by a link: open it once the first window exists.
+            if let Ok(Some(urls)) = app.deep_link().get_current() {
+                let first = app.handle().clone();
+                tauri::async_runtime::spawn(async move {
+                    tokio::time::sleep(Duration::from_millis(800)).await;
+                    for u in urls {
+                        route_link(&first, u.as_str(), None);
+                    }
+                });
+            }
+            // A click on a banner opens the item it is about. The banner has no buttons, and a click
+            // only shows the item.
+            let clicks = app.handle().clone();
+            let _ = app.notification().on_action(move |a| {
+                if a.action_id() != "tap" {
+                    return;
+                }
+                let extra = |k: &str| a.notification().and_then(|n| n.extra().get(k)).and_then(|v| v.as_str()).map(str::to_string);
+                if let Some(open) = extra("open") {
+                    let (h, bx) = (clicks.clone(), extra("box"));
+                    tauri::async_runtime::spawn(async move { route_link(&h, &open, bx.as_deref()) });
+                }
+            });
+
             // The system-wide key. A key the OS refuses is reported in the popover (shortcut_get: active=false).
             if !prefs.global_key.is_empty() {
                 let _ = app.global_shortcut().register(prefs.global_key.as_str());
