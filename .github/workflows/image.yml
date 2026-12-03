@@ -34,8 +34,8 @@ permissions:
 # The arm64-efi battery (T1) is tier 3 for now, not tier 2: F11 (time_to_dashboard 93.9 s against the 90 s budget)
 # failed on the hosted arm64 runner. TODO: investigate that runner's speed (the budget is NOT to be changed);
 # move the arm64-efi battery into the always-on matrix once F11 passes there. The arm64-efi IMAGE still builds.
-# A release or a dev build needs the tier 3 artifacts, so it must come from a full dispatch run (see release.yml
-# and dev-build.yml); the ordinary tier 1 + 2 runs do not carry them.
+# A dev build needs the tier 3 artifacts, so it must come from a full dispatch run (see dev-build.yml); the ordinary
+# tier 1 + 2 runs do not carry them. These images never ship: security-nightly.yml builds, release.yml promotes.
 # Concurrency: a newer push to the same PR cancels that PR's superseded run (different PRs have different refs, so
 # they never cancel each other); a newer push to release/next cancels the superseded release/next run; runs on
 # main, the nightly schedule and manual dispatches are never cancelled (each gets its own group).

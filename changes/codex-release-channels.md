@@ -1,0 +1,5 @@
+---
+pr: pending
+branch: codex/release-channels
+---
+One release path (founder decision 2026-12-02): the security nightly is the only workflow that builds and signs OS images, and release.yml becomes the promote step. It takes one published security build and puts the same bytes on the stable channel without rebuilding. It first checks that the nightly run for that exact commit passed every build, battery, installer and publish job, and it refuses dev and throwaway-key builds. It then checks that the security channel signed those files, that every file has the digest GitHub recorded for the nightly asset, and that the installer sums are signed under the committed RAUC CA. The stable channel's TUF metadata is signed in the main-only tuf-signing environment, behind the nightly's publish switch, and the release notes come from the change fragments. The nightly's 6-hourly timestamp job keeps every published channel fresh. The phone app release moves to release-android.yml. The channel design, version names and open decisions are in docs/learning/founder/18-release-channels.md.

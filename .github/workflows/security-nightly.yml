@@ -651,29 +651,34 @@ jobs:
       XK: ${{ secrets.ONEMIND_TUF_TIMESTAMP_KEY }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
-      - name: Re-sign timestamp (and snapshot/targets near expiry)
+      # Every published channel: security (built here) and each channel release.yml promotes to (stable), so a
+      # promoted channel never goes stale (timestamp.json lives one day). A channel not published yet is skipped.
+      - name: Re-sign timestamp (and snapshot/targets near expiry) on every published channel
         run: |
           if [ "$SW" != true ] || [ -z "$XK" ]; then echo "publishing is off or the timestamp key is missing: nothing to re-sign"; exit 0; fi
-          mkdir -p repo
-          if ! gh release download "$CHANNEL_TAG" -R "$GITHUB_REPOSITORY" -D repo -p '*.json' 2>/dev/null; then
-            echo "no published channel yet"; exit 0; fi
           python3 -m venv "$RUNNER_TEMP/tuf"
           "$RUNNER_TEMP/tuf/bin/pip" install -q --require-hashes --only-binary :all: -r os/update/requirements-tuf.txt
           T="$RUNNER_TEMP/tuf/bin/python -I os/update/tuf-repo.py"
           a=(--timestamp-key env:XK); [ -n "$SK" ] && a+=(--snapshot-key env:SK); [ -n "$TK" ] && a+=(--targets-key env:TK)
-          root="os/rootfs/layers/base/usr/lib/onemind/tuf/$CHANNEL/root.json"
-          $T refresh --repo repo --root "$root" "${a[@]}"   # verifies the downloaded metadata first
-          $T verify --repo repo --root "os/rootfs/layers/base/usr/lib/onemind/tuf/$CHANNEL/root.json" --metadata-only
-          # rv8 F14: a renewed root committed since the last build goes out now, not with the next rebuild. add-root
-          # refuses a gap in the chain or a root the previous one did not sign; then a client that trusts only the
-          # channel's oldest root must walk to the committed one. Roots go up before the metadata that needs them.
-          added=$($T add-root --repo repo --root "$root")
-          first=$(ls repo | grep -E '^[0-9]+\.root\.json$' | sort -n | head -n 1)
-          $T verify --repo repo --root "repo/$first" --metadata-only
-          for f in $added; do gh release upload "$CHANNEL_TAG" -R "$GITHUB_REPOSITORY" --clobber "repo/$f"; done
-          gh release upload "$CHANNEL_TAG" -R "$GITHUB_REPOSITORY" --clobber repo/targets.json
-          gh release upload "$CHANNEL_TAG" -R "$GITHUB_REPOSITORY" --clobber repo/snapshot.json
-          gh release upload "$CHANNEL_TAG" -R "$GITHUB_REPOSITORY" --clobber repo/timestamp.json
+          for CHANNEL in $(python3 -I -c 'import json; print(" ".join(json.load(open("os/update/channel.json"))["channels"]))'); do
+            CHANNEL_TAG="os-channel-$CHANNEL"
+            rm -rf repo; mkdir -p repo
+            if ! gh release download "$CHANNEL_TAG" -R "$GITHUB_REPOSITORY" -D repo -p '*.json' 2>/dev/null; then
+              echo "$CHANNEL: no published channel yet"; continue; fi
+            root="os/rootfs/layers/base/usr/lib/onemind/tuf/$CHANNEL/root.json"
+            $T refresh --repo repo --root "$root" "${a[@]}"   # verifies the downloaded metadata first
+            $T verify --repo repo --root "os/rootfs/layers/base/usr/lib/onemind/tuf/$CHANNEL/root.json" --metadata-only
+            # rv8 F14: a renewed root committed since the last build goes out now, not with the next rebuild. add-root
+            # refuses a gap in the chain or a root the previous one did not sign; then a client that trusts only the
+            # channel's oldest root must walk to the committed one. Roots go up before the metadata that needs them.
+            added=$($T add-root --repo repo --root "$root")
+            first=$(ls repo | grep -E '^[0-9]+\.root\.json$' | sort -n | head -n 1)
+            $T verify --repo repo --root "repo/$first" --metadata-only
+            for f in $added; do gh release upload "$CHANNEL_TAG" -R "$GITHUB_REPOSITORY" --clobber "repo/$f"; done
+            gh release upload "$CHANNEL_TAG" -R "$GITHUB_REPOSITORY" --clobber repo/targets.json
+            gh release upload "$CHANNEL_TAG" -R "$GITHUB_REPOSITORY" --clobber repo/snapshot.json
+            gh release upload "$CHANNEL_TAG" -R "$GITHUB_REPOSITORY" --clobber repo/timestamp.json
+          done
 
   # REL-03 (#302): a box refuses an expired root, so the nightly goes red 60 days before the committed
   # root expires, which is the signal to arrange the offline renewal. No secrets, no environment.

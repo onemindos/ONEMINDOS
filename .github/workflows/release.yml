@@ -1,218 +1,291 @@
 # SPDX-License-Identifier: Apache-2.0
-# Release (HANDOFF B2). Publishing is GATED on founder item F-27 (OS signing key and TUF root): this
-# workflow refuses to publish anything unsigned. Until the founder commits os/release/release-pubkey.pem
-# and adds the `release` environment with its signing secret, every run stops in the `gate` job.
-# Never runs on a PR. The image artefacts come from an image.yml run named by `image_run_id`.
-# UNPROVEN end to end: the publish job cannot run before F-27; the check script has unit tests.
-# The phone app (#880): the android job trusts the image run only when it is a successful push or manual image.yml
-# run whose commit is on main or release/next (scripts/release/check-image-run.py), builds the signed APK from that
-# commit and checks it with scripts/check-apk from the workflow's own ref; publish attaches onemind-<version>.apk, .sha256 and .sha256.sig (scripts/release/apk-assets.py).
+# Promote (founder, 2026-12-02): ONE pipeline builds and signs OS images, security-nightly.yml. This workflow never
+# builds: it takes one published security-nightly build (os-security-<version>) and puts the SAME bytes on another
+# channel (stable today; beta and per-fleet channels later). Design and terms: docs/learning/founder/18-release-channels.md.
+#   gate     the build tag's generated commit names its security-nightly run; that run is this repo's scheduled or
+#            manual run on main for the tag's parent commit, it succeeded, and every build, battery, installer, tuf
+#            and publish job passed (scripts/release/promote.py run-id, check-run). -dev builds are refused.
+#   verify   download the build release; its targets.json must be signed under the committed security root; every
+#            file has the digest GitHub recorded for the nightly asset, and every bundle, SBOM and CVE report matches
+#            that signed targets.json (promote.py same-bytes); the installer's checksums are signed by the RAUC signer
+#            that chains to the committed os/update/rauc-ca.pem (installer-sums.sh verify). Release notes come from
+#            the changes/ fragments since the previous promotion to the channel. No secret.
+#   tuf      new targets/snapshot/timestamp for the target channel listing those same files (tuf-repo.py build);
+#            with throwaway keys unless publishing. Reads the online TUF keys only in `tuf-signing` (main only, D-010).
+#   publish  os-<channel>-<version> tagged at the build's own commit, the same files attached, every asset digest
+#            compared with the nightly's (promote.py digests-match), then the channel (targets first, timestamp last).
+# Publishing needs the same switch as the nightly: the online keys, the channel's committed root.json,
+# vars.ONEMIND_SECURITY_PUBLISH == "true" and dry_run unticked. Never runs on a PR. No RAUC key is read anywhere here.
+# The phone app has its own workflow, release-android.yml. The 6-hourly timestamp job in security-nightly.yml keeps
+# every published channel fresh, this one included.
 name: release
 
 on:
   workflow_dispatch:
     inputs:
-      version:
-        description: 'Release version, e.g. 0.1.0'
+      nightly_tag:
+        description: 'The security-nightly build to promote, e.g. os-security-0.1.20261203022301'
         required: true
-      image_run_id:
-        description: 'image.yml run whose artefacts to release'
-        required: true
+      channel:
+        description: 'Channel to promote it to'
+        type: choice
+        options: [stable]
+        default: stable
+      dry_run:
+        description: 'Never publish, even with keys and the switch on'
+        type: boolean
+        default: true
 
 permissions:
   contents: read
 
+concurrency:
+  group: security-channel          # one writer for every channel: the nightly, its timestamp job and promotions
+  cancel-in-progress: false
+
 jobs:
   gate:
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
-      - name: Refuse without the release public key (F-27)
-        run: |
-          test -f os/release/release-pubkey.pem || { echo "REFUSED: os/release/release-pubkey.pem is not committed (founder item F-27: signing key and TUF root). Nothing is published."; exit 2; }
-          grep -q "BEGIN PUBLIC KEY" os/release/release-pubkey.pem || { echo "REFUSED: release-pubkey.pem is not a public key"; exit 2; }
-          if grep -q "PRIVATE KEY" os/release/release-pubkey.pem; then echo "REFUSED: a private key is committed"; exit 2; fi
-      - name: Check script self-test
-        run: python3 -I -m unittest discover -s test/unit -p 'test_release.py'
-      - name: Phone APK checks self-test (#880)
-        run: python3 -I -m unittest discover -s test/unit -p 'test_check_apk.py'
-      - name: Image run checks self-test (#880)
-        run: python3 -I -m unittest discover -s test/unit -p 'test_check_image_run.py'
-      - name: Refuse a development version
-        env:
-          VERSION: ${{ inputs.version }}
-        run: |
-          case "$VERSION" in *-dev*|"") echo "REFUSED: '$VERSION' is a development version"; exit 2;; esac
-      - name: Client apps take this version (desktop and mobile; stamping happens in their build jobs)
-        env:
-          VERSION: ${{ inputs.version }}
-        run: |
-          # Refuses a version the stores cannot take, and proves the stamper and the drift test pass.
-          python3 -I -m unittest discover -s test/unit -p 'test_client_versions.py'
-          cp -r . "$RUNNER_TEMP/stamp-try" && python3 -I scripts/release/stamp-client-versions.py --root "$RUNNER_TEMP/stamp-try" --version "$VERSION" --build "$GITHUB_RUN_NUMBER"
-
-  android:
-    # The phone app (#880), built from the commit the image was built from and checked by scripts/check-apk.
-    # Holds the Android upload-key secrets and a read-only token; the job that writes the release never sees them.
-    needs: gate
-    runs-on: ubuntu-24.04
-    timeout-minutes: 60
-    environment: release
+    timeout-minutes: 10
     permissions:
       contents: read
       actions: read
     outputs:
-      sha: ${{ steps.commit.outputs.sha }}
-      apk_sha256: ${{ steps.check.outputs.sha256 }}
+      version: ${{ steps.build.outputs.version }}
+      commit: ${{ steps.build.outputs.commit }}
+      parent: ${{ steps.build.outputs.parent }}
+      channel_tag: ${{ steps.chan.outputs.channel_tag }}
+      prefix: ${{ steps.chan.outputs.prefix }}
     steps:
-      # The workflow's own ref, apart from the image commit: the run check, the stamper and scripts/check-apk run
-      # from here, so the code being released can never replace the checks it must pass.
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
-          path: trusted
-          fetch-depth: 0              # origin/main and origin/release/next, for the reachability check
+          fetch-depth: 0              # tags and origin/main
           persist-credentials: false
-      - name: The commit the image run built (a successful push or manual image.yml run, on main or release/next)
-        id: commit
+      - name: Promote rules self-test
+        run: python3 -I -m unittest discover -s test/unit -p 'test_release_promote.py'
+      - name: Which channel (os/update/channel.json; never the security channel itself)
+        id: chan
+        env:
+          CHANNEL: ${{ inputs.channel }}
+        run: |
+          set -euo pipefail
+          out=$(python3 -I scripts/release/promote.py channel --name "$CHANNEL")
+          { echo "channel_tag=${out% *}"; echo "prefix=${out#* }"; } >> "$GITHUB_OUTPUT"
+      - name: The build, its run, and every job of that run passed for its exact commit
+        id: build
         env:
           GH_TOKEN: ${{ github.token }}
-          RUN_ID: ${{ inputs.image_run_id }}
+          TAG: ${{ inputs.nightly_tag }}
         run: |
           set -euo pipefail
-          [[ "$RUN_ID" =~ ^[1-9][0-9]*$ ]] || { echo "REFUSED: image_run_id '$RUN_ID' is not a run number"; exit 2; }
-          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID" > "$RUNNER_TEMP/image-run.json"
-          # Refuses a run started by a PR (fork PRs included), another workflow, a failed run, or a commit that is
-          # not on origin/main or origin/release/next: no unreviewed code ever sees the upload key below.
-          sha=$(python3 -I trusted/scripts/release/check-image-run.py --run-json "$RUNNER_TEMP/image-run.json" \
-            --run-id "$RUN_ID" --repo "$GITHUB_REPOSITORY" --git trusted)
-          echo "sha=$sha" >> "$GITHUB_OUTPUT"
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
-        with:
-          ref: ${{ steps.commit.outputs.sha }}
-          path: app
-          persist-credentials: false
-      - name: Refuse an unsigned phone build
-        env:
-          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
-        run: |
-          # Presence only; the values are never printed. Without them the build script would make a debug-signed APK.
-          for v in ANDROID_KEYSTORE_BASE64 ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD; do
-            test -n "${!v}" || { echo "REFUSED: Android signing secrets are not all set ($v missing); no phone release"; exit 2; }
-          done
-      - name: Stamp the release version into the app
-        env:
-          VERSION: ${{ inputs.version }}
-        run: python3 -I trusted/scripts/release/stamp-client-versions.py --root app --version "$VERSION" --build "$GITHUB_RUN_NUMBER"
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
-        with:
-          node-version: '22'
-          cache: npm
-          cache-dependency-path: app/mobile/package-lock.json
-      - run: npm ci
-        working-directory: app/mobile
-      - name: Android SDK packages (the NDK React Native pins, CMake for expo-modules-core)
-        working-directory: app/mobile
-        run: |
-          set -euo pipefail
-          ndk=$(sed -nE 's/^ndkVersion = "([^"]+)"/\1/p' node_modules/react-native/gradle/libs.versions.toml)
-          [ -n "$ndk" ] || { echo "::error::ndkVersion not found in react-native's libs.versions.toml"; exit 1; }
-          sm="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
-          (yes || true) | "$sm" --licenses > /dev/null
-          "$sm" --install "ndk;$ndk" "cmake;3.22.1" > /dev/null
-      - name: Build the signed release APK
-        working-directory: app/mobile
-        env:
-          VERSION: ${{ inputs.version }}
-          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
-        run: |
-          set -euo pipefail
-          code=$(python3 -I -c 'import json; print(json.load(open("app.json"))["expo"]["android"]["versionCode"])')
-          scripts/android-release-build.sh "$RUNNER_TEMP/android-out" "$code" "$VERSION"
-          echo "CODE=$code" >> "$GITHUB_ENV"
-      - name: Check the APK (package, version, not debuggable, release key, no demo module)
-        id: check
-        env:
-          VERSION: ${{ inputs.version }}
-        run: |
-          set -euo pipefail
-          apk="$RUNNER_TEMP/android-out/onemind-android-$VERSION.apk"
-          python3 -I trusted/scripts/check-apk --apk "$apk" --version "$VERSION" --version-code "$CODE"
-          mkdir -p "$RUNNER_TEMP/apk-out" && cp "$apk" "$RUNNER_TEMP/apk-out/"
-          echo "sha256=$(sha256sum "$apk" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: android-apk
-          path: ${{ runner.temp }}/apk-out/*.apk
-          if-no-files-found: error
-          retention-days: 1
+          [[ "$TAG" =~ ^os-security-[0-9]+\.[0-9]+\.[0-9]{14}$ ]] || { echo "REFUSED: '$TAG' is not a security build tag"; exit 2; }
+          commit=$(git rev-parse --verify "refs/tags/$TAG^{commit}")
+          parent=$(git rev-parse --verify "$commit^")
+          git merge-base --is-ancestor "$parent" origin/main || { echo "REFUSED: $TAG was not built from main"; exit 2; }
+          git log -1 --format=%B "$commit" > "$RUNNER_TEMP/msg.txt"
+          rid=$(python3 -I scripts/release/promote.py run-id --tag "$TAG" --message-file "$RUNNER_TEMP/msg.txt")
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$rid" > "$RUNNER_TEMP/run.json"
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$rid/jobs" --paginate --jq '.jobs[]' | jq -s '{jobs: .}' > "$RUNNER_TEMP/jobs.json"
+          python3 -I scripts/release/promote.py check-run --run-json "$RUNNER_TEMP/run.json" --jobs-json "$RUNNER_TEMP/jobs.json" \
+            --run-id "$rid" --repo "$GITHUB_REPOSITORY" --parent-sha "$parent"
+          { echo "version=${TAG#os-security-}"; echo "commit=$commit"; echo "parent=$parent"; } >> "$GITHUB_OUTPUT"
 
-  publish:
-    needs: [gate, android]
+  verify:
+    needs: gate
     runs-on: ubuntu-24.04
     timeout-minutes: 30
-    environment: release           # reviewers and the signing secret live here (separate from RAUC/TUF jobs, H-07)
-    permissions:
-      contents: write
-      actions: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ inputs.nightly_tag }}
+      CHANNEL: ${{ inputs.channel }}
+      VERSION: ${{ needs.gate.outputs.version }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
-      - name: Fetch the image artefacts
-        env:
-          GH_TOKEN: ${{ github.token }}
-          RUN_ID: ${{ inputs.image_run_id }}
-        run: |
-          mkdir -p dl rel
-          # A normal image.yml run builds tier 1 + 2 only. Tier 3 (vm-do, rpi5, aws, azure, gcp, hetzner; issue #1110)
-          # exists only in a run started with workflow_dispatch full=true, and a release publishes all of them.
-          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID/artifacts" --paginate --jq '.artifacts[] | select(.expired | not) | .name' > artifacts.txt
-          for n in image-debian-vm-do image-debian-rpi5 image-debian-cloud-aws image-debian-cloud-azure image-debian-cloud-gcp image-debian-cloud-hetzner; do
-            grep -qx "$n" artifacts.txt || { echo "REFUSED: run $RUN_ID has no $n artifact; a release needs a full image.yml run (workflow_dispatch with full=true)"; exit 2; }
-          done
-          gh run download "$RUN_ID" --repo "$GITHUB_REPOSITORY" --dir dl
-          # Every file is classified (images, RAUC bundles, installer stick, cloud images) or the release is
-          # refused; development builds are refused too (scripts/release/collect.py).
-          python3 -I scripts/release/collect.py --dl dl --out rel --kinds-out kinds.json
-      - name: Sign SHA256SUMS (key from the release environment; never printed)
-        env:
-          RELEASE_SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY }}
-        run: |
-          test -n "$RELEASE_SIGNING_KEY" || { echo "REFUSED: RELEASE_SIGNING_KEY is not set (F-27)"; exit 2; }
-          (cd rel && sha256sum -- * > ../SHA256SUMS) && mv SHA256SUMS rel/
-          umask 077
-          printf '%s' "$RELEASE_SIGNING_KEY" > "$RUNNER_TEMP/k.pem"
-          openssl dgst -sha256 -sign "$RUNNER_TEMP/k.pem" -out rel/SHA256SUMS.sig rel/SHA256SUMS
-          rm -f "$RUNNER_TEMP/k.pem"
-      - name: Verify before publishing (refuses unsigned)
-        env:
-          VERSION: ${{ inputs.version }}
-        run: python3 -I scripts/release/check-signed.py --dir rel --pubkey os/release/release-pubkey.pem --manifest-out rel-manifest.json --kinds kinds.json --version "$VERSION"
-      - name: Keep the manifest (the downloads page reads site/src/data/releases.json, built from it)
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: release-manifest
-          path: rel-manifest.json
+          fetch-depth: 0              # the changes/ fragments since the previous promotion
+          persist-credentials: false
+      - name: Download the build release exactly as published
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" > nightly.json
+          gh release download "$TAG" -R "$GITHUB_REPOSITORY" -D dl
+          ls -la dl
+      - name: The security channel signed these files (committed root; expiry ignored on purpose)
+        run: |
+          set -euo pipefail
+          root=os/rootfs/layers/base/usr/lib/onemind/tuf/security/root.json
+          test -s "$root" || { echo "REFUSED: no committed security root; nothing can have been published"; exit 2; }
+          python3 -m venv "$RUNNER_TEMP/tuf"
+          "$RUNNER_TEMP/tuf/bin/pip" install -q --require-hashes --only-binary :all: -r os/update/requirements-tuf.txt
+          "$RUNNER_TEMP/tuf/bin/python" -I scripts/release/promote.py check-signature --root "$root" --targets dl/targets.json
+      - name: Same bytes (GitHub's digests and the signed targets), release records for the new channel
+        run: python3 -I scripts/release/promote.py same-bytes --dir dl --assets-json nightly.json --targets dl/targets.json --version "$VERSION" --out-dir recs
+      - name: The installer's checksums are signed by the RAUC signer under the committed CA
+        run: |
+          set -euo pipefail
+          test -s os/update/rauc-ca.pem || { echo "REFUSED: os/update/rauc-ca.pem is not committed"; exit 2; }
+          sh scripts/release/installer-sums.sh verify dl os/update/rauc-ca.pem
+      - name: Release notes from the change fragments since the previous promotion to this channel
+        env:
+          PREFIX: ${{ needs.gate.outputs.prefix }}
+          COMMIT: ${{ needs.gate.outputs.commit }}
+        run: |
+          set -euo pipefail
+          prev=$(git tag -l "$PREFIX*" --sort=-v:refname | head -n 1)
+          python3 -I scripts/release/promote.py notes --git . --to "$COMMIT" --since "$prev" --version "$VERSION" --channel "$CHANNEL" --out notes.md
+          cat notes.md >> "$GITHUB_STEP_SUMMARY"
+      - name: What gets re-published (the build release minus the security channel's own metadata)
+        run: |
+          mkdir -p pub
+          for f in dl/*; do
+            n=$(basename "$f")
+            [[ "$n" =~ ^([0-9]+\.)?root\.json$|^(targets|snapshot|timestamp)\.json$ ]] || cp "$f" "pub/$n"
+          done
+          ls -la pub
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: promote
+          path: |
+            pub/
+            recs/
+            notes.md
+            nightly.json
+          retention-days: 14
+          compression-level: 0
+
+  tuf:
+    needs: [gate, verify]
+    runs-on: ubuntu-24.04
+    environment: tuf-signing   # D-010: the online TUF keys are Environment secrets, main only
+    timeout-minutes: 30
+    outputs:
+      publish: ${{ steps.switch.outputs.publish }}
+    env:
+      CHANNEL: ${{ inputs.channel }}
+      CHANNEL_TAG: ${{ needs.gate.outputs.channel_tag }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
-          name: android-apk
-          path: apk-in
-      - name: Phone APK, its checksum and the checksum signature (key never printed)
+          name: promote
+          path: in
+      - name: Publish switch (all online keys + the channel's committed root + ONEMIND_SECURITY_PUBLISH + not a dry run)
+        id: switch
         env:
-          RELEASE_SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY }}
-          VERSION: ${{ inputs.version }}
-          APK_SHA256: ${{ needs.android.outputs.apk_sha256 }}
-        run: python3 -I scripts/release/apk-assets.py --apk "apk-in/onemind-android-$VERSION.apk" --version "$VERSION" --out apk --pubkey os/release/release-pubkey.pem --expect-sha256 "$APK_SHA256"
-      - name: Publish the GitHub release
+          SW: ${{ vars.ONEMIND_SECURITY_PUBLISH }}
+          DRY: ${{ inputs.dry_run }}
+          KEYS: ${{ secrets.ONEMIND_TUF_TARGETS_KEY != '' && secrets.ONEMIND_TUF_SNAPSHOT_KEY != '' && secrets.ONEMIND_TUF_TIMESTAMP_KEY != '' }}
+        run: |
+          root=false; [ -s "os/rootfs/layers/base/usr/lib/onemind/tuf/$CHANNEL/root.json" ] && root=true
+          publish=false
+          [ "$KEYS" = true ] && [ "$root" = true ] && [ "$SW" = true ] && [ "$DRY" != true ] && publish=true
+          echo "publish=$publish" >> "$GITHUB_OUTPUT"
+          echo "publish=$publish (keys=$KEYS committed_root=$root switch=${SW:-unset} dry_run=$DRY)" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Previous channel metadata (if the channel exists)
+        if: steps.switch.outputs.publish == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
-          VERSION: ${{ inputs.version }}
-          TARGET: ${{ needs.android.outputs.sha }}
         run: |
-          gh release create "v$VERSION" rel/* apk/* --repo "$GITHUB_REPOSITORY" --target "$TARGET" --title "OneMind OS $VERSION" \
-            --notes "Signed release. Verify SHA256SUMS.sig against os/release/release-pubkey.pem. Phone app: onemind-$VERSION.apk (check it with onemind-$VERSION.apk.sha256 and its .sig, same key); install steps: https://github.com/$GITHUB_REPOSITORY/blob/v$VERSION/mobile/docs/install-android.md"
+          mkdir -p prev
+          # A channel that exists MUST come down complete: version 1 again would be refused by every box.
+          if gh release view "$CHANNEL_TAG" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release download "$CHANNEL_TAG" -R "$GITHUB_REPOSITORY" -D prev \
+              -p '[0-9]*.root.json' -p targets.json -p snapshot.json -p timestamp.json
+            for f in targets snapshot timestamp; do [ -s "prev/$f.json" ] || { echo "channel lacks $f.json" >&2; exit 1; }; done
+          else
+            echo "no published $CHANNEL channel yet: this promotion starts it"
+          fi
+      - name: Channel metadata for the same files (release keys when publishing, else throwaway keys) and client verification
+        env:
+          # the online TUF keys reach this job's commands only on a publishing run
+          TK: ${{ inputs.dry_run == false && vars.ONEMIND_SECURITY_PUBLISH == 'true' && secrets.ONEMIND_TUF_TARGETS_KEY || '' }}
+          SK: ${{ inputs.dry_run == false && vars.ONEMIND_SECURITY_PUBLISH == 'true' && secrets.ONEMIND_TUF_SNAPSHOT_KEY || '' }}
+          XK: ${{ inputs.dry_run == false && vars.ONEMIND_SECURITY_PUBLISH == 'true' && secrets.ONEMIND_TUF_TIMESTAMP_KEY || '' }}
+          PUBLISH: ${{ steps.switch.outputs.publish }}
+        run: |
+          set -euo pipefail
+          python3 -m venv "$RUNNER_TEMP/tuf"
+          "$RUNNER_TEMP/tuf/bin/pip" install -q --require-hashes --only-binary :all: -r os/update/requirements-tuf.txt
+          T="$RUNNER_TEMP/tuf/bin/python -I os/update/tuf-repo.py"
+          rels=$(for f in in/recs/release-*.json; do printf -- '--release %s ' "$f"; done)
+          if [ "$PUBLISH" = true ]; then
+            root="os/rootfs/layers/base/usr/lib/onemind/tuf/$CHANNEL/root.json"
+            $T build --repo repo --root "$root" --prev prev $rels --targets-key env:TK --snapshot-key env:SK --timestamp-key env:XK
+          else
+            echo "DRY RUN: throwaway TUF root and keys, made here and deleted below"
+            umask 077; K="$RUNNER_TEMP/ephemeral-tuf"
+            $T keygen --out-dir "$K"
+            ONEMIND_TUF_EPHEMERAL=1 $T init-root --root-key "$K/root.key" --targets-pub "$K/targets.pub" \
+              --snapshot-pub "$K/snapshot.pub" --timestamp-pub "$K/timestamp.pub" --out dry-root
+            root=dry-root/root.json
+            $T build --repo repo --root "$root" $rels --targets-key "$K/targets.key" --snapshot-key "$K/snapshot.key" --timestamp-key "$K/timestamp.key"
+            rm -rf "$K"
+          fi
+          $T verify --repo repo --root "$root"
+          mkdir -p meta; cp repo/*.json meta/
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: tuf-promote-metadata
+          path: meta/
+          retention-days: 30
+
+  publish:
+    needs: [gate, verify, tuf]
+    if: needs.tuf.outputs.publish == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ inputs.nightly_tag }}
+      CHANNEL: ${{ inputs.channel }}
+      CHANNEL_TAG: ${{ needs.gate.outputs.channel_tag }}
+      NEW_TAG: ${{ needs.gate.outputs.prefix }}${{ needs.gate.outputs.version }}
+      COMMIT: ${{ needs.gate.outputs.commit }}
+      VERSION: ${{ needs.gate.outputs.version }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          fetch-depth: 0
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: promote
+          path: in
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: tuf-promote-metadata
+          path: meta
+      - name: Tag the build's own commit for this channel (no new commit, no rebuild)
+        run: |
+          git tag "$NEW_TAG" "$COMMIT"
+          git push origin "refs/tags/$NEW_TAG"
+      - name: The channel's build release, with the same files
+        run: |
+          latest=false; [ "$CHANNEL" = stable ] && latest=true
+          gh release create "$NEW_TAG" -R "$GITHUB_REPOSITORY" --verify-tag --latest="$latest" \
+            --title "OneMind OS $VERSION ($CHANNEL)" --notes-file in/notes.md in/pub/*
+      - name: Every promoted asset is byte-identical to the nightly's
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/releases/tags/$NEW_TAG" > promoted.json
+          python3 -I scripts/release/promote.py digests-match --nightly-json in/nightly.json --promoted-json promoted.json
+      - name: Update the channel (targets first, timestamp.json last)
+        run: |
+          set -euo pipefail
+          gh release view "$CHANNEL_TAG" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1 || \
+            gh release create "$CHANNEL_TAG" -R "$GITHUB_REPOSITORY" --latest=false --title "OneMind OS $CHANNEL channel" \
+              --notes "TUF repository of the $CHANNEL update channel (os/update/CHANNEL.md). Do not download by hand; boxes verify every file."
+          up() { gh release upload "$CHANNEL_TAG" -R "$GITHUB_REPOSITORY" --clobber "$@"; }
+          for r in in/recs/release-*.json; do
+            for f in $(python3 -I -c 'import json,sys; print(" ".join(json.load(open(sys.argv[1]))["files"].values()))' "$r"); do
+              up "in/recs/$f"
+            done
+          done
+          up meta/[0-9]*.root.json meta/root.json meta/targets.json
+          up meta/snapshot.json
+          up meta/timestamp.json
+          # Keep only what targets.json lists plus the metadata (a box several releases behind still finds its files).
+          keep=$(python3 -I -c 'import json,os; t=json.load(open("meta/targets.json"))["signed"]["targets"]; print("\n".join(os.path.basename(p) for p in t))'; ls meta)
+          gh release view "$CHANNEL_TAG" -R "$GITHUB_REPOSITORY" --json assets -q '.assets[].name' | while read -r a; do
+            echo "$keep" | grep -qxF "$a" || gh release delete-asset "$CHANNEL_TAG" "$a" -R "$GITHUB_REPOSITORY" -y
+          done

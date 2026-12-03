@@ -1,5 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 """D-010: the online TUF keys are secrets of the GitHub Environment `tuf-signing`, and nothing else reads them.
+Exactly two workflows may read them, each only in named jobs that declare that environment: the nightly (builds and
+signs) and, since the founder's 2026-12-02 decision, release.yml's `tuf` job (promotes the same bytes to another
+channel; docs/learning/founder/18-release-channels.md).
 rv8 F3/F4: the RAUC signing secrets are secrets of the Environment `rauc-signing` (main only), read only by the jobs
 `rauc-keys`, `build` and (rv8 F17) `installer-sign`; `decide` refuses a publishing run unless rauc-keys found the RAUC CA as keyring.
 
@@ -15,6 +18,7 @@ import unittest
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 WORKFLOWS = os.path.join(ROOT, ".github", "workflows")
 NIGHTLY = "security-nightly.yml"
+PROMOTE = "release.yml"
 ENVIRONMENT = "tuf-signing"
 TUF_SECRET = re.compile(r"ONEMIND_TUF_[A-Z_]*KEY")
 RAUC_ENVIRONMENT = "rauc-signing"
@@ -29,14 +33,27 @@ def jobs(text):
 
 
 class TufSecrets(unittest.TestCase):
-    def test_no_workflow_but_the_nightly_reads_the_tuf_keys(self):
+    def test_no_workflow_but_the_nightly_and_the_promote_step_reads_the_tuf_keys(self):
         for name in sorted(os.listdir(WORKFLOWS)):
-            if name == NIGHTLY or not name.endswith((".yml", ".yaml")):
+            if name in (NIGHTLY, PROMOTE) or not name.endswith((".yml", ".yaml")):
                 continue
             with open(os.path.join(WORKFLOWS, name)) as f:
                 hits = [i + 1 for i, line in enumerate(f) if TUF_SECRET.search(line)]
-            self.assertEqual(hits, [], f"{name} mentions an online TUF key at line(s) {hits}: only {NIGHTLY} may, "
-                                       f"inside the {ENVIRONMENT} environment (D-010)")
+            self.assertEqual(hits, [], f"{name} mentions an online TUF key at line(s) {hits}: only {NIGHTLY} and "
+                                       f"{PROMOTE} may, inside the {ENVIRONMENT} environment (D-010)")
+
+    def test_the_promote_step_reads_the_tuf_keys_only_in_its_tuf_job_in_the_environment(self):
+        with open(os.path.join(WORKFLOWS, PROMOTE)) as f:
+            text = f.read()
+        found = jobs(text)
+        self.assertEqual({j for j, t in found.items() if TUF_SECRET.search(t)}, {"tuf"},
+                         "a release.yml job started or stopped reading the TUF keys: review it")
+        self.assertRegex(found["tuf"], rf"(?m)^    environment: {ENVIRONMENT}\b")
+        self.assertNotIn("pull_request", text)
+        # the keys reach the signing command only on a publishing run, never on a dry run
+        for k in ("TK", "SK", "XK"):
+            self.assertRegex(found["tuf"], rf"(?m)^          {k}: \$\{{\{{ inputs\.dry_run == false && "
+                                           rf"vars\.ONEMIND_SECURITY_PUBLISH == 'true' && secrets\.ONEMIND_TUF_")
 
     def test_every_nightly_job_that_reads_a_tuf_key_is_in_the_environment(self):
         with open(os.path.join(WORKFLOWS, NIGHTLY)) as f:

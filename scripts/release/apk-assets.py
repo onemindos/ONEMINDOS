@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
-"""The three phone files of a release (release.yml publish job; issue #880).
+"""The three phone files of a release (release-android.yml publish job; issue #880).
 
   RELEASE_SIGNING_KEY=<pem> apk-assets.py --apk FILE --version V --out DIR --pubkey PEM [--expect-sha256 HEX]
 
