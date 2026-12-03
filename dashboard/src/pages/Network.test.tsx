@@ -44,6 +44,7 @@ function response(value: unknown, code = 200) { return new Response(JSON.stringi
 function mount(answer: () => Response, token = 'owner-demo', firewall: () => Response = () => response(fwView)) {
   const fetch = vi.fn(async (url: string | URL | Request) => {
     const path = new URL(String(url)).pathname;
+    if (path === '/v1/me/spaces') return response({}, 404);
     expect(['/v1/network', '/v1/domains', '/v1/network/firewall', '/v1/mesh/devices']).toContain(path); // the screen reads only these routes
     if (path === '/v1/domains') return response({ enabled: false, acme: { account_thumbprint: null, issuance: 'not_available_yet' }, domains: [] });
     if (path === '/v1/mesh/devices') return response({ mesh: 'off', control: 'off', devices: [], pending_keys: [] });
@@ -98,7 +99,7 @@ it('says who may see it when the gateway refuses', async () => {
 it('tells an adult that only an owner can see the network, without asking the gateway', async () => {
   const fetch = mount(() => response(view), 'adult-demo');
   expect(await screen.findByText('Only an owner can see the network.')).toBeInTheDocument();
-  expect(fetch).not.toHaveBeenCalled();
+  expect(fetch.mock.calls.filter(([url]) => new URL(String(url)).pathname !== '/v1/me/spaces')).toEqual([]);
 });
 
 it('shows the firewall in plain words: what is open, to whom, and that nothing is open to the internet', async () => {
@@ -163,6 +164,7 @@ function mountWithWrites(fw: unknown, write: (path: string, method: string, body
   const fetch = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
     const path = new URL(String(url)).pathname;
     const method = init?.method ?? 'GET';
+    if (path === '/v1/me/spaces') return response({}, 404); // the shell's own read, not a Network call
     if (path === '/v1/network') return response(view);
     if (path === '/v1/network/firewall' && method === 'GET') return response(fw);
     if (path === '/v1/domains' && method === 'GET') return response({ enabled: false, acme: { account_thumbprint: null, issuance: 'not_available_yet' }, domains: [] }); // DomainsCard (release/next)

@@ -37,7 +37,7 @@ export interface ScreenDef {
    */
   hidden?: boolean;
   /** Available only on the opted-in Spaces desktop. */
-  previewOnly?: boolean;
+  spacesOnly?: boolean;
   load: ScreenLoader;
   /** More paths of the same screen (a detail page, a tab). Nav and window title stay this screen's. */
   extra?: { path: string; load?: ScreenLoader; /** Owner-only page: guarded by OwnerOnly (shell/ProOnly.tsx), titled with this text. */ owner?: string }[];

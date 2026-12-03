@@ -77,6 +77,7 @@ afterEach(() => vi.unstubAllGlobals());
 it.each(['global', 'settings'])('opens a matching tip from %s search', async scope => {
   const { user } = mount(scope === 'global' ? '/' : '/settings/appearance');
   if (scope === 'global') {
+    await screen.findByRole('navigation', { name: 'Main' }); // the shortcuts work once the desktop has opened
     await user.keyboard('{Control>}k{/Control}');
     await user.type(await screen.findByRole('combobox', { name: /Search apps/ }), 'backup');
     const options = within(await screen.findByRole('group', { name: 'Tips' }));
@@ -124,10 +125,12 @@ it('browses collections and searches the loaded pack with / and no further reque
   expect(states).toHaveTextContent('Add another person To do');
   expect(states).toHaveTextContent('Verify a backup restore Done');
   expect(states).toHaveTextContent('Save the recovery key To do');
+  // /v1/me/spaces is the shell's own read of the person's desktop choice.
   expect(fetch.mock.calls.map(([url]) => String(url)).sort()).toEqual([
     `${window.location.origin}/v1/auth/passkeys`,
     `${window.location.origin}/v1/backups/kit`,
     `${window.location.origin}/v1/backups/status`,
+    `${window.location.origin}/v1/me/spaces`,
     `${window.location.origin}/v1/tips`,
     `${window.location.origin}/v1/tips/collections`,
     `${window.location.origin}/v1/tips/whats-new`,
@@ -141,7 +144,7 @@ it('opens a real dashboard route from the tip, shows its clip caption, and copie
   const { fetch, user } = mount('/tips/find-an-app');
   expect(await screen.findByRole('heading', { name: market.title, level: 1 })).toBeInTheDocument();
   expect(screen.getByText('Open the Market.')).toBeInTheDocument();
-  expect(fetch.mock.calls.map(([url]) => String(url))).toEqual([`${window.location.origin}/v1/tips/find-an-app`]);
+  expect(fetch.mock.calls.map(([url]) => String(url)).filter(url => !url.endsWith('/v1/me/spaces'))).toEqual([`${window.location.origin}/v1/tips/find-an-app`]);
   await user.click(screen.getByRole('button', { name: 'Copy link' }));
   expect(await navigator.clipboard.readText()).toBe(`${window.location.origin}/tips/find-an-app`);
   await user.click(screen.getByRole('link', { name: 'Open' }));

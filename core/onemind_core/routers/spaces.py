@@ -74,6 +74,9 @@ def register(app: FastAPI, gw: Gateway) -> None:
             raise ApiError(422, "conflict", "display pins must reference existing spaces")
         # A layout editor may delete a Space while sending the pins it last read.
         document = document.model_copy(update={"display_pins": {key: space_id for key, space_id in pins.items() if key not in missing}})
+        # An older client does not know the field: keep the person's saved choice.
+        if "classic_desktop" not in body.model_fields_set:
+            document = document.model_copy(update={"classic_desktop": current.classic_desktop})
         saved = spaces.save(p.id, document, gw.clock(), revision)
         if saved is None:
             raise stale()

@@ -67,7 +67,7 @@ it('browses real folders from the routes, previews a text file and passes axe', 
   expect(await screen.findByText('This folder is empty.')).toBeInTheDocument();
   expect(calls.find((c) => c.path === '/v1/files/list' && c.search.get('path') === '/Docs')?.search.get('root')).toBe('home:owner');
   // Atlas 07: the sidebar and Copies column also read the backup status and (owners) disk health; nothing else, and only reads.
-  expect(calls.every((c) => c.path.startsWith('/v1/files/') || (c.method === 'GET' && ['/v1/backups/status', '/v1/backups/runs', '/v1/storage/devices'].includes(c.path)))).toBe(true);
+  expect(calls.every((c) => c.path.startsWith('/v1/files/') || (c.method === 'GET' && ['/v1/backups/status', '/v1/backups/runs', '/v1/storage/devices', '/v1/me/spaces'].includes(c.path)))).toBe(true);
   expect(await seriousViolations(screen.getByRole('main'))).toEqual([]);
 });
 
@@ -521,7 +521,7 @@ it.each([['adult-demo', 'alex'], ['teen-demo', 'tess'], ['child-demo', 'kai']])(
   expect(await screen.findByText(/app photos gets read-only access/)).toBeInTheDocument();
   expect(screen.queryByRole('button', { name: 'Review request frq_1' })).not.toBeInTheDocument();
   // Atlas Files (#1350) shows backup facts to the roles the gateway lets read them: an adult's two GETs, nobody else's.
-  const backupReads = who === 'adult-demo' ? ['/v1/backups/status', '/v1/backups/runs'] : [];
+  const backupReads = who === 'adult-demo' ? ['/v1/backups/status', '/v1/backups/runs', '/v1/me/spaces'] : ['/v1/me/spaces'];
   expect(calls.every((c) => c.path.startsWith('/v1/files/') || (c.method === 'GET' && backupReads.includes(c.path)))).toBe(true);
   expect(calls.some((c) => c.path === '/v1/files/quotas')).toBe(false);
 });

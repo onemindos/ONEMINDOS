@@ -5,7 +5,7 @@ from datetime import datetime
 from typing import Annotated, Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
-from sqlalchemy import JSON, DateTime, Integer, String, select, update
+from sqlalchemy import JSON, Boolean, DateTime, Integer, String, select, update
 from sqlalchemy.orm import Mapped, mapped_column
 
 from .geo.sites import FrameId
@@ -128,6 +128,8 @@ class SpacesDocument(BaseModel):
     active_space_id: SpaceID
     spaces: list[Space] = Field(min_length=1, max_length=10)
     display_pins: dict[DisplayID, SpaceID] = Field(default_factory=dict, max_length=16)
+    # The Spaces desktop is the default. A person who prefers the classic layout sets this on the box.
+    classic_desktop: bool = False
     # Accept a GET document on PUT. Only the server sets the timestamp.
     updated_at: str | None = Field(default=None, max_length=40)
 
@@ -190,25 +192,33 @@ class DisplayPinsRow(Base):
     pins: Mapped[dict] = mapped_column(JSON)
 
 
+class DesktopChoiceRow(Base):
+    # Kept apart for the same reason: an older A/B slot rejects unknown keys in the layout document.
+    __tablename__ = "space_desktop_choice"
+    person_id: Mapped[str] = mapped_column(String(200), primary_key=True)
+    classic_desktop: Mapped[bool] = mapped_column(Boolean)
+
+
 class SpacesStore(SqlRepository):
     def get(self, person_id: str) -> tuple[SpacesDocument, int]:
         stmt = (
-            select(SpacesRow, DisplayPinsRow.pins)
+            select(SpacesRow, DisplayPinsRow.pins, DesktopChoiceRow.classic_desktop)
             .outerjoin(DisplayPinsRow, DisplayPinsRow.person_id == SpacesRow.person_id)
+            .outerjoin(DesktopChoiceRow, DesktopChoiceRow.person_id == SpacesRow.person_id)
             .where(SpacesRow.person_id == person_id)
         )
         with self.db.session() as session:
             stored = session.execute(stmt).one_or_none()
             if stored is None:
                 return default_spaces(), 0
-            row, pins = stored
+            row, pins, classic = stored
             layout = SpacesDocument.model_validate({**row.doc, "updated_at": iso(row.updated_at)})
             saved_ids = {space.id for space in layout.spaces}
             pins = {key: space_id for key, space_id in (pins or {}).items() if space_id in saved_ids}
-            return layout.model_copy(update={"display_pins": pins}), row.revision
+            return layout.model_copy(update={"display_pins": pins, "classic_desktop": bool(classic)}), row.revision
 
     def save(self, person_id: str, spaces: SpacesDocument, now: datetime, previous: int) -> SpacesDocument | None:
-        values = {"doc": spaces.model_dump(exclude={"updated_at", "display_pins"}), "revision": previous + 1, "updated_at": now}
+        values = {"doc": spaces.model_dump(exclude={"updated_at", "display_pins", "classic_desktop"}), "revision": previous + 1, "updated_at": now}
         with self.db.session.begin() as session:
             if previous == 0:
                 stmt = self.db.insert()(SpacesRow).values(person_id=person_id, **values)
@@ -221,5 +231,9 @@ class SpacesStore(SqlRepository):
             pin_write = self.db.insert()(DisplayPinsRow).values(person_id=person_id, pins=spaces.display_pins)
             session.execute(pin_write.on_conflict_do_update(
                 index_elements=[DisplayPinsRow.person_id], set_={"pins": pin_write.excluded.pins},
+            ))
+            choice = self.db.insert()(DesktopChoiceRow).values(person_id=person_id, classic_desktop=spaces.classic_desktop)
+            session.execute(choice.on_conflict_do_update(
+                index_elements=[DesktopChoiceRow.person_id], set_={"classic_desktop": choice.excluded.classic_desktop},
             ))
         return spaces.model_copy(update={"updated_at": iso(now)})
