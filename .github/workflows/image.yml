@@ -128,6 +128,31 @@ jobs:
           sh os/rootfs/buildx-cache.sh tools-${{ matrix.runner }} -- docker buildx build -f os/rootfs/Containerfile --target tools --progress plain \
             $(sed -n 's/^\([A-Z]*=.*\)/--build-arg \1/p' os/rootfs/debian.args) \
             --load -t onemind-tools:ci .
+      - name: Licence gate and debsecan (Lane I packages, task I29)
+        run: |
+          # Only what the gate reads, extracted as the runner user (no sudo: this job also runs on the onemind-kvm pool).
+          L="$RUNNER_TEMP/licence"; rm -rf "$L"; mkdir -p "$L/rootfs" "$L/out"
+          tar -xf out/rootfs-debian-${{ matrix.board }}.tar -C "$L/rootfs" --no-same-owner --no-same-permissions \
+            var/lib/dpkg/status usr/lib/onemind/packages.txt usr/share/doc
+          models=(); for f in apps/*/models/models.yaml apps/voice/voices.yaml; do [ -f "$f" ] && models+=(--models "/src/$f"); done
+          run() { docker run --rm --user "$(id -u):$(id -g)" -v "$PWD":/src:ro -v "$L/rootfs":/rootfs:ro -v "$L/out":/out "$@"; }
+          # The gate reads only the image and the repo: no network. It fails the build on a non-open licence.
+          run --network none onemind-tools:ci python3 -I /src/os/update/licence-gate.py --rootfs /rootfs "${models[@]}" \
+            --out /out/licences-${{ matrix.board }}.json --markdown /out/licences-${{ matrix.board }}.md
+          # debsecan: the image's dpkg status against the Debian security tracker. A report, not a gate (Trivy + the
+          # Debian VEX gate the release in security-nightly); an unreachable tracker is written down, never hidden.
+          run onemind-tools:ci debsecan --suite trixie --format detail --status /rootfs/var/lib/dpkg/status \
+            > "$L/out/debsecan-${{ matrix.board }}.txt" 2>&1 || echo "debsecan could not finish (exit $?)" >> "$L/out/debsecan-${{ matrix.board }}.txt"
+          { echo "### Licences of Lane I packages (${{ matrix.board }})"; cat "$L/out/licences-${{ matrix.board }}.md"
+            echo; echo "debsecan: $(grep -c '^CVE-' "$L/out/debsecan-${{ matrix.board }}.txt" || true) CVE lines (see the licence artifact)"; } >> "$GITHUB_STEP_SUMMARY"
+          rm -rf "$L/rootfs"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: licence-debian-${{ matrix.board }}
+          path: ${{ runner.temp }}/licence/out/
+          retention-days: 14
+          if-no-files-found: ignore
       - name: Assemble (throwaway dev keys, destroyed in the container)
         run: make image BOARD=${{ matrix.board }} TOOLS=onemind-tools:ci VERSION=0.1.0-dev.${{ github.run_number }}
       - name: Convert (raw.xz; VM formats for vm / vm-do)
@@ -410,7 +435,7 @@ jobs:
       - name: Image, then the installer stick (throwaway dev keys, destroyed in the container)
         run: |
           make image BOARD=x86_64-efi TOOLS=onemind-tools:ci VERSION=0.1.0-dev.${{ github.run_number }}
-          sudo rm -f out/rootfs-debian-*.tar
+          rm -f out/rootfs-debian-*.tar
           make installer BOARD=installer-x86_64 TOOLS=onemind-tools:ci
       - name: Installer test (I1-I5)
         run: make installer-test BOARD=installer-x86_64 TOOLS=onemind-tools:ci

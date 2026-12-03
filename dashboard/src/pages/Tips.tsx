@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { useMemo, useRef, useState } from 'react';
+import { useRef, useState } from 'react';
 import { OneMind, OneMindError, type components } from '@onemind/sdk';
 import { Button, Card, PageHeader } from '@onemind/ui';
 import { Link, matchPath, useLocation, useParams } from 'react-router';
@@ -10,6 +10,7 @@ import { useSignedIn } from '../session';
 import { useKeymap } from '../shell/keys/useKeymap';
 import { Load } from './parts';
 import { TipSetupStatus } from './TipSetupStatus';
+import { useGateway } from '../lib/gateway';
 
 type Tip = components['schemas']['TipView'];
 
@@ -178,7 +179,7 @@ function TipDetail({ client, id }: { client: OneMind; id: string }) {
 }
 
 function LiveTips({ token }: { token: string }) {
-  const client = useMemo(() => new OneMind({ baseUrl: window.location.origin, token, retries: 1 }), [token]);
+  const client = useGateway(token);
   const { tipId } = useParams();
   return tipId ? <TipDetail key={tipId} client={client} id={tipId} /> : <TipsIndex client={client} />;
 }

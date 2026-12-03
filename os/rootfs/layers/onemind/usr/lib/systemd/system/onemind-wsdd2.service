@@ -1,0 +1,39 @@
+# SPDX-License-Identifier: Apache-2.0
+# Windows 10/11 find the box under Network (I20, D-017): WS-Discovery (wsdd2) answers a Probe on UDP 3702 and serves
+# the device description on TCP 5357. WSD only (-L): LLMNR (5355) stays off. Debian's wsdd2.service is masked in the
+# image; this unit exists only while file sharing is on: onemind-smb.service Wants it and it is BindsTo that unit, so
+# it starts, stops and restarts with it, and the same ConditionPathExists keeps it down while no share is approved.
+# The ports are opened by onemind-smb.service in the host firewall's "samba" chain (LAN source addresses only) and
+# closed when sharing stops. Outbound: the kernel only lets it talk to LAN, link-local, mesh, loopback and multicast.
+[Unit]
+Description=OneMind Windows discovery (wsdd2, WS-Discovery only)
+After=onemind-smb.service network-online.target
+BindsTo=onemind-smb.service
+PartOf=onemind-smb.service
+ConditionPathExists=/data/onemind/samba/smb.conf
+
+[Service]
+Type=simple
+ExecStart=/usr/sbin/wsdd2 -L
+Restart=on-failure
+RestartSec=5s
+DynamicUser=yes
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+LockPersonality=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+RestrictNamespaces=yes
+SystemCallArchitectures=native
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+IPAddressDeny=any
+IPAddressAllow=127.0.0.0/8 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 169.254.0.0/16 100.64.0.0/10 224.0.0.0/4 ::1 fe80::/10 fc00::/7 ff02::/16

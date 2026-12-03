@@ -25,7 +25,7 @@ from onemind_core.backups.kube import Kube, KubeError, Workload
 from onemind_core.backups.manifest import parse_backup, parse_database
 from onemind_core.databases import DatabasesSettings, SharedPostgres
 
-from conftest import ADULT, AGENT, OWNER
+from conftest import ADULT, AGENT, OWNER, owner_approve
 from test_identity_levels import root  # noqa: F401 - pytest fixture
 
 NOTES = """apiVersion: onemind.app/v1alpha1
@@ -199,7 +199,7 @@ def iso(dt: datetime) -> str:
 
 
 def approve(client, action_id):
-    r = client.post(f"/v1/actions/{action_id}/approve", headers=OWNER)
+    r = owner_approve(client, action_id)
     assert r.status_code == 200, r.text
     return r.json()
 

@@ -1,0 +1,32 @@
+# SPDX-License-Identifier: Apache-2.0
+# Debian packages Lane I adds to the image (TASKS-I, study DEBIAN-PACKAGES.md §2, task I29). The licence gate
+# (os/update/licence-gate.py) reads each one's debian/copyright from the built rootfs on every image build and
+# fails on a non-open licence. A package a board does not install is reported as "absent", so this list covers
+# every board. Add a package here in the same PR that adds it to a package list.
+gpsd
+poppler-utils
+libvips-tools
+mediainfo
+libimage-exiftool-perl
+kanshi
+wlr-randr
+swayidle
+wlopm
+brightnessctl
+espeak-ng
+espeak-ng-data
+libespeak-ng1
+libpcaudio0
+libsonic0
+wl-clipboard
+grim
+wsdd2
+ncdu
+wireguard-tools
+mtr-tiny
+tpm2-tools
+fido2-tools
+nvme-cli
+dnsmasq-base
+modemmanager
+lisgd

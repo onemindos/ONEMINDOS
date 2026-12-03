@@ -362,7 +362,8 @@ def test_every_object_rule_has_an_escape_fixture(rules):
     covered |= {v.baseline_rule for v in POD_VECTORS if v.baseline_rule}  # proved by test_pod_vector_under_baseline
     covered |= {expected_of(p.read_text(), p.name) for p in OBJECT_FILES}
     covered |= {expected_of((p / "manifests" / "kustomization.yaml").read_text(), p.name) for p in KUSTOMIZE_VECTORS}
-    manifest_level = {"G-01", "G-02", "X-01"}  # about onemind.app.yaml, covered by the sandbox stream's own tests
+    manifest_level = {"G-01", "G-02", "X-01", "X-02"}  # about onemind.app.yaml, covered by test_policy.py's fixtures
+    manifest_level |= {"I-02"}  # render vs. approval plan, not an object shape: test_policy.py proves it bites
     missing = sorted(set(rules.messages) - covered - manifest_level)
     assert not missing, f"rules with no escape fixture in core/tests/security: {missing}"
 

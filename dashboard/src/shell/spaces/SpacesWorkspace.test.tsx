@@ -24,7 +24,7 @@ it('calculates the five layouts and keeps the tabs when a layout shrinks', () =>
 });
 
 it('treats repeated and unknown Space links as no-ops', () => {
-  const doc: SpacesDocument = { version: 1, active_space_id: 'overview', spaces: [overview, space] };
+  const doc: SpacesDocument = { version: 1, classic_desktop: false, active_space_id: 'overview', spaces: [overview, space] };
   expect(selectSpace(doc, 'overview')).toBe(doc);
   expect(selectSpace(doc, 'missing')).toBe(doc);
   const changed = selectSpace(doc, 'work');
@@ -34,7 +34,7 @@ it('treats repeated and unknown Space links as no-ops', () => {
 
 function setupSpaces(initial: Space = space) {
   let revision = 0;
-  let doc: SpacesDocument = { version: 1, active_space_id: 'work', spaces: [overview, initial] };
+  let doc: SpacesDocument = { version: 1, classic_desktop: false, active_space_id: 'work', spaces: [overview, initial] };
   const requests: string[] = [];
   vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
     const path = new URL(url).pathname;
@@ -52,7 +52,7 @@ function setupSpaces(initial: Space = space) {
   const user = userEvent.setup();
   async function mount() {
     const app = renderApp({ token: 'owner-demo', route: '/settings/desktop', mock: false });
-    const toggle = await screen.findByRole('checkbox', { name: 'Spaces (preview)' });
+    const toggle = await screen.findByRole('checkbox', { name: 'Spaces desktop' });
     if (!(toggle as HTMLInputElement).checked) await user.click(toggle);
     await user.click(await screen.findByRole('button', { name: 'Close Settings' }));
     return app;

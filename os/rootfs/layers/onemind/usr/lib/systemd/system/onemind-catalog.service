@@ -5,8 +5,9 @@
 # A failed or refused sync changes nothing: the box keeps the catalog it has (or the image's).
 [Unit]
 Description=OneMind signed Market catalog sync (TUF check, verify, unpack, swap)
-After=network-online.target onemind-firstboot.service
-Wants=network-online.target
+# time-sync.target (rv7 OS-11): start with a synchronised clock, waiting at most 60 s (onemind-clock-wait).
+After=network-online.target time-sync.target onemind-firstboot.service
+Wants=network-online.target time-sync.target
 ConditionPathExists=/etc/onemind/catalog.conf
 ConditionPathExists=/data/onemind/firstboot/state.json
 ConditionPathExists=/usr/lib/onemind/tuf/catalog/root.json

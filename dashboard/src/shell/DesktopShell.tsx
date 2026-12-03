@@ -27,7 +27,7 @@ import { dockOrder, dockSplit } from './dock';
 import { orderDock } from './dockOrder';
 import { DockApps } from './DockApps';
 import { SpacesDock, SPACES_DOCK_ORDER } from './SpacesDock';
-import { useSpacesPreview } from './spacesPreview';
+import { useSpacesDesktop } from './spacesDesktop';
 import { RunBar, type WaitingRequest } from './RunBar';
 import { FleetCountsView, NeedsYouChip, type FleetCounts } from './StatusStrip';
 import { overlayOpen } from './overlay';
@@ -214,10 +214,10 @@ function DesktopShellContent(props: DesktopShellProps) {
   const { fleet, waiting, machines = [], commands = [], onRunCommand, onOpen, runBar = false, waitingRequests = [] } = props;
   const location = useLocation();
   const navigate = useNavigate();
-  const { enabled: spacesPreview } = useSpacesPreview();
-  const atHome = current === 'home' || (spacesPreview && current === 'spaces');
+  const { enabled: spacesOn } = useSpacesDesktop();
+  const atHome = current === 'home' || (spacesOn && current === 'spaces');
   const { doc: spacesDoc, update: updateSpaces } = useSpacesController();
-  const activeSpace = spacesPreview ? spacesDoc?.spaces.find(space => space.id === spacesDoc?.active_space_id) : undefined;
+  const activeSpace = spacesOn ? spacesDoc?.spaces.find(space => space.id === spacesDoc?.active_space_id) : undefined;
   const wm = useWindows();
   const managed = current !== 'spaces' && !!routeFor(location.pathname);
   // Home loads once the person has been on the desktop: a deep link opens just its window over the
@@ -235,13 +235,13 @@ function DesktopShellContent(props: DesktopShellProps) {
   const barRef = useRef<HTMLDivElement>(null);
   const [launchpad, setLaunchpad] = useState(false);
   const dockPreference = useOptionalCustomize()?.prefs.dockOrder;
-  const { dock, more } = useMemo(() => dockSplit(nav, spacesPreview ? SPACES_DOCK_ORDER : orderDock(dockOrder(), dockPreference)), [nav, dockPreference, spacesPreview]);
+  const { dock, more } = useMemo(() => dockSplit(nav, spacesOn ? SPACES_DOCK_ORDER : orderDock(dockOrder(), dockPreference)), [nav, dockPreference, spacesOn]);
   const openExtras = onWorkspace(wm.windows, wm.workspace).filter(w => !dock.some(item => item.id === w.id)).map(w => {
     const screen = routeFor(w.path)!.screen;
     return { id: w.id, label: screen.title, icon: screen.icon, href: w.path } as NavItem;
   });
   const moreBadge = more.reduce((s, n) => s + (n.badge ?? 0), 0);
-  const runBarOn = !spacesPreview && runBar && !!onRunCommand;
+  const runBarOn = !spacesOn && runBar && !!onRunCommand;
   const runRef = useRef<HTMLInputElement>(null);
   const front = wm.windows.find(item => item.id === wm.active);
   const frontTitle = front ? routeFor(front.path)?.screen.title : undefined;
@@ -355,8 +355,8 @@ function DesktopShellContent(props: DesktopShellProps) {
           tile column instead of replacing them. While a window has focus the desktop is inert, and a click on
           the bare wallpaper comes back to it. One element in both cases, so Home never remounts. */}
       {atHome || managed ? (
-        <div id={managed ? undefined : 'om-main'} role={managed ? undefined : 'main'} tabIndex={-1} className={`dsk-desktop${spacesPreview ? ' dsk-spaces-desktop' : ''}`} inert={managed} aria-hidden={managed || undefined}>
-          {spacesPreview ? <Suspense fallback={<p role="status">Opening Spaces…</p>}><SpacesWorkspace nav={nav} captureWindows={wm.captureSpaceWindows} restoreWindows={wm.restoreSpaceWindows} /></Suspense>
+        <div id={managed ? undefined : 'om-main'} role={managed ? undefined : 'main'} tabIndex={-1} className={`dsk-desktop${spacesOn ? ' dsk-spaces-desktop' : ''}`} inert={managed} aria-hidden={managed || undefined}>
+          {spacesOn ? <Suspense fallback={<p role="status">Opening Spaces…</p>}><SpacesWorkspace nav={nav} captureWindows={wm.captureSpaceWindows} restoreWindows={wm.restoreSpaceWindows} /></Suspense>
             : (atHome || (desktopSeen && !wm.narrow)) && <ScreenRoutes location="/" />}
         </div>
       ) : <main id="om-main" tabIndex={-1} className="dsk-desktop">{children}</main>}
@@ -376,7 +376,7 @@ function DesktopShellContent(props: DesktopShellProps) {
           onMinimise={() => wm.dismiss(item.id, true)} onClose={() => closeWindow(item.id)} />)}
       </div>
 
-      {spacesPreview ? <SpacesDock
+      {spacesOn ? <SpacesDock
         current={location.pathname === '/files/trash' ? 'trash' : current}
         waiting={waiting}
         canUseTrash={props.canUseTrash ?? false}

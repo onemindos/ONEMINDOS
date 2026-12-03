@@ -41,7 +41,8 @@ it('searches the hub, groups the hits by kind and links them inside the app', as
   expect(screen.getByText(/2 results for "tax"/)).toBeInTheDocument();
   const call = fetch.mock.calls.map(([url]) => new URL(String(url))).find((x) => x.pathname === '/v1/search')!;
   expect(call.searchParams.get('q')).toBe('tax');
-  expect(fetch.mock.calls).toHaveLength(1); // a search is one read; nothing else is sent
+  // A search is one read; nothing else is sent (the shell's own read of the desktop choice aside).
+  expect(fetch.mock.calls.filter(([url]) => new URL(String(url)).pathname !== '/v1/me/spaces')).toHaveLength(1);
 });
 
 it('says plainly when nothing matches', async () => {

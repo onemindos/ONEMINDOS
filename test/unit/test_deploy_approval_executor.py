@@ -1,9 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 
 from pathlib import Path
-import os
-import subprocess
-import tempfile
 import unittest
 
 import yaml
@@ -30,30 +27,29 @@ class DeploymentApprovalExecutor(unittest.TestCase):
         self.assertFalse(kubeconfig["bind"]["create_host_path"])
         self.assertTrue(kubeconfig["source"].startswith("${ONEMIND_COMPOSE_KUBECONFIG:?"))
 
-    def test_container_starts_gateway_only_after_the_kubernetes_permission_check(self):
-        with tempfile.TemporaryDirectory() as path:
-            bin_dir = Path(path)
-            kubectl = bin_dir / "kubectl"
-            launcher = bin_dir / "python"
-            kubectl.write_text('#!/bin/sh\n[ "$*" = "--request-timeout=5s auth can-i create namespaces --quiet" ] && exit "$CHECK_RESULT"\n')
-            launcher.write_text('#!/bin/sh\n[ "$*" = "-m onemind_core" ] && echo started\n')
-            for executable in (kubectl, launcher):
-                executable.chmod(0o700)
-            for code, expected in (("0", "started"), ("1", "")):
-                result = subprocess.run(
-                    self.appliance_gateway()["entrypoint"],
-                    env={**os.environ, "PATH": str(bin_dir), "CHECK_RESULT": code},
-                    capture_output=True, text=True, check=False,
-                )
-                self.assertEqual(result.returncode, int(code))
-                self.assertEqual(result.stdout.strip(), expected)
+    def test_container_gateway_starts_without_a_cluster_gate(self):
+        # Gate review #1458: the permission check lives in the Kubernetes executor, so the gateway
+        # (Stop, sign-in, the dashboard) starts when k3s is down. The overlay keeps the image's
+        # own entrypoint and does not wrap it in a kubectl check.
+        overlay = self.appliance_gateway()
+        self.assertNotIn("entrypoint", overlay)
+        self.assertNotIn("command", overlay)
+        self.assertNotIn("kubectl", yaml.safe_dump(overlay))
 
-    def test_installer_checks_the_same_scope_under_the_gateway_service_account(self):
+    def test_gateway_unit_starts_without_the_cluster_and_keeps_the_service_account(self):
         unit = SERVICE.read_text()
         self.assertIn("User=onemind", unit)
         self.assertIn("EnvironmentFile=/etc/onemind/gateway.env", unit)
-        self.assertIn("ExecStartPre=/opt/onemind/bin/kubectl --request-timeout=5s auth can-i create namespaces --quiet", unit)
+        directives = [line for line in unit.splitlines() if not line.lstrip().startswith("#")]
+        self.assertFalse([d for d in directives if d.startswith("ExecStartPre=")],
+                         "an ExecStartPre gate stops Stop, sign-in and the dashboard when k3s is down")
+        self.assertFalse([d for d in directives if "kubectl" in d])
+        self.assertIn("ExecStart=/opt/onemind/venv/bin/python -m onemind_core", unit)
 
+    def test_the_executor_runs_the_same_scoped_check_before_actions(self):
+        source = (ROOT / "core" / "onemind_core" / "executors.py").read_text()
+        self.assertIn('ACCESS_CHECK = ("--request-timeout=5s", "auth", "can-i", "create", "namespaces", "--quiet")', source)
+        self.assertIn("check_access=True", source)
 
 if __name__ == "__main__":
     unittest.main()

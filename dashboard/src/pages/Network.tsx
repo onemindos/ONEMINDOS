@@ -2,16 +2,20 @@
 // Network (NET-UI-01, #239): this box's interfaces, addresses, gateway, DNS, Wi-Fi signal and what it
 // listens on, from GET /v1/network (the gateway asks the host service). The cable address can be changed from
 // here (NetworkChange: a request an owner approves, with an automatic revert); Wi-Fi and firewall come later.
-import { useMemo, useState } from 'react';
-import { OneMind, OneMindError, type NetworkView } from '@onemind/sdk';
+// The Mesh section (MeshDevicesCard) lists people's phones and laptops and files mesh.device.add.
+import { useState } from 'react';
+import { OneMindError, type NetworkView } from '@onemind/sdk';
 import { Button, Card, PageHeader, StatusPill, Table, type Tone } from '@onemind/ui';
 import { ApiError } from '../api/types';
 import { usePoll } from '../lib/hooks';
 import { useSignedIn } from '../session';
 import { NetworkChange } from './NetworkChange';
 import { DomainsCard } from './DomainsCard';
+import { ConnectionCheck } from './NetworkCheck';
 import { FirewallCard } from './NetworkFirewall';
+import { MeshDevicesCard } from './MeshDevicesCard';
 import { Load } from './parts';
+import { useGateway } from '../lib/gateway';
 
 type Iface = NetworkView['interfaces'][number];
 type Port = NetworkView['ports'][number];
@@ -47,7 +51,7 @@ function OwnerOnly() {
 }
 
 function LiveNetwork({ token }: { token: string }) {
-  const client = useMemo(() => new OneMind({ baseUrl: window.location.origin, token, retries: 1 }), [token]);
+  const client = useGateway(token);
   const view = usePoll(async () => {
     try {
       return await client.network.view();
@@ -133,7 +137,9 @@ function LiveNetwork({ token }: { token: string }) {
                   ]}
                 />
               </Card>
+              <ConnectionCheck client={client} />
               <FirewallCard client={client} />
+              <MeshDevicesCard client={client} />
               {v.dropped > 0 && (
                 <p className="om-note om-tone-warn" role="note">
                   {v.dropped} {v.dropped === 1 ? 'entry was' : 'entries were'} left out because the box reported something that did not check out.

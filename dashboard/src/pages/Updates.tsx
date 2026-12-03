@@ -4,7 +4,7 @@
 // os.update.install request; nothing installs until the owner approves it. "Go back" (P-16) files an
 // os.rollback request the same way; the owner approves it with a passkey in Approvals. The update
 // policy and window (REL-02, #154) are changed the same way: updates/OsSettings.tsx.
-import { useMemo, useState } from 'react';
+import { useState } from 'react';
 import { Link } from 'react-router';
 import { OneMind, OneMindError } from '@onemind/sdk';
 import { Button, Card, PageHeader } from '@onemind/ui';
@@ -17,6 +17,7 @@ import { uuidv4 } from '../lib/uuid';
 import { useSignedIn } from '../session';
 import { href } from '../shell/routes';
 import { Load } from './parts';
+import { useGateway } from '../lib/gateway';
 
 type Rec = Record<string, unknown>;
 function record(v: unknown, what: string): Rec {
@@ -42,7 +43,7 @@ export function Updates() {
 
 function LiveUpdates({ token }: { token: string }) {
   const { canDecide } = useSignedIn();
-  const client = useMemo(() => new OneMind({ baseUrl: window.location.origin, token, retries: 1 }), [token]);
+  const client = useGateway(token);
   const status = usePoll(async () => {
     const s = record(await call(client, 'GET', '/v1/os/updates'), 'update status');
     return { nodes: list(s.nodes, 'update status'), install: record(s.install, 'update status'), rollback: record(s.rollback ?? { available: false }, 'update status'),

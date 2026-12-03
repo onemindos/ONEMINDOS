@@ -29,3 +29,9 @@
 - **x86_64-efi** (OVMF) runs B1-B6. Other boards are reported, never required.
 - On a host without KVM the run uses TCG and says so; a timeout missed only because TCG is slower is **BLOCKED (TCG timing)**, and the test must then pass on a KVM host (CI) before it counts.
 - Required for this task's "done": B1-B6 PASS on x86_64-efi.
+
+## 4. Amendment (2026-12-02): the boot menu password goes to the screen; the battery VM opts its serial port in (rv7 OS-03)
+
+**Status:** PRE-REGISTERED in its own commit, before the change to `onemind_firstboot.py` and the harness. No criterion's PASS or FAIL text changes.
+
+From this change first boot shows the boot menu password only on the screen's own terminals and in `/run/onemind/boot-menu-password` (RAM, mode 600), never on a serial console, unless the machine booted with the systemd system credential `onemind.secrets-serial=yes` (`CRITERIA-FIRSTBOOT.md` section 33 has the reason). The battery VM carries that credential (`run-tests.py`, `-smbios type=11`); the image is booted unmodified. So B1's "exactly one `ONEMIND BOOT MENU PASSWORD (user onemind` line" and B2's "no second line" are read from the console as before.

@@ -11,7 +11,7 @@ import { ApiError } from './api/types';
 import type { AuditRecord } from './api/wiring';
 import { agentRecords, agentSummaries } from './data/audit';
 import { AGENTS_WINDOW_NOTE } from './pages/Agents';
-import { abilitiesFromMe } from './session';
+import { abilitiesFromMe, principalFromMe } from './session';
 import { decideState, meRetryDelay, roleOf, showsNav, viewFor } from './shell/roles';
 import { paletteShows } from './shell/Shell';
 import { renderApp, screensNav, seriousViolations } from './test/helpers';
@@ -155,6 +155,21 @@ describe('Role-shaped UI (UX-01)', () => {
     expect(abilitiesFromMe(me(['*'], ['can_approve', 'can_request']))).toEqual({ canDecide: 'yes', canRequest: 'yes' });
     expect(abilitiesFromMe(me(['apps:read', 'actions:request'], ['can_request']))).toEqual({ canDecide: 'no', canRequest: 'yes' });
     expect(abilitiesFromMe(me(['instance:read', 'apps:read'], []))).toEqual({ canDecide: 'no', canRequest: 'no' });
+  });
+
+  it('the session principal comes from the GET /v1/me principal (#1284), never an owner agent', () => {
+    expect(principalFromMe({ id: 'zed', kind: 'person', role: 'owner', display_name: 'Zed' })).toEqual({ id: 'zed', kind: 'person', role: 'owner' });
+    for (const role of ['adult', 'teen', 'child', 'guest'] as const) {
+      expect(principalFromMe({ id: 'p', kind: 'person', role })).toEqual({ id: 'p', kind: 'person', role });
+    }
+    // core auth.Principal.is_owner refuses agents whatever their tokens file says; the UI does the same.
+    expect(principalFromMe({ id: 'hermes', kind: 'agent', role: 'owner' })).toEqual({ id: 'hermes', kind: 'agent', role: 'agent' });
+    // Kinds and roles this dashboard does not know leave the principal unknown (roleOf then falls back).
+    expect(principalFromMe({ id: 'automation:r1', kind: 'automation', role: 'automation' })).toBeUndefined();
+    expect(principalFromMe({ id: 'p', kind: 'person', role: 'superuser' })).toBeUndefined();
+    expect(principalFromMe({ id: 'p', kind: 'person', role: null })).toBeUndefined();
+    expect(principalFromMe({ id: '', kind: 'person', role: 'owner' })).toBeUndefined();
+    expect(principalFromMe(undefined)).toBeUndefined();
   });
 
   it.each(['child-demo', 'teen-demo', 'guest-demo'])('%s gets the simple Home: my apps, my requests, family status, and no Needs you or Approvals', async (token) => {

@@ -9,7 +9,7 @@ import { useGateway, viaSdk } from '../../lib/gateway';
 import { usePoll } from '../../lib/hooks';
 import { useSignedIn } from '../../session';
 import { useShell } from '../../shell/Shell';
-import { useSpacesPreview } from '../../shell/spacesPreview';
+import { useSpacesDesktop } from '../../shell/spacesDesktop';
 import { Load } from '../parts';
 import './spacesPages.css';
 
@@ -21,10 +21,10 @@ type Services = components['schemas']['ServicesView'];
 const REFRESH_MS = 15_000;
 
 export function HealthSpace() {
-  const { enabled } = useSpacesPreview();
+  const { enabled } = useSpacesDesktop();
   const { token, mock } = useSignedIn();
   return <div className="dash-stack"><PageHeader title="Health" />
-    {!enabled ? <Link to="/settings/desktop">Enable Spaces preview in Desktop settings</Link>
+    {!enabled ? <Link to="/settings/desktop">Turn on the Spaces desktop in Desktop settings</Link>
       : mock ? <p role="status">Connect to a real hub to see machine and service health.</p>
       : <LiveHealth token={token} />}
   </div>;

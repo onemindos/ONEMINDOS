@@ -5,7 +5,7 @@ from unittest.mock import patch
 
 import pytest
 
-from conftest import OWNER, action_body, make_client
+from conftest import OWNER, action_body, make_client, owner_approve
 from onemind_core.identity.models import TokenRow
 from test_plugin_token_policy import plugin, update_token  # noqa: F401
 
@@ -17,7 +17,7 @@ def request(client, clock, type_, key="lifecycle"):
 
 
 def approve(client, action_id):
-    r = client.post(f"/v1/actions/{action_id}/approve", headers=OWNER)
+    r = owner_approve(client, action_id)
     assert r.status_code == 200, r.text
     return r.json()
 

@@ -13,7 +13,7 @@ import (
 	"github.com/spf13/cobra"
 )
 
-// networkCommands are `onemind network show|set|dhcp|confirm`. show reads the box's network (gateway_admin.go);
+// networkCommands are `onemind network show|check|set|dhcp|confirm`. show reads the box's network (gateway_admin.go);
 // set, dhcp and confirm (P-08) change a wired interface's fixed IPv4 address and DNS, or go back to DHCP, with an
 // automatic way back. One group: two top-level "network" commands would hide one of them.
 //
@@ -92,7 +92,7 @@ func networkCommands(a *App) []*cobra.Command {
 		},
 	}
 	confirm.Flags().BoolVar(&verified, "verified-reachable", false, "attest that this box's dashboard loaded at the new address")
-	g.AddCommand(networkShowCmd(a), set, dhcp, confirm)
+	g.AddCommand(networkShowCmd(a), networkCheckCmd(a), set, dhcp, confirm)
 	return []*cobra.Command{g}
 }
 

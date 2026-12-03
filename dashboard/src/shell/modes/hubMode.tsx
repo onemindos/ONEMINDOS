@@ -6,7 +6,7 @@ import { sessionLapsed, useGateway, viaSdk } from '../../lib/gateway';
 import { usePoll } from '../../lib/hooks';
 import { useSignedIn } from '../../session';
 import { ModeDisplay } from '../modeDisplay';
-import { useSpacesPreview } from '../spacesPreview';
+import { useSpacesDesktop } from '../spacesDesktop';
 
 type ModeState = components['schemas']['DesktopModeState'];
 export type ModeChange = components['schemas']['DesktopModeChange']['mode'];
@@ -31,7 +31,7 @@ const HubModeContext = createContext<HubMode | null>(null);
 export function useHubMode() { return useContext(HubModeContext); }
 
 export function HubModeProvider({ children }: { children: ReactNode }) {
-  const { enabled } = useSpacesPreview();
+  const { enabled } = useSpacesDesktop();
   const { mock, token, signOut } = useSignedIn();
   const hub = useHub();
   const api = useGateway(token);

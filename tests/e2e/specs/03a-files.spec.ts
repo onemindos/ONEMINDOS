@@ -2,12 +2,13 @@
 import { randomUUID } from 'node:crypto';
 import { expect, test, type Page } from '@playwright/test';
 import { hubEnv, type HubEnv } from '../lib/env';
+import { skipUnlessExpected } from '../lib/expected';
 import { signIn } from '../lib/session';
 
 const env = hubEnv();
 const E = env as HubEnv;
-test.skip('missing' in env, 'missing' in env ? env.missing : '');
-test.skip(process.env.E2E_DISPOSABLE_HUB !== '1', 'requires disposable Files storage in the installer VM');
+skipUnlessExpected('missing' in env, 'missing' in env ? env.missing : '');
+skipUnlessExpected(process.env.E2E_DISPOSABLE_HUB !== '1', 'E2E_DISPOSABLE_HUB is not 1: requires disposable Files storage in the installer VM');
 // The one-time link is a bearer secret, visible in the dialog. Keep it out of every reporter artifact.
 test.use({ screenshot: 'off', video: 'off', trace: 'off' });
 

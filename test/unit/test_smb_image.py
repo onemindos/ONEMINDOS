@@ -29,6 +29,21 @@ class SmbImage(unittest.TestCase):
             for p in ("samba", "samba-vfs-modules", "libnss-extrausers"):  # vfs_fruit is Time Machine
                 self.assertIn(p, pkgs, f"{leg} lacks {p}")
 
+    def test_windows_discovery_ships_and_follows_the_sharing_toggle(self):
+        pkgs = re.sub(r"#.*", "", read("os", "rootfs", "packages", "debian-common.txt")).split()
+        for p in ("wsdd2", "ncdu"):
+            self.assertIn(p, pkgs)
+        self.assertIn("wsdd2.service", re.search(r"systemctl mask ([^;>]*)", CONTAINERFILE.split("avahi-daemon.service")[1]).group(1).split())
+        w = read("os", "rootfs", "layers", "onemind", "usr", "lib", "systemd", "system", "onemind-wsdd2.service")
+        self.assertIn("ExecStart=/usr/sbin/wsdd2 -L", w)                  # WS-Discovery only, no LLMNR (5355)
+        self.assertIn("BindsTo=onemind-smb.service", w)                   # stopped when sharing stops
+        self.assertIn("PartOf=onemind-smb.service", w)
+        self.assertIn("ConditionPathExists=/data/onemind/samba/smb.conf", w)
+        self.assertNotIn("[Install]", w)                                   # never enabled on its own
+        self.assertIn("IPAddressDeny=any", w)
+        self.assertRegex(UNIT, r"(?m)^Wants=.*\bonemind-wsdd2\.service\b")
+        self.assertNotIn("onemind-wsdd2", " ".join(re.findall(r"systemctl enable [^;]*", CONTAINERFILE)))
+
     def test_the_debian_units_are_masked_and_only_ours_is_enabled(self):
         m = re.search(r"systemctl mask ([^;>]*)", CONTAINERFILE.split("avahi-daemon.service")[1])
         masked = m.group(1).split()

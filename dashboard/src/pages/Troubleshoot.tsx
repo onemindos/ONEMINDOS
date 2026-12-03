@@ -2,7 +2,7 @@
 // Troubleshoot (UMB-P09, #146): the redacted diagnostic bundle, restart, shutdown and factory reset.
 // Every control is a request the owner approves; a factory reset is approved only with a passkey.
 // The page says plainly when this box cannot perform a control yet, and never shows a fake success.
-import { useMemo, useState } from 'react';
+import { useState } from 'react';
 import { OneMind, OneMindError, type components } from '@onemind/sdk';
 import { Button, Card, PageHeader, StatusPill, useToast } from '@onemind/ui';
 import { Link } from 'react-router';
@@ -17,6 +17,7 @@ import { LogViewer } from './troubleshoot/LogViewer';
 import { ReportProblem, saveJson } from './troubleshoot/ReportProblem';
 import { href } from '../shell/routes';
 import { Load, TextField, useRun } from './parts';
+import { useGateway } from '../lib/gateway';
 
 type SystemRequest = components['schemas']['SystemActionRequest'];
 type ControlType = SystemRequest['type'];
@@ -45,7 +46,7 @@ export function Troubleshoot() {
 
 function LiveTroubleshoot({ token }: { token: string }) {
   const [tab, setTab] = useState<'help' | 'logs'>('help');
-  const client = useMemo(() => new OneMind({ baseUrl: window.location.origin, token, retries: 1 }), [token]);
+  const client = useGateway(token);
   const { role } = useShell();
   const status = usePoll(() => client.status.get(), 15_000);
   const currentStatus = status.error ? undefined : status.data;

@@ -91,14 +91,13 @@ jobs:
           if [ "$SECUREBOOT" = true ]; then mkdir -p out/sb-keep && mv out/rootfs-*.tar out/sb-keep/ 2>/dev/null || true; fi
           rm -f out/rootfs-*.tar
           make battery BOARD=${{ inputs.board }} UPTO=${{ inputs.upto }} TOOLS=onemind-tools:ci
-      # S-13 (test/qemu/CRITERIA-SECUREBOOT.md): signed UKI under OVMF Secure Boot with throwaway keys. Non-blocking
-      # while CI capacity is tight; the verdicts are in results.json and the job summary. It runs after the required
-      # firewall and battery steps and has its own timeout, so a slow or hung SB boot (one ran about 50 minutes)
-      # can never hold up a required check: the required steps finish first, and a red one skips it (no wait for the
-      # red result). If the kept tar is missing, `make secureboot-image` rebuilds the rootfs itself.
+      # S-13 (test/qemu/CRITERIA-SECUREBOOT.md): signed UKI under OVMF Secure Boot with throwaway keys. Blocking:
+      # secureboot.py exits non-zero unless every SB verdict is PASS (no continue-on-error: a broken signed-boot
+      # path must not ship green, rv9 T1). It runs after the required firewall and battery steps and has its own
+      # timeout, so a slow or hung SB boot (one ran about 50 minutes) fails this step instead of holding the job,
+      # and a red required step skips it. If the kept tar is missing, `make secureboot-image` rebuilds the rootfs.
       - name: Secure Boot and signed UKI (SB1-SB7)
         if: inputs.secureboot
-        continue-on-error: true
         timeout-minutes: 20
         run: |
           if ls out/sb-keep/rootfs-*.tar >/dev/null 2>&1; then mv out/sb-keep/rootfs-*.tar out/; fi

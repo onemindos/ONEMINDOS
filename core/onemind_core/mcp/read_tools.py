@@ -230,6 +230,9 @@ class AreaReads:
             raise ApiError(404, "not_found", "no such alert")
         return alert_json(row)
 
+    def get_mesh(self, p: Principal, a: dict):
+        return self.svc("mesh_view")(p)  # the REST route itself, without ?addresses (owner-only, never to AI)
+
     def get_update_settings(self, p: Principal, a: dict):
         return self.svc("update_policy").to_json()
 
@@ -307,6 +310,8 @@ SHAPES: dict[str, Shape] = {
     "list_alerts": Shape(("title", "body"), kind="alert"),
     "get_alert": Shape(("title", "body")),
     "get_update_settings": Shape(),
+    # Device and node names are chosen by whoever set the device up: third-party text.
+    "get_mesh": Shape(("devices.*.label", "nodes.*.name")),
     "read_app_logs": Shape(("lines.*",)),
 }
 _PAGED = {t.name: t.body_key for t in AREA_TOOLS if t.body_key}

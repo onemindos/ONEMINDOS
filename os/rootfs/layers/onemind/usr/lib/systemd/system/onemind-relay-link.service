@@ -1,0 +1,23 @@
+# SPDX-License-Identifier: Apache-2.0
+# The fixed WireGuard link to the owner's relay (NETWORKING.md §4.4, CORE-NET-7). The read-only root has no
+# writable /etc/systemd/network, so the link saved on /data is rendered into /run/systemd/network at every boot,
+# before systemd-networkd reads it. A box with no saved link skips this. Set up with `onemindd relay link set`.
+[Unit]
+Description=OneMind relay link (systemd-networkd WireGuard)
+Documentation=https://github.com/onemindos/onemindos/blob/main/docs/architecture/NETWORKING.md
+DefaultDependencies=no
+RequiresMountsFor=/data
+After=local-fs.target
+Before=systemd-networkd.service
+ConditionPathExists=/data/onemind/relay/link.json
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/bin/onemindd relay link apply
+ProtectHome=yes
+PrivateTmp=yes
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=systemd-networkd.service

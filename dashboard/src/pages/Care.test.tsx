@@ -17,6 +17,7 @@ it('opens Settings > Care, shows gateway evidence and files only a pending backu
       { id: 'backup', state: 'finding', detail: 'No successful backup for music.', fix: 'backup.run' },
       { id: 'drill', state: 'unavailable', detail: 'No restore drill report is mounted.', fix: null },
     ]);
+    if (path === '/v1/me/spaces') return Response.json({}, { status: 404 }); // the shell's desktop choice, not a Care request
     writes.push(path);
     expect(path).toBe('/v1/backups/runs');
     expect(JSON.parse(String(init.body))).toMatchObject({ scope: 'box', approve: false });

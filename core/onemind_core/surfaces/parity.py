@@ -29,6 +29,7 @@ WRITE = "write"
 FLEET = "fleet"
 CONSOLE = "console"
 LIBRARY = "library"
+MAP_DATA = "map-data"
 
 REASONS: dict[str, str] = {
     OVERSIGHT: "Approving, denying, approval policies, the motion lockout, confirming what a found radio is and "
@@ -49,6 +50,8 @@ REASONS: dict[str, str] = {
     CONSOLE: "The owner's system console: host service logs (which can hold secrets until a redacted read tool "
              "exists), the message-bus monitor (#619), bridge status (#610), the UPS battery (#244) and the keyboard layout (P-11). Agents read the world through the "
              "data commons doors and request changes as actions.",
+    MAP_DATA: "The map catalogue's trust settings and the owner's import folder are the owner's alone; a change is "
+              "filed as an owner-approved action (map.catalogue.set, map.pack.import).",
     LIBRARY: "The owner's offline library (#127): the Kiwix catalogue, sizes and update check are the owner's alone "
              "(403 to everyone else, 409 until Kiwix is installed). A change is filed as an app.configure request "
              "the owner approves; an agent has no tool for it.",
@@ -103,6 +106,8 @@ def problems(keys: Iterable[str], tool_routes: dict[str, str]) -> list[str]:
 
 HUMAN_ONLY: dict[str, str] = {
     "GET /v1/map/packs/{pack_id}/archive": BYTES,
+    "GET /v1/map/regions": MAP_DATA,
+    "GET /v1/map/imports": MAP_DATA,
     "POST /v1/fabric/phone-pairings/claim": CREDENTIAL,
     "POST /v1/fabric/phone-pairings/display": OVERSIGHT,
     # #889 keeps Find locations, consent and sound requests inside the signed-in owner’s devices.
@@ -459,6 +464,8 @@ HUMAN_ONLY: dict[str, str] = {
     "POST /v1/files/downloads/{download_id}/release": WRITE,
     "DELETE /v1/files/downloads/{download_id}": WRITE,
     "PUT /v1/instance/kiosk": WRITE,
+    "GET /v1/system/display": CONSOLE,
+    "PUT /v1/system/display": WRITE,  # I17: the owner's screen settings
     "PUT /v1/instance/mode": WRITE,
     "PUT /v1/instance/name": WRITE,
     "POST /v1/system/time/zone": WRITE,  # P-04: files a time zone change; only an owner approves it
@@ -532,6 +539,13 @@ HUMAN_ONLY: dict[str, str] = {
     "POST /v1/system/keyboard": WRITE,
     "POST /v1/system/services/{unit}/restart": WRITE,
     "PUT /v1/mesh/settings": WRITE,
+    # People's phones and laptops (NETWORKING §5.5): adding one hands out a mesh key, removing one is device
+    # trust. An agent never requests, lists, collects or revokes them; it reads the mesh through get_mesh.
+    "GET /v1/mesh/devices": CREDENTIAL,
+    "POST /v1/mesh/devices": CREDENTIAL,
+    "DELETE /v1/mesh/devices/{device_id}": CREDENTIAL,
+    "POST /v1/mesh/devices/key": CREDENTIAL,
+    "DELETE /v1/mesh/devices/key/{action_id}": CREDENTIAL,
     # P-09 part 2: an owner allow rule (LAN or mesh only) reverts unless confirmed; owner writes, never an agent tool
     "POST /v1/network/firewall/allow": WRITE,
     "POST /v1/network/firewall/allow/{rule_id}/confirm": WRITE,
@@ -601,7 +615,6 @@ AWAITING_TOOL: frozenset[str] = frozenset({
     "GET /v1/instance/name",
     "GET /v1/machines/capabilities",
     "GET /v1/machines/{name}/snapshots",
-    "GET /v1/mesh",
     "GET /v1/migrate/plans",
     "GET /v1/migrate/plans/{plan_id}",
     "GET /v1/migrate/plans/{plan_id}/helper",

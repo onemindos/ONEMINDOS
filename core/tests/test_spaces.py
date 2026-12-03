@@ -212,3 +212,30 @@ def test_saved_layout_limits_rectangles_and_references(client):
     del doc["spaces"][1]["saved_layouts"]
     missing = save(client, OWNER, doc, first.headers["etag"])
     assert missing.status_code == 422 and missing.json()["reason"] == "invalid_saved_layout"
+
+
+def test_spaces_desktop_is_the_default_and_the_classic_choice_is_personal_and_kept_by_old_writers(client, settings, clock):
+    first = client.get(PATH, headers=ADULT)
+    doc = first.json()
+    assert doc["classic_desktop"] is False
+
+    doc["classic_desktop"] = True
+    saved = save(client, ADULT, doc, first.headers["etag"])
+    assert saved.status_code == 200, saved.text
+    assert saved.json()["classic_desktop"] is True
+    with TestClient(create_app(settings, clock=clock)) as restarted:
+        assert restarted.get(PATH, headers=ADULT).json()["classic_desktop"] is True
+        # The choice belongs to the person, not the hub.
+        assert restarted.get(PATH, headers=OWNER).json()["classic_desktop"] is False
+
+    # An older client does not send the field: the saved choice stays.
+    again = client.get(PATH, headers=ADULT)
+    old = {key: value for key, value in again.json().items() if key != "classic_desktop"}
+    old["active_space_id"] = "work"
+    kept = save(client, ADULT, old, again.headers["etag"])
+    assert kept.status_code == 200, kept.text
+    assert kept.json()["classic_desktop"] is True
+
+    back = client.get(PATH, headers=ADULT)
+    back_doc = {**back.json(), "classic_desktop": False}
+    assert save(client, ADULT, back_doc, back.headers["etag"]).json()["classic_desktop"] is False

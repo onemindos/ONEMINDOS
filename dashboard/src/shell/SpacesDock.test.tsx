@@ -13,7 +13,7 @@ async function dock() {
 }
 
 async function enablePreview(user: ReturnType<typeof userEvent.setup>) {
-  const toggle = await screen.findByRole('checkbox', { name: 'Spaces (preview)' });
+  const toggle = await screen.findByRole('checkbox', { name: 'Spaces desktop' });
   expect(toggle).not.toBeChecked();
   await user.click(toggle);
   expect(toggle).toBeChecked();

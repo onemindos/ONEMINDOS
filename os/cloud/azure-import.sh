@@ -27,6 +27,6 @@ Launch a hub. The image has no Azure Linux agent (cloud-init reports "ready"), t
     --admin-username admin --authentication-type ssh --ssh-key-values ~/.ssh/id_ed25519.pub \\
     --enable-agent false --custom-data hub.yaml --os-disk-size-gb 40
   az vm boot-diagnostics enable -g $RG -n onemind-hub    # if not on already; the serial log needs it
-Owner token: az vm boot-diagnostics get-boot-log -g $RG -n onemind-hub | grep 'ONEMIND OWNER TOKEN'
-         or: ssh admin@<ip> sudo cat /run/onemind/owner-token   (until the first reboot)
+Owner token (never printed on the serial console, so not in the boot log):
+  ssh admin@<ip> sudo cat /run/onemind/owner-token   (until the first reboot)
 HINT

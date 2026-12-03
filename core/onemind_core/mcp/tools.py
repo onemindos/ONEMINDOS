@@ -37,6 +37,19 @@ APPS_PAGE = 100
 INVALID_PARAMS = -32602
 
 
+def _check_reason(reason: object) -> None:
+    """A reason is text the audit log will hash: a lone UTF-16 surrogate cannot be UTF-8 encoded, so it is
+    refused here, before any ledger row is written (a 500 after the write would leave an unaudited action)."""
+    if reason is None:
+        return
+    if not isinstance(reason, str) or len(reason) > MAX_REASON:
+        raise RpcError(INVALID_PARAMS, f"reason must be a string of at most {MAX_REASON} characters")
+    try:
+        reason.encode("utf-8")
+    except UnicodeEncodeError:
+        raise RpcError(INVALID_PARAMS, "reason must be valid Unicode text (no lone surrogates)") from None
+
+
 class RpcError(Exception):
     def __init__(self, code: int, message: str):
         super().__init__(message)
@@ -365,8 +378,7 @@ class Catalogue:
     def t_request_action(self, p, args):
         _args(args, {"type", "app_id", "reason"})
         reason = args.get("reason")
-        if reason is not None and (not isinstance(reason, str) or len(reason) > MAX_REASON):
-            raise RpcError(INVALID_PARAMS, f"reason must be a string of at most {MAX_REASON} characters")
+        _check_reason(reason)
         if args.get("type") not in APP_CLAIMS:  # lifecycle types only; feature types (§12.22) are never an agent's
             raise RpcError(INVALID_PARAMS, f"invalid arguments: type: must be one of {sorted(APP_CLAIMS)}")
         try:
@@ -388,8 +400,7 @@ class Catalogue:
         own rules (who may request, its params model) decide; only a person ever approves."""
         _args(args, {"params", "reason"})
         reason, params = args.get("reason"), args.get("params", {})
-        if reason is not None and (not isinstance(reason, str) or len(reason) > MAX_REASON):
-            raise RpcError(INVALID_PARAMS, f"reason must be a string of at most {MAX_REASON} characters")
+        _check_reason(reason)
         if not isinstance(params, dict):
             raise RpcError(INVALID_PARAMS, "params must be an object")
         try:

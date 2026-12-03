@@ -6,7 +6,7 @@
 // owner-only GET /v1/storage/devices and the shared node poll. A value the hub does not give a
 // person (a 403 for their role) leaves that part out; nothing is filled in. This file changes nothing:
 // uploads still go through Files.tsx's own tus upload.
-import { createContext, useContext, useEffect, useMemo, useState, type DragEvent, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, useState, type DragEvent, type ReactNode } from 'react';
 import { OneMind, OneMindError } from '@onemind/sdk';
 import { Icon } from '@onemind/ui';
 import { human, type FileRoot } from '../../files/api';
@@ -17,6 +17,7 @@ import { useSignedIn } from '../../session';
 import { href } from '../../shell/routes';
 import { clock, toBackupState, type BackupState } from './backupFacts';
 import './files.css';
+import { useGateway } from '../../lib/gateway';
 
 const Ctx = createContext<BackupState | undefined>(undefined);
 const rec = (v: unknown): Record<string, unknown> => (v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : {});
@@ -34,7 +35,7 @@ async function readOrNull(sdk: OneMind, path: string): Promise<unknown | null> {
 /** The Files window body: sidebar and page, with the backup facts shared by the footer. */
 export function FilesLayout({ roots, current, onPick, children }: { roots: FileRoot[]; current: FileRoot | undefined; onPick: (r: FileRoot) => void; children: ReactNode }) {
   const { token, account, principal } = useSignedIn();
-  const sdk = useMemo(() => new OneMind({ baseUrl: window.location.origin, token, retries: 1 }), [token]);
+  const sdk = useGateway(token);
   // On a real box the role comes from GET /v1/me (account); principal is only known in demo and tests.
   const role = account?.role ?? principal?.role;
   const owner = role === 'owner';

@@ -462,8 +462,11 @@ def first_boot_encrypt(node, has_tpm, runner=run, rand=os.urandom, passphrase=No
                 "--key-size", "512", "--pbkdf", "pbkdf2", "--pbkdf-force-iterations", "1000",
                 "--key-file", KEYFILE, node])
         write_token(node, set_uuid, runner)
+        # --allow-discards is stored in the header with the other --persistent flags (rv7 OS-12): TRIM reaches the
+        # SSD, so it stays fast and wears evenly on a box that runs day and night. The cost is a small leak: someone
+        # holding the disk can see which blocks are free, never what is in the used ones (docs/learning/box-care.md).
         runner(["cryptsetup", "open", "--key-file", KEYFILE, "--perf-no_read_workqueue",
-                "--perf-no_write_workqueue", "--persistent", node, NAME])
+                "--perf-no_write_workqueue", "--allow-discards", "--persistent", node, NAME])
         opened = True
         make_btrfs(dev, runner, force=True, set_uuid=set_uuid)
         out = runner(["systemd-cryptenroll", "--unlock-key-file=" + KEYFILE, "--recovery-key", node]).stdout
@@ -501,15 +504,16 @@ def first_boot_encrypt(node, has_tpm, runner=run, rand=os.urandom, passphrase=No
 def unlock(node, has_tpm, runner=run):
     """Returns 'tpm2', 'recovery-key' or None. systemd-cryptsetup does the asking (console and plymouth) and
     accepts the recovery key in any of the forms people type it."""
+    # "discard" on every attach (rv7 OS-12): boxes made before --allow-discards was stored in the header pass TRIM too.
     if has_tpm:
-        r = runner([CRYPTSETUP, "attach", NAME, node, "none", "luks,tpm2-device=auto,headless=true"], check=False)
+        r = runner([CRYPTSETUP, "attach", NAME, node, "none", "luks,tpm2-device=auto,headless=true,discard"], check=False)
         if r.returncode == 0:
             return "tpm2"
         say("the TPM did not unlock the data disk (moved disk, firmware change or no key); asking for the recovery key")
     else:
         say("no TPM here: type the passphrase or the recovery key to unlock the data disk")
     with serial_prompt_agent():
-        r = runner([CRYPTSETUP, "attach", NAME, node, "none", "luks,tries=3"], check=False)
+        r = runner([CRYPTSETUP, "attach", NAME, node, "none", "luks,tries=3,discard"], check=False)
     return "recovery-key" if r.returncode == 0 else None
 
 

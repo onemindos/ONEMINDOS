@@ -407,6 +407,11 @@ POLICY |= {
     ("GET", "/v1/map/packs"): Row(cells(200, **GONE, child=403, plugin=DECIDE, automation=DECIDE, node=DECIDE),
                                   w.p_static("/v1/map/packs"),
                                   "Map uses nodes:read; no pack volume is configured in the security fixture, so the list is empty"),
+    ("GET", "/v1/map/regions"): Row(cells(200, **GONE, child=403, plugin=DECIDE, automation=DECIDE, node=DECIDE),
+                                    w.p_static("/v1/map/regions"),
+                                    "Map uses nodes:read; the security fixture has no catalogue, so the state is not_configured"),
+    ("GET", "/v1/map/imports"): Row(cells(403, **GONE, owner=409, **PENDING_DENY), w.p_static("/v1/map/imports"),
+                                    "Only an owner sees the files waiting to be imported; the fixture has no pack volume (409)"),
     ("GET", "/v1/map/packs/{pack_id}/archive"): Row(
         cells(404, **GONE, child=403, plugin=DECIDE, automation=DECIDE, node=DECIDE),
         w.p_static("/v1/map/packs/missing/archive"),
@@ -1366,6 +1371,16 @@ POLICY |= {
     # enabled=false only removes a flag file that is not there on a test box, so the probe changes nothing.
     ("PUT", "/v1/instance/kiosk"): Row(ONLY_OWNER, w.p_kiosk_put,
                                        f"{_KIOSK}: only the owner changes the screen; an agent can never switch it"),
+}
+
+# ---- the box's screen settings (I17: core/onemind_core/routers/display.py) -----------------------------------
+_DISPLAY = "core/onemind_core/routers/display.py"
+POLICY |= {
+    ("GET", "/v1/system/display"): Row(ONLY_OWNER, w.p_static("/v1/system/display"),
+                                       f"{_DISPLAY}: owner only, reading too (it names the monitors); refusals audited"),
+    # The world's display directory is a temporary folder, so saving the default setting changes nothing real.
+    ("PUT", "/v1/system/display"): Row(ONLY_OWNER, lambda _: w.Req("/v1/system/display", json={"blank_after_minutes": 0}),
+                                       f"{_DISPLAY}: only the owner changes the screen; an agent can never change it"),
 }
 
 # ---- hub-wide desktop mode (Spaces preview) ---------------------------------------------------------------

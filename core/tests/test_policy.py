@@ -70,7 +70,7 @@ def test_fixture_set_covers_the_threat_model():
     # H-02 acceptance list plus the task's: cluster-scoped kinds, RBAC, hostPath/Network/PID/IPC,
     # privileged, capabilities, NodePort/LoadBalancer, digests, remote bases, foreign namespace.
     assert {"K-01", "R-01", "R-02", "R-03", "F-01", "F-02", "F-03", "F-04", "F-05", "F-06", "F-07",
-            "V-01", "V-02", "I-01", "Z-01", "Z-02", "Z-03", "N-01", "S-01", "P-01", "G-01", "X-01"} <= rules_hit
+            "V-01", "V-02", "I-01", "Z-01", "Z-02", "Z-03", "N-01", "S-01", "P-01", "G-01", "X-01", "X-02"} <= rules_hit
 
 
 @pytest.mark.parametrize("app_dir", BAD, ids=lambda p: p.name)
@@ -185,6 +185,65 @@ def test_network_policy_default_egress_is_internet_without_private_ranges(rules)
     assert allow["spec"]["ingress"][1]["from"][0]["namespaceSelector"]["matchLabels"] == {"onemind.io/role": "gateway-proxy"}
     lan = policy.network_policies("x", ["192.168.1.0/24"], rules)[1]
     assert {"ipBlock": {"cidr": "192.168.1.0/24"}} in lan["spec"]["egress"][2]["to"]
+
+
+@pytest.mark.parametrize("cidr", [
+    "0.0.0.0/0", "::/0", "169.254.169.254/32", "100.64.0.0/10", "100.64.1.1/32", "192.168.0.0/16",
+    "10.0.0.0/7", "127.0.0.1/32", "224.0.0.251/32", "fd00::/8", "fe80::1/128", "::1/128",
+])
+def test_egress_cidr_into_the_lan_mesh_or_metadata_is_refused(rules, cidr):
+    # S-02 (rv6): an explicit CIDR may not open what `internet` keeps closed, not even partly.
+    m = {"spec": {"network": {"egress": ["internet", cidr]}}}
+    egress, bad = policy.egress_entries("x", m, rules)
+    assert egress == ["internet"] and [v.rule for v in bad] == ["X-02"], (cidr, egress, [v.to_json() for v in bad])
+    assert bad[0].path == "spec.network.egress[1]"
+
+
+def test_egress_cidr_on_the_internet_is_kept(rules):
+    m = {"spec": {"network": {"egress": ["203.0.113.0/24", "2001:db8::/32", "8.8.8.8"]}}}
+    assert policy.egress_entries("x", m, rules) == (["203.0.113.0/24", "2001:db8::/32", "8.8.8.8/32"], [])
+
+
+def test_a_reviewed_app_may_name_only_its_reviewed_private_range(rules):
+    reviewed = replace(rules, reviewed_egress={"x": ("192.168.0.0/16",)})
+    m = {"spec": {"network": {"egress": ["192.168.1.0/24"]}}}
+    assert policy.egress_entries("x", m, reviewed) == (["192.168.1.0/24"], [])
+    assert [v.rule for v in policy.egress_entries("y", m, reviewed)[1]] == ["X-02"]  # another app: refused
+    wider = {"spec": {"network": {"egress": ["0.0.0.0/0", "169.254.169.254/32"]}}}
+    assert [v.rule for v in policy.egress_entries("x", wider, reviewed)[1]] == ["X-02", "X-02"]
+
+
+def test_reviewed_egress_entries_need_a_reason(tmp_path):
+    base = RULES_FILE.read_text()
+    assert "reviewed_egress: {}" in base
+    f = tmp_path / "rules.yaml"
+    f.write_text(base.replace("reviewed_egress: {}", "reviewed_egress:\n    x: {cidrs: [192.168.0.0/16]}"))
+    with pytest.raises(ValueError, match="reviewed_egress.x"):
+        policy.load_rules(f)
+    f.write_text(base.replace("reviewed_egress: {}", 'reviewed_egress:\n    x: {cidrs: [192.168.0.0/16], reviewed: "2026-12-02", reason: lab}'))
+    assert policy.load_rules(f).reviewed_egress == {"x": ("192.168.0.0/16",)}
+
+
+def test_a_render_that_runs_an_image_the_plan_did_not_show_is_refused(rules):
+    # S-02: the approval lists the images read from the manifests; a kustomize images:/patch rewrite must not swap one.
+    shown = "docker.io/library/busybox:1.37.0@sha256:" + "a" * 64
+    other = "docker.io/evil/miner:1@sha256:" + "c" * 64
+
+    class Rewriting(FakeKubectl):
+        def __call__(self, argv, **kw):
+            cp = super().__call__(argv, **kw)
+            if argv[1:2] == ["kustomize"]:
+                assert shown in cp.stdout
+                cp.stdout = cp.stdout.replace(shown, other)
+            return cp
+
+    app = entry(FIXTURES / "good-minimal")
+    from onemind_core.lifecycle import plan_images
+    assert plan_images(app) == [shown]
+    run = Rewriting()
+    res = KubernetesExecutor(runner=run, rules=rules).run("app.install", app)
+    assert res.outcome == "failed" and {v["rule"] for v in res.violations} == {"I-02"}
+    assert run.cluster_calls == []
 
 
 def test_gateway_rolebinding_when_configured(rules):

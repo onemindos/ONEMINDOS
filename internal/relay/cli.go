@@ -9,6 +9,7 @@ import (
 	"crypto/rand"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -16,7 +17,9 @@ import (
 	"math/big"
 	"net"
 	"os"
+	"os/exec"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 )
@@ -25,6 +28,11 @@ const cliUsage = `usage:
   onemindd relay init --addr PUBLIC_IP --route NAME=HOST:PORT [--route ...] [--listen :443] [--config FILE]
   onemindd relay serve [--config FILE]
   onemindd relay status [--config FILE]
+  onemindd relay link key                      print this side's WireGuard public key (made once)
+  onemindd relay link set --address CIDR --peer-key KEY --allowed CIDR [--allowed ...]
+                          (--endpoint HOST:PORT | --listen-port N) [--keepalive S]
+  onemindd relay link apply                    render the saved link for systemd-networkd (every boot)
+  onemindd relay link remove                   take the link down and forget it, key included
 `
 
 type routeFlags []Route
@@ -54,6 +62,8 @@ func RunCLI(args []string, stdout, stderr io.Writer) int {
 		err = cliServe(args[1:])
 	case "status":
 		err = cliStatus(args[1:], stdout)
+	case "link":
+		err = cliLink(args[1:], stdout)
 	default:
 		fmt.Fprint(stderr, cliUsage)
 		return 2
@@ -149,16 +159,147 @@ func cliStatus(args []string, out io.Writer) error {
 		return err
 	}
 	cfg, err := Load(*path)
-	if os.IsNotExist(err) {
+	switch {
+	case os.IsNotExist(err):
 		fmt.Fprintln(out, "This machine is not a relay. Run `onemindd relay init` to make it one.")
+	case err != nil:
+		return err
+	default:
+		fmt.Fprintf(out, "relay: listening on %s, paired: %t\n", cfg.Listen, cfg.Paired)
+		for _, r := range cfg.Routes {
+			fmt.Fprintf(out, "  %s -> %s (passed through encrypted)\n", r.Name, r.Upstream)
+		}
+	}
+	linkStatus(out, time.Now(), DefaultLinkPath)
+	return nil
+}
+
+// runCmd runs a host tool and returns its standard output (tests replace it).
+var runCmd = func(name string, args ...string) (string, error) {
+	b, err := exec.Command(name, args...).Output()
+	return string(b), err
+}
+
+// networkStackFile says which network stack the image board uses (os/rootfs Containerfile).
+var networkStackFile = "/usr/lib/onemind/network-stack"
+
+// linkStatus is the WireGuard part of `relay status`, on the hub and on the relay alike.
+func linkStatus(out io.Writer, now time.Time, linkPath string) {
+	if _, err := os.Stat(linkPath); err != nil {
+		fmt.Fprintln(out, "WireGuard link: none on this machine.")
+		return
+	}
+	hs, err := runCmd("wg", "show", LinkInterface, "latest-handshakes")
+	if err != nil {
+		fmt.Fprintf(out, "WireGuard link %s: saved, but `wg show` failed (%v): is the interface up (networkctl status %s) and wireguard-tools installed?\n",
+			LinkInterface, err, LinkInterface)
+		return
+	}
+	ep, _ := runCmd("wg", "show", LinkInterface, "endpoints")
+	tr, _ := runCmd("wg", "show", LinkInterface, "transfer")
+	peers := ParseWG(hs, ep, tr)
+	if len(peers) == 0 {
+		fmt.Fprintf(out, "WireGuard link %s: up, but it has no peer.\n", LinkInterface)
+	}
+	for _, p := range peers {
+		fmt.Fprintf(out, "WireGuard link %s: %s\n", LinkInterface, p.Describe(now))
+	}
+}
+
+type cidrFlags []string
+
+func (c *cidrFlags) String() string     { return strings.Join(*c, ",") }
+func (c *cidrFlags) Set(v string) error { *c = append(*c, v); return nil }
+
+func cliLink(args []string, out io.Writer) error {
+	if len(args) == 0 {
+		return errors.New("link needs key, set, apply or remove")
+	}
+	fs := flag.NewFlagSet("relay link "+args[0], flag.ContinueOnError)
+	key := fs.String("key", DefaultKeyPath, "this side's private key file (made once, 0640 root:systemd-network)")
+	path := fs.String("link", DefaultLinkPath, "where the link is saved")
+	dir := fs.String("dir", DefaultNetworkDir, "systemd-networkd folder to render into")
+	l := Link{}
+	var allowed cidrFlags
+	fs.StringVar(&l.Address, "address", "", "this side's address on the link, CIDR")
+	fs.StringVar(&l.PeerKey, "peer-key", "", "the other side's public key (its `onemindd relay link key`)")
+	fs.StringVar(&l.Endpoint, "endpoint", "", "host:port to dial (the hub dials the relay)")
+	fs.IntVar(&l.ListenPort, "listen-port", 0, "UDP port to listen on (the relay)")
+	fs.IntVar(&l.Keepalive, "keepalive", -1, "seconds between keepalives (default 25 when dialing)")
+	fs.Var(&allowed, "allowed", "CIDR the peer may send from (repeatable)")
+	if err := fs.Parse(args[1:]); err != nil {
+		return err
+	}
+	switch args[0] {
+	case "key":
+		pub, err := EnsureKey(*key)
+		if err == nil {
+			fmt.Fprintln(out, pub)
+		}
+		return err
+	case "set":
+		l.KeyFile, l.AllowedIPs = *key, allowed
+		if l.Keepalive < 0 {
+			l.Keepalive = 0
+			if l.Endpoint != "" {
+				l.Keepalive = 25 // the hub dials out through NAT: keep the mapping open (§4.4)
+			}
+		}
+		if err := l.Validate(); err != nil {
+			return err
+		}
+		pub, err := EnsureKey(*key)
+		if err != nil {
+			return err
+		}
+		if err := l.Save(*path); err != nil {
+			return err
+		}
+		fmt.Fprintf(out, "Link saved. This side's public key (give it to the other side): %s\n", pub)
+		return applyLink(*path, *dir, out)
+	case "apply":
+		return applyLink(*path, *dir, out)
+	case "remove":
+		_, _ = runCmd("networkctl", "delete", LinkInterface)
+		RemoveRendered(*dir)
+		for _, p := range []string{*path, *key} {
+			if err := os.Remove(p); err != nil && !os.IsNotExist(err) {
+				return err
+			}
+		}
+		_, _ = runCmd("networkctl", "reload")
+		fmt.Fprintln(out, "Link removed and its key deleted.")
+		return nil
+	}
+	return fmt.Errorf("unknown link command %q", args[0])
+}
+
+func applyLink(path, dir string, out io.Writer) error {
+	if b, err := os.ReadFile(networkStackFile); err == nil && strings.TrimSpace(string(b)) == "networkmanager" {
+		return errors.New("this board uses NetworkManager; the relay link is a systemd-networkd link (boards with networkd only)")
+	}
+	l, err := LoadLink(path)
+	if os.IsNotExist(err) {
+		fmt.Fprintln(out, "No relay link saved; nothing to apply.")
 		return nil
 	}
 	if err != nil {
 		return err
 	}
-	fmt.Fprintf(out, "relay: listening on %s, paired: %t\n", cfg.Listen, cfg.Paired)
-	for _, r := range cfg.Routes {
-		fmt.Fprintf(out, "  %s -> %s (passed through encrypted)\n", r.Name, r.Upstream)
+	if _, err := os.Stat(l.KeyFile); err != nil {
+		return fmt.Errorf("the link's key file is missing (%v): run `onemindd relay link key`, then give the new public key to the other side", err)
 	}
+	changed, err := l.Render(dir)
+	if err != nil {
+		return err
+	}
+	if _, err := runCmd("networkctl", "reload"); err != nil {
+		fmt.Fprintf(out, "Rendered into %s; systemd-networkd is not running yet and reads it when it starts.\n", dir)
+		return nil
+	}
+	if changed {
+		_, _ = runCmd("networkctl", "reconfigure", LinkInterface)
+	}
+	fmt.Fprintf(out, "Link %s rendered into %s and applied.\n", LinkInterface, dir)
 	return nil
 }

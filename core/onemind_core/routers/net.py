@@ -9,7 +9,8 @@ One registry line in app.py. What it registers:
 - routes under /v1/fabric, /v1/mesh, /v1/tls and /v1/auth;
 - the owner's mesh state (CORE-NET-8): PUT /v1/mesh/settings stores it (mesh.py, table mesh_state),
   audits the change and applies it at once: the coordinator client, the box CA and the join bundle
-  follow it. With no provider chosen the mesh answers 'not set up' with the next step.
+  follow it. With no provider chosen the mesh answers 'not set up' with the next step;
+- people's phones and laptops (mesh_devices.py): the `mesh.device.add` action and /v1/mesh/devices*.
 """
 
 from __future__ import annotations
@@ -23,6 +24,7 @@ import socket
 import threading
 import uuid
 from dataclasses import replace
+from datetime import timedelta
 from typing import Literal
 from urllib.parse import urlsplit
 
@@ -40,9 +42,14 @@ from ..fabric import FabricDeps, FabricService, JoinRequestBody, JoinTicketIssue
 from ..identity.scopes import register_route_scope
 from ..jsonbody import JsonBody
 from ..lan import AvahiPublisher, desired_names
+from ..apimodels import Action
 from ..mesh import (
     NEXT_PICK, TAG_HUB, HeadscaleClient, HeadscaleError, MeshService, MeshState, MeshStateRepository, setup_view,
     tls_transport,
+)
+from ..mesh_devices import (
+    ACTION as MESH_DEVICE_ADD, MeshDeviceAddBody, MeshDeviceAddParams, MeshDeviceKey, MeshDeviceList, MeshDevices,
+    MeshKeyCollect,
 )
 from ..netconf import FabricSettings, MeshSettings, NetSettings
 from ..phonepair import PhoneDisplay
@@ -131,6 +138,13 @@ ORDER = 270
 # Changing the mesh is the owner's (fabric:admin is in no other role's defaults); the handler checks too.
 register_route_scope("PUT", r"/v1/mesh/settings", ("fabric:admin",))
 register_route_scope("POST", r"/v1/fabric/phone-pairings/display", ("fabric:admin",))
+# People's devices (§5.5): an adult adds and removes their own, an owner anyone's; the handlers decide whose.
+register_route_scope("GET,HEAD", r"/v1/mesh/devices", ("fabric:read",))
+register_route_scope("POST", r"/v1/mesh/devices", ("actions:request",))
+register_route_scope("DELETE", r"/v1/mesh/devices/[^/]+", ("actions:request",))
+register_route_scope("POST", r"/v1/mesh/devices/key", ("actions:request",))
+register_route_scope("DELETE", r"/v1/mesh/devices/key/[^/]+", ("actions:request",))
+DEVICE_REQUEST_TTL = timedelta(hours=24)
 
 
 class MeshSettingsBody(JsonBody):
@@ -217,6 +231,20 @@ def register(app: FastAPI, gw: Gateway) -> None:
             if stopped:
                 log.info("mesh turned off: %d join(s) awaiting the mesh check were stopped", stopped)
 
+    def people() -> dict[str, str]:
+        """person id -> role: the tokens file (v0 static principals), then every people source (identity)."""
+        out: dict[str, str] = {}
+        for pr in gw.tokens.principals():
+            if pr.kind == "person":
+                out.setdefault(pr.id, pr.role)
+        for source in gw.people_sources:
+            for pid, role in source().items():
+                out.setdefault(pid, role)
+        return out
+
+    devices = MeshDevices(gw, lambda: mesh, lambda: mesh_cfg.control_url, people)
+    app.state.mesh_devices = devices
+
     def mesh_settings_json() -> dict:
         state = mesh_state()
         return {"settings": state.to_json(), "setup": setup_view(state, installed)}
@@ -268,16 +296,14 @@ def register(app: FastAPI, gw: Gateway) -> None:
                                 severity="warning", dedupe_key=f"lan:{name}")
 
     def push_policy() -> None:
-        """The mesh access rules from OneMind roles (NETWORKING §6). lan mode has no people's devices
-        yet, so only the machine grants; a rejected policy leaves the old one in force (audited)."""
+        """The mesh access rules from OneMind roles (NETWORKING §6): the machine grants plus the group of
+        every household person who holds a mesh user. A rejected policy leaves the old one in force (audited)."""
         svc = mesh
         if svc is None:
             return
-        try:
-            digest = svc.push_policy([])
+        digest = devices.push_policy(svc)
+        if digest is not None:
             log.info("mesh policy applied (%s)", digest[:12])
-        except Exception as exc:
-            log.warning("mesh policy not applied: %s", exc)
 
     def start() -> None:
         nonlocal publisher
@@ -429,6 +455,71 @@ def register(app: FastAPI, gw: Gateway) -> None:
                 **({"mesh_ip": (n.ip_addresses or [None])[0]} if show_ips else {}),
             })
         return out
+
+    app.state.mesh_view = lambda p: mesh_view(False, p)  # the get_mesh MCP read tool (mcp/read_tools.py)
+
+    # ---- people's phones and laptops (§5.5, mesh_devices.py) ----------------------------------------
+    @app.get("/v1/mesh/devices", operation_id="mesh.device_list", tags=["mesh"], response_model=MeshDeviceList,
+             responses=error_responses(401, 403), openapi_extra={"security": [{"bearer": ["fabric:read"]}]})
+    def list_mesh_devices(p: Principal = Depends(principal)):
+        """People's devices on the mesh: an owner sees everyone's, anyone else only their own, plus the
+        approved one-time keys waiting for the caller to collect."""
+        return devices.list_devices(p)
+
+    @app.post("/v1/mesh/devices", operation_id="mesh.device_add", tags=["mesh"], status_code=202, response_model=Action,
+              responses={200: {"model": Action, "description": "Idempotent replay"}, **error_responses(401, 403, 409, 422, 429)},
+              openapi_extra={"security": [{"bearer": ["actions:request"]}]})
+    def add_mesh_device(body: MeshDeviceAddBody, p: Principal = Depends(principal),
+                        idem_header: str | None = Header(default=None, alias="Idempotency-Key", min_length=1,
+                                                         max_length=200)):
+        """Ask to add a phone or laptop to the mesh (the action mesh.device.add). It waits for an owner's
+        approval; then the person who asked collects the one-time key with POST /v1/mesh/devices/key.
+
+        person_id defaults to the caller. An owner may name any household person who may hold mesh devices;
+        an adult only themselves. method register (iOS) approves the auth id the device shows instead."""
+        params = {"person_id": body.person_id or p.id, "method": body.method, "label": body.label,
+                  **({"auth_id": body.auth_id} if body.auth_id is not None else {})}
+        try:
+            params = MeshDeviceAddParams.model_validate(params).model_dump(exclude_none=True)
+        except ValueError as exc:
+            raise ApiError(422, "conflict", f"request failed validation: {exc}"[:500]) from None
+        idem = idem_header or body.idempotency_key
+        if idem is None or gw.repo.get_by_idempotency_key(idem) is None:
+            devices.check_request(params, p)
+        out, created = gw.actions.request_feature(
+            p, MESH_DEVICE_ADD, params, idempotency_key=idem or f"mesh-device:{uuid.uuid4()}",
+            expires_at=gw.clock() + DEVICE_REQUEST_TTL, pending_cap=True)
+        return JSONResponse(status_code=202 if created else 200, content=out, headers={"Location": f"/v1/actions/{out['id']}"})
+
+    @app.delete("/v1/mesh/devices/{device_id}", operation_id="mesh.device_remove", tags=["mesh"], status_code=204,
+                responses=error_responses(401, 403, 404, 409, 503),
+                openapi_extra={"security": [{"bearer": ["actions:request"]}]})
+    def remove_mesh_device(device_id: str, p: Principal = Depends(principal),
+                           idem: str | None = Header(default=None, alias="Idempotency-Key", min_length=1, max_length=200)):
+        """Take a person's device off the mesh at once (owner, or the device's own person). Audited; not an
+        action, because removing only reduces reach. Machines are removed as nodes, never here. A repeat
+        with the same Idempotency-Key answers 204 again."""
+        devices.remove_device(p, device_id, idem)
+        return Response(status_code=204)
+
+    @app.post("/v1/mesh/devices/key", operation_id="mesh.device_key_collect", tags=["mesh"], response_model=MeshDeviceKey,
+              responses=error_responses(401, 403, 404, 409, 422),
+              openapi_extra={"security": [{"bearer": ["actions:request"]}]})
+    def collect_mesh_device_key(body: MeshKeyCollect, p: Principal = Depends(principal),
+                                idem: str | None = Header(default=None, alias="Idempotency-Key", min_length=1, max_length=200)):
+        """The approved one-time key, once, to the person who asked for it. The box keeps no copy, so a
+        repeat with the same Idempotency-Key answers 409 mesh_key_collected, never the key again."""
+        return JSONResponse(content=devices.collect_key(p, body.action_id, idem), headers={"Cache-Control": "no-store"})
+
+    @app.delete("/v1/mesh/devices/key/{action_id}", operation_id="mesh.device_key_revoke", tags=["mesh"],
+                status_code=204, responses=error_responses(401, 403, 404, 409),
+                openapi_extra={"security": [{"bearer": ["actions:request"]}]})
+    def revoke_mesh_device_key(action_id: str, p: Principal = Depends(principal),
+                               idem: str | None = Header(default=None, alias="Idempotency-Key", min_length=1, max_length=200)):
+        """Expire an approved key that was not used yet (the person who asked, or an owner). A repeat with
+        the same Idempotency-Key answers 204 again."""
+        devices.revoke_key(p, action_id, idem)
+        return Response(status_code=204)
 
     @app.put("/v1/mesh/settings", operation_id="mesh.settings_update", tags=["mesh"],
              responses=error_responses(401, 403, 409, 422))

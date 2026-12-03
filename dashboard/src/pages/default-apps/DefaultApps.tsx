@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { useMemo, useState } from 'react';
 import { useNavigate } from 'react-router';
-import { OneMind, OneMindError } from '@onemind/sdk';
+import { OneMindError } from '@onemind/sdk';
 import { Button, Card, CATEGORIES } from '@onemind/ui';
 import type { CatalogApp } from '../../api/types';
 import { openUrl } from '../../data/adapters';
@@ -10,6 +10,7 @@ import { usePoll } from '../../lib/hooks';
 import { openAppOrSay } from '../../lib/openApp';
 import { useSignedIn } from '../../session';
 import { href } from '../../shell/routes';
+import { useGateway } from '../../lib/gateway';
 
 function purposes(apps: CatalogApp[]) {
   const groups = new Map<string, CatalogApp[]>();
@@ -27,7 +28,7 @@ function Choices({ settings }: { settings: boolean }) {
   const { token, api } = useSignedIn();
   const { apps } = useHub();
   const navigate = useNavigate();
-  const client = useMemo(() => new OneMind({ baseUrl: window.location.origin, token }), [token]);
+  const client = useGateway(token);
   const current = usePoll(() => client.me.home.get(), 30_000);
   const [picks, setPicks] = useState<Record<string, string>>({});
   const [saving, setSaving] = useState(false);

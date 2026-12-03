@@ -36,6 +36,8 @@ SIMPLE = [
     ("return self._decide(", "return await self._decide("),
     ("got = self.get(action_id)", "got = await self.get(action_id)"),
     ("a = self.get(action_id)", "a = await self.get(action_id)"),
+    ("return self.list_page(state=state, limit=limit)[0]", "return (await self.list_page(state=state, limit=limit))[0]"),
+    ("page, cursor = self.list_page(", "page, cursor = await self.list_page("),
     ("self.c._sleep(every)", "await self.c._sleep(every)"),
     ("self.c._sleep(delay", "await self.c._sleep(delay"),
     ("bool((self.call(", "bool((await self.call("),
@@ -43,7 +45,7 @@ SIMPLE = [
     ("resp.read()", "await resp.aread()"),
     ("for text in resp.iter_text():", "async for text in resp.aiter_text():"),
 ]
-ASYNC_DEFS = ["healthz", "_once", "request", "call", "get", "list", "approve", "deny", "_decide", "wait", "verify"]
+ASYNC_DEFS = ["healthz", "_once", "request", "call", "get", "list", "list_page", "list_all", "approve", "deny", "_decide", "wait", "verify"]
 
 
 def derive(src: str) -> str:

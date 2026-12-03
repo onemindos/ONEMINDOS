@@ -158,6 +158,8 @@ class ReleaseImage(unittest.TestCase):
                     "mode = os.environ.get('STUB_KEYRING', 'copy')\n"
                     "if mode == 'copy':\n    shutil.copyfile(a[a.index('--keyring') + 1], os.path.join(rauc, 'keyring.pem'))\n"
                     "elif mode == 'other':\n    open(os.path.join(rauc, 'keyring.pem'), 'w').write('-----BEGIN CERTIFICATE-----\\nMAA=\\n-----END CERTIFICATE-----\\n')\n"
+                    "if os.environ.get('STUB_TUF_ROOT'):\n    t = os.path.join(a[a.index('--work') + 1], 'tree', 'usr/lib/onemind/tuf/security')\n"
+                    "    os.makedirs(t)\n    open(os.path.join(t, 'root.json'), 'w').write(os.environ['STUB_TUF_ROOT'])\n"
                     "v = a[a.index('--version') + 1]\n"
                     "open(os.path.join(out, f'onemind-x86_64-efi-{v}.img'), 'w').write('disk')\n"
                     "open(os.path.join(out, f'onemind-x86_64-efi-{v}.packages.txt'), 'w').write('pkgs')\n"
@@ -229,6 +231,15 @@ class ReleaseImage(unittest.TestCase):
         self.assertEqual(read(self.out, "release-ca.cert.pem"), pem())
         self.assertTrue(os.path.exists(os.path.join(self.out, f"onemind-x86_64-efi-{V}.img")))
         self.assertNotIn('cp "$CA" "$OUTDIR/release-ca.cert.pem"', read(RELEASE_IMAGE))
+
+    def test_the_tuf_root_is_read_back_from_the_assembled_tree(self):
+        # rv8 F16: the file next to the image is what the tree holds; a tree without a root leaves none (no stale copy).
+        r = self.run_script(STUB_TUF_ROOT='{"signed": "committed"}')
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(read(self.out, "tuf-security-root.json"), '{"signed": "committed"}')
+        r = self.run_script()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertFalse(os.path.exists(os.path.join(self.out, "tuf-security-root.json")))
 
     def test_an_assembler_that_replaces_or_ignores_the_keyring_is_refused_and_its_image_removed(self):
         for mode in ("other", "none"):
@@ -364,6 +375,31 @@ class CheckReleaseImage(unittest.TestCase):
                 self.failed(name)
                 self.write(d, name, keep)
 
+    def test_the_image_must_carry_exactly_the_committed_tuf_root(self):
+        # rv8 F16: without the root both update services stay inert and the box never updates.
+        root = os.path.join(self.rel, "committed-root.json")
+        self.write(self.rel, "committed-root.json", '{"v": 1}')
+        r = self.run_check(TUF_ROOT=root)
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("carries no TUF root", r.stderr)
+        self.write(self.img, "tuf-security-root.json", '{"v": 2}')
+        r = self.run_check(TUF_ROOT=root)
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("not the committed root", r.stderr)
+        self.write(self.img, "tuf-security-root.json", '{"v": 1}')
+        self.assertEqual(self.run_check(TUF_ROOT=root, REQUIRE_TUF_ROOT="1").returncode, 0)
+
+    def test_without_a_committed_root_a_publishing_run_fails_and_the_image_must_carry_none(self):
+        none = os.path.join(self.rel, "absent-root.json")
+        self.assertEqual(self.run_check(TUF_ROOT=none).returncode, 0)          # a dry run before the ceremony
+        r = self.run_check(TUF_ROOT=none, REQUIRE_TUF_ROOT="1")
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("publishing run needs one", r.stderr)
+        self.write(self.img, "tuf-security-root.json", '{"v": 1}')
+        r = self.run_check(TUF_ROOT=none)
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("none is committed", r.stderr)
+
     def test_the_check_reads_no_key(self):
         code = "\n".join(l for l in read(CHECK_IMAGE).splitlines() if not l.lstrip().startswith("#"))
         self.assertNotRegex(code, r"--cert|--key\b|signer|KEYDIR|openssl|secrets")
@@ -449,7 +485,7 @@ class DryRunDevPathIsUnchanged(unittest.TestCase):
         step = next(s for s in img["steps"] if s.get("name", "").startswith("Image, then the installer stick"))
         self.assertEqual(step["run"].splitlines(), [
             "make image BOARD=x86_64-efi TOOLS=onemind-tools:ci VERSION=0.1.0-dev.${{ github.run_number }}",
-            "sudo rm -f out/rootfs-debian-*.tar",
+            "rm -f out/rootfs-debian-*.tar",  # the runner's own file: no sudo, so it also runs on the onemind-kvm pool
             "make installer BOARD=installer-x86_64 TOOLS=onemind-tools:ci"])
         sec = nightly_installer()
         stick = next(s for s in sec["steps"] if s.get("name") == "The image the stick carries, then the stick")["run"]
@@ -501,8 +537,9 @@ class Wiring(unittest.TestCase):
         rel = re.search(r'(?ms)^if \[ "\$MODE" = release \]; then$(.*?)^else$', stick).group(1)
         lines = [l.strip() for l in rel.splitlines()]
         check = 'scripts/release/check-release-image.sh out/image-x86_64-efi rel x86_64-efi "$VERSION"'
-        self.assertIn(check, lines)
-        self.assertLess(next(i for i, l in enumerate(lines) if l.startswith("make release-image")), lines.index(check))
+        line = "REQUIRE_TUF_ROOT=1 " + check     # rv8 F16: a publishing run also needs the committed TUF root in the image
+        self.assertIn(line, lines)
+        self.assertLess(next(i for i, l in enumerate(lines) if l.startswith("make release-image")), lines.index(line))
         self.assertLess(stick.index(check), stick.index("make installer"))
 
     def test_every_dry_run_rehearses_the_release_path_with_the_public_throwaway_keyring(self):

@@ -1,0 +1,143 @@
+# SPDX-License-Identifier: Apache-2.0
+"""I17: GET and PUT /v1/system/display, the owner's screen settings, and the files the screen session reads.
+
+The monitor file is `wlr-randr --json` in the shape wlr-randr 0.4 prints (name, make, model, serial, modes with width,
+height, refresh, preferred, current, transform). It is written here by the test; the session writes it on the box."""
+
+import json
+from dataclasses import replace
+
+import pytest
+
+from conftest import ADULT, AGENT, GUEST, OWNER, make_client
+from onemind_core import display
+from onemind_core.display import DisplayChange, DisplaySettings, OutputSetting
+from onemind_core.identity.scopes import required_scopes
+
+PANEL = [{"name": "eDP-1", "description": "Dell Inc. 0x4A2D (eDP-1)", "make": "Dell Inc.", "model": "0x4A2D", "serial": "", "enabled": True,
+          "transform": "normal", "modes": [{"width": 1920, "height": 1080, "refresh": 60.001, "preferred": True, "current": True},
+                                            {"width": 1280, "height": 720, "refresh": 60.0, "preferred": False, "current": False}]},
+         {"name": "HDMI-A-1", "make": "LG Electronics", "model": "LG ULTRAWIDE", "serial": "406NTAB12345", "enabled": True,
+          "transform": "90", "modes": [{"width": 2560, "height": 1080, "refresh": 74.991, "preferred": True, "current": True}]}]
+DELL = "Dell Inc. 0x4A2D"
+LG = "LG Electronics LG ULTRAWIDE 406NTAB12345"
+
+
+def client(settings, clock, folder, outputs):
+    sections = {**settings.sections, "display": DisplaySettings(dir=folder, outputs_file=outputs)}
+    return make_client(replace(settings, sections=sections), clock)
+
+
+@pytest.fixture
+def box(settings, clock, tmp_path):
+    (tmp_path / "outputs.json").write_text(json.dumps(PANEL))
+    return client(settings, clock, tmp_path / "display", tmp_path / "outputs.json"), tmp_path
+
+
+def put(c, **body):
+    return c.put("/v1/system/display", json={"blank_after_minutes": 0, **body}, headers=OWNER)
+
+
+def test_defaults_and_the_connected_monitors_with_their_modes(box):
+    c, _ = box
+    r = c.get("/v1/system/display", headers=OWNER)
+    assert r.status_code == 200
+    body = r.json()
+    assert (body["blank_after_minutes"], body["brightness_percent"], body["outputs"], body["monitors_known"]) == (0, None, [], True)
+    assert [(m["id"], m["connector"], m["rotation"]) for m in body["monitors"]] == [(DELL, "eDP-1", "normal"), (LG, "HDMI-A-1", "90")]
+    assert [m["mode"] for m in body["monitors"][0]["modes"]] == ["1920x1080@60.001Hz", "1280x720@60Hz"]
+
+
+def test_saving_writes_the_three_files_the_session_reads(box):
+    c, tmp = box
+    r = put(c, blank_after_minutes=15, brightness_percent=60,
+            outputs=[{"output": DELL, "mode": "1280x720", "rotation": "180"}, {"output": LG, "rotation": "90"}])
+    assert r.status_code == 200, r.text
+    d = tmp / "display"
+    assert (d / "swayidle.conf").read_text().splitlines()[-1] == """timeout 900 'wlopm --off "*"' resume 'wlopm --on "*"'"""
+    assert (d / "brightness").read_text() == "60\n"
+    kanshi = (d / "kanshi.conf").read_text()
+    assert kanshi.index("profile onemind-all") < kanshi.index("profile onemind-0")
+    assert f'    output "{DELL}" enable mode 1280x720 transform 180\n' in kanshi
+    assert f'    output "{LG}" enable transform 90\n' in kanshi
+    assert json.loads((d / "settings.json").read_text())["blank_after_minutes"] == 15
+    assert c.get("/v1/system/display", headers=OWNER).json()["outputs"][0]["output"] == DELL
+    assert not list(d.glob(".*.tmp"))
+
+
+def test_never_blank_and_no_brightness_leave_the_session_nothing_to_run(box):
+    c, tmp = box
+    assert put(c).status_code == 200
+    d = tmp / "display"
+    assert "timeout" not in (d / "swayidle.conf").read_text()
+    assert "profile" not in (d / "kanshi.conf").read_text()
+    assert (d / "brightness").read_text().strip() == ""
+
+
+@pytest.mark.parametrize("bad", [
+    {"blank_after_minutes": -1}, {"blank_after_minutes": 721}, {"brightness_percent": 0}, {"brightness_percent": 101},
+    {"outputs": [{"output": 'x"; exec rm', "rotation": "normal"}]}, {"outputs": [{"output": DELL, "mode": "big"}]},
+    {"outputs": [{"output": DELL, "rotation": "45"}]}, {"outputs": [{"output": DELL, "extra": 1}]}, {"outputs": [{"output": f"m{i}"} for i in range(9)]},
+    {"blank_after_minutes": "5"}, {"blank_after_minutes": True},
+])
+def test_bad_values_are_refused_and_change_nothing(box, bad):
+    c, tmp = box
+    assert c.put("/v1/system/display", json={"blank_after_minutes": 0, **bad}, headers=OWNER).status_code == 422
+    assert not (tmp / "display").exists()
+
+
+def test_a_mode_the_monitor_does_not_list_is_refused_in_words(box):
+    c, tmp = box
+    r = put(c, outputs=[{"output": DELL, "mode": "3840x2160"}])
+    assert r.status_code == 422 and r.json()["reason"] == "invalid_display" and "no mode 3840x2160" in r.json()["message"]
+    assert "is not connected" in put(c, outputs=[{"output": "Acme Unplugged 1", "mode": "1280x720"}]).json()["message"]
+    assert "listed twice" in put(c, outputs=[{"output": DELL}, {"output": DELL}]).json()["message"]
+    assert not (tmp / "display").exists()
+
+
+def test_without_a_session_modes_cannot_be_checked_but_rotation_still_saves(box):
+    c, tmp = box
+    (tmp / "outputs.json").unlink()
+    assert c.get("/v1/system/display", headers=OWNER).json()["monitors_known"] is False
+    assert put(c, outputs=[{"output": DELL, "mode": "1280x720"}]).status_code == 422
+    assert put(c, outputs=[{"output": DELL, "rotation": "270"}]).status_code == 200
+
+
+def test_only_the_owner_may_read_or_change_it(box):
+    c, tmp = box
+    for h in (ADULT, GUEST, AGENT):
+        assert c.get("/v1/system/display", headers=h).status_code == 403
+        assert c.put("/v1/system/display", json={"blank_after_minutes": 5}, headers=h).status_code == 403
+    assert c.put("/v1/system/display", json={"blank_after_minutes": 5}).status_code == 401
+    assert not (tmp / "display").exists()
+    assert required_scopes("PUT", "/v1/system/display") == ("users:admin",)
+
+
+def test_an_unwritable_folder_is_unavailable_not_a_crash(settings, clock, tmp_path):
+    blocker = tmp_path / "file"
+    blocker.write_text("x")
+    r = put(client(settings, clock, blocker / "display", tmp_path / "none.json"))
+    assert r.status_code == 503 and r.json()["error"] == "unavailable"
+
+
+def test_the_audit_names_what_changed_without_the_monitor_names(box, settings):
+    c, _ = box
+    put(c, blank_after_minutes=5, outputs=[{"output": LG}])
+    events = [json.loads(line) for line in settings.audit_path.read_text().splitlines()]
+    row = next(e for e in events if e["event"] == "display.set")
+    assert row["data"] == {"blank_after_minutes": 5, "brightness_percent": None, "monitors": 1}
+
+
+def test_a_hostile_monitor_file_never_reaches_a_config(tmp_path):
+    f = tmp_path / "o.json"
+    f.write_text(json.dumps([{"name": "eDP-1", "make": 'Evil"\n}\nprofile x {', "model": "M", "serial": "1", "modes": [{"width": True, "height": 1}, "x", {"width": 800, "height": 600}]}, "junk", {"name": "../x"}]))
+    mons = display.monitors(f)
+    assert [m.id for m in mons] == ["Evilprofile x M 1"]      # quotes, braces and newlines are dropped, not escaped
+    assert all(x.mode == "800x600" for m in mons for x in m.modes)
+    f.write_text("{not json")
+    assert display.monitors(f) is None
+
+
+def test_configs_for_a_single_monitor_have_one_profile():
+    text = display.kanshi_conf(DisplayChange(blank_after_minutes=0, outputs=[OutputSetting(output=DELL, rotation="90")]))
+    assert text.count("profile ") == 1 and "onemind-all" not in text

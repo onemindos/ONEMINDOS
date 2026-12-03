@@ -63,7 +63,8 @@ it('offers no unauthenticated upstream and does not show engine state to a teen'
   const { request } = mount({ ...FRIGATE, status: 'installed', installed: true, web_port: 5000 }, 'teen-demo');
   expect(await screen.findByText('Cameras is available to owners and adults.')).toBeInTheDocument();
   expect(screen.queryByText(/Frigate/)).toBeNull();
-  expect(request).not.toHaveBeenCalled();
+  // The shell reads the person's own desktop choice; nothing about the cameras is read for a teen.
+  expect((request.mock.calls as unknown as [string][]).filter(([url]) => new URL(String(url), 'http://hub.test').pathname !== '/v1/me/spaces')).toEqual([]);
 });
 
 it('refuses a catalog route on an unauthenticated port even for an owner', async () => {

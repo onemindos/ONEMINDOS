@@ -76,7 +76,7 @@ def read_alerts(gw, state) -> tuple[State, str, int | None]:
 
 
 def read_approvals(gw, state) -> tuple[State, str, int | None]:
-    n = sum(1 for a in gw.actions.list() if a["state"] == "awaiting_approval")
+    n = gw.actions.count_awaiting()
     if n:
         return "attention", f"{_plural(n, 'change waits', 'changes wait')} for approval", n
     return "ok", "nothing waits for approval", 0
