@@ -32,6 +32,7 @@ import {
   updatesTile,
 } from './format.js';
 import { barModel, controlError, nextBox, STOP_DEFAULT, STOP_DURATIONS, STOP_SCOPES, stopConsequence } from './controls.js';
+import { acceleratorFromEvent, shortcutError, shortcutLabel } from './shortcut.js';
 import { backupHealth, backupPlan, CHOICES, destinationsFor, filedText, isOwner, lifecycleLabel, planCard, settingsProblem } from './manage.js';
 
 const tauri = window.__TAURI__;
@@ -218,7 +219,7 @@ function boxCard(b) {
     h(
       'div',
       { class: 'actions' },
-      h('button', { class: 'btn primary', title: 'The dashboard in its own window, over the pinned connection (Option+Space asks, Command+K opens the command bar)', onclick: () => run('open_hub', { id: b.id }) }, icon('globe'), 'Open hub'),
+      h('button', { class: 'btn primary', title: 'The dashboard in its own window, over the pinned connection (Control+Space from any app asks, Command+K opens the command bar, Option+1 to 9 switch Spaces)', onclick: () => run('open_hub', { id: b.id }) }, icon('globe'), 'Open hub'),
       h('button', { class: 'btn', title: 'The dashboard in your browser. Passkey approvals always happen there.', onclick: () => run('open_dashboard', { id: b.id }) }, 'In browser'),
       h('button', { class: 'btn', title: filesLabel(navigator.platform).title, onclick: () => run('open_files', { id: b.id }) }, icon('folder'), filesLabel(navigator.platform).text),
     ),
@@ -492,9 +493,70 @@ function controlsBar() {
   return h('div', { class: 'bar-wrap' }, row, open, bar.notice ? h('div', { class: 'error', role: 'alert', text: bar.notice }) : null);
 }
 
+// The global key (shortcut.js, H2d): opens OneMind from any app. Change it by pressing the new keys.
+let shortcut = null; // { key, active }; null until read
+let shortcutCapture = false;
+let shortcutNote = '';
+
+async function loadShortcut() {
+  try {
+    shortcut = await invoke('shortcut_get');
+  } catch {
+    shortcut = null;
+  }
+  if (mode === 'home') render();
+}
+
+async function saveShortcut(key) {
+  try {
+    shortcut = await invoke('shortcut_set', { key });
+    shortcutNote = key && !shortcut.active ? 'The system did not give this key to OneMind.' : '';
+  } catch (e) {
+    shortcutNote = shortcutError(String(e)) || errorText(String(e));
+  }
+  shortcutCapture = false;
+  render();
+}
+
+function shortcutRow() {
+  if (!shortcut) return '';
+  const label = shortcutLabel(shortcut.key, navigator.platform);
+  return h(
+    'div',
+    { class: 'shortcut-row' },
+    h('span', { class: 'note', text: 'Open OneMind from any app' }),
+    shortcutCapture
+      ? h('span', { class: 'note', text: 'Press the new keys… (Esc cancels)' })
+      : h('kbd', { class: shortcut.key && !shortcut.active ? 'kbd bad' : 'kbd', text: label, title: shortcut.key && !shortcut.active ? 'Not active: another app holds this key' : 'The global key' }),
+    h('button', { class: 'link small', text: shortcutCapture ? 'Cancel' : 'Change', onclick: () => { shortcutCapture = !shortcutCapture; shortcutNote = ''; render(); } }),
+    shortcut.key && !shortcutCapture ? h('button', { class: 'link small', text: 'Off', onclick: () => saveShortcut('') }) : null,
+    shortcutNote ? h('div', { class: 'note shortcut-note', role: 'alert', text: shortcutNote }) : null,
+  );
+}
+
+document.addEventListener(
+  'keydown',
+  (e) => {
+    if (!shortcutCapture) return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (e.key === 'Escape') {
+      shortcutCapture = false;
+      return render();
+    }
+    const acc = acceleratorFromEvent(e);
+    if (acc) saveShortcut(acc);
+    else if (!['Control', 'Alt', 'Shift', 'Meta'].includes(e.key)) {
+      shortcutNote = shortcutError('invalid_shortcut');
+      render();
+    }
+  },
+  true,
+);
+
 function homeView() {
   if (!boxes.length) return addView(true);
-  return [controlsBar(), updateCard(), ...boxes.map(boxCard), autostartRow()].filter(Boolean);
+  return [controlsBar(), updateCard(), ...boxes.map(boxCard), autostartRow(), shortcutRow()].filter(Boolean);
 }
 
 // ---- approval card ----
@@ -1096,6 +1158,7 @@ function toast(text) {
 
 async function load() {
   if (autostart === null) loadAutostart();
+  if (shortcut === null) loadShortcut();
   boxes = (await invoke('list_boxes')) || [];
   if (!boxes.length && !found.length && !searching) search();
   if (mode === 'home' || mode === 'add') render();
