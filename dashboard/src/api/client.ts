@@ -94,11 +94,15 @@ export interface OneMindApi extends WiringApi {
   tlsInfo?(): Promise<TlsInfo>;
   createJoinTicket?(role: 'worker' | 'leaf'): Promise<JoinTicket>;
   createPhoneJoinTicket?(): Promise<PhonePairing | undefined>;
+  /** True once the box has seen this phone pairing code used (GET /v1/fabric/join-tickets, owner only). */
+  phonePaired?(pairing: PhonePairing): Promise<boolean>;
   /** Where the open box CA certificate is served (GET /v1/tls/ca.crt); a plain link, no token needed. */
   caCertUrl?(format: 'der' | 'pem'): string;
   machineSnapshots?(name: string): Promise<MachineSnapshot[]>;
   appPlan?(id: string): Promise<PlanPreview>;
   previewAction?(type: ActionType, params: AppParams): Promise<PlanPreview>;
+  /** I15 push-to-talk: one short clip in, the words out. Text only: nothing is run or approved. */
+  voiceCommand?(clip: Blob, labels: string[]): Promise<string>;
   appSettings?(id: string): Promise<AppSettings>;
   appLogs?(id: string): Promise<string>;
   /** Which secret keys an app declares and whether each is set. Never a value. */
@@ -424,7 +428,12 @@ export class HttpApi implements OneMindApi {
     if (qr.version !== 2 || qr.kind !== 'phone' || qr.code !== ticket.one_time?.join_code || !Number.isFinite(Date.parse(ticket.expires_at))) {
       throw new ApiError(201, 'unknown', 'Invalid gateway phone pairing ticket');
     }
-    return { payload: ticket.qr_payload_v2, code: qr.code, expiresAt: ticket.expires_at };
+    return { payload: ticket.qr_payload_v2, code: qr.code, expiresAt: ticket.expires_at, ticketId: ticket.ticket_id };
+  }
+  async phonePaired(pairing: PhonePairing): Promise<boolean> {
+    const tickets = await this.sdkCall<Array<{ ticket_id: string; role: string; expires_at: string; used_at: string | null; revoked: boolean }>>('GET', '/v1/fabric/join-tickets', undefined, true);
+    return tickets.some((t) => t.role === 'phone' && !t.revoked && !!t.used_at
+      && (pairing.ticketId ? t.ticket_id === pairing.ticketId : t.expires_at === pairing.expiresAt));
   }
   watchEvents(onEvent: (type: string) => void, signal: AbortSignal) {
     return this.sdk.events.subscribe({ signal }, (e) => onEvent(e.type)).catch((e: unknown) => {
@@ -447,6 +456,19 @@ export class HttpApi implements OneMindApi {
   machineSnapshots(name: string) { return this.req<MachineSnapshot[]>('GET', `/v1/machines/${encodeURIComponent(name)}/snapshots`, undefined, 'array'); }
   appPlan(id: string) { return this.sdkCall<PlanPreview>('GET', `/v1/apps/${encodeURIComponent(id)}/plan`); }
   previewAction(type: ActionType, params: AppParams) { return this.sdkCall<PlanPreview>('POST', '/v1/plans', { type, params }); }
+  async voiceCommand(clip: Blob, labels: string[]) {
+    const bytes = new Uint8Array(await new Promise<ArrayBuffer>((resolve, reject) => {
+      const read = new FileReader();
+      read.onload = () => resolve(read.result as ArrayBuffer);
+      read.onerror = () => reject(read.error);
+      read.readAsArrayBuffer(clip);
+    }));
+    let binary = '';
+    for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+    const body = { audio_base64: btoa(binary), labels } satisfies components['schemas']['VoiceCommandRequest'];
+    const out = await this.sdkCall<components['schemas']['VoiceCommandResponse']>('POST', '/v1/voice/command', body, false, { 'Idempotency-Key': uuidv4() }, false);
+    return out.text;
+  }
   async appSettings(id: string) {
     const raw = await this.sdkCall<operations['apps.settings']['responses'][200]['content']['application/json']>('GET', `/v1/apps/${encodeURIComponent(id)}/settings`);
     if (!raw || typeof raw !== 'object' || !('fields' in raw) || !Array.isArray(raw.fields) || !('values' in raw)) throw new ApiError(200, 'unknown', 'Invalid gateway settings');

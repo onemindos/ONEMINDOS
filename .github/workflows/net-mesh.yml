@@ -1,0 +1,117 @@
+# SPDX-License-Identifier: Apache-2.0
+# Mesh suite: the hub's own relay only, relay fallback, MagicDNS, nothing talks to Tailscale Inc, device removal and
+# a phone-style sign-in through approval, on the 2-VM pair; plus the Headscale config of every reach mode (unit level).
+# Criteria: test/net/CRITERIA-MESH.md (pre-registered). Same strictness as net-2vm: a criterion that could not run
+# reports BLOCKED, never PASS; pull requests, pushes to main and the weekly run are strict (BLOCKED fails).
+# The weekly run adds M-8 (the newest Tailscale client joins the pinned Headscale), which is informational.
+name: net-mesh
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths:
+      - 'test/net/**'
+      - '.github/workflows/net-mesh.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'test/net/**'
+      - 'deploy/install.sh'
+      - 'deploy/pins.env'
+      - 'deploy/systemd/onemind-headscale.service'
+      - 'os/rootfs/layers/onemind/usr/lib/onemind/onemind_firstboot.py'
+      - 'internal/mesh/**'
+      - 'core/onemind_core/mesh.py'
+      - 'core/onemind_core/mesh_devices.py'
+      - 'core/onemind_core/routers/net.py'
+      - '.github/workflows/net-mesh.yml'
+  schedule:
+    - cron: '23 6 * * 1'   # Mondays: catch a new Tailscale release before phones auto-update to it (dive-mesh R3)
+  workflow_dispatch:
+    inputs:
+      source_ref:
+        description: 'Commit-ish whose tree is installed in the VMs (default: this checkout)'
+        required: false
+        default: ''
+      strict:
+        description: 'Treat BLOCKED as a failure (always on for pull requests, pushes to main and the weekly run)'
+        type: boolean
+        default: false
+      newest_client:
+        description: 'Also run M-8 (newest Tailscale client against the pinned Headscale)'
+        type: boolean
+        default: true
+permissions:
+  contents: read
+concurrency:
+  group: net-mesh-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+jobs:
+  mesh-config:
+    # M-1 alone: no VMs, a minute on a hosted runner.
+    if: ${{ !github.event.pull_request.draft }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          fetch-depth: 0
+      - name: M-1 Headscale configtest per reach mode and the safety-check mirror
+        env:
+          ONEMIND_NET_SRC_REF: ${{ github.event.inputs.source_ref }}
+          ONEMIND_NET_STRICT: ${{ (github.event_name != 'workflow_dispatch' || github.event.inputs.strict == 'true') && '1' || '0' }}
+        run: |
+          mkdir -p test/net/results
+          python3 -I test/net/mesh_vm.py --only M-1 --results test/net/results/mesh-config.json
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: net-mesh-config-results
+          path: test/net/results/
+          retention-days: 14
+  mesh-vm:
+    if: ${{ !github.event.pull_request.draft }}
+    runs-on: ${{ (vars.KVM_RUNNER == 'on' && (contains(fromJSON('["push","schedule","workflow_dispatch","merge_group"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository))) && fromJSON('["self-hosted","onemind-kvm"]') || 'ubuntu-24.04' }}
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5 # v5.5.0
+        with:
+          go-version-file: go.mod
+          cache: false   # reused hosts: no shared module cache between jobs
+      - name: Install QEMU and cloud-init tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends qemu-system-x86 qemu-utils cloud-image-utils
+          sudo chmod 666 /dev/kvm || true
+          ls -l /dev/kvm || echo "no /dev/kvm: the run falls back to TCG (slow)"
+      - name: Run the mesh suite
+        env:
+          ONEMIND_NET_SRC_REF: ${{ github.event.inputs.source_ref }}
+          ONEMIND_NET_STRICT: ${{ (github.event_name != 'workflow_dispatch' || github.event.inputs.strict == 'true') && '1' || '0' }}
+          NEWEST: ${{ (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && github.event.inputs.newest_client == 'true')) && '--with-newest-client' || '' }}
+        run: |
+          mkdir -p test/net/results
+          python3 -I test/net/mesh_vm.py $NEWEST --results test/net/results/mesh.json
+      - name: Summary
+        if: always()
+        run: |
+          python3 -I - <<'PYEOF' >> "$GITHUB_STEP_SUMMARY" || true
+          import json
+          try:
+              r = json.load(open("test/net/results/mesh.json"))
+          except OSError:
+              print("no results file"); raise SystemExit
+          print(f"### net-mesh: {r['verdict']} ({r['info'].get('accel')}, {r['seconds']} s)\n")
+          print("| ID | Result | Evidence |\n|---|---|---|")
+          for c in r["criteria"]:
+              note = " (informational)" if c.get("informational") else ""
+              print(f"| {c['id']} {c['title']}{note} | {c['result']} | {c['evidence'][:300].replace('|', '/')} |")
+          PYEOF
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: net-mesh-results
+          path: test/net/results/
+          retention-days: 14

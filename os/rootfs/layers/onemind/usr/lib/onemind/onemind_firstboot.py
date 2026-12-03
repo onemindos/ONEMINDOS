@@ -80,6 +80,9 @@ LEGACY_ROLE_UNITS = {
 # code on the kernel console's serial ports too (the same opt-in as the onemind.secrets-serial credential).
 WIZARD_KEYS = ("role", "name", "join_code", "hub_addr", "kiosk")
 KEYS = WIZARD_KEYS + ("owner_token_sha256", "secrets_serial")
+# Keys onemind.conf and the cloud-config mapping also accept but the wizard and the CLI never ask for: `trial = yes`
+# marks a box that first booted from a trial image (Lane L3); validate() ignores it.
+CONF_KEYS = KEYS + ("trial",)
 # The kiosk switch (onemind-kiosk.service and onemind-screen.service test the flag; core routers/kiosk.py and
 # `onemind kiosk` write the same file). The marker records that first boot set the default, so it does so once.
 KIOSK_ON = ("on", "yes", "true", "1")
@@ -147,6 +150,10 @@ class Paths:
         self.kiosk_dir = j("data", "onemind", "kiosk")                   # the gateway owns it (onemind-gateway.service)
         self.kiosk_flag = j("data", "onemind", "kiosk", "enabled")
         self.kiosk_marker = j("data", "onemind", "firstboot", "kiosk-default")
+        self.trial_flag = j("data", "onemind", "firstboot", "trial.json")  # the gateway reads it (ONEMIND_TRIAL_FILE)
+        self.trial_light = j("data", "onemind", "firstboot", "trial-light")  # exists = heavy optional units stay off (drop-ins test it)
+        self.trial_full = j("data", "onemind", "firstboot", "trial-full")    # the owner's switch: everything on, as on a real box
+        self.cmdline = j("proc", "cmdline")
         self.compositor = j(KIOSK_COMPOSITOR.lstrip("/"))
         self.esp_conf = j("boot", "efi", "onemind.conf")
         self.esp_boot = j("boot", "efi", "EFI", "BOOT")                  # grub.cfg, grubenv and user.cfg live here
@@ -192,8 +199,8 @@ def parse_conf(text: str) -> dict:
             raise ConfigError(f"line {n}: expected key = value")
         k, v = (s.strip() for s in line.split("=", 1))
         k = k.lower().replace("-", "_")
-        if k not in KEYS:
-            raise ConfigError(f"line {n}: unknown key {k!r} (known: {', '.join(KEYS)})")
+        if k not in CONF_KEYS:
+            raise ConfigError(f"line {n}: unknown key {k!r} (known: {', '.join(CONF_KEYS)})")
         out[k] = v.strip("\"'")
     return out
 
@@ -215,7 +222,7 @@ def parse_userdata(text: str) -> dict | None:
     out = {}
     for k, v in om.items():
         k = str(k).lower().replace("-", "_")
-        if k not in KEYS:
+        if k not in CONF_KEYS:
             raise ConfigError(f"user-data: unknown key onemind.{k}")
         out[k] = "" if v is None else str(v)
     return out
@@ -646,6 +653,7 @@ def gateway_env(p: Paths, st: dict, mesh_ip: str | None = None, js_max_bytes: in
            "# actions talk to onemind-storage.service (onemindd storage serve) on /run/onemind/storage.sock.\n"
            "ONEMIND_FILES_ROOT=/data/onemind/files\nONEMIND_STORAGE_ENABLED=1\n"
            f"ONEMIND_NODE_ID={st['node_id']}\nONEMIND_INSTANCE_NAME={st['name']}\n"
+           f"ONEMIND_TRIAL_FILE={p.trial_flag}\n"
            "# Plain HTTP :8080 is loopback only once ONEMIND_NET_TLS=1 (H-05, serve.py): local tools and the gate.\n"
            "ONEMIND_HOST=0.0.0.0\nONEMIND_PORT=8080\nONEMIND_GATEWAY_URL=http://onemind.local:8080\n"
            "# Networking (core/onemind_core/netconf.py; NETWORKING.md): HTTPS with the box CA on 443 and 8443,\n"
@@ -1115,6 +1123,78 @@ def set_kiosk(p: Paths, on: bool) -> None:
             pass
 
 
+TRIAL_SCHEMA = "onemind.trial/v1"
+TRIAL_CMDLINE = "onemind.trial=1"
+
+
+def trial_source(p: Paths) -> str | None:
+    """Where this box was told it is a trial box (a VM download), or None. Three places, first match wins:
+    `trial = yes` in onemind.conf on the ESP (the trial image packager writes it), the same line in the
+    onemind.conf.applied copy (so a factory reset after setup still knows), and `onemind.trial=1` on the kernel
+    command line (a hypervisor setting for anyone who cannot touch the disk). A damaged file or an unknown
+    key in it never decides: the box is then simply not marked, and the normal setup path reports the error."""
+    for path, name in ((p.esp_conf, "esp"), (p.esp_conf + ".applied", "esp")):
+        text = _read(path)
+        if text is None:
+            continue
+        try:
+            if parse_conf(text).get("trial", "").strip().lower() in KIOSK_ON:
+                return name
+        except ConfigError:
+            continue
+    cmdline = _read(p.cmdline)
+    if cmdline and TRIAL_CMDLINE in cmdline.split():
+        return "cmdline"
+    return None
+
+
+# The lighter trial profile (L5, founder 2026-12-02): a trial box is a 4 GB / 2 core VM, so the heavy OPTIONAL services stay
+# off until the owner turns them on. Each unit below has a drop-in (20-onemind-trial-light.conf) with
+# ConditionPathExists=!<trial-light>, so a real box (no such file) starts them exactly as before. Kept running on a trial
+# box: the gateway and its database, NATS, the mesh, the dashboard, Market and k3s (apps need them), the firewall,
+# mDNS, SSH and the kiosk screen. Turn the rest on: `touch /data/onemind/firstboot/trial-full` and reboot (or remove
+# the trial-light file and `systemctl start <unit>` for one service).
+TRIAL_LIGHT_UNITS = ("onemind-smb.service", "cups.service", "onemind-ups.service", "onemind-ups-monitor.service",
+                     "smartmontools.service", "bluetooth.service")
+
+
+def trial_profile(p: Paths) -> str | None:
+    """Decide the lighter profile on every boot, before the units start: "light" (trial box, owner has not asked for
+    everything: the trial-light file exists), "full" (trial box, trial-full exists), or None (a real box: the file
+    is never written and a stale one is removed, so a real box can never run light by accident)."""
+    try:
+        if not os.path.exists(p.trial_flag):
+            state = None
+        elif os.path.exists(p.trial_full):
+            state = "full"
+        else:
+            state = "light"
+        if state == "light":
+            os.makedirs(os.path.dirname(p.trial_light), mode=0o755, exist_ok=True)
+            write(p.trial_light, "heavy optional services stay off on this trial box; touch trial-full to turn them on\n", 0o644)
+        elif os.path.exists(p.trial_light):
+            os.unlink(p.trial_light)
+    except OSError as exc:  # never blocks boot: worst case everything starts, as on a real box
+        log(f"trial profile not applied: {exc.__class__.__name__}")
+        return None
+    return state
+
+
+def mark_trial(p: Paths) -> bool:
+    """Write the "Trial box" flag at first boot of a trial image. Once only: an existing flag is left alone, so the
+    date stays the first boot. The folder is the gateway's to read (0755, the file 0644, no secrets in it).
+    A factory reset wipes /data, so the next first boot marks it again from the same source. True when written."""
+    if os.path.exists(p.trial_flag):
+        return False
+    source = trial_source(p)
+    if source is None:
+        return False
+    os.makedirs(os.path.dirname(p.trial_flag), mode=0o755, exist_ok=True)
+    write(p.trial_flag, json.dumps({"schema": TRIAL_SCHEMA, "since": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+                                    "source": source}) + "\n", 0o644)
+    return True
+
+
 def kiosk_default(p: Paths) -> bool:
     """Kiosk on by default (founder 2026-11-28), on a box that is not set up yet and whose image has the
     compositor. Once only: the marker keeps an owner's later "off" off across reboots and updates, and a box set
@@ -1467,8 +1547,16 @@ def apply(p: Paths) -> int:
                 ensure_observer_key(p)
             except Exception as exc:   # never blocks boot: the bus stays unwatched, nothing else changes
                 log(f"observer key not made: {exc.__class__.__name__}")
+        if trial_profile(p) == "light":
+            log("trial box: heavy optional services stay off (" + ", ".join(TRIAL_LIGHT_UNITS) + ")")
         start_units(p, st)
         return 0
+    if mark_trial(p):
+        msg = "ONEMIND-FIRSTBOOT: this is a trial box (first boot from a trial image); the dashboard says so, and a factory reset starts it over"
+        log(msg); console(p, msg)
+    if trial_profile(p) == "light":
+        msg = "ONEMIND-FIRSTBOOT: trial box runs light: file sharing, printing, UPS, disk health and Bluetooth stay off until you turn them on"
+        log(msg); console(p, msg)
     if kiosk_default(p):
         msg = "ONEMIND-FIRSTBOOT: a monitor on this box shows the OneMind desktop (kiosk on; `onemind kiosk disable` turns it off)"
         log(msg); console(p, msg)

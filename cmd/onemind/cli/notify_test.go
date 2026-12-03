@@ -43,6 +43,13 @@ func notifyHub(t *testing.T, channels string, testReply map[string]any) *[]map[s
 			}
 			jsonOut(w, 201, map[string]any{"id": "chn_01", "kind": "sms", "label": body["label"], "content_level": "title",
 				"config": cfg, "verified": false, "state": "ok", "secret": "provided"})
+		case r.Method == http.MethodPost && r.URL.Path == "/v1/notifications/test":
+			*posts = append(*posts, map[string]any{"test": "all"})
+			jsonOut(w, 200, map[string]any{"notification_id": "ntf_01", "results": []map[string]any{
+				{"kind": "inbox", "id": "ntf_01", "label": "Dashboard inbox and desktop banner", "delivered": true, "latency_ms": 0},
+				{"kind": "unifiedpush", "id": "chn_09", "label": "phone ntfy", "delivered": true, "latency_ms": 12},
+				{"kind": "webhook", "id": "chn_02", "label": "hook", "delivered": false, "latency_ms": 5, "error": "http 503"},
+			}})
 		case r.Method == http.MethodPost && r.URL.Path == "/v1/notifications/channels/chn_01/test":
 			*posts = append(*posts, map[string]any{"test": "chn_01"})
 			jsonOut(w, 200, testReply)
@@ -123,5 +130,29 @@ func TestNotifyChannelListShowsTheCap(t *testing.T) {
 	r := run(t, "", false, "notify", "channel", "list")
 	if r.code != 0 || !strings.Contains(r.out, "chn_01") || !strings.Contains(r.out, "20/day") || !strings.Contains(r.out, "webhook") {
 		t.Fatalf("list %+v", r)
+	}
+}
+
+func TestNotifyTestWithoutAnArgumentTestsEveryPlaceAndFailsWhenOneFails(t *testing.T) {
+	posts := notifyHub(t, oneSms, nil)
+	r := run(t, "", false, "notify", "test")
+	if r.code != ExitError || len(*posts) != 1 || (*posts)[0]["test"] != "all" {
+		t.Fatalf("test all %+v posts %v", r, *posts)
+	}
+	for _, want := range []string{"inbox", "Dashboard inbox and desktop banner", "unifiedpush", "phone ntfy", "sent (12 ms)", "FAILED: http 503"} {
+		if !strings.Contains(r.out, want) {
+			t.Errorf("output lacks %q:\n%s", want, r.out)
+		}
+	}
+	if !strings.Contains(r.errOut, "1 of 3 tests failed") {
+		t.Errorf("stderr %q", r.errOut)
+	}
+}
+
+func TestNotifyTestChannelTestsOnlyThatChannel(t *testing.T) {
+	posts := notifyHub(t, oneSms, map[string]any{"delivered": true, "latency_ms": 7})
+	r := run(t, "", false, "notify", "test", "--channel", "chn_01")
+	if r.code != 0 || len(*posts) != 1 || (*posts)[0]["test"] != "chn_01" || !strings.Contains(r.out, "sent to chn_01 (7 ms)") {
+		t.Fatalf("test one %+v posts %v", r, *posts)
 	}
 }

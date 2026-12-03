@@ -2,7 +2,7 @@
 import {
   ArrowRight, BookOpen, Box, Cloud, CodeXml, Command, CornerDownLeft, Download, Eye,
   FileText, FingerprintPattern, Folder, Globe, HardDrive, Heart, Inbox, KeyRound,
-  ListChecks, MessageSquareText, Palette, Radar, Radio, SquarePlay, Undo2, Wallet, WifiOff, Workflow,
+  ListChecks, MessageSquareText, Palette, Radar, Radio, Smartphone, SquarePlay, Undo2, Wallet, WifiOff, Workflow,
 } from 'lucide-react';
 import { Icon, ICON_NAMES, LucideGlyph, type IconName, type IconProps } from '../components/Icon';
 
@@ -34,6 +34,7 @@ const EXTRA = {
   passkey: FingerprintPattern,
   box: Box,
   eye: Eye,
+  phone: Smartphone,
 } as const;
 
 export type ExtraIconName = keyof typeof EXTRA;

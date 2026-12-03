@@ -10,6 +10,8 @@ const state = vi.hoisted(() => ({
   mock: false,
   unavailable: false,
   briefing: false,
+  briefOff: false,
+  homePut: undefined as unknown,
   openPalette: vi.fn(),
   signOut: vi.fn(),
   paths: [] as string[],
@@ -34,13 +36,17 @@ const anchor = (lat: number, lon: number) => [{ lat, lon, x: 0, y: 0 }];
 const NOW = '2026-11-28T12:00:00Z';
 
 beforeEach(() => {
-  Object.assign(state, { enabled: true, mock: false, unavailable: false, briefing: false, paths: [] });
+  Object.assign(state, { enabled: true, mock: false, unavailable: false, briefing: false, briefOff: false, homePut: undefined, paths: [] });
   state.openPalette.mockClear();
   vi.stubGlobal('fetch', vi.fn(async (input: string, init?: RequestInit) => {
     const url = new URL(input);
     state.paths.push(url.pathname + url.search);
     if (state.unavailable && url.pathname === '/v1/agents') {
       return Response.json({ error: 'permission_denied' }, { status: 403 });
+    }
+    if (url.pathname === '/v1/me/home' && state.briefOff) {
+      if (init?.method === 'PUT') { state.homePut = JSON.parse(String(init.body)); return Response.json(state.homePut, { headers: { etag: '"h2"' } }); }
+      return Response.json({ version: 3, seen: { whats_new: null, welcome_tips_closed: ['overview-brief'] } }, { headers: { etag: '"h1"' } });
     }
     if (url.pathname === '/v1/legacy/briefing' && state.briefing) {
       return Response.json({ text: 'Good evening. 1 alert · 1 approval.' });
@@ -143,4 +149,16 @@ it('uses the authenticated Legacy briefing when the gateway can produce it', asy
   show();
   expect(await screen.findByText('Good evening. 1 alert · 1 approval.')).toBeVisible();
   expect(state.paths.some(path => path.startsWith('/v1/legacy/briefing?timezone='))).toBe(true);
+});
+
+it('the brief turned off in the first run shows the plain counts, and one tap turns it back on', async () => {
+  state.briefing = true;
+  state.briefOff = true;
+  const user = userEvent.setup();
+  show();
+  expect(await screen.findByText(/The brief is off/)).toBeVisible();
+  expect(screen.getByText('1 open alert · 1 approval waiting')).toBeVisible();
+  expect(screen.queryByText('Good evening. 1 alert · 1 approval.')).toBeNull();
+  await user.click(screen.getByRole('button', { name: 'Turn the brief on' }));
+  await vi.waitFor(() => expect(state.homePut).toMatchObject({ seen: { welcome_tips_closed: [] } }));
 });

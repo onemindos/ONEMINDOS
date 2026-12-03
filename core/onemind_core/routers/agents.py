@@ -14,15 +14,23 @@ owner changes it. While it is on, every agent principal is refused at the door, 
 
 from __future__ import annotations
 
-from typing import Literal
+import asyncio
+import contextlib
+import re
+from typing import Any, Literal
 
 from fastapi import Depends, FastAPI, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from ..agent_access import JoinedAgent
-from ..agent_discovery import JOIN_ACTION, AgentDiscovery, AgentDiscoveryView, AgentJoinRow, Connection
+from ..agent_connect import CONNECT_ACTION, connect_action
+from ..agent_runs import AgentRuns
+from ..agent_discovery import (JOIN_ACTION, AgentDiscovery, AgentDiscoveryView, AgentJoinRow, AgentSubjectBinding,
+                               Connection)
+from ..agent_lobby import AgentLobby
 from ..agent_principals import MAX_BUDGET_PER_DAY, AgentPrincipals
 from ..agent_rpc import AgentRpc
+from ..agent_teams import AgentTeams, MemberBudgetBody, TeamBody
 from ..agents_nats import AgentNatsKeys
 from ..agent_stop import AgentStop
 from ..apimodels import PrincipalRef
@@ -33,6 +41,7 @@ from ..identity import ctx_of
 from ..identity.scopes import register_route_scope
 from ..identity.settings import IdentitySettings
 from ..jsonbody import JsonBody
+from ..natsconf import AgentBinding
 from ..taint_store import INPUT_KINDS, MAX_ACCEPT, NAME_RE, AgentInputs, TaintStore
 
 # Route order in the app and in /openapi.json (routers/__init__.py).
@@ -80,6 +89,35 @@ class KillSwitchBody(JsonBody):
         return v
 
 
+RUN_AGENT_RE = re.compile(r"^[a-z0-9_-]{1,63}(\.[a-z0-9_-]{1,63}){0,31}$")  # one subject token per dotted part
+
+
+class AgentRunRecord(BaseModel):
+    """One signed step of a run: prompt, chunk summary, question, approval link or outcome."""
+
+    seq: int = Field(description="Position in the AGENT_RUNS stream")
+    kind: Literal["prompt", "chunk", "question", "approval", "outcome"]
+    at: str | None = None
+    detail: dict[str, Any]
+    signature: Literal["verified", "invalid", "unsigned"] = Field(
+        description="The gateway's Agent-Sender signature on the record, checked now against its stored subject and body")
+
+
+class AgentRun(BaseModel):
+    run_id: str
+    agent: str
+    started_at: str | None = None
+    state: Literal["running", "completed", "failed"]
+    reason: str | None = Field(default=None, description="Why a run failed, for example gateway_restarted")
+    records: list[AgentRunRecord]
+
+
+class AgentRunHistory(BaseModel):
+    state: Literal["ready", "unavailable", "off"] = Field(
+        description="off: the hub has no NATS; unavailable: the ledger could not be read now; ready: runs is the history")
+    runs: list[AgentRun]
+
+
 class AgentView(BaseModel):
     id: str
     budget_per_day: int
@@ -105,6 +143,8 @@ class AgentNatsKey(BaseModel):
     nkey: str | None = None
     added_at: str | None = None
     inbox_prefix: str
+    binding: AgentSubjectBinding | None = Field(
+        default=None, description="MH-3: the subjects the key is bound to; null: agents.*.<name>.*.* (before MH-3)")
     subjects: list[str] = Field(description="what the agent may publish and subscribe on, besides replies")
     request_subject: str | None = None
     tools: list[str] = Field(description="Tools are checked through the approved gateway grant")
@@ -114,6 +154,36 @@ class AgentNatsKey(BaseModel):
 class NatsKeyBody(JsonBody):
     model_config = ConfigDict(extra="forbid")
     nkey: str = Field(description="the agent's NATS user public key (U...); the seed stays with the agent")
+    binding: AgentSubjectBinding | None = Field(
+        default=None, description="MH-3: bind the key to agents.<verb>.<harness>.<owner>.<instance> (what a stock "
+        "Synadia plugin uses); leave it out to keep agents.*.<name>.*.*")
+
+
+class LobbyCandidate(BaseModel):
+    """MH-6: an unknown key that signed in and waits for the owner. It may only publish heartbeat_subject."""
+
+    nkey: str
+    pairing_code: str = Field(description="compare with the code the agent shows (XXXX-XXXX)")
+    first_seen: str
+    expires_at: str = Field(description="the broker disconnects it then and the hub drops it")
+    last_heartbeat: str | None = None
+    heartbeat_subject: str
+
+
+class AgentLobbyView(BaseModel):
+    enabled: bool = Field(description="false: the auth callout is off, so unknown keys are refused outright")
+    open: bool = Field(description="false while every agent is stopped: unknown keys are refused")
+    ttl_seconds: int
+    limit: int = Field(description="how many unknown keys may wait at once")
+    candidates: list[LobbyCandidate]
+
+
+class LobbyApproveBody(JsonBody):
+    model_config = ConfigDict(extra="forbid")
+    pairing_code: str = Field(max_length=16, description="the code the agent shows (XXXX-XXXX)")
+    name: str = Field(pattern=r"^agent:[a-z0-9_-]{1,63}$", description="the agent's name on this hub")
+    binding: AgentSubjectBinding | None = Field(default=None,
+                                                description="MH-3: optional subject binding, as for nats-key")
 
 
 class AgentInputsView(BaseModel):
@@ -136,6 +206,50 @@ class AgentInputsBody(JsonBody):
         max_length=len(INPUT_KINDS), description="the outside text this agent can read; empty means none (owner only)")
     accept_injection_risk: list[str] = Field(default_factory=list, max_length=MAX_ACCEPT,
                                              description="write action types the owner accepts the injection risk for")
+
+
+class TeamMember(BaseModel):
+    id: str
+    scopes: list[str] = Field(description="a subset of the team ceiling")
+    budget_per_day: int
+    used_24h: int
+    session: str | None = None
+    approved_by: str | None = None
+
+
+class TeamPendingHire(BaseModel):
+    action_id: str = Field(description="the agent.team.hire request waiting in Approvals; only the owner approves it")
+    member: str
+    scopes: list[str]
+    budget_per_day: int
+    session: str | None = None
+    requested_by: str | None = None
+
+
+class TeamSession(BaseModel):
+    session: str | None = Field(description="the harness session the members run in; null: not set")
+    members: list[str]
+
+
+class TeamView(BaseModel):
+    """MH-17: one team in the org chart: its controller, ceiling, members, sessions and hires waiting."""
+
+    name: str
+    controller: str
+    scopes: list[str] = Field(description="the ceiling: no member holds a scope outside it")
+    updated_at: str | None = None
+    members: list[TeamMember]
+    pending_hires: list[TeamPendingHire]
+    sessions: list[TeamSession]
+
+
+class TeamList(BaseModel):
+    teams: list[TeamView]
+
+
+class TeamDeleted(BaseModel):
+    name: str
+    deleted: bool
 
 
 class BudgetBody(JsonBody):
@@ -181,6 +295,28 @@ def register(app: FastAPI, gw: Gateway) -> None:
         """The owner's body-bound step-up at the row levels.STEP_UP_ROWS names for op (L2 by default)."""
         return request.app.state.identity.require_step_up(ctx_of(request), p, what, op=op, target=target, body=body)
 
+    gw.actions.agent_key_join = keys.join_approved
+
+    def leave_bus(principal_id: str) -> None:
+        if keys._row(principal_id) is not None:  # only a harness app has a key to drop
+            keys.remove(None, principal_id, why="app removed")
+
+    gw.actions.agent_key_leave = leave_bus
+
+    def register_key(request: Request, p: Principal, name: str, nkey: str, binding: AgentBinding | None,
+                     what: str, body: dict) -> dict:
+        """#1322 review: registering or replacing an agent's NATS key needs the owner's body-bound step-up
+        (agents.nats_key.set). Sending the saved key again only retries the broker write; a new key is a new
+        holder, so what the old identity was granted ends first."""
+        pid = keys.validate_set(p, name, nkey)
+        saved = keys.saved_key(pid)
+        if saved == nkey:
+            return keys.set(p, pid, nkey, binding)
+        via = step_up(request, p, what, "agents.nats_key.set", pid, body)
+        if saved is not None:
+            gw.actions.retire_agent(pid, "nats_key_replaced", strict=True)
+        return keys.set(p, pid, nkey, binding, via=via)
+
     @app.get("/v1/agents", operation_id="agents.list", tags=TAGS,
              responses={200: {"model": list[AgentView]}, **error_responses(401, 403)})
     def list_agents(p: Principal = Depends(principal)):
@@ -190,6 +326,7 @@ def register(app: FastAPI, gw: Gateway) -> None:
                                rewrite=keys.rewrite, disconnect_confirmed=keys.confirm_pending)
     app.state.agent_discovery = discovery
     gw.bus.agent_observer = discovery.ingest
+    gw.bus.agent_registration = discovery.ingest_registration
     gw.bus.agent_rpc = AgentRpc(app, gw)
 
     def require_bound_credential(_request, caller: Principal):
@@ -201,6 +338,7 @@ def register(app: FastAPI, gw: Gateway) -> None:
 
     gw.principal_guards.append(require_bound_credential)
     gw.actions.register_type(JOIN_ACTION, discovery.action())
+    gw.actions.register_type(CONNECT_ACTION, connect_action(gw.registry, gw.audit))  # MH-11
 
     @app.get("/v1/agents/discovered", operation_id="agents.discovered", tags=TAGS,
              response_model=AgentDiscoveryView, responses=error_responses(401, 403),
@@ -212,6 +350,99 @@ def register(app: FastAPI, gw: Gateway) -> None:
         response.headers["Cache-Control"] = "no-store"
         connection: Connection = "live" if gw.bus.connected else "disconnected" if gw.bus.url else "off"
         return discovery.view(connection)
+
+    runs = AgentRuns(gw.bus, gw.clock)
+    app.state.agent_runs = runs  # routers/legacy.py (ORDER 349) records Legacy's turns here
+    sweep: dict[str, asyncio.Task] = {}
+
+    @gw.on_startup
+    async def _sweep_open_runs() -> None:  # MH-13: runs a restart left open are marked failed, never retried
+        if gw.bus.url:
+            sweep["task"] = asyncio.create_task(runs.sweep_once(), name="agent-runs-sweep")
+
+    @gw.on_shutdown
+    async def _stop_sweep() -> None:
+        task = sweep.pop("task", None)
+        if task is not None:
+            task.cancel()
+            with contextlib.suppress(asyncio.CancelledError, Exception):
+                await task
+
+    @app.get("/v1/agents/{name}/runs", operation_id="agents.runs", tags=TAGS,
+             response_model=AgentRunHistory, responses=error_responses(401, 403, 422),
+             openapi_extra={"security": [{"bearer": ["users:admin"]}]})
+    async def agent_runs(name: str, response: Response, p: Principal = Depends(principal)):
+        """The latest runs of one agent from the AGENT_RUNS ledger, newest first. Owner only."""
+        if not p.is_owner:
+            raise gw.actions._deny(p, "read agent run history")
+        token = name.removeprefix("agent:")
+        if not RUN_AGENT_RE.fullmatch(token):
+            raise ApiError(422, "conflict", "That is not an agent name")
+        response.headers["Cache-Control"] = "no-store"
+        return await runs.history(token)
+
+    lobby = AgentLobby(gw.db, gw.audit, gw.clock, closed=lambda: stop.held(None))
+    app.state.agent_lobby = lobby  # routers/net.py enables it with the auth callout
+    discovery.lobby_heard = lobby.heard
+
+    def owner_binding(body: NatsKeyBody | LobbyApproveBody, p: Principal) -> AgentBinding | None:
+        try:  # the owner check in keys.set comes first: a non-owner learns nothing about the binding
+            return AgentBinding(**body.binding.model_dump()) if body.binding is not None and p.is_owner else None
+        except ValueError as exc:
+            raise ApiError(422, "conflict", str(exc)) from None
+
+    @app.get("/v1/agents/lobby", operation_id="agents.lobby.list", tags=TAGS, response_model=AgentLobbyView,
+             responses=error_responses(401, 403), openapi_extra={"security": [{"bearer": ["users:admin"]}]})
+    def lobby_list(response: Response, p: Principal = Depends(principal)):
+        """MH-6: unknown agent keys waiting for the owner, with candidate rights (heartbeat only) until they expire."""
+        response.headers["Cache-Control"] = "no-store"
+        return lobby.get(p)
+
+    @app.post("/v1/agents/lobby/approve", operation_id="agents.lobby.approve", tags=TAGS,
+              responses={200: {"model": AgentNatsKey}, **error_responses(401, 403, 404, 409, 422, 503)},
+              openapi_extra={"security": [{"bearer": ["users:admin"]}]})
+    def lobby_approve(body: LobbyApproveBody, p: Principal = Depends(principal)):
+        """MH-6, owner only: register the waiting key that shows this pairing code under `name`."""
+        if body.name == "agent:legacy" and p.is_owner:
+            raise ApiError(422, "conflict", "Legacy's name belongs to the hub runtime")
+        binding = owner_binding(body, p)
+        return lobby.approve(p, body.pairing_code, lambda nkey: keys.set(p, body.name, nkey, binding))
+
+    teams = AgentTeams(gw.db, gw.actions, gw.audit, gw.clock, svc)
+    app.state.agent_teams = teams
+    TEAM_OWNER = {"security": [{"bearer": ["users:admin"]}]}
+
+    # MH-17 routes sit before /v1/agents/{name} so "teams" is not read as an agent name.
+    @app.get("/v1/agents/teams", operation_id="agents.teams.list", tags=TAGS, response_model=TeamList,
+             responses=error_responses(401, 403), openapi_extra=TEAM_OWNER)
+    def list_teams(response: Response, p: Principal = Depends(principal)):
+        """MH-17, owner only: every team with its controller, ceiling, members, sessions and hires waiting."""
+        response.headers["Cache-Control"] = "no-store"
+        return teams.list(p)
+
+    @app.put("/v1/agents/teams/{team}", operation_id="agents.teams.set", tags=TAGS, response_model=TeamView,
+             responses=error_responses(401, 403, 409, 422), openapi_extra=TEAM_OWNER)
+    def set_team(team: str, body: TeamBody, p: Principal = Depends(principal)):
+        """MH-17, owner only: create a team or change its controller and ceiling. Lowering the ceiling cuts members' scopes to fit."""
+        return teams.put(p, team, body)
+
+    @app.delete("/v1/agents/teams/{team}", operation_id="agents.teams.delete", tags=TAGS, response_model=TeamDeleted,
+                responses=error_responses(401, 403, 404, 422), openapi_extra=TEAM_OWNER)
+    def delete_team(team: str, p: Principal = Depends(principal)):
+        """MH-17, owner only: dissolve a team; its members keep their agent-wide budget and approvals."""
+        return teams.delete(p, team)
+
+    @app.put("/v1/agents/teams/{team}/members/{member}/budget", operation_id="agents.teams.member_budget",
+             tags=TAGS, response_model=TeamView, responses=error_responses(401, 403, 404, 422), openapi_extra=TEAM_OWNER)
+    def set_member_budget(team: str, member: str, body: MemberBudgetBody, p: Principal = Depends(principal)):
+        """MH-17, owner only: the daily request budget of one member."""
+        return teams.set_member_budget(p, team, member, body.budget_per_day)
+
+    @app.delete("/v1/agents/teams/{team}/members/{member}", operation_id="agents.teams.member_remove",
+                tags=TAGS, response_model=TeamView, responses=error_responses(401, 403, 404, 422), openapi_extra=TEAM_OWNER)
+    def remove_member(team: str, member: str, p: Principal = Depends(principal)):
+        """MH-17, owner only: take a member off the team. A new hire goes through the agent.team.hire action."""
+        return teams.remove_member(p, team, member)
 
     @app.get("/v1/agents/{name}", operation_id="agents.get", tags=TAGS,
              responses={200: {"model": AgentView}, **error_responses(401, 403, 422)})
@@ -295,14 +526,9 @@ def register(app: FastAPI, gw: Gateway) -> None:
     def set_nats_key(name: str, body: NatsKeyBody, request: Request, p: Principal = Depends(principal)):
         if name == "agent:legacy" and p.is_owner:
             raise ApiError(422, "conflict", "Legacy's name belongs to the hub runtime")
-        pid = keys.validate_set(p, name, body.nkey)
-        saved = keys.saved_key(pid)
-        if saved == body.nkey:  # already approved and saved: sending it again only retries the broker write
-            return keys.set(p, pid, body.nkey)
-        via = step_up(request, p, "register an agent's NATS key", "agents.nats_key.set", pid, body.model_dump(mode="json"))
-        if saved is not None:  # a new key is a new holder: what the old identity was granted ends first
-            gw.actions.retire_agent(pid, "nats_key_replaced", strict=True)
-        return keys.set(p, pid, body.nkey, via=via)
+        # Bound to the fields the request sent (#1322's {"nkey"} body stays the same with MH-3's optional binding).
+        return register_key(request, p, name, body.nkey, owner_binding(body, p), "register an agent's NATS key",
+                            body.model_dump(mode="json", exclude_unset=True))
 
     @app.delete("/v1/agents/{name}/nats-key", operation_id="agents.nats_key.delete", tags=TAGS,
                 responses={200: {"model": AgentNatsKey}, **error_responses(401, 403, 422, 503)})

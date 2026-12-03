@@ -24,7 +24,9 @@ MOVED = {("ci.yml", "mqtt-bridge"), ("ci.yml", "rauc-build"), ("ci-core.yml", "t
          ("ci-deploy.yml", "e2e-systemd"), ("cli-packages.yml", "packages"), ("ci-onemindd.yml", "go"),
          ("image.yml", "scope"), ("image.yml", "dataenc"), ("ci-apps.yml", "plan"),
          ("go-fuzz.yml", "fuzz"), ("reproducible.yml", "repro"),
-         ("net-2vm.yml", "two-vm"), ("restore-drill.yml", "restore-drill")}
+         ("net-2vm.yml", "two-vm"), ("restore-drill.yml", "restore-drill"),
+         # I24: the pre-registered mesh suite boots VMs like net-2vm, with the same selection and no secret.
+         ("net-mesh.yml", "mesh-vm")}
 # Required merge-queue jobs that need Docker: in the queue they try the merge-queue pool (onemind-mq) first.
 MQ_FIRST_KVM = {("ci-core.yml", "test-postgresql"), ("ci.yml", "mqtt-bridge"), ("ci.yml", "rauc-build")}
 

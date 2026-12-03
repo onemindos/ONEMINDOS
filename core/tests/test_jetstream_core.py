@@ -54,7 +54,7 @@ def test_plan_covers_every_registry_stream_once():
     p = jetstream.plan(64 * GIB, reg)
     core = {s.name for s in p.streams}
     kv = {b.stream for b in p.buckets if b.bucket != jetstream.APPS_BUCKET}  # the apps bucket has no subject kind
-    assert core == {"ONEMIND_AUDIT", "ONEMIND_EVENTS", "ONEMIND_INTEL", "ONEMIND_JOBS", "ONEMIND_JOBRESULTS",
+    assert core == {"AGENT_RUNS", "ONEMIND_AUDIT", "ONEMIND_EVENTS", "ONEMIND_INTEL", "ONEMIND_JOBS", "ONEMIND_JOBRESULTS",
                     "ONEMIND_REQUESTS"}
     assert {b.bucket for b in p.buckets} == {"asset-state", "layer-meta", "apps"}
     assert core | kv | set(jetstream.PER_NODE_STREAMS) == named

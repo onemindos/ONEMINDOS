@@ -23,3 +23,7 @@
 .ask-results button { display: flex; justify-content: space-between; gap: var(--om-space-2); width: 100%; padding: var(--om-space-2); background: transparent; border: 0; color: inherit; text-align: start; font: inherit; cursor: pointer; }
 .ask-results button:hover { background: var(--om-color-surface-raised); }
 .ask-results button span { color: var(--om-color-text-muted); }
+.ask-bar-mic { all: unset; display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 32px; border-radius: 50%; cursor: pointer; color: var(--om-color-text-muted); touch-action: none; flex: none; }
+.ask-bar-mic:focus-visible { outline: 2px solid var(--om-color-focus); outline-offset: 2px; }
+.ask-bar-mic[data-state='listening'] { background: var(--om-color-danger, #c0392b); color: #fff; }
+.ask-bar-mic[data-state='sending'] { opacity: 0.6; cursor: progress; }

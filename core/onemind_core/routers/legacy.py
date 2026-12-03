@@ -12,16 +12,24 @@ from fastapi import Depends, FastAPI, Request
 from fastapi.responses import StreamingResponse
 from pydantic import ConfigDict, Field, StringConstraints, TypeAdapter
 
+from ..agent_query import AgentQueries
 from ..auth import Principal
-from ..builtin_apps.records import CreateRecordRequest, RecordInput, RecordUpdate, UpdateRecordRequest
+from ..builtin_apps.records import (
+    CreateRecordRequest,
+    RecordInput,
+    RecordUpdate,
+    UpdateRecordRequest,
+)
 from ..context import Gateway
 from ..errors import ApiError, error_responses
 from ..identity import ctx_of
 from ..identity.scopes import register_route_scope, within
 from ..jsonbody import JsonBody
+from ..legacy.agenttools import SCOPE as AGENTS_SCOPE, AgentTools
 from ..legacy.bus import LegacyBus
 from ..legacy.context import Context, context_references, safe_context
 from ..legacy.model import LegacySettings, ModelError, Ollama
+from ..legacy.durable import TurnJournal, turn_id
 from ..legacy.runtime import LEGACY, Runtime
 from .builtin_apps import IdempotencyKey
 
@@ -82,8 +90,18 @@ def user_timezone(name: str) -> ZoneInfo:
 
 def register(app: FastAPI, gw: Gateway) -> None:
     cfg = gw.settings.section(LegacySettings)
-    bus = LegacyBus(gw.bus)
+    bus = LegacyBus(gw.bus, getattr(app.state, "agent_runs", None))  # MH-13: set by routers/agents.py
     runtime = Runtime(app, gw, Ollama(cfg))
+    app.state.agent_queries = AgentQueries(gw)  # MH-10: an agent's permission question becomes an Approvals card
+    # MH-14: the hub prompts from its own account, so cutting agent users does not stop it; the tools read the
+    # same Stop/kill switch the gateway enforces (agent_stop.held covers both) before every prompt and answer.
+    agent_tools = AgentTools(gw.bus, app.state.agent_discovery, getattr(app.state, "agent_runs", None),
+                             queries=app.state.agent_queries, held=lambda pid: app.state.agent_stop.held(pid))
+    app.state.legacy_agent_tools = agent_tools
+    gw.events.subscribe("agents.stopped", agent_tools.on_stop)  # the kill switch
+    gw.events.subscribe("system.stop", agent_tools.on_stop)     # Stop (any scope); ends only the runs it covers
+    gw.on_shutdown(agent_tools.aclose)
+    journal = TurnJournal(gw.bus) if gw.bus.url else None  # MH-18: resumable turns in JetStream KV
     app.state.legacy = runtime
     if cfg.model:
         gw.on_startup(bus.start)
@@ -135,6 +153,9 @@ def register(app: FastAPI, gw: Gateway) -> None:
             raise gw.actions._deny(p, "use Legacy conversation records")
         allow = (body.allow_action_request and p.is_owner
                  and (identity is None or within("actions:request", identity.scopes)))
+        # MH-14: agent tools need the same owner opt-in as action requests, plus the agents:prompt scope.
+        agents = (agent_tools.session() if allow and (identity is None or within(AGENTS_SCOPE, identity.scopes))
+                  and agent_tools.available() else None)
         create_key = f"legacy:{key}"
         record_id = body.conversation_id or records.create_id(entry, p, create_key)
         current = None
@@ -198,7 +219,8 @@ def register(app: FastAPI, gw: Gateway) -> None:
                              {"role": "assistant", "content": item["answer"]}]
             messages.append({"role": "user", "content": body.prompt})
             chunks, approval_refs = [], []
-            async for event in runtime.stream(request, p, messages, context_data, allow):
+            async for event in runtime.stream(request, p, messages, context_data, allow, journal,
+                                              turn_id(str(record_id), key), agents=agents):
                 if event["type"] == "text":
                     chunks.append(event["text"])
                 elif event["type"] == "approval":

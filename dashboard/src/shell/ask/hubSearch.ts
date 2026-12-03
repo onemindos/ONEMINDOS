@@ -6,7 +6,21 @@ import { toRoute } from '../routes';
 import { routeFor } from '../wm/ScreenRoutes';
 
 type SearchHit = components['schemas']['SearchHit'];
-export type HubSearchResult = { id: string; label: string; detail: string; path?: string };
+export type HubAction = { name: string; effect: 'read' | 'write' | 'destructive'; route: string };
+export type HubSearchResult = { id: string; label: string; detail: string; path?: string; action?: HubAction };
+
+const ACTION_LINK = 'onemind://action/';
+
+/** The action an `action` hit stands for, read from its link. Nothing runs here. */
+export function searchHitAction(link: string): HubAction | undefined {
+  if (!link.startsWith(ACTION_LINK)) return undefined;
+  const url = new URL(link.replace('onemind://', 'https://onemind.invalid/'));
+  const effect = url.searchParams.get('effect');
+  const route = url.searchParams.get('route') ?? '';
+  if (effect !== 'read' && effect !== 'write' && effect !== 'destructive') return undefined;
+  return /^(GET|POST) \/v1\/[a-z0-9/_.-]+$/.test(route)
+    ? { name: decodeURIComponent(url.pathname.slice('/action/'.length)), effect, route } : undefined;
+}
 
 const FILE_LINK = 'onemind://app/files/open';
 
@@ -37,6 +51,6 @@ export async function searchHub(sdk: OneMind, query: string, signal?: AbortSigna
   return (await searchHits(sdk, query, signal)).map(hit => ({
     id: `${hit.provider}:${hit.id}`, label: hit.title || 'Untitled',
     detail: typeof hit.subtitle === 'string' && hit.subtitle ? hit.subtitle : hit.type,
-    path: searchHitPath(hit.link),
+    path: searchHitPath(hit.link), action: hit.type === 'action' ? searchHitAction(hit.link) : undefined,
   }));
 }

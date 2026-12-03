@@ -22,7 +22,7 @@ from ..apimodels import Action
 from ..appsecrets.api import SealedInput
 from ..auth import Principal
 from ..context import Gateway
-from ..errors import error_responses
+from ..errors import ApiError, error_responses
 from ..identity.approver_keys import DeviceSignature
 from ..jsonbody import JsonBody
 from .identity import PasswordTotpProof
@@ -69,6 +69,9 @@ class ApproveBody(JsonBody):
     # #723 hold-to-approve: how long the approve control was held, in ms (a physical action needs
     # at least actions.HOLD_MIN_MS, with a passkey assertion and plan_sha256).
     hold_ms: int | None = Field(default=None, ge=0, le=600000)
+    # I15: how the approve control was used. A spoken or gestured approval is refused outright: an
+    # approval stays a tap, a key or a hold on a screen. Clients that do not say are unchanged.
+    input: Literal["touch", "key", "voice", "gesture"] | None = None
 
 
 # Route order in the app and in /openapi.json (routers/__init__.py).
@@ -229,6 +232,9 @@ def register(app: FastAPI, gw: Gateway) -> None:
         """Approve an action (owner only). When the action has a plan_sha256, the body must name it: none is
         409 plan_unchecked, another one 409 plan_changed. Only a client that names itself in the
         OneMind-Legacy-Client header may leave it out; the audit line records that client."""
+        if body and body.input in ("voice", "gesture"):
+            raise ApiError(403, "permission_denied", "Approving needs a person on a screen: a tap, a key or a hold, "
+                           "not a voice or a gesture", reason="approval_not_by_voice")
         for guard in gw.approval_guards:  # identity: passkey step-up (F-2); raises to refuse
             guard(p, action_id, body.model_dump() if body else {}, request)
         # G-03: an approval names the plan the owner read (contract §12.4). Only a client that names

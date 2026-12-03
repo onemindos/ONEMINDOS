@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: Apache-2.0
+# NodePort with Local traffic policy: the NetworkPolicy then sees the client's real address and can refuse non-LAN sources.
+apiVersion: v1
+kind: Service
+metadata:
+  name: tak-raster
+spec:
+  type: NodePort
+  externalTrafficPolicy: Local
+  selector:
+    app.kubernetes.io/name: tak-raster
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http
+      nodePort: 30880
+      protocol: TCP

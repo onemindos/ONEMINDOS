@@ -11,8 +11,9 @@ import { GLYPHS_PATH, SPRITE_PATH, localStyle, placeLabelLayer } from './mapAsse
 export type Coordinate = [lon: number, lat: number];
 type Point = { id: string; coordinate: Coordinate; label: ReactNode };
 
-const protocol = new Protocol();
+export const protocol = new Protocol();
 let nextSource = 0;
+export const nextArchiveKey = () => `onemind-archive/${++nextSource}`;
 setWorkerUrl(workerUrl);
 addProtocol('pmtiles', protocol.tile);
 
@@ -120,7 +121,7 @@ export default function StreetMap({ sdk, packId, sha256, center, points, fallbac
     const element = container.current;
     if (!element) return;
     const lifetime = new AbortController();
-    const key = `onemind-archive/${++nextSource}`;
+    const key = nextArchiveKey();
     const archive = new PMTiles(packSource(sdk, packId, sha256, key, lifetime.signal));
     protocol.add(archive);
     let instance: Map | undefined;

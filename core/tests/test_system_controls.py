@@ -52,14 +52,15 @@ class Host:
 
 
 @contextmanager
-def box(settings, clock, *, passkey=False, host=None):
-    s = replace(settings, sections={"identity": IdentitySettings(rp_id=RP_ID, origins=(ORIGIN,), cookie_secure=False,
+def box(settings, clock, *, passkey=False, host=None, trial=None, account=False):
+    s = replace(settings, trial_file=trial, sections={"identity": IdentitySettings(rp_id=RP_ID, origins=(ORIGIN,), cookie_secure=False,
                                                                   box_code_file=settings.audit_path.parent / "box-code.json")})
     with TestClient(create_app(s, clock=clock), client=LOCAL_PEER) as c:
         if host is not None:
             c.app.state.system.executor = host
-        if passkey:
+        if passkey or account:
             setup_owner(c)
+        if passkey:
             c.key = SoftAuthenticator()
             register_passkey(c, c.key)
         yield c
@@ -158,6 +159,52 @@ def test_factory_reset_without_a_registered_passkey_cannot_be_approved(settings,
         assert c.post(f"/v1/actions/{aid}/approve", headers=OWNER).status_code == 401
         assert c.post(f"/v1/actions/{aid}/approve", headers=OWNER, json={"webauthn": {"id": "x"}}).status_code == 401
         assert host.ran == []
+
+
+def _trial_flag(tmp_path):
+    flag = tmp_path / "trial.json"
+    flag.write_text(json.dumps({"schema": "onemind.trial/v1", "since": "2026-12-02T18:00:00Z", "source": "esp"}))
+    return flag
+
+
+# L5 (founder, 2026-12-02): a trial box with no passkey yet skips the step-up; the phrase and the owner stay.
+@pytest.mark.parametrize("account", [False, True])
+def test_trial_box_without_a_passkey_resets_with_the_phrase_and_the_owner_only(settings, clock, tmp_path, account):
+    host = Host()
+    with box(settings, clock, host=host, trial=_trial_flag(tmp_path), account=account) as c:
+        assert ask(c, "system.factory_reset").status_code == 422  # the typed phrase is still required
+        assert ask(c, "system.factory_reset", confirm="yes").status_code == 422
+        aid = ask(c, "system.factory_reset", confirm="factory reset").json()["id"]
+        assert c.post(f"/v1/actions/{aid}/approve", headers=AGENT).status_code == 403  # never an agent
+        assert host.ran == []
+        ok = c.post(f"/v1/actions/{aid}/approve", headers=OWNER)
+        assert ok.status_code == 200 and ok.json()["state"] == "succeeded", ok.text
+        assert host.ran == ["system.factory_reset"]
+
+
+def test_trial_box_with_a_passkey_keeps_the_full_rule(settings, clock, tmp_path):
+    host = Host()
+    with box(settings, clock, passkey=True, host=host, trial=_trial_flag(tmp_path)) as c:
+        aid = ask(c, "system.factory_reset", confirm="factory reset").json()["id"]
+        refused = c.post(f"/v1/actions/{aid}/approve", headers=OWNER)
+        assert refused.status_code == 401 and refused.json()["reason"] == "step_up_required"
+        assert host.ran == []
+        assert approve_with_passkey(c, aid).status_code == 200 and host.ran == ["system.factory_reset"]
+
+
+@pytest.mark.parametrize("account", [False, True])
+def test_real_box_without_a_passkey_still_cannot_reset(settings, clock, account):
+    host = Host()
+    with box(settings, clock, host=host, account=account) as c:  # no trial flag = a real box
+        aid = ask(c, "system.factory_reset", confirm="factory reset").json()["id"]
+        assert c.post(f"/v1/actions/{aid}/approve", headers=OWNER).status_code == 401
+        assert host.ran == []
+
+
+@pytest.mark.parametrize("passkey,trial,waived", [(True, True, False), (False, True, True), (False, False, False)])
+def test_trial_waiver_needs_a_trial_flag_and_no_passkey(settings, clock, tmp_path, passkey, trial, waived):
+    with box(settings, clock, passkey=passkey, account=True, trial=_trial_flag(tmp_path) if trial else None) as c:
+        assert c.app.state.identity.trial_reset_waived() is waived
 
 
 def test_the_generic_actions_route_cannot_file_a_system_control(settings, clock):

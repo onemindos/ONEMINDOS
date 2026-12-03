@@ -1,0 +1,84 @@
+# SPDX-License-Identifier: Apache-2.0
+# OneMind OS docs site (Guide, Feature map, Build notes, Roadmap). Build: `make docs`.
+# Native first: mkdocs 1.6.1 and mkdocs-material 9.6.4 are both in Debian 13 (trixie),
+# so the box can build its own docs from Debian packages. Offline: no CDN, no web fonts.
+site_name: OneMind OS
+site_description: What OneMind OS offers, what works today, and where the build is going.
+docs_dir: docs
+site_dir: out/docs-site
+use_directory_urls: false
+theme:
+  name: material
+  font: false
+  palette:
+    scheme: default
+plugins:
+  - search
+# The repo's docs/ tree is far larger than this site's first pages; only listed pages are in the nav.
+not_in_nav: |
+  /*
+  !/index.md
+  !/guide/
+  !/map/
+  !/roadmap/
+  !/learning/docs-site.md
+nav:
+  - Home: index.md
+  - Guide:
+      - Overview: guide/index.md
+      - Notes: guide/notes.md
+      - Calendar: guide/calendar.md
+      - Contacts: guide/contacts.md
+      - Boards: guide/boards.md
+      - Clock: guide/clock.md
+      - Calculator: guide/calculator.md
+      - Wellness: guide/wellness.md
+      - Mail: guide/mail.md
+      - Messages: guide/messages.md
+      - Calls: guide/calls.md
+      - Photos: guide/photos.md
+      - Vault: guide/vault.md
+      - Feed: guide/feed.md
+      - Health: guide/health.md
+      - Cameras: guide/cameras.md
+      - TAK: guide/tak.md
+      - Studio: guide/studio.md
+      - Find my devices: guide/find.md
+      - Nearby: guide/nearby.md
+      - Share: guide/share.md
+      - Recorder: guide/recorder.md
+      - Weather: guide/weather.md
+      - Media, News and Library: guide/media-news-library.md
+      - Documents: guide/documents.md
+      - Offline content: guide/offline-content.md
+      - Connectors: guide/connectors.md
+      - Try OneMind: guide/try-onemind.md
+
+  - Feature map:
+      - Summary: map/index.md
+      - Built-in apps and connectors: map/built-in-apps-and-connectors.md
+      - Clients and map: map/clients-and-map.md
+      - Fabric, agents and identity: map/fabric-agents-and-identity.md
+      - Interface shell: map/interface-shell.md
+      - Market and app hosting: map/market-and-app-hosting.md
+      - OS image and platform: map/os-image-and-platform.md
+      - One mind (cross-cutting): map/one-mind-cross-cutting.md
+  - Build notes:
+      - Docs site: learning/docs-site.md
+  - Roadmap:
+      - Lanes: roadmap/index.md
+      - Phone (G): roadmap/phone.md
+      - Desktop (H): roadmap/desktop.md
+      - Native packages (I): roadmap/native-packages.md
+      - One door (J): roadmap/one-door.md
+      - Build an integration: roadmap/build-an-integration.md
+      - Terminal (K): roadmap/terminal.md
+      - Market 2.0: roadmap/market-2.md
+      - Map data: roadmap/map-data.md
+      - Surfaces: roadmap/surfaces.md
+validation:
+  omitted_files: ignore
+  unrecognized_links: ignore
+  links:
+    not_found: ignore
+    anchors: ignore

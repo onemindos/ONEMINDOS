@@ -133,3 +133,16 @@ test/unit/test_signing_upkeep.py	t@example\.invalid	B-FP-4
 sdk/tools/tests/test_app_gate_claims.py	t@example\.invalid	B-FP-4
 # B-FP-6: QEMU's built-in user network gives every test guest the same fixed, non-routable address; the recovery-check test (#955) uses it and its broadcast.
 test/unit/test_data_recovery.py	10\.0\.2\.(15|255)	B-FP-6
+# B-FP-6: the LAN-only TAK tile kit names the RFC 1918 ranges its NetworkPolicy allows in; range definitions, not hosts of this project.
+tools/maps/tak-raster-kit/networkpolicy.yaml	(10\.0\.0\.0|172\.16\.0\.0|192\.168\.0\.0)	B-FP-6
+# B-FP-6: features train. Test inputs that a check must refuse or parse, never real hosts: a private address the model kit refuses, a credential-in-URL on the reserved .test domain, placeholder home directories in an MCP how-to and the agent-probe tests, and a LAN address in a K1 shell test.
+core/tests/test_modelkit.py	10\.0\.0\.5	B-FP-6
+core/tests/test_map_extract.py	pw@maps\.example\.test	B-FP-6
+docs/leap/dev/MCP-NATS.md	/home/you	B-FP-6
+internal/detect/agents_probe_test.go	/home/x	B-FP-6
+scripts/hygiene-allow.tsv	/home/(you|x|alex)	B-FP-6
+core/tests/test_agent_connect.py	/home/alex	B-FP-6
+cmd/onemind/cli/shell_test.go	192\.168\.1\.20	B-FP-6
+# B-FP-9: G10 mesh client. The mesh range Headscale assigns by default (100.64.0.0/10) is the route the app installs; the test names a tailnet host and a user-in-URL on the internal control name to prove the app refuses them.
+mobile/docs/mesh-client.md	100\.64\.0\.0	B-FP-9
+mobile/src/mesh/*	(100\.64\.0\.0|box\.tail1234\.ts\.net|me@control\.onemind\.internal)	B-FP-9

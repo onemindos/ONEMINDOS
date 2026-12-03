@@ -312,6 +312,12 @@ lint:
 test:
 	python3 -I -m unittest discover -s test/unit -v
 
+# Docs site (docs/learning/docs-site.md): Feature map tables, then an offline MkDocs build.
+.PHONY: docs
+docs:
+	python3 -I scripts/featuremap.py
+	uv run --no-project --with mkdocs --with mkdocs-material mkdocs build --strict
+
 kit:
 	@test -n "$(LT)" || { echo "usage: make kit LT=LT-X86-01"; exit 1; }
 	@cat lab-kits/$(LT)/README.md

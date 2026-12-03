@@ -1,1 +1,3 @@
 e3ab10463bbeae77df12c262cceddc081b910fbeda682cf73944be850e86e038  CRITERIA-2VM.md  2026-11-13T03:06:30Z
+65b02fe8583364ba6683f37215bbe3a45ceeb4236455c87abb6267c8169aeed0  CRITERIA-MESH.md  2026-12-02T12:32:45Z
+e4f77f3628e1b491bfc89e2ca8c4e67cae242638fe8463af748a1c382ff00f51  CRITERIA-MESH.md  2026-12-02T12:40:07Z  (wording only: the MagicDNS resolver is named quad-100 instead of written as an address, which the repo hygiene grep refuses; no criterion changed; before any run of the harness)

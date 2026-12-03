@@ -749,6 +749,26 @@
               "type": "integer",
               "minimum": 1,
               "maximum": 65535
+            },
+            "ownAuth": {
+              "description": "Read-only paths (GET/HEAD) where the app checks its own credential instead of a OneMind sign-in, for a phone's push client that cannot sign in (ntfy topic streams). `*` stands for one path segment. The app must refuse a request without its own credential.",
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "paths"
+              ],
+              "properties": {
+                "paths": {
+                  "type": "array",
+                  "minItems": 1,
+                  "maxItems": 16,
+                  "uniqueItems": true,
+                  "items": {
+                    "type": "string",
+                    "pattern": "^/(\\*|[A-Za-z0-9_.-]{1,64})(/(\\*|[A-Za-z0-9_.-]{1,64}))*$"
+                  }
+                }
+              }
             }
           }
         },
@@ -822,7 +842,35 @@
               "type": "string",
               "maxLength": 253,
               "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$"
+            },
+            "harness": {
+              "description": "MH-12: the app runs an agent harness (for example hermes, claude-code). Approving the install is the join approval: the gateway mints the app's bus (NATS) key, registers its public half bound to agents.<verb>.<harness>.<app id>.<instance>, and writes the seed as ONEMIND_AGENT_NKEY_SEED into the Secret. Needs principal: true.",
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9_-]{0,62}$",
+              "not": {"enum": ["legacy", "lobby"]}
+            },
+            "sessions": {
+              "description": "single: one instance (main). multi: the harness serves many sessions and the binding covers every instance.",
+              "enum": ["single", "multi"],
+              "default": "single"
+            },
+            "scopes": {
+              "description": "API scopes the harness asks for, shown in the install approval. Scopes an agent may never hold (admin, person-only) are refused when the catalogue loads.",
+              "type": "array",
+              "uniqueItems": true,
+              "maxItems": 40,
+              "items": {"type": "string", "maxLength": 100}
+            },
+            "permissionMode": {
+              "description": "D-028: every new agent starts on always_ask. A manifest cannot ask for more; only the owner loosens it after install.",
+              "enum": ["always_ask"],
+              "default": "always_ask"
             }
+          },
+          "dependentRequired": {
+            "sessions": ["harness"],
+            "scopes": ["harness"],
+            "permissionMode": ["harness"]
           },
           "if": {
             "properties": {

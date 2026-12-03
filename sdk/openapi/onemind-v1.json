@@ -25,6 +25,17 @@
             },
             "title": "Nodes",
             "type": "array"
+          },
+          "trial": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TrialBox"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Set on a trial box; null on a real box"
           }
         },
         "required": [
@@ -1125,6 +1136,42 @@
         "title": "AgentDiscoveryView",
         "type": "object"
       },
+      "AgentFound": {
+        "description": "An agent program found on a machine (heartbeat `agents_found`). Never a path.",
+        "properties": {
+          "harness": {
+            "description": "the program name the machine probe looks for",
+            "enum": [
+              "claude",
+              "codex",
+              "hermes",
+              "opencode",
+              "pi",
+              "gemini",
+              "grok",
+              "openclaw",
+              "deerflow"
+            ],
+            "title": "Harness",
+            "type": "string"
+          },
+          "via": {
+            "description": "on the service's PATH, or only on the login shell's PATH",
+            "enum": [
+              "path",
+              "login_shell"
+            ],
+            "title": "Via",
+            "type": "string"
+          }
+        },
+        "required": [
+          "harness",
+          "via"
+        ],
+        "title": "AgentFound",
+        "type": "object"
+      },
       "AgentInputsBody": {
         "additionalProperties": false,
         "properties": {
@@ -1237,6 +1284,45 @@
         "title": "AgentInputsView",
         "type": "object"
       },
+      "AgentLobbyView": {
+        "properties": {
+          "candidates": {
+            "items": {
+              "$ref": "#/components/schemas/LobbyCandidate"
+            },
+            "title": "Candidates",
+            "type": "array"
+          },
+          "enabled": {
+            "description": "false: the auth callout is off, so unknown keys are refused outright",
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "limit": {
+            "description": "how many unknown keys may wait at once",
+            "title": "Limit",
+            "type": "integer"
+          },
+          "open": {
+            "description": "false while every agent is stopped: unknown keys are refused",
+            "title": "Open",
+            "type": "boolean"
+          },
+          "ttl_seconds": {
+            "title": "Ttl Seconds",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "enabled",
+          "open",
+          "ttl_seconds",
+          "limit",
+          "candidates"
+        ],
+        "title": "AgentLobbyView",
+        "type": "object"
+      },
       "AgentNatsKey": {
         "description": "An agent's NATS user in account AGENTS (#627). `nkey` null: the agent has no NATS user.",
         "properties": {
@@ -1254,6 +1340,17 @@
               }
             ],
             "title": "Added At"
+          },
+          "binding": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AgentSubjectBinding"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "MH-3: the subjects the key is bound to; null: agents.*.<name>.*.* (before MH-3)"
           },
           "disconnect_confirmed": {
             "anyOf": [
@@ -1339,6 +1436,17 @@
             ],
             "title": "Apps"
           },
+          "binding": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AgentSubjectBinding"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "the subjects the registered key is bound to; null: agents.*.<id>.*.* (before MH-3)"
+          },
           "credential_issued": {
             "title": "Credential Issued",
             "type": "boolean"
@@ -1371,6 +1479,18 @@
             ],
             "title": "Places"
           },
+          "prompt_subject": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "MH-4: the prompt subject of a recent $SRV.INFO.agents registration whose id_sig verified against the registered key (§13.10); null: none",
+            "title": "Prompt Subject"
+          },
           "registration": {
             "title": "Registration",
             "type": "string"
@@ -1402,6 +1522,16 @@
             "default": false,
             "title": "Tools Ready",
             "type": "boolean"
+          },
+          "trust": {
+            "default": "claimed",
+            "description": "MH-4: verified when the latest signal was signed by the registered key (Synadia Agent Protocol §13.11); claimed otherwise, which is never proof and grants nothing",
+            "enum": [
+              "verified",
+              "claimed"
+            ],
+            "title": "Trust",
+            "type": "string"
           }
         },
         "required": [
@@ -1415,6 +1545,178 @@
           "credential_issued"
         ],
         "title": "AgentObservation",
+        "type": "object"
+      },
+      "AgentRun": {
+        "properties": {
+          "agent": {
+            "title": "Agent",
+            "type": "string"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why a run failed, for example gateway_restarted",
+            "title": "Reason"
+          },
+          "records": {
+            "items": {
+              "$ref": "#/components/schemas/AgentRunRecord"
+            },
+            "title": "Records",
+            "type": "array"
+          },
+          "run_id": {
+            "title": "Run Id",
+            "type": "string"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At"
+          },
+          "state": {
+            "enum": [
+              "running",
+              "completed",
+              "failed"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "run_id",
+          "agent",
+          "state",
+          "records"
+        ],
+        "title": "AgentRun",
+        "type": "object"
+      },
+      "AgentRunHistory": {
+        "properties": {
+          "runs": {
+            "items": {
+              "$ref": "#/components/schemas/AgentRun"
+            },
+            "title": "Runs",
+            "type": "array"
+          },
+          "state": {
+            "description": "off: the hub has no NATS; unavailable: the ledger could not be read now; ready: runs is the history",
+            "enum": [
+              "ready",
+              "unavailable",
+              "off"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "state",
+          "runs"
+        ],
+        "title": "AgentRunHistory",
+        "type": "object"
+      },
+      "AgentRunRecord": {
+        "description": "One signed step of a run: prompt, chunk summary, question, approval link or outcome.",
+        "properties": {
+          "at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "At"
+          },
+          "detail": {
+            "additionalProperties": true,
+            "title": "Detail",
+            "type": "object"
+          },
+          "kind": {
+            "enum": [
+              "prompt",
+              "chunk",
+              "question",
+              "approval",
+              "outcome"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "seq": {
+            "description": "Position in the AGENT_RUNS stream",
+            "title": "Seq",
+            "type": "integer"
+          },
+          "signature": {
+            "description": "The gateway's Agent-Sender signature on the record, checked now against its stored subject and body",
+            "enum": [
+              "verified",
+              "invalid",
+              "unsigned"
+            ],
+            "title": "Signature",
+            "type": "string"
+          }
+        },
+        "required": [
+          "seq",
+          "kind",
+          "detail",
+          "signature"
+        ],
+        "title": "AgentRunRecord",
+        "type": "object"
+      },
+      "AgentSubjectBinding": {
+        "additionalProperties": false,
+        "description": "MH-3: the Synadia Agent Protocol subjects `agents.<verb>.<harness>.<owner>.<instance>` a key is bound to.",
+        "properties": {
+          "harness": {
+            "description": "the harness token, for example cc, codex or hermes",
+            "pattern": "^[a-z0-9][a-z0-9_-]{0,62}$",
+            "title": "Harness",
+            "type": "string"
+          },
+          "instance": {
+            "description": "the instance name, or * for every session of a multi-session harness",
+            "pattern": "^(\\*|[A-Za-z0-9_-]{1,64})$",
+            "title": "Instance",
+            "type": "string"
+          },
+          "owner": {
+            "description": "the owner label in the agent's subjects",
+            "pattern": "^[A-Za-z0-9_-]{1,64}$",
+            "title": "Owner",
+            "type": "string"
+          }
+        },
+        "required": [
+          "harness",
+          "owner",
+          "instance"
+        ],
+        "title": "AgentSubjectBinding",
         "type": "object"
       },
       "AgentView": {
@@ -6122,6 +6424,21 @@
             "title": "Idempotency Key",
             "type": "string"
           },
+          "input": {
+            "anyOf": [
+              {
+                "enum": [
+                  "voice",
+                  "gesture"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Input"
+          },
           "params": {
             "$ref": "#/components/schemas/ConfigureActionParams"
           },
@@ -7970,6 +8287,21 @@
             "title": "Idempotency Key",
             "type": "string"
           },
+          "input": {
+            "anyOf": [
+              {
+                "enum": [
+                  "voice",
+                  "gesture"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Input"
+          },
           "params": {
             "$ref": "#/components/schemas/DeleteDataActionParams"
           },
@@ -8124,6 +8456,21 @@
             "minLength": 1,
             "title": "Idempotency Key",
             "type": "string"
+          },
+          "input": {
+            "anyOf": [
+              {
+                "enum": [
+                  "voice",
+                  "gesture"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Input"
           },
           "params": {
             "$ref": "#/components/schemas/DesktopInstallActionParams"
@@ -8407,6 +8754,109 @@
           "signature"
         ],
         "title": "DeviceSignature",
+        "type": "object"
+      },
+      "DeviceView": {
+        "description": "A device as the Fabric, OneMap and the CLI show it; `simulated` marks a simulator, never real data.",
+        "properties": {
+          "battery": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Battery"
+          },
+          "commands": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Commands",
+            "type": "array"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "integration": {
+            "title": "Integration",
+            "type": "string"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "last_seen": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Seen"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "position": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Position"
+          },
+          "simulated": {
+            "title": "Simulated",
+            "type": "boolean"
+          },
+          "state": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "State"
+          },
+          "type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Type"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "integration",
+          "type",
+          "name",
+          "state",
+          "battery",
+          "position",
+          "simulated",
+          "commands",
+          "last_seen"
+        ],
+        "title": "DeviceView",
         "type": "object"
       },
       "DiagnosticsBundle": {
@@ -9760,6 +10210,21 @@
             "title": "Idempotency Key",
             "type": "string"
           },
+          "input": {
+            "anyOf": [
+              {
+                "enum": [
+                  "voice",
+                  "gesture"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Input"
+          },
           "params": {
             "additionalProperties": true,
             "title": "Params",
@@ -9779,7 +10244,9 @@
           },
           "type": {
             "enum": [
+              "agent.connect",
               "agent.join",
+              "agent.team.hire",
               "app.disable",
               "app.enable",
               "app.move",
@@ -9794,6 +10261,7 @@
               "files.download.release",
               "files.share.create",
               "host.grant",
+              "integration.actuate",
               "machine.attach_device",
               "machine.clone",
               "machine.create",
@@ -9808,8 +10276,12 @@
               "machines.enable",
               "map.catalogue.set",
               "map.pack.add",
+              "map.pack.extract",
+              "map.pack.fetch_peer",
               "map.pack.import",
+              "map.pack.planet",
               "map.pack.remove",
+              "map.pack.tak_export",
               "mesh.device.add",
               "node.wake",
               "os.rollback",
@@ -10830,6 +11302,234 @@
         "title": "GithubBackupStatus",
         "type": "object"
       },
+      "Glance": {
+        "properties": {
+          "brief": {
+            "title": "Brief",
+            "type": "string"
+          },
+          "calendar": {
+            "enum": [
+              "ready",
+              "not_set_up"
+            ],
+            "title": "Calendar",
+            "type": "string"
+          },
+          "generated_at": {
+            "format": "date-time",
+            "title": "Generated At",
+            "type": "string"
+          },
+          "mode": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/GlanceMode"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "needs_you": {
+            "$ref": "#/components/schemas/GlanceNeeds"
+          },
+          "next_event": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/GlanceEvent"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "role": {
+            "title": "Role",
+            "type": "string"
+          },
+          "schema": {
+            "const": "onemind.glance/v1",
+            "default": "onemind.glance/v1",
+            "title": "Schema",
+            "type": "string"
+          },
+          "stop": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/GlanceStop"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "generated_at",
+          "role",
+          "needs_you",
+          "brief",
+          "calendar"
+        ],
+        "title": "Glance",
+        "type": "object"
+      },
+      "GlanceEvent": {
+        "properties": {
+          "ends_at": {
+            "format": "date-time",
+            "title": "Ends At",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "starts_at": {
+            "format": "date-time",
+            "title": "Starts At",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "starts_at",
+          "ends_at"
+        ],
+        "title": "GlanceEvent",
+        "type": "object"
+      },
+      "GlanceItem": {
+        "properties": {
+          "at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "At"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "approval",
+              "alert"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "severity": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Severity"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "title"
+        ],
+        "title": "GlanceItem",
+        "type": "object"
+      },
+      "GlanceMode": {
+        "properties": {
+          "expires_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At"
+          },
+          "mode": {
+            "title": "Mode",
+            "type": "string"
+          }
+        },
+        "required": [
+          "mode"
+        ],
+        "title": "GlanceMode",
+        "type": "object"
+      },
+      "GlanceNeeds": {
+        "properties": {
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/GlanceItem"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "unavailable": {
+            "items": {
+              "enum": [
+                "approvals",
+                "alerts"
+              ],
+              "type": "string"
+            },
+            "title": "Unavailable",
+            "type": "array"
+          }
+        },
+        "required": [
+          "count",
+          "items",
+          "unavailable"
+        ],
+        "title": "GlanceNeeds",
+        "type": "object"
+      },
+      "GlanceStop": {
+        "properties": {
+          "active": {
+            "title": "Active",
+            "type": "boolean"
+          },
+          "holds": {
+            "title": "Holds",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "active",
+          "holds"
+        ],
+        "title": "GlanceStop",
+        "type": "object"
+      },
       "GrantBody": {
         "additionalProperties": false,
         "properties": {
@@ -11034,6 +11734,108 @@
           "id"
         ],
         "title": "GranteeOut",
+        "type": "object"
+      },
+      "Graph": {
+        "properties": {
+          "edges": {
+            "items": {
+              "$ref": "#/components/schemas/GraphEdgeOut"
+            },
+            "title": "Edges",
+            "type": "array"
+          },
+          "nodes": {
+            "items": {
+              "$ref": "#/components/schemas/GraphNodeOut"
+            },
+            "title": "Nodes",
+            "type": "array"
+          },
+          "truncated": {
+            "title": "Truncated",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "nodes",
+          "edges",
+          "truncated"
+        ],
+        "title": "Graph",
+        "type": "object"
+      },
+      "GraphEdgeOut": {
+        "properties": {
+          "rel": {
+            "title": "Rel",
+            "type": "string"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          },
+          "target": {
+            "title": "Target",
+            "type": "string"
+          }
+        },
+        "required": [
+          "source",
+          "target",
+          "rel"
+        ],
+        "title": "GraphEdgeOut",
+        "type": "object"
+      },
+      "GraphNodeOut": {
+        "properties": {
+          "degree": {
+            "title": "Degree",
+            "type": "integer"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "link": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Link"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Type"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "title",
+          "degree"
+        ],
+        "title": "GraphNodeOut",
         "type": "object"
       },
       "Grid": {
@@ -11917,6 +12719,20 @@
       "InstalledPack": {
         "additionalProperties": false,
         "properties": {
+          "bbox": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "number"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bbox"
+          },
           "bytes": {
             "exclusiveMinimum": 0.0,
             "maximum": 9.223372036854776e+18,
@@ -11933,6 +12749,23 @@
             "format": "date-time",
             "title": "Installed At",
             "type": "string"
+          },
+          "provenance": {
+            "anyOf": [
+              {
+                "enum": [
+                  "extracted",
+                  "extracted-verified",
+                  "peer",
+                  "peer-verified"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Provenance"
           },
           "region": {
             "maxLength": 160,
@@ -12089,6 +12922,34 @@
           "paused"
         ],
         "title": "IntakeResult",
+        "type": "object"
+      },
+      "IntegrationView": {
+        "properties": {
+          "devices": {
+            "title": "Devices",
+            "type": "integer"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "simulated": {
+            "title": "Simulated",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "devices",
+          "simulated"
+        ],
+        "title": "IntegrationView",
         "type": "object"
       },
       "Invitation": {
@@ -13707,6 +14568,87 @@
         "title": "Link",
         "type": "object"
       },
+      "LobbyApproveBody": {
+        "additionalProperties": false,
+        "properties": {
+          "binding": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AgentSubjectBinding"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "MH-3: optional subject binding, as for nats-key"
+          },
+          "name": {
+            "description": "the agent's name on this hub",
+            "pattern": "^agent:[a-z0-9_-]{1,63}$",
+            "title": "Name",
+            "type": "string"
+          },
+          "pairing_code": {
+            "description": "the code the agent shows (XXXX-XXXX)",
+            "maxLength": 16,
+            "title": "Pairing Code",
+            "type": "string"
+          }
+        },
+        "required": [
+          "pairing_code",
+          "name"
+        ],
+        "title": "LobbyApproveBody",
+        "type": "object"
+      },
+      "LobbyCandidate": {
+        "description": "MH-6: an unknown key that signed in and waits for the owner. It may only publish heartbeat_subject.",
+        "properties": {
+          "expires_at": {
+            "description": "the broker disconnects it then and the hub drops it",
+            "title": "Expires At",
+            "type": "string"
+          },
+          "first_seen": {
+            "title": "First Seen",
+            "type": "string"
+          },
+          "heartbeat_subject": {
+            "title": "Heartbeat Subject",
+            "type": "string"
+          },
+          "last_heartbeat": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Heartbeat"
+          },
+          "nkey": {
+            "title": "Nkey",
+            "type": "string"
+          },
+          "pairing_code": {
+            "description": "compare with the code the agent shows (XXXX-XXXX)",
+            "title": "Pairing Code",
+            "type": "string"
+          }
+        },
+        "required": [
+          "nkey",
+          "pairing_code",
+          "first_seen",
+          "expires_at",
+          "heartbeat_subject"
+        ],
+        "title": "LobbyCandidate",
+        "type": "object"
+      },
       "LockBody": {
         "additionalProperties": false,
         "properties": {
@@ -14393,6 +15335,22 @@
         "title": "MePatchBody",
         "type": "object"
       },
+      "MemberBudgetBody": {
+        "additionalProperties": false,
+        "properties": {
+          "budget_per_day": {
+            "maximum": 10000.0,
+            "minimum": 0.0,
+            "title": "Budget Per Day",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "budget_per_day"
+        ],
+        "title": "MemberBudgetBody",
+        "type": "object"
+      },
       "MeshDevice": {
         "properties": {
           "id": {
@@ -14539,6 +15497,49 @@
         "title": "MeshDeviceKey",
         "type": "object"
       },
+      "MeshDeviceKeyBody": {
+        "additionalProperties": false,
+        "description": "G10: the signed-in owner asks for a mesh key for the device sending this (the OneMind app is the\nHeadscale client). Both flags are part of the contract and must be true: the owner approved on this\ndevice's screen, and the app confirms with a biometric-unlocked passkey. The gateway does not take the\nflags as proof: the body-bound step-up (operation mesh.device_keys.create, row admin.high_risk, sent\nas OneMind-Step-Up) is the proof, and its grant is single-use.",
+        "properties": {
+          "biometric_step_up": {
+            "const": true,
+            "title": "Biometric Step Up",
+            "type": "boolean"
+          },
+          "label": {
+            "description": "This device's name as the owner sees it",
+            "maxLength": 64,
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9 ._'()-]*$",
+            "title": "Label",
+            "type": "string"
+          },
+          "owner_approval": {
+            "const": true,
+            "title": "Owner Approval",
+            "type": "boolean"
+          },
+          "platform": {
+            "enum": [
+              "android",
+              "ios",
+              "macos",
+              "windows",
+              "linux"
+            ],
+            "title": "Platform",
+            "type": "string"
+          }
+        },
+        "required": [
+          "label",
+          "platform",
+          "owner_approval",
+          "biometric_step_up"
+        ],
+        "title": "MeshDeviceKeyBody",
+        "type": "object"
+      },
       "MeshDeviceList": {
         "description": "GET /v1/mesh/devices: an owner sees every person's devices, anyone else only their own.",
         "properties": {
@@ -14598,6 +15599,84 @@
           "action_id"
         ],
         "title": "MeshKeyCollect",
+        "type": "object"
+      },
+      "MeshOwnerDeviceKey": {
+        "description": "The mesh join payload, handed out once (Cache-Control: no-store). `ca_sha256` is the box CA the\njoin QR (onemind-join:v2 `ca=`) pinned; the app refuses a payload whose CA differs.",
+        "properties": {
+          "auth_key": {
+            "title": "Auth Key",
+            "type": "string"
+          },
+          "ca_sha256": {
+            "title": "Ca Sha256",
+            "type": "string"
+          },
+          "control_url": {
+            "title": "Control Url",
+            "type": "string"
+          },
+          "expires_at": {
+            "title": "Expires At",
+            "type": "string"
+          },
+          "hub_name": {
+            "title": "Hub Name",
+            "type": "string"
+          },
+          "key_id": {
+            "title": "Key Id",
+            "type": "string"
+          },
+          "names": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Names",
+            "type": "array"
+          },
+          "provider": {
+            "const": "headscale",
+            "title": "Provider",
+            "type": "string"
+          },
+          "routes": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Routes",
+            "type": "array"
+          },
+          "single_use": {
+            "const": true,
+            "title": "Single Use",
+            "type": "boolean"
+          },
+          "user": {
+            "title": "User",
+            "type": "string"
+          },
+          "v": {
+            "const": 1,
+            "title": "V",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "v",
+          "provider",
+          "control_url",
+          "ca_sha256",
+          "auth_key",
+          "key_id",
+          "expires_at",
+          "single_use",
+          "user",
+          "hub_name",
+          "names",
+          "routes"
+        ],
+        "title": "MeshOwnerDeviceKey",
         "type": "object"
       },
       "MeshPendingKey": {
@@ -15375,6 +16454,17 @@
       "NatsKeyBody": {
         "additionalProperties": false,
         "properties": {
+          "binding": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AgentSubjectBinding"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "MH-3: bind the key to agents.<verb>.<harness>.<owner>.<instance> (what a stock Synadia plugin uses); leave it out to keep agents.*.<name>.*.*"
+          },
           "nkey": {
             "description": "the agent's NATS user public key (U...); the seed stays with the agent",
             "title": "Nkey",
@@ -16023,6 +17113,21 @@
         "additionalProperties": true,
         "description": "One node: the §2 heartbeat plus the gateway's `status` and `last_seen`. More fields may appear.",
         "properties": {
+          "agents_found": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/AgentFound"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "MH-11: agent programs installed on this machine (names only, not necessarily connected); absent from older agents",
+            "title": "Agents Found"
+          },
           "arch": {
             "anyOf": [
               {
@@ -17967,6 +19072,11 @@
             },
             "title": "Packs",
             "type": "array"
+          },
+          "sharing": {
+            "default": false,
+            "title": "Sharing",
+            "type": "boolean"
           }
         },
         "required": [
@@ -18553,6 +19663,21 @@
             "minLength": 1,
             "title": "Idempotency Key",
             "type": "string"
+          },
+          "input": {
+            "anyOf": [
+              {
+                "enum": [
+                  "voice",
+                  "gesture"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Input"
           },
           "params": {
             "$ref": "#/components/schemas/PlainActionParams"
@@ -21966,6 +23091,109 @@
         "title": "Seen",
         "type": "object"
       },
+      "SelftestFeature": {
+        "properties": {
+          "detail": {
+            "title": "Detail",
+            "type": "string"
+          },
+          "feature": {
+            "title": "Feature",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "works",
+              "partly",
+              "broken",
+              "skipped"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "feature",
+          "state",
+          "detail"
+        ],
+        "title": "SelftestFeature",
+        "type": "object"
+      },
+      "SelftestSummary": {
+        "properties": {
+          "broken": {
+            "title": "Broken",
+            "type": "integer"
+          },
+          "partly": {
+            "title": "Partly",
+            "type": "integer"
+          },
+          "skipped": {
+            "title": "Skipped",
+            "type": "integer"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          },
+          "works": {
+            "title": "Works",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "works",
+          "partly",
+          "broken",
+          "skipped",
+          "total"
+        ],
+        "title": "SelftestSummary",
+        "type": "object"
+      },
+      "SelftestView": {
+        "properties": {
+          "at": {
+            "title": "At",
+            "type": "string"
+          },
+          "features": {
+            "items": {
+              "$ref": "#/components/schemas/SelftestFeature"
+            },
+            "title": "Features",
+            "type": "array"
+          },
+          "read_only": {
+            "const": true,
+            "title": "Read Only",
+            "type": "boolean"
+          },
+          "schema": {
+            "title": "Schema",
+            "type": "string"
+          },
+          "summary": {
+            "$ref": "#/components/schemas/SelftestSummary"
+          }
+        },
+        "required": [
+          "schema",
+          "at",
+          "read_only",
+          "summary",
+          "features"
+        ],
+        "title": "SelftestView",
+        "type": "object"
+      },
       "SendChatMessage": {
         "additionalProperties": false,
         "properties": {
@@ -24091,6 +25319,81 @@
           "one_time"
         ],
         "title": "Started",
+        "type": "object"
+      },
+      "StarterKit": {
+        "description": "GET /v1/starter-kit: what the kit offers on this box. Reading it installs and saves nothing.",
+        "properties": {
+          "apps": {
+            "description": "Only apps this box's Market offers to the caller",
+            "items": {
+              "$ref": "#/components/schemas/StarterKitApp"
+            },
+            "title": "Apps",
+            "type": "array"
+          },
+          "spaces": {
+            "description": "Layouts only: every Space starts with no records",
+            "items": {
+              "$ref": "#/components/schemas/Space"
+            },
+            "title": "Spaces",
+            "type": "array"
+          },
+          "version": {
+            "const": 1,
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "version",
+          "apps",
+          "spaces"
+        ],
+        "title": "StarterKit",
+        "type": "object"
+      },
+      "StarterKitApp": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "installed": {
+            "title": "Installed",
+            "type": "boolean"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "status": {
+            "description": "The app's install state, as in GET /v1/apps",
+            "title": "Status",
+            "type": "string"
+          },
+          "why": {
+            "description": "One line on why the kit offers this app",
+            "title": "Why",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "why",
+          "status",
+          "installed"
+        ],
+        "title": "StarterKitApp",
         "type": "object"
       },
       "StarterView": {
@@ -26778,6 +28081,267 @@
         "title": "Task",
         "type": "object"
       },
+      "TeamBody": {
+        "additionalProperties": false,
+        "properties": {
+          "controller": {
+            "description": "the agent that leads the team, as listed by GET /v1/agents",
+            "pattern": "^[a-z0-9][a-z0-9._:-]{0,79}$",
+            "title": "Controller",
+            "type": "string"
+          },
+          "scopes": {
+            "description": "the team ceiling: no member holds more",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 64,
+            "minItems": 1,
+            "title": "Scopes",
+            "type": "array"
+          }
+        },
+        "required": [
+          "controller",
+          "scopes"
+        ],
+        "title": "TeamBody",
+        "type": "object"
+      },
+      "TeamDeleted": {
+        "properties": {
+          "deleted": {
+            "title": "Deleted",
+            "type": "boolean"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "deleted"
+        ],
+        "title": "TeamDeleted",
+        "type": "object"
+      },
+      "TeamList": {
+        "properties": {
+          "teams": {
+            "items": {
+              "$ref": "#/components/schemas/TeamView"
+            },
+            "title": "Teams",
+            "type": "array"
+          }
+        },
+        "required": [
+          "teams"
+        ],
+        "title": "TeamList",
+        "type": "object"
+      },
+      "TeamMember": {
+        "properties": {
+          "approved_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Approved By"
+          },
+          "budget_per_day": {
+            "title": "Budget Per Day",
+            "type": "integer"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "scopes": {
+            "description": "a subset of the team ceiling",
+            "items": {
+              "type": "string"
+            },
+            "title": "Scopes",
+            "type": "array"
+          },
+          "session": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Session"
+          },
+          "used_24h": {
+            "title": "Used 24H",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "scopes",
+          "budget_per_day",
+          "used_24h"
+        ],
+        "title": "TeamMember",
+        "type": "object"
+      },
+      "TeamPendingHire": {
+        "properties": {
+          "action_id": {
+            "description": "the agent.team.hire request waiting in Approvals; only the owner approves it",
+            "title": "Action Id",
+            "type": "string"
+          },
+          "budget_per_day": {
+            "title": "Budget Per Day",
+            "type": "integer"
+          },
+          "member": {
+            "title": "Member",
+            "type": "string"
+          },
+          "requested_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Requested By"
+          },
+          "scopes": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Scopes",
+            "type": "array"
+          },
+          "session": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Session"
+          }
+        },
+        "required": [
+          "action_id",
+          "member",
+          "scopes",
+          "budget_per_day"
+        ],
+        "title": "TeamPendingHire",
+        "type": "object"
+      },
+      "TeamSession": {
+        "properties": {
+          "members": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Members",
+            "type": "array"
+          },
+          "session": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "the harness session the members run in; null: not set",
+            "title": "Session"
+          }
+        },
+        "required": [
+          "session",
+          "members"
+        ],
+        "title": "TeamSession",
+        "type": "object"
+      },
+      "TeamView": {
+        "description": "MH-17: one team in the org chart: its controller, ceiling, members, sessions and hires waiting.",
+        "properties": {
+          "controller": {
+            "title": "Controller",
+            "type": "string"
+          },
+          "members": {
+            "items": {
+              "$ref": "#/components/schemas/TeamMember"
+            },
+            "title": "Members",
+            "type": "array"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "pending_hires": {
+            "items": {
+              "$ref": "#/components/schemas/TeamPendingHire"
+            },
+            "title": "Pending Hires",
+            "type": "array"
+          },
+          "scopes": {
+            "description": "the ceiling: no member holds a scope outside it",
+            "items": {
+              "type": "string"
+            },
+            "title": "Scopes",
+            "type": "array"
+          },
+          "sessions": {
+            "items": {
+              "$ref": "#/components/schemas/TeamSession"
+            },
+            "title": "Sessions",
+            "type": "array"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          }
+        },
+        "required": [
+          "name",
+          "controller",
+          "scopes",
+          "members",
+          "pending_hires",
+          "sessions"
+        ],
+        "title": "TeamView",
+        "type": "object"
+      },
       "TicketRequest": {
         "additionalProperties": false,
         "properties": {
@@ -27519,6 +29083,25 @@
           "path"
         ],
         "title": "TrashOp",
+        "type": "object"
+      },
+      "TrialBox": {
+        "description": "Present in GET /v1/os/about only on a box that first booted from a trial image (a VM download).",
+        "properties": {
+          "since": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When the trial box first booted (UTC, RFC 3339), if known",
+            "title": "Since"
+          }
+        },
+        "title": "TrialBox",
         "type": "object"
       },
       "Trim": {
@@ -28747,6 +30330,44 @@
         "title": "VisitBody",
         "type": "object"
       },
+      "VoiceCommandRequest": {
+        "properties": {
+          "audio_base64": {
+            "maxLength": 2796210,
+            "minLength": 8,
+            "title": "Audio Base64",
+            "type": "string"
+          },
+          "labels": {
+            "items": {
+              "maxLength": 80,
+              "minLength": 1,
+              "type": "string"
+            },
+            "maxItems": 200,
+            "title": "Labels",
+            "type": "array"
+          }
+        },
+        "required": [
+          "audio_base64"
+        ],
+        "title": "VoiceCommandRequest",
+        "type": "object"
+      },
+      "VoiceCommandResponse": {
+        "properties": {
+          "text": {
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "text"
+        ],
+        "title": "VoiceCommandResponse",
+        "type": "object"
+      },
       "VouchBody": {
         "additionalProperties": false,
         "properties": {
@@ -29122,6 +30743,23 @@
             ],
             "title": "Hold Ms"
           },
+          "input": {
+            "anyOf": [
+              {
+                "enum": [
+                  "touch",
+                  "key",
+                  "voice",
+                  "gesture"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Input"
+          },
           "override": {
             "anyOf": [
               {
@@ -29323,7 +30961,7 @@
     },
     "/mcp": {
       "post": {
-        "description": "One JSON-RPC 2.0 message per request: initialize, ping, tools/list, tools/call. Read tools (get_instance, list_nodes, get_node, list_apps, get_app, list_actions, get_action, search_audit, list_studio_templates, get_calls_status, get_weather, get_nearby_status, calculate, native_library_status, map_packs_list, work_tasks_list, work_task_get, get_backup_status, get_app_backup, list_backup_runs, list_backup_snapshots, get_os_updates, get_os_update_history, stat_file, list_machines, get_machine, get_storage, list_alerts, get_alert, get_mesh, get_update_settings, read_app_logs), one request-only tool (request_action) and onemind:// resources. No approve tool. Notifications get 202; over the per-agent message limit, 429.",
+        "description": "One JSON-RPC 2.0 message per request: initialize, ping, tools/list, tools/call. Read tools (get_instance, list_nodes, get_node, list_apps, get_app, list_actions, get_action, search_audit, list_studio_templates, get_calls_status, get_weather, get_nearby_status, calculate, native_library_status, map_packs_list, work_tasks_list, work_task_get, get_backup_status, get_app_backup, list_backup_runs, list_backup_snapshots, get_box_status, run_selftest, get_os_updates, get_os_update_history, stat_file, list_machines, get_machine, get_storage, list_alerts, get_alert, get_mesh, get_update_settings, read_app_logs), one request-only tool (request_action) and onemind:// resources. No approve tool. Notifications get 202; over the per-agent message limit, 429.",
         "operationId": "mcp.post",
         "requestBody": {
           "content": {
@@ -30823,6 +32461,589 @@
         ]
       }
     },
+    "/v1/agents/lobby": {
+      "get": {
+        "description": "MH-6: unknown agent keys waiting for the owner, with candidate rights (heartbeat only) until they expire.",
+        "operationId": "agents.lobby.list",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentLobbyView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "users:admin"
+            ]
+          }
+        ],
+        "summary": "Lobby List",
+        "tags": [
+          "agents"
+        ]
+      }
+    },
+    "/v1/agents/lobby/approve": {
+      "post": {
+        "description": "MH-6, owner only: register the waiting key that shows this pairing code under `name`.",
+        "operationId": "agents.lobby.approve",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LobbyApproveBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentNatsKey"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "No such resource (not_found)"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "stale_precondition, expired, conflict or policy_refused"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request body over its limit (payload_too_large)"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request failed validation (conflict, with the bad fields in message)"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "unavailable: a feature is switched off or the service behind it cannot be used right now (see `reason` and Retry-After)"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "users:admin"
+            ]
+          }
+        ],
+        "summary": "Lobby Approve",
+        "tags": [
+          "agents"
+        ]
+      }
+    },
+    "/v1/agents/teams": {
+      "get": {
+        "description": "MH-17, owner only: every team with its controller, ceiling, members, sessions and hires waiting.",
+        "operationId": "agents.teams.list",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TeamList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "users:admin"
+            ]
+          }
+        ],
+        "summary": "List Teams",
+        "tags": [
+          "agents"
+        ]
+      }
+    },
+    "/v1/agents/teams/{team}": {
+      "delete": {
+        "description": "MH-17, owner only: dissolve a team; its members keep their agent-wide budget and approvals.",
+        "operationId": "agents.teams.delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "team",
+            "required": true,
+            "schema": {
+              "title": "Team",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TeamDeleted"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "No such resource (not_found)"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request failed validation (conflict, with the bad fields in message)"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "users:admin"
+            ]
+          }
+        ],
+        "summary": "Delete Team",
+        "tags": [
+          "agents"
+        ]
+      },
+      "put": {
+        "description": "MH-17, owner only: create a team or change its controller and ceiling. Lowering the ceiling cuts members' scopes to fit.",
+        "operationId": "agents.teams.set",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "team",
+            "required": true,
+            "schema": {
+              "title": "Team",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TeamBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TeamView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "stale_precondition, expired, conflict or policy_refused"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request body over its limit (payload_too_large)"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request failed validation (conflict, with the bad fields in message)"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "users:admin"
+            ]
+          }
+        ],
+        "summary": "Set Team",
+        "tags": [
+          "agents"
+        ]
+      }
+    },
+    "/v1/agents/teams/{team}/members/{member}": {
+      "delete": {
+        "description": "MH-17, owner only: take a member off the team. A new hire goes through the agent.team.hire action.",
+        "operationId": "agents.teams.member_remove",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "team",
+            "required": true,
+            "schema": {
+              "title": "Team",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "member",
+            "required": true,
+            "schema": {
+              "title": "Member",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TeamView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "No such resource (not_found)"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request failed validation (conflict, with the bad fields in message)"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "users:admin"
+            ]
+          }
+        ],
+        "summary": "Remove Member",
+        "tags": [
+          "agents"
+        ]
+      }
+    },
+    "/v1/agents/teams/{team}/members/{member}/budget": {
+      "put": {
+        "description": "MH-17, owner only: the daily request budget of one member.",
+        "operationId": "agents.teams.member_budget",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "team",
+            "required": true,
+            "schema": {
+              "title": "Team",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "member",
+            "required": true,
+            "schema": {
+              "title": "Member",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MemberBudgetBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TeamView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "No such resource (not_found)"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request body over its limit (payload_too_large)"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request failed validation (conflict, with the bad fields in message)"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "users:admin"
+            ]
+          }
+        ],
+        "summary": "Set Member Budget",
+        "tags": [
+          "agents"
+        ]
+      }
+    },
     "/v1/agents/{name}": {
       "get": {
         "operationId": "agents.get",
@@ -31474,6 +33695,76 @@
           }
         },
         "summary": "Resume Agent",
+        "tags": [
+          "agents"
+        ]
+      }
+    },
+    "/v1/agents/{name}/runs": {
+      "get": {
+        "description": "The latest runs of one agent from the AGENT_RUNS ledger, newest first. Owner only.",
+        "operationId": "agents.runs",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "title": "Name",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentRunHistory"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request failed validation (conflict, with the bad fields in message)"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "users:admin"
+            ]
+          }
+        ],
+        "summary": "Agent Runs",
         "tags": [
           "agents"
         ]
@@ -46530,6 +48821,7 @@
     },
     "/v1/fabric": {
       "get": {
+        "description": "The hub, its nodes and joins, and (owners and adults) every device a joined integration registered,\neach as a Fabric node of kind device (sdk/contracts/integrations.md).",
         "operationId": "fabric.get",
         "responses": {
           "200": {
@@ -50777,6 +53069,157 @@
         ]
       }
     },
+    "/v1/glance": {
+      "get": {
+        "description": "The small-surface summary for the signed-in person. Stop and approvals are the owner's alone.",
+        "operationId": "glance.get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Glance"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "instance:read"
+            ]
+          }
+        ],
+        "summary": "Glance",
+        "tags": [
+          "instance"
+        ]
+      }
+    },
+    "/v1/graph": {
+      "get": {
+        "description": "How one item relates to others: its place, box and tags, and the other items that share them. Only\nitems the caller may open are drawn, and a hidden record changes no node, link or count.",
+        "operationId": "search.graph",
+        "parameters": [
+          {
+            "description": "the start: `<provider>:<item id>` from a search hit, or `#tag`",
+            "in": "query",
+            "name": "item",
+            "required": true,
+            "schema": {
+              "description": "the start: `<provider>:<item id>` from a search hit, or `#tag`",
+              "pattern": "^(#[^\\s]{1,100}|[a-z][a-z0-9_]{0,62}:.{1,200})$",
+              "title": "Item",
+              "type": "string"
+            }
+          },
+          {
+            "description": "hops from the start (1 or 2)",
+            "in": "query",
+            "name": "depth",
+            "required": false,
+            "schema": {
+              "default": 1,
+              "description": "hops from the start (1 or 2)",
+              "maximum": 2,
+              "minimum": 1,
+              "title": "Depth",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "max_nodes",
+            "required": false,
+            "schema": {
+              "default": 300,
+              "maximum": 300,
+              "minimum": 1,
+              "title": "Max Nodes",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Graph"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "No such resource (not_found)"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request failed validation (conflict, with the bad fields in message)"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "unavailable: a feature is switched off or the service behind it cannot be used right now (see `reason` and Retry-After)"
+          }
+        },
+        "summary": "Graph",
+        "tags": [
+          "search"
+        ]
+      }
+    },
     "/v1/host-grants": {
       "get": {
         "operationId": "plugins.host_grants.list",
@@ -51433,6 +53876,98 @@
         "summary": "Rename",
         "tags": [
           "instance"
+        ]
+      }
+    },
+    "/v1/integrations": {
+      "get": {
+        "description": "Every running device integration with the number of devices it registered (owners and adults).",
+        "operationId": "integrations.list",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/IntegrationView"
+                  },
+                  "title": "Response Integrations.List",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          }
+        },
+        "summary": "List Integrations",
+        "tags": [
+          "integrations"
+        ]
+      }
+    },
+    "/v1/integrations/devices": {
+      "get": {
+        "description": "Every device of every running integration: type, state, battery, position and its actuate\ncommands, from the latest values the integration posted (owners and adults).",
+        "operationId": "integrations.devices",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/DeviceView"
+                  },
+                  "title": "Response Integrations.Devices",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          }
+        },
+        "summary": "List Devices",
+        "tags": [
+          "integrations"
         ]
       }
     },
@@ -53695,6 +56230,136 @@
         ]
       }
     },
+    "/v1/map/packs/{pack_id}/tak": {
+      "get": {
+        "operationId": "map.pack_tak",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "pack_id",
+            "required": true,
+            "schema": {
+              "maxLength": 64,
+              "pattern": "^[a-z0-9][a-z0-9-]{0,63}$",
+              "title": "Pack Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Range",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 256,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Range"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "TAK data package (MBTiles) exported from the pack"
+          },
+          "206": {
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Partial content (Range)"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "No such resource (not_found)"
+          },
+          "416": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Range not satisfiable"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request failed validation (conflict, with the bad fields in message)"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "unavailable: a feature is switched off or the service behind it cannot be used right now (see `reason` and Retry-After)"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "nodes:read"
+            ]
+          }
+        ],
+        "summary": "Pack Tak",
+        "tags": [
+          "map"
+        ]
+      }
+    },
     "/v1/map/regions": {
       "get": {
         "description": "The signed catalogue of regions this box can add, or why it has none (state not_configured).",
@@ -54592,6 +57257,105 @@
           }
         },
         "summary": "Mesh View",
+        "tags": [
+          "mesh"
+        ]
+      }
+    },
+    "/v1/mesh/device-keys": {
+      "post": {
+        "description": "A single-use, 10-minute Headscale pre-auth key for the signed-in owner's own device (G10).\n\nOwner session only (never an API token or an agent), behind the body-bound step-up the 401 names.\nAudited (mesh.key.minted; the key itself never). The box's own Headscale only: the payload names\nno other coordinator.",
+        "operationId": "mesh.device_keys.create",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MeshDeviceKeyBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MeshOwnerDeviceKey"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "stale_precondition, expired, conflict or policy_refused"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request body over its limit (payload_too_large)"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request failed validation (conflict, with the bad fields in message)"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "unavailable: a feature is switched off or the service behind it cannot be used right now (see `reason` and Retry-After)"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "fabric:admin"
+            ]
+          }
+        ],
+        "summary": "Issue Device Key",
         "tags": [
           "mesh"
         ]
@@ -58698,6 +61462,49 @@
           }
         },
         "summary": "Summary",
+        "tags": [
+          "notifications"
+        ]
+      }
+    },
+    "/v1/notifications/test": {
+      "post": {
+        "description": "A labelled test to the caller's inbox (dashboard and desktop banner), every channel and every phone.",
+        "operationId": "notifications.test",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          },
+          "429": {
+            "description": "rate_limited (Retry-After)"
+          }
+        },
+        "summary": "Test Everywhere",
         "tags": [
           "notifications"
         ]
@@ -63082,6 +65889,18 @@
             }
           },
           {
+            "description": "re-rank the best word matches by meaning with the box's own embedding model; 503 when none is configured",
+            "in": "query",
+            "name": "semantic",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "re-rank the best word matches by meaning with the box's own embedding model; 503 when none is configured",
+              "title": "Semantic",
+              "type": "boolean"
+            }
+          },
+          {
             "description": "opaque: the next page, from the Link header",
             "in": "query",
             "name": "cursor",
@@ -63119,6 +65938,16 @@
               "Link": {
                 "description": "RFC 8288 `<...>; rel=\"next\"` when more hits remain (contract §12.1)",
                 "schema": {
+                  "type": "string"
+                }
+              },
+              "OneMind-Search-Mode": {
+                "description": "`semantic` when the meaning re-rank ran for this page, `keyword` otherwise (including when `semantic` was asked for but the embedder was unavailable)",
+                "schema": {
+                  "enum": [
+                    "keyword",
+                    "semantic"
+                  ],
                   "type": "string"
                 }
               },
@@ -63193,6 +66022,48 @@
         "summary": "Public Key",
         "tags": [
           "secrets"
+        ]
+      }
+    },
+    "/v1/selftest": {
+      "get": {
+        "description": "Read every read tool this caller may use, once, and say per feature: works, partly (off, not set up\nor not allowed), broken or skipped (needs input). Read only: nothing on the box changes.",
+        "operationId": "selftest.run",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SelftestView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          }
+        },
+        "summary": "Run Selftest",
+        "tags": [
+          "status"
         ]
       }
     },
@@ -64627,6 +67498,45 @@
         "summary": "Ssh Key Remove",
         "tags": [
           "system"
+        ]
+      }
+    },
+    "/v1/starter-kit": {
+      "get": {
+        "description": "What the kit offers. Installing still goes through an app.install request an owner approves.",
+        "operationId": "starter_kit.get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StarterKit"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "*"
+            ]
+          }
+        ],
+        "summary": "Starter Kit",
+        "tags": [
+          "apps"
         ]
       }
     },
@@ -69875,6 +72785,117 @@
         "summary": "Verification Requirements",
         "tags": [
           "auth"
+        ]
+      }
+    },
+    "/v1/voice/command": {
+      "post": {
+        "operationId": "voice.command",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "maxLength": 200,
+              "minLength": 1,
+              "title": "Idempotency-Key",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VoiceCommandRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VoiceCommandResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request body over its limit (payload_too_large)"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request failed validation (conflict, with the bad fields in message)"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Too many requests, attempts or open streams, or the pending-action cap (rate_limited); see Retry-After"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "unavailable: a feature is switched off or the service behind it cannot be used right now (see `reason` and Retry-After)"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "actions:request"
+            ]
+          }
+        ],
+        "summary": "Transcribe Command",
+        "tags": [
+          "voice"
         ]
       }
     },

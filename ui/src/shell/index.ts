@@ -41,10 +41,13 @@ export type { Navigate as ShellNavigate } from './toasts';
 
 export { Onboarding, AppGlyph as StarterAppGlyph } from './Onboarding';
 export type { OnboardingProps, SavedPlace } from './Onboarding';
+export type { BasemapPin, SetupBasemap, SetupBasemapProps, ReachStatus } from './onboarding/live';
+export type { SpaceKitChoice } from './onboarding/SpacesStep';
 export { RecoveryKit } from './RecoveryKit';
 export type { OnboardingKit, IssuedKit } from './RecoveryKit';
 export {
   ONBOARDING_STEPS,
+  visibleSteps as visibleOnboardingSteps,
   accentVars as accentStyleVars,
   emptyDraft as emptyOnboardingDraft,
   validateBoxName,

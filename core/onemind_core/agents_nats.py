@@ -11,11 +11,18 @@ Candidates may announce their presence and ask about admission. The current appr
 enables the agent protocol and scoped requests. Neither state grants event, asset, node or audit
 subjects or JetStream access.
 Only `agent:<token>` principals with a one-token name qualify (natsconf.AGENT_TOKEN_RE).
+
+MH-3: the owner may bind the key to the Synadia subjects a stock plugin uses (harness, owner label,
+instance), so the broker pins the key, not the third subject token, to the agent. The principal stays
+`agent:<token>`, chosen by OneMind; the gateway maps subject to key to principal. A key registered
+without a binding (every key from before MH-3) keeps `agents.*.<token>.*.*`, and its approval hash
+is unchanged, so existing grants keep working. No two keys may hold overlapping subjects.
 """
 
 from __future__ import annotations
 
 import threading
+from dataclasses import asdict
 from datetime import UTC, datetime
 
 from sqlalchemy import DateTime, String, and_, or_, select, update
@@ -25,10 +32,11 @@ from .audit import AuditLog
 from .auth import Principal
 from .errors import ApiError
 from .ledger import Base, iso
-from .natsconf import AGENT_TOKEN_RE, AGENTS_ACCOUNT, AgentUser, is_user_public_nkey
+from .natsconf import (AGENT_TOKEN_RE, AGENTS_ACCOUNT, LOBBY_HARNESS, AgentBinding, AgentUser,
+                       agent_subjects_overlap, is_user_public_nkey)
 from .store import Database
 
-__all__ = ["AgentNatsKeyRow", "AgentNatsKeys", "agent_token", "agent_users", "disconnect_pending"]
+__all__ = ["AgentNatsKeyRow", "AgentNatsKeys", "agent_token", "agent_users", "binding_of", "disconnect_pending"]
 
 
 class AgentNatsKeyRow(Base):
@@ -38,6 +46,17 @@ class AgentNatsKeyRow(Base):
     nkey: Mapped[str] = mapped_column(String(56))
     added_by: Mapped[str] = mapped_column(String(100))
     added_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    # MH-3 (agent_discovery schema step 3): all three set, or all None for the pre-MH-3 token binding.
+    harness: Mapped[str | None] = mapped_column(String(63), nullable=True)
+    owner_label: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    instance: Mapped[str | None] = mapped_column(String(64), nullable=True)
+
+
+def binding_of(row: AgentNatsKeyRow) -> AgentBinding | None:
+    """The approved subject binding of a key row; None is the pre-MH-3 `agents.*.<token>.*.*` grant."""
+    if row.harness is None and row.owner_label is None and row.instance is None:
+        return None
+    return AgentBinding(row.harness, row.owner_label, row.instance)  # a half-set row raises: fail closed
 
 
 class AgentNatsRevocation(Base):
@@ -85,7 +104,7 @@ def _broker_user(db: Database, row: AgentNatsKeyRow, now: datetime) -> AgentUser
     grant = active_join(db, row.principal_id)
     admitted = (grant.registration == registration(row) if grant is not None
                 else _legacy_admission(db, row, now))
-    return AgentUser(_token(row.principal_id), row.nkey, admitted=admitted)
+    return AgentUser(_token(row.principal_id), row.nkey, admitted=admitted, binding=binding_of(row))
 
 
 def _legacy_admission(db: Database, row: AgentNatsKeyRow, now: datetime) -> bool:
@@ -136,6 +155,7 @@ class AgentNatsKeys:
         row = self._row(pid)
         token = _token(pid)
         user = _broker_user(self.db, row, self.clock()) if row else None
+        binding = binding_of(row) if row else None
         with self.db.session() as session:
             checks = list(session.scalars(select(AgentNatsRevocation.confirmed_at).where(
                 AgentNatsRevocation.principal_id == pid)))
@@ -145,6 +165,7 @@ class AgentNatsKeys:
             "nkey": row.nkey if row else None,
             "added_at": iso(row.added_at) if row else None,
             "inbox_prefix": f"_INBOX_{token}",
+            "binding": asdict(binding) if binding else None,
             "subjects": user.subjects() if user else [],
             "request_subject": user.request_subject() if user else None,
             "tools": [],  # talk is not power: tools come only from MCP grants, which start empty
@@ -198,38 +219,72 @@ class AgentNatsKeys:
         return self.view(pid)
 
     def validate_set(self, p: Principal, name: str, nkey: str) -> str:
-        """Owner only, a one-token agent name and a valid user key; checked before any step-up is asked."""
+        """Owner only, a one-token agent name (not the lobby) and a valid user key; checked before any
+        step-up is asked."""
         if not p.is_owner:
             raise self._deny(p, "set an agent NATS key")
-        pid, _ = self._pid(name)
+        pid, token = self._pid(name)
+        self._check_key(token, nkey)
+        return pid
+
+    @staticmethod
+    def _check_key(token: str, nkey: str) -> None:
+        if token == LOBBY_HARNESS:  # MH-6: agents.*.lobby.*.* is where unknown keys wait (agent_lobby.py)
+            raise ApiError(422, "conflict", "The name lobby is reserved for agents waiting for approval.")
         if not is_user_public_nkey(nkey):
             raise ApiError(422, "conflict", "nkey: a NATS user public key (U followed by 55 base32 characters)")
-        return pid
 
     def saved_key(self, pid: str) -> str | None:
         row = self._row(pid)
         return row.nkey if row is not None else None
 
-    def set(self, p: Principal, name: str, nkey: str, *, via: str | None = None) -> dict:
+    def set(self, p: Principal, name: str, nkey: str, binding: AgentBinding | None = None, *,
+            via: str | None = None) -> dict:
         """Save the key, then write the accounts file. The save is audited on its own: a failed write
         leaves the key saved but not yet with the broker, and the 503 says so (PUT it again to retry)."""
-        pid = self.validate_set(p, name, nkey)
+        self.validate_set(p, name, nkey)
+        return self._set(p.id, p.as_dict(), name, nkey, binding, via=via)
+
+    def join_approved(self, name: str, nkey: str, binding: AgentBinding, approver: dict) -> dict:
+        """MH-12: register the key of an app whose install the owner just approved (actions.py checked the
+        approver is the owner). Same overlap and broker rules as set(); the audit names the approver."""
+        return self._set(str(approver.get("id")), approver, name, nkey, binding)
+
+    def _set(self, by_id: str, by: dict, name: str, nkey: str, binding: AgentBinding | None, *,
+             via: str | None = None) -> dict:
+        pid, token = self._pid(name)
+        self._check_key(token, nkey)
+        wanted = AgentUser(token, nkey, binding=binding)
         with self._lock:
             with self.db.session.begin() as session:
                 row = session.get(AgentNatsKeyRow, pid, with_for_update=True)
                 changed = row is None or row.nkey != nkey
+                if row is not None and not changed and binding_of(row) != binding:
+                    # The same key keeps its broker user, so its old subjects could stay live: a new
+                    # binding needs a removal with a confirmed broker cutoff first (or a new key).
+                    raise ApiError(409, "conflict", "Remove this agent's key before binding it to other subjects.",
+                                   reason="agent_binding_changed")
                 if changed:
                     if session.scalar(select(AgentNatsKeyRow.principal_id).where(AgentNatsKeyRow.nkey == nkey)):
                         raise ApiError(409, "conflict", "This NATS key already belongs to another agent.")
+                    for other in session.scalars(select(AgentNatsKeyRow).where(AgentNatsKeyRow.principal_id != pid)):
+                        if agent_subjects_overlap(wanted, AgentUser(_token(other.principal_id), other.nkey,
+                                                                    binding=binding_of(other))):
+                            raise ApiError(409, "conflict", f"These bus subjects overlap {other.principal_id}'s.",
+                                           reason="agent_subjects_taken")
                     if session.scalar(select(AgentNatsRevocation.nkey).where(AgentNatsRevocation.nkey == nkey,
                                       AgentNatsRevocation.confirmed_at.is_(None)).limit(1)):
                         raise ApiError(409, "conflict", "Confirm this key's previous broker removal first.")
                     if row is not None:
                         self._retire(session, row)
-                    session.merge(AgentNatsKeyRow(principal_id=pid, nkey=nkey, added_by=p.id, added_at=self.clock()))
+                    session.merge(AgentNatsKeyRow(principal_id=pid, nkey=nkey, added_by=by_id, added_at=self.clock(),
+                                                  harness=binding.harness if binding else None,
+                                                  owner_label=binding.owner if binding else None,
+                                                  instance=binding.instance if binding else None))
             if changed:
-                self.audit.append("agent.nats_key_set", p.as_dict(), None,
-                                  {"agent": pid, "nkey": nkey, "saved": True, "approval": via})
+                self.audit.append("agent.nats_key_set", by, None,
+                                  {"agent": pid, "nkey": nkey, "saved": True, "approval": via,
+                                   "binding": asdict(binding) if binding else None})
             try:
                 if self.confirm_pending(pid) is None:
                     self.rewrite()

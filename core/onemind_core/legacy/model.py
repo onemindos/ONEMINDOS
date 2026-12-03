@@ -20,6 +20,9 @@ MAX_TOOL_CALLS = 4
 class LegacySettings:
     model: str | None = None
     ollama_url: str = "http://127.0.0.1:11434"
+    num_ctx: int = 8192             # ONEMIND_LEGACY_NUM_CTX: Ollama's own default is smaller and varies by build
+    keep_alive: str = "5m"          # ONEMIND_LEGACY_KEEP_ALIVE: how long an idle model stays in RAM
+    num_thread: int | None = None   # ONEMIND_LEGACY_NUM_THREAD: set to the physical cores (not hyper-threads)
 
     def validate(self) -> None:
         url = urlsplit(self.ollama_url)
@@ -30,6 +33,12 @@ class LegacySettings:
         if self.model and (not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,127}", self.model)
                            or "cloud" in self.model.lower()):
             raise ValueError("Legacy needs a local Ollama model tag")
+        if not 512 <= self.num_ctx <= 131072:
+            raise ValueError("Legacy num_ctx must be between 512 and 131072")
+        if not re.fullmatch(r"-1|0|[1-9][0-9]{0,5}[smh]", self.keep_alive):
+            raise ValueError("Legacy keep_alive must look like 5m, 30s, 1h, 0 or -1")
+        if self.num_thread is not None and not 1 <= self.num_thread <= 256:
+            raise ValueError("Legacy num_thread must be between 1 and 256")
 
 
 class ModelError(Exception):
@@ -41,8 +50,11 @@ class Ollama:
         self.settings = settings
 
     async def stream(self, messages, tools):
+        options = {"num_predict": 512, "num_ctx": self.settings.num_ctx}
+        if self.settings.num_thread:
+            options["num_thread"] = self.settings.num_thread
         body = {"model": self.settings.model, "messages": messages, "tools": tools,
-                "stream": True, "options": {"num_predict": 512}}
+                "stream": True, "keep_alive": self.settings.keep_alive, "options": options}
         try:
             async with httpx.AsyncClient(timeout=httpx.Timeout(60, connect=3), trust_env=False) as http:
                 async with http.stream("POST", self.settings.ollama_url.rstrip("/") + "/api/chat", json=body) as reply:

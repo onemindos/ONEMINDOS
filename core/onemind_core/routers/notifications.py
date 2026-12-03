@@ -77,6 +77,7 @@ for _methods, _path, _scopes in (
     ("PUT", r"/v1/notifications/preferences", ("notifications:write",)),
     ("PUT", r"/v1/notifications/sources/[^/]+", (ALL,)),  # owner only (handler)
     ("POST", r"/v1/notifications/send", ("notifications:send",)),
+    ("POST", r"/v1/notifications/test", ("notifications:write",)),
     ("GET,HEAD", r"/v1/push/vapid-public-key", None),  # any principal: a public key
     ("GET,HEAD", r"/v1/push/registrations", ("notifications:read",)),
     ("POST,DELETE", r"/v1/push/registrations(/[^/]+)?", ("notifications:write",)),
@@ -489,6 +490,23 @@ def register(app: FastAPI, gw: Gateway) -> None:
         svc.resolve_key(f"channel:{ch.id}", by=p.id)
         audit(p, "channel.removed", {"channel_id": ch.id})
         return Response(status_code=204)
+
+    @app.post("/v1/notifications/test", operation_id="notifications.test", tags=[TAG],
+              responses={429: {"description": "rate_limited (Retry-After)"}, **error_responses(401, 403)})
+    def test_everywhere(p: Principal = Depends(principal)):
+        """A labelled test to the caller's inbox (dashboard and desktop banner), every channel and every phone."""
+        _person(p)
+        now = gw.clock()
+        with tests_lock:
+            q = tests[p.id]
+            while q and (now - q[0]).total_seconds() >= 60:
+                q.popleft()
+            if len(q) >= TESTS_PER_MIN:
+                return _rate_limited(max(1, int(60 - (now - q[0]).total_seconds())))
+            q.append(now)
+        out = svc.test_all(p.id)
+        audit(p, "test.sent", {"targets": len(out["results"]) - 1})
+        return out
 
     @app.post("/v1/notifications/channels/{channel_id}/test", operation_id="notifications.channels.test", tags=[TAG],
               responses={429: {"description": "rate_limited (Retry-After)"}, **error_responses(401, 403, 404)})

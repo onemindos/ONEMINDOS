@@ -159,6 +159,7 @@ cli agentbrowser.sessions.start later-agent-browser
 cli agentbrowser.sessions.visit later-agent-browser
 group later-sites-map issue=#1232 Later: sites, map packs and subjects have no screen or command.
 cli geo.create_site later-sites-map
+dashboard map.pack_tak later-sites-map
 group later-file-transfer issue=#1232 Later: some file download, quota and request operations have no dashboard screen.
 dashboard files.quotas.list later-file-transfer
 dashboard files.quotas.set later-file-transfer
@@ -192,7 +193,6 @@ dashboard automation.rules.delete found-owner-screens
 dashboard bridges.get found-owner-screens
 dashboard bridges.resume found-owner-screens
 dashboard customapps.get found-owner-screens
-dashboard fabric.ticket_list found-owner-screens
 dashboard fabric.ticket_revoke found-owner-screens
 dashboard family.apps.get found-owner-screens
 dashboard family.apps.set found-owner-screens
@@ -441,6 +441,18 @@ group phone-pairing-handshake issue=#1292 The phone submits the one-use code onl
 dashboard fabric.phone_claim phone-pairing-handshake
 cli fabric.phone_claim phone-pairing-handshake
 
-# ---- Lane E (Legacy, #778) ---------------------------------------------------------------
-group legacy-runtime-clients issue=#778 The E1 gateway endpoints serve authenticated clients. Lane A owns the Legacy shell and Overview; Lane E5 connects those screens. The turn returns an interactive NDJSON stream and does not use the existing JSON-only CLI action client.
-cli legacy.turn legacy-runtime-clients
+# ---- G10: the OneMind app is the mesh client ---------------------------------------------------
+group g10-mesh-device-self issue=#1498 G10: the one-time mesh key is for the device that asks for it, behind that device's owner session and body-bound passkey step-up. A dashboard tab cannot join a mesh, and the CLI signs in with an API token, which never steps up (the route refuses tokens). The phone app is the caller (mobile/src/mesh); the desktop app follows.
+dashboard mesh.device_keys.create g10-mesh-device-self
+cli mesh.device_keys.create g10-mesh-device-self
+
+# ---- features train: routes from lane PRs built before this check reached their base -----------------------
+group glance-small-surfaces issue=#1562 GET /v1/glance is the few-number summary for a watch or a car screen; the dashboard shows the same data in full on Overview. The watch and car clients are its callers and are not built yet.
+dashboard glance.get glance-small-surfaces
+group integrations-door-screens issue=#1489 Lane J1 ships the integration door (contract, SDK, conformance suite). The dashboard view of integrations and their devices is J3 (#1496), which is not in this train yet: its device model overlaps J1's and needs one owner first.
+dashboard integrations.list integrations-door-screens
+dashboard integrations.devices integrations-door-screens
+group notify-test-dashboard issue=#1475 The test-everywhere button belongs on the Notifications settings screen, which today tests one channel at a time; `onemind notify test` calls it now.
+dashboard notifications.test notify-test-dashboard
+group voice-command-cli issue=#1502 Push-to-talk needs a microphone in a person's session (the dashboard Ask bar, the phone); a terminal command has no audio to send.
+cli voice.command voice-command-cli
