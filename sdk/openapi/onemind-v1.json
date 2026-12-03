@@ -7762,6 +7762,63 @@
         "title": "CredentialChange",
         "type": "object"
       },
+      "CuratedApp": {
+        "description": "A desktop app OneMind suggests (Market 2.0 task 8), with what Flathub says about it and the risk the owner sees.",
+        "properties": {
+          "app_id": {
+            "title": "App Id",
+            "type": "string"
+          },
+          "category": {
+            "title": "Category",
+            "type": "string"
+          },
+          "installed": {
+            "default": false,
+            "title": "Installed",
+            "type": "boolean"
+          },
+          "licence": {
+            "title": "Licence",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "note": {
+            "title": "Note",
+            "type": "string"
+          },
+          "risk": {
+            "description": "green: verified on Flathub and open licence; amber: anything else, shown before approval",
+            "title": "Risk",
+            "type": "string"
+          },
+          "verified_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Who Flathub verified the app for; null for an unverified build.",
+            "title": "Verified By"
+          }
+        },
+        "required": [
+          "app_id",
+          "name",
+          "category",
+          "licence",
+          "risk",
+          "note"
+        ],
+        "title": "CuratedApp",
+        "type": "object"
+      },
       "CustomAppRow": {
         "description": "A linked repository with its revisions, newest first.",
         "properties": {
@@ -8649,6 +8706,14 @@
       },
       "DesktopAppsView": {
         "properties": {
+          "curated": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/CuratedApp"
+            },
+            "title": "Curated",
+            "type": "array"
+          },
           "installed": {
             "items": {
               "$ref": "#/components/schemas/FlathubApp"
@@ -22255,6 +22320,122 @@
         "title": "Regions",
         "type": "object"
       },
+      "RegistryOpen": {
+        "properties": {
+          "flatpak": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Flatpak"
+          },
+          "route": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Route"
+          }
+        },
+        "title": "RegistryOpen",
+        "type": "object"
+      },
+      "RegistryRow": {
+        "properties": {
+          "cli": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cli"
+          },
+          "icon": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Icon"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "builtin",
+              "market",
+              "custom",
+              "community",
+              "desktop"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "mcp_tools": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Mcp Tools",
+            "type": "array"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "open": {
+            "$ref": "#/components/schemas/RegistryOpen"
+          },
+          "panels": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Panels",
+            "type": "array"
+          },
+          "search": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Search",
+            "type": "array"
+          },
+          "verbs": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Verbs",
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "kind",
+          "open",
+          "panels",
+          "verbs",
+          "search",
+          "mcp_tools"
+        ],
+        "title": "RegistryRow",
+        "type": "object"
+      },
       "RemoteRecoveryBody": {
         "properties": {
           "recovery_code": {
@@ -35144,6 +35325,49 @@
         "summary": "Resolve Alert",
         "tags": [
           "alerts"
+        ]
+      }
+    },
+    "/v1/app-registry": {
+      "get": {
+        "description": "Every app this caller may see, built-in or installed, in one shape: how to open it, its Spaces panels,\nits command-bar verbs (each change is a request an owner approves), its search words and its MCP tools.",
+        "operationId": "apps.registry",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/RegistryRow"
+                  },
+                  "title": "Response Apps.Registry",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "apps:read"
+            ]
+          }
+        ],
+        "summary": "App Registry",
+        "tags": [
+          "apps"
         ]
       }
     },
