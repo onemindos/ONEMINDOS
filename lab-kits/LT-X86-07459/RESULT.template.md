@@ -6,7 +6,7 @@ Everything about this model is UNVERIFIED until filled in. Use placeholders for 
 - Date / tester: <date> / founder
 - Device: Dell Inspiron 7459 all-in-one, BIOS <version>, RAM <GB> (expected 16), CPU <model> (expected i7-6700HQ), discrete graphics <yes/no>, internal disk <SSD/HDD, size> (fitted SSD? <yes/no>)
 - CPU model and x86-64 level (from precheck.txt): <model>, v<2|3>
-- Firmware: boot mode <UEFI>, Secure Boot <off>, SATA mode <AHCI>, TPM <present/none>, keys that worked <F2/F12/other>
+- Firmware: boot mode <UEFI>, Secure Boot <off / on at install (2b) / on later>, Expert Key Management <custom mode yes/no, append yes/no>, SATA mode <AHCI>, TPM <present/none>, keys that worked <F2/F12/other>
 - Software: release tag `dev-<date>-<sha>`, installer `onemind-installer-amd64-<version>.img.xz`, sha256 <OK/failed>
 - Worker: Debian 13 VM on the lab server, vCPU <n>, RAM <GB>, joined with <install.sh --join>
 - Criteria: the 9 checks in [README.md](README.md) section 5, copied before running

@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Release keys: who holds what
 
-**Status:** K-ROOT on YubiKeys is decided (D-031, 2026-11-25); Zeus is the sole key holder (2026-11-27). The other keys below are still choices for Zeus. The key list follows brief 30 B4.6 (K-ROOT, K-RAUC-CA/SIGN, K-TUF-ONLINE, K-SB). No agent makes, holds or sees a real key.
+**Status:** K-ROOT on YubiKeys is decided (D-031, 2026-11-25); Zeus is the sole key holder (2026-11-27). The Secure Boot key plan below is **Proposed, needs Zeus** (Lane S, D-041). The other keys below are still choices for Zeus. The key list follows brief 30 B4.6 (K-ROOT, K-RAUC-CA/SIGN, K-TUF-ONLINE, K-SB). No agent makes, holds or sees a real key.
 
 ## Why there is more than one key
 
@@ -20,8 +20,9 @@ With **Secure Boot** on (the `efi` route, D-019), the firmware adds a third chec
 | K-TUF-ONLINE (targets, snapshot, timestamp) | The update lists | Nightly and every 6 hours | GitHub Environment `tuf-signing`, `main` only (D-010) | Unchanged |
 | K-RAUC-SIGN | Every bundle | Nightly | GitHub secret `ONEMIND_RAUC_SIGNING_KEY` + `_CERT`: online, because the nightly signs without a person | Unchanged; the cert should be short-lived (1 year) and issued by K-RAUC-CA |
 | K-RAUC-CA | Only the K-RAUC-SIGN certificate, once a year | Yearly, offline | **Open: see decision 1** | Open |
-| K-SB-db | Each kernel image (UKI) | Nightly, on the `efi` route | Online in CI, like K-RAUC-SIGN | Not needed for Step 5 (the Dell's first image boots without OneMind Secure Boot keys) |
-| K-SB-PK, K-SB-KEK | The firmware's key lists (db, dbx) | Rarely | **Open: see decision 2** | Open |
+| K-SB-db | Each kernel image (UKI) | Nightly, on the `efi` route | GitHub Environment, `main` only (see [Secure Boot keys](#secure-boot-keys-proposed-needs-zeus)) | **Proposed, needs Zeus** |
+| K-SB-PK, K-SB-KEK | The firmware's key lists (db, dbx) | Rarely | Offline (see [Secure Boot keys](#secure-boot-keys-proposed-needs-zeus)) | **Proposed, needs Zeus** |
+| K-SB-PCR | The expected PCR 11 value inside each UKI | Nightly | Only if the signed PCR 11 policy is built (Lane S item H, later) | Not needed yet |
 
 ## Decision 1: where the RAUC CA lives
 
@@ -29,24 +30,33 @@ The RAUC CA is the key the image's keyring trusts. It signs one thing, the night
 
 | Option | How | For | Against |
 |---|---|---|---|
-| **A. Two CAs, each made on a YubiKey** (retired PIV slot `82`, holders A and B) | The image keyring holds both CA certificates; either can issue a new signer certificate | No CA key ever exists as a file. One lost YubiKey changes nothing | The tool that issues a certificate with a YubiKey key (PKCS#11 signing of the certificate) is **not built yet**; RAUC accepting a two-certificate keyring is UNVERIFIED here |
-| **B. One CA as an encrypted key file, made at the ceremony** (offline machine, `openssl`, passphrase), copied onto two of the holders' sticks | Same commands as `os/update/build-release.sh` uses with throwaway keys today | Works with today's tools, so Step 5 can use a real CA | The key existed as a file in the offline machine's memory; a stolen stick plus its passphrase is a copy |
+| **A. Two CAs, each made on a YubiKey** (retired PIV slot `82` on two of Zeus's three YubiKeys) | The image keyring holds both CA certificates; either can issue a new signer certificate | No CA key ever exists as a file. One lost YubiKey changes nothing | The tool that issues a certificate with a YubiKey key (PKCS#11 signing of the certificate) is **not built yet**; RAUC accepting a two-certificate keyring is UNVERIFIED here |
+| **B. One CA as an encrypted key file, made at the ceremony** (offline machine, `openssl`, passphrase), copied onto two encrypted sticks kept in two of Zeus's three places | Same commands as `os/update/build-release.sh` uses with throwaway keys today | Works with today's tools, so Step 5 can use a real CA | The key existed as a file in the offline machine's memory; a stolen stick plus its passphrase is a copy |
 | C. No CA: the signer certificate itself is the keyring (today's fallback in CHANNEL.md §6) | | Simplest | A leaked signer key means re-flashing every box; nothing can rotate it |
 
 **Recommendation:** B for Step 5 (it unblocks real signed updates on the Dell now), then A as a planned keyring rotation once the YubiKey certificate tool exists. Either way the signer certificate lives one year, so a leaked signer stops being accepted when it expires; a CRL in the keyring would end it sooner (RAUC supports one, UNVERIFIED here).
 
-## Decision 2: where the Secure Boot owner keys live (PK, KEK)
+## Secure Boot keys (Proposed, needs Zeus)
 
-The firmware holds one PK (owner of the box's key lists) and any number of KEKs (allowed to change db and dbx). D-019: OneMind's key is enrolled at the factory, and in sovereign mode the owner's PK replaces OneMind's while OneMind's KEK and db stay enrolled.
+This is the one place that says where the Secure Boot keys live. Other files (`os/secureboot/README.md`, `CEREMONY.md`) point here. Every line is **Proposed, needs Zeus** until Zeus confirms it; changing one line here is enough to change the plan.
 
-| Option | How | For | Against |
-|---|---|---|---|
-| **A. PK on holder A's YubiKey (retired slot `83`), one KEK on each of holders A and B's YubiKeys** | Both KEK certificates are enrolled; either one can sign a db or dbx change | Keys never exist as files; one lost KEK changes nothing | Signing the `.auth` enrolment files with a PKCS#11 key (`sign-efi-sig-list` with an engine, or `sbvarsign`) is UNVERIFIED and not wired; a lost PK means a box can only change PK through firmware setup mode at the machine |
-| B. PK and KEK as encrypted files on two sticks, made at the ceremony | `openssl` + `efitools`, offline | Works with known tools | Same file-copy risk as decision 1 B |
+**Words.** The firmware keeps four lists. **PK** (platform key) owns the box's key lists. **KEK** (key exchange key) may change db and dbx. **db** lists the keys whose signed programs may start. **dbx** lists what is banned. An **`.esl`** file is a key list in the firmware's format; an **`.auth`** file is the same list signed by the key above it (db signed by KEK, KEK signed by PK, PK signed by itself), so the firmware accepts it outside setup mode.
 
-**Recommendation:** decide after Step 5. Step 5 (the Dell) proves signed **updates**; the x86 image used there boots without OneMind's Secure Boot keys enrolled, so PK and KEK are not on the critical path. Secure Boot on hardware is its own step (#148, `make secureboot-test` covers it in QEMU with throwaway keys).
+| Key | Proposal | Why |
+|---|---|---|
+| **db** (signs every UKI) | Made **offline** at the ceremony as a key file. One copy goes through the transfer drive into a GitHub Environment `secureboot-signing` that only `main` can use, no required reviewer (like `tuf-signing`), as secrets `ONEMIND_SB_DB_KEY` and `ONEMIND_SB_DB_CERT`. One encrypted backup stays offline with PK and KEK. | Nightly updates carry a signed UKI per slot, so the db key must sign without a person. The backup means a lost CI secret does not force a new db key onto every box. Part S-CD sets the final environment and secret names. |
+| **PK** (one) and **KEK** | **Offline**, never in CI. Two media are possible; Zeus picks one. **Option A, YubiKeys:** PK in a retired PIV slot on YubiKey A, one KEK in a retired PIV slot on each of YubiKeys B and C (both KEK certificates enrolled, so one lost KEK changes nothing). **Option B, encrypted files:** PK and KEK as key files made with `openssl` and `efitools`, on two LUKS-encrypted sticks kept in two of Zeus's three places, with a passphrase Zeus types. | Used only to enrol a box or change db and dbx, a few times a year at most. **Recommendation: B for the first Secure Boot ceremony.** Signing `.auth` files with a PKCS#11 (YubiKey) key is UNVERIFIED and not wired. A later rotation can move them onto YubiKeys. |
+| **Microsoft's keys** | **Kept** enrolled next to OneMind's: Microsoft's KEK and its two db certificates (UEFI CA and Windows Production CA), taken from the box's own firmware defaults (`KEKDefault`, `dbDefault`) at enrolment. | Graphics cards, docks and network cards carry firmware (option ROMs) signed by Microsoft's UEFI CA. Without that key some machines show no screen at power-on. OneMind itself does not need them: there is no shim. |
+| **PCR signing key** | **Only if the signed PCR 11 policy is built** (Lane S item H, a later normal update). Then online next to db, as a separate key. | It lets the TPM unlock /data only for a genuine OneMind UKI. Not built yet, so no key is made now. |
+| **dbx** | No entry yet. A leaked db key is answered with a KEK-signed dbx update; that path is not built (Lane S item O, later). | Listed so it is not forgotten. |
+
+**Secure Boot is optional on each box.** The signed-UKI route also boots with Secure Boot off (SB8). A box can turn Secure Boot on later, without a re-install, by enrolling these keys in setup mode. The first unlock after that asks for the recovery key once, because PCR 7 changes (`os/secureboot/README.md`, TPM section).
+
+**Sovereign mode** (D-019, #1294): the owner's own PK replaces OneMind's, and OneMind's KEK and db stay enrolled so updates keep working. Not built yet.
+
+**When the keys are made.** At the one ceremony that makes every key, after Lane S is green (D-041). The steps, in rehearsal form with throwaway keys, are in [CEREMONY.md, Secure Boot keys](CEREMONY.md#secure-boot-keys-lane-s-rehearsal).
 
 ## What each choice needs from Zeus
 
 1. Decision 1 (RAUC CA: A, B or C).
-2. Decision 2 (PK/KEK), or "after Step 5".
+2. The Secure Boot key plan above: confirm each line or change it (db online in a `main`-only environment; PK and KEK offline, option A or B; Microsoft's keys kept).

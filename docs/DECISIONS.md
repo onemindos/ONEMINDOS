@@ -308,3 +308,20 @@ This amends D-028 and point 2 of D-030. A person can choose a password, a passwo
 - **Engine licence rules:** the phone and desktop app binaries contain only permissive licences (MIT, BSD, Apache-2.0, MPL-2.0, and public-domain or CC0 dedications such as SQLite's). The phone's own system frameworks (Android `android.*` APIs, Apple frameworks) are part of the OS, not bundled code, and are allowed. Bundled closed-source SDKs are not, Google Play Services included, so OneMind works on phones without Google (clarified 2026-11-26 for #1290). Engines we will change deeply are permissive. GPL or AGPL engines run only unmodified (or with changes published in a public fork), in their own container, behind a standard protocol, with the data in open formats. Never: non-commercial-only APIs, "testing only" builds, features locked to a paid edition, someone else's trademark. Every engine goes in one register.
 - **One repo for everything OneMind writes;** an engine fork, if ever needed, lives in its own repo under the onemindos org.
 - **Still open for the founder:** the weather source (the Open-Meteo free API is non-commercial only), Passwords (Vaultwarden or our own), the office engine (LibreOffice proposed), and the app names.
+
+## D-041 · Lane S starts: the signed-UKI route is the x86 default, rescue and whole-box restore come with it, one release path
+**Date:** 2026-12-02 · **Decided by:** Zeus
+> "recovery parition and one release path recommendations approved", "Recovery partition and whole-box restore with the Secure Boot lane?" and "launch what you need to do the work we need incluing the secure boot ! no more hesitation get it done" (founder, in a Claude session on 2026-12-02), answering the final review's founder items 1 and 2 and the Secure Boot sizing (UKI route with Secure Boot optional).
+- **This builds on D-019; it does not change it.** Lane S (Secure Boot) starts now instead of last. It moves x86 boxes from the GRUB route to the signed-UKI route.
+- **The signed-UKI route is the default for the x86_64-efi board** (`board.yaml` `boot: efi`, Lane S part S-B). The vm, cloud, cloud-proxmox, GPU (`x86_64-efi-nvidia`) and realtime (`x86_64-efi-rt`) boards stay on GRUB. The two routes never cross in an update (different RAUC compatible strings).
+- **Secure Boot is optional on each box** (build default, see "Still open"). The signed UKI boots with Secure Boot off too, so a box can turn it on later without a re-install. Turning it on or off asks for the recovery key once (PCR 7 changes).
+- **The rescue system on the recovery partition and whole-box restore are built with Lane S** (final review rv7 OS-16; the 1 GiB `onemind-recovery` partition is empty today).
+- **One release path** (final review rv8 F2): one pipeline builds and signs releases, and the other becomes the step that promotes a release between channels. The founder asked the team to shape it for the long term; it can be revisited as OneMind grows.
+- **Still open, built to these defaults (Assumed, needs Zeus):**
+  - the db (kernel-signing) key lives in a GitHub Environment that only `main` can use, so nightly updates are signed without a person;
+  - Microsoft's keys stay enrolled next to OneMind's;
+  - PK and KEK stay offline (YubiKey slots or encrypted sticks; [os/update/KEYS.md](../os/update/KEYS.md) recommends sticks first);
+  - Secure Boot is optional per box, as above;
+  - the one key ceremony makes every key, Secure Boot keys included, after Lane S is green.
+  The key plan is written once, in KEYS.md, as "Proposed, needs Zeus". Confirming or changing it there closes these points.
+- **Why:** a box installed on the GRUB route would need a full-disk wipe and restore to get Secure Boot later, and the GRUB route's TPM unlock protects a pulled disk but not a stolen box (rv7 OS-05). The UKI route removes that debt now, without making Secure Boot a blocker for any box.

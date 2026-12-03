@@ -213,6 +213,65 @@ Use the commands as written. `<stick-a>` is where holder A's stick is mounted (f
 
 **Renewal** is the same `renew` command with two token references: `renew current/root.json out-renewed 'hsm:2?yubikey=<serial 1>' 'hsm:2?yubikey=<serial 2>'`.
 
+## Secure Boot keys (Lane S, rehearsal)
+
+**Status: rehearsal form, throwaway keys only. Where each key lives is Proposed, needs Zeus ([KEYS.md, Secure Boot keys](KEYS.md#secure-boot-keys-proposed-needs-zeus)).** The real run happens once, at the ceremony that makes every key, after Lane S is green ([D-041](../../docs/DECISIONS.md)). It uses the same offline machine and transfer drive as the TUF root steps above, and comes after them. You type every passphrase yourself; no AI agent ever runs the real steps or sees a real key.
+
+**What this makes, in plain words.** Three key pairs for the PC firmware's Secure Boot lists: **PK** (owns the lists), **KEK** (may change db and dbx) and **db** (signs every OneMind kernel image, the UKI). It also makes the **enrolment files** a box's firmware takes in: an `.esl` (a key list in the firmware's format), an `.auth` (the same list signed by the key above it) and a `.cer` (the plain certificate, for BIOS menus that only import certificates). Microsoft's keys are not made here: each box keeps its own copy from its firmware defaults.
+
+**No repo script wraps these steps yet.** The commands below are the standard Debian tools (`openssl`, and `cert-to-efi-sig-list` and `sign-efi-sig-list` from `efitools`). They are UNVERIFIED on the ceremony machine until the rehearsal runs there. Part S-CD (release signing) and part S-F (enrolment on the box) read the files this makes; if they choose other names, this section follows them.
+
+**Before the day (online).** Install the tools while the machine is still online: `sudo apt-get install efitools sbsigntool openssl uuid-runtime` (package names UNVERIFIED: check with `apt-cache policy`).
+
+**Rehearsal (offline, network off).** Run in a throwaway folder. Every key here lives one day and has no passphrase, so it cannot be mistaken for a real one.
+
+```sh
+umask 077
+R=$(mktemp -d)
+uuidgen > "$R/owner-guid.txt"; G=$(cat "$R/owner-guid.txt")      # OneMind's owner id inside the lists (public)
+for k in PK KEK db; do
+  openssl req -x509 -newkey rsa:2048 -nodes -days 1 -sha256 \
+    -subj "/CN=OneMind REHEARSAL $k (throwaway)/" -keyout "$R/$k.key" -out "$R/$k.crt"
+  openssl x509 -in "$R/$k.crt" -outform DER -out "$R/$k.cer"
+  cert-to-efi-sig-list -g "$G" "$R/$k.crt" "$R/$k.esl"
+done
+sign-efi-sig-list -g "$G" -k "$R/PK.key"  -c "$R/PK.crt"  PK  "$R/PK.esl"  "$R/PK.auth"
+sign-efi-sig-list -g "$G" -k "$R/PK.key"  -c "$R/PK.crt"  KEK "$R/KEK.esl" "$R/KEK.auth"
+sign-efi-sig-list -g "$G" -k "$R/KEK.key" -c "$R/KEK.crt" db  "$R/db.esl"  "$R/db.auth"
+# Append forms: they add OneMind's entry and keep the firmware's own (Microsoft's) entries.
+sign-efi-sig-list -a -g "$G" -k "$R/PK.key"  -c "$R/PK.crt"  KEK "$R/KEK.esl" "$R/KEK-append.auth"
+sign-efi-sig-list -a -g "$G" -k "$R/KEK.key" -c "$R/KEK.crt" db  "$R/db.esl"  "$R/db-append.auth"
+for k in PK KEK db; do openssl x509 -in "$R/$k.crt" -noout -subject -fingerprint -sha256; done
+ls -l "$R"
+```
+
+Pass if every command exits zero, there are 17 files besides `owner-guid.txt` (3 each of `.key`, `.crt`, `.cer` and `.esl`, plus 5 `.auth`), and three different SHA-256 fingerprints print. A further check needs a QEMU host, not the ceremony machine: `make secureboot-test` already enrols throwaway PK, KEK and db into a virtual firmware and boots signed UKIs (SB1-SB9). End the rehearsal with `rm -rf "$R"`.
+
+**The real run (same commands, three differences).**
+1. **Passphrases and lifetime.** Leave out `-nodes`, so `openssl` asks for a passphrase for each key file (you type it twice), and leave out `-days 1`; give the lifetime Zeus picks (for example `-days 3650`). Most firmware does not check certificate dates when it starts a program (UNVERIFIED on the Dell and the R530). Change `REHEARSAL ... (throwaway)` in the name to `OneMind Secure Boot PK` and so on.
+2. **PK and KEK medium** (KEYS.md). Option B (recommended first): make them straight onto the two LUKS-encrypted key sticks, not into a RAM folder. Option A (YubiKeys): keys made inside retired PIV slots; signing the `.auth` files with them is not wired yet, so option A cannot run until a tool exists.
+3. **Record on paper** the three SHA-256 fingerprints and the owner GUID.
+
+**What goes where (real run).**
+
+| File | Goes to | Never goes to |
+|---|---|---|
+| `PK.key`, `KEK.key` | The two encrypted key sticks (option B) or stays inside the YubiKeys (option A) | The transfer drive, CI, the online computer, the repo |
+| `db.key` | Once over the LUKS transfer drive into the GitHub Environment (below); one encrypted backup on the key sticks | The repo, a repository secret, any pull-request job |
+| `PK.crt`, `KEK.crt`, `db.crt`, `*.cer`, `*.esl`, `*.auth`, `owner-guid.txt` | The transfer drive, then a PR (public files; part S-CD puts them on the release stick, sizing item C) | Nothing: they are public |
+
+**Online: the main-only environment for db (real run).** Create the environment `secureboot-signing` exactly as `tuf-signing` above (Settings → Environments → Deployment branches and tags → **Selected branches and tags** → `main` only, no required reviewer), check it with the same two `gh api` commands (with `secureboot-signing` in the path), then:
+
+```sh
+gh secret set ONEMIND_SB_DB_KEY  --env secureboot-signing -R onemindos/ONEMINDOS < db.key
+gh secret set ONEMIND_SB_DB_CERT --env secureboot-signing -R onemindos/ONEMINDOS < db.crt
+gh secret list --env secureboot-signing -R onemindos/ONEMINDOS
+```
+
+Then `shred -u db.key` on the online computer and the transfer drive, and wipe the drive, as for the TUF online keys. The names are the KEYS.md proposal; part S-CD sets the final ones.
+
+**After the ceremony.** Boxes already installed keep running with Secure Boot off. Turning it on for one box is an owner step: setup mode in the BIOS, enrol the files, Secure Boot on, then the recovery key once, because PCR 7 changes ([os/secureboot/README.md](../secureboot/README.md), TPM section). The installer enrols them by itself once part S-F lands.
+
 ## Renewing the root
 A root lives 365 days. If it expires, every box refuses every update, security fixes included, and a box cannot fetch a new root by itself without one signed by keys it already trusts. So the root is renewed **before** it expires, offline, by the same 2-of-3 holders. Renewal makes root **version N+1** with the **same keys and thresholds** and a new expiry. It is not a key rotation (no key changes), so a box needs nothing but the new file: it walks `1.root.json`, `2.root.json`, … and accepts each one signed by the threshold of the keys the previous one trusted (TUF's root rotation rule, [CHANNEL.md §2](CHANNEL.md)).
 
