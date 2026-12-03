@@ -165,6 +165,9 @@ func NewRoot(env Env) (*cobra.Command, *App) {
 		SilenceErrors: true,
 		Args:          cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			if a.shellWanted() { // K1: a person at a terminal gets the OneMind shell
+				return a.runShell(cmd.Root())
+			}
 			return usageErr(cmd, "a command is required")
 		},
 	}
