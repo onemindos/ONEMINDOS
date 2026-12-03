@@ -31,6 +31,7 @@ from . import paths, smb_trash
 from .access import NONE, READ, READ_WRITE, Access, Root, has_home, is_person, parse_root, person_access
 from .errors import FilesError, conflict, denied, not_found
 from .index import FileIndex
+from .media import MediaTools
 from .preview import describe, guess_mime
 from .settings import FilesSettings
 from .shares import ShareService, file_identity
@@ -89,6 +90,10 @@ class FilesService:
         self._restore_reserved_bytes = 0
         self.index = FileIndex(self.repo.db, self.clock)
         self.versions = Versions(self)
+
+    @cached_property
+    def media(self) -> MediaTools:
+        return MediaTools(self.settings.media_socket)
 
     @cached_property
     def shares(self) -> ShareService:

@@ -2,7 +2,7 @@
 # The agent wire, in plain words
 
 **For:** Zeus (learning track) · **Date:** 2026-12-02
-**Status:** founder-requested learning note. It explains decision [D-036](../DECISIONS.md) and adds no code.
+**Status:** founder-requested learning note. It explains decision [D-042](../DECISIONS.md) and adds no code.
 
 ## What was decided
 - **One shared language for agents.** AI agents (Claude Code, Codex, Hermes and others) talk to a OneMind box using the Synadia Agent Protocol, carried over the box's message bus (NATS). We use an existing standard instead of inventing our own.
