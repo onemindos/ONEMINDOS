@@ -108,7 +108,9 @@ def main(argv: list[str] | None = None, *, http: Http = urllib_http, stdin: Text
         elif args.cmd == "approve":
             action = call("GET", f"/v1/actions/{args.action_id}")
             sealed = sealed_body(action["params"]["app_id"], args.refs)
-            out = call("POST", f"/v1/actions/{args.action_id}/approve", {"sealed": sealed} if sealed else None)
+            # G-03: approve the plan that was just read; an action with no plan has nothing to bind.
+            body = {k: v for k, v in (("sealed", sealed), ("plan_sha256", action.get("plan_sha256"))) if v}
+            out = call("POST", f"/v1/actions/{args.action_id}/approve", body or None)
         else:
             body = {"generate": args.generate, "clear": args.clear,
                     **({"reason": args.reason} if args.reason else {})}

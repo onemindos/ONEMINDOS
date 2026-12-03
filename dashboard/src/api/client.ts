@@ -516,8 +516,15 @@ export class HttpApi implements OneMindApi {
     return action;
   }
   appLogs(id: string) { return this.req<string>('GET', `/v1/apps/${encodeURIComponent(id)}/logs?tail=200`, undefined, 'text'); }
-  actions() {
-    return this.req<Action[]>('GET', '/v1/actions', undefined, 'array');
+  /** GET /v1/actions is paged (newest first). The newest page plus every request still waiting for a decision,
+   *  so an old pending request never drops out of Approvals behind newer finished ones. */
+  async actions() {
+    const [recent, waiting] = await Promise.all([
+      this.req<Action[]>('GET', '/v1/actions?limit=500', undefined, 'array'),
+      this.req<Action[]>('GET', '/v1/actions?state=awaiting_approval&limit=500', undefined, 'array'),
+    ]);
+    const seen = new Set(recent.map((a) => a.id));
+    return [...recent, ...waiting.filter((a) => !seen.has(a.id))];
   }
   action(id: string) {
     return this.req<Action>('GET', `/v1/actions/${encodeURIComponent(id)}`);

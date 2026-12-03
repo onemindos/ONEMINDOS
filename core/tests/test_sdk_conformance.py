@@ -89,7 +89,7 @@ def test_python_sdk(gateway, executor):
     assert agent.actions.request("app.install", "whoami", idempotency_key="py-conformance").id == a.id
     with pytest.raises(PermissionDenied):
         agent.actions.approve(a.id)
-    done = owner.actions.approve(a.id)
+    done = owner.actions.approve(a.id, a.plan_sha256)
     assert done.decided_by.id == "owner" and executor.calls == [("app.install", "whoami")]
     assert owner.actions.wait(a.id, every=0.05, timeout=5).state == "succeeded"
     events = owner.events.subscribe(types=["action.*"], since_id=str(head.seq if head else 0))

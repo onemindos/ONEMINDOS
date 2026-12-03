@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"strconv"
 	"sync"
 	"time"
 )
@@ -119,10 +120,66 @@ func (s *ActionsService) Request(ctx context.Context, r ActionRequest) (*Action,
 	return &a, nil
 }
 
-// List is operation actions.list.
+// List is operation actions.list: the first page (the gateway's default of 100, newest first).
+// Use ListAll to read every page.
 func (s *ActionsService) List(ctx context.Context) ([]Action, error) {
 	var v []Action
 	return v, s.c.Do(ctx, http.MethodGet, "/v1/actions", nil, &v)
+}
+
+// ActionsQuery filters GET /v1/actions. Zero values are left out.
+type ActionsQuery struct {
+	State  string // one lifecycle state, applied by the gateway
+	Limit  int    // page size (gateway default 100, at most 500)
+	Cursor string // from the previous page's NextCursor
+}
+
+// ListPage is operation actions.list with filters: one page, and the cursor of the next ("" at the end).
+func (s *ActionsService) ListPage(ctx context.Context, q ActionsQuery) (acts []Action, next string, err error) {
+	v := url.Values{}
+	if q.State != "" {
+		v.Set("state", q.State)
+	}
+	if q.Limit > 0 {
+		v.Set("limit", strconv.Itoa(q.Limit))
+	}
+	if q.Cursor != "" {
+		v.Set("cursor", q.Cursor)
+	}
+	path := "/v1/actions"
+	if enc := v.Encode(); enc != "" {
+		path += "?" + enc
+	}
+	hdr, err := s.c.do(ctx, request{method: http.MethodGet, path: path, retry: true}, &acts)
+	if err != nil {
+		return nil, "", err
+	}
+	if m := linkNext.FindStringSubmatch(hdr.Get("Link")); m != nil {
+		if u, perr := url.Parse(m[1]); perr == nil {
+			next = u.Query().Get("cursor")
+		}
+	}
+	return acts, next, nil
+}
+
+// ListAll follows the cursors and returns every action matching q (State), newest first, stopping at
+// max when max > 0.
+func (s *ActionsService) ListAll(ctx context.Context, q ActionsQuery, max int) ([]Action, error) {
+	var all []Action
+	for {
+		page, next, err := s.ListPage(ctx, q)
+		if err != nil {
+			return nil, err
+		}
+		all = append(all, page...)
+		if max > 0 && len(all) >= max {
+			return all[:max], nil
+		}
+		if next == "" {
+			return all, nil
+		}
+		q.Cursor = next
+	}
 }
 
 // Get is operation actions.get.

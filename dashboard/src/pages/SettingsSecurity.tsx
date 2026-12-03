@@ -208,7 +208,7 @@ export function SettingsActivityMonitor() {
   const services = usePoll(() => measured(sdk.call<components['schemas']['ServicesView']>({ method: 'GET', path: '/v1/system/services' })), 5000);
   const activity = usePoll(async () => Promise.all([
     summarize(get(sdk, '/v1/agents'), count('registered agents')),
-    summarize(sdk.actions.list(), (data) => {
+    summarize(sdk.actions.listAll({ state: 'awaiting_approval' }), (data) => {
       const pending = data.filter((action) => action.requested_by.kind === 'agent' && action.state === 'awaiting_approval');
       return `${pending.length} agent requests waiting for approval`;
     }),

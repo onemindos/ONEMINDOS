@@ -134,8 +134,9 @@ def test_app_store_reads_follow_sharing(hc):
 def _fixable_alert(hc, clock, key=None):
     """An installed app whose scan went stale: the alert carries an app.remove fix."""
     hc.post("/v1/actions", headers=OWNER, json=action_body(clock))
-    aid = hc.get("/v1/actions", headers=OWNER).json()[0]["id"]
-    approved = approve(hc, aid, key) if key else hc.post(f"/v1/actions/{aid}/approve", headers=csrf(hc))
+    action = hc.get("/v1/actions", headers=OWNER).json()[0]
+    aid, plan = action["id"], {"plan_sha256": action["plan_sha256"]}  # G-03: bound to the plan
+    approved = approve(hc, aid, key) if key else hc.post(f"/v1/actions/{aid}/approve", json=plan, headers=csrf(hc))
     assert approved.status_code == 200, approved.text
     hc.app.state.events.publish_event("app", "scan_blocked", {"app_id": "uptime-kuma"}, severity="critical")
     return next(a for a in hc.get("/v1/alerts", headers=OWNER).json() if a["type"] == "app.scan_blocked")

@@ -55,6 +55,14 @@ NODE_SLACK_S = 0.05   # past a node's next age boundary, so the check sees it cr
 ROOT_POLL_S = 2.0     # the sync index is a database read
 DRAIN_MAX = 256       # items sent between two checks of the connection and the nodes
 MAX_STREAMS_PER_PRINCIPAL = 5
+# G-01: an open stream re-checks its caller (credential, person, guards such as the agent kill switch)
+# at least this often, and at once after one of RECHECK_ON; a failed check sends stream.reset
+# {reason: credential_revoked} and ends the stream.
+RECHECK_S = KEEPALIVE_S
+RECHECK_ON = frozenset({
+    "agents.stopped", "agent.cancelled", "auth.logout", "auth.session.revoked", "auth.token.revoked",
+    "auth.password.changed", "auth.password.reset_at_box", "user.disabled", "user.updated",
+})
 # Person roles whose §12.6 defaults include nodes:read (agents have it in every grant bundle).
 NODE_READERS = {"owner", "adult", "guest"}
 ASSET_SCOPE = "assets:read"
@@ -282,11 +290,17 @@ class EventStream:
         bbox: tuple[float, float, float, float] | None = None,
         asset_allowed: Callable[[AssetValue], bool] | None = None,
         subject_card: tuple[str, Callable[[], bool]] | None = None,
+        still_valid: Callable[[], bool] | None = None,
+        recheck_s: float | None = None,
     ) -> AsyncIterator[bytes]:
         """resource_allowed judges each envelope (scopes, audiences); asset_allowed also judges each
         asset value itself (class, id, field and datapoint: the gateway asset filters), before the
-        snapshot and every change. Without resource_allowed no asset event is sent at all."""
+        snapshot and every change. Without resource_allowed no asset event is sent at all.
+
+        still_valid (G-01) resolves the caller again (blocking; run in a worker thread): every
+        recheck_s, and before anything after a RECHECK_ON fact is sent. False or an error ends the stream."""
         allowed = self._allowed(p, resource_allowed)
+        recheck = RECHECK_S if recheck_s is None else recheck_s
 
         def wanted(ev: dict) -> bool:
             return subject_card is None and glob_any(types, ev["type"]) and allowed(ev)
@@ -387,13 +401,30 @@ class EventStream:
                 yield sse(done, with_id=False)
             nodes = node_states(self.list_nodes()) if subject_card is None else {}
             roots = self._roots(p) if subject_card is None else {}
-            last_out = last_roots = loop.time()
+            last_out = last_roots = last_check = loop.time()
+
+            async def credential_gone() -> bytes | None:
+                nonlocal last_check
+                last_check = loop.time()
+                try:
+                    ok = await asyncio.to_thread(still_valid)  # type: ignore[arg-type]
+                except Exception:  # fail closed: a check that cannot run does not keep the stream open
+                    ok = False
+                if ok:
+                    return None
+                return sse(_envelope(str(last_seq), "stream.reset", self._now(), {},
+                                     {"reason": "credential_revoked"}), with_id=False)
+
             while True:
                 if await is_disconnected():
                     return
                 if reset := revoked():
                     yield reset
                     return
+                if still_valid is not None and loop.time() - last_check >= recheck:
+                    if reset := await credential_gone():
+                        yield reset
+                        return
                 sent = False
                 for _ in range(DRAIN_MAX):
                     if sub.reset:
@@ -408,6 +439,10 @@ class EventStream:
                         if obj["seq"] <= last_seq:
                             continue  # already replayed, or written before this stream started
                         last_seq = obj["seq"]
+                        if still_valid is not None and obj.get("event") in RECHECK_ON:
+                            if reset := await credential_gone():
+                                yield reset
+                                return
                         ev = selected(obj)
                         chunk = sse(ev) if ev is not None else None
                     else:
@@ -453,6 +488,8 @@ class EventStream:
                 if sub.waiting():
                     continue  # more than DRAIN_MAX was waiting: go on without sleeping
                 wait = min(poll_s, max(0.01, keepalive_s - (loop.time() - last_out)))
+                if still_valid is not None:
+                    wait = min(wait, max(0.01, recheck - (loop.time() - last_check)))
                 if subject_card is None and self.next_node_change is not None:
                     ahead = self.next_node_change()
                     if ahead is not None:

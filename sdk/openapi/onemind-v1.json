@@ -27693,6 +27693,70 @@
     "/v1/actions": {
       "get": {
         "operationId": "actions.list",
+        "parameters": [
+          {
+            "description": "Page size, newest first",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 100,
+              "description": "Page size, newest first",
+              "maximum": 500,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Opaque; from the Link rel=next of the previous page",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Opaque; from the Link rel=next of the previous page",
+              "title": "Cursor"
+            }
+          },
+          {
+            "description": "Only actions in this state",
+            "in": "query",
+            "name": "state",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "requested",
+                    "awaiting_approval",
+                    "accepted",
+                    "dispatched",
+                    "succeeded",
+                    "failed",
+                    "outcome_unknown",
+                    "expired",
+                    "cancelled"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only actions in this state",
+              "title": "State"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -27706,7 +27770,15 @@
                 }
               }
             },
-            "description": "Successful Response"
+            "description": "Successful Response",
+            "headers": {
+              "Link": {
+                "description": "rel=next when more pages follow",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
           },
           "401": {
             "content": {
@@ -27717,6 +27789,16 @@
               }
             },
             "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request failed validation (conflict, with the bad fields in message)"
           }
         },
         "summary": "List Actions",
@@ -27915,6 +27997,7 @@
     },
     "/v1/actions/{action_id}/approve": {
       "post": {
+        "description": "Approve an action (owner only). When the action has a plan_sha256, the body must name it: none is\n409 plan_unchecked, another one 409 plan_changed. Only a client that names itself in the\nOneMind-Legacy-Client header may leave it out; the audit line records that client.",
         "operationId": "actions.approve",
         "parameters": [
           {
@@ -44262,7 +44345,7 @@
     },
     "/v1/events": {
       "get": {
-        "description": "Server-Sent Events with the onemind.event/v1 envelope. `id` is the audit seq; resume with Last-Event-ID or since_id. node.status events carry no id. `: keepalive` every 15 s. At most 5 open streams per principal (429 rate_limited). Asset values are sent only when types names them (asset.*): first the current value of each asset the caller may see (asset.value, data.snapshot true), then stream.snapshot {count, state}, then changes, latest-wins per key; kind and bbox narrow them. A stream that falls too far behind gets stream.reset {reason: slow_client} and ends.",
+        "description": "Server-Sent Events with the onemind.event/v1 envelope. `id` is the audit seq; resume with Last-Event-ID or since_id. node.status events carry no id. `: keepalive` every 15 s. At most 5 open streams per principal (429 rate_limited). Asset values are sent only when types names them (asset.*): first the current value of each asset the caller may see (asset.value, data.snapshot true), then stream.snapshot {count, state}, then changes, latest-wins per key; kind and bbox narrow them. A stream that falls too far behind gets stream.reset {reason: slow_client} and ends. The caller is checked again at least every 15 s and at once after a sign-out, a revoked session or token, a disabled or changed account or the agent kill switch; when the check fails the stream gets stream.reset {reason: credential_revoked} and ends.",
         "operationId": "events.stream",
         "parameters": [
           {

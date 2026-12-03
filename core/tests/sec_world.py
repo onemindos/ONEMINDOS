@@ -168,11 +168,16 @@ class World:
         assert r.status_code == 201, r.text
         return r.json()["id"]
 
+    def plan_of(self, action_id: str) -> dict:
+        """The approve body that binds to the plan the owner was shown (G-03)."""
+        r = self.client.get(f"/v1/actions/{action_id}", headers=self.static("owner"))
+        return {"plan_sha256": r.json()["plan_sha256"]}
+
     def owner_approve(self, action_id: str) -> dict:
         path = f"/v1/actions/{action_id}"
         owner = self._identity.get("owner")
         if owner is None:
-            r = self.client.post(f"{path}/approve", headers=self.static("owner"))
+            r = self.client.post(f"{path}/approve", headers=self.static("owner"), json=self.plan_of(action_id))
         else:
             from test_identity import box_code
 
@@ -420,7 +425,8 @@ def p_action(w: World) -> Req:
 
 
 def p_approve(w: World) -> Req:
-    return Req(f"/v1/actions/{w.owner_action()}/approve")
+    aid = w.owner_action()
+    return Req(f"/v1/actions/{aid}/approve", json=w.plan_of(aid))
 
 
 def p_deny(w: World) -> Req:
