@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // UNVERIFIED: written without Xcode; build and run on a real iPhone before relying on it.
+import CryptoKit // SecureEnclave.isAvailable
 import ExpoModulesCore
 import Foundation
 import LocalAuthentication
@@ -122,10 +123,17 @@ public class OneMindApprovalKeyModule: Module {
       ctx.localizedReason = "\(title). \(subtitle)"
       let (found, status) = self.privateKey(context: ctx)
       guard let key = found else {
-        // A new finger or face removes the key (.biometryCurrentSet); an absent key reads the same.
-        self.remove()
-        promise.reject(status == errSecItemNotFound ? "ERR_NO_KEY" : "ERR_KEY_INVALIDATED",
-                       "no usable approval key on this phone (status \(status))")
+        // A new finger or face removes the key (.biometryCurrentSet): it is then simply not found. Delete and
+        // report "no key" only for that. Any other status (for example errSecInteractionNotAllowed while the
+        // phone is locked) is temporary: keep the key and report a failure.
+        if status == errSecItemNotFound {
+          self.remove()
+          promise.reject("ERR_NO_KEY", "no approval key on this phone")
+        } else if status == errSecUserCanceled {
+          promise.reject("ERR_CANCELLED", "cancelled")
+        } else {
+          promise.reject("ERR_FAILED", "the approval key could not be read (status \(status))")
+        }
         return
       }
       DispatchQueue.global(qos: .userInitiated).async {
