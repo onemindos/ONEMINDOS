@@ -114,6 +114,7 @@ func mapCommands(a *App) []*cobra.Command {
 	fetch.Flags().StringVar(&fetchReason, "reason", "", "why, shown to the owner")
 	fetch.Flags().BoolVar(&previewOnly, "preview", false, "show the signed size without requesting the download")
 	root.AddCommand(packs, fetch, mapRegionsCmd(a), mapImportCmd(a), mapCatalogueCmd(a), mapRegionCommands(a))
+	root.AddCommand(mapTierCommands(a)...)
 
 	sites := &cobra.Command{Use: "sites", Short: "Map sites: buildings and properties with floors and areas"}
 	sites.AddCommand(&cobra.Command{

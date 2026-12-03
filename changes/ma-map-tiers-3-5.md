@@ -1,0 +1,5 @@
+---
+pr: pending
+branch: ma/map-tiers-3-5
+---
+OneMap distribution tiers 3 to 5, with no hosting provider built in. Tier 3: onemind map planet add files map.pack.planet, which installs the full planet as one pack on a big box that an owner opted in (ONEMIND_MAP_PLANET_PACK); the size and SHA-256 come from the signed catalogue, the 10% free-disk reserve is checked, and the copy is hash-verified. Tier 4: a box with ONEMIND_MAP_SHARE_PACKS serves its packs to joined boxes, and onemind map peer fetch files map.pack.fetch_peer to copy a pack from a joined box listed in ONEMIND_MAP_PEERS, using the read token in ONEMIND_MAP_PEER_TOKEN_FILE; length and SHA-256 are checked on receipt (and against the signed catalogue when it names the pack) and nothing is kept on a mismatch. Tier 5: onemind map tak export files map.pack.tak_export, which converts a pack's PMTiles to MBTiles inside a TAK data package, downloadable from GET /v1/map/packs/{id}/tak. Not done: a dashboard screen, listing a peer's packs from the CLI, a CLI download command for the TAK zip, and testing the package on a real ATAK or iTAK device (vector MBTiles drawing there is UNVERIFIED).

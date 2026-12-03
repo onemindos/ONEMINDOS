@@ -159,6 +159,7 @@ cli agentbrowser.sessions.start later-agent-browser
 cli agentbrowser.sessions.visit later-agent-browser
 group later-sites-map issue=#1232 Later: sites, map packs and subjects have no screen or command.
 cli geo.create_site later-sites-map
+dashboard map.pack_tak later-sites-map
 group later-file-transfer issue=#1232 Later: some file download, quota and request operations have no dashboard screen.
 dashboard files.quotas.list later-file-transfer
 dashboard files.quotas.set later-file-transfer
