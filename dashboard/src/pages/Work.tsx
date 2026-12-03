@@ -7,6 +7,7 @@ import { usePoll } from '../lib/hooks';
 import { uuidv4 } from '../lib/uuid';
 import { useSignedIn } from '../session';
 import { useGateway } from '../lib/gateway';
+import { TaskTools } from './work/Manage';
 
 type Task = operations['work.task_get']['responses'][200]['content']['application/json'];
 type QuickAdd = operations['work.quick_add']['requestBody']['content']['application/json'];
@@ -158,6 +159,7 @@ function WorkList({ client }: { client: OneMind }) {
             {task.priority < 4 && <> · p{task.priority}</>}
             {task.labels.length > 0 && <> · {task.labels.map((l) => `@${l}`).join(' ')}</>}
             {task.status === 'done' ? ' · Done' : <> <Button type="button" onClick={() => void finish(task)}>Done</Button></>}
+            <TaskTools client={client} task={task} onChanged={tasks.reload} />
           </li>
         ))}</ul>
       )}
