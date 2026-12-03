@@ -101,7 +101,10 @@ class DiagUnit(unittest.TestCase):
     def test_every_cloud_command_line_carries_it_before_the_serial_args(self):
         for cloud in cb.PROFILES:
             cmd = cb.qemu_cmd(cloud, "d", "s", [], {"ssh": 1, "http": 2, "https": 3}, "kvm", "host")
-            self.assertEqual(cmd.count("-smbios"), 2)
+            # two for the diagnostic unit, one for the owner token's serial opt-in (CRITERIA-CLOUD.md section 7)
+            self.assertEqual(cmd.count("-smbios"), 3)
+            for arg in cb.diag_credentials() + cb.SECRETS_SERIAL:
+                self.assertIn(arg, cmd)
             self.assertEqual(cmd[-4:], ["-serial", "stdio", "-monitor", "none"])
 
     def test_summary_lists_failed_units_from_the_console(self):

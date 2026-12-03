@@ -48,3 +48,15 @@ test/unit/test_edge_profile.py:generic-api-key:236
 3f883605e779d71f8418196ecb4a76f28d3b83ed:core/tests/test_recovery_requests.py:generic-api-key:116
 # Fake recovery key in a CLI test (a literal, replaced by a run-time value in the next commit); not a secret.
 80306fc786605deabee5c770edbe70fd30f38ca9:cmd/onemind/cli/onboarding_test.go:generic-api-key:15
+# The systemd credential NAME onemind.secrets-serial and its value "yes" (rv7 OS-03, the QEMU harness's serial opt-in), not a secret
+17f5a911ffcdc7048b360e6252fbf2460eaf4ec5:test/qemu/CRITERIA-INSTALLER.md:generic-api-key:36
+17f5a911ffcdc7048b360e6252fbf2460eaf4ec5:test/qemu/CRITERIA-FIRSTBOOT.md:generic-api-key:442
+a9fe661c442686535ae88c3d7a0f9042758b037c:test/qemu/cloudboot.py:generic-api-key:101
+a9fe661c442686535ae88c3d7a0f9042758b037c:test/qemu/run-tests.py:generic-api-key:41
+test/qemu/CRITERIA-INSTALLER.md:generic-api-key:36
+test/qemu/CRITERIA-FIRSTBOOT.md:generic-api-key:442
+test/qemu/cloudboot.py:generic-api-key:101
+test/qemu/run-tests.py:generic-api-key:41
+# Reviewed false positives: a public GPG key fingerprint, and a doc line naming a systemd credential.
+os/versions.lock.yaml:generic-api-key:169
+test/qemu/CRITERIA-FIRSTBOOT.md:generic-api-key:456

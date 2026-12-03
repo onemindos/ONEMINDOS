@@ -199,7 +199,9 @@ def reset_machine_id(tree):
     /etc/machine-id stays an empty file: on the read-only root systemd then makes a transient id at each boot
     (handbook/findings.md F-05). /var/lib/dbus/machine-id becomes the upstream symlink to /etc/machine-id: when it is
     a filled file, systemd seeds the transient id from it (machine-id(5), "Initialization"), so every machine from one
-    image boots with the build container's id and only the first one can join a hub (409 duplicate_node_id)."""
+    image boots with the build container's id and only the first one can join a hub (409 duplicate_node_id).
+    The first boot's id is then kept on /data and put back at every later boot (usr/lib/onemind/machine-id-keep,
+    rv7 OS-07), so each box keeps one id of its own."""
     etc = os.path.join(tree, "etc", "machine-id")
     if os.path.lexists(etc):
         os.remove(etc)

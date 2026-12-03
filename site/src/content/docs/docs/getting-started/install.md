@@ -140,7 +140,7 @@ Use a dev kit with Jetson Linux (L4T) from NVIDIA. The script recognises it and 
 ## Updating and removing
 
 - **Update:** `git pull`, then run the same install command again. See [Updates and rollback](../../guides/updates/).
-- **Remove:** `sudo deploy/install.sh --uninstall`. This deletes all apps and their data; OneMind has [no backups yet](../../guides/backups/).
+- **Remove:** `sudo deploy/install.sh --uninstall`. This deletes all apps and their data. Add a backup destination first if you want a copy: see [Backups](../../guides/backups/).
 
 ## Security updates on a developer install
 

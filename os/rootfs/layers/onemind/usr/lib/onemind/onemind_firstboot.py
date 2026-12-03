@@ -7,7 +7,8 @@ deploy/install.sh box are set up the same way, IMG-MESH-01 #292).
 
   onemind-firstboot apply        configure once (role + secrets on /data), then start the role's units
   onemind-firstboot configure    --role R [--name N] [--join-code C] [--hub-addr IP] (same as the wizard)
-  onemind-firstboot kubeconfig   hub: wait for k3s, write the gateway's ServiceAccount kubeconfig
+  onemind-firstboot kubeconfig   hub: wait for k3s, write the gateway's kubeconfig with a 24-hour token
+                                 (onemind-gateway-kube.service at boot, its .timer every 6 hours)
   onemind-firstboot mesh         hub: Headscale up, the hub joins its own mesh, NATS leaf port, gateway mesh
                                  settings (onemind-mesh-setup.service; every boot, skips what is done)
   onemind-firstboot join         worker/leaf: `onemind fabric join` with the saved join code
@@ -25,8 +26,9 @@ Where the settings come from, first match wins:
   3. none: start the local setup wizard (onemind-setup.service, http://onemind.local:8080/)
 
 The root filesystem is read-only, so all state is under /data/onemind and every unit is started
-at runtime (`systemctl start`), never enabled in /etc. The owner token is printed once on the
-console (never into the journal) and handed to the wizard through /run (tmpfs). The mesh keys
+at runtime (`systemctl start`), never enabled in /etc. The owner token and the boot menu password are shown
+once on the box's screen (never in the journal, never on a serial console: see show_secret) and kept in /run
+(tmpfs) for the wizard and the recovery kit. The mesh keys
 (Headscale pre-auth key, Headscale API key) never reach the journal or the console either.
 """
 from __future__ import annotations
@@ -57,7 +59,7 @@ ROLES = ("hub", "worker", "leaf")
 # its config); whoever creates the missing file starts the unit itself.
 ROLE_UNITS = {
     "hub": ["onemind-starting.service", "onemind-nats.service", "onemind-nats-accounts.path", "onemindd.service", "onemind-gateway.service",
-            "onemind-gateway-kube.service", "tailscaled.service", "onemind-headscale.service",
+            "onemind-gateway-kube.service", "onemind-gateway-kube.timer", "tailscaled.service", "onemind-headscale.service",
             "onemind-mesh-setup.service", "onemind-rescue.service", "onemind-host.service",
             "onemind-storage.service", "onemind-images.service", "onemind-k3s-settle.service"],
     # A worker and a leaf both get the mesh and a local NATS leaf (internal/fabric Installer.Apply).
@@ -67,11 +69,17 @@ ROLE_UNITS = {
 # A box configured before IMG-MESH-01 (state.json without "mesh") keeps the units it was set up for.
 LEGACY_ROLE_UNITS = {
     "hub": ["onemind-nats.service", "onemindd.service", "onemind-gateway.service", "onemind-gateway-kube.service",
-            "onemind-rescue.service", "onemind-host.service", "onemind-k3s-settle.service"],
+            "onemind-gateway-kube.timer", "onemind-rescue.service", "onemind-host.service", "onemind-k3s-settle.service"],
     "worker": ["onemindd.service"],
     "leaf": ["onemind-nats.service", "onemindd.service"],
 }
-KEYS = ("role", "name", "join_code", "hub_addr", "kiosk")
+# The setup wizard's form takes WIZARD_KEYS only. The two owner-only keys come from a file the owner wrote before the
+# first boot (onemind.conf on the ESP, or the user-data): how a box with no screen hands over its owner token (rv7
+# OS-03, second review V-1612-1). owner_token_sha256 = the sha256 of a token the owner made (`openssl rand -hex 32`),
+# so nothing secret is shown anywhere; secrets_serial = yes shows the token, the boot menu password and the setup
+# code on the kernel console's serial ports too (the same opt-in as the onemind.secrets-serial credential).
+WIZARD_KEYS = ("role", "name", "join_code", "hub_addr", "kiosk")
+KEYS = WIZARD_KEYS + ("owner_token_sha256", "secrets_serial")
 # The kiosk switch (onemind-kiosk.service and onemind-screen.service test the flag; core routers/kiosk.py and
 # `onemind kiosk` write the same file). The marker records that first boot set the default, so it does so once.
 KIOSK_ON = ("on", "yes", "true", "1")
@@ -90,7 +98,14 @@ HOSTNAME_RE = re.compile(r"^[A-Za-z0-9]([A-Za-z0-9.-]{0,251}[A-Za-z0-9])?$")
 
 HS_PORT = 8444            # Headscale's own TLS listener until onemind-edge fronts it on :443 (deploy/install.sh)
 CONTROL_URL = f"https://control.onemind.internal:{HS_PORT}"
+MESH_BASE_DOMAIN = "onemind.internal"   # MagicDNS names: node-<id>.onemind.internal, hub.onemind.internal
+# How devices away from home reach the hub (NETWORKING.md §4; ui/src/network/types.ts ReachMode). Only these three
+# run a coordinator on the box: "hosted" and "off" have none, so there is no Headscale config to write.
+REACH_MODES = ("lan", "relay", "direct")
+HS_RECORDS_PATH = "/data/onemind/etc/headscale/extra-records.json"   # Headscale's dns.extra_records_path
 MESH_V4 = ipaddress.ip_network("100.64.0.0/10")
+# RFC 1918 (10/8, 172.16/12, 192.168/16), as (network, prefix) pairs.
+LAN_V4 = tuple(ipaddress.ip_network(n) for n in ((0x0A000000, 8), (0xAC100000, 12), (0xC0A80000, 16)))
 HOSTS_BEGIN = "# BEGIN onemind fabric (managed by onemind fabric join)"   # same markers as install.sh and
 HOSTS_END = "# END onemind fabric"                                      # internal/fabric/install.go
 ONEMIND_CLI = "/usr/bin/onemind"
@@ -120,6 +135,7 @@ class Paths:
         self.accounts = j("data", "onemind", "gateway", "nats", "accounts.conf")
         self.nats_keys = j("data", "onemind", "nats", "keys")
         self.hs_conf = j("data", "onemind", "etc", "headscale", "config.yaml")
+        self.hs_records = j(HS_RECORDS_PATH.lstrip("/"))
         self.hs_key = j("data", "onemind", "etc", "headscale.key")
         self.hs_sock = j("run", "onemind-headscale", "headscale.sock")
         self.ts_state = j("var", "lib", "tailscale", "tailscaled.state")  # tailscaled's own state (bind from /data)
@@ -139,6 +155,9 @@ class Paths:
         self.seed_mnt = j("run", "onemind", "seed")
         self.run = j("run", "onemind")
         self.console = j("dev", "console")
+        self.dev = j("dev")
+        self.console_active = j("sys", "class", "tty", "console", "active")    # the kernel console's terminals
+        self.secrets_serial = j("run", "credentials", "@system", SECRETS_SERIAL_CREDENTIAL)
         self.lib = j("usr", "lib", "onemind")
         self.custodian = j("data", "onemind", "custodian")              # the gateway's backup job key (IMG-BACKUP-01)
         self.job_key = j("data", "onemind", "custodian", "job.key")
@@ -244,6 +263,20 @@ def validate(cfg: dict) -> dict:
         if kiosk not in KIOSK_ON + KIOSK_OFF:
             raise ConfigError("kiosk: on or off (whether a monitor on this box shows the OneMind desktop)")
         out["kiosk"] = "on" if kiosk in KIOSK_ON else "off"
+    serial = str(cfg.get("secrets_serial", "") or "").strip().lower()
+    if serial:
+        if serial not in KIOSK_ON + KIOSK_OFF:
+            raise ConfigError("secrets_serial: yes or no (whether first-boot secrets are also shown on a serial port)")
+        if serial in KIOSK_ON:
+            out["secrets_serial"] = "yes"
+    owner_sha = str(cfg.get("owner_token_sha256", "") or "").strip()
+    if owner_sha:
+        if role != "hub":
+            raise ConfigError("owner_token_sha256 is for a hub (a worker or leaf has no owner token)")
+        if not SHA_RE.match(owner_sha):
+            raise ConfigError("owner_token_sha256: the 64 hex characters of sha256 of your token "
+                              "(make one: openssl rand -hex 32; hash it: printf %s TOKEN | sha256sum)")
+        out["owner_token_sha256"] = owner_sha.lower()
     code, addr = cfg.get("join_code", "").strip(), cfg.get("hub_addr", "").strip()
     if role == "hub":
         if code or addr:
@@ -336,7 +369,8 @@ def write(path: str, data: str, mode: int = 0o600, owner: tuple[int, int] | None
 
 def user_ids(name: str) -> tuple[int, int] | None:
     """uid/gid of a system user made at image build time (onemind 961, onemind-nats 962,
-    onemind-headscale 963); None where it does not exist (tests, a developer machine)."""
+    onemind-headscale 963; onemind-pim-dav from sysusers.d); None where it does not exist (tests, a
+    developer machine)."""
     try:
         pw = pwd.getpwnam(name)
         return pw.pw_uid, pw.pw_gid
@@ -466,6 +500,22 @@ def box_ca(p: Paths, box: str):
     return BoxCA(Path(p.tls), box)
 
 
+CLOCK_WAIT = "/usr/lib/onemind/clock-wait"
+CLOCK_WAIT_SECONDS = 60
+
+
+def wait_for_clock(script: str = CLOCK_WAIT, seconds: int = CLOCK_WAIT_SECONDS, runner=subprocess.run) -> None:
+    """Before the box CA is made (rv7 OS-11): give the network clock up to `seconds` to synchronise, because the CA
+    and every certificate it signs carry the clock's date as their start. Never fatal and always bounded: a box
+    without network makes its CA with the clock as it is (and says so in the journal)."""
+    if not os.access(script, os.X_OK):
+        return
+    try:
+        runner([script, str(seconds)], check=False, timeout=seconds + 20)
+    except (OSError, subprocess.SubprocessError) as exc:
+        log(f"clock wait skipped: {exc.__class__.__name__}")
+
+
 def make_ca(p: Paths, box: str) -> str:
     """Create (or keep) the box CA with the HTTPS and control certificates, then publish its
     certificate as /data/onemind/identity/ca.pem, the file tailscaled trusts (SSL_CERT_FILE).
@@ -583,6 +633,7 @@ def gateway_env(p: Paths, st: dict, mesh_ip: str | None = None, js_max_bytes: in
            f"ONEMIND_DB_URL=sqlite:///{g}/onemind.db\nONEMIND_AUDIT_PATH={g}/audit.jsonl\n"
            "ONEMIND_APPS_DIR=/usr/lib/onemind/apps\nONEMIND_CATALOG_DIR=/data/onemind/catalog\nONEMIND_APP_SCHEMA=/usr/lib/onemind/sdk/schema/onemind.app.schema.json\n"
            "ONEMIND_SANDBOX_RULES=/usr/lib/onemind/sdk/policy/app-objects.yaml\n"
+           + GATEWAY_SA_ENV +
            "ONEMIND_DASHBOARD_DIST=/usr/lib/onemind/dashboard\nONEMIND_EXECUTOR=kubernetes\n"
            f"ONEMIND_KUBECTL=/usr/lib/onemind/bin/kubectl\nKUBECONFIG={g}/kubeconfig\n"
            "ONEMIND_NATS_URL=nats://127.0.0.1:4222\n"
@@ -772,10 +823,79 @@ def ensure_backup(p: Paths, st: dict) -> None:
         log(f"backups not set up: {e}")
 
 
-def headscale_config(lan: str) -> str:
-    """deploy/install.sh headscale_install's config, port 8444, with the image's state directory."""
+class UnsafeControlURL(ValueError):
+    """Headscale would refuse this server_url at start (dive-mesh R1)."""
+
+
+def _go_hostname(host_port: str) -> str:
+    """Go's url.URL.Hostname(): drop a trailing ":port" (digits only) and the brackets of an IPv6 literal."""
+    colon = host_port.rfind(":")
+    if colon != -1 and re.fullmatch(r"[0-9]*", host_port[colon + 1:]):   # Go's validOptionalPort
+        host_port = host_port[:colon]
+    if host_port.startswith("[") and host_port.endswith("]"):
+        host_port = host_port[1:-1]
+    return host_port
+
+
+def server_url_problem(server_url: str, base_domain: str = MESH_BASE_DOMAIN) -> str | None:
+    """A line-for-line mirror of Headscale v0.29.8 isSafeServerURL (hscontrol/types/config.go), which makes
+    `headscale serve` exit when the control name sits inside the MagicDNS domain: MagicDNS answers every
+    *.<base_domain> name itself, so a client could lose its route to control. Returns Headscale's error text, or None.
+
+    The quirk this keeps (on purpose, so the test catches it): Headscale splits url.Host, which still carries the
+    port, so "control.onemind.internal:8444" passes only because its last label is "internal:8444", not "internal".
+    Without the port ("https://control.onemind.internal", control behind the edge on :443) Headscale refuses to start.
+    """
+    host_port = urlsplit(server_url).netloc.rpartition("@")[2]     # Go's url.Host: no user info, port kept
+    if _go_hostname(host_port) == base_domain:
+        return ("server_url cannot use the same domain as base_domain in a way that could make the DERP "
+                "and headscale server unreachable")
+    server_parts, base_parts = host_port.split("."), base_domain.split(".")
+    if len(server_parts) <= len(base_parts):
+        return None
+    for i in range(len(base_parts)):
+        if server_parts[-i - 1] != base_parts[-i - 1]:
+            return None
+    return "server_url cannot be part of base_domain in a way that could make the DERP and headscale server unreachable"
+
+
+def derp_ipv4(mode: str, lan: str, public: str | None = None) -> str | None:
+    """The address the embedded DERP relay advertises in the DERP map (dive-mesh R2). Every device gets this map,
+    so it must be one the device can dial from where it is:
+      lan     the hub's LAN address (every device is at home);
+      relay   none: devices dial the DERP host name (the control name), which a home node resolves through its
+              /etc/hosts block and a device away from home reaches through the owner's relay; a LAN address there
+              would send it to a private IP it cannot reach;
+      direct  the hub's public address when the owner gave one, else none (the host name is used)."""
+    if mode not in REACH_MODES:
+        raise ValueError(f"reach mode must be one of {', '.join(REACH_MODES)}, got {mode!r}")
+    if mode == "lan":
+        addr = ipaddress.IPv4Address(lan)
+        if addr in MESH_V4 or addr.is_loopback or addr.is_unspecified or addr.is_multicast:
+            raise ValueError(f"lan mode needs the hub's LAN address, got {lan}")
+        return str(addr)
+    if mode == "direct" and public:
+        addr = ipaddress.IPv4Address(public)
+        if any(addr in n for n in LAN_V4) or addr in MESH_V4 or addr.is_loopback or addr.is_link_local \
+                or addr.is_multicast or addr.is_unspecified:
+            raise ValueError(f"direct mode needs the hub's public IPv4 address, got {public}")
+        return str(addr)
+    return None
+
+
+def headscale_config(lan: str, mode: str = "lan", public: str | None = None, control_url: str = CONTROL_URL) -> str:
+    """deploy/install.sh headscale_install's config, port 8444, with the image's state directory, for one reach mode.
+    Refuses (UnsafeControlURL) a control URL Headscale itself would refuse at start, so a bad name fails here, at
+    render time, with the reason, instead of as a coordinator that never comes up."""
+    problem = server_url_problem(control_url)
+    if problem:
+        raise UnsafeControlURL(f"{control_url}: {problem} (the control name must move out of {MESH_BASE_DOMAIN}, "
+                               f"or base_domain must change: founder call, dive-mesh R1)")
+    ipv4 = derp_ipv4(mode, lan, public)
+    derp_addr = f"    ipv4: {ipv4}\n" if ipv4 else ""
     return f"""# Written by onemind-firstboot (NETWORKING.md §4.2; same as deploy/install.sh). Do not edit.
-server_url: {CONTROL_URL}
+# Reach mode: {mode}.
+server_url: {control_url}
 listen_addr: 0.0.0.0:{HS_PORT}
 metrics_listen_addr: 127.0.0.1:9091
 grpc_listen_addr: 127.0.0.1:50443
@@ -798,12 +918,13 @@ derp:
     stun_listen_addr: 0.0.0.0:3478
     private_key_path: /var/lib/onemind-headscale/derp_server_private.key
     automatically_add_embedded_derp_region: true
-    ipv4: {lan}
-  urls: []
+{derp_addr}  urls: []
   paths: []
   auto_update_enabled: false
 disable_check_updates: true
-ephemeral_node_inactivity_timeout: 30m
+node:
+  ephemeral:
+    inactivity_timeout: 30m
 database:
   type: sqlite
   sqlite:
@@ -813,10 +934,11 @@ policy:
   mode: database
 dns:
   magic_dns: true
-  base_domain: onemind.internal
+  base_domain: {MESH_BASE_DOMAIN}
   override_local_dns: false
   nameservers:
     global: []
+  extra_records_path: {HS_RECORDS_PATH}
 unix_socket: /run/onemind-headscale/headscale.sock
 unix_socket_permission: "0770"
 logtail:
@@ -824,6 +946,63 @@ logtail:
 log:
   level: info
 """
+
+
+APP_LABEL_RE = re.compile(r"^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$")
+
+
+def mesh_extra_records(hub_ip: str | None, apps: tuple[str, ...] | list[str] = ()) -> str:
+    """Headscale's extra-records file (NETWORKING §10): hub.onemind.internal and <app>.apps.onemind.internal point at
+    the hub's mesh address. Headscale reloads it when its checksum changes, so keys and records are sorted and the
+    same input always gives the same bytes. Before the hub has a mesh address the file is an empty list: Headscale
+    refuses to start when the file is missing. Only A records reach clients (Headscale docs, ref/dns)."""
+    if not hub_ip:
+        return "[]\n"
+    if ipaddress.IPv4Address(hub_ip) not in MESH_V4:
+        raise ValueError(f"{hub_ip} is not a mesh address")
+    names = [f"hub.{MESH_BASE_DOMAIN}"]
+    for a in apps:
+        if not APP_LABEL_RE.match(a):
+            raise ValueError(f"app id {a!r} is not a DNS label")
+        names.append(f"{a}.apps.{MESH_BASE_DOMAIN}")
+    recs = [{"name": n, "type": "A", "value": hub_ip} for n in sorted(set(names))]
+    return json.dumps(recs, indent=2, sort_keys=True) + "\n"
+
+
+def reach_mode(st: dict) -> tuple[str, str | None]:
+    """The reach mode first boot set up, and the owner's public address for direct mode. A box set up before reach
+    modes existed has neither key, and was set up for its own LAN."""
+    mode = st.get("reach") or "lan"
+    if mode not in REACH_MODES:
+        raise MeshError(f"reach mode {mode!r} has no coordinator on the box (one of {', '.join(REACH_MODES)})")
+    return mode, st.get("public_addr") or None
+
+
+def headscale_configtest(headscale: str = HEADSCALE, modes: tuple[str, ...] = REACH_MODES) -> int:
+    """Image smoke test (dive-mesh M-1): render the config for every reach mode and run `headscale configtest` on it.
+    configtest builds the whole server (keys, database), so state goes to a temp folder; nothing else changes."""
+    import tempfile
+    samples = {"lan": ("192.0.2.10", None), "relay": ("192.0.2.10", None), "direct": ("192.0.2.10", "203.0.113.7")}  # RFC 5737
+    bad = 0
+    for mode in modes:
+        lan, public = samples[mode]
+        with tempfile.TemporaryDirectory(prefix="hs-configtest-") as t:
+            conf = headscale_config(lan, mode, public)
+            for real, tmp in (("/var/lib/onemind-headscale", "state"), ("/run/onemind-headscale", "run"),
+                              (HS_RECORDS_PATH, "extra-records.json")):
+                conf = conf.replace(real, os.path.join(t, tmp))
+            os.makedirs(os.path.join(t, "state"), mode=0o700)
+            os.makedirs(os.path.join(t, "run"), mode=0o700)
+            pathlib.Path(t, "extra-records.json").write_text(mesh_extra_records(None))
+            pathlib.Path(t, "config.yaml").write_text(conf)
+            r = subprocess.run([headscale, "configtest", "-c", os.path.join(t, "config.yaml")],
+                               capture_output=True, text=True, timeout=60)
+            ok = r.returncode == 0 and "Error" not in r.stdout + r.stderr and "deprecated" not in r.stdout + r.stderr
+            print(f"headscale configtest {mode}: {'ok' if ok else 'FAILED'}")
+            if not ok:
+                print((r.stdout + r.stderr).strip()[-2000:], file=sys.stderr)
+                bad += 1
+    return 1 if bad else 0
 
 
 def set_hosts(path: str, addr: str) -> bool:
@@ -952,6 +1131,7 @@ def configure(p: Paths, cfg: dict, source: str) -> str | None:
         if lan:
             write(p.lan_file, lan + "\n", 0o644)
         st["box"] = box
+        wait_for_clock()
         st["ca_sha256"] = make_ca(p, box)
         ensure_rescue_tls(p)                # CORE-UPDATE-9: needs the box CA above
         nats_service_keys(p)
@@ -965,8 +1145,12 @@ def configure(p: Paths, cfg: dict, source: str) -> str | None:
         os.makedirs(p.gateway, mode=0o750, exist_ok=True)
         if ids:
             os.chown(p.gateway, *ids)
-        owner = token()
-        h = hashlib.sha256(owner.encode()).hexdigest()
+        if cfg.get("owner_token_sha256"):        # the owner made the token and already has it: nothing to show
+            h = cfg["owner_token_sha256"]
+            st["owner_token"] = "owner_token_sha256"
+        else:
+            owner = token()
+            h = hashlib.sha256(owner.encode()).hexdigest()
         write(os.path.join(p.gateway, "tokens.yaml"),
               "# OneMind gateway principals (written by onemind-firstboot; only sha256 of each token).\n"
               f"tokens:\n  \"sha256:{h}\": {{id: owner, kind: person, role: owner, retire_on_setup: true}}\n", 0o600, ids)
@@ -1027,6 +1211,52 @@ def console(p: Paths, msg: str) -> None:
             c.write(msg + "\n")
     except OSError:
         pass
+
+
+# The owner token and the boot menu password (rv7 OS-03). With `console=tty0 console=ttyS0,115200` (every x86 and
+# cloud board) /dev/console IS the serial port, and serial logs are stored where others read them (AWS
+# get-console-output, Azure boot diagnostics, Proxmox, QEMU `-serial file:`): the same leak #1118 closed for the disk
+# recovery key (data_encrypt.key_terminals). So secrets go only to the screen's own terminals of the kernel console,
+# and to /run/onemind (the setup page and the recovery kit read them there). A serial port gets them only when the
+# machine booted with the system credential onemind.secrets-serial=yes (SMBIOS type 11 or systemd.set_credential= on
+# the kernel command line): set by whoever runs the machine or owns its locked boot menu, never by someone who can
+# only read the log. The QEMU battery sets it (test/qemu/CRITERIA-FIRSTBOOT.md section 34); no image does.
+SECRETS_SERIAL_CREDENTIAL = "onemind.secrets-serial"
+SCREEN_TTY = re.compile(r"^tty\d+$")                          # the screen's virtual terminals (tty0 = the one in front)
+SERIAL_TTY = re.compile(r"^(ttyS|ttyAMA|ttyUSB|ttyGS)\d+$")
+
+
+def secret_terminals(p: Paths, serial: bool = False) -> list[str]:
+    """The terminals a secret may be shown on: the kernel console's screen terminals, plus its serial ports only with
+    the opt-in credential or `serial` (the owner's `secrets_serial = yes` in onemind.conf or the user-data). Never
+    /dev/console, and nothing (the secret is then only in /run) when unknown."""
+    names = (_read(p.console_active) or "").split()
+    serial_ok = serial or serials_opted_in(p)
+    return [os.path.join(p.dev, n) for n in names if SCREEN_TTY.match(n) or (serial_ok and SERIAL_TTY.match(n))]
+
+
+def serials_opted_in(p: Paths) -> bool:
+    """The machine booted with the onemind.secrets-serial credential (set by whoever runs the machine)."""
+    return (_read(p.secrets_serial) or "").strip().lower() in ("yes", "true", "1", "on")
+
+
+def show_secret(p: Paths, msg: str, serial: bool = False) -> int:
+    """Write one line to every terminal secret_terminals allows; returns how many took it. Never raises, never
+    blocks (O_NONBLOCK: a serial port nobody listens on must not hang first boot), never creates a file."""
+    n = 0
+    for dev in secret_terminals(p, serial):
+        try:
+            fd = os.open(dev, os.O_WRONLY | os.O_APPEND | os.O_NOCTTY | os.O_NONBLOCK)
+        except OSError:
+            continue
+        try:
+            os.write(fd, (msg + "\n").encode("utf-8", "replace"))
+            n += 1
+        except OSError:
+            pass
+        finally:
+            os.close(fd)
+    return n
 
 
 def log(msg: str) -> None:
@@ -1119,10 +1349,23 @@ def ensure_builtin_app_storage(p: Paths, ids: tuple[int, int] | None) -> None:
 
 
 def ensure_pim_dav_root(p: Paths) -> None:
-    if (ids := user_ids("onemind-pim-dav")) is not None:
-        os.makedirs(p.pim_dav, mode=0o700, exist_ok=True)
-        os.chmod(p.pim_dav, 0o700)
-        os.chown(p.pim_dav, *ids)
+    """Radicale's storage, owned by onemind-pim-dav. That id comes from sysusers.d at image build time
+    (gate review #1458), so a later image may pick another one: then everything stored under the old id
+    is re-owned. The root goes last, so an interrupted pass is finished on the next boot."""
+    if (ids := user_ids("onemind-pim-dav")) is None:
+        return
+    os.makedirs(p.pim_dav, mode=0o700, exist_ok=True)
+    os.chmod(p.pim_dav, 0o700)
+    st = os.stat(p.pim_dav)
+    if (st.st_uid, st.st_gid) == ids:
+        return
+    for dirpath, _dirs, files in os.walk(p.pim_dav, topdown=False):  # bottom-up: each folder after its files
+        for n in [*(os.path.join(dirpath, f) for f in files), *([dirpath] if dirpath != p.pim_dav else [])]:
+            try:
+                os.chown(n, *ids, follow_symlinks=False)
+            except FileNotFoundError:
+                pass
+    os.chown(p.pim_dav, *ids)
 
 
 def ensure_map_storage(p: Paths, ids: tuple[int, int] | None) -> None:
@@ -1185,6 +1428,8 @@ def start_units(p: Paths, st: dict) -> None:
         # uid of "onemind" is fixed in the image (961), but re-own after an update anyway.
         chown_tree(p.gateway, ids)
         ensure_backup(p, st)               # boxes configured before IMG-BACKUP-01 get backups on this boot
+        # C-01: boxes configured before the image used the hardened identity; the gateway must bind its role per app.
+        _append_missing(os.path.join(p.etc, "gateway.env"), "ONEMIND_SANDBOX_GATEWAY_SA", GATEWAY_SA_ENV)
     units = ROLE_UNITS if st.get("mesh") else LEGACY_ROLE_UNITS
     systemctl("start", "--no-block", *units[role])
 
@@ -1240,16 +1485,29 @@ def finish(p: Paths, cfg: dict, source: str) -> int:
     st = load_state(p)
     msg = f"ONEMIND-FIRSTBOOT: configured role={cfg['role']} source={source} node_id={st['node_id']}"
     log(msg); console(p, msg)
+    serial = cfg.get("secrets_serial") == "yes"     # the owner's own opt-in (onemind.conf or user-data)
+    where = "this box's screen and its serial console" if serial or serials_opted_in(p) else \
+        "this box's screen, never on a serial console"
     boot_pw = ensure_boot_lock(p)
     if boot_pw:
-        console(p, f"ONEMIND BOOT MENU PASSWORD (user {BOOT_USER}, shown once, only its hash is stored): {boot_pw}")
         run_dir(p)
         write(os.path.join(p.run, "boot-menu-password"), boot_pw + "\n")   # tmpfs: for the recovery kit, gone at reboot
+        show_secret(p, f"ONEMIND BOOT MENU PASSWORD (user {BOOT_USER}, shown once, only its hash is stored): {boot_pw}",
+                    serial)
+        console(p, f"ONEMIND-FIRSTBOOT: the boot menu password is shown once on {where}; "
+                   "until the next reboot it is also in /run/onemind/boot-menu-password")
     if owner:
-        console(p, "ONEMIND-FIRSTBOOT: the owner token below is shown once; only its sha256 is stored.")
-        console(p, f"ONEMIND OWNER TOKEN: {owner}")
         run_dir(p)
         write(os.path.join(p.run, "owner-token"), owner + "\n")  # tmpfs: for the wizard, gone at reboot
+        show_secret(p, "ONEMIND-FIRSTBOOT: the owner token below is shown once; only its sha256 is stored.", serial)
+        show_secret(p, f"ONEMIND OWNER TOKEN: {owner}", serial)
+        console(p, f"ONEMIND-FIRSTBOOT: the owner token is shown once (on the setup page, or on {where}); without a "
+                   "screen read it over SSH: sudo cat /run/onemind/owner-token (gone at reboot), or set "
+                   "owner_token_sha256 in onemind.conf before the first boot (docs/leap/core/IMAGES.md section 3)")
+    elif cfg["role"] == "hub":
+        console(p, "ONEMIND-FIRSTBOOT: the owner token is the one whose sha256 you set as owner_token_sha256; "
+                   "none was made or shown")
+    if cfg["role"] == "hub":
         ca = f"ONEMIND-FIRSTBOOT: box CA sha256 {st.get('ca_sha256', '?')} (https://{st.get('box')}.local/v1/tls/ca.crt)"
         log(ca); console(p, ca)
         hint = join_hint(p)
@@ -1323,8 +1581,16 @@ def _mesh(p: Paths, st: dict, sleep) -> str:
     os.chmod(hs_dir, 0o750)
     if hs_ids:
         os.chown(hs_dir, *hs_ids)
-    if write(p.hs_conf, headscale_config(lan), 0o640, hs_ids):
-        log("mesh: Headscale config written")
+    mode, public = reach_mode(st)
+    try:
+        conf = headscale_config(lan, mode, public)
+    except ValueError as exc:
+        raise MeshError(f"Headscale config for reach mode {mode}: {exc}") from None
+    # The extra-records file must exist before Headscale starts (it refuses a missing one); names come in step 6.
+    if not os.path.exists(p.hs_records):
+        write(p.hs_records, mesh_extra_records(None), 0o640, hs_ids)
+    if write(p.hs_conf, conf, 0o640, hs_ids):
+        log(f"mesh: Headscale config written (reach mode {mode})")
         systemctl("restart", "onemind-headscale.service")
     else:
         systemctl("start", "onemind-headscale.service")
@@ -1379,6 +1645,9 @@ def _mesh(p: Paths, st: dict, sleep) -> str:
     except ValueError:
         raise MeshError("the hub did not get a mesh address (tailscale status)") from None
     log(f"mesh: hub is {ip} on the mesh")
+    # hub.onemind.internal for every device on the mesh (Headscale reloads the file by itself; NETWORKING §10).
+    if write(p.hs_records, mesh_extra_records(ip), 0o640, hs_ids):
+        log("mesh: hub.onemind.internal points at the hub's mesh address")
     # 7. The NATS leaf listener's certificate for that address, from the same box CA.
     box_ca(p, st["box"]).ensure_nats_cert(ip)
     chown_tree(p.tls, onemind_ids())
@@ -1452,6 +1721,19 @@ def join(p: Paths) -> int:
 
 
 # ------------------------------------------------------------------ hub: k3s kubeconfig for the gateway
+# The gateway's Kubernetes identity (hardening H-03; final review 2, C-01): manifests/onemind-gateway.yaml,
+# the same rules as deploy/k8s/gateway-rbac.yaml. With ONEMIND_SANDBOX_GATEWAY_SA set, the executor binds
+# onemind-app-deployer in each app-<id> namespace it creates; that binding is all it may do in there.
+GATEWAY_SA = "onemind-system/onemind-gateway"
+GATEWAY_SA_ENV = ("# The gateway binds its per-app role in each app namespace it makes (H-03, manifests/onemind-gateway.yaml).\n"
+                  f"ONEMIND_SANDBOX_GATEWAY_SA={GATEWAY_SA}\n")
+K3S_ADMIN = "/run/k3s/k3s.yaml"         # root-only; k3s writes it at every start
+TOKEN_TTL = "24h"                       # renewed every 6 hours by onemind-gateway-kube.timer
+# Earlier images: the cluster-wide `admin` binding and the never-expiring token Secret. Removed once the
+# new kubeconfig is written (deleting the Secret revokes the token the old kubeconfig carried).
+LEGACY_RBAC = (["delete", "clusterrolebinding", "onemind-gateway-admin", "--ignore-not-found=true"],
+               ["-n", "onemind-system", "delete", "secret", "onemind-gateway-token", "--ignore-not-found=true"])
+
 KUBECONFIG = """apiVersion: v1
 kind: Config
 clusters: [{{name: k3s, cluster: {{server: "https://127.0.0.1:6443", certificate-authority-data: "{ca}"}}}}]
@@ -1464,26 +1746,61 @@ current-context: onemind-gateway
 KUBECONFIG_POLL_S = 2  # k3s issues the token seconds after the API is up; 10 s polls added up to 10 s
 
 
-def kubeconfig(p: Paths, timeout: int = 3600) -> int:
-    """The gateway's ServiceAccount (manifests/onemind-gateway.yaml) -> its own kubeconfig."""
+def app_rolebindings(namespaces: dict) -> str:
+    """The gateway's RoleBinding (executors.py rolebinding_doc) for every app-<id> namespace in a
+    `kubectl get namespaces -o json` list. Apps installed while the image bound `admin` cluster-wide have none."""
+    sa_ns, sa_name = GATEWAY_SA.split("/", 1)
+    docs = []
+    for item in namespaces.get("items") or []:
+        meta = item.get("metadata") or {}
+        name, app = meta.get("name") or "", (meta.get("labels") or {}).get("onemind.io/app")
+        if not name.startswith("app-") or not app:
+            continue
+        docs.append({"apiVersion": "rbac.authorization.k8s.io/v1", "kind": "RoleBinding",
+                     "metadata": {"name": "onemind-gateway", "namespace": name,
+                                  "labels": {"onemind.io/app": app, "onemind.io/managed-by": "onemind-gateway"}},
+                     "roleRef": {"apiGroup": "rbac.authorization.k8s.io", "kind": "ClusterRole",
+                                 "name": "onemind-app-deployer"},
+                     "subjects": [{"kind": "ServiceAccount", "name": sa_name, "namespace": sa_ns}]})
+    return json.dumps({"apiVersion": "v1", "kind": "List", "items": docs}) if docs else ""
+
+
+def kubeconfig(p: Paths, timeout: int = 3600, run=subprocess.run, sleep=time.sleep) -> int:
+    """Write the gateway's kubeconfig with a fresh 24-hour bound token for its ServiceAccount (hub; at boot and
+    every 6 hours). Waits for k3s and for the ServiceAccount (k3s applies manifests/onemind-gateway.yaml shortly
+    after its API is up). Then binds the gateway's role in app namespaces that lack it and removes the identity
+    of earlier images."""
     dst = os.path.join(p.gateway, "kubeconfig")
-    if os.path.exists(dst):
-        return 0
-    k = ["/usr/local/bin/k3s", "kubectl", "--kubeconfig", "/run/k3s/k3s.yaml", "-n", "onemind-system",
-         "get", "secret", "onemind-gateway-token", "-o"]
+    k = ["/usr/local/bin/k3s", "kubectl", "--kubeconfig", os.path.join(p.root, K3S_ADMIN.lstrip("/")),
+         "--request-timeout=30s"]
+    sa_ns, sa_name = GATEWAY_SA.split("/", 1)
     end = time.time() + timeout
-    while time.time() < end:
-        r1 = subprocess.run(k + ["jsonpath={.data.token}"], capture_output=True, text=True)
-        r2 = subprocess.run(k + ["jsonpath={.data.ca\\.crt}"], capture_output=True, text=True)
-        if r1.returncode == 0 and r1.stdout and r2.stdout:
-            import base64
-            tok = base64.b64decode(r1.stdout).decode()
-            write(dst, KUBECONFIG.format(ca=r2.stdout.strip(), token=tok), 0o600, onemind_ids())
-            log("gateway kubeconfig written")
-            return 0
-        time.sleep(KUBECONFIG_POLL_S)
-    log("k3s did not issue the gateway's ServiceAccount token in time")
-    return 1
+    while True:
+        r = run(k + ["-n", sa_ns, "create", "token", sa_name, f"--duration={TOKEN_TTL}"],
+                capture_output=True, text=True)
+        admin = _read(os.path.join(p.root, K3S_ADMIN.lstrip("/"))) or ""
+        ca = re.search(r"certificate-authority-data:\s*\"?([A-Za-z0-9+/=]+)", admin)
+        if r.returncode == 0 and r.stdout.strip() and ca:
+            break
+        if time.time() >= end:
+            log("k3s did not issue the gateway's ServiceAccount token in time")
+            return 1
+        sleep(KUBECONFIG_POLL_S)
+    write(dst, KUBECONFIG.format(ca=ca.group(1), token=r.stdout.strip()), 0o600, onemind_ids())
+    log(f"gateway kubeconfig written (token valid {TOKEN_TTL})")
+    ns = run(k + ["get", "namespaces", "-l", "onemind.io/app", "-o", "json"], capture_output=True, text=True)
+    try:
+        docs = app_rolebindings(json.loads(ns.stdout)) if ns.returncode == 0 else ""
+    except ValueError:
+        docs = ""
+    if ns.returncode != 0:
+        log("could not list app namespaces; their gateway bindings are checked again at the next renewal")
+    if docs and run(k + ["apply", "-f", "-"], input=docs, capture_output=True, text=True).returncode != 0:
+        log("could not bind the gateway's role in every app namespace; tried again at the next renewal")
+    for argv in LEGACY_RBAC:
+        if run(k + argv, capture_output=True, text=True).returncode != 0:
+            log("could not remove " + " ".join(argv[-3:-1]) + " of an earlier image; tried again at the next renewal")
+    return 0
 
 
 def main(argv=None) -> int:
@@ -1491,7 +1808,8 @@ def main(argv=None) -> int:
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--root", default=os.environ.get("ONEMIND_FIRSTBOOT_ROOT", "/"))
     sp = ap.add_subparsers(dest="cmd", required=True)
-    handlers = {"apply": apply, "kubeconfig": kubeconfig, "mesh": mesh, "join": join}
+    handlers = {"apply": apply, "kubeconfig": kubeconfig, "mesh": mesh, "join": join,
+                "headscale-configtest": lambda _p: headscale_configtest()}
     for c in handlers:
         sp.add_parser(c)
     c = sp.add_parser("configure")

@@ -113,12 +113,17 @@ def file_action(c: TestClient, clock, type_: str, params: dict, key: str) -> str
     return r.json()["id"]
 
 
+def plan_of(c: TestClient, aid: str) -> dict:
+    """The approve body's plan binding (G-03): the plan_sha256 the card showed."""
+    return {"plan_sha256": c.get(f"/v1/actions/{aid}").json()["plan_sha256"]}
+
+
 def approve(c: TestClient, aid: str, auth, at_box: bool = True) -> object:
     """Approve with a passkey; at_box: also type the code the box's screen shows when the hub asks (grace)."""
     opts = c.post(f"/v1/actions/{aid}/approve-options", headers=csrf(c))
     if opts.status_code != 200:
         return opts
-    body = {"webauthn": auth.assert_(opts.json()["challenge"], flat=True)}
+    body = {"webauthn": auth.assert_(opts.json()["challenge"], flat=True), "plan_sha256": opts.json()["plan_sha256"]}
     if at_box and opts.json()["box_code_required"]:
         body["box_code"] = box_code(c)
     return c.post(f"/v1/actions/{aid}/approve", json=body, headers=csrf(c))
@@ -771,7 +776,7 @@ def test_password_only_approves_a_reversible_action_and_can_remove_its_sole_l1_k
     r = lvc.post("/v1/auth/login", json={"username": "zeus", "password": PASSWORD})
     assert r.status_code == 200, r.text
     aid = file_action(lvc, clock, "test.reversible", {"target": "photos"}, "password-change")
-    assert lvc.post(f"/v1/actions/{aid}/approve", headers=csrf(lvc)).status_code == 200
+    assert lvc.post(f"/v1/actions/{aid}/approve", json=plan_of(lvc, aid), headers=csrf(lvc)).status_code == 200
     r = lvc.delete(f"/v1/auth/passkeys/{key_id}", headers=csrf(lvc))
     assert r.status_code == 204 and keys(lvc) == {}, r.text
     assert key_session.get("/v1/me").status_code == 401
@@ -801,11 +806,11 @@ def test_fresh_totp_login_meets_l1_but_not_after_its_window(lvc, clock):
                                         "totp": totp_code(secret, int(clock.now.timestamp() // 30))})
     assert r.status_code == 200, r.text
     aid = file_action(lvc, clock, "app.install", {"app_id": "uptime-kuma"}, "totp-l1")
-    r = lvc.post(f"/v1/actions/{aid}/approve", headers=csrf(lvc))
+    r = lvc.post(f"/v1/actions/{aid}/approve", json=plan_of(lvc, aid), headers=csrf(lvc))
     assert r.status_code == 200, r.text
     clock.advance(lvc.app.state.identity.cfg.step_up_s + 1)
     aid = file_action(lvc, clock, "app.install", {"app_id": "whoami"}, "totp-stale")
-    r = lvc.post(f"/v1/actions/{aid}/approve", headers=csrf(lvc))
+    r = lvc.post(f"/v1/actions/{aid}/approve", json=plan_of(lvc, aid), headers=csrf(lvc))
     assert r.status_code == 401 and r.json()["reason"] == "step_up_required", r.text
 
 

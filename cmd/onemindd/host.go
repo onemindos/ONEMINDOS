@@ -21,6 +21,7 @@ import (
 	"github.com/onemindos/onemindos/internal/firewall"
 	"github.com/onemindos/onemindos/internal/flatpak"
 	"github.com/onemindos/onemindos/internal/host"
+	"github.com/onemindos/onemindos/internal/mtr"
 	"github.com/onemindos/onemindos/internal/netset"
 	"github.com/onemindos/onemindos/internal/netview"
 	"github.com/onemindos/onemindos/internal/ownerssh"
@@ -125,9 +126,10 @@ func runHost(args []string) int {
 	if err := allow.Open(ctx); err != nil {
 		log.Error("firewall owner rules not loaded; new ones are refused until the firewall has its owner lists", "err", err)
 	}
-	err = (&host.Server{S: svc, AllowUID: uid, AllowGID: -1, Ctx: ctx, Network: networkView, Firewall: firewallView(allow), FirewallAllow: allow,
+	err = (&host.Server{S: svc, AllowUID: uid, AllowGID: -1, Ctx: ctx, Network: networkView, Mtr: connectionCheck, Firewall: firewallView(allow), FirewallAllow: allow,
 		Services: serviceCards, ServiceLogs: units.Logs, SystemJournal: units.SystemJournal,
 		Time:     func(ctx context.Context) (any, error) { return (&host.Timezone{}).Status(ctx), nil },
+		Keys:     func(ctx context.Context) (any, error) { return (&host.Keys{}).Status(ctx), nil },
 		Hostname: func() (string, error) { return host.CurrentHostname("") }}).Serve(ctx, l)
 	stop()
 	svc.Wait()
@@ -209,6 +211,14 @@ func networkView() (any, error) {
 // firewallReadSocket is where onemind-firewall-read.socket prints `nft -j list ruleset`. The host service
 // has no CAP_NET_ADMIN (the kernel wants it even to read nf_tables), so it cannot run nft itself.
 const firewallReadSocket = "/run/onemind/firewall-read.sock"
+
+// connectionCheck is GET /v1/network/mtr: "Check my connection" (I26), one sandboxed mtr run.
+func connectionCheck(ctx context.Context, target string) (any, error) {
+	if target == "" {
+		target = mtr.DefaultTarget
+	}
+	return mtr.Check(ctx, mtr.SystemdRunner{}, target)
+}
 
 // firewallView is GET /v1/firewall: the ruleset read from the firewall read socket (internal/firewall),
 // parsed into a structured form, plus the owner allow rules. Output is capped and the read has a deadline,

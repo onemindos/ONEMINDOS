@@ -5,8 +5,7 @@
 // its token and a daily cap the hub counts). Email uses the existing STARTTLS gateway channel.
 // A test shows the provider's receipt or its plain error.
 // Notification text comes from the hub and is rendered as text, never as HTML.
-import { useMemo, useState, type FormEvent } from 'react';
-import { OneMind } from '@onemind/sdk';
+import { useState, type FormEvent } from 'react';
 import { Button, Card, Dialog, PageHeader, StatusPill, type Tone } from '@onemind/ui';
 import type { ChannelInfo, ChannelTestResult, NotificationItem, Severity } from '../api/wiring';
 import { useHub } from '../data/hub';
@@ -18,6 +17,7 @@ import { useSignedIn } from '../session';
 import { Link } from 'react-router';
 import { Load, TextField, useRun } from './parts';
 import { TopicDeliverySettings } from './TopicDeliverySettings';
+import { useGateway } from '../lib/gateway';
 
 const TONE: Record<Severity, Tone> = { info: 'info', warning: 'warn', critical: 'bad' };
 const KINDS = [
@@ -35,7 +35,7 @@ function capOf(c: ChannelInfo): number | null {
 
 export function Inbox({ preferences = false }: { preferences?: boolean }) {
   const { api, person, mock, token } = useSignedIn();
-  const sdk = useMemo(() => new OneMind({ baseUrl: window.location.origin, token, retries: 1 }), [token]);
+  const sdk = useGateway(token);
   const hub = useHub();
   const run = useRun();
   const inbox = usePoll(() => api.notifications({ limit: 100 }), 30_000);

@@ -54,7 +54,11 @@ class State(unittest.TestCase):
     def test_layout_creates_the_source_and_recovery_waits_for_the_mount(self):
         self.assertRegex(rd(BASE + "/usr/lib/systemd/system/onemind-data-layout.service"),
                          r"for d in [^;]*\b%s\b[^;]*; do mkdir -p" % self.SRC)
-        after = re.search(r"(?m)^After=(.*)$", rd("os/recovery/onemind-data-check.service")).group(1).split()
+        # the order the image build generates from the fstab (os/recovery/onemind-data-check-order, rv7 OS-01)
+        gen = subprocess.run(["sh", os.path.join(ROOT, "os", "recovery", "onemind-data-check-order"),
+                              os.path.join(ROOT, "os", "rootfs", "layers", "base", "etc", "fstab")],
+                             capture_output=True, text=True, check=True).stdout
+        after = re.search(r"(?m)^After=(.*)$", gen).group(1).split()
         self.assertIn("var-lib-smartmontools.mount", after)
 
     def test_mount_point_exists_in_the_image(self):

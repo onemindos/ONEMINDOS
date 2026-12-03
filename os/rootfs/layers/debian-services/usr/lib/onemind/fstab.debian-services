@@ -1,0 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Appended to /etc/fstab on the Debian leg only (os/rootfs/Containerfile): chrony's drift file and unbound's
+# trust anchor live on /data like every other writable folder; onemind-data-layout.service makes the sources.
+/data/state/var-lib-chrony /var/lib/chrony none bind,nofail,x-systemd.requires=onemind-data-layout.service 0 0
+/data/state/var-lib-unbound /var/lib/unbound none bind,nofail,x-systemd.requires=onemind-data-layout.service 0 0

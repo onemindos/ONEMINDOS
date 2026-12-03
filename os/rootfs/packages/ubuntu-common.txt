@@ -46,3 +46,6 @@ fwupd lm-sensors rasdaemon udisks2
 # and adding a printer is an owner action. ipp-usb lets a USB printer speak IPP; avahi (above) announces it. "cups" brings
 # the web admin (the CGI programs) and cups-ppdc (the generic PPDs); the rest are named so a dependency change shows.
 cups cups-client cups-daemon cups-filters cups-ipp-utils ipp-usb
+
+# Log rotation (OS-15): Debian's stock logrotate.conf rotates wtmp and btmp, which grow on /data; our drop-in caps the gate logs.
+logrotate

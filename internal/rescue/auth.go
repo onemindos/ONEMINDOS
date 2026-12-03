@@ -180,13 +180,20 @@ func (l *limiter) fail(ip string) {
 }
 
 // lanOnly reports whether the client address is loopback, private
-// (RFC 1918, fc00::/7) or link-local: the rescue console is not for the internet.
+// (RFC 1918, fc00::/7) or link-local, and not an app pod: the rescue console is not for the internet.
 // meshNets are the mesh's address ranges (core/onemind_core/ca.py MESH_NETS): the CGNAT range
 // and the Tailscale ULA. The console is LAN-only, so they are refused even though Go counts the
 // ULA (inside fc00::/7) as private.
 var meshNets = []*net.IPNet{
 	mustCIDR("100.64.0.0/10"),
 	mustCIDR("fd7a:115c:a1e0::/48"),
+}
+
+// podNets are k3s's pod and service networks (core/onemind_core/netpath.py POD_NETS, host.nft pod4).
+// Go counts them private (RFC 1918), but an app's pod is not the owner on the LAN.
+var podNets = []*net.IPNet{
+	mustCIDR("10.42.0.0/16"),
+	mustCIDR("10.43.0.0/16"),
 }
 
 func mustCIDR(s string) *net.IPNet {
@@ -202,9 +209,11 @@ func lanOnly(r *http.Request) bool {
 	if ip == nil {
 		return false
 	}
-	for _, n := range meshNets {
-		if n.Contains(ip) {
-			return false
+	for _, nets := range [][]*net.IPNet{meshNets, podNets} {
+		for _, n := range nets {
+			if n.Contains(ip) {
+				return false
+			}
 		}
 	}
 	return ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast()

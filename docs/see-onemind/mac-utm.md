@@ -18,7 +18,7 @@ From the newest `dev-*` pre-release ([the list](https://github.com/onemindos/ONE
    - **Drives**: delete the default blank drive. **New → Import…** and pick the `.qcow2`. Interface **VirtIO**.
    - **QEMU → UEFI Boot** must be **on** (it is by default for "Other"). OneMind's disk boots with GRUB's EFI loader; with UEFI off you get a black screen.
    - **Network → Network Mode: Shared Network** (the default). The Mac reaches the box on a private address and the box reaches the internet. For the box to be seen by your phone on the home Wi-Fi, choose **Bridged (Advanced)** instead and pick your Wi-Fi/Ethernet; bridging needs your Mac's permission prompt.
-   - **Serial** (optional): **New → Serial → Built-in terminal**. The box's first-boot messages, including the owner token, go to the serial console as well as the screen.
+   - **Serial** (optional): **New → Serial → Built-in terminal**. The box's first-boot messages go to the serial console as well as the screen; the owner token and the boot menu password are shown on the screen only, never on the serial console.
 5. **Secure Boot is off** (dev builds are unsigned). Leave UTM's "Secure Boot" box unticked.
 
 ## 3. First boot
@@ -27,7 +27,7 @@ Press play. Within about 10 minutes the screen shows `ONEMIND-FIRSTBOOT: not con
 ## 4. Open the setup page
 On the Mac, open <http://onemind.local:8080/>. If the name does not resolve (mDNS is sometimes blocked), find the box's address on the console screen or in Terminal with `arp -a | grep -i '192.168.64'` and open `http://<that address>:8080/`.
 
-Choose role **hub**, name it, submit. **Copy the owner token** the page shows once (it is also on the serial console). A minute later reload: the dashboard is there. Sign in with the token.
+Choose role **hub**, name it, submit. **Copy the owner token** the page shows once (it is also on the box's screen, never on the serial console). A minute later reload: the dashboard is there. Sign in with the token.
 
 ## 5. Turning it off and starting over
 - Shut down from the dashboard or the console; UTM's stop button is a power cut (the box recovers, that is what the A/B design is for).

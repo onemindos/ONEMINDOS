@@ -278,11 +278,16 @@ if [ "$PLAYWRIGHT" = 1 ]; then
   (cd "$E2E" && NODE_EXTRA_CA_CERTS="$BOXCA" \
     NODE_OPTIONS="${NODE_OPTIONS:-} --require=\"$E2E/harness/loopback.cjs\"" \
     E2E_CHROMIUM_ARGS="[\"--ignore-certificate-errors-spki-list=$CA_SPKI\",\"--host-resolver-rules=MAP onemind.local 127.0.0.1\"]" \
-    E2E_HUB_URL="$HUB" E2E_DISPOSABLE_HUB=1 E2E_OWNER_TOKEN_FILE="$SECRETS/owner.token" \
+    E2E_HUB_URL="$HUB" E2E_HUB_EXPECTED=1 E2E_DISPOSABLE_HUB=1 E2E_OWNER_TOKEN_FILE="$SECRETS/owner.token" \
     E2E_AGENT_TOKEN_FILE="$SECRETS/agent.token" E2E_AGENT_ID="$AGENT_ID" E2E_APP="$APP" \
     E2E_AUDIT_FETCH="$WORK/fetch-audit.sh" E2E_OUT="$OUT" npx playwright test "${PW_PROJECTS[@]}")
   PW_RC=$?
   set -e
+  # A skipped test on the harness run is a hole, not a pass (E2E_HUB_EXPECTED=1 turns every "not configured" into a failure).
+  if [ "$PW_RC" = 0 ] && [ -f "$OUT/junit.xml" ]; then
+    skipped=$(grep -o -m1 'skipped="[0-9]*"' "$OUT/junit.xml" | head -n1 | tr -dc '0-9')
+    if [ "${skipped:-0}" != 0 ]; then log "Playwright reported $skipped skipped test(s) on the hub run: failing"; PW_RC=1; fi
+  fi
 fi
 
 # ------------------------------------------------------------------------------------------

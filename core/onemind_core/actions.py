@@ -126,6 +126,9 @@ class ApprovalInput:
     # How long the owner held the approve control, in ms (hold-to-approve). A physical action needs
     # at least HOLD_MIN_MS; the passkey assertion, not this number, is the proof of presence.
     hold_ms: int | None = None
+    # G-03: the named legacy client that opted out of plan binding (routers/actions.py
+    # LEGACY_CLIENT_HEADER). Recorded with plan_unchecked on the approval's audit line.
+    legacy_client: str | None = None
 
 
 def _fingerprinted(plan: dict) -> tuple[dict, str]:
@@ -466,6 +469,10 @@ class FeatureAction:
     # Details to capture once at filing, after request validation. The feature's approval check
     # can compare them with a current snapshot without changing the submitted idempotency fields.
     plan_for: Callable[[dict], dict] | None = None
+    # Household roles besides owner that may file this type for themselves (mesh.device.add: an adult adds
+    # their own phone). Only principals of kind person with exactly that role; approval stays owner-only,
+    # and check_request must still confine what such a person may ask for (their own record only).
+    person_roles: frozenset[str] = frozenset()
 
 
 FEATURE_OUTCOMES = ("succeeded", "failed", "outcome_unknown")
@@ -570,6 +577,8 @@ class ActionService:
             raise ValueError(f"{action_type}: unknown risk class {spec.risk!r}")
         from .automation import registry  # imported late: the registry imports ActionType from here
 
+        if spec.person_roles - {"adult", "guest", "teen", "child"}:
+            raise ValueError(f"{action_type}: person_roles names only household roles below owner")
         if spec.physical:
             if spec.requesters & {"automation", "policy"}:
                 raise ValueError(f"{action_type}: a physical type is never requested by an automation or policy")
@@ -699,8 +708,19 @@ class ActionService:
         )
         return ApiError(403, "permission_denied", f"{principal.kind}/{principal.role} may not {what}")
 
+    def _self_service(self, principal: Principal, action_type: str) -> bool:
+        """A household person filing a feature type registered with their role in person_roles."""
+        spec = self.feature_types.get(action_type)
+        return (spec is not None and principal.kind == "person" and not principal.is_owner
+                and principal.role in spec.person_roles)
+
+    def _may_file(self, principal: Principal, action_type: str, spec: FeatureAction) -> bool:
+        return self._self_service(principal, action_type) or (
+            principal.can_request_actions and (principal.is_owner or principal.kind in spec.requesters))
+
     def _check_request(self, principal: Principal, action_type: str) -> None:
-        if not principal.may_request_action(action_type) or any(
+        allowed = principal.may_request_action(action_type) or self._self_service(principal, action_type)
+        if not allowed or any(
             check(principal, action_type) is not True for check in self.request_checks
         ):
             raise self._deny(principal, f"request {action_type}")
@@ -737,6 +757,64 @@ class ActionService:
     # ---- API operations ------------------------------------------------------------------
     def list(self) -> list[dict]:
         return [self.expire_if_due(a).to_json() for a in self.repo.list()]
+
+    def page(self, limit: int, cursor: str | None = None, state: str | None = None) -> tuple[list[dict], str | None]:
+        """One page of actions, newest first, and the cursor of the next page (None at the end).
+
+        Lazy expiry runs on the returned page only. The cursor is opaque to clients: "<created_at>|<id>".
+        """
+        before = None
+        if cursor is not None:
+            at, _, last_id = cursor.partition("|")
+            try:
+                before = (datetime.fromisoformat(at), last_id) if last_id else None
+            except ValueError:
+                before = None
+            if before is None:
+                raise ApiError(422, "conflict", "cursor is not one this gateway issued")
+        rows = self.repo.page(limit + 1, before, {state} if state else None)
+        more = len(rows) > limit
+        rows = rows[:limit]
+        nxt = f"{iso(rows[-1].created_at)}|{rows[-1].id}" if more else None
+        return [self.expire_if_due(a).to_json() for a in rows], nxt
+
+    def count_awaiting(self, cap: int = 1000) -> int:
+        """How many actions still wait for approval (expiry applied), counting at most `cap`. Reads only
+        the awaiting_approval rows, in pages, never the whole ledger (G-02)."""
+        n, before = 0, None
+        while n < cap:
+            rows = self.repo.page(200, before, {"awaiting_approval"})
+            n += sum(1 for a in rows if self.expire_if_due(a).state == "awaiting_approval")
+            if len(rows) < 200:
+                break
+            before = (rows[-1].created_at, rows[-1].id)
+        return min(n, cap)
+
+    def owned_by(self, principal_id: str, limit: int = 200, scan: int = 2000) -> list[dict]:
+        """The newest `limit` actions this principal requested, plus every one of its undecided ones found
+        in the newest `scan` rows of either kind; bounded, so an agent's own list stays cheap (G-02)."""
+        found: dict[str, Action] = {}
+        for states, want in ((None, limit), ({"requested", "awaiting_approval"}, scan)):
+            before, seen = None, 0
+            while seen < scan and (states is not None or len(found) < want):
+                rows = self.repo.page(200, before, states)
+                seen += len(rows)
+                for a in rows:
+                    if (a.requested_by or {}).get("id") == principal_id and (states is not None or len(found) < want):
+                        found[a.id] = a
+                if len(rows) < 200:
+                    break
+                before = (rows[-1].created_at, rows[-1].id)
+        ordered = sorted(found.values(), key=lambda a: (a.created_at, a.id), reverse=True)
+        return [self.expire_if_due(a).to_json() for a in ordered]
+
+    def sweep_expired(self) -> int:
+        """Expire every undecided action past its expires_at (the periodic sweep); returns how many moved."""
+        n = 0
+        for a in self.repo.list_due(self.clock()):
+            if self.expire_if_due(a).state == "expired":
+                n += 1
+        return n
 
     def get(self, action_id: str) -> dict:
         return self.expire_if_due(self._get(action_id)).to_json()
@@ -778,7 +856,10 @@ class ActionService:
         self, principal: Principal, action_id: str, plan_sha256: str | None = None, strict: bool = False,
         extra: ApprovalInput | None = None,
     ) -> dict:
-        """strict=True (the client sent OneMind-API-Version: 1) refuses an approval without plan_sha256."""
+        """strict=True refuses an approval without plan_sha256 when the action has a plan fingerprint
+        (lifecycle, feature and handled types). POST /v1/actions/{id}/approve always passes strict=True
+        unless a named legacy client opts out (G-03). strict=False stays for in-process callers that file
+        and approve the owner's own request in one call, where no card was read."""
         return self._audited(
             principal, "approve action", action_id, {},
             lambda: self._approve(principal, action_id, plan_sha256, strict, extra=extra or ApprovalInput()),
@@ -859,6 +940,8 @@ class ActionService:
         problem = None if (status in allowed or (status is None and allow_absent)) else (
             f"app {app.id!r} is {self.shown_status(status)}"
         )
+        if problem is None and action_type in ("app.install", "app.update"):
+            problem = (rendered["plan"]["objects"][0] or {}).get("images_unknown")   # V-1614-1
         return app, rendered, problem
 
     @staticmethod
@@ -907,6 +990,9 @@ class ActionService:
         for hook in self.app_checks:
             hook(req.type, params, app, "request")
         _, rendered, _ = self.render(req.type, params)
+        unknown = (rendered["plan"]["objects"][0] or {}).get("images_unknown")
+        if unknown:  # V-1614-1: the card could not show what would run, so there is nothing to approve
+            raise ApiError(409, "stale_precondition", unknown, reason="images_unknown")
         if req.plan_sha256 is not None and req.plan_sha256 != rendered["plan_sha256"]:
             raise ApiError(
                 409, "stale_precondition", "the plan changed since you read it; read it again",
@@ -963,6 +1049,8 @@ class ActionService:
             return None
         if (a.plan or {}).get("network_paths"):  # §12.22: opening a path between apps needs a person
             return None
+        if any(e not in ("internet", "none") for e in (a.plan or {}).get("egress") or ()):  # S-02: a named range too
+            return None
         for decide in self.standing_approvals:
             try:
                 grant = decide(a)
@@ -1010,6 +1098,22 @@ class ActionService:
         if a.plan_sha256 is None or plan_sha256 != a.plan_sha256 or (fresh is not None and fresh != a.plan_sha256):
             raise ApiError(409, "stale_precondition", "the approval names a different plan than the one requested",
                            reason="plan_changed")
+
+    @staticmethod
+    def _check_plan_bound(a: Action, plan_sha256: str | None, strict: bool, extra: ApprovalInput) -> dict:
+        """G-03: a person's approval names the plan they read. Feature and handled types; lifecycle
+        types check the same inline. Returns the audit facts of an unbound (legacy) approval."""
+        if a.plan_sha256 is None:
+            return {}  # nothing was fingerprinted: there is no plan to bind to
+        if plan_sha256 is None:
+            if strict:
+                raise ApiError(409, "stale_precondition", "send plan_sha256 so the approval is bound to the plan you read",
+                               reason="plan_unchecked")
+            return {"plan_unchecked": True, **({"legacy_client": extra.legacy_client} if extra.legacy_client else {})}
+        if plan_sha256 != a.plan_sha256:
+            raise ApiError(409, "stale_precondition", "the approval names a different plan than the one requested",
+                           reason="plan_changed")
+        return {}
 
     def _tainted_target_check(self, principal: Principal, app: AppEntry) -> None:
         """A tainted agent may only ask about apps the app's own aiPolicy shows to AI (#165, deny by default)."""
@@ -1103,6 +1207,8 @@ class ActionService:
                 fresh = None if spec.physical else feature_plan(a.type, a.params, details)[1]
                 self._check_tainted_approval(a, plan_sha256, standing, fresh)
                 facts = {**(facts or {}), "tainted": True, "plan_sha256": a.plan_sha256}
+            if standing is None and (unbound := self._check_plan_bound(a, plan_sha256, strict, extra)):
+                facts = {**(facts or {}), **unbound}
             if spec.plan_for and plan_sha256 is not None and plan_sha256 != a.plan_sha256:
                 raise ApiError(409, "stale_precondition", "the approval plan changed; review it again")
             return self._approve_feature(principal, a, spec, standing, facts)
@@ -1110,7 +1216,8 @@ class ActionService:
         if handler is not None:
             if plan_taint(a.plan):
                 self._check_tainted_approval(a, plan_sha256, standing, feature_plan(a.type, a.params)[1])
-            return self._approve_handled(principal, a, handler, standing)
+            unbound = {} if standing is not None else self._check_plan_bound(a, plan_sha256, strict, extra)
+            return self._approve_handled(principal, a, handler, standing, unbound)
         if a.type not in APP_CLAIMS:
             raise ApiError(409, "conflict", f"no handler for action type {a.type!r} is running")
 
@@ -1132,7 +1239,7 @@ class ActionService:
                 409, "stale_precondition", "the approval names a different plan than the one requested",
                 reason="plan_changed",
             )
-        if plan_sha256 is None and strict:
+        if plan_sha256 is None and strict and a.plan_sha256 is not None:  # no fingerprint: nothing to bind
             raise ApiError(
                 409, "stale_precondition", "send plan_sha256 so the approval is bound to the plan you read",
                 reason="plan_unchecked",
@@ -1183,8 +1290,11 @@ class ActionService:
             problem = self._precondition(a.type, app_id)[1] or f"app {app_id!r} changed state concurrently"
             raise ApiError(409, "stale_precondition", problem)
         ids = {"requested_by": a.requested_by.get("id"), "approved_by": principal.id, **(standing or {})}
-        # Contract §12.4: an approval that named no plan fingerprint is allowed for old clients, but recorded.
+        # Contract §12.4, G-03: an approval that named no plan fingerprint (a named legacy client, or an
+        # in-process owner shortcut) is allowed only when not strict, and recorded.
         unchecked = {"plan_unchecked": True} if plan_sha256 is None and a.plan_sha256 is not None else {}
+        if unchecked and extra.legacy_client:
+            unchecked["legacy_client"] = extra.legacy_client
         self.audit.append(
             "action.approved", principal.as_dict(), a.id,
             {"type": a.type, "params": a.params, **ids, **unchecked, **({"owner_override": True} if override else {})},
@@ -1230,7 +1340,7 @@ class ActionService:
         self.audit.append("app.licence_accepted", principal.as_dict(), a.id, {"app_id": app.id, "licence_class": cls})
 
     def _approve_handled(self, principal: Principal, a: Action, handler: ActionHandler,
-                         standing: dict | None = None) -> dict:
+                         standing: dict | None = None, facts: dict | None = None) -> dict:
         problem = handler.recheck(a)
         if problem:
             raise ApiError(409, "stale_precondition", problem)
@@ -1241,7 +1351,8 @@ class ActionService:
         if accepted is None:
             raise ApiError(409, "conflict", "action was decided concurrently")
         ids = {"requested_by": a.requested_by.get("id"), "approved_by": principal.id, **(standing or {})}
-        self.audit.append("action.approved", principal.as_dict(), a.id, {"type": a.type, "params": a.params, **ids})
+        self.audit.append("action.approved", principal.as_dict(), a.id,
+                          {"type": a.type, "params": a.params, **ids, **(facts or {})})
         dispatched = self.repo.transition(a.id, {"accepted"}, "dispatched", self.clock())
         if dispatched is None:
             self._mark_outcome_unknown(accepted, "accepted action could not move to dispatched")
@@ -1560,7 +1671,7 @@ class ActionService:
         spec = self.feature_types.get(req.type)
         if spec is None or spec.params_model is None:
             raise ApiError(422, "conflict", f"request failed validation: type: unknown action type {req.type!r}")
-        if not principal.can_request_actions or (not principal.is_owner and principal.kind not in spec.requesters):
+        if not self._may_file(principal, req.type, spec):
             raise self._deny(principal, f"request {req.type}")  # before anything is validated or filed
         raw = req.params if isinstance(req.params, dict) else req.params.model_dump(exclude_none=True)
         try:
@@ -1583,7 +1694,7 @@ class ActionService:
         pending_cap: bool = False,
     ) -> tuple[dict, bool]:
         self._check_request(principal, action_type)
-        if not principal.can_request_actions or (not principal.is_owner and principal.kind not in spec.requesters):
+        if not self._may_file(principal, action_type, spec):
             raise self._deny(principal, f"request {action_type}")
         if spec.physical and principal.kind not in ("person", "agent"):  # never an automation or plugin
             raise self._deny(principal, f"request physical action {action_type}")

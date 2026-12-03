@@ -12,3 +12,12 @@
 #                             # (15 min by default; `--ttl 1h` gives more time to flash and boot)
 # hub_addr   =                # worker / leaf, optional: the hub's LAN IP (printed on its console),
 #                             # if this box cannot find the hub by its .local name
+#
+# A hub with no screen (docs/leap/core/IMAGES.md section 3, "No screen"): the owner token is shown only on
+# a screen, never on a serial port, so hand it over one of these ways.
+# owner_token_sha256 =        # hub, recommended: make your own token on your computer
+#                             #   (openssl rand -hex 32), keep it, and put only its sha256 here
+#                             #   (printf %s YOURTOKEN | sha256sum). Nothing secret is shown or stored.
+# secrets_serial = no         # yes: also show the owner token, the boot menu password and the setup code on
+#                             # the serial port. Anyone who can read that serial line or its stored log
+#                             # can take them: only for a cable you own end to end.

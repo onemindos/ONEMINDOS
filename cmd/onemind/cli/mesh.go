@@ -68,7 +68,7 @@ func meshCmd(args []string, out io.Writer) error {
 func meshCommands(a *App) []*cobra.Command {
 	m := &cobra.Command{
 		Use:                "mesh status [--json] [--leaf-monitor ADDR]",
-		Short:              "Show this machine's mesh and NATS leaf state, or the hub's mesh settings",
+		Short:              "Show this machine's mesh and NATS leaf state, the hub's mesh settings, or add people's devices",
 		DisableFlagParsing: true,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			args, err := takeLeadingGlobals(cmd, args)
@@ -82,6 +82,7 @@ func meshCommands(a *App) []*cobra.Command {
 		},
 	}
 	m.AddCommand(meshSettingsCommand(a))
+	m.AddCommand(meshDeviceCommand(a))
 	return []*cobra.Command{m}
 }
 

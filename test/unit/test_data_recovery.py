@@ -7,6 +7,13 @@ import configparser, os, re, shutil, subprocess, tempfile, types, unittest
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 REC = os.path.join(ROOT, "os", "recovery")
 FSTABS = ["os/rootfs/layers/base/etc/fstab", "os/boards/rpi5/rootfs/etc/fstab"]
+# What the image build appends to the board's fstab (os/rootfs/Containerfile): NetworkManager boards, the Debian leg.
+NM_FSTAB = "os/rootfs/layers/networkmanager/usr/lib/onemind/fstab.networkmanager"
+DEBIAN_FSTAB = "os/rootfs/layers/debian-services/usr/lib/onemind/fstab.debian-services"
+# The final /etc/fstab of each kind of image: x86_64-efi (NM, Debian), a cloud board (Debian), rpi5 (NM, Debian).
+FINAL_FSTABS = {"x86_64-efi": [FSTABS[0], NM_FSTAB, DEBIAN_FSTAB], "cloud": [FSTABS[0], DEBIAN_FSTAB],
+                "rpi5": [FSTABS[1], NM_FSTAB, DEBIAN_FSTAB]}
+ORDER = os.path.join(REC, "onemind-data-check-order")
 
 
 def read(p):
@@ -29,6 +36,25 @@ def mount_unit(path):
     return path.strip("/").replace("-", "\\x2d").replace("/", "-") + ".mount"
 
 
+def generated(fstab_text):
+    """Run the build's generator over an fstab; returns (exit code, drop-in text, stderr)."""
+    with tempfile.TemporaryDirectory() as d:
+        f = os.path.join(d, "fstab")
+        with open(f, "w") as fh:
+            fh.write(fstab_text)
+        r = subprocess.run(["sh", ORDER, f], capture_output=True, text=True, timeout=30, env={"PATH": os.environ["PATH"]})
+    return r.returncode, r.stdout, r.stderr
+
+
+def generated_after(fstab_text):
+    rc, out, err = generated(fstab_text)
+    assert rc == 0, err
+    c = configparser.ConfigParser(strict=False, interpolation=None)
+    c.optionxform = str
+    c.read_string(out)
+    return c["Unit"].get("After", "").split()
+
+
 class Wiring(unittest.TestCase):
     def test_data_and_its_binds_are_nofail(self):
         for f in FSTABS:
@@ -47,10 +73,22 @@ class Wiring(unittest.TestCase):
     def test_check_waits_for_every_data_mount(self):
         u = unit("onemind-data-check.service")["Unit"]
         after = u["After"].split()
-        for f in FSTABS:
-            for r in entries(read(f)):
-                if r[1] == "/data" or r[0].startswith("/data/"):
-                    self.assertIn(mount_unit(r[1]), after, f"{f}: {r[1]}")
+        self.assertIn("data.mount", after)
+        # rv7 OS-01: the binds come from the image's final /etc/fstab, generated at build time, so the binds the
+        # build appends (chrony, unbound, NetworkManager) are waited for too, not only the ones in the board fstab.
+        for board, parts in FINAL_FSTABS.items():
+            text = "".join(read(f) for f in parts)
+            gen = generated_after(text)
+            binds = [r for r in entries(text) if r[0].startswith("/data/")]
+            self.assertGreater(len(binds), 20, board)
+            for r in binds:
+                self.assertIn(mount_unit(r[1]), gen, f"{board}: {r[1]}")
+            self.assertEqual(len(gen), len(binds), board)       # nothing else: only what the check tests
+            for name in ("var-lib-chrony.mount", "var-lib-unbound.mount"):
+                self.assertIn(name, gen, board)
+            if NM_FSTAB in parts:
+                self.assertIn("etc-NetworkManager-system\\x2dconnections.mount", gen, board)
+                self.assertIn("var-lib-NetworkManager.mount", gen, board)
         self.assertIn("onemind-data-layout.service", after)
         self.assertEqual(u["Before"], "local-fs.target")
         self.assertEqual(u["DefaultDependencies"], "no")
@@ -81,6 +119,42 @@ class Wiring(unittest.TestCase):
                   "onemind-recovery.target", "onemind-recovery.service", "onemind-recovery-web.service"):
             self.assertIn(f"os/recovery/{f}", c)
         self.assertTrue(re.search(r"systemctl enable [^;]*onemind-data-check\.service", c), "onemind-data-check not enabled")
+
+    def test_generator_escapes_like_systemd_and_refuses_what_it_cannot_name(self):
+        text = ("# comment /data/x /c none bind 0 0\n/data/state/a /var/lib/onemind-nats-leaf none bind,nofail 0 0\n"
+                "/data/state/b /etc/NetworkManager/system-connections none bind 0 0\n"
+                "/data/state/c /var/lib/c none ro 0 0\n/srv/d /var/lib/d none bind 0 0\n")
+        self.assertEqual(generated_after(text), ["var-lib-onemind\\x2dnats\\x2dleaf.mount",
+                                                 "etc-NetworkManager-system\\x2dconnections.mount"])
+        if shutil.which("systemd-escape"):
+            for p in ("/var/lib/onemind-nats-leaf", "/etc/NetworkManager/system-connections", "/var/lib/ipp-usb"):
+                want = subprocess.run(["systemd-escape", "--path", "--suffix=mount", p], capture_output=True,
+                                      text=True).stdout.strip()
+                self.assertEqual(generated_after(f"/data/x {p} none bind 0 0\n"), [want])
+        for bad in ("/var/lib/a\\040b", "/var/lib/x:y", "/var/.hidden", "relative/path", "/var//lib", "/var/lib/"):
+            rc, out, err = generated(f"/data/x {bad} none bind 0 0\n")
+            self.assertNotEqual(rc, 0, bad)
+        self.assertEqual(generated("# only a comment\n")[0], 0)            # an fstab without binds: no After=
+        self.assertNotEqual(subprocess.run(["sh", ORDER, "/nonexistent/fstab"], capture_output=True).returncode, 0)
+
+    def test_build_generates_the_order_from_the_final_fstab(self):
+        c = read("os/rootfs/Containerfile")
+        self.assertIn("COPY os/recovery/onemind-data-check-order /tmp/onemind/", c)
+        gen = c.index("sh /tmp/onemind/onemind-data-check-order /etc/fstab > "
+                      "/usr/lib/systemd/system/onemind-data-check.service.d/10-fstab-binds.conf")
+        # after every line that changes /etc/fstab, and after the board's own post-install step
+        for m in re.finditer(r">> /etc/fstab|post-install\.sh", c):
+            self.assertLess(m.start(), gen, c[max(0, m.start() - 80):m.end()])
+        self.assertIn("cat /usr/lib/onemind/fstab.debian-services >> /etc/fstab", c)
+        self.assertIn("cat /usr/lib/onemind/fstab.networkmanager >> /etc/fstab", c)
+        # the unit keeps no hand list of fstab binds that could go stale
+        for r in entries(read(FSTABS[0])):
+            if r[0].startswith("/data/"):
+                self.assertNotIn(mount_unit(r[1]), unit("onemind-data-check.service")["Unit"]["After"])
+        for f in (NM_FSTAB, DEBIAN_FSTAB):
+            for r in entries(read(f)):
+                self.assertIn("nofail", r[3].split(","), f)
+                self.assertIn("x-systemd.requires=onemind-data-layout.service", r[3].split(","), f)
 
     def test_nothing_formats_or_repairs(self):
         for f in ("onemind-data-check", "onemind-recovery", "onemind-recovery-respond"):

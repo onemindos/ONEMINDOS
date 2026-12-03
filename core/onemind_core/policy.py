@@ -86,6 +86,8 @@ class Rules:
     internet_except: tuple[str, ...]
     proxy_label: dict[str, str]
     messages: dict[str, str] = field(default_factory=dict)
+    # network.reviewed_egress: app id -> the CIDRs inside internet_except it may still name (X-02).
+    reviewed_egress: dict[str, tuple[str, ...]] = field(default_factory=dict)
 
     def msg(self, rule: str, extra: str = "") -> str:
         base = self.messages.get(rule, rule)
@@ -117,6 +119,12 @@ def load_rules(path: Path) -> Rules:
     except_ = tuple(str(c) for c in net.get("internet_except") or [])
     for cidr in except_:
         ipaddress.ip_network(cidr)  # ValueError on a typo
+    reviewed_egress: dict[str, tuple[str, ...]] = {}
+    for app_id, entry in (net.get("reviewed_egress") or {}).items():
+        cidrs = entry.get("cidrs") if isinstance(entry, dict) else None
+        if not isinstance(cidrs, list) or not cidrs or not entry.get("reason") or not entry.get("reviewed"):
+            raise ValueError(f"network.reviewed_egress.{app_id} needs cidrs, reviewed and a reason")
+        reviewed_egress[str(app_id)] = tuple(str(ipaddress.ip_network(str(c))) for c in cidrs)
     return Rules(
         version=doc["version"],
         allow=allow,
@@ -130,6 +138,7 @@ def load_rules(path: Path) -> Rules:
         internet_except=except_,
         proxy_label={str(k): str(v) for k, v in (net.get("proxy_namespace_label") or {}).items()},
         messages={str(k): str(v) for k, v in (doc.get("rules") or {}).items()},
+        reviewed_egress=reviewed_egress,
     )
 
 
@@ -533,14 +542,25 @@ def egress_entries(app_id: str, manifest: dict, rules: Rules) -> tuple[list[str]
     if not isinstance(declared, list):
         return [], [Violation("X-01", "App", app_id, rules.msg("X-01", "not a list"), "spec.network.egress")]
     out, bad = [], []
+    closed = [ipaddress.ip_network(c) for c in rules.internet_except]
+    reviewed = [ipaddress.ip_network(c) for c in rules.reviewed_egress.get(app_id, ())]
     for i, e in enumerate(declared):
         if e in ("internet", "none"):
             out.append(e)
             continue
         try:
-            out.append(str(ipaddress.ip_network(str(e), strict=False)))
+            net_ = ipaddress.ip_network(str(e), strict=False)
         except ValueError:
             bad.append(Violation("X-01", "App", app_id, rules.msg("X-01", str(e)), f"spec.network.egress[{i}]"))
+            continue
+        # S-02: an explicit CIDR may not open what `internet` keeps closed (the LAN, the mesh, the pod and service
+        # networks, link-local and cloud metadata, loopback), not even partly (0.0.0.0/0), unless reviewed for this app.
+        hits = [str(c) for c in closed if c.version == net_.version and net_.overlaps(c)]
+        if hits and not any(r.version == net_.version and net_.subnet_of(r) for r in reviewed):
+            bad.append(Violation("X-02", "App", app_id, rules.msg("X-02", f"{net_} overlaps {', '.join(hits)}"),
+                                 f"spec.network.egress[{i}]"))
+            continue
+        out.append(str(net_))
     return out, bad
 
 

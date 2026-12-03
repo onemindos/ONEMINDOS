@@ -8,7 +8,7 @@ import { HubModeProvider } from './hubMode';
 
 const state = vi.hoisted(() => ({ enabled: true, mock: false, role: 'owner', now: 0, mode: 'calm', previous: 'calm', expiry: 0,
   writes: [] as string[], signOut: vi.fn() }));
-vi.mock('../spacesPreview', () => ({ useSpacesPreview: () => ({ enabled: state.enabled }) }));
+vi.mock('../spacesDesktop', () => ({ useSpacesDesktop: () => ({ enabled: state.enabled }) }));
 vi.mock('../Shell', () => ({ useShell: () => ({ role: state.role }) }));
 vi.mock('../../data/hub', () => ({ useHub: () => ({ now: state.now }) }));
 vi.mock('../../session', () => ({

@@ -1,18 +1,23 @@
 # SPDX-License-Identifier: Apache-2.0
-# The gateway's own Kubernetes identity (same as deploy/install.sh gateway_kubeconfig): the
-# built-in "admin" role plus namespace create/delete. Not cluster-admin. k3s applies this file
-# (k3s.service copies /usr/lib/onemind/manifests/ into its auto-deploy directory).
+# The gateway's own Kubernetes identity on the image (hardening H-03, docs/leap/core/SANDBOX.md §3.4;
+# final review 2, C-01). It is deploy/k8s/gateway-rbac.yaml document for document, minus the
+# onemind-system Namespace, which onemind-core.yaml creates (one owner per object in k3s's
+# auto-deploy). test/unit/test_gateway_rbac.py fails when the two differ.
+#
+# k3s applies this file (k3s.service copies /usr/lib/onemind/manifests/ into its auto-deploy
+# directory). The gateway's token is a 24-hour bound token, renewed by onemind-gateway-kube.timer
+# (`onemind-firstboot kubeconfig`), which also deletes the old cluster-wide `admin` binding and the
+# never-expiring token Secret of earlier images, and binds onemind-app-deployer in app namespaces
+# made before this change.
+#
+# Cluster-wide the gateway may only manage namespaces, create RoleBindings and bind
+# onemind-app-deployer; inside an app-<id> namespace it has onemind-app-deployer; a
+# ValidatingAdmissionPolicy keeps every write it makes inside app-* (plus the scanner's
+# onemind-scan and node join tokens in kube-system).
 apiVersion: v1
 kind: ServiceAccount
 metadata: {name: onemind-gateway, namespace: onemind-system}
----
-apiVersion: v1
-kind: Secret
-type: kubernetes.io/service-account-token
-metadata:
-  name: onemind-gateway-token
-  namespace: onemind-system
-  annotations: {kubernetes.io/service-account.name: onemind-gateway}
+automountServiceAccountToken: false
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
@@ -21,6 +26,15 @@ rules:
   - apiGroups: [""]
     resources: [namespaces]
     verbs: [get, list, watch, create, update, patch, delete]
+  # Only to create the per-app binding below; the admission policy limits it to app-* and to
+  # onemind-app-deployer or a namespaced Role.
+  - apiGroups: [rbac.authorization.k8s.io]
+    resources: [rolebindings]
+    verbs: [get, create, update, patch]
+  - apiGroups: [rbac.authorization.k8s.io]
+    resources: [clusterroles]
+    resourceNames: [onemind-app-deployer]
+    verbs: [bind]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding
@@ -28,8 +42,151 @@ metadata: {name: onemind-gateway-namespaces}
 roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: onemind-gateway-namespaces}
 subjects: [{kind: ServiceAccount, name: onemind-gateway, namespace: onemind-system}]
 ---
+# What the gateway may do inside one app-<id> namespace, granted per namespace by a RoleBinding
+# the executor creates at install. The kinds match sdk/policy/app-objects.yaml `allow`, plus the
+# NetworkPolicies the gateway writes itself and read access to pods and their logs.
 apiVersion: rbac.authorization.k8s.io/v1
-kind: ClusterRoleBinding
-metadata: {name: onemind-gateway-admin}
-roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: admin}
+kind: ClusterRole
+metadata: {name: onemind-app-deployer}
+rules:
+  - apiGroups: [""]
+    resources: [services, configmaps, secrets, persistentvolumeclaims, serviceaccounts]
+    verbs: [get, list, watch, create, update, patch, delete]
+  - apiGroups: [""]
+    resources: [pods, pods/log, events]
+    verbs: [get, list, watch]
+  - apiGroups: [apps]
+    resources: [deployments, statefulsets]
+    verbs: [get, list, watch, create, update, patch, delete]
+  # `kubectl scale` writes the scale subresource: app stop and start (executors.py _lifecycle), cold
+  # backups and restores (backups/kube.py), closing a person's browser (browsers.py).
+  - apiGroups: [apps]
+    resources: [deployments/scale, statefulsets/scale]
+    verbs: [get, update, patch]
+  # Read only: `kubectl rollout undo` (an unhealthy update goes back) reads the revision history.
+  - apiGroups: [apps]
+    resources: [replicasets, controllerrevisions]
+    verbs: [get, list, watch]
+  # An app's own backup hook (spec.backup, backups/kube.py exec) runs inside its pod.
+  - apiGroups: [""]
+    resources: [pods/exec]
+    verbs: [create]
+  - apiGroups: [batch]
+    resources: [jobs, cronjobs]
+    verbs: [get, list, watch, create, update, patch, delete]
+  - apiGroups: [policy]
+    resources: [poddisruptionbudgets]
+    verbs: [get, list, watch, create, update, patch, delete]
+  - apiGroups: [autoscaling]
+    resources: [horizontalpodautoscalers]
+    verbs: [get, list, watch, create, update, patch, delete]
+  - apiGroups: [networking.k8s.io]
+    resources: [networkpolicies]
+    verbs: [get, list, watch, create, update, patch, delete]
+  - apiGroups: [rbac.authorization.k8s.io]
+    resources: [roles, rolebindings]
+    verbs: [get, list, watch, create, update, patch, delete]
+---
+# One thing outside app-*: a node's 1-hour join token (FABRIC §4) is a bootstrap-token Secret in
+# kube-system. The gateway may create and delete Secrets there and nothing else (no get, list, patch):
+# it cannot read what is already in kube-system. The admission policy below limits it to Secrets named
+# bootstrap-token-* of type bootstrap.kubernetes.io/token; the API server itself only honours
+# auth-extra-groups under system:bootstrappers:.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: onemind-gateway-join-tokens, namespace: kube-system}
+rules:
+  - apiGroups: [""]
+    resources: [secrets]
+    verbs: [create, delete]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: onemind-gateway-join-tokens, namespace: kube-system}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: onemind-gateway-join-tokens}
 subjects: [{kind: ServiceAccount, name: onemind-gateway, namespace: onemind-system}]
+---
+# The on-box image scanner (CORE-DEPLOY-2) runs its Trivy and cosign Jobs in one fixed namespace,
+# onemind-scan. It is pre-created here by the admin install (so the gateway needs no Role-writing
+# rights outside app-*) and the gateway gets exactly what the scanner uses there: Jobs,
+# NetworkPolicies and the database volume, plus read of pods and their logs. Nothing else, and no
+# other namespace is opened up by this block; the admission policy below names this one by hand.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: onemind-scan
+  labels:
+    onemind.io/app: onemind-image-scan
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/audit: restricted
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: onemind-gateway-image-scan, namespace: onemind-scan}
+rules:
+  - apiGroups: [batch]
+    resources: [jobs]
+    verbs: [get, list, watch, create, delete]
+  - apiGroups: [networking.k8s.io]
+    resources: [networkpolicies]
+    verbs: [get, list, watch, create, update, patch]
+  - apiGroups: [""]
+    resources: [persistentvolumeclaims]
+    verbs: [get, list, watch, create, update, patch]
+  - apiGroups: [""]
+    resources: [pods]
+    verbs: [get, list, watch]
+  - apiGroups: [""]
+    resources: [pods/log]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: onemind-gateway-image-scan, namespace: onemind-scan}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: onemind-gateway-image-scan}
+subjects: [{kind: ServiceAccount, name: onemind-gateway, namespace: onemind-system}]
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata: {name: onemind-gateway-fence}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["*"]
+        apiVersions: ["*"]
+        operations: [CREATE, UPDATE, DELETE, CONNECT]
+        resources: ["*/*"]  # every resource and subresource
+  matchConditions:
+    - name: is-the-gateway
+      expression: request.userInfo.username == "system:serviceaccount:onemind-system:onemind-gateway"
+  validations:
+    - expression: >-
+        request.namespace.startsWith("app-") ||
+        (request.resource.resource == "namespaces" && request.subResource == "" && request.name.startsWith("app-")) ||
+        (request.resource.resource == "namespaces" && (!has(request.subResource) || request.subResource == "") && request.name == "onemind-scan") ||
+        (request.namespace == "onemind-scan" && request.resource.resource in ["jobs", "networkpolicies", "persistentvolumeclaims"] &&
+         (!has(request.subResource) || request.subResource == "")) ||
+        (request.namespace == "kube-system" && request.resource.resource == "secrets" && (!has(request.subResource) || request.subResource == "") &&
+         request.name.startsWith("bootstrap-token-") &&
+         (request.operation == "DELETE" || object.type == "bootstrap.kubernetes.io/token"))
+      message: the OneMind gateway may only change app-* namespaces and what is inside them, the onemind-scan Jobs, policy and volume, and node join tokens in kube-system
+    - expression: >-
+        request.resource.resource != "namespaces" || request.operation == "DELETE" ||
+        (has(object.metadata.labels) && "onemind.io/app" in object.metadata.labels &&
+         "pod-security.kubernetes.io/enforce" in object.metadata.labels &&
+         object.metadata.labels.all(k, !k.startsWith("pod-security.kubernetes.io/") || k.endsWith("-version") ||
+           object.metadata.labels[k] in ["restricted", "baseline"]))
+      message: an app namespace needs onemind.io/app and a Pod Security level of restricted or baseline
+    - expression: >-
+        request.resource.resource != "rolebindings" || request.operation == "DELETE" ||
+        object.roleRef.kind == "Role" ||
+        (object.roleRef.kind == "ClusterRole" && object.roleRef.name == "onemind-app-deployer")
+      message: the gateway may only bind a namespaced Role or onemind-app-deployer
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata: {name: onemind-gateway-fence}
+spec:
+  policyName: onemind-gateway-fence
+  validationActions: [Deny]

@@ -3,7 +3,7 @@
 // Finder and Linux file managers open your files over WebDAV with a user name and a password; a gateway
 // token or passkey cannot go there, so each device gets an app password of its own, with scopes. A new
 // one is shown once; revoking one stops it on the next request. Only the owner and adults hold them.
-import { useMemo, useState } from 'react';
+import { useState } from 'react';
 import { OneMind, OneMindError } from '@onemind/sdk';
 import { Button, Card, Table } from '@onemind/ui';
 import { ApiError } from '../api/types';
@@ -11,6 +11,7 @@ import { usePoll } from '../lib/hooks';
 import { useSignedIn } from '../session';
 import { useShell } from '../shell/Shell';
 import { Load } from './parts';
+import { useGateway } from '../lib/gateway';
 
 type Row = { id: string; person_id: string; label: string; scopes: string[]; created_at: string; last_used_at: string | null };
 type Made = { username: string; password: string; label: string };
@@ -49,7 +50,7 @@ export function AppPasswords() {
 }
 
 function LiveAppPasswords({ token }: { token: string }) {
-  const client = useMemo(() => new OneMind({ baseUrl: window.location.origin, token, retries: 1 }), [token]);
+  const client = useGateway(token);
   const list = usePoll(async () => appPasswords(await call(client, 'GET', '/v1/files/app-passwords')), 0);
   const [label, setLabel] = useState('');
   const [purpose, setPurpose] = useState('files');
@@ -65,7 +66,7 @@ function LiveAppPasswords({ token }: { token: string }) {
     setBusy(true); setFailed(undefined);
     try { await job(); void list.reload(); } catch (e) {
       const stepUp = e instanceof ApiError && e.reason === 'step_up_required';
-      setFailed(`${what}: ${stepUp ? 'this needs a fresh passkey sign-in; sign out, sign in with your passkey and try again' : e instanceof Error ? e.message : String(e)}`);
+      setFailed(`${what}: ${stepUp ? 'the identity check did not finish, so nothing changed. Try again and confirm when asked' : e instanceof Error ? e.message : String(e)}`);
     } finally { setBusy(false); }
   };
   const pim = list.data?.pimDav === true && purpose === 'pim';

@@ -8,8 +8,15 @@ from fastapi.responses import StreamingResponse
 
 from ..auth import Principal
 from ..context import Gateway
-from ..errors import ErrorBody, error_responses
-from ..geo.map_packs import PACK_ID_PATTERN, MapPacks, MapSettings, Packs
+from ..errors import ApiError, ErrorBody, error_responses
+from ..geo.map_packs import (
+    PACK_ID_PATTERN,
+    Imports,
+    MapPacks,
+    MapSettings,
+    Packs,
+    Regions,
+)
 from ..identity.scopes import register_route_scope
 from .files import file_response
 
@@ -18,6 +25,8 @@ ORDER = 253
 # Same read scope as Map sites (routers/geo.py).
 register_route_scope("GET,HEAD", r"/v1/map/packs", ("nodes:read",))
 register_route_scope("GET", r"/v1/map/packs/[^/]+/archive", ("nodes:read",))
+register_route_scope("GET,HEAD", r"/v1/map/regions", ("nodes:read",))
+register_route_scope("GET,HEAD", r"/v1/map/imports", ("nodes:read",))
 
 PackPath = Annotated[str, Path(max_length=64, json_schema_extra={"pattern": PACK_ID_PATTERN})]
 ArchiveRange = Annotated[str | None, Header(alias="Range", max_length=256)]
@@ -34,6 +43,24 @@ def register(app: FastAPI, gw: Gateway) -> None:
                    region: Annotated[str | None, Query(pattern=PACK_ID_PATTERN, max_length=64)] = None) -> Packs:
         """List installed packs and optionally preview a region from the signed catalogue."""
         return service.list(region)
+
+    @app.get("/v1/map/regions", tags=["map"], operation_id="map.regions_list",
+             openapi_extra={"security": [{"bearer": ["nodes:read"]}]},
+             response_model_exclude_unset=True, responses=error_responses(401, 403))
+    def list_regions(_: Principal = Depends(gw.principal)) -> Regions:
+        """The signed catalogue of regions this box can add, or why it has none (state not_configured)."""
+        return service.regions()
+
+    @app.get("/v1/map/imports", tags=["map"], operation_id="map.imports_list",
+             openapi_extra={"security": [{"bearer": ["nodes:read"]}]},
+             responses=error_responses(401, 403, 409, 503))
+    def list_imports(p: Principal = Depends(gw.principal)) -> Imports:
+        """Map files the owner copied into the .incoming folder of the packs volume, each checked."""
+        if not p.is_owner:
+            gw.audit.append("authz.denied", p.as_dict(), None,
+                            {"attempted": "list map files to import", "reason": "permission_denied"})
+            raise ApiError(403, "permission_denied", "Only an owner can see the files waiting to be imported")
+        return service.imports()
 
     def open_pack(pack_id: PackPath, _: Principal = Depends(gw.principal)):
         # Keep the descriptor in the request dependency so it closes even on a disconnected stream.

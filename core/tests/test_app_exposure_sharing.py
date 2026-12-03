@@ -232,6 +232,30 @@ def from_peer(box: TestClient, peer: str) -> TestClient:
     return TestClient(box.app, client=(peer, 50000))
 
 
+POD_PEERS = ["10.42.0.7", "10.43.0.10", "::ffff:10.42.3.4"]  # k3s pod and service networks, inside the LAN's 10/8
+
+
+@pytest.mark.parametrize("peer", POD_PEERS)
+def test_an_app_pod_is_its_own_path_and_never_the_lan(peer):
+    assert path_of_peer(peer) == "pod"
+
+
+@pytest.mark.parametrize("peer", ["10.41.255.254", "10.44.0.1"])
+def test_the_rest_of_ten_slash_eight_is_still_the_lan(peer):
+    assert path_of_peer(peer) == "lan"
+
+
+@pytest.mark.parametrize("tier", ["private", "mesh", "public"])
+@pytest.mark.parametrize("peer", POD_PEERS)
+def test_no_tier_opens_an_app_to_another_apps_pod(box, clock, tier, peer):
+    # S-01: a pod reaching the gateway (agent apps may) is not a household device; it opens no app, whatever its tier.
+    set_tier(box, clock, tier)
+    token = session_token(box, "zeus")
+    assert open_app(from_peer(box, LAN_V4), token, LAN).status_code == 200
+    r = open_app(from_peer(box, peer), token, LAN)
+    assert r.status_code == 404 and r.text != "hello from the app", (tier, peer, r.status_code)
+
+
 @pytest.mark.parametrize("tier", ["private", "mesh", "public"])
 @pytest.mark.parametrize("host", [LAN, MESH])
 @pytest.mark.parametrize("peer", ALL_PEERS)

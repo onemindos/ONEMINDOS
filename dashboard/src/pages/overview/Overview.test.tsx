@@ -14,7 +14,7 @@ const state = vi.hoisted(() => ({
   signOut: vi.fn(),
   paths: [] as string[],
 }));
-vi.mock('../../shell/spacesPreview', () => ({ useSpacesPreview: () => ({ enabled: state.enabled }) }));
+vi.mock('../../shell/spacesDesktop', () => ({ useSpacesDesktop: () => ({ enabled: state.enabled }) }));
 vi.mock('../../shell/Shell', () => ({ useShell: () => ({ openPalette: state.openPalette }) }));
 vi.mock('../../session', () => ({
   useSignedIn: () => ({ token: 'fixture', mock: state.mock, api: {} }),

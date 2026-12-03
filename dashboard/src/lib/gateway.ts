@@ -7,10 +7,16 @@ import { ApiError } from '../api/types';
 import { getPasskey } from './webauthn';
 import { askBoxCode } from './boxcode';
 import { askVerification } from './verification';
+import { withProtocol } from './protocol';
+import { withRateLimitRetry } from './rateLimit';
+
+// One wrapped transport for every screen: it declares this build's protocol (so a 'protocol too old' answer reaches
+// useUpdateNeeded) and resends a read refused only for pace. fetch is looked up per call so tests can replace it.
+const transport = withProtocol(withRateLimitRetry((input: string, init?: RequestInit) => fetch(input, init)));
 
 /** Confirm a change in place with the proof required by the hub (D-034). */
 export function useGateway(token: string): OneMind {
-  return useMemo(() => new OneMind({ baseUrl: window.location.origin, token, retries: 1, stepUp: getPasskey, stepUpVerification: askVerification, boxCode: askBoxCode }), [token]);
+  return useMemo(() => new OneMind({ baseUrl: window.location.origin, token, retries: 1, fetch: (input, init) => transport(String(input), init), stepUp: getPasskey, stepUpVerification: askVerification, boxCode: askBoxCode }), [token]);
 }
 
 /** The dashboard code for an SDK error: no answer at all (status 0) is 'network', as api/client.ts says it. */

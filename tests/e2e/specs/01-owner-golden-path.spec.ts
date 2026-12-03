@@ -6,6 +6,7 @@
  */
 import { expect, test } from '@playwright/test';
 import { APPROVE_TIMEOUT_MS, hubEnv, type HubEnv } from '../lib/env';
+import { skipUnlessExpected } from '../lib/expected';
 import { Hub } from '../lib/hub';
 import { recordAction } from '../lib/runlog';
 import { approveOnScreen, navTo, openTokenForm, signIn } from '../lib/session';
@@ -14,7 +15,7 @@ test.describe.configure({ mode: 'serial' });
 
 const env = hubEnv();
 const E = env as HubEnv;
-test.skip('missing' in env, 'missing' in env ? env.missing : '');
+skipUnlessExpected('missing' in env, 'missing' in env ? env.missing : '');
 
 test.beforeAll(async ({ request }) => {
   // A previous, interrupted run may have left the app installed: start from "not installed".
@@ -31,7 +32,7 @@ test('a wrong token is refused on the sign-in screen', async ({ page }) => {
 });
 
 test('the first-run dashboard wizard saves the box name and backup preference', async ({ page, request }) => {
-  test.skip(process.env.E2E_DISPOSABLE_HUB !== '1', 'requires a fresh disposable hub from the test harness');
+  skipUnlessExpected(process.env.E2E_DISPOSABLE_HUB !== '1', 'E2E_DISPOSABLE_HUB is not 1: requires a fresh disposable hub from the test harness');
   const hub = new Hub(request, E.url, E.ownerToken);
   await signIn(page, E.ownerToken, true);
   expect(await hub.get('/v1/onboarding/state')).toMatchObject({ complete: true });

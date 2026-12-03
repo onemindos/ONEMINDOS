@@ -4,14 +4,15 @@
 // a dry run that changes nothing) and shows which disks would be written, the safety checks and the
 // warnings. Step 2 files the request (POST /v1/storage/actions); the owner decides in Approvals, where
 // a destructive action needs their passkey. Nothing is changed from this page.
-import { useMemo, useRef, useState } from 'react';
+import { useRef, useState } from 'react';
 import { Link } from 'react-router';
-import { OneMind, OneMindError, type components } from '@onemind/sdk';
+import { OneMindError, type components } from '@onemind/sdk';
 import { Button, Card, StatusPill } from '@onemind/ui';
 import { uuidv4 } from '../../lib/uuid';
 import { useSignedIn } from '../../session';
 import { href } from '../../shell/routes';
 import { record, records, str } from '../records';
+import { useGateway } from '../../lib/gateway';
 
 type PlanRequest = components['schemas']['StoragePlanRequest'];
 type ActionType = PlanRequest['type'];
@@ -62,7 +63,7 @@ export function StorageChanges({ summary, disks }: { summary: Record<string, unk
 }
 
 function LiveChanges({ token, owner, summary: s, disks: all }: { token: string; owner: boolean; summary: Record<string, unknown> | undefined; disks: Record<string, unknown>[] | undefined }) {
-  const sdk = useMemo(() => new OneMind({ baseUrl: window.location.origin, token, retries: 1 }), [token]);
+  const sdk = useGateway(token);
   const members = Array.isArray(s?.members) ? records(s.members) : [];
   const on = s?.enabled === true && s.available === true;
   const [type, setType] = useState<ActionType>('storage.mirror.create');

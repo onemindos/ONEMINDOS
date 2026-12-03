@@ -6,6 +6,7 @@
 #   TRACKER=tracker.json BIN=<dir with trivy, syft> \
 #     os/update/scan-rootfs.sh <rootfs-dir> <board> <outdir> <file-prefix>
 # Writes <prefix>.check.json .vex.json .spdx.json .cve-report.json (Trivy JSON) .clamav.log .gate.json
+#   .licences.json/.md (licence-gate.py, also annotates the SBOM) .debsecan.txt (in TOOLS, default onemind-tools:ci)
 set -eu
 RF=$1; BOARD=$2; OUT=$3; P=$4
 : "${TRACKER:?}" "${BIN:?}"
@@ -19,6 +20,14 @@ python3 -I "$U/check-security.py" --packages "$RF/usr/lib/onemind/packages.txt" 
 python3 -I "$U/debian-vex.py" --tracker "$TRACKER" --status "$RF/var/lib/dpkg/status" --id-suffix "$BOARD" \
   --out "$OUT/$P.vex.json"
 "$BIN/syft" scan "dir:$RF" --quiet --source-name "onemind-$BOARD" -o "spdx-json=$OUT/$P.spdx.json"
+# Task I29: debian/copyright of the Lane I packages (licence-watch.txt), recorded in the SBOM; non-open fails below.
+LICENCE=0
+python3 -I "$U/licence-gate.py" --rootfs "$RF" --sbom "$OUT/$P.spdx.json" --out "$OUT/$P.licences.json" \
+  --markdown "$OUT/$P.licences.md" || LICENCE=1
+# debsecan against the image's dpkg status (the same rootfs as packages.txt), attached to the release notes.
+TOOLS=${TOOLS:-onemind-tools:ci}
+docker run --rm -v "$RF/var/lib/dpkg/status":/status:ro "$TOOLS" debsecan --suite trixie --format detail --status /status \
+  > "$OUT/$P.debsecan.txt" 2>&1 || echo "debsecan could not finish (exit $?)" >> "$OUT/$P.debsecan.txt"
 "$BIN/trivy" rootfs --quiet --scanners vuln --pkg-types os --vex "$OUT/$P.vex.json" --show-suppressed \
   --format json --output "$OUT/$P.cve-report.json" "$RF"
 # Trivy records local paths (the rootfs dir, the VEX file); the report is published, so drop them.
@@ -30,3 +39,4 @@ docker run --rm --user 0 --network host -v "$RF":/scan:ro --entrypoint /bin/sh "
   > "$OUT/$P.clamav.log" 2>&1 || true   # clamscan exits 1 on a hit; scan-gate.py reads the summary
 python3 -I "$U/scan-gate.py" --trivy "$OUT/$P.cve-report.json" --clamav "$OUT/$P.clamav.log" \
   --check "$OUT/$P.check.json" --board "$BOARD" --out "$OUT/$P.gate.json"
+[ "$LICENCE" = 0 ] || { echo "licence gate failed: see $P.licences.json" >&2; exit 1; }

@@ -3,6 +3,7 @@ import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
 import { renderApp } from '../test/helpers';
+import { spacesResponse } from '../test/spacesHub';
 
 interface Sent { call: string; body?: unknown; key: string | null }
 
@@ -14,6 +15,7 @@ function hub() {
     const method = options?.method ?? 'GET';
     const body = options?.body ? JSON.parse(String(options.body)) : undefined;
     sent.push({ call: `${method} ${path}`, body, key: new Headers(options?.headers).get('Idempotency-Key') });
+    if (path === '/v1/me/spaces') return spacesResponse();
     if (path === '/v1/agents/kill-switch') return Response.json({ on: false });
     if (path === '/v1/stop' && method === 'POST') {
       stops = [{
@@ -41,7 +43,6 @@ afterEach(() => vi.unstubAllGlobals());
 
 async function openStop(user: ReturnType<typeof userEvent.setup>, token: string) {
   renderApp({ token, mock: false, knownRole: false, route: '/settings/desktop' });
-  await user.click(await screen.findByRole('checkbox', { name: 'Spaces (preview)' }));
   await user.click(await screen.findByRole('link', { name: 'Open Stop' }));
   return within(await screen.findByRole('region', { name: 'Stop' }));
 }

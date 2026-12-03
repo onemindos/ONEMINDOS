@@ -3,7 +3,6 @@
 package cli
 
 import (
-	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -97,17 +96,16 @@ func mcpCommands(a *App) []*cobra.Command {
 	return []*cobra.Command{mcp}
 }
 
-func mcpPost(t *target, msg string, timeout time.Duration) (int, []byte, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), timeout)
-	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimRight(t.hub, "/")+"/mcp", bytes.NewReader([]byte(msg)))
+func (a *App) mcpPost(t *target, msg string, timeout time.Duration) (int, []byte, error) {
+	c, err := a.clientFor(t)
 	if err != nil {
 		return 0, nil, err
 	}
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Accept", "application/json, text/event-stream")
-	req.Header.Set("Authorization", "Bearer "+t.token)
-	resp, err := http.DefaultClient.Do(req)
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	resp, err := c.Raw(ctx, http.MethodPost, "/mcp", map[string]string{
+		"Content-Type": "application/json", "Accept": "application/json, text/event-stream",
+	}, []byte(msg))
 	if err != nil {
 		return 0, nil, exitWith(ExitUnreachable, "network", "cannot reach the hub")
 	}
@@ -117,7 +115,7 @@ func mcpPost(t *target, msg string, timeout time.Duration) (int, []byte, error) 
 }
 
 func checkAgentToken(a *App, t *target) error {
-	status, _, err := mcpPost(t, `{"jsonrpc":"2.0","id":1,"method":"ping"}`, a.G.Timeout)
+	status, _, err := a.mcpPost(t, `{"jsonrpc":"2.0","id":1,"method":"ping"}`, a.G.Timeout)
 	if err != nil {
 		return err
 	}
@@ -150,7 +148,7 @@ func (a *App) mcpDoctor() error {
 	if err := checkAgentToken(a, t); err != nil {
 		return fail("agent token", err)
 	}
-	st, body, err := mcpPost(t, `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"onemind-doctor","version":"0"}}}`, a.G.Timeout)
+	st, body, err := a.mcpPost(t, `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"onemind-doctor","version":"0"}}}`, a.G.Timeout)
 	if err != nil || st != http.StatusOK {
 		return fail("initialize", exitWith(ExitError, "error", fmt.Sprintf("initialize: HTTP %d %v", st, err)))
 	}
@@ -161,7 +159,7 @@ func (a *App) mcpDoctor() error {
 		} `json:"result"`
 	}
 	_ = json.Unmarshal(body, &init)
-	_, body, err = mcpPost(t, `{"jsonrpc":"2.0","id":2,"method":"tools/list"}`, a.G.Timeout)
+	_, body, err = a.mcpPost(t, `{"jsonrpc":"2.0","id":2,"method":"tools/list"}`, a.G.Timeout)
 	if err != nil {
 		return fail("tools/list", err)
 	}

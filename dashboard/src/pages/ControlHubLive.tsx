@@ -4,8 +4,8 @@
 // Every panel also polls every 30 s, so a hub without the stream, a proxy that buffers it or a
 // missed event never leaves the board frozen. A panel whose last refresh failed, or whose answer is
 // older than three polls, says so instead of passing old data off as live.
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { OneMind, OneMindError } from '@onemind/sdk';
+import { useEffect, useRef, useState } from 'react';
+import { OneMindError } from '@onemind/sdk';
 import { formatAgo, type BackupStatus, type StorageStatus } from '@onemind/ui';
 import { ApiError } from '../api/types';
 import type { AlertInfo, MonitoringSummary } from '../api/wiring';
@@ -15,6 +15,7 @@ import { useHub } from '../data/hub';
 import { usePoll, type Polled } from '../lib/hooks';
 import type { View } from '../shell/roles';
 import { useSignedIn } from '../session';
+import { useGateway } from '../lib/gateway';
 
 /** The fallback poll for every panel (the hub's own lists poll faster, see data/hub.tsx). */
 export const BOARD_POLL_MS = 30_000;
@@ -77,7 +78,7 @@ function toApiError(e: unknown): unknown {
 export function useBoard(): Board {
   const { api, token, mock } = useSignedIn();
   const hub = useHub();
-  const sdk = useMemo(() => new OneMind({ baseUrl: window.location.origin, token, retries: 1 }), [token]);
+  const sdk = useGateway(token);
   const read = async (path: string): Promise<unknown> => {
     try {
       return await sdk.call<unknown>({ method: 'GET', path });

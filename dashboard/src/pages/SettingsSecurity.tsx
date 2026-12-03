@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { useMemo, useState } from 'react';
+import { useState } from 'react';
 import { Link } from 'react-router';
 import { OneMind, OneMindError, type components } from '@onemind/sdk';
 import { Card, PageHeader } from '@onemind/ui';
@@ -8,7 +8,9 @@ import { usePoll } from '../lib/hooks';
 import { useSignedIn } from '../session';
 import { useShell } from '../shell/Shell';
 import { AccessGrants } from './AccessGrants';
+import { FamilyEditor } from './FamilyEditor';
 import { AgentInputsEditor, AppSharingEditor } from './PermissionEditors';
+import { useGateway } from '../lib/gateway';
 
 const account = '/settings/account';
 const object = (value: unknown): Record<string, unknown> =>
@@ -97,14 +99,47 @@ export function SettingsSecurity() {
         <dt><Link to={href}>{title}</Link></dt><dd>{state}</dd>
       </div>)}</dl> : <p role="status">Checking security settings…</p>}
     </Card>
+    {owner && <HardwareKeys sdk={sdk} />}
   </>;
+}
+
+// TPM and security keys (I27): what this box's own hardware says, read by the host service (GET /v1/system/hardware-keys).
+const pcr = (hex: string) => hex.replace(/(.{8})(?=.)/g, '$1 ');
+
+function HardwareKeys({ sdk }: { sdk: OneMind }) {
+  const read = usePoll(async () => {
+    try {
+      return { view: object(await get(sdk, '/v1/system/hardware-keys')), failed: false };
+    } catch {
+      return { view: {}, failed: true };
+    }
+  }, 0);
+  if (!read.data) return <Card title="TPM and security keys"><p role="status">Reading the TPM and security keys…</p></Card>;
+  const { view, failed } = read.data;
+  if (failed || view.available !== true) {
+    return <Card title="TPM and security keys"><p>{failed ? 'The TPM and security keys could not be read.' : String(view.message ?? 'The box could not read its hardware keys.')}</p></Card>;
+  }
+  const tpm = object(view.tpm);
+  const keys = Array.isArray(view.security_keys) ? view.security_keys.map(object) : [];
+  const drives = Array.isArray(view.nvme_drives) ? view.nvme_drives.map(object) : [];
+  return <Card title="TPM and security keys">
+    <dl>
+      <div><dt>TPM unlock state (PCR 7)</dt><dd>{typeof tpm.pcr7_sha256 === 'string' ? <code>{pcr(tpm.pcr7_sha256)}</code>
+        : tpm.present === true ? String(tpm.problem ?? 'Unknown') : 'No TPM 2.0 on this box'}</dd></div>
+      <div><dt>Security keys plugged in</dt><dd>{view.security_keys_available !== true ? 'Unknown'
+        : keys.length ? keys.map((key, i) => <span key={i}>{i ? ', ' : ''}{typeof key.name === 'string' ? key.name : `USB ${String(key.vendor_id)}:${String(key.product_id)}`}</span>) : 'None'}</dd></div>
+      <div><dt>Fast wipe on NVMe drives</dt><dd>{view.nvme_available !== true ? 'Unknown'
+        : drives.length ? drives.map((d, i) => <span key={i}>{i ? '; ' : ''}{typeof d.model === 'string' && d.model ? d.model : String(d.device)}: {d.sanitize === true ? 'sanitize supported' : 'sanitize not offered'}</span>) : 'No NVMe drives'}</dd></div>
+    </dl>
+    <p>PCR 7 is the Secure Boot state the encrypted data unlock is bound to. If it changes after an update, the box asks for the recovery key.</p>
+  </Card>;
 }
 
 const names = (value: unknown) => Array.isArray(value) && value.every((item) => typeof item === 'string') ? value.join(', ') || 'None' : 'Unknown';
 
 function useSecuritySdk() {
   const { token } = useSignedIn();
-  return useMemo(() => new OneMind({ baseUrl: window.location.origin, token, retries: 1 }), [token]);
+  return useGateway(token);
 }
 
 type By = 'person' | 'app' | 'agent';
@@ -141,6 +176,7 @@ function PermissionList({ sdk, by }: { sdk: OneMind; by: By }) {
     {current && <PermissionDetail key={current.id} sdk={sdk} by={by} id={current.id} role={current.role} />}
     {/* Owner writer screens (#1214): the hub asks for the step-up in place when a change adds power. */}
     {current && owner && by === 'app' && <AppSharingEditor key={`share-${current.id}`} appId={current.id} appName={current.name} />}
+    {current && owner && by === 'person' && current.role !== 'owner' && <FamilyEditor key={`family-${current.id}`} personId={current.id} />}
     {current && owner && by === 'agent' && <AgentInputsEditor key={`inputs-${current.id}`} agentId={current.id} />}
   </>;
 }
@@ -208,7 +244,7 @@ export function SettingsActivityMonitor() {
   const services = usePoll(() => measured(sdk.call<components['schemas']['ServicesView']>({ method: 'GET', path: '/v1/system/services' })), 5000);
   const activity = usePoll(async () => Promise.all([
     summarize(get(sdk, '/v1/agents'), count('registered agents')),
-    summarize(sdk.actions.list(), (data) => {
+    summarize(sdk.actions.listAll({ state: 'awaiting_approval' }), (data) => {
       const pending = data.filter((action) => action.requested_by.kind === 'agent' && action.state === 'awaiting_approval');
       return `${pending.length} agent requests waiting for approval`;
     }),

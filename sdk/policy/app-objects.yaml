@@ -9,7 +9,7 @@
 # list every app whose result changes. Adding to `pod_security.reviewed` or
 # `capabilities.add_allowed` widens what runs on the box.
 schema: onemind.io/app-objects/v1
-version: 3
+version: 4
 
 # apiVersion/kind pairs an app may ship. Everything else is refused (K-01), including every
 # cluster-scoped kind (Namespace, ClusterRole, ClusterRoleBinding, CRDs, webhooks, PVs,
@@ -83,6 +83,13 @@ network:
     - fc00::/7
     - fe80::/10
     - ::1/128
+  # An explicit CIDR in spec.network.egress may not reach any range above, not even partly (X-02): 0.0.0.0/0 is
+  # refused, write `internet` instead. Only an app listed here may name a range inside them, and only inside the
+  # CIDRs listed for it. The install and update plan shows every egress entry, so the owner approves the exact
+  # range, and a plan with an explicit CIDR is never accepted by a standing approval. Version 4 (S-02) adds this;
+  # no shipped app declares a CIDR, so no app's result changes. Entry shape:
+  #   <app-id>: {cidrs: [<cidr>, ...], reviewed: "YYYY-MM-DD", reason: "why this app needs it"}
+  reviewed_egress: {}
   # Ingress into an app namespace is allowed from its own pods and from pods in namespaces with
   # this label (the gateway's app proxy, CORE-NET / H-29).
   proxy_namespace_label: {onemind.io/role: gateway-proxy}
@@ -115,10 +122,12 @@ rules:
   V-02: Service externalIPs are not allowed
   P-01: storageClassName is not allowed
   I-01: image must be pinned by digest (@sha256:)
+  I-02: the rendered manifests run an image the approval plan did not show
   R-01: RoleBinding must reference a Role in the app's namespace, not a ClusterRole
   R-02: RoleBinding subjects must be ServiceAccounts of the app's namespace
   R-03: Role rules may only name the app kinds' API groups, and no wildcards, namespaces, exec/attach/proxy/token subresources, escalate/bind/impersonate, or write verbs on services, endpoints, pods, workloads, secrets and service accounts (read-only in v0)
   X-01: spec.network.egress entry is not internet, none or a CIDR
+  X-02: spec.network.egress CIDR reaches the LAN, the mesh, the pod network, link-local or cloud metadata, or loopback, and is not reviewed for this app
   Z-01: remote kustomize bases (URLs, git) are not allowed
   Z-02: kustomize path leaves the app folder
   Z-03: helm charts and kustomize plugins are not allowed

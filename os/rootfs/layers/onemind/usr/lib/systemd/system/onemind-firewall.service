@@ -18,7 +18,8 @@ RemainAfterExit=yes
 ExecStartPre=/usr/sbin/nft -c -f /usr/lib/onemind/host.nft
 ExecStart=/usr/sbin/nft -f /usr/lib/onemind/host.nft
 ExecStartPost=-/bin/sh -c 'for f in /etc/onemind/host.d/*.nft /etc/onemind/host.local.nft; do if [ -r "$f" ]; then /usr/sbin/nft -f "$f" || echo "onemind-firewall: $f failed" >&2; fi; done; true'
-ExecStop=/usr/sbin/nft delete table inet onemind_host
+# No ExecStop (OS-21): deleting the table would leave input unfiltered while services still run (stop, shutdown) and
+# open a gap on restart. The table stays loaded; the next start replaces it in one atomic transaction (add + flush + table).
 ProtectHome=yes
 PrivateTmp=yes
 

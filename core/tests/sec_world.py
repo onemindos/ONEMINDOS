@@ -29,6 +29,7 @@ from onemind_core.app import create_app
 from onemind_core.files.settings import FilesSettings
 from onemind_core.identity import IdentitySettings
 from onemind_core.netpath import LAN_NETS
+from onemind_core.display import DisplaySettings
 from onemind_core.photos import PhotosSettings
 
 # Columns of the matrix, in the order the report shows them.
@@ -126,6 +127,7 @@ class World:
         # PHOTOS likewise (off, every caller would get 404 before the role gate runs).
         sections = {**settings.sections, "files": FilesSettings(root=tmp_path / "files", min_free_bytes=0),
                     "photos": PhotosSettings(enabled=True, dir=tmp_path / "photos"),
+                    "display": DisplaySettings(dir=tmp_path / "display", outputs_file=tmp_path / "display-outputs.json"),
                     "identity": IdentitySettings(rp_id="localhost", origins=("http://localhost",),
                                                  box_code_file=tmp_path / "box-code.json")}
         self.settings = replace(settings, tokens_file=self.tokens_path, sections=sections)
@@ -168,11 +170,16 @@ class World:
         assert r.status_code == 201, r.text
         return r.json()["id"]
 
+    def plan_of(self, action_id: str) -> dict:
+        """The approve body that binds to the plan the owner was shown (G-03)."""
+        r = self.client.get(f"/v1/actions/{action_id}", headers=self.static("owner"))
+        return {"plan_sha256": r.json()["plan_sha256"]}
+
     def owner_approve(self, action_id: str) -> dict:
         path = f"/v1/actions/{action_id}"
         owner = self._identity.get("owner")
         if owner is None:
-            r = self.client.post(f"{path}/approve", headers=self.static("owner"))
+            r = self.client.post(f"{path}/approve", headers=self.static("owner"), json=self.plan_of(action_id))
         else:
             from test_identity import box_code
 
@@ -420,7 +427,8 @@ def p_action(w: World) -> Req:
 
 
 def p_approve(w: World) -> Req:
-    return Req(f"/v1/actions/{w.owner_action()}/approve")
+    aid = w.owner_action()
+    return Req(f"/v1/actions/{aid}/approve", json=w.plan_of(aid))
 
 
 def p_deny(w: World) -> Req:
