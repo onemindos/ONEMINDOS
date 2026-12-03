@@ -430,7 +430,7 @@ jobs:
       - name: Image, then the installer stick (throwaway dev keys, destroyed in the container)
         run: |
           make image BOARD=x86_64-efi TOOLS=onemind-tools:ci VERSION=0.1.0-dev.${{ github.run_number }}
-          sudo rm -f out/rootfs-debian-*.tar
+          rm -f out/rootfs-debian-*.tar
           make installer BOARD=installer-x86_64 TOOLS=onemind-tools:ci
       - name: Installer test (I1-I5)
         run: make installer-test BOARD=installer-x86_64 TOOLS=onemind-tools:ci

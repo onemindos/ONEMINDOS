@@ -449,7 +449,7 @@ class DryRunDevPathIsUnchanged(unittest.TestCase):
         step = next(s for s in img["steps"] if s.get("name", "").startswith("Image, then the installer stick"))
         self.assertEqual(step["run"].splitlines(), [
             "make image BOARD=x86_64-efi TOOLS=onemind-tools:ci VERSION=0.1.0-dev.${{ github.run_number }}",
-            "sudo rm -f out/rootfs-debian-*.tar",
+            "rm -f out/rootfs-debian-*.tar",  # the runner's own file: no sudo, so it also runs on the onemind-kvm pool
             "make installer BOARD=installer-x86_64 TOOLS=onemind-tools:ci"])
         sec = nightly_installer()
         stick = next(s for s in sec["steps"] if s.get("name") == "The image the stick carries, then the stick")["run"]
