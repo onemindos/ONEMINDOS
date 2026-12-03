@@ -3,6 +3,15 @@
 # Criteria: test/qemu/CRITERIA.md (pre-registered). Called by image.yml, nightly.yml and
 # security-nightly.yml (which passes `snapshot`: the battery then builds from the commit plus the
 # generated snapshot change, os/update/pick-snapshot.py apply, exactly as the release build does).
+# `part` (founder, 2026-12-02: CI wall-clock time held merges for hours) lets image.yml run one board's battery
+# as parallel legs instead of one long serial job, with the same steps and the same pass/fail rules:
+#   all        (default) every step below, in order, exactly as before: nightly, security-nightly, dispatch
+#   boot       fixtures, first boot (F0-F4, if `firstboot`) and the firewall scan (FW1-FW4, if `firewall`)
+#   secureboot the Secure Boot test image's steps, if `secureboot`: SB1-SB9, the UKI-route flows (U1-U5) and the
+#              rescue system (RS1-RS5); they build from the rootfs tar, no fixtures
+#   tests      fixtures and `make battery` up to `upto` (the T tests)
+# Every leg builds its own rootfs and tools image, so no leg waits for another or shares a disk with it. The
+# fixture build (with its T0 build checks) runs in each leg that boots the fixture disk: boot and tests.
 name: battery
 on:
   workflow_call:
@@ -18,6 +27,7 @@ on:
       # Boot route of the fixtures (Lane S part S-K, CRITERIA.md section 5): '' = the board's default (the signed-UKI
       # route on x86_64-efi, GRUB on vm-do), 'grub' = GRUB-route fixtures (SECUREBOOT=0) on x86_64-efi too.
       route: {type: string, default: ''}
+      part: {type: string, default: all}
   workflow_dispatch:
     inputs:
       board: {type: string, default: x86_64-efi}
@@ -25,12 +35,14 @@ on:
       leg: {type: string, default: debian}
       runner: {type: string, default: ubuntu-24.04}
       route: {type: string, default: ''}
+      part: {type: string, default: all}
 permissions:
   contents: read
 # Pull-request runs only: a newer push supersedes the old run. The group differs from the caller's
 # (image-<ref>), otherwise a called workflow would cancel its own caller. Main, nightly and tags never cancel.
+# The part is in the group too: the legs of one board run side by side and must never cancel each other.
 concurrency:
-  group: battery-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}-${{ inputs.board }}-${{ inputs.leg }}-${{ inputs.upto }}-${{ inputs.snapshot != '' }}
+  group: battery-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}-${{ inputs.board }}-${{ inputs.leg }}-${{ inputs.upto }}-${{ inputs.snapshot != '' }}-${{ inputs.route }}-${{ inputs.part }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   battery:
@@ -39,6 +51,15 @@ jobs:
     runs-on: ${{ (inputs.runner == 'ubuntu-24.04' && github.workflow != 'security-nightly' && vars.KVM_RUNNER == 'on' && (contains(fromJSON('["push","schedule","workflow_dispatch","merge_group"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository))) && fromJSON('["self-hosted","onemind-kvm"]') || inputs.runner }}
     timeout-minutes: 240
     steps:
+      # A misspelt part would quietly skip steps, so anything but the four names fails the job at once.
+      - name: Check the part input
+        env:
+          PART: ${{ inputs.part }}
+        run: |
+          case "$PART" in
+            all|boot|secureboot|tests) echo "battery part: $PART" ;;
+            *) echo "::error::unknown battery part '$PART' (all, boot, secureboot or tests)"; exit 1 ;;
+          esac
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
       - name: Free disk space
         if: runner.environment == 'github-hosted'
@@ -76,33 +97,37 @@ jobs:
             --cache-from type=gha,scope=tools-${{ inputs.runner }} --cache-to type=gha,mode=max,scope=tools-${{ inputs.runner }} \
             --load -t onemind-tools:ci .
       - name: Fixtures (T0 build checks)
+        if: inputs.part != 'secureboot'
         run: make fixtures BOARD=${{ inputs.board }} LEG=${{ inputs.leg }} UPTO=${{ inputs.upto }} ${{ inputs.route == 'grub' && 'SECUREBOOT=0' || '' }} TOOLS=onemind-tools:ci
       - name: First boot into OneMind (F0-F4, test/qemu/CRITERIA-FIRSTBOOT.md)
-        if: inputs.firstboot
+        if: inputs.firstboot && (inputs.part == 'all' || inputs.part == 'boot')
         run: make firstboot BOARD=${{ inputs.board }} TOOLS=onemind-tools:ci
       # S-13 (test/qemu/CRITERIA-SECUREBOOT.md): signed UKI under OVMF Secure Boot with throwaway keys. Blocking:
       # secureboot.py exits non-zero unless every SB verdict is PASS (no continue-on-error: a broken signed-boot
       # path must not ship green, rv9 T1). Needs the rootfs tar, so it runs before the battery step deletes it.
       # Since Lane S the signed-UKI route is x86_64-efi's default (D-019): SB8 and SB9 boot the same image with
       # Secure Boot off and in setup mode.
+      # These three steps (SB1-SB9, U1-U5, RS1-RS5) use only the Secure Boot test image built from the rootfs tar, never
+      # the fixtures, so they are the `secureboot` leg (image.yml battery-secureboot) and run nowhere else there.
       - name: Secure Boot and signed UKI (SB1-SB9)
-        if: inputs.secureboot
+        if: inputs.secureboot && (inputs.part == 'all' || inputs.part == 'secureboot')
         run: make secureboot-test TOOLS=onemind-tools:ci
       # Lane S part S-IJ (test/qemu/CRITERIA-UKIFLOWS.md): boot lock, owner rollback, recovery mode and factory reset
       # on the signed-UKI route, on the image the step above built. Blocking, like the step above.
       - name: Boot lock, rollback, recovery and reset on the UKI route (U1-U5)
-        if: inputs.secureboot
+        if: inputs.secureboot && (inputs.part == 'all' || inputs.part == 'secureboot')
         run: make ukiflows-test TOOLS=onemind-tools:ci
       # Lane S part S-R (test/qemu/CRITERIA-RESCUE.md RS1-RS5): the rescue system on the same Secure Boot image. Not
       # blocking until its first green run (new harness, never booted yet); then continue-on-error goes, as for SB.
       - name: Rescue system in the recovery partition (RS1-RS5)
-        if: inputs.secureboot
+        if: inputs.secureboot && (inputs.part == 'all' || inputs.part == 'secureboot')
         continue-on-error: true
         run: make rescue-test TOOLS=onemind-tools:ci
       - name: Host firewall scan from a second VM (FW1-FW4, test/qemu/CRITERIA-FIREWALL.md)
-        if: inputs.firewall
+        if: inputs.firewall && (inputs.part == 'all' || inputs.part == 'boot')
         run: make firewall BOARD=${{ inputs.board }} TOOLS=onemind-tools:ci
       - name: Battery up to ${{ inputs.upto }}
+        if: inputs.part == 'all' || inputs.part == 'tests'
         run: |
           rm -f out/rootfs-*.tar
           make battery BOARD=${{ inputs.board }} UPTO=${{ inputs.upto }} TOOLS=onemind-tools:ci
@@ -133,7 +158,8 @@ jobs:
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:
-          name: battery-${{ inputs.leg }}-${{ inputs.board }}-${{ inputs.upto }}${{ inputs.snapshot != '' && '-security' || '' }}
+          # part all keeps the old name; a leg adds its part, so the legs of one run never upload the same name.
+          name: battery-${{ inputs.leg }}-${{ inputs.board }}-${{ inputs.upto }}${{ inputs.part != 'all' && format('-{0}', inputs.part) || '' }}${{ inputs.snapshot != '' && '-security' || '' }}
           path: |
             out/battery-${{ inputs.board }}/
             out/firstboot-${{ inputs.board }}/results.json

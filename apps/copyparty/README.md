@@ -9,7 +9,7 @@ File server in one program: browse, upload, download and share files from a brow
 |---|---|
 | Version | 1.20.27 (upstream release `v1.20.27`, published 2026-11-22) |
 | Licence | `MIT`, Market class **L1** (licence gate, scan of 2026-11-23) |
-| Tier | `community` (set by CI: sdk/tools/app-gate) |
+| Tier | `blocked` (set by CI: sdk/tools/app-gate) |
 | Quality | `bronze` (computed by the gate from its evidence, never set by hand) |
 | Category | files |
 | GitHub | <https://github.com/9001/copyparty> |
