@@ -26810,6 +26810,25 @@
         "title": "TotpSetup",
         "type": "object"
       },
+      "TotpSetupBody": {
+        "properties": {
+          "password": {
+            "anyOf": [
+              {
+                "maxLength": 1024,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "your current password; asked when you have one (#1281)",
+            "title": "Password"
+          }
+        },
+        "title": "TotpSetupBody",
+        "type": "object"
+      },
       "TpmView": {
         "additionalProperties": false,
         "properties": {
@@ -37227,7 +37246,25 @@
     },
     "/v1/auth/totp/setup": {
       "post": {
+        "description": "Start an authenticator: asks for your current password, and once the box has passkeys a step-up (#1281).",
         "operationId": "auth.totp.setup",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/TotpSetupBody"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "content": {
@@ -37268,6 +37305,36 @@
               }
             },
             "description": "stale_precondition, expired, conflict or policy_refused"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request body over its limit (payload_too_large)"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request failed validation (conflict, with the bad fields in message)"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Too many requests, attempts or open streams, or the pending-action cap (rate_limited); see Retry-After"
           }
         },
         "summary": "Totp Setup",

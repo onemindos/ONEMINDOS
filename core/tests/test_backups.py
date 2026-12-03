@@ -1176,7 +1176,7 @@ def test_signed_in_owner_can_claim_approved_backup_kit_and_finish_onboarding(set
         backups.agent = FakeAgent(clock)
         add_usb(home, backups)
         headers = setup_bearer_owner(home)
-        pending = home.post("/v1/auth/totp/setup", headers=headers)
+        pending = home.post("/v1/auth/totp/setup", headers=headers, json={"password": PASSWORD})
         assert pending.status_code == 200, pending.text
         secret = pending.json()["one_time"]["secret"]
 

@@ -784,7 +784,7 @@ def test_password_only_approves_a_reversible_action_and_can_remove_its_sole_l1_k
 
 
 def _enable_totp(c, clock):
-    pending = c.post("/v1/auth/totp/setup", headers=csrf(c))
+    pending = c.post("/v1/auth/totp/setup", headers=csrf(c), json={"password": PASSWORD})
     assert pending.status_code == 200, pending.text
     secret = pending.json()["one_time"]["secret"]
     code = totp_code(secret, int(clock.now.timestamp() // 30))

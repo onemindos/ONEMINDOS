@@ -339,6 +339,11 @@ func explainAccount(err error) error {
 	if errors.As(err, &e) && e.Status == 403 && (e.Reason == "session_required" || e.Reason == "") {
 		return fmt.Errorf("%w\nChanging your sign-in needs a signed-in session, not an API token. Do it in the dashboard (Settings > Account and security)", err)
 	}
+	if errors.As(err, &e) && e.Reason == "step_up_required" {
+		// #1281: once the box has passkeys, changing your own sign-in needs a fresh check. The CLI cannot show a
+		// passkey prompt; a fresh password-and-authenticator sign-in counts for a few minutes.
+		return fmt.Errorf("%w\nThis change needs a fresh check: run `onemind login` with your password and authenticator code and repeat it within 5 minutes, or make it in the dashboard (Settings > Account and security), which asks for your passkey", err)
+	}
 	return explainGateway(err)
 }
 

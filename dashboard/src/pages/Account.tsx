@@ -85,7 +85,7 @@ export function Account() {
       </Load>
       {(api.changePassword || api.setupTotp || api.updateIdentityEmail) && <Card title="Sign-in methods">
         {api.changePassword && <ChangePassword />}
-        <IdentityFactors api={api} offerEmail email={me.data?.email} emailVerified={me.data?.email_verified} totp={me.data?.totp} reload={me.reload} />
+        <IdentityFactors api={api} offerEmail askPassword email={me.data?.email} emailVerified={me.data?.email_verified} totp={me.data?.totp} reload={me.reload} />
       </Card>}
       <Card title={t('account.passkeys')} aside={webauthnSupported() ? <Button size="sm" icon="plus" onClick={addPasskey}>{t('account.passkeys.add')}</Button> : <span className="om-hint">{t('account.passkeys.unsupported')}</span>}>
         <Load res={passkeys} what="Loading passkeys">
