@@ -110,3 +110,6 @@ DELETE /v1/agents/teams/{team}  # dissolving a team twice is the same as once (t
 PUT /v1/agents/teams/{team}/members/{member}/budget  # sets one number; the same body twice leaves the same state
 DELETE /v1/agents/teams/{team}/members/{member}  # removing a member twice is the same as once (the second answers 404)
 POST /v1/notifications/test  # sends one labelled test to the caller's own inbox, channels and phones; a repeat is only a second test to the same person, capped per minute (429 rate_limited), and nothing is stored
+PUT /v1/integration-devices/{device_id}  # registering the same device twice leaves one record with the same fields
+DELETE /v1/integration-devices/{device_id}  # removing a device twice is the same as once (the second answers 404)
+POST /v1/integration-devices/{device_id}/telemetry  # a replay only rewrites the device's latest values
