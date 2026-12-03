@@ -182,6 +182,55 @@ class CustomRollbackBody(JsonBody):
     revision: int | None = Field(default=None, ge=1)
 
 
+class UpstreamImage(BaseModel):
+    ref: str
+    tag: str | None = None
+    digest: str | None = None
+
+
+class MarketCatalogueEntry(BaseModel):
+    """One app of the signed catalogue (appstore/upstream.py): where it is signed and which upstream images it runs."""
+
+    id: str
+    name: str
+    version: str | None = None
+    licence: str | None = None
+    licence_class: str
+    source: str | None = None
+    signed_by: Literal["image", "channel"]
+    bundle_sha256: str | None = None
+    images: list[UpstreamImage]
+
+
+class UpdateCandidate(BaseModel):
+    app_id: str
+    name: str
+    signed_by: Literal["image", "channel"]
+    from_version: str | None = None
+    to_version: str | None = None
+    from_bundle: str
+    to_bundle: str
+    verdict: Literal["ready", "blocked"]
+    reason: str | None = None
+    action_id: str | None = None
+
+
+class ProposedUpdate(BaseModel):
+    app_id: str
+    action_id: str
+    state: str
+
+
+class SkippedUpdate(BaseModel):
+    app_id: str
+    reason: str
+
+
+class ProposeResult(BaseModel):
+    filed: list[ProposedUpdate]
+    skipped: list[SkippedUpdate]
+
+
 class SystemAppRow(BaseModel):
     """One built-in app (appstore/system.py): the signed list joined with its catalog entry and switch."""
 
@@ -216,6 +265,9 @@ CUSTOM_READ = [Security(_BEARER, scopes=["actions:approve"])]
 CUSTOM_WRITE = [Security(_BEARER, scopes=["actions:approve"])]
 
 log = logging.getLogger("onemind.appstore.recheck")
+# Market 2.0 task 6: the signed catalogue and its proposed updates read like the app list; proposing files requests.
+register_route_scope("GET,HEAD", r"/v1/market/(catalogue|updates)", ("apps:read",))
+register_route_scope("POST", r"/v1/market/updates/propose", ("actions:approve",))
 
 # Route order in the app and in /openapi.json (routers/__init__.py).
 ORDER = 130
@@ -253,6 +305,7 @@ class AppStateView(BaseModel):
 def register(app: FastAPI, gw: Gateway) -> None:
     store = AppStore(gw)
     store.install()
+    store.watch.attach()  # proposes app updates from the signed catalogue every interval (MarketWatchSettings)
     app.state.appstore = store
     gw.appstore = store
     principal = gw.principal
@@ -375,6 +428,27 @@ def register(app: FastAPI, gw: Gateway) -> None:
         scan the objects like a Git repo: ClusterRoles, hostPath and the rest are refused with their rule id."""
         not_builtin(p, body.app_id)
         return store.bring.plan_helm(p, body.app_id, body.name, body.chart, body.version, body.repo)
+    @app.get("/v1/market/catalogue", operation_id="market.catalogue", tags=["apps"], response_model=list[MarketCatalogueEntry],
+             openapi_extra={"security": [{"bearer": ["apps:read"]}]}, responses=error_responses(401))
+    def market_catalogue(request: Request, p: Principal = Depends(principal)):
+        """The signed catalogue as upstream references: every app the OS image or the signed catalog channel offers,
+        with the registry reference, tag and digest of each image. Community, Git, Compose and Helm apps are not on it."""
+        return [r for r in store.watch.references() if all(f(request, p, r["id"]) for f in gw.app_filters)]
+
+    @app.get("/v1/market/updates", operation_id="market.updates", tags=["apps"], response_model=list[UpdateCandidate],
+             openapi_extra={"security": [{"bearer": ["apps:read"]}]}, responses=error_responses(401))
+    def market_updates(request: Request, p: Principal = Depends(principal)):
+        """Installed apps the signed catalogue has other bytes for, each ready (scanned, not blocked) or blocked with why,
+        and the open app.update request if one is filed."""
+        return [c for c in store.watch.candidates() if all(f(request, p, c["app_id"]) for f in gw.app_filters)]
+
+    @app.post("/v1/market/updates/propose", operation_id="market.updates_propose", tags=["apps"], dependencies=CUSTOM_WRITE,
+              response_model=ProposeResult, responses=error_responses(401, 403))
+    def market_updates_propose(p: Principal = Depends(principal)):
+        """File the proposals now instead of at the next interval (owner only). Each is an app.update request that
+        waits for an owner's approval; nothing is approved or applied here."""
+        owner_only(p, "propose app updates")
+        return store.watch.propose()
 
     @app.get("/v1/system-apps", operation_id="apps.system", tags=["apps"], response_model=list[SystemAppRow],
              responses=error_responses(401))

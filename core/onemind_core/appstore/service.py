@@ -51,6 +51,7 @@ from .custom import CustomApps
 from .desired import DesiredStates
 from .fabricmirror import AppMirror
 from .recheck import Recheck
+from .upstream import MarketWatch
 from .system import SystemApps
 from .sources import (
     COMMIT_RE, FetchError, GitFetcher, ImageScanner, NoImageScanner, SourceAppEntry, SourceCatalog,
@@ -140,6 +141,7 @@ class AppStore:
         self._job_key = None  # the gateway job key, loaded at the first image.fetch job (Market 3.0 task 9)
         self.recheck = Recheck(self)  # Market 3.0 task 8: daily SBOM re-match, weekly ClamAV, update watch
         self.bring = BringAny(self)  # Market 2.0 task 7: Compose files and Helm charts planned like a Git repo
+        self.watch = MarketWatch(self)  # Market 2.0 task 6: the signed catalogue's references and proposed updates
         self.reserved = hostports.load_reserved()
         # Built-in apps: the signed list is the only authority (systemlist.py).
         self.system = SystemApps(self, systemlist.load(cfg.system_apps_file))
