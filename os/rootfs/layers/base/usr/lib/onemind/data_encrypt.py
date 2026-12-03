@@ -41,7 +41,14 @@ Exit status is always 0: a locked disk is reported by the data check (recovery m
 
 PCR 7 alone is a weak binding on a box without Secure Boot (anyone who boots another OS on the same
 firmware measures the same PCR 7). The recovery key is the strong fallback; adding the signed PCR 11 policy
-waits for UKIs (docs/leap/core/SECURITY.md).
+waits for UKIs (docs/leap/core/SECURITY.md). So every boot also records the Secure Boot state, and the gateway tells
+the owner plainly what the encryption protects in that state (rv7 OS-05).
+
+Re-seal (Lane S, item G): PCR 7 changes after a BIOS update, a dbx update, or Secure Boot turned on or off. The TPM
+then refuses the old seal. On a TPM box this asks for the recovery key ONCE, opens the disk with it, and binds the TPM
+to the new state (systemd-cryptenroll enrols the new slot first and wipes the old TPM slots only after that worked).
+It records what happened in /run/onemind/tpm-reseal.json (no secret) and the gateway copies it into the audit log.
+`data-encrypt reseal` does the same at an administrator console, for example after a planned firmware change.
 """
 import contextlib, getpass, json, os, re, signal, subprocess, sys, tempfile, time, uuid
 
@@ -82,6 +89,13 @@ TPM_DEV = "/dev/tpmrm0"
 ACPI_TPM2 = "/sys/firmware/acpi/tables/TPM2"
 EVENT_LOG = "/sys/kernel/security/tpm0/binary_bios_measurements"
 TPM_VERSION_MAJOR = "/sys/class/tpm/tpm0/tpm_version_major"
+# Secure Boot state, from the firmware variable (UEFI spec: 4 attribute bytes, then 1 = on).
+EFI_DIR = "/sys/firmware/efi"
+SECURE_BOOT_VAR = EFI_DIR + "/efivars/SecureBoot-8be4df61-93ca-11d2-aa0d-00e098032b8c"
+TPM2_PCRS = "7"                            # one place: first boot and every re-seal bind to the same PCRs
+RESEAL_FILE = RUN + "/tpm-reseal.json"     # the last re-seal of this boot, no secrets; the gateway audits it once
+# The words match systemd-cryptsetup's own prompt, so a person (and the QEMU battery) sees the usual question.
+RECOVERY_PROMPT = "Please enter recovery key for disk onemind-data (the TPM did not unlock it; it is re-sealed after):"
 ZERO_BYTES = 1 << 20
 SCRUB_BYTES = 16 << 20                     # a LUKS2 header plus keyslots is up to 16 MiB; wipefs alone leaves it
 
@@ -266,6 +280,67 @@ def write_state(**kw):
     os.replace(tmp, STATE)
 
 
+def update_state(**kw):
+    """write_state, keeping what the boot already recorded (the reseal command adds to it)."""
+    try:
+        with open(STATE) as f:
+            old = json.load(f)
+    except (OSError, ValueError):
+        old = {}
+    old.pop("at", None)
+    write_state(**dict(old if isinstance(old, dict) else {}, **kw))
+
+
+def secure_boot(var=SECURE_BOOT_VAR, efi=EFI_DIR):
+    """'on', 'off', 'no-efi' (a board without UEFI, like a Raspberry Pi) or 'unknown' (the variable cannot be read).
+    Firmware with no SecureBoot variable has no Secure Boot, so that is 'off'."""
+    if not os.path.isdir(efi):
+        return "no-efi"
+    try:
+        with open(var, "rb") as f:
+            raw = f.read()
+    except FileNotFoundError:
+        return "off"
+    except OSError:
+        return "unknown"
+    return "unknown" if len(raw) < 5 else ("on" if raw[4] == 1 else "off")
+
+
+def normalize_key(text):
+    """What a person typed, as the disk knows it. A recovery key typed in capitals, with spaces or without its dashes
+    gets its dashes back; anything else (a passphrase) is kept as typed, without the line end."""
+    text = (text or "").rstrip("\r\n")
+    flat = re.sub(r"[\s-]", "", text).lower()
+    if len(flat) == 64 and all(c in MODHEX for c in flat):
+        return "-".join(flat[i:i + 8] for i in range(0, 64, 8))
+    return text
+
+
+def reseal(node, key, runner=run):
+    """Bind the TPM to this boot's PCRs again. The key goes on stdin only. systemd-cryptenroll enrols the new TPM slot
+    first and runs --wipe-slot only after that worked, never on the new slot (systemd-cryptenroll(1)), so a failure
+    leaves the old slots and the recovery key as they were. True when the TPM took it."""
+    r = runner(["systemd-cryptenroll", "--unlock-key-file=/dev/stdin", "--tpm2-device=auto",
+                "--tpm2-pcrs=" + TPM2_PCRS, "--wipe-slot=tpm2", node], input=key, check=False)
+    return r.returncode == 0
+
+
+def record_reseal(ok, trigger, sb=None):
+    """Write RESEAL_FILE (RAM, no secret) for the gateway's audit log, and return the record. `trigger` is 'boot' (the
+    TPM refused at start and the owner typed the key) or 'owner' (the reseal command)."""
+    rec = {"id": str(uuid.uuid4()), "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "trigger": trigger,
+           "ok": bool(ok), "pcrs": TPM2_PCRS, "secure_boot": sb or secure_boot()}
+    os.makedirs(RUN, mode=0o755, exist_ok=True)
+    tmp = RESEAL_FILE + ".new"
+    with open(tmp, "w") as f:
+        json.dump(rec, f)
+        f.flush()
+        os.fsync(f.fileno())
+    os.chmod(tmp, 0o644)
+    os.replace(tmp, RESEAL_FILE)
+    return rec
+
+
 def keep_recovery_key(key):
     """RAM only (/run is a tmpfs), root only. The gateway receives an open descriptor."""
     os.makedirs(RUN, mode=0o755, exist_ok=True)
@@ -279,23 +354,54 @@ def keep_recovery_key(key):
             os.unlink(path)
 
 
-def recover_kit(runner=run, prompt=getpass.getpass):
-    """Recover the lost RAM handoff at an administrator console without changing existing unlock methods."""
+def open_member(command):
+    """The LUKS2 partition under the open /dev/mapper/onemind-data, for a command run as root at an administrator
+    console, or None (with the reason on stderr)."""
     if os.geteuid() != 0 or not sys.stdin.isatty():
-        print("run recover-kit as root from an administrator console", file=sys.stderr)
-        return 1
+        print(f"run {command} as root from an administrator console", file=sys.stderr)
+        return None
     # The by-partlabel symlink points at the decrypted volume after boot. Find its actual LUKS2 backing device.
     mapper = os.path.basename(os.path.realpath("/dev/mapper/" + NAME))
     sysfs = f"/sys/class/block/{mapper}"
     if (not (read_sysfs(sysfs + "/dm/uuid") or "").startswith("CRYPT-LUKS2-")
             or read_sysfs(sysfs + "/dm/name") != NAME):
         print("the encrypted OneMind data disk is not open", file=sys.stderr)
-        return 1
+        return None
     members = os.listdir(sysfs + "/slaves")
     if len(members) != 1:
         print("could not identify the encrypted OneMind data partition", file=sys.stderr)
+        return None
+    return "/dev/" + members[0]
+
+
+def reseal_command(runner=run, prompt=getpass.getpass):
+    """`data-encrypt reseal`: after a planned firmware change, bind the TPM to the box's current state with the
+    recovery key (or passphrase), taken once at the console. The disk stays open throughout."""
+    node = open_member("reseal")
+    if node is None:
         return 1
-    node = "/dev/" + members[0]
+    if not os.path.exists(TPM_DEV):
+        print("this box has no usable TPM 2.0, so there is nothing to re-seal", file=sys.stderr)
+        return 1
+    key = normalize_key(prompt("Enter the data disk's recovery key (or passphrase): "))
+    if not key:
+        return 1
+    ok = reseal(node, key, runner)
+    key = None
+    rec = record_reseal(ok, "owner")
+    if not ok:
+        print("not re-sealed: the key did not open the disk, or the TPM refused; nothing was changed", file=sys.stderr)
+        return 1
+    update_state(sealed=True, secure_boot=rec["secure_boot"], resealed_at=rec["at"])
+    print(f"re-sealed: the TPM unlocks the data disk again in this state (Secure Boot {rec['secure_boot']})")
+    return 0
+
+
+def recover_kit(runner=run, prompt=getpass.getpass):
+    """Recover the lost RAM handoff at an administrator console without changing existing unlock methods."""
+    node = open_member("recover-kit")
+    if node is None:
+        return 1
     key = None
     if os.path.exists(TPM_DEV):
         result = runner(["systemd-cryptenroll", "--unlock-tpm2-device=auto", "--recovery-key", node], check=False)
@@ -477,7 +583,7 @@ def first_boot_encrypt(node, has_tpm, runner=run, rand=os.urandom, passphrase=No
         tpm2 = False
         if has_tpm:
             r = runner(["systemd-cryptenroll", "--unlock-key-file=" + KEYFILE, "--tpm2-device=auto",
-                        "--tpm2-pcrs=7", node], check=False)
+                        "--tpm2-pcrs=" + TPM2_PCRS, node], check=False)
             tpm2 = r.returncode == 0
             if not tpm2:
                 say("the TPM would not take the key; this box unlocks with the recovery key only")
@@ -498,19 +604,45 @@ def first_boot_encrypt(node, has_tpm, runner=run, rand=os.urandom, passphrase=No
             pass
 
 
-def unlock(node, has_tpm, runner=run):
-    """Returns 'tpm2', 'recovery-key' or None. systemd-cryptsetup does the asking (console and plymouth) and
-    accepts the recovery key in any of the forms people type it."""
+def unlock(node, has_tpm, runner=run, out=None):
+    """Returns 'tpm2', 'recovery-key' or None. Without a TPM, systemd-cryptsetup does the asking (console and plymouth).
+    On a TPM box whose TPM refused, recovery_and_reseal asks once and re-seals; `out` (a dict) then gets 'reseal'."""
     if has_tpm:
         r = runner([CRYPTSETUP, "attach", NAME, node, "none", "luks,tpm2-device=auto,headless=true"], check=False)
         if r.returncode == 0:
             return "tpm2"
         say("the TPM did not unlock the data disk (moved disk, firmware change or no key); asking for the recovery key")
-    else:
-        say("no TPM here: type the passphrase or the recovery key to unlock the data disk")
+        how, rec = recovery_and_reseal(node, runner)
+        if out is not None:
+            out["reseal"] = rec
+        return how
+    say("no TPM here: type the passphrase or the recovery key to unlock the data disk")
     with serial_prompt_agent():
         r = runner([CRYPTSETUP, "attach", NAME, node, "none", "luks,tries=3"], check=False)
     return "recovery-key" if r.returncode == 0 else None
+
+
+def recovery_and_reseal(node, runner=run, tries=3):
+    """The TPM refused (PCR 7 changed, the disk moved, or it was never enrolled). Ask for the recovery key up to `tries`
+    times, open the disk with the one that works, then re-seal the TPM with that same key: the owner types it once.
+    Returns ('recovery-key', reseal record) or (None, None) when no key worked (the disk stays locked)."""
+    key = None
+    with serial_prompt_agent():
+        for _ in range(tries):
+            a = runner(["systemd-ask-password", "--timeout=0", "--id=onemind-data-recovery", RECOVERY_PROMPT], check=False)
+            typed = normalize_key(a.stdout) if a.returncode == 0 else ""
+            if typed and runner(["cryptsetup", "open", "--key-file", "-", node, NAME], input=typed, check=False).returncode == 0:
+                key = typed
+                break
+            say("that key did not unlock the data disk")
+    if key is None:
+        return None, None
+    ok = reseal(node, key, runner)
+    key = typed = None
+    rec = record_reseal(ok, "boot")
+    say("TPM re-sealed: it unlocks the data disk by itself again in this state (Secure Boot %s)" % rec["secure_boot"]
+        if ok else "the TPM could not be re-sealed; the recovery key is asked again at the next start")
+    return "recovery-key", rec
 
 
 def wait_for(path, seconds=30):
@@ -595,15 +727,20 @@ def main(runner=run):
         passphrase = None
         how = "tpm2" if res["tpm2"] else ("passphrase" if res["passphrase"] else "recovery-key")
         keep_recovery_key(res["recovery_key"])
-        write_state(state="encrypted", fs="btrfs", unlock=how, tpm2=res["tpm2"])
+        write_state(state="encrypted", fs="btrfs", unlock=how, tpm2=res["tpm2"], sealed=res["tpm2"],
+                    secure_boot=secure_boot())
         shown = show_recovery_key(res["recovery_key"])
         say(f"recovery key made: shown on {shown} terminal(s): the screen, and a serial console only with {KEY_SERIAL_OPT_IN}; "
             "kept in RAM for the recovery kit until the next restart")
         runner(["udevadm", "settle", "--timeout=20"], check=False)
     elif kind == "luks":
-        how = unlock(node, has_tpm, runner)
+        out = {}
+        how = unlock(node, has_tpm, runner, out=out)
         if how:
-            write_state(state="encrypted", unlock=how, tpm2=has_tpm)
+            rec = out.get("reseal")
+            sealed = how == "tpm2" or bool(rec and rec["ok"])
+            write_state(state="encrypted", unlock=how, tpm2=has_tpm, sealed=sealed, secure_boot=secure_boot(),
+                        **({"resealed_at": rec["at"]} if rec and rec["ok"] else {}))
             say(f"data disk unlocked ({how})")
             runner(["udevadm", "settle", "--timeout=20"], check=False)
         else:
@@ -631,6 +768,11 @@ if __name__ == "__main__":
             sys.exit(recover_kit())
         except (OSError, EOFError, KeyboardInterrupt):
             sys.exit("could not recover the disk key")
+    if sys.argv[1:] == ["reseal"]:
+        try:
+            sys.exit(reseal_command())
+        except (OSError, EOFError, KeyboardInterrupt):
+            sys.exit("could not re-seal the TPM")
     if sys.argv[1:]:
-        sys.exit("usage: data-encrypt [recover-kit]")
+        sys.exit("usage: data-encrypt [recover-kit | reseal]")
     sys.exit(safe_main())

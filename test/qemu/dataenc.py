@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
-"""OneMind QEMU battery, encrypted and btrfs data. Criteria: test/qemu/CRITERIA-DATAENC.md (E1-E4) and
+"""OneMind QEMU battery, encrypted and btrfs data. Criteria: test/qemu/CRITERIA-DATAENC.md (E1-E4, E9) and
 test/qemu/CRITERIA-DATABTRFS.md (E5-E7) and test/qemu/CRITERIA-DATARESET.md (R1-R2), all pre-registered; never edited to make a result pass. Reuses
 run-tests.py's VM driver and adds a software TPM (swtpm).
 
@@ -492,8 +492,33 @@ def main():
         vm.send(recovery)
         vm.expect(r"ONEMIND-DATA-CRYPT: data disk unlocked \((recovery-key)\)", 600)
         vm.wait_gate(); vm.shell_ready()
+        s3 = vm.since(seg)
         _, o = vm.run(check)
-        record("E3", g("MARK", o) == mark, f"prompted=True marker_kept={g('MARK', o) == mark}")
+        # Section 5 (Lane S item G): the same boot re-seals the TPM with the key typed once.
+        _, rs = vm.run("dev=$(cryptsetup status onemind-data | sed -n 's/^ *device: *//p'); "
+                       "echo TPMTOK=$(cryptsetup luksDump $dev | grep -c systemd-tpm2); "
+                       "echo RECTOK=$(cryptsetup luksDump $dev | grep -c systemd-recovery); "
+                       "echo RSOK=$(grep -c '\"ok\": true' /run/onemind/tpm-reseal.json 2>/dev/null); "
+                       "echo RSBOOT=$(grep -c '\"trigger\": \"boot\"' /run/onemind/tpm-reseal.json 2>/dev/null); "
+                       "echo RSKEY=$(grep -c " + (recovery or "no-key-read") + " /run/onemind/tpm-reseal.json 2>/dev/null)")
+        resealed = ("ONEMIND-DATA-CRYPT: TPM re-sealed" in s3 and g("TPMTOK", rs) == "1" and g("RECTOK", rs) == "1"
+                    and g("RSOK", rs) == "1" and g("RSBOOT", rs) == "1" and g("RSKEY", rs) == "0")
+        record("E3", g("MARK", o) == mark and resealed,
+               f"prompted=True marker_kept={g('MARK', o) == mark} resealed_line={'TPM re-sealed' in s3} "
+               f"tpm2_tokens={g('TPMTOK', rs)} recovery_tokens={g('RECTOK', rs)} record_ok={g('RSOK', rs)} "
+               f"record_boot={g('RSBOOT', rs)} key_in_record={g('RSKEY', rs)}")
+        power_off(vm)
+
+        # E9: the re-sealed disk opens with TPM #2 and nobody typing.
+        vm.mark("E9 re-sealed disk unlocks unattended (swtpm #2)")
+        boot(vm, tpm2, "E9 boot")
+        seg = vm.here()
+        vm.expect(r"ONEMIND-DATA-CRYPT: data disk unlocked \((\w[\w-]*)\)", 900)
+        vm.wait_gate(); vm.shell_ready()
+        s9 = vm.since(seg)
+        _, o = vm.run(check)
+        record("E9", g("MARK", o) == mark and "unlocked (tpm2)" in s9 and not re.search(PROMPT, s9),
+               f"marker_kept={g('MARK', o) == mark} unlocked_with_tpm2={'unlocked (tpm2)' in s9} prompted={bool(re.search(PROMPT, s9))}")
         power_off(vm)
 
         # E4: no TPM at all and a wrong key: stays locked, recovery mode, nothing formatted.
