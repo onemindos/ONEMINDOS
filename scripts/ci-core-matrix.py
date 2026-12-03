@@ -4,14 +4,19 @@
 
 Why: the org shares 20 concurrent GitHub-hosted jobs (Free plan), and all seven shards on every PR
 push left runs queued for up to 85 minutes. Founder choice (2026-11-15): each PR push runs only the
-6 SQLite shards (fast feedback; 3 until 2026-11-28); the 4 PostgreSQL + NATS shards run once per merge, in the merge
+6 SQLite shards (fast feedback; 3 until 2026-11-28); the PostgreSQL + NATS shards run once per merge, in the merge
 queue, where the `merge-gate` check holds the merge until they pass. Pushes to main and manual runs
-still run all seven.
+still run all of them.
 
   pull_request  -> 6 SQLite shards
-  merge_group   -> 4 PostgreSQL shards, only if the queued change touches core/, sdk/ or this
+  merge_group   -> 12 PostgreSQL shards, only if the queued change touches core/, sdk/ or this
                    workflow (merge_group events have no `paths:` filter, so we filter here)
-  push, workflow_dispatch -> all 10
+  push, workflow_dispatch -> all 18
+
+PostgreSQL shard count (2026-12-03, merge-queue run 47038411657 of PR 1458): on the 4-vCPU onemind-kvm
+droplets a PostgreSQL shard runs about 0.75 tests/s, and the core suite is about 13,500 tests, so 4 shards
+(about 3,400 tests each) hit the 60-minute timeout at about 60%. 12 shards (about 1,125 tests each) aim
+under 25 minutes. The shards run only in the merge queue, on the self-hosted pool, never on PR pushes.
 
 CI-13 (issue 299): the SQLite shards need no Docker services, so they may run on the Mac's local
 runner; the PostgreSQL shards need the postgres and nats service containers and stay GitHub-hosted.
@@ -30,7 +35,8 @@ import sys
 import urllib.request
 
 SQLITE = [{"backend": "sqlite", "shard": f"{i}/6"} for i in range(1, 7)]  # 6 since 2026-11-28 (was 3)
-POSTGRES = [{"backend": "postgresql", "shard": f"{i}/4"} for i in (1, 2, 3, 4)]
+POSTGRES_SHARDS = 12  # 12 since 2026-12-03 (was 4); see the docstring
+POSTGRES = [{"backend": "postgresql", "shard": f"{i}/{POSTGRES_SHARDS}"} for i in range(1, POSTGRES_SHARDS + 1)]
 WATCHED = ("core/", "sdk/", ".github/workflows/ci-core.yml", "scripts/ci-core-matrix.py")
 COMPARE_LIMIT = 300  # the compare API lists at most 300 files; past that, assume core changed
 
