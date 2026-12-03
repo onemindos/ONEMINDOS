@@ -111,6 +111,52 @@ class Helpers(unittest.TestCase):
         self.assertLess(src.index('record("F33"'), src.index('record("F28h"'))
         self.assertLess(src.index('record("F28h"'), src.index("no_token = rescue_post"))
 
+    def test_the_app_checks_answer_from_the_wait_loop_itself(self):
+        """CI #1458: F28's wait for apps/broken-app succeeded, then a second kubectl call failed on its own and
+        F28 read app_present=False. owner_app_present and app_uid now report the call that answered; an app that
+        never answers is still absent (False / ""). Runs the real shell loops against a fake k3s."""
+        import shutil, subprocess, tempfile
+        if shutil.which("bash") is None:
+            self.skipTest("needs bash")
+        with tempfile.TemporaryDirectory() as d:
+            os.mkdir(os.path.join(d, "bin"))
+            fake = os.path.join(d, "bin", "k3s")
+            with open(fake, "w") as f:  # fails until call $AFTER (never when AFTER=0), then answers
+                f.write('#!/bin/bash\nn=$(( $(cat "$COUNT") + 1 )); echo $n > "$COUNT"\n'
+                        '{ [ "$AFTER" = 0 ] || [ "$n" -lt "$AFTER" ]; } && { echo refused >&2; exit 1; }\n'
+                        'case "$*" in *jsonpath*) printf uid-42;; *) echo deployment.apps/broken-app;; esac\n')
+            os.chmod(fake, 0o755)
+            count = os.path.join(d, "count")
+
+            class ShellVM:
+                def __init__(self, after):
+                    self.after = after
+
+                def run(self, cmd, timeout):
+                    with open(count, "w") as f:
+                        f.write("0")
+                    env = {**os.environ, "PATH": os.path.join(d, "bin") + os.pathsep + os.environ["PATH"],
+                           "COUNT": count, "AFTER": str(self.after)}
+                    r = subprocess.run(["bash", "-c", cmd.replace("sleep 5", "sleep 0.2")], capture_output=True,
+                                       text=True, env=env, timeout=timeout)
+                    return r.returncode, r.stdout
+
+            def calls():
+                with open(count) as f:
+                    return int(f.read())
+
+            for after in (1, 3):  # answers at once, or on the third try: one call more would be the old bug
+                self.assertTrue(self.pc.owner_app_present(ShellVM(after), wait=5))
+                self.assertEqual(calls(), after)
+                self.assertEqual(self.pc.app_uid(ShellVM(after), wait=5), "uid-42")
+                self.assertEqual(calls(), after)
+            self.assertFalse(self.pc.owner_app_present(ShellVM(0), wait=1))
+            self.assertEqual(self.pc.app_uid(ShellVM(0), wait=1), "")
+        src = open(os.path.join(ROOT, "test", "qemu", "powercut.py")).read()
+        f28 = src[src.index('vm.mark("F28 owner app'):src.index('record("F28"')]
+        self.assertIn("app = owner_app_present(vm)", f28)
+        self.assertIn('"app_present": app,', f28)
+
 
 class PreRegistered(unittest.TestCase):
     def test_amendment_hash_is_registered(self):
