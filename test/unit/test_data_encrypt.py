@@ -189,6 +189,10 @@ class FirstBoot(unittest.TestCase):
         self.assertTrue(mk.endswith(" /dev/mapper/onemind-data"))
         self.assertFalse(any("mkfs.ext4" in l for l in L))
         self.assertEqual(res, {"recovery_key": RECOVERY, "tpm2": True, "passphrase": False})
+        # rv7 OS-12: discards are allowed and stored in the LUKS2 header with the other persistent flags.
+        op = next(c for c, _ in r.calls if c[:2] == ["cryptsetup", "open"])
+        self.assertIn("--allow-discards", op)
+        self.assertIn("--persistent", op)
 
     def test_the_luks2_header_gets_the_onemind_token_the_factory_reset_looks_for(self):
         """internal/host/reset.go lists a LUKS2 data partition only with token id 30 of type onemind-storage whose
@@ -532,6 +536,17 @@ class Unlock(unittest.TestCase):
             self.assertEqual(de.unlock("/dev/vda7", False, r), "recovery-key")
         self.assertEqual(len(r.calls), 1)
         self.assertIn("passphrase or the recovery key", say.call_args.args[0])   # an opted-in box has both
+
+    def test_every_attach_passes_trim_to_the_ssd(self):
+        """rv7 OS-12: without "discard" the weekly fstrim and btrfs's async discard stop at dm-crypt. On the attach
+        line (not only in the header) so boxes encrypted before the fix get TRIM at their next boot too."""
+        for tpm, fail in ((True, None), (True, "tpm2-device"), (False, None)):
+            r = FakeRunner(fail=fail)
+            de.unlock("/dev/vda7", tpm, r)
+            for line in r.lines():
+                opts = line.split()[-1].split(",")
+                self.assertEqual(opts[0], "luks", line)
+                self.assertIn("discard", opts, line)
 
     def test_three_wrong_keys_leave_it_locked(self):
         self.assertIsNone(de.unlock("/dev/vda7", False, FakeRunner(fail="tries=3")))
