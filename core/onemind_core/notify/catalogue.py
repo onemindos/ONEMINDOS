@@ -200,10 +200,14 @@ _SPECS = [
          "{restarts} restarts in {window_min} minutes. Last exit: {last_exit_reason}.",
          dedupe="app:{app_id}:crashloop", link="/apps/{app_id}", fix=_fix("app.restart", "app_id")),
     Spec("app.crashloop_ended", "resolve", "apps", resolves=("app:{app_id}:crashloop",)),
-    # Market 3.0 task 12: what runs differs from what the owner approved. Reported only, so no `fix`.
+    # app.needs_attention has two senders, told apart by `cause` (one alert key each, so each closes on its own):
+    #   drift      Market 3.0 task 12 (monitoring): what runs differs from what the owner approved;
+    #   attention  Market 3.0 task 8 (appstore/recheck.py): the daily or weekly re-check found something new.
+    # Both are reported only (nothing is changed, so no `fix`); topic_for files the re-check under security.
     Spec("app.needs_attention", "open", "apps", "warning", "{app_id} needs attention",
-         "{reason} Nothing was changed; you decide what to do.", dedupe="app:{app_id}:drift",
-         audience=OWNERS_AND_ADULTS, link="/apps/{app_id}"),
+         "{reason} Nothing was changed; you decide what to do.", dedupe="app:{app_id}:{cause}",
+         audience=OWNERS_AND_ADULTS, link="/apps/{app_id}", notify_resolve=True,
+         learn_more=f"{_DOCS}/leap/core/APP-LIFECYCLE.md"),
     Spec("app.attention_ended", "resolve", "apps", resolves=("app:{app_id}:drift",)),
     Spec("app.restarted", "inbox", "apps", "info", "{app_id} restarted",
          "Component {component} restarted ({last_exit_reason}).", link="/apps/{app_id}"),
@@ -220,15 +224,14 @@ _SPECS = [
          fix=lambda _d: {"type": "catalog.refresh", "params": {}}),
     Spec("app.scan_ok", "resolve", "security", resolves=("app:{app_id}:scan", "app:{app_id}:scan_stale")),
     # ---- Market 3.0 task 8: the daily and weekly re-check (appstore/recheck.py). Nothing here stops an app. ----
-    Spec("app.needs_attention", "open", "security", "warning", "{app_id} needs attention", "{reason}",
-         dedupe="app:{app_id}:attention", link="/apps/{app_id}", notify_resolve=True),
+    # app.needs_attention (cause=attention) is the shared spec above, in the apps section.
     Spec("app.attention_cleared", "resolve", "security", resolves=("app:{app_id}:attention",)),
     Spec("app.malware_found", "open", "security", "critical", "Malware found in {app_id}",
          "{reason}. Approving the request below stops {app_id}; until you do, it keeps running.",
          dedupe="app:{app_id}:malware", link="/apps/{app_id}", fix=_fix("app.stop", "app_id"), auto_resolve=False),
     Spec("app.update_available", "open", "apps", "notice", "{app_id} {version} is available",
          "You have {installed}; the {channel} track offers {version}. Updating is your decision.",
-         dedupe="app:{app_id}:update", link="/apps/{app_id}"),
+         dedupe="app:{app_id}:update", link="/apps/{app_id}", learn_more=f"{_DOCS}/leap/core/APP-LIFECYCLE.md"),
     Spec("app.update_applied", "resolve", "apps", resolves=("app:{app_id}:update",)),
     # ---- bridges (#610: core/onemind_core/bridges.py) ------------------------------------
     Spec("bridge.paused", "open", "apps", "warning", "{app_id} was paused",
@@ -415,6 +418,8 @@ def from_audit(record: dict, get_action: Callable[[str], object | None]) -> tupl
 def topic_for(spec: Spec, data: dict) -> str:
     if spec.type.startswith("action."):
         return _topic_for_action(data.get("action_type"))
+    if spec.type == "app.needs_attention" and data.get("cause") == "attention":
+        return "security"  # the re-check's findings (CVE, malware) belong with the other scan alerts
     return spec.topic
 
 

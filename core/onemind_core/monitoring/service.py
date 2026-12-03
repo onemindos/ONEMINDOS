@@ -285,7 +285,7 @@ class MonitoringService:
                         self._condition(f"app:{app_id}:drift", bool(drift), open_keys, ("app", "needs_attention"),
                                         ("app", "attention_ended"),
                                         {"app_id": app_id, "reason": "; ".join(d["detail"] for d in drift)[:300],
-                                         "drift": [d["kind"] for d in drift]})
+                                         "drift": [d["kind"] for d in drift], "cause": "drift"})
         for app_id in list(self._apps):
             if app_id not in installed:  # removed: its conditions are over
                 for key, evt in ((f"app:{app_id}:health", ("app", "healthy")),

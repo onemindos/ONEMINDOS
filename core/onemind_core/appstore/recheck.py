@@ -128,7 +128,7 @@ class Recheck:
         self.repo.put_watch(app_id, kind, {"reason": reason, "ids": sorted(ids)}, now)
         if known is None or ids - before:
             self.store.gw.audit.append("app.needs_attention", None, None, {"app_id": app_id, "kind": kind, "reason": reason[:300]})
-            self._emit("needs_attention", {"app_id": app_id, "reason": reason}, "warning")
+            self._emit("needs_attention", {"app_id": app_id, "reason": reason, "cause": "attention"}, "warning")
             if event:
                 self._emit(event, {"app_id": app_id, "reason": reason}, severity)
 
