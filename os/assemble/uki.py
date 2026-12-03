@@ -75,6 +75,20 @@ def build_uki(kernel, initrd, cmd, osrel, out, key, cert, stub=STUB):
     return out
 
 
+def unsigned_ukify_cmd(kernel, initrd, cmd, osrel, out, stub=STUB):
+    """The same UKI as ukify_cmd, left unsigned: the security nightly builds it next to the RAUC keys and signs it with
+    the db key in its own job (sbrelease.py sign-ukis, environment secureboot-signing), since a GitHub job has one
+    environment and the two keys never share one."""
+    return ["ukify", "build", *[f"--sbat={l}" for l in SBAT_LINES], f"--linux={kernel}", f"--initrd={initrd}", f"--cmdline={cmd}",
+            f"--os-release=@{osrel}", f"--stub={stub}", f"--output={out}"]
+
+
+def build_unsigned_uki(kernel, initrd, cmd, osrel, out, stub=STUB):
+    need_files(kernel, initrd, osrel, stub)
+    run(unsigned_ukify_cmd(kernel, initrd, cmd, osrel, out, stub))
+    return out
+
+
 def sbsign_cmd(src, dst, key, cert):
     engine = ["--engine", "pkcs11"] if is_token(key) else []
     return ["sbsign", *engine, "--key", key, "--cert", cert, "--output", dst, src]

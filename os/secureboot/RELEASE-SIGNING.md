@@ -21,16 +21,23 @@ There is **one** pipeline that builds and signs OS images: `.github/workflows/se
 `release.yml` only promotes the same bytes to another channel (founder note 18, PR #1623), so it never holds the
 db key.
 
-1. **`build` job, x86_64-efi leg** (`os/update/build-release.sh`): builds the root with `--boot efi` and the
-   bundle with both signed UKIs. Then it reads the UKIs back out of the bundle and checks them with `sbverify`.
-   It keeps the public certificate as `<bundle>.db.crt`.
+1. **The channel's x86_64-efi bundle, in three jobs.** A GitHub job has one environment, and the RAUC signer
+   (`rauc-signing`) and the db key (`secureboot-signing`) never share one, so no job holds both:
+   - **`build`** (`rauc-signing`, `build-release.sh STAGE=prepare`): builds the root with `--boot efi` and the two
+     UKIs **unsigned** (`assemble.py ukis`). It hands on the staged tree and the unsigned UKIs as artifacts.
+   - **`secureboot-sign`** (`secureboot-signing`, `sbrelease.py sign-ukis`): signs the two UKIs with the db key and
+     checks each with `sbverify`. It holds no RAUC key and builds no bundle. On a dry run it reads no secret and
+     signs with a throwaway key made in the job, so the hand-off runs on every rebuild.
+   - **`bundle-x86_64-efi`** (`rauc-signing`, `build-release.sh STAGE=finish`): checks the signed UKIs against the
+     committed `trust/db.crt`, puts them in the bundle, RAUC-signs it, and reads the UKIs back out of the bundle with
+     `sbverify`. It keeps the public certificate as `<bundle>.db.crt`.
 2. **`installer` job** (`os/assemble/release-image.sh` via `make release-image SBKEYS=...`): signs the UKIs on the
    stick's disk image. It reads them back off the disk image (the ESP fallback file and both UKIs on
    `onemind-boot-a`) and checks each with `sbverify`.
 3. **The stick** (`scripts/release/installer-payload.py`, `os/boards/installer-x86_64/build.sh`): carries
    `db.crt` and the enrolment files from `trust/`, in the payload and on its FAT partition (`/secureboot/`).
 
-Both signing jobs first run `scripts/release/check-env-policy.py`. It asks GitHub whether `secureboot-signing`
+Both jobs that read the db key (`secureboot-sign`, `installer`) first run `scripts/release/check-env-policy.py`. It asks GitHub whether `secureboot-signing`
 deploys from `main` only, and refuses otherwise. Only then is the key written to a private temp folder (mode 600).
 The folder is deleted right after the build. A dry run (no release keys) never reads the key: it signs with a
 throwaway key that dies with the job.
@@ -38,7 +45,7 @@ throwaway key that dies with the job.
 ## What the scripts refuse
 
 The full rules, with PASS and FAIL for each, are in [`CRITERIA-RELEASE-SIGNING.md`](CRITERIA-RELEASE-SIGNING.md)
-(RS1-RS10); `test/unit/test_sb_release_signing.py` checks them.
+(RS1-RS11); `test/unit/test_sb_release_signing.py` checks them.
 
 `os/assemble/sbrelease.py keys` runs before anything is signed. It refuses:
 - a throwaway or short-lived certificate in a release ("throwaway", "DEV" or "TEST" in its subject, or one that

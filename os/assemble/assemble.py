@@ -12,7 +12,8 @@ Run inside the tools container (os/rootfs/Containerfile target "tools"), as root
   assemble.py ext4   --work W --out system.ext4 [--size-mib N]
   assemble.py disk   --board B --work W --system system.ext4 --out disk.img [--sb-key K --sb-cert C]
   assemble.py bundle --board B --system system.ext4 --version V --cert C --key K --out x.raucb [--format plain]
-                     [--sb-key K --sb-cert C --work W]
+                     [--sb-key K --sb-cert C --work W | --uki-dir D]
+  assemble.py ukis   --board B --work W --out-dir D   (the efi tree's UKIs, unsigned; signed by sbrelease.py sign-ukis)
   assemble.py image  (tree + ext4 + disk + bundle in one go; see --help)
 """
 import argparse, glob, hashlib, os, re, shutil, struct, subprocess, sys, tempfile, uuid
@@ -398,20 +399,50 @@ def find_kernel(tree):
     return k[0], i[0]
 
 
-def build_ukis(board, tree, stage, key, cert):
+def build_ukis(board, tree, stage, key, cert, signed=True):
     """One signed UKI per slot (own root partition and rauc.slot= in its signed command line), as the files of one
     boot-partition image {path in the vfat: file}. The same image goes to whichever slot an update targets (RAUC
-    writes it to the target's boot partition), so it holds both; each slot's firmware entry loads its own file."""
+    writes it to the target's boot partition), so it holds both; each slot's firmware entry loads its own file.
+    signed=False (`assemble.py ukis`): the same UKIs unsigned, for the security nightly's secureboot-sign job."""
     lay = board["layout_data"]
     kernel, initrd = find_kernel(tree)
     files = {}
     for slot in ("A", "B"):
         root = part(lay, f"onemind-system-{slot.lower()}")
         out = os.path.join(stage, uki.uki_name(slot))
-        uki.build_uki(kernel, initrd, uki.cmdline(board["console"], root["partuuid"], slot),
-                      os.path.join(tree, "usr/lib/os-release"), out, key, cert)
+        cmd, osrel = uki.cmdline(board["console"], root["partuuid"], slot), os.path.join(tree, "usr/lib/os-release")
+        if signed:
+            uki.build_uki(kernel, initrd, cmd, osrel, out, key, cert)
+        else:
+            uki.build_unsigned_uki(kernel, initrd, cmd, osrel, out)
         files[f"{uki.UKI_DIR}/{uki.uki_name(slot)}"] = out
     return files
+
+
+def presigned_ukis(d):
+    """{path in the vfat: file} of UKIs signed in another job (sbrelease.py sign-ukis): exactly onemind-A.efi and
+    onemind-B.efi, with the public db.crt they were signed for allowed next to them."""
+    names = {uki.uki_name(s) for s in ("A", "B")}
+    extra = sorted(set(os.listdir(d)) - names - {"db.crt"})
+    if extra:
+        sys.exit(f"ERROR: {d} holds {', '.join(extra)}; only {', '.join(sorted(names))} and db.crt may be given")
+    files = {}
+    for n in sorted(names):
+        p = os.path.join(d, n)
+        if not os.path.isfile(p):
+            sys.exit(f"ERROR: {d} has no {n}")
+        files[f"{uki.UKI_DIR}/{n}"] = p
+    return files
+
+
+def cmd_ukis(a):
+    """The unsigned UKIs of an efi tree (security nightly, job build): sbrelease.py sign-ukis signs them elsewhere."""
+    board = load_board(a.board)
+    tree = os.path.join(a.work, "tree")
+    if tree_bootloader(tree) != "efi":
+        sys.exit(f"ERROR: the tree in {a.work} is not built for the efi backend (assemble.py tree --boot efi)")
+    os.makedirs(a.out_dir, exist_ok=True)
+    build_ukis(board, tree, a.out_dir, None, None, signed=False)
 
 
 def rescue_partition_files(board, tree, stage, key, cert):
@@ -659,8 +690,11 @@ def cmd_bundle(a):
     if getattr(a, "dev_channel", False):
         board = lab_board(board)
     sb_key, sb_cert, work = getattr(a, "sb_key", None), getattr(a, "sb_cert", None), getattr(a, "work", None)
-    efi = bool(sb_key or sb_cert)
-    if efi and not (sb_key and sb_cert and work):
+    uki_dir = getattr(a, "uki_dir", None)
+    if uki_dir and (sb_key or sb_cert):
+        sys.exit("ERROR: --uki-dir takes UKIs signed elsewhere; it never comes with --sb-key/--sb-cert")
+    efi = bool(sb_key or sb_cert or uki_dir)
+    if efi and not uki_dir and not (sb_key and sb_cert and work):
         sys.exit("ERROR: a Secure Boot bundle needs --sb-key, --sb-cert and --work (the tree its kernel comes from)")
     if efi and getattr(a, "dev_channel", False):
         sys.exit("ERROR: dev updates do not ship a Secure Boot trust chain")
@@ -676,9 +710,10 @@ def cmd_bundle(a):
         os.link(a.system, os.path.join(d, "rootfs.ext4")) if same_fs(a.system, d) else shutil.copyfile(a.system, os.path.join(d, "rootfs.ext4"))
         if efi:
             # Signed at build time, never on the box (the box does not hold the key; os/secureboot/README.md).
+            # --uki-dir: signed in the secureboot-sign job of the security nightly (sbrelease.py sign-ukis).
             stage = os.path.join(d, "uki")
             os.makedirs(stage)
-            files = build_ukis(board, os.path.join(work, "tree"), stage, sb_key, sb_cert)
+            files = presigned_ukis(uki_dir) if uki_dir else build_ukis(board, os.path.join(work, "tree"), stage, sb_key, sb_cert)
             size = efi_vfat_mib(sum(os.path.getsize(f) for f in files.values()),
                                 mib(part(board["layout_data"], "onemind-boot-a")["size"]))
             fat_image(os.path.join(d, "efi.vfat"), size, "ONEMIND-UKI", files=files)
@@ -749,6 +784,9 @@ def main():
     d = sp.add_parser("disk"); d.set_defaults(fn=cmd_disk)
     b = sp.add_parser("bundle"); b.set_defaults(fn=cmd_bundle)
     i = sp.add_parser("image"); i.set_defaults(fn=cmd_image)
+    u = sp.add_parser("ukis"); u.set_defaults(fn=cmd_ukis)
+    u.add_argument("--board", required=True); u.add_argument("--work", required=True)
+    u.add_argument("--out-dir", required=True)
     for p in (t, i):
         p.add_argument("--board", required=True); p.add_argument("--rootfs", required=True)
         p.add_argument("--work", required=True); p.add_argument("--version", required=True)
@@ -772,6 +810,8 @@ def main():
     b.add_argument("--work", help="the assembler work dir whose tree/ the root came from: required for a Secure Boot "
                                   "bundle (its kernel and initrd); with it, the bundle's route must match the tree's")
     b.add_argument("--dev-channel", action="store_true", help="lab-only RAUC compatibility")
+    b.add_argument("--uki-dir", help="UKIs already signed with the db key (onemind-A.efi, onemind-B.efi; security "
+                                     "nightly job secureboot-sign) instead of --sb-key/--sb-cert")
     a = ap.parse_args()
     a.fn(a)
 

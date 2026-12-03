@@ -6,6 +6,14 @@
   sbrelease.py throwaway  --dir D                                                -> a THROWAWAY db key (dry runs only)
   sbrelease.py verify-disk   --image disk.img --cert db.crt [--efi-binary BOOTX64.EFI]
   sbrelease.py verify-bundle --bundle b.raucb --cert db.crt
+  sbrelease.py check-cert    --cert db.crt --mode release|rehearsal [--pin db.crt]
+  sbrelease.py sign-ukis     --in UNSIGNED --out SIGNED --sbdir SBDIR --mode release|rehearsal [--pin db.crt]
+  sbrelease.py verify-ukis   --dir SIGNED --cert db.crt
+
+The security nightly signs in three jobs, because a GitHub job has one environment and the RAUC signer
+(`rauc-signing`) and the db key (`secureboot-signing`) never share one: build makes the UKIs unsigned (assemble.py
+ukis), secureboot-sign signs them (sign-ukis), bundle-x86_64-efi verifies them against the pinned db certificate
+(check-cert, verify-ukis) and RAUC-signs the bundle that carries them (build-release.sh STAGE=prepare / finish).
 
 The db key is the key whose certificate sits in the firmware's `db` list: it signs every UKI (unified kernel image).
 os/update/build-release.sh (channel bundles) and os/assemble/release-image.sh (the installer stick's disk image) take
@@ -109,21 +117,10 @@ def check_uri(path):
     return uri
 
 
-def check_keys(d, mode, pin=None):
-    """The key to sign with (a file path or a pkcs11: URI); refuses everything else (module docstring)."""
+def check_cert(cert, mode, pin=None):
+    """mode release: the pinned, long-lived ceremony certificate; mode rehearsal: a throwaway (module docstring)."""
     if mode not in ("release", "rehearsal"):
         refuse(f"mode must be release or rehearsal, not {mode!r}")
-    if not d or not os.path.isdir(d):
-        refuse(f"SBDIR {d!r} is not a folder")
-    names = sorted(os.listdir(d))
-    extra = [n for n in names if n not in ALLOWED]
-    if extra:
-        refuse(f"SBDIR holds {', '.join(extra)}; only {', '.join(ALLOWED)} may be given")
-    cert = os.path.join(d, "db.crt")
-    if "db.crt" not in names:
-        refuse("SBDIR has no db.crt")
-    if ("db.key" in names) == ("db.uri" in names):
-        refuse("SBDIR must hold exactly one of db.key (a key file) and db.uri (a pkcs11: token URI)")
     der = read_cert(cert)
     throwaway = is_throwaway(cert)
     if mode == "release":
@@ -139,6 +136,24 @@ def check_keys(d, mode, pin=None):
             refuse(f"db.crt is not the pinned db certificate {pin}: this key is not the one boxes enrol")
     elif not throwaway or not THROWAWAY.search(subject(cert)):
         refuse("a rehearsal signs with a throwaway db key only (sbrelease.py throwaway); never with a real one")
+
+
+def check_keys(d, mode, pin=None):
+    """The key to sign with (a file path or a pkcs11: URI); refuses everything else (module docstring)."""
+    if mode not in ("release", "rehearsal"):
+        refuse(f"mode must be release or rehearsal, not {mode!r}")
+    if not d or not os.path.isdir(d):
+        refuse(f"SBDIR {d!r} is not a folder")
+    names = sorted(os.listdir(d))
+    extra = [n for n in names if n not in ALLOWED]
+    if extra:
+        refuse(f"SBDIR holds {', '.join(extra)}; only {', '.join(ALLOWED)} may be given")
+    cert = os.path.join(d, "db.crt")
+    if "db.crt" not in names:
+        refuse("SBDIR has no db.crt")
+    if ("db.key" in names) == ("db.uri" in names):
+        refuse("SBDIR must hold exactly one of db.key (a key file) and db.uri (a pkcs11: token URI)")
+    check_cert(cert, mode, pin)
     if "db.key" in names:
         key = os.path.join(d, "db.key")
         check_key_file(key, cert)
@@ -237,6 +252,44 @@ def verify_bundle(bundle, cert):
     print(f"ok: both UKIs in {os.path.basename(bundle)} verify against {os.path.basename(cert)}")
 
 
+# ------------------------------------------------------------------ split signing (security nightly)
+def uki_names():
+    return sorted(os.path.basename(p) for p in UKIS)
+
+
+def sign_ukis(src, out, sbdir, mode, pin=None):
+    """Sign the unsigned UKIs in src (exactly onemind-A.efi and onemind-B.efi, from `assemble.py ukis` in the build job)
+    with the db key in sbdir, into the empty folder out, and read each signature back. out also gets db.crt (public).
+    The security nightly's secureboot-sign job runs this: it holds the db key and no RAUC key."""
+    key = check_keys(sbdir, mode, pin)
+    cert = os.path.join(sbdir, "db.crt")
+    if not os.path.isdir(src) or sorted(os.listdir(src)) != uki_names():
+        refuse(f"{src} must hold exactly {', '.join(uki_names())} (assemble.py ukis)")
+    os.makedirs(out, exist_ok=True)
+    if os.listdir(out):
+        refuse(f"{out} is not empty")
+    engine = ["--engine", "pkcs11"] if key.startswith("pkcs11:") else []
+    for n in uki_names():
+        dst = os.path.join(out, n)
+        if run(["sbsign", *engine, "--key", key, "--cert", cert, "--output", dst, os.path.join(src, n)]) or not os.path.isfile(dst):
+            refuse(f"sbsign could not sign {n}")
+        sbverify(dst, cert, f"the signed {n}")
+    with open(cert, "rb") as f, open(os.path.join(out, "db.crt"), "wb") as g:
+        g.write(f.read())
+    print(f"ok: {', '.join(uki_names())} signed with the {mode} db key and verified against db.crt")
+
+
+def verify_ukis(d, cert):
+    """Both signed UKIs in d verify against cert (the bundle job, before it builds the bundle)."""
+    read_cert(cert)
+    for n in uki_names():
+        p = os.path.join(d, n)
+        if not os.path.isfile(p):
+            refuse(f"{d} has no {n}")
+        sbverify(p, cert, f"the signed {n}")
+    print(f"ok: {', '.join(uki_names())} verify against {os.path.basename(cert)}")
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -252,9 +305,29 @@ def main(argv=None):
     b = sub.add_parser("verify-bundle")
     b.add_argument("--bundle", required=True)
     b.add_argument("--cert", required=True)
+    c = sub.add_parser("check-cert")
+    c.add_argument("--cert", required=True)
+    c.add_argument("--mode", required=True)
+    c.add_argument("--pin")
+    s = sub.add_parser("sign-ukis")
+    s.add_argument("--in", dest="src", required=True)
+    s.add_argument("--out", required=True)
+    s.add_argument("--sbdir", required=True)
+    s.add_argument("--mode", required=True)
+    s.add_argument("--pin")
+    u = sub.add_parser("verify-ukis")
+    u.add_argument("--dir", required=True)
+    u.add_argument("--cert", required=True)
     a = ap.parse_args(argv)
     if a.cmd == "keys":
         print(check_keys(a.dir, a.mode, a.pin))
+    elif a.cmd == "check-cert":
+        check_cert(a.cert, a.mode, a.pin)
+        print(f"ok: {os.path.basename(a.cert)} is fit for a {a.mode}")
+    elif a.cmd == "sign-ukis":
+        sign_ukis(a.src, a.out, a.sbdir, a.mode, a.pin)
+    elif a.cmd == "verify-ukis":
+        verify_ukis(a.dir, a.cert)
     elif a.cmd == "throwaway":
         throwaway(a.dir)
     elif a.cmd == "verify-disk":
