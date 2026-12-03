@@ -13,6 +13,8 @@ const P = {
   roots: '/v1/files/roots',
   list: '/v1/files/list',
   preview: '/v1/files/preview',
+  thumbnail: '/v1/files/thumbnail',
+  details: '/v1/files/details',
   download: '/v1/files/download',
   ops: '/v1/files/ops',
   trash: '/v1/files/trash',
@@ -140,6 +142,14 @@ export class FilesApi {
     return entry as unknown as Entry;
   }
   async preview(root: string, path: string) { return obj(await this.get(P.preview + q({ root, path })), 'preview') as unknown as Preview; }
+  /** A small JPEG of a photo, made on the box in a sandbox (GET /v1/files/thumbnail). */
+  async thumbnail(root: string, path: string, size = 256): Promise<Blob> {
+    const res = await this.fetchImpl(P.thumbnail + q({ root, path, size: String(size) }), { headers: this.auth() });
+    if (!res.ok) throw await failure(res);
+    return res.blob();
+  }
+  /** What the box read from a photo (date, camera, place) or video (length, codecs); checked by the caller (GET /v1/files/details). */
+  async details(root: string, path: string): Promise<unknown> { return this.get(P.details + q({ root, path })); }
   /** Owner only: every space's limit and use. */
   async quotas() { return list<Quota>(await this.get(P.quotas), 'quota', (j) => str(j.root) && typeof j.used_bytes === 'number'); }
   /** Owner only: set a person's limit in bytes, or null for no limit. */
