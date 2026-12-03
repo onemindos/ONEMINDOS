@@ -1,0 +1,327 @@
+# SPDX-License-Identifier: Apache-2.0
+# Nightly signed catalogue release (Market 3.0 task 5; MARKET-3.md sections 4.1 and 4.2). It replaces the
+# daily apps-rescan pull request: scan results that change every day now travel in a signed catalogue
+# release on the catalogue's own TUF channel (internal/update/catalog.go, its own root), never in git.
+# This workflow writes no commit, opens no pull request and pushes no branch.
+# Shape: `plan` lists the catalogue apps at one release/next revision; `scan` runs the gate for ONE app per
+# matrix job (8 at a time, each on its own runner and k3d cluster; one app's block or tool error never stops
+# the others) and uploads only its exit code and scan record; `build` (sdk/tools/catalogue-build) turns the
+# apps' git entries at that same revision plus the scan records into index.json and catalog-<version>.tar.gz;
+# `publish` signs it with the catalogue keys (tuf-repo.py catalog) and uploads it to the channel release,
+# timestamp last; `report` alerts on newly failing apps and fails the run on tool errors.
+# The scan jobs run third-party images, so they and build hold a read-only token. Only publish can write, and
+# only release assets: it runs no app code and trusts nothing from an artifact beyond the built release, which
+# the box verifies again (signature, version, rollback, index.json) before it activates anything.
+# publish runs only when the repository variable ONEMIND_CATALOGUE_PUBLISH is 'true' (after the catalogue key
+# ceremony, MARKET3-Z2): until then the built release is a run artifact and boxes keep the image's catalogue.
+# If the secret ONEMIND_NTFY_URL (a full ntfy topic URL) is set, newly failing apps are posted there;
+# ONEMIND_NTFY_TOKEN (optional) is sent as a bearer token. No secret values live in this repository.
+name: catalogue-publish
+
+on:
+  schedule:
+    - cron: "17 4 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: catalogue-publish
+  cancel-in-progress: false
+
+env:
+  CHANNEL_TAG: catalogue-channel
+
+jobs:
+  plan:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      apps: ${{ steps.ids.outputs.apps }}
+      revision: ${{ steps.ids.outputs.revision }}
+    steps:
+      - name: Check out
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: release/next
+          persist-credentials: false
+
+      - name: List the catalogue apps
+        id: ids
+        run: |
+          set -euo pipefail
+          python3 -m venv "$RUNNER_TEMP/app-list"
+          "$RUNNER_TEMP/app-list/bin/python3" -m pip install -r sdk/tools/requirements.txt
+          # System apps ship signed in the OS image, never on the catalogue channel.
+          ids=$("$RUNNER_TEMP/app-list/bin/python3" -I sdk/tools/app-select inventory | grep -v '^system\.' || true)
+          echo "apps=$(jq -cn --arg ids "$ids" '$ids | split("\n") | map(select(length > 0))')" >> "$GITHUB_OUTPUT"
+          echo "revision=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          echo "apps to scan: $(wc -w <<<"$ids")"
+
+  scan:
+    needs: plan
+    if: needs.plan.outputs.apps != '[]'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false   # one blocked or failing app must not stop the others
+      max-parallel: 8
+      matrix:
+        app: ${{ fromJSON(needs.plan.outputs.apps) }}
+    env:
+      HAS_DOCKERHUB: ${{ secrets.DOCKERHUB_TOKEN != '' }}
+    steps:
+      - name: Check out
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ needs.plan.outputs.revision }}
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+
+      # D18: optional Docker Hub login, so docker.io pulls count against the account's rate limit, not the
+      # runner's shared IP. Skipped when DOCKERHUB_TOKEN is not set. The token is only read by the action.
+      - name: Docker Hub login (optional, D18)
+        if: env.HAS_DOCKERHUB == 'true'
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Install the gate's tools (pinned by version and sha256)
+        run: |
+          set -euo pipefail
+          python3 -m pip install --disable-pip-version-check -r sdk/tools/requirements.txt
+          sdk/tools/ci/install-tools.sh "$RUNNER_TEMP/bin" trivy crane cosign k3d kubectl kustomize kubeconform
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+          bash sdk/tools/ci/install-clamav-ubuntu.sh
+
+      - name: Throwaway k3s cluster (k3d)
+        env:
+          APP: ${{ matrix.app }}
+        run: |
+          k3d cluster create scan --wait --timeout 300s --no-lb \
+            --image docker.io/rancher/k3s:v1.37.2-k3s1@sha256:21ea6e0fac4e3930c2ce8aa40ddd41a8b18cb3e9a0222c030dc005e7e88c4332
+          bash sdk/tools/ci/map-packs-volume.sh "$APP" scan
+
+      - name: Scan the app
+        env:
+          APP: ${{ matrix.app }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          set -uo pipefail
+          out="$RUNNER_TEMP/result"
+          mkdir -p "$out"
+          # The step shell is bash -e: a failing gate (rc 1 = blocked, 2 = tool error) must not fail this step.
+          # --tier ignore: the gate records what it sees and changes no tier. The scan record it writes lands
+          # in this runner's throwaway checkout; only the record and the exit code leave the job.
+          rc=0
+          app_path=$(python3 -I sdk/tools/app-select path "$APP") || exit 1
+          rm -f "$app_path/scan.json"   # the committed record is never uploaded as tonight's
+          python3 -I sdk/tools/app-gate --apps-dir "${app_path%/*}" "${app_path##*/}" --smoke --tier ignore \
+            --clamav-db /var/lib/clamav --workdir "$RUNNER_TEMP" || rc=$?
+          echo "$rc" > "$out/status"
+          [ -f "$app_path/scan.json" ] && cp "$app_path/scan.json" "$out/scan.json"
+          echo "$APP: gate exit code $rc"
+
+      - name: Upload this app's result
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: catalogue-scan-${{ matrix.app }}
+          path: ${{ runner.temp }}/result/
+          if-no-files-found: ignore
+          retention-days: 30
+
+  build:
+    needs: [plan, scan]
+    if: always() && needs.plan.result == 'success' && needs.scan.result != 'cancelled'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.build.outputs.version }}
+      errors: ${{ steps.build.outputs.errors }}
+      newly_failing: ${{ steps.build.outputs.newly_failing }}
+    steps:
+      - name: Check out
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ needs.plan.outputs.revision }}   # the entries the scan jobs scanned, never newer ones
+          persist-credentials: false
+
+      - name: Download every app's result
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: catalogue-scan-*
+          path: ${{ runner.temp }}/results
+
+      - name: Read the channel's current index (for newly failing apps only; never signed again)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/previous"
+          gh release download "$CHANNEL_TAG" -p index.json -D "$RUNNER_TEMP/previous" || echo "no channel release yet"
+
+      - name: Install app selection dependencies
+        run: |
+          python3 -m venv "$RUNNER_TEMP/app-list"
+          "$RUNNER_TEMP/app-list/bin/python3" -m pip install -q -r sdk/tools/requirements.txt
+          echo "$RUNNER_TEMP/app-list/bin" >> "$GITHUB_PATH"
+
+      - name: Fetch the Sigstore trust root (Market 3.0 task 6)
+        # cosign initialize updates Sigstore's TUF repository, verified from the root cosign embeds, into
+        # ~/.sigstore/root. Its trusted_root.json ships in the release so boxes verify P1 signatures offline.
+        # Without it the release still builds, and no image is P1 in it.
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          sdk/tools/ci/install-tools.sh "$RUNNER_TEMP/bin" cosign
+          "$RUNNER_TEMP/bin/cosign" initialize
+          root="$(find "$HOME/.sigstore/root" -path '*/targets/trusted_root.json' -print -quit)"
+          if [ -n "$root" ]; then cp "$root" "$RUNNER_TEMP/trusted_root.json"; else echo "::warning::no trusted_root.json"; fi
+
+      # Market 3.0 task 7: the CISA KEV list travels in the release; a box shows an app whose images hold one of its
+      # CVEs as Red. A failed download fails the build: a release must not silently drop the list.
+      - name: Fetch the CISA KEV catalogue
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 3 --max-time 120 -o "$RUNNER_TEMP/cisa-kev.json" \
+            https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json
+
+      - name: Build the release
+        id: build
+        run: |
+          set -euo pipefail
+          # Optional inputs: the KEV list (fetched above) and the reviewed VEX mirror (catalogue/vex/*.json, OpenVEX).
+          extra=()
+          [ -f "$RUNNER_TEMP/cisa-kev.json" ] && extra+=(--kev "$RUNNER_TEMP/cisa-kev.json")
+          [ -d catalogue/vex ] && extra+=(--vex-dir catalogue/vex)
+          version="$(date -u +%Y.%m%d).${GITHUB_RUN_NUMBER}.${GITHUB_RUN_ATTEMPT}"
+          out="$RUNNER_TEMP/release"
+          root=()
+          if [ -f "$RUNNER_TEMP/trusted_root.json" ]; then root=(--trusted-root "$RUNNER_TEMP/trusted_root.json"); fi
+          python3 -I sdk/tools/catalogue-build --version "$version" \
+            --built-at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --results "$RUNNER_TEMP/results" --out "$out" \
+            --previous "$RUNNER_TEMP/previous/index.json" ${root[@]+"${root[@]}"} ${extra[@]+"${extra[@]}"}
+          {
+            echo "version=$version"
+            echo "errors=$(jq -r '[.errors, .left_out | keys[]] | flatten | join(" ")' "$out/summary.json")"
+            echo "newly_failing=$(jq -r '.newly_failing | join(" ")' "$out/summary.json")"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Upload the built release
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: catalogue-release
+          path: ${{ runner.temp }}/release/
+          retention-days: 30
+
+  publish:
+    needs: build
+    # Only main signs and ships a release: workflow_dispatch can run from any branch (second review N-17).
+    if: needs.build.result == 'success' && vars.ONEMIND_CATALOGUE_PUBLISH == 'true' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment: catalogue-signing
+    permissions:
+      contents: write   # release assets on the channel tag only; no step commits or pushes
+    steps:
+      - name: Check out
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+
+      - name: Download the built release
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: catalogue-release
+          path: out/release
+
+      - name: Read prior channel metadata
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p out/prev
+          if gh release view "$CHANNEL_TAG" >/dev/null; then
+            gh release download "$CHANNEL_TAG" -D out/prev -p '*root.json' -p 'targets.json' -p 'snapshot.json' -p 'timestamp.json'
+          else
+            touch out/prev/initial
+          fi
+
+      - name: Install the pinned TUF publisher
+        run: |
+          python3 -m venv "$RUNNER_TEMP/tuf"
+          "$RUNNER_TEMP/tuf/bin/pip" install -q --require-hashes --only-binary :all: -r os/update/requirements-tuf.txt
+
+      - name: Sign and verify the catalogue release
+        env:
+          ROOT: ${{ vars.ONEMIND_CATALOGUE_TUF_ROOT }}
+          TK: ${{ secrets.ONEMIND_CATALOGUE_TUF_TARGETS_KEY }}
+          SK: ${{ secrets.ONEMIND_CATALOGUE_TUF_SNAPSHOT_KEY }}
+          XK: ${{ secrets.ONEMIND_CATALOGUE_TUF_TIMESTAMP_KEY }}
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          set -eu
+          : "${ROOT:?}" "${TK:?}" "${SK:?}" "${XK:?}"
+          umask 077
+          printf '%s\n' "$ROOT" > "$RUNNER_TEMP/root.json"
+          py="$RUNNER_TEMP/tuf/bin/python"
+          "$py" -I os/update/tuf-repo.py catalog --repo out/channel --root "$RUNNER_TEMP/root.json" --prev out/prev \
+            --bundle "out/release/catalog-$VERSION.tar.gz" --targets-key env:TK --snapshot-key env:SK --timestamp-key env:XK
+          unset TK SK XK
+          "$py" -I os/update/tuf-repo.py verify --repo out/channel --root "$RUNNER_TEMP/root.json" --allow-absent
+
+      - name: Publish the channel assets, timestamp last
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          if [ -f out/prev/initial ]; then
+            # This must create a new tag. Refuse to reset a channel after a failed metadata lookup.
+            gh release create "$CHANNEL_TAG" --target "$GITHUB_SHA" --prerelease --latest=false \
+              --title 'OneMind Market catalogue channel' --notes 'Signed Market catalogue releases (MARKET-3.md 4.2).'
+          fi
+          gh release upload "$CHANNEL_TAG" --clobber out/channel/catalog-*.tar.gz out/release/index.json
+          gh release upload "$CHANNEL_TAG" --clobber out/channel/*root.json out/channel/targets.json
+          gh release upload "$CHANNEL_TAG" --clobber out/channel/snapshot.json
+          gh release upload "$CHANNEL_TAG" --clobber out/channel/timestamp.json
+
+  report:
+    needs: [build, publish]
+    if: always() && needs.build.result == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - name: Alert on newly failing apps (ntfy)
+        if: needs.build.outputs.newly_failing != ''
+        env:
+          NTFY_URL: ${{ secrets.ONEMIND_NTFY_URL }}
+          NTFY_TOKEN: ${{ secrets.ONEMIND_NTFY_TOKEN }}
+          FAILING: ${{ needs.build.outputs.newly_failing }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          if [ -z "$NTFY_URL" ]; then echo "ONEMIND_NTFY_URL is not set; no alert sent"; exit 0; fi
+          auth=()
+          [ -n "$NTFY_TOKEN" ] && auth=(-H "Authorization: Bearer $NTFY_TOKEN")
+          curl -fsS --retry 3 "${auth[@]}" -H "Title: OneMind catalogue: apps now failing" -H "Priority: high" \
+            -H "Tags: warning" -d "Nightly catalogue scan now fails: $FAILING. $RUN_URL" "$NTFY_URL" >/dev/null
+
+      - name: Fail on tool errors
+        if: needs.build.outputs.errors != ''
+        env:
+          ERRORS: ${{ needs.build.outputs.errors }}
+        run: |
+          echo "could not scan or package: $ERRORS (listed without an observation, or left out; see the build log)" >&2
+          exit 1

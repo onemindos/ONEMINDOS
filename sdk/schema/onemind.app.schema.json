@@ -623,6 +623,19 @@
             ]
           }
         },
+        "provenance": {
+          "description": "Market 3.0 task 6: who signs an image, pinned. The catalogue lists an image as P1 only when its signature verifies against this identity and issuer, and the box checks it again offline before an install. Required for an image whose publisher signs it (validate-apps).",
+          "type": "array", "maxItems": 16,
+          "items": {
+            "type": "object", "additionalProperties": false, "required": ["image", "kind", "identity", "issuer"],
+            "properties": {
+              "image": {"description": "The image repository, without tag or digest.", "type": "string", "pattern": "^[a-z0-9][a-z0-9._/-]{0,200}$"},
+              "kind": {"description": "cosign: a signature on the image; attestation: a SLSA provenance attestation.", "enum": ["cosign", "attestation"]},
+              "identity": {"description": "The signing certificate's identity, or its start: a GitHub workflow up to its ref, such as https://github.com/<org>/<repo>/.github/workflows/<file>.yml@refs/tags/.", "type": "string", "pattern": "^https://[^\\s*]{1,400}$"},
+              "issuer": {"description": "The OIDC issuer in the certificate, matched exactly.", "type": "string", "pattern": "^https://[^\\s*]{1,200}$"}
+            }
+          }
+        },
         "requires": {
           "description": "What a machine must have to run the app (#724), in the same shape as recommends and supports ($defs/machineNeeds): arch, memoryMb, storageFreeGb, accelerator, devices, radios and models. The older keys (gpu, minMemoryMb, gpuCount, minVramMb, cpuLevel, accelerator.optional) stay valid and mean the same thing; core/onemind_core/machine_needs.py maps them onto the new keys, and a manifest may not say one fact in both spellings. Memory is always stated (memoryMb, or the older minMemoryMb).",
           "type": "object",

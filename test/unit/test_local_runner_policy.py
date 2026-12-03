@@ -51,7 +51,7 @@ NEEDS_HOSTED = re.compile(
     r"battery\.yml|\bk3d\b", re.I)
 # Workflows that build or test the OS image, need KVM or sign/publish: never on the Mac.
 HOSTED_ONLY_WORKFLOWS = {"image.yml", "battery.yml", "nightly.yml", "net-2vm.yml", "restore-drill.yml", "perf-smoke.yml",
-                         "release.yml", "security-nightly.yml", "apps-rescan.yml", "changes-collect.yml",
+                         "release.yml", "security-nightly.yml", "catalogue-publish.yml", "changes-collect.yml",
                          "dev-build.yml", "apps-gate-all.yml", "ci-desktop.yml", "desktop-release.yml"}
 # setup-python has no Python 3.13 build for Debian 13 arm64. PR #352 moves ci-apps `validate` to a venv;
 # until it merges, that one job is the known exception.
@@ -208,7 +208,7 @@ class LocalRunnerPolicy(unittest.TestCase):
 
     def test_the_mac_is_never_used_by_release_signing_or_deploy_workflows(self):
         for wf, d, name, job in mac_jobs():
-            self.assertNotIn(wf, {"release.yml", "security-nightly.yml", "apps-rescan.yml", "changes-collect.yml",
+            self.assertNotIn(wf, {"release.yml", "security-nightly.yml", "catalogue-publish.yml", "changes-collect.yml",
                                   "dev-build.yml"})
 
     def test_jobs_with_secrets_stay_hosted(self):

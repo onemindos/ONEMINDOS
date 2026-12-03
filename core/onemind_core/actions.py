@@ -57,6 +57,7 @@ from .errors import ApiError, SemanticValueError
 from .executors import AgentSecret, ExecResult, Executor
 from . import lifecycle as lc
 from . import streams
+from .natsconf import NODE_ID_RE
 from .scan import scan_problem
 from .approvalcard import APPROVAL_LIMIT_VALUE, HOLD_MIN_MS, approval_card, hold_required  # noqa: F401 (re-exported)
 from .ledger import Action, ActionRepository, iso, new_action_id, utc
@@ -148,6 +149,9 @@ def feature_plan(action_type: str, params: dict, details: dict | None = None) ->
     return _fingerprinted({**(details or {}), "type": action_type, "params": params})
 
 
+NODE_ID_PATTERN = NODE_ID_RE.pattern
+
+
 class ActionParams(BaseModel):
     model_config = ConfigDict(extra="forbid")
     app_id: str = Field(min_length=1, max_length=59, pattern=APP_ID_RE.pattern)
@@ -157,9 +161,17 @@ class ActionParams(BaseModel):
     settings: dict[str, str | int | float | bool] | None = Field(default=None, max_length=50)
     # app.delete_data: the app id typed again by the owner. Deleting data is never one click.
     confirm: str | None = Field(default=None, max_length=59)
+    # app.install / app.update, Market 3.0 task 9 ("Run on…"): the machine the owner picked, and the owner's
+    # yes to app data on that machine's SD card or eMMC (refused by default). Both are hashed with the plan.
+    target_node: str | None = Field(default=None, pattern=NODE_ID_PATTERN)
+    allow_sd_storage: bool | None = None
 
 
 def check_params_fit(action_type: str, p: ActionParams) -> None:
+    if action_type not in ("app.install", "app.update") and (p.target_node is not None or p.allow_sd_storage is not None):
+        raise ValueError(f"params.target_node and params.allow_sd_storage are only for app.install and app.update, not {action_type}")
+    if p.allow_sd_storage is not None and p.target_node is None:
+        raise ValueError("params.allow_sd_storage needs params.target_node (the machine whose SD card is meant)")
     if action_type == "app.configure":
         if not p.settings:
             raise ValueError("app.configure needs params.settings")
@@ -256,18 +268,23 @@ class PlanRequest(BaseModel):
 # stricter: it is one variant per kind of params, tied to `type`, so a client generated from
 # /openapi.json cannot build a request the server refuses (settings only on app.configure,
 # confirm only on app.delete_data). The routers accept these and hand the service the plain model.
-class PlainActionParams(BaseModel):
+class _AppIdParams(BaseModel):
     model_config = ConfigDict(extra="forbid")
     app_id: str = Field(min_length=1, max_length=59, pattern=APP_ID_RE.pattern)
 
 
-class ConfigureActionParams(PlainActionParams):
+class PlainActionParams(_AppIdParams):
+    target_node: str | None = Field(default=None, pattern=NODE_ID_PATTERN)  # app.install / app.update only
+    allow_sd_storage: bool | None = None  # with target_node only
+
+
+class ConfigureActionParams(_AppIdParams):
     # plain settings, never secrets (those go through the sealed path). Typed settings (D21, §12.22):
     # a value is a string, integer, number or boolean; the app's spec.settings says which.
     settings: dict[str, str | int | float | bool] = Field(min_length=1, max_length=50)
 
 
-class DeleteDataActionParams(PlainActionParams):
+class DeleteDataActionParams(_AppIdParams):
     # the app id typed again by the owner (check_params_fit enforces the equality)
     confirm: str = Field(min_length=1, max_length=59)
 
@@ -526,6 +543,7 @@ class ActionService:
         # Set by feature routers at registration (routers/secrets.py, routers/override.py).
         self.app_secrets: Any = None  # appsecrets.service.AppSecretsService
         self.owner_override: Any = None  # override.OwnerOverride
+        self.risk_gate: Any = None  # risk.RiskGate: the Red row (L2) behind ONEMIND_RISK_ALLOW_RED
         self.feature_types: dict[str, FeatureAction] = {}
         self.install_hooks: list[InstallHook] = []
         # A feature-owned workload identity, handed only to the executor after preparation.
@@ -570,7 +588,11 @@ class ActionService:
         self.dependency_paths: Callable[[AppEntry], tuple[list[dict], list[str]]] | None = None
         # CORE-FABRIC-4 (#171): app -> placement.schedule (the machine to pin to, the GPU request) or None.
         # Set by the app store; hashed into the plan so an approval covers exactly that machine.
-        self.placement: Callable[[AppEntry], dict | None] | None = None
+        # Market 3.0 task 9: params.target_node, when set, is the owner's machine instead of the best one.
+        self.placement: Callable[[AppEntry, dict], dict | None] | None = None
+        # Market 3.0 task 9: (action, app, schedule) just before the executor runs app.install or app.update;
+        # the app store sends the owner's machine a signed image.fetch job. A failure is logged, never fatal.
+        self.prefetch: Callable[[Action, AppEntry, dict | None], None] | None = None
         # #723: the owner's motion lockout (physical.py). True refuses every physical request and
         # approval; a failing read counts as locked.
         self.motion_lockout: Callable[[], bool] = lambda: False
@@ -938,7 +960,7 @@ class ActionService:
         network = None
         if self.dependency_paths is not None:
             network = self.dependency_paths(app)
-        sched = self.placement(app) if self.placement is not None and action_type in ("app.install", "app.update") else None
+        sched = self.placement(app, params) if self.placement is not None and action_type in ("app.install", "app.update") else None
         rendered = lc.render_plan(action_type, params, app, self.repo.get_runtime(app.id), status, network,
                                   streams.plan_entries(app.id, app.manifest), sched=sched)
         _, allowed, allow_absent = APP_CLAIMS[action_type]
@@ -1275,6 +1297,18 @@ class ActionService:
                     409, "stale_precondition", f"app {app_id!r} is tier blocked; a human has to review it first"
                 )
             problem = scan_problem(app_id, app.scan, now)
+            kev = self.risk_gate.kev_problem(app, now) if self.risk_gate is not None else None
+            if kev and extra.override is not None:
+                # Market 3.0 task 7: a KEV CVE is never lifted by the F-7 override, whether the scan passed or
+                # failed (second review N-18: the check used to run only after a passing scan).
+                raise ApiError(409, "stale_precondition", kev)
+            if problem is None:
+                # A scan that passed does not lift a KEV CVE. It is Red: L2 by the owner when the box allows Red,
+                # refused otherwise.
+                problem = kev
+            if (problem and extra.override is None and self.risk_gate is not None
+                    and self.risk_gate.accepts_red(principal, a, app, now, extra, standing)):
+                problem = None  # Red (market 3.0 task 4): a fixable CRITICAL, accepted by the owner with L2
             if problem and extra.override is None:  # §10.3: nothing unscanned runs; stays awaiting_approval
                 raise ApiError(409, "stale_precondition", problem)
             if problem:  # F-7: refuses (and audits) unless the box allows it and every check passes
@@ -1409,6 +1443,11 @@ class ActionService:
             secrets = self.app_secrets.commit(a, app, prepared, approver) if prepared is not None else []
             ctx = self._exec_context(a, app, ids)
             ctx = dataclasses.replace(ctx, secrets=tuple(secrets))
+            if self.prefetch is not None and a.type in ("app.install", "app.update"):
+                try:
+                    self.prefetch(a, app, ctx.placement)
+                except Exception:  # a warm-up only: the kubelet pulls the same digests itself
+                    log.exception("image prefetch job not sent")
             token = lc.set_progress_callback(self.progress_reporter(a))
             try:
                 if self.workload_credential is not None:
@@ -1512,7 +1551,7 @@ class ActionService:
             if a.type != "app.remove":
                 paths = tuple((p["provider"], p["port"]) for p in (a.plan or {}).get("network_paths") or ())
             sync = a.type != "app.install" or bool(paths)  # a fresh install has nothing to close
-        sched = self.placement(app) if self.placement is not None and a.type in ("app.install", "app.update") else None
+        sched = self.placement(app, a.params) if self.placement is not None and a.type in ("app.install", "app.update") else None
         return lc.ExecContext(params=dict(a.params), settings=settings, credentials=grant, restart=restart,
                               dependency_paths=paths, dependency_sync=sync, placement=sched)
 

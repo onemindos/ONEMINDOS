@@ -11,7 +11,7 @@ import json
 import logging
 import re
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 import yaml
@@ -22,7 +22,7 @@ from .filesig import cache_signature
 from .machine_needs import machine_needs, vendor_errors
 from .manifest_convert import CURRENT, OLDER
 from .manifest_rules import ManifestRules
-from .scan import ScanRecord, read_scan
+from .scan import ScanRecord, pick_scan, read_scan
 from .systemlist import SYSTEM_DIR
 
 log = logging.getLogger("onemind.catalog")
@@ -90,6 +90,9 @@ class AppEntry:
     id: str
     dir: Path
     manifest: dict
+    # Market 3.0 task 3: this box's own scan record for the image digests the app runs now (Catalog.box_scans).
+    # Looked up on each read, so a scan made during an approval counts at once.
+    box_lookup: Callable[[AppEntry], ScanRecord | None] | None = field(default=None, compare=False, repr=False)
 
     @property
     def manifests_dir(self) -> Path:
@@ -120,7 +123,8 @@ class AppEntry:
 
     @property
     def scan(self) -> ScanRecord | None:
-        return read_scan(self.dir)
+        box = self.box_lookup(self) if self.box_lookup is not None else None
+        return pick_scan(read_scan(self.dir), box)
 
     @property
     def manifest_tier(self) -> str | None:
@@ -264,6 +268,8 @@ class Catalog:
         # The ids on the signed system apps list (systemlist.py), set by the app store. Only these
         # may live in apps/_system/ and only these may carry spec.system.
         self.system_ids: Callable[[], frozenset[str]] = lambda: frozenset()
+        # Market 3.0 task 3: this box's scan record for an official app, set by the app store (boxscan.py).
+        self.box_scans: Callable[[AppEntry], ScanRecord | None] | None = None
 
     def validate(self, doc: object) -> list[str]:
         """The same manifest check the apps folder gets (schema, or the built-in one), plus: a manifest
@@ -352,12 +358,25 @@ class Catalog:
                 log.warning("skipping app %s: %s", folder, "; ".join(errs))
                 outcome = errs
             else:
-                outcome = AppEntry(id=folder, dir=path.parent, manifest=doc)
+                outcome = AppEntry(id=folder, dir=path.parent, manifest=doc, box_lookup=self._box_scan)
         if sig is None:
             self._parsed.pop(path, None)
         else:
             self._parsed[path] = (sig, outcome)
         return outcome
+
+    def release_dir(self) -> Path | None:
+        """The active channel release folder (index.json, apps/, kev.json, vex/), or None without one."""
+        if self.channel_dir is None:
+            return None
+        try:
+            real = (self.channel_dir / "current").resolve(strict=True)
+        except OSError:
+            return None
+        if not real.is_relative_to((self.channel_dir / "releases").resolve()):
+            log.warning("catalog channel: current points outside releases/; ignored")
+            return None
+        return real
 
     def _channel_manifests(self) -> list[Path]:
         """Manifests of the active channel catalog, or [] when there is none.
@@ -365,13 +384,10 @@ class Catalog:
         `current` must be a link that resolves to a folder inside channel_dir/releases: the
         gateway never follows a link out of the channel's own folder.
         """
-        if self.channel_dir is None:
+        real = self.release_dir()
+        if real is None:
             return []
         try:
-            real = (self.channel_dir / "current").resolve(strict=True)
-            if not real.is_relative_to((self.channel_dir / "releases").resolve()):
-                log.warning("catalog channel: current points outside releases/; ignored")
-                return []
             apps = (real / "apps").resolve(strict=True)
             if not apps.is_relative_to(real):
                 return []
@@ -430,3 +446,13 @@ class Catalog:
 
     def get(self, app_id: str) -> AppEntry | None:
         return self.load().get(app_id)
+
+    def _box_scan(self, entry: AppEntry) -> ScanRecord | None:
+        lookup = self.box_scans
+        if lookup is None:
+            return None
+        try:
+            return lookup(entry)
+        except Exception:  # a broken box record store leaves the repository's record in charge
+            log.exception("box scan lookup failed for %s", entry.id)
+            return None

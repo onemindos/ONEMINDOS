@@ -98,6 +98,12 @@ class MachineNeeds(BaseModel):
     supports: dict = Field(default_factory=dict, description="The app can use these when the machine has them")
 
 
+class AppAttention(BaseModel):
+    kind: Literal["cve", "malware"]
+    detail: str
+    since: str
+
+
 class CatalogApp(BaseModel):
     """One GET /v1/apps entry: the §3 fields plus links, tier and scan (§11.4)."""
 
@@ -138,6 +144,11 @@ class CatalogApp(BaseModel):
     status: str = Field(
         description="not_installed | installing | installed | stopped | starting | stopping | restarting | "
         "updating | configuring | removing | deleting_data | failed | unknown"
+    )
+    attention: list[AppAttention] = Field(
+        default_factory=list,
+        description="Market 3.0 task 8: why the app is \"Needs attention\" (a fixable CRITICAL its SBOM matches today, or malware "
+        "found by the weekly scan). Empty when nothing is known. The app keeps running either way; the owner decides",
     )
     data_kept: bool = Field(
         default=False,

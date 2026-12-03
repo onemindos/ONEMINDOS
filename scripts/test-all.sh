@@ -33,8 +33,8 @@ HEAVY_LIST=(
   "security-nightly.yml|-f dry_run=true -f force_rebuild=true"
 )
 # Not dispatched: test-all itself; battery.yml (image.yml and nightly.yml call it; TR-262 dispatches
-# it alone); apps-rescan.yml (it opens a pull request; TR-087 runs it by hand).
-SKIP=(test-all.yml battery.yml apps-rescan.yml)
+# it alone); catalogue-publish.yml (it signs and publishes the Market catalogue; run it by hand).
+SKIP=(test-all.yml battery.yml catalogue-publish.yml)
 
 list=("${LIGHT[@]}")
 [ "$HEAVY" = "true" ] && list+=("${HEAVY_LIST[@]}")

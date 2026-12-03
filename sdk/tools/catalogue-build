@@ -1,0 +1,302 @@
+#!/usr/bin/env -S python3 -I
+# SPDX-License-Identifier: Apache-2.0
+"""Build one signed-catalogue release: index.json and catalog-<version>.tar.gz (Market 3.0 task 5).
+
+  python3 -I sdk/tools/catalogue-build --version V --built-at T --results DIR --out OUT
+                                       [--apps-dir apps] [--previous OLD/index.json] [--trusted-root FILE]
+                                       [--kev CISA-KEV.json] [--vex-dir DIR]
+
+MARKET-3.md section 4.2. The release holds every catalogue app's reviewed git entry (apps/<id>/, the
+committed scan.json left out) plus index.json: per app its state, and per image what the nightly scan
+observed (tag, index digest, CPU archs), a provenance class and the CI scan as a hint. A box never
+trusts that hint alone: it scans the bytes itself before an install (core appstore/boxscan.py).
+
+DIR holds one folder per app from the scan jobs, catalogue-scan-<id>/, with exactly two regular files:
+`status` (the app-gate exit code) and `scan.json` (the scan record). Rules (ported from apps-rescan):
+- one app's failure never stops the others: exit 1 (blocked) is recorded as an observation;
+- a tool error (exit 2+), a missing or unreadable result, a symlink or any other file is reported in
+  summary.json "errors" and that app is listed without an observation (the box scans it);
+- newly_failing lists apps whose observation is now "fail" but was not in --previous;
+- an app the gate failed for a reason the box scan does not re-check (cosign verify failed, smoke test or
+  manifests/pinning, a blocked licence, malware, or a fail the record does not explain by a fixable CRITICAL)
+  is listed with state "withdrawn" and the reason; the gateway refuses to install or update it. Only a fail
+  that is CVEs alone stays "listed", because the box re-scans the CVEs itself (second review N-03). A cosign
+  verify failure is proof of tampering, so it is also reported in summary.json "errors" (the run fails).
+Market 3.0 task 7: --kev is CISA's Known Exploited Vulnerabilities catalogue (JSON); the release carries
+its CVE ids as kev.json, and a box shows an app whose images hold one of them as Red (core risk.py).
+--vex-dir holds the mirrored publisher VEX documents (OpenVEX, *.json), carried as vex/<name>.json; the box's
+Trivy applies them offline, so a CVE the publisher says is not exploitable is not counted. A malformed
+KEV file or VEX document is an error (exit 2): a release must never silently drop either.
+An app whose files the box would refuse (a link, an odd name, an image without a sha256 digest) is left
+out of the release and reported, and so is one that breaks a provenance rule (Market 3.0 task 6): a Bitnami
+image, or an image the scan saw without a CPU arch the app declares. An image is P1 only when the gate verified
+its signature against the signer the app pins in spec.provenance, and only in a release that carries the
+Sigstore trust root (--trusted-root, shipped as trusted_root.json) the box verifies it with offline; a signed
+image without a pinned signer is reported in unpinned_signers. Nothing here writes to the repository. Exit 2
+on a usage problem.
+"""
+from __future__ import annotations
+
+import argparse
+import io
+import json
+import re
+import sys
+import tarfile
+from datetime import datetime
+from pathlib import Path
+
+import yaml
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from applib import common, provenance, selection  # noqa: E402
+
+API = "onemind.catalogue/v1"
+VERSION = re.compile(r"[0-9]+(\.[0-9]+)*")
+SEGMENT = re.compile(r"[A-Za-z0-9._@+=-]+")  # internal/update/catalog.go catalogEntryRE
+DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
+RESULT_FILES = {"status", "scan.json"}
+MAX_FILE, MAX_TOTAL = 8 << 20, 256 << 20
+TRUST_ROOT_TYPE = "application/vnd.dev.sigstore.trustedroot+json"
+
+
+def pinned_images(app_dir: Path) -> list[str]:
+    """Every container image the app's manifests name, read as data (never rendered)."""
+    objects = []
+    for path in sorted((app_dir / "manifests").rglob("*.y*ml")):
+        objects += [o for o in yaml.safe_load_all(path.read_text(encoding="utf-8")) if isinstance(o, dict)]
+    return common.images(objects)
+
+
+def read_result(d: Path) -> tuple[dict | None, str | None]:
+    """(scan record or None, error or None) for one app's scan artifact."""
+    if not d.is_dir() or d.is_symlink():
+        return None, "no scan result (the job died before the gate finished)"
+    names = {p.name for p in d.iterdir()}
+    if not names <= RESULT_FILES:
+        return None, f"unexpected file in the result: {sorted(names - RESULT_FILES)}"
+    for p in d.iterdir():
+        if p.is_symlink() or not p.is_file():
+            return None, f"{p.name}: not a regular file"
+    status = (d / "status").read_text().strip() if "status" in names else ""
+    if not status.isdigit():
+        return None, "no valid gate exit code"
+    if int(status) >= 2:
+        return None, f"app-gate tool error (exit {status})"
+    try:
+        scan = json.loads((d / "scan.json").read_text(encoding="utf-8"))
+        assert scan["result"] in ("pass", "fail") and isinstance(scan.get("images", []), list)
+    except (OSError, ValueError, KeyError, TypeError, AssertionError):
+        return None, "scan.json is missing or not a scan record"
+    if (scan["result"] == "pass") != (status == "0"):
+        return None, f"gate exit {status} disagrees with scan result {scan['result']}"
+    return scan, None
+
+
+def image_entry(ref: str, scan: dict | None, spec: dict | None = None, p1: bool = False) -> dict:
+    """One index.json image. spec is the app's manifest spec (declared archs, pinned signers); p1 says the
+    release carries the trust root, without which no image is P1."""
+    spec = spec or {}
+    name, tag, digest = common.split_image(ref)
+    if not digest or not DIGEST.fullmatch(digest) or not name or re.search(r"[\s@]", name):
+        raise ValueError(f"image {ref!r} is not pinned by a sha256 digest")
+    if provenance.BITNAMI.match(name):
+        raise ValueError(f"image {name}: Bitnami images are not allowed")
+    seen = next((i for i in (scan or {}).get("images", []) if isinstance(i, dict) and i.get("ref") == ref), None)
+    cosign = (seen or {}).get("cosign")
+    archs = [a for a in (seen or {}).get("archs", []) if isinstance(a, str) and re.fullmatch(r"[a-z0-9]{1,16}", a)]
+    missing = [a for a in spec.get("archs") or [] if a not in archs]
+    if seen is not None and missing:  # an index digest with every declared arch (MARKET-3.md section 6)
+        raise ValueError(f"image {name}: the scan found no {', '.join(missing)} build at the pinned digest")
+    pin = provenance.declared(spec).get(name)
+    klass = "P1" if cosign == "verified" and pin and p1 else "P2" if name.startswith(provenance.KNOWN_PUBLISHERS) else "P3"
+    prov = {"class": klass, "cosign": cosign}
+    if klass == "P1":
+        prov.update({k: pin[k] for k in ("kind", "identity", "issuer")})
+    entry = {"ref": name, "observed": {"tag": tag, "index_digest": digest, "archs": archs},
+             "provenance": prov, "ci_observation": None}
+    if seen is not None:
+        trivy, clam = seen.get("trivy") or {}, seen.get("clamav") or {}
+        entry["ci_observation"] = {
+            "scanned_at": scan.get("scanned_at"), "result": scan["result"], "smoke": scan.get("smoke"),
+            "critical_fixable": trivy.get("critical_fixable"), "critical": trivy.get("critical"),
+            "high": trivy.get("high"), "secrets": seen.get("secrets"), "clamav": clam.get("infected")}
+    return entry
+
+
+def _n(value: object) -> int:
+    return value if isinstance(value, int) and not isinstance(value, bool) and value > 0 else 0
+
+
+def non_cve_failures(scan: dict | None) -> list[str]:
+    """Why the CI gate failed the app for a reason the box scan does not re-check ([] when none)."""
+    if not scan:
+        return []
+    images = [i for i in scan.get("images", []) if isinstance(i, dict)]
+    reasons = []
+    if any(i.get("cosign") == "failed" for i in images):
+        reasons.append("cosign verify failed (the signature does not match: possible tampering)")
+    if scan.get("smoke") not in (None, "pass", "skipped"):
+        reasons.append(f"smoke test {scan.get('smoke')!s} (or the manifest or pinning check failed)")
+    lic = scan.get("licence")
+    if isinstance(lic, dict) and lic.get("class") == "blocked":
+        reasons.append("licence class blocked")
+    bundle = scan.get("plugin_bundle")
+    if any(_n((i.get("clamav") or {}).get("infected")) for i in images) or (
+            isinstance(bundle, dict) and bundle.get("findings")):
+        reasons.append("malware found")
+    if any(_n(i.get("secrets")) for i in images):
+        reasons.append("secrets found in an image")
+    if (scan.get("result") == "fail" and not reasons
+            and not any(_n((i.get("trivy") or {}).get("critical_fixable")) for i in images)):
+        reasons.append("the CI gate failed it for a reason other than a fixable CRITICAL vulnerability")
+    return reasons
+
+
+CVE = re.compile(r"CVE-[0-9]{4}-[0-9]{4,}")
+VEX_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,80}\.json")
+
+
+def kev_doc(path: Path) -> bytes:
+    """kev.json from CISA's catalogue: the sorted, unique CVE ids and where they came from."""
+    src = json.loads(path.read_text(encoding="utf-8"))
+    vulns = src.get("vulnerabilities") if isinstance(src, dict) else None
+    ids = sorted({v.get("cveID") for v in vulns or [] if isinstance(v, dict)})
+    if not isinstance(vulns, list) or not ids or not all(isinstance(i, str) and CVE.fullmatch(i) for i in ids):
+        raise ValueError(f"{path.name}: not a CISA KEV catalogue (needs vulnerabilities[].cveID)")
+    doc = {"source": "CISA KEV", "catalog_version": str(src.get("catalogVersion") or ""),
+           "date_released": str(src.get("dateReleased") or ""), "cves": ids}
+    return (json.dumps(doc, indent=1, sort_keys=True) + "\n").encode()
+
+
+def vex_docs(d: Path) -> list[tuple[str, bytes]]:
+    """(vex/<name>, bytes) for every OpenVEX document in d, each checked to be a JSON object with statements."""
+    out = []
+    for p in sorted(d.iterdir()):
+        if p.is_symlink() or not p.is_file() or not VEX_NAME.fullmatch(p.name):
+            raise ValueError(f"{p.name}: a VEX folder holds only regular *.json files with a plain name")
+        if p.stat().st_size > MAX_FILE:
+            raise ValueError(f"{p.name}: larger than {MAX_FILE} bytes")
+        doc = json.loads(p.read_text(encoding="utf-8"))
+        if not isinstance(doc, dict) or not isinstance(doc.get("statements"), list):
+            raise ValueError(f"{p.name}: not an OpenVEX document (needs statements[])")
+        out.append((f"vex/{p.name}", p.read_bytes()))
+    return out
+
+
+def app_files(app_dir: Path) -> list[Path]:
+    files = []
+    for p in sorted(app_dir.rglob("*")):
+        rel = p.relative_to(app_dir)
+        if p.is_symlink() or not (p.is_dir() or p.is_file()):
+            raise ValueError(f"{rel}: not a regular file")
+        if not all(SEGMENT.fullmatch(s) for s in rel.parts):
+            raise ValueError(f"{rel}: a name the box refuses")
+        if p.is_file() and rel != Path("scan.json"):  # observations travel in index.json, not as a record
+            if p.stat().st_size > MAX_FILE:
+                raise ValueError(f"{rel}: larger than {MAX_FILE} bytes")
+            files.append(p)
+    return files
+
+
+def build(args: argparse.Namespace) -> dict:
+    if not VERSION.fullmatch(args.version):
+        raise ValueError(f"version {args.version!r} is not dot-separated integers")
+    stamp = datetime.strptime(args.built_at, "%Y-%m-%dT%H:%M:%SZ")
+    previous = json.loads(args.previous.read_text()) if args.previous and args.previous.is_file() else {"apps": {}}
+    index = {"apiVersion": API, "version": args.version, "built_at": args.built_at, "apps": {}}
+    summary = {"version": args.version, "errors": {}, "failing": [], "newly_failing": [], "left_out": {},
+               "withdrawn": {}, "unpinned_signers": []}
+    root = args.trusted_root.read_bytes() if args.trusted_root else None
+    if root is not None:
+        doc = json.loads(root)
+        if not isinstance(doc, dict) or not str(doc.get("mediaType", "")).startswith(TRUST_ROOT_TYPE):
+            raise ValueError(f"{args.trusted_root} is not a Sigstore trusted root")
+        index["sigstore_trusted_root"] = "trusted_root.json"
+    members: list[tuple[str, Path]] = []
+    extras: list[tuple[str, bytes]] = []
+    if args.kev:
+        extras.append(("kev.json", kev_doc(args.kev)))
+        index["kev"] = {"count": len(json.loads(extras[-1][1])["cves"])}
+    if args.vex_dir:
+        extras += vex_docs(args.vex_dir)
+        index["vex"] = [n.split("/", 1)[1] for n, _ in extras if n.startswith("vex/")]
+    for key in selection.inventory(args.apps_dir):
+        if key.startswith(selection.SYSTEM_PREFIX):
+            continue  # system apps ship signed in the OS image, never on the catalogue channel
+        app_dir = args.apps_dir / key
+        scan, error = read_result(args.results / f"catalogue-scan-{key}")
+        if error:
+            summary["errors"][key] = error
+        try:
+            spec = (yaml.safe_load((app_dir / common.MANIFEST_NAME).read_text(encoding="utf-8")) or {}).get("spec") or {}
+            images = [image_entry(ref, scan, spec, root is not None) for ref in pinned_images(app_dir)]
+            files = app_files(app_dir)
+        except (OSError, ValueError, AttributeError, yaml.YAMLError) as exc:
+            summary["left_out"][key] = str(exc)
+            continue
+        index["apps"][key] = {"state": "listed", "images": images}
+        withdrawn = non_cve_failures(scan)
+        if withdrawn:  # the box cannot re-check these: the signed index says so, and the gateway refuses
+            index["apps"][key] = {"state": "withdrawn", "reason": "; ".join(withdrawn)[:500], "images": images}
+            summary["withdrawn"][key] = "; ".join(withdrawn)
+            if any(i.get("cosign") == "failed" for i in (scan or {}).get("images", []) if isinstance(i, dict)):
+                summary["errors"][key] = "cosign verify failed: withdrawn from the release"
+        pins = provenance.declared(spec)
+        summary["unpinned_signers"] += [f"{key}: {i['ref']}" for i in images
+                                        if i["provenance"]["cosign"] in provenance.SIGNED and i["ref"] not in pins]
+        members += [(f"apps/{key}/{p.relative_to(app_dir).as_posix()}", p) for p in files]
+        if scan and scan["result"] == "fail":
+            summary["failing"].append(key)
+            before = [(i.get("ci_observation") or {}).get("result") for i in
+                      (previous["apps"].get(key) or {}).get("images", [])]
+            if "fail" not in before:
+                summary["newly_failing"].append(key)
+    if not index["apps"]:
+        raise ValueError("no app could be put in the release")
+    if sum(p.stat().st_size for _, p in members) + sum(len(b) for _, b in extras) > MAX_TOTAL:
+        raise ValueError("the release would unpack to more than the box accepts")
+    args.out.mkdir(parents=True, exist_ok=True)
+    body = (json.dumps(index, indent=1, sort_keys=True) + "\n").encode()
+    (args.out / "index.json").write_bytes(body)
+    with tarfile.open(args.out / f"catalog-{args.version}.tar.gz", "w:gz", format=tarfile.PAX_FORMAT) as tar:
+        def add(name: str, data: bytes) -> None:
+            info = tarfile.TarInfo(name)
+            info.size, info.mode, info.mtime = len(data), 0o644, int(stamp.timestamp())
+            tar.addfile(info, io.BytesIO(data))
+        add("index.json", body)
+        if root is not None:
+            add("trusted_root.json", root)
+        for name, data in extras:
+            add(name, data)
+        for name, p in members:
+            add(name, p.read_bytes())
+    summary["apps"] = len(index["apps"])
+    (args.out / "summary.json").write_text(json.dumps(summary, indent=1, sort_keys=True) + "\n")
+    return summary
+
+
+def main(argv: list[str]) -> int:
+    p = argparse.ArgumentParser(prog="catalogue-build", description=__doc__.split("\n")[0])
+    p.add_argument("--version", required=True)
+    p.add_argument("--built-at", required=True, help="UTC, YYYY-MM-DDTHH:MM:SSZ")
+    p.add_argument("--results", type=Path, required=True)
+    p.add_argument("--out", type=Path, required=True)
+    p.add_argument("--apps-dir", type=Path, default=common.APPS_DIR)
+    p.add_argument("--previous", type=Path, help="the channel's current index.json, for newly_failing")
+    p.add_argument("--trusted-root", type=Path, help="Sigstore trusted_root.json the box verifies P1 images with")
+    p.add_argument("--kev", type=Path, help="CISA's Known Exploited Vulnerabilities catalogue (JSON)")
+    p.add_argument("--vex-dir", type=Path, help="mirrored publisher VEX documents (OpenVEX *.json)")
+    args = p.parse_args(argv)
+    try:
+        s = build(args)
+    except (OSError, ValueError, KeyError, AttributeError, yaml.YAMLError) as exc:
+        sys.stderr.write(f"error: {exc}\n")
+        return 2
+    print(f"catalogue {s['version']}: {s['apps']} apps; failing: {len(s['failing'])}; "
+          f"tool errors: {' '.join(s['errors']) or 'none'}; left out: {' '.join(s['left_out']) or 'none'}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

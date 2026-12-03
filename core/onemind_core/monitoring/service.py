@@ -82,6 +82,8 @@ class MonitoringService:
         self._node_status: dict[str, str] = {}
         self._node_update: dict[str, dict] = {}
         self._apps: dict[str, AppTrack] = {}
+        # Market 3.0 task 12: read-only look at each installed app's pods: (app_id, pods, nodes) -> drift | None
+        self.app_observers: list = []
         self._lock = threading.Lock()
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
@@ -275,7 +277,15 @@ class MonitoringService:
         for app_id in installed:
             self._scan(app_id, now, open_keys)
             if self.kube is not None:
-                self._observe(app_id, self.kube.pods(f"app-{app_id}"), now, open_keys, by_hostname)
+                pods = self.kube.pods(f"app-{app_id}")
+                self._observe(app_id, pods, now, open_keys, by_hostname)
+                for watch in self.app_observers:
+                    drift = watch(app_id, pods, nodes)
+                    if drift is not None:  # report only: the alert opens and closes, nothing is changed
+                        self._condition(f"app:{app_id}:drift", bool(drift), open_keys, ("app", "needs_attention"),
+                                        ("app", "attention_ended"),
+                                        {"app_id": app_id, "reason": "; ".join(d["detail"] for d in drift)[:300],
+                                         "drift": [d["kind"] for d in drift], "cause": "drift"})
         for app_id in list(self._apps):
             if app_id not in installed:  # removed: its conditions are over
                 for key, evt in ((f"app:{app_id}:health", ("app", "healthy")),

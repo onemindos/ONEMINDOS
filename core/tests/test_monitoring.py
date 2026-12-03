@@ -353,6 +353,7 @@ def test_restarts_oom_and_crashloop(mclient, clock):
 
 def test_scan_conditions_for_installed_apps(mclient, clock, settings):
     install(mclient, clock)
+    mon(mclient).kube.pods_by_ns["app-uptime-kuma"] = [pod("web-1")]  # its pods run: only the scan is in question
     write_scan(settings.apps_dir / "uptime-kuma", clock.now, result="fail")
     mon(mclient).tick()
     assert alerts(mclient)["app:uptime-kuma:scan"]["severity"] == "critical"

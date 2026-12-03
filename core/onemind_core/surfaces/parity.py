@@ -27,6 +27,7 @@ BYTES = "bytes"
 DOOR = "door"
 WRITE = "write"
 FLEET = "fleet"
+APPSTATE = "app-state"
 CONSOLE = "console"
 LIBRARY = "library"
 MAP_DATA = "map-data"
@@ -45,6 +46,7 @@ REASONS: dict[str, str] = {
           "share link); a tool over it adds nothing.",
     WRITE: "Changes the box directly. An agent never writes: it files a request (request_action or a "
            "request_<type> tool) that a person approves.",
+    APPSTATE: "Where each app runs and how it differs from what the owner approved (Market 3.0 task 12). An agent reads apps through list_apps and get_app, which apply each app's aiPolicy; this view does not, so it is the owner's console.",
     FLEET: "Fleet OS versions and staged rollouts (#156): a rollout starts only as an owner-approved action "
            "(os.rollout.start), which an agent follows through get_action; this is the owner's update console.",
     CONSOLE: "The owner's system console: host service logs (which can hold secrets until a redacted read tool "
@@ -105,6 +107,7 @@ def problems(keys: Iterable[str], tool_routes: dict[str, str]) -> list[str]:
 
 
 HUMAN_ONLY: dict[str, str] = {
+    "GET /v1/app-state": APPSTATE,
     "GET /v1/map/packs/{pack_id}/archive": BYTES,
     "GET /v1/map/regions": MAP_DATA,
     "GET /v1/map/imports": MAP_DATA,
@@ -443,6 +446,7 @@ HUMAN_ONLY: dict[str, str] = {
     "PUT /v1/connectors/github/offline-backup": OVERSIGHT,
     "GET /v1/custom-apps": OVERSIGHT,  # repository URLs and deploy history are the owner's; an agent requests app.install
     "GET /v1/custom-apps/{app_id}": OVERSIGHT,
+    "GET /v1/apps/{app_id}/risk": OVERSIGHT,  # the approver's risk card (Market 3.0 task 4); an agent only asks, never approves
     "POST /v1/custom-apps/plan": OVERSIGHT,  # fetches a repository: an owner act, an agent only requests the install
     "POST /v1/custom-apps/{app_id}/rollback": OVERSIGHT,
     "POST /v1/studio/plan": OVERSIGHT,  # preparing and scanning an install candidate is an owner action
@@ -669,7 +673,7 @@ READ_AREAS: dict[str, tuple[str, ...]] = {
     "backups": ("GET /v1/backups/status", "GET /v1/backups/runs", "GET /v1/backups/runs/{run_id}",
                 "GET /v1/backups/snapshots", "GET /v1/backups/snapshots/{snapshot_id}",
                 "GET /v1/backups/snapshots/{snapshot_id}/tree", "GET /v1/backups/verifications",
-                "GET /v1/backups/destinations", "GET /v1/backups/content"),
+                "GET /v1/backups/destinations", "GET /v1/backups/content", "GET /v1/backups/apps/{app_id}"),
     "os_updates": ("GET /v1/os/updates", "GET /v1/os/updates/history", "GET /v1/os/about"),
     "files_metadata": ("GET /v1/files/stat", "GET /v1/files/list", "GET /v1/files/roots"),
     "machines": ("GET /v1/machines", "GET /v1/machines/{name}", "GET /v1/machines/{name}/snapshots",

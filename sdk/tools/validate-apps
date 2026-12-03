@@ -27,6 +27,8 @@ Checks, per app directory (directories whose name starts with "_", such as apps/
  12. an app that streams a desktop (Neko, Selkies or Xpra) runs non-root and unprivileged, uses one runtime only,
      and switches the runtime's own login off only when the NetworkPolicies the gateway writes for it admit the
      gateway alone (no app shipping its own, no dependents, no host ports; sdk/tools/factorylib/desktop.py, #786)
+ 13. image provenance (Market 3.0 task 6, sdk/tools/applib/provenance.py): no Bitnami image; spec.provenance names
+     only images the app runs, each once; an image the gate recorded as signed has its signer pinned there
 
 Run with: python3 -I sdk/tools/validate-apps [--apps-dir DIR] [APP_ID ...]
 Exit codes: 0 all apps pass, 1 at least one check failed, 2 usage or environment error.
@@ -64,6 +66,7 @@ except ImportError as exc:  # pragma: no cover - environment problem
 
 # Resolve the local library explicitly, including under Python's isolated (-I) mode.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from applib import common, provenance  # noqa: E402
 from applib.licence import GREEN, classify  # noqa: E402
 from factorylib import desktop  # noqa: E402
 
@@ -133,6 +136,15 @@ def inside(child: Path, parent: Path) -> bool:
         return True
     except ValueError:
         return False
+
+
+def read_scan(app_dir: Path) -> dict | None:
+    """The gate's committed record (check 13 reads which images publish a signature), or None."""
+    try:
+        scan = json.loads((app_dir / "scan.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return scan if isinstance(scan, dict) else None
 
 
 def licence_inventory(doc: object, app_dir: Path) -> None:
@@ -275,6 +287,7 @@ class AppChecker:
             return app_id, errors
         self.workload_checks(objects, errors)
         self.isolation_checks(objects, errors)
+        errors.extend(f"provenance: {e}" for e in provenance.problems(spec, common.images(objects), read_scan(app_dir)))
         errors.extend(f"desktop: {e}" for e in desktop.stream_problems(
             objects, app_id, doc, self.rules, self.dependents.get(app_id, set())))
         if "web" in spec:

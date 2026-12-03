@@ -2,7 +2,7 @@
 # App factory (first slice): rebuild an app's image on a patched, digest-pinned base when upstream has a
 # new release (or the base moved, or the last build is a week old), run OneMind's own gate on the result and
 # open one pull request per app for independent review. Recipes: apps/<id>/factory.yaml. Tool: sdk/tools/app-factory.
-# Shape (same trust split as apps-rescan.yml):
+# Shape (same trust split as catalogue-publish.yml: only the job that runs no app code can write):
 #   plan    asks upstream what is new; read-only
 #   build   the only job that can write packages; builds and pushes the image to ghcr.io/onemindos/apps/<id>
 #           with the workflow's own GITHUB_TOKEN (no registry secret exists or is needed); runs no app code
