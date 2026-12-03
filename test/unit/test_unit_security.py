@@ -54,6 +54,9 @@ CEILINGS = {
     "onemind-data-extend.service": 9.6,
     "onemind-data-check.service": 9.6,
     "onemind-cloud-home.service": 9.6,
+    # rv7 OS-07: bind-mounts the box's machine id over /etc/machine-id and restarts journald before sysinit.target;
+    # both need full root. Not measured on a Mac (no systemd-analyze): the same unsandboxed-oneshot ceiling as above.
+    "onemind-machine-id.service": 9.6,
     # 4. Units that arrived from separate PRs merged together on release/next (each was under the default when
     #    its PR ran, because the score gate only knew the units of its own branch). Recorded at their measured
     #    score plus 0.3 so they cannot get worse; hardening them is a follow-up (lower the number then).

@@ -1,0 +1,24 @@
+# SPDX-License-Identifier: Apache-2.0
+# One machine id per box (rv7 OS-07): usr/lib/onemind/machine-id-keep saves the first boot's id on /data and puts it
+# back over the read-only root's per-boot id on every later boot. Ordered after /data and its state folders, and
+# before the journal moves to /var/log, D-Bus (sysinit.target) and the network, which all read the id when they start.
+# Not sandboxed: it bind-mounts over /etc/machine-id and restarts journald (test_unit_security.py CEILINGS).
+[Unit]
+Description=OneMind: keep one machine id per box
+DefaultDependencies=no
+After=onemind-data-layout.service
+Wants=onemind-data-layout.service
+Before=sysinit.target systemd-journal-flush.service systemd-networkd.service NetworkManager.service
+Before=shutdown.target
+Conflicts=shutdown.target
+ConditionPathIsMountPoint=/data
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+# The leading '-' and the script's own rules: this unit never fails the boot (a failed unit fails the health gate).
+ExecStart=-/usr/lib/onemind/machine-id-keep /data/state/machine-id
+TimeoutStartSec=90s
+
+[Install]
+WantedBy=sysinit.target

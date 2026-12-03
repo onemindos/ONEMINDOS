@@ -102,7 +102,15 @@ class Config(unittest.TestCase):
         c = self.CONF["connection"]
         self.assertEqual(c["ipv4.dhcp-client-id"], "mac")
         self.assertEqual(c["ipv6.dhcp-duid"], "ll")
-        self.assertEqual(c["ipv6.addr-gen-mode"], "eui64")
+
+    def test_ipv6_addresses_keep_the_mac_private_now_that_the_machine_id_is_kept(self):
+        """rv7 OS-07: eui64 put the MAC address in every global IPv6 address; it was only there because the machine id
+        changed at every boot. stable-privacy needs a stable machine id before NetworkManager starts, and NM's own
+        secret key on /data."""
+        self.assertEqual(self.CONF["connection"]["ipv6.addr-gen-mode"], "stable-privacy")
+        unit = read("os", "rootfs", "layers", "base", "usr", "lib", "systemd", "system", "onemind-machine-id.service")
+        self.assertRegex(unit, r"(?m)^Before=.*\bNetworkManager\.service\b")
+        self.assertIn("/var/lib/NetworkManager", read(LAYER, "usr", "lib", "onemind", "fstab.networkmanager"))
 
     def test_k3s_waits_for_wait_online_and_an_extra_nic_cannot_hold_it(self):
         k = ini(read(LAYER, "usr", "lib", "systemd", "system", "k3s.service.d", "30-onemind-networkmanager.conf"))["Unit"]
