@@ -15,12 +15,16 @@ on:
       firstboot: {type: boolean, default: false}
       secureboot: {type: boolean, default: false}
       firewall: {type: boolean, default: false}
+      # Boot route of the fixtures (Lane S part S-K, CRITERIA.md section 5): '' = the board's default (the signed-UKI
+      # route on x86_64-efi, GRUB on vm-do), 'grub' = GRUB-route fixtures (SECUREBOOT=0) on x86_64-efi too.
+      route: {type: string, default: ''}
   workflow_dispatch:
     inputs:
       board: {type: string, default: x86_64-efi}
       upto: {type: string, default: T5}
       leg: {type: string, default: debian}
       runner: {type: string, default: ubuntu-24.04}
+      route: {type: string, default: ''}
 permissions:
   contents: read
 # Pull-request runs only: a newer push supersedes the old run. The group differs from the caller's
@@ -72,7 +76,7 @@ jobs:
             --cache-from type=gha,scope=tools-${{ inputs.runner }} --cache-to type=gha,mode=max,scope=tools-${{ inputs.runner }} \
             --load -t onemind-tools:ci .
       - name: Fixtures (T0 build checks)
-        run: make fixtures BOARD=${{ inputs.board }} LEG=${{ inputs.leg }} UPTO=${{ inputs.upto }} TOOLS=onemind-tools:ci
+        run: make fixtures BOARD=${{ inputs.board }} LEG=${{ inputs.leg }} UPTO=${{ inputs.upto }} ${{ inputs.route == 'grub' && 'SECUREBOOT=0' || '' }} TOOLS=onemind-tools:ci
       - name: First boot into OneMind (F0-F4, test/qemu/CRITERIA-FIRSTBOOT.md)
         if: inputs.firstboot
         run: make firstboot BOARD=${{ inputs.board }} TOOLS=onemind-tools:ci
