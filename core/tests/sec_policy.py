@@ -1631,3 +1631,42 @@ POLICY |= {
     ("POST", "/v1/vault/credentials"): Row(grid(422, 403, 403, 403, 403), w.p_missing("/v1/vault/credentials", json={}, headers=_KEY),
                                            "Vault: only the owner requests a sealed credential change (422: empty probe body)"),
 }
+
+# ---- features train (train/features): routes whose PRs were built on a base without this table ----------------
+# Each row is read from the handler. Agent teams (MH-17, agent_teams.py) and run history (MH-13,
+# routers/agents.py) are the owner's alone: AgentTeams._owner / the agents router deny everyone else (audited).
+_TEAM = {"controller": "agent:probe", "scopes": ["nodes:read"]}
+POLICY |= {
+    ("GET", "/v1/agents/teams"): Row(ONLY_OWNER, w.p_static("/v1/agents/teams"),
+                                     "MH-17: only the owner reads agent teams; the fixture has none"),
+    ("PUT", "/v1/agents/teams/{team}"): Row(grid(422, 403, 403, 403, 403), w.p_missing("/v1/agents/teams/Not_A_Team", json=_TEAM),
+                                            "MH-17: only the owner creates or changes a team; the probe's team name is "
+                                            "invalid, so the owner gets 422 and nothing is created"),
+    ("DELETE", "/v1/agents/teams/{team}"): Row(OWNER_ONLY_404, w.p_missing("/v1/agents/teams/probe-missing"),
+                                               "MH-17: only the owner dissolves a team; no such team here"),
+    ("PUT", "/v1/agents/teams/{team}/members/{member}/budget"): Row(
+        OWNER_ONLY_404, w.p_missing("/v1/agents/teams/probe-missing/members/agent:probe/budget", json={"budget_per_day": 5}),
+        "MH-17: only the owner sets a member's budget; the agent is on no team here"),
+    ("DELETE", "/v1/agents/teams/{team}/members/{member}"): Row(
+        OWNER_ONLY_404, w.p_missing("/v1/agents/teams/probe-missing/members/agent:probe"),
+        "MH-17: only the owner takes a member off a team (a hire is an agent.team.hire action)"),
+    ("GET", "/v1/agents/{name}/runs"): Row(ONLY_OWNER, w.p_static("/v1/agents/hermes/runs"),
+                                           "MH-13: only the owner reads an agent's run history; the fixture has no bus (state off)"),
+    # I6: any signed-in caller; the walk shows only items the caller may open, and a start it may not see is 404
+    # (no difference between hidden and missing). The probe's tag is on nothing.
+    ("GET", "/v1/graph"): Row(grid(404, 404, 404, 404, 404), w.p_static("/v1/graph?item=%23nothing-here"),
+                              "I6 relation graph: any signed-in caller; a start the caller cannot see answers 404"),
+    ("GET", "/v1/map/packs/{pack_id}/tak"): Row(
+        cells(404, **GONE, child=403, plugin=DECIDE, automation=DECIDE, node=DECIDE),
+        w.p_static("/v1/map/packs/missing/tak"),
+        "Map tier 5: a TAK package of a pack uses nodes:read like the pack bytes; the fixture has no installed pack"),
+    ("GET", "/v1/starter-kit"): Row(ANY_PRINCIPAL, w.p_static("/v1/starter-kit"),
+                                    "L4: the starter kit is read with apps:read like the Market list; reading installs nothing"),
+    ("POST", "/v1/notifications/test"): Row(PEOPLE_WRITE, w.p_static("/v1/notifications/test"),
+                                            "NOTIFY-E2E: a person tests their own inbox, channels and phones "
+                                            "(notifications:write; only a person has them); rate-limited"),
+    ("POST", "/v1/voice/command"): Row(grid(422, 422, 422, 403, 403), w.p_missing(
+        "/v1/voice/command", json={"audio_base64": "AAAAAAAAAAAA"}, headers={"Idempotency-Key": "probe"}),
+        "I15 push-to-talk: a person with actions:request (owner, adult, guest; a child has none); an agent is refused (person_only). The probe's bytes are "
+        "no audio format, so a caller allowed past the gates gets 422 and nothing is sent to Whisper"),
+}

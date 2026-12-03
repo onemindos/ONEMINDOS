@@ -31,6 +31,7 @@ CONSOLE = "console"
 LIBRARY = "library"
 MAP_DATA = "map-data"
 GRAPH = "graph"
+SETUP = "setup"
 
 REASONS: dict[str, str] = {
     OVERSIGHT: "Approving, denying, approval policies, the motion lockout, confirming what a found radio is and "
@@ -56,6 +57,9 @@ REASONS: dict[str, str] = {
     LIBRARY: "The owner's offline library (#127): the Kiwix catalogue, sizes and update check are the owner's alone "
              "(403 to everyone else, 409 until Kiwix is installed). A change is filed as an app.configure request "
              "the owner approves; an agent has no tool for it.",
+    SETUP: "The first-run starter kit (L4) is a fixed offer of Market app ids and Space layouts for the person setting "
+           "the box up; installing still goes through an app.install request an owner approves, and an agent reads the "
+           "same apps through list_apps, so a tool over it adds nothing.",
     GRAPH: "The relation graph (I6) is drawn over built-in records the signed-in person may open. The AI app policy "
            "keeps built-in records out of an agent's view, so a tool over it would only ever return 404.",
 }
@@ -368,6 +372,9 @@ HUMAN_ONLY: dict[str, str] = {
     "POST /v1/notifications/read-all": PERSON,
     "GET /v1/notifications/{notification_id}": PERSON,
     "POST /v1/notifications/{notification_id}/read": PERSON,
+    # NOTIFY-E2E: a labelled test to the caller's own inbox, channels and phones; only a person has them (_person()).
+    "POST /v1/notifications/test": PERSON,
+    "GET /v1/starter-kit": SETUP,
     "GET /v1/windows": PERSON,
     "PUT /v1/windows/{window_id}": PERSON,
     # tips (#669): how-to text for a person at a screen, filtered by role, with that person's seen state;
