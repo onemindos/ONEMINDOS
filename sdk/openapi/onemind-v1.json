@@ -18027,6 +18027,39 @@
         "title": "PhoneClaim",
         "type": "object"
       },
+      "PhotoPin": {
+        "properties": {
+          "file_name": {
+            "title": "File Name",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "lat": {
+            "title": "Lat",
+            "type": "number"
+          },
+          "lon": {
+            "title": "Lon",
+            "type": "number"
+          },
+          "taken_at": {
+            "title": "Taken At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "file_name",
+          "taken_at",
+          "lat",
+          "lon"
+        ],
+        "title": "PhotoPin",
+        "type": "object"
+      },
       "PlacementReason": {
         "description": "Why a node cannot run an app (`blocking`), or runs it with a warning.",
         "properties": {
@@ -46865,6 +46898,109 @@
         ]
       }
     },
+    "/v1/files/details": {
+      "get": {
+        "description": "Photo details (taken date, camera, GPS) or video details (length, size, codecs); both null for other files.",
+        "operationId": "files.details",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "root",
+            "required": true,
+            "schema": {
+              "maxLength": 205,
+              "pattern": "^(?:shared|home:[ -~]{1,200})$",
+              "title": "Root",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "path",
+            "required": true,
+            "schema": {
+              "maxLength": 4096,
+              "title": "Path",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "No such resource (not_found)"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "stale_precondition, expired, conflict or policy_refused"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request failed validation (conflict, with the bad fields in message)"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "unavailable: a feature is switched off or the service behind it cannot be used right now (see `reason` and Retry-After)"
+          }
+        },
+        "summary": "Details",
+        "tags": [
+          "files"
+        ]
+      }
+    },
     "/v1/files/download": {
       "get": {
         "operationId": "files.download",
@@ -46932,7 +47068,7 @@
             "description": "Invalid root, path or body (conflict, reason invalid_path / invalid_root ...)"
           },
           "503": {
-            "description": "unavailable: the files storage is not usable"
+            "description": "unavailable: the files storage is not usable, or the media sandbox is not running"
           }
         },
         "summary": "Download",
@@ -47295,7 +47431,7 @@
             "description": "rate_limited: too many requests awaiting approval"
           },
           "503": {
-            "description": "unavailable: the files storage is not usable"
+            "description": "unavailable: the files storage is not usable, or the media sandbox is not running"
           }
         },
         "summary": "Request Grant",
@@ -47435,7 +47571,7 @@
             "description": "Invalid root, path or body (conflict, reason invalid_path / invalid_root ...)"
           },
           "503": {
-            "description": "unavailable: the files storage is not usable"
+            "description": "unavailable: the files storage is not usable, or the media sandbox is not running"
           }
         },
         "summary": "List Folder",
@@ -47522,7 +47658,7 @@
             "description": "rate_limited: too many requests awaiting approval"
           },
           "503": {
-            "description": "unavailable: the files storage is not usable"
+            "description": "unavailable: the files storage is not usable, or the media sandbox is not running"
           }
         },
         "summary": "Ops",
@@ -47582,7 +47718,7 @@
             "description": "Invalid root, path or body (conflict, reason invalid_path / invalid_root ...)"
           },
           "503": {
-            "description": "unavailable: the files storage is not usable"
+            "description": "unavailable: the files storage is not usable, or the media sandbox is not running"
           }
         },
         "summary": "Preview",
@@ -47610,7 +47746,7 @@
             "description": "Not allowed for this principal (permission_denied)"
           },
           "503": {
-            "description": "unavailable: the files storage is not usable"
+            "description": "unavailable: the files storage is not usable, or the media sandbox is not running"
           }
         },
         "summary": "Quotas",
@@ -47672,7 +47808,7 @@
             "description": "Invalid root, path or body (conflict, reason invalid_path / invalid_root ...)"
           },
           "503": {
-            "description": "unavailable: the files storage is not usable"
+            "description": "unavailable: the files storage is not usable, or the media sandbox is not running"
           }
         },
         "summary": "Set Quota",
@@ -48015,7 +48151,7 @@
             "description": "Missing or unknown bearer token (unauthenticated)"
           },
           "503": {
-            "description": "unavailable: the files storage is not usable"
+            "description": "unavailable: the files storage is not usable, or the media sandbox is not running"
           }
         },
         "summary": "Roots",
@@ -48287,10 +48423,136 @@
             "description": "Invalid root, path or body (conflict, reason invalid_path / invalid_root ...)"
           },
           "503": {
-            "description": "unavailable: the files storage is not usable"
+            "description": "unavailable: the files storage is not usable, or the media sandbox is not running"
           }
         },
         "summary": "Stat",
+        "tags": [
+          "files"
+        ]
+      }
+    },
+    "/v1/files/thumbnail": {
+      "get": {
+        "description": "A small JPEG of a photo, made in a sandbox (libvips, no network, no access to other files).",
+        "operationId": "files.thumbnail",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "root",
+            "required": true,
+            "schema": {
+              "maxLength": 205,
+              "pattern": "^(?:shared|home:[ -~]{1,200})$",
+              "title": "Root",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "path",
+            "required": true,
+            "schema": {
+              "maxLength": 4096,
+              "title": "Path",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "size",
+            "required": false,
+            "schema": {
+              "default": 256,
+              "maximum": 1024,
+              "minimum": 64,
+              "title": "Size",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              },
+              "image/jpeg": {}
+            },
+            "description": "A JPEG thumbnail"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "No such resource (not_found)"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "stale_precondition, expired, conflict or policy_refused"
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "There is no thumbnail for this kind of file (conflict, reason no_thumbnail)"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request failed validation (conflict, with the bad fields in message)"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "unavailable: a feature is switched off or the service behind it cannot be used right now (see `reason` and Retry-After)"
+          }
+        },
+        "summary": "Thumbnail",
         "tags": [
           "files"
         ]
@@ -48371,7 +48633,7 @@
             "description": "Request failed validation (conflict, with the bad fields in message)"
           },
           "503": {
-            "description": "unavailable: the files storage is not usable"
+            "description": "unavailable: the files storage is not usable, or the media sandbox is not running"
           }
         },
         "summary": "Trash",
@@ -48446,7 +48708,7 @@
             "description": "rate_limited: too many requests awaiting approval"
           },
           "503": {
-            "description": "unavailable: the files storage is not usable"
+            "description": "unavailable: the files storage is not usable, or the media sandbox is not running"
           }
         },
         "summary": "Request Trash Empty",
@@ -48560,7 +48822,7 @@
             "description": "Invalid root, path or body (conflict, reason invalid_path / invalid_root ...)"
           },
           "503": {
-            "description": "unavailable: the files storage is not usable"
+            "description": "unavailable: the files storage is not usable, or the media sandbox is not running"
           }
         },
         "summary": "Tus Create",
@@ -48812,7 +49074,7 @@
             "description": "payload_too_large: quota_exceeded, insufficient_space, upload_too_large or chunk_too_large"
           },
           "415": {
-            "description": "PATCH needs Content-Type: application/offset+octet-stream"
+            "description": "PATCH needs Content-Type: application/offset+octet-stream; or there is no thumbnail for this kind of file"
           },
           "422": {
             "content": {
@@ -48828,7 +49090,7 @@
             "description": "tus checksum mismatch: the chunk was discarded"
           },
           "503": {
-            "description": "unavailable: the files storage is not usable"
+            "description": "unavailable: the files storage is not usable, or the media sandbox is not running"
           }
         },
         "summary": "Tus Patch",
@@ -58920,6 +59182,191 @@
         ]
       }
     },
+    "/v1/photos/assets/{asset_id}/details": {
+      "get": {
+        "description": "When it was taken, the camera and where (for you only: shares strip the location), or a video's length and codecs.",
+        "operationId": "photos.asset_details",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "asset_id",
+            "required": true,
+            "schema": {
+              "title": "Asset Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "No such resource (not_found)"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request failed validation (conflict, with the bad fields in message)"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "unavailable: a feature is switched off or the service behind it cannot be used right now (see `reason` and Retry-After)"
+          }
+        },
+        "summary": "Asset Details",
+        "tags": [
+          "photos"
+        ]
+      }
+    },
+    "/v1/photos/assets/{asset_id}/thumbnail": {
+      "get": {
+        "description": "A small JPEG of one of your photos, made in a sandbox (libvips, no network).",
+        "operationId": "photos.asset_thumbnail",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "asset_id",
+            "required": true,
+            "schema": {
+              "title": "Asset Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "size",
+            "required": false,
+            "schema": {
+              "default": 256,
+              "maximum": 1024,
+              "minimum": 64,
+              "title": "Size",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              },
+              "image/jpeg": {}
+            },
+            "description": "A JPEG thumbnail"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "No such resource (not_found)"
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "There is no thumbnail for this kind of file (conflict, reason no_thumbnail)"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request failed validation (conflict, with the bad fields in message)"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "unavailable: a feature is switched off or the service behind it cannot be used right now (see `reason` and Retry-After)"
+          }
+        },
+        "summary": "Asset Thumbnail",
+        "tags": [
+          "photos"
+        ]
+      }
+    },
     "/v1/photos/library": {
       "get": {
         "operationId": "photos.library",
@@ -59006,6 +59453,115 @@
           }
         },
         "summary": "Library",
+        "tags": [
+          "photos"
+        ]
+      }
+    },
+    "/v1/photos/pins": {
+      "get": {
+        "description": "Your photos that carry a location, as map pins for OneMap. Reads one library page (newest first), so a\npage can hold few pins (or none): follow the Link rel=next header until it is absent.",
+        "operationId": "photos.pins",
+        "parameters": [
+          {
+            "description": "Opaque; from the Link rel=next of the previous page",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 80,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Opaque; from the Link rel=next of the previous page",
+              "title": "Cursor"
+            }
+          },
+          {
+            "description": "Library page size, newest first",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "description": "Library page size, newest first",
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/PhotoPin"
+                  },
+                  "title": "Response 200 Photos.Pins",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response",
+            "headers": {
+              "Link": {
+                "description": "rel=next when more pages follow",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request failed validation (conflict, with the bad fields in message)"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "unavailable: a feature is switched off or the service behind it cannot be used right now (see `reason` and Retry-After)"
+          }
+        },
+        "summary": "Photo Pins",
         "tags": [
           "photos"
         ]
@@ -65103,7 +65659,7 @@
             "description": "Invalid root, path or body (conflict, reason invalid_path / invalid_root ...)"
           },
           "503": {
-            "description": "unavailable: the files storage is not usable"
+            "description": "unavailable: the files storage is not usable, or the media sandbox is not running"
           }
         },
         "security": [
@@ -65192,7 +65748,7 @@
                 }
               }
             },
-            "description": "unavailable: the files storage is not usable"
+            "description": "unavailable: the files storage is not usable, or the media sandbox is not running"
           }
         },
         "security": [
@@ -65295,7 +65851,7 @@
                 }
               }
             },
-            "description": "unavailable: the files storage is not usable"
+            "description": "unavailable: the files storage is not usable, or the media sandbox is not running"
           }
         },
         "security": [
@@ -65433,7 +65989,7 @@
                 }
               }
             },
-            "description": "unavailable: the files storage is not usable"
+            "description": "unavailable: the files storage is not usable, or the media sandbox is not running"
           }
         },
         "security": [
@@ -65525,7 +66081,7 @@
                 }
               }
             },
-            "description": "unavailable: the files storage is not usable"
+            "description": "unavailable: the files storage is not usable, or the media sandbox is not running"
           }
         },
         "security": [
@@ -65632,7 +66188,7 @@
                 }
               }
             },
-            "description": "unavailable: the files storage is not usable"
+            "description": "unavailable: the files storage is not usable, or the media sandbox is not running"
           }
         },
         "security": [
@@ -65893,7 +66449,7 @@
                 }
               }
             },
-            "description": "unavailable: the files storage is not usable"
+            "description": "unavailable: the files storage is not usable, or the media sandbox is not running"
           }
         },
         "security": [

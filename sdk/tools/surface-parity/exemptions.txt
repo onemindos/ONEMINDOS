@@ -338,7 +338,9 @@ mobile files.grants.list mobile-files-browse-only
 mobile files.grants.request mobile-files-browse-only
 mobile files.grants.revoke mobile-files-browse-only
 mobile files.ops mobile-files-browse-only
+mobile files.details mobile-files-browse-only
 mobile files.preview mobile-files-browse-only
+mobile files.thumbnail mobile-files-browse-only
 mobile files.quotas.list mobile-files-browse-only
 mobile files.quotas.set mobile-files-browse-only
 mobile files.requests.approve mobile-files-browse-only
@@ -362,7 +364,10 @@ mobile files.wopi.put_file mobile-files-browse-only
 mobile files.wopi.tokens.create mobile-files-browse-only
 group mobile-photos-backup-only issue=#1232 Mobile 1.0 scope (founder to confirm): the phone backs photos up; the library view is on the dashboard.
 mobile photos.asset_content mobile-photos-backup-only
+mobile photos.asset_details mobile-photos-backup-only
+mobile photos.asset_thumbnail mobile-photos-backup-only
 mobile photos.library mobile-photos-backup-only
+mobile photos.pins mobile-photos-backup-only
 mobile photos.receipts mobile-photos-backup-only
 
 # ---- scanner blind spot, not a gap ---------------------------------------------------------------------
@@ -387,6 +392,8 @@ dashboard files.uploads.delete files-upload-cancel
 indirect dashboard files.roots.list FilesApi.roots sends GET through get(P.roots)
 indirect dashboard files.list FilesApi.list sends GET through get(P.list)
 indirect dashboard files.preview FilesApi.preview sends GET through get(P.preview)
+indirect dashboard files.thumbnail FilesApi.thumbnail sends GET (fetch default) to P.thumbnail
+indirect dashboard files.details FilesApi.details sends GET through get(P.details)
 indirect dashboard files.download FilesApi.fetchBlob sends GET (fetch default) to P.download
 indirect dashboard files.ops FilesApi.mkdir, rename, trash and restore send POST through post(P.ops)
 indirect dashboard files.shares.create FilesApi.createShare sends POST through post(P.shares)
@@ -420,7 +427,6 @@ indirect dashboard machines.upload Machines.tsx sends POST through sdk.call with
 indirect dashboard me.dashboard_card.get SubjectCardPanel.tsx sends GET through client.call with CARD_PATH
 indirect dashboard me.dashboard_card.save SubjectCardPanel.tsx sends PUT through client.call with CARD_PATH
 indirect dashboard photos.library Photos.tsx sends GET through client.call with the built path
-indirect dashboard photos.asset_content Photos.tsx fetches GET (fetch default) with the bearer token
 indirect dashboard tls.ca TrustThisBox.tsx links CA_URL with a download anchor (GET)
 indirect dashboard tls.profile TrustThisBox.tsx links PROFILE_URL with a download anchor (GET)
 indirect dashboard apps.access.set PermissionEditors.tsx sends PUT through client.call with the path variable

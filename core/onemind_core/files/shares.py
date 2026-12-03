@@ -311,7 +311,9 @@ class ShareService:
             with self.open_item(creator, item) as (fd, st, name):
                 self.event("downloaded", None, row.id, {"index": index, "kind": item["kind"], "size": st.st_size,
                                                          "created_by": row.created_by})
-                yield fd, st, name
+                # A photo's location stays in the house: outsiders get a copy with GPS removed (task I21).
+                with self.files.media.location_free(fd, st, name) as out:
+                    yield out
         except FilesError as exc:
             if exc.status in (403, 404):
                 self.event("refused", None, row.id, {"reason": "item_unavailable", "index": index}, severity="warning")

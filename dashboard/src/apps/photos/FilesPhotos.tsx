@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
-import { useCallback, useId, useMemo, useState } from 'react';
+import { useCallback, useEffect, useId, useMemo, useState } from 'react';
 import { Link } from 'react-router';
 import { Button, Dialog } from '@onemind/ui';
 import { FilesApi, type Entry, type FileRoot } from '../../files/api';
 import { usePoll } from '../../lib/hooks';
 import { Load, useBusy, useRun } from '../../pages/parts';
-import { isRaster, PhotoDetails, PhotoPreview, usePhotoPreview } from './PhotoPreview';
+import { isRaster, PhotoPreview, usePhotoPreview } from './PhotoPreview';
+import { MediaFacts, thumbnailBlob, useMediaDetails } from './media';
 
 const MAX_PREVIEW_BYTES = 64 * 1024 * 1024;
 const folderKey = (space: FileRoot) => JSON.stringify([space.root, space.path]);
@@ -72,7 +73,7 @@ function FolderPage({ api, space, path, openFolder, cursor, back, forward }: Fol
         </section>}
         {images.length > 0
           ? <ul aria-label="Photos in this folder">{images.map((image) => <li key={image.path}>
-            <Button variant="ghost" onClick={() => { setMoved(undefined); setOpen(image); }}>{image.name}</Button>
+            <Button variant="ghost" onClick={() => { setMoved(undefined); setOpen(image); }}><FileThumb api={api} root={space.root} path={image.path} />{image.name}</Button>
           </li>)}</ul>
           : <p>{next || back ? 'No photos on this page.' : 'No photos in this folder.'}</p>}
         {(back || next) && <div className="dash-row">
@@ -86,12 +87,29 @@ function FolderPage({ api, space, path, openFolder, cursor, back, forward }: Fol
   </>;
 }
 
+/** The box's small JPEG of a file (GET /v1/files/thumbnail). No thumbnail (a type libvips cannot read, no media sandbox)
+ *  shows nothing: the name beside it is still there and the original opens as before. */
+function FileThumb({ api, root, path }: { api: FilesApi; root: string; path: string }) {
+  const [url, setUrl] = useState<string>();
+  useEffect(() => {
+    let live = true;
+    let made: string | undefined;
+    void thumbnailBlob(() => api.thumbnail(root, path)).then((blob) => {
+      if (live && blob) { made = URL.createObjectURL(blob); setUrl(made); }
+    });
+    return () => { live = false; if (made) URL.revokeObjectURL(made); };
+  }, [api, root, path]);
+  return url ? <img className="dash-photo-thumb" src={url} alt="" width={48} height={48} /> : null;
+}
+
 function FilePhoto({ api, space, photo, close, trashed }: {
   api: FilesApi; space: FileRoot; photo: Entry; close: () => void; trashed: () => void;
 }) {
   const read = useCallback(() => api.fetchBlob(space.root, photo.path, true), [api, space.root, photo.path]);
   const fits = photo.size !== null && photo.size <= MAX_PREVIEW_BYTES;
   const { url, failed, metadata } = usePhotoPreview(read, fits, true);
+  const loadDetails = useCallback(() => api.details(space.root, photo.path), [api, space.root, photo.path]);
+  const facts = useMediaDetails(loadDetails);
   const [confirm, setConfirm] = useState(false);
   const [busy, withBusy] = useBusy();
   const run = useRun();
@@ -106,6 +124,6 @@ function FilePhoto({ api, space, photo, close, trashed }: {
     {confirm && <p>This will move the original file to Files Trash. You can restore it from Files.</p>}
     {fits ? <PhotoPreview url={url} failed={failed} name={photo.name} /> : <p>This file is too large to preview. Open the original in Files.</p>}
     <p>File modified · {new Date(photo.mtime).toLocaleString()}</p>
-    <PhotoDetails metadata={metadata} />
+    <MediaFacts details={facts.details} failed={facts.failed} fallback={metadata} />
   </Dialog>;
 }

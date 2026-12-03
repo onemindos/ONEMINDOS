@@ -15,7 +15,7 @@ const page1 = { items: [
   { id: 'ast_3', file_name: 'IMG_3.HEIC', taken_at: '2026-03-01T12:00:00Z', size: 500_000, level: 'in_backup' },
 ], next_cursor: 'cur1' };
 const page2 = { items: [{ id: 'ast_4', file_name: 'OLD.JPG', taken_at: '2025-01-01T12:00:00Z', size: 100_000, level: 'on_box' }], next_cursor: null };
-const json = (v: unknown, status = 200) => new Response(JSON.stringify(v), { status, headers: { 'content-type': 'application/json' } });
+const json = (v: unknown, status = 200, headers: Record<string, string> = {}) => new Response(JSON.stringify(v), { status, headers: { 'content-type': 'application/json', ...headers } });
 
 function mount(over?: (url: URL, init?: RequestInit) => Response | undefined, who = 'owner-demo') {
   const fetch = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
@@ -149,4 +149,89 @@ it('pages granted Albums and offers no Trash action for a read-only File space',
   const dialog = await screen.findByRole('dialog', { name: 'Photo.jpg' });
   expect(within(dialog).queryByRole('button', { name: /Trash/ })).toBeNull();
   expect(fetch.mock.calls.some(([url]) => String(url).includes('cursor=next'))).toBe(true);
+});
+
+const paths = (fetch: ReturnType<typeof mount>) => fetch.mock.calls.map(([u]) => { const url = new URL(String(u), 'http://hub.test'); return url.pathname + url.search; });
+
+it('draws grid tiles from the box thumbnails and falls back to the original when the box made none', async () => {
+  const fetch = mount((url) => {
+    if (url.pathname === '/v1/photos/assets/ast_1/thumbnail') return new Response('t', { headers: { 'content-type': 'image/jpeg' } });
+    if (url.pathname === '/v1/photos/assets/ast_2/thumbnail') return json({ error: 'conflict', message: 'no' }, 415);
+    return undefined;
+  });
+  await screen.findByRole('button', { name: 'Open IMG_1.JPG' });
+  await waitFor(() => expect(paths(fetch)).toContain('/v1/photos/assets/ast_2/content'));
+  expect(paths(fetch)).toContain('/v1/photos/assets/ast_1/thumbnail?size=256');
+  expect(paths(fetch)).not.toContain('/v1/photos/assets/ast_1/content');
+});
+
+it("shows the box's own reading of a photo in the viewer", async () => {
+  const fetch = mount((url) => url.pathname === '/v1/photos/assets/ast_1/details'
+    ? json({ id: 'ast_1', name: 'IMG_1.JPG', kind: 'image', media: null, exif: { taken_at: '2026-05-02T12:34:56', camera: { make: 'Acme', model: 'Cam 3' }, width: 4000, height: 3000, orientation: 1, gps: { lat: 1.5, lon: -2.25, alt: null } } })
+    : undefined);
+  await userEvent.setup().click(await screen.findByRole('button', { name: 'Open IMG_1.JPG' }));
+  const dialog = await screen.findByRole('dialog', { name: 'IMG_1.JPG' });
+  expect(await within(dialog).findByText('Acme Cam 3')).toBeInTheDocument();
+  expect(within(dialog).getByText('4000 × 3000')).toBeInTheDocument();
+  expect(within(dialog).getByText('1.50000, -2.25000')).toBeInTheDocument();
+  expect(paths(fetch)).toContain('/v1/photos/assets/ast_1/details');
+});
+
+it("says so when the box cannot read a video's details and shows a video's length when it can", async () => {
+  mount((url) => url.pathname === '/v1/photos/assets/ast_1/details'
+    ? json({ id: 'ast_1', name: 'IMG_1.JPG', kind: 'video', exif: null, media: { format: 'MPEG-4', duration_s: 75, width: 1920, height: 1080, fps: 30, video_codec: 'AVC', audio_codec: null } })
+    : undefined);
+  await userEvent.setup().click(await screen.findByRole('button', { name: 'Open IMG_1.JPG' }));
+  const dialog = await screen.findByRole('dialog', { name: 'IMG_1.JPG' });
+  expect(await within(dialog).findByText('1:15')).toBeInTheDocument();
+  expect(within(dialog).getByText('AVC')).toBeInTheDocument();
+  expect(within(dialog).getByText('None')).toBeInTheDocument();
+});
+
+it('lists the photos that carry a location, follows the cursor, and has honest empty and error states', async () => {
+  const pin = (id: string, lat: number) => ({ id, file_name: `${id}.JPG`, taken_at: '2026-05-02T12:00:00Z', lat, lon: 4.5 });
+  const fetch = mount((url) => {
+    if (url.pathname !== '/v1/photos/pins') return undefined;
+    return url.searchParams.get('cursor') === 'p2' ? json([pin('b', 7.25)])
+      : json([pin('a', 6.5)], 200, { Link: '</v1/photos/pins?limit=100&cursor=p2>; rel="next"' });
+  });
+  const user = userEvent.setup();
+  await user.click(await screen.findByRole('button', { name: 'Places' }));
+  const list = await screen.findByRole('list', { name: 'Photos with a location' });
+  expect(within(list).getByText(/a\.JPG .* 6\.50000, 4\.50000/)).toBeInTheDocument();
+  await user.click(screen.getByRole('button', { name: 'Look further back' }));
+  expect(await within(list).findByText(/b\.JPG .* 7\.25000, 4\.50000/)).toBeInTheDocument();
+  expect(paths(fetch)).toContain('/v1/photos/pins?limit=100&cursor=p2');
+  expect(screen.queryByRole('button', { name: 'Look further back' })).not.toBeInTheDocument();
+});
+
+it('says none of your photos carry a location when the box finds none, and why when the sandbox is off', async () => {
+  mount((url) => (url.pathname === '/v1/photos/pins' ? json([]) : undefined));
+  await userEvent.setup().click(await screen.findByRole('button', { name: 'Places' }));
+  expect(await screen.findByText('None of your photos carry a location.')).toBeInTheDocument();
+});
+
+it('explains a missing media sandbox on Places', async () => {
+  mount((url) => (url.pathname === '/v1/photos/pins' ? json({ error: 'unavailable', message: 'x' }, 503) : undefined));
+  await userEvent.setup().click(await screen.findByRole('button', { name: 'Places' }));
+  expect(await screen.findByText(/Photo details are not running on this box/)).toBeInTheDocument();
+});
+
+it('shows Files album thumbnails and details made on the box', async () => {
+  const fetch = mount((url) => {
+    if (url.pathname === '/v1/files/roots') return json([{ root: 'home:owner', name: 'My files', path: '/Trip', writable: false }]);
+    if (url.pathname === '/v1/files/list') return json([image]);
+    if (url.pathname === '/v1/files/thumbnail') return new Response('t', { headers: { 'content-type': 'image/jpeg' } });
+    if (url.pathname === '/v1/files/download') return new Response('x', { headers: { 'content-type': 'image/jpeg' } });
+    if (url.pathname === '/v1/files/details') return json({ root: 'home:owner', path: image.path, name: image.name, kind: 'image', media: null, exif: { taken_at: null, camera: { model: 'Pocket' }, gps: null } });
+    return undefined;
+  });
+  const user = userEvent.setup();
+  await user.click(await screen.findByRole('button', { name: 'From Files' }));
+  const open = await screen.findByRole('button', { name: 'Photo.jpg' });
+  await waitFor(() => expect(open.querySelector('img.dash-photo-thumb')).not.toBeNull());
+  await user.click(open);
+  const dialog = await screen.findByRole('dialog', { name: 'Photo.jpg' });
+  expect(await within(dialog).findByText('Pocket')).toBeInTheDocument();
+  expect(paths(fetch).some((p) => p.startsWith('/v1/files/thumbnail?root=home%3Aowner&path=%2FTrip%2FPhoto.jpg&size=256'))).toBe(true);
 });
