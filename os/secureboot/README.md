@@ -186,7 +186,8 @@ unlocking without a re-seal; a changed or foreign UKI does not.
   refuses to commit if the booted kernel is not the kernel of the mounted root, or if the OS version is older than the
   highest this box ever committed (`/data/onemind/uki-floor`). A trial slot that fails this check is rolled back like any
   other failed trial (stage G9). The owner's rollback must write `/data/onemind/rollback-requested` first. One commit uses
-  it up and lowers the floor. The writer of that marker (the owner-rollback path in the rescue tool) is not wired yet.
+  it up and lowers the floor. The owner's approved `os-rollback` writes it (`internal/host/rollback.go`, UKI route only;
+  a cancelled rollback removes it again).
 - **What this does not stop.** Someone who can write the ESP can still boot an old signed UKI. The gate only refuses to
   call it good, and a box that is not asked to commit is not protected. Real protection is the next step below.
 
