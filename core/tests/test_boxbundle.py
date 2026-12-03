@@ -462,7 +462,7 @@ def test_apply_preserves_a_backup_change_committed_during_validation(make_box):
     assert box_config.apply(db, checked, now=NOW, by=OWNER, window_exists=window_exists) == ["box.box_name"]
     assert onboarding.read() == {
         "box_name": "replacement", "time_zone": "America/New_York", "backup_choice": "usb",
-        "backup_destination_id": "dst_fedcba9876543210", "saved": True,
+        "backup_destination_id": "dst_fedcba9876543210", "backup_reminder_at": None, "saved": True,
     }
 
 
