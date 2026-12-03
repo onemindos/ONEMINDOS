@@ -62,3 +62,5 @@ test/qemu/run-tests.py:generic-api-key:41
 # Reviewed false positives: a public GPG key fingerprint, and a doc line naming a systemd credential.
 os/versions.lock.yaml:generic-api-key:169
 test/qemu/CRITERIA-FIRSTBOOT.md:generic-api-key:456
+# The same public Raspberry Pi archive key fingerprint; its line moved by one after the core train merges.
+os/versions.lock.yaml:generic-api-key:170
