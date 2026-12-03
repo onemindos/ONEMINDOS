@@ -185,6 +185,27 @@ class SeedDrive(unittest.TestCase):
             self.assertFalse(any("seed.img" in x for x in self.vm(False, tmp).qemu_cmd()))
 
 
+class EnrolledStore(unittest.TestCase):
+    """The chain VM must boot the ENROLLED variable store. The battery VM's constructor copies the board's plain store to
+    <work>/VARS.fd; the first CI run put the enrolled store at that path first, so it was overwritten and every chain
+    booted with Secure Boot off (no EFI stub Secure Boot line in U1/U5, while SB1-SB9 on the same image saw it)."""
+
+    def test_the_vm_keeps_the_enrolled_store(self):
+        import io, tempfile
+        from unittest import mock
+        h = load()
+        with tempfile.TemporaryDirectory() as tmp:
+            plain, enrolled = os.path.join(tmp, "plain.fd"), os.path.join(tmp, "enrolled.fd")
+            open(plain, "w").write("PLAIN, NO KEYS")
+            open(enrolled, "w").write("ENROLLED PK KEK db")
+            w = os.path.join(tmp, "chain1"); os.makedirs(w)
+            with mock.patch.dict(os.environ, {"ONEMIND_FW_VARS": plain}):
+                vm = h.chain_vm(w, io.StringIO(), enrolled, True)
+            self.assertNotEqual(os.path.basename(vm.vars), "VARS.fd")
+            self.assertEqual(open(vm.vars).read(), "ENROLLED PK KEK db")
+            self.assertIn(f"if=pflash,format=raw,file={vm.vars}", vm.qemu_cmd())
+
+
 class SecureBootLine(unittest.TestCase):
     """U1 needs the EFI stub's Secure Boot line (criteria unchanged); a missing line fails U1 but must not stop chain 1,
     or U2 is only BLOCKED (first CI run of the train: U1 aborted on the wait, U2 never ran). The evidence must reach

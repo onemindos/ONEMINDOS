@@ -62,6 +62,19 @@ class UKIVM(sb.SBVM):
         return cmd
 
 
+# The chain's enrolled variable store. Not "VARS.fd": the battery VM's constructor copies the board's plain store (no
+# keys) to <work>/VARS.fd, which overwrote the enrolled one and booted every chain with Secure Boot off (first CI run).
+VARS_NAME = "VARS-SB.fd"
+
+
+def chain_vm(w, logf, enrolled, seed):
+    """The chain's VM on a fresh copy of the enrolled store (copied after the VM exists, under its own name)."""
+    vs = os.path.join(w, VARS_NAME)
+    vm = UKIVM(w, logf, vs, seed)
+    shutil.copy(enrolled, vs)
+    return vm
+
+
 # ------------------------------------------------------------------ verdicts (pure, unit-tested)
 def on_slot(st, slot):
     """The box booted `slot` from its own firmware entry, that entry leads BootOrder and no BootNext is left."""
@@ -311,8 +324,7 @@ def main():
             return
         w = os.path.join(a.work, name)
         fb.make_work(a.images, w)                      # disk.img copy, bundles.img link, seed.img
-        vs = os.path.join(w, "VARS.fd"); shutil.copy(enrolled, vs)
-        vm = UKIVM(w, logf, vs, seed)
+        vm = chain_vm(w, logf, enrolled, seed)
         # Fail fast only on chain 1: recovery mode fails onemind-data-check.service on purpose (U3, U4), and the reset
         # restarts the box from inside a unit (U5), as dataenc.py's R1 does with fail-fast off.
         vm.failfast = seed
