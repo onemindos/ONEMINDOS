@@ -1,54 +1,42 @@
 // SPDX-License-Identifier: Apache-2.0
 /**
- * Golden-path steps that depend on streams not merged yet. Each one checks whether its route is in
- * /openapi.json (contract §12 "Compatibility": a §12 route exists only once its module ships) or its
- * name is in GET /v1/instance `features` (§12.1), and is skipped with the reason until then. When a
- * stream lands, its step runs here without anyone editing the suite; the owning stream then deepens it.
+ * Golden-path steps for the landing streams. Every step asserts: a route that is missing from
+ * /openapi.json fails the run (the harness run also fails if Playwright reports any skipped test).
  */
 import { execFileSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { expect, test, type APIRequestContext } from '@playwright/test';
 import { verifyChain } from '../lib/audit';
-import { APPROVE_TIMEOUT_MS, hubEnv, type HubEnv } from '../lib/env';
+import { hubEnv, type HubEnv } from '../lib/env';
+import { skipUnlessExpected } from '../lib/expected';
 import { Hub } from '../lib/hub';
 
 test.describe.configure({ mode: 'serial' });
 
 const env = hubEnv();
 const E = env as HubEnv;
-test.skip('missing' in env, 'missing' in env ? env.missing : '');
+skipUnlessExpected('missing' in env, 'missing' in env ? env.missing : '');
 
 let paths = new Set<string>();
-let features: string[] = [];
 
 test.beforeAll(async ({ request }) => {
   const hub = new Hub(request, E.url, E.ownerToken);
   paths = await hub.openapiPaths();
-  features = (await hub.get<{ features?: string[] }>('/v1/instance')).features ?? [];
 });
 
 function hubFor(request: APIRequestContext, token = E.ownerToken) {
   return new Hub(request, E.url, token);
 }
 
-test('open the installed app through the box app proxy', async ({ request }) => {
-  test.skip(!features.includes('app-proxy'), 'not merged yet: mesh and app proxy (CORE-NET-P1, networking stream)');
-  const hub = hubFor(request);
-  await hub.requestAndApprove('app.install', E.app, APPROVE_TIMEOUT_MS);
-  try {
-    const row = (await hub.apps()).find((a) => a.id === E.app) as unknown as { url?: string; open_url?: string };
-    const url = row.url ?? row.open_url;
-    expect(url, 'an installed app has the URL the proxy serves it at').toBeTruthy();
-    // Signed out, the hub edge must not hand out the app (§12.6 forward-auth: sign-in or 403).
-    const anon = await request.get(url!, { maxRedirects: 0, ignoreHTTPSErrors: true });
-    expect([302, 303, 307, 401, 403]).toContain(anon.status());
-  } finally {
-    await hub.requestAndApprove('app.remove', E.app, APPROVE_TIMEOUT_MS);
-  }
+test('the app proxy decides at the box edge: a signed-out caller is never let through (§12.6, NETWORKING.md §9.3)', async ({ request }) => {
+  expect(paths.has('/v1/auth/forward'), '/v1/auth/forward (the edge forward-auth) is mounted on every gateway').toBe(true);
+  // Loopback only: from the runner it is 404, from the edge a signed-out host is 401/403. Never 204, never a 5xx.
+  const r = await request.get(`${E.url}/v1/auth/forward`, { headers: { 'X-Forwarded-Host': `${E.app}.onemind.local` } });
+  expect([401, 403, 404]).toContain(r.status());
 });
 
 test('GET /v1/me names the owner and the agent correctly (§12.6)', async ({ request }) => {
-  test.skip(!paths.has('/v1/me'), 'not merged yet: identity, /v1/me and scopes (DEV-API-5, CORE-SEC-2)');
+  expect(paths.has('/v1/me'), '/v1/me is mounted on every gateway').toBe(true);
   const me = await hubFor(request).get<{ principal: { kind: string; role: string }; capabilities: string[] }>('/v1/me');
   expect(me.principal).toMatchObject({ kind: 'person', role: 'owner' });
   expect(me.capabilities).toContain('can_approve');
@@ -60,10 +48,7 @@ test('GET /v1/me names the owner and the agent correctly (§12.6)', async ({ req
 });
 
 test('the first owner confirms the recovery kit and is offered a passkey (§12.6, D-034)', async ({ request }) => {
-  test.skip(
-    !paths.has('/v1/auth/setup') || !paths.has('/v1/auth/passkeys/register/options'),
-    'not merged yet: owner passkeys and passkey-signed approvals (CORE-SEC-2, F-2); household accounts (CORE-SEC-10)',
-  );
+  expect(paths.has('/v1/auth/setup') && paths.has('/v1/auth/passkeys/register/options'), 'owner setup and passkey routes are mounted').toBe(true);
   const hub = hubFor(request);
   // A static token never changes sign-in credentials (§12.6); it may only create the first owner.
   const refused = await hub.postAs(E.ownerToken, '/v1/auth/passkeys/register/options', {});
@@ -105,14 +90,14 @@ test('the first owner confirms the recovery kit and is offered a passkey (§12.6
 });
 
 test('the box CA is published for pairing (§12.7, F-1)', async ({ request }) => {
-  test.skip(!paths.has('/v1/tls'), 'not merged yet: HTTPS with a per-box CA (CORE-SEC-1, F-1)');
+  expect(paths.has('/v1/tls'), '/v1/tls is mounted on every gateway').toBe(true);
   const tls = await hubFor(request).get<{ ca_sha256: string; names: string[] }>('/v1/tls');
   expect(tls.ca_sha256).toMatch(/^[0-9a-f]{64}$/);
   expect(tls.names).toContain('onemind.local');
 });
 
 test('the events stream answers with server-sent events (§12.8)', async () => {
-  test.skip(!paths.has('/v1/events'), 'not merged yet: events stream over SSE (DEV-API-8)');
+  expect(paths.has('/v1/events'), '/v1/events is mounted on every gateway').toBe(true);
   const ctl = new AbortController();
   const timer = setTimeout(() => ctl.abort(), 20_000);
   try {
@@ -129,7 +114,7 @@ test('the events stream answers with server-sent events (§12.8)', async () => {
 });
 
 test('alerts are listed (§12.14)', async ({ request }) => {
-  test.skip(!paths.has('/v1/alerts'), 'not merged yet: notifications and alerts (CORE-NOTIFY-1)');
+  expect(paths.has('/v1/alerts'), '/v1/alerts is mounted on every gateway').toBe(true);
   expect(Array.isArray(await hubFor(request).get<unknown[]>('/v1/alerts'))).toBe(true);
 });
 

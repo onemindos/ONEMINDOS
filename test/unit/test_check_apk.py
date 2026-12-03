@@ -227,7 +227,11 @@ class Workflow(unittest.TestCase):
         self.assertRegex(run, r"\[\[ \"\$RUN_ID\" =~ \^\[1-9\]\[0-9\]\*\$ \]\]")
         self.assertEqual(steps[i - 1]["with"].get("path"), "trusted", names)
         self.assertEqual(steps[i + 1]["with"].get("path"), "app", names)
-        for s in steps[:i + 2]:
+        # rv9 T2: the image and battery must have passed for that commit before any secret is used.
+        j = next(n for n, s in enumerate(steps) if "check-release-runs.py" in s.get("run", ""))
+        self.assertEqual(j, i + 2, names)
+        self.assertIn('--sha "$SHA"', steps[j]["run"])
+        for s in steps[:j + 1]:
             self.assertNotIn("secrets.", yaml.dump(s), s.get("name"))
 
     def test_checks_run_from_the_workflow_ref_not_the_image_commit(self):

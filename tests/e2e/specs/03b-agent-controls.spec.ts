@@ -2,12 +2,13 @@
 import { randomUUID } from 'node:crypto';
 import { expect, test } from '@playwright/test';
 import { hubEnv, type HubEnv } from '../lib/env';
+import { skipUnlessExpected } from '../lib/expected';
 import { signIn } from '../lib/session';
 
 const env = hubEnv();
 const E = env as HubEnv;
-test.skip('missing' in env, 'missing' in env ? env.missing : '');
-test.skip(process.env.E2E_DISPOSABLE_HUB !== '1', 'requires a disposable agent and owner from the test harness');
+skipUnlessExpected('missing' in env, 'missing' in env ? env.missing : '');
+skipUnlessExpected(process.env.E2E_DISPOSABLE_HUB !== '1', 'E2E_DISPOSABLE_HUB is not 1: requires a disposable agent and owner from the test harness');
 test.use({ screenshot: 'off', video: 'off', trace: 'off' });
 
 const nodeAccess = (token: string) => fetch(new URL('/v1/nodes', E.url), {
@@ -49,7 +50,7 @@ test('owner creates a reader agent token and revoking it immediately removes acc
 });
 
 test('owner stops and resumes live agent requests without losing owner access', async ({ page, request }) => {
-  test.skip(!E.agentToken, 'requires the disposable agent credential from the test harness');
+  skipUnlessExpected(!E.agentToken, 'E2E_AGENT_TOKEN_FILE is not set: requires the disposable agent credential from the test harness');
   const agent = E.agentToken!;
   await signIn(page, E.ownerToken);
   await page.goto('/settings/agents');

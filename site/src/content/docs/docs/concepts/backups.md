@@ -1,16 +1,16 @@
 ---
 title: Backups
-description: "The backup design: restic, 3-2-1 by default, verified restores, and a format you can leave with."
-status: planned
+description: "How OneMind backups work: restic, hourly snapshots, a copy off the box, verified restores, and a format you can leave with."
+status: mixed
 ---
 
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 
-:::note[Planned]
-OneMind takes no backups today. Two pieces are on `main`: the restic snapshot the update client takes before every OS update (on the image only), and the backup agent ([`internal/backup`](https://github.com/onemindos/ONEMINDOS/tree/main/internal/backup)), which is tested but not switched on yet. Everything below is the plan, from [research 06](https://github.com/onemindos/ONEMINDOS/blob/main/research-output/06-backups-recovery.md). What this means for you today: [Backups guide](../../guides/backups/).
+:::note[Built, needs a destination]
+Backups are built and wired in: the gateway has `/v1/backups/*` and `/v1/restores` routes, the dashboard has a Backups screen, the `onemind backup` command exists, and `deploy/install.sh` sets up the backup agent on a hub. **Nothing is copied until the owner adds a destination** (a USB disk, another OneMind box or S3-compatible storage), approves it, and saves the emergency kit. Parts of the design below, such as escrow keys and restore onto different hardware, are still the plan; the [Backups guide](../../guides/backups/) says what works today. Design source: [research 06](https://github.com/onemindos/ONEMINDOS/blob/main/research-output/06-backups-recovery.md).
 :::
 
-## What we will build
+## What it does and what is planned
 
 - **Engine: restic.** A standard, documented, BSD-licensed format. If OneMind disappears, you can restore with plain restic.
 - **3-2-1 by default.** Hourly snapshots kept on a grandfather-father-son schedule, plus a copy off the box: to another OneMind box (append-only), or to any S3-compatible storage.
@@ -26,4 +26,4 @@ Agents may **start** a backup and **read** backup status. **Restores, key change
 
 ## Storage
 
-The plan: app volumes use a storage class that **retains** data when an app is removed, and data is deleted only through an explicit "remove data" action, which takes a backup first. Today, removing an app still deletes its data.
+Installed apps keep their data when you remove them: a plain app removal deletes the app's workloads but keeps its volumes, and the data goes only through a separate "delete data" action ([`core/onemind_core/executors.py`](https://github.com/onemindos/ONEMINDOS/blob/main/core/onemind_core/executors.py), contract §12.5). The developer install sets up an `onemind-local` storage class whose volumes survive deleting their claim.
