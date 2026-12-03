@@ -211,4 +211,7 @@ unlocking without a re-seal; a changed or foreign UKI does not.
 - dm-verity on the booted root (audit item 10): today the root is mounted `ro` but not hash-verified (only the bundle is
   verity-protected). The root hash then goes into the signed command line, which is what completes "firmware to root".
 - TPM: the signed PCR 11 policy (designed above, not built). The re-seal step is built (point 3 of the TPM section).
-- The GRUB menu lock (PR 575) stays the protection for boxes without Secure Boot.
+- Boot menu lock: the GRUB menu lock (PR 575) protects the boards that keep GRUB. A box on the signed-UKI route has no
+  boot menu, so first boot writes no GRUB password there and tells the owner to set a firmware admin password instead
+  (`onemind_firstboot.py`, `test/qemu/CRITERIA-UKIFLOWS.md` U1). With Secure Boot off, that password is what stops
+  someone at the keyboard from adding a boot entry with their own kernel command line.

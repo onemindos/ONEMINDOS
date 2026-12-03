@@ -41,6 +41,13 @@ The fix needs to know, without `/data`, whether this boot is a trial. So RAUC's 
 
 When `/data` works again, the gate reads the ESP notes first. If a trial ran out while its boots were in recovery (a note names that slot and version), the gate's fell-back verdict is **`environment-bad`** instead of `image-bad`. `environment-bad` is re-offered at most 3 times (REC-DEC-45), so a good update gets another chance, and an image that really breaks the data mount is still stopped after 3 tries. The gate then moves the notes into `/data/onemind/data-failures.log` and deletes them from the ESP, so the gateway can show the owner what happened.
 
+**On the signed-UKI route** (D-019) firmware boot entries pick the slot instead of GRUB (RAUC's `efi` backend). The
+rules above stay the same, with one difference: a trial gets **one** boot (`BootNext`), not three. So if the data
+disk is dead during that boot, the next boot is already back on the old slot, and the gate's verdict for the update
+is `environment-bad` (re-offered), as in the third row. `mark-good booted` puts the committed slot first in
+`BootOrder`, so restarts with a dead disk never drift to the other slot either. `test/qemu/CRITERIA-UKIFLOWS.md` U3
+and U4 test both cases.
+
 RAUC itself keeps its own small state in `data-directory=/data/rauc` and refuses to start without it ([rauc v1.15.2 `src/context.c` L339–L350](https://github.com/rauc/rauc/blob/v1.15.2/src/context.c#L339-L350)). Recovery mode therefore starts RAUC with a copy of `/etc/rauc/system.conf` whose `data-directory` is under `/run` (a runtime drop-in for `rauc.service`), only on that boot.
 
 ## 4. The alert
