@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """D-010: the online TUF keys are secrets of the GitHub Environment `tuf-signing`, and nothing else reads them.
 rv8 F3/F4: the RAUC signing secrets are secrets of the Environment `rauc-signing` (main only), read only by the jobs
-`rauc-keys` and `build`; `decide` refuses a publishing run unless rauc-keys found the RAUC CA as keyring.
+`rauc-keys`, `build` and (rv8 F17) `installer-sign`; `decide` refuses a publishing run unless rauc-keys found the RAUC CA as keyring.
 
 Run: python3 -I -m unittest test/unit/test_tuf_secrets.py (stdlib only, runs on every PR).
 """
@@ -64,7 +64,8 @@ class TufSecrets(unittest.TestCase):
         with open(os.path.join(WORKFLOWS, NIGHTLY)) as f:
             found = jobs(f.read())
         readers = {j for j, t in found.items() if RAUC_SECRET.search(t)}
-        self.assertEqual(readers, {"rauc-keys", "build"}, "a job started or stopped reading the RAUC keys: review it")
+        # installer-sign (rv8 F17) signs the release stick's checksums on publishing runs only.
+        self.assertEqual(readers, {"rauc-keys", "build", "installer-sign"}, "a job started or stopped reading the RAUC keys: review it")
         for job in sorted(readers):
             self.assertRegex(found[job], rf"(?m)^    environment: {RAUC_ENVIRONMENT}\b", f"job {job} reads the RAUC keys outside {RAUC_ENVIRONMENT}")
         self.assertIn("rauc-keys", re.search(r"(?m)^    needs: (.*)$", found["decide"]).group(1))

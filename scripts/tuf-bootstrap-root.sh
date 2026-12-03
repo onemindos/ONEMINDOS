@@ -165,6 +165,7 @@ test-sign)
   ;;
 renew)
   CUR=$1; D=$2; shift 2
+  sh "$HERE/os/update/clock-check.sh" || exit 1   # rv8 F19: the expiry comes from this clock
   [ $# -ge 1 ] || { echo "give at least the threshold's worth of private root keys" >&2; exit 2; }
   # Each private key becomes --root-key <path>; quoted, so a stick mounted at a path with spaces works.
   i=0; n=$#; while [ "$i" -lt "$n" ]; do a=$1; shift; set -- "$@" --root-key "$a"; i=$((i + 1)); done
@@ -185,6 +186,7 @@ online-keys)
   ;;
 create)
   D=$1; CH=$2; TH=$3; shift 3
+  sh "$HERE/os/update/clock-check.sh" || exit 1   # rv8 F19: the expiry comes from this clock
   n=0; for a in "$@"; do [ "$a" = "--" ] && break; n=$((n + 1)); done
   [ "$n" -lt $# ] || { echo "missing -- before the online public keys" >&2; exit 2; }
   # Each root-key argument moves to the end of the list as --root-pub (a .pub: a holder not
@@ -319,6 +321,7 @@ rehearse-tokens)
   ;;
 rotate-root)
   OLD=$1; D=$2; CH=$3; TH=$4; shift 4
+  sh "$HERE/os/update/clock-check.sh" || exit 1   # rv8 F19
   n=0; for a in "$@"; do [ "$a" = "--" ] && break; n=$((n + 1)); done
   [ "$n" -lt $# ] || { echo "missing -- between the old keys and the new keys" >&2; exit 2; }
   # Old keys sign (--old-key). New keys: a .pub is trusted without signing (--new-pub), anything else

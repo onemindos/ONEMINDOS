@@ -13,9 +13,14 @@
 #   3. RAUC verifies this run's bundle with the image's keyring, as the installed box will (`rauc info --keyring` in
 #      the tools container TOOLS, default onemind-tools:ci; both folders mounted read-only);
 #   4. the image's package list is the one the build job scanned (Trivy, ClamAV) and signed: the image is rebuilt from
-#      a second rootfs build, so a different package set fails here instead of shipping.
+#      a second rootfs build, so a different package set fails here instead of shipping;
+#   5. the image's TUF root (tuf-security-root.json, read back from its tree) is byte for byte the committed root
+#      (TUF_ROOT, default os/rootfs/layers/base/usr/lib/onemind/tuf/security/root.json); with none committed the image
+#      must carry none, and REQUIRE_TUF_ROOT=1 (a publishing run) fails. Without it both update services stay inert
+#      (ConditionPathExistsGlob) and the box never updates (rv8 F16).
 # Reads only public files (certificates, bundle, package lists); no key is read or used.
 set -eu
+SRC=$(cd "$(dirname "$0")/../.." && pwd)
 [ $# -eq 4 ] || { echo "usage: $0 <image-dir> <release-dir> <board> <version>" >&2; exit 2; }
 IMG=$1; REL=$2; BOARD=$3; VERSION=$4
 B=onemind-$BOARD-$VERSION
@@ -33,4 +38,12 @@ docker run --rm -v "$(cd "$IMG" && pwd)":/img:ro -v "$(cd "$REL" && pwd)":/rel:r
 [ -s "$REL/$B.packages.txt" ] || fail "$REL has no $B.packages.txt"
 cmp -s "$IMG/$B.packages.txt" "$REL/$B.packages.txt" ||
   fail "the image's packages differ from the scanned and signed build's ($B.packages.txt)"
+TR=${TUF_ROOT:-$SRC/os/rootfs/layers/base/usr/lib/onemind/tuf/security/root.json}
+if [ -s "$TR" ]; then
+  [ -s "$IMG/tuf-security-root.json" ] || fail "the image carries no TUF root (/usr/lib/onemind/tuf/security/root.json): a box installed from it would never update"
+  cmp -s "$IMG/tuf-security-root.json" "$TR" || fail "the image's TUF root is not the committed root ($TR)"
+else
+  [ "${REQUIRE_TUF_ROOT:-0}" != 1 ] || fail "no TUF root is committed at $TR: a publishing run needs one"
+  [ ! -e "$IMG/tuf-security-root.json" ] || fail "the image carries a TUF root, but none is committed at $TR"
+fi
 echo "ok: $B image trusts the bundle's CA, RAUC accepts the bundle with it, same packages as the signed build"
