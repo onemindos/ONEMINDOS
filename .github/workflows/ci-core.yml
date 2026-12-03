@@ -21,8 +21,8 @@ concurrency:
 
 jobs:
   # Which shards run (scripts/ci-core-matrix.py): a PR push runs the 6 SQLite shards; the merge
-  # queue runs the 4 PostgreSQL shards once per merge (founder, 2026-11-15: the org's 20 shared
-  # runners were the bottleneck); pushes to main and manual runs run all 7.
+  # queue runs the 20 PostgreSQL shards once per merge (founder, 2026-11-15: the org's 20 shared
+  # runners were the bottleneck; 20 instead of 4 since 2026-12-03); pushes to main and manual runs run all 26.
   plan:
     if: ${{ !github.event.pull_request.draft }}
     # CI-13 (#299): arm64-safe, no secrets, no Docker. Local Mac runner when LOCAL_RUNNER=on and the event is
@@ -52,7 +52,7 @@ jobs:
         run: python3 scripts/ci-core-matrix.py
 
   # CI-03 (#228): the suite used to run twice in one job, SQLite (~33 min) then PostgreSQL + NATS
-  # (~106 min). Now each backend is split into shards (6 SQLite since 2026-11-28, 4 PostgreSQL; one SQLite job on
+  # (~106 min). Now each backend is split into shards (6 SQLite since 2026-11-28, 20 PostgreSQL since 2026-12-03; one SQLite job on
   # 4 cores still took over 30 min in CI)
   # (ONEMIND_TEST_SHARD, tests/conftest.py), and every job runs pytest-xdist on all runner cores.
   # Each xdist worker gets its own PostgreSQL database; real-NATS tests share one worker.
@@ -120,7 +120,7 @@ jobs:
     needs: plan
     if: needs.plan.outputs.run_postgresql == 'true'
     runs-on: ${{ (vars.KVM_RUNNER == 'on' && (contains(fromJSON('["push","schedule","workflow_dispatch","merge_group"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository))) && fromJSON('["self-hosted","onemind-kvm"]') || 'ubuntu-24.04' }}
-    timeout-minutes: 60   # a safety net (raised from 40, founder 2026-11-23); a shard takes about 15 min (CI-03 target: under 20)
+    timeout-minutes: 60   # a safety net (raised from 40, founder 2026-11-23); a shard takes about 20 min on the droplets (20 shards, scripts/ci-core-matrix.py)
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.plan.outputs.postgresql) }}

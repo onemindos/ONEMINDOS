@@ -50,8 +50,8 @@ AGENT = {"Authorization": "Bearer dev-agent-token-change-me"}
 # setdefault()s connection, sec-websocket-key and sec-websocket-version into the dict it is given.
 # A leaked OWNER then sent a second Sec-WebSocket-Key on a real WebSocket handshake, and uvicorn
 # refused it with 400 (test_domain_ingress, core train #1627). Pass a copy: headers={**OWNER}.
-SHARED_HEADERS = {"LEGACY_CLIENT": LEGACY_CLIENT, "OWNER_BOUND": OWNER_BOUND, "OWNER": OWNER,
-                  "ADULT": ADULT, "GUEST": GUEST, "AGENT": AGENT}
+# (train/core also has LEGACY_CLIENT and OWNER_BOUND: list them here too when it merges in.)
+SHARED_HEADERS = {"OWNER": OWNER, "ADULT": ADULT, "GUEST": GUEST, "AGENT": AGENT}
 _SHARED_HEADERS_AT_IMPORT = {name: dict(value) for name, value in SHARED_HEADERS.items()}
 
 
