@@ -47,6 +47,7 @@ from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, field_validato
 from sqlalchemy import JSON, DateTime, String, Text, select
 from sqlalchemy.orm import Mapped, mapped_column
 
+from . import diskcrypt
 from .auth import Principal
 from .context import Gateway
 from .errors import ApiError
@@ -72,6 +73,9 @@ class StorageSettings:
     # POST /v1/storage/recovery-key. OFF: how keys are held and shown waits on founder decisions
     # F-61/F-62 (D4); until they are made the gateway never hands a key out.
     recovery_key_api: bool = False
+    # What data_encrypt.py wrote this boot (no secrets): the encryption facts and this boot's TPM re-seal (Lane S G).
+    disk_state_file: Path = Path("/run/onemind/data-crypt.json")  # ONEMIND_STORAGE_DISK_STATE_FILE
+    reseal_file: Path = Path("/run/onemind/tpm-reseal.json")  # ONEMIND_STORAGE_RESEAL_FILE
 
     def validate(self) -> None:
         if self.poll_s < 5:
@@ -135,6 +139,18 @@ class StorageActionRequest(StoragePlanRequest):
     idempotency_key: str | None = Field(default=None, min_length=1, max_length=200)
 
 
+class DiskEncryption(BaseModel):
+    """GET /v1/storage `encryption` (diskcrypt.view, rv7 OS-05)."""
+
+    state: str = Field(description="encrypted, plain, locked, reset-pending, blank or unknown")
+    secure_boot: Literal["on", "off", "no-efi", "unknown"]
+    tpm_sealed: bool = Field(description="The TPM unlocks the disk by itself at the next start")
+    protects: Literal["nothing", "removed-disk", "stolen-box", "typed-key", "unknown"]
+    summary: str = Field(description="One plain sentence for the owner")
+    firmware_change: str | None = Field(default=None, description="What to do before a planned firmware change")
+    resealed_at: str | None = Field(default=None, description="When this boot re-sealed the TPM after the recovery key")
+
+
 class StorageSummary(BaseModel):
     """GET /v1/storage. Only node_id, enabled and available are always present: the rest arrive once the
     node's storage service answered (available true), and `error` says why it did not."""
@@ -163,6 +179,9 @@ class StorageSummary(BaseModel):
     recovery_key_pending: bool | None = None
     tpm2: bool | None = None
     at: str | None = None
+    encryption: DiskEncryption | None = Field(
+        default=None, description="What the data disk's encryption protects in this boot's state, from the box itself "
+                                  "(absent when the box reported nothing). Present even when the storage service is off.")
 
 
 def _byte_count(v: Any) -> int | None:
@@ -371,6 +390,9 @@ class StorageService:
     # ---- API operations ------------------------------------------------------------------------------
     def summary(self) -> dict:
         out: dict[str, Any] = {"node_id": self.node_id, "enabled": self.cfg.enabled, "available": False}
+        enc = diskcrypt.view(diskcrypt.read_json(self.cfg.disk_state_file))
+        if enc is not None:
+            out["encryption"] = enc
         if not self.cfg.enabled:
             return out
         try:
@@ -549,6 +571,10 @@ class StorageService:
 
     # ---- poller ----------------------------------------------------------------------------------------
     def start(self) -> None:
+        try:
+            diskcrypt.audit_reseal(self.gw.audit, self.cfg.reseal_file, self.gw.settings.audit_path.parent / "tpm-reseal.audited")
+        except OSError as exc:
+            log.warning("could not copy the TPM re-seal into the audit log: %s", exc)
         if not self.cfg.enabled:
             return
         self._stop.clear()
