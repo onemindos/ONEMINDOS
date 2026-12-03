@@ -282,6 +282,12 @@ class AuditLog:
             "through_seq": last["seq"], "through_hash": last["hash"], "segments": len(drop),
         })
 
+    @property
+    def sequence(self) -> int:
+        """Latest sequence assigned in this process, without scanning the log."""
+        with self._lock:
+            return self._seq
+
     def append(
         self,
         event: str,

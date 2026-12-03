@@ -102,6 +102,20 @@ def glob_any(patterns: str | None, value: str | None) -> bool:
     return any(fnmatch.fnmatchcase(value, p.strip()) for p in patterns.split(",") if p.strip())
 
 
+def event_location(record: dict, key: str) -> str | None:
+    data = record.get("data") or {}
+    if not isinstance(data, dict):
+        return None
+    for source in (data, data.get("payload"), data.get("resource")):
+        if not isinstance(source, dict):
+            continue
+        if isinstance(value := source.get(key), str):
+            return value
+        if source.get("kind") == key.removesuffix("_id") and isinstance(value := source.get("id"), str):
+            return value
+    return None
+
+
 class AuditReader:
     def __init__(self, path: Path, clock: Callable[[], datetime], owned_action_ids: Callable[[str], set[str]]):
         self.path = path
@@ -129,6 +143,8 @@ class AuditReader:
         event: str | None = None,
         principal_id: str | None = None,
         action_id: str | None = None,
+        node_id: str | None = None,
+        place_id: str | None = None,
         since: str | None = None,
         until: str | None = None,
         limit: int = DEFAULT_LIMIT,
@@ -151,6 +167,10 @@ class AuditReader:
             if principal_id and (rec.get("principal") or {}).get("id") != principal_id:
                 continue
             if action_id and rec.get("action_id") != action_id:
+                continue
+            if node_id and event_location(rec, "node_id") != node_id:
+                continue
+            if place_id and event_location(rec, "place_id") != place_id:
                 continue
             if t_since or t_until:
                 ts = _record_time(rec)

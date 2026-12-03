@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 /* Map v0. Colours, radii and spacing come only from the design tokens (ui/src/tokens), so the Sovereign
    palette and every theme pack restyle the Map without touching this file. */
-.dash-map { display: flex; flex-direction: column; gap: var(--om-space-3); min-height: 0; }
+.dash-map { container-type: inline-size; display: flex; flex-direction: column; gap: var(--om-space-3); min-height: 0; }
 .dash-map h2 { font-size: var(--om-font-size-sm); font-weight: var(--om-font-weight-semibold); margin: 0 0 var(--om-space-2); color: var(--om-color-text-muted); }
 .dash-map-feed { font-weight: var(--om-font-weight-medium); }
 .dash-map-feed-live { color: var(--om-color-ok-fg); }
@@ -13,7 +13,7 @@
 
 .dash-map-body { display: grid; grid-template-columns: minmax(12rem, 15rem) minmax(0, 1fr); gap: var(--om-space-4); align-items: start; }
 .dash-map-body.has-card { grid-template-columns: minmax(12rem, 15rem) minmax(0, 1fr) minmax(14rem, 18rem); }
-@media (max-width: 52rem) {
+@container (max-width: 52rem) {
   .dash-map-body, .dash-map-body.has-card { grid-template-columns: minmax(0, 1fr); }
 }
 
@@ -77,3 +77,24 @@ button.dash-map-state { cursor: pointer; }
 .dash-map-fields div { display: flex; justify-content: space-between; gap: var(--om-space-2); }
 .dash-map-fields dt { color: var(--om-color-text-muted); }
 .dash-map-fields dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; }
+
+.dash-map-streets { width: 100%; height: clamp(18rem, 55vh, 44rem); border: 1px solid var(--om-color-border); border-radius: var(--om-radius-lg); }
+.dash-map-streets[hidden] { display: none; }
+.dash-map-site-layer { display: flex; align-items: center; gap: var(--om-space-2); margin-top: var(--om-space-2); }
+.dash-map-site-layer input { accent-color: var(--om-color-accent); }
+
+.dash-map-compact-toolbar { display: flex; align-items: end; flex-wrap: wrap; gap: var(--om-space-2) var(--om-space-3); }
+.dash-map-compact-toolbar .dash-map-feed { align-self: center; }
+.dash-map-compact-toolbar > a { align-self: center; }
+.dash-map-compact .dash-map-body { grid-template-columns: minmax(0, 1fr); }
+.dash-map-compact .dash-map-main { overflow-x: auto; }
+.dash-map-compact .dash-map-plan { max-height: 20rem; }
+.dash-map-compact .dash-map-streets { height: clamp(12rem, 36vh, 20rem); }
+
+.dash-mapdata { display: grid; gap: var(--om-space-2, 0.5rem); padding: var(--om-space-3, 0.75rem); border: 1px solid var(--om-border, currentColor); border-radius: var(--om-radius, 8px); margin-block-end: var(--om-space-3, 0.75rem); }
+.dash-mapdata h2, .dash-mapdata h3 { margin: 0; }
+.dash-mapdata ul { margin: 0; padding-inline-start: 1.25rem; display: grid; gap: 0.35rem; }
+.dash-mapdata-form { display: grid; gap: 0.5rem; max-inline-size: 40rem; }
+.dash-mapdata-form label { display: grid; gap: 0.25rem; }
+.dash-mapdata-form input, .dash-mapdata-form textarea { font: inherit; inline-size: 100%; }
+.dash-mapdata-action progress { inline-size: 10rem; vertical-align: middle; }

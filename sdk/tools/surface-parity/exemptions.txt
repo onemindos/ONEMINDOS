@@ -33,6 +33,14 @@ mobile-scope files /v1/files
 mobile-scope photos
 mobile-scope auth /v1/me/devices
 mobile-scope push
+mobile-scope find /v1/find/device /v1/find
+mobile-scope weather
+mobile-scope calculator
+mobile-scope native-library
+
+group find-install-consent issue=#889 Only the paired phone can choose location sharing, send a local GPS fix or accept a sound. Its bound bearer install authenticates the update.
+dashboard find.update_device find-install-consent
+cli find.update_device find-install-consent
 
 
 # ---- must-have gaps: the #1232 checklist -------------------------------------------------------------
@@ -79,20 +87,15 @@ cli backups.content.set s5-backups
 cli backups.destinations.add s5-backups
 cli backups.destinations.remove s5-backups
 cli backups.kit.confirm s5-backups
-group s6-work issue=#1232 S6: Work has quick-add and task edit screens, but project get, list, update and delete, sections, members, comments, task activity, parse and capture have no dashboard screen; project, section, member and comment writes have no `onemind` command.
-dashboard work.project_create s6-work
-dashboard work.capture s6-work
+group s6-work issue=#1232 S6: Work has project and task management screens, but the project detail and delete routes, sections, member changes, comments, task activity, parse and task details and deletion have no dashboard caller; some Work writes lack a recognized `onemind` caller.
 dashboard work.comment_add s6-work
 dashboard work.comment_delete s6-work
 dashboard work.comments_list s6-work
 dashboard work.member_add s6-work
 dashboard work.member_remove s6-work
-dashboard work.members_list s6-work
 dashboard work.parse s6-work
 dashboard work.project_delete s6-work
 dashboard work.project_get s6-work
-dashboard work.project_update s6-work
-dashboard work.projects_list s6-work
 dashboard work.section_create s6-work
 dashboard work.section_delete s6-work
 dashboard work.section_update s6-work
@@ -101,17 +104,13 @@ dashboard work.task_activity s6-work
 dashboard work.task_delete s6-work
 dashboard work.task_get s6-work
 cli work.capture s6-work
-cli work.project_create s6-work
 cli work.comment_add s6-work
 cli work.comment_delete s6-work
 cli work.member_add s6-work
 cli work.member_remove s6-work
-cli work.project_delete s6-work
-cli work.project_update s6-work
 cli work.section_create s6-work
 cli work.section_delete s6-work
 cli work.section_update s6-work
-cli work.task_delete s6-work
 group s8-cli-groups issue=#1232 S8: these settings have a dashboard screen but no `onemind` command group yet (automation, alerts, family, onboarding, files, sharing, plugins and others).
 cli alerts.ack s8-cli-groups
 cli alerts.resolve s8-cli-groups
@@ -160,14 +159,10 @@ cli agentbrowser.sessions.start later-agent-browser
 cli agentbrowser.sessions.visit later-agent-browser
 group later-sites-map issue=#1232 Later: sites, map packs and subjects have no screen or command.
 cli geo.create_site later-sites-map
-group later-file-transfer issue=#1232 Later: file downloads, quotas and stat have no dashboard screen.
-dashboard files.downloads.discard later-file-transfer
-dashboard files.downloads.list later-file-transfer
-dashboard files.downloads.release later-file-transfer
+group later-file-transfer issue=#1232 Later: some file download, quota and request operations have no dashboard screen.
 dashboard files.quotas.list later-file-transfer
 dashboard files.quotas.set later-file-transfer
 dashboard files.requests.get later-file-transfer
-dashboard files.stat later-file-transfer
 group later-os-fleet issue=#1232 Later: the OS fleet and staged rollouts console has no screen or command.
 dashboard os.fleet later-os-fleet
 dashboard os.rollouts.get later-os-fleet
@@ -190,17 +185,10 @@ dashboard agents.resume found-owner-screens
 dashboard alerts.get found-owner-screens
 dashboard apps.credentials found-owner-screens
 dashboard apps.owner_override.get found-owner-screens
-dashboard audit.events.get found-owner-screens
 dashboard auth.app_session_clear found-owner-screens
 dashboard automation.pause found-owner-screens
 dashboard automation.resume found-owner-screens
-dashboard automation.rules.create found-owner-screens
 dashboard automation.rules.delete found-owner-screens
-dashboard automation.rules.disable found-owner-screens
-dashboard automation.rules.dry_run found-owner-screens
-dashboard automation.rules.enable found-owner-screens
-dashboard automation.rules.get found-owner-screens
-dashboard automation.rules.update found-owner-screens
 dashboard bridges.get found-owner-screens
 dashboard bridges.resume found-owner-screens
 dashboard customapps.get found-owner-screens
@@ -208,7 +196,6 @@ dashboard fabric.ticket_list found-owner-screens
 dashboard fabric.ticket_revoke found-owner-screens
 dashboard family.apps.get found-owner-screens
 dashboard family.apps.set found-owner-screens
-dashboard family.profiles.set found-owner-screens
 dashboard machines.devices found-owner-screens
 dashboard machines.disable found-owner-screens
 dashboard machines.enable found-owner-screens
@@ -264,7 +251,6 @@ dashboard files.wopi.check_file_info client-protocol
 dashboard files.wopi.get_file client-protocol
 dashboard files.wopi.lock client-protocol
 dashboard files.wopi.put_file client-protocol
-dashboard files.wopi.tokens.create client-protocol
 dashboard photos.append client-protocol
 dashboard photos.check client-protocol
 dashboard photos.coverage client-protocol
@@ -311,18 +297,6 @@ cli auth.passkeys.register_options cli-browser-ceremony
 group cli-visual-layout issue=#1232 A layout a person arranges on screen (Home, the dashboard card); a terminal has nothing to arrange. Founder to confirm.
 cli me.dashboard_card.save cli-visual-layout
 cli me.home.save cli-visual-layout
-group recovery-contact-phone issue=#1196 The recovery contact's own side (gateway permissions 25d) is called by that person's phone with a contact token, not by the owner's dashboard session; the phone screens and the contact-side commands are not built in this PR.
-dashboard recovery.contact.get recovery-contact-phone
-dashboard recovery.contact.notices recovery-contact-phone
-dashboard recovery.contact.resign recovery-contact-phone
-dashboard recovery.invites.accept recovery-contact-phone
-cli recovery.contact.resign recovery-contact-phone
-cli recovery.invites.accept recovery-contact-phone
-dashboard recovery.requests.list recovery-contact-phone
-dashboard recovery.requests.cancel recovery-contact-phone
-dashboard recovery.requests.vouch recovery-contact-phone
-cli recovery.requests.cancel recovery-contact-phone
-cli recovery.requests.vouch recovery-contact-phone
 group recovery-locked-out issue=#1197 The person who is locked out has no session, so these steps belong on the sign-in page, which this PR does not build; the `onemind recovery` commands run the flow from a terminal (start, code, status, complete).
 dashboard recovery.start recovery-locked-out
 dashboard recovery.code recovery-locked-out
@@ -330,20 +304,6 @@ dashboard recovery.status recovery-locked-out
 dashboard recovery.complete recovery-locked-out
 dashboard recovery.complete_options recovery-locked-out
 cli recovery.complete_options cli-browser-ceremony
-group legacy-contact-phone issue=#1208 The legacy contact's own side (a claim, the export and its download, accept and resign) is called by that person's phone with a legacy-contact token, not by the owner's dashboard session; the phone screens and the contact-side commands are not built in this PR.
-dashboard legacy.claims.list legacy-contact-phone
-dashboard legacy.claims.start legacy-contact-phone
-dashboard legacy.claims.confirm legacy-contact-phone
-dashboard legacy.contact.get legacy-contact-phone
-dashboard legacy.contact.notices legacy-contact-phone
-dashboard legacy.contact.resign legacy-contact-phone
-dashboard legacy.export.manifest legacy-contact-phone
-dashboard legacy.export.download legacy-contact-phone
-dashboard legacy.invites.accept legacy-contact-phone
-cli legacy.claims.start legacy-contact-phone
-cli legacy.claims.confirm legacy-contact-phone
-cli legacy.contact.resign legacy-contact-phone
-cli legacy.invites.accept legacy-contact-phone
 group legacy-household-screens issue=#1208 The owner's and adults' household views of a claim: the certificate and the invitations list have no dashboard screen yet (the invitations are accepted in the phone app).
 dashboard legacy.claims.certificate legacy-household-screens
 dashboard legacy.invitations.list legacy-household-screens
@@ -395,6 +355,7 @@ mobile files.trash.list mobile-files-browse-only
 mobile files.uploads.delete mobile-files-browse-only
 mobile files.uploads.status mobile-files-browse-only
 mobile files.wopi.check_file_info mobile-files-browse-only
+mobile files.wopi.editor mobile-files-browse-only
 mobile files.wopi.get_file mobile-files-browse-only
 mobile files.wopi.lock mobile-files-browse-only
 mobile files.wopi.put_file mobile-files-browse-only
@@ -475,3 +436,11 @@ indirect cli agents.inputs.set agents.go `agents inputs set` sends PUT through c
 indirect cli backups.runs.request backup.go `backup run` sends POST through backupRequest, gwDoKeyed(http.MethodPost)
 indirect cli backups.verify backup.go `backup verify` sends POST through backupRequest, gwDoKeyed(http.MethodPost)
 indirect cli restores.request backup.go `restore` sends POST through backupRequest, gwDoKeyed(http.MethodPost)
+
+group phone-pairing-handshake issue=#1292 The phone submits the one-use code only after verifying the hub. This protocol step establishes no dashboard session and is not an operator command.
+dashboard fabric.phone_claim phone-pairing-handshake
+cli fabric.phone_claim phone-pairing-handshake
+
+# ---- Lane E (Legacy, #778) ---------------------------------------------------------------
+group legacy-runtime-clients issue=#778 The E1 gateway endpoints serve authenticated clients. Lane A owns the Legacy shell and Overview; Lane E5 connects those screens. The turn returns an interactive NDJSON stream and does not use the existing JSON-only CLI action client.
+cli legacy.turn legacy-runtime-clients

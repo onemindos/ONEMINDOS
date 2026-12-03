@@ -11,7 +11,7 @@ import { useSignedIn } from '../session';
 import { Badge, Card, H1, H2, Screen, s } from '../ui/bits';
 import { font, useTheme } from '../ui/theme';
 
-type Target = Exclude<keyof RootParams, 'Tabs' | 'AppDetail' | 'PhotoAlbums'>;
+type Target = Exclude<keyof RootParams, 'Tabs' | 'AppDetail' | 'BuiltinApp' | 'PhotoAlbums'>;
 
 function Item({ label, detail, to, badge }: { label: string; detail: string; to: Target; badge?: number }) {
   const t = useTheme();
@@ -44,6 +44,7 @@ export function MoreScreen() {
     <SafeAreaView edges={['top']} style={{ flex: 1 }}>
       <Screen testID="more">
         <H1>Me</H1>
+        {features.has(OP.spaces) && <Item to="Spaces" label="Spaces" detail="Read your Spaces one panel at a time" />}
         <Item to="Settings" label="Settings" detail="You, this phone, push, connection" />
         <Item to="Permissions" label="This phone" detail="Permissions and why OneMind asks for them" />
         <Item to="Activity" label="Activity" detail="Requests, decisions and results" />

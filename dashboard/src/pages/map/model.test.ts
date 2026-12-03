@@ -89,6 +89,35 @@ describe('mapItems', () => {
     expect(noSite.every((i) => !i.place)).toBe(true);
   });
 
+  it('uses reported street coordinates and converts calibrated node poses without inventing positions', () => {
+    const positioned = mapItems({ now: NOW, nodes, nodeStatus: status, machines: [], site: SITE, assets: new Map([
+      value('node', 'hub', 'location', { pose: { frame: 'ground', x: 5, y: 3 } }),
+      value('sensor', 'unplaced', 'location', { position: { lat: 100, lon: 12 } }),
+    ]) });
+    const expected = at(5, 3);
+    expect(positioned.find((i) => i.id === 'hub')?.coordinate).toEqual([
+      expect.closeTo(expected.lon, 6), expect.closeTo(expected.lat, 6),
+    ]);
+    expect(positioned.find((i) => i.id === 'unplaced')?.coordinate).toBeUndefined();
+    expect(positioned.find((i) => i.id === 'garage-pi')?.coordinate).toBeUndefined();
+    expect(byKey('camera:far-away').coordinate).toEqual([11, 46]);
+  });
+
+  it('places only explicitly shared Find locations on the surveyed map', () => {
+    const fix = at(10, 5);
+    const devices = [
+      { id: 'shared', label: 'Field phone', kind: 'phone' as const, last_seen_at: ago(6), current: false,
+        location: { latitude: fix.lat, longitude: fix.lon, recorded_at: ago(160) }, location_enabled: true, ring_available: false },
+      { id: 'private', label: 'Private phone', kind: 'phone' as const, last_seen_at: ago(1), current: false,
+        location: null, location_enabled: false, ring_available: false },
+    ];
+    const placed = mapItems({ now: NOW, nodes: [], nodeStatus: status, machines: [], assets: new Map(), site: SITE, devices });
+    expect(placed).toHaveLength(1);
+    expect(placed[0]).toMatchObject({ key: 'find:shared', layer: 'find', age: 160, state: 'stale' });
+    expect(placed[0]?.place?.x).toBeCloseTo(10, 1);
+    expect(placed[0]?.place?.y).toBeCloseTo(5, 1);
+  });
+
   it('ages asset values: fresh under 2 min, stale after, offline after 15 min', () => {
     expect(byKey('sensor:greenhouse-air').state).toBe('live');
     expect(byKey('door:front').state).toBe('live');

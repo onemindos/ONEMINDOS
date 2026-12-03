@@ -1,0 +1,29 @@
+#!/bin/sh
+# SPDX-License-Identifier: Apache-2.0
+# Image build only (os/rootfs/Containerfile runs it after the last line is added to /etc/fstab):
+#   onemind-data-check-order /etc/fstab > /usr/lib/systemd/system/onemind-data-check.service.d/10-fstab-binds.conf
+# Prints a drop-in that orders onemind-data-check.service after every bind mount from the data partition in that
+# fstab: the same lines onemind-data-check tests with mountpoint (rv7 OS-01). A hand-kept After= list missed the
+# binds the build appends (chrony, unbound, NetworkManager), so the check could run before they were mounted, find
+# one missing and send a healthy box into recovery mode. Paths are escaped as systemd-escape --path does; a path
+# with a character outside [A-Za-z0-9/_.-], an empty or dot-led component fails the build instead of guessing.
+set -eu
+DATA=${ONEMIND_DATA:-/data}
+FSTAB=${1:-/etc/fstab}
+[ -r "$FSTAB" ] || { echo "onemind-data-check-order: cannot read $FSTAB" >&2; exit 1; }
+units=""
+while read -r what where _ opts _; do
+  case $what in "$DATA"/*) ;; *) continue ;; esac
+  case ,$opts, in *,bind,*) ;; *) continue ;; esac
+  case $where in
+    /*/ | *//* | */.* | *[!A-Za-z0-9/_.-]*) echo "onemind-data-check-order: cannot name the unit for '$where'" >&2; exit 1 ;;
+    /?*) ;;
+    *) echo "onemind-data-check-order: not an absolute path: '$where'" >&2; exit 1 ;;
+  esac
+  units="$units $(printf '%s' "${where#/}" | sed -e 's/-/\\x2d/g' -e 's|/|-|g').mount"
+done <<EOF
+$(grep -v '^[[:space:]]*#' "$FSTAB")
+EOF
+echo "# Generated at image build by onemind-data-check-order from this image's /etc/fstab. Do not edit."
+echo "[Unit]"
+[ -z "$units" ] || echo "After=${units# }"

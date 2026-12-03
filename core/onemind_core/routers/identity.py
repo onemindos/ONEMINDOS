@@ -312,6 +312,11 @@ class PasswordOnlyBody(BaseModel):
     password: str = Field(max_length=1024)
 
 
+class TotpSetupBody(BaseModel):
+    password: str | None = Field(default=None, max_length=1024,
+                                 description="your current password; asked when you have one (#1281)")
+
+
 class SignInMethods(BaseModel):
     """How the signed-in person can sign in (Settings > Account and security). Facts only, no secret."""
 
@@ -433,6 +438,8 @@ SIGNED_IN = [Security(_BEARER, scopes=["*"])]
 
 def register(app: FastAPI, gw: Gateway) -> None:
     svc = IdentityService(gw)
+    svc.builtin_roles = {entry.id: entry.roles for entry in app.state.builtin_apps.registry.values()
+                         if entry.state != "existing"}
     gw.authenticators.append(svc.authenticate)
     gw.approval_guards.append(svc.approval_guard)
     gw.action_views.append(svc.action_view)
@@ -657,10 +664,12 @@ def register(app: FastAPI, gw: Gateway) -> None:
         """Your own sign-in methods: password, authenticator code, passkeys. A household person only."""
         return svc.sign_in_methods(ctx_of(request))
 
-    @app.post("/v1/auth/totp/setup", operation_id="auth.totp.setup", tags=["auth"], response_model=TotpSetup, responses=R(401, 403, 409))
-    def totp_setup(request: Request, response: Response, _: Principal = Depends(principal)):
+    @app.post("/v1/auth/totp/setup", operation_id="auth.totp.setup", tags=["auth"], response_model=TotpSetup, responses=R(401, 403, 409, 422, 429))
+    def totp_setup(request: Request, response: Response, body: TotpSetupBody | None = None,
+                   _: Principal = Depends(principal)):
+        """Start an authenticator: asks for your current password, and once the box has passkeys a step-up (#1281)."""
         response.headers["Cache-Control"] = "no-store"
-        return svc.totp_setup(ctx_of(request))
+        return svc.totp_setup(request, ctx_of(request), body.password if body else None)
 
     @app.post("/v1/auth/totp/confirm", operation_id="auth.totp.confirm", tags=["auth"], status_code=204, responses=R(401, 403, 409, 422))
     def totp_confirm(body: CodeBody, request: Request, _: Principal = Depends(principal)):

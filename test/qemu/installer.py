@@ -67,6 +67,7 @@ class InstVM(battery.VM):
             cmd += ["-device", "qemu-xhci,id=xhci",
                     "-drive", f"if=none,id=stick,format=raw,snapshot=on,file={self.stick}",
                     "-device", "usb-storage,bus=xhci.0,drive=stick,bootindex=0"]
+        cmd += battery.SECRETS_SERIAL    # the installed box shows its owner token on serial (CRITERIA-INSTALLER.md section 4)
         cmd += ["-serial", "stdio", "-monitor", "none"]
         self.mark(f"QEMU START {' '.join(cmd)}")
         self.proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,

@@ -33,7 +33,9 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"syscall"
+	"time"
 
 	"github.com/onemindos/onemindos/internal/agent"
 	"github.com/onemindos/onemindos/internal/backup"
@@ -92,6 +94,7 @@ func updateReport(path string, log *slog.Logger) func() *heartbeat.Update {
 func runUpdate(args []string) int {
 	fs := flag.NewFlagSet("onemindd update", flag.ContinueOnError)
 	conf := fs.String("config", env("ONEMIND_UPDATE_CONF", update.DefaultConfigPath), "update.conf path")
+	jobsOnly := fs.Bool("jobs-only", false, "listen for signed, owner-approved OS update jobs")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
@@ -106,6 +109,20 @@ func runUpdate(args []string) int {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	if *jobsOnly {
+		key := "/data/onemind/etc/identity/job.pub"
+		if os.Getenv("ONEMIND_NODE_ROLE") == "hub" {
+			key = "/data/onemind/backup/job.pub"
+		}
+		verifier := &backup.JobVerifier{PubKeyFile: key, DonePath: filepath.Join(c.StateDir, "update-jobs.json"), Now: time.Now}
+		err := update.ListenJobs(ctx, os.Getenv("ONEMIND_NATS_URL"), os.Getenv("ONEMIND_NATS_NKEY_SEED"),
+			os.Getenv("ONEMIND_NODE_ID"), verifier, update.New(c, log).RunTarget, log)
+		if err != nil && ctx.Err() == nil {
+			log.Error("update job listener stopped", "err", err)
+			return 1
+		}
+		return 0
+	}
 	log.Info("update service starting", "version", version.Version, "channel", c.Channel, "url", c.URL,
 		"policy", c.Policy, "window", c.Window.String(), "restic", c.ResticConfigured())
 	update.New(c, log).Daemon(ctx)

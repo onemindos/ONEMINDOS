@@ -1,0 +1,39 @@
+# SPDX-License-Identifier: Apache-2.0
+[Unit]
+Description=OneMind: desktop login on the box's display
+ConditionPathExists=/data/onemind/kiosk/enabled
+After=systemd-user-sessions.service plymouth-quit.service onemind-firstboot.service
+Conflicts=getty@tty7.service
+After=getty@tty7.service
+RequiresMountsFor=/data /home
+StartLimitIntervalSec=30s
+StartLimitBurst=3
+
+[Service]
+ExecCondition=/usr/lib/onemind/onemind-desktop-display
+ExecStart=/usr/sbin/greetd
+ExecStopPost=-/usr/bin/chvt 1
+Restart=on-failure
+RestartSec=2s
+NoNewPrivileges=yes
+UMask=0077
+ProtectSystem=strict
+ReadWritePaths=/run /home -/var/log/wtmp -/var/log/btmp -/var/log/lastlog
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+LockPersonality=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+CapabilityBoundingSet=CAP_AUDIT_WRITE CAP_CHOWN CAP_DAC_OVERRIDE CAP_FOWNER CAP_KILL CAP_SETGID CAP_SETUID CAP_SYS_TTY_CONFIG
+# Chromium and Flatpak need unprivileged namespaces. Deny privileged operations the session never uses.
+SystemCallArchitectures=native
+SystemCallFilter=~@swap @module @reboot @obsolete @raw-io
+SystemCallErrorNumber=EPERM
+
+[Install]
+WantedBy=multi-user.target
+Alias=display-manager.service

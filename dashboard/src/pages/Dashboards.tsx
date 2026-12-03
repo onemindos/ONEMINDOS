@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { useMemo, useState } from 'react';
+import { useState } from 'react';
 import { OneMind, OneMindError, type operations } from '@onemind/sdk';
 import {
   Button, PageHeader, SeriesCard, isSeriesNodeId, parseSeriesCard,
@@ -10,6 +10,7 @@ import { useNow, usePoll } from '../lib/hooks';
 import { useSignedIn } from '../session';
 import { Load } from './parts';
 import { SubjectCardPanel } from './SubjectCardPanel';
+import { useGateway } from '../lib/gateway';
 
 type Query = operations['series.query']['parameters']['query'];
 type Series = operations['series.query']['responses'][200]['content']['application/json'];
@@ -51,7 +52,7 @@ function HistoryCard({ client, document }: { client: OneMind; document: SeriesCa
 }
 
 function LiveDashboards({ token }: { token: string }) {
-  const client = useMemo(() => new OneMind({ baseUrl: window.location.origin, token, retries: 1 }), [token]);
+  const client = useGateway(token);
   return (
     <>
       <SubjectCardPanel client={client} />

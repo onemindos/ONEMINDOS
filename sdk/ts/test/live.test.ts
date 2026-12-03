@@ -70,7 +70,7 @@ describe.skipIf(!hub)("live gateway", () => {
     expect((await conflict.json() as { error: string }).error).toBe("conflict");
     expect((await owner.actions.list()).filter((x) => x.id === a.id)).toHaveLength(1);
     await expect(agent.actions.approve(a.id)).rejects.toBeInstanceOf(PermissionDeniedError);
-    const done = await owner.actions.approve(a.id);
+    const done = await owner.actions.approve(a.id, a.plan_sha256);
     expect(done.decided_by?.id).toBe("owner");
     expect(done.state).toBe("succeeded");
     await sub;

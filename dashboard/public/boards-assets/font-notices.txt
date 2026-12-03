@@ -1,0 +1,21 @@
+Board fonts
+
+The pinned Excalidraw editor includes the following font data, served locally by OneMind.
+The font files are unmodified. Author and further licence notices are in the upstream sources
+and in the fonts' name tables where present. The SIL Open Font License text is in font-license-ofl.txt.
+
+Assistant: Copyright 2020 The Assistant Project Authors and 2010 The Source Sans Pro Authors.
+Cascadia Code: Copyright 2020 Microsoft Corporation, design by Saja Typeworks. The font
+contains its licence based on the SIL Open Font License.
+Excalifont: Copyright 2024 Excalidraw.
+Lilita One: Copyright 2011 Juan Montoreano. Reserved Font Names "Lilita One".
+Nunito: Copyright 2014 The Nunito Project Authors.
+Virgil: Copyright 2011 Your Own Font Foundry.
+Xiaolai: Copyright 2020 LXGW.
+
+Comic Shanns is MIT licensed. Copyright 2018 Shannon Miwa, 2023 Jesus Gonzalez,
+2023 Rodrigo Batista de Moraes, 2024 Fini Jastrow, and 2024 Kyle Beechly.
+The complete MIT notice is embedded in the font's name table.
+
+https://github.com/excalidraw/excalidraw/tree/v0.18.1/packages/excalidraw/fonts
+https://github.com/microsoft/cascadia-code/blob/main/LICENSE

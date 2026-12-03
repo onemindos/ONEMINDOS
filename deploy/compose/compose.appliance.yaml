@@ -1,0 +1,23 @@
+# SPDX-License-Identifier: Apache-2.0
+# Use with compose.yaml to run the gateway against a real, provisioned Kubernetes cluster.
+name: onemind-appliance
+
+services:
+  gateway:
+    environment:
+      ONEMIND_EXECUTOR: kubernetes
+      ONEMIND_ALLOW_UNSCANNED: "0"
+      ONEMIND_INSTANCE_NAME: OneMind
+      ONEMIND_AGENT_URL: ${ONEMIND_COMPOSE_AGENT_URL:-}
+      ONEMIND_SANDBOX_GATEWAY_SA: ${ONEMIND_COMPOSE_GATEWAY_SA:-onemind-system/onemind-gateway}
+      KUBECONFIG: /cfg/gateway.kubeconfig
+    volumes:
+      - type: bind
+        source: ${ONEMIND_COMPOSE_KUBECONFIG:?provide the scoped gateway kubeconfig}
+        target: /cfg/gateway.kubeconfig
+        read_only: true
+        bind:
+          create_host_path: false
+    # No entrypoint override: the image's own `python -m onemind_core` starts the gateway even when
+    # the cluster is unreachable; the executor checks the credential (kubectl auth can-i) before each
+    # approved action until it passes.

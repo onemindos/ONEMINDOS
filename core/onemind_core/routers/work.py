@@ -214,7 +214,10 @@ def register(app: FastAPI, gw: Gateway) -> None:
     @app.post(BASE + "/projects", tags=["work"], operation_id="work.project_create", status_code=201,
               responses=error_responses(401, 403, 409, 422))
     def create_project(body: ProjectBody, key: IdempotencyKey, p: Principal = Depends(writer)) -> Project:
-        return service.create_project(p, body, key=key)
+        project, fresh = service.create_project_once(p, body, key=key)
+        if fresh:
+            gw.events.publish_event("work", "project_created", {"project_id": project.id}, principal=p.as_dict())
+        return project
 
     @app.post(BASE + "/capture", tags=["work"], operation_id="work.capture", status_code=201,
               responses={200: {"model": Task, "description": "Idempotent capture replay"},
@@ -286,12 +289,15 @@ def register(app: FastAPI, gw: Gateway) -> None:
     @app.patch(BASE + "/projects/{project_id}", tags=["work"], operation_id="work.project_update", openapi_extra={"security": [{"bearer": ["work:write"]}]},
                responses=error_responses(401, 403, 404, 409, 422))
     def update_project(project_id: str, body: ProjectChangeBody, p: Principal = Depends(writer)) -> Project:
-        return service.update_project(p, project_id, body)
+        project = service.update_project(p, project_id, body)
+        gw.events.publish_event("work", "project_updated", {"project_id": project.id}, principal=p.as_dict())
+        return project
 
     @app.delete(BASE + "/projects/{project_id}", tags=["work"], operation_id="work.project_delete", openapi_extra={"security": [{"bearer": ["work:write"]}]}, status_code=204,
                 responses=error_responses(401, 403, 404, 409))
     def delete_project(project_id: str, p: Principal = Depends(writer)) -> Response:
         service.delete_project(p, project_id)
+        gw.events.publish_event("work", "project_deleted", {"project_id": project_id}, principal=p.as_dict())
         return Response(status_code=204)
 
     @app.get(BASE + "/projects/{project_id}/members", tags=["work"], operation_id="work.members_list", openapi_extra={"security": [{"bearer": ["work:read"]}]},

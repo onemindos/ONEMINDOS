@@ -1,0 +1,6 @@
+# SPDX-License-Identifier: Apache-2.0
+[Desktop Entry]
+Name=OneMind Kiosk
+Comment=OneMind dashboard only
+Exec=/usr/lib/onemind/onemind-desktop kiosk
+Type=Application

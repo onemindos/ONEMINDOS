@@ -28,6 +28,10 @@ def _num(v) -> float | None:
     return f if math.isfinite(f) and abs(f) <= 1e12 else None
 
 
+def _count(value, maximum: int) -> int | None:
+    return value if type(value) is int and 0 <= value <= maximum else None
+
+
 def sample_from(hb: dict, at: datetime, metrics_server_cpu_m: float | None = None) -> tuple[dict, str]:
     """(sample, source) from one heartbeat view."""
     m = hb.get("metrics") if isinstance(hb.get("metrics"), dict) else {}
@@ -43,11 +47,23 @@ def sample_from(hb: dict, at: datetime, metrics_server_cpu_m: float | None = Non
     cpus = _num(hb.get("cpus"))
     if cpu is None and metrics_server_cpu_m is not None and cpus:
         cpu, source = round(min(100.0, metrics_server_cpu_m / (cpus * 1000) * 100), 1), "metrics-server"
+    battery = m.get("ups_on_battery")
+    if not isinstance(battery, bool):
+        caps = hb.get("capabilities")
+        power = caps.get("power") if isinstance(caps, dict) else None
+        supply = power.get("source") if isinstance(power, dict) else None
+        battery = True if supply == "battery" else False if supply in ("mains", "usb") else None
     sample = {
         "at": iso(at), "cpu_pct": cpu,
         "mem_used_mb": None if mem_total is None or mem_avail is None else mem_total - mem_avail,
         "mem_total_mb": mem_total, "disk_free_gb": disk_free, "disk_total_gb": disk_total,
         "temp_c": _num(m.get("temp_c")), "load1": _num(m.get("load1")),
+        "fan_rpm": _count(m.get("fan_rpm"), 100000),
+        "edac_corrected": _count(m.get("edac_corrected"), 2**53 - 1),
+        "edac_uncorrected": _count(m.get("edac_uncorrected"), 2**53 - 1),
+        "ras_pcie_errors": _count(m.get("ras_pcie_errors"), 4096),
+        "ras_machine_checks": _count(m.get("ras_machine_checks"), 4096),
+        "on_battery": battery,
     }
     return sample, source
 

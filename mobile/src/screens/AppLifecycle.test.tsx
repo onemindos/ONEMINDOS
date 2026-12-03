@@ -57,7 +57,7 @@ describe('AppLifecycle', () => {
     expect(screen.getByText('Open sessions are dropped.')).toBeTruthy();
     expect(createAction).not.toHaveBeenCalled();
     await fireEvent.press(screen.getByTestId('lifecycle-send'));
-    expect(await screen.findByText(/waits in Approvals until an owner decides/)).toBeTruthy();
+    expect(await screen.findByText(/waits in Needs you until an owner decides/)).toBeTruthy();
     expect(screen.getByText('awaiting approval')).toBeTruthy();
     expect(createAction).toHaveBeenCalledWith(expect.objectContaining({ type: 'app.restart', params: { app_id: 'uptime-kuma' }, plan_sha256: 'sha256:plan1' }));
   });

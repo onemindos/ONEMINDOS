@@ -223,7 +223,9 @@ def test_scopes_asked_for_in_a_manifest_never_become_approval_power(settings, cl
         if AGENT_APP not in listed:
             return  # refused at the catalog (the DEV-MCP-2 behaviour): nothing to install
         r = w.client.post("/v1/actions", json=w.action_body(AGENT_APP), headers=w.static("owner"))
-        install = w.client.post(f"/v1/actions/{r.json()['id']}/approve", headers=w.static("owner")).json()
+        install = w.client.post(
+            f"/v1/actions/{r.json()['id']}/approve", headers=w.static("owner"), json=w.plan_of(r.json()["id"])
+        ).json()
         if install["state"] != "succeeded":
             return  # refused at install
         token = w.executor.agents[-1].token
@@ -279,10 +281,6 @@ def test_reason_is_attributed_and_never_a_trusted_field(world):
     assert "error" in too_long
 
 
-@pytest.mark.xfail(strict=True, reason=(
-    "finding on main: an MCP reason with a lone UTF-16 surrogate makes audit.chain_hash raise UnicodeEncodeError "
-    "after the ledger row is written, so the agent gets a 500 and leaves an action in `requested` with no audit "
-    "record (contract §3: every decision is audited)"))
 def test_reason_with_lone_surrogate_cannot_skip_the_audit(world):
     raw = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {
         "name": "request_action", "arguments": {"type": "app.install", "app_id": TARGET_APP, "reason": "ok \ud800 ok"}}})

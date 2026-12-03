@@ -161,11 +161,18 @@ type Images struct {
 // Metrics feeds the gateway's per-node history and threshold alerts
 // (contract 12.15). CPUPct is busy time since the previous heartbeat (null
 // on the first), Load1 the 1-minute load average, TempC the hottest thermal
-// zone in degrees C. Each is null when this node cannot read it.
+// sensor in degrees C. FanRPM is the fastest reported fan. EDAC counts memory
+// controller errors since reset. Missing readings are unknown.
 type Metrics struct {
-	CPUPct *float64 `json:"cpu_pct"`
-	Load1  *float64 `json:"load1"`
-	TempC  *float64 `json:"temp_c"`
+	CPUPct           *float64 `json:"cpu_pct"`
+	Load1            *float64 `json:"load1"`
+	TempC            *float64 `json:"temp_c"`
+	FanRPM           *uint64  `json:"fan_rpm,omitempty"`
+	EDACCorrected    *uint64  `json:"edac_corrected,omitempty"`
+	EDACUncorrected  *uint64  `json:"edac_uncorrected,omitempty"`
+	RASPCIeErrors    *uint64  `json:"ras_pcie_errors,omitempty"`
+	RASMachineChecks *uint64  `json:"ras_machine_checks,omitempty"`
+	UPSOnBattery     *bool    `json:"ups_on_battery,omitempty"`
 }
 
 // Update states (internal/update keeps the state machine).
@@ -193,6 +200,12 @@ type Update struct {
 	// gate committed that update: the version the other A/B slot still holds and can boot ("go back",
 	// P-16). Empty when unknown, and cleared when a new install starts or the gate rolled one back.
 	PreviousVersion string `json:"previous_version,omitempty"`
+	// Policy and Window are the update policy and maintenance window in force (REL-02, #154), and
+	// SettingsSource says whose they are: "image" (the read-only update.conf, BD-09 default) or
+	// "owner" (approved through the gateway). Empty from an updater that predates them.
+	Policy         string `json:"policy,omitempty"`
+	Window         string `json:"window,omitempty"`
+	SettingsSource string `json:"settings_source,omitempty"`
 }
 
 // OS is parsed from /etc/os-release.

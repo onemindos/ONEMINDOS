@@ -3,6 +3,14 @@
 # Criteria: test/qemu/CRITERIA.md (pre-registered). Called by image.yml, nightly.yml and
 # security-nightly.yml (which passes `snapshot`: the battery then builds from the commit plus the
 # generated snapshot change, os/update/pick-snapshot.py apply, exactly as the release build does).
+# `part` (founder, 2026-12-02: CI wall-clock time held merges for hours) lets image.yml run one board's battery
+# as parallel legs instead of one long serial job, with the same steps and the same pass/fail rules:
+#   all        (default) every step below, in order, exactly as before: nightly, security-nightly, dispatch
+#   boot       fixtures, first boot (F0-F4, if `firstboot`) and the firewall scan (FW1-FW4, if `firewall`)
+#   secureboot Secure Boot and signed UKI (SB1-SB7, if `secureboot`); it builds from the rootfs tar, no fixtures
+#   tests      fixtures and `make battery` up to `upto` (the T tests)
+# Every leg builds its own rootfs and tools image, so no leg waits for another or shares a disk with it. The
+# fixture build (with its T0 build checks) runs in each leg that boots the fixture disk: boot and tests.
 name: battery
 on:
   workflow_call:
@@ -15,34 +23,53 @@ on:
       firstboot: {type: boolean, default: false}
       secureboot: {type: boolean, default: false}
       firewall: {type: boolean, default: false}
+      part: {type: string, default: all}
   workflow_dispatch:
     inputs:
       board: {type: string, default: x86_64-efi}
       upto: {type: string, default: T5}
       leg: {type: string, default: debian}
       runner: {type: string, default: ubuntu-24.04}
+      part: {type: string, default: all}
 permissions:
   contents: read
 # Pull-request runs only: a newer push supersedes the old run. The group differs from the caller's
 # (image-<ref>), otherwise a called workflow would cancel its own caller. Main, nightly and tags never cancel.
+# The part is in the group too: the legs of one board run side by side and must never cancel each other.
 concurrency:
-  group: battery-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}-${{ inputs.board }}-${{ inputs.leg }}-${{ inputs.upto }}-${{ inputs.snapshot != '' }}
+  group: battery-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}-${{ inputs.board }}-${{ inputs.leg }}-${{ inputs.upto }}-${{ inputs.snapshot != '' }}-${{ inputs.part }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+# Build cache (os/rootfs/buildx-cache.sh): every image build reads the GitHub Actions cache; pushes, the nightly and
+# manual runs also write it. Pull requests write none, so they cannot push the base branch's layers out of the 10 GB.
+env:
+  BUILDX_CACHE_WRITE: ${{ contains(fromJSON('["push","schedule","workflow_dispatch"]'), github.event_name) }}
 jobs:
   battery:
-    # CI-14: x86 + KVM on a Proxmox VE host when KVM_RUNNER=on and the event is trusted (allow-list); the release-signing
+    # CI-14: x86 + KVM on the onemind-kvm pool when KVM_RUNNER=on and the event is trusted (allow-list); the release-signing
     # workflow (security-nightly) always stays GitHub-hosted, so a home machine never vouches for a release.
     runs-on: ${{ (inputs.runner == 'ubuntu-24.04' && github.workflow != 'security-nightly' && vars.KVM_RUNNER == 'on' && (contains(fromJSON('["push","schedule","workflow_dispatch","merge_group"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository))) && fromJSON('["self-hosted","onemind-kvm"]') || inputs.runner }}
     timeout-minutes: 240
     steps:
+      # A misspelt part would quietly skip steps, so anything but the four names fails the job at once.
+      - name: Check the part input
+        env:
+          PART: ${{ inputs.part }}
+        run: |
+          case "$PART" in
+            all|boot|secureboot|tests) echo "battery part: $PART" ;;
+            *) echo "::error::unknown battery part '$PART' (all, boot, secureboot or tests)"; exit 1 ;;
+          esac
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
       - name: Free disk space
+        if: runner.environment == 'github-hosted'
         run: |
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/share/boost || true
           df -h /
       - name: KVM (record whether this job used KVM or TCG; brief 30 §3)
         run: |
-          if [ -e /dev/kvm ]; then
+          if [ "$RUNNER_ENVIRONMENT" = self-hosted ]; then
+            test -c /dev/kvm && test -w /dev/kvm || { echo "::error::onemind-kvm runner cannot use /dev/kvm"; exit 1; }
+          elif [ -e /dev/kvm ]; then
             echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
             sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
           fi
@@ -54,44 +81,63 @@ jobs:
           SNAPSHOT: ${{ inputs.snapshot }}
         run: python3 -I os/update/pick-snapshot.py apply --snapshot "$SNAPSHOT" && git diff --stat
       - uses: docker/setup-buildx-action@e468171a9de216ec08956ac3ada2f0791b6bd435 # v3.11.1
+      # Lets `docker buildx` in run steps reach the GitHub Actions cache (without it buildx skips type=gha silently).
+      - uses: crazy-max/ghaction-github-runtime@04d248b84655b509d8c44dc1d6f990c879747487 # v4.0.0
       - name: Build rootfs (${{ inputs.leg }}, ${{ inputs.board }})
         run: |
           mkdir -p out
-          docker buildx build -f os/rootfs/Containerfile --target rootfs --progress plain \
+          sh os/rootfs/buildx-cache.sh rootfs-${{ inputs.leg }}-${{ inputs.board }} -- docker buildx build -f os/rootfs/Containerfile --target rootfs --progress plain \
             --build-arg BOARD=${{ inputs.board }} $(sed -n 's/^\([A-Z]*=.*\)/--build-arg \1/p' os/rootfs/${{ inputs.leg }}.args) \
-            --cache-from type=gha,scope=rootfs-${{ inputs.leg }}-${{ inputs.board }} \
-            --cache-to type=gha,mode=max,scope=rootfs-${{ inputs.leg }}-${{ inputs.board }} \
             --output type=tar,dest=out/rootfs-${{ inputs.leg }}-${{ inputs.board }}.tar .
       - name: Build tools image
         run: |
-          docker buildx build -f os/rootfs/Containerfile --target tools --progress plain \
+          sh os/rootfs/buildx-cache.sh tools-${{ inputs.runner }} -- docker buildx build -f os/rootfs/Containerfile --target tools --progress plain \
             $(sed -n 's/^\([A-Z]*=.*\)/--build-arg \1/p' os/rootfs/debian.args) \
-            --cache-from type=gha,scope=tools-${{ inputs.runner }} --cache-to type=gha,mode=max,scope=tools-${{ inputs.runner }} \
             --load -t onemind-tools:ci .
       - name: Fixtures (T0 build checks)
+        if: inputs.part != 'secureboot'
         run: make fixtures BOARD=${{ inputs.board }} LEG=${{ inputs.leg }} UPTO=${{ inputs.upto }} TOOLS=onemind-tools:ci
       - name: First boot into OneMind (F0-F4, test/qemu/CRITERIA-FIRSTBOOT.md)
-        if: inputs.firstboot
+        if: inputs.firstboot && (inputs.part == 'all' || inputs.part == 'boot')
         run: make firstboot BOARD=${{ inputs.board }} TOOLS=onemind-tools:ci
-      # S-13 (test/qemu/CRITERIA-SECUREBOOT.md): signed UKI under OVMF Secure Boot with throwaway keys. Non-blocking
-      # while CI capacity is tight; the verdicts are in results.json and the job summary. Needs the rootfs tar,
-      # so it runs before the battery step deletes it.
-      - name: Secure Boot and signed UKI (SB1-SB7)
-        if: inputs.secureboot
-        continue-on-error: true
-        run: make secureboot-test TOOLS=onemind-tools:ci
       - name: Host firewall scan from a second VM (FW1-FW4, test/qemu/CRITERIA-FIREWALL.md)
-        if: inputs.firewall
+        if: inputs.firewall && (inputs.part == 'all' || inputs.part == 'boot')
         run: make firewall BOARD=${{ inputs.board }} TOOLS=onemind-tools:ci
       - name: Battery up to ${{ inputs.upto }}
+        if: inputs.part == 'all' || inputs.part == 'tests'
+        env:
+          SECUREBOOT: ${{ inputs.secureboot }}
         run: |
-          sudo rm -f out/rootfs-*.tar
+          # The Secure Boot step below needs the rootfs tar. Move it aside (no copy, no extra disk) before the
+          # clean-up; without Secure Boot it is deleted as before.
+          if [ "$SECUREBOOT" = true ]; then mkdir -p out/sb-keep && mv out/rootfs-*.tar out/sb-keep/ 2>/dev/null || true; fi
+          rm -f out/rootfs-*.tar
           make battery BOARD=${{ inputs.board }} UPTO=${{ inputs.upto }} TOOLS=onemind-tools:ci
+      # S-13 (test/qemu/CRITERIA-SECUREBOOT.md): signed UKI under OVMF Secure Boot with throwaway keys. Blocking:
+      # secureboot.py exits non-zero unless every SB verdict is PASS (no continue-on-error: a broken signed-boot
+      # path must not ship green, rv9 T1). It runs after the required firewall and battery steps and has its own
+      # timeout, so a hung SB boot fails this step instead of holding the job, and a red required step skips it.
+      # The limit is 90 minutes (SIGINT at 85): the real leg took 56 minutes on train/lanes-all and 41 on main's
+      # nightly, so the first limit of 20 minutes (set while the step could not fail the job) would have killed
+      # every blocking run. If the kept tar is missing, `make secureboot-image` rebuilds the rootfs.
+      # In the `secureboot` leg (image.yml battery-secureboot) the steps above it are skipped, so the rootfs tar is
+      # still in out/ and this step is the leg's only test; it blocks there exactly as it does in part `all`.
+      - name: Secure Boot and signed UKI (SB1-SB7)
+        if: inputs.secureboot && (inputs.part == 'all' || inputs.part == 'secureboot')
+        timeout-minutes: 90
+        run: |
+          if ls out/sb-keep/rootfs-*.tar >/dev/null 2>&1; then mv out/sb-keep/rootfs-*.tar out/; fi
+          # SIGINT at 85 minutes, 5 before the step limit: docker forwards it, secureboot.py writes the verdicts it
+          # has so far (its finally block) and stops QEMU, so no VM is left running on a self-hosted runner.
+          timeout --signal=INT --kill-after=90s 85m make secureboot-test TOOLS=onemind-tools:ci
       - name: Trim and mask the serial log
         if: always()
         run: |
           d=out/battery-${{ inputs.board }}
-          if [ -f $d/serial.log ]; then sudo chmod -R a+r out; test/qemu/trim-log.sh $d/serial.log > $d/serial-trimmed.log; rm -f $d/serial.log; fi
+          if [ -d out ]; then
+            if [ "$RUNNER_ENVIRONMENT" = self-hosted ]; then deploy/ci/own-r530-output.sh; else sudo chmod -R a+r out; fi
+          fi
+          if [ -f $d/serial.log ]; then test/qemu/trim-log.sh $d/serial.log > $d/serial-trimmed.log; rm -f $d/serial.log; fi
           if [ -f $d/results.json ]; then python3 -I test/qemu/summary.py $d/results.json >> "$GITHUB_STEP_SUMMARY"; fi
           sb=out/secureboot-${{ inputs.board }}
           if [ -f $sb/results.json ]; then python3 -I test/qemu/summary.py $sb/results.json >> "$GITHUB_STEP_SUMMARY"; fi
@@ -105,7 +151,8 @@ jobs:
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:
-          name: battery-${{ inputs.leg }}-${{ inputs.board }}-${{ inputs.upto }}${{ inputs.snapshot != '' && '-security' || '' }}
+          # part all keeps the old name; a leg adds its part, so the legs of one run never upload the same name.
+          name: battery-${{ inputs.leg }}-${{ inputs.board }}-${{ inputs.upto }}${{ inputs.part != 'all' && format('-{0}', inputs.part) || '' }}${{ inputs.snapshot != '' && '-security' || '' }}
           path: |
             out/battery-${{ inputs.board }}/
             out/firstboot-${{ inputs.board }}/results.json

@@ -48,6 +48,12 @@ class UsageNode(BaseModel):
     disk_used_gb: float | None = None
     disk_total_gb: float | None = None
     temp_c: float | None = Field(default=None, description="null when the hardware reports no temperature")
+    fan_rpm: int | None = Field(default=None, description="Fastest reported fan in RPM; null when no fan reports speed")
+    edac_corrected: int | None = Field(default=None, description="Corrected memory controller errors since reset")
+    edac_uncorrected: int | None = Field(default=None, description="Uncorrected memory controller errors since reset")
+    ras_pcie_errors: int | None = Field(default=None, description="Recorded PCIe errors in the last 24 hours, among the newest 4096 PCIe records")
+    ras_machine_checks: int | None = Field(default=None, description="Recorded CPU machine checks in the last 24 hours, among the newest 4096 machine-check records")
+    on_battery: bool | None = Field(default=None, description="Running on UPS or system battery; null when unknown")
     cpu_source: str = Field(description="heartbeat | metrics-server", json_schema_extra=OPEN_ENUM)
 
 
@@ -112,7 +118,9 @@ class UsageReader:
                 "cpu_pct": _nonneg(sample["cpu_pct"]), "load1": _nonneg(sample["load1"]),
                 "mem_used_mb": _nonneg(sample["mem_used_mb"]), "mem_total_mb": _nonneg(sample["mem_total_mb"]),
                 "disk_used_gb": None if dt is None or df is None else _nonneg(round(dt - df, 1)), "disk_total_gb": dt,
-                "temp_c": sample["temp_c"], "cpu_source": source,
+                "cpu_source": source,
+                **{key: sample[key] for key in ("temp_c", "fan_rpm", "edac_corrected", "edac_uncorrected",
+                                                "ras_pcie_errors", "ras_machine_checks", "on_battery")},
             })
         return out
 

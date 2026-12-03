@@ -6,6 +6,7 @@
  */
 import { expect, test } from '@playwright/test';
 import { APPROVE_TIMEOUT_MS, hubEnv, type HubEnv } from '../lib/env';
+import { skipUnlessExpected } from '../lib/expected';
 import { Hub } from '../lib/hub';
 import { recordAction } from '../lib/runlog';
 import { approveOnScreen, navTo, openTokenForm, signIn } from '../lib/session';
@@ -14,7 +15,7 @@ test.describe.configure({ mode: 'serial' });
 
 const env = hubEnv();
 const E = env as HubEnv;
-test.skip('missing' in env, 'missing' in env ? env.missing : '');
+skipUnlessExpected('missing' in env, 'missing' in env ? env.missing : '');
 
 test.beforeAll(async ({ request }) => {
   // A previous, interrupted run may have left the app installed: start from "not installed".
@@ -28,6 +29,16 @@ test('a wrong token is refused on the sign-in screen', async ({ page }) => {
   await page.getByLabel('Access token').fill('not-a-real-token-0000000000000000');
   await page.getByRole('button', { name: 'Sign in' }).click();
   await expect(page.getByRole('alert')).toHaveText('That token was not accepted by the hub.');
+});
+
+test('the first-run dashboard wizard saves the box name and backup preference', async ({ page, request }) => {
+  skipUnlessExpected(process.env.E2E_DISPOSABLE_HUB !== '1', 'E2E_DISPOSABLE_HUB is not 1: requires a fresh disposable hub from the test harness');
+  const hub = new Hub(request, E.url, E.ownerToken);
+  await signIn(page, E.ownerToken, true);
+  expect(await hub.get('/v1/onboarding/state')).toMatchObject({ complete: true });
+  expect(await hub.get('/v1/onboarding/settings')).toMatchObject({ box_name: 'home-hub', backup_choice: 'later' });
+  await page.reload();
+  await expect(page.getByRole('navigation', { name: 'Main' })).toBeVisible();
 });
 
 test('the owner signs in and sees the hub node online', async ({ page, request }) => {
@@ -61,10 +72,16 @@ test('the Market lists the app with its trust facts, and blocks an unscanned one
   await expect(card.getByRole('button', { name: `Install ${app.name}` })).toBeEnabled();
 
   const blocked = (await hub.apps()).find((a) => a.id === E.unscannedApp);
-  test.skip(!blocked || !!blocked.scan, `${E.unscannedApp} is not in the catalog unscanned on this hub`);
-  const bcard = page.getByRole('article', { name: blocked!.name, exact: true });
-  await expect(bcard.getByRole('button', { name: `Install ${blocked!.name}` })).toBeDisabled();
-  await expect(bcard).toContainText('Not scanned yet');
+  // The harness removes this app's scan record, so it is there and unscanned; if not, the harness is broken: fail (E2E_HUB_EXPECTED=1).
+  skipUnlessExpected(!blocked || !!blocked.scan, `${E.unscannedApp} is not in the catalog unscanned on this hub`);
+  // The Discover page shows only a few apps per rail, so the unscanned app may not be on it: open its own page.
+  // There the app must be visibly marked not scanned and offer no way to install (the Request install button is
+  // disabled, with the reason beside it), and no other enabled request button may exist on the page.
+  await page.goto(`/market/${blocked!.id}`);
+  const install = page.getByRole('button', { name: `Request install ${blocked!.name}` });
+  await expect(install).toBeDisabled();
+  await expect(page.getByRole('main')).toContainText('Not scanned yet');
+  await expect(page.getByRole('button', { name: /^Request (install|deploy)/i, disabled: false })).toHaveCount(0);
 });
 
 test('the owner requests the install, approves it and sees it succeed', async ({ page, request }) => {

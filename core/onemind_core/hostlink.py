@@ -56,6 +56,7 @@ KINDS = {
     "instance.rename": "set-hostname",  # P-05: the box's DNS label; avahi then answers <name>.local
     "storage.eject": "eject",  # P-10: unmount and power off one removable drive; the host checks it again
     "system.set_keymap": "set-keymap",  # P-11: the console and kiosk keyboard layout; the host checks the image offers it
+    "os.update.settings": "os-update-settings",  # REL-02 (#154): the owner's update policy and window
 }
 ACTION_ID = re.compile(r"^[A-Za-z0-9_.:-]{1,128}$")
 # RFC 1123 labels: what the host helper may call the box (H-06: the answer is checked, not trusted).
@@ -148,16 +149,32 @@ class HostLink:
         kind = KINDS.get(action_type)
         if kind is None:
             return "unavailable", f"{action_type} is not a host action"
+        st, problem = self._operation_status(self.client)
+        return problem if problem is not None else self._operation_problem(st, kind)
+
+    def read_problems(self, *action_types: str) -> dict[str, tuple[str, str] | None]:
+        """Read several capabilities from a single bounded host status request."""
+        st, problem = self._operation_status(self._probe)
+        return {
+            action_type: problem if problem is not None else self._operation_problem(st, KINDS[action_type])
+            for action_type in action_types
+        }
+
+    def _operation_status(self, client: StorageClient) -> tuple[dict, tuple[str, str] | None]:
         if not self.present():
-            return UNREACHABLE, NO_HOST
+            return {}, (UNREACHABLE, NO_HOST)
         try:
-            status, st = self.client.call("GET", "/v1/status")
+            status, st = client.call("GET", "/v1/status")
         except (StorageUnavailable, StorageTimeout) as exc:
-            return UNREACHABLE, f"{NO_HOST} ({exc})"
+            return {}, (UNREACHABLE, f"{NO_HOST} ({exc})")
         if status != 200 or not isinstance(st, dict):
-            return "host_error", f"The host service answered {status} to its status request."
+            return {}, ("host_error", f"The host service answered {status} to its status request.")
         if st.get("journal") is False:
-            return "no_journal", "The host service cannot write its journal (is /data mounted?), so it will not act."
+            return {}, ("no_journal", "The host service cannot write its journal (is /data mounted?), so it will not act.")
+        return st, None
+
+    @staticmethod
+    def _operation_problem(st: dict, kind: str) -> tuple[str, str] | None:
         for op in st.get("operations") or []:
             if isinstance(op, dict) and op.get("kind") == kind:
                 if op.get("available") is True:
@@ -202,6 +219,12 @@ class HostLink:
             if not isinstance(plan, str) or not PLAN_SHA.fullmatch(plan):
                 return ExecResult("failed", "the reset has no approved plan", steps=[{"step": "host", "result": "bad_request"}])
             body["plan_sha256"] = plan
+        if kind == "os-update-settings":
+            params = a.params or {}
+            policy, window = params.get("policy"), params.get("window")
+            if not isinstance(policy, str) or not isinstance(window, str) or not policy or not window:
+                return ExecResult("failed", "the action has no approved policy and window", steps=[{"step": "host", "result": "bad_request"}])
+            body["policy"], body["window"] = policy, window
         if kind == "service-restart":
             unit = (a.params or {}).get("unit")
             if not isinstance(unit, str) or not UNIT.fullmatch(unit):

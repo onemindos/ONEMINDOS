@@ -19,13 +19,15 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from conftest import ADULT, AGENT, OWNER
+from conftest import ADULT, AGENT, OWNER, action_body
 from files_support import audit_events
 from onemind_core.app import create_app
 from onemind_core.desktopapps import DesktopAppsSettings, FlatpakHostError, HostFlatpakClient
+from test_plugin_token_policy import plugin, update_token  # noqa: F401
 
 OBSIDIAN = "md.obsidian.Obsidian"
-CATALOG = [{"app_id": OBSIDIAN, "name": "Obsidian", "summary": "Knowledge base", "version": "1.8.9"},
+ICON = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNocFD4DwAEBAHg8uuA+QAAAABJRU5ErkJggg=="
+CATALOG = [{"app_id": OBSIDIAN, "name": "Obsidian", "summary": "Knowledge base", "version": "1.8.9", "icon_png": ICON},
            {"app_id": "org.gimp.GIMP", "name": "GIMP", "summary": "Images", "version": "2.10"}]
 
 
@@ -102,6 +104,7 @@ def settled(c, r):
 def test_the_owner_finds_obsidian_approves_the_install_and_it_is_listed(box):
     found = box.get("/v1/desktop-apps/search?q=obsidian", headers=OWNER).json()["results"]
     assert [a["app_id"] for a in found] == [OBSIDIAN]
+    assert found[0]["icon_png"] == ICON
     r = ask(box, "install")
     assert r.json()["state"] == "awaiting_approval" and box.svc.host.installed == {}   # nothing before the approval
     assert box.post(f"/v1/actions/{r.json()['id']}/approve", headers=ADULT).status_code == 403
@@ -115,8 +118,68 @@ def test_the_owner_finds_obsidian_approves_the_install_and_it_is_listed(box):
     assert view["stream"] == {"app_id": "desktop-apps", "installed": False}
 
 
+def test_install_alias_uses_the_desktop_approval_and_idempotency(box, executor):
+    alias = action_body(box.clock, app_id=OBSIDIAN, key="desktop-alias")
+    alias["params"]["kind"] = "desktop"
+    assert box.post("/v1/actions", json=alias, headers=ADULT).status_code == 403
+    r = box.post("/v1/actions", json=alias, headers=AGENT)
+    assert r.status_code == 201, r.text
+    action = r.json()
+    assert action["state"] == "awaiting_approval"
+    assert action["type"] == "desktop.app.install" and action["params"] == {"app_id": OBSIDIAN}
+    canonical = action_body(box.clock, app_id=OBSIDIAN, type_="desktop.app.install", key="desktop-alias")
+    replay = box.post("/v1/actions", json=canonical, headers=AGENT)
+    assert replay.status_code == 200 and replay.json()["id"] == action["id"]
+    assert approve(box, r, who=AGENT).status_code == 403
+    assert box.svc.host.calls == [] and executor.calls == []
+    assert approve(box, r).status_code == 200
+    assert settled(box, r)["state"] == "succeeded"
+    assert box.svc.host.calls == [("install", OBSIDIAN)] and executor.calls == []
+
+
+def test_install_without_kind_still_uses_the_server_catalog_and_executor(box, executor):
+    body = action_body(box.clock, key="server-install")
+    request = box.post("/v1/actions", json=body, headers=OWNER)
+    assert request.status_code == 201, request.text
+    assert request.json()["type"] == "app.install" and request.json()["params"] == body["params"]
+    assert request.json()["state"] == "awaiting_approval"
+    assert box.svc.host.calls == [] and executor.calls == []
+    assert approve(box, request).status_code == 200
+    assert settled(box, request)["state"] == "succeeded"
+    assert box.svc.host.calls == [] and executor.calls == [("app.install", "uptime-kuma")]
+
+
+def test_server_install_grant_does_not_allow_the_desktop_alias(plugin, clock):
+    client, headers, row = plugin
+    update_token(client, row, scopes=["actions:request:app.install"])
+    svc = client.app.state.desktop_apps
+    svc.host = RecordingHost()
+    alias = action_body(clock, app_id=OBSIDIAN)
+    alias["params"]["kind"] = "desktop"
+    canonical = action_body(clock, app_id=OBSIDIAN, type_="desktop.app.install")
+    denials = [client.post("/v1/actions", json=body, headers=headers) for body in (alias, canonical)]
+    assert [r.status_code for r in denials] == [403, 403]
+    assert denials[0].json() == denials[1].json()
+    assert svc.host.calls == []
+    server = client.post("/v1/actions", json=action_body(clock, app_id="whoami"), headers=headers)
+    assert server.status_code == 201 and server.json()["state"] == "awaiting_approval"
+
+
+@pytest.mark.parametrize("params", [
+    {"kind": "server", "app_id": "uptime-kuma"},
+    {"kind": "desktop", "app_id": "--user"},
+    {"kind": "desktop", "app_id": OBSIDIAN, "remote": "other"},
+])
+def test_install_alias_requires_a_flatpak_app_id_and_desktop_kind(box, params):
+    body = {**action_body(box.clock), "params": params}
+    assert box.post("/v1/actions", json=body, headers=OWNER).status_code == 422
+    assert box.svc.host.calls == []
+
+
 def test_update_and_remove_are_approvals_too(box):
-    approve(box, ask(box, "install"))
+    install = ask(box, "install")
+    approve(box, install)
+    assert settled(box, install)["state"] == "succeeded"     # the worker thread ends it; do not race it
     box.svc.host.installed[OBSIDIAN]["update_available"] = True
     up = ask(box, "update")
     approve(box, up)
@@ -143,7 +206,9 @@ def test_an_agent_may_ask_but_never_approve_and_others_are_out(box):
 def test_requests_are_refused_not_filed_when_they_could_not_run(box):
     assert ask(box, "remove").json()["reason"] == "not_installed"
     assert ask(box, "update").json()["reason"] == "not_installed"
-    approve(box, ask(box, "install"))
+    install = ask(box, "install")
+    approve(box, install)
+    assert settled(box, install)["state"] == "succeeded"     # the worker thread ends it; do not race it
     assert ask(box, "install").json()["reason"] == "already_installed"
     assert ask(box, "update").json()["reason"] == "up_to_date"
     box.svc.host.up = False

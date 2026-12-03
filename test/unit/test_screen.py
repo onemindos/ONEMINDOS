@@ -13,6 +13,8 @@ def read(*p):
         return f.read()
 
 # sha256 of the rows ("0"/"1" per module, newline between rows) of codes zbar decoded back to their text.
+PHONE_QR = ("onemind-join:v2?hub=https%3A%2F%2Fonemind.local&ca=" + "a" * 64
+            + "&code=23456789ABCD2345&kind=phone")
 KNOWN = [("http://192.0.2.10:8080/", "M"), ("http://onemind.local:8080/", "L"), ("A", "M"),
          ("http://box-with-a-long-name.example.test:8080/some/path?code=12345678", "M"), ("x" * 100, "L")]
 
@@ -28,6 +30,10 @@ class Qr(unittest.TestCase):
         self.assertEqual(len(sc.qr_matrix("x" * 100, "L")), 37)
         with self.assertRaises(ValueError):
             sc.qr_matrix("x" * 200, "L")
+
+    def test_phone_qr_matches_the_version_seven_matrix_decoded_by_zxing(self):
+        self.assertEqual(len(sc.qr_matrix(PHONE_QR, "L")), 45)
+        self.assertEqual(digest(PHONE_QR, "L"), "260bada2499a1f6d9c14c02095cb934a71411a16ac987aa07c94d92ce9c11da4")
 
     def test_fixed_patterns(self):
         m = sc.qr_matrix("http://192.0.2.10:8080/", "M")
@@ -131,6 +137,17 @@ class BoxCode(unittest.TestCase):
         os.makedirs(os.path.join(d, "data", "onemind", "gateway"), exist_ok=True)
         with open(os.path.join(d, *sc.BOX_CODE), "w") as f:
             f.write(doc if isinstance(doc, str) else __import__("json").dumps(doc))
+
+    def test_pairing_display_can_only_replace_the_ready_hub_url(self):
+        base = {"role": "hub", "host": "box", "name": None, "ready": True, "tls": True,
+                "addrs": [], "setup_open": False, "phone_pair": PHONE_QR}
+        self.assertEqual(sc.view(base)[2], PHONE_QR)
+        self.assertIn("PAIR A PHONE", sc.render(base, height=30))
+        self.assertIn("Open Phone in Add a machine", sc.render(base, height=25))
+        self.assertEqual(sc.view({**base, "role": "worker"})[2], None)
+        approved = {**base, "box_code": {"code": "234567", "what": "approval"}}
+        self.assertEqual(sc.view(approved)[0], "CONFIRM AT THE BOX")
+        self.assertNotIn("PAIR A PHONE", sc.render(approved))
 
     def test_a_live_code_is_the_headline(self):
         head, lines, _ = sc.view({**FACTS, "role": "hub", "ready": True,

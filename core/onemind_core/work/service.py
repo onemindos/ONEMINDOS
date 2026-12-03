@@ -16,13 +16,14 @@ from sqlalchemy.orm import Session
 from ..audit import canonical_json
 from ..auth import Principal
 from ..errors import ApiError
+from ..geo.sites import FrameId, SiteRow
 from ..identity.crypto import new_id
 from ..ledger import utc
 from ..store import Database, SqlRepository
 from .access import OWN_TASK_ONLY_ROLES, WORK_ROLES
 from .db import (ActivityRow, CommentRow, DependencyRow, InboxRow, ProjectMemberRow, ProjectRow, ReminderRow, SectionRow,
                  TaskRow, WorkCreateRow)
-from .parse import next_due, zone
+from .parse import ANCHOR, next_due, zone
 
 Name = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=160)]
 Label = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=64)]
@@ -38,6 +39,7 @@ class ProjectFields(BaseModel):
 
     name: Name
     ai_access: AIAccess = "none"
+    place_id: FrameId | None = None
 
 
 class Project(ProjectFields):
@@ -49,6 +51,7 @@ class ProjectChanges(BaseModel):
 
     name: Name | None = None
     ai_access: AIAccess | None = None
+    place_id: FrameId | None = None
 
 
 class Activity(BaseModel):
@@ -177,6 +180,15 @@ def _project(session: Session, person: Principal, project_id: str, *, write: boo
     return row
 
 
+def _project_view(row: ProjectRow) -> Project:
+    return Project(id=row.id, name=row.name, ai_access=row.ai_access, place_id=row.place_id)
+
+
+def _check_place(session: Session, place_id: str | None) -> None:
+    if place_id is not None and session.get(SiteRow, place_id) is None:
+        raise ApiError(422, "conflict", "Choose a place that exists in OneMap", reason="bad_place")
+
+
 def _owned_query(person: Principal, project_id: str, task_id: str | None = None):
     query = select(TaskRow).where(TaskRow.project_id == project_id)
     if task_id is not None:
@@ -205,13 +217,22 @@ def _task_values(fields: TaskFields) -> dict:
     }
 
 
+def _keep_anchor(row: TaskRow, values: dict) -> None:
+    """A PATCH carries the public rule, not the day the rule is anchored to. Keep that day while the rule and
+    the due date are untouched; moving the due date or editing the rule starts a new anchor."""
+    old, new = row.repeat or {}, values["repeat"]
+    if new is not None and ANCHOR in old and values["due_at"] == (utc(row.due_at) if row.due_at else None) \
+            and all(old.get(k) == new.get(k) for k in ("every", "interval", "tz")):
+        values["repeat"] = {**new, ANCHOR: old[ANCHOR]}
+
+
 def _task(row: TaskRow, dependencies: tuple[str, ...]) -> Task:
     return Task(
         id=row.id, project_id=row.project_id, revision=row.revision, title=row.title, body=row.body,
         status=row.status, priority=row.priority, labels=tuple(row.labels),
         assignee=PersonAssignee(id=row.assignee_id) if row.assignee_id else None,
         due_at=utc(row.due_at) if row.due_at else None, section_id=row.section_id,
-        repeat=Repeat(**row.repeat) if row.repeat else None, dependencies=dependencies, updated_at=utc(row.updated_at),
+        repeat=Repeat(**{k: v for k, v in row.repeat.items() if k != ANCHOR}) if row.repeat else None, dependencies=dependencies, updated_at=utc(row.updated_at),
     )
 
 
@@ -281,8 +302,10 @@ class WorkService(SqlRepository):
 
     @staticmethod
     def _new_project(session: Session, person: Principal, fields: ProjectFields) -> Project:
-        project = Project(id=new_id("prj"), name=fields.name, ai_access=fields.ai_access)
-        session.add(ProjectRow(id=project.id, creator_id=person.id, name=project.name, ai_access=project.ai_access))
+        _check_place(session, fields.place_id)
+        project = Project(id=new_id("prj"), name=fields.name, ai_access=fields.ai_access, place_id=fields.place_id)
+        session.add(ProjectRow(id=project.id, creator_id=person.id, name=project.name,
+                               ai_access=project.ai_access, place_id=project.place_id))
         session.flush()
         session.add(ProjectMemberRow(project_id=project.id, person_id=person.id))
         return project
@@ -305,16 +328,43 @@ class WorkService(SqlRepository):
         return receipt, False
 
     def create_project(self, person: Principal, fields: ProjectFields, *, key: str | None = None) -> Project:
+        return self.create_project_once(person, fields, key=key)[0]
+
+    def create_project_once(self, person: Principal, fields: ProjectFields, *, key: str | None = None) -> tuple[Project, bool]:
         _writer(person)
         with self.db.session.begin() as session:
-            receipt, fresh = self._create_receipt(session, person, "project", key, fields.model_dump(mode="json")) if key else (None, True)
+            # An omitted place must replay a receipt created before the field was introduced.
+            body = fields.model_dump(mode="json", exclude_none=True, include=set(ProjectFields.model_fields))
+            receipt, fresh = self._create_receipt(session, person, "project", key, body) if key else (None, True)
             if not fresh:
-                row = _project(session, person, receipt.project_id)
-                return Project(id=row.id, name=row.name, ai_access=row.ai_access)
+                return _project_view(_project(session, person, receipt.project_id)), False
             project = self._new_project(session, person, fields)
             if receipt is not None:
                 receipt.project_id = project.id
+            return project, True
+
+    def import_project(self, person: Principal, fields: ProjectFields, source_key: str) -> Project | None:
+        """Create a private imported project once. Later syncs keep local edits and deletions."""
+        _writer(person)
+        with self.db.session.begin() as session:
+            receipt, fresh = self._create_receipt(session, person, "import_project", source_key, {})
+            if not fresh:
+                row = session.get(ProjectRow, receipt.project_id)
+                return _project_view(row) if row is not None else None
+            project = self._new_project(session, person, fields)
+            receipt.project_id = project.id
             return project
+
+    def import_task(self, person: Principal, fields: CaptureFields, source_key: str) -> Task | None:
+        _writer(person)
+        with self.db.session.begin() as session:
+            receipt, fresh = self._create_receipt(session, person, "import_task", source_key, {})
+            if not fresh:
+                return None
+            _project(session, person, fields.project_id, write=True)
+            task = self._new_task(session, person, fields.project_id, fields)
+            receipt.project_id, receipt.result_id = task.project_id, task.id
+            return task
 
     def get_project(self, actor: Principal, project_id: str, delegated: Principal | None = None) -> Project:
         person, via_agent = _reader(actor, delegated)
@@ -322,7 +372,7 @@ class WorkService(SqlRepository):
             row = _project(session, person, project_id)
             if via_agent and row.ai_access == "none":
                 raise _not_found()
-            return Project(id=row.id, name=row.name, ai_access=row.ai_access)
+            return _project_view(row)
 
     def project_id_named(self, person: Principal, name: str) -> str | None:
         """A project the person can write to, by name (case-insensitive); None means the Inbox."""
@@ -343,8 +393,7 @@ class WorkService(SqlRepository):
         if via_agent:
             query = query.where(ProjectRow.ai_access.in_(("read", "work")))
         with self.db.session() as session:
-            return [Project(id=row.id, name=row.name, ai_access=row.ai_access)
-                    for row in session.scalars(query.order_by(ProjectRow.id))]
+            return [_project_view(row) for row in session.scalars(query.order_by(ProjectRow.id))]
 
     @staticmethod
     def _owned_project(session: Session, person: Principal, project_id: str) -> ProjectRow:
@@ -360,9 +409,12 @@ class WorkService(SqlRepository):
         _writer(person)
         with self.db.session.begin() as session:
             row = self._owned_project(session, person, project_id)
-            for name, value in changes.model_dump(exclude_none=True).items():
+            for name, value in changes.model_dump(exclude_none=True, exclude={"place_id"}).items():
                 setattr(row, name, value)
-            return Project(id=row.id, name=row.name, ai_access=row.ai_access)
+            if "place_id" in changes.model_fields_set:
+                _check_place(session, changes.place_id)
+                row.place_id = changes.place_id
+            return _project_view(row)
 
     def delete_project(self, person: Principal, project_id: str) -> None:
         _writer(person)
@@ -747,6 +799,7 @@ class WorkService(SqlRepository):
                     DependencyRow.required_id.in_(visible_requirements),
                 ).order_by(DependencyRow.required_id)))
             values = _task_values(fields)
+            _keep_anchor(row, values)
             before = row.status
             changed = [name for name, value in values.items() if getattr(row, name) != value
                        and not (name == "due_at" and row.due_at is not None and value is not None
@@ -758,7 +811,12 @@ class WorkService(SqlRepository):
             finished = before != "done" and row.status == "done"
             if finished and row.repeat and row.due_at is not None:
                 # A repeating task is never finished: it moves to its next occurrence and stays open.
-                row.due_at = next_due(utc(row.due_at), row.repeat, self.clock())
+                due = utc(row.due_at)
+                rule = dict(row.repeat)
+                if rule["every"] in ("month", "year") and ANCHOR not in rule:
+                    rule[ANCHOR] = due.astimezone(zone(rule.get("tz"))).day  # remember the day this rule started on
+                row.due_at = next_due(due, rule, self.clock())
+                row.repeat = rule
                 row.status = "todo"
                 changed = [name for name in changed if name not in ("status", "due_at")] + ["due_at"]
             if finished:

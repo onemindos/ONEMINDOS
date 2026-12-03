@@ -5,8 +5,10 @@
 # (os/rootfs/Containerfile target "tools"), like os/assemble/dev-image.sh.
 #
 # Keys (brief 30 B4.6, SB-10):
-#   KEYDIR=/keys with signer.pem + signer.key (+ keyring.pem, the CA the image trusts; defaults to
-#   signer.pem): the release keys, written there by CI from the ONEMIND_RAUC_* secrets.
+#   KEYDIR=/keys with signer.pem + signer.key + keyring.pem (the RAUC CA the image trusts): the release keys, written
+#   there by CI from the ONEMIND_RAUC_* secrets. keyring.pem is required and must pass os/update/check-rauc-keys.sh
+#   (a CA, not the signer, the signer chains to it with 30+ days left; rv8 F4): a signer used as its own keyring
+#   would turn a leak or the yearly expiry into a re-flash of every box.
 #   No KEYDIR: a THROWAWAY CA and signer are made here and deleted on exit; the output is then a
 #   dry run (release-<board>.json says "dry_run": true) and must never be published.
 # OVERLAY=/dir (optional): extra files laid over the tree, e.g. a dry-run TUF root at
@@ -21,8 +23,10 @@ W=$(mktemp -d /tmp/rel.XXXXXX); K=$(mktemp -d); trap 'rm -rf "$W" "$K"' EXIT
 chmod 700 "$K"
 DRY=true
 if [ -n "${KEYDIR:-}" ] && [ -s "$KEYDIR/signer.pem" ] && [ -s "$KEYDIR/signer.key" ]; then
+  [ -s "$KEYDIR/keyring.pem" ] || { echo "refusing: release keys without keyring.pem (ONEMIND_RAUC_KEYRING_CERT = the RAUC CA)" >&2; exit 1; }
+  sh "$SRC/os/update/check-rauc-keys.sh" "$KEYDIR/keyring.pem" "$KEYDIR/signer.pem" || exit 1
   cp "$KEYDIR/signer.pem" "$KEYDIR/signer.key" "$K/"
-  if [ -s "$KEYDIR/keyring.pem" ]; then cp "$KEYDIR/keyring.pem" "$K/ca.pem"; else cp "$KEYDIR/signer.pem" "$K/ca.pem"; fi
+  cp "$KEYDIR/keyring.pem" "$K/ca.pem"
   DRY=false
   echo "signing with the release key (subject: $(openssl x509 -in "$K/signer.pem" -noout -subject))"
 else

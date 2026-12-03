@@ -3,14 +3,15 @@
 // approvals and update policy wait for. Editing one adds power, so only an owner may, and once the box
 // has passkeys the gateway wants a fresh passkey sign-in first; this page says so in plain words and
 // keeps the edits. Editing a window gives every standing approval that uses it a new revision.
-import { useMemo, useState } from 'react';
-import { OneMind, OneMindError } from '@onemind/sdk';
+import { useState } from 'react';
+import { OneMindError } from '@onemind/sdk';
 import { Button, Card, StatusPill } from '@onemind/ui';
 import { usePoll } from '../../lib/hooks';
 import { useSignedIn } from '../../session';
 import { useShell } from '../../shell/Shell';
 import { Load } from '../parts';
 import { getJson, records, str, strs } from '../records';
+import { useGateway } from '../../lib/gateway';
 
 const DAYS = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'] as const;
 const DAY_WORD: Record<string, string> = { mon: 'Monday', tue: 'Tuesday', wed: 'Wednesday', thu: 'Thursday', fri: 'Friday', sat: 'Saturday', sun: 'Sunday' };
@@ -51,7 +52,7 @@ export function Windows() {
 }
 
 function LiveWindows({ token, owner, roleKnown }: { token: string; owner: boolean; roleKnown: boolean }) {
-  const sdk = useMemo(() => new OneMind({ baseUrl: window.location.origin, token, retries: 1 }), [token]);
+  const sdk = useGateway(token);
   const list = usePoll(async () => records(await getJson(sdk, '/v1/windows')), 30_000);
   const [draft, setDraft] = useState<Draft>();
   const [busy, setBusy] = useState(false);
@@ -73,7 +74,7 @@ function LiveWindows({ token, owner, roleKnown }: { token: string; owner: boolea
       await sdk.call<unknown>({ method: 'PUT', path: `/v1/windows/${encodeURIComponent(draft.id)}`, body: { name: draft.name.trim(), tz: draft.tz.trim() || 'box', ranges: draft.ranges.map((r) => ({ days: r.days, start: r.start, end: r.end })) } });
       setSaved(`Saved "${draft.name.trim()}". Standing approvals that use it were given a new revision.`); setDraft(undefined); await list.reload();
     } catch (e) {
-      if (e instanceof OneMindError && e.reason === 'step_up_required') setError('This change needs your passkey. Sign out, sign in again with your passkey, then save again. Your edits are kept here until you leave the page.');
+      if (e instanceof OneMindError && e.reason === 'step_up_required') setError('This change needs an identity check and it did not finish, so nothing was saved. Save again and confirm when asked. Your edits are kept here until you leave the page.');
       else if (e instanceof OneMindError && e.status === 403) setError('Only an owner can edit a maintenance window.');
       else setError(e instanceof Error ? e.message : String(e));
     } finally { setBusy(false); }

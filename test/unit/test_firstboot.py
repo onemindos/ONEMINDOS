@@ -40,6 +40,10 @@ class Box(unittest.TestCase):
         self.p = fb.Paths(self.tmp.name)
         os.makedirs(os.path.join(self.tmp.name, "dev"))
         open(self.p.console, "w").close()
+        # The kernel console as on an x86 or cloud board (console=tty0 console=ttyS0): the screen and the serial port.
+        for t in ("tty0", "ttyS0"):
+            open(os.path.join(self.p.dev, t), "w").close()
+        self.put("sys/class/tty/console/active", "tty0 ttyS0\n")
         self.started = []
         self.out = io.StringIO()
         patches = [mock.patch.object(fb, "systemctl", lambda *a: self.started.append(a) or 0),
@@ -68,6 +72,12 @@ class Box(unittest.TestCase):
     def console(self):
         return open(self.p.console).read()
 
+    def screen(self):
+        return open(os.path.join(self.p.dev, "tty0")).read()
+
+    def serial(self):
+        return open(os.path.join(self.p.dev, "ttyS0")).read()
+
     def read(self, path):
         return open(path).read()
 
@@ -79,6 +89,25 @@ class Box(unittest.TestCase):
 
 
 class Parsing(unittest.TestCase):
+    def test_builtin_storage_uses_apps_directory_on_plain_and_snapshotted_disks(self):
+        for btrfs in (False, True):
+            with self.subTest(btrfs=btrfs), tempfile.TemporaryDirectory() as root:
+                p = fb.Paths(root)
+                if btrfs:
+                    os.makedirs(os.path.join(p.storage, ".snapshots"))
+                fb.ensure_builtin_app_storage(p, None)
+                fb.ensure_builtin_app_storage(p, None)
+                self.assertEqual(stat.S_IMODE(os.stat(os.path.join(p.storage, "apps")).st_mode), 0o700)
+                self.assertEqual(os.path.exists(os.path.join(p.storage, ".onemind-plain-storage")), not btrfs)
+                self.assertIn(p.storage, fb.backup_system_paths(p))
+
+    def test_builtin_storage_does_not_write_below_a_missing_subvolume_mount(self):
+        with tempfile.TemporaryDirectory() as root:
+            p = fb.Paths(root)
+            os.makedirs(p.storage)
+            fb.ensure_builtin_app_storage(p, None)
+            self.assertEqual(os.listdir(p.storage), [])
+
     def test_conf_lines_comments_quotes(self):
         self.assertEqual(fb.parse_conf("# c\nrole = hub  # inline\nname = \"My box\"\n\n"),
                          {"role": "hub", "name": "My box"})
@@ -199,6 +228,11 @@ class Files(unittest.TestCase):
         doc = yaml.safe_load(c)
         self.assertEqual(doc["derp"]["server"]["ipv4"], LAN)
         self.assertEqual(doc["derp"]["urls"], [])            # no DERP map from Tailscale Inc (NETWORKING S12)
+        self.assertEqual(doc["dns"]["extra_records_path"], fb.HS_RECORDS_PATH)
+        self.assertEqual(doc["dns"]["base_domain"], "onemind.internal")
+        # Headscale 0.29 warns that the old top-level key is deprecated; the new one is node.ephemeral.
+        self.assertNotIn("ephemeral_node_inactivity_timeout", doc)
+        self.assertEqual(doc["node"]["ephemeral"]["inactivity_timeout"], "30m")
 
     def test_hub_nats_conf(self):
         for conf in (fb.hub_nats_conf(None), fb.hub_nats_conf(MESH_IP)):
@@ -224,6 +258,22 @@ class Files(unittest.TestCase):
         env = fb.gateway_env(p, {"box": "b", "node_id": "n1", "name": "n"}, js_max_bytes=cap)
         self.assertIn(f"ONEMIND_FABRIC_JETSTREAM_MAX_BYTES={cap}", env)
         self.assertIn("ONEMIND_FABRIC_JETSTREAM_PATH=/var/lib/onemind-nats\n", env)
+
+    def test_installer_enables_the_same_capped_file_store(self):
+        with open(os.path.join(ROOT, "deploy", "install.sh")) as file:
+            installer = file.read()
+        extract = lambda name: re.search(rf"^{name}\(\) \{{\n.*?^\}}", installer, re.M | re.S).group()
+        cap = 3 << 30
+        env = subprocess.check_output(["bash", "-c", extract("gateway_env") +
+            "\nNATS_STATE=/var/lib/onemind-nats NATS_JS_CAP=$1 gateway_env ''", "test", str(cap)], text=True)
+        native_env = fb.gateway_env(fb.Paths("/x"), {"box": "b", "node_id": "n1", "name": "n"}, js_max_bytes=cap)
+        values = lambda text: [line for line in text.splitlines() if line.startswith("ONEMIND_FABRIC_JETSTREAM_")]
+        self.assertEqual(values(env), values(native_env))
+        nats = extract("nats_install")
+        self.assertIn("cap_for_path", nats)
+        self.assertIn("ONEMIND_FABRIC_JETSTREAM_MAX_BYTES=\"$NATS_JS_CAP\"", nats)
+        self.assertIn("  max_file_store: $NATS_JS_CAP", installer)
+        self.assertIn("  max_memory_store: 0", installer)
 
     def test_jetstream_cap_is_a_share_of_the_data_disk_and_never_missing(self):
         # #601: the cap follows /data (10 %, clamped), not a fixed 4 GiB; nats.conf and gateway.env agree.
@@ -360,9 +410,14 @@ class Hub(Box):
         st = self.first_boot()
         con = self.console()
         self.assertIn("ONEMIND-FIRSTBOOT: configured role=hub source=esp", con)
-        toks = re.findall(r"ONEMIND OWNER TOKEN: ([0-9a-f]{64})$", con, re.M)
-        self.assertEqual(len(toks), 1)
+        toks = re.findall(r"ONEMIND OWNER TOKEN: ([0-9a-f]{64})$", self.screen(), re.M)
+        self.assertEqual(len(toks), 1)                                   # once, on the screen (rv7 OS-03)
         self.assertNotIn(toks[0], self.out.getvalue())                   # never in the journal
+        self.assertNotIn(toks[0], con)                                   # never on /dev/console (the serial port)
+        self.assertNotIn(toks[0], self.serial())                         # nor on the serial port itself
+        self.assertNotIn("ONEMIND OWNER TOKEN", con + self.serial())
+        self.assertIn("sudo cat /run/onemind/owner-token", con)          # where to find it without a screen
+        self.assertEqual(self.read(os.path.join(self.p.run, "owner-token")), toks[0] + "\n")
         tokens = self.read(os.path.join(self.p.gateway, "tokens.yaml"))
         self.assertNotIn(toks[0], tokens)
         import hashlib
@@ -386,10 +441,10 @@ class Hub(Box):
         before = {f: self.etc(f) for f in os.listdir(self.p.etc) if os.path.isfile(os.path.join(self.p.etc, f))}
         ca_before = self.read(os.path.join(self.p.tls, "ca.crt"))
         # reboot: nothing regenerated, no new token, same units started
-        open(self.p.console, "w").close(); self.started.clear()
+        open(self.p.console, "w").close(); open(os.path.join(self.p.dev, "tty0"), "w").close(); self.started.clear()
         fb.apply(self.p)
         self.assertIn("already configured role=hub", self.console())
-        self.assertNotIn("OWNER TOKEN", self.console())
+        self.assertNotIn("OWNER TOKEN", self.console() + self.screen())
         self.assertNotIn("before the mesh", self.console())
         self.assertEqual(before, {f: self.etc(f) for f in before})
         self.assertEqual(ca_before, self.read(os.path.join(self.p.tls, "ca.crt")))
@@ -495,7 +550,8 @@ class Hub(Box):
         # agent's system unit copies it with the files root, so photos and files reach restic.
         st = self.first_boot()
         system = json.load(open(self.p.backup_conf))["units"]["system"]
-        self.assertEqual(system["paths"][-2:], [self.p.backup_export, self.p.files])
+        self.assertEqual(system["paths"][-3:], [self.p.backup_export, self.p.files, self.p.storage])
+        self.assertTrue(os.path.isdir(os.path.join(self.p.storage, "apps")))
         self.assertEqual(self.mode(self.p.backup_export), 0o700)
         for gw in (self.etc("gateway.env"), fb.gateway_env(self.p, st, MESH_IP)):
             self.assertIn(f"ONEMIND_BACKUPS_EXPORT_DIR={self.p.backup_export}\n", gw)
@@ -518,6 +574,20 @@ class Hub(Box):
         self.assertEqual(got["retention"]["daily"], 9)
         self.assertEqual({k: v for k, v in got.items() if k != "units"}, {k: v for k, v in conf.items() if k != "units"})
         self.assertEqual(self.etc("gateway.env").count("ONEMIND_BACKUPS_EXPORT_DIR="), 1)
+
+    def test_calendar_and_contacts_storage_joins_the_backup_on_upgrade(self):
+        self.first_boot()
+        self.assertNotIn(self.p.pim_dav, fb.backup_system_paths(self.p))
+        user_ids = fb.user_ids
+        with mock.patch.object(fb, "user_ids", side_effect=lambda user:
+                               (os.getuid(), os.getgid()) if user == "onemind-pim-dav" else user_ids(user)):
+            fb.apply(self.p)
+            fb.apply(self.p)
+        self.assertEqual(self.mode(self.p.pim_dav), 0o700)
+        with open(self.p.backup_conf) as handle:
+            system = json.load(handle)["units"]["system"]
+        self.assertEqual(system["paths"].count(self.p.pim_dav), 1)
+        self.assertIn(os.path.join(self.p.pim_dav, "**", ".Radicale.cache"), system["excludes"])
         self.assertEqual(self.etc("gateway.env").count("ONEMIND_BACKUPS_ENABLED=1"), 1)
 
     def test_a_failed_job_key_leaves_backups_off_but_the_box_boots(self):
@@ -540,6 +610,118 @@ class Hub(Box):
         self.assertIn("reinstall", self.console())
         self.assertEqual(self.started[-1], ("start", "--no-block", "onemind-nats.service", "onemindd.service"))
         self.assertEqual(fb.mesh(self.p), 0)                 # an old hub is not touched either
+
+
+class HeadscaleReachModes(unittest.TestCase):
+    """dive-mesh R1, R2 and M-1: a Headscale config that starts in every reach mode (lan, relay, direct)."""
+
+    SUFFIX = "server_url cannot be part of base_domain in a way that could make the DERP and headscale server unreachable"
+    SAME = "server_url cannot use the same domain as base_domain in a way that could make the DERP and headscale server unreachable"
+
+    def test_mirror_agrees_with_headscales_own_cases(self):
+        # TestSafeServerURL in hscontrol/types/config_test.go at v0.29.8, case for case.
+        cases = [("https://example.com", "example.org", None),
+                 ("https://headscale.com", "headscale.com", self.SAME),
+                 ("https://headscale.com", "clients.headscale.com", None),
+                 ("https://headscale.com", "clients.subdomain.headscale.com", None),
+                 ("https://headscale.kristoffer.com", "mybase", None),
+                 ("https://server.headscale.com", "headscale.com", self.SUFFIX),
+                 ("https://server.subdomain.headscale.com", "headscale.com", self.SUFFIX)]
+        for url, base, want in cases:
+            with self.subTest(url=url, base=base):
+                self.assertEqual(fb.server_url_problem(url, base), want)
+
+    def test_mirror_on_onemind_control_names(self):
+        base = "onemind.internal"
+        cases = [("https://control.onemind.internal:8444", None),     # today: passes only through the port quirk
+                 ("https://control.onemind.internal:443", None),      # an explicit port passes the same way (option c)
+                 ("https://control.onemind.internal", self.SUFFIX),   # control on :443 behind the edge: refused
+                 ("https://onemind.internal", self.SAME),
+                 ("https://onemind.internal:8444", self.SAME),        # Hostname() drops the port for this check
+                 ("https://control.onemind-box.internal", None),      # option a: control name outside base_domain
+                 ("https://[fd00::1]:8444", None)]
+        for url, want in cases:
+            with self.subTest(url=url):
+                self.assertEqual(fb.server_url_problem(url, base), want)
+        # option b: base_domain mesh.onemind.internal keeps control.onemind.internal outside MagicDNS
+        self.assertIsNone(fb.server_url_problem("https://control.onemind.internal", "mesh.onemind.internal"))
+
+    def test_today_control_url_is_safe(self):
+        self.assertIsNone(fb.server_url_problem(fb.CONTROL_URL))
+
+    def test_unsafe_control_url_is_refused_when_rendering(self):
+        with self.assertRaises(fb.UnsafeControlURL) as cm:
+            fb.headscale_config(LAN, "lan", control_url="https://control.onemind.internal")
+        self.assertIn("server_url cannot be part of base_domain", str(cm.exception))
+        self.assertIn("founder call", str(cm.exception))
+
+    @unittest.expectedFailure
+    def test_control_on_443_without_a_port(self):
+        """Expected to fail until Zeus picks dive-mesh R1 option a, b or c (open founder call 2 in TASKS-I):
+        with control behind the edge on :443 the URL has no port, the control name sits inside the MagicDNS domain
+        and Headscale refuses to start. When the pick lands, this test passes and the marker comes off."""
+        fb.headscale_config(LAN, "lan", control_url="https://control.onemind.internal")
+
+    def derp(self, conf):
+        import yaml
+        doc = yaml.safe_load(conf)
+        self.assertEqual(doc["derp"]["urls"], [])
+        self.assertEqual(doc["derp"]["server"]["region_id"], 999)
+        self.assertEqual(doc["server_url"], fb.CONTROL_URL)
+        return doc["derp"]["server"].get("ipv4")
+
+    def test_derp_address_per_reach_mode(self):
+        self.assertEqual(self.derp(fb.headscale_config(LAN, "lan")), LAN)
+        # relay: a LAN address would send a phone away from home to a private IP; the host name is used instead
+        self.assertIsNone(self.derp(fb.headscale_config(LAN, "relay")))
+        self.assertNotIn(LAN, fb.headscale_config(LAN, "relay"))
+        self.assertEqual(self.derp(fb.headscale_config(LAN, "direct", "198.51.100.7")), "198.51.100.7")
+        self.assertIsNone(self.derp(fb.headscale_config(LAN, "direct")))
+        self.assertNotIn(LAN, fb.headscale_config(LAN, "direct"))
+
+    def test_bad_reach_input_is_refused(self):
+        for mode in ("hosted", "off", "", "LAN"):
+            with self.subTest(mode=mode), self.assertRaises(ValueError):
+                fb.headscale_config(LAN, mode)
+        rfc1918 = [str(n[2]) for n in fb.LAN_V4]                  # one address from each private range
+        self.assertEqual([n.prefixlen for n in fb.LAN_V4], [8, 12, 16])
+        for public in (*rfc1918, "100.64.0.9", "127.0.0.1", "0.0.0.0", "not-an-ip"):
+            with self.subTest(public=public), self.assertRaises(ValueError):
+                fb.headscale_config(LAN, "direct", public)
+        for lan in ("100.64.0.1", "127.0.0.1", "nope"):
+            with self.subTest(lan=lan), self.assertRaises(ValueError):
+                fb.headscale_config(lan, "lan")
+
+    def test_extra_records(self):
+        self.assertEqual(fb.mesh_extra_records(None), "[]\n")       # Headscale refuses a missing file
+        recs = fb.mesh_extra_records(MESH_IP, ["photos", "files", "photos"])
+        self.assertEqual(json.loads(recs), [
+            {"name": "files.apps.onemind.internal", "type": "A", "value": MESH_IP},
+            {"name": "hub.onemind.internal", "type": "A", "value": MESH_IP},
+            {"name": "photos.apps.onemind.internal", "type": "A", "value": MESH_IP}])
+        self.assertEqual(recs, fb.mesh_extra_records(MESH_IP, ["files", "photos"]))   # same bytes: same checksum
+        with self.assertRaises(ValueError):
+            fb.mesh_extra_records(LAN)                                  # only a mesh address
+        for bad in ("Photos", "a.b", "-x", "x" * 64):
+            with self.subTest(app=bad), self.assertRaises(ValueError):
+                fb.mesh_extra_records(MESH_IP, [bad])
+
+    def test_install_sh_writes_the_same_records_file(self):
+        with open(os.path.join(ROOT, "deploy", "install.sh")) as file:
+            installer = file.read()
+        line = re.search(r"printf '(\[\\n  \{.*?)' \"\$HUB_MESH_IP\"", installer).group(1)
+        rendered = subprocess.check_output(["bash", "-c", f"printf '{line}' {MESH_IP}"], text=True)
+        self.assertEqual(rendered, fb.mesh_extra_records(MESH_IP))
+
+    def test_install_sh_follows_the_same_reach_rules(self):
+        with open(os.path.join(ROOT, "deploy", "install.sh")) as file:
+            installer = file.read()
+        for needle in ('lan) derp_ipv4="    ipv4: $LAN_ADDR"', 'direct) [ -z "$PUBLIC_ADDR" ] || derp_ipv4="    ipv4: $PUBLIC_ADDR"',
+                       "  extra_records_path: $ETC/headscale/extra-records.json", "node:\n  ephemeral:\n    inactivity_timeout: 30m",
+                       'case "$REACH" in lan|relay|direct) ;;'):
+            self.assertIn(needle, installer)
+        self.assertNotIn("ephemeral_node_inactivity_timeout", installer)
+        self.assertNotIn("    ipv4: $LAN_ADDR\n  urls", installer)        # no unconditional LAN address any more
 
 
 class FakeMesh:
@@ -621,6 +803,8 @@ class Mesh(Box):
         # what it wrote
         self.assertEqual(self.read(self.p.hs_conf), fb.headscale_config(LAN))
         self.assertEqual(self.mode(self.p.hs_conf), 0o640)
+        self.assertEqual(self.read(self.p.hs_records), fb.mesh_extra_records(MESH_IP))   # hub.onemind.internal
+        self.assertEqual(self.mode(self.p.hs_records), 0o640)
         self.assertIn("127.0.0.1 control.onemind.internal join.onemind.internal", self.read(self.p.hosts))
         self.assertEqual(self.read(self.p.hs_key), APIKEY + "\n")
         self.assertEqual(self.mode(self.p.hs_key), 0o600)
@@ -646,7 +830,7 @@ class Mesh(Box):
 
     def test_idempotent_every_boot(self):
         fb.mesh(self.p)
-        files = {f: self.read(f) for f in (self.p.hs_conf, self.p.hs_key, self.p.hosts,
+        files = {f: self.read(f) for f in (self.p.hs_conf, self.p.hs_records, self.p.hs_key, self.p.hosts,
                                            os.path.join(self.p.etc, "nats.conf"), os.path.join(self.p.etc, "gateway.env"))}
         self.fake.calls.clear(); self.started.clear()
         self.put("var/lib/tailscale/tailscaled.state", "{}")     # tailscaled remembers its login
@@ -654,6 +838,36 @@ class Mesh(Box):
         self.assertEqual(self.fake.names(), ["hs users list", "wait-ip 60s", "wait-ip 60s"])  # no new key, no API key
         self.assertEqual(self.started, [("start", "onemind-headscale.service"), ("start", "tailscaled.service")])
         self.assertEqual(files, {f: self.read(f) for f in files})
+
+    def set_reach(self, **kw):
+        st = json.load(open(self.p.state))
+        st.update(kw)
+        open(self.p.state, "w").write(json.dumps(st))
+
+    def test_relay_mode_advertises_no_lan_address(self):
+        self.set_reach(reach="relay")
+        self.assertEqual(fb.mesh(self.p), 0)
+        self.assertEqual(self.read(self.p.hs_conf), fb.headscale_config(LAN, "relay"))
+        self.assertNotIn(f"ipv4: {LAN}", self.read(self.p.hs_conf))
+        self.assertIn("reach mode relay", self.out.getvalue())
+
+    def test_direct_mode_advertises_the_public_address(self):
+        self.set_reach(reach="direct", public_addr="198.51.100.7")
+        self.assertEqual(fb.mesh(self.p), 0)
+        self.assertIn("    ipv4: 198.51.100.7\n", self.read(self.p.hs_conf))
+
+    def test_reach_mode_without_a_coordinator_fails_clearly(self):
+        self.set_reach(reach="hosted")
+        self.assertEqual(fb.mesh(self.p), 1)
+        self.assertIn("reach mode 'hosted' has no coordinator on the box", self.console())
+        self.assertEqual(self.started, [])
+        self.assertFalse(os.path.exists(self.p.hs_conf))
+
+    def test_bad_public_address_fails_before_headscale_starts(self):
+        self.set_reach(reach="direct", public_addr=str(fb.LAN_V4[2][9]))
+        self.assertEqual(fb.mesh(self.p), 1)
+        self.assertIn("Headscale config for reach mode direct", self.console())
+        self.assertEqual(self.started, [])
 
     def test_headscale_down_fails_clearly_and_mints_nothing(self):
         os.remove(self.p.hs_sock)
@@ -805,6 +1019,170 @@ def in_process_helper(p):
     return setup.Helper(call=lambda req: json.loads(json.dumps(setup_helper.handle(p, json.dumps(req).encode()))))
 
 
+class SecretsOffSerial(Box):
+    """rv7 OS-03: the owner token and the boot menu password reach the screen's terminals and /run only, never
+    /dev/console or a serial port (cloud and hypervisor serial logs are stored), unless the machine booted with the
+    onemind.secrets-serial system credential."""
+
+    def test_screen_only_by_default(self):
+        self.assertEqual(fb.secret_terminals(self.p), [os.path.join(self.p.dev, "tty0")])
+        self.assertEqual(fb.show_secret(self.p, "S1"), 1)
+        self.assertEqual((self.screen(), self.serial(), self.console()), ("S1\n", "", ""))
+
+    def test_serial_only_with_the_credential(self):
+        for word, serial in (("no\n", False), ("", False), ("yes\n", True), ("1", True)):
+            self.put("run/credentials/@system/onemind.secrets-serial", word)
+            got = fb.secret_terminals(self.p)
+            self.assertEqual(os.path.join(self.p.dev, "ttyS0") in got, serial, word)
+            self.assertIn(os.path.join(self.p.dev, "tty0"), got)
+        self.assertEqual(fb.show_secret(self.p, "S2"), 2)
+        self.assertEqual((self.screen(), self.serial(), self.console()), ("S2\n", "S2\n", ""))
+
+    def test_credential_from_the_units_own_credentials_directory(self):
+        """CI #1627 (smoke F1, cloud C1, installer I5: tokens_printed=0): first boot and the setup helper run with
+        PrivateTmp=/ProtectHome=, and in such a mount namespace systemd hides /run/credentials/@system. The unit
+        imports the credential (ImportCredential=) and the code reads it from $CREDENTIALS_DIRECTORY."""
+        creds = os.path.join(self.tmp.name, "unit-creds")
+        os.makedirs(creds)
+        with open(os.path.join(creds, "onemind.secrets-serial"), "w") as f:
+            f.write("yes")
+        self.assertFalse(os.path.exists(self.p.secrets_serial))           # the system copy is not visible
+        with mock.patch.dict(os.environ, {"CREDENTIALS_DIRECTORY": creds}):
+            p = fb.Paths(self.tmp.name)
+        self.assertTrue(fb.serials_opted_in(p))
+        self.assertIn(os.path.join(p.dev, "ttyS0"), fb.secret_terminals(p))
+        with open(os.path.join(creds, "onemind.secrets-serial"), "w") as f:
+            f.write("no")
+        self.assertFalse(fb.serials_opted_in(p))
+        with mock.patch.dict(os.environ, {}, clear=True):
+            self.assertEqual(fb.Paths(self.tmp.name).unit_secrets_serial, "")  # outside a unit: the system path only
+
+    def test_sandboxed_units_import_the_credential(self):
+        """Every unit that shows first-boot secrets and has a mount namespace imports the opt-in credential."""
+        sysd = os.path.join(ROOT, "os", "rootfs", "layers", "onemind", "usr", "lib", "systemd", "system")
+        for name in ("onemind-firstboot.service", "onemind-setup-helper@.service"):
+            text = open(os.path.join(sysd, name)).read()
+            dropin = os.path.join(sysd, name + ".d")
+            for extra in sorted(os.listdir(dropin)) if os.path.isdir(dropin) else []:
+                text += open(os.path.join(dropin, extra)).read()
+            self.assertRegex(text, r"(?m)^(PrivateTmp|ProtectHome)=", name)      # the namespace that hides @system
+            self.assertRegex(text, r"(?m)^ImportCredential=onemind\.secrets-serial$", name)
+
+    def test_never_console_and_never_creates_a_file(self):
+        self.put("sys/class/tty/console/active", "ttyS0 hvc0 ttyAMA0 console\n")   # no screen at all
+        self.assertEqual(fb.secret_terminals(self.p), [])
+        self.assertEqual(fb.show_secret(self.p, "S3"), 0)
+        os.unlink(os.path.join(self.p.dev, "tty0"))
+        self.put("sys/class/tty/console/active", "tty0 tty1\n")
+        self.assertEqual(fb.show_secret(self.p, "S4"), 0)                    # tty0/tty1 missing: nothing written
+        self.assertFalse(os.path.exists(os.path.join(self.p.dev, "tty0")))
+        os.unlink(self.p.console_active)
+        self.assertEqual(fb.secret_terminals(self.p), [])                     # unknown console: /run only
+        self.assertEqual(self.console(), "")
+
+    def test_boot_menu_password_on_the_screen_and_in_run_only(self):
+        os.makedirs(self.p.esp_boot)
+        self.put("boot/efi/onemind.conf", f"role = worker\njoin_code = {JOIN}\nhub_addr = {LAN}\n")
+        fb.apply(self.p)
+        pws = re.findall(r"ONEMIND BOOT MENU PASSWORD \(user onemind[^)]*\): (\S+)$", self.screen(), re.M)
+        self.assertEqual(len(pws), 1)
+        self.assertEqual(self.read(os.path.join(self.p.run, "boot-menu-password")), pws[0] + "\n")
+        for where in (self.console(), self.serial(), self.out.getvalue()):
+            self.assertNotIn(pws[0], where)
+        self.assertIn("/run/onemind/boot-menu-password", self.console())
+        self.assertNotIn("BOOT MENU PASSWORD", self.console())
+
+
+    def test_only_the_test_machines_opt_in(self):
+        # The QEMU harness opts its VMs in (CRITERIA-FIRSTBOOT.md section 34); nothing in the image may.
+        arg = f"io.systemd.credential:{fb.SECRETS_SERIAL_CREDENTIAL}=yes"
+        for f in ("run-tests.py", "cloudboot.py"):
+            self.assertIn(arg, open(os.path.join(ROOT, "test", "qemu", f)).read(), f)
+        self.assertIn("battery.SECRETS_SERIAL", open(os.path.join(ROOT, "test", "qemu", "installer.py")).read())
+        for d, _, files in os.walk(os.path.join(ROOT, "os")):
+            for f in files:
+                if os.path.islink(os.path.join(d, f)):
+                    continue
+                with open(os.path.join(d, f), "rb") as fh:
+                    body = fh.read()
+                for setter in (f"io.systemd.credential:{fb.SECRETS_SERIAL_CREDENTIAL}".encode(),   # SMBIOS / fw_cfg
+                               f"set_credential={fb.SECRETS_SERIAL_CREDENTIAL}".encode()):         # kernel command line
+                    self.assertNotIn(setter, body, os.path.join(d, f))
+
+class OwnerKeysValidate(unittest.TestCase):
+    """Second review V-1612-1: the two owner-only keys of onemind.conf and the user-data."""
+
+    def test_owner_token_sha256(self):
+        h = "AB" * 32
+        self.assertEqual(fb.validate(fb.parse_conf(f"role = hub\nowner_token_sha256 = {h}\n"))["owner_token_sha256"],
+                         h.lower())
+        self.assertEqual(fb.validate(fb.parse_userdata(f"#cloud-config\nonemind:\n  role: hub\n"
+                                                       f"  owner_token_sha256: {h}\n"))["owner_token_sha256"], h.lower())
+        for bad in ("abc", "g" * 64, h + "0", "sha256:" + h):
+            with self.assertRaisesRegex(fb.ConfigError, "owner_token_sha256"):
+                fb.validate({"role": "hub", "owner_token_sha256": bad})
+        with self.assertRaisesRegex(fb.ConfigError, "for a hub"):
+            fb.validate({"role": "worker", "join_code": JOIN, "owner_token_sha256": h})
+
+    def test_secrets_serial(self):
+        self.assertEqual(fb.validate({"role": "hub", "secrets_serial": "yes"})["secrets_serial"], "yes")
+        self.assertNotIn("secrets_serial", fb.validate({"role": "hub", "secrets_serial": "no"}))
+        self.assertNotIn("secrets_serial", fb.validate({"role": "hub"}))
+        with self.assertRaisesRegex(fb.ConfigError, "secrets_serial"):
+            fb.validate({"role": "hub", "secrets_serial": "maybe"})
+
+    def test_wizard_form_cannot_set_them(self):
+        self.assertNotIn("owner_token_sha256", fb.WIZARD_KEYS)
+        self.assertNotIn("secrets_serial", fb.WIZARD_KEYS)
+        self.assertIn("fb.WIZARD_KEYS", open(os.path.join(LIB, "onemind_setup.py")).read())
+        self.assertNotIn("fb.KEYS", open(os.path.join(LIB, "onemind_setup.py")).read())
+
+    def test_template_and_docs_explain_them(self):
+        tmpl = open(os.path.join(ROOT, "os", "assemble", "onemind.conf.in")).read()
+        doc = open(os.path.join(ROOT, "docs", "leap", "core", "IMAGES.md")).read()
+        for key in ("owner_token_sha256", "secrets_serial"):
+            self.assertIn(key, tmpl)
+            self.assertIn(key, doc)
+        self.assertIn("Proxmox", doc)
+
+
+@needs_core
+class HeadlessOwner(Box):
+    """Second review V-1612-1: a hub set up from onemind.conf with no screen still hands its owner the token."""
+
+    def test_owner_token_sha256_shows_no_secret(self):
+        import hashlib
+        tok = "c0ffee" * 10 + "abcd"
+        h = hashlib.sha256(tok.encode()).hexdigest()
+        self.put("boot/efi/onemind.conf", f"role = hub\nowner_token_sha256 = {h}\n")
+        fb.apply(self.p)
+        st = json.load(open(self.p.state))
+        self.assertEqual(st["owner_token"], "owner_token_sha256")
+        tokens = self.read(os.path.join(self.p.gateway, "tokens.yaml"))
+        self.assertIn(f'"sha256:{h}": {{id: owner, kind: person, role: owner, retire_on_setup: true}}', tokens)
+        self.assertEqual(tokens.count("sha256:"), 1)                      # no second, generated owner token
+        self.assertNotIn("ONEMIND OWNER TOKEN", self.screen() + self.serial() + self.console())
+        self.assertFalse(os.path.exists(os.path.join(self.p.run, "owner-token")))
+        self.assertIn("owner_token_sha256", self.console())
+        self.assertIn("box CA sha256", self.console())                    # the rest of the hub's lines still come
+
+    def test_secrets_serial_in_onemind_conf_shows_the_token_on_serial(self):
+        self.put("boot/efi/onemind.conf", "role = hub\nsecrets_serial = yes\n")
+        fb.apply(self.p)
+        toks = re.findall(r"ONEMIND OWNER TOKEN: ([0-9a-f]{64})$", self.serial(), re.M)
+        self.assertEqual(len(toks), 1)
+        self.assertIn(f"ONEMIND OWNER TOKEN: {toks[0]}", self.screen())
+        self.assertNotIn(toks[0], self.console())                         # still never /dev/console
+        self.assertNotIn(toks[0], self.out.getvalue())                    # nor the journal
+        self.assertIn("screen and its serial console", self.console())
+
+    def test_without_the_opt_in_serial_stays_clean(self):
+        self.put("boot/efi/onemind.conf", "role = hub\nsecrets_serial = no\n")
+        fb.apply(self.p)
+        self.assertNotIn("OWNER TOKEN", self.serial() + self.console())
+        self.assertIn("ONEMIND OWNER TOKEN", self.screen())
+
+
 class Wizard(Box):
     def serve(self):
         setup.Wizard.helper = in_process_helper(self.p)
@@ -830,7 +1208,8 @@ class Wizard(Box):
         self.assertEqual(e.exception.code, 400)
         body = urllib.request.urlopen(base + "/setup", data=b"role=hub&name=Lab").read().decode()
         tok = re.search(r"<code>([0-9a-f]{64})</code>", body).group(1)
-        self.assertIn(f"ONEMIND OWNER TOKEN: {tok}", self.console())
+        self.assertIn(f"ONEMIND OWNER TOKEN: {tok}", self.screen())
+        self.assertNotIn(tok, self.console() + self.serial())                     # never on a serial console (rv7 OS-03)
         self.assertFalse(os.path.exists(os.path.join(self.p.run, "owner-token")))   # shown once
         self.assertTrue(setup.Wizard.done.is_set())
         self.assertEqual(json.load(open(self.p.state))["source"], "wizard")
@@ -1110,6 +1489,53 @@ class ChownTreeRace(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class PimDavOwner(unittest.TestCase):
+    """Gate review #1458: onemind-pim-dav's id comes from sysusers.d at image build time, so a new image may
+    pick another id; Radicale's storage is then re-owned, the root last."""
+
+    def tree(self, d):
+        p = fb.Paths(d)
+        os.makedirs(os.path.join(p.pim_dav, "collection-root", "owner", "calendar"))
+        for n in ("collection-root/owner/calendar/event.ics", "collection-root/owner/.Radicale.props"):
+            open(os.path.join(p.pim_dav, n), "w").close()
+        return p
+
+    def test_storage_written_under_an_old_id_is_re_owned_root_last(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = self.tree(d)
+            seen = []
+            new = (os.getuid() + 1, os.getgid() + 1)
+            with mock.patch.object(fb, "user_ids", return_value=new), \
+                 mock.patch.object(fb.os, "chown", lambda path, uid, gid, **kw: seen.append((os.path.relpath(path, p.pim_dav), uid, gid))):
+                fb.ensure_pim_dav_root(p)
+            self.assertEqual({n for n, *_ in seen}, {".", "collection-root", "collection-root/owner",
+                                                     "collection-root/owner/calendar",
+                                                     "collection-root/owner/calendar/event.ics",
+                                                     "collection-root/owner/.Radicale.props"})
+            self.assertTrue(all((uid, gid) == new for _, uid, gid in seen))
+            self.assertEqual(seen[-1][0], ".")  # an interrupted pass leaves the root on the old id: retried next boot
+            self.assertEqual(self.mode_of(p.pim_dav), 0o700)
+
+    def test_storage_already_owned_is_left_alone(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = self.tree(d)
+            with mock.patch.object(fb, "user_ids", return_value=(os.getuid(), os.getgid())), \
+                 mock.patch.object(fb.os, "chown") as chown:
+                fb.ensure_pim_dav_root(p)
+            chown.assert_not_called()
+
+    def test_no_user_no_storage(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = fb.Paths(d)
+            with mock.patch.object(fb, "user_ids", return_value=None):
+                fb.ensure_pim_dav_root(p)
+            self.assertFalse(os.path.exists(p.pim_dav))
+
+    @staticmethod
+    def mode_of(path):
+        return stat.S_IMODE(os.lstat(path).st_mode)
 
 
 class KioskDefault(Box):

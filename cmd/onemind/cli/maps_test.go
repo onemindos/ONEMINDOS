@@ -7,6 +7,8 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -25,8 +27,21 @@ func startMapsHub(t *testing.T) *[]string {
 		switch {
 		case r.URL.Path == "/v1/instance":
 			jsonOut(w, 200, map[string]any{"name": "Box", "version": "0.1.0", "hub_node_id": "n"})
+		case r.URL.Path == "/v1/map/packs" && r.URL.Query().Get("region") == "us-east":
+			jsonOut(w, 200, map[string]any{"available_region": map[string]any{
+				"id": "us-east", "region": "Eastern United States", "bytes": 980000001, "sha256": strings.Repeat("a", 64),
+			}})
+		case r.URL.Path == "/v1/map/packs" && r.URL.Query().Has("region"):
+			jsonOut(w, 404, map[string]string{"error": "not_found", "message": "Map region not found"})
 		case r.URL.Path == "/v1/map/packs":
 			jsonOut(w, 200, map[string]any{"free_bytes": 20500000000, "packs": []any{map[string]any{"id": "eu-west", "region": "Western Europe", "bytes": 412000000, "installed_at": "2026-11-01T10:00:00Z"}}})
+		case r.URL.Path == "/v1/map/regions":
+			jsonOut(w, 200, map[string]any{"state": "ready", "url": "https://maps.example.test/regions.json", "key_sha256": strings.Repeat("b", 64),
+				"regions": []any{map[string]any{"id": "us-east", "region": "Eastern United States", "bytes": 980000001, "sha256": strings.Repeat("a", 64), "installed": false}}})
+		case r.URL.Path == "/v1/map/imports":
+			jsonOut(w, 200, map[string]any{"folder": ".incoming", "files": []any{
+				map[string]any{"name": "planet.pmtiles", "bytes": 75000000000, "format": "pmtiles", "ok": true},
+				map[string]any{"name": "planet.mbtiles", "bytes": 80000000000, "format": "mbtiles", "ok": false, "problem": "convert it first"}}})
 		case r.URL.Path == "/v1/sites":
 			jsonOut(w, 200, []any{map[string]any{"id": "home", "name": "Family house", "floors": []any{1}, "areas": []any{1, 2}}})
 		case r.Method == http.MethodPost && r.URL.Path == "/v1/actions":
@@ -85,6 +100,35 @@ func TestMapPackRequestsOnlyFileAnAction(t *testing.T) {
 	}
 }
 
+func TestMapsFetchShowsSignedSizeAndRequestsApproval(t *testing.T) {
+	calls := startMapsHub(t)
+	r := run(t, "", false, "maps", "fetch", "us-east", "--preview", "--json")
+	if r.code != 0 || !strings.Contains(r.out, `"bytes": 980000001`) {
+		t.Fatalf("preview: %+v", r)
+	}
+	if r = run(t, "", false, "maps", "fetch", "unknown"); r.code == 0 {
+		t.Fatalf("unknown region: %+v", r)
+	}
+	for _, call := range *calls {
+		if strings.HasPrefix(call, "POST") {
+			t.Fatalf("preview or a missing region filed an action: %q", call)
+		}
+	}
+
+	r = run(t, "", false, "maps", "fetch", "us-east", "--reason", "offline trip")
+	if r.code != 0 || !strings.Contains(r.out, "Eastern United States: 980000001 bytes\nMap pack download requested.") ||
+		!strings.Contains(r.out, "onemind actions info act-3") {
+		t.Fatalf("fetch: %+v", r)
+	}
+	last := (*calls)[len(*calls)-1]
+	for _, want := range []string{"POST /v1/actions ", `"type":"map.pack.add"`, `"region_id":"us-east"`,
+		`"expected_bytes":980000001`, `"expected_sha256":"` + strings.Repeat("a", 64) + `"`} {
+		if !strings.Contains(last, want) {
+			t.Fatalf("missing %q in %q", want, last)
+		}
+	}
+}
+
 func TestSubjectsListAndCheck(t *testing.T) {
 	calls := startMapsHub(t)
 	r := run(t, "", false, "subjects", "list")
@@ -103,5 +147,47 @@ func TestSubjectsListAndCheck(t *testing.T) {
 	}
 	if r := run(t, "", false, "subjects", "check", "x", "--publisher", "robot"); r.code == 0 {
 		t.Fatalf("an unknown publisher is refused: %+v", r)
+	}
+}
+
+func TestMapRegionsImportsAndCatalogue(t *testing.T) {
+	calls := startMapsHub(t)
+	r := run(t, "", false, "maps", "regions")
+	for _, want := range []string{"us-east", "Eastern United States", "0.98 GB", "maps.example.test"} {
+		if r.code != 0 || !strings.Contains(r.out, want) {
+			t.Fatalf("regions missing %q: %+v", want, r)
+		}
+	}
+	r = run(t, "", false, "maps", "import")
+	if r.code != 0 || !strings.Contains(r.out, "planet.pmtiles") || !strings.Contains(r.out, "convert it first") || !strings.Contains(r.out, ".incoming") {
+		t.Fatalf("import list: %+v", r)
+	}
+	if r = run(t, "", false, "maps", "import", "planet.pmtiles", "--id", "planet", "--name", "World"); r.code != 0 || !strings.Contains(r.out, "act-3") {
+		t.Fatalf("import: %+v", r)
+	}
+	key := filepath.Join(t.TempDir(), "regions.pub")
+	if err := os.WriteFile(key, []byte("-----BEGIN PUBLIC KEY-----\nabc\n-----END PUBLIC KEY-----\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if r = run(t, "", false, "maps", "catalogue", "set", "--url", "https://maps.example.test/regions.json", "--public-key-file", key); r.code != 0 {
+		t.Fatalf("catalogue set: %+v", r)
+	}
+	if r = run(t, "", false, "maps", "catalogue", "set", "--public-key-file", filepath.Join(t.TempDir(), "missing.pub")); r.code == 0 {
+		t.Fatalf("an unreadable key file must be refused: %+v", r)
+	}
+	var posts []string
+	for _, c := range *calls {
+		if strings.HasPrefix(c, "POST /v1/actions") {
+			posts = append(posts, c)
+		}
+		if strings.Contains(c, "/approve") {
+			t.Fatalf("the CLI must never approve: %v", *calls)
+		}
+	}
+	if len(posts) != 2 || !strings.Contains(posts[0], `"type":"map.pack.import"`) || !strings.Contains(posts[0], `"file":"planet.pmtiles"`) ||
+		!strings.Contains(posts[0], `"id":"planet"`) || !strings.Contains(posts[0], `"region":"World"`) ||
+		!strings.Contains(posts[1], `"type":"map.catalogue.set"`) || !strings.Contains(posts[1], `"url":"https://maps.example.test/regions.json"`) ||
+		!strings.Contains(posts[1], "BEGIN PUBLIC KEY") {
+		t.Fatalf("posts %q", posts)
 	}
 }

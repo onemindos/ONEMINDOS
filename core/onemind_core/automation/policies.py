@@ -187,6 +187,7 @@ class PolicyService:
         self.can_file: Callable[[str], bool] = lambda _type: True
         # Who a legacy wildcard may cover: person id -> role (identity), unknown means not covered.
         self.person_role: Callable[[str], str | None] = lambda _pid: None
+        self.mode_allowed: Callable[[str, datetime], bool] = lambda _type, _at: True
 
     def _wildcard_covers(self, kind: str, who: str) -> bool:
         """May a legacy `person:*` / `automation:*` entry cover this requester? Fails closed."""
@@ -316,6 +317,8 @@ class PolicyService:
             return [], "no_policy"
         if registry.policy_may_cover(action_type, params, stored_risk):
             return [], "never_by_policy"
+        if not self.mode_allowed(action_type, at):
+            return [], "held_by_mode"
         who = requester_key(requested_by)
         kind = who.split(":", 1)[0]
         matched, reason = [], "no_policy"

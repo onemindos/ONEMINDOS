@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { expect, it } from 'vitest';
+import viteConfig from '../../../vite.config.ts?raw';
 import { THREE_MARKER, checkBundle } from './bundle-check.mjs';
 
 const THREE = `window.${THREE_MARKER}="187";`;
@@ -38,4 +39,12 @@ it('never passes empty: no build, no entry or no three.js at all is a failure', 
   expect(checkBundle({ 'index.html': '<p>', 'assets/x.js': THREE }).problems).toEqual(['index.html names no module script']);
   expect(checkBundle({ 'index.html': html, 'assets/index-a.js': '', 'assets/vendor-b.js': '' }).problems)
     .toEqual(['no chunk carries three.js: the spatial engine is missing from the build']);
+});
+
+it('merges small chunks, so a cold load stays under the gateway read limit (golden path, flow 01)', () => {
+  // core guard.py allows 20 unauthenticated GETs a second, burst 180, per address. Split by import alone, a cold
+  // load fetched about 40 files and a second load seconds later got 429 on lazy chunks.
+  // Read as text: the build config cannot load in the jsdom test environment.
+  const size = /experimentalMinChunkSize:\s*([\d_]+)/.exec(viteConfig)?.[1];
+  expect(Number(size?.replaceAll('_', ''))).toBeGreaterThanOrEqual(20_000);
 });

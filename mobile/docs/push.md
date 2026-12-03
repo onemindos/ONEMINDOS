@@ -46,7 +46,7 @@ Urgency: high                             (approvals) | normal
 <encrypted> {"notification_id": "ntf_01J…", "box_id": "<instance id>"}
 ```
 
-The ntfy app (distributor) wakes `OneMindPushService`. If the app's JavaScript is running it fetches `GET /v1/notifications/{id}` and shows the real title and body; if not, the service shows "OneMind — Something new on your box" and opens the Inbox on tap. Anything in the ping that is not an id is ignored, never displayed.
+The ntfy app (distributor) wakes `OneMindPushService`. While the app's JavaScript is running, it can fetch `GET /v1/notifications/{id}` and display the hub's message. When the phone only has the opaque ping, a tap opens the app and looks it up using the signed-in hub session. An approval notification opens its request in Needs you. Other notifications open the Inbox.
 
 No Google account, Play Services or Firebase is involved; the app's manifest blocks the FCM permission.
 
@@ -54,9 +54,9 @@ No Google account, Play Services or Firebase is involved; the app's manifest blo
 
 The phone walks the owner through three steps and shows each one's state.
 
-1. **ntfy on the box.** The phone reads `GET /v1/apps`. If the Market app `ntfy` (`apps/ntfy`) is not installed, it offers **Ask to install ntfy on the box**: one `app.install` request (`POST /v1/actions`) that waits in Approvals. Nothing is installed until an owner approves it. While a request waits, the button is not offered again. A person who cannot file requests is told to ask an owner.
-2. **ntfy on this phone.** The box's ntfy address is the app's own name on the box, `ntfy.<box>.local` (the same rule as the dashboard's Open link; it can be shown only when the phone is connected to the box by its `.local` name). The screen shows it with **Copy or share address**. If no UnifiedPush distributor is installed, **Get ntfy (F-Droid)** opens ntfy's F-Droid page; in ntfy, open Settings and set **Default server** to that address. Turn on stays disabled until a distributor exists and ntfy on the box is installed.
-3. **Turn on push.** The phone fetches the box's VAPID key (`GET /v1/push/vapid-public-key`), registers with the distributor, and sends `POST /v1/push/registrations` with `platform: unifiedpush`, the endpoint and the Web Push keys. It then shows the box's registration from `GET /v1/push/registrations` (label, since) and the time the last ping reached the phone, also while the app was closed. If the endpoint is not on the box's ntfy (ntfy still points at another server, such as ntfy.sh), the screen says so.
+1. **ntfy on the box.** The phone checks `GET /v1/apps` and `GET /v1/actions`. If the Market lists ntfy and there is no open install request, **Ask to install ntfy on the box** creates an `app.install` request for an owner to review in Needs you.
+2. **ntfy on this phone.** Install a UnifiedPush distributor such as ntfy from F-Droid and configure a server reachable from both the box and phone. The box's local app address (`ntfy.<box>.local`) requires OneMind sign-in. See the delivery limit below.
+3. **Turn on push.** The phone fetches the box's VAPID key, registers the distributor endpoint and Web Push keys, and verifies the registration with `GET /v1/push/registrations`. Settings also shows the last ping recorded on this phone. That timestamp is shared across hub registrations.
 
 ### 3.2 Open before the device proof
 
@@ -105,11 +105,11 @@ The generic text is what an iPhone shows if nothing replaces it. The key, the te
 |---|---|---|
 | App open | module event → refresh; the Inbox and a local notification show the fetched text | APNs delivers to the app; the generic banner is suppressed; refresh as on Android |
 | App in the background, JavaScript alive | module event → fetch `GET /v1/notifications/{id}` → local notification with the text | iOS shows the generic alert (until §6) |
-| App closed | service shows the generic notification and records the ping time (Settings shows it); tap opens the Inbox | iOS shows the generic alert (until §6); tap opens the Inbox |
+| App closed | service shows a generic notification and records the ping time. A tap resolves the notification on the hub and opens Needs you or Inbox. | iOS shows a generic alert until §6. The app resolves the notification on tap. |
 
 On Android 12 and later, a closed-app ping with a valid notification ID offers Review and Deny. A ping carries no topic, so Deny fetches the notification before confirming a pending request. On earlier Android versions, tap the notification to open OneMind.
 
-A notification never approves anything. One about a pending request opens the Approvals tab, where approval needs the owner and, when required, a passkey (NOTIFY-7).
+Approval notifications open Needs you for owner review. Approval requires a signing credential (NOTIFY-7).
 
 ## 6. Next: the iOS Notification Service Extension (needs F-4)
 A Notification Service Extension runs for each push with `mutable-content: 1` and may change the text before iOS shows it (about 30 s budget). It reads the box URL and a short-lived access token from a keychain item shared with the app through an App Group, calls `GET /v1/notifications/{opaque_id}`, and sets the title and body. On any failure it leaves the generic text. Building it needs the Apple developer account (App Group and push entitlements), an extension target added through a config plugin (`@bacons/apple-targets`, MIT, build time only) and a device to test on.

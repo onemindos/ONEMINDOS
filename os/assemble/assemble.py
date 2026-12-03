@@ -104,6 +104,12 @@ def part(layout, label):
 
 
 # ------------------------------------------------------------------ tree
+def lab_board(board):
+    if board["name"] != "x86_64-efi":
+        sys.exit("ERROR: dev updates support x86_64-efi lab images only")
+    return dict(board, compatible=board["compatible"] + "-dev")
+
+
 def cmd_tree(a):
     board = load_board(a.board)
     tree = os.path.join(a.work, "tree")
@@ -111,7 +117,27 @@ def cmd_tree(a):
         shutil.rmtree(tree)
     os.makedirs(tree)
     run("tar", "--numeric-owner", "-xpf", a.rootfs, "-C", tree)
+    dev_root = getattr(a, "dev_channel_root", None)
+    if dev_root:
+        board = lab_board(board)
+        if getattr(a, "boot", None) == "efi":
+            sys.exit("ERROR: dev updates do not ship a Secure Boot trust chain")
     finalize(tree, board, a.version, a.keyring, a.overlay or [], getattr(a, "boot", None) or "grub")
+    marker = os.path.join(tree, "usr/lib/onemind/dev-update")
+    root = os.path.join(tree, "usr/lib/onemind/tuf/dev/root.json")
+    if any(os.path.lexists(path) for path in (marker, root)):
+        sys.exit("ERROR: dev trust must come from --dev-channel-root, never from a rootfs or overlay")
+    if dev_root:
+        os.makedirs(os.path.dirname(root), exist_ok=True)
+        shutil.copyfile(dev_root, root)
+        with open(marker, "x", encoding="ascii") as stream:
+            stream.write("lab-dev-v1\n")
+        wants = os.path.join(tree, "etc/systemd/system/multi-user.target.wants")
+        os.makedirs(wants, exist_ok=True)
+        os.symlink("/usr/lib/systemd/system/onemind-update-dev.service",
+                   os.path.join(wants, "onemind-update-dev.service"))
+        with open(os.path.join(tree, "usr/lib/os-release"), "a", encoding="ascii") as stream:
+            stream.write('ONEMIND_UPDATE_CHANNEL="dev"\n')
 
 
 # Secure Boot route (S-13, #148): RAUC's efi backend picks the slot by switching firmware boot entries (BootNext for the
@@ -173,7 +199,9 @@ def reset_machine_id(tree):
     /etc/machine-id stays an empty file: on the read-only root systemd then makes a transient id at each boot
     (handbook/findings.md F-05). /var/lib/dbus/machine-id becomes the upstream symlink to /etc/machine-id: when it is
     a filled file, systemd seeds the transient id from it (machine-id(5), "Initialization"), so every machine from one
-    image boots with the build container's id and only the first one can join a hub (409 duplicate_node_id)."""
+    image boots with the build container's id and only the first one can join a hub (409 duplicate_node_id).
+    The first boot's id is then kept on /data and put back at every later boot (usr/lib/onemind/machine-id-keep,
+    rv7 OS-07), so each box keeps one id of its own."""
     etc = os.path.join(tree, "etc", "machine-id")
     if os.path.lexists(etc):
         os.remove(etc)
@@ -563,6 +591,8 @@ def bundle_manifest(board, version, fmt, efi=False):
 
 def cmd_bundle(a):
     board = load_board(a.board)
+    if getattr(a, "dev_channel", False):
+        board = lab_board(board)
     sb_key, sb_cert, work = getattr(a, "sb_key", None), getattr(a, "sb_cert", None), getattr(a, "work", None)
     efi = bool(sb_key or sb_cert)
     if efi and not (sb_key and sb_cert and work):
@@ -593,6 +623,9 @@ def same_fs(p, d):
 
 # ------------------------------------------------------------------ image
 def cmd_image(a):
+    if getattr(a, "dev_channel_root", None) and any(
+            getattr(a, key, None) for key in ("cert", "key", "sb_key", "sb_cert")):
+        sys.exit("ERROR: a dev channel image takes public trust only")
     os.makedirs(a.out_dir, exist_ok=True)
     sb = dict(sb_key=getattr(a, "sb_key", None), sb_cert=getattr(a, "sb_cert", None))
     if sb["sb_key"] or sb["sb_cert"]:
@@ -646,6 +679,7 @@ def main():
         p.add_argument("--board", required=True); p.add_argument("--rootfs", required=True)
         p.add_argument("--work", required=True); p.add_argument("--version", required=True)
         p.add_argument("--keyring", required=True); p.add_argument("--overlay", action="append")
+        p.add_argument("--dev-channel-root", help="public lab-only TUF root (x86_64-efi only)")
         p.add_argument("--boot", choices=BOOT_ROUTES, help="RAUC backend: grub (default) or efi (Secure Boot image)")
     e.add_argument("--work", required=True); e.add_argument("--out", required=True)
     e.add_argument("--size-mib", type=int)
@@ -662,6 +696,7 @@ def main():
     for p in (d, i, b):   # Secure Boot (S-13): one signed UKI per slot on the disk and in the bundle; a dev image has none
         p.add_argument("--sb-key"); p.add_argument("--sb-cert")
     b.add_argument("--work", help="Secure Boot bundle: the assembler work dir whose tree/ holds the kernel and initrd")
+    b.add_argument("--dev-channel", action="store_true", help="lab-only RAUC compatibility")
     a = ap.parse_args()
     a.fn(a)
 

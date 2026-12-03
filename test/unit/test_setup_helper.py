@@ -88,7 +88,9 @@ class HelperInput(Root):
 
     def test_apply_config_shape(self):
         for cfg in ("role=hub", ["hub"], {}, {"name": "x"}, {"role": "hub", "owner": "me"},
-                    {"role": 1}, {"role": "hub", "name": None}, {"role": "worker", "join_code": "x" * 4000}):
+                    {"role": 1}, {"role": "hub", "name": None}, {"role": "worker", "join_code": "x" * 4000},
+                    # owner-only keys come from onemind.conf or the user-data, never the wizard's form (V-1612-1)
+                    {"role": "hub", "secrets_serial": "yes"}, {"role": "hub", "owner_token_sha256": "ab" * 32}):
             self.refused(req(op="apply", config=cfg), "bad-request")
         self.assertFalse(os.path.exists(self.p.state))
 
@@ -115,7 +117,27 @@ class HelperApplies(Root):
         self.assertEqual(text(f), CODE + "\n")
         self.assertEqual(stat.S_IMODE(os.stat(f).st_mode), 0o600)
         self.assertEqual(stat.S_IMODE(os.stat(self.p.run).st_mode), 0o711)
-        self.assertIn(f"ONEMIND SETUP CODE: {CODE}", text(self.p.console))
+        self.assertNotIn(CODE, text(self.p.console))                  # never /dev/console (V-1612-2)
+        self.assertIn("setup code is shown on this box's screen", text(self.p.console))
+
+    def test_setup_code_on_the_screen_never_a_serial_port(self):
+        # Second review V-1612-2: the code lets another device finish setup and see the owner token, so it follows
+        # the token's rule (rv7 OS-03): the screen's terminals, a serial port only with onemind.secrets-serial.
+        for t in ("tty0", "ttyS0"):
+            open(os.path.join(self.p.dev, t), "w").close()
+        os.makedirs(os.path.dirname(self.p.console_active))
+        with open(self.p.console_active, "w") as f:
+            f.write("tty0 ttyS0\n")
+        helper.handle(self.p, req(op="publish-code", code=CODE))
+        self.assertIn(f"ONEMIND SETUP CODE: {CODE}", text(os.path.join(self.p.dev, "tty0")))
+        self.assertNotIn(CODE, text(os.path.join(self.p.dev, "ttyS0")) + text(self.p.console))
+        os.makedirs(os.path.dirname(self.p.secrets_serial))
+        with open(self.p.secrets_serial, "w") as f:
+            f.write("yes\n")
+        code2 = "3456789ABC"
+        helper.handle(self.p, req(op="publish-code", code=code2))
+        self.assertIn(f"ONEMIND SETUP CODE: {code2}", text(os.path.join(self.p.dev, "ttyS0")))
+        self.assertNotIn(code2, text(self.p.console))
 
     def test_apply_a_worker(self):
         helper.handle(self.p, req(op="publish-code", code=CODE))

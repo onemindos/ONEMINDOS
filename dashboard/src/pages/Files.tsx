@@ -2,32 +2,61 @@
 // The Files window (FILES-01, D-016): browse, upload over tus, download, preview, trash, and ask for
 // folder access. The owner reviews rename, share link, folder grant and permanent trash requests in
 // Sharing. Approvals are bound to the reviewed plan.
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { uuid4 } from '@onemind/sdk';
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useLocation } from 'react-router';
+import { uuid4, type components } from '@onemind/sdk';
 import { Button, Card, Dialog, PageHeader, StatusPill } from '@onemind/ui';
 import { FilesApi, human, type CreatedShare, type Entry, type FileRequest, type FileRoot, type Preview, type ShareLink, type TrashItem } from '../files/api';
+import { fileLocation, fileLocationRoot, type FileLocation } from '../files/location';
 import { SendToButton } from './FilesSendTo';
+import { postDocument } from '../files/office';
 import { usePoll } from '../lib/hooks';
 import { useSignedIn } from '../session';
 import { useShell } from '../shell/Shell';
 import { FilesQuotas } from './FilesQuotas';
+import { FilesDownloads } from './FilesDownloads';
 import { FilesDropZone, FilesFooter, FilesLayout } from './files/FilesAtlas';
+import { FileHistory } from './files/FileHistory';
 import { Load, TextField, useRun } from './parts';
 
-type Tab = 'files' | 'trash' | 'sharing' | 'quotas';
+type Tab = 'files' | 'documents' | 'trash' | 'sharing' | 'downloads' | 'quotas';
+const tabName: Record<Tab, string> = {
+  files: 'Files', documents: 'Documents', trash: 'Trash', sharing: 'Sharing', downloads: 'Held downloads', quotas: 'Storage limits',
+};
+type Office = components['schemas']['OfficeEngineView'];
 const parent = (p: string) => p.replace(/\/[^/]+$/, '') || '/';
 const when = (iso: string) => (Number.isNaN(Date.parse(iso)) ? iso : new Date(iso).toLocaleString());
 
 export function Files() {
   const { token, person, mock, account, principal } = useSignedIn();
   const { role } = useShell();
+  const { search } = useLocation();
   if (mock) return <><PageHeader title="Files" /><p role="status">Connect to a real hub to browse files. Demo mode has no file storage.</p></>;
-  return <LiveFiles key={person} token={token} person={account?.id ?? principal?.id} role={role} />;
+  const query = new URLSearchParams(search);
+  const linked = query.has('root') || query.has('path');
+  const target = linked ? fileLocation(query) ?? null : undefined;
+  return <LiveFiles key={`${person}:${linked ? search : ''}`} token={token} person={account?.id ?? principal?.id} role={role} target={target} />;
+}
+
+export function FilesTrash() {
+  const { token, mock } = useSignedIn();
+  const { role } = useShell();
+  const api = useMemo(() => new FilesApi(token), [token]);
+  const run = useRun();
+  const canUseTrash = role === 'owner' || role === 'adult' || role === 'teen' || role === 'child';
+  return <div className="dash-stack">
+    <PageHeader title="Trash" />
+    {mock ? <p role="status">Connect to a real hub to browse the trash.</p>
+      : canUseTrash ? <TrashTab api={api} run={run} owner={role === 'owner'} canUseSharedTrash={role === 'owner' || role === 'adult'} />
+      : <p>This account has no personal trash.</p>}
+  </div>;
 }
 
 // #1232: every person role uses Files for their own data. A guest has no Home (so no trash of their own) and
 // only an owner stores limits or decides a request; the hub enforces all of it, this only decides what is offered.
-function LiveFiles({ token, person, role }: { token: string; person?: string; role: string | null | undefined }) {
+function LiveFiles({ token, person, role, target }: {
+  token: string; person?: string; role: string | null | undefined; target?: FileLocation | null;
+}) {
   const owner = role === 'owner';
   const canUseSharedTrash = owner || role === 'adult';
   const canUseTrash = canUseSharedTrash || role === 'teen' || role === 'child';
@@ -35,19 +64,29 @@ function LiveFiles({ token, person, role }: { token: string; person?: string; ro
   const api = useMemo(() => new FilesApi(token), [token]);
   const run = useRun();
   const roots = usePoll(() => api.roots(), 60_000);
+  const engine = usePoll(() => owner ? api.officeEditor() : Promise.resolve(undefined), owner ? 60_000 : 0);
+  const office = owner && engine.data?.origin ? engine.data : undefined;
   const [tab, setTab] = useState<Tab>('files');
   const [root, setRoot] = useState<FileRoot>();
-  const current = root ?? roots.data?.[0];
+  const current = root ?? (target ? fileLocationRoot(target, roots.data ?? []) : target === null ? undefined : roots.data?.[0]);
+  const showTarget = !root && target !== undefined;
+  const active = tab === 'documents' && !office ? 'files' : tab;
   return <div className="dash-stack">
     <PageHeader title="Files" lede="Your files on your box. The owner reviews rename and sharing requests, folder access and permanent trash deletion in Sharing." />
     <div role="group" aria-label="Files sections">
-      {(['files', ...(canUseTrash ? ['trash'] : []), 'sharing', ...(owner ? ['quotas'] : [])] as Tab[]).map((t) => <Button key={t} variant={tab === t ? 'primary' : 'secondary'} aria-pressed={tab === t} onClick={() => setTab(t)}>{t === 'files' ? 'Files' : t === 'trash' ? 'Trash' : t === 'sharing' ? 'Sharing' : 'Storage limits'}</Button>)}
+      {(['files', ...(office ? ['documents'] : []), ...(canUseTrash ? ['trash'] : []), 'sharing', ...(role === 'guest' ? [] : ['downloads']), ...(owner ? ['quotas'] : [])] as Tab[]).map((t) => <Button key={t} variant={active === t ? 'primary' : 'secondary'} aria-pressed={active === t} onClick={() => setTab(t)}>{tabName[t]}</Button>)}
     </div>
+    {owner && engine.error?.reason === 'office_engine_unavailable' && <p role="status">The configured office engine is unavailable.</p>}
     <Load res={roots} what="Loading your spaces">{(rs) => rs.length === 0 ? <p>No space is available to this account.</p> : <>
-      {tab === 'files' && <FilesLayout roots={rs} current={current} onPick={setRoot}>
-        {current && <Browser key={current.root} api={api} space={current} run={run} canShare={canShare} onChanged={() => void roots.reload()} />}
+      {(active === 'files' || active === 'documents') && <FilesLayout roots={rs} current={current} onPick={setRoot}>
+        {current ? (showTarget && target && active === 'files'
+          ? <FileLinkBrowser api={api} space={current} run={run} canShare={canShare} onChanged={() => void roots.reload()} path={target.path} />
+          : <Browser key={`${active}:${current.root}:${current.path}`} api={api} space={current} run={run} canShare={canShare}
+            office={active === 'documents' ? office : undefined} onChanged={() => void roots.reload()} />)
+          : showTarget && <p role="status">{target === null ? 'This file link is invalid.' : 'That file location is unavailable to this account.'}</p>}
       </FilesLayout>}
       {tab === 'trash' && canUseTrash && <TrashTab api={api} run={run} canUseSharedTrash={canUseSharedTrash} owner={owner} />}
+      {tab === 'downloads' && role !== 'guest' && <FilesDownloads api={api} run={run} owner={owner} />}
       {tab === 'quotas' && owner && <FilesQuotas api={api} run={run} />}
       {tab === 'sharing' && <Sharing api={api} run={run} person={person} roots={rs} canShare={canShare} owner={owner} />}
     </>}</Load>
@@ -56,8 +95,21 @@ function LiveFiles({ token, person, role }: { token: string; person?: string; ro
 
 type Run = ReturnType<typeof useRun>;
 
-function Browser({ api, space, run, canShare, onChanged }: { api: FilesApi; space: FileRoot; run: Run; canShare: boolean; onChanged: () => void }) {
-  const [dir, setDir] = useState(space.path);
+interface BrowserProps { api: FilesApi; space: FileRoot; run: Run; canShare: boolean; onChanged: () => void; office?: Office }
+
+function FileLinkBrowser({ path, ...props }: BrowserProps & { path: string }) {
+  const entry = usePoll(() => props.api.stat(props.space.root, path), 0);
+  return <Load res={entry} what="Opening the file location">{(item) => item.type === 'dir'
+    ? <Browser {...props} initialDir={item.path} />
+    : item.type === 'file'
+      ? <Browser {...props} initialDir={parent(item.path)} initialPreview={item} />
+      : <p role="status">This file type cannot be opened.</p>}</Load>;
+}
+
+function Browser({ api, space, run, canShare, onChanged, office, initialDir = space.path, initialPreview }: BrowserProps & {
+  initialDir?: string; initialPreview?: Entry;
+}) {
+  const [dir, setDir] = useState(initialDir);
   const entries = usePoll(() => api.list(space.root, dir), 30_000);
   const [seen, setSeen] = useState<{ entry: Entry; preview?: Preview; image?: string; error?: string }>();
   const [folderOpen, setFolderOpen] = useState(false);
@@ -67,26 +119,65 @@ function Browser({ api, space, run, canShare, onChanged }: { api: FilesApi; spac
   const [newName, setNewName] = useState('');
   const [renameRequest, setRenameRequest] = useState('');
   const [sharing, setSharing] = useState<Entry>();
+  const [history, setHistory] = useState<Entry>();
   const [progress, setProgress] = useState<{ name: string; done: number; total: number }>();
   const [uploadError, setUploadError] = useState('');
   const input = useRef<HTMLInputElement>(null);
   const crumbs = dir.split('/').filter(Boolean);
   const imageUrl = useRef<string | undefined>(undefined);
+  const frame = useRef<HTMLIFrameElement>(null);
+  const frameName = useId();
+  const [frameVersion, setFrameVersion] = useState(0);
+  const [edited, setEdited] = useState<Entry>();
+  const [opening, setOpening] = useState(false);
+  const [officeError, setOfficeError] = useState('');
+  const previewRequest = useRef(0);
   useEffect(() => { void entries.reload(); }, [dir]); // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => () => { if (imageUrl.current) URL.revokeObjectURL(imageUrl.current); }, []);
+  useEffect(() => () => {
+    previewRequest.current++;
+    if (imageUrl.current) URL.revokeObjectURL(imageUrl.current);
+  }, []);
+  const closePreview = () => { previewRequest.current++; setSeen(undefined); };
 
-  const open = (e: Entry) => { if (e.type === 'dir') { setDir(e.path); setSeen(undefined); } else void look(e); };
-  const look = async (entry: Entry) => {
+  const edit = async (entry: Entry, origin: string) => {
+    const target = frame.current;
+    if (!target) return;
+    setOpening(true);
+    setOfficeError('');
+    try {
+      const grant = await api.openDocument(space.root, entry.path);
+      if (!target.isConnected) return;
+      postDocument(origin, target, grant);
+      setEdited(entry);
+    } catch (e) {
+      setOfficeError(e instanceof Error ? e.message : 'Could not open this document.');
+    } finally { setOpening(false); }
+  };
+  const look = useCallback(async (entry: Entry) => {
+    const request = ++previewRequest.current;
     setSeen({ entry });
     try {
       const preview = await api.preview(space.root, entry.path);
       let image: string | undefined;
       if (preview.kind === 'image' && preview.inline_safe && preview.size <= 10_000_000) {
+        if (request !== previewRequest.current) return;
+        const blob = await api.fetchBlob(space.root, entry.path, true);
+        if (request !== previewRequest.current) return;
         if (imageUrl.current) URL.revokeObjectURL(imageUrl.current);
-        image = imageUrl.current = URL.createObjectURL(await api.fetchBlob(space.root, entry.path, true));
+        image = imageUrl.current = URL.createObjectURL(blob);
       }
-      setSeen({ entry, preview, image });
-    } catch (e) { setSeen({ entry, error: e instanceof Error ? e.message : String(e) }); }
+      if (request === previewRequest.current) setSeen({ entry, preview, image });
+    } catch (error) {
+      if (request === previewRequest.current) setSeen({ entry, error: error instanceof Error ? error.message : String(error) });
+    }
+  }, [api, space.root]);
+  useEffect(() => {
+    if (initialPreview) void look(initialPreview);
+  }, [initialPreview, look]);
+  const open = (entry: Entry) => {
+    if (entry.type === 'dir') { setDir(entry.path); closePreview(); }
+    else if (office?.origin) void edit(entry, office.origin);
+    else void look(entry);
   };
   const download = (e: Entry) => void run(async () => {
     const url = URL.createObjectURL(await api.fetchBlob(space.root, e.path));
@@ -104,7 +195,8 @@ function Browser({ api, space, run, canShare, onChanged }: { api: FilesApi; spac
     setProgress(undefined); if (input.current) input.current.value = '';
     void entries.reload(); onChanged();
   };
-  const files = (entries.data ?? []);
+  const files = (entries.data ?? []).filter((entry) => !office || entry.type === 'dir' ||
+    office.extensions.includes(/\.([^.]+)$/.exec(entry.name)?.[1]?.toLowerCase() ?? ''));
   return <Card title={space.name} aside={<span className="om-hint">{human(space.used_bytes)} used{space.quota_bytes ? ` of ${human(space.quota_bytes)}` : ''}{space.free_bytes !== null ? ` · ${human(space.free_bytes)} free on the box` : ''}</span>}>
     <nav aria-label="Folder path">
       <Button size="sm" variant="ghost" onClick={() => setDir(space.path)}>{space.name}</Button>
@@ -121,22 +213,34 @@ function Browser({ api, space, run, canShare, onChanged }: { api: FilesApi; spac
     </div>
     {progress && <p role="status">Uploading {progress.name}: {human(progress.done)} of {human(progress.total)}</p>}
     {uploadError && <p role="alert">{uploadError}</p>}
+    {office && <>
+      {opening && <p role="status">Opening document…</p>}
+      {officeError && <p role="alert">{officeError}</p>}
+      {edited && <Button size="sm" variant="secondary" disabled={opening} onClick={() => {
+        setEdited(undefined); setFrameVersion((version) => version + 1);
+      }}>Close editor</Button>}
+      <iframe key={frameVersion} ref={frame} name={frameName} title={edited ? `Office editor: ${edited.name}` : 'Office editor'}
+        hidden={!edited} className="om-office-frame" referrerPolicy="no-referrer"
+        sandbox="allow-forms allow-scripts allow-same-origin allow-downloads" />
+    </>}
     {entries.error && entries.data !== undefined && <p role="status">Could not refresh. Showing the folder as last fetched.</p>}
-    <Load res={entries} what="Loading folder">{() => files.length === 0 ? <p>This folder is empty.</p> : <table className="om-table">
+    <Load res={entries} what="Loading folder">{() => files.length === 0 ? <p>{office ? 'No documents in this folder.' : 'This folder is empty.'}</p> : <table className="om-table">
       <thead><tr><th scope="col">Name</th><th scope="col">Size</th><th scope="col">Modified</th><th scope="col">Actions</th></tr></thead>
       <tbody>{files.map((e) => <tr key={e.path}>
-        <td><Button size="sm" variant="ghost" aria-label={`${e.type === 'dir' ? 'Open folder' : 'Preview'} ${e.name}`} onClick={() => open(e)}>{e.type === 'dir' ? '📁 ' : ''}{e.name}</Button></td>
+        <td><Button size="sm" variant="ghost" aria-label={`${e.type === 'dir' ? 'Open folder' : office ? 'Open document' : 'Preview'} ${e.name}`}
+          disabled={opening && e.type !== 'dir'} onClick={() => open(e)}>{e.type === 'dir' ? '📁 ' : ''}{e.name}</Button></td>
         <td>{e.type === 'dir' ? '' : human(e.size)}</td><td>{when(e.mtime)}</td>
         <td>{e.type !== 'dir' && <Button size="sm" variant="secondary" aria-label={`Download ${e.name}`} onClick={() => download(e)}>Download</Button>}{' '}
           {e.type !== 'dir' && <><SendToButton api={api} space={space} entry={e} />{' '}</>}
           {space.writable && <><Button size="sm" variant="secondary" aria-label={`Rename ${e.name}`} onClick={() => { setNewName(e.name); setRenaming(e); }}>Rename</Button>{' '}</>}
+          {e.type === 'file' && <><Button size="sm" variant="secondary" aria-label={`History of ${e.name}`} onClick={() => setHistory(e)}>History</Button>{' '}</>}
           {canShare && e.type === 'file' && <><Button size="sm" variant="secondary" aria-label={`Share link for ${e.name}`} onClick={() => setSharing(e)}>Share link</Button>{' '}</>}
           {space.writable && <Button size="sm" variant="secondary" aria-label={`Move ${e.name} to trash`} onClick={() => setDoomed(e)}>Move to trash</Button>}</td>
       </tr>)}</tbody>
     </table>}</Load>
     {files.length > 0 && <FilesFooter entries={files} />}
     {space.writable && <FilesDropZone busy={!!progress} onFiles={(f) => void upload(f)} />}
-    {seen && <Card as="article" title={`Preview: ${seen.entry.name}`} variant="sunken" aside={<Button size="sm" variant="ghost" onClick={() => setSeen(undefined)}>Close preview</Button>}>
+    {seen && <Card as="article" title={`Preview: ${seen.entry.name}`} variant="sunken" aside={<Button size="sm" variant="ghost" onClick={closePreview}>Close preview</Button>}>
       {seen.error ? <p role="alert">{seen.error}</p> : !seen.preview ? <p role="status">Loading preview…</p> : <>
         <dl className="om-facts"><div><dt>Type</dt><dd>{seen.preview.mime}</dd></div><div><dt>Size</dt><dd>{human(seen.preview.size)}</dd></div>
           {seen.preview.image && <div><dt>Dimensions</dt><dd>{seen.preview.image.width} × {seen.preview.image.height}</dd></div>}</dl>
@@ -154,6 +258,7 @@ function Browser({ api, space, run, canShare, onChanged }: { api: FilesApi; spac
       actions={<Button disabled={!newName.trim() || newName.includes('/') || newName.trim() === renaming?.name} onClick={() => void run(async () => { const r = await api.rename(space.root, renaming!.path, newName.trim()); setRenameRequest(r.id); setRenaming(undefined); setSeen(undefined); await entries.reload(); }, 'Could not request the rename')}>Request rename</Button>}>
       <TextField id="files-rename" label="New name" value={newName} onChange={setNewName} />
     </Dialog>
+    {history && <FileHistory key={history.path} api={api} space={space} entry={history} run={run} onClose={() => setHistory(undefined)} onRestored={() => void entries.reload()} />}
     {sharing && <ShareDialog key={sharing.path} api={api} run={run} space={space} entry={sharing} onClose={() => setSharing(undefined)} />}
     <Dialog role="alertdialog" open={!!doomed} onClose={() => setDoomed(undefined)} title={`Move ${doomed?.name ?? ''} to the trash?`} description="It stays in the trash and can be restored until the trash is emptied or its retention ends."
       actions={<Button onClick={() => void run(async () => { await api.trash(space.root, doomed!.path); setDoomed(undefined); setSeen(undefined); await entries.reload(); onChanged(); }, 'Could not move to the trash')}>Move to trash</Button>}>

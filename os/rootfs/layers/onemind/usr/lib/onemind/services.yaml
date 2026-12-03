@@ -12,7 +12,13 @@ services:
      depends_on: [onemind-nats.service, onemind-host.socket],
      description: "The front door: dashboard, phone app, CLI and agents all talk to it. It holds the approval queue and the audit log."}
   - {unit: onemind-gateway-kube.service, name: Gateway Kubernetes access, docs: docs/leap/core/IMAGES.md, restartable: false, risk: low,
-     depends_on: [k3s.service], description: "Waits for Kubernetes at boot and gives the gateway its limited access file, so it can install and run apps."}
+     depends_on: [k3s.service], description: "Gives the gateway its limited Kubernetes access file with a 24-hour key, at boot and every 6 hours, so it can install and run apps."}
+  - {unit: onemind-gateway-kube.timer, name: Gateway Kubernetes key renewal, docs: docs/leap/core/SECURITY.md, restartable: false, risk: low,
+     depends_on: [onemind-gateway-kube.service], description: "Renews the gateway's 24-hour Kubernetes key every 6 hours, so a stolen key stops working within a day."}
+  - {unit: onemind-pim-dav.socket, name: Calendar and contacts socket, docs: docs/leap/core/FILE-SHARING.md, restartable: false, risk: low,
+     depends_on: [], description: "Lets only the gateway reach the calendar and contacts service on this box."}
+  - {unit: onemind-pim-dav.service, name: Calendar and contacts sync, docs: docs/leap/core/FILE-SHARING.md, restartable: true, risk: medium,
+     depends_on: [onemind-pim-dav.socket], description: "Syncs calendars and address books with native CalDAV and CardDAV clients."}
   - {unit: onemindd.service, name: Node agent, docs: docs/leap/core/PLUMBING.md, restartable: true, risk: medium, depends_on: [onemind-nats.service],
      description: "Reports this machine's health to the hub every few seconds and answers the local API. Without it the hub shows the machine offline."}
   - {unit: k3s.service, name: Kubernetes (k3s), docs: docs/ARCHITECTURE.md, restartable: true, risk: high, depends_on: [],
@@ -44,6 +50,8 @@ services:
      risk: low, depends_on: [onemind-nats-reload.service], description: "Watches the per-machine access list the gateway writes and starts the reload when it changes."}
   - {unit: onemind-headscale.service, name: Mesh coordinator, docs: docs/architecture/NETWORKING.md, restartable: true, risk: medium, depends_on: [],
      description: "Coordinates the private mesh that links your machines and phone to the hub. Existing links keep working briefly while it restarts."}
+  - {unit: onemind-relay-link.service, name: Relay link, docs: docs/architecture/NETWORKING.md, restartable: false, risk: medium, depends_on: [],
+     description: "Sets up the fixed WireGuard link to the owner's own relay at boot, from the link saved on the data disk, so the box can be reached from outside. Skipped when no relay is set."}
   - {unit: tailscaled.service, name: Mesh client, docs: docs/architecture/NETWORKING.md, restartable: true, risk: medium, depends_on: [],
      description: "Connects this machine to the private mesh. Remote access and joined machines need it."}
   - {unit: onemind-mesh-setup.service, name: Mesh setup, docs: docs/learning/11-mesh-headscale-derp-nats-leaf.md, restartable: false, risk: medium,
@@ -63,8 +71,12 @@ services:
      description: "Shows a 'starting' page on the web address until the gateway is ready to answer."}
   - {unit: onemind-screen.service, name: Box screen, docs: docs/leap/core/IMAGES.md, restartable: true, risk: low, depends_on: [],
      description: "Draws the status screen on a monitor plugged into the box: its address and whether it is healthy."}
+  - {unit: greetd.service, name: Desktop login, docs: docs/leap/core/IMAGES.md, restartable: false, risk: medium, depends_on: [onemind-firstboot.service],
+     description: "Starts the OneMind desktop on a connected PC display and offers the desktop and kiosk sessions at console sign-in."}
   - {unit: onemind-kiosk.service, name: Kiosk dashboard, docs: docs/leap/core/IMAGES.md, restartable: true, risk: low, depends_on: [onemind-gateway.service],
      description: "Shows the OneMind desktop full screen on a monitor plugged into the box, in place of the status screen. On by default on boxes made for a monitor; the owner can turn it off."}
+  - {unit: onemind-display.service, name: Screen settings, docs: docs/leap/core/IMAGES.md, restartable: true, risk: low, depends_on: [onemind-kiosk.service],
+     description: "Applies the owner's screen settings on a box with its own monitor: when it blanks and wakes, the brightness and the monitor layouts. Skipped on a box without a screen."}
   - {unit: onemind-kiosk-apply.service, name: Kiosk switch, docs: docs/leap/core/IMAGES.md, restartable: false, risk: low,
      depends_on: [onemind-screen.service, onemind-kiosk.service], description: "Restarts the box's screen after the owner turns kiosk mode on or off, so the monitor shows the right one."}
   - {unit: onemind-kiosk.path, name: Kiosk switch watcher, docs: docs/leap/core/IMAGES.md, restartable: false, risk: low,
@@ -90,6 +102,10 @@ services:
      description: "Grows the data partition to fill the disk, so all of the disk is usable."}
   - {unit: onemind-data-layout.service, name: Data folders, docs: docs/leap/core/IMAGES.md, restartable: false, risk: high, depends_on: [],
      description: "Creates the folders every service keeps its state in on the data partition."}
+  - {unit: onemind-machine-id.service, name: Machine id, docs: docs/leap/core/IMAGES.md, restartable: false, risk: high, depends_on: [onemind-data-layout.service],
+     description: "Keeps one machine id for the life of the box: saves the first boot's id on the data disk and puts it back early on every later boot, so logs and the network see the same machine."}
+  - {unit: onemind-clock-wait.service, name: Network clock wait, docs: docs/leap/core/IMAGES.md, restartable: false, risk: low, depends_on: [],
+     description: "Waits at most 60 seconds, once per boot, for the network clock before updates, the Market catalog and fabric joins check certificate dates. It never fails, so a box offline still boots."}
   - {unit: onemind-data-check.service, name: Data disk check, docs: docs/leap/core/STORAGE-ACTIONS.md, restartable: false, risk: high,
      depends_on: [onemind-data-layout.service], description: "Checks the data partition at boot and starts recovery mode if it is not usable."}
   - {unit: onemind-leaf-local.service, name: Local sign-in upgrade, docs: docs/learning/nats-fabric.md, restartable: false, risk: high,
@@ -98,6 +114,8 @@ services:
      description: "Adds, replaces and removes data disks, but only for disk changes the owner approved."}
   - {unit: onemind-smb.service, name: File sharing, docs: docs/leap/core/FILE-SHARING.md, restartable: true, risk: medium, depends_on: [],
      description: "Shares the folders the owner approved with computers on the home network (SMB)."}
+  - {unit: onemind-wsdd2.service, name: Windows discovery, docs: docs/leap/core/FILE-SHARING.md, restartable: true, risk: low, depends_on: [onemind-smb.service],
+     description: "Lets Windows computers on the home network find the box under Network while file sharing is on. It starts and stops with file sharing."}
   # ---- host actions, updates, rescue and recovery ----
   - {unit: onemind-host.service, name: Host actions, docs: docs/leap/core/HOST-ACTIONS.md, restartable: false, risk: high, depends_on: [onemind-host.socket],
      description: "Restarts, shuts down or updates the box, and only after the owner approved it. It also reads these service cards."}
@@ -107,6 +125,10 @@ services:
      description: "The private door the host service uses to read the firewall rules. Only root may use it, and it can only print."}
   - {unit: onemind-firewall-read@.service, name: Firewall read, docs: docs/architecture/NETWORKING.md, restartable: false, risk: medium, depends_on: [onemind-firewall-read.socket],
      description: "Prints the firewall rules so the Network screen can show them. It cannot change a rule."}
+  - {unit: onemind-update-jobs.service, name: Fleet update jobs, docs: docs/leap/core/UPDATES.md, restartable: false, risk: high, depends_on: [onemind-health-gate.service],
+     description: "Runs signed, owner-approved fleet update jobs through the local update engine."}
+  - {unit: onemind-update-dev.service, name: DEV lab OS updates, docs: docs/leap/core/UPDATES.md, restartable: false, risk: high,
+     depends_on: [onemind-health-gate.service], description: "Checks the dev channel and applies signed updates on an explicitly opted-in lab hub."}
   - {unit: onemind-update.service, name: OS updates, docs: docs/leap/core/UPDATES.md, restartable: true, risk: medium, depends_on: [],
      description: "Checks for signed OS updates, snapshots your data first and installs the new system next to the old one."}
   - {unit: onemind-rescue.service, name: Rescue console, docs: docs/security/rescue-terminal.md, restartable: false, risk: high, depends_on: [],
@@ -143,6 +165,9 @@ services:
   # ---- console: the text-login keyboard layout (Step 3) ----
   - {unit: onemind-console-keyboard.service, name: Console keyboard layout, docs: docs/leap/core/IMAGES.md, restartable: true, risk: low,
      depends_on: [onemind-data-layout.service], description: "Loads the keyboard layout you chose for the text console (the login on Ctrl+Alt+F2) from the data disk, so it survives restarts and updates. US until you choose another."}
+  - {unit: onemind-node-exporter.service, name: Local machine metrics, docs: docs/HARDWARE.md,
+     restartable: false, risk: low, depends_on: [],
+     description: "Exposes CPU, memory, disk and hardware readings for local Prometheus scrapes on the box."}
   # ---- power: a UPS on USB (IMG-06, #244) ----
   - {unit: onemind-ups.service, name: UPS connection, docs: docs/HARDWARE.md, restartable: true, risk: low, depends_on: [],
      description: "Talks to a UPS plugged into the box by USB and reports its battery. Off on a box without a UPS; a UPS plugged in later is found at the next start."}
@@ -150,3 +175,6 @@ services:
      depends_on: [onemind-ups.service], description: "Watches the UPS battery. When the power is out and the battery runs low, it shuts the box down cleanly before the battery is empty."}
   - {unit: onemind-ups-shutdown.service, name: UPS clean shutdown, docs: docs/HARDWARE.md, restartable: false, risk: high,
      depends_on: [onemind-ups-monitor.service], description: "Runs only when the UPS battery is low: stops the apps, then Kubernetes, then closes the data disk, then switches the box off."}
+
+  - {unit: chrony.service, name: Network time, docs: docs/learning/founder/12-clock-secure-boot-tools-and-the-cli.md, restartable: false, risk: medium, depends_on: [onemind-firewall.service], description: "Keeps the Debian box clock in sync and serves NTP to the LAN."}
+  - {unit: unbound.service, name: Local DNS resolver, docs: docs/leap/core/IMAGES.md, restartable: false, risk: medium, depends_on: [onemind-data-layout.service], description: "Resolves DNS on the box over loopback and verifies signed answers."}

@@ -2,7 +2,7 @@
 """Step 2b, box care for a 24/7 machine: static checks on the files that put fwupd, fstrim, lm-sensors, thermald,
 udisks2, the watchdog setting and rasdaemon on the image, with their state on /data. Stdlib only. The booted proof
 is first-boot check F24 (test/qemu/CRITERIA-FIRSTBOOT.md section 18)."""
-import hashlib, os, re, unittest
+import hashlib, os, re, subprocess, unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 BASE = "os/rootfs/layers/base"
@@ -73,12 +73,26 @@ class State(unittest.TestCase):
             self.assertRegex(layout, r"for d in [^;]*\b%s\b[^;]*; do mkdir -p" % re.escape(src))
 
     def test_recovery_check_waits_for_the_new_mounts(self):
-        after = re.search(r"(?m)^After=(.*)$", rd("os/recovery/onemind-data-check.service")).group(1).split()
+        # the order the image build generates from the fstab (os/recovery/onemind-data-check-order, rv7 OS-01)
+        gen = subprocess.run(["sh", os.path.join(ROOT, "os", "recovery", "onemind-data-check-order"),
+                              os.path.join(ROOT, "os", "rootfs", "layers", "base", "etc", "fstab")],
+                             capture_output=True, text=True, check=True).stdout
+        after = re.search(r"(?m)^After=(.*)$", gen).group(1).split()
         for dst in BINDS.values():
             self.assertIn(dst.strip("/").replace("-", "\\x2d").replace("/", "-") + ".mount", after, dst)
 
 
 class Settings(unittest.TestCase):
+    def test_debian_node_exporter_is_listening_only_on_loopback(self):
+        self.assertIn("prometheus-node-exporter", words("os/rootfs/packages/debian-common.txt"))
+        image = rd("os/rootfs/Containerfile")
+        self.assertIn("systemctl mask prometheus-node-exporter.service", image)
+        self.assertIn("systemctl enable onemind-node-exporter.service", image)
+        exporter = rd("os/rootfs/layers/onemind/usr/lib/systemd/system/onemind-node-exporter.service")
+        self.assertIn("--web.listen-address=127.0.0.1:9100 ", exporter)
+        self.assertIn("User=prometheus", exporter)
+        self.assertIn("ProtectSystem=strict", exporter)
+
     def test_trim_unit_touches_only_data(self):
         t = rd(BASE + "/usr/lib/systemd/system/fstrim.service.d/10-onemind-data-only.conf")
         self.assertRegex(t, r"(?m)^ExecStart=$")      # clears Debian's "every filesystem in fstab" line

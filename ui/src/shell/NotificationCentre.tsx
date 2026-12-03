@@ -2,7 +2,7 @@
 // Notification centre: a bell in the top bar opens a panel (a bottom sheet on phones) with
 // filters, day groups, mark read/unread, mark all read, and a deep link per notification.
 // It is a window onto the alert record (NOT-P1); toasts never carry the only copy.
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { cx } from '../lib/cx';
 import { formatAgo, secondsSince } from '../lib/time';
 import { StatusPill } from '../components/StatusPill';
@@ -156,10 +156,12 @@ export function NotificationCentre({
 export interface NotificationBellProps extends NotificationCentreProps {
   /** Start open (screenshots, deep links). */
   defaultOpen?: boolean;
+  /** A labelled trigger when the host already counts the items needing attention. */
+  trigger?: { label: string; content: ReactNode };
 }
 
 /** Top-bar bell with an unread badge; opens the centre as a popover (sheet on phones). */
-export function NotificationBell({ defaultOpen = false, ...centre }: NotificationBellProps) {
+export function NotificationBell({ defaultOpen = false, trigger, ...centre }: NotificationBellProps) {
   const [open, setOpen] = useState(defaultOpen);
   const btn = useRef<HTMLButtonElement>(null);
   const pop = useRef<HTMLDivElement>(null);
@@ -199,14 +201,14 @@ export function NotificationBell({ defaultOpen = false, ...centre }: Notificatio
       <button
         ref={btn}
         type="button"
-        className={cx('oms-bell', open && 'oms-bell-open')}
+        className={cx('oms-bell', open && 'oms-bell-open', trigger && 'oms-bell-text')}
         aria-expanded={open}
         aria-controls={popId}
-        aria-label={unread ? `Notifications, ${unread} unread` : 'Notifications'}
+        aria-label={trigger?.label ?? (unread ? `Notifications, ${unread} unread` : 'Notifications')}
         onClick={() => setOpen((v) => !v)}
       >
-        <ShellIcon name="bell" size={20} />
-        {unread > 0 && (
+        {trigger?.content ?? <ShellIcon name="bell" size={20} />}
+        {!trigger && unread > 0 && (
           <span className={cx('oms-bell-badge', urgent && 'oms-bell-badge-urgent')} aria-hidden="true">
             {unread > 9 ? '9+' : unread}
           </span>

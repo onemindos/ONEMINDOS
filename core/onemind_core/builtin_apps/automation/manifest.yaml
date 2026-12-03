@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+id: automation
+name: Automation
+icon: FlowArrow
+color: '#4D7051'
+route: /automation
+panels: [automation]
+cli_group: automation
+state: existing
+kinds: []
+roles: [owner, adult]

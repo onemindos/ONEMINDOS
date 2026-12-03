@@ -41,7 +41,8 @@ CREATE_ROLES = frozenset({"owner", "adult"})
 MAX_PER_PERSON = 20
 ALPHABET = "abcdefghjkmnpqrstuvwxyz23456789"  # no 0/o, 1/l/i: read off one screen, typed on another
 PASSWORD_RE = re.compile(rf"^[{ALPHABET}]{{4}}(-[{ALPHABET}]{{4}}){{4}}$")
-SCOPE_RE = r"^(home|shared):(r|rw)$"
+PIM_SCOPE = "pim:rw"
+SCOPE_RE = r"^((home|shared):(r|rw)|pim:rw)$"
 
 
 class CreateBody(JsonBody):
@@ -49,7 +50,8 @@ class CreateBody(JsonBody):
     label: str = Field(min_length=1, max_length=64, pattern=r"^[^\x00-\x1f\x7f]+$",
                        description="Which device or app uses it, e.g. 'MacBook Finder'")
     scopes: list[Annotated[str, Field(pattern=SCOPE_RE)]] = Field(
-        min_length=1, max_length=2, description="home:r, home:rw, shared:r or shared:rw; each space once")
+        min_length=1, max_length=2,
+        description="home:r, home:rw, shared:r or shared:rw (each space once), or pim:rw alone for CalDAV and CardDAV")
 
 
 class AppPasswordRow(Base):
@@ -137,6 +139,9 @@ class AppPasswords:
     def create(self, p: Principal, body: CreateBody) -> dict:
         scopes = sorted(set(body.scopes))
         kinds = [s.split(":", 1)[0] for s in scopes]
+        if PIM_SCOPE in scopes and len(scopes) != 1:
+            raise ApiError(422, "conflict", "Use a separate app password for calendar and contacts.",
+                           reason="invalid_scopes")
         if len(kinds) != len(set(kinds)):
             raise ApiError(422, "conflict", "scopes are home:r, home:rw, shared:r or shared:rw, each space once",
                            reason="invalid_scopes")
@@ -161,7 +166,7 @@ class AppPasswords:
 
     def check(self, username: str, secret: str) -> AppPasswordRow | None:
         """The live row for this user name and password, or None. Looked up on every request (no cache)."""
-        if not PASSWORD_RE.match(secret):
+        if not PASSWORD_RE.fullmatch(secret):
             return None
         row = self.repo.by_secret(secret)
         if row is None or not hmac.compare_digest(row.person_id.encode(), username.encode()):

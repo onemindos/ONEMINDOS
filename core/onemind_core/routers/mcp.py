@@ -9,6 +9,7 @@ from fastapi import Depends, FastAPI, Request
 from fastapi.responses import Response
 
 from ..auth import Principal
+from ..builtin_apps.mcp import RecordTools, current_request
 from ..context import Gateway
 from ..guard import reads_body
 from ..errors import error_responses
@@ -20,6 +21,7 @@ from ..mcp.read_tools import AreaReads
 from ..surfaces.core import CORE_TOOLS
 from ..work.access import work_reader_context
 from .apps import app_rows
+from .builtin_apps import CHANGE
 from .audit import owned_action_ids
 from .notifications import _can_see as can_see_alert
 
@@ -36,14 +38,13 @@ def register(app: FastAPI, gw: Gateway) -> None:
     actions = gw.actions
     principal = gw.principal
     reader = AuditReader(gw.settings.audit_path, gw.clock, owned_action_ids(gw))
-    own_ids = owned_action_ids(gw)
     services = Services(
         instance=lambda: {"name": gw.settings.instance_name, "version": __version__,
                           "hub_node_id": gw.settings.node_id},
         list_nodes=gw.registry.list,
         get_node=gw.registry.get,
         list_apps=lambda: app_rows(gw),
-        own_actions=lambda pid: [a for a in actions.list() if a["id"] in own_ids(pid)],
+        own_actions=actions.owned_by,
         get_action=actions.get,
         request=lambda p, req, reason: actions.create(p, req, reason=reason),
         audit_list=reader.list,
@@ -52,11 +53,14 @@ def register(app: FastAPI, gw: Gateway) -> None:
         # Request-only tools of switched-on built-ins, from the surface registry (#605): read on every
         # call, so a switched-off app's tools leave tools/list at once; refused declarations never appear.
         builtin_actions=app.state.surfaces.mcp_actions,
+        record_tools=RecordTools(app.state.builtin_apps, CHANGE),
         area_reads=AreaReads(app.state, gw, lambda: app_rows(gw), can_see_alert),  # backups, logs, ... (#632)
     )
     limits = Limits(gw.settings.section(McpSettings), gw.clock)
     catalogue = Catalogue(services, limits, route_enabled=app.state.surfaces.route_enabled)
     mcp = McpEndpoint(catalogue, limits, refuse=lambda p, what: actions._deny(p, what))
+
+    app.state.mcp_endpoint = mcp
 
     @app.post(
         "/mcp",
@@ -80,13 +84,17 @@ def register(app: FastAPI, gw: Gateway) -> None:
                 # scopes are rebuilt from the scopes it was minted with, every time. A broad scope covers its
                 # narrowed forms (actions:request covers actions:request:app.install); a narrowed scope covers
                 # only itself, so an actions:request:app.install token reaches /mcp for that one type.
-                from ..auth import ALWAYS_GRANTED, MCP_SCOPES
+                from ..auth import ALWAYS_GRANTED, MCP_FEATURE_SCOPES, MCP_SCOPES
                 from ..identity.scopes import within
 
                 p = replace(p, scopes=ALWAYS_GRANTED | frozenset(
-                    scope for scope in MCP_SCOPES if within(scope, ctx.scopes)
+                    scope for scope in (*MCP_SCOPES, *MCP_FEATURE_SCOPES) if within(scope, ctx.scopes)
                 ))
-            return await mcp.handle(request, p)
+            marker = current_request.set(request)
+            try:
+                return await mcp.handle(request, p)
+            finally:
+                current_request.reset(marker)
 
     @app.api_route("/mcp", methods=["GET", "DELETE"], include_in_schema=False)
     def mcp_other(_: Principal = Depends(principal)):

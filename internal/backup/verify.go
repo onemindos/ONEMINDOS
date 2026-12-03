@@ -46,6 +46,9 @@ func (a *Agent) VerifyRestoreMinAge(ctx context.Context, u Unit, targetID string
 	v := Verification{ID: "ver_" + NewRunID(a.Now())[4:], Unit: u.Name, TargetID: t.ID, Kind: "restore",
 		StartedAt: a.Now().UTC(), Details: map[string]any{}}
 	verdict, err := a.verifyRestore(ctx, u, t, &v, minAge)
+	if err != nil && errors.Is(ctx.Err(), context.Canceled) {
+		return Verification{}, context.Canceled // stopping the daemon is not an integrity finding
+	}
 	v.Verdict, v.FinishedAt = verdict, a.Now().UTC()
 	if err != nil {
 		v.Details["error"] = err.Error()
@@ -179,6 +182,9 @@ func (a *Agent) CheckRepo(ctx context.Context, targetID string) (Verification, e
 			v.Details["first_attempt"] = err.Error()
 			err = repo.Check(ctx, subset)
 		}
+	}
+	if err != nil && errors.Is(ctx.Err(), context.Canceled) {
+		return Verification{}, context.Canceled
 	}
 	switch {
 	case err == nil:

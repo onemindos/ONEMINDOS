@@ -8,23 +8,24 @@ import "github.com/onemindos/onemindos/sdk/go/internal/gen"
 // does not know are kept in AdditionalProperties, and open enums (State, Status, Type) are plain
 // strings, so a newer gateway never breaks this SDK (SDK.md §5).
 type (
-	Instance     = gen.Instance
-	About        = gen.About
-	AboutNode    = gen.AboutNode
-	Node         = gen.Node
-	CatalogApp   = gen.CatalogApp
-	AppPlacement = gen.AppPlacement
-	SystemApp    = gen.SystemAppRow
-	Action       = gen.Action
-	PrincipalRef = gen.PrincipalRef
-	AuditRecord  = gen.AuditRecord
-	AuditVerify  = gen.AuditVerify
-	AuditHead    = gen.AuditHead
-	StatusView   = gen.StatusView
-	SourceStatus = gen.SourceStatus
-	Usage        = gen.Usage
-	ServicesView = gen.ServicesView
-	ServiceCard  = gen.ServiceCard
+	Instance       = gen.Instance
+	About          = gen.About
+	AboutNode      = gen.AboutNode
+	Node           = gen.Node
+	CatalogApp     = gen.CatalogApp
+	AppPlacement   = gen.AppPlacement
+	SystemApp      = gen.SystemAppRow
+	Action         = gen.Action
+	PrincipalRef   = gen.PrincipalRef
+	AuditRecord    = gen.AuditRecord
+	AuditVerify    = gen.AuditVerify
+	AuditHead      = gen.AuditHead
+	StatusView     = gen.StatusView
+	SourceStatus   = gen.SourceStatus
+	SpacesDocument = gen.SpacesDocument
+	Usage          = gen.Usage
+	ServicesView   = gen.ServicesView
+	ServiceCard    = gen.ServiceCard
 
 	KeyboardView    = gen.KeyboardView
 	KeyboardLayout  = gen.KeyboardLayout
@@ -34,6 +35,8 @@ type (
 	FirewallRule    = gen.FirewallRule
 	AllowRule       = gen.AllowRule
 	AllowRequest    = gen.AllowRequest
+	MtrReport       = gen.MtrReport
+	MtrHop          = gen.MtrHop
 )
 
 // Action types the gateway accepts today (contract §3; §12.5 adds more).

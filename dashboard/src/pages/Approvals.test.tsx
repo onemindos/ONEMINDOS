@@ -73,6 +73,27 @@ afterEach(() => {
 });
 
 describe('Approvals page', () => {
+  it('shows a built-in record proposal before approval', async () => {
+    const fetch = vi.fn(async () => new Response(JSON.stringify({
+      change: 'create',
+      record: { kind: 'note', title: 'Garden proposal', body: 'Add a watering schedule.', shared_roles: ['adult'], shared_agents: [] },
+    }), { headers: { 'Content-Type': 'application/json' } }));
+    vi.stubGlobal('fetch', fetch);
+    try {
+      const { calls } = setup({ who: { action: { type: 'builtin_record.change' as Action['type'],
+        params: { app_id: 'notes', change: 'create' }, plan: null, plan_sha256: undefined } } });
+      expect(await screen.findByText('Garden proposal', {}, T)).toBeInTheDocument();
+      expect(screen.getByText('Add a watering schedule.')).toBeInTheDocument();
+      expect(screen.getByText('adult')).toBeInTheDocument();
+      expect(fetch.mock.calls).toEqual(expect.arrayContaining([
+        expect.arrayContaining([expect.stringMatching(/\/v1\/builtin-apps\/notes\/record-requests\/act-plan$/)]),
+      ]));
+      expect(calls).toEqual([]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('shows the contact, waits and potential export before a legacy invite is approved', async () => {
     setup({ legacy: true });
     const approve = await screen.findByRole('button', { name: 'Approve Add legacy contact Ana' }, T);
@@ -390,7 +411,7 @@ describe('family invitations through Approvals', () => {
     expect(writes).toEqual([...requests, [optsPath, {}], [approvePath, {}],
       [approvePath, { webauthn: { id: 'cred-1', type: 'public-key' } }], [invitePath, undefined]]);
     expect(JSON.stringify({ ...window.sessionStorage, ...window.localStorage })).not.toContain(code);
-    await user.click(dialog.getAllByRole('button', { name: 'Close' }).at(-1)!);
+    await user.click(dialog.getByRole('button', { name: 'Done' }));
     expect(screen.queryByText(code)).not.toBeInTheDocument();
   });
 });
@@ -545,10 +566,10 @@ describe('approveWithStepUp', () => {
     expect(approve).not.toHaveBeenCalled();
   });
 
-  it('falls back to a plain approve on a gateway without approve-options', async () => {
+  it('falls back to a plain approve, bound to the plan, on a gateway without approve-options', async () => {
     const approve = vi.fn(async () => ({ id: 'x' }));
     await approveWithStepUp({ approve } as never, act);
-    expect(approve).toHaveBeenCalledWith('x', undefined);
+    expect(approve).toHaveBeenCalledWith('x', { plan_sha256: SHA });
   });
 });
 
@@ -585,7 +606,8 @@ describe('toActionPlan', () => {
     expect(accept).toBeDisabled();
     await user.type(within(dialog).getByLabelText('App id'), 'esphome');
     await user.click(accept);
-    await waitFor(() => expect(calls[calls.length - 1]).toEqual({ accept_licence: 'esphome' }), T);
-    expect(calls[0]).toBeUndefined();
+    await waitFor(() => expect(calls[calls.length - 1]).toEqual({ accept_licence: 'esphome', plan_sha256: SHA }), T);
+    // Approvals are bound to the plan the owner read (#1615), so even the first, refused try names it.
+    expect(calls[0]).toEqual({ plan_sha256: SHA });
   });
 });

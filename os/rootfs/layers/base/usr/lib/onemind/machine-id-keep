@@ -1,0 +1,69 @@
+#!/bin/sh
+# SPDX-License-Identifier: Apache-2.0
+# One machine id per box, kept across reboots and A/B updates (rv7 OS-07). Run by onemind-machine-id.service on every
+# boot once /data is mounted, before the journal moves to disk and before D-Bus and the network start.
+#
+# Why: the image ships an empty /etc/machine-id on a read-only root (os/assemble/assemble.py reset_machine_id), so
+# systemd makes a new random id at every boot. Everything keyed on it changed every boot: the journal folder
+# (/var/log/journal/<id>, and `journalctl` shows only the folder of the current id, so older boots looked lost),
+# NetworkManager's private IPv6 addresses (forced to MAC-based addresses instead, which leak the MAC) and DHCPv6 ids.
+#
+# First boot: this boot's random id is saved to /data/state/machine-id and nothing else changes. Every later boot:
+# a copy of the saved id is bind-mounted over /etc/machine-id and journald is restarted, so it writes under the saved
+# id; at the flush it copies this boot's early log into that folder too. The image still ships an empty file, so every
+# box (and every box after a factory reset, which wipes /data) gets its own id. PID 1 keeps the id it made at start for
+# its own use until the next reboot; every other program reads /etc/machine-id when it starts.
+# Never fails the boot: with no usable /data or no valid id it leaves the per-boot id as it was.
+set -u
+SAVED=${1:-/data/state/machine-id}
+ETC=${ONEMIND_ETC_MACHINE_ID:-/etc/machine-id}
+# The copy that is mounted lives in /run (tmpfs), as systemd's own /run/machine-id does: a bind straight from /data
+# would keep the data filesystem in use after data.mount stops (the UPS shutdown detaches LUKS right after).
+RUNFILE=${ONEMIND_RUN_MACHINE_ID:-/run/onemind-machine-id}
+MOUNT=${ONEMIND_MOUNT:-mount}
+SYSTEMCTL=${ONEMIND_SYSTEMCTL:-systemctl}
+ZERO=00000000000000000000000000000000
+
+valid() {
+  case $1 in *[!0-9a-f]*) return 1 ;; esac
+  [ ${#1} -eq 32 ] && [ "$1" != "$ZERO" ]
+}
+
+if [ -L "$SAVED" ] || { [ -e "$SAVED" ] && [ ! -f "$SAVED" ]; }; then
+  echo "machine-id-keep: $SAVED is not a plain file; left alone" >&2; exit 0
+fi
+cur=$(tr -d '[:space:]' < "$ETC" 2>/dev/null) || cur=""
+saved=""
+[ -f "$SAVED" ] && saved=$(tr -d '[:space:]' < "$SAVED" 2>/dev/null)
+
+if ! valid "$saved"; then
+  valid "$cur" || { echo "machine-id-keep: no valid machine id to keep; this boot keeps its own" >&2; exit 0; }
+  tmp="$SAVED.new"
+  rm -f "$tmp"
+  if printf '%s\n' "$cur" > "$tmp" && chmod 0444 "$tmp" && mv -f "$tmp" "$SAVED"; then
+    sync 2>/dev/null || :
+    echo "machine-id-keep: saved this boot's machine id as the box's id"
+  else
+    rm -f "$tmp"
+    echo "machine-id-keep: could not save the machine id; the next boot tries again" >&2
+  fi
+  exit 0
+fi
+
+[ "$saved" = "$cur" ] && { echo "machine-id-keep: the box's machine id is in use"; exit 0; }
+
+rm -f "$RUNFILE"
+if ! { printf '%s\n' "$saved" > "$RUNFILE" && chmod 0444 "$RUNFILE" && "$MOUNT" --bind "$RUNFILE" "$ETC"; }; then
+  echo "machine-id-keep: could not mount the box's machine id; this boot keeps its own" >&2
+  exit 0
+fi
+"$MOUNT" -o remount,bind,ro "$ETC" 2>/dev/null || :
+echo "machine-id-keep: using the box's machine id"
+# journald read the id when it started (journald-server.c server_cache_machine_id): restart it so this boot's
+# journal is written under the box's id. Its open log streams survive the restart (FileDescriptorStorePreserve).
+if command -v timeout >/dev/null 2>&1; then
+  timeout 60 "$SYSTEMCTL" restart systemd-journald.service
+else
+  "$SYSTEMCTL" restart systemd-journald.service
+fi || echo "machine-id-keep: journald did not restart; this boot's journal stays under the per-boot id" >&2
+exit 0

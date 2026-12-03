@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Agents (CORE-SEC-6 kill switch, §12.6 tokens, §3 actions). Each agent shows what it may do (its token's scopes)
-// and what it asked recently. Agents only ever file requests; an owner approves each one in Approvals. The one
+// and what it asked recently. Agents only ever file requests; an owner approves each one in Needs you. The one
 // control is the kill switch, owner only, asked twice; the hub refuses every agent while it is on and asks for a
 // fresh passkey if it wants one (`step_up_required`). There is no per-agent pause on the hub yet.
 import { useState } from 'react';
@@ -50,7 +50,7 @@ export function AgentsScreen() {
   return (
     <Screen testID="agents">
       <H1>Agents</H1>
-      <P muted small>AI agents such as Hermes only ask. An owner approves each request in Approvals; nothing an agent asks happens before that.</P>
+      <P muted small>AI agents such as Hermes only ask. An owner approves each request in Needs you; nothing an agent asks happens before that.</P>
       <Card testID="kill-switch">
         {!sw.data ? (
           <Notice

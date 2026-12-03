@@ -117,8 +117,6 @@ TRAVERSALS = [
     b"/linkdir/%2e%2e/secret.txt", b"/.env", b"/.git/config", b"/assets/", b"/assets/app.js/..",
 ]
 NUL_TRAVERSALS = [b"/%00", b"/assets/app.js%00.html", b"/secret.txt%00/index.html"]
-NUL_BUG = ("finding on main: a NUL byte in a dashboard path makes Path.resolve() raise ValueError in "
-           "routers/static.py, so any unauthenticated caller gets a 500 instead of a 404")
 
 
 def _check_static(app, tmp_path: Path, target: bytes):
@@ -146,7 +144,6 @@ def test_static_absolute_paths_never_leave_dist(dist_app):
 
 
 @pytest.mark.parametrize("target", NUL_TRAVERSALS, ids=lambda t: t.decode())
-@pytest.mark.xfail(strict=True, reason=NUL_BUG)
 def test_static_nul_byte_is_a_clean_404(dist_app, target):
     app, tmp_path = dist_app
     assert _check_static(app, tmp_path, target) == 404

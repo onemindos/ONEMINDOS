@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: Apache-2.0
+id: calculator
+name: Calculator
+icon: Calculator
+color: '#6E5E97'
+route: /apps/calculator
+panels: [calculator]
+cli_group: calculator
+state: existing
+kinds: []
+roles: [owner, adult, teen, child, guest]
+mcp_tools: [calculate]

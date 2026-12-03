@@ -41,8 +41,9 @@ interface Props {
   onMax(): void;
   onClose(): void;
   onMinimise(): void;
+  onMakePanel?(): void;
 }
-export function WindowFrame({ item, z, active, narrow, here, tile, onSend, onPosition, onMax, onClose, onMinimise }: Props) {
+export function WindowFrame({ item, z, active, narrow, here, tile, onSend, onPosition, onMax, onClose, onMinimise, onMakePanel }: Props) {
   const navigate = useNavigate();
   const label = useId();
   const frame = useRef<HTMLElement>(null);
@@ -135,6 +136,7 @@ export function WindowFrame({ item, z, active, narrow, here, tile, onSend, onPos
           {canSnap && snap && <SnapFlyout id={snapId} title={title} focusFirst={snap.keyboard} onSnap={snapTo} />}
         </span>
       )}
+      {onMakePanel && <button type="button" className="om-btn om-btn-sm om-btn-secondary" onClick={onMakePanel}>Make panel</button>}
       <button className="dsk-wbtn dsk-close" aria-label={`Close ${title}`} onClick={onClose}><Icon name="x" size={18} /></button>
     </div>
     <div inert={!active} aria-hidden={!active || undefined} tabIndex={0} className="dsk-window-body">

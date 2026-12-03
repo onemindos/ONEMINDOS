@@ -16,13 +16,15 @@ url = https://updates.example.invalid/onemind/security
 
 # Local-time maintenance window (HH:MM-HH:MM, may wrap midnight) or "any".
 window = 02:00-05:00
-# auto | notify | off. Omit to use the channel default (BD-09).
-#policy = auto
-# Refuse to install without a pre-update restic snapshot.
-# Default: false on security (install, log a warning), true on stable.
+# auto | notify | off. Omit to use the default: notify on both channels (Z-02, founder 2026-11-28:
+# ask first; automatic installs are the owner's opt-in).
+#policy = notify
+# Refuse to install when no backup destination is configured.
+# Default: false on security (install and warn), true on stable.
 #require_snapshot = false
 
-# Pre-update snapshot of /data (B4.2, D-B7.5). Leave unset = "no snapshot".
+# A complete pre-update snapshot of /data is required when a destination
+# exists. Leave these overrides unset to use the managed primary destination.
 #restic_binary = /usr/bin/restic
 #restic_repository = /data/backup/restic
 #restic_password_file = /etc/onemind/restic.password

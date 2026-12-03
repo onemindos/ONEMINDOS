@@ -103,6 +103,26 @@ class BrowserPolicy(unittest.TestCase):
                          {"DeveloperToolsAvailability": 2, "AllowFileSelectionDialogs": False, "DownloadRestrictions": 3,
                           "BrowserGuestModeEnabled": False, "PrintingEnabled": False, "PasswordManagerEnabled": False, "BrowserSignin": 0})
 
+    def test_the_browser_makes_no_background_calls_out(self):
+        # C-10 (final review 2), offline first and sovereign ownership: no metrics, no Safe Browsing lookups,
+        # no component updates, no translate, spelling or search suggestions, no default-browser check.
+        import json
+        with open(self.PATH) as f:
+            pol = json.load(f)
+        want = {"MetricsReportingEnabled": False, "UrlKeyedAnonymizedDataCollectionEnabled": False,
+                "SafeBrowsingProtectionLevel": 0, "ComponentUpdatesEnabled": False, "TranslateEnabled": False,
+                "SpellcheckEnabled": False, "SearchSuggestEnabled": False, "AlternateErrorPagesEnabled": False,
+                "NetworkPredictionOptions": 2, "BackgroundModeEnabled": False, "DefaultBrowserSettingEnabled": False,
+                "PromotionalTabsEnabled": False, "SyncDisabled": True, "DnsOverHttpsMode": "off"}
+        self.assertEqual({key: pol.get(key) for key in want}, want)
+        argv = k.plan(have("cage", "chromium"))
+        for flag in ("--disable-background-networking", "--disable-component-update", "--disable-domain-reliability",
+                     "--disable-sync", "--no-pings", "--no-default-browser-check", "--no-first-run"):
+            self.assertIn(flag, argv)
+        features = [a for a in argv if a.startswith("--disable-features=")]
+        self.assertEqual(len(features), 1)      # Chromium keeps only the last one, so they must be in one flag
+        self.assertIn("Translate", features[0].split("=", 1)[1].split(","))
+
     def test_the_layer_is_copied_into_the_image(self):
         with open(os.path.join(ROOT, "os", "rootfs", "Containerfile")) as f:
             self.assertIn("COPY os/rootfs/layers/onemind/ /", f.read())

@@ -27,7 +27,6 @@ import copy
 import hashlib
 import hmac
 import json
-import os
 import re
 import secrets
 import subprocess
@@ -39,6 +38,7 @@ from pathlib import Path
 
 from .catalog import APP_ID_RE
 from .executors import ExecResult
+from .keyfile import create_once
 from .ledger import Action
 from .policy import BROWSER_PROFILE_LABEL
 
@@ -69,8 +69,9 @@ def person_key(secret: bytes, person_id: str) -> str:
 def load_secret(path: Path) -> bytes:
     """The box's browser key secret (32 random bytes, hex, file mode 0600), created on first use.
 
-    Written to a private temp file and hard-linked into place, so a concurrent reader never sees a
-    half-written key and nobody replaces a key that already named profiles (as CredentialStore).
+    Written to a private temp file, flushed to the disk and hard-linked into place (keyfile.py), so
+    neither a concurrent reader nor the next start after a power cut sees a half-written key, and
+    nobody replaces a key that already named profiles (as CredentialStore).
     """
     try:
         return bytes.fromhex(path.read_text().strip())
@@ -78,16 +79,8 @@ def load_secret(path: Path) -> bytes:
         pass
     path.parent.mkdir(parents=True, exist_ok=True)
     key = secrets.token_bytes(32)
-    tmp = path.with_name(f".{path.name}.{secrets.token_hex(4)}.tmp")
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-    with os.fdopen(fd, "w") as f:
-        f.write(key.hex())
-    try:
-        os.link(tmp, path)
-    except FileExistsError:
+    if not create_once(path, key.hex().encode()):
         return bytes.fromhex(path.read_text().strip())
-    finally:
-        tmp.unlink(missing_ok=True)
     return key
 
 

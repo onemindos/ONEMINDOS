@@ -3,6 +3,7 @@
 package cli
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -19,7 +20,7 @@ import (
 // Go SDK. `add` takes one line of quick-add text, for example
 // `onemind work add "Pay rent tomorrow at 5pm #Home @bills p1"`, and the gateway turns it into a task.
 func workCommands(a *App) []*cobra.Command {
-	root := &cobra.Command{Use: "work", Short: "Tasks and projects (Work)"}
+	root := &cobra.Command{Use: "work", Aliases: []string{"projects"}, Short: "Tasks and projects (Work)"}
 
 	var tz, key string
 	add := &cobra.Command{Use: "add TEXT", Short: "Add a task from one line (#project @label p1-p4 +person-id, dates)", Args: cobra.MinimumNArgs(1),
@@ -76,10 +77,47 @@ func workCommands(a *App) []*cobra.Command {
 			}
 			return nil
 		}}
+	repeatZone := &cobra.Command{Use: "repeat-zone PROJECT_ID TASK_ID ZONE",
+		Short: "Set the time zone a repeating task counts its days in (ZONE is an IANA name, or \"local\" for this machine's)",
+		Args:  cobra.ExactArgs(3),
+		RunE: func(_ *cobra.Command, args []string) error {
+			c, _, err := a.client()
+			if err != nil {
+				return err
+			}
+			zone := args[2]
+			if zone == "local" {
+				zone = localZone()
+			}
+			t, err := c.Work.SetRepeatZone(bg(), args[0], args[1], zone)
+			if errors.Is(err, onemind.ErrNoRepeatRule) {
+				return exitWith(ExitConflict, "conflict", "that task does not repeat, so it has no time zone to set")
+			}
+			if err != nil {
+				return err
+			}
+			if a.G.JSON {
+				return printJSON(a.Stdout, t)
+			}
+			if !a.G.Quiet {
+				fmt.Fprintf(a.Stdout, "%s repeats every %d %s, counted in %s\n", t.ID, max(t.Repeat.Interval, 1), t.Repeat.Every,
+					zoneOrUTC(t.Repeat.Tz))
+			}
+			return nil
+		}}
 	root.AddCommand(a.workManage()...)
+	root.AddCommand(projectCreateCommand(a))
+	root.AddCommand(repeatZone)
 	root.AddCommand(add, ls, view("today", "today", "Tasks due today or overdue"),
 		view("upcoming", "upcoming", "Tasks due after today"), view("inbox", "inbox", "Your Inbox"), done)
 	return []*cobra.Command{root}
+}
+
+func zoneOrUTC(tz string) string {
+	if tz == "" {
+		return "UTC"
+	}
+	return tz
 }
 
 func (a *App) workList(view, project string) error {
@@ -134,7 +172,8 @@ func localZone() string {
 // dueSuffix is "  due 2026-11-12 15:04 EST" or "", in the machine's zone (what localZone names).
 func dueSuffix(t *onemind.WorkTask) string {
 	if t.Repeat != nil && t.DueAt != nil {
-		return dueOnly(t) + "  repeats every " + strconv.Itoa(max(t.Repeat.Interval, 1)) + " " + t.Repeat.Every
+		return dueOnly(t) + "  repeats every " + strconv.Itoa(max(t.Repeat.Interval, 1)) + " " + t.Repeat.Every +
+			" (" + zoneOrUTC(t.Repeat.Tz) + ")"
 	}
 	return dueOnly(t)
 }
@@ -168,12 +207,15 @@ func (a *App) workManage() []*cobra.Command {
 			}
 			rows := make([][]string, 0, len(list))
 			for _, p := range list {
-				rows = append(rows, []string{p.ID, sanitize(p.Name), p.AIAccess})
+				rows = append(rows, []string{p.ID, sanitize(p.Name), p.AIAccess, dash(deref(p.PlaceID))})
 			}
-			return table(a.Stdout, "ID\tNAME\tAI ACCESS", rows)
+			return table(a.Stdout, "ID\tNAME\tAI ACCESS\tPLACE", rows)
 		}}
-	rename := &cobra.Command{Use: "project-edit PROJECT_ID", Short: "Rename a project or set what AI may see (creator only)",
-		Args: cobra.ExactArgs(1), RunE: func(_ *cobra.Command, args []string) error {
+	rename := &cobra.Command{Use: "project-edit PROJECT_ID", Short: "Rename a project or change its place or AI access (creator only)",
+		Args: cobra.ExactArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
+			if cmd.Flags().Changed("place") {
+				return a.editProjectPlace(args[0], name, access, cmd.Flag("place").Value.String())
+			}
 			c, _, err := a.client()
 			if err != nil {
 				return err
@@ -190,6 +232,7 @@ func (a *App) workManage() []*cobra.Command {
 		}}
 	rename.Flags().StringVar(&name, "name", "", "new name")
 	rename.Flags().StringVar(&access, "ai-access", "", "none, read or work")
+	rename.Flags().String("place", "", "OneMap place ID, or an empty value to remove the link")
 	remove := &cobra.Command{Use: "project-delete PROJECT_ID", Short: "Delete a project and its tasks (creator only)",
 		Args: cobra.ExactArgs(1), RunE: func(_ *cobra.Command, args []string) error {
 			c, _, err := a.client()

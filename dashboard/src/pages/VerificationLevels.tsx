@@ -96,7 +96,12 @@ function LiveTable({ token, me, signOut }: { token: string; me: Asker; signOut: 
   const table = usePoll(() => viaSdk(() => client.call<VTable>({ method: 'GET', path: '/v1/verification-requirements' })), 0);
   // Requests this box has filed: changes already waiting in Approvals (so a row is not asked twice), and the
   // kinds of request it knows, as suggestions for a per-type check (real data; the hub checks the name again).
-  const actions = usePoll(() => viaSdk(() => client.actions.list()), 0);
+  const actions = usePoll(() => viaSdk(async () => {
+    // The list is paged (newest 100): read every waiting request, plus the newest page for the type list.
+    const [waiting, newest] = await Promise.all([client.actions.listAll({ state: 'awaiting_approval' }), client.actions.list()]);
+    const seen = new Set(waiting.map((a) => a.id));
+    return [...waiting, ...newest.filter((a) => !seen.has(a.id))];
+  }), 0);
   // The people on this box, so a waiting request reads "asked by Gus", not an account id. If the list can't
   // be read the id is shown instead; it is never shown as the owner's own.
   const users = usePoll(() => viaSdk(() => client.call<Person[]>({ method: 'GET', path: '/v1/users' })), 0);

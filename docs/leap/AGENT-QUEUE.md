@@ -88,6 +88,9 @@ gh issue list -R onemindos/ONEMINDOS -l claimed --json number,title,labels --jq 
 5. **If the merge queue rejects a PR:** the gate reads the failing job. A flaky test unrelated to the PR gets its own issue and a re-queue; a real failure goes back as `review:changes`.
 6. **No shared area across harnesses:** before claiming, every builder checks `gh issue list -l claimed` and skips issues that share an `area:` label with a claimed one.
 
+## 6a. How trains land (founder standard, 2026-12-03)
+Trains are tested in parallel and quick-merged by the merge coordinator the moment they are proven (up to date with `main`, every real check green). Builders never merge or bypass protection. The full rule is in [CLAUDE.md](../../CLAUDE.md#how-work-lands-parallel-trains-and-quick-merges-founder-standard-2026-12-03) (same text in AGENTS.md).
+
 ## 7. The waves today
 
 - **Wave 0, stabilise (do first, mostly Claude):** #226 the nightly image tests (PR #225 fixed the main battery on 2026-11-14), #227 required checks (Zeus flips the setting), #228 faster core CI, #229 this guide plus a PR template and CODEOWNERS, #230 the Mac dev loop, #231 fewer shared-file conflicts, #232 a true STATUS.md.

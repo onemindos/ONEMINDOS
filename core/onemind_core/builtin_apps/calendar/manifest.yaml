@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+id: calendar
+name: Calendar
+icon: CalendarDots
+color: '#3166BA'
+route: /apps/calendar
+panels: [calendar]
+cli_group: calendar
+state: records
+kinds: [event]
+roles: [owner, adult, teen, child, guest]

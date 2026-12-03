@@ -72,7 +72,7 @@ export function AppDetailScreen() {
     setReply(undefined);
     try {
       await requestAction(api, type, app!.id);
-      setMsg({ text: young ? 'Asked. Your request is with a parent. Nothing is installed until they say yes.' : 'Request sent. It waits in Approvals until an owner decides.', tone: 'ok' });
+      setMsg({ text: young ? 'Asked. Your request is with a parent. Nothing is installed until they say yes.' : 'Request sent. It waits in Needs you until an owner decides.', tone: 'ok' });
       await reload();
     } catch (e) {
       setMsg({ text: young && e instanceof ApiError && (e.code === 'permission_denied' || e.code === 'not_found') ? 'The hub did not accept this request. Ask a parent to add the app for you.' : `Could not send the request: ${e instanceof ApiError ? e.message : String(e)}`, tone: 'bad' });
@@ -139,7 +139,7 @@ export function AppDetailScreen() {
           </View>
         )}
         {msg?.tone === 'ok' && !young && (
-          <Button variant="secondary" label="Open Approvals" onPress={() => nav.navigate('Tabs', { screen: 'Approvals' })} />
+          <Button variant="secondary" label="Open Needs you" onPress={() => nav.navigate('Tabs', { screen: 'Approvals' })} />
         )}
         <Text style={{ color: t.muted, fontSize: 12 }}>
           Installing creates an action on the hub. The hub re-checks the scan when an owner approves.

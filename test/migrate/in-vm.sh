@@ -100,7 +100,12 @@ check "the migration identity cannot touch another namespace" \
   test "$(kubectl auth can-i list pods -n kube-system --as=system:serviceaccount:$NS:onemind-migrate)" = no
 SA_TOKEN=$(KUBECONFIG=$KC kubectl config view --raw -o jsonpath='{.users[0].user.token}')
 
-approve() { curl -fsS -X POST -H "Authorization: Bearer $OWNER" "$HUB/v1/actions/$1/approve" -o /dev/null; }
+# An approval names the plan the owner read (G-03): read the action, send its plan_sha256.
+approve() {
+  local plan
+  plan=$(curl -fsS -H "Authorization: Bearer $OWNER" "$HUB/v1/actions/$1" | json '__import__("json").dumps({"plan_sha256": d.get("plan_sha256")})')
+  curl -fsS -X POST -H "Authorization: Bearer $OWNER" -H 'Content-Type: application/json' -d "$plan" "$HUB/v1/actions/$1/approve" -o /dev/null
+}
 wait_action() { # id -> final state
   local s
   for _ in $(seq 1 600); do

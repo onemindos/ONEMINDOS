@@ -197,6 +197,17 @@ def test_ticket_carries_a_v2_join_qr(nc):
     assert (v1.version, v1.kind, v1.code, v1.ca, v1.hub) == (1, "leaf", qr.code, qr.ca, qr.hub)
 
 
+def test_phone_ticket_is_a_v2_trust_code_and_cannot_join_a_machine(nc):
+    t = ticket(nc, role="phone")
+    qr = parse_join_qr(t["qr_payload_v2"])
+    assert (qr.version, qr.kind, qr.hub, qr.ca) == (2, "phone", t["hub_url"], t["hub_ca_sha256"])
+    assert qr.code == t["one_time"]["join_code"] and "qr_payload" not in t
+    r = nc.post("/v1/fabric/join-requests", json=Node().body(qr.code))
+    assert r.status_code == 409 and r.json()["reason"] == "wrong_ticket_role", r.text
+    assert not nc.get("/v1/actions", headers=OWNER).json()
+    assert qr.code not in Path(nc.app.state.settings.audit_path).read_text()
+
+
 def test_ticket_with_a_bad_hub_url_is_refused_before_it_exists(net_settings, clock):
     fabric = replace(net_settings.section(FabricSettings), hub_url="https://user@box1/x")
     c = TestClient(create_app(replace(net_settings, sections={**net_settings.sections, "fabric": fabric}),
@@ -265,6 +276,10 @@ def test_join_end_to_end(nc, hs, kube, clock, net_settings):
     assert c["k3s"]["server_url"] == "https://100.64.0.1:6443"
     assert c["k3s"]["token"].startswith("K10" + "ab" * 32 + "::")
     assert len(kube.created) == 1 and "bootstrap.kubernetes.io/token" in kube.created[0]
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+    from cryptography.hazmat.primitives.serialization import load_pem_public_key
+
+    assert isinstance(load_pem_public_key(c["job_pubkey"].encode()), Ed25519PublicKey)
     # ... and never again, never in the audit log
     again = node.poll(nc, rid, code).json()
     assert again["state"] == "delivered" and "credentials" not in again

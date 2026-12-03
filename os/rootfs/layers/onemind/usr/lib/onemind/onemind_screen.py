@@ -1,30 +1,32 @@
 # SPDX-License-Identifier: Apache-2.0
 """The box's own screen (UX-07, #242): what a monitor on the box shows instead of a login prompt.
 
-Setup address and a QR code of it, the role, and whether OneMind is ready. Nothing secret is ever drawn:
-the owner token is shown once on the setup page (onemind_setup.py), never here. Read-only: it only reads
+Setup address and a QR code of it, the role, and whether OneMind is ready. An owner can temporarily
+show a one-use phone pairing QR from the console. The phone still signs into its own account after pairing.
+The owner token is shown once on the setup page (onemind_setup.py), never here. Read-only: it only reads
 files and asks the local gateway or the setup wizard for /healthz. Run by onemind-screen.service on tty1.
 
 It also shows the box confirmation code (D-028, N-1 b): a 6-digit code the gateway writes to
 /data/onemind/gateway/box-code.json when an L2 approval needs a person standing at the box. It is good
 once, for 2 minutes, and no network API ever returns it; reading it here is the proof of presence.
 
-The QR encoder is here too (byte mode, error level L or M, versions 1-6: up to 134 bytes), so the image
+The QR encoder is here too (byte mode, error level L or M, versions 1–7: up to 154 bytes), so the image
 needs no QR package. It follows ISO/IEC 18004; test/unit/test_screen.py pins its output and the PR notes
 how it was checked with a real decoder.
 """
 import json, os, socket, subprocess, sys, time, urllib.request
 
 PORT = 8080
+PHONE_PAIR = ("run", "onemind-phone-pair", "display.json")
 BOX_CODE = ("data", "onemind", "gateway", "box-code.json")  # written by the gateway (identity/presence.py)
 
 # ------------------------------------------------------------------ QR code
 # version -> (data codewords total, ec codewords per block, blocks) for levels L and M.
 _EC = {
-    "L": {1: (19, 7, 1), 2: (34, 10, 1), 3: (55, 15, 1), 4: (80, 20, 1), 5: (108, 26, 1), 6: (136, 18, 2)},
-    "M": {1: (16, 10, 1), 2: (28, 16, 1), 3: (44, 26, 1), 4: (64, 18, 2), 5: (86, 24, 2), 6: (112, 16, 4)},
+    "L": {1: (19, 7, 1), 2: (34, 10, 1), 3: (55, 15, 1), 4: (80, 20, 1), 5: (108, 26, 1), 6: (136, 18, 2), 7: (156, 20, 2)},
+    "M": {1: (16, 10, 1), 2: (28, 16, 1), 3: (44, 26, 1), 4: (64, 18, 2), 5: (86, 24, 2), 6: (112, 16, 4), 7: (124, 18, 4)},
 }
-_ALIGN = {1: [], 2: [6, 18], 3: [6, 22], 4: [6, 26], 5: [6, 30], 6: [6, 34]}
+_ALIGN = {1: [], 2: [6, 18], 3: [6, 22], 4: [6, 26], 5: [6, 30], 6: [6, 34], 7: [6, 22, 38]}
 _LEVEL_BITS = {"L": 1, "M": 0}
 _EXP, _LOG = [0] * 512, [0] * 256
 _x = 1
@@ -115,11 +117,11 @@ def _penalty(m):
 def qr_matrix(text, level="M"):
     """The QR code of `text` as a list of rows of 0/1 (1 = dark), without the quiet zone."""
     payload = text.encode("utf-8")
-    for version in range(1, 7):
+    for version in range(1, 8):
         if len(payload) <= _EC[level][version][0] - 2:
             break
     else:
-        raise ValueError("text too long for the screen's QR code (134 bytes at most)")
+        raise ValueError("text too long for the screen's QR code")
     n = 17 + 4 * version
     mod = [[0] * n for _ in range(n)]
     fn = [[False] * n for _ in range(n)]
@@ -142,7 +144,7 @@ def qr_matrix(text, level="M"):
     pos = _ALIGN[version]
     for r in pos:                                                        # alignment
         for c in pos:
-            if fn[r][c]:
+            if (r, c) in {(6, 6), (6, n - 7), (n - 7, 6)}:
                 continue
             for dr in range(-2, 3):
                 for dc in range(-2, 3):
@@ -152,6 +154,13 @@ def qr_matrix(text, level="M"):
         if i < 8:
             fn[8][n - 1 - i] = fn[n - 1 - i][8] = True                   # second copy: 8 + 8 cells (the dark module is one)
     put(n - 8, 8, 1)                                                     # the always-dark module
+    if version >= 7:
+        # Two copies of the 18-bit BCH-protected version field at the other finder corners.
+        bits = _bch(version, 0x1F25, 18, 12)
+        for i in range(18):
+            r, c = i // 3, n - 11 + i % 3
+            put(r, c, bits >> i & 1)
+            put(c, r, bits >> i & 1)
     cw = _codewords(payload, version, level)
     bits = [b >> (7 - i) & 1 for b in cw for i in range(8)]
     k, up = 0, True
@@ -255,7 +264,17 @@ def gather(root="/"):
             box = {"code": str(doc["code"]), "what": str(doc.get("what") or "")[:120]}
     except (OSError, ValueError, TypeError, AttributeError):
         pass
-    return {"tls": tls, "setup_code": code, "box_code": box, "host": socket.gethostname(), "addrs": addresses(),
+    phone = None
+    try:
+        with open(j(*PHONE_PAIR)) as f:
+            display = json.load(f)
+        payload = display["payload"]
+        if (isinstance(payload, str) and 0 < len(payload) <= 154
+                and payload.startswith("onemind-join:v2?") and float(display["expires_at"]) > time.time()):
+            phone = payload
+    except (OSError, KeyError, ValueError, TypeError):
+        pass
+    return {"tls": tls, "setup_code": code, "box_code": box, "phone_pair": phone, "host": socket.gethostname(), "addrs": addresses(),
             "role": state.get("role") if isinstance(state, dict) else None,
             "name": state.get("name") if isinstance(state, dict) else None,
             "setup_open": status == 200 and body.strip() == "setup",
@@ -305,11 +324,22 @@ def view(info):
         lines = [f"Code:  {code[:3]} {code[3:]}", "", f"For: {box['what']}" if box.get("what") else "",
                  "Type it where OneMind asks for it. It works once, for 2 minutes.",
                  "Didn't ask for this? Ignore it: nothing happens without the code.", "", *lines]
+    elif role == "hub" and info["ready"] and not setup and info.get("phone_pair"):
+        head = "PAIR A PHONE"
+        lines = ["Scan in OneMind, then sign in with your passkey or enrolment code."]
+        url = info["phone_pair"]
     return head, lines, url
 
 
-def render(info, width=80):
+def render(info, width=80, height=None):
     head, lines, url = view(info)
+    if head == "PAIR A PHONE":
+        rows = qr_lines(url, level="L", quiet=4)
+        if height is not None and height < len(rows) + 2:
+            head, lines, url = view({**info, "phone_pair": None})
+            lines.append("Open Phone in Add a machine for the pairing QR.")
+        else:
+            return "\x1b[2J\x1b[H" + "\n".join([f"  {head}", *rows, *lines])
     out = ["\x1b[2J\x1b[H", "", f"  \x1b[1m{head}\x1b[0m   ({info['name'] or info['host']})", ""]
     out += ["  " + line for line in lines]
     if url:
@@ -333,7 +363,12 @@ def main():
     last = None
     with console() as tty:
         while True:
-            text = render(gather())
+            try:
+                size = os.get_terminal_size(tty.fileno())
+                height = size.lines or None
+            except OSError:
+                height = None
+            text = render(gather(), height=height)
             if text != last:
                 tty.write(text)
                 tty.flush()

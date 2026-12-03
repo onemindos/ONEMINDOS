@@ -16,7 +16,8 @@ from fastapi.responses import JSONResponse
 from ..apimodels import Action
 from ..auth import Principal
 from ..context import Gateway
-from ..desktopapps import APP_ID_RE, LAUNCH, DesktopAppsService, DesktopAppsView, SearchResult
+from ..desktopapp_params import APP_ID_RE
+from ..desktopapps import LAUNCH, DesktopAppsService, DesktopAppsView, SearchResult
 from ..errors import ApiError, error_responses
 from ..identity.scopes import register_route_scope
 

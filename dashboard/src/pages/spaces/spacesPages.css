@@ -1,0 +1,36 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+.dsk-apps-grid,
+.dsk-health-services {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  display: grid;
+  gap: var(--om-space-3);
+}
+.dsk-apps-grid { grid-template-columns: repeat(auto-fill, minmax(7rem, 1fr)); }
+.dsk-apps-tile {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: start;
+  gap: var(--om-space-2);
+  height: 100%;
+  padding: var(--om-space-3) var(--om-space-2);
+  text-align: center;
+  text-decoration: none;
+  color: var(--om-color-text);
+  background: var(--om-color-surface-raised);
+  border: 1px solid var(--om-color-border);
+  border-radius: var(--om-radius-sm);
+  overflow-wrap: anywhere;
+}
+a.dsk-apps-tile:hover { border-color: var(--om-color-accent); }
+.dsk-health-table { max-width: 100%; overflow-x: auto; }
+.dsk-health-table table { width: 100%; min-width: 34rem; }
+.dsk-health-table .om-meter { min-width: 3rem; }
+.dsk-health-table .om-meter-label { display: none; }
+.dsk-health-problem { background: var(--om-color-bad-bg); }
+.dsk-health-problem th { color: var(--om-color-bad-fg); }
+.dsk-health-row-note { display: block; font-size: var(--om-font-size-xs); font-weight: normal; }
+.dsk-health-services { grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr)); }
+.dsk-health-services li { display: flex; justify-content: space-between; align-items: center; gap: var(--om-space-2); }

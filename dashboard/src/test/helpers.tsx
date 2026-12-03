@@ -44,7 +44,7 @@ export function renderApp(opts: { token?: string; route?: string; knownRole?: bo
       if (t !== (opts.token ?? '')) api = testApi(t);
       return api;
     },
-    // knownRole=false simulates a real gateway, where v0 cannot ask "who am I".
+    // knownRole=false simulates a real gateway: the session learns the principal only from GET /v1/me.
     knownPrincipal: opts.knownRole === false ? () => undefined : (t) => DEMO_TOKENS[t],
   };
   const utils = render(

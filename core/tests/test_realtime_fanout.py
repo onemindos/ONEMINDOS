@@ -11,6 +11,8 @@ import asyncio
 import json
 import threading
 import time
+from contextlib import contextmanager
+from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
@@ -137,6 +139,20 @@ def test_live_facts_survive_audit_rotation_with_no_gap(tmp_path):
     start, seqs = asyncio.run(scenario())
     assert len(list(tmp_path.glob("audit.jsonl.*.gz"))) >= 3
     assert seqs == list(range(start, start + 31))
+
+
+def test_replay_keeps_one_copy_during_audit_rotation(tmp_path):
+    audit = AuditLog(tmp_path / "audit.jsonl", now, max_bytes=2048)
+    stream = EventStream(audit.path, lambda: [], lambda _: set(), now, audit_head=lambda: audit.sequence)
+    expected = [audit.append("test.tick", WHO)["seq"] for _ in range(12)]
+    # Emulate a rotation exposing the same last segment and active rows to one reader.
+    import gzip
+
+    segment = sorted(tmp_path.glob("audit.jsonl.*.gz"))[-1]
+    audit.path.write_bytes(gzip.decompress(segment.read_bytes()) + audit.path.read_bytes())
+    head, rows = stream._snapshot(replay=True)
+    assert head == expected[-1]
+    assert [rec["seq"] for rec in rows] == expected
 
 
 # ---------------------------------------------------------------- assets: snapshot, latest wins, opt-in
@@ -355,6 +371,12 @@ def test_a_plugin_at_1000_values_a_second_delays_an_approval_under_1s(tmp_path):
 # ---------------------------------------------------------------- over HTTP: grants, filters, refusals
 @pytest.fixture
 def served(settings, clock, executor):
+    with serving(settings, clock, executor) as live:
+        yield live
+
+
+@contextmanager
+def serving(settings, clock, executor):
     import socket
 
     import uvicorn
@@ -372,9 +394,11 @@ def served(settings, clock, executor):
         if server.started:
             break
         time.sleep(0.05)
-    yield app, f"http://127.0.0.1:{port}"
-    server.should_exit = True
-    t.join(timeout=5)
+    try:
+        yield app, f"http://127.0.0.1:{port}"
+    finally:
+        server.should_exit = True
+        t.join(timeout=5)
 
 
 def _until_snapshot(lines) -> list[dict]:
@@ -570,3 +594,139 @@ def test_real_server_ordered_consumer_snapshot_and_changes(tmp_path):
         asyncio.run(scenario())
     finally:
         srv.stop()
+
+
+@pytest.mark.skipif(NATS_SERVER is None, reason="nats-server is not installed")
+def test_live_and_replayed_sse_on_the_signed_hub_bus(settings, clock, executor, tmp_path):
+    from onemind_core.bus import SeedClient
+    from onemind_core.natsconf import ServiceKey, new_user_key, render_accounts
+    from onemind_core.netconf import FabricSettings
+    from test_jetstream_core import Server
+
+    def seed(name):
+        secret, public = new_user_key()
+        path = tmp_path / name
+        path.write_text(secret)
+        path.chmod(0o600)
+        return path, ServiceKey(name, public)
+
+    gateway_seed, gateway = seed("gateway")
+    peer_seed, peer = seed("onemindd")
+    cap = jetstream.CAP_MIN_BYTES
+    srv = Server(tmp_path, cap)
+    with srv.conf.open("a") as conf:
+        conf.write(render_accounts([], [gateway, peer], cap))
+    srv.start()
+    configured = replace(settings, nats_url=srv.url, sections={
+        **settings.sections, "fabric": FabricSettings(nats_nkey_seed=gateway_seed, jetstream_max_bytes=cap),
+    })
+
+    def wait_for(predicate):
+        deadline = time.monotonic() + 12
+        while not predicate() and time.monotonic() < deadline:
+            time.sleep(0.05)
+        assert predicate()
+
+    def events(lines, count):
+        seen = []
+        for line in lines:
+            if line.startswith("data: "):
+                seen.append(json.loads(line[6:]))
+                if len(seen) == count:
+                    return seen
+        return seen
+
+    try:
+        with serving(configured, clock, executor) as (app, url), httpx.Client(base_url=url, timeout=12) as client:
+            facts, audit = app.state.event_facts, app.state.audit
+            wait_for(lambda: facts.ready)
+            baseline = facts.pump.reads
+
+            async def publish_unsigned():
+                nc = SeedClient()
+                await nc.connect(srv.url, nkeys_seed=str(peer_seed))
+                try:
+                    js = nc.jetstream()
+                    for stream in ("ONEMIND_AUDIT", "ONEMIND_EVENTS"):
+                        assert (await js.stream_info(stream)).state.consumer_count >= 1
+                    await js.publish("onemind.audit", json.dumps({
+                        "seq": audit.sequence + 1, "event": "forged", "ts": "2026-11-11T22:00:00Z",
+                    }).encode())
+                finally:
+                    await nc.close()
+
+            with client.stream("GET", "/v1/events?types=app.*,audit.*", headers=OWNER) as response:
+                assert response.status_code == 200
+                asyncio.run(publish_unsigned())
+                app.state.events.publish_event("app", "restarted", {"app_id": "whoami"},
+                                               resource={"kind": "app", "id": "whoami"})
+                first = events(response.iter_lines(), 1)[0]
+                assert first["type"] == "app.restarted" and first["subject"] == {"app_id": "whoami"}
+                assert facts.pump.reads == baseline
+
+            with client.stream("GET", "/v1/events?types=audit.*", headers=OWNER) as response:
+                publish = audit.publish
+                delayed = []
+                audit.publish = lambda subject, data: delayed.append((subject, data))
+                try:
+                    second = audit.append("test.first")
+                    third = audit.append("test.second")
+                finally:
+                    audit.publish = publish
+                for index in (1, 0, 1):
+                    publish(*delayed[index])
+                delivered = events(response.iter_lines(), 2)
+                assert [int(ev["id"]) for ev in delivered] == [second["seq"], third["seq"]]
+                assert facts.pump.reads == baseline
+
+            with client.stream("GET", "/v1/events?types=audit.*", headers=OWNER) as response:
+                publish = audit.publish
+                audit.publish = None
+                try:
+                    missing_from_bus = audit.append("test.broker_gap")
+                finally:
+                    audit.publish = publish
+                assert events(response.iter_lines(), 1)[0]["id"] == str(missing_from_bus["seq"])
+                assert facts.ready and facts.pump.reads > baseline
+
+            with client.stream("GET", "/v1/events?types=audit.*", headers=OWNER) as response:
+                lines = response.iter_lines()
+                srv.stop()
+                wait_for(lambda: not facts.ready)
+                during_outage = audit.append("test.broker_offline")
+                assert events(lines, 1)[0]["id"] == str(during_outage["seq"])
+                srv.start()
+                wait_for(lambda: facts.ready)
+                resumed = audit.append("test.broker_back")
+                assert events(lines, 1)[0]["id"] == str(resumed["seq"])
+
+            with client.stream("GET", "/v1/events?types=audit.*",
+                               headers={**OWNER, "Last-Event-ID": str(missing_from_bus["seq"])}) as response:
+                assert [env["id"] for env in events(response.iter_lines(), 2)] == [
+                    str(during_outage["seq"]), str(resumed["seq"]),
+                ]
+    finally:
+        srv.stop()
+
+
+def test_a_stream_whose_headers_arrived_gets_every_later_event(settings, clock, executor, monkeypatch):
+    """CI #1458: the response headers used to go out before the stream joined the live feed and read
+    the audit head, so an event written right after the client had the headers counted as "before
+    this stream" and was never sent. Reading the head is slowed here to make that window wide."""
+    real = EventStream._snapshot
+
+    def slow_snapshot(self, replay):
+        time.sleep(1.0)
+        return real(self, replay)
+
+    monkeypatch.setattr(EventStream, "_snapshot", slow_snapshot)
+    with serving(settings, clock, executor) as (app, url), httpx.Client(base_url=url, timeout=10) as client:
+        with client.stream("GET", "/v1/events?types=audit.*", headers=OWNER) as response:
+            assert response.status_code == 200
+            written = app.state.audit.append("test.after_headers")
+            got = next(json.loads(line[6:]) for line in response.iter_lines() if line.startswith("data: "))
+            assert got["id"] == str(written["seq"])
+        # and a closed stream gives its slot back: five more streams open one after another
+        for _ in range(5):
+            with client.stream("GET", "/v1/events?types=audit.*", headers=OWNER) as response:
+                assert response.status_code == 200

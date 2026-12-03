@@ -7,6 +7,19 @@ intel-media-va-driver mesa-va-drivers vainfo
 # cage is the one-window Wayland compositor, chromium the browser it shows full screen. Recommends are off, so the
 # GPU pieces wlroots and Chromium load at run time are listed too: EGL and the Mesa drivers, and the keyboard maps.
 cage chromium libegl-mesa0 libgl1-mesa-dri xkb-data
+# OneMind Desktop on the PC image. PipeWire and WirePlumber are in the audio line below, which stays last and sorted.
+labwc xdg-desktop-portal xdg-desktop-portal-wlr waybar fuzzel mako-notifier greetd tuigreet wayvnc squeekboard xwayland
+# I17: the screen that blanks, wakes and remembers monitors. All seven are small Wayland tools (measured 1.9 MB with
+# --no-install-recommends; Recommends turned that into 425 MB, and the image's apt config keeps Recommends off,
+# os/rootfs/sources/configure-apt.sh): kanshi (monitor profiles on hot-plug), wlr-randr (modes and rotation, and the
+# monitor list the gateway reads), swayidle (the idle timer), wlopm (blank and wake outputs), brightnessctl (backlight),
+# wl-clipboard (the clipboard) and grim (screenshots, for the first-boot check). Settings: GET and PUT
+# /v1/system/display; the session runs them (onemind-display.service).
+brightnessctl grim kanshi swayidle wl-clipboard wlopm wlr-randr
+# I13: offline spoken alerts (`onemind say`, internal/say). espeak-ng with its voice data is 27.8 MB measured (research
+# DEBIAN-PACKAGES.md row 11, not 3.8); the sound goes out through PipeWire's pw-cat (audio line below). Debian's "piper" is a gaming-mouse
+# tool, not speech, and speech-dispatcher (28.5 MB) is skipped on purpose: espeak-ng is called directly.
+espeak-ng
 # Audio and Bluetooth for a box with its own screen (Step 3, issue #786 streamed desktop apps; the kiosk is
 # onemind-kiosk.service). Cloud boards and the other server boards never get these. Same list as rpi5.
 # PipeWire (sound server for the screen session and streamed apps; pipewire-pulse speaks the PulseAudio protocol that

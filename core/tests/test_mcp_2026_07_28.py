@@ -61,7 +61,7 @@ def test_initialize_and_ping_are_gone_404(client):
 def test_tools_list_deterministic_order_with_cache_hints(client):
     a = mrpc(client, "tools/list").json()["result"]
     b = mrpc(client, "tools/list").json()["result"]
-    explicit_scopes = {"stat_file", "read_app_logs", "work_tasks_list", "work_task_get"}
+    explicit_scopes = {"stat_file", "read_app_logs", "work_tasks_list", "work_task_get", "get_weather"}
     v0 = [n for n in TOOL_NAMES if n not in explicit_scopes]
     assert [t["name"] for t in a["tools"]] == v0 == [t["name"] for t in b["tools"]]
     assert a["ttlMs"] > 0 and a["cacheScope"] == "private" and a["resultType"] == "complete"
@@ -176,7 +176,8 @@ def test_scopes_filter_tools_list_and_resources(scoped):
     c, auth = scoped
     names = [t["name"] for t in mrpc(c, "tools/list", auth=auth).json()["result"]["tools"]]
     assert names == ["get_instance", "list_nodes", "get_node", "list_actions", "get_action",  # instance:read is always granted
-                     "map_packs_list", "get_os_updates", "get_os_update_history", "list_machines", "get_machine", "get_storage"]
+                     "map_packs_list", "get_os_updates", "get_os_update_history", "list_machines", "get_machine", "get_storage",
+                     "get_mesh"]  # nodes:read, like the other box-state reads
     uris = [r["uri"] for r in mrpc(c, "resources/list", auth=auth).json()["result"]["resources"]]
     assert uris == ["onemind://nodes"]
 

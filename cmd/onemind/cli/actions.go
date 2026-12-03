@@ -26,7 +26,7 @@ func actionsCommands(a *App) []*cobra.Command {
 	var limit int
 	list := &cobra.Command{
 		Use:   "list",
-		Short: "Actions, newest first (GET /v1/actions; filters are applied here)",
+		Short: "Actions, newest first (GET /v1/actions; state is filtered by the gateway, --by here)",
 		Args:  cobra.NoArgs,
 		RunE: func(*cobra.Command, []string) error {
 			c, _, err := a.client()
@@ -36,7 +36,8 @@ func actionsCommands(a *App) []*cobra.Command {
 			if pending {
 				state = "awaiting_approval"
 			}
-			all, err := c.Actions.List(bg())
+			// The gateway pages and filters by state; follow every page so the list is still complete.
+			all, err := c.Actions.ListAll(bg(), onemind.ActionsQuery{State: state, Limit: 500}, 0)
 			if err != nil {
 				return err
 			}
@@ -179,6 +180,12 @@ func (a *App) showAction(c *onemind.Client, x *onemind.Action) {
 	}
 	if x.DecidedBy != nil {
 		pairs = append(pairs, [2]string{"decided by", x.DecidedBy.Kind + ":" + x.DecidedBy.Id})
+	}
+	if x.Progress != nil {
+		step := sanitize(str((*x.Progress)["step"]))
+		if pct, ok := (*x.Progress)["pct"].(float64); ok {
+			pairs = append(pairs, [2]string{"progress", fmt.Sprintf("%.0f%% %s", pct, step)})
+		}
 	}
 	if x.Result != nil {
 		if m, ok := (*x.Result)["message"].(string); ok {

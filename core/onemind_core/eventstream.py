@@ -2,10 +2,10 @@
 """GET /v1/events: the live stream of contract §12.8 (Server-Sent Events), DEV-API-8 and #606.
 
 Where events come from (fanout.py has the one reader per source; each stream has its own queue):
-- the audit log. Every state change the gateway makes is an audit record; the stream turns records
+- JetStream facts. Every state change the gateway makes is an audit record; the stream turns records
   into `onemind.event/v1` envelopes. The event id is the audit `seq`: monotonic, durable, and the
-  resume point (`Last-Event-ID` or `?since_id=`). A replay reads the file; live records come from the
-  one AuditPump, woken by each append, so an idle stream reads nothing;
+  resume point (`Last-Event-ID` or `?since_id=`). Live records arrive through the shared consumers
+  on ONEMIND_AUDIT and ONEMIND_EVENTS. Replay and broker outages use the durable audit log;
 - asset values (#606): `asset.value` and `asset.removed` from the hub's asset-state bucket, opt-in
   with `types=asset.*`. On connect the stream first sends the current value of every asset the caller
   may see (`data.snapshot: true`), then `stream.snapshot` {count, state}, then changes, latest-wins per
@@ -34,11 +34,12 @@ from __future__ import annotations
 import asyncio
 import json
 import threading
+from collections import deque
 from collections.abc import AsyncIterator, Callable
 from datetime import datetime
 from pathlib import Path
 
-from .auditread import can_read_all, glob_any, iter_records
+from .auditread import can_read_all, glob_any, iter_all_records, iter_records
 from .auth import Principal
 from .events import SEVERITIES, matches
 from .fanout import AssetState, AssetValue, AssetView, AuditPump, Subscriber
@@ -54,6 +55,14 @@ NODE_SLACK_S = 0.05   # past a node's next age boundary, so the check sees it cr
 ROOT_POLL_S = 2.0     # the sync index is a database read
 DRAIN_MAX = 256       # items sent between two checks of the connection and the nodes
 MAX_STREAMS_PER_PRINCIPAL = 5
+# G-01: an open stream re-checks its caller (credential, person, guards such as the agent kill switch)
+# at least this often, and at once after one of RECHECK_ON; a failed check sends stream.reset
+# {reason: credential_revoked} and ends the stream.
+RECHECK_S = KEEPALIVE_S
+RECHECK_ON = frozenset({
+    "agents.stopped", "agent.cancelled", "auth.logout", "auth.session.revoked", "auth.token.revoked",
+    "auth.password.changed", "auth.password.reset_at_box", "user.disabled", "user.updated",
+})
 # Person roles whose §12.6 defaults include nodes:read (agents have it in every grant bundle).
 NODE_READERS = {"owner", "adult", "guest"}
 ASSET_SCOPE = "assets:read"
@@ -192,6 +201,7 @@ class EventStream:
         root_revisions: Callable[[Principal], dict[str, int]] | None = None,
         assets: AssetState | None = None,
         next_node_change: Callable[[], float | None] | None = None,
+        audit_head: Callable[[], int] | None = None,
     ):
         self.audit_path = audit_path
         self.list_nodes = list_nodes
@@ -199,7 +209,8 @@ class EventStream:
         self.clock = clock
         # The roots this principal may read as a whole -> their revision (files sync index).
         self.root_revisions = root_revisions
-        self.pump = AuditPump(audit_path)
+        self.audit_head = audit_head
+        self.pump = AuditPump(audit_path, audit_head)
         self.assets = assets
         # Seconds until a node next changes by age alone (NodeRegistry.next_change_in), or None.
         self.next_node_change = next_node_change
@@ -279,11 +290,17 @@ class EventStream:
         bbox: tuple[float, float, float, float] | None = None,
         asset_allowed: Callable[[AssetValue], bool] | None = None,
         subject_card: tuple[str, Callable[[], bool]] | None = None,
+        still_valid: Callable[[], bool] | None = None,
+        recheck_s: float | None = None,
     ) -> AsyncIterator[bytes]:
         """resource_allowed judges each envelope (scopes, audiences); asset_allowed also judges each
         asset value itself (class, id, field and datapoint: the gateway asset filters), before the
-        snapshot and every change. Without resource_allowed no asset event is sent at all."""
+        snapshot and every change. Without resource_allowed no asset event is sent at all.
+
+        still_valid (G-01) resolves the caller again (blocking; run in a worker thread): every
+        recheck_s, and before anything after a RECHECK_ON fact is sent. False or an error ends the stream."""
         allowed = self._allowed(p, resource_allowed)
+        recheck = RECHECK_S if recheck_s is None else recheck_s
 
         def wanted(ev: dict) -> bool:
             return subject_card is None and glob_any(types, ev["type"]) and allowed(ev)
@@ -333,11 +350,9 @@ class EventStream:
         # Attach before reading the head, so nothing written in between is missed (seq dedupes).
         self.pump.attach(sub)
         try:
-            # Replay or start at the head, read right after attaching.
-            head = 0
-            records = list(iter_records(self.audit_path))
-            if records:
-                head = records[-1][1]["seq"]
+            # A new live subscriber needs only the in-memory head. Read the retained file window
+            # for replay (or the card's last occurrence), after attaching to avoid a live gap.
+            head, records = await asyncio.to_thread(self._snapshot, since_id is not None or subject_card is not None)
             yield b"retry: 3000\n\n"
 
             def revoked() -> bytes | None:
@@ -350,7 +365,7 @@ class EventStream:
                 yield reset
                 return
             if since_id is None and subject_card is not None:
-                for _, rec in reversed(records[-REPLAY_MAX:]):
+                for rec in reversed(records):
                     if ev := selected(rec):
                         if reset := revoked():
                             yield reset
@@ -358,19 +373,19 @@ class EventStream:
                         yield sse(ev)
                         break
             if since_id is not None:
-                oldest_kept = max(1, head - REPLAY_MAX + 1)
-                if since_id + 1 < oldest_kept or since_id > head:
+                needed = head - since_id
+                recent = [rec for rec in records if rec["seq"] > since_id]
+                if not 0 <= needed <= REPLAY_MAX or len(recent) != needed:
                     reset = _envelope(str(head), "stream.reset", self._now(), {}, {"reason": "replay_unavailable"})
                     yield sse(reset, with_id=False)
                 else:
-                    for _, rec in records:
-                        if rec["seq"] > since_id:
-                            ev = selected(rec)
-                            if ev is not None:
-                                if reset := revoked():
-                                    yield reset
-                                    return
-                                yield sse(ev)
+                    for rec in recent:
+                        if ev := selected(rec):
+                            if reset := revoked():
+                                yield reset
+                                return
+                            yield sse(ev)
+                del recent
             del records
             last_seq = head
             if assets_on:
@@ -386,13 +401,30 @@ class EventStream:
                 yield sse(done, with_id=False)
             nodes = node_states(self.list_nodes()) if subject_card is None else {}
             roots = self._roots(p) if subject_card is None else {}
-            last_out = last_roots = loop.time()
+            last_out = last_roots = last_check = loop.time()
+
+            async def credential_gone() -> bytes | None:
+                nonlocal last_check
+                last_check = loop.time()
+                try:
+                    ok = await asyncio.to_thread(still_valid)  # type: ignore[arg-type]
+                except Exception:  # fail closed: a check that cannot run does not keep the stream open
+                    ok = False
+                if ok:
+                    return None
+                return sse(_envelope(str(last_seq), "stream.reset", self._now(), {},
+                                     {"reason": "credential_revoked"}), with_id=False)
+
             while True:
                 if await is_disconnected():
                     return
                 if reset := revoked():
                     yield reset
                     return
+                if still_valid is not None and loop.time() - last_check >= recheck:
+                    if reset := await credential_gone():
+                        yield reset
+                        return
                 sent = False
                 for _ in range(DRAIN_MAX):
                     if sub.reset:
@@ -407,6 +439,10 @@ class EventStream:
                         if obj["seq"] <= last_seq:
                             continue  # already replayed, or written before this stream started
                         last_seq = obj["seq"]
+                        if still_valid is not None and obj.get("event") in RECHECK_ON:
+                            if reset := await credential_gone():
+                                yield reset
+                                return
                         ev = selected(obj)
                         chunk = sse(ev) if ev is not None else None
                     else:
@@ -452,6 +488,8 @@ class EventStream:
                 if sub.waiting():
                     continue  # more than DRAIN_MAX was waiting: go on without sleeping
                 wait = min(poll_s, max(0.01, keepalive_s - (loop.time() - last_out)))
+                if still_valid is not None:
+                    wait = min(wait, max(0.01, recheck - (loop.time() - last_check)))
                 if subject_card is None and self.next_node_change is not None:
                     ahead = self.next_node_change()
                     if ahead is not None:
@@ -459,6 +497,23 @@ class EventStream:
                 await sub.wait(wait)
         finally:
             self.pump.detach(sub)
+
+    def _snapshot(self, replay: bool) -> tuple[int, list[dict]]:
+        if self.audit_head is None:
+            # Standalone readers without an AuditLog also support records written by other processes.
+            held = deque((record for _, record in iter_records(self.audit_path)), maxlen=REPLAY_MAX)
+            return (held[-1]["seq"] if held else 0), list(held) if replay else []
+        head = self.audit_head()
+        if not replay:
+            return head, []
+        first = max(1, head - REPLAY_MAX + 1)
+        # A segment becomes visible before its lines are truncated out of the active file.
+        # A concurrent replay must send at most one copy and detect a gap instead of skipping it.
+        try:
+            by_seq = {r["seq"]: r for r in iter_all_records(self.audit_path, first) if first <= r["seq"] <= head}
+        except (OSError, EOFError):
+            return head, []
+        return head, [by_seq[seq] for seq in sorted(by_seq)]
 
     def _roots(self, p: Principal) -> dict[str, int]:
         if self.root_revisions is None:

@@ -1,0 +1,218 @@
+// SPDX-License-Identifier: Apache-2.0
+import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { nextCursor, type components, type OneMind } from '@onemind/sdk';
+import { Link } from 'react-router';
+import { Button, Card } from '@onemind/ui';
+import { ApiError } from '../../api/types';
+import { viaSdk } from '../../lib/gateway';
+import { usePoll } from '../../lib/hooks';
+import { uuidv4 } from '../../lib/uuid';
+import { useSignedIn } from '../../session';
+
+type Project = components['schemas']['Project'];
+type ProjectBody = components['schemas']['ProjectBody'];
+type Change = components['schemas']['ProjectChangeBody'];
+type Task = components['schemas']['Task'];
+type Capture = components['schemas']['CaptureBody'];
+type TaskChange = components['schemas']['ChangeBody'];
+type Site = components['schemas']['GeoSite'];
+
+const STATUSES = { todo: 'To do', in_progress: 'In progress', done: 'Done' } as const;
+
+function localTime(iso?: string | null) {
+  if (!iso) return '';
+  const date = new Date(iso);
+  return new Date(date.getTime() - date.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
+}
+
+function useSave() {
+  const attempt = useRef<{ request: string; key: string }>(null);
+  const [saving, setSaving] = useState(false);
+  const [problem, setProblem] = useState('');
+  const headers = (body: object) => {
+    const request = JSON.stringify(body);
+    if (attempt.current?.request !== request) attempt.current = { request, key: uuidv4() };
+    return { 'Idempotency-Key': attempt.current.key };
+  };
+  async function save(work: () => Promise<void>) {
+    if (saving) return;
+    setSaving(true);
+    setProblem('');
+    try {
+      await work();
+      attempt.current = null;
+    } catch (error) {
+      setProblem(error instanceof ApiError ? error.message : 'The change could not be saved.');
+    } finally {
+      setSaving(false);
+    }
+  }
+  return { saving, problem, headers, save };
+}
+
+export function Projects({ client, personId }: { client: OneMind; personId?: string }) {
+  const { account, principal } = useSignedIn();
+  const actor = account ?? principal;
+  const [selected, setSelected] = useState('');
+  const [creating, setCreating] = useState(false);
+  const projects = usePoll(() => viaSdk(() => client.call<Project[]>({ method: 'GET', path: '/v1/work/projects' })), 10_000);
+  const sites = usePoll(() => viaSdk(() => client.call<Site[]>({ method: 'GET', path: '/v1/sites' })), 0);
+  const create = useSave();
+  const rows = Array.isArray(projects.data) ? projects.data : [];
+  const project = rows.find((row) => row.id === selected) ?? rows[0];
+  if (projects.error?.status === 403) return null;
+  function createProject(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const data = new FormData(event.currentTarget);
+    const body: ProjectBody = { name: String(data.get('name') ?? '').trim(), ai_access: 'none', place_id: String(data.get('place') ?? '') || null };
+    if (!body.name) return;
+    void create.save(async () => {
+      const made = await viaSdk(() => client.call<Project>({ method: 'POST', path: '/v1/work/projects', body, headers: create.headers(body) }));
+      setSelected(made.id);
+      setCreating(false);
+      await projects.reload();
+    });
+  }
+  return (
+    <Card title="Projects">
+      {actor?.kind === 'person' && actor.role === 'owner' && <Link to="/connect/todoist">Import from Todoist</Link>}
+      {projects.loading && <p role="status">Loading projects…</p>}
+      {projects.error && <p role="status">The gateway could not load projects.</p>}
+      <div className="dash-actions">
+        {rows.length > 0 && <label>Project <select value={project?.id} onChange={(event) => setSelected(event.target.value)}>
+          {rows.map((row) => <option key={row.id} value={row.id}>{row.name}</option>)}
+        </select></label>}
+        <Button type="button" onClick={() => setCreating((value) => !value)}>{creating ? 'Cancel new project' : 'New project'}</Button>
+      </div>
+      {creating && <form className="dash-form" onSubmit={createProject}>
+        <label>Project name <input name="name" maxLength={160} required /></label>
+        <PlaceField sites={sites.data} />
+        <Button type="submit" disabled={create.saving}>Create project</Button>
+        {create.problem && <p role="alert">{create.problem}</p>}
+      </form>}
+      {project && <ProjectDetails key={project.id} client={client} project={project} sites={sites.data} personId={personId} reload={projects.reload} />}
+    </Card>
+  );
+}
+
+function PlaceField({ sites, place }: { sites?: Site[]; place?: string | null }) {
+  if (!sites?.length && !place) return null;
+  return <label>Place <select name="place" defaultValue={place ?? ''}>
+    <option value="">No place</option>
+    {place && !sites?.some((site) => site.id === place) && <option value={place}>{place}</option>}
+    {sites?.map((site) => <option key={site.id} value={site.id}>{site.name}</option>)}
+  </select></label>;
+}
+
+function ProjectDetails({ client, project, sites, personId, reload }: {
+  client: OneMind; project: Project; sites?: Site[]; personId?: string; reload: () => Promise<void>;
+}) {
+  const [editProject, setEditProject] = useState(false);
+  const [editTask, setEditTask] = useState<string>();
+  const [cursor, setCursor] = useState('');
+  const change = useSave();
+  const path = `/v1/work/projects/${encodeURIComponent(project.id)}`;
+  const members = usePoll(() => viaSdk(() => client.call<string[]>({ method: 'GET', path: `/v1/work/projects/${encodeURIComponent(project.id)}/members` })), 10_000);
+  const tasks = usePoll(async () => {
+    const query = new URLSearchParams({ project_id: project.id });
+    if (cursor) query.set('cursor', cursor);
+    const page = await viaSdk(() => client.callWithHeaders<Task[]>({ method: 'GET', path: `/v1/work/tasks?${query}` }));
+    return { cursor, rows: page.body, next: nextCursor(page.headers) };
+  }, 10_000);
+  const reloadTasks = tasks.reload;
+  useEffect(() => { void reloadTasks(); }, [cursor, reloadTasks]);
+  const page = tasks.data?.cursor === cursor ? tasks.data : undefined;
+  const people = members.data ?? [];
+  const selectedTask = page?.rows.find((row) => row.id === editTask);
+  const place = sites?.find((site) => site.id === project.place_id)?.name ?? project.place_id;
+  function updateProject(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const data = new FormData(event.currentTarget);
+    const body: Change = { name: String(data.get('name') ?? '').trim() };
+    if (data.has('place')) body.place_id = String(data.get('place') ?? '') || null;
+    if (!body.name) return;
+    void change.save(async () => {
+      await viaSdk(() => client.call<Project>({ method: 'PATCH', path: `/v1/work/projects/${encodeURIComponent(project.id)}`, body }));
+      setEditProject(false);
+      await reload();
+    });
+  }
+  const movePage = (value: string) => { setCursor(value); setEditTask(undefined); };
+  return <section className="dash-stack" aria-label={project.name}>
+    {place && <p>Place {place}</p>}
+    <div className="dash-actions">
+      <Button type="button" onClick={() => setEditProject((value) => !value)}>{editProject ? 'Cancel project edit' : 'Edit project'}</Button>
+      <Button type="button" onClick={() => setEditTask('')}>New task</Button>
+    </div>
+    {editProject && <form className="dash-form" onSubmit={updateProject}>
+      <label>Project name <input name="name" defaultValue={project.name} maxLength={160} required /></label>
+      <PlaceField sites={sites} place={project.place_id} />
+      <Button type="submit" disabled={change.saving}>Save project</Button>
+      {change.problem && <p role="alert">{change.problem}</p>}
+    </form>}
+    {editTask !== undefined && (editTask === '' || selectedTask) && <TaskEditor key={editTask} client={client} project={project.id} path={path}
+      task={selectedTask} people={people} personId={personId} close={() => setEditTask(undefined)} reload={tasks.reload} />}
+    {!page && !tasks.error && <p role="status">Loading project tasks…</p>}
+    {tasks.error && <p role="status">The gateway could not load project tasks.</p>}
+    {page?.rows.length === 0 && <p>No tasks in this project.</p>}
+    {page?.rows.length ? <ul>{page.rows.map((task) => (
+      <li key={task.id}>
+        <strong>{task.title}</strong> · {STATUSES[task.status]}
+        {task.due_at && <> · Due {new Date(task.due_at).toLocaleString()}</>}
+        {task.assignee && <> · Assigned to {task.assignee.id === personId ? 'you' : task.assignee.id}</>}
+        {' '}<Button type="button" aria-label={`Edit ${task.title}`} onClick={() => setEditTask(task.id)}>Edit</Button>
+      </li>
+    ))}</ul> : null}
+    {page?.next && <Button type="button" onClick={() => movePage(page.next ?? '')}>Next page</Button>}
+    {cursor && <Button type="button" onClick={() => movePage('')}>First page</Button>}
+  </section>;
+}
+
+function TaskEditor({ client, project, path, task: current, people, personId, close, reload }: {
+  client: OneMind; project: string; path: string; task?: Task; people: string[]; personId?: string;
+  close: () => void; reload: () => Promise<void>;
+}) {
+  // Hold the revision that populated the form until the editor closes.
+  const [task] = useState(current);
+  const change = useSave();
+  const available = [...new Set([...people, ...(task?.assignee ? [task.assignee.id] : [])])];
+  function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const fields = new FormData(event.currentTarget);
+    const title = String(fields.get('title') ?? '').trim();
+    const status = String(fields.get('status')) as keyof typeof STATUSES;
+    const assignee = String(fields.get('assignee') ?? '');
+    const due = String(fields.get('due') ?? '');
+    if (!title || !Object.hasOwn(STATUSES, status)) return;
+    const due_at = due === localTime(task?.due_at) ? task?.due_at ?? null : due ? new Date(due).toISOString() : null;
+    const body = { title, status, assignee: assignee ? { id: assignee, kind: 'person' } as const : null, due_at };
+    void change.save(async () => {
+      if (task) {
+        const patch: TaskChange = body;
+        await viaSdk(() => client.call<Task>({ method: 'PATCH', path: `${path}/tasks/${encodeURIComponent(task.id)}`, body: patch,
+          headers: { 'If-Match': String(task.revision) } }));
+      } else {
+        const capture: Capture = { ...body, project_id: project, body: '', labels: [], priority: 4 };
+        await viaSdk(() => client.call<Task>({ method: 'POST', path: '/v1/work/capture', body: capture, headers: change.headers(capture) }));
+      }
+      close();
+      await reload();
+    });
+  }
+  return <form className="dash-form" onSubmit={submit}>
+    <label>Task title <input name="title" defaultValue={task?.title} maxLength={160} required /></label>
+    <label>Status <select name="status" defaultValue={task?.status ?? 'todo'}>
+      {Object.entries(STATUSES).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+    </select></label>
+    <label>Due date and time <input type="datetime-local" name="due" defaultValue={localTime(task?.due_at)} /></label>
+    <label>Assignee <select name="assignee" defaultValue={task?.assignee?.id ?? ''}>
+      <option value="">Unassigned</option>
+      {available.map((id) => <option key={id} value={id}>{id === personId ? 'You' : id}</option>)}
+    </select></label>
+    <div className="dash-actions">
+      <Button type="submit" disabled={change.saving}>{task ? 'Save task' : 'Create task'}</Button>
+      <Button type="button" onClick={close}>Cancel</Button>
+    </div>
+    {change.problem && <p role="alert">{change.problem}</p>}
+  </form>;
+}

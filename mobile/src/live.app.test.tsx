@@ -40,7 +40,7 @@ d('the app on a real hub', () => {
     expect(await screen.findByTestId('app-actual-budget', {}, { timeout: 8000 })).toBeTruthy();
     await waitFor(() => expect(screen.queryByText(/Could not read/)).toBeNull());
 
-    await fireEvent.press(screen.getByText('Approvals'));
+    await fireEvent.press(screen.getByTestId('tab-needs-you'));
     expect(await screen.findByTestId('approvals')).toBeTruthy();
     await waitFor(() => expect(screen.queryByText(/Could not read/)).toBeNull());
 

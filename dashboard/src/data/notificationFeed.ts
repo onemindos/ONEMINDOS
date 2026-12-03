@@ -35,6 +35,11 @@ function topicHref(topic: string, actionId: string | null): string {
   }
 }
 
+// The gateway mirrors pending approvals as alerts. The approvals list already counts those.
+export function countOpenAlerts(alerts: readonly AlertInfo[]): number {
+  return alerts.filter(alert => alert.state === 'open' && alert.type !== 'approval.requested').length;
+}
+
 export function fromServer(items: readonly NotificationItem[]): ShellNotification[] {
   return items.map((n) => ({
     id: SERVER_PREFIX + n.id,

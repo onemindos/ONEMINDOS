@@ -8,6 +8,7 @@ import { MockApi } from '../api/mock';
 import * as webauthn from '../lib/webauthn';
 import { SessionProvider } from '../session';
 import { seriousViolations } from '../test/helpers';
+import { postDocument } from '../files/office';
 
 const roots = [{ root: 'home:owner', kind: 'home', name: 'My files', path: '/', access: 'read-write', writable: true, used_bytes: 2000, quota_bytes: null, free_bytes: 5_000_000 }];
 const entries = [
@@ -22,7 +23,7 @@ const createdShare = {
   one_time: { token: 'oms_x', path: '/v1/share/oms_x', url: 'https://hub.test/v1/share/oms_x' },
 };
 
-function mount(handler: (c: Call) => Response | Promise<Response> | undefined = () => undefined, who = 'owner-demo', meReady?: Promise<void>) {
+function mount(handler: (c: Call) => Response | Promise<Response> | undefined = () => undefined, who = 'owner-demo', meReady?: Promise<void>, route = '/files') {
   const calls: Call[] = [];
   const fetch = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
     const u = new URL(String(url), 'http://hub.test');
@@ -48,7 +49,7 @@ function mount(handler: (c: Call) => Response | Promise<Response> | undefined = 
       return me();
     });
   }
-  render(<MemoryRouter initialEntries={['/files']}><SessionProvider deps={{ mock: false, makeApi: () => api }}><App mock={false} /></SessionProvider></MemoryRouter>);
+  render(<MemoryRouter initialEntries={[route]}><SessionProvider deps={{ mock: false, makeApi: () => api }}><App mock={false} /></SessionProvider></MemoryRouter>);
   return calls;
 }
 afterEach(() => {
@@ -66,7 +67,7 @@ it('browses real folders from the routes, previews a text file and passes axe', 
   expect(await screen.findByText('This folder is empty.')).toBeInTheDocument();
   expect(calls.find((c) => c.path === '/v1/files/list' && c.search.get('path') === '/Docs')?.search.get('root')).toBe('home:owner');
   // Atlas 07: the sidebar and Copies column also read the backup status and (owners) disk health; nothing else, and only reads.
-  expect(calls.every((c) => c.path.startsWith('/v1/files/') || (c.method === 'GET' && ['/v1/backups/status', '/v1/backups/runs', '/v1/storage/devices'].includes(c.path)))).toBe(true);
+  expect(calls.every((c) => c.path.startsWith('/v1/files/') || (c.method === 'GET' && ['/v1/backups/status', '/v1/backups/runs', '/v1/storage/devices', '/v1/me/spaces'].includes(c.path)))).toBe(true);
   expect(await seriousViolations(screen.getByRole('main'))).toEqual([]);
 });
 
@@ -520,7 +521,7 @@ it.each([['adult-demo', 'alex'], ['teen-demo', 'tess'], ['child-demo', 'kai']])(
   expect(await screen.findByText(/app photos gets read-only access/)).toBeInTheDocument();
   expect(screen.queryByRole('button', { name: 'Review request frq_1' })).not.toBeInTheDocument();
   // Atlas Files (#1350) shows backup facts to the roles the gateway lets read them: an adult's two GETs, nobody else's.
-  const backupReads = who === 'adult-demo' ? ['/v1/backups/status', '/v1/backups/runs'] : [];
+  const backupReads = who === 'adult-demo' ? ['/v1/backups/status', '/v1/backups/runs', '/v1/me/spaces'] : ['/v1/me/spaces'];
   expect(calls.every((c) => c.path.startsWith('/v1/files/') || (c.method === 'GET' && backupReads.includes(c.path)))).toBe(true);
   expect(calls.some((c) => c.path === '/v1/files/quotas')).toBe(false);
 });
@@ -555,4 +556,163 @@ it.each(['adult-demo', 'teen-demo', 'child-demo', 'guest-demo'])('shows only the
   } else {
     expect(shared).not.toBeInTheDocument();
   }
+});
+
+it('offers Documents only for the configured engine and launches through a POST into the editor frame', async () => {
+  const origin = 'https://office.example.test';
+  const wopiSrc = '/v1/files/wopi/files/wf_abc';
+  const src = new URL(origin + '/browser/testbuild/cool.html');
+  src.searchParams.set('WOPISrc', 'https://hub.example.test' + wopiSrc);
+  const fixtureToken = 'temporary-fixture';
+  const submitted: { action: string; method: string; target: string; fields: Record<string, FormDataEntryValue> }[] = [];
+  vi.spyOn(HTMLFormElement.prototype, 'submit').mockImplementation(function (this: HTMLFormElement) {
+    submitted.push({ action: this.action, method: this.method, target: this.target, fields: Object.fromEntries(new FormData(this)) });
+  });
+  const doc = { name: 'Budget.DOCX', path: '/Budget.DOCX', type: 'file', size: 100, mtime: '2026-11-20T10:00:00Z' };
+  const calls = mount((c) => {
+    if (c.path === '/v1/files/wopi/editor') return json({ origin, extensions: ['docx'] });
+    if (c.path === '/v1/files/list') return json([...entries, doc]);
+    if (c.path === '/v1/files/wopi/tokens') {
+      return json({ access_token: fixtureToken, access_token_ttl: 1790000000000, wopi_src: wopiSrc, launch_url: src.href }, 201);
+    }
+  });
+  const u = userEvent.setup();
+  await u.click(await screen.findByRole('button', { name: 'Documents' }));
+  await u.click(await screen.findByRole('button', { name: 'Open document Budget.DOCX' }));
+  const frame = await screen.findByTitle('Office editor: Budget.DOCX') as HTMLIFrameElement;
+  expect(frame).toBeVisible();
+  expect(screen.queryByText('notes.txt')).not.toBeInTheDocument();
+  expect(submitted).toEqual([{
+    action: src.href, method: 'post', target: frame.name,
+    fields: { access_token: fixtureToken, access_token_ttl: '1790000000000' },
+  }]);
+  expect(calls.find(({ path }) => path === '/v1/files/wopi/tokens')).toMatchObject({
+    method: 'POST', body: JSON.stringify({ root: 'home:owner', path: '/Budget.DOCX', editor: true }),
+  });
+  expect(document.body.innerHTML).not.toContain(fixtureToken);
+  expect(new URL(submitted[0]!.action).searchParams.has('access_token')).toBe(false);
+  await u.click(screen.getByRole('button', { name: 'Close editor' }));
+  expect(await screen.findByTitle('Office editor')).not.toBeVisible();
+});
+
+it('hides Documents when the office engine is off', async () => {
+  const calls = mount((c) => c.path === '/v1/files/wopi/editor' ? json({ origin: null, extensions: [] }) : undefined);
+  await screen.findByRole('button', { name: 'Preview notes.txt' });
+  await waitFor(() => expect(calls.some(({ path }) => path === '/v1/files/wopi/editor')).toBe(true));
+  expect(screen.queryByRole('button', { name: 'Documents' })).not.toBeInTheDocument();
+});
+
+it('refuses to submit a WOPI token to an unconfigured launch origin', () => {
+  const submit = vi.spyOn(HTMLFormElement.prototype, 'submit');
+  const frame = document.createElement('iframe');
+  frame.name = 'test-office';
+  document.body.append(frame);
+  const wopiSrc = '/v1/files/wopi/files/wf_abc';
+  const url = new URL('https://other.example.test/browser/testbuild/cool.html');
+  url.searchParams.set('WOPISrc', 'https://hub.example.test' + wopiSrc);
+  try {
+    expect(() => postDocument('https://office.example.test', frame, {
+      access_token: 'temporary-fixture', access_token_ttl: 1790000000000, expires_at: '', file_id: 'wf_abc',
+      wopi_src: wopiSrc, can_write: false, launch_url: url.href,
+    })).toThrow('invalid office launch address');
+    expect(submit).not.toHaveBeenCalled();
+  } finally { frame.remove(); }
+});
+
+const earlier = { version: '7-20261119T100000Z', cadence: 'timeline', taken_at: '2026-11-19T10:00:00Z', size: 9, mtime: '2026-11-19T09:00:00Z' };
+const history = (versions: unknown[], over: Record<string, unknown> = {}) => ({ root: 'home:owner', path: '/notes.txt', enabled: true, exists: true, versions, ...over });
+
+it('lists the earlier copies of a file and restores one beside the original', async () => {
+  const calls = mount((c) => {
+    if (c.path === '/v1/files/versions') return json(history([earlier]));
+    if (c.path === '/v1/files/ops' && c.method === 'POST') return json({ name: 'notes (restored).txt', path: '/notes (restored).txt', type: 'file', size: 9, mtime: '2026-11-19T09:00:00Z', root: 'home:owner', restored_from: earlier.version });
+  });
+  const u = userEvent.setup();
+  await u.click(await screen.findByRole('button', { name: 'History of notes.txt' }));
+  const dlg = within(await screen.findByRole('dialog', { name: 'History of notes.txt' }));
+  expect(calls.find((c) => c.path === '/v1/files/versions')!.search.get('path')).toBe('/notes.txt');
+  await u.click(await dlg.findByRole('button', { name: /^Restore the copy from/ }));
+  expect(await dlg.findByText('Brought back as notes (restored).txt.')).toBeInTheDocument();
+  const post = calls.find((c) => c.path === '/v1/files/ops' && c.method === 'POST')!;
+  expect(JSON.parse(post.body)).toEqual({ op: 'restore_version', root: 'home:owner', path: '/notes.txt', version: earlier.version });
+});
+
+it('says plainly when a file has no earlier copies or the box keeps none', async () => {
+  let reply: unknown = history([]);
+  mount((c) => c.path === '/v1/files/versions' ? json(reply) : undefined);
+  const u = userEvent.setup();
+  await u.click(await screen.findByRole('button', { name: 'History of notes.txt' }));
+  expect(await screen.findByText('No earlier copies of this file yet.')).toBeInTheDocument();
+  await u.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Done' }));
+  reply = history([], { enabled: false });
+  await u.click(screen.getByRole('button', { name: 'History of notes.txt' }));
+  expect(await screen.findByText('This box does not keep earlier copies of files yet.')).toBeInTheDocument();
+});
+
+it('shows the hub error when the history cannot be read', async () => {
+  mount((c) => c.path === '/v1/files/versions' ? json({ error: 'unavailable', message: 'history is busy' }, 503) : undefined);
+  const u = userEvent.setup();
+  await u.click(await screen.findByRole('button', { name: 'History of notes.txt' }));
+  expect(await screen.findByRole('alert')).toHaveTextContent(/history is busy/);
+});
+
+it('opens a folder from its verified Files address', async () => {
+  const calls = mount(c => c.path === '/v1/files/stat' ? json({ ...entries[0], root: roots[0]!.root }) : undefined,
+    'owner-demo', undefined, '/files?root=home%3Aowner&path=%2FDocs');
+  expect(await screen.findByText('This folder is empty.')).toBeVisible();
+  expect(within(screen.getByRole('navigation', { name: 'Folder path' })).getByRole('button', { name: 'Docs' })).toBeVisible();
+  expect(calls.filter(c => c.path === '/v1/files/list').every(c => c.search.get('path') === '/Docs')).toBe(true);
+});
+
+it('does not look up a linked path outside the roots or prefixes the hub granted', async () => {
+  const calls = mount(c => c.path === '/v1/files/roots' ? json([{ ...roots[0], root: 'shared', path: '/Team' }]) : undefined,
+    'owner-demo', undefined, '/files?root=shared&path=%2FTeam-private%2Fnotes.txt');
+  expect(await screen.findByText('That file location is unavailable to this account.')).toBeVisible();
+  expect(calls.some(c => ['/v1/files/stat', '/v1/files/list', '/v1/files/preview'].includes(c.path))).toBe(false);
+});
+
+it('lists held downloads, asks release through Approvals and discards after confirming', async () => {
+  const held = [
+    { id: 'dl_aaaaaaaaaaaaaaaaaaaaaaaa', name: 'setup.exe', size: 2048, sha256: 'x', verdict: 'executable', reason: 'Programs are held until an owner looks at them', received_at: '2026-11-20T10:00:00Z', state: 'held', person_id: 'kid' },
+    { id: 'dl_bbbbbbbbbbbbbbbbbbbbbbbb', name: 'photo.png', size: 10, sha256: 'y', verdict: 'clean', reason: 'No room in Files', received_at: '2026-11-20T11:00:00Z', state: 'waiting_for_space', person_id: 'owner' },
+  ];
+  let rows = held;
+  const calls = mount((c) => {
+    if (c.path === '/v1/files/downloads' && c.method === 'GET') return json({ items: rows });
+    if (c.path.endsWith('/release') && c.method === 'POST') return json({ id: 'act_1', type: 'files.download.release', state: 'pending' }, 202);
+    if (c.method === 'DELETE' && c.path.startsWith('/v1/files/downloads/')) { rows = rows.slice(1); return json({ id: held[0]!.id, state: 'discarded' }); }
+    return undefined;
+  });
+  const u = userEvent.setup();
+  await u.click(await screen.findByRole('button', { name: 'Held downloads' }));
+  const list = within(await screen.findByRole('list', { name: 'Held downloads' }));
+  expect(list.getByText('setup.exe')).toBeInTheDocument();
+  expect(list.getByText(/waiting for room in Files/)).toBeInTheDocument();
+  await u.click(list.getByRole('button', { name: 'Ask to release setup.exe' }));
+  const link = await screen.findByRole('link', { name: 'Decide it in Approvals' });
+  expect(link).toHaveAttribute('href', '/approvals?highlight=act_1');
+  const post = calls.find((c) => c.method === 'POST' && c.path.endsWith('/release'))!;
+  expect(post.path).toBe('/v1/files/downloads/dl_aaaaaaaaaaaaaaaaaaaaaaaa/release');
+  expect(post.headers.get('Idempotency-Key')).toBeTruthy();
+  await u.click(list.getByRole('button', { name: 'Discard setup.exe' }));
+  expect(calls.some((c) => c.method === 'DELETE')).toBe(false);
+  await u.click(await screen.findByRole('button', { name: 'Discard for good' }));
+  await waitFor(() => expect(calls.filter((c) => c.method === 'DELETE').map((c) => c.path)).toEqual(['/v1/files/downloads/dl_aaaaaaaaaaaaaaaaaaaaaaaa']));
+  await waitFor(() => expect(screen.queryByText('setup.exe')).not.toBeInTheDocument());
+});
+
+it('says nothing is held when the list is empty', async () => {
+  mount((c) => (c.path === '/v1/files/downloads' ? json({ items: [] }) : undefined));
+  const u = userEvent.setup();
+  await u.click(await screen.findByRole('button', { name: 'Held downloads' }));
+  expect(await screen.findByText('No downloads are being held.')).toBeInTheDocument();
+});
+
+it('offers a non-owner no release button, only discard', async () => {
+  mount((c) => (c.path === '/v1/files/downloads' ? json({ items: [{ id: 'dl_cccccccccccccccccccccccc', name: 'a.zip', size: 1, sha256: 'z', verdict: 'archive', reason: 'Archives are held', received_at: '2026-11-20T10:00:00Z', state: 'held' }] }) : undefined), 'adult-demo');
+  const u = userEvent.setup();
+  await u.click(await screen.findByRole('button', { name: 'Held downloads' }));
+  expect(await screen.findByText('An owner can release this.')).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: /Ask to release/ })).not.toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Discard a.zip' })).toBeInTheDocument();
 });

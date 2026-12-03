@@ -33,3 +33,15 @@
 - **x86_64-efi** (OVMF) runs US0-US6 in order. Other boards are reported, never required.
 - On a host without KVM the run uses TCG and says so; a timeout missed only because TCG is slower is **BLOCKED (TCG timing)**, and the test must then pass on a KVM host before it counts.
 - Required for this task's "done": US0-US6 PASS on x86_64-efi.
+
+## 4. Amendment (2026-12-01), the lab-only dev channel (B13)
+
+**Status:** PRE-REGISTERED in its own commit before the dev channel or these checks are implemented. US0–US6 still run unchanged. **First run:** R530 via om-remote.
+
+The separate x86_64-efi dev run reuses the signed-update harness and the real TUF publisher. It boots a disposable hub with the immutable dev designation, dedicated dev TUF root and throwaway lab RAUC CA. An owner on the test console opts in under /data. The first offer is a healthy V2 bundle. The second offer is a V3 bundle signed by the same lab CA with an intentionally unusable k3s service. The test uses a loopback channel and deletes the temporary private signing material before boot.
+
+| ID | PASS if | FAIL if |
+|---|---|---|
+| UD0 | The V1 hub is on A, the image's dev root matches the publisher's root, and the engine refuses the dev source before the root-owned host opt-in. The same source reports V2 after opt-in. | Any unexpected version, root, or pre-opt-in acceptance. |
+| UD1 | The updater installs the signed V2 bundle and the boot health gate commits V2 on B. | No install, wrong slot or version, or failed gate. |
+| UD2 | The updater accepts correctly signed V3 and boots its trial. The bad health check rolls it back to committed V2 on B, and the dev updater reports V3 excluded by the bad-release verdict. | V3 is committed, V2 is lost, the trial is absent, or the bad release is offered again. |

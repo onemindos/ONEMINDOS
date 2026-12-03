@@ -22,6 +22,7 @@ from pydantic import ValidationError
 
 from .. import __version__
 from ..actions import APP_CLAIMS, ActionParams, ActionRequest
+from ..agent_access import JoinedAgent
 from ..ai_policy import actions_for_agent, catalog_visible_to_ai, shown_policy
 from ..auth import Principal
 from ..errors import ApiError
@@ -34,6 +35,19 @@ REQUEST_TTL = timedelta(hours=24)
 POLL_AFTER_S = 10
 APPS_PAGE = 100
 INVALID_PARAMS = -32602
+
+
+def _check_reason(reason: object) -> None:
+    """A reason is text the audit log will hash: a lone UTF-16 surrogate cannot be UTF-8 encoded, so it is
+    refused here, before any ledger row is written (a 500 after the write would leave an unaudited action)."""
+    if reason is None:
+        return
+    if not isinstance(reason, str) or len(reason) > MAX_REASON:
+        raise RpcError(INVALID_PARAMS, f"reason must be a string of at most {MAX_REASON} characters")
+    try:
+        reason.encode("utf-8")
+    except UnicodeEncodeError:
+        raise RpcError(INVALID_PARAMS, "reason must be valid Unicode text (no lone surrogates)") from None
 
 
 class RpcError(Exception):
@@ -64,6 +78,7 @@ class Services:
     builtin_actions: Callable[[], dict[str, tuple[str, str, str]]] = lambda: {}
     # The area read tools' services (mcp/read_tools.py AreaReads, #632); None serves them as unavailable.
     area_reads: Any = None
+    record_tools: Any = None
 
 
 # ---- the catalogue: generated from the surface registry (surfaces/core.py, #605) -------------------
@@ -75,6 +90,7 @@ TOOL_NAMES = [t["name"] for t in TOOLS]
 TOOL_ROUTES = {t.name: t.route for t in CORE_TOOLS if t.name in TOOL_NAMES}
 READ_TOOLS = {t.name for t in CORE_TOOLS if t.effect == "read" and t.name in TOOL_NAMES}
 AREA_TOOL_NAMES = frozenset(t.name for t in AREA_TOOLS)
+APP_BOUND_TOOLS = frozenset({"list_apps", "get_app", "request_action", "list_actions", "get_action"})
 
 RESOURCES = [
     {"uri": "onemind://catalog", "name": "catalog", "title": "App catalog",
@@ -97,6 +113,22 @@ APP_FIELDS = ["name", "description", "category", "source", "license", "links.*"]
 NODE_FIELDS = ["hostname", "os.pretty"]
 AUDIT_FIELDS = ["data.reason", "data.message"]
 ACTION_FIELDS = ["result.message"]
+
+
+def app_in_grant(p: Principal, app_id: str | None) -> bool:
+    return not isinstance(p, JoinedAgent) or p.apps is None or app_id in p.apps
+
+
+def tool_in_grant(p: Principal, name: str) -> bool:
+    if not isinstance(p, JoinedAgent) or (p.apps is None and p.places is None):
+        return True
+    # Market and its lifecycle ledger have an app identity but no authoritative place.
+    return p.places is None and bool(p.apps) and name in APP_BOUND_TOOLS
+
+
+def resource_in_grant(p: Principal, uri: str) -> bool:
+    name = {"catalog": "get_app", "actions": "get_action"}.get(uri.removeprefix("onemind://").split("/")[0], "")
+    return tool_in_grant(p, name)
 
 
 def _under(prefix: str, fields: list[str]) -> list[str]:
@@ -203,9 +235,13 @@ class Catalogue:
         return self.route_enabled(TOOL_ROUTES[name])
 
     def call(self, p: Principal, name: object, args: object) -> dict:
+        if not isinstance(name, str):
+            raise RpcError(INVALID_PARAMS, "tool name must be a string")
         builtin = None if name in TOOL_NAMES else self.builtin_type(name)
         if name not in TOOL_NAMES and builtin is None:
             raise RpcError(INVALID_PARAMS, f"unknown tool {name!r}")
+        if not tool_in_grant(p, name):
+            return refusal("permission_denied", "this tool is outside the agent's approved apps or places")
         if not isinstance(args, dict):
             raise RpcError(INVALID_PARAMS, "arguments must be an object")
         if builtin is not None:
@@ -252,9 +288,9 @@ class Catalogue:
             return refusal("not_found", "no such node")
         return result(node, NODE_FIELDS, _source(node, "", "node_id", "node"))
 
-    def _apps(self, category=None, installed=None) -> list[dict]:
+    def _apps(self, p, category=None, installed=None) -> list[dict]:
         # Filter before pagination, wrapping or serialization (text AND structuredContent).
-        rows = [a for a in self.svc.list_apps() if catalog_visible_to_ai(a)]
+        rows = [a for a in self.svc.list_apps() if app_in_grant(p, a.get("id")) and catalog_visible_to_ai(a)]
         if category is not None:
             rows = [a for a in rows if a.get("category") == category]
         if installed is not None:
@@ -269,7 +305,7 @@ class Catalogue:
             raise RpcError(INVALID_PARAMS, "installed must be a boolean")
         cursor = _str(args, "cursor", max_len=20)
         start = int(cursor) if cursor and cursor.isdigit() else 0
-        rows = self._apps(_str(args, "category", max_len=80), installed)
+        rows = self._apps(p, _str(args, "category", max_len=80), installed)
         page = rows[start: start + APPS_PAGE]
         s: dict[str, Any] = {"apps": page}
         if start + APPS_PAGE < len(rows):
@@ -278,7 +314,7 @@ class Catalogue:
 
     def t_get_app(self, p, args):
         app_id = _str(_args(args, {"app_id"}), "app_id", True)
-        app = next((a for a in self._apps() if a.get("id") == app_id), None)
+        app = next((a for a in self._apps(p) if a.get("id") == app_id), None)
         if app is None:
             return refusal("not_found", f"app {app_id!r} is not in the catalog")
         return result(app, APP_FIELDS, _source(app, "", "id", "app"))
@@ -288,7 +324,8 @@ class Catalogue:
         state, type_ = _str(args, "state", max_len=40), _str(args, "type", max_len=40)
         limit = _int(args, "limit", 1, LIST_ACTIONS_MAX) or LIST_ACTIONS_MAX
         rows = [a for a in self.svc.own_actions(p.id)
-                if (state is None or a["state"] == state) and (type_ is None or a["type"] == type_)]
+                if self._action_in_grant(p, a) and (state is None or a["state"] == state)
+                and (type_ is None or a["type"] == type_)]
         rows.sort(key=lambda a: a["created_at"], reverse=True)
         s = {"actions": self._for_agent(rows[:limit])}
         return result(s, _under("actions", ACTION_FIELDS), _source(s, "actions", "id", "action"))
@@ -300,9 +337,16 @@ class Catalogue:
             a = self.svc.get_action(action_id)
         except ApiError:
             return None
-        if (a.get("requested_by") or {}).get("id") != p.id:
+        if (a.get("requested_by") or {}).get("id") != p.id or not self._action_in_grant(p, a):
             return None
         return self._for_agent([a])[0]
+
+    @staticmethod
+    def _action_in_grant(p: Principal, action: dict) -> bool:
+        if not isinstance(p, JoinedAgent) or (p.apps is None and p.places is None):
+            return True
+        return (p.places is None and action["type"] in APP_CLAIMS
+                and app_in_grant(p, action["params"].get("app_id")))
 
     def t_get_action(self, p, args):
         action_id = _str(_args(args, {"action_id"}), "action_id", True)
@@ -334,8 +378,7 @@ class Catalogue:
     def t_request_action(self, p, args):
         _args(args, {"type", "app_id", "reason"})
         reason = args.get("reason")
-        if reason is not None and (not isinstance(reason, str) or len(reason) > MAX_REASON):
-            raise RpcError(INVALID_PARAMS, f"reason must be a string of at most {MAX_REASON} characters")
+        _check_reason(reason)
         if args.get("type") not in APP_CLAIMS:  # lifecycle types only; feature types (§12.22) are never an agent's
             raise RpcError(INVALID_PARAMS, f"invalid arguments: type: must be one of {sorted(APP_CLAIMS)}")
         try:
@@ -348,6 +391,8 @@ class Catalogue:
         except ValidationError as exc:
             problems = "; ".join(f"{'.'.join(str(x) for x in e['loc'])}: {e['msg']}" for e in exc.errors())
             raise RpcError(INVALID_PARAMS, f"invalid arguments: {problems}") from exc
+        if not app_in_grant(p, req.params.app_id):
+            return refusal("permission_denied", "this app is outside the agent's approved apps")
         return self._file(p, req, reason, lambda a: a["params"].get("app_id") == req.params.app_id)
 
     def t_builtin(self, p, action_type: str, args: dict):
@@ -355,8 +400,7 @@ class Catalogue:
         own rules (who may request, its params model) decide; only a person ever approves."""
         _args(args, {"params", "reason"})
         reason, params = args.get("reason"), args.get("params", {})
-        if reason is not None and (not isinstance(reason, str) or len(reason) > MAX_REASON):
-            raise RpcError(INVALID_PARAMS, f"reason must be a string of at most {MAX_REASON} characters")
+        _check_reason(reason)
         if not isinstance(params, dict):
             raise RpcError(INVALID_PARAMS, "params must be an object")
         try:
@@ -401,6 +445,8 @@ class Catalogue:
     def read_resource(self, p: Principal, uri: object) -> dict:
         if not isinstance(uri, str) or not uri.startswith("onemind://"):
             raise RpcError(INVALID_PARAMS, "uri must be an onemind:// resource")
+        if not resource_in_grant(p, uri):
+            raise RpcError(-32002, f"resource not found: {uri}")
         wait = self.limits.reads.hit(p.id)
         if wait:
             raise RpcError(-32000, f"rate_limited: retry after {wait} s")
@@ -408,7 +454,7 @@ class Catalogue:
         parts = path.split("/")
         if path == "catalog":
             s = {"apps": [{k: a.get(k) for k in ("id", "name", "version", "category", "tier", "scan", "status")}
-                          for a in self._apps()]}
+                          for a in self._apps(p)]}
             r = result(s, _under("apps", ["name", "category"]), _source(s, "apps", "id", "app"))
         elif len(parts) == 2 and parts[0] == "catalog":
             r = self.t_get_app(p, {"app_id": parts[1]})

@@ -211,8 +211,8 @@ def fetch_image(cache):
     return dest, pin
 
 
-def build_tree(work, ref):
-    """Extract the tree under test, build onemindd and onemind (linux/amd64), return the tarball path."""
+def build_tree(work, ref, *, extra_binaries=()):
+    """Extract the tested tree, build its linux/amd64 binaries, and pack the source tarball."""
     src = os.path.join(work, "src")
     os.makedirs(src)
     if ref:
@@ -233,7 +233,7 @@ def build_tree(work, ref):
         subprocess.run(["docker", "run", "--rm", "-v", f"{src}:/s", "-w", "/s", "golang:1.26", "sh", "sdk/scripts/gen-code.sh", "go"], check=True)
     env = dict(os.environ, CGO_ENABLED="0", GOOS="linux", GOARCH="amd64")
     flags = ["-trimpath", "-ldflags", "-s -w"]
-    for out, pkg in (("onemindd", "./cmd/onemindd"), ("onemind-linux-amd64", "./cmd/onemind")):
+    for out, pkg in (("onemindd", "./cmd/onemindd"), ("onemind-linux-amd64", "./cmd/onemind"), *extra_binaries):
         if shutil.which("go"):
             subprocess.run(["go", "build", *flags, "-o", out, pkg], cwd=src, env=env, check=True)
         else:   # Docker fallback (go 1.26 per go.mod)
@@ -481,10 +481,11 @@ class Suite:
         body = json.dumps({"type": "app.install", "params": {"app_id": APP}, "idempotency_key": "net2vm-app", "expires_at": exp})
         code, out = self.api("/v1/actions", f"-H 'Content-Type: application/json' -d {sh_q(body)}")
         try:
-            aid = json.loads(out)["id"]
+            filed = json.loads(out)
+            aid = filed["id"]
         except Exception:
             return self.block(["N2-6", "N2-7"], f"app.install could not be filed (HTTP {code}): {out[:150]}")
-        code, out = self.api(f"/v1/actions/{aid}/approve", "-X POST")
+        code, out = self.api(f"/v1/actions/{aid}/approve", "-X POST -H 'Content-Type: application/json' -d " + sh_q(json.dumps({"plan_sha256": filed.get("plan_sha256")})))
         rc, pods = self.hubrun(f"for i in $(seq 1 60); do k3s kubectl -n app-{APP} get pods --no-headers 2>/dev/null | grep -q '1/1 *Running' && echo ready && break; sleep 5; done", 330)
         if "ready" not in pods:
             return self.R.set("N2-6", "FAIL", f"{APP} not running after approved app.install (approve HTTP {code})") or self.block(["N2-7"], "N2-6 failed")

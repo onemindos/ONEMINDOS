@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: Apache-2.0
+id: feed
+name: Feed
+icon: Rss
+color: '#9D4F25'
+route: /feed
+panels: [feed]
+cli_group: feed
+state: existing
+kinds: [event]
+roles: [owner, adult]
+mcp_tools: [search_audit]
+description: Recent events from this box's audit log.

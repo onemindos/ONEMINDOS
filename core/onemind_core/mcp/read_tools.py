@@ -25,7 +25,10 @@ from dataclasses import dataclass
 from typing import Any
 
 from ..auth import Principal
+from ..builtin_apps.studio.templates import templates as studio_templates
+from ..builtin_apps.calculator import evaluate
 from ..errors import ApiError
+from ..geo.map_packs import PACK_ID_PATTERN
 from ..monitoring.redact import Redactor
 from ..surfaces.core import AREA_PAGE_MAX, AREA_TOOLS, LOG_LINES_MAX, LOG_TAIL_ASK_MAX
 from ..work.access import current_delegated_reader
@@ -116,8 +119,42 @@ class AreaReads:
             raise ApiError(503, "unavailable", f"{attr} is not running on this box")
         return found
 
+    def list_studio_templates(self, p: Principal, a: dict):
+        return studio_templates()
+
+    def get_weather(self, p: Principal, a: dict):
+        weather = self.svc("weather")
+        if not weather.entry or "weather" in self.gw.disabled_apps():
+            raise ApiError(403, "permission_denied", "weather is unavailable")
+        # Local sensor data goes through request-scoped asset filters on REST.
+        return weather.view().model_dump(mode="json", include={"forecast", "forecast_configured"})
+
+    def calculate(self, p: Principal, a: dict):
+        if "calculator" in self.gw.disabled_apps():
+            raise ApiError(403, "permission_denied", "calculator is unavailable")
+        expression = _opt(a, "expression", 160, required=True)
+        return {"result": evaluate(expression)}
+
+    def native_library_status(self, p: Principal, a: dict):
+        kind = _opt(a, "kind", 7, re.compile(r"(?:media|news|library)"), required=True)
+        library = self.svc("native_library")
+        if kind in self.gw.disabled_apps():
+            raise ApiError(403, "permission_denied", "the library is unavailable")
+        result = library.status(kind).model_dump(mode="json", exclude={"items"})
+        if result["state"] == "ready":
+            result["state"] = "configured"
+        return result
+
     def map_packs_list(self, p: Principal, a: dict):
-        return self.svc("map_packs").list().model_dump(mode="json")
+        region = _opt(a, "region", 64, re.compile(PACK_ID_PATTERN))
+        return self.svc("map_packs").list(region).model_dump(mode="json", exclude_unset=True)
+
+    def get_calls_status(self, p: Principal, a: dict):
+        return {"configured": self.svc("calls").configured()}
+
+    def get_nearby_status(self, p: Principal, a: dict):
+        return {"enabled": self.svc("nearby").entry is not None and "nearby" not in self.gw.disabled_apps()}
+
     def work_tasks_list(self, p: Principal, a: dict):
         rows = self.svc("work").list_tasks(p, limit=AREA_PAGE_MAX + 1, delegated=current_delegated_reader(p))
         return {"tasks": [row.model_dump(mode="json") for row in rows]}
@@ -193,6 +230,9 @@ class AreaReads:
             raise ApiError(404, "not_found", "no such alert")
         return alert_json(row)
 
+    def get_mesh(self, p: Principal, a: dict):
+        return self.svc("mesh_view")(p)  # the REST route itself, without ?addresses (owner-only, never to AI)
+
     def get_update_settings(self, p: Principal, a: dict):
         return self.svc("update_policy").to_json()
 
@@ -249,7 +289,13 @@ class Shape:
 
 
 SHAPES: dict[str, Shape] = {
-    "map_packs_list": Shape(("packs.*.region",)),
+    "list_studio_templates": Shape(),
+    "get_calls_status": Shape(),
+    "get_weather": Shape(),
+    "get_nearby_status": Shape(),
+    "calculate": Shape(),
+    "native_library_status": Shape(),
+    "map_packs_list": Shape(("packs.*.region", "available_region.region")),
     "work_tasks_list": Shape(("tasks.*.title", "tasks.*.body", "tasks.*.labels.*")),
     "work_task_get": Shape(("title", "body", "labels.*")),
     "get_backup_status": Shape(("last_run.error", "last_run.message")),
@@ -264,6 +310,8 @@ SHAPES: dict[str, Shape] = {
     "list_alerts": Shape(("title", "body"), kind="alert"),
     "get_alert": Shape(("title", "body")),
     "get_update_settings": Shape(),
+    # Device and node names are chosen by whoever set the device up: third-party text.
+    "get_mesh": Shape(("devices.*.label", "nodes.*.name")),
     "read_app_logs": Shape(("lines.*",)),
 }
 _PAGED = {t.name: t.body_key for t in AREA_TOOLS if t.body_key}

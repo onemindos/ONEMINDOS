@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
-"""OneMind QEMU battery, power cut in the first minute (F26-F28 and F33). Criteria: test/qemu/CRITERIA-FIRSTBOOT.md §21, §22 and §25
+"""OneMind QEMU battery, power cut in the first minute and during Files upload (F26-F28, F33 and F35). Criteria: CRITERIA-FIRSTBOOT.md §21, §22, §25 and §30
 (pre-registered; never edited to make a result pass). VM 501 bug 1 (2026-11-25): a power cut about 45 s after the
 first boot left k3s's keys, certificates, token and node password empty and k3s never came back. Refs #234.
 
@@ -20,9 +20,11 @@ fix relies on, send a flush that a real drive honours.
        ExecCondition, not restarted) and the datastore is unchanged for 60 s; the owner approves "Reset k3s state" in
        the rescue console, then k3s is healthy and the markers are intact.
 
+  F35  during a 32 MiB Files upload: confirm bytes are still arriving, cut power, reboot and read back the control.
+
 Needs the battery's fixtures (`make fixtures`). Run: make powercut BOARD=x86_64-efi (Linux with KVM).
 """
-import argparse, hashlib, importlib.util, json, os, platform, re, shutil, sys, time
+import argparse, base64, hashlib, importlib.util, json, os, platform, re, shutil, sys, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 
@@ -173,6 +175,24 @@ def app_uid(vm, wait=300):
     return (re.findall(r"^UID=(\S*)\s*$", out, re.M) or [""])[-1]
 
 
+def delete_fixture_app(vm):
+    """F27's starting state (CRITERIA-FIRSTBOOT.md §22): the healthy box with the fixture's apps/broken-app deleted,
+    waited for. F35 reboots the box right before F27 and only waits for the gateway, so k3s may still be starting: then
+    there is no kubeconfig yet, `k3s kubectl` falls back to localhost:8080 (the gateway, which answers HTML) and the
+    delete fails while the app stays in the datastore. Wait for the gate's own k3s check and for the app, delete it,
+    and confirm the API server says NotFound; a box that cannot reach this state aborts the run (HARNESS, a FAIL)."""
+    healthy, last = k3s_healthy(vm)
+    if not healthy:
+        diagnose(vm, f"k3s not healthy before F27: {last}")
+        raise RuntimeError(f"F27 starting state: k3s not healthy ({last})")
+    if not app_uid(vm):
+        raise RuntimeError("F27 starting state: the fixture's apps/broken-app never answered")
+    _, out = vm.run("k3s kubectl -n apps delete deployment broken-app --wait=true --timeout=90s 2>&1 | tail -2; sleep 10; "
+                    "echo GONE=$(k3s kubectl -n apps get deployment broken-app 2>&1 | grep -c NotFound)", 180)
+    if (re.findall(r"^GONE=(\d+)", out, re.M) or ["0"])[-1] == "0":
+        raise RuntimeError(f"F27 starting state: apps/broken-app not confirmed deleted: {out.strip()[-300:]}")
+
+
 def recovery_listing(vm):
     """(folders under k3s-recovery, last.json's action, scope and moved list)."""
     _, out = vm.run("for d in /data/onemind/k3s-recovery/*/; do echo QDIR=$d; done; "
@@ -207,8 +227,109 @@ def hold_state(vm):
             "db": [get(f"DB{i}") for i in range(len(DB_FILES))]}
 
 
+def gateway_journal(vm, why):
+    """The gateway never answered (CI #1627: a crash loop after the cut, and no traceback in the log): put its
+    journal in the log so the cause is visible. Keeps the run's fail-fast setting as it was."""
+    ff = getattr(vm, "failfast", False)
+    try:
+        fb.diagnose(vm, why)
+    finally:
+        vm.failfast = ff
+
+
 def owner_ok(vm, token):
     return fb.http_code(vm, f"{fb.GW}/v1/nodes", token, timeout=600) == "200"
+
+
+def f35(vm, token):
+    """Prove a live, uncommitted PATCH cannot expose its partial file after reboot."""
+    vm.mark("F35: cut power while the gateway is receiving a Files upload")
+    # F26's owner read happens before the final k3s settle check. Wait for the
+    # actual Files route right before sending the first control upload.
+    files = f"{fb.GW}/v1/files/list?root=home%3Aowner"
+    ready = fb.http_code(vm, files, token, timeout=120) if token else "missing-owner-token"
+    if ready != "200":
+        record("F35", False, f"the Files gateway was unavailable before setup (status={ready})")
+        gateway_journal(vm, f"F35: the Files gateway was unavailable (status={ready})")
+        return
+    control = "powercut-control.txt"
+    filename = "powercut-upload.bin"
+    payload = b"Files control before power cut\n"
+    expected = hashlib.sha256(payload).hexdigest()
+    encoded = base64.b64encode(payload).decode()
+    length = 32 * 1024 * 1024
+    # Upload-Length is the whole file. The gateway's default request guard
+    # limits each PATCH to 256 KiB, so cut inside a supported 128 KiB chunk.
+    chunk_size = 128 * 1024
+    api = f"curl -sS --connect-timeout 5 -H 'Authorization: Bearer {token}'"
+    tus = "-H 'Tus-Resumable: 1.0.0'"
+    patch = f"{api} -f {tus} -X PATCH -H 'Upload-Offset: 0' -H 'Content-Type: application/offset+octet-stream'"
+    root = "root aG9tZTpvd25lcg==,path Lw=="
+
+    def create(name, size, options=""):
+        metadata = f"{root},filename {base64.b64encode(name.encode()).decode()}"
+        return (f"{api} -f {options} {tus} -X POST -H 'Upload-Length: {size}' "
+                f"-H 'Upload-Metadata: {metadata}' {fb.GW}/v1/files/uploads | jq -er '.id'")
+
+    def path(operation, name):
+        return f"'{fb.GW}/v1/files/{operation}?root=home%3Aowner&path=%2F{name}'"
+
+    rc, before = vm.run(
+        f"printf %s {encoded} | base64 -d > /run/f35-control && "
+        f"control=$({create(control, len(payload), '--retry 3 --retry-connrefused')}) && "
+        f"{patch} --data-binary @/run/f35-control {fb.GW}/v1/files/uploads/\"$control\" && "
+        f"echo F35_CONTROL=$({api} -f {path('download', control)} | sha256sum | cut -c1-64)",
+        120,
+    )
+    if rc != 0 or f"F35_CONTROL={expected}" not in before:
+        curl_errors = re.findall(r"^curl: \((\d+)\)", before, re.M)
+        record("F35", False, f"control file could not be uploaded and read back (exit={rc}, curl={curl_errors})")
+        return
+
+    rc, in_flight = vm.run(
+        f"upload=$({create(filename, length)}) && truncate -s {chunk_size} /run/f35-upload && "
+        f"test -f /data/onemind/files/.system/uploads/\"$upload.part\" && "
+        f"{{ {patch} --limit-rate 8k --data-binary @/run/f35-upload "
+        f"{fb.GW}/v1/files/uploads/\"$upload\" </dev/null >/run/f35-patch.log 2>&1 & sender=$!; "
+        f"for i in $(seq 1 100); do "
+        "if ! kill -0 \"$sender\" 2>/dev/null; then wait \"$sender\"; echo F35_PATCH_EXIT=$?; "
+        "grep '^curl: ' /run/f35-patch.log; break; fi; "
+        f"bytes=$(stat -c %s /data/onemind/files/.system/uploads/\"$upload.part\" 2>/dev/null) || break; "
+        f"if [ \"$bytes\" -gt 0 ] && [ \"$bytes\" -lt {chunk_size} ] && kill -0 \"$sender\" 2>/dev/null; then "
+        "echo F35_BYTES=\"$bytes\"; break; fi; sleep 0.1; done; }",
+        120,
+    )
+    measured = re.search(r"^F35_BYTES=([1-9][0-9]*)\s*$", in_flight, re.M)
+    if rc != 0 or measured is None or int(measured[1]) >= chunk_size:
+        sender_exit = re.search(r"^F35_PATCH_EXIT=(\d+)\s*$", in_flight, re.M)
+        curl_errors = re.findall(r"^curl: \((\d+)\)", in_flight, re.M)
+        record("F35", False, f"no verified mid-PATCH window (exit={rc}, "
+               f"sender={sender_exit[1] if sender_exit else 'unknown'}, curl={curl_errors})")
+        return
+
+    vm.kill()
+    _, gate = boot_again(vm, "F35 reboot after interrupting Files PATCH")
+    status = "-o /dev/null -w '%{http_code}'"
+    healthy = fb.http_code(vm, f"{fb.GW}/healthz", timeout=600) == "200"
+    rc, after = vm.run(
+        f"if {api} -f '{fb.GW}/v1/files/list?root=home%3Aowner&path=%2F' "
+        f"| jq -e 'type == \"array\" and all(.[]; .name != \"{filename}\")' >/dev/null; "
+        "then echo F35_LIST=clean; fi; "
+        f"echo F35_STAT=$({api} {status} {path('stat', filename)}); "
+        f"echo F35_DOWNLOAD=$({api} {status} {path('download', filename)}); "
+        f"echo F35_CONTROL=$({api} -f {path('download', control)} | sha256sum | cut -c1-64)",
+        120,
+    )
+    checks = {
+        "gateway_healthy": healthy,
+        "listing_clean": "F35_LIST=clean" in after,
+        "partial_stat_404": "F35_STAT=404" in after,
+        "partial_download_404": "F35_DOWNLOAD=404" in after,
+        "control_hash_unchanged": f"F35_CONTROL={expected}" in after,
+    }
+    record("F35", rc == 0 and all(checks.values()),
+           f"partial_bytes={measured[1]} patch_bytes={chunk_size} announced_bytes={length} gate={gate} "
+           + " ".join(f"{key}={value}" for key, value in checks.items()))
 
 
 def main():
@@ -218,7 +339,9 @@ def main():
     ap.add_argument("--work", required=True)
     ap.add_argument("--log", required=True)
     ap.add_argument("--results")
-    ap.add_argument("--only-f26", action="store_true", help="debugging: stop after F26")
+    limit = ap.add_mutually_exclusive_group()
+    limit.add_argument("--only-f26", action="store_true", help="debugging: stop after F26")
+    limit.add_argument("--through-f35", action="store_true", help="run F26 and the Files upload power cut")
     ap.add_argument("--healthy-timeout", type=int, default=HEALTHY_S, help="debugging only; the criterion is 900 s")
     a = ap.parse_args()
     HEALTHY_TIMEOUT[0] = a.healthy_timeout
@@ -252,6 +375,8 @@ def main():
         _, out = vm.run(f"echo TOKSHA=$(grep -c {sha} /data/onemind/gateway/tokens.yaml)")
         tok_in_file = "TOKSHA=1" in out
         tok_200 = bool(token) and owner_ok(vm, token)
+        if token and not tok_200:
+            gateway_journal(vm, "F26: the gateway did not answer the owner's token after the power cut")
         recovered = RECOVERY.search(vm.since(0))
         # Recorded, not judged: the filesystem and options of /data (nodelalloc on ext4, flushoncommit on btrfs, set by
         # data-durable) and whether onemind-k3s-settle wrote its marker on this boot (it waits for the OS's own pods).
@@ -270,10 +395,13 @@ def main():
 
         if a.only_f26:
             raise SystemExit(0 if RESULTS and RESULTS[-1]["verdict"] == "PASS" else 1)
+        f35(vm, token)
+        if a.through_f35:
+            return finish(vm, logf, t0, env, a, rc=0)
         # ---- F27: corrupt k3s state on a healthy box with no owner app (the fixture's test app deleted, §22)
         vm.mark("F27 corrupt k3s state, power cut, repair")
         ids = fb.ident(vm)
-        vm.run("k3s kubectl -n apps delete deployment broken-app --wait=true --timeout=90s 2>&1 | tail -2", 150)
+        delete_fixture_app(vm)
         marks = write_markers(vm)
         emptied = empty_and_cut(vm)
         al, g = boot_again(vm, "F27 boot after the corrupted k3s state")
@@ -388,6 +516,10 @@ def main():
         rc = 0
     except (TimeoutError, RuntimeError) as e:
         record("HARNESS", False, f"aborted: {e}")
+    return finish(vm, logf, t0, env, a, rc)
+
+
+def finish(vm, logf, t0, env, a, rc):
     if rc == 0:
         vm.poweroff()
     elif vm.proc and vm.proc.poll() is None:
@@ -398,7 +530,7 @@ def main():
         print(" | ".join((r["test"], r["verdict"], r["detail"])))
     logf.close()
     if a.results:
-        json.dump({"env": env, "minutes": round(total, 1), "criteria": "test/qemu/CRITERIA-FIRSTBOOT.md sections 21, 22 and 25",
+        json.dump({"env": env, "minutes": round(total, 1), "criteria": "test/qemu/CRITERIA-FIRSTBOOT.md sections 21, 22, 25 and 30",
                    "results": RESULTS}, open(a.results, "w"), indent=2)
     shutil.rmtree(os.path.join(a.work, "seed"), ignore_errors=True)
     return 0 if RESULTS and all(r["verdict"] == "PASS" for r in RESULTS) else 1

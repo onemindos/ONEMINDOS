@@ -31,12 +31,13 @@ SRC=$(cd "$SCRIPT_DIR/.." && pwd)
 PREFIX=/opt/onemind
 ETC=/etc/onemind
 STATE=/var/lib/onemind
+NATS_STATE=/var/lib/onemind-nats
 CACHE=/var/cache/onemind
 TOOLS=$PREFIX/toolchain
 BIN=/usr/local/bin
 BANNER="unsupported developer install, no OS rollback"
 
-ROLE="" HUB="" JOIN="" HUB_ADDR="" BOX="" LAN_ADDR="" UNINSTALL=0 PURGE=0 ONEMINDD_BIN="" DASH_DIST="" BIND="127.0.0.1" FORCE_OS=0
+ROLE="" HUB="" JOIN="" HUB_ADDR="" BOX="" LAN_ADDR="" REACH=lan PUBLIC_ADDR="" UNINSTALL=0 PURGE=0 ONEMINDD_BIN="" BOX_RECOVERY_BIN="" DASH_DIST="" BIND="127.0.0.1" FORCE_OS=0
 DRY_RUN=0 TARGET="" ARCH_OVERRIDE="" BUNDLE="" GATEWAY_RUNTIME="" WITH_AGENT=0
 HS_PORT=8444   # Headscale's own TLS listener until onemind-edge fronts it on :443 (NETWORKING.md §4.2)
 
@@ -44,7 +45,7 @@ usage() {
   cat <<EOF
 Usage:
   $0 --role hub  [--hub URL] [--box-name NAME] [--lan-addr IP] [--gateway-bind ADDR] [--with-agent-token]
-                 [--dashboard-dist DIR] [--onemindd-bin FILE]
+                 [--dashboard-dist DIR] [--onemindd-bin FILE] [--box-recovery-bin FILE]
   $0 --role node --join 'onemind-join:v1?…' [--hub-addr IP] [--onemindd-bin FILE]
   $0 --uninstall [--purge]
   $0 ... --dry-run [--target debian13|rpi5|jetson|do [--arch amd64|arm64]]
@@ -55,6 +56,11 @@ Usage:
   --hub URL              hub gateway URL that app pods use (default http://<lan addr>:8080).
   --box-name NAME        the box's name: https://NAME.local and <app>.NAME.local (default: hostname).
   --lan-addr IP          the hub's LAN IPv4 (default: the address of the default route).
+  --reach lan|relay|direct  hub: how devices away from home reach it (NETWORKING.md §4; default lan). It
+                         decides the address the mesh relay (DERP) advertises: the LAN address in lan, none
+                         in relay (devices use the control name through the owner's relay), and in direct
+                         the --public-addr when given.
+  --public-addr IP       with --reach direct: the hub's public IPv4.
   --join PAYLOAD         the join code text from "onemind fabric ticket" or the dashboard's QR (node).
   --hub-addr IP          the hub's LAN IPv4, when this LAN has no working mDNS for NAME.local (node).
   --with-agent-token     hub: also issue an API token for an AI agent (principal dev-agent: may
@@ -64,6 +70,7 @@ Usage:
                          health gate). The LAN is served by HTTPS on 443/8443 only, so a wider address
                          here is narrowed to loopback by the gateway (H-05).
   --onemindd-bin FILE    use a prebuilt static onemindd (make -C cmd/onemindd build) instead of Go.
+  --box-recovery-bin FILE  hub: use a prebuilt onemind-box-recovery companion for an install without Go.
   --dashboard-dist DIR   use a prebuilt dashboard/dist instead of building it with Node.
   --bundle DIR           use an offline bundle from deploy/bundle.sh (checked against its SHA256SUMS
                          first): onemindd, gateway runtime, dashboard, k3s with airgap images, NATS.
@@ -94,9 +101,12 @@ while [ $# -gt 0 ]; do
     --hub-addr) HUB_ADDR=${2:-}; shift 2 ;;
     --box-name) BOX=${2:-}; shift 2 ;;
     --lan-addr) LAN_ADDR=${2:-}; shift 2 ;;
+    --reach) REACH=${2:-}; shift 2 ;;
+    --public-addr) PUBLIC_ADDR=${2:-}; shift 2 ;;
     --token) die "--token was the v0 shared join secret; joins now need an owner-approved code: on the hub run 'onemind fabric ticket', then use --join" ;;
     --gateway-bind) BIND=${2:-}; shift 2 ;;
     --onemindd-bin) ONEMINDD_BIN=${2:-}; shift 2 ;;
+    --box-recovery-bin) BOX_RECOVERY_BIN=${2:-}; shift 2 ;;
     --dashboard-dist) DASH_DIST=${2:-}; shift 2 ;;
     --force-os) FORCE_OS=1; shift ;;
     --with-agent-token) WITH_AGENT=1; shift ;;
@@ -158,6 +168,7 @@ uninstall() {
   rm -f /etc/systemd/system/onemind-offline-maps-rebind.{service,timer} /usr/lib/onemind/offline_maps_rebind.py
   systemctl disable --now onemind-gateway-token.timer 2>/dev/null || true
   rm -f /etc/systemd/system/onemind-gateway-token.timer
+  rm -f /etc/systemd/system/{k3s,onemindd,onemind-gateway}.service.d/box-restore.conf
   # The Tailscale client goes only if OneMind installed it (tailscale_install's marker).
   local units="onemind-gateway onemind-gateway-token onemindd onemind-images onemind-nats onemind-nats-leaf onemind-headscale onemind-rescue onemind-nats-accounts.path" ts=0
   [ -f "$ETC/mesh-client" ] && ts=1
@@ -178,7 +189,7 @@ uninstall() {
     rm -f /usr/bin/tailscale /usr/sbin/tailscaled /etc/default/tailscaled "$ETC/mesh-guard.nft"
   fi
   systemctl daemon-reload
-  rm -f "$BIN/onemindd" "$BIN/onemind" "$BIN/nats-server" "$BIN/headscale"
+  rm -f "$BIN/onemindd" "$BIN/onemind" "$BIN/onemind-box-recovery" "$BIN/nats-server" "$BIN/headscale"
   rm -rf /var/lib/private/onemind-headscale /var/lib/onemind-headscale /var/lib/onemind-nats-leaf
   hosts_block ""
   if [ -x "$BIN/k3s-uninstall.sh" ]; then log "removing k3s server (and its data)"; "$BIN/k3s-uninstall.sh"; fi
@@ -216,9 +227,14 @@ if [ "$ROLE" = node ]; then
     || die "--join does not look like a OneMind join code"
   case "$JOIN" in *role=leaf*) NODE_ROLE=leaf ;; *) NODE_ROLE=worker ;; esac
 fi
-for a in "$HUB_ADDR" "$LAN_ADDR"; do
+for a in "$HUB_ADDR" "$LAN_ADDR" "$PUBLIC_ADDR"; do
   [ -z "$a" ] || printf '%s' "$a" | grep -Eqx '([0-9]{1,3}[.]){3}[0-9]{1,3}' || die "addresses must be IPv4 (got: $a)"
 done
+case "$REACH" in lan|relay|direct) ;; *) die "--reach must be lan, relay or direct (got: $REACH)" ;; esac
+[ -z "$PUBLIC_ADDR" ] || [ "$REACH" = direct ] || die "--public-addr is for --reach direct only"
+case "$PUBLIC_ADDR" in 10.*|192.168.*|172.1[6-9].*|172.2[0-9].*|172.3[01].*|127.*|169.254.*|100.6[4-9].*|100.[7-9][0-9].*|100.1[01][0-9].*|100.12[0-7].*)
+  die "--public-addr must be the hub's public address, not a private, loopback or mesh one (got: $PUBLIC_ADDR)" ;;
+esac
 if [ -n "$BOX" ]; then printf '%s' "$BOX" | grep -Eqx '[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?' || die "--box-name must be a lowercase DNS label"; fi
 if [ -n "$HUB" ]; then
   one_line "$HUB" 'https?://[][A-Za-z0-9.:-]+/?' \
@@ -323,6 +339,9 @@ if [ -n "$BUNDLE" ]; then
   # Explicit --onemindd-bin / --dashboard-dist still win.
   [ -n "$ONEMINDD_BIN" ] || ONEMINDD_BIN="$BUNDLE/onemindd-linux-$ARCH"
   if [ "$ROLE" = hub ]; then
+    if [ -z "$BOX_RECOVERY_BIN" ] && [ -x "$BUNDLE/onemind-box-recovery-linux-$ARCH" ]; then
+      BOX_RECOVERY_BIN="$BUNDLE/onemind-box-recovery-linux-$ARCH"
+    fi
     [ -n "$DASH_DIST" ] || DASH_DIST="$BUNDLE/dashboard"
     GATEWAY_RUNTIME="$BUNDLE/gateway-runtime-linux-$ARCH.tar.gz"
   fi
@@ -652,7 +671,7 @@ nats_install() {
   if [ "$DRY_RUN" = 1 ]; then
     plan "service nkeys for the gateway, onemindd and the read-only observer in $STATE/nats/keys (seed 0600 per service, public keys 0644)"
     plan "hub accounts file $STATE/nats/accounts.conf (python -m onemind_core.natsconf), linked beside nats.conf"
-    plan "write $ETC/nats.conf: listen 127.0.0.1:4222, leafnodes on <mesh address>:7422 with TLS (box CA, verify)"
+    plan "write $ETC/nats.conf: capped file-only JetStream on $NATS_STATE, listen 127.0.0.1:4222, leafnodes on <mesh address>:7422 with TLS (box CA, verify)"
     plan "install $SCRIPT_DIR/systemd/onemind-nats.service, a mesh drop-in, onemind-nats-accounts.path and -reload.service; enable and restart"
     return 0
   fi
@@ -670,7 +689,13 @@ nats_install() {
   # #620: the gateway's read-only observer of the server's own connect and auth-error events (account SYS).
   "$PREFIX/venv/bin/python" -m onemind_core.natsconf service-key "$STATE/nats/keys" observer >/dev/null
   chown onemind:onemind "$STATE/nats/keys/observer.nk"
-  runuser -u onemind -- "$PREFIX/venv/bin/python" -m onemind_core.natsconf "$STATE/nats/accounts.conf" "$STATE/nats/keys"
+  # StateDirectory creates the store on the host's disk. Size the same file-only cap as the image,
+  # even before the dynamic service user has started and its state directory exists.
+  local nats_disk=$NATS_STATE
+  [ -d "$nats_disk" ] || nats_disk=$(dirname "$nats_disk")
+  NATS_JS_CAP=$("$PREFIX/venv/bin/python" -c 'import sys; from onemind_core.jetstream import cap_for_path; print(cap_for_path(sys.argv[1]))' "$nats_disk")
+  runuser -u onemind -- env ONEMIND_FABRIC_JETSTREAM_MAX_BYTES="$NATS_JS_CAP" \
+    "$PREFIX/venv/bin/python" -m onemind_core.natsconf "$STATE/nats/accounts.conf" "$STATE/nats/keys"
   ln -sfn "$STATE/nats/accounts.conf" "$ETC/nats-accounts.conf"
   cat > "$ETC/nats.conf" <<EOF
 # OneMind hub NATS (deploy/install.sh; NETWORKING.md §7). Do not edit: rewritten on install.
@@ -682,6 +707,11 @@ max_payload: 1MB
 ping_interval: "20s"
 ping_max: 2
 write_deadline: "10s"
+jetstream {
+  store_dir: "$NATS_STATE/jetstream"
+  max_file_store: $NATS_JS_CAP
+  max_memory_store: 0
+}
 leafnodes {
   listen: "$HUB_MESH_IP:7422"
   tls {
@@ -797,7 +827,14 @@ hs() { "$BIN/headscale" -c "$ETC/headscale/config.yaml" "$@"; }
 
 headscale_install() {  # hub
   local f="headscale_${HEADSCALE_VERSION}_linux_$ARCH" i
-  [ "$DRY_RUN" = 1 ] && step "Mesh coordinator: Headscale $HEADSCALE_VERSION on the hub (TLS :$HS_PORT, embedded DERP)"
+  # The address the embedded DERP relay advertises (dive-mesh R2): every device gets it in the DERP map, so it
+  # must be one the device can dial from where it is. Same rule as onemind_firstboot.py derp_ipv4().
+  local derp_ipv4=""
+  case "$REACH" in
+    lan) derp_ipv4="    ipv4: $LAN_ADDR" ;;
+    direct) [ -z "$PUBLIC_ADDR" ] || derp_ipv4="    ipv4: $PUBLIC_ADDR" ;;
+  esac
+  [ "$DRY_RUN" = 1 ] && step "Mesh coordinator: Headscale $HEADSCALE_VERSION on the hub (TLS :$HS_PORT, embedded DERP, reach mode $REACH)"
   fetch "https://github.com/juanfont/headscale/releases/download/v$HEADSCALE_VERSION/$f" "$(pick HEADSCALE_SHA256)" "$CACHE/$f"
   if [ "$DRY_RUN" = 1 ]; then
     plan "install -> $BIN/headscale; write $ETC/headscale/config.yaml; unit onemind-headscale (dynamic user); enable and start"
@@ -805,8 +842,11 @@ headscale_install() {  # hub
   fi
   cmp -s "$CACHE/$f" "$BIN/headscale" 2>/dev/null || install -m0755 "$CACHE/$f" "$BIN/headscale"
   install -d -m0755 "$ETC/headscale"
+  # Headscale refuses to start without its extra-records file; mesh_hub writes hub.onemind.internal into it.
+  [ -f "$ETC/headscale/extra-records.json" ] || printf '[]\n' > "$ETC/headscale/extra-records.json"
   cat > "$ETC/headscale/config.yaml" <<EOF
 # Generated by deploy/install.sh (NETWORKING.md §4.2). Do not edit: rewritten on install.
+# Reach mode: $REACH.
 server_url: https://control.onemind.internal:$HS_PORT
 listen_addr: 0.0.0.0:$HS_PORT
 metrics_listen_addr: 127.0.0.1:9091
@@ -830,12 +870,14 @@ derp:
     stun_listen_addr: 0.0.0.0:3478
     private_key_path: /var/lib/onemind-headscale/derp_server_private.key
     automatically_add_embedded_derp_region: true
-    ipv4: $LAN_ADDR
+$derp_ipv4
   urls: []
   paths: []
   auto_update_enabled: false
 disable_check_updates: true
-ephemeral_node_inactivity_timeout: 30m
+node:
+  ephemeral:
+    inactivity_timeout: 30m
 database:
   type: sqlite
   sqlite:
@@ -849,6 +891,7 @@ dns:
   override_local_dns: false
   nameservers:
     global: []
+  extra_records_path: $ETC/headscale/extra-records.json
 unix_socket: /run/onemind-headscale/headscale.sock
 unix_socket_permission: "0770"
 logtail:
@@ -891,6 +934,11 @@ mesh_hub() {
   fi
   HUB_MESH_IP=$(/usr/local/bin/onemindd mesh wait-ip --timeout 60s) || die "the hub did not get a mesh address (tailscale status)"
   log "mesh: hub is $HUB_MESH_IP on the mesh"
+  # hub.onemind.internal for every device on the mesh; Headscale reloads the file by itself (NETWORKING.md §10).
+  # Same bytes as onemind_firstboot.py mesh_extra_records(), sorted keys, so a rerun changes nothing.
+  printf '[\n  {\n    "name": "hub.onemind.internal",\n    "type": "A",\n    "value": "%s"\n  }\n]\n' "$HUB_MESH_IP" \
+    > "$ETC/headscale/extra-records.json.new"
+  chmod 0644 "$ETC/headscale/extra-records.json.new"; mv "$ETC/headscale/extra-records.json.new" "$ETC/headscale/extra-records.json"
   if [ ! -s "$ETC/headscale.key" ]; then
     (umask 077; hs apikeys create --expiration 90d | tail -n1 | tr -d '\r\n' > "$ETC/headscale.key.new")
     chown onemind:onemind "$ETC/headscale.key.new"; chmod 0600 "$ETC/headscale.key.new"; mv "$ETC/headscale.key.new" "$ETC/headscale.key"
@@ -957,7 +1005,15 @@ onemindd_env() {
 }
 
 onemindd_install() {
-  local out="$CACHE/build" nats_url
+  local out="$CACHE/build" nats_url recovery_bin=""
+  if [ "$ROLE" = hub ]; then
+    recovery_bin=$BOX_RECOVERY_BIN
+    if [ -z "$recovery_bin" ] && [ -n "$ONEMINDD_BIN" ]; then
+      local companion
+      companion="$(dirname "$ONEMINDD_BIN")/onemind-box-recovery-linux-$ARCH"
+      if [ -x "$companion" ]; then recovery_bin=$companion; fi
+    fi
+  fi
   nats_url=nats://127.0.0.1:4222   # hub: its NATS; node: its local leaf (NETWORKING.md §7)
   if [ "$DRY_RUN" = 1 ]; then
     step "onemindd node agent + onemind CLI (systemd service, local API :7480)"
@@ -969,6 +1025,15 @@ onemindd_install() {
       plan "go build -trimpath -overlay (those types) ./cmd/onemindd ./cmd/onemind (CGO_ENABLED=0, from $SRC)"
     fi
     plan "install -m0755 onemindd onemind -> $BIN/ (if they differ)"
+    if [ "$ROLE" = hub ]; then
+      if [ -n "$recovery_bin" ]; then
+        plan "install -m0755 $recovery_bin -> $BIN/onemind-box-recovery"
+      elif [ -z "$ONEMINDD_BIN" ]; then
+        plan "build ./cmd/onemind-box-recovery -> $BIN/onemind-box-recovery"
+      else
+        plan "prebuilt hub install can omit box recovery; pass --box-recovery-bin FILE to install it"
+      fi
+    fi
     onemindd_env "$nats_url" | show_file "$ETC/onemindd.env" 0644
     plan "install $SCRIPT_DIR/systemd/onemindd.service; systemctl enable onemindd; restart if anything changed"
     return 0
@@ -982,7 +1047,12 @@ onemindd_install() {
     # No onemindd release artifact is published yet, so it is built from this checkout.
     go_toolchain
     log "onemindd: building from source with Go $GO_VERSION"
-    local bin gen="$CACHE/sdk-gen"
+    local bin package gen="$CACHE/sdk-gen"
+    local -a binaries=(onemindd onemind)
+    if [ "$ROLE" = hub ] && [ -z "$recovery_bin" ]; then
+      binaries+=(onemind-box-recovery)
+      recovery_bin="$out/onemind-box-recovery"
+    fi
     # The onemind CLI imports the Go SDK, whose types are generated from the committed spec, not
     # committed (CI-16). Make them every time (an ignored copy in the checkout can be stale), as the
     # unprivileged user nobody in a scratch copy, never as root, and hand them to `go build` with
@@ -995,18 +1065,24 @@ onemindd_install() {
       GOCACHE="$gen/go-build" GOMODCACHE="$gen/go-mod" GOPATH="$gen/go" sh "$gen/sdk/scripts/gen-code.sh" go
     printf '{"Replace":{"%s":"%s"}}\n' "$SRC/sdk/go/internal/gen/types.gen.go" "$gen/sdk/go/internal/gen/types.gen.go" \
       > "$gen/overlay.json"
-    for bin in onemindd onemind; do
+    for bin in "${binaries[@]}"; do
+      package="./cmd/$bin"
       (cd "$SRC" && env CGO_ENABLED=0 GOTOOLCHAIN=local GOFLAGS=-mod=readonly \
         GOCACHE="$CACHE/go-build" GOMODCACHE="$CACHE/go-mod" GOPATH="$CACHE/go" HOME="$CACHE" \
         "$GO_DIR/bin/go" build -trimpath -buildvcs=false -overlay "$gen/overlay.json" \
         -ldflags "-s -w -buildid= -X github.com/onemindos/onemindos/internal/version.Version=0.1.0+devinstall" \
-        -o "$out/$bin" "./cmd/$bin")
+        -o "$out/$bin" "$package")
     done
     rm -rf "$gen"
   fi
   local changed=0
   cmp -s "$out/onemindd" "$BIN/onemindd" 2>/dev/null || { install -m0755 "$out/onemindd" "$BIN/onemindd"; changed=1; }
   [ -f "$out/onemind" ] && install -m0755 "$out/onemind" "$BIN/onemind"
+  if [ -n "$recovery_bin" ]; then
+    install -m0755 "$recovery_bin" "$BIN/onemind-box-recovery"
+  elif [ "$ROLE" = hub ] && [ ! -x "$BIN/onemind-box-recovery" ]; then
+    warn "box recovery companion unavailable in this prebuilt install; pass --box-recovery-bin FILE to add it"
+  fi
   onemindd_env "$nats_url" > "$ETC/onemindd.env.new"
   cmp -s "$ETC/onemindd.env.new" "$ETC/onemindd.env" 2>/dev/null || changed=1
   mv "$ETC/onemindd.env.new" "$ETC/onemindd.env"; chmod 0644 "$ETC/onemindd.env"
@@ -1074,11 +1150,25 @@ gateway_runtime_from_bundle() {
     printf '%s\n' "$sum" > "$stamp"
   fi
   "$PREFIX/venv/bin/python" -c 'import onemind_core' || die "the bundle's gateway runtime does not run here"
+  compile_gateway_stdlib "$PREFIX/venv/bin/python"   # bundle.sh already did; a bundle built before it did not
   install -d -m0755 "$PREFIX/sdk"
   copy_tree "$SRC/sdk/schema" "$PREFIX/sdk/schema"
   copy_tree "$SRC/sdk/policy" "$PREFIX/sdk/policy"   # the install sandbox rules (H-02), as in the build-on-box path
   copy_tree "$SRC/apps" "$PREFIX/apps"
   chmod -R a+rX "$PREFIX"
+}
+
+# uv's managed Python (python-build-standalone) ships its standard library as .py files with almost no
+# .pyc. UV_COMPILE_BYTECODE covers the venv's packages only. The gateway runs as `onemind` with
+# ProtectSystem=strict, so it cannot write __pycache__ under $PREFIX/python: every start compiled about
+# 200 stdlib modules from source, which cost cold-start time and left about 4 MiB of private memory
+# behind for good (perf-smoke idle_memory_mib.gateway). Compile them once here, as root, the way the
+# image does (os/rootfs/Containerfile, onemind-gateway stage). deploy/bundle.sh runs the same step.
+compile_gateway_stdlib() {
+  local py=$1 stdlib
+  stdlib=$("$py" -I -c 'import sysconfig; print(sysconfig.get_paths()["stdlib"])')
+  "$py" -I -m compileall -q -j 0 -x '/(test|tests|idlelib|lib2to3|turtledemo)/' "$stdlib" >/dev/null \
+    || die "could not compile the gateway Python's standard library ($stdlib)"
 }
 
 gateway_python() {
@@ -1088,6 +1178,7 @@ gateway_python() {
     uv_toolchain
     plan "copy core/ -> $PREFIX/core; uv sync --frozen --no-dev --no-editable --managed-python --python 3.12"
     plan "  (uv.lock hash-checks every wheel; uv downloads Python 3.12 into $PREFIX/python and checks its hash)"
+    plan "  python -m compileall on $PREFIX/python's standard library (it ships without bytecode)"
     plan "copy sdk/schema and sdk/policy -> $PREFIX/sdk and apps/ -> $PREFIX/apps"
     return 0
   fi
@@ -1097,6 +1188,7 @@ gateway_python() {
   (cd "$PREFIX/core" && env UV_CACHE_DIR="$CACHE/uv" UV_PYTHON_INSTALL_DIR="$PREFIX/python" \
      UV_PROJECT_ENVIRONMENT="$PREFIX/venv" UV_COMPILE_BYTECODE=1 UV_LINK_MODE=copy \
      "$UV" sync --frozen --no-dev --no-editable --managed-python --python 3.12 --quiet)
+  compile_gateway_stdlib "$PREFIX/venv/bin/python"
   install -d -m0755 "$PREFIX/sdk"
   copy_tree "$SRC/sdk/schema" "$PREFIX/sdk/schema"
   copy_tree "$SRC/sdk/policy" "$PREFIX/sdk/policy"
@@ -1210,11 +1302,16 @@ EOF
 # https://github.com/k3s-io/k3s/blob/master/manifests/coredns.yaml, "import /etc/coredns/custom/*.server",
 # volume coredns-custom with optional: true; docs https://docs.k3s.io/advanced#coredns-custom-configuration-imports).
 # The server block answers only this one name, so nothing else in cluster DNS changes.
+# CoreDNS is usually running already when the ConfigMap lands, and its reload plugin does not always
+# pick up a new *.server file: net-2vm N2-8 saw CoreDNS still serving only ".:53" four minutes after
+# the ConfigMap was created, so pods on the joined node got "Could not resolve host". A new CoreDNS
+# pod reads the mounted ConfigMap when it starts, so the installer restarts it and waits for it.
 coredns_hub_name() {
   local k="$BIN/k3s kubectl" ip=${HUB_MESH_IP:-<the hub mesh address>}
   if [ "$DRY_RUN" = 1 ]; then
     step "Cluster DNS: hub.onemind.internal for app pods"
     plan "kubectl apply the coredns-custom ConfigMap (kube-system): hub.onemind.internal -> $ip (pods reach the gateway on https://hub.onemind.internal:8443)"
+    plan "kubectl -n kube-system rollout restart deployment/coredns, then wait for it (up to 120 s), so CoreDNS loads the block now"
     return 0
   fi
   # A placeholder here would be a CoreDNS parse error, which takes down all cluster DNS.
@@ -1233,6 +1330,13 @@ data:
         }
     }
 EOF
+  # No CoreDNS deployment yet: its first pod mounts the ConfigMap as it starts, nothing to restart.
+  $k -n kube-system get deployment coredns >/dev/null 2>&1 || return 0
+  if $k -n kube-system rollout restart deployment/coredns >/dev/null \
+     && $k -n kube-system rollout status deployment/coredns --timeout=120s >/dev/null; then
+    return 0
+  fi
+  warn "CoreDNS did not restart with the hub.onemind.internal block; app pods may not resolve it until CoreDNS restarts (k3s kubectl -n kube-system rollout restart deployment/coredns)"
 }
 
 # API tokens (contract §3): 256 random bits each, printed once at the end, and only their sha256
@@ -1346,6 +1450,7 @@ ONEMIND_APPS_DIR=$PREFIX/apps
 ONEMIND_APP_SCHEMA=$PREFIX/sdk/schema/onemind.app.schema.json
 ONEMIND_DASHBOARD_DIST=$PREFIX/dashboard
 ONEMIND_EXECUTOR=kubernetes
+ONEMIND_OSUPDATE_MANAGED=0
 ONEMIND_KUBECTL=$PREFIX/bin/kubectl
 KUBECONFIG=$ETC/gateway.kubeconfig
 # Install sandbox (H-02, H-03): the rule file, and the ServiceAccount bound in each app-<id>.
@@ -1387,6 +1492,8 @@ ONEMIND_FABRIC_HUB_URL=https://$BOX.local
 ONEMIND_FABRIC_NATS_ACCOUNTS_FILE=$STATE/nats/accounts.conf
 ONEMIND_FABRIC_NATS_SERVICE_KEYS=$STATE/nats/keys
 ONEMIND_FABRIC_NATS_NKEY_SEED=$STATE/nats/keys/gateway.nk
+ONEMIND_FABRIC_JETSTREAM_MAX_BYTES=${NATS_JS_CAP:-<the disk cap in bytes>}
+ONEMIND_FABRIC_JETSTREAM_PATH=$NATS_STATE
 ONEMIND_FABRIC_K3S=1
 ONEMIND_FABRIC_K3S_CA_HASH=${K3S_CA_HASH:-<K10 + sha256 of the k3s CA>}
 EOF
@@ -1401,7 +1508,7 @@ gateway_service() {
     gateway_env "$url" | show_file "$ETC/gateway.env" 0640 root:onemind
     kubectl_wrapper | show_file "$PREFIX/bin/kubectl" 0755
     plan "install $SCRIPT_DIR/systemd/onemind-gateway.service; systemctl enable onemind-gateway; restart"
-    plan "wait for http://127.0.0.1:8080/healthz (up to 60 s)"
+    plan "approved actions check the scoped Kubernetes permissions first (the gateway starts without k3s); wait for http://127.0.0.1:8080/healthz (up to 60 s)"
     return 0
   fi
   install -d -m0755 -o onemind -g onemind /data/onemind/maps/packs

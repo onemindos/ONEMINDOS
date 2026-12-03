@@ -55,7 +55,7 @@ export function AppInstallWaiting({ action, now, blocked, onDecision }: {
       const preview = features.has(OP.appPlan) ? await api.appPlan(appId, isUpdate ? 'app.update' : 'app.install') : undefined;
       if (action.plan_sha256 && preview?.plan_sha256 === action.plan_sha256 && preview.plan) setReview(preview.plan);
       else if (action.plan) setReview(action.plan);
-      else setMsg('The hub’s current preview differs from this request. Review the request in Approvals.');
+      else setMsg('The hub’s current preview differs from this request. Review the request in Needs you.');
     } catch {
       if (action.plan) setReview(action.plan);
       else setMsg('The plan could not be read from the hub.');
@@ -122,7 +122,7 @@ export function AppInstallWaiting({ action, now, blocked, onDecision }: {
       </Card>}
       {msg && <Notice tone="bad" text={msg} />}
       {blocked && <P small muted>{blocked}</P>}
-      {canAct && needsHold && <P small muted>Open Approvals to review and hold to approve this request.</P>}
+      {canAct && needsHold && <P small muted>Open Needs you to review and hold to approve this request.</P>}
       {!needsHold && !isUpdate && <P small muted>No hold here. An install can be undone and moves nothing. Approval still requires a signature.</P>}
     </Card>
   );

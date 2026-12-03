@@ -14,6 +14,7 @@ import { StatusBar } from 'expo-status-bar';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, View } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
+import { BuiltinAppScreen } from './src/apps/BuiltinAppScreen';
 import { HubDataProvider, useHubData } from './src/data';
 import type { Alert } from './src/lib/alerts';
 import { deviceInfo, forgetDevice, renewWithDevice } from './src/lib/device';
@@ -41,6 +42,7 @@ import { AppsScreen } from './src/screens/AppsScreen';
 import { ApprovalsScreen } from './src/screens/ApprovalsScreen';
 import { ConnectScreen } from './src/screens/ConnectScreen';
 import { HomeScreen } from './src/screens/HomeScreen';
+import { SpacesScreen } from './src/screens/SpacesScreen';
 import { InboxScreen } from './src/screens/InboxScreen';
 import { MapScreen } from './src/screens/MapScreen';
 import { MoreScreen, useMoreBadge } from './src/screens/MoreScreen';
@@ -77,6 +79,7 @@ const linking: LinkingOptions<RootParams> = {
       Tabs: { screens: { Home: 'home', Map: 'map', Approvals: 'approvals', Apps: 'apps', Me: { path: 'me', alias: ['more'] } } },
       Activity: 'activity',
       AppDetail: 'apps/:id',
+      BuiltinApp: 'builtins/:id/:recordId?',
       Tips: 'tips/:id?',
       Settings: 'settings',
       PhotoBackup: 'photos',
@@ -121,7 +124,8 @@ function Tabs() {
     >
       <Tab.Screen name="Home" component={HomeScreen} options={{ headerShown: false }} />
       <Tab.Screen name="Map" component={MapScreen} options={{ headerShown: false, tabBarButtonTestID: 'tab-map' }} />
-      <Tab.Screen name="Approvals" component={ApprovalsScreen} options={{ tabBarBadge: pendingCount || undefined }} />
+      <Tab.Screen name="Approvals" component={ApprovalsScreen}
+        options={{ title: 'Needs you', tabBarBadge: pendingCount || undefined, tabBarButtonTestID: 'tab-needs-you' }} />
       <Tab.Screen name="Apps" component={AppsScreen} />
       <Tab.Screen name="Me" component={MoreScreen} options={{ headerShown: false, tabBarBadge: moreBadge, tabBarButtonTestID: 'tab-me' }} />
     </Tab.Navigator>
@@ -192,9 +196,11 @@ function SignedIn() {
           <Stack.Navigator screenOptions={{ headerBackTitle: 'Back', headerStyle: { backgroundColor: t.card }, headerTintColor: t.text }}>
             <Stack.Screen name="Tabs" component={Tabs} options={{ headerShown: false }} />
             <Stack.Screen name="Activity" component={ActivityScreen} />
+            <Stack.Screen name="BuiltinApp" component={BuiltinAppScreen} options={{ title: 'Built-in app' }} />
             <Stack.Screen name="AppDetail" component={AppDetailScreen} options={{ title: 'App' }} />
             <Stack.Screen name="Tips" component={TipsScreen} />
             <Stack.Screen name="Settings" component={SettingsScreen} />
+            <Stack.Screen name="Spaces" component={SpacesScreen} />
             <Stack.Screen name="Permissions" component={PermissionsScreen} />
             <Stack.Screen name="Inbox" component={InboxScreen} />
             <Stack.Screen name="Nodes" component={NodesScreen} />

@@ -13,7 +13,6 @@ import base64
 import hashlib
 import json
 import logging
-import os
 import secrets
 import urllib.error
 import urllib.request
@@ -23,6 +22,8 @@ from pathlib import Path
 
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+from ..keyfile import create_once
 
 log = logging.getLogger("onemind.backups")
 
@@ -62,11 +63,11 @@ def load_or_create_job_key(path: Path) -> Ed25519PrivateKey:
     path.parent.mkdir(parents=True, exist_ok=True)
     key = Ed25519PrivateKey.generate()
     pem = key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption())
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-    with os.fdopen(fd, "wb") as f:
-        f.write(pem)
+    if not create_once(path, pem):  # another start created it first: use theirs
+        return load_or_create_job_key(path)
     pub = path.with_suffix(".pub")
-    pub.write_bytes(public_pem(key))
+    pub.unlink(missing_ok=True)  # a public half without its key (an earlier start cut short)
+    create_once(pub, public_pem(key), 0o644)
     pub.chmod(0o644)
     log.info("created the backup job key and %s", pub.name)
     return key
@@ -78,11 +79,11 @@ def public_pem(key: Ed25519PrivateKey) -> bytes:
 
 def sign_job(
     key: Ed25519PrivateKey, kind: str, params: dict, now: datetime, *, action_id: str | None = None,
-    ttl: timedelta = JOB_TTL,
+    ttl: timedelta = JOB_TTL, job_id: str | None = None,
 ) -> dict:
     env = {
         "schema": JOB_SCHEMA,
-        "job_id": "job_" + secrets.token_hex(13),
+        "job_id": job_id or "job_" + secrets.token_hex(13),
         "action_id": action_id,
         "kind": kind,
         "params": params,

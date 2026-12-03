@@ -408,3 +408,49 @@ Required for this task's "done": F34 and F34r PASS on x86_64-efi (F34 no-screen 
 
 **Status:** PRE-REGISTERED before the matching change to `firstboot.py` and the kiosk unit: committed alone, in the commit before that code. Sections 1-28 are unchanged except where this section says how F34 (d) and (e) read the kiosk's journal. **Why:** F34's run after section 28 (train 2, PR 1360, head d6fe327) printed its raw facts: the kiosk was active, a process running `onemind_screen.py` ran as `onemind-kiosk` (TEXTPROC=1), no `chromium` ran, and the only false fact was the journal line: `journalctl -u onemind-kiosk.service` held only systemd's own lines. With `PAMName=login`, `pam_systemd` moves the kiosk's process into its login session's scope, and journald then files that process's output under the session scope, not the unit.
 **Change:** the kiosk unit sets `SyslogIdentifier=onemind-kiosk`, and F34 (d) and (e) read "the kiosk's journal" as this boot's entries whose unit is `onemind-kiosk.service` **or** whose identifier is `onemind-kiosk`. (d) still needs the exact no-monitor line, the text-screen process as `onemind-kiosk` and no `chromium`; (e) still refuses any 64-hex-character string or `ONEMIND OWNER TOKEN` line in that journal, which now covers more lines, not fewer. Nothing else changes.
+
+## 30. Amendment (2026-12-01) · F35, power cut during a Files upload
+
+**Status:** Pre-registered before the harness change. **Serves:** #241 and Lane C C7, Files data integrity.
+
+On the working x86 hub from F26, use the gateway's Files upload protocol to publish a small control file. Verify its bytes by download. Start a separate 32 MiB upload through the same gateway, rate-limit its PATCH, and kill QEMU only after the upload's private partial file contains at least one byte and fewer than the announced length, with the PATCH client still running. The harness must record the size at the cut.
+
+| ID | Pass if | Fail if |
+|---|---|---|
+| F35 | After booting the same disk, the signed-in person can list their Files space and download the intact control file. The interrupted upload's name is absent from the listing and its stat and download endpoints both return HTTP 404. | No confirmed in-flight cut, unsuccessful gateway read, missing or different control bytes, or any partial entry or download exposed as a completed file. |
+
+This exercises loss of guest power and memory under QEMU's writeback model, as in F26. Run the power-cut battery on x86_64-efi with KVM.
+
+## 31. Amendment (2026-12-01): Debian clock, recursive DNS and mail tools (Lane B6)
+
+**Status:** PRE-REGISTERED before the image change or run. **Serves:** D-007 and the Debian-bones F17 clock proof. On Debian, F17 checks that chrony is enabled and active and that the clock reports synchronised if chrony reached an NTP source. It still checks readable UTC zone data and `LANG=C.UTF-8`, and still distinguishes a QEMU network without a reachable NTP source. On the Ubuntu CI hedge it continues to check timesyncd under section 12. Debian also requires an active Unbound resolver with DNS served on loopback and the msmtp executable present. Restricted QEMU networking proves service startup and binding. DNS recursion and delivery through a configured mail provider require network access.
+
+## 32. Amendment (2026-12-01): F36, OneMind Desktop on an x86 PC display
+
+**Train integration note (2026-12-02, train lanes-all):** written in train lanes-mp as section 30, criterion F35. Train lanes-be had already registered section 30 (F35, power cut during a Files upload) and section 31, so this section is appended as section 32 and its criterion renamed F36. No criterion text changed.
+
+**Status:** PRE-REGISTERED in its own commit before the session or check is implemented. F34 still runs on its existing no-display fixture. **Serves:** Lane B3, D-016/D-018, UX-07 (#242). **First run:** R530 build worker through `om-remote`.
+
+F36 uses a fresh x86_64-efi first-boot fixture with a QEMU display device and local QMP socket. It boots to the OneMind Desktop through greetd without entering a dashboard credential. The serial shell confirms an active greetd service, a running labwc process owned by the unprivileged screen-session account, and Chromium in dashboard app mode in that session. The installed session choices must include OneMind Desktop and OneMind Kiosk. After the desktop starts, QEMU captures the guest display. The screenshot must be a valid, non-uniform image and is retained as evidence. F36 fails if any required fact or the screenshot is missing. This proves the PC display path in a VM. Physical screen and input compatibility are separate hardware checks.
+
+## 33. Amendment (2026-12-02): F37, the OneMind AppArmor profiles load in enforce mode (Lane I I28)
+
+**Status:** PRE-REGISTERED in its own commit, before the profiles, the units' `AppArmorProfile=` lines and the check in `firstboot.py`. Sections 1-32 are unchanged. **Serves:** Lane I I28 (AppArmor is installed and named on the kernel command line, but no OneMind service was confined), D-007. **First run:** CI's image workflow (no KVM where it was written).
+
+F37 runs on the slot-A boot from F1, after F13 and before F34, from the hub's shell, on every board. It changes nothing on the box.
+
+| ID | Test | PASS if | FAIL if |
+|---|---|---|---|
+| F37 | The five OneMind profiles are loaded in enforce mode and confine the running services | (a) `/sys/module/apparmor/parameters/enabled` reads `Y`; (b) `/sys/kernel/security/apparmor/profiles` lists each of `onemind-gateway`, `onemindd`, `onemind-host`, `onemind-firewall-read` and `onemind-setup-helper` with the mode `(enforce)`; (c) `onemind-gateway.service`, `onemindd.service` and `onemind-host.service` are `active` and the main process of each runs under its own profile in enforce mode (its AppArmor label, read from `/proc/<MainPID>/attr/apparmor/current` or else `/proc/<MainPID>/attr/current`, is `<profile> (enforce)`); (d) one connection to `/run/onemind/firewall-read.sock` returns JSON whose top-level `nftables` is a list (the confined reader still prints the ruleset); (e) after (a)-(d), `GET /healthz` on :8080 returns HTTP 200 | AppArmor off, any profile missing or in another mode, any of the three units not active or its main process unconfined or under another label, no JSON ruleset from the reader, or the gateway not answering |
+
+The number of this boot's kernel log lines with `apparmor="DENIED"` that name a `onemind-` profile is recorded with the verdict as information, not as a criterion: the first CI runs show the profiles' real footprint, and a later amendment may turn it into one.
+
+What this does not prove, stated up front: that every feature of the gateway, the agent and the host helper works under its profile. The rest of this battery (F1-F36, which run with the profiles loaded) is that proof for the paths it exercises.
+
+## 34. Amendment (2026-12-02): the owner token goes to the screen; the battery VM opts its serial port in (rv7 OS-03)
+
+**Status:** PRE-REGISTERED in its own commit, before the change to `onemind_firstboot.py` and the harness. No criterion's PASS or FAIL text changes. (Numbered 33 on its own branch; section 34 after the core train put the Lane I I28 amendment first as section 33.)
+
+**Why:** with `console=tty0 console=ttyS0,115200` the kernel's `/dev/console` is the serial port, and cloud and hypervisor serial logs are kept where other people can read them (AWS get-console-output, Azure boot diagnostics, Proxmox, QEMU `-serial file:`). From this change first boot writes the owner token and the boot menu password only to the screen's own terminals of the kernel console (`tty0`, `tty1` ...) and to `/run/onemind/` (RAM, mode 600), never to `/dev/console`. A serial port gets them only when the machine booted with the systemd system credential `onemind.secrets-serial=yes` (QEMU `-smbios type=11`, or `systemd.set_credential=` on the kernel command line): set by whoever runs the machine, never by someone who can only read its serial log.
+
+**Starting state (amends section 1):** every battery VM carries that credential (`-smbios type=11,value=io.systemd.credential:onemind.secrets-serial=yes`, added by `run-tests.py`). It belongs to the test machine, not to the image, which is booted unmodified. So "the console shows exactly one `ONEMIND OWNER TOKEN: <64 hex>` line" (F1, F26) and "no new `ONEMIND OWNER TOKEN` line" (F3, F4, F20, F26) are read exactly as before, and section 1's rule that the token is read only from the console still holds. A box without the credential never shows the token on a serial port: the unit tests (`test/unit/test_firstboot.py`) prove that path. A QEMU check of it is a follow-up, pre-registered on its own.

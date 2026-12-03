@@ -3,7 +3,6 @@
 package cli
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -34,6 +33,11 @@ func fabricCommands(a *App) []*cobra.Command {
 	}
 	fab := &cobra.Command{Use: "fabric", Short: "Join this machine to a OneMind, or add one (the owner's side)"}
 	fab.AddCommand(
+		&cobra.Command{
+			Use: "phone-display", Short: "Show a short-lived phone pairing QR on the local box screen",
+			Args: cobra.NoArgs,
+			RunE: func(*cobra.Command, []string) error { return showPhonePairing(a) },
+		},
 		sub("join 'onemind-join:v2?…' | --code-file F [--hub-addr IP] [--timeout 20m]", "Join this machine to a hub (run as root)", fabricJoin),
 		sub("ticket [--hub URL] [--role worker|leaf] [--ttl 15m] [--token T] [--json]", "Mint a one-use join code", fabricTicket),
 		sub("approve ACTION_ID [--hub URL] [--token T]", "Approve a node join request", fabricApprove),
@@ -244,42 +248,15 @@ func hubAndToken(fs *flag.FlagSet) (*string, *string) {
 		fs.String("token", os.Getenv("ONEMIND_TOKEN"), "owner token (prefer ONEMIND_TOKEN)")
 }
 
-func httpSend(method, u, token string, body any, out any) error {
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-	defer cancel()
-	var rd io.Reader
-	if body != nil {
-		b, _ := json.Marshal(body)
-		rd = bytes.NewReader(b)
-	}
-	req, err := http.NewRequestWithContext(ctx, method, u, rd)
+func httpSend(method, hub, path, token string, body any, out any) error {
+	c, err := gatewayClient(strings.TrimSuffix(hub, "/"), token, 20*time.Second)
 	if err != nil {
 		return err
-	}
-	req.Header.Set("Accept", "application/json")
-	if body != nil {
-		req.Header.Set("Content-Type", "application/json")
-	}
-	if token != "" {
-		req.Header.Set("Authorization", "Bearer "+token)
-	}
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
-	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
-	if resp.StatusCode >= 300 {
-		var ge gatewayError
-		if json.Unmarshal(raw, &ge) == nil && ge.Error != "" {
-			return fmt.Errorf("HTTP %d %s: %s", resp.StatusCode, ge.Error, ge.Message)
-		}
-		return fmt.Errorf("HTTP %d", resp.StatusCode)
 	}
 	if out == nil {
-		return nil
+		return c.Do(context.Background(), method, path, body, nil)
 	}
-	return json.Unmarshal(raw, out)
+	return c.Do(context.Background(), method, path, body, out)
 }
 
 func fabricTicket(args []string, out io.Writer) error {
@@ -302,7 +279,7 @@ func fabricTicket(args []string, out io.Writer) error {
 		} `json:"one_time"`
 	}
 	body := map[string]any{"role": *role, "expires_in_s": int(ttl.Seconds())}
-	if err := httpSend(http.MethodPost, strings.TrimSuffix(*hub, "/")+"/v1/fabric/join-tickets", *token, body, &t); err != nil {
+	if err := httpSend(http.MethodPost, *hub, "/v1/fabric/join-tickets", *token, body, &t); err != nil {
 		return err
 	}
 	if *asJSON {
@@ -330,16 +307,22 @@ func fabricApprove(args []string, out io.Writer) error {
 		Type   string         `json:"type"`
 		State  string         `json:"state"`
 		Params map[string]any `json:"params"`
+		Plan   string         `json:"plan_sha256"`
 	}
-	base := strings.TrimSuffix(*hub, "/") + "/v1/actions/" + url.PathEscape(id)
-	if err := httpSend(http.MethodGet, base, *token, nil, &a); err != nil {
+	base := "/v1/actions/" + url.PathEscape(id)
+	if err := httpSend(http.MethodGet, *hub, base, *token, nil, &a); err != nil {
 		return err
 	}
 	if a.Type != "node.join" {
 		return fmt.Errorf("action %s is %s, not node.join", id, a.Type)
 	}
 	fmt.Fprintf(out, "Approving %s %v (%v, %v) code %v\n", a.Type, a.Params["hostname"], a.Params["role"], a.Params["arch"], a.Params["match_code"])
-	if err := httpSend(http.MethodPost, base+"/approve", *token, nil, &a); err != nil {
+	// An approval names the plan the owner read (G-03): send the fingerprint of the action just read.
+	var body any
+	if a.Plan != "" {
+		body = map[string]string{"plan_sha256": a.Plan}
+	}
+	if err := httpSend(http.MethodPost, *hub, base+"/approve", *token, body, &a); err != nil {
 		return err
 	}
 	fmt.Fprintf(out, "%s\n", a.State)
@@ -371,7 +354,7 @@ func fabricStatus(args []string, out io.Writer) error {
 		} `json:"joining"`
 	}
 	raw := map[string]any{}
-	if err := httpSend(http.MethodGet, strings.TrimSuffix(*hub, "/")+"/v1/fabric", *token, nil, &raw); err != nil {
+	if err := httpSend(http.MethodGet, *hub, "/v1/fabric", *token, nil, &raw); err != nil {
 		return err
 	}
 	if *asJSON {
@@ -420,8 +403,8 @@ func fabricEvents(args []string, out io.Writer) error {
 		} `json:"events"`
 	}
 	raw := map[string]any{}
-	url := fmt.Sprintf("%s/v1/fabric/events?count=%d", strings.TrimSuffix(*hub, "/"), *limit)
-	if err := httpSend(http.MethodGet, url, *token, nil, &raw); err != nil {
+	url := fmt.Sprintf("/v1/fabric/events?count=%d", *limit)
+	if err := httpSend(http.MethodGet, *hub, url, *token, nil, &raw); err != nil {
 		return err
 	}
 	if *asJSON {

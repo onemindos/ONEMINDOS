@@ -82,7 +82,10 @@ export function valueText(dp: Datapoint): string {
 }
 
 /** Local metres from WGS-84 for one site: the inverse of core/onemind_core/geo/sites.py `project`. */
-export interface SiteFrame { toLocal: (lat: number, lon: number) => { x: number; y: number } }
+export interface SiteFrame {
+  toLocal: (lat: number, lon: number) => { x: number; y: number };
+  toCoordinate: (x: number, y: number) => [lon: number, lat: number] | undefined;
+}
 
 /**
  * Least-squares affine fit from the anchors' (lat, lon) to their (x, y), over a local east/north tangent plane
@@ -113,13 +116,25 @@ export function siteFrame(anchors: readonly Anchor[]): SiteFrame | undefined {
   if (!(det > 1e-12 * (ee + nn) ** 2)) return undefined;
   const solve = (be: number, bn: number) => ({ a: (be * nn - bn * eN) / det, b: (bn * ee - be * eN) / det });
   const fx = solve(ex, nx), fy = solve(ey, ny);
+  const inverse = fx.a * fy.b - fx.b * fy.a;
   return {
+    toCoordinate: (x, y) => {
+      if (Math.abs(inverse) < 1e-12 || Math.abs(k) < 1e-12) return undefined;
+      const dx = x - mx, dy = y - my;
+      const lon = lon0 + (me + (fy.b * dx - fx.b * dy) / inverse) / (k * 111_320);
+      const lat = lat0 + (mn + (fx.a * dy - fy.a * dx) / inverse) / 110_574;
+      return coordinate(lon - 360 * Math.round(lon / 360), lat);
+    },
     toLocal: (lat, lon) => {
       const p = en(lat, lon);
       const de = p.e - me, dn = p.n - mn;
       return { x: mx + fx.a * de + fx.b * dn, y: my + fy.a * de + fy.b * dn };
     },
   };
+}
+
+function coordinate(lon: number, lat: number): [number, number] | undefined {
+  return Math.abs(lon) <= 180 && Math.abs(lat) <= 85.051129 ? [lon, lat] : undefined;
 }
 
 export type ItemKind = 'node' | 'machine' | 'asset';
@@ -146,6 +161,8 @@ export interface MapItem {
   box?: boolean;
   /** Metres in the site frame and the frame it was reported in (the site or one of its floors). */
   place?: { x: number; y: number; frame: string };
+  /** Its reported WGS-84 location or its calibrated position on this site. */
+  coordinate?: [lon: number, lat: number];
   /** Why it is not on this plan, in plain words. */
   unplaced?: string;
   link?: string;
@@ -204,8 +221,12 @@ function withAsset(base: MapItem, vals: AssetValue[], now: number, at: Placement
   const head = sorted.find((v) => v.field === 'state') ?? newest;
   const placed = sorted.map((v) => placeOf(v.datapoint, at));
   const where = placed.find((p) => p.place) ?? placed.find((p) => p.unplaced) ?? {};
+  const reported = sorted.map(({ datapoint }) => datapoint.position)
+    .find((position) => position && coordinate(position.lon, position.lat));
   return {
     ...base,
+    coordinate: reported ? coordinate(reported.lon, reported.lat)
+      : where.place && at.frame?.toCoordinate(where.place.x, where.place.y),
     // An asset is as fresh as its newest report; a node or machine keeps the node's heartbeat verdict.
     state: base.kind === 'asset' ? datapointState(newest.datapoint, now) : base.state,
     simulated: sorted.some((v) => v.datapoint.quality === 'simulated'),
@@ -225,6 +246,7 @@ export interface MapInputs {
   machines: readonly MachineRecord[];
   assets: AssetValues;
   site?: GeoSite;
+  devices?: readonly components['schemas']['FindDevice'][];
 }
 
 /** Every item the Map knows about: the box and its nodes, the machines on them, and each asset with values. */
@@ -276,6 +298,17 @@ export function mapItems(i: MapInputs): MapItem[] {
     const base: MapItem = { key: k, kind: 'asset', layer: cls, id, name: id, state: 'unknown', simulated: false, age: null, fields: [], unplaced: NO_POSITION };
     items.push(withAsset(base, vals, i.now, at));
   }
+  for (const device of i.devices ?? []) {
+    const loc = device.location;
+    if (!loc) continue;
+    const age = ageOf(loc.recorded_at, i.now);
+    items.push({
+      key: `find:${device.id}`, kind: 'asset', layer: 'find', id: device.id, name: device.label,
+      state: freshness(age ?? Number.NaN, ASSET_LIMITS), age, simulated: false, value: 'last shared location',
+      fields: [{ field: 'source', value: 'Find', age }], link: '/apps/find',
+      ...placeOf({ position: { lat: loc.latitude, lon: loc.longitude } }, at),
+    });
+  }
   return items;
 }
 
@@ -293,7 +326,7 @@ export const VALUE_RE = /\d|%|°|km\/h|\b(locked|unlocked|open|closed|armed|disa
 export const AGE_RE = /\b\d+(\.\d+)?\s?(s|min|h|d)\b|\bnow\b|\blive\b|\bno time\b/i;
 export const labelHasAge = (text: string) => !VALUE_RE.test(text) || AGE_RE.test(text);
 
-export const LAYER_NAMES: Record<string, string> = { node: 'Box and nodes', machine: 'Machines' };
+export const LAYER_NAMES: Record<string, string> = { node: 'Box and nodes', machine: 'Machines', find: 'My devices' };
 export const layerName = (layer: string) => LAYER_NAMES[layer] ?? `${layer.charAt(0).toUpperCase()}${layer.slice(1)}`;
 
 export type StateCounts = Record<Freshness, number>;

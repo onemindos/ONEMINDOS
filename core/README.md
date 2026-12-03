@@ -248,6 +248,7 @@ Runs as uid 10001 (non-root), data in `/var/lib/onemind`, kubectl v1.37.2 (sha25
 | `ONEMIND_AUDIT_PATH` | `./data/audit.jsonl` | audit log |
 | `ONEMIND_NODE_ID` | sha256 of `/etc/machine-id`, else `/var/lib/dbus/machine-id`, else `"hostname:"+hostname`, first 12 hex | hub id in `/v1/instance`; same chain as `onemindd`. In a container, mount the host's `/etc/machine-id` read-only or set this, or the id will not match the hub's `onemindd` |
 | `ONEMIND_PUBLIC_URL` | derived (see "Agent principals") | gateway URL written into app agent Secrets, unless `ONEMIND_AGENT_URL` is set; also the browser/LAN URL |
+| `ONEMIND_DOMAINS_ENABLED`, `ONEMIND_DOMAINS_CERT_DIR` | `0`, unset | owner-managed domains and the absolute path of the operator-provisioned certificate directory |
 | `ONEMIND_AGENT_URL` | unset (falls back to `ONEMIND_PUBLIC_URL`) | gateway URL for app pods (agent Secret); must be a name in the HTTPS certificate, e.g. `https://hub.onemind.internal:8443` |
 | `ONEMIND_ALLOW_UNSCANNED` | `0` | `1` skips the §10.3 scan check; dev only, refused with `kubernetes` |
 | `ONEMIND_APP_SCHEMA` | `sdk/schema/onemind.app.schema.json` if present | manifest JSON Schema |
@@ -256,8 +257,16 @@ Runs as uid 10001 (non-root), data in `/var/lib/onemind`, kubectl v1.37.2 (sha25
 | `ONEMIND_PHOTOS_ENABLED`, `ONEMIND_PHOTOS_DIR`, `ONEMIND_PHOTOS_*` | `0`, none | Photos backup routes and library folder; the rest in [PHOTOS.md §6](../docs/leap/core/PHOTOS.md#6-settings-config_sectionphotos) |
 | `ONEMIND_SANDBOX_RULES` | `sdk/policy/app-objects.yaml` (repo or image) | install sandbox rule file; the `kubernetes` executor refuses to start without it (and without `ONEMIND_APP_SCHEMA`) |
 | `ONEMIND_SANDBOX_GATEWAY_SA` | unset | `<namespace>/<serviceaccount>` the executor binds to `onemind-app-deployer` in each `app-<id>` (`deploy/install.sh` sets it) |
-| `ONEMIND_LIMITS_*` | `MAX_BODY_BYTES=262144`, `READ_RATE=20`/`READ_BURST=60`, `REQUEST_RATE=2`/`REQUEST_BURST=10`, `MAX_PENDING=10`, `AUTH_FAILURES_PER_MIN=10`, `AUTH_BACKOFF_S=900`, `ENABLED=1` | contract §12.1 limits (`core/onemind_core/guard.py`) |
+| `ONEMIND_LIMITS_*` | `MAX_BODY_BYTES=262144`, `READ_RATE=20`/`READ_BURST=180`, `REQUEST_RATE=2`/`REQUEST_BURST=10`, `MAX_PENDING=10`, `AUTH_FAILURES_PER_MIN=10`, `AUTH_BACKOFF_S=900`, `ENABLED=1` | contract §12.1 limits (`core/onemind_core/guard.py`) |
 | `ONEMIND_DATA_DIR`, `ONEMIND_HOST`, `ONEMIND_PORT`, `ONEMIND_INSTANCE_NAME`, `ONEMIND_KUBECTL`, `ONEMIND_EXECUTOR_TIMEOUT_S` | `./data`, `0.0.0.0`, `8080`, `OneMind`, `kubectl`, `300` | |
+
+### Serving an approved app name
+
+Enable `ONEMIND_DOMAINS_ENABLED=1` and `ONEMIND_NET_TLS=1` in the gateway environment. In Network → Your own domains, add the ownership TXT record at your DNS provider, check it on the hub, and approve the full app hostname. Set the installed app's exposure to Public through the existing approval flow.
+
+Obtain a certificate for the exact hostname from a trusted certificate authority and complete the authority's domain validation. Set `ONEMIND_DOMAINS_CERT_DIR` to an absolute directory readable by the gateway. Copy the full chain as `<hostname>.crt` and the matching private key as `<hostname>.key` using regular files. Keep the key at `0600` or `0640` with gateway read access. Restart the gateway after adding the environment settings. Replace renewed files atomically. The gateway reads them again on the next connection.
+
+Point the hostname's DNS address records at the intended HTTPS ingress and configure its route to the gateway HTTPS listener. Preserve the original TLS handshake and HTTP Host name on the way to the gateway. The Network screen reports local HTTPS configuration. Verify DNS resolution, certificate trust, and application access from outside the network separately. The app still requires a valid OneMind session. A client with an existing household session can use `POST /v1/auth/app-session` on the approved HTTPS name to establish a cookie limited to that host.
 
 ## v0 shortcuts (from the contract; must be removed before a box ships)
 - **Static bearer tokens** from a YAML file (Kanidm + OIDC/passkeys replace this: BD-03, D-B9.1/2).

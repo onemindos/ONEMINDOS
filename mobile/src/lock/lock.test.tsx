@@ -100,7 +100,9 @@ describe('notification buttons', () => {
     const kt = readFileSync(`${dir}/Notices.kt`, 'utf8');
     expect(kt).toMatch(/setAuthenticationRequired\(true\)/);
     expect(kt.match(/addAction\(lockedAction\(context, "(Review|Deny)"/g)).toHaveLength(4);
-    expect(kt).toContain('lockedAction(context, "Review", "onemind://approvals?review_notification=$id")');
+    expect(kt).toContain('val open = if (id != null) "onemind://approvals?review_notification=$id" else "onemind://inbox"');
+    expect(kt).toContain('.setContentIntent(link(context, open))');
+    expect(kt).toContain('lockedAction(context, "Review", open)');
     expect(kt).not.toMatch(/"Approve"|approve=/);
     expect(readFileSync(`${dir}/OneMindPushService.kt`, 'utf8')).toMatch(/Notices\.showOpaque/);
   });

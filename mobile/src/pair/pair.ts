@@ -2,11 +2,9 @@
 // Pair this phone with a box from its join QR (issue 716, FABRIC §4.3 onemind-join:v2). Steps:
 //   1. read the scanned or typed code with the shared parser (sdk joinqr); refuse plain http and a code
 //      this phone has already used (replay);
-//   2. try the addresses in the code in order: hub, then mdns, then alt; the first that serves the box CA
-//      with the QR's sha256, under a chain that verifies to it, is pinned (trust.ts). A different CA on any
-//      address stops the whole join: nothing is trusted and nothing is sent;
-//   3. finish with passkey sign-in (lib/signin) or the person's enrolment code (POST /v1/auth/enrol, an
-//      owner-made one-time code, 24 hours). The QR code is then marked used on this phone.
+//   2. try hub, mdns, then alt. A different CA stops the join. Claim the one-use phone ticket
+//      from the verified address before keeping its pin (trust.ts);
+//   3. finish separately with a passkey or the owner-made enrolment code (POST /v1/auth/enrol).
 // No token is pasted and no password leaves the phone except to the pinned box.
 import { sha256 } from '@noble/hashes/sha2.js';
 import { bytesToHex, utf8ToBytes } from '@noble/hashes/utils.js';
@@ -18,7 +16,7 @@ import { deleteSecret, loadSecret, saveSecret, type LiveConnection } from '../st
 import { JoinQRError, parseJoinQR, type JoinQR } from './joinqr';
 import { caSha256, defaultTrust, type BoxTrust } from './trust';
 
-export type PairErrorKind = 'code' | 'insecure' | 'mismatch' | 'unreachable' | 'expired' | 'replay' | 'rejected';
+export type PairErrorKind = 'code' | 'insecure' | 'mismatch' | 'unreachable' | 'expired' | 'replay' | 'rejected' | 'unsupported' | 'rate_limited';
 
 export class PairError extends Error {
   constructor(
@@ -96,6 +94,7 @@ export async function readJoin(text: string): Promise<JoinQR> {
     throw new PairError('code', e instanceof Error ? e.message : String(e));
   }
   if (q.version !== 2) throw new PairError('code', 'This is an older machine join code (v1). On the box, show the code for a phone.');
+  if (q.kind !== 'phone') throw new PairError('code', 'This join code is for a different kind of device. Show the Phone code on the box.');
   if (await wasUsed(q.code)) throw new PairError('replay', 'This code was already used on this phone. On the box, make a new one.');
   return q;
 }
@@ -109,9 +108,8 @@ export function addresses(q: JoinQR): string[] {
 
 const host = (url: string) => url.replace(/^https:\/\//, '');
 
-/** Find the box at one of the code's addresses, check its CA against the code, and pin it. */
-export async function trustBox(q: JoinQR, o: { trust?: BoxTrust; now?: number } = {}): Promise<BoxPin> {
-  const trust = o.trust ?? defaultTrust();
+/** Probe addresses in QR order. No code or credentials are sent on this connection. */
+async function verifyBox(q: JoinQR, trust: BoxTrust, now: number): Promise<{ pin: BoxPin; caDer: string }> {
   const list = addresses(q);
   const failed: string[] = [];
   for (const url of list) {
@@ -119,8 +117,8 @@ export async function trustBox(q: JoinQR, o: { trust?: BoxTrust; now?: number } 
     let p;
     try {
       p = await trust.probe(url);
-    } catch (e) {
-      failed.push(`${host(url)} (${e instanceof Error ? e.message : String(e)})`);
+    } catch {
+      failed.push(host(url));
       continue;
     }
     let actual = '';
@@ -136,12 +134,47 @@ export async function trustBox(q: JoinQR, o: { trust?: BoxTrust; now?: number } 
       );
     if (!p.chainOk)
       throw new PairError('mismatch', `${host(url)} did not prove it holds a certificate from this box, so nothing was trusted or sent.`);
-    trust.pin(p.caDer);
-    const pin: BoxPin = { ca: q.ca, hubUrl: url, addresses: list, mode: trust.mode, pinnedAt: new Date(o.now ?? Date.now()).toISOString() };
-    await saveSecret(PIN, JSON.stringify(pin));
-    return pin;
+    return {
+      caDer: p.caDer,
+      pin: { ca: q.ca, hubUrl: url, addresses: list, mode: trust.mode, pinnedAt: new Date(now).toISOString() },
+    };
   }
   throw new PairError('unreachable', `Could not reach the box at ${failed.join(', ')}. Join the same Wi-Fi as the box, or use its outside address.`);
+}
+
+async function rememberBox(trust: BoxTrust, pin: BoxPin, caDer: string) {
+  trust.pin(caDer);
+  await saveSecret(PIN, JSON.stringify(pin));
+}
+
+/** Find the box at one of the code's addresses, check its CA against the code, and pin it. */
+export async function trustBox(q: JoinQR, o: { trust?: BoxTrust; now?: number } = {}): Promise<BoxPin> {
+  const trust = o.trust ?? defaultTrust();
+  const { pin, caDer } = await verifyBox(q, trust, o.now ?? Date.now());
+  await rememberBox(trust, pin, caDer);
+  return pin;
+}
+
+/** Spend the phone ticket on the verified hub before offering sign-in. The claim carries no account credential. */
+export async function pairPhone(text: string, o: { trust?: BoxTrust; now?: number } = {}): Promise<{ pin: BoxPin; code: string }> {
+  const q = await readJoin(text);
+  const trust = o.trust ?? defaultTrust();
+  if (!trust.claimPhone) throw new PairError('unsupported', 'Update the OneMind app to use phone pairing codes.');
+  const { pin, caDer } = await verifyBox(q, trust, o.now ?? Date.now());
+  let status: number;
+  try {
+    status = await trust.claimPhone(pin.hubUrl, caDer, q.code);
+  } catch {
+    throw new PairError('unreachable', `Could not confirm pairing at ${host(pin.hubUrl)}. Check that the box is on and that this phone is on the same Wi-Fi, then show a fresh code.`);
+  }
+  if (status === 409 || status === 204) await markUsed(q.code);
+  if (status === 409) throw new PairError('replay', 'This phone pairing code was already used. Show a fresh Phone code.');
+  if (status === 401) throw new PairError('expired', 'This phone pairing code is invalid or expired. Show a fresh Phone code.');
+  if (status === 429) throw new PairError('rate_limited', 'Too many pairing attempts. Wait and try again with a fresh Phone code.');
+  if (status === 404 || status === 405) throw new PairError('unsupported', 'This hub does not support single-use phone pairing. Update the hub or sign in using its address.');
+  if (status !== 204) throw new PairError('rejected', 'The box did not confirm phone pairing. Show a fresh Phone code and try again.');
+  await rememberBox(trust, pin, caDer);
+  return { pin, code: q.code };
 }
 
 /**
@@ -169,11 +202,16 @@ export async function enrolWithCode(
   const code = f.code.trim();
   if (await wasUsed(code)) throw new PairError('replay', 'This enrolment code was already used on this phone. Ask the owner for a new one.');
   const fetchFn = o.fetchFn ?? ((u, i) => fetch(u, i));
-  const res = await fetchFn(`${hubUrl}/v1/auth/enrol`, {
-    method: 'POST',
-    headers: { Accept: 'application/json', 'Content-Type': 'application/json', 'OneMind-API-Version': '1', [PROTOCOL_HEADER]: String(PROTOCOL_VERSION) },
-    body: JSON.stringify({ code, password: f.password, client: 'app', ...(f.username?.trim() ? { username: f.username.trim() } : {}) }),
-  });
+  let res: Response;
+  try {
+    res = await fetchFn(`${hubUrl}/v1/auth/enrol`, {
+      method: 'POST',
+      headers: { Accept: 'application/json', 'Content-Type': 'application/json', 'OneMind-API-Version': '1', [PROTOCOL_HEADER]: String(PROTOCOL_VERSION) },
+      body: JSON.stringify({ code, password: f.password, client: 'app', ...(f.username?.trim() ? { username: f.username.trim() } : {}) }),
+    });
+  } catch {
+    throw new PairError('unreachable', "Could not reach the box to join. Check that it is on and this phone is on the same Wi-Fi.");
+  }
   let data: unknown;
   try {
     data = await res.json();

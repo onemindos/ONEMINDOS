@@ -67,6 +67,7 @@ export function toRoute(link: string): string | undefined {
     case 'home':
       return '/';
     case 'apps':
+      return parts.length > 1 ? path + q : href.market + q;
     case 'store':
       return href.market + q;
     case 'app':

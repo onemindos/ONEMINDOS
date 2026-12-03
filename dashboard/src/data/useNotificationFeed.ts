@@ -87,6 +87,7 @@ export function useNotificationFeed() {
   return {
     notifications: notes.data,
     alerts: alerts.data,
+    alertsKnown: alerts.data !== undefined && !alerts.error,
     /** The hub's own unread count for this person; undefined on a hub without the summary. */
     unread: summary.data?.unread,
     live,

@@ -204,3 +204,16 @@ def test_fleet_survives_unhashable_and_mixed_version_values(fleet):
     assert r.status_code == 200
     counts = {v["version"]: v["count"] for v in r.json()["versions"]}
     assert counts == {OLD: 2, "unknown": 3}
+
+
+def test_retry_republishes_the_same_signed_offer(fleet):
+    c = fleet
+    r = ask(c, "os.rollout.start", {"version": NEW})
+    approve(c, r.json()["id"])
+    assert len(c.sent) == 1
+    c.clock.advance(61)
+    c.svc.tick()
+    assert c.sent == [c.sent[0], c.sent[0]]
+    c.clock.advance(3600)
+    c.svc.tick()
+    assert len(c.sent) == 2

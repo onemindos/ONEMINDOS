@@ -1,0 +1,51 @@
+# SPDX-License-Identifier: Apache-2.0
+# I17: the box's own screen settings (blank, brightness, monitor layouts). Follows the compositor that onemind-kiosk.service
+# (cage) or the greetd desktop (labwc) starts, as the same user, and applies what the owner saved in Settings (the gateway
+# writes /data/onemind/display). Skipped on a box without a screen: it needs the kiosk flag and the screen programs.
+[Unit]
+Description=OneMind: screen blanking, brightness and monitor layouts
+ConditionPathExists=/data/onemind/kiosk/enabled
+ConditionPathExists=/usr/bin/swayidle
+ConditionPathExists=/usr/bin/wlr-randr
+After=onemind-kiosk.service onemind-gateway.service
+
+[Service]
+Type=simple
+User=onemind-kiosk
+Group=onemind-kiosk
+# video: the backlight (72-onemind-backlight.rules); render and input are the compositor's, not needed here.
+SupplementaryGroups=video
+RuntimeDirectory=onemind-display
+RuntimeDirectoryMode=0755
+ExecStart=/usr/lib/onemind/onemind-display
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=yes
+ProtectHome=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+RestrictNamespaces=yes
+LockPersonality=yes
+# Score gate (test_unit_security): no capabilities, no clock/hostname/process-table access, a service-only syscall set.
+CapabilityBoundingSet=
+AmbientCapabilities=
+PrivateDevices=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+ProcSubset=pid
+RestrictRealtime=yes
+RemoveIPC=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+# The backlight in sysfs is written through the rule's group access, so /sys stays as it is (read-write for the file).
+RestrictAddressFamilies=AF_UNIX
+IPAddressDeny=any
+
+[Install]
+WantedBy=multi-user.target

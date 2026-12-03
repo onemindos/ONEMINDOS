@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: Apache-2.0
+id: mail
+name: Mail
+icon: Envelope
+color: '#3166AD'
+route: /apps/mail
+panels: [mail]
+cli_group: mail
+state: records
+kinds: [message]
+roles: [owner]
+description: Read messages copied to this box.

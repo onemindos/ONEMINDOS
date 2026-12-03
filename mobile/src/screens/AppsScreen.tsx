@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
-import { useNavigation } from '@react-navigation/native';
+import { useNavigation, type NavigationProp } from '@react-navigation/native';
 import { Linking, Pressable, Text, View } from 'react-native';
+import { openBuiltinApp } from '../apps/launcher';
 import type { AppTier, CatalogApp } from '../api/types';
 import { useHubData } from '../data';
 import { appOpenUrl } from '../lib/health';
+import type { RootParams } from '../nav';
 import { asksParent } from '../lib/people';
 import { useSignedIn } from '../session';
 import { formatDay, installBlockReason } from '../lib/scan';
@@ -47,16 +49,16 @@ function AppRow({ app, hubNow }: { app: CatalogApp; hubNow: number }) {
   );
 }
 
-export function AppsScreen() {
+export function MarketApps() {
   const { apps, hubOffsetMs, loading } = useHubData();
   const { principal } = useSignedIn();
-  if (loading && !apps) return <Loading what="apps" />;
+  if (loading && !apps) return <Loading what="Market apps" />;
+  if (!apps) return <P muted>The Market catalog is unavailable.</P>;
   const hubNow = Date.now() + (hubOffsetMs ?? 0);
-  const installed = (apps ?? []).filter((a) => a.installed);
-  const available = (apps ?? []).filter((a) => !a.installed);
+  const installed = apps.filter((a) => a.installed);
+  const available = apps.filter((a) => !a.installed);
   return (
-    <Screen testID="apps">
-      <H1>Apps</H1>
+    <>
       {asksParent(principal?.role) && <P muted small>The box only lists apps that fit your limits. For anything else, open an app and ask a parent.</P>}
       <P muted small>Only apps with a passing security scan from the last 7 days can be installed. Every install waits for an owner.</P>
       {installed.length > 0 && <H2>Installed</H2>}
@@ -65,6 +67,29 @@ export function AppsScreen() {
       ))}
       <H2>Available</H2>
       {available.length === 0 ? <P muted>Everything in the catalog is installed.</P> : available.map((a) => <AppRow key={a.id} app={a} hubNow={hubNow} />)}
+    </>
+  );
+}
+
+export function AppsScreen() {
+  const { builtinApps, builtinAppsFailed } = useHubData();
+  const nav = useNavigation<NavigationProp<RootParams>>();
+  const t = useTheme();
+  return (
+    <Screen testID="apps">
+      <H1>Apps</H1>
+      {builtinAppsFailed && <P muted>Could not load built-in apps. Pull down to retry.</P>}
+      {!!builtinApps?.length && <H2>Built-in apps</H2>}
+      {builtinApps?.map((app) => (
+        <Pressable key={app.id} accessibilityRole="button" accessibilityLabel={app.name} onPress={() => openBuiltinApp(nav, app)}>
+          <Card testID={`builtin-app-${app.id}`}>
+            <Text style={{ color: t.text, fontSize: 17, fontWeight: '600' }}>{app.name}</Text>
+            {app.description && <P muted small>{app.description}</P>}
+            {app.state === 'unavailable' && <P muted small>Unavailable on this box</P>}
+          </Card>
+        </Pressable>
+      ))}
+      <MarketApps />
     </Screen>
   );
 }

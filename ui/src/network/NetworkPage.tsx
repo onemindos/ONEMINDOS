@@ -18,7 +18,7 @@ export interface NetworkPageProps {
   mesh: Loadable<MeshView>;
   fabric: Loadable<FabricSummary>;
   now: number;
-  /** Owners may reveal mesh addresses; the page asks the parent to re-read with ?addresses=1. */
+  /** Owners may reveal mesh addresses (the page asks the parent to re-read with ?addresses=1) and add a device; others see neither button. */
   isOwner: boolean;
   onShowAddresses?: (show: boolean) => void;
   onAddDevice: () => void;
@@ -116,7 +116,7 @@ export function NetworkPage({ mesh, fabric, now, isOwner, onShowAddresses, onAdd
                 {showIps ? 'Hide addresses' : 'Show addresses'}
               </Button>
             )}
-            <Button size="sm" variant="primary" icon="plus" onClick={onAddDevice} disabled={!!stale}>Add a device</Button>
+            {isOwner && <Button size="sm" variant="primary" icon="plus" onClick={onAddDevice} disabled={!!stale}>Add a device</Button>}
           </div>
         }
       >

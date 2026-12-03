@@ -5,14 +5,14 @@
 // heartbeat is over 30 s old, an app reading the runtime stopped answering, or a hub that did not
 // answer the last refresh each say so, and their bars are dimmed. A number nobody reported is a
 // dash, never 0.
-import { useMemo } from 'react';
-import { OneMind, OneMindError, type components } from '@onemind/sdk';
+import { OneMindError, type components } from '@onemind/sdk';
 import { Card, EmptyState, FreshnessPill, Meter, PageHeader, Table, type Column } from '@onemind/ui';
 import { ApiError } from '../api/types';
 import { formatAgo, secondsSince } from '../lib/time';
 import { usePoll, useNow } from '../lib/hooks';
 import { useSignedIn } from '../session';
 import { Load } from './parts';
+import { useGateway } from '../lib/gateway';
 
 type Usage = components['schemas']['Usage'];
 type UsageNode = components['schemas']['UsageNode'];
@@ -83,7 +83,7 @@ const COLUMNS: Column<UsageApp>[] = [
 ];
 
 function LiveUsage({ token }: { token: string }) {
-  const client = useMemo(() => new OneMind({ baseUrl: window.location.origin, token, retries: 1 }), [token]);
+  const client = useGateway(token);
   const res = usePoll(async () => {
     try {
       return await client.call<Usage>({ method: 'GET', path: '/v1/usage' });

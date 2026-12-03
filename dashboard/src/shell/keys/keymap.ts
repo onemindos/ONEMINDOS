@@ -15,8 +15,9 @@ const digits = Array.from({ length: WORKSPACES }, (_, i) => i + 1);
 export const KEYMAP: readonly KeyEntry[] = [
   { id: 'palette', group: 'Open', description: 'Search and run commands', keys: 'Ctrl/⌘ K', bindings: [{ mod: 'cmd', key: 'k' }] },
   { id: 'launchpad', group: 'Open', description: 'Launcher: every screen, app, machine and command', keys: 'Ctrl/⌘ /', bindings: [{ mod: 'cmd', key: '/' }] },
-  // The design says Alt Space, but Windows and most Linux desktops keep Alt Space for the window menu and macOS types a
-  // non-breaking space with it, so the page never sees it reliably. Alt R ("run") is free in every browser we support.
+  // The browser may receive a non-breaking space on macOS, so Ask matches the physical key.
+  // Windows and many Linux desktops reserve Alt Space, where Ask is still available from the top bar.
+  { id: 'ask', group: 'Open', description: 'Ask Legacy or open anything (Spaces desktop)', keys: 'Option Space', bindings: [{ mod: 'alt', code: 'Space' }] },
   { id: 'run-bar', group: 'Open', description: 'Run bar in the dock (when switched on in Appearance)', keys: 'Alt R', bindings: [{ mod: 'alt', code: 'KeyR' }] },
   { id: 'close', group: 'Windows', description: 'Close the open window (back to the desktop)', keys: 'Esc', bindings: [{ mod: 'none', key: 'Escape' }] },
   { id: 'cycle-next', group: 'Windows', description: 'Next window on this workspace', keys: 'Alt ]', bindings: [{ mod: 'alt', code: 'BracketRight' }] },

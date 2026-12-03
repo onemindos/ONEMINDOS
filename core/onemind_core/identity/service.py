@@ -328,6 +328,11 @@ class IdentityService:
                 return ctx.principal
             if not allows_read(**policy):
                 raise self.deny(ctx.principal, f"{request.method} {request.url.path}", reason="plugin_policy")
+        from ..agent_access import JoinedAgent
+
+        if isinstance(ctx.principal, JoinedAgent) and (ctx.principal.apps is not None or ctx.principal.places is not None):
+            if request.method != "POST" or request.url.path != "/mcp":
+                raise self.deny(ctx.principal, "use an unscoped gateway route", reason="agent_resource_scope")
         required = sc.required_scopes(request.method, request.url.path)
         if (required is not None and not sc.has_any(ctx.scopes, required)
                 and not sc.narrowed_mcp_access(request.method, request.url.path, ctx.scopes)):
@@ -427,6 +432,20 @@ class IdentityService:
         if owner is not None and self.cfg.enforce_role_scopes:  # never beyond the owning person today
             cap = sc.role_scopes(owner.role)
             granted = frozenset(s for s in granted if sc.within(s, cap) or (s == sc.ALL and sc.ALL in cap))
+        if t.kind == "agent":
+            from ..agent_access import JoinedAgent
+            from ..agent_discovery import active_join, token_join_scopes
+
+            try:
+                ceiling = token_join_scopes(self.repo.db, t.principal_id, now)
+            except ApiError:
+                return None
+            if ceiling is not None:
+                grant = active_join(self.repo.db, t.principal_id)
+                if grant is None:
+                    return None
+                granted = frozenset(scope for scope in granted if sc.within(scope, ceiling))
+                principal = JoinedAgent.from_grant(grant, granted)
         if t.last_used_at is None or now - utc(t.last_used_at) >= TOUCH_EVERY:
             self.repo.update(TokenRow, [TokenRow.id == t.id], {"last_used_at": now})
         return AuthContext(principal, granted, user=owner if t.kind == "person" else None, token=t)
@@ -726,6 +745,9 @@ class IdentityService:
         the 401 names the step-up in `details`, so a client can make it in place and repeat the request with
         the OneMind-Step-Up header (SDK `completeStepUp`). Returns how the caller proved presence."""
         if not self.account_setup_exists():
+            if op == "instance.mode.set":
+                raise ApiError(401, "unauthenticated", "finish owner setup before activating Omni",
+                               reason="step_up_required")
             return "token"  # installation and test fixtures before the household claims the box
         need, box, inplace = 1, "", op is not None and (p.is_owner or op in lv.FRESH_OPS)
         if inplace:
@@ -1299,8 +1321,21 @@ class IdentityService:
         self.emit("auth", "approver_key.revoked", {"user_id": user.id, "key_id": row.id, "label": row.label,
                                                    "key_kind": row.key_kind}, ctx.principal)
 
+    def credential_step_up(self, ctx: AuthContext, user: UserRow, op: str, what: str) -> None:
+        """#1281 (D-028): changing your own sign-in is a security setting. Once an owner on the box holds a passkey
+        (passkeys_active), it needs the gateway's step-up: a fresh passkey or password-and-authenticator sign-in,
+        or a grant made for this op (401 step_up_required names it, so the SDK confirms in place). A person with
+        neither a passkey nor an authenticator has nothing to step up with; their current password is the proof
+        (each route asks for it). The grant binds no body: passwords never go into a step-up's details."""
+        if not self.passkeys_active():
+            return
+        has_key = self.repo.count(PasskeyRow, PasskeyRow.user_id == user.id) > 0
+        if has_key or (user.password_hash and user.totp_secret):
+            self.require_step_up(ctx, ctx.principal, what, op=op)
+
     def change_password(self, request: Request, ctx: AuthContext | None, current: str, new: str) -> None:
         user = self._account(ctx, "change the password")
+        self.credential_step_up(ctx, user, "auth.password.change", "change the password")
         now, src = self.now(), source_of(request)
         self.limiter.check(src, now)
         if not verify_password(current or "", user.password_hash):
@@ -1344,10 +1379,18 @@ class IdentityService:
                 "passkeys": self.repo.count(PasskeyRow, PasskeyRow.user_id == user.id),
                 "passkeys_active": self.passkeys_active()}
 
-    def totp_setup(self, ctx: AuthContext | None) -> dict:
+    def totp_setup(self, request: Request, ctx: AuthContext | None, password: str | None = None) -> dict:
         user = self._account(ctx, "set up an authenticator")
         if user.totp_secret:
             raise ApiError(409, "conflict", "an authenticator is already set up; turn it off first")
+        self.credential_step_up(ctx, user, "auth.totp.setup", "set up an authenticator")
+        # #1281: the current password too, as turning it off asks, so an unlocked screen cannot add a code only the
+        # person at it knows. Not during first setup: the owner proved presence with the box code moments ago.
+        if user.password_hash and not user.setup_pending:
+            if not password:
+                raise ApiError(401, "unauthenticated", "type your current password to set up an authenticator",
+                               reason="password_required")
+            self._check_login_password(request, user.username or user.id, password, user)
         secret = new_totp_secret()
         if not self.repo.update(UserRow, [UserRow.id == user.id, UserRow.credential_revision == user.credential_revision,
                                           UserRow.totp_secret.is_(None)], {"totp_pending": secret}):
@@ -1357,6 +1400,7 @@ class IdentityService:
 
     def totp_confirm(self, ctx: AuthContext | None, code: str) -> None:
         user = self._account(ctx, "set up an authenticator")
+        self.credential_step_up(ctx, user, "auth.totp.confirm", "set up an authenticator")
         fresh = self.user(user.id)
         if not fresh.totp_pending:
             raise ApiError(409, "conflict", "start authenticator setup first")
@@ -1372,6 +1416,7 @@ class IdentityService:
         user = self._account(ctx, "turn off the authenticator")
         if not self.is_home(request):
             raise self.deny(ctx.principal, "turn off the authenticator away from the box", reason="home_network_required")
+        self.credential_step_up(ctx, user, "auth.totp.disable", "turn off the authenticator")
         self._check_login_password(request, user.username or user.id, password, user)
         self._change_credentials(ctx, {"totp_secret": None, "totp_pending": None, "totp_last_step": None},
                                  user.credential_revision,
@@ -1565,6 +1610,7 @@ class IdentityService:
         if not sc.has_any(actor_scopes, ("tokens:self", "tokens:admin")):
             raise self.deny(p, "mint tokens", reason="scope")
         user = ctx.user if ctx else None
+        join_scopes = None
         if principal == "self":
             if user is None:
                 raise ApiError(403, "permission_denied", "a static-file principal cannot hold API tokens; "
@@ -1582,7 +1628,12 @@ class IdentityService:
                 raise ApiError(422, "conflict", "agent id must look like agent:<name> (a-z, 0-9, '.', '_', '-')")
             self._check_agent_id(principal_id, user, p)
             kind, default_days, max_days = "agent", AGENT_DEFAULT_DAYS, AGENT_MAX_DAYS
-            default_scopes = list(sc.BUNDLES["reader"])  # F-15
+            from ..agent_discovery import token_join_scopes
+
+            join_scopes = token_join_scopes(self.repo.db, principal_id, self.now())
+            if join_scopes is not None and not p.is_owner:
+                raise self.deny(p, "provision a discovered agent's credential", reason="owner_only")
+            default_scopes = join_scopes if join_scopes is not None else list(sc.BUNDLES["reader"])  # F-15
         else:
             raise ApiError(422, "conflict", 'principal must be "self" or {"kind": "agent", "id": "agent:<name>"}')
         try:
@@ -1594,6 +1645,8 @@ class IdentityService:
                 raise self.deny(p, f"mint scope {s} for a {kind}", reason="never_minted")
             if not (sc.within(s, actor_scopes) or (s == sc.ALL and sc.ALL in actor_scopes)):
                 raise self.deny(p, f"grant {s}, which you do not hold", reason="exceeds_grantor")
+            if join_scopes is not None and not sc.within(s, join_scopes):
+                raise self.deny(p, f"grant {s} beyond this agent's join approval", tell=True, reason="exceeds_agent_join")
         days = default_days if expires_in_days is None else expires_in_days
         if not 1 <= days <= max_days:
             raise ApiError(422, "conflict", f"expires_in_days must be 1 to {max_days} for a {kind} token")
@@ -1666,11 +1719,16 @@ class IdentityService:
 
     # ---- per-app sharing ---------------------------------------------------------------------------
     DEFAULT_ROLES = ("owner", "adult")
+    builtin_roles: dict[str, list[str]] | None = None
+
+    def _known_app(self, app_id: str) -> bool:
+        return app_id in (self.builtin_roles or {}) or app_id in self.gw.catalog.load()
 
     def _access(self, app_id: str) -> dict:
         row = self.repo.get(AppAccessRow, app_id)
         if row is None:
-            return {"app_id": app_id, "roles": list(self.DEFAULT_ROLES), "people": [], "auth": "onemind"}
+            return {"app_id": app_id, "roles": list((self.builtin_roles or {}).get(app_id, self.DEFAULT_ROLES)),
+                    "people": [], "auth": "onemind"}
         return {"app_id": app_id, "roles": list(row.roles), "people": list(row.people), "auth": row.auth}
 
     def _people(self, ids: list[str]) -> list[dict]:
@@ -1686,7 +1744,7 @@ class IdentityService:
         return self._access(app_id)["roles"]
 
     def get_access(self, p: Principal, app_id: str) -> dict:
-        if app_id not in self.gw.catalog.load():
+        if not self._known_app(app_id):
             raise ApiError(404, "not_found", f"no app {app_id!r}")
         a = self._access(app_id)
         if p.is_owner:
@@ -1699,7 +1757,7 @@ class IdentityService:
                    auth: str | None) -> dict:
         self._owner_only(p, "change app access")
         asked = {"roles": list(roles), "people": list(people), "auth": auth}  # what a step-up binds (design 3.11)
-        if app_id not in self.gw.catalog.load():
+        if not self._known_app(app_id):
             raise ApiError(404, "not_found", f"no app {app_id!r}")
         roles = sorted({self._role(r) for r in roles} | {"owner"}, key=PERSON_ROLES.index)
         people = sorted(set(people))
@@ -1707,6 +1765,8 @@ class IdentityService:
             if self.user(uid) is None:
                 raise ApiError(422, "conflict", f"no user {uid!r}")
         auth = auth or "onemind"
+        if auth == "app" and app_id in (self.builtin_roles or {}):
+            raise ApiError(422, "conflict", "built-in apps use OneMind sign-in")
         if auth not in ("onemind", "app"):
             raise ApiError(422, "conflict", 'auth must be "onemind" or "app"')
         before = self._access(app_id)

@@ -6,6 +6,7 @@
 // emergency kit (cannot be skipped, ONB-B2), then a summary with the headless twin (`onemind init`, ONB-B1).
 // Full-screen, no navigation; each step has one heading that receives focus.
 import { useEffect, useId, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { Check } from 'lucide-react';
 import { cx } from '../lib/cx';
 import { applyTheme, type ThemeChoice } from '../lib/theme';
 import { dark, light } from '../tokens/tokens';
@@ -400,7 +401,7 @@ export function Onboarding({
                 </button>
               ))}
             </div>
-            <Field id={ids.tz} label="Time zone" hint={onSaveSettings ? 'Software preference only; host clock and existing schedules stay unchanged.' : 'Backups, updates and quiet hours follow this clock.'}>
+            <Field id={ids.tz} label="Time zone" hint={onSaveSettings ? 'The box clock switches to this zone once you approve the request in Approvals; automatic updates and backups then run at night here.' : 'Backups, updates and quiet hours follow this clock.'}>
               <select id={ids.tz} className="oms-input oms-select" value={d.timeZone} aria-describedby={`${ids.tz}-msg`} onChange={(e) => set({ timeZone: e.target.value })}>
                 {!tzList.includes(d.timeZone) && <option value={d.timeZone}>{d.timeZone}</option>}
                 {tzList.map((z) => (
@@ -711,7 +712,7 @@ export function Onboarding({
                 <circle className="oms-done-ring oms-done-ring-3" cx="80" cy="80" r="76" />
                 <circle className="oms-done-ring oms-done-ring-2" cx="80" cy="80" r="58" />
                 <circle className="oms-done-core" cx="80" cy="80" r="40" />
-                <path className="oms-done-check" d="M62 81l12 12 25-26" />
+                <Check className="oms-done-check" x={54} y={54} size={52} strokeWidth={3.2} />
               </svg>
             </div>
             <dl className="oms-summary">

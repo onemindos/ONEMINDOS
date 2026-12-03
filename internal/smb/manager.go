@@ -106,14 +106,40 @@ func (m *Manager) Current() []Share {
 // testparm before anything live changes; an empty list stops Samba and removes
 // its config, so nothing is left listening.
 func (m *Manager) Apply(ctx context.Context, list []Share) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.apply(ctx, list)
+}
+
+// Reconcile refreshes an approved configuration carried forward by an OS
+// update. Only the current set of shares can be reloaded.
+func (m *Manager) Reconcile(ctx context.Context) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	list := m.Current()
+	if len(list) == 0 {
+		return nil
+	}
+	if err := Validate(list); err != nil {
+		return err
+	}
+	old, err := os.ReadFile(m.conf())
+	if err == nil && string(old) == RenderConf(list, m.P) {
+		return nil
+	}
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return m.apply(ctx, list)
+}
+
+func (m *Manager) apply(ctx context.Context, list []Share) error {
 	if err := Validate(list); err != nil {
 		return &Refusal{"invalid_shares", err.Error()}
 	}
 	if why := m.Unavailable(); why != "" {
 		return &Refusal{"smb_not_installed", why}
 	}
-	m.mu.Lock()
-	defer m.mu.Unlock()
 	for _, d := range []string{"private", "state", "cache", "extrausers"} {
 		mode := os.FileMode(0o755)
 		if d == "private" {

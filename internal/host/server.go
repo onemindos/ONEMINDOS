@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/onemindos/onemindos/internal/mtr"
 	"github.com/onemindos/onemindos/internal/svcregistry"
 )
 
@@ -34,7 +35,9 @@ const Schema = "onemind.host/v1"
 //	GET  /v1/storage/housekeeping  TRIM status, smartd warnings, removable drives (read-only; 404 when Media is nil)
 //	GET  /v1/flatpak, GET /v1/flatpak/search, POST|DELETE /v1/flatpak/apps/{id}[/install|update|launch]   Flathub desktop apps (flatpak.go)
 //	GET  /v1/network           read-only network facts (internal/netview; 404 when Network is nil)
+//	GET  /v1/network/mtr?target=   "Check my connection": one mtr report as hops and loss (internal/mtr; 404 when Mtr is nil)
 //	GET  /v1/time              time zone and clock synchronisation (timedatectl; 404 when Time is nil)
+//	GET  /v1/keys              TPM PCR 7, FIDO2 security keys, NVMe sanitize support (read-only; 404 when Keys is nil)
 //	GET  /v1/keyboard          the keyboard layout now and the layouts the image offers (read-only; 404 when Keymap is nil)
 //	GET  /v1/firewall          the live nftables ruleset in a structured form (internal/firewall; 404 when Firewall is nil)
 //	POST /v1/firewall/allow, POST .../allow/{id}/confirm, DELETE .../allow/{id}   owner allow rules with automatic revert (firewall_allow.go)
@@ -53,6 +56,9 @@ type Server struct {
 	PeerCred func(*net.UnixConn) (uid, gid int, ok bool)
 	// Network answers GET /v1/network (NET-UI-01). It only reads; nil leaves the route off.
 	Network func() (any, error)
+	// Mtr answers GET /v1/network/mtr?target= (I26). It sends a few probes and changes nothing; nil leaves the route off.
+	// It returns mtr.ErrTarget (400) for a target that is not an address or host name.
+	Mtr func(ctx context.Context, target string) (any, error)
 	// Firewall answers GET /v1/firewall (P-09 part 1). It only reads (nft -j list ruleset); nil leaves the route off.
 	Firewall func(ctx context.Context) (any, error)
 	// FirewallAllow keeps the owner allow rules (P-09 part 2): POST /v1/firewall/allow, POST
@@ -62,6 +68,8 @@ type Server struct {
 	Services func(ctx context.Context) (any, error)
 	// Time answers GET /v1/time: the zone and the clock's sync state (timezone.go). It only reads; nil leaves the route off.
 	Time func(ctx context.Context) (any, error)
+	// Keys answers GET /v1/keys (I27): tpm2_pcrread via /dev/tpmrm0, fido2-token -L and nvme. It only reads; nil leaves the route off.
+	Keys func(ctx context.Context) (any, error)
 	// Hostname names the box in GET /v1/status (#875; default os.Hostname): the harmless read the gateway
 	// and the boot battery use to prove the socket reaches this service. An error leaves the field out.
 	Hostname func() (string, error)
@@ -96,6 +104,14 @@ type ctxKey struct{}
 
 // Serve runs the API on l until ctx ends.
 func (s *Server) Serve(ctx context.Context, l net.Listener) error {
+	if s.S.SMB != nil {
+		reconcile, cancel := context.WithTimeout(ctx, 15*time.Second)
+		err := s.S.SMB.Reconcile(reconcile)
+		cancel()
+		if err != nil {
+			s.S.log().Error("refreshing approved Samba shares", "err", err)
+		}
+	}
 	hs := &http.Server{
 		Handler:           s.Handler(),
 		ReadHeaderTimeout: 10 * time.Second,
@@ -201,6 +217,20 @@ func (s *Server) Handler() http.Handler {
 			writeJSON(w, http.StatusOK, v)
 		})
 	}
+	if s.Mtr != nil {
+		mux.HandleFunc("GET /v1/network/mtr", func(w http.ResponseWriter, r *http.Request) {
+			v, err := s.Mtr(r.Context(), r.URL.Query().Get("target"))
+			if errors.Is(err, mtr.ErrTarget) {
+				apiError(w, http.StatusBadRequest, "bad_request", "target", err.Error())
+				return
+			}
+			if err != nil {
+				apiError(w, http.StatusInternalServerError, "internal", "mtr", "the connection check could not run")
+				return
+			}
+			writeJSON(w, http.StatusOK, v)
+		})
+	}
 	if s.Firewall != nil {
 		mux.HandleFunc("GET /v1/firewall", func(w http.ResponseWriter, r *http.Request) {
 			v, err := s.Firewall(r.Context())
@@ -226,6 +256,16 @@ func (s *Server) Handler() http.Handler {
 			v, err := s.Time(r.Context())
 			if err != nil {
 				apiError(w, http.StatusInternalServerError, "internal", "time", "the clock could not be read")
+				return
+			}
+			writeJSON(w, http.StatusOK, v)
+		})
+	}
+	if s.Keys != nil {
+		mux.HandleFunc("GET /v1/keys", func(w http.ResponseWriter, r *http.Request) {
+			v, err := s.Keys(r.Context())
+			if err != nil {
+				apiError(w, http.StatusInternalServerError, "internal", "keys", "the TPM and security keys could not be read")
 				return
 			}
 			writeJSON(w, http.StatusOK, v)
@@ -308,6 +348,7 @@ func (s *Server) Handler() http.Handler {
 	s.firewallAllowRoutes(mux)
 	s.flatpakRoutes(mux)
 	s.netRoutes(mux)
+	s.modeRoutes(mux)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !s.peerAllowed(r) {
 			apiError(w, http.StatusForbidden, "permission_denied", "peer", "this socket serves root and the gateway only")

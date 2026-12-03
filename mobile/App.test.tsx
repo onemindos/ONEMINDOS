@@ -5,8 +5,10 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-
 import * as Notifications from 'expo-notifications';
 import { Linking } from 'react-native';
 import App, { AppRoot } from './App';
+import { Features, OP, type BuiltinApp, type BuiltinRecord } from './src/api/client';
 import { makeActions, makeInbox } from './src/api/fixtures';
 import type { Connection } from './src/storage';
+import { v0Api } from './src/test/fakes';
 import { mockApi } from './src/test/mockHub';
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -69,6 +71,56 @@ describe('app shell', () => {
   });
 });
 
+describe('built-in apps', () => {
+  const box: Connection = { mode: 'live', hubUrl: 'https://hub.example', token: 'test' };
+  const app = (id: string, name: string, state: BuiltinApp['state']): BuiltinApp => ({
+    id, name, state, color: '#12ab34', icon: 'circle', route: `/apps/${id}`, description: null, panels: [],
+    mcp_tools: [], cli_group: id, nats_subjects: [], kinds: [], roles: ['owner'],
+  });
+
+  it('opens a record from the live registry and keeps Market apps visible', async () => {
+    const record: BuiltinRecord = {
+      id: 'record1', kind: 'note', title: 'Field notes', body: 'The box sent this record.', tags: ['field'],
+      place_id: null, node_id: null, author: 'owner', shared_roles: [], version: 1, deleted: false,
+      created_at: '2026-12-01T12:00:00Z', updated_at: '2026-12-01T12:00:00Z',
+    };
+    const builtinRecords = jest.fn(async (_appId: string, cursor?: string) => cursor
+      ? { records: [record] } : { records: [{ ...record, id: 'earlier', title: 'Earlier note' }], next: 'after-one' });
+    const builtinRecord = jest.fn(async () => record);
+    const api = v0Api({
+      features: async () => new Features([OP.builtinApps], 'openapi'),
+      builtinApps: async () => [app('notes', 'Notes', 'records')],
+      builtinRecords, builtinRecord,
+    });
+    await render(<AppRoot deps={{ ...deps(), load: async () => box, makeApi: () => api }} />);
+    await screen.findByTestId('home');
+    await fireEvent.press(screen.getByText('Apps'));
+    expect(await screen.findByTestId('app-uptime-kuma')).toBeTruthy();
+    await fireEvent.press(await screen.findByRole('button', { name: 'Notes' }));
+    expect(await screen.findByText('Earlier note')).toBeTruthy();
+    await fireEvent.press(screen.getByText('Next page'));
+    await fireEvent.press(await screen.findByRole('button', { name: 'Field notes' }));
+    expect(await screen.findByText('The box sent this record.')).toBeTruthy();
+    expect(builtinRecords).toHaveBeenCalledWith('notes', 'after-one');
+    expect(builtinRecord).toHaveBeenCalledWith('notes', 'record1');
+  });
+
+  it('displays the unavailable state without making up records', async () => {
+    const builtinRecords = jest.fn();
+    const api = v0Api({
+      features: async () => new Features([OP.builtinApps], 'openapi'),
+      builtinApps: async () => [app('cameras', 'Cameras', 'unavailable')],
+      builtinRecords,
+    });
+    await render(<AppRoot deps={{ ...deps(), load: async () => box, makeApi: () => api }} />);
+    await screen.findByTestId('home');
+    await fireEvent.press(screen.getByText('Apps'));
+    await fireEvent.press(await screen.findByRole('button', { name: 'Cameras' }));
+    expect(await screen.findByText('This app is unavailable on this box.')).toBeTruthy();
+    expect(builtinRecords).not.toHaveBeenCalled();
+  });
+});
+
 describe('approval notifications open the named card', () => {
   const target = 'act-notification-target';
   const earlier = 'act-other-request';
@@ -101,6 +153,16 @@ describe('approval notifications open the named card', () => {
     lastResponse.mockResolvedValue(null);
     clearResponse.mockClear();
     jest.restoreAllMocks();
+  });
+
+  it('opens the Needs you tab and its notification settings', async () => {
+    const { session } = asOwner();
+    await render(<AppRoot deps={session} />);
+    await fireEvent.press(await screen.findByTestId('tab-needs-you'));
+    expect(await screen.findByTestId('approvals')).toBeTruthy();
+    expect(screen.getByText('Refuse')).toBeTruthy();
+    await fireEvent.press(screen.getByRole('button', { name: 'Notification settings' }));
+    expect(await screen.findByTestId('push')).toBeTruthy();
   });
 
   it('keeps iOS cold-start Review until the navigator is ready', async () => {
@@ -174,7 +236,7 @@ describe('approval notifications open the named card', () => {
     expect(api.deny).not.toHaveBeenCalled();
   });
 
-  it('resolves an Android closed-app Review and opens its card from the notification ID', async () => {
+  it('resolves the link used by Android closed-app taps and Review', async () => {
     jest.spyOn(Linking, 'getInitialURL').mockResolvedValue('onemind://approvals?review_notification=ntf-android-cold');
     const { api, session } = asOwner();
     await render(<AppRoot deps={session} />);
@@ -182,6 +244,27 @@ describe('approval notifications open the named card', () => {
     expect(api.notification).toHaveBeenCalledWith('ntf-android-cold');
     expect(api.approve).not.toHaveBeenCalled();
     expect(api.deny).not.toHaveBeenCalled();
+  });
+  it('resolves an opaque notification tap through the hub without changing the request', async () => {
+    lastResponse.mockResolvedValue({
+      actionIdentifier: 'default',
+      notification: { request: { identifier: 'ntf-opaque', content: { data: { opaque_id: 'ntf-opaque' } } } },
+    } as unknown as Notifications.NotificationResponse);
+    const { api, session } = asOwner();
+    await render(<AppRoot deps={session} />);
+    await expectTarget();
+    expect(api.notification).toHaveBeenCalledWith('ntf-opaque');
+    expect(api.approve).not.toHaveBeenCalled();
+    expect(api.deny).not.toHaveBeenCalled();
+  });
+  it('keeps a non-approval ping in the Inbox even when it has an action ID', async () => {
+    jest.spyOn(Linking, 'getInitialURL').mockResolvedValue('onemind://approvals?review_notification=ntf-node');
+    const { api, session } = asOwner();
+    api.notification.mockResolvedValue({ ...makeInbox(Date.now(), 'owner')[1]!, action_id: target });
+    await render(<AppRoot deps={session} />);
+    expect(await screen.findByTestId('inbox')).toBeTruthy();
+    expect(api.notification).toHaveBeenCalledWith('ntf-node');
+    expect(screen.queryByTestId(`pending-${target}`)).toBeNull();
   });
   it('shows that a reviewed request has closed and keeps other cards collapsed', async () => {
     jest.spyOn(Linking, 'getInitialURL').mockResolvedValue(`onemind://approvals?review=${target}`);

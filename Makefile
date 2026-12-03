@@ -13,6 +13,7 @@
 #   make dataenc BOARD=x86_64-efi                       -> out/dataenc-<board>/ (E1-E7 and the reset tests R1-R2; DATAENC_ARGS='--only reset' runs just R1-R2)
 #   make battery BOARD=x86_64-efi [UPTO=T5]             -> out/battery-<board>/ (serial log, results.json)
 #   make firstboot BOARD=x86_64-efi [FUPTO=F4]          -> out/firstboot-<board>/ (F0-F4, CRITERIA-FIRSTBOOT.md)
+#   make realtime BOARD=x86_64-efi-rt                  -> out/realtime-<board>/ (RT1-RT3, CRITERIA-REALTIME.md)
 #   make secureboot-test                                -> out/secureboot-x86_64-efi/ (SB1-SB7, CRITERIA-SECUREBOOT.md)
 #   make bootlock  BOARD=x86_64-efi                     -> out/bootlock-<board>/ (B1-B6, CRITERIA-BOOTLOCK.md)
 #   make rollback  BOARD=x86_64-efi                     -> out/rollback-<board>/ (RB0-RB4, CRITERIA-ROLLBACK.md)
@@ -23,6 +24,7 @@
 #   make convert BOARD=vm                               -> qcow2 / vhdx / vmdk / vdi / ova next to the image
 #   make jetson-layer [VERSION=...]                     -> out/onemind-layer-jetson-orin-<version>.tar.gz
 #   make hygiene | hygiene-selftest | lint | test | kit LT=LT-X86-01
+#   make image ... BUILDX_CACHE=$HOME/.cache/onemind-buildx   -> reuse a layer cache for the tools, rootfs and installer builds
 SHELL      := /bin/bash
 BOARD      ?= x86_64-efi
 LEG        ?= debian
@@ -32,7 +34,10 @@ DATA_FS    ?=
 SECUREBOOT ?= 0
 EDGE       ?= 0
 SIGNED     ?= 0
+DEV_SIGNED ?= 0
 FUPTO      ?= F4
+FDESKTOP   ?= 0
+FIRSTBOOT_OUT = firstboot$(if $(filter 1,$(FDESKTOP)),-desktop)-$(BOARD)
 VERSION    ?= 0.1.0-dev
 OUT        ?= out
 ARCH_OF     = $(shell sed -n 's/^arch: *//p' os/boards/$(BOARD)/board.yaml)
@@ -54,6 +59,11 @@ SDE_TAR     = $(if $(SOURCE_DATE_EPOCH),$(comma)rewrite-timestamp=true)
 comma       = ,
 DOCKER_RUN  = docker run --rm --platform $(PLATFORM) -v "$(CURDIR)":/src:ro -v "$(CURDIR)/$(OUT)":/out
 KVM         = $(shell [ -w /dev/kvm ] && echo --device /dev/kvm)
+# Optional BuildKit layer cache (os/rootfs/buildx-cache.sh): a directory with one cache per target, so a build machine
+# reuses layers across worktrees, runs and `docker builder prune`. Empty (the default) adds no cache flags. On a build
+# machine: BUILDX_CACHE=$HOME/.cache/onemind-buildx (or export it in the shell profile). CI uses the GitHub cache instead.
+BUILDX_CACHE ?=
+CACHED      = BUILDX_CACHE="$(BUILDX_CACHE)" sh os/rootfs/buildx-cache.sh
 
 .PHONY: help tools rootfs repro-check image fixtures battery firstboot bootlock rollback sysextguard dataenc convert hygiene hygiene-selftest lint test kit clean secureboot-image secureboot-test
 
@@ -64,11 +74,11 @@ $(OUT):
 	mkdir -p $(OUT)
 
 tools: | $(OUT)
-	docker image inspect $(TOOLS) >/dev/null 2>&1 || docker buildx build -f os/rootfs/Containerfile --target tools --platform $(PLATFORM) \
+	docker image inspect $(TOOLS) >/dev/null 2>&1 || $(CACHED) tools-$(ARCH_OF) -- docker buildx build -f os/rootfs/Containerfile --target tools --platform $(PLATFORM) \
 	  $(shell sed -n 's/^\([A-Z]*=.*\)/--build-arg \1/p' os/rootfs/debian.args) --load -t $(TOOLS) .
 
 rootfs: | $(OUT)
-	docker buildx build -f os/rootfs/Containerfile --target rootfs --platform $(PLATFORM) \
+	$(CACHED) rootfs-$(LEG)-$(BOARD) -- docker buildx build -f os/rootfs/Containerfile --target rootfs --platform $(PLATFORM) \
 	  --build-arg BOARD=$(BOARD) --build-arg FIRMWARE=$(FIRMWARE) --build-arg MAN_DATE_EPOCH=$(EPOCH) $(LEG_ARGS) $(SDE_ARG) --output type=tar,dest=$(ROOTFS)$(SDE_TAR) .
 	@ls -la $(ROOTFS)
 
@@ -97,7 +107,7 @@ release-image: tools
 
 fixtures: tools
 	@test -f $(ROOTFS) || $(MAKE) rootfs BOARD=$(BOARD) LEG=$(LEG)
-	$(DOCKER_RUN) -e HW=$(HW) -e DATA_FS=$(DATA_FS) -e EDGE=$(EDGE) -e SIGNED=$(SIGNED) -e US_OVERLAY=/out/us-$(BOARD)/overlay \
+	$(DOCKER_RUN) -e HW=$(HW) -e DATA_FS=$(DATA_FS) -e EDGE=$(EDGE) -e SIGNED=$(SIGNED) -e US_OVERLAY=/out/us-$(BOARD)/overlay -e DEV_SIGNED=$(DEV_SIGNED) \
 	  $(TOOLS) /src/test/qemu/mkfixtures.sh $(BOARD) /out/$(notdir $(ROOTFS)) /out/fx-$(BOARD) $(UPTO)
 
 battery:
@@ -107,15 +117,26 @@ battery:
 	  --fixtures /out/fx-$(BOARD) --log /out/battery-$(BOARD)/serial.log --upto $(UPTO) \
 	  --results /out/battery-$(BOARD)/results.json
 
+# Real-time runtime checks for the opt-in Debian site board. Uses a copy of the fixture disk.
+.PHONY: realtime
+realtime:
+	@test "$(BOARD)/$(LEG)" = x86_64-efi-rt/debian || { echo "usage: make realtime BOARD=x86_64-efi-rt LEG=debian" >&2; exit 1; }
+	@test -f $(OUT)/fx-$(BOARD)/disk.img || $(MAKE) fixtures BOARD=$(BOARD) LEG=$(LEG) UPTO=T5
+	mkdir -p $(OUT)/realtime-$(BOARD)
+	$(DOCKER_RUN) $(KVM) $(TOOLS) python3 -I /src/test/qemu/realtime.py \
+	  --fixtures /out/fx-$(BOARD) --log /out/realtime-$(BOARD)/serial.log \
+	  --results /out/realtime-$(BOARD)/results.json
+
 # First boot into OneMind (test/qemu/firstboot.py). Copies the fixture disk, so run it before
 # `make battery` (which boots the fixture disk itself) or after a fresh `make fixtures`.
 firstboot:
 	@test -f $(OUT)/fx-$(BOARD)/disk.img || $(MAKE) fixtures BOARD=$(BOARD)
-	mkdir -p $(OUT)/firstboot-$(BOARD)
+	mkdir -p $(OUT)/$(FIRSTBOOT_OUT)
 	$(DOCKER_RUN) $(KVM) $(TOOLS) python3 -I /src/test/qemu/firstboot.py --board $(BOARD) \
-	  --fixtures /out/fx-$(BOARD) --work /out/firstboot-$(BOARD)/work --upto $(FUPTO) \
-	  --log /out/firstboot-$(BOARD)/serial.log --results /out/firstboot-$(BOARD)/results.json; \
-	  rc=$$?; rm -f $(OUT)/firstboot-$(BOARD)/work/disk.img; exit $$rc
+	  --fixtures /out/fx-$(BOARD) --work /out/$(FIRSTBOOT_OUT)/work --upto $(FUPTO) \
+	  --log /out/$(FIRSTBOOT_OUT)/serial.log --results /out/$(FIRSTBOOT_OUT)/results.json \
+	  $(if $(filter 1,$(FDESKTOP)),--desktop); \
+	  rc=$$?; rm -f $(OUT)/$(FIRSTBOOT_OUT)/work/disk.img; exit $$rc
 
 # Host firewall port scan from a second VM (test/qemu/firewall.py, CRITERIA-FIREWALL.md FW1-FW4).
 .PHONY: firewall
@@ -195,6 +216,14 @@ sysextguard:
 	  --log /out/sysextguard-$(BOARD)/serial.log --results /out/sysextguard-$(BOARD)/results.json; \
 	  rc=$$?; rm -f $(OUT)/sysextguard-$(BOARD)/work/disk.img; exit $$rc
 
+# Opt-in lab image. The mount contains only the public dev TUF root and RAUC CA.
+.PHONY: dev-channel-image
+dev-channel-image: tools
+	@test "$(BOARD)" = x86_64-efi -a "$(LEG)" = debian -a "$(SECUREBOOT)" = 0 -a -n "$(DEV_TRUST)"
+	@test -f $(ROOTFS) || $(MAKE) rootfs BOARD=$(BOARD) LEG=$(LEG)
+	$(DOCKER_RUN) -v "$(abspath $(DEV_TRUST))":/devtrust:ro -e DEV_TRUST=/devtrust -e VERSION=$(VERSION) \
+	  -e ROOTFS=/out/$(notdir $(ROOTFS)) $(TOOLS) /src/os/assemble/dev-channel-image.sh /out/image-dev-$(BOARD)
+
 # A signed update through the real update path (test/qemu/updatesigned.py, CRITERIA-UPDATE-SIGNED.md US0-US6): a
 # throwaway TUF root of the ceremony's shape is baked into fixtures made here with SIGNED=1, the channels are published
 # on this host with os/update/tuf-repo.py (pinned python-tuf in $(TUF_VENV); the private keys are deleted right after),
@@ -213,6 +242,21 @@ update-signed: tools
 	  --fixtures /out/fx-$(BOARD) --channels /out/us-$(BOARD)/channels --work /out/updatesigned-$(BOARD)/work \
 	  --log /out/updatesigned-$(BOARD)/serial.log --results /out/updatesigned-$(BOARD)/results.json; \
 	  rc=$$?; rm -rf $(OUT)/updatesigned-$(BOARD)/work; exit $$rc
+
+.PHONY: update-dev-signed
+update-dev-signed: tools
+	@test "$(BOARD)" = x86_64-efi
+	test -x $(TUF_VENV)/bin/python || { python3 -m venv $(TUF_VENV) && \
+	  $(TUF_VENV)/bin/pip install -q --require-hashes --only-binary :all: -r os/update/requirements-tuf.txt; }
+	rm -rf $(OUT)/us-$(BOARD)
+	$(TUF_VENV)/bin/python -I test/qemu/usrepo.py keys $(OUT)/us-$(BOARD) --dev
+	$(MAKE) fixtures BOARD=$(BOARD) DEV_SIGNED=1
+	$(TUF_VENV)/bin/python -I test/qemu/usrepo.py channels $(OUT)/us-$(BOARD) $(OUT)/fx-$(BOARD)/us $(BOARD) --dev
+	mkdir -p $(OUT)/updatedev-$(BOARD)
+	$(DOCKER_RUN) $(KVM) $(TOOLS) python3 -I /src/test/qemu/updatesigned.py --dev --board $(BOARD) \
+	  --fixtures /out/fx-$(BOARD) --channels /out/us-$(BOARD)/channels --work /out/updatedev-$(BOARD)/work \
+	  --log /out/updatedev-$(BOARD)/serial.log --results /out/updatedev-$(BOARD)/results.json; \
+	  rc=$$?; rm -rf $(OUT)/updatedev-$(BOARD)/work; exit $$rc
 
 # Memory pressure (test/qemu/memorypressure.py, CRITERIA-MEMORY.md): a 6 GiB hog on an 8 GiB hub VM; the gateway
 # /healthz must stay up. Copies the fixture disk like `firstboot`; needs KVM and 8 GiB free for the VM.
@@ -284,7 +328,7 @@ TARGET_OF   = $(shell sed -n 's/^target_board: *\([^ #]*\).*/\1/p' os/boards/$(B
 installer: tools
 	@test -n "$(TARGET_OF)" || { echo "usage: make installer BOARD=installer-x86_64"; exit 1; }
 	@test -f $(OUT)/image-$(TARGET_OF)/SHA256SUMS || $(MAKE) image BOARD=$(TARGET_OF)
-	docker buildx build -f os/boards/$(BOARD)/Containerfile --platform $(PLATFORM) $(LEG_ARGS) \
+	$(CACHED) installer-$(LEG)-$(BOARD) -- docker buildx build -f os/boards/$(BOARD)/Containerfile --platform $(PLATFORM) $(LEG_ARGS) \
 	  --output type=tar,dest=$(OUT)/rootfs-$(BOARD).tar .
 	$(DOCKER_RUN) $(TOOLS) /src/os/boards/$(BOARD)/build.sh /out/rootfs-$(BOARD).tar /out/image-$(TARGET_OF) /out/$(BOARD)
 

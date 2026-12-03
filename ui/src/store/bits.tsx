@@ -20,10 +20,11 @@ export function AppTile({ app, size = 48 }: { app: Pick<CatalogApp, 'id' | 'name
 }
 
 /** Deployment class pill, plus "Plugin" and "Blocked" when they apply (TAXONOMY §2). */
-export function ClassPills({ app }: { app: Pick<CatalogApp, 'deploy_class' | 'plugin' | 'tier'> }) {
+export function ClassPills({ app }: { app: Pick<CatalogApp, 'deploy_class' | 'plugin' | 'tier' | 'app_kind'> }) {
   const c = DEPLOY_CLASSES[app.deploy_class];
   return (
     <span className="om-store-pills">
+      {app.app_kind && <StatusPill tone="neutral" label={app.app_kind} dot={false} />}
       <StatusPill tone={c.tone} label={c.label} dot={app.deploy_class === 'market-verified'} className={app.deploy_class === 'private' ? 'om-store-pill-private' : undefined} />
       {/* Violet is reserved for agents (PRINCIPLES P3); a plugin is not one. */}
       {app.plugin && <StatusPill tone="info" label="Plugin" dot={false} />}
@@ -145,6 +146,7 @@ export interface TabDef {
   id: string;
   label: string;
   badge?: number;
+  keepMounted?: boolean;
   content: ReactNode;
 }
 
@@ -203,7 +205,7 @@ export function Tabs({ tabs, label, initial, onChange }: { tabs: TabDef[]; label
           tabIndex={0}
           className="om-store-tabpanel"
         >
-          {current === t.id && t.content}
+          {(current === t.id || t.keepMounted) && t.content}
         </div>
       ))}
     </div>

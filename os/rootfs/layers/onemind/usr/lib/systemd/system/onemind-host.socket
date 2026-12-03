@@ -5,6 +5,7 @@
 # and the gateway's uid only (SO_PEERCRED).
 [Unit]
 Description=OneMind host actions socket
+RequiresMountsFor=/data
 ConditionPathExists=/data/onemind/firstboot/state.json
 
 [Socket]

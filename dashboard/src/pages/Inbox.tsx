@@ -5,8 +5,7 @@
 // its token and a daily cap the hub counts). Email uses the existing STARTTLS gateway channel.
 // A test shows the provider's receipt or its plain error.
 // Notification text comes from the hub and is rendered as text, never as HTML.
-import { useMemo, useState, type FormEvent } from 'react';
-import { OneMind } from '@onemind/sdk';
+import { useState, type FormEvent } from 'react';
 import { Button, Card, Dialog, PageHeader, StatusPill, type Tone } from '@onemind/ui';
 import type { ChannelInfo, ChannelTestResult, NotificationItem, Severity } from '../api/wiring';
 import { useHub } from '../data/hub';
@@ -18,6 +17,7 @@ import { useSignedIn } from '../session';
 import { Link } from 'react-router';
 import { Load, TextField, useRun } from './parts';
 import { TopicDeliverySettings } from './TopicDeliverySettings';
+import { useGateway } from '../lib/gateway';
 
 const TONE: Record<Severity, Tone> = { info: 'info', warning: 'warn', critical: 'bad' };
 const KINDS = [
@@ -35,7 +35,7 @@ function capOf(c: ChannelInfo): number | null {
 
 export function Inbox({ preferences = false }: { preferences?: boolean }) {
   const { api, person, mock, token } = useSignedIn();
-  const sdk = useMemo(() => new OneMind({ baseUrl: window.location.origin, token, retries: 1 }), [token]);
+  const sdk = useGateway(token);
   const hub = useHub();
   const run = useRun();
   const inbox = usePoll(() => api.notifications({ limit: 100 }), 30_000);
@@ -119,7 +119,12 @@ export function Inbox({ preferences = false }: { preferences?: boolean }) {
           )
         }
       </Load>
-      <Card title={t('inbox.channels')} aside={<Button size="sm" icon="plus" onClick={() => setAdding(true)}>{t('inbox.channels.add')}</Button>}>
+      {preferences && <Card title={t('inbox.mail.title')} aside={
+        <Button size="sm" onClick={() => { setKind('email'); setAdding(true); }}>{t('inbox.mail.setup')}</Button>
+      }>
+        <p className="om-hint">{t('inbox.mail.hint')}</p>
+      </Card>}
+      <Card title={t('inbox.channels')} aside={<Button size="sm" icon="plus" onClick={() => { setKind('unifiedpush'); setAdding(true); }}>{t('inbox.channels.add')}</Button>}>
         <Load res={channels} what="Loading channels">
           {(rows) =>
             rows.length === 0 ? (
@@ -167,7 +172,7 @@ export function Inbox({ preferences = false }: { preferences?: boolean }) {
             <TextField id="chan-to" label="Recipient address" value={mail.to} onChange={(to) => setMail({ ...mail, to })} type="email" />
             <TextField id="chan-user" label="SMTP username" value={mail.username} onChange={(username) => setMail({ ...mail, username })} />
           </> : <TextField id="chan-url" label={sms ? t('inbox.channels.providerUrl') : t('inbox.channels.url')} value={url} onChange={setUrl} type="url" />}
-          <TextField id="chan-secret" label={sms ? t('inbox.channels.providerToken') : t('inbox.channels.secret')} value={secret} onChange={setSecret} type="password" />
+          <TextField id="chan-secret" label={sms ? t('inbox.channels.providerToken') : email ? 'SMTP password' : t('inbox.channels.secret')} value={secret} onChange={setSecret} type="password" />
           {sms && <TextField id="chan-cap" label={t('inbox.channels.cap')} value={cap} onChange={setCap} type="number" />}
           {sms && <p className="om-hint">{t('inbox.channels.smsHint')}</p>}
         </form>

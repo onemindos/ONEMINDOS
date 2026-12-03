@@ -66,6 +66,21 @@ export interface HomeScreenProps {
   footer?: ReactNode;
 }
 
+export function HomeWeather({ reading, now }: { reading: NonNullable<HomeData['weather']>; now: number }) {
+  const age = secondsSince(reading.updated_at, now);
+  return (
+    <div className="omh-weather" role="group" aria-label="Weather">
+      <span className="omh-weather-temp">{Math.round(reading.temp_c)}°</span>
+      <span className="omh-weather-text">
+        <span>{reading.summary}</span>
+        <span className="omh-weather-src">
+          {reading.source} · {age > WEATHER_STALE_S ? <StatusPill tone="warn" label={`as of ${formatAgo(age)}`} /> : formatAgo(age)}
+        </span>
+      </span>
+    </div>
+  );
+}
+
 export function HomeScreen({
   data,
   now,
@@ -135,8 +150,6 @@ export function HomeScreen({
   const hrefFor = (a: HomeApp) => (hubLive && a.status === 'running' && a.open_url ? a.open_url : links.app(a.id));
   const ctx: WidgetContext = { data, now, hubLive, hubAgo: formatAgo(hubAge), canDecide, onApprove, onDeny, busy, links, showSource: editing, onRetry };
   const docked = dockApps(layout, apps);
-  const w = data.weather;
-  const weatherAge = w ? secondsSince(w.updated_at, now) : Number.NaN;
 
   return (
     <div className={cx('omh-home', `omh-wall-${wallpaper}`, editing && 'omh-editing')}>
@@ -152,17 +165,7 @@ export function HomeScreen({
           <h1 className="omh-greeting">{greetingHeading(now, timeZone, personName)}</h1>
           <p className="omh-summary">{summary}</p>
         </div>
-        {w && (
-          <div className="omh-weather" aria-label="Weather">
-            <span className="omh-weather-temp">{Math.round(w.temp_c)}°</span>
-            <span className="omh-weather-text">
-              <span>{w.summary}</span>
-              <span className="omh-weather-src">
-                {w.source} · {weatherAge > WEATHER_STALE_S ? <StatusPill tone="warn" label={`as of ${formatAgo(weatherAge)}`} /> : formatAgo(weatherAge)}
-              </span>
-            </span>
-          </div>
-        )}
+        {data.weather && <HomeWeather reading={data.weather} now={now} />}
       </header>
 
       {commandBar === undefined ? <button type="button" className="omh-search" onClick={onOpenSearch} disabled={!onOpenSearch} aria-keyshortcuts="Control+K Meta+K">

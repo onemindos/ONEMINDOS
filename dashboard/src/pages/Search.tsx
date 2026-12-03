@@ -4,20 +4,15 @@
 // decides who may see what. The words typed are sent to the hub and nowhere else.
 import { useMemo, useRef, useState, type FormEvent } from 'react';
 import { Link } from 'react-router';
-import { OneMind, type components } from '@onemind/sdk';
+import { type components } from '@onemind/sdk';
 import { ApiError } from '../api/types';
 import { Button, Card, EmptyState, PageHeader } from '@onemind/ui';
 import { useSignedIn } from '../session';
-import { toRoute } from '../shell/routes';
-import { getJson } from './records';
+import { searchHitPath, searchHits } from '../shell/ask/hubSearch';
+import { useGateway } from '../lib/gateway';
 
 type Hit = components['schemas']['SearchHit'];
 
-/** The hub's answer, checked to be a list before anything is drawn from it. */
-function hits(value: Hit[]): Hit[] {
-  if (!Array.isArray(value)) throw new Error('The hub returned something this page does not understand.');
-  return value;
-}
 function why(e: unknown): string {
   if (e instanceof ApiError) {
     if (e.status === 503) return 'Search is not ready yet. It is building its index; try again in a minute.';
@@ -40,7 +35,7 @@ export function Search() {
 }
 
 function LiveSearch({ token }: { token: string }) {
-  const sdk = useMemo(() => new OneMind({ baseUrl: window.location.origin, token, retries: 1 }), [token]);
+  const sdk = useGateway(token);
   const [q, setQ] = useState('');
   const [asked, setAsked] = useState('');
   const [found, setFound] = useState<Hit[]>();
@@ -54,7 +49,7 @@ function LiveSearch({ token }: { token: string }) {
     const mine = ++latest.current;
     setBusy(true); setError('');
     try {
-      const out = hits(await getJson<Hit[]>(sdk, `/v1/search?q=${encodeURIComponent(text)}&limit=50`));
+      const out = await searchHits(sdk, text);
       if (mine !== latest.current) return; // a newer search is on its way
       setFound(out); setAsked(text);
     } catch (err) { if (mine === latest.current) { setError(why(err)); setFound(undefined); } }
@@ -77,7 +72,7 @@ function LiveSearch({ token }: { token: string }) {
     {found && found.length > 0 && <p role="status">{found.length} {found.length === 1 ? 'result' : 'results'} for "{asked}".</p>}
     {groups.map(([type, items]) => <Card key={type} title={kindLabel(type)} as="section">
       <ul>{items.map((h) => {
-        const to = toRoute(h.link);
+        const to = searchHitPath(h.link);
         return <li key={`${h.provider}:${h.id}`}>{to ? <Link to={to}>{h.title || 'Untitled'}</Link> : <strong>{h.title || 'Untitled'}</strong>}{h.subtitle ? <> · <span>{h.subtitle}</span></> : null}</li>;
       })}</ul>
     </Card>)}

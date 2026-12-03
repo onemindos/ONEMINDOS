@@ -114,7 +114,7 @@ describe('People', () => {
       await u.selectOptions(screen.getByLabelText('Role'), role);
       await u.click(screen.getByRole('button', { name: 'Create invite' }));
       await screen.findByText(/Give this code to/, {}, T);
-      await u.click(screen.getAllByRole('button', { name: 'Close' }).at(-1)!);
+      await u.click(screen.getByRole('button', { name: 'Done' }));
     }
     expect(await screen.findByText('Age rating up to 12 (default for children)', {}, T)).toBeInTheDocument();
     expect(await screen.findByText('Age rating up to 16 (default for teens)', {}, T)).toBeInTheDocument();
@@ -149,7 +149,7 @@ describe('API tokens', () => {
     const secret = shown.textContent ?? '';
     expect(JSON.stringify({ ...window.sessionStorage })).not.toContain(secret);
     expect(window.localStorage?.length ? JSON.stringify({ ...window.localStorage }) : '').not.toContain(secret);
-    await u.click(screen.getAllByRole('button', { name: 'Close' }).at(-1)!);
+    await u.click(screen.getByRole('button', { name: 'Done' }));
     expect((await screen.findAllByText('AI agent')).length).toBeGreaterThan(0);
     expect(screen.queryByText(secret)).not.toBeInTheDocument();
   });

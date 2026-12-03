@@ -7,9 +7,8 @@ identity the box uses to ask a certificate authority for certificates, RFC 8555)
 kept on the box (0600); only its public thumbprint is ever shown. The ACME DNS-01 value for a
 challenge token is computed here (RFC 8555 section 8.4).
 
-What is NOT here yet: talking to a certificate authority, serving a name on the public internet,
-and the dynamic-DNS updater. Approving a host records the owner's decision only; nothing becomes
-reachable until the issuance and edge slices land. Nothing here is reachable by an AI principal.
+The HTTPS listener can use a certificate provisioned by the operator. A host remains unavailable
+until its DNS proof, owner approval, certificate and app exposure are in place.
 """
 
 from __future__ import annotations
@@ -17,7 +16,6 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
-import os
 import re
 import secrets
 import socket
@@ -33,6 +31,8 @@ from cryptography.hazmat.primitives.asymmetric import ec
 from sqlalchemy import DateTime, String, select
 from sqlalchemy.orm import Mapped, mapped_column
 
+from .domain_tls import DomainCertificates
+from .keyfile import create_once
 from .ledger import Base
 from .sections import FALSE, TRUE, config_section
 from .store import FeatureSchema, SqlRepository
@@ -47,7 +47,7 @@ RESERVED_LABELS = frozenset({
     "onemind", "hub", "control", "join", "admin", "api", "gateway", "dashboard", "console", "grafana",
     "headscale", "nats", "k3s", "www", "mail", "ns1", "ns2", "_acme-challenge", PROOF_LABEL,
 })
-PRIVATE_TLDS = frozenset({"local", "internal", "localhost", "lan", "home", "arpa", "test", "invalid", "example"})
+PRIVATE_TLDS = frozenset({"local", "internal", "localhost", "lan", "home", "arpa", "test", "invalid", "example", "onion"})
 
 
 @config_section("domains")
@@ -56,6 +56,7 @@ class DomainSettings:
     enabled: bool = False                # ONEMIND_DOMAINS_ENABLED=1: off by default
     resolver: str = "1.1.1.1"            # ONEMIND_DOMAINS_RESOLVER: DNS server the checks ask (an IP address)
     timeout_s: float = 3.0               # ONEMIND_DOMAINS_TIMEOUT_S
+    cert_dir: Path | None = None          # ONEMIND_DOMAINS_CERT_DIR: operator-installed TLS certificate pairs
 
     @classmethod
     def from_env(cls, env: Mapping[str, str]) -> DomainSettings:
@@ -65,8 +66,12 @@ class DomainSettings:
         resolver = (env.get("ONEMIND_DOMAINS_RESOLVER") or "1.1.1.1").strip()
         import ipaddress
         ipaddress.ip_address(resolver)  # ValueError refuses startup
+        cert_dir = (env.get("ONEMIND_DOMAINS_CERT_DIR") or "").strip()
+        if cert_dir and not Path(cert_dir).is_absolute():
+            raise ValueError("ONEMIND_DOMAINS_CERT_DIR must be an absolute directory")
         return cls(enabled=raw in TRUE, resolver=resolver,
-                   timeout_s=float(env.get("ONEMIND_DOMAINS_TIMEOUT_S") or 3.0))
+                   timeout_s=float(env.get("ONEMIND_DOMAINS_TIMEOUT_S") or 3.0),
+                   cert_dir=Path(cert_dir) if cert_dir else None)
 
 
 class DomainError(Exception):
@@ -90,6 +95,13 @@ def normalize_domain(raw: str) -> str:
     return d
 
 
+def public_hostname(raw: str) -> str | None:
+    try:
+        return normalize_domain(raw)
+    except DomainError:
+        return None
+
+
 # ---- ACME pieces (RFC 8555, RFC 7638). The private key never leaves the box. ----------------------------------
 def _b64(raw: bytes) -> str:
     return base64.urlsafe_b64encode(raw).rstrip(b"=").decode()
@@ -107,9 +119,7 @@ class AcmeAccount:
             self.tls_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
             pem = ec.generate_private_key(ec.SECP256R1()).private_bytes(
                 serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption())
-            fd = os.open(self.path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-            with os.fdopen(fd, "wb") as f:
-                f.write(pem)
+            create_once(self.path, pem)  # whole or absent after a power cut; never replaced
         key = serialization.load_pem_private_key(self.path.read_bytes(), None)
         assert isinstance(key, ec.EllipticCurvePrivateKey)
         return key
@@ -234,9 +244,12 @@ def _iso(d: datetime | None) -> str | None:
 
 class DomainService(SqlRepository):
     def __init__(self, db, acme: AcmeAccount, resolver: Resolver, clock: Callable[[], datetime],
-                 apps: Callable[[], list[str]], enabled: bool):
+                 apps: Callable[[], list[str]], enabled: bool, *, certificates: DomainCertificates | None = None,
+                 exposed: Callable[[str], bool] | None = None, gateway_names: frozenset[str] = frozenset()):
         super().__init__(db)
         self.acme, self.resolver, self.clock, self.apps, self.enabled = acme, resolver, clock, apps, enabled
+        self.certificates, self.exposed = certificates, exposed
+        self.gateway_names = gateway_names
 
     def require_enabled(self) -> None:
         if not self.enabled:
@@ -247,13 +260,31 @@ class DomainService(SqlRepository):
         return {
             "domain": row.domain, "verified": row.verified_at is not None, "verified_at": _iso(row.verified_at),
             "proof": {"type": "TXT", "name": f"{PROOF_LABEL}.{row.domain}", "value": row.token},
-            "hosts": [self._host_view(h) for h in hosts],
+            "hosts": [self._host_view(h, verified=row.verified_at is not None) for h in hosts],
         }
 
-    @staticmethod
-    def _host_view(h: HostRow) -> dict:
+    def _host_view(self, h: HostRow, *, verified: bool = False) -> dict:
         return {"hostname": h.hostname, "app_id": h.app_id, "state": h.state, "requested_by": h.requested_by,
-                "approved_by": h.approved_by, "updated_at": _iso(h.updated_at), "public": False}
+                "approved_by": h.approved_by, "updated_at": _iso(h.updated_at),
+                "public": bool(verified and h.state == "approved" and self._configured(h.hostname, h.app_id))}
+
+    def _configured(self, hostname: str, app_id: str) -> bool:
+        return (self.enabled and self.certificates is not None and self.exposed is not None
+                and hostname not in self.gateway_names and self.exposed(app_id)
+                and self.certificates.context(hostname) is not None)
+
+    def external_name(self, raw: str) -> str | None:
+        """Exclude exact preconfigured gateway aliases from the custom app host namespace."""
+        name = public_hostname(raw)
+        return name if name not in self.gateway_names else None
+
+    def public_app(self, hostname: str) -> str | None:
+        if not self.enabled or self.certificates is None or self.external_name(hostname) != hostname:
+            return None
+        with self.db.session() as session:
+            app_id = session.scalar(select(HostRow.app_id).join(DomainRow, DomainRow.domain == HostRow.domain).where(
+                HostRow.hostname == hostname, HostRow.state == "approved", DomainRow.verified_at.is_not(None)))
+        return app_id if app_id and self._configured(hostname, app_id) else None
 
     def summary(self) -> dict:
         with self.db.session() as s:
@@ -322,6 +353,10 @@ class DomainService(SqlRepository):
             if row.verified_at is None:
                 raise DomainError(409, "domain_unverified", "prove you own the domain first (add the TXT record, then check)")
             host = f"{app_id}.{row.domain}"
+            if len(host) > 253:
+                raise DomainError(422, "invalid_domain", "the app's full hostname exceeds the DNS length limit")
+            if host in self.gateway_names:
+                raise DomainError(422, "reserved_name", "that name is already configured for the gateway")
             if s.get(HostRow, host) is not None:
                 raise DomainError(409, "conflict", "that name is already requested")
             h = HostRow(hostname=host, domain=row.domain, app_id=app_id, state="requested", requested_by=who,
@@ -340,8 +375,13 @@ class DomainService(SqlRepository):
                 raise DomainError(404, "not_found", "no such name")
             if h.state == "approved":
                 raise DomainError(409, "conflict", "already approved")
+            domain = s.get(DomainRow, h.domain)
+            if domain is None or domain.verified_at is None:
+                raise DomainError(409, "domain_unverified", "check the domain's ownership proof before approving its host")
+            if h.app_id not in self.apps():
+                raise DomainError(422, "not_a_web_app", "only installed apps with a web page can get a public name")
             h.state, h.approved_by, h.updated_at = "approved", who, self.clock()
-            return self._host_view(h)
+            return self._host_view(h, verified=True)
 
     def revoke_host(self, hostname: str) -> None:
         self.require_enabled()

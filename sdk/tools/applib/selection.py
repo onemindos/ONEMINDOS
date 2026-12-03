@@ -107,10 +107,17 @@ def apps_with_changed_rows(old_csv: str, new_csv: str, repos: dict[str, str | No
 
 
 # --- ci-apps plan: which apps a run gates --------------------------------------------------------
-# Founder decision 2026-11-25: a pull request gates only the apps it changes, so a PR that touches no
-# app does not queue ~80 gate jobs on the free runners. Nothing is weakened:
-#   - every run (every PR too) still validates EVERY manifest in the `validate` job (checks 1 + 8);
-#   - a landing (a PR into main), the merge queue, the nightly schedule and a manual run gate every app.
+# Founder decision 2026-12-02 (Market 3.0 task 1, supersedes the 2026-11-25 "landings gate every app" rule):
+# OS pull requests stop running the per-app gate. A pull request, a landing (a PR into main) and a merge-queue
+# run gate only the apps the change itself touches; the whole catalogue is gated by the nightly schedule and a
+# manual run. Nothing is weakened for catalogue changes:
+#   - every run (every PR and merge-queue run too) still validates EVERY manifest in the `validate` job
+#     (validate-apps, the plugin contract, generated READMEs): the fast static check, about 2 minutes of work;
+#   - a change to the catalogue (apps/<id>/) gates that app with the full gate (Trivy, ClamAV, cosign, k3d smoke);
+#   - a change to a shared gate input (the gate's own tools, pins, schema, workflow) gates every app;
+#   - the nightly schedule and a manual run gate every app.
+# An OS change (go.mod, cmd/onemind, internal/plugin, gateway files) changes no app's gate result: those only
+# change validate-apps' verdict, which the `validate` job gives for every app on every run.
 # The files the `gate` job runs or reads besides apps/<id>/. A change to one can change any app's gate
 # result, so a pull request that touches one gates every app. An entry ending in "/" is a folder.
 # test/unit/test_ci_apps_plan.py checks that every sdk/tools path the gate job names is listed here.
@@ -125,13 +132,14 @@ SHARED_GATE_INPUTS = (
     "sdk/tools/applib/",                   # the gate's library (licence, quality, readme, retry, plugin scan)
     "sdk/tools/validate-apps",             # checks 1 + 8 for the one app, called by app-gate
     "sdk/tools/requirements.txt",          # the gate's pinned Python packages
+    "sdk/tools/ci/install-clamav-ubuntu.sh",  # hosted ClamAV package and signature setup
     "sdk/tools/ci/install-tools.sh",       # pinned trivy, crane, cosign, k3d, kubectl, kustomize, kubeconform
     "sdk/tools/ci/map-packs-volume.sh",    # the Offline Maps packs volume the hub provisions, made in the gate cluster
     "sdk/schema/onemind.app.schema.json",  # the app schema every manifest is checked against
 )
 LICENCE_MATRIX = "research-output/evidence/license-matrix.csv"
-# Pull requests into these branches are landings: they gate every app.
-LANDING_BASES = frozenset({"main"})
+# Events that carry a diff (github.event.pull_request / github.event.merge_group base and head SHAs).
+DIFF_EVENTS = frozenset({"pull_request", "merge_group"})
 
 
 def is_shared_gate_input(path: str) -> bool:
@@ -142,15 +150,13 @@ def plan(event: str, base_ref: str, changed: Iterable[str], keys: list[str],
          matrix_apps: Callable[[], list[str]]) -> tuple[list[str], str]:
     """(gate keys, reason) for one ci-apps run.
 
-    Only a pull_request into a branch that is not a landing base can narrow the list; every other event
-    (schedule, workflow_dispatch, merge_group, or one this code does not know) gates every app.
+    A pull_request or merge_group run is narrowed to what its diff changes; every other event (schedule,
+    workflow_dispatch, or one this code does not know) gates every app.
     matrix_apps() returns the apps whose licence-matrix rows changed and raises ValueError when the rows
     cannot be compared (then every app is gated: slower, never unsafe).
     """
-    if event != "pull_request":
+    if event not in DIFF_EVENTS:
         return list(keys), f"{event or 'unknown'} run: every app"
-    if base_ref in LANDING_BASES:
-        return list(keys), f"pull request into {base_ref} (a landing): every app"
     changed = sorted({p for p in changed if p})
     touched = changed_apps(keys, "\n".join(changed))
     shared = [p for p in changed if is_shared_gate_input(p)]

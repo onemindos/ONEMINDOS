@@ -39,6 +39,8 @@ droplet; amd64 or arm64. Anything else stops unless `--force-os`. Re-running is 
 checks what is there; it restarts a service only when its binary or config changed).
 Options: `--gateway-bind ADDR`, `--onemindd-bin FILE` (skip Go, use `make -C cmd/onemindd build`
 output), `--dashboard-dist DIR` (skip Node), `--hub URL` on the hub (the address it advertises).
+For USB recovery in a Go-free hub install, pass `--box-recovery-bin FILE` or put the prebuilt
+`onemind-box-recovery-linux-<arch>` beside the prebuilt agent. A full offline bundle supplies it.
 
 ### Dry run and targets (ported from PR #27)
 `--dry-run` prints every step the install would take (each download with its URL and sha256, each
@@ -80,6 +82,7 @@ sudo ./onemind-bundle-amd64/src/deploy/install.sh --role hub --bundle ./onemind-
 | In the bundle | What it is |
 |---|---|
 | `onemindd-linux-<arch>`, `onemind-linux-<arch>` | node agent and CLI, static, built from `cmd/` (local Go, or the pinned Go container) |
+| `onemind-box-recovery-linux-<arch>` | exact USB recovery command on a compatible developer hub |
 | `gateway-runtime-linux-<arch>.tar.gz` | Python 3.12 + the gateway venv: install.sh's own `uv sync --frozen` step, run for `/opt/onemind` in the pinned Debian container |
 | `dashboard/` | the built dashboard (`npm ci --ignore-scripts`, in the pinned Node container) |
 | `downloads/` | k3s, its pinned `install.sh`, **k3s airgap images** (pause, CoreDNS, ...) and NATS: the same files and sha256 as `pins.env` |
@@ -123,8 +126,8 @@ when Go is installed); `--no-airgap` leaves the images out (k3s then pulls them)
 
 | Piece | How | Where |
 |---|---|---|
-| Headscale `0.29.7` (hub) | release binary, sha256-pinned in `pins.env`; unit `onemind-headscale` (dynamic user); TLS on `:8444` with a box-CA certificate a root `ExecStartPre` copies into its runtime directory (until `onemind-edge` fronts it on :443); embedded DERP + STUN `:3478/udp`; `derp.urls: []`, update checks and log upload off; policy pushed by the gateway from OneMind roles | `/usr/local/bin/headscale`, `/etc/onemind/headscale/config.yaml`, `/var/lib/onemind-headscale/` |
-| Tailscale client `1.104.6` (every machine) | static tarball from pkgs.tailscale.com, sha256-pinned (no third-party apt key); `--no-logs-no-support`; drop-in `SSL_CERT_FILE` = the box CA, so the coordinator is trusted only through it. A machine that already has Tailscale is refused (OneMind would log it out of its network), and `--uninstall` removes the client only if OneMind installed it (`/etc/onemind/mesh-client`) | `/usr/sbin/tailscaled`, `/usr/bin/tailscale`, `/etc/default/tailscaled` |
+| Headscale `0.29.8` (hub) | release binary, sha256-pinned in `pins.env`; unit `onemind-headscale` (dynamic user); TLS on `:8444` with a box-CA certificate a root `ExecStartPre` copies into its runtime directory (until `onemind-edge` fronts it on :443); embedded DERP + STUN `:3478/udp`; `derp.urls: []`, update checks and log upload off; policy pushed by the gateway from OneMind roles | `/usr/local/bin/headscale`, `/etc/onemind/headscale/config.yaml`, `/var/lib/onemind-headscale/` |
+| Tailscale client `1.104.7` (every machine) | static tarball from pkgs.tailscale.com, sha256-pinned (no third-party apt key); `--no-logs-no-support`; drop-in `SSL_CERT_FILE` = the box CA, so the coordinator is trusted only through it. A machine that already has Tailscale is refused (OneMind would log it out of its network), and `--uninstall` removes the client only if OneMind installed it (`/etc/onemind/mesh-client`) | `/usr/sbin/tailscaled`, `/usr/bin/tailscale`, `/etc/default/tailscaled` |
 | Hub mesh enrollment | the hub mints its own key over Headscale's local socket (`tag:onemind-hub`, `tag:onemind-k3s`, 10 min, single use, through a 0600 file) and gives the gateway a Headscale API key (0600, user `onemind`) | `/etc/onemind/headscale.key` |
 | k3s over the mesh | `node-ip`/`advertise-address` = the mesh IP, `flannel-backend: wireguard-native` on `tailscale0`, Traefik and ServiceLB off (the gateway owns :443/:80); a drop-in waits for the mesh address (`onemindd mesh wait-ip`). A cluster created before the mesh is refused (rebuild after a backup) | `/etc/rancher/k3s/config.yaml`, `k3s(-agent).service.d/onemind-mesh.conf` |
 | Hub NATS | clients `127.0.0.1:4222` only; leaf listener on `<mesh IP>:7422`, TLS `verify: true` with the box CA; one account per node in an include file the gateway writes; a systemd path unit reloads NATS when it changes; pings tuned so a dead link shows within about a minute | `/etc/onemind/nats.conf`, `/var/lib/onemind/nats/accounts.conf`, `onemind-nats-accounts.path` |
@@ -342,3 +345,13 @@ Static tokens (Kanidm later, BD-03); SQLite gateway database (PostgreSQL target,
 without auth/TLS/leaf nodes; plain HTTP; no OS rollback (P6 by definition); no host firewall
 between pods and the node's ports yet (the per-app NetworkPolicy blocks private ranges; H-04's
 nftables part is open).
+
+### Run the container gateway against a real cluster
+
+The development Compose file simulates execution with a separate ledger. For a box with a provisioned Kubernetes cluster, use the appliance overlay from the repository root.
+
+```sh
+docker compose -f deploy/compose/compose.yaml -f deploy/compose/compose.appliance.yaml up -d --build
+```
+
+Set `ONEMIND_COMPOSE_KUBECONFIG` to a self-contained, read-only kubeconfig with the gateway ServiceAccount permissions defined in `deploy/k8s/gateway-rbac.yaml`. The kubeconfig needs to be readable by the gateway container's UID 10001 and refer to the cluster endpoint reachable from the container. Supply `ONEMIND_COMPOSE_AGENT_URL` when installed agent apps need to call back to the gateway. The gateway starts even when the cluster is unreachable; before each approved action the Kubernetes executor checks the scoped credential (`kubectl auth can-i create namespaces`) until it passes, and only executes actions for apps that pass the gateway's usual checks.

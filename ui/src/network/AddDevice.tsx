@@ -2,15 +2,15 @@
 // "Add a device" (CORE-NET-13; contract §12.11; FABRIC.md §3.1). A OneMind machine joins with a
 // one-time code shown as a QR: the owner makes the code here, the new machine shows a short match
 // code, and the request lands in Approvals with that same code. Nothing joins without approval.
-// Phones and laptops (the Tailscale app pointed at this box) need a relay or public name first
+// The OneMind phone app uses a v2 QR for trust and sign-in. Phones and laptops using Tailscale need a relay or public name first
 // (NETWORKING.md §9.4: in home-network mode the app cannot check the box's certificate), so that
 // choice explains itself instead of making a code.
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Button } from '../components/Button';
 import { Dialog } from '../components/Dialog';
 import { StatusPill } from '../components/StatusPill';
 import { formatCountdown, joinCommands, pendingJoins, qrModules, ROLE_HELP, secondsLeft } from './logic';
-import type { FabricSummary, JoinTicket, ReachMode } from './types';
+import type { FabricSummary, JoinTicket, PhonePairing, ReachMode } from './types';
 import './network.css';
 
 export interface AddDeviceProps {
@@ -19,6 +19,7 @@ export interface AddDeviceProps {
   mode: ReachMode;
   /** POST /v1/fabric/join-tickets {role}. */
   createTicket: (role: 'worker' | 'leaf') => Promise<JoinTicket>;
+  createPhonePairing?: () => Promise<PhonePairing | undefined>;
   /** Live list from GET /v1/fabric, so a request appears while the dialog is open. */
   fabric: FabricSummary | null;
   /** Opens the approval card (passkey step-up when set up); the dialog never approves by itself. */
@@ -26,7 +27,8 @@ export interface AddDeviceProps {
   now: number;
 }
 
-type Step = { kind: 'choose' } | { kind: 'phone' } | { kind: 'busy'; role: 'worker' | 'leaf' } | { kind: 'ticket'; ticket: JoinTicket } | { kind: 'error'; message: string };
+type Step = { kind: 'choose' } | { kind: 'tailscale' } | { kind: 'busy' } | { kind: 'ticket'; ticket: JoinTicket }
+  | { kind: 'phone'; ticket?: PhonePairing } | { kind: 'error'; message: string };
 
 export function QrSvg({ text, label }: { text: string; label: string }) {
   const modules = useMemo(() => qrModules(text), [text]);
@@ -40,28 +42,37 @@ export function QrSvg({ text, label }: { text: string; label: string }) {
   );
 }
 
-export function AddDevice({ open, onClose, mode, createTicket, fabric, onReview, now }: AddDeviceProps) {
+export function AddDevice({ open, onClose, mode, createTicket, createPhonePairing, fabric, onReview, now }: AddDeviceProps) {
   const [step, setStep] = useState<Step>({ kind: 'choose' });
+  const generation = useRef(0);
   useEffect(() => {
-    if (!open) setStep({ kind: 'choose' }); // a code is shown once; closing forgets it
+    if (!open) {
+      generation.current += 1;
+      setStep({ kind: 'choose' });
+    }
   }, [open]);
 
-  const make = async (role: 'worker' | 'leaf') => {
-    setStep({ kind: 'busy', role });
+  const make = async (role: 'worker' | 'leaf' | 'phone') => {
+    const id = ++generation.current;
+    setStep({ kind: 'busy' });
     try {
-      setStep({ kind: 'ticket', ticket: await createTicket(role) });
+      const result: Step = role === 'phone' ? { kind: 'phone', ticket: await createPhonePairing?.() }
+        : { kind: 'ticket', ticket: await createTicket(role) };
+      if (id === generation.current) setStep(result);
     } catch (e) {
-      setStep({ kind: 'error', message: e instanceof Error ? e.message : String(e) });
+      if (id === generation.current) setStep({ kind: 'error', message: e instanceof Error ? e.message : String(e) });
     }
   };
 
   const waiting = fabric ? pendingJoins(fabric) : [];
   const left = step.kind === 'ticket' ? secondsLeft(step.ticket.expires_at, now) : 0;
+  const phone = step.kind === 'phone' ? step.ticket : undefined;
+  const phoneExpired = phone && secondsLeft(phone.expiresAt, now) === 0;
 
   return (
     <Dialog open={open} onClose={onClose} title="Add a device" size="lg"
-      description="Every machine and phone joins your private network only after you approve it."
-      actions={<Button onClick={onClose}>{step.kind === 'ticket' ? 'Done' : 'Cancel'}</Button>}>
+      description="Approve new machines in Approvals. Pair the OneMind phone app before signing in."
+      actions={<Button onClick={onClose}>{step.kind === 'ticket' || (step.kind === 'phone' && phone) ? 'Done' : 'Cancel'}</Button>}>
       {step.kind === 'choose' && (
         <div className="om-net-choices">
           <button type="button" className="om-net-choice" onClick={() => make('worker')}>
@@ -72,7 +83,11 @@ export function AddDevice({ open, onClose, mode, createTicket, fabric, onReview,
             <strong>A small or remote OneMind machine</strong>
             <span>{ROLE_HELP.leaf}</span>
           </button>
-          <button type="button" className="om-net-choice" onClick={() => setStep({ kind: 'phone' })}>
+          {createPhonePairing && <button type="button" className="om-net-choice" onClick={() => void make('phone')}>
+            <strong>Phone</strong>
+            <span>Pair the OneMind mobile app with this hub.</span>
+          </button>}
+          <button type="button" className="om-net-choice" onClick={() => setStep({ kind: 'tailscale' })}>
             <strong>A phone or laptop</strong>
             <span>Reach the box away from home with the Tailscale app.</span>
           </button>
@@ -87,7 +102,7 @@ export function AddDevice({ open, onClose, mode, createTicket, fabric, onReview,
         </div>
       )}
 
-      {step.kind === 'phone' && (
+      {step.kind === 'tailscale' && (
         <div>
           {mode === 'lan' ? (
             <p>
@@ -98,6 +113,20 @@ export function AddDevice({ open, onClose, mode, createTicket, fabric, onReview,
           ) : (
             <p>Approve the device request that appears after you sign in from the Tailscale app.</p>
           )}
+          <Button onClick={() => setStep({ kind: 'choose' })}>Back</Button>
+        </div>
+      )}
+
+      {step.kind === 'phone' && (
+        phone && !phoneExpired ? <div className="om-net-ticket">
+          <QrSvg text={phone.payload} label="Phone pairing QR code" />
+          <div className="om-net-ticket-body">
+            <p>In the OneMind mobile app, choose Pair with your box and scan this code. Then sign in or use the enrolment code from the owner.</p>
+            <p className="om-net-bigcode"><code>{phone.code}</code></p>
+            <details><summary>Pairing text</summary><code className="om-net-pairing-text">{phone.payload}</code></details>
+          </div>
+        </div> : <div>
+          <p role="status">{phoneExpired ? 'This pairing code has expired.' : 'Phone pairing is not connected yet on this hub.'}</p>
           <Button onClick={() => setStep({ kind: 'choose' })}>Back</Button>
         </div>
       )}

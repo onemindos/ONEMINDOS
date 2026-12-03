@@ -6,6 +6,7 @@ import * as Notifications from 'expo-notifications';
 import { useEffect, useRef } from 'react';
 import { Alert, Linking } from 'react-native';
 import { useHubData } from '../data';
+import { parsePing } from '../lib/push';
 import { useSignedIn } from '../session';
 import { denyAfterUnlock, isRequestId, parseDenyLink, parseReviewLink, resolveApprovalTarget, responseIntent, type ApprovalTarget, type ResponseLike } from './actions';
 import { useLock } from './LockProvider';
@@ -49,6 +50,11 @@ export function NotificationActions({ open }: { open: (data: Record<string, unkn
           if (outcome === 'cancelled' || outcome === 'failed') handledResponses.set(key, 'retry');
         });
       } else {
+        const ping = parsePing(intent.data);
+        if (isRequestId(ping?.id)) {
+          void review({ notificationId: ping.id });
+          return;
+        }
         ref.current.open(intent.data);
         if (intent.data?.route === 'approvals' && isRequestId(intent.data.action_id)) {
           void ref.current.reload().catch(() => undefined);

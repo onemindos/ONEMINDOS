@@ -1,0 +1,14 @@
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<labwc_config>
+  <keyboard>
+    <default />
+    <keybind key="W-space">
+      <action name="Execute" command="/usr/bin/fuzzel" />
+    </keybind>
+  </keyboard>
+  <windowRules>
+    <windowRule identifier="onemind-dashboard" serverDecoration="no" matchOnce="yes">
+      <action name="Maximize" />
+    </windowRule>
+  </windowRules>
+</labwc_config>

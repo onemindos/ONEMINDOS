@@ -30,6 +30,7 @@ const (
 const (
 	ChannelSecurity = "security"
 	ChannelStable   = "stable"
+	ChannelDev      = "dev"
 	// ChannelCatalog is the signed Market catalog (catalog.go): its own TUF repository
 	// and its own image-shipped root, never mixed with the OS channels.
 	ChannelCatalog = "catalog"
@@ -38,7 +39,7 @@ const (
 // Policy is the owner's update policy (brief 30 BD-09).
 type Policy string
 
-// Policies. BD-09 defaults: security channel = auto, stable channel = notify.
+// Policies. Default on both channels: notify (Z-02, founder 2026-11-28); auto is the owner's opt-in.
 const (
 	PolicyAuto   Policy = "auto"   // install inside the maintenance window
 	PolicyNotify Policy = "notify" // report only; the owner runs `onemind update apply`
@@ -50,7 +51,7 @@ const (
 // an older updater still reads a newer image's file) but recorded in Ignored,
 // and the service logs them, so a typo stays visible.
 type Config struct {
-	Channel string // security | stable
+	Channel string // security | stable | dev
 	// URL is the channel's TUF metadata base URL (timestamp.json lives at URL/timestamp.json).
 	URL string
 	// TargetsURL is the base of the flat target files: a bundle is fetched
@@ -60,8 +61,9 @@ type Config struct {
 	TargetsURL string
 	Window     Window
 	Policy     Policy
-	// RequireSnapshot refuses to install when no pre-update restic snapshot
-	// could be taken. Default: false on security (install anyway, warn), true on stable.
+	// RequireSnapshot refuses to install with no configured backup destination.
+	// A configured repository must always produce a complete snapshot.
+	// Default: false on security (install and warn), true on stable.
 	RequireSnapshot bool
 
 	ResticBinary       string // empty = restic not configured ("no snapshot")
@@ -111,22 +113,39 @@ func Defaults(channel string) Config {
 		CheckInterval:     time.Hour,
 		OfflineGrace:      DefaultOfflineGrace,
 	}
+	// Z-02 (founder, 2026-11-28): ask first on every channel. Nothing installs by itself until the
+	// owner opts in to auto (owner.conf); security keeps installing without a snapshot when one is missing.
 	c.Policy, c.RequireSnapshot = PolicyNotify, true
 	if channel == ChannelSecurity {
-		c.Policy, c.RequireSnapshot = PolicyAuto, false
+		c.RequireSnapshot = false
+	}
+	if channel == ChannelDev {
+		c.OfflineGrace = 0
 	}
 	return c
 }
 
 // LoadConfig reads and validates the config file at path.
 func LoadConfig(path string) (*Config, error) {
-	b, err := os.ReadFile(path)
-	if err != nil {
-		return nil, err
+	var b []byte
+	if path == devConfigPath {
+		b = readDevFile(path, devFileOwner)
+		if b == nil {
+			return nil, fmt.Errorf("dev update config must be a root-owned regular file")
+		}
+	} else {
+		var err error
+		b, err = os.ReadFile(path)
+		if err != nil {
+			return nil, err
+		}
 	}
 	c, err := ParseConfig(b)
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	if path == devConfigPath && c.Channel != ChannelDev {
+		return nil, fmt.Errorf("the lab updater config must select channel dev")
 	}
 	return c, nil
 }
@@ -185,8 +204,8 @@ func parseConfig(b []byte, catalog bool) (*Config, error) {
 		if ch != ChannelCatalog {
 			return nil, fmt.Errorf("channel must be %q in catalog.conf, got %q", ChannelCatalog, ch)
 		}
-	} else if ch != ChannelSecurity && ch != ChannelStable {
-		return nil, fmt.Errorf("channel must be %q or %q, got %q", ChannelSecurity, ChannelStable, ch)
+	} else if ch != ChannelSecurity && ch != ChannelStable && ch != ChannelDev {
+		return nil, fmt.Errorf("channel must be security, stable or dev, got %q", ch)
 	}
 	c := Defaults(ch)
 	if catalog {
@@ -254,6 +273,10 @@ func parseConfig(b []byte, catalog bool) (*Config, error) {
 		if err != nil {
 			return nil, fmt.Errorf("%s = %q: %w", k, v, err)
 		}
+	}
+	if ch == ChannelDev && (c.TUFRootDir != Defaults(ChannelDev).TUFRootDir || c.OSRelease != Defaults(ChannelDev).OSRelease ||
+		c.RAUCConf != Defaults(ChannelDev).RAUCConf || c.OfflineGrace != 0) {
+		return nil, fmt.Errorf("dev updates require the image's trust, RAUC configuration and fresh metadata")
 	}
 	if err := checkURL(c.URL); err != nil {
 		return nil, fmt.Errorf("url: %w", err)

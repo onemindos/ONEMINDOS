@@ -15,6 +15,8 @@ from __future__ import annotations
 import re
 from collections.abc import Iterable
 
+from ..auth import MCP_SCOPES
+
 ALL = "*"  # the owner role: every scope, including those of routes added later
 
 BASE_SCOPES = frozenset({
@@ -37,7 +39,7 @@ BASE_SCOPES = frozenset({
     # #615 data commons: a token's ceiling on its data grants. Neither opens any data by itself (an owner
     # approves each grant); a token without them reads `public` only and never writes (datagrants/).
     "data:read", "data:write",
-    "work:read", "work:write",
+    "work:read", "work:write", "builtin-records:read", "builtin-records:write", "weather:read",
 })
 
 # Narrowing suffixes the contract names; anything else after a base scope is refused.
@@ -54,7 +56,7 @@ _SUFFIX = {
 # Never minted for agent, plugin, automation or node (§12.6).
 _PERSON_ONLY = {"actions:approve", "tokens:admin", "tokens:self", "tokens:read", "notifications:read", "files:share",
                 "files:use", "photos:use",
-                "notifications:write", "work:write"}
+                "notifications:write", "work:write", "builtin-records:write"}
 _KIND_ONLY = {"nodes:report": {"node"}, "notifications:send": {"plugin", "agent", "automation"},
               "events:write": {"plugin"},
               "automation:request": {"agent", "plugin", "person"}, "work:read": {"person", "agent"}}
@@ -65,19 +67,21 @@ ROLE_SCOPES: dict[str, frozenset[str]] = {
     "owner": frozenset({ALL}),
     "adult": frozenset((READ_SCOPES - {"users:read"}) | {
         "logs:read", "notifications:write", "tokens:self", "actions:request", "files:share", "data:write", "work:write",
-        "files:use", "photos:use",
+        "files:use", "photos:use", "builtin-records:write",
     }),
     # Every household role carries the data ceiling so a grant the owner approved for that person works
     # in their own session; with no grant they still see `public` only (datagrants/ access()).
     "guest": frozenset({"instance:read", "nodes:read", "apps:read", "notifications:read",
                         "notifications:write", "alerts:read", "data:read", "data:write",
-                        "files:use"}),  # a guest has no Home and no photo library: shared, read-only, by the handler
+                        "files:use", "builtin-records:read"}),  # a guest has no Home and no photo library: shared, read-only, by the handler
     "child": frozenset({"instance:read", "apps:read", "notifications:read", "alerts:read",
-                        "data:read", "data:write", "work:read", "work:write", "files:use", "photos:use"}),
+                        "data:read", "data:write", "work:read", "work:write", "files:use", "photos:use",
+                        "builtin-records:read", "builtin-records:write"}),
     # FAM-01 Teen: signs in on their own with the same API scopes as a child. No approval, admin,
     # users, nodes, tokens or logs scope; what a teen may open is narrowed by family controls only.
     "teen": frozenset({"instance:read", "apps:read", "notifications:read", "alerts:read",
-                       "data:read", "data:write", "work:read", "work:write", "files:use", "photos:use"}),
+                       "data:read", "data:write", "work:read", "work:write", "files:use", "photos:use",
+                        "builtin-records:read", "builtin-records:write"}),
 }
 
 BUNDLES = {
@@ -173,9 +177,9 @@ _R("POST", r"/v1/actions/[^/]+/(approve|deny|approve-options)", ("actions:approv
 _R("POST", r"/v1/plans", ("actions:request",))  # a plan preview files nothing (contract §12.4)
 # An app's generated login: owner only (PD-07). The handler also checks, this keeps scoped tokens out.
 _R("GET,HEAD", r"/v1/apps/[^/]+/credentials", ("actions:approve",))
-# An identity-issued Work reader reaches only Work tools and instance discovery through /mcp.
-# The MCP door passes that explicit scope ceiling to the catalogue before dispatch.
-_R("POST", r"/mcp", ("actions:request", "work:read"))
+# The catalogue still checks the exact tool or record scope after admission.
+_MCP_READ_SCOPES = tuple(scope for scope in MCP_SCOPES if ":read" in scope)
+_R("POST", r"/mcp", ("actions:request", "builtin-records:read", *_MCP_READ_SCOPES))
 _R("GET,DELETE", r"/mcp", ("actions:request",))
 # D-028: the verification table is the owner's; changes are verification.requirement.set actions.
 _R("GET,HEAD", r"/v1/verification-requirements", ("actions:approve",))

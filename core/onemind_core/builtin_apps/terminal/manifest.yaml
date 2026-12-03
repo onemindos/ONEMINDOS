@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: Apache-2.0
+id: terminal
+name: Terminal
+icon: Terminal
+color: '#384452'
+route: /apps/terminal
+panels: [terminal]
+cli_group: terminal
+state: unavailable
+kinds: []
+roles: [owner, adult]
+description: Open a machine and select its console to use Terminal.

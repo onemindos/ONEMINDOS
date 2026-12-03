@@ -3,10 +3,12 @@
 package detect
 
 import (
+	"context"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/onemindos/onemindos/internal/heartbeat"
 )
@@ -21,11 +23,23 @@ type cpuCounter struct {
 
 // Metrics reads live load figures for the heartbeat's optional "metrics"
 // object (contract §12.10): CPU busy % since the previous call, the 1-minute
-// load average and the hottest thermal zone. It returns nil when none of
-// them can be read (fixtures, non-Linux hosts), so the field is omitted.
-func (c *Collector) Metrics() *heartbeat.Metrics {
-	m := &heartbeat.Metrics{CPUPct: c.cpuPct(), Load1: c.load1(), TempC: c.tempC()}
-	if m.CPUPct == nil && m.Load1 == nil && m.TempC == nil {
+// load average, temperatures, fans, memory errors and UPS state. It returns
+// nil when the platform reports none of these readings.
+func (c *Collector) Metrics(ctx context.Context) *heartbeat.Metrics {
+	pcie, machineChecks := c.rasCounts(ctx)
+	m := &heartbeat.Metrics{
+		CPUPct:           c.cpuPct(),
+		Load1:            c.load1(),
+		TempC:            c.tempC(),
+		FanRPM:           c.counter("sys/class/hwmon/hwmon*/fan[0-9]*_input", false, 100000),
+		EDACCorrected:    c.counter("sys/devices/system/edac/mc/mc[0-9]*/ce_count", true, 1<<32-1),
+		EDACUncorrected:  c.counter("sys/devices/system/edac/mc/mc[0-9]*/ue_count", true, 1<<32-1),
+		RASPCIeErrors:    pcie,
+		RASMachineChecks: machineChecks,
+		UPSOnBattery:     c.upsOnBattery(ctx),
+	}
+	if m.CPUPct == nil && m.Load1 == nil && m.TempC == nil && m.FanRPM == nil &&
+		m.EDACCorrected == nil && m.EDACUncorrected == nil && pcie == nil && machineChecks == nil && m.UPSOnBattery == nil {
 		return nil
 	}
 	return m
@@ -87,10 +101,12 @@ func (c *Collector) load1() *float64 {
 	return &v
 }
 
-// tempC is the hottest sensor in /sys/class/thermal (millidegrees Celsius).
-// Readings outside 1..150 °C are treated as absent or bogus sensors.
+// tempC is the hottest reading in the thermal and hwmon kernel interfaces.
+// hwmon is the same underlying source used by lm-sensors.
 func (c *Collector) tempC() *float64 {
 	paths, _ := filepath.Glob(c.path("sys/class/thermal/thermal_zone*/temp"))
+	hwmon, _ := filepath.Glob(c.path("sys/class/hwmon/hwmon*/temp[0-9]*_input"))
+	paths = append(paths, hwmon...)
 	var best *float64
 	for _, p := range paths {
 		rel, err := filepath.Rel(c.path(""), p)
@@ -107,4 +123,54 @@ func (c *Collector) tempC() *float64 {
 		}
 	}
 	return best
+}
+
+func (c *Collector) counter(pattern string, sum bool, limit uint64) *uint64 {
+	files, _ := filepath.Glob(c.path(pattern))
+	var value uint64
+	known := false
+	for _, file := range files {
+		n, err := strconv.ParseUint(readAbs(file), 10, 64)
+		if err != nil || n > limit {
+			continue
+		}
+		known = true
+		if sum {
+			value += n
+		} else {
+			value = max(value, n)
+		}
+	}
+	if !known {
+		return nil
+	}
+	return &value
+}
+
+func (c *Collector) upsOnBattery(ctx context.Context) *bool {
+	if !c.has("upsc") {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, time.Second)
+	defer cancel()
+	out, err := c.Run(ctx, "upsc", "onemind@127.0.0.1", "ups.status")
+	if err != nil {
+		return nil
+	}
+	return upsOnBattery(string(out))
+}
+
+func upsOnBattery(status string) *bool {
+	flags := strings.Fields(status)
+	for _, flag := range flags {
+		if flag == "OB" {
+			return ptr(true)
+		}
+	}
+	for _, flag := range flags {
+		if flag == "OL" {
+			return ptr(false)
+		}
+	}
+	return nil
 }

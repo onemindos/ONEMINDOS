@@ -465,6 +465,10 @@ func accountHub(t *testing.T, got *[]string) {
 				return
 			}
 			w.WriteHeader(204)
+		case r.URL.Path == "/v1/auth/totp/setup" && in["password"] != "my password 1":
+			jsonOut(w, 401, map[string]string{"error": "unauthenticated", "message": "type your current password to set up an authenticator", "reason": "password_required"})
+		case r.URL.Path == "/v1/auth/totp/setup" && in["password"] == "my password 1" && totp:
+			jsonOut(w, 401, map[string]string{"error": "unauthenticated", "message": "confirm with your passkey", "reason": "step_up_required"})
 		case r.URL.Path == "/v1/auth/totp/setup":
 			jsonOut(w, 200, map[string]any{"one_time": map[string]string{"secret": "JBSWY3DPEHPK3PXP", "otpauth_uri": "otpauth://totp/OneMind:zeus?secret=JBSWY3DPEHPK3PXP"}})
 		case r.URL.Path == "/v1/auth/totp/confirm":
@@ -537,7 +541,7 @@ func TestAccountExplainsABare403FromAnOlderGateway(t *testing.T) {
 	isolate(t)
 	t.Setenv("ONEMIND_HUB", srv.URL)
 	t.Setenv("ONEMIND_TOKEN", "pat-token")
-	r := run(t, "", false, "account", "totp", "setup")
+	r := run(t, "my password 1\n", false, "account", "totp", "setup", "--password-stdin")
 	if r.code != ExitPermissionDenied || !strings.Contains(r.errOut, "not an API token") {
 		t.Fatalf("%+v", r)
 	}
@@ -546,11 +550,17 @@ func TestAccountExplainsABare403FromAnOlderGateway(t *testing.T) {
 func TestAccountTotpSetupConfirmDisable(t *testing.T) {
 	var got []string
 	accountHub(t, &got)
-	r := run(t, "", false, "account", "totp", "setup")
+	if r := run(t, "", false, "account", "totp", "setup"); r.code != ExitUsage || len(got) != 0 {
+		t.Fatalf("#1281: no terminal and no --password-stdin asks nothing of the box: %+v %v", r, got)
+	}
+	r := run(t, "my password 1\n", false, "account", "totp", "setup", "--password-stdin")
 	if r.code != 0 || !strings.Contains(r.out, "JBSWY3DPEHPK3PXP") || !strings.Contains(r.errOut, "Passkeys are recommended") {
 		t.Fatalf("%+v", r)
 	}
-	if r = run(t, "", false, "--json", "account", "totp", "setup"); r.code != 0 || !strings.Contains(r.out, `"otpauth_uri"`) || strings.Contains(r.errOut, "passkey") {
+	if !strings.Contains(got[len(got)-1], `{"password":"my password 1"}`) {
+		t.Fatalf("sent %q", got[len(got)-1])
+	}
+	if r = run(t, "my password 1\n", false, "--json", "account", "totp", "setup", "--password-stdin"); r.code != 0 || !strings.Contains(r.out, `"otpauth_uri"`) || strings.Contains(r.errOut, "passkey") {
 		t.Fatalf("--json prints the gateway object only: %+v", r)
 	}
 	n := len(got)
@@ -561,6 +571,11 @@ func TestAccountTotpSetupConfirmDisable(t *testing.T) {
 		t.Fatalf("%+v %v", r, got)
 	}
 	if r = run(t, "", false, "account", "show"); !strings.Contains(r.out, "Authenticator code: on") {
+		t.Fatalf("%+v", r)
+	}
+	// #1281: the hub asks for a fresh check; the CLI says how to make one instead of a bare 401.
+	if r = run(t, "my password 1\n", false, "account", "totp", "setup", "--password-stdin"); r.code != ExitUnauthenticated ||
+		!strings.Contains(r.errOut, "onemind login") {
 		t.Fatalf("%+v", r)
 	}
 	if r = run(t, "my password 1\n", false, "--json", "account", "totp", "disable", "--password-stdin"); r.code != 0 || !strings.Contains(r.out, `"totp": false`) {

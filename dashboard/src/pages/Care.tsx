@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
-import { useMemo, useState } from 'react';
+import { useState } from 'react';
 import { Link } from 'react-router';
-import { OneMind, type components, type paths } from '@onemind/sdk';
+import { type components, type paths } from '@onemind/sdk';
 import { Button, Card, EmptyState, StatusPill } from '@onemind/ui';
 import { usePoll } from '../lib/hooks';
 import { useSignedIn } from '../session';
@@ -9,6 +9,7 @@ import { href } from '../shell/routes';
 import { useShell } from '../shell/Shell';
 import { read, useFiling } from './backups/shared';
 import { Load } from './parts';
+import { useGateway } from '../lib/gateway';
 
 type Check = components['schemas']['CareCheck'];
 const titles: Record<Check['id'], string> = {
@@ -26,7 +27,7 @@ export function Care() {
 }
 
 function LiveCare({ token }: { token: string }) {
-  const sdk = useMemo(() => new OneMind({ baseUrl: window.location.origin, token }), [token]);
+  const sdk = useGateway(token);
   const report = usePoll(async () => {
     const data = await read(sdk, endpoint);
     if (!Array.isArray(data) || !data.every(row => row && Object.hasOwn(titles, row.id)
@@ -35,7 +36,7 @@ function LiveCare({ token }: { token: string }) {
     }
     return data as Check[];
   }, 0);
-  const { file, busy, error } = useFiling(sdk, token);
+  const { file, busy, error } = useFiling(sdk);
   const [receipt, setReceipt] = useState('');
   const request = async () => {
     const filed = await file('/v1/backups/runs', 'backup.run', { scope: 'box', approve: false } satisfies components['schemas']['RunBody']);

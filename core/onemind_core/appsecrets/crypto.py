@@ -41,11 +41,15 @@ from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey, X
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
+from ..keyfile import create_once
+
 SEALED_ALG = "X25519-AES256GCM"
 SEALED_INFO = b"onemind sealed-input v1"
 KEY_BYTES = 32
 NONCE_BYTES = 12
 MAX_SEALED_CT = 64 * 1024
+# The app catalogue accepts DNS-safe ids only. No workload can own this store namespace.
+VAULT_NAMESPACE = "@vault"
 
 
 class SealedInputError(ValueError):
@@ -100,9 +104,8 @@ class StoreKey:
             if not create:
                 raise FileNotFoundError(f"secret-store key {path} does not exist")
             path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-            fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)  # O_EXCL: never overwrite
-            with os.fdopen(fd, "w") as fh:
-                fh.write(os.urandom(KEY_BYTES).hex() + "\n")
+            # Durable and never overwritten: a key a power cut left empty would stop every later start.
+            create_once(path, (os.urandom(KEY_BYTES).hex() + "\n").encode())
         mode = path.stat().st_mode
         if mode & (stat.S_IRWXG | stat.S_IRWXO):
             raise PermissionError(

@@ -171,8 +171,23 @@ def _area(name: str, title: str, description: str, route: str, scope: str, args:
 
 
 AREA_TOOLS: tuple[ToolSurface, ...] = (
-    _area("map_packs_list", "Offline map packs", "Locally installed map packs and free disk bytes. "
-          "Same data as GET /v1/map/packs.", "GET /v1/map/packs", "nodes:read"),
+    _area("list_studio_templates", "Studio templates", "List bundled templates and pinned images.",
+          "GET /v1/studio/templates", "apps:read"),
+    _area("get_calls_status", "Calls relay status", "Whether the local Calls relay is configured. "
+          "Returns only a boolean.", "GET /v1/calls", "apps:read"),
+    _area("get_weather", "Weather forecast", "Read the configured box-wide forecast and when it was fetched.",
+          "GET /v1/weather", "weather:read"),
+    _area("get_nearby_status", "Nearby Share status", "Whether the Nearby Share app is enabled. "
+          "Returns only a boolean.", "GET /v1/nearby-share", "apps:read"),
+    _area("calculate", "Calculator", "Evaluate a short arithmetic expression without storing it.",
+          "GET /v1/calculator", "apps:read", {"expression": {"type": "string", "minLength": 1, "maxLength": 160}},
+          required=["expression"]),
+    _area("native_library_status", "Native library setup", "Read whether a Market library is available. Private entries require an owner session.",
+          "GET /v1/native-library/{kind}", "apps:read",
+          {"kind": {"type": "string", "enum": ["media", "news", "library"]}}, required=["kind"]),
+    _area("map_packs_list", "Offline map packs", "Installed map packs, free disk bytes, and an optional signed region preview. "
+          "Same data as GET /v1/map/packs.", "GET /v1/map/packs", "nodes:read",
+          {"region": {"type": "string", "maxLength": 64, "description": "Region ID to preview"}}),
     _area("work_tasks_list", "Work tasks", "List visible Work tasks.", "GET /v1/work/tasks", "work:read"),
     _area("work_task_get", "Work task", "Read one visible Work task.",
           "GET /v1/work/projects/{project_id}/tasks/{task_id}", "work:read",
@@ -204,6 +219,9 @@ AREA_TOOLS: tuple[ToolSurface, ...] = (
           {"state": {"type": "string", "maxLength": 40}}, key="alerts"),
     _area("get_alert", "One alert", "One alert by id. Same data as GET /v1/alerts/{alert_id}.",
           "GET /v1/alerts/{alert_id}", "alerts:read", {"alert_id": ID}, ["alert_id"]),
+    _area("get_mesh", "Mesh", "Whether the mesh is on, the coordinator's state, the machines and people's devices "
+          "on it with online state (no addresses), the box's names and the app links. Same data as GET /v1/mesh.",
+          "GET /v1/mesh", "nodes:read"),
     _area("get_update_settings", "Update settings", "The owner's app update settings and the apps whose "
           "auto-update is paused. Same data as GET /v1/update-policy.", "GET /v1/update-policy", "updates:read"),
     _area("read_app_logs", "App logs", f"The last lines of an installed app's log for troubleshooting, at most "

@@ -21,6 +21,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/onemindos/onemindos/internal/backup"
 	"github.com/onemindos/onemindos/internal/etcdir"
 	"github.com/onemindos/onemindos/internal/heartbeat"
 	"github.com/onemindos/onemindos/internal/leaf"
@@ -33,6 +34,7 @@ var (
 	IdentityDir = filepath.Join(etcdir.Dir(), "identity")
 	NATSDir     = filepath.Join(etcdir.Dir(), "nats")
 	StateFile   = filepath.Join(etcdir.Dir(), "fabric.json")
+	JobKeyFile  = filepath.Join(IdentityDir, "job.pub")
 	// LocalKeysDir holds the nkey seeds of the programs that sign in to this machine's leaf (G1).
 	// It is outside NATSDir, which belongs to the nats-server user: a seed is read only by the
 	// program it names (onemindd, the owner's CLI), both of which run as root.
@@ -185,6 +187,16 @@ func (in *Installer) Apply(ctx context.Context, id *Identity, cr *Credentials, c
 			return nil, fmt.Errorf("identity: %w", err)
 		}
 	}
+	if cr.JobPubkey != "" {
+		if _, err := backup.ParseJobPublicKey([]byte(cr.JobPubkey)); err != nil {
+			return nil, fmt.Errorf("gateway job key: %w", err)
+		}
+		if err := writeFile(in.p(JobKeyFile), []byte(cr.JobPubkey), 0o644); err != nil {
+			return nil, fmt.Errorf("gateway job key: %w", err)
+		}
+	} else if err := os.Remove(in.p(JobKeyFile)); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return nil, fmt.Errorf("remove obsolete gateway job key: %w", err)
+	}
 	in.say("Identity    node-%s certificate until %s", id.NodeID, cert.NotAfter.UTC().Format("2006-01-02"))
 
 	// 2. Coordinator names point at the hub on the LAN (NETWORKING §5.4, LAN first).
@@ -228,7 +240,7 @@ func (in *Installer) Apply(ctx context.Context, id *Identity, cr *Credentials, c
 	// different one; the leaf account and fabric.json use this one, so heartbeats on the old id never arrive).
 	if err := in.setEnv(map[string]string{"ONEMIND_NATS_URL": LocalNATSURL, "ONEMIND_NODE_ROLE": "node", "ONEMIND_NODE_ID": id.NodeID,
 		"ONEMIND_NATS_NKEY_SEED":    filepath.Join(LocalKeysDir, leaf.ProgramOnemindd+".nk"),
-		"ONEMIND_NATS_INBOX_PREFIX": leaf.InboxPrefix(leaf.ProgramOnemindd)}); err != nil {
+		"ONEMIND_NATS_INBOX_PREFIX": leaf.InboxPrefix(leaf.ProgramOnemindd), "ONEMIND_AGENT_DURABLE": "1"}); err != nil {
 		return nil, err
 	}
 	st.JoinedAt = in.Now().UTC().Format(time.RFC3339)
@@ -238,6 +250,10 @@ func (in *Installer) Apply(ctx context.Context, id *Identity, cr *Credentials, c
 	}
 	if err := in.Sys.Systemctl(ctx, "restart", "onemindd.service"); err != nil {
 		in.say("note: %v", err)
+	}
+	if cr.JobPubkey != "" {
+		// Only appliance images ship this service; it remains inert without a trusted TUF root.
+		_ = in.Sys.Systemctl(ctx, "--no-block", "restart", "onemind-update-jobs.service")
 	}
 	return st, nil
 }
@@ -411,7 +427,7 @@ func (in *Installer) setEnv(set map[string]string) error {
 		}
 		out.WriteString(line + "\n")
 	}
-	for _, k := range []string{"ONEMIND_NATS_URL", "ONEMIND_NODE_ROLE", "ONEMIND_NODE_ID", "ONEMIND_NATS_NKEY_SEED", "ONEMIND_NATS_INBOX_PREFIX"} {
+	for _, k := range []string{"ONEMIND_NATS_URL", "ONEMIND_NODE_ROLE", "ONEMIND_NODE_ID", "ONEMIND_NATS_NKEY_SEED", "ONEMIND_NATS_INBOX_PREFIX", "ONEMIND_AGENT_DURABLE"} {
 		if v, ok := set[k]; ok {
 			fmt.Fprintf(&out, "%s=%s\n", k, v)
 		}
@@ -465,7 +481,7 @@ func Reporter(role string, leafLink func() string) func() *heartbeat.Fabric {
 // boot and roll back. The image runs it at every boot, before the gate (onemind-leaf-local.service):
 // it makes the onemindd and cli seeds, renders leaf.conf again with the machine's programs, points
 // onemindd at its seed and reply prefix, and restarts the leaf and onemindd if they run.
-// It does nothing, and returns false, on a machine that has not joined or is already current.
+// It also enables the outbox for previously enrolled leaves. Unenrolled and current nodes stay unchanged.
 func (in *Installer) UpgradeLocal(ctx context.Context) (bool, error) {
 	c, err := leaf.LoadConfig(in.p(leaf.DefaultConfigPath))
 	if errors.Is(err, os.ErrNotExist) {
@@ -475,7 +491,24 @@ func (in *Installer) UpgradeLocal(ctx context.Context) (bool, error) {
 		return false, err
 	}
 	if len(c.Local) > 0 {
-		return false, nil
+		// A previously enrolled node already has the local leaf and key.
+		// Keep its permissions and enable durable heartbeats on the next restart.
+		b, err := os.ReadFile(in.p(OnemindEnv))
+		if err != nil {
+			return false, err
+		}
+		for _, line := range strings.Split(string(b), "\n") {
+			if strings.TrimSpace(line) == "ONEMIND_AGENT_DURABLE=1" {
+				return false, nil
+			}
+		}
+		if err := in.setEnv(map[string]string{"ONEMIND_AGENT_DURABLE": "1"}); err != nil {
+			return false, err
+		}
+		if err := in.Sys.Systemctl(ctx, "--no-block", "try-restart", "onemindd.service"); err != nil {
+			in.say("note: %v", err)
+		}
+		return true, nil
 	}
 	st, err := LoadState(in.Root)
 	if err != nil {
@@ -503,7 +536,7 @@ func (in *Installer) UpgradeLocal(ctx context.Context) (bool, error) {
 	}
 	if err := in.setEnv(map[string]string{
 		"ONEMIND_NATS_NKEY_SEED":    filepath.Join(LocalKeysDir, leaf.ProgramOnemindd+".nk"),
-		"ONEMIND_NATS_INBOX_PREFIX": leaf.InboxPrefix(leaf.ProgramOnemindd)}); err != nil {
+		"ONEMIND_NATS_INBOX_PREFIX": leaf.InboxPrefix(leaf.ProgramOnemindd), "ONEMIND_AGENT_DURABLE": "1"}); err != nil {
 		return false, err
 	}
 	if _, err := leaf.SaveConfig(in.p(leaf.DefaultConfigPath), c); err != nil {

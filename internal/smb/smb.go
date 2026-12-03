@@ -158,13 +158,15 @@ func RenderConf(list []Share, p Paths) string {
 	w("\tpid directory = %s", p.RunDir)
 	w("\tncalrpc dir = %s/ncalrpc", p.RunDir)
 	w("\tlogging = systemd")
+	w("\tlog level = 1 recycle:3") // Samba logs a permanent unlink when the recycle move fails.
 	w("\tload printers = no")
 	w("\tprintcap name = /dev/null")
 	w("\tdisable spoolss = yes")
 	w("\tunix extensions = no")
 	w("\twide links = no")
 	w("\tfollow symlinks = no")
-	if hasTM(list) {
+	timeMachine := hasTM(list)
+	if timeMachine {
 		w("\tvfs objects = catia fruit streams_xattr")
 		w("\tfruit:metadata = stream")
 		w("\tfruit:model = MacSamba")
@@ -181,7 +183,21 @@ func RenderConf(list []Share, p Paths) string {
 		w("\tforce user = %s", p.UnixUser)
 		w("\tcreate mask = 0640")
 		w("\tdirectory mask = 0750")
+		if s.Kind == KindHome {
+			if timeMachine {
+				w("\tvfs objects = recycle catia fruit streams_xattr")
+			} else {
+				w("\tvfs objects = recycle")
+			}
+			// s.Path was validated as home/<space>. Neither a share rename
+			// nor reusing an SMB account name moves another person's trash.
+			w("\trecycle:repository = %s/.system/trash/.smb/%s", p.FilesRoot, strings.TrimPrefix(s.Path, "home/"))
+			w("\trecycle:keeptree = yes")
+			w("\trecycle:versions = yes")
+			w("\trecycle:directory_mode = 0700")
+		}
 		if s.Kind == KindTimeMachine {
+			// Time Machine manages the space consumed by its own backup history.
 			w("\tvfs objects = catia fruit streams_xattr")
 			w("\tfruit:time machine = yes")
 			w("\tfruit:time machine max size = %dM", *s.QuotaBytes>>20)

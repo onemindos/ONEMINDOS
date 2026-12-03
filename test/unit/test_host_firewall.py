@@ -25,7 +25,7 @@ class HostFirewall(unittest.TestCase):
 
     def test_lan_chain_has_only_the_allowed_ports(self):
         self.assertEqual(re.findall(r"tcp dport \{ ([\d, ]+) \}", lan_chain()), ["443, 8443, 8444, 7443"])
-        self.assertEqual(re.findall(r"udp dport \{ ([\d, ]+) \}", lan_chain()), ["5353, 3478, 41641"])
+        self.assertEqual(re.findall(r"udp dport \{ ([\d, ]+) \}", lan_chain()), ["123, 5353, 3478, 41641"])
 
     def test_k3s_ports_are_never_open_to_the_lan(self):
         for port in ("6443", "10250", "8472"):
@@ -33,6 +33,18 @@ class HostFirewall(unittest.TestCase):
         for line in rd(RULES).splitlines():
             if re.search(r"\b(6443|10250|8472)\b", line) and not line.lstrip().startswith("#"):
                 self.assertRegex(line, r'iifname "(tailscale0|flannel\*|cni0)"', line)
+
+    def test_app_pods_are_sent_to_the_pods_chain_before_the_lan(self):
+        # S-01: a k3s pod (10.42.0.0/16, inside lan4's 10/8) arriving on cni0 or flannel must never reach the lan chain.
+        r = rd(RULES)
+        inp = re.search(r"chain input \{(.*?)\n  \}", r, re.S).group(1)
+        jumps = [l.strip() for l in inp.splitlines() if "jump pods" in l or "jump lan" in l]
+        self.assertEqual(jumps, ['iifname "cni0" jump pods', 'iifname "flannel*" jump pods', "ip saddr @pod4 jump pods",
+                                 "ip saddr @lan4 jump lan", "ip6 saddr @lan6 jump lan"])
+        self.assertRegex(r, r"set pod4 \{[^}]*elements = \{ 10\.42\.0\.0/16, 10\.43\.0\.0/16 \}")
+        pods = re.search(r"chain pods \{(.*?)\n  \}", r, re.S).group(1)
+        self.assertEqual([l.strip() for l in pods.splitlines() if l.strip() and not l.strip().startswith("#")],
+                         ["tcp dport { 443, 8443 } accept", "drop"])
 
     def test_unit_loads_before_network_and_is_enabled(self):
         u = rd(UNIT)
@@ -66,6 +78,11 @@ class HostFirewall(unittest.TestCase):
         u = rd("os/rootfs/layers/onemind/usr/lib/systemd/system/onemind-smb.service")
         self.assertIn("ExecStartPre=-+/usr/sbin/nft add rule inet onemind_host samba tcp dport 445 accept", u)
         self.assertIn("ExecStartPre=-+/usr/sbin/nft flush chain inet onemind_host samba", u)
+        # I20: Windows discovery ports ride the same chain, so they close with sharing and are LAN-source only.
+        self.assertIn("nft add rule inet onemind_host samba udp dport 3702 accept", u)
+        self.assertIn("nft add rule inet onemind_host samba tcp dport 5357 accept", u)
+        self.assertNotRegex(r, r"(?m)^[^#\n]*\b(3702|5357|5355)\b")        # none in the shipped ruleset
+        self.assertNotIn("5355", u)                                         # LLMNR stays closed
         self.assertIn("ExecStopPost=-+/usr/sbin/nft flush chain inet onemind_host samba", u)
         self.assertIn("ConditionPathExists=/data/onemind/samba/smb.conf", u)   # off while no share is approved
         self.assertRegex(u, r"(?m)^After=.*\bonemind-firewall\.service\b")

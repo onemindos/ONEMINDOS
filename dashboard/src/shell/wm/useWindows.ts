@@ -7,7 +7,9 @@ import { personStorage } from '../../data/prefs';
 import { useSignedIn } from '../../session';
 import { useShell } from '../Shell';
 import { showsNav } from '../roles';
+import { useSpacesDesktop } from '../spacesDesktop';
 import { routeFor } from './ScreenRoutes';
+import { isSpaceWindowPath, type SpaceWindow } from '../spaces/model';
 import { close, LIMIT, minimise, onWorkspace, open, restore, save, sendTo, top, validWorkspace, type Rect, type Windows } from './store';
 import { isLayout, tile, type Layout } from './tiling';
 
@@ -35,11 +37,13 @@ export function useWindows() {
   }, [api, principal]);
   const person = principal?.id ?? hubPerson;
   const { view, role } = useShell();
+  const { enabled: spacesOn } = useSpacesDesktop();
   const toast = useToast();
   const storage = useMemo(() => person ? personStorage(person) : null, [person]);
   const narrow = useSyncExternalStore(watchWidth, isNarrow, () => false);
   const { pathname, search, hash } = useLocation();
   const path = pathname + search + hash;
+  const atDesktop = pathname === '/' || pathname === '/spaces';
   const navigate = useNavigate();
   const [windows, setWindows] = useState<Windows>([]);
   const latest = useRef(windows);
@@ -53,14 +57,15 @@ export function useWindows() {
   const pendingRestore = useRef<string | undefined>(undefined);
   const allowed = useCallback((path: string) => {
     const route = routeFor(path);
-    if (!route || (route.owner && role !== 'owner') || !showsNav(route.screen.id, view, role)) return;
+    if (route?.screen.id === 'spaces') return;
+    if (!route || (!spacesOn && route.screen.spacesOnly) || (route.owner && role !== 'owner') || !showsNav(route.screen.id, view, role)) return;
     if (route.screen.id === 'settings' && route.section) {
       const section = SETTINGS_SECTIONS.find(s => s.id === route.section);
       if (!section || (view !== 'pro' && PRO_SETTINGS.has(section.id))) return;
     }
     if (route.screen.id === 'troubleshoot' && role !== 'owner') return;
     return route.screen.id;
-  }, [role, view]);
+  }, [role, spacesOn, view]);
 
   const update = useCallback((next: Windows) => {
     latest.current = next;
@@ -71,11 +76,29 @@ export function useWindows() {
     } catch { /* Private or full storage still permits this visit. */ }
   }, [allowed, person, storage]);
 
+  function captureSpaceWindows(): SpaceWindow[] {
+    return onWorkspace(latest.current, wsRef.current).flatMap(({ path, rect, minimised, maximised }) => {
+      const route = path.split(/[?#]/)[0]!;
+      return isSpaceWindowPath(route) && allowed(route) ? [{ path: route, rect, minimised, maximised }] : [];
+    });
+  }
+
+  const restoreSpaceWindows = useCallback((saved: SpaceWindow[]) => {
+    if (role === undefined || !person) return false;
+    const ws = wsRef.current;
+    const incoming = restore(JSON.stringify(saved.map(item => ({ ...item, ws }))), allowed);
+    const visible = narrow ? incoming.slice(-1) : incoming;
+    const elsewhere = latest.current.filter(item => item.ws !== ws && !visible.some(next => next.id === item.id));
+    pendingRestore.current = undefined;
+    update([...elsewhere, ...visible].slice(-LIMIT));
+    return true;
+  }, [allowed, narrow, person, role, update]);
+
   useLayoutEffect(() => {
     if (role === undefined || !person) {
       // The current URL renders normally while identity resolves. Leave the saved session untouched.
-      const match = routeFor(path);
-      const next = match ? open(latest.current, match.screen.id, path) : [];
+      const match = atDesktop ? undefined : routeFor(path);
+      const next = match && (spacesOn || !match.screen.spacesOnly) ? open(latest.current, match.screen.id, path) : [];
       latest.current = next;
       setWindows(next);
       return;
@@ -99,9 +122,9 @@ export function useWindows() {
     } else {
       next = next.filter(w => allowed(w.path));
     }
-    const match = routeFor(path);
+    const match = atDesktop ? undefined : routeFor(path);
     if (pathname !== '/') pendingRestore.current = undefined;
-    if (pathname !== '/' && match) {
+    if (match && (spacesOn || !match.screen.spacesOnly)) {
       if (next.length === LIMIT && !next.some(w => w.id === match.screen.id)) {
         toast.show({ title: `Closed ${routeFor(next[0]!.path)?.screen.title} to make room` });
       }
@@ -118,7 +141,7 @@ export function useWindows() {
     update(next);
   // URL transitions, view changes and display size drive the stack. Frame changes leave the URL alone.
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [path, pathname, person, view, role, narrow, storage, allowed, update]);
+  }, [path, pathname, atDesktop, person, view, role, narrow, storage, allowed, update]);
 
   // A parent router subscribes during its layout effect. Navigate after that
   // subscription and keep the saved windows open until the restored URL commits.
@@ -167,9 +190,9 @@ export function useWindows() {
   function cycle(step: 1 | -1) {
     const live = visible.map(id => here.find(w => w.id === id)!);
     if (live.length < 2) return false;
-    const at = live.findIndex(w => w.id === (pathname === '/' ? undefined : top(windows, workspace)?.id));
+    const at = live.findIndex(w => w.id === (atDesktop ? undefined : top(windows, workspace)?.id));
     navigate(live[(at + step + live.length) % live.length]!.path);
   }
-  const active = pathname === '/' ? undefined : top(windows, workspace)?.id;
-  return { windows, narrow, update, dismiss, active, workspace, switchWorkspace, sendWindow, tiling, setTiling, toggleTiling, tiles, cycle };
+  const active = atDesktop ? undefined : top(windows, workspace)?.id;
+  return { windows, narrow, update, dismiss, active, workspace, switchWorkspace, sendWindow, tiling, setTiling, toggleTiling, tiles, cycle, captureSpaceWindows, restoreSpaceWindows };
 }

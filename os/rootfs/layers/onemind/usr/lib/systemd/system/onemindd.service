@@ -22,6 +22,9 @@ Restart=always
 RestartSec=5s
 User=root
 NoNewPrivileges=yes
+# Confined by /etc/apparmor.d/onemindd in enforce mode (I28). No "-": if the profile is not loaded, the unit fails
+# instead of running unconfined (systemd ignores this line only where the kernel has no AppArmor).
+AppArmorProfile=onemindd
 CapabilityBoundingSet=
 AmbientCapabilities=
 ProtectSystem=strict

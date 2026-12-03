@@ -53,7 +53,7 @@ def completed_setup(client, **body):
 
 
 def enable_totp(client, clock):
-    pending = client.post("/v1/auth/totp/setup", headers=csrf(client))
+    pending = client.post("/v1/auth/totp/setup", headers=csrf(client), json={"password": PASSWORD})
     assert pending.status_code == 200, pending.text
     assert pending.headers["cache-control"] == "no-store"
     secret = pending.json()["one_time"]["secret"]
@@ -144,6 +144,18 @@ def test_password_only_stays_home_even_when_reusing_an_existing_session(box):
         assert remote.post("/v1/auth/setup/options", headers=bearer).status_code == 403
         assert remote.post("/v1/auth/setup", json=SETUP).status_code == 401
         assert remote.post("/v1/auth/recovery/options", json={"username": "owner"}, headers=bearer).status_code == 403
+
+
+def test_an_app_pod_is_not_home_so_a_password_alone_never_signs_it_in(box):
+    # S-01 (rv6): k3s pods and services sit inside the LAN's 10/8. A Market app's pod must not sign in with a
+    # household password and no second factor, while the LAN (LOCAL_PEER) still can.
+    client, _ = box
+    completed_setup(client)
+    assert new_session_client(client).post("/v1/auth/login", json={**LOGIN, "client": "cli"}).status_code == 200
+    for peer in ("10.42.0.7", "10.42.255.1", "10.43.0.10", "::ffff:10.42.1.2"):
+        pod = TestClient(client.app, client=(peer, 50000))
+        r = pod.post("/v1/auth/login", json={**LOGIN, "client": "cli"})
+        assert r.status_code == 401 and r.json()["reason"] == "remote_factor_required", (peer, r.text)
 
 
 def test_first_totp_login_from_mesh_consumes_the_code_once_even_with_concurrent_requests(box, clock):

@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import pytest
 
-from conftest import ADULT, AGENT, GUEST, OWNER, action_body
+from conftest import ADULT, AGENT, GUEST, OWNER, OWNER_BOUND, action_body, owner_approve
 from onemind_core.automation import registry
 from onemind_core.hostgrants.kinds import NO_HOST, HostAllowance
 
@@ -19,8 +19,9 @@ def body(clock, key="g1", **over):
     return {k: v for k, v in out.items() if v is not None}
 
 
-def approve(client, action_id, headers=OWNER):
-    return client.post(f"/v1/actions/{action_id}/approve", headers=headers)
+def approve(client, action_id, headers=OWNER_BOUND):
+    return owner_approve(client, action_id, headers=headers)
+
 
 
 def test_a_grant_waits_for_the_owner_and_then_allows_exactly_that_node(client, clock):
