@@ -162,9 +162,6 @@ cli agentbrowser.sessions.visit later-agent-browser
 group later-sites-map issue=#1232 Later: sites, map packs and subjects have no screen or command.
 cli geo.create_site later-sites-map
 group later-file-transfer issue=#1232 Later: some file download, quota and request operations have no dashboard screen.
-dashboard files.downloads.discard later-file-transfer
-dashboard files.downloads.list later-file-transfer
-dashboard files.downloads.release later-file-transfer
 dashboard files.quotas.list later-file-transfer
 dashboard files.quotas.set later-file-transfer
 dashboard files.requests.get later-file-transfer
@@ -199,10 +196,8 @@ dashboard bridges.resume found-owner-screens
 dashboard customapps.get found-owner-screens
 dashboard fabric.ticket_list found-owner-screens
 dashboard fabric.ticket_revoke found-owner-screens
-dashboard family.editor found-owner-screens
 dashboard family.apps.get found-owner-screens
 dashboard family.apps.set found-owner-screens
-dashboard family.profiles.set found-owner-screens
 dashboard machines.devices found-owner-screens
 dashboard machines.disable found-owner-screens
 dashboard machines.enable found-owner-screens
