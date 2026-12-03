@@ -194,7 +194,7 @@ jobs:
   # not grow. Development images with throwaway keys: uploaded as workflow artifacts only (no release, no signing).
   trial:
     needs: [image]
-    if: ${{ !cancelled() && needs.image.result == 'success' && (github.event_name == 'schedule' || (github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_dispatch' && inputs.trial)) }}
+    if: ${{ !cancelled() && github.event_name != 'pull_request' && needs.image.result == 'success' && (github.event_name == 'schedule' || (github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_dispatch' && inputs.trial)) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     permissions:

@@ -1652,6 +1652,7 @@ class TrialLightProfile(Box):
     def light(self):
         return os.path.exists(self.p.trial_light)
 
+    @needs_core  # a hub's first boot makes the box CA (onemind_core.ca, cryptography)
     def test_a_trial_box_runs_light_from_its_first_boot_and_says_so(self):
         self.put("boot/efi/onemind.conf", "role = hub\ntrial = yes\n")
         fb.apply(self.p)
@@ -1659,6 +1660,7 @@ class TrialLightProfile(Box):
         self.assertIn("runs light", self.console())
         self.assertIn(("start", "--no-block", *fb.ROLE_UNITS["hub"]), self.started)  # core, gateway, mesh still start
 
+    @needs_core  # a hub's first boot makes the box CA (onemind_core.ca, cryptography)
     def test_a_trial_box_stays_light_on_later_boots(self):
         self.put("boot/efi/onemind.conf", "role = hub\ntrial = yes\n")
         fb.apply(self.p)
@@ -1666,6 +1668,7 @@ class TrialLightProfile(Box):
         fb.apply(self.p)                                       # configured branch
         self.assertTrue(self.light())
 
+    @needs_core  # a hub's first boot makes the box CA (onemind_core.ca, cryptography)
     def test_a_real_box_never_runs_light(self):
         self.put("boot/efi/onemind.conf", "role = hub\n")
         fb.apply(self.p)
@@ -1673,6 +1676,7 @@ class TrialLightProfile(Box):
         self.assertFalse(self.light())
         self.assertNotIn("runs light", self.console())
 
+    @needs_core  # a hub's first boot makes the box CA (onemind_core.ca, cryptography)
     def test_trial_full_turns_everything_on_and_removes_the_light_file(self):
         self.put("boot/efi/onemind.conf", "role = hub\ntrial = yes\n")
         fb.apply(self.p)
