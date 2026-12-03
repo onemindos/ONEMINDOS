@@ -8,7 +8,7 @@ use serde::Serialize;
 use serde_json::Value;
 use std::time::Duration;
 
-use crate::{approvals, inbox};
+use crate::{approvals, controls, inbox};
 
 /// Contract §12.1: clients send `OneMind-API-Version: 1` (lower case: HTTP names are
 /// case-insensitive, and `http` refuses upper-case static names).
@@ -103,6 +103,35 @@ pub async fn post(c: &reqwest::Client, base: &str, token: &str, path: &str, body
         .send()
         .await
         .map_err(|_| ApiError::Unreachable)?;
+    let status = resp.status().as_u16();
+    let v: Value = resp.json().await.unwrap_or(Value::Null);
+    if (200..300).contains(&status) {
+        return Ok(v);
+    }
+    Err(refusal(status, &v))
+}
+
+/// POST with an `Idempotency-Key` (the gateway needs one for `POST /v1/stop`).
+pub async fn post_keyed(c: &reqwest::Client, base: &str, token: &str, path: &str, body: &Value, key: &str) -> Result<Value, ApiError> {
+    let resp = c
+        .post(format!("{base}{path}"))
+        .bearer_auth(token)
+        .header("idempotency-key", key)
+        .json(body)
+        .send()
+        .await
+        .map_err(|_| ApiError::Unreachable)?;
+    let status = resp.status().as_u16();
+    let v: Value = resp.json().await.unwrap_or(Value::Null);
+    if (200..300).contains(&status) {
+        return Ok(v);
+    }
+    Err(refusal(status, &v))
+}
+
+/// PUT a JSON body (the owner's desktop mode).
+pub async fn put(c: &reqwest::Client, base: &str, token: &str, path: &str, body: &Value) -> Result<Value, ApiError> {
+    let resp = c.put(format!("{base}{path}")).bearer_auth(token).json(body).send().await.map_err(|_| ApiError::Unreachable)?;
     let status = resp.status().as_u16();
     let v: Value = resp.json().await.unwrap_or(Value::Null);
     if (200..300).contains(&status) {
@@ -211,6 +240,9 @@ pub struct Status {
     pub os: Option<OsState>,
     /// `None`: no `/v1/storage` on this box.
     pub storage: Option<StorageState>,
+    /// The hub's desktop mode (`GET /v1/instance/mode`: calm, focus, away, night, ops, omni). `None`:
+    /// the box does not serve it, or the token is not a person's.
+    pub mode: Option<String>,
     /// Unix seconds when this was read, so the UI can say "from 3 min ago".
     pub fetched_at: u64,
 }
@@ -400,6 +432,7 @@ impl Status {
             alerts: None,
             os: None,
             storage: None,
+            mode: None,
             fetched_at: now(),
         }
     }
@@ -408,7 +441,7 @@ impl Status {
 pub async fn status(c: &reqwest::Client, box_id: &str, base: &str, token: &str) -> Status {
     let mut st = Status::unasked(box_id);
     let t = Some(token);
-    let (inst, nodes, actions, upd, bk, me, ntf, alr, osu, sto) = tokio::join!(
+    let (inst, nodes, actions, upd, bk, me, ntf, alr, osu, sto, mode) = tokio::join!(
         get(c, base, t, "/v1/instance"),
         get(c, base, t, "/v1/nodes"),
         get(c, base, t, PENDING_PATH),
@@ -419,6 +452,7 @@ pub async fn status(c: &reqwest::Client, box_id: &str, base: &str, token: &str) 
         get(c, base, t, ALERTS_PATH),
         get(c, base, t, "/v1/os/updates"),
         get(c, base, t, "/v1/storage"),
+        get(c, base, t, controls::MODE_PATH),
     );
     match inst {
         Ok(Some(i)) => {
@@ -463,6 +497,9 @@ pub async fn status(c: &reqwest::Client, box_id: &str, base: &str, token: &str) 
     }
     if let Ok(Some(x)) = sto {
         st.storage = Some(parse_storage(&x));
+    }
+    if let Ok(Some(m)) = mode {
+        st.mode = controls::parse_mode(&m);
     }
     st
 }

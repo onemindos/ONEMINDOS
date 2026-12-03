@@ -30,6 +30,43 @@ pub fn window_url() -> String {
     if cfg!(windows) { format!("http://{SCHEME}.localhost/") } else { format!("{SCHEME}://localhost/") }
 }
 
+/// The dashboard path of an app deep link: `onemind://app/<id>/<route>` is `/apps/<id>/<route>`
+/// (dashboard `lib/appLinks.ts`, #617). Only plain words pass: an id of lower-case letters, digits and
+/// dashes, and at most eight route segments of plain characters, so a link can carry no scheme, host,
+/// query or `..`. Anything else gives `None` and nothing is opened.
+pub fn link_path(link: &str) -> Option<String> {
+    let rest = link.strip_prefix("onemind://app/")?;
+    let rest = rest.split(['?', '#']).next().unwrap_or_default();
+    let mut parts = rest.split('/').filter(|p| !p.is_empty());
+    let id = parts.next()?;
+    let id_ok = id.len() <= 59
+        && !id.starts_with('-')
+        && !id.ends_with('-')
+        && id.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-');
+    let route: Vec<&str> = parts.collect();
+    let seg_ok = |p: &&str| {
+        p.len() <= 64
+            && p.chars().next().is_some_and(|c| c.is_ascii_alphanumeric())
+            && p.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
+            && !p.contains("..")
+    };
+    (id_ok && route.len() <= 8 && route.iter().all(seg_ok)).then(|| {
+        let mut path = format!("/apps/{id}");
+        for r in route {
+            path.push('/');
+            path.push_str(r);
+        }
+        path
+    })
+}
+
+/// Script that moves the open dashboard to `path` without a reload (react-router listens to
+/// `popstate`). `path` comes from `link_path`; it is embedded as a JSON string all the same.
+pub fn goto_script(path: &str) -> String {
+    let p = serde_json::to_string(path).unwrap_or_else(|_| "\"/\"".into());
+    format!("history.pushState(null, '', {p}); window.dispatchEvent(new PopStateEvent('popstate'));")
+}
+
 /// The window may only stay on its own scheme; every other address (a link out of the page) is
 /// refused rather than loaded without the pin.
 pub fn allowed_navigation(u: &Url) -> bool {
@@ -245,6 +282,28 @@ mod tests {
         assert!(!allowed_navigation(&u("http://localhost/")));
         assert!(!allowed_navigation(&u("onemind-box://evil/")));
         assert!(!allowed_navigation(&u("file:///etc/passwd")));
+    }
+
+    #[test]
+    fn app_links_become_dashboard_paths() {
+        assert_eq!(link_path("onemind://app/notes").as_deref(), Some("/apps/notes"));
+        assert_eq!(link_path("onemind://app/files/open/").as_deref(), Some("/apps/files/open"));
+        assert_eq!(link_path("onemind://app/calendar/event/42?x=1#y").as_deref(), Some("/apps/calendar/event/42"));
+        for bad in [
+            "",
+            "https://evil.example/",
+            "onemind://app/",
+            "onemind://app/Notes",
+            "onemind://app/-a",
+            "onemind://app/a/..",
+            "onemind://app/a/b..c",
+            "onemind://app/a/%2e%2e",
+            "onemind://app/a//b/@evil",
+            "onemind://app/a/b/c/d/e/f/g/h/i/j",
+            "onemind://space/1",
+        ] {
+            assert_eq!(link_path(bad), None, "{bad:?}");
+        }
     }
 
     #[test]

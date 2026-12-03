@@ -31,6 +31,7 @@ import {
   updateStrip,
   updatesTile,
 } from './format.js';
+import { barModel, controlError, nextBox, STOP_DEFAULT, STOP_DURATIONS, STOP_SCOPES, stopConsequence } from './controls.js';
 import { backupHealth, backupPlan, CHOICES, destinationsFor, filedText, isOwner, lifecycleLabel, planCard, settingsProblem } from './manage.js';
 
 const tauri = window.__TAURI__;
@@ -57,6 +58,8 @@ let card = null;
 let inbox = null;
 // Manage: { boxId, tab, data: {apps, backups, settings}, plan, form, notice, error, busy, denied }
 let manage = null;
+// The top bar (controls.js): which box it acts on, the open drawer (mode | search | stop), the search, the Stop sheet.
+const bar = { i: 0, open: '', query: '', hits: null, busy: false, stop: { ...STOP_DEFAULT }, notice: '' };
 
 function h(tag, attrs = {}, ...kids) {
   const el = document.createElement(tag);
@@ -76,6 +79,7 @@ const ICON = {
   globe: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM3 12h18M12 3c2.5 2.7 2.5 15.3 0 18M12 3c-2.5 2.7-2.5 15.3 0 18',
   folder: 'M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z',
   search: 'M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM20 20l-4-4',
+  stop: 'M8 3h8l5 5v8l-5 5H8l-5-5V8z',
 };
 function icon(name) {
   const ns = 'http://www.w3.org/2000/svg';
@@ -152,7 +156,7 @@ function needsSection(b, st) {
     n.count > 5 ? h('div', { class: 'note', text: `${n.count - 5} more on the dashboard.` }) : null,
     h('div', { class: 'note', style: 'margin-top:6px', text: 'Review shows the exact plan first. A notification never approves anything.' }),
   );
-  return h('div', {}, nodes);
+  return h('div', { 'data-needs': '1' }, nodes);
 }
 
 function healthSection(st) {
@@ -327,9 +331,170 @@ function autostartRow() {
   );
 }
 
+// ---- top bar: box and path, mode, Needs you, search, Stop (controls.js, H5a) ----
+
+function barBox() {
+  if (bar.i >= boxes.length) bar.i = 0;
+  return boxes[bar.i];
+}
+
+function drawer(name) {
+  bar.open = bar.open === name ? '' : name;
+  bar.notice = '';
+  render();
+  if (bar.open === 'search') setTimeout(() => $('bar-search')?.focus(), 0);
+}
+
+async function barDo(fn) {
+  bar.busy = true;
+  bar.notice = '';
+  render();
+  try {
+    await fn();
+  } catch (e) {
+    bar.notice = controlError(String(e)) || errorText(String(e));
+  }
+  bar.busy = false;
+  render();
+}
+
+async function doSearch(b) {
+  const q = bar.query.trim();
+  if (!q) {
+    bar.hits = null;
+    return render();
+  }
+  await barDo(async () => {
+    bar.hits = await invoke('search_box', { id: b.id, q });
+  });
+  $('bar-search')?.focus();
+}
+
+function modeDrawer(b, m) {
+  return h(
+    'div',
+    { class: 'drawer', role: 'group', 'aria-label': 'Mode' },
+    m.choices.map((c) =>
+      h('button', {
+        class: c.selected ? 'btn small primary' : 'btn small',
+        'aria-pressed': String(c.selected),
+        disabled: bar.busy,
+        text: c.text,
+        onclick: () =>
+          barDo(async () => {
+            await invoke('set_mode', { id: b.id, mode: c.id });
+            bar.open = '';
+            await load();
+          }),
+      }),
+    ),
+    h('div', { class: 'note', text: 'Omni needs your passkey: set it on the hub.' }),
+  );
+}
+
+function searchDrawer(b) {
+  const input = h('input', {
+    id: 'bar-search',
+    type: 'search',
+    placeholder: 'Search your box',
+    'aria-label': 'Search your box',
+    value: bar.query,
+    oninput: (ev) => (bar.query = ev.currentTarget.value),
+    onkeydown: (ev) => {
+      if (ev.key === 'Enter') doSearch(b);
+    },
+  });
+  const hits = bar.hits;
+  return h(
+    'div',
+    { class: 'drawer' },
+    h('div', { class: 'row' }, input, h('button', { class: 'btn small', disabled: bar.busy, text: 'Search', onclick: () => doSearch(b) })),
+    hits && !hits.length ? h('div', { class: 'note', text: `Nothing on your box matches "${bar.query.trim()}".` }) : null,
+    hits && hits.length
+      ? h(
+          'div',
+          { class: 'pending' },
+          hits.map((x) =>
+            h(
+              'button',
+              { class: 'inbox-item compact', title: 'Opens in the hub window', onclick: async () => { await run('open_hub_link', { id: b.id, link: x.link }); } },
+              h('span', { class: 'what', text: x.title }),
+              x.subtitle ? h('span', { class: 'who', text: x.subtitle }) : null,
+            ),
+          ),
+        )
+      : null,
+  );
+}
+
+function stopDrawer(b) {
+  const s = bar.stop;
+  const pick = (key, list) =>
+    h(
+      'div',
+      { class: 'row', role: 'group' },
+      list.map((c) => h('button', { class: s[key] === c.id ? 'btn small primary' : 'btn small', 'aria-pressed': String(s[key] === c.id), text: c.text, onclick: () => { s[key] = c.id; render(); } })),
+    );
+  return h(
+    'div',
+    { class: 'drawer stop-sheet', role: 'alertdialog', 'aria-label': 'Stop' },
+    h('div', { class: 'what', text: 'Stop what?' }),
+    pick('scope', STOP_SCOPES),
+    h('div', { class: 'what', text: 'For how long?' }),
+    pick('duration', STOP_DURATIONS),
+    h('div', { class: 'note', text: stopConsequence(s.scope, s.duration) }),
+    h(
+      'div',
+      { class: 'row' },
+      h('button', {
+        class: 'btn small danger',
+        disabled: bar.busy,
+        text: bar.busy ? 'Stopping…' : 'Stop now',
+        onclick: () =>
+          barDo(async () => {
+            await invoke('stop_apply', { id: b.id, scope: s.scope, duration: s.duration });
+            bar.open = '';
+            bar.stop = { ...STOP_DEFAULT };
+            toast('Stopped. Resume it on the hub (it asks for your passkey).');
+          }),
+      }),
+      h('button', { class: 'btn small', text: 'Cancel', onclick: () => drawer('stop') }),
+    ),
+  );
+}
+
+function controlsBar() {
+  const b = barBox();
+  if (!b) return null;
+  const own = isOwner(b.status);
+  const m = barModel(b, own);
+  const row = h(
+    'div',
+    { class: 'bar' },
+    h(
+      'button',
+      { class: 'bar-box', title: boxes.length > 1 ? `${m.pathTitle || m.name}. Click for the next box.` : m.pathTitle || m.name, onclick: () => { bar.i = nextBox(boxes, bar.i); bar.open = ''; render(); } },
+      h('span', { class: `dot ${m.dot}`, 'aria-hidden': 'true' }),
+      h('span', { class: 'bar-name', text: m.name }),
+      m.path ? h('span', { class: 'bar-path', text: m.path }) : null,
+    ),
+    m.mode
+      ? h('button', { class: 'chip', title: m.mode.title, disabled: !m.mode.editable, 'aria-expanded': String(bar.open === 'mode'), text: m.mode.text, onclick: () => drawer('mode') })
+      : null,
+    h('span', { class: 'bar-fill' }),
+    m.needs
+      ? h('button', { class: 'pill', title: 'Approvals and alerts waiting for you', text: `Needs you · ${m.needs}`, onclick: () => document.querySelector('[data-needs]')?.scrollIntoView({ block: 'start' }) })
+      : null,
+    h('button', { class: 'icon-btn', title: 'Search your box', 'aria-label': 'Search', 'aria-expanded': String(bar.open === 'search'), onclick: () => drawer('search') }, icon('search')),
+    h('button', { class: 'stop-btn', title: 'Stop: pause agents or physical outputs. Asks first.', 'aria-label': 'Stop', disabled: !m.online, onclick: () => drawer('stop') }, icon('stop'), 'Stop'),
+  );
+  const open = !m.online ? null : bar.open === 'mode' && m.mode ? modeDrawer(b, m.mode) : bar.open === 'search' ? searchDrawer(b) : bar.open === 'stop' ? stopDrawer(b) : null;
+  return h('div', { class: 'bar-wrap' }, row, open, bar.notice ? h('div', { class: 'error', role: 'alert', text: bar.notice }) : null);
+}
+
 function homeView() {
   if (!boxes.length) return addView(true);
-  return [updateCard(), ...boxes.map(boxCard), autostartRow()].filter(Boolean);
+  return [controlsBar(), updateCard(), ...boxes.map(boxCard), autostartRow()].filter(Boolean);
 }
 
 // ---- approval card ----
@@ -1005,6 +1170,12 @@ tauri.event.listen('update', (ev) => {
   if (mode === 'home') render();
 });
 tauri.event.listen('shown', () => load());
+// The tray's "Stop…" line: open the sheet. Nothing is stopped until "Stop now" is clicked.
+tauri.event.listen('open-stop', () => {
+  mode = 'home';
+  bar.open = 'stop';
+  load();
+});
 setInterval(() => mode === 'home' && render(), 15000);
 load();
 checkUpdate();

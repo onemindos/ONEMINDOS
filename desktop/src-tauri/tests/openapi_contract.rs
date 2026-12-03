@@ -74,6 +74,11 @@ const ROUTES: &[(&str, &str, &[&str], Option<(&[&str], &[&str])>)] = &[
     ("get", "/v1/events", &["types"], None),
     // H3: Open in Finder reads the person's active home share (`shares`: kind, state, person_id, name); the spec leaves the body untyped.
     ("get", "/v1/shares/smb", &[], None),
+    // H5a: the popover's mode chip, Stop and search (controls.rs).
+    ("get", "/v1/instance/mode", &[], Some((&["200"], &["mode"]))),
+    ("put", "/v1/instance/mode", &[], None),
+    ("post", "/v1/stop", &[], None),
+    ("get", "/v1/search", &["q", "limit"], Some((&["200"], &["app_id", "title", "subtitle", "link"]))),
 ];
 
 /// What the desktop uses that the spec does not declare today. Each is asserted still undeclared,
