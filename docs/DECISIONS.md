@@ -391,3 +391,35 @@ This number was drafted for a tile-system decision and removed before merge: it 
   - the one key ceremony makes every key, Secure Boot keys included, after Lane S is green.
   The key plan is written once, in KEYS.md, as "Proposed, needs Zeus". Confirming or changing it there closes these points.
 - **Why:** a box installed on the GRUB route would need a full-disk wipe and restore to get Secure Boot later, and the GRUB route's TPM unlock protects a pulled disk but not a stolen box (rv7 OS-05). The UKI route removes that debt now, without making Secure Boot a blocker for any box.
+
+## D-044 · Mesh engine: Headscale plus our own hardened client build, inside every OneMind app, swappable
+**Date:** 2026-12-03 · **Decided by:** Zeus
+> Founder-approved on 2026-12-03 after the mesh engine comparison ([research-output/fabric/16-MESH-ENGINE-COMPARISON-2026-12-03.md](../research-output/fabric/16-MESH-ENGINE-COMPARISON-2026-12-03.md)). Builds on D-025 (Headscale) and "reach from anywhere" (2026-12-02); tracked in issue #1648.
+
+**Terms.** The *mesh* is a private network between your devices, even when they sit behind home routers. The *control server* hands out addresses, keys and access rules (Headscale, on the box). The *client* is the program on each device that joins the mesh (the open-source Tailscale client). A *relay* forwards already-encrypted packets when two devices cannot reach each other directly.
+
+- **Engine:** Headscale (our own control server, on the box) plus the open-source Tailscale client as **our own hardened build**. No Tailscale company servers, accounts or branded apps anywhere in the product.
+- **Inside everything:** the mesh client ships inside every OneMind image and app: a system service on the box, `tsnet` (the client as a Go library) inside the desktop app, a VPN service inside the phone apps (Android first, then our own iOS VPN extension). A person installs only OneMind.
+- **Next to NATS:** the mesh is the private IP network between devices; NATS (leaf nodes, accounts, JetStream) is the message layer on top. Neither replaces the other.
+- **Swappable:** apps, dashboard and agents talk only to the gateway and `onemind mesh`, never to Headscale or the client directly.
+- **Proof, not trust:** a CI check watches all outbound traffic from hub and node; any packet to a Tailscale company address fails the build, including with Headscale stopped.
+
+**Why** (comparison of 2026-12-03, primary sources; `pw` = person-weeks):
+
+| | Headscale + Tailscale client | NetBird | Nebula | Plain WireGuard, own control |
+|---|---|---|---|---|
+| Licences | BSD-3 (server, client, Android) | server AGPL-3.0 since 2025-08, apps GPL-3.0, CLA | MIT; mobile app has no licence file | ours |
+| Through home NAT / carrier NAT | best: own relay on 443 | good, less proven | weakest: relays experimental | we build it |
+| Company-server contact | can be turned off; fallback narrowed upstream in 1.106 | usage stats on by default | none found | none |
+| Cost | 0.5 pw now, 1-2 pw own build | 8-12 pw | 14-20 pw | 30-50 pw + upkeep |
+
+Anything the report could not confirm from a primary source stays labelled UNVERIFIED there.
+
+**Risks**
+- Tailscale Inc controls the client and protocol; a protocol change can break Headscale until it catches up.
+- iOS: until our own VPN extension ships, iPhones need Tailscale's closed app pointed at the box.
+- Upkeep: about one client rebuild and test per upstream release.
+
+**Switch triggers** (review at each major release): the client licence or protocol stops being open; Headscale lags new clients by more than 6 months; patching costs more than replacing. Then evaluate Nebula or plain WireGuard with our own control service.
+
+**First steps** (all tracked in issue #1648; PR #1650): bump the client to 1.106.3, add the "Headscale down" mesh test, a firewall stopgap, our own client build, and the outbound-traffic CI check.
