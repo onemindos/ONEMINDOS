@@ -221,6 +221,14 @@ class AgentNatsKeys:
     def set(self, p: Principal, name: str, nkey: str, binding: AgentBinding | None = None) -> dict:
         if not p.is_owner:
             raise self._deny(p, "set an agent NATS key")
+        return self._set(p.id, p.as_dict(), name, nkey, binding)
+
+    def join_approved(self, name: str, nkey: str, binding: AgentBinding, approver: dict) -> dict:
+        """MH-12: register the key of an app whose install the owner just approved (actions.py checked the
+        approver is the owner). Same overlap and broker rules as set(); the audit names the approver."""
+        return self._set(str(approver.get("id")), approver, name, nkey, binding)
+
+    def _set(self, by_id: str, by: dict, name: str, nkey: str, binding: AgentBinding | None) -> dict:
         pid, token = self._pid(name)
         if token == LOBBY_HARNESS:  # MH-6: agents.*.lobby.*.* is where unknown keys wait (agent_lobby.py)
             raise ApiError(422, "conflict", "The name lobby is reserved for agents waiting for approval.")
@@ -249,14 +257,14 @@ class AgentNatsKeys:
                         raise ApiError(409, "conflict", "Confirm this key's previous broker removal first.")
                     if row is not None:
                         self._retire(session, row)
-                    session.merge(AgentNatsKeyRow(principal_id=pid, nkey=nkey, added_by=p.id, added_at=self.clock(),
+                    session.merge(AgentNatsKeyRow(principal_id=pid, nkey=nkey, added_by=by_id, added_at=self.clock(),
                                                   harness=binding.harness if binding else None,
                                                   owner_label=binding.owner if binding else None,
                                                   instance=binding.instance if binding else None))
             if self.confirm_pending(pid) is None:
                 self.rewrite()
             if changed:
-                self.audit.append("agent.nats_key_set", p.as_dict(), None,
+                self.audit.append("agent.nats_key_set", by, None,
                                   {"agent": pid, "nkey": nkey, "binding": asdict(binding) if binding else None})
             return self.view(pid)
 
