@@ -175,6 +175,7 @@ HUMAN_ONLY: dict[str, str] = {
     "DELETE /v1/stop/{stop_id}": OVERSIGHT,
     "GET /v1/agents/kill-switch": OVERSIGHT,
     "GET /v1/agents/discovered": OVERSIGHT,
+    "GET /v1/agents/{name}/runs": OVERSIGHT,
     "PUT /v1/agents/kill-switch": OVERSIGHT,
     "PUT /v1/agents/{name}/budget": OVERSIGHT,
     "GET /v1/agents/{name}/inputs": OVERSIGHT,

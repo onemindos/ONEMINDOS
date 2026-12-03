@@ -88,7 +88,7 @@ def user_timezone(name: str) -> ZoneInfo:
 
 def register(app: FastAPI, gw: Gateway) -> None:
     cfg = gw.settings.section(LegacySettings)
-    bus = LegacyBus(gw.bus)
+    bus = LegacyBus(gw.bus, getattr(app.state, "agent_runs", None))  # MH-13: set by routers/agents.py
     runtime = Runtime(app, gw, Ollama(cfg))
     app.state.legacy = runtime
     app.state.agent_queries = AgentQueries(gw)
