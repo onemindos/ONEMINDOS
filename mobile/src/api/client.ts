@@ -1002,6 +1002,7 @@ export class HttpApi implements OneMindApi {
       onHeaders: (h) => void (next = h.get('ETag') ?? ''),
     });
     return { doc: saved, etag: next };
+  }
   async appearance() {
     let etag = '';
     const appearance = await this.req<AppearanceView>('GET', '/v1/appearance', undefined, 'object', { onHeaders: (h) => void (etag = h.get('ETag') ?? '') });

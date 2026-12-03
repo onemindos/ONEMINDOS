@@ -31,6 +31,7 @@ import {
   severityTone,
   shortHash,
   updateNote,
+  touchIdNote,
   updateStrip,
   updatesTile,
 } from './format.js';
@@ -404,6 +405,14 @@ async function loadDictation() {
     dictation = await invoke('dictation_state');
   } catch {
     dictation = null;
+// Touch ID for approvals (biometric.rs): the Mac asks at the moment of approving. The owner may let the Mac password
+// stand in; that is off by default, and changing it asks for a check first.
+let deep = null; // null until read, or when this build has no such command
+async function loadDeep() {
+  try {
+    deep = await invoke('deep_get');
+  } catch {
+    deep = null;
   }
   if (mode === 'home') render();
 }
@@ -453,6 +462,22 @@ function dictationCardView() {
     c.kit && c.models.some((m) => m.detail.includes('not installed'))
       ? h('div', { class: 'note', text: `Models come in the ${c.kit} from Market on your box, not with the base system.` })
       : null,
+function deepRow() {
+  if (!deep || !deep.touch_id) return '';
+  return h(
+    'label',
+    { class: 'check', style: 'display:flex;gap:8px;align-items:center;margin:12px 4px 0' },
+    h('input', {
+      type: 'checkbox',
+      checked: deep.allow_password,
+      onchange: async (ev) => {
+        const want = ev.currentTarget.checked;
+        const got = await run('deep_set', { allowPassword: want });
+        if (got) deep = got;
+        render();
+      },
+    }),
+    h('span', { class: 'note', text: 'Allow my Mac password when Touch ID is not available (approvals)' }),
   );
 }
 
@@ -755,6 +780,7 @@ function lookRow() {
 function homeView() {
   if (!boxes.length) return addView(true);
   return [updateCard(), ...boxes.map(boxCard), lookRow(), autostartRow()].filter(Boolean);
+  return [updateCard(), ...boxes.map(boxCard), deepRow(), autostartRow()].filter(Boolean);
 }
 
 // ---- approval card ----
@@ -842,6 +868,7 @@ function decisionRow(c, d) {
     'div',
     { class: 'stack' },
     c.confirm === 'approve' ? h('div', { class: 'check', text: confirmText(d) }) : null,
+    c.confirm === 'approve' && touchIdNote(deep) ? h('div', { class: 'note', text: touchIdNote(deep) }) : null,
     h('div', { class: 'row' }, h('button', { class: 'btn', disabled, text: 'Deny…', onclick: () => ((c.confirm = 'deny'), render()) }), approve),
   );
 }
@@ -1358,6 +1385,7 @@ async function load() {
   if (autostart === null) loadAutostart();
   if (shortcut === null) loadShortcut();
   loadDictation();
+  if (deep === null) loadDeep();
   boxes = (await invoke('list_boxes')) || [];
   paintLook();
   if (!boxes.length && !found.length && !searching) search();

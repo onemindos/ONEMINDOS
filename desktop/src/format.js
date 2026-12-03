@@ -46,6 +46,12 @@ const ERRORS = {
   ca_invalid: 'The saved box certificate cannot be read. Remove the box and join it again.',
   password_missing: 'Enter your password.',
   invalid_path: 'Pick Auto, Home network, Mesh, Your domain or Relay.',
+  touch_id_cancelled: 'Cancelled. Nothing was approved.',
+  touch_id_unavailable:
+    'This Mac cannot use Touch ID right now, and OneMind asks for it here. Nothing was approved. Turn on "Allow my Mac password" below if you want the password to stand in.',
+  touch_id_not_enrolled: 'No fingerprint is set up on this Mac. Add one in System Settings, then approve again. Nothing was approved.',
+  touch_id_lockout: 'Too many tries. Unlock the Mac with its password once, then approve again. Nothing was approved.',
+  touch_id_failed: 'The Mac could not confirm it is you. Nothing was approved.',
   no_mesh_address: 'This box has no mesh address yet. Join it again with a link that includes one.',
   no_domain_address: 'Your box has no domain set for reaching it from anywhere. Turn on Reach from anywhere on the box.',
   no_relay_address: 'Your box has no relay set for reaching it from anywhere. Turn on Reach from anywhere on the box.',
@@ -416,4 +422,12 @@ export function meshSteps(info) {
       { id: 'connect', text: '4. Connect', detail: 'Signs the Tailscale app in to your box with the one-time key. The key is never shown.' },
     ],
   };
+}
+
+/** What the approve step tells the person about the Mac check, from `deep_get`. null: nothing to say (an older build, or no check on this system). */
+export function touchIdNote(deep) {
+  if (!deep || !deep.touch_id) return null;
+  return deep.allow_password
+    ? 'When you confirm, your Mac will ask for Touch ID (or your Mac password). Nothing is sent before that.'
+    : 'When you confirm, your Mac will ask for Touch ID. Nothing is sent before that.';
 }

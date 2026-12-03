@@ -17,7 +17,8 @@ import type { Action, AppSecrets, ApproveBody, Risk, SecretValues } from '../api
 import { sealInstallSecrets, secretsToAsk } from '../lib/installSecrets';
 import { InstallSecretsForm } from './InstallSecretsForm';
 import { useHubData, useNow } from '../data';
-import { actionTitle, decide, isPending, keyCovers, principalLabel, sortByRecent, type Decision, type StepUp } from '../lib/approvals';
+import { useDeepGate } from '../lock/deepAction';
+import { actionTitle, decide, deepCheckFor, isPending, keyCovers, principalLabel, sortByRecent, type Decision, type StepUp } from '../lib/approvals';
 import { platformPasskeys } from '../lib/passkeys';
 import { formatAgo, secondsSince } from '../lib/time';
 import { summarizeAgents } from '../lib/people';
@@ -274,6 +275,7 @@ export function ApprovalsScreen({ keyNative = approvalKeyNative }: { keyNative?:
   const route = useContext(NavigationRouteContext);
   const { id: reviewId, reviewKey } = (route?.params as TabParams['Approvals']) ?? {};
   const deciding = useRef(false);
+  const gate = useDeepGate();
   const [busy, setBusy] = useState<string>();
   const [msg, setMsg] = useState<{ text: string; ok: boolean }>();
   const hubNow = now + (hubOffsetMs ?? 0);
@@ -333,6 +335,18 @@ export function ApprovalsScreen({ keyNative = approvalKeyNative }: { keyNative?:
     deciding.current = true;
     setBusy(a.id);
     setMsg(undefined);
+    // Approving is a deeper action: a fresh fingerprint or face check, at this moment. The approval key already
+    // asks inside the system biometric prompt; a passkey and every physical action get the explicit check first.
+    const kind = d === 'approve' ? deepCheckFor(a, !!ctx.approvalKey && keyCovers(a)) : undefined;
+    if (kind) {
+      const ok = await gate.guard(kind, `Request ${a.id}`);
+      if (!ok.ok) {
+        setMsg({ text: ok.message, ok: false });
+        deciding.current = false;
+        setBusy(undefined);
+        return false;
+      }
+    }
     const r = await decide(decisionApi, a, d, sealed ? { ...ctx, sealed } : ctx);
     if (!r.ok && r.forbidden) markForbidden();
     // A new fingerprint or face killed the key: revoke it on the hub (best effort) and offer set-up again.

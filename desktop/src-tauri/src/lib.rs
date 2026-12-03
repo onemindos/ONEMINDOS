@@ -13,6 +13,7 @@ mod dictation;
 mod deeplink;
 mod bar;
 mod disc;
+mod biometric;
 mod discovery;
 mod events;
 mod files;
@@ -57,6 +58,8 @@ struct TrayDisc(Mutex<Option<disc::Disc>>);
 
 struct App {
     store: store::Store,
+    /// The owner's Touch ID choice for deeper actions (biometric.rs).
+    deep: biometric::Prefs,
     http: reqwest::Client,
     last: Mutex<HashMap<String, api::Status>>,
     /// Keys of what a banner was already raised for (inbox::banners).
@@ -869,11 +872,41 @@ async fn decide(
     }
     let (b, t) = box_and_token(&app, &id)?;
     let me = me_of(&app, &id);
+    // Approving is a deeper action: a fresh Touch ID check, here in Rust, before anything goes to the box. Denying never asks.
+    if biometric::needs_check(&decision) {
+        let reason = format!("Approve request {action_id} on {}", b.name);
+        biometric::confirm(reason, app.deep.get().allow_password).await.map_err(|r| r.code().to_string())?;
+    }
     let out = approvals::decide(&http_for(&app, &b, false)?, &b.url, &t, &action_id, &decision, plan_sha256.as_deref(), reason.as_deref(), me.as_ref())
         .await
         .map_err(|e| e.code())?;
     refresh_one(&app_handle, &b).await;
     Ok(out)
+}
+
+/// The owner's choice about the Mac password standing in for Touch ID, and whether this build can ask Touch ID at all.
+#[derive(Serialize)]
+struct DeepState {
+    allow_password: bool,
+    touch_id: bool,
+}
+
+#[tauri::command]
+fn deep_get(app: State<'_, App>) -> DeepState {
+    DeepState { allow_password: app.deep.get().allow_password, touch_id: cfg!(target_os = "macos") }
+}
+
+/// Turning the password on weakens the check, so it needs a fresh Touch ID (or password) check first.
+#[tauri::command]
+async fn deep_set(app: State<'_, App>, allow_password: bool) -> Result<DeepState, String> {
+    let now = app.deep.get().allow_password;
+    if allow_password != now {
+        let reason = if allow_password { "Allow your Mac password for deeper actions" } else { "Require Touch ID for deeper actions" };
+        // Whichever way it goes, the check uses the current setting; changing it to stricter never needs the weaker path.
+        biometric::confirm(reason.to_string(), true).await.map_err(|r| r.code().to_string())?;
+        app.deep.set(biometric::DeepPrefs { allow_password })?;
+    }
+    Ok(DeepState { allow_password: app.deep.get().allow_password, touch_id: cfg!(target_os = "macos") })
 }
 
 /// The newest inbox items, read and unread. `None`: this box has no inbox, or the token is
@@ -1487,6 +1520,7 @@ pub fn run() {
             app.manage(App {
                 store: store::Store::load(dir.clone()),
                 prefs: Mutex::new(prefs.clone()),
+                deep: biometric::Prefs::load(dir.clone()),
                 config_dir: dir,
                 http: api::client(),
                 last: Mutex::new(HashMap::new()),
@@ -1695,6 +1729,8 @@ pub fn run() {
             open_approvals,
             approval,
             decide,
+            deep_get,
+            deep_set,
             inbox,
             inbox_read,
             open_files,
