@@ -5,7 +5,7 @@
 #   make rootfs  BOARD=x86_64-efi [LEG=debian|ubuntu]   -> out/rootfs-<leg>-<board>.tar
 #   make repro-check BOARD=x86_64-efi                   -> builds the rootfs twice and compares (reproducible build)
 #   make image   BOARD=x86_64-efi [VERSION=...]         -> out/image-<board>/ (disk .img, .raucb, SHA256SUMS)
-#   make image   BOARD=x86_64-efi SECUREBOOT=1          -> the Secure Boot route (efi backend, signed UKI per slot, dev key; off by default)
+#   make image   BOARD=x86_64-efi [SECUREBOOT=0]        -> the board's boot route: signed UKI per slot on x86_64-efi (dev db key), GRUB with SECUREBOOT=0
 #   make image   BOARD=x86_64-efi VERSION=0.1.0 KEYRING=rauc-ca.pem -> an image that trusts the real RAUC CA (Step 5; public cert only)
 #   make release-image BOARD=x86_64-efi VERSION=... TRUST=<dir>  -> out/image-<board>/ with the release CA as keyring (installer stick)
 #   make fixtures BOARD=x86_64-efi [UPTO=T5] [HW=1]     -> out/fx-<board>/ (battery inputs; HW=1 for founder kits)
@@ -14,7 +14,7 @@
 #   make battery BOARD=x86_64-efi [UPTO=T5]             -> out/battery-<board>/ (serial log, results.json)
 #   make firstboot BOARD=x86_64-efi [FUPTO=F4]          -> out/firstboot-<board>/ (F0-F4, CRITERIA-FIRSTBOOT.md)
 #   make realtime BOARD=x86_64-efi-rt                  -> out/realtime-<board>/ (RT1-RT3, CRITERIA-REALTIME.md)
-#   make secureboot-test                                -> out/secureboot-x86_64-efi/ (SB1-SB7, CRITERIA-SECUREBOOT.md)
+#   make secureboot-test                                -> out/secureboot-x86_64-efi/ (SB1-SB9, CRITERIA-SECUREBOOT.md)
 #   make bootlock  BOARD=x86_64-efi                     -> out/bootlock-<board>/ (B1-B6, CRITERIA-BOOTLOCK.md)
 #   make rollback  BOARD=x86_64-efi                     -> out/rollback-<board>/ (RB0-RB4, CRITERIA-ROLLBACK.md)
 #   make powercut  BOARD=x86_64-efi                     -> out/powercut-<board>/ (F26-F28 and F33, CRITERIA-FIRSTBOOT.md sections 21, 22 and 25)
@@ -30,7 +30,11 @@ LEG        ?= debian
 UPTO       ?= T5
 HW         ?= 0
 DATA_FS    ?=
-SECUREBOOT ?= 0
+# Boot route (D-019, Lane S): the board's default from board.yaml `boot:`. efi on x86_64-efi (one signed UKI per slot,
+# RAUC efi backend); GRUB where the line is absent (vm, cloud, cloud-proxmox, x86_64-efi-nvidia, x86_64-efi-rt, ...).
+# SECUREBOOT=0 or SECUREBOOT=1 on the command line overrides it.
+BOOT_DEFAULT = $(shell sed -n 's/^boot: *\([a-z]*\).*/\1/p' os/boards/$(BOARD)/board.yaml 2>/dev/null)
+SECUREBOOT ?= $(if $(filter efi,$(BOOT_DEFAULT)),1,0)
 EDGE       ?= 0
 SIGNED     ?= 0
 DEV_SIGNED ?= 0
@@ -90,7 +94,9 @@ image: tools
 # The installer stick's release payload (os/boards/installer-x86_64/UPDATES.md, #234): BOARD's disk image with the
 # release CA as its keyring. TRUST=<dir> holds ONLY keyring.pem, the public CA certificate; no signing key is used and no
 # bundle is made (the channel's bundles come from os/update/build-release.sh). Without release keys use `make image`.
-# SECUREBOOT is passed on so release-image.sh refuses SECUREBOOT=1 instead of quietly building the GRUB route.
+# SECUREBOOT is passed on so release-image.sh refuses SECUREBOOT=1 instead of quietly building the GRUB route. On
+# x86_64-efi SECUREBOOT is 1 by default (the signed-UKI route), so a release image there is refused until the release
+# Secure Boot signing path exists (Lane S part S-CD); an interim GRUB-route release must say SECUREBOOT=0 explicitly.
 #   make release-image BOARD=x86_64-efi VERSION=0.1.20261112025704 TRUST=<dir>   -> out/image-<board>/ (disk .img, SHA256SUMS)
 .PHONY: release-image
 release-image: tools
@@ -213,7 +219,9 @@ sysextguard:
 # Opt-in lab image. The mount contains only the public dev TUF root and RAUC CA.
 .PHONY: dev-channel-image
 dev-channel-image: tools
-	@test "$(BOARD)" = x86_64-efi -a "$(LEG)" = debian -a "$(SECUREBOOT)" = 0 -a -n "$(DEV_TRUST)"
+	@test "$(BOARD)" = x86_64-efi -a "$(LEG)" = debian -a -n "$(DEV_TRUST)"
+	@case "$(origin SECUREBOOT)" in "command line"|environment) test "$(SECUREBOOT)" = 0 || \
+	  { echo "dev-channel images are GRUB-route only (dev updates ship no Secure Boot trust chain)" >&2; exit 1; } ;; esac
 	@test -f $(ROOTFS) || $(MAKE) rootfs BOARD=$(BOARD) LEG=$(LEG)
 	$(DOCKER_RUN) -v "$(abspath $(DEV_TRUST))":/devtrust:ro -e DEV_TRUST=/devtrust -e VERSION=$(VERSION) \
 	  -e ROOTFS=/out/$(notdir $(ROOTFS)) $(TOOLS) /src/os/assemble/dev-channel-image.sh /out/image-dev-$(BOARD)
@@ -278,7 +286,8 @@ dataenc:
 local-firstboot:
 	test/qemu/local-firstboot.sh BOARD=$(BOARD) FUPTO=$(FUPTO)
 
-# Secure Boot + signed UKI (S-13, os/secureboot/README.md): a test image on the efi route with signed UKIs, then SB1-SB7
+# Secure Boot + signed UKI (S-13, os/secureboot/README.md): a test image on the efi route with signed UKIs, then SB1-SB9
+# (SB8 and SB9: the same image with Secure Boot off, Lane S)
 # under OVMF Secure Boot with throwaway keys. KVM host (CI image workflow) for the SB1 gate; TCG is BLOCKED-slow.
 secureboot-image: tools
 	@test -f $(OUT)/rootfs-$(LEG)-x86_64-efi.tar || $(MAKE) rootfs BOARD=x86_64-efi LEG=$(LEG)

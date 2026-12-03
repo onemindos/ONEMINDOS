@@ -147,16 +147,43 @@ BOOT_ROUTES = ("grub", "efi")
 EFI_SLOT_PARTS = ("onemind-boot-a", "onemind-boot-b")
 
 
+def default_boot(board):
+    """The boot route this board's images use unless a build says otherwise: board.yaml `boot:`, GRUB when absent
+    (D-019, Lane S: x86_64-efi says efi; vm, cloud, cloud-proxmox, x86_64-efi-nvidia and x86_64-efi-rt stay on GRUB).
+    The Makefile's SECUREBOOT default follows it; this assembler's own --boot default stays grub, so a script that
+    names no route (test fixtures) keeps building what it built before."""
+    boot = board.get("boot", "grub")
+    if boot not in BOOT_ROUTES:
+        sys.exit(f"ERROR: {board['name']}: board.yaml boot must be one of {BOOT_ROUTES}, not {boot!r}")
+    return boot
+
+
+def route_compatible(board, boot):
+    """The RAUC compatible of this board on this boot route. The two routes never share one. RAUC refuses a bundle
+    whose compatible is not the box's own (system.conf), so a GRUB-route box is never offered a signed-UKI bundle and
+    a UKI-route box never a GRUB one: either would leave the box with a root that expects the other boot route."""
+    if boot == "grub":
+        return board["compatible"]
+    if boot != "efi":
+        raise ValueError(f"boot route must be one of {BOOT_ROUTES}: {boot!r}")
+    c = board.get("efi_compatible")
+    if not c or c == board["compatible"]:
+        sys.exit(f"ERROR: {board['name']}: the efi route needs its own RAUC compatible (board.yaml efi_compatible, "
+                 f"different from compatible {board['compatible']!r})")
+    return c
+
+
 def render_rauc_conf(board, boot="grub"):
     """/etc/rauc/system.conf for this board: the GRUB backend (default), or the efi backend for a Secure Boot image."""
-    conf = open(os.path.join(OS_DIR, "rauc", "system.conf.in")).read().replace("@COMPATIBLE@", board["compatible"])
+    conf = open(os.path.join(OS_DIR, "rauc", "system.conf.in")).read()
     if boot == "grub":
-        return conf.replace("@BOOTLOADER@", board["rauc_bootloader"])
+        return conf.replace("@COMPATIBLE@", route_compatible(board, boot)).replace("@BOOTLOADER@", board["rauc_bootloader"])
     if boot != "efi":
         raise ValueError(f"boot route must be one of {BOOT_ROUTES}: {boot!r}")
     labels = [p["label"] for p in board["layout_data"]["partitions"]]
     if board.get("route") != "grub-efi" or not all(l in labels for l in EFI_SLOT_PARTS):
         sys.exit(f"ERROR: the efi boot route needs an EFI board with {' and '.join(EFI_SLOT_PARTS)} ({board['name']})")
+    conf = conf.replace("@COMPATIBLE@", route_compatible(board, boot))
     lines = []
     for l in conf.splitlines():
         if l.startswith("grubenv="):
@@ -580,7 +607,8 @@ def cmd_disk(a):
 
 # ------------------------------------------------------------------ bundle
 def bundle_manifest(board, version, fmt, efi=False):
-    m = (f"[update]\ncompatible={board['compatible']}\nversion={version}\n\n"
+    # A bundle that carries signed UKIs is a UKI-route bundle and says so in its compatible (route_compatible).
+    m = (f"[update]\ncompatible={route_compatible(board, 'efi' if efi else 'grub')}\nversion={version}\n\n"
          f"[bundle]\nformat={fmt}\n\n[image.rootfs]\nfilename=rootfs.ext4\n")
     if efi:   # the slot's signed UKIs, written to the target's boot partition (system.conf: [slot.efi.N] parent=rootfs.N)
         m += "\n[image.efi]\nfilename=efi.vfat\n"
@@ -595,6 +623,15 @@ def cmd_bundle(a):
     efi = bool(sb_key or sb_cert)
     if efi and not (sb_key and sb_cert and work):
         sys.exit("ERROR: a Secure Boot bundle needs --sb-key, --sb-cert and --work (the tree its kernel comes from)")
+    if efi and getattr(a, "dev_channel", False):
+        sys.exit("ERROR: dev updates do not ship a Secure Boot trust chain")
+    # The bundle's route must be the route of the root it carries: a UKI bundle whose root expects GRUB (or the
+    # reverse) would pass RAUC's compatible check on the wrong boxes. With --work the tree tells which route it is.
+    if work and os.path.exists(os.path.join(work, "tree", "etc", "rauc", "system.conf")):
+        tree_boot = tree_bootloader(os.path.join(work, "tree"))
+        if (tree_boot == "efi") != efi:
+            sys.exit(f"ERROR: the tree in {work} is built for the {tree_boot} backend, but this bundle is a "
+                     f"{'signed-UKI' if efi else 'GRUB'}-route bundle (give --sb-key/--sb-cert exactly for an efi tree)")
     d = tempfile.mkdtemp(prefix="bundle-", dir=os.path.dirname(os.path.abspath(a.out)))
     try:
         os.link(a.system, os.path.join(d, "rootfs.ext4")) if same_fs(a.system, d) else shutil.copyfile(a.system, os.path.join(d, "rootfs.ext4"))
@@ -639,7 +676,7 @@ def cmd_image(a):
     if a.cert and a.key:
         bundle = os.path.join(a.out_dir, f"onemind-{a.board}-{a.version}.raucb")
         cmd_bundle(argparse.Namespace(board=a.board, system=system, version=a.version, cert=a.cert,
-                                      key=a.key, out=bundle, format="verity", **sb))
+                                      key=a.key, out=bundle, format="verity", **dict(sb, work=a.work)))
         outs.append(bundle)
         # A second bundle one version later, signed by the same throwaway CA, so a founder kit
         # (LT-DO-01, LT-X86-01) can run a real A -> B update on the image it just flashed.
@@ -650,7 +687,7 @@ def cmd_image(a):
         cmd_ext4(argparse.Namespace(work=a.work, out=system, size_mib=None))
         nbundle = os.path.join(a.out_dir, f"onemind-{a.board}-{nxt}.raucb")
         cmd_bundle(argparse.Namespace(board=a.board, system=system, version=nxt, cert=a.cert,
-                                      key=a.key, out=nbundle, format="verity", **sb))
+                                      key=a.key, out=nbundle, format="verity", **dict(sb, work=a.work)))
         outs.append(nbundle)
     shutil.copyfile(os.path.join(a.work, "tree", "usr/lib/onemind/packages.txt"),
                     os.path.join(a.out_dir, f"onemind-{a.board}-{a.version}.packages.txt"))
@@ -693,7 +730,8 @@ def main():
     i.add_argument("--out-dir", required=True)
     for p in (d, i, b):   # Secure Boot (S-13): one signed UKI per slot on the disk and in the bundle; a dev image has none
         p.add_argument("--sb-key"); p.add_argument("--sb-cert")
-    b.add_argument("--work", help="Secure Boot bundle: the assembler work dir whose tree/ holds the kernel and initrd")
+    b.add_argument("--work", help="the assembler work dir whose tree/ the root came from: required for a Secure Boot "
+                                  "bundle (its kernel and initrd); with it, the bundle's route must match the tree's")
     b.add_argument("--dev-channel", action="store_true", help="lab-only RAUC compatibility")
     a = ap.parse_args()
     a.fn(a)

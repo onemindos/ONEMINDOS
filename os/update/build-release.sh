@@ -47,7 +47,11 @@ $A bundle --board "$BOARD" --system "$W/system.ext4" --version "$VERSION" --cert
 rauc info --keyring="$K/ca.pem" "$OUTDIR/$B.raucb" > "$OUTDIR/$B.rauc-info.txt"
 cp "$K/ca.pem" "$OUTDIR/$B.keyring.pem"
 cp "$W/tree/usr/lib/onemind/packages.txt" "$OUTDIR/$B.packages.txt"
-COMPAT=$(sed -n 's/^compatible: *//p' "$SRC/os/boards/$BOARD/board.yaml")
+# The compatible and boot route come from the tree the bundle's root was made from, not from board.yaml: one board can
+# be built on either boot route, and each route has its own RAUC compatible (assemble.py route_compatible, Lane S).
+COMPAT=$(sed -n 's/^compatible=//p' "$W/tree/etc/rauc/system.conf")
+BOOTROUTE=$(sed -n 's/^bootloader=//p' "$W/tree/etc/rauc/system.conf")
+[ -n "$COMPAT" ] && [ -n "$BOOTROUTE" ] || { echo "ERROR: no compatible= or bootloader= in the tree's system.conf" >&2; exit 2; }
 MINFROM=$(sed -n 's/.*"min_from_version": *"\([^"]*\)".*/\1/p' "$SRC/os/update/channel.json")
 cat > "$OUTDIR/release-$BOARD.json" <<EOF
 {
@@ -55,6 +59,7 @@ cat > "$OUTDIR/release-$BOARD.json" <<EOF
   "board": "$BOARD",
   "version": "$VERSION",
   "compatible": "$COMPAT",
+  "boot_route": "$BOOTROUTE",
   "min_from_version": "$MINFROM",
   "security": true,
   "snapshot": "$SNAPSHOT",

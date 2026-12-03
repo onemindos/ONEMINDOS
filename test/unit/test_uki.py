@@ -225,7 +225,9 @@ class EfiBundle(unittest.TestCase):
 
     def test_manifest_carries_the_efi_image(self):
         m = ini(assemble.bundle_manifest(self.board, "2", "verity", efi=True))
-        self.assertEqual(m["update"]["compatible"], self.board["compatible"])
+        # A UKI bundle names the efi route's compatible, never the GRUB route's (Lane S, RouteGuard below).
+        self.assertEqual(m["update"]["compatible"], self.board["efi_compatible"])
+        self.assertNotEqual(m["update"]["compatible"], self.board["compatible"])
         self.assertEqual(m["update"]["version"], "2")
         self.assertEqual(m["image.rootfs"]["filename"], "rootfs.ext4")
         self.assertEqual(m["image.efi"]["filename"], "efi.vfat")
@@ -233,6 +235,7 @@ class EfiBundle(unittest.TestCase):
     def test_plain_manifest_has_no_efi_image(self):
         m = ini(assemble.bundle_manifest(self.board, "2", "verity"))
         self.assertNotIn("image.efi", m)
+        self.assertEqual(m["update"]["compatible"], self.board["compatible"])
 
     def test_efi_bundle_needs_the_tree_and_both_key_halves(self):
         base = dict(board="x86_64-efi", system="x", version="2", cert="c", key="k", out="o.raucb", format="verity")
@@ -492,13 +495,45 @@ class RollbackHarness(unittest.TestCase):
         self.assertIn("bad-boot-init", t)
 
 
-class BoardOption(unittest.TestCase):
-    """SECUREBOOT=1 is a board option that is off by default (make image, dev-image.sh)."""
+BOARDS_DIR = os.path.join(ROOT, "os", "boards")
+# Founder decision D-019 and the Lane S defaults: x86_64-efi boots the signed-UKI route; these stay on GRUB.
+GRUB_BOARDS = ("vm", "cloud", "cloud-proxmox", "x86_64-efi-nvidia", "x86_64-efi-rt")
 
-    def test_makefile_default_is_off_and_passed_to_the_script(self):
+
+def make_n(*args):
+    """make's own dry run: prints the commands, runs none."""
+    env = {"PATH": os.environ["PATH"], "HOME": os.environ.get("HOME", "/tmp")}
+    out = tempfile.mkdtemp()
+    try:
+        r = subprocess.run(["make", "-n", "-C", ROOT, f"OUT={out}", "TOOLS=t", *args], env=env, capture_output=True,
+                           text=True)
+    finally:
+        shutil.rmtree(out, ignore_errors=True)
+    if r.returncode:
+        raise AssertionError(r.stdout + r.stderr)
+    return r.stdout
+
+
+class BoardOption(unittest.TestCase):
+    """The boot route is a board default (board.yaml `boot:`) that `make image` follows through SECUREBOOT; the
+    command line can still override it (Lane S, D-019)."""
+
+    def test_makefile_default_follows_the_board_and_is_passed_to_the_script(self):
         mk = open(os.path.join(ROOT, "Makefile")).read()
-        self.assertRegex(mk, r"(?m)^SECUREBOOT \?= 0$")
+        self.assertRegex(mk, r"(?m)^SECUREBOOT \?= \$\(if \$\(filter efi,\$\(BOOT_DEFAULT\)\),1,0\)$")
         self.assertIn("-e SECUREBOOT=$(SECUREBOOT)", mk)
+
+    @unittest.skipUnless(shutil.which("make"), "needs make")
+    def test_make_image_builds_the_uki_route_on_x86_only(self):
+        self.assertIn(" -e SECUREBOOT=1 ", make_n("image", "BOARD=x86_64-efi"))
+        for b in GRUB_BOARDS:
+            self.assertIn(" -e SECUREBOOT=0 ", make_n("image", f"BOARD={b}"), b)
+        self.assertIn(" -e SECUREBOOT=0 ", make_n("image", "BOARD=x86_64-efi", "SECUREBOOT=0"))
+
+    def test_board_defaults(self):
+        self.assertEqual(assemble.default_boot(assemble.load_board("x86_64-efi")), "efi")
+        for b in GRUB_BOARDS:
+            self.assertEqual(assemble.default_boot(assemble.load_board(b)), "grub", b)
 
     def test_script_only_adds_signing_when_asked_and_only_on_x86_efi(self):
         t = open(os.path.join(ROOT, "os", "assemble", "dev-image.sh")).read()
@@ -516,6 +551,72 @@ class BoardOption(unittest.TestCase):
             shutil.rmtree(out, ignore_errors=True)
         self.assertEqual(r.returncode, 2, r.stderr)
         self.assertIn("only for BOARD=x86_64-efi", r.stderr)
+
+
+class RouteGuard(unittest.TestCase):
+    """A GRUB-route box is never offered a UKI-route bundle, or the reverse: each route has its own RAUC compatible
+    (RAUC refuses a bundle whose compatible is not the box's), and a bundle's route must match its root's."""
+
+    def setUp(self):
+        self.board = assemble.load_board("x86_64-efi")
+
+    def test_each_route_writes_its_own_compatible_into_system_conf(self):
+        grub = ini(assemble.render_rauc_conf(self.board, "grub"))["system"]["compatible"]
+        efi = ini(assemble.render_rauc_conf(self.board, "efi"))["system"]["compatible"]
+        self.assertEqual(grub, self.board["compatible"])
+        self.assertEqual(efi, self.board["efi_compatible"])
+        self.assertNotEqual(grub, efi)
+
+    def test_box_and_bundle_of_the_same_route_match_and_cross_routes_never_do(self):
+        box = {r: ini(assemble.render_rauc_conf(self.board, r))["system"]["compatible"] for r in ("grub", "efi")}
+        bundle = {r: ini(assemble.bundle_manifest(self.board, "2", "verity", efi=(r == "efi")))["update"]["compatible"]
+                  for r in ("grub", "efi")}
+        self.assertEqual(box, bundle)
+        self.assertNotEqual(box["grub"], bundle["efi"])
+        self.assertNotEqual(box["efi"], bundle["grub"])
+
+    def test_no_two_boards_or_routes_share_a_compatible(self):
+        seen = {}
+        for name in sorted(os.listdir(BOARDS_DIR)):
+            y = os.path.join(BOARDS_DIR, name, "board.yaml")
+            if not os.path.exists(y):
+                continue
+            b = assemble.load_yaml(y)
+            for key in ("compatible", "efi_compatible"):
+                if b.get(key):
+                    self.assertNotIn(b[key], seen, f"{name} {key} = {seen.get(b[key])}")
+                    seen[b[key]] = f"{name} {key}"
+        self.assertIn(self.board["efi_compatible"], seen)
+
+    def test_an_efi_route_without_its_own_compatible_is_refused(self):
+        for bad in ({}, {"efi_compatible": self.board["compatible"]}):
+            b = {k: v for k, v in self.board.items() if k != "efi_compatible"}
+            b.update(bad)
+            with self.assertRaisesRegex(SystemExit, "own RAUC compatible"):
+                assemble.render_rauc_conf(b, "efi")
+            with self.assertRaisesRegex(SystemExit, "own RAUC compatible"):
+                assemble.bundle_manifest(b, "2", "verity", efi=True)
+
+    def test_a_bundle_must_carry_a_root_of_its_own_route(self):
+        base = dict(board="x86_64-efi", system="x", version="2", cert="c", key="k", out="o.raucb", format="verity")
+        with tempfile.TemporaryDirectory() as d:
+            tree_with_conf(d, assemble.render_rauc_conf(self.board, "efi"))
+            with self.assertRaisesRegex(SystemExit, "efi backend"):       # an efi root in a GRUB-route bundle
+                assemble.cmd_bundle(argparse.Namespace(**base, sb_key=None, sb_cert=None, work=d))
+            tree_with_conf(d, assemble.render_rauc_conf(self.board, "grub"))
+            with self.assertRaisesRegex(SystemExit, "grub backend"):      # a GRUB root in a UKI bundle
+                assemble.cmd_bundle(argparse.Namespace(**base, sb_key="k", sb_cert="c", work=d))
+
+    def test_dev_channel_bundles_stay_on_grub(self):
+        base = dict(board="x86_64-efi", system="x", version="2", cert="c", key="k", out="o.raucb", format="verity")
+        with tempfile.TemporaryDirectory() as d, self.assertRaisesRegex(SystemExit, "dev updates"):
+            assemble.cmd_bundle(argparse.Namespace(**base, sb_key="k", sb_cert="c", work=d, dev_channel=True))
+
+    def test_the_release_json_takes_compatible_and_route_from_the_built_tree(self):
+        t = open(os.path.join(ROOT, "os", "update", "build-release.sh")).read()
+        self.assertIn("""COMPAT=$(sed -n 's/^compatible=//p' "$W/tree/etc/rauc/system.conf")""", t)
+        self.assertIn('"boot_route": "$BOOTROUTE"', t)
+        self.assertNotRegex(t, r"\^compatible: .*board\.yaml")
 
 
 if __name__ == "__main__":

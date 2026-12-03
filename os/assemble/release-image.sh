@@ -19,7 +19,7 @@ SRC=$(cd "$(dirname "$0")/../.." && pwd)
 die() { echo "REFUSED: $*" >&2; exit 2; }
 [ -n "${TRUSTDIR:-}" ] || die "TRUSTDIR (the release CA certificate) is not set; without release keys use dev-image.sh (make image)"
 case "$VERSION" in *-dev*) die "'$VERSION' is a development version; a release-keyed image carries a release version" ;; esac
-[ "${SECUREBOOT:-0}" = 0 ] || die "SECUREBOOT=1 needs the release Secure Boot key, which this path does not take (os/secureboot/README.md)"
+[ "${SECUREBOOT:-0}" = 0 ] || die "SECUREBOOT=1 (the signed-UKI route, the x86_64-efi default since Lane S, D-019) needs the release Secure Boot key, which this path does not take yet (Lane S part S-CD, os/secureboot/README.md). An interim GRUB-route release must say SECUREBOOT=0 (founder exception, rv7 OS-04)"
 # Names only: nothing in TRUSTDIR but keyring.pem is ever opened.
 for f in "$TRUSTDIR"/* "$TRUSTDIR"/.[!.]*; do
   [ -e "$f" ] || continue

@@ -392,10 +392,11 @@ def docker_runs(out):
 
 
 class DryRunDevPathIsUnchanged(unittest.TestCase):
-    """Without release keys the stick's image is `make image` with dev-image.sh, exactly as image.yml runs it."""
+    """Without release keys the stick's image is `make image` with dev-image.sh, exactly as image.yml runs it. Since
+    Lane S that image is on x86_64-efi's default boot route, the signed-UKI route (SECUREBOOT=1, throwaway db key)."""
 
     DEV = (r'docker run --rm --platform linux/amd64 -v "{root}":/src:ro -v "{root}/{out}":/out -e VERSION={v} '
-           r'-e BOARD=x86_64-efi -e SECUREBOOT=0 -e ROOTFS=/out/rootfs-debian-x86_64-efi.tar -e SOURCE_DATE_EPOCH=\d* '
+           r'-e BOARD=x86_64-efi -e SECUREBOOT=1 -e ROOTFS=/out/rootfs-debian-x86_64-efi.tar -e SOURCE_DATE_EPOCH=\d* '
            r'onemind-tools:ci\s+/src/os/assemble/dev-image.sh /out/image-x86_64-efi')
 
     def setUp(self):
@@ -420,12 +421,23 @@ class DryRunDevPathIsUnchanged(unittest.TestCase):
         self.assertNotRegex(out, r"TRUSTDIR|release-image")
 
     def test_make_release_image_mounts_only_the_trust_folder(self):
-        out = make_n(self.out, "release-image", "BOARD=x86_64-efi", "TOOLS=onemind-tools:ci", f"VERSION={V}", "TRUST=/tmp/trust-x")
+        # SECUREBOOT=0: the interim GRUB-route release (security-nightly) until Lane S part S-CD signs UKI releases.
+        out = make_n(self.out, "release-image", "BOARD=x86_64-efi", "TOOLS=onemind-tools:ci", f"VERSION={V}", "TRUST=/tmp/trust-x",
+                     "SECUREBOOT=0")
         runs = docker_runs(out)
         self.assertEqual(len(runs), 1, out)
         self.assertIn('-v "/tmp/trust-x":/trust:ro -e TRUSTDIR=/trust', runs[0])
         self.assertRegex(runs[0], r"onemind-tools:ci\s+/src/os/assemble/release-image.sh /out/image-x86_64-efi$")
         self.assertNotRegex(runs[0], r"KEYDIR|SECUREBOOT=1|\.key\b|dev-image")
+
+    def test_x86_release_image_is_refused_by_default_until_uki_releases_are_signed(self):
+        # x86_64-efi defaults to the signed-UKI route (Lane S, D-019). Without SECUREBOOT=0 the script gets
+        # SECUREBOOT=1 and refuses: no release ever falls back to GRUB without saying so.
+        out = make_n(self.out, "release-image", "BOARD=x86_64-efi", "TOOLS=onemind-tools:ci", f"VERSION={V}", "TRUST=/tmp/trust-x")
+        runs = docker_runs(out)
+        self.assertIn(" -e SECUREBOOT=1 ", runs[0])
+        self.assertIn('[ "${SECUREBOOT:-0}" = 0 ] || die', read(RELEASE_IMAGE))
+        self.assertIn("SECUREBOOT=0", read(RELEASE_IMAGE))      # the refusal names the explicit interim switch
 
     def test_make_release_image_passes_secureboot_on_so_the_script_refuses_it(self):
         out = make_n(self.out, "release-image", "BOARD=x86_64-efi", "TOOLS=onemind-tools:ci", f"VERSION={V}",
