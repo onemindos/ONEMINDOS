@@ -8,6 +8,8 @@ const ERRORS = {
   needs_pinned_box: 'This box has no pinned certificate, so the hub window will not load it.',
   no_update_pending: 'That update is no longer ready. It will be checked again shortly.',
   update_endpoint_refused: 'The update address was refused because it is not HTTPS.',
+  update_check_failed: 'Your box did not answer the update check. It is tried again in six hours.',
+  update_download_refused: 'Your box named a download outside its own update files, so nothing was fetched.',
   unauthorized: 'The box did not accept this token. Create a new one on the box and try again.',
   unreachable: 'Cannot reach the box. Check that it is on and that this computer is on the same network.',
   needs_https:
@@ -265,6 +267,20 @@ export function updateStrip(check) {
     notes: typeof a.notes === 'string' ? a.notes.trim().slice(0, 600) : '',
     action: 'Install and restart',
   };
+}
+
+/**
+ * The quiet line about app updates when there is nothing to install: why they are off, or where they come from.
+ * Updates come only from the owner's own box, signed with the owner's update key (src-tauri/src/updates.rs).
+ */
+export function updateNote(check) {
+  if (!check) return null;
+  if (check.note === 'key_missing') {
+    return 'App updates are off until your update-signing key exists (made in the key ceremony, Step 5). Then they come from your own box, and this app checks your signature before installing.';
+  }
+  if (check.note === 'no_box') return 'App updates come from your own box. Join your box with its link to get them.';
+  if (check.configured && !check.available && check.source) return `Up to date. Updates come from ${check.source}.`;
+  return null;
 }
 
 // ---- "Needs you" and box health (D-016 home; src-tauri/src/api.rs parse_alerts, parse_os, parse_storage) ----

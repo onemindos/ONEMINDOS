@@ -88,6 +88,9 @@ const ROUTES: &[(&str, &str, &[&str], Option<(&[&str], &[&str])>)] = &[
     ("post", "/v1/mesh/devices", &[], Some((&["202"], &["id"]))),
     ("post", "/v1/mesh/devices/key", &[], Some((&["200"], &["control_url", "auth_key"]))),
     ("get", "/v1/tls/onemind.mobileconfig", &[], None),
+    // H7b: app updates from the owner's box (updates.rs, through tauri-plugin-updater over the pinned client).
+    ("get", "/v1/desktop/update/{channel}/{platform}", &[], None),
+    ("get", "/v1/desktop/update/files/{channel}/{name}", &[], None),
 ];
 
 /// What the desktop uses that the spec does not declare today. Each is asserted still undeclared,

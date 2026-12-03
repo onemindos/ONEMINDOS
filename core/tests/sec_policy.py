@@ -1041,6 +1041,11 @@ POLICY |= {
                                     "mesh.reach.set for the owner's approval"),
     ("POST", "/v1/mesh/reach/test"): Row(ONLY_OWNER, w.p_missing("/v1/mesh/reach/test"),
                                          f"{_NET}: the live reach test probes the router and the box from inside, owner only"),
+    ("GET", "/v1/desktop/update/{channel}/{platform}"): Row(cells(204, **GONE, plugin=DECIDE, automation=DECIDE, node=DECIDE), w.p_static("/v1/desktop/update/stable/darwin-aarch64"),
+        "desktop app updates from the owner's box (routers/desktop_updates.py): any signed-in caller with instance:read "
+        "(signed release bytes are not secret); the matrix box has none, so 204"),
+    ("GET", "/v1/desktop/update/files/{channel}/{name}"): Row(cells(404, **GONE), w.p_missing("/v1/desktop/update/files/stable/none.tar.gz"),
+        "a desktop update file by name from the box's folder only; the matrix box has none, so a signed-in caller gets 404"),
     ("GET", "/v1/tls"): Row(CHILD_CANNOT, w.p_static("/v1/tls"),
                             "contract §12.7: CA fingerprint and names to any signed-in caller; a child's role defaults do not cover it"),
     ("GET", "/v1/tls/ca.crt"): Row(cells(200), w.p_static("/v1/tls/ca.crt"),
