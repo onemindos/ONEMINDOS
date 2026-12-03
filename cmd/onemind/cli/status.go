@@ -5,6 +5,7 @@ package cli
 import (
 	"errors"
 	"fmt"
+	"net/http"
 
 	"github.com/spf13/cobra"
 
@@ -62,6 +63,7 @@ func statusCommands(a *App) []*cobra.Command {
 			} else if !errors.Is(err, onemind.ErrPermissionDenied) && !errors.Is(err, onemind.ErrNotFound) {
 				return err
 			}
+			enc, encErr := diskEncryption(c)
 			if a.G.JSON {
 				var acts any
 				if pending != nil {
@@ -70,6 +72,7 @@ func statusCommands(a *App) []*cobra.Command {
 				return printJSON(a.Stdout, map[string]any{
 					"schema": "onemind.cli.status/v1", "hub": c.BaseURL(), "instance": inst, "nodes": counts,
 					"actions": acts, "update": nil, "backup": nil, "audit": audit, "attention": attn,
+					"encryption": enc,
 				})
 			}
 			hubNode := dash(deref(inst.HubNodeId))
@@ -89,6 +92,9 @@ func statusCommands(a *App) []*cobra.Command {
 			} else {
 				lines = append(lines, [2]string{"Updates", "not available over the API yet (on the box: onemind update status)"},
 					[2]string{"Backups", "not available on this box"})
+			}
+			if l, ok := encryptionLine(enc, encErr); ok {
+				lines = append(lines, l)
 			}
 			switch {
 			case audit == nil:
@@ -132,4 +138,34 @@ func attentionLines(v *onemind.StatusView) [][2]string {
 		out = append(out, [2]string{"  " + s.name, fmt.Sprintf("%s: %s (%s)", string(s.src.State), s.src.Summary, when)})
 	}
 	return out
+}
+
+// diskEncryption is GET /v1/storage `encryption` (rv7 OS-05): what the data disk's encryption protects in the
+// box's current state. nil with no error when the box reported nothing, the hub is older (404) or this principal
+// may not read it (403).
+func diskEncryption(c *onemind.Client) (*onemind.DiskEncryption, error) {
+	var v struct {
+		Encryption *onemind.DiskEncryption `json:"encryption"`
+	}
+	if err := c.Do(bg(), http.MethodGet, "/v1/storage", nil, &v); err != nil {
+		if errors.Is(err, onemind.ErrPermissionDenied) || errors.Is(err, onemind.ErrNotFound) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	return v.Encryption, nil
+}
+
+// encryptionLine is the "Encryption" line of `onemind status`. A read that failed says so; it never claims
+// the disk is protected.
+func encryptionLine(enc *onemind.DiskEncryption, err error) ([2]string, bool) {
+	switch {
+	case err != nil:
+		return [2]string{"Encryption", "unknown: could not read it (" + err.Error() + ")"}, true
+	case enc == nil:
+		return [2]string{}, false
+	case enc.ResealedAt != nil:
+		return [2]string{"Encryption", enc.Summary + " (TPM re-sealed " + *enc.ResealedAt + ")"}, true
+	}
+	return [2]string{"Encryption", enc.Summary}, true
 }

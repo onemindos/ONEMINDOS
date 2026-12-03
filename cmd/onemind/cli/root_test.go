@@ -86,6 +86,10 @@ func (g *fakeGW) serve(w http.ResponseWriter, r *http.Request) {
 			"apps": src("ok", "none", "2026-11-12T09:00:00Z"), "storage": src("unknown", "the storage service is not enabled", nil),
 			"backups": src("attention", "backups are not set up", "2026-11-12T09:00:00Z"),
 			"updates": src("ok", "up to date", "2026-11-12T09:00:00Z"), "mesh": src("ok", "off", "2026-11-12T09:00:00Z")})
+	case p == "/v1/storage":
+		jsonOut(w, 200, map[string]any{"node_id": "abc", "enabled": false, "available": false,
+			"encryption": map[string]any{"state": "encrypted", "secure_boot": "off", "tpm_sealed": true, "protects": "removed-disk",
+				"summary": "This protects a disk taken out of the box, not a stolen box.", "resealed_at": "2026-12-02T10:00:00Z"}})
 	case p == "/v1/usage":
 		jsonOut(w, 200, map[string]any{"at": "2026-11-20T10:00:00Z",
 			"nodes": []any{map[string]any{"node_id": "abc", "hostname": "hub", "status": "stale", "stale": true, "last_seen": "2026-11-20T09:59:00Z",
@@ -242,11 +246,13 @@ func TestLoginContextsAndConfigModes(t *testing.T) {
 	if r := run(t, "", false, "--context", "home", "nodes"); r.code != ExitNotFound {
 		t.Fatalf("old name: %+v", r)
 	}
-	if r := run(t, "", false, "status", "--json"); r.code != 0 || !strings.Contains(r.out, `"onemind.cli.status/v1"`) {
+	if r := run(t, "", false, "status", "--json"); r.code != 0 || !strings.Contains(r.out, `"onemind.cli.status/v1"`) ||
+		!strings.Contains(r.out, `"protects": "removed-disk"`) {
 		t.Fatalf("status %+v", r)
 	}
 	if r := run(t, "", false, "status"); r.code != 0 || !strings.Contains(r.out, "unknown: the storage service is not enabled (not read)") ||
-		!strings.Contains(r.out, "Needs attention") {
+		!strings.Contains(r.out, "Needs attention") ||
+		!strings.Contains(r.out, "not a stolen box. (TPM re-sealed 2026-12-02T10:00:00Z)") {
 		t.Fatalf("status text %+v", r)
 	}
 	if r := run(t, "", false, "logout"); r.code != 0 {
