@@ -41,6 +41,7 @@ from ..catalog import AppEntry
 from ..errors import ApiError
 from ..scan import MAX_AGE, ScanRecord, scan_problem
 from . import provenance as prov
+from ..vexkev import load_vex
 from .imagescan import host_arch
 from .sources import static_scan
 from .store import AppStoreRepository, ImageScan
@@ -72,6 +73,8 @@ def app_record(rows: list[ImageScan]) -> ScanRecord:
         "high": sum(n(t, "high") for t in tri),
         "high_fixable": sum(n(t, "high_fixable") for t in tri) if all("high_fixable" in t for t in tri) else None,
         "secrets": sum(int(r.entry.get("secrets") or 0) for r in rows), "other_fail": False,
+        # Every CVE id found, also those a VEX statement suppressed: a KEV CVE is never hidden (N-02).
+        "cves": sorted({str(c) for r in rows for k in ("cves", "vex_suppressed_cves") for c in r.entry.get(k) or []}),
     }
     failed = [r for r in rows if r.result == "fail"]
     if failed:
@@ -180,6 +183,8 @@ class BoxScans:
         scanner: Any = self.store.image_scanner
         name, own = str(getattr(scanner, "name", "unknown"))[:40], self.arch()
         arches = list(dict.fromkeys([own, arch or own]))
+        if callable(getattr(scanner, "set_vex", None)):  # the release's mirrored publisher VEX (task 7)
+            scanner.set_vex(load_vex(self.store.gw.catalog.release_dir()))
         problems, images = static_scan(app)
         rows, scanned, problem = self.rows(), [], None
         claims, trusted_root = self.claims(app)

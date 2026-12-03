@@ -190,17 +190,29 @@ jobs:
           root="$(find "$HOME/.sigstore/root" -path '*/targets/trusted_root.json' -print -quit)"
           if [ -n "$root" ]; then cp "$root" "$RUNNER_TEMP/trusted_root.json"; else echo "::warning::no trusted_root.json"; fi
 
+      # Market 3.0 task 7: the CISA KEV list travels in the release; a box shows an app whose images hold one of its
+      # CVEs as Red. A failed download fails the build: a release must not silently drop the list.
+      - name: Fetch the CISA KEV catalogue
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 3 --max-time 120 -o "$RUNNER_TEMP/cisa-kev.json" \
+            https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json
+
       - name: Build the release
         id: build
         run: |
           set -euo pipefail
+          # Optional inputs: the KEV list (fetched above) and the reviewed VEX mirror (catalogue/vex/*.json, OpenVEX).
+          extra=()
+          [ -f "$RUNNER_TEMP/cisa-kev.json" ] && extra+=(--kev "$RUNNER_TEMP/cisa-kev.json")
+          [ -d catalogue/vex ] && extra+=(--vex-dir catalogue/vex)
           version="$(date -u +%Y.%m%d).${GITHUB_RUN_NUMBER}.${GITHUB_RUN_ATTEMPT}"
           out="$RUNNER_TEMP/release"
           root=()
           if [ -f "$RUNNER_TEMP/trusted_root.json" ]; then root=(--trusted-root "$RUNNER_TEMP/trusted_root.json"); fi
           python3 -I sdk/tools/catalogue-build --version "$version" \
             --built-at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --results "$RUNNER_TEMP/results" --out "$out" \
-            --previous "$RUNNER_TEMP/previous/index.json" "${root[@]}"
+            --previous "$RUNNER_TEMP/previous/index.json" ${root[@]+"${root[@]}"} ${extra[@]+"${extra[@]}"}
           {
             echo "version=$version"
             echo "errors=$(jq -r '[.errors, .left_out | keys[]] | flatten | join(" ")' "$out/summary.json")"

@@ -183,6 +183,33 @@ func TestCatalogNewAppArrivesWithoutOSUpdate(t *testing.T) {
 	}
 }
 
+// Market 3.0 task 7: kev.json and vex/<name>.json travel in the release and land in the release folder;
+// anything else outside apps/ is still refused.
+func TestCatalogCarriesKevAndVex(t *testing.T) {
+	f := newCatFixture(t)
+	f.add("1.1", catalogTar(t, tarEntry{name: "index.json", body: indexJSON(t, "1.1", []string{"alpha"}, nil)},
+		tarEntry{name: "apps/alpha/onemind.app.yaml", body: "id: alpha\n"},
+		tarEntry{name: "kev.json", body: `{"cves":["CVE-2024-0001"]}`},
+		tarEntry{typ: tar.TypeDir, name: "vex/"},
+		tarEntry{name: "vex/publisher.json", body: "{}"}))
+	f.publish()
+	if res, err := f.sync(); err != nil || res.Apps != 1 {
+		t.Fatalf("sync = %+v, %v", res, err)
+	}
+	for _, p := range []string{"kev.json", "vex/publisher.json"} {
+		if _, err := os.Stat(filepath.Join(f.cfg.StateDir, "current", p)); err != nil {
+			t.Fatalf("%s not in the active release: %v", p, err)
+		}
+	}
+	g := newCatFixture(t)
+	g.add("1.1", catalogTar(t, tarEntry{name: "index.json", body: indexJSON(t, "1.1", []string{"alpha"}, nil)},
+		tarEntry{name: "apps/alpha/onemind.app.yaml", body: "id: alpha\n"}, tarEntry{name: "vex/../evil.json", body: "{}"}))
+	g.publish()
+	if _, err := g.sync(); err == nil {
+		t.Fatal("a vex path outside vex/ was accepted")
+	}
+}
+
 func TestCatalogTamperedBundleRefused(t *testing.T) {
 	f := newCatFixture(t)
 	f.add("1.1", goodTar(t, "1.1", "alpha"))

@@ -365,19 +365,29 @@ class Catalog:
             self._parsed[path] = (sig, outcome)
         return outcome
 
+    def release_dir(self) -> Path | None:
+        """The active channel release folder (index.json, apps/, kev.json, vex/), or None without one."""
+        if self.channel_dir is None:
+            return None
+        try:
+            real = (self.channel_dir / "current").resolve(strict=True)
+        except OSError:
+            return None
+        if not real.is_relative_to((self.channel_dir / "releases").resolve()):
+            log.warning("catalog channel: current points outside releases/; ignored")
+            return None
+        return real
+
     def _channel_manifests(self) -> list[Path]:
         """Manifests of the active channel catalog, or [] when there is none.
 
         `current` must be a link that resolves to a folder inside channel_dir/releases: the
         gateway never follows a link out of the channel's own folder.
         """
-        if self.channel_dir is None:
+        real = self.release_dir()
+        if real is None:
             return []
         try:
-            real = (self.channel_dir / "current").resolve(strict=True)
-            if not real.is_relative_to((self.channel_dir / "releases").resolve()):
-                log.warning("catalog channel: current points outside releases/; ignored")
-                return []
             apps = (real / "apps").resolve(strict=True)
             if not apps.is_relative_to(real):
                 return []

@@ -4,6 +4,7 @@
 
   python3 -I sdk/tools/catalogue-build --version V --built-at T --results DIR --out OUT
                                        [--apps-dir apps] [--previous OLD/index.json] [--trusted-root FILE]
+                                       [--kev CISA-KEV.json] [--vex-dir DIR]
 
 MARKET-3.md section 4.2. The release holds every catalogue app's reviewed git entry (apps/<id>/, the
 committed scan.json left out) plus index.json: per app its state, and per image what the nightly scan
@@ -21,6 +22,11 @@ DIR holds one folder per app from the scan jobs, catalogue-scan-<id>/, with exac
   is listed with state "withdrawn" and the reason; the gateway refuses to install or update it. Only a fail
   that is CVEs alone stays "listed", because the box re-scans the CVEs itself (second review N-03). A cosign
   verify failure is proof of tampering, so it is also reported in summary.json "errors" (the run fails).
+Market 3.0 task 7: --kev is CISA's Known Exploited Vulnerabilities catalogue (JSON); the release carries
+its CVE ids as kev.json, and a box shows an app whose images hold one of them as Red (core risk.py).
+--vex-dir holds the mirrored publisher VEX documents (OpenVEX, *.json), carried as vex/<name>.json; the box's
+Trivy applies them offline, so a CVE the publisher says is not exploitable is not counted. A malformed
+KEV file or VEX document is an error (exit 2): a release must never silently drop either.
 An app whose files the box would refuse (a link, an odd name, an image without a sha256 digest) is left
 out of the release and reported, and so is one that breaks a provenance rule (Market 3.0 task 6): a Bitnami
 image, or an image the scan saw without a CPU arch the app declares. An image is P1 only when the gate verified
@@ -147,6 +153,37 @@ def non_cve_failures(scan: dict | None) -> list[str]:
     return reasons
 
 
+CVE = re.compile(r"CVE-[0-9]{4}-[0-9]{4,}")
+VEX_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,80}\.json")
+
+
+def kev_doc(path: Path) -> bytes:
+    """kev.json from CISA's catalogue: the sorted, unique CVE ids and where they came from."""
+    src = json.loads(path.read_text(encoding="utf-8"))
+    vulns = src.get("vulnerabilities") if isinstance(src, dict) else None
+    ids = sorted({v.get("cveID") for v in vulns or [] if isinstance(v, dict)})
+    if not isinstance(vulns, list) or not ids or not all(isinstance(i, str) and CVE.fullmatch(i) for i in ids):
+        raise ValueError(f"{path.name}: not a CISA KEV catalogue (needs vulnerabilities[].cveID)")
+    doc = {"source": "CISA KEV", "catalog_version": str(src.get("catalogVersion") or ""),
+           "date_released": str(src.get("dateReleased") or ""), "cves": ids}
+    return (json.dumps(doc, indent=1, sort_keys=True) + "\n").encode()
+
+
+def vex_docs(d: Path) -> list[tuple[str, bytes]]:
+    """(vex/<name>, bytes) for every OpenVEX document in d, each checked to be a JSON object with statements."""
+    out = []
+    for p in sorted(d.iterdir()):
+        if p.is_symlink() or not p.is_file() or not VEX_NAME.fullmatch(p.name):
+            raise ValueError(f"{p.name}: a VEX folder holds only regular *.json files with a plain name")
+        if p.stat().st_size > MAX_FILE:
+            raise ValueError(f"{p.name}: larger than {MAX_FILE} bytes")
+        doc = json.loads(p.read_text(encoding="utf-8"))
+        if not isinstance(doc, dict) or not isinstance(doc.get("statements"), list):
+            raise ValueError(f"{p.name}: not an OpenVEX document (needs statements[])")
+        out.append((f"vex/{p.name}", p.read_bytes()))
+    return out
+
+
 def app_files(app_dir: Path) -> list[Path]:
     files = []
     for p in sorted(app_dir.rglob("*")):
@@ -177,6 +214,13 @@ def build(args: argparse.Namespace) -> dict:
             raise ValueError(f"{args.trusted_root} is not a Sigstore trusted root")
         index["sigstore_trusted_root"] = "trusted_root.json"
     members: list[tuple[str, Path]] = []
+    extras: list[tuple[str, bytes]] = []
+    if args.kev:
+        extras.append(("kev.json", kev_doc(args.kev)))
+        index["kev"] = {"count": len(json.loads(extras[-1][1])["cves"])}
+    if args.vex_dir:
+        extras += vex_docs(args.vex_dir)
+        index["vex"] = [n.split("/", 1)[1] for n, _ in extras if n.startswith("vex/")]
     for key in selection.inventory(args.apps_dir):
         if key.startswith(selection.SYSTEM_PREFIX):
             continue  # system apps ship signed in the OS image, never on the catalogue channel
@@ -210,7 +254,7 @@ def build(args: argparse.Namespace) -> dict:
                 summary["newly_failing"].append(key)
     if not index["apps"]:
         raise ValueError("no app could be put in the release")
-    if sum(p.stat().st_size for _, p in members) > MAX_TOTAL:
+    if sum(p.stat().st_size for _, p in members) + sum(len(b) for _, b in extras) > MAX_TOTAL:
         raise ValueError("the release would unpack to more than the box accepts")
     args.out.mkdir(parents=True, exist_ok=True)
     body = (json.dumps(index, indent=1, sort_keys=True) + "\n").encode()
@@ -223,6 +267,8 @@ def build(args: argparse.Namespace) -> dict:
         add("index.json", body)
         if root is not None:
             add("trusted_root.json", root)
+        for name, data in extras:
+            add(name, data)
         for name, p in members:
             add(name, p.read_bytes())
     summary["apps"] = len(index["apps"])
@@ -239,10 +285,12 @@ def main(argv: list[str]) -> int:
     p.add_argument("--apps-dir", type=Path, default=common.APPS_DIR)
     p.add_argument("--previous", type=Path, help="the channel's current index.json, for newly_failing")
     p.add_argument("--trusted-root", type=Path, help="Sigstore trusted_root.json the box verifies P1 images with")
+    p.add_argument("--kev", type=Path, help="CISA's Known Exploited Vulnerabilities catalogue (JSON)")
+    p.add_argument("--vex-dir", type=Path, help="mirrored publisher VEX documents (OpenVEX *.json)")
     args = p.parse_args(argv)
     try:
         s = build(args)
-    except (OSError, ValueError, KeyError, yaml.YAMLError) as exc:
+    except (OSError, ValueError, KeyError, AttributeError, yaml.YAMLError) as exc:
         sys.stderr.write(f"error: {exc}\n")
         return 2
     print(f"catalogue {s['version']}: {s['apps']} apps; failing: {len(s['failing'])}; "

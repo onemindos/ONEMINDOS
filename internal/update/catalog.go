@@ -62,12 +62,15 @@ var (
 	catalogNameRE    = regexp.MustCompile(`^catalog-([0-9]+(\.[0-9]+)*)\.tar\.gz$`)
 	catalogVersionRE = regexp.MustCompile(`^[0-9]+(\.[0-9]+)*$`)
 	catalogEntryRE   = regexp.MustCompile(`^apps/[a-z0-9][a-z0-9-]{0,58}(/[A-Za-z0-9._@+=-]+)+$`)
-	catalogDigestRE  = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
-	catalogArchRE    = regexp.MustCompile(`^[a-z0-9]{1,16}$`)
-	catalogStates    = map[string]bool{"listed": true, "deprecated": true, "incompatible": true, "withdrawn": true}
-	catalogClasses   = map[string]bool{"P1": true, "P2": true, "P3": true}
-	catalogKinds     = map[string]bool{"cosign": true, "attestation": true}
-	catalogHTTPSRE   = regexp.MustCompile(`^https://[^\s*]{1,400}$`)
+	// Market 3.0 task 7: the release also carries the CISA KEV list (kev.json) and mirrored publisher
+	// VEX documents (vex/<name>.json); the gateway reads them, the box only unpacks them.
+	catalogExtraRE  = regexp.MustCompile(`^(kev\.json|vex/[A-Za-z0-9][A-Za-z0-9._-]{0,80}\.json)$`)
+	catalogDigestRE = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
+	catalogArchRE   = regexp.MustCompile(`^[a-z0-9]{1,16}$`)
+	catalogStates   = map[string]bool{"listed": true, "deprecated": true, "incompatible": true, "withdrawn": true}
+	catalogClasses  = map[string]bool{"P1": true, "P2": true, "P3": true}
+	catalogKinds    = map[string]bool{"cosign": true, "attestation": true}
+	catalogHTTPSRE  = regexp.MustCompile(`^https://[^\s*]{1,400}$`)
 )
 
 // CatalogIndex is the part of index.json the box checks before it activates a release. Other fields
@@ -353,7 +356,7 @@ func unpackCatalogFiles(file, dir string) (map[string]bool, error) {
 		}
 		name := strings.TrimSuffix(h.Name, "/")
 		if h.Typeflag == tar.TypeDir {
-			if name != "apps" && !strings.HasPrefix(name, "apps/") || path.Clean(name) != name {
+			if name != "apps" && name != "vex" && !strings.HasPrefix(name, "apps/") || path.Clean(name) != name {
 				return nil, fmt.Errorf("directory %q is outside apps/", h.Name)
 			}
 			continue
@@ -361,7 +364,7 @@ func unpackCatalogFiles(file, dir string) (map[string]bool, error) {
 		if h.Typeflag != tar.TypeReg {
 			return nil, fmt.Errorf("%q is not a regular file", h.Name)
 		}
-		if h.Name != catalogIndex && h.Name != catalogTrustRoot && !catalogEntryRE.MatchString(h.Name) || path.Clean(h.Name) != h.Name {
+		if h.Name != catalogIndex && h.Name != catalogTrustRoot && !catalogEntryRE.MatchString(h.Name) && !catalogExtraRE.MatchString(h.Name) || path.Clean(h.Name) != h.Name {
 			return nil, fmt.Errorf("file name %q is not allowed", h.Name)
 		}
 		if seen[h.Name] {
@@ -402,7 +405,7 @@ func unpackCatalogFiles(file, dir string) (map[string]bool, error) {
 		return nil, errors.New("no app (apps/<id>/onemind.app.yaml) inside")
 	}
 	for _, id := range sortedKeys(seen) { // every app folder must carry its manifest
-		if id == catalogIndex || id == catalogTrustRoot {
+		if id == catalogIndex || id == catalogTrustRoot || catalogExtraRE.MatchString(id) {
 			continue
 		}
 		if id2 := strings.Split(id, "/")[1]; !apps[id2] {

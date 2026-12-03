@@ -400,7 +400,8 @@ def test_gateway_fence_and_rbac_let_the_scanner_work_and_nothing_more():
                for r in rule["resources"]}
     # exactly these resources, no secrets, no pods write, no roles
     assert set(granted) == {("batch", "jobs"), ("networking.k8s.io", "networkpolicies"),
-                            ("", "persistentvolumeclaims"), ("", "pods"), ("", "pods/log")}
+                            ("", "persistentvolumeclaims"), ("", "configmaps"), ("", "pods"), ("", "pods/log")}
+    assert granted[("", "configmaps")] == {"get", "create", "update", "patch"}  # the one VEX mirror (task 7); no delete, no list
     assert granted[("", "pods")] <= {"get", "list", "watch"} and granted[("", "pods/log")] == {"get"}
     # everything the scanner writes is granted
     kinds = {"Job": ("batch", "jobs"), "NetworkPolicy": ("networking.k8s.io", "networkpolicies"),
@@ -417,7 +418,7 @@ def test_gateway_fence_and_rbac_let_the_scanner_work_and_nothing_more():
     first = policy["spec"]["validations"][0]["expression"]
     assert 'request.name == "onemind-scan"' in first
     assert 'request.namespace == "onemind-scan"' in first
-    assert '["jobs", "networkpolicies", "persistentvolumeclaims"]' in first
+    assert '["jobs", "networkpolicies", "persistentvolumeclaims", "configmaps"]' in first
     assert 'startsWith("onemind-' not in first and "startsWith(\"onemind" not in first  # no widening to a prefix
     # the namespace-label rule and the roleBinding rule are untouched
     assert "restricted" in policy["spec"]["validations"][1]["expression"]
