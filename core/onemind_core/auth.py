@@ -48,7 +48,7 @@ MCP_SCOPES = (
     "actions:request:app.configure", "actions:request:app.delete_data",
     # Area read tools (#632, surfaces/core.py AREA_TOOLS), named as in identity/scopes.py.
     "backups:read", "updates:read", "alerts:read", "files:read", "logs:read", "work:read",
-    "builtin-records:read", "weather:read",
+    "builtin-records:read", "weather:read", "monitoring:read",
 )
 MCP_FEATURE_SCOPES = frozenset({"actions:request:builtin_record.change"})
 ALWAYS_GRANTED = frozenset({"instance:read"})
@@ -57,7 +57,7 @@ ALWAYS_GRANTED = frozenset({"instance:read"})
 MCP_BY_NAME_ONLY = frozenset({"files:read", "logs:read", "work:read", "builtin-records:read",
                              "actions:request:builtin_record.change", "weather:read"})
 _READER = ("instance:read", "nodes:read", "apps:read", "actions:read:own", "audit:read:own",
-           "backups:read", "updates:read", "alerts:read")
+           "backups:read", "updates:read", "alerts:read", "monitoring:read")
 # One scope per request_action type (the lifecycle.TYPES keys; a test keeps the two in step), so a
 # token holds exactly the types it was granted and the rest are denied by default.
 _REQUEST = tuple(x for x in MCP_SCOPES if x.startswith("actions:request:"))

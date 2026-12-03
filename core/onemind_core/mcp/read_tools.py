@@ -181,6 +181,13 @@ class AreaReads:
         if not (p.is_owner or p.role in ("adult", "agent")):
             raise ApiError(403, "permission_denied", f"{p.kind}/{p.role} may not read backups")
 
+    def get_box_status(self, p: Principal, a: dict):
+        from ..status import build_status
+
+        if not (p.is_owner or p.role in ("adult", "agent")):  # routers/status.py reader()
+            raise ApiError(403, "permission_denied", f"{p.kind}/{p.role} may not read the box status")
+        return build_status(self.gw, self.state).model_dump(mode="json", by_alias=True)
+
     def get_os_updates(self, p: Principal, a: dict):
         return self.svc("osupdate").status()
 
@@ -301,6 +308,8 @@ SHAPES: dict[str, Shape] = {
     "get_backup_status": Shape(("last_run.error", "last_run.message")),
     "list_backup_runs": Shape(("error", "message"), kind="run"),
     "list_backup_snapshots": Shape(("paths.*", "tags.*"), kind="snapshot"),
+    "get_box_status": Shape(("alerts.summary", "approvals.summary", "apps.summary", "storage.summary",
+                             "backups.summary", "updates.summary", "mesh.summary")),
     "get_os_updates": Shape(("install.message",)),
     "get_os_update_history": Shape(("requests.*.message", "events.*.message")),
     "stat_file": Shape(("name", "path")),
