@@ -36,7 +36,7 @@ def strip_escapes(text):
 GATE = r"HEALTH-GATE: \S+ RESULT (\S+) slot=(\w) version=([^\s;]+)([^\n]*)"
 ENV = "grub-editenv /boot/efi/EFI/BOOT/grubenv list"
 # First boot shows the owner token and the boot menu password on the screen only, never on a serial console, unless
-# the machine booted with this systemd credential (rv7 OS-03, CRITERIA-FIRSTBOOT.md section 33). The battery reads
+# the machine booted with this systemd credential (rv7 OS-03, CRITERIA-FIRSTBOOT.md section 34). The battery reads
 # them from the serial log, so every test VM opts in; the image itself is booted unmodified.
 SECRETS_SERIAL = ["-smbios", "type=11,value=io.systemd.credential:onemind.secrets-serial=yes"]
 B = "/run/onemind-test/bundles"

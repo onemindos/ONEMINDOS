@@ -1064,7 +1064,7 @@ class SecretsOffSerial(Box):
 
 
     def test_only_the_test_machines_opt_in(self):
-        # The QEMU harness opts its VMs in (CRITERIA-FIRSTBOOT.md section 33); nothing in the image may.
+        # The QEMU harness opts its VMs in (CRITERIA-FIRSTBOOT.md section 34); nothing in the image may.
         arg = f"io.systemd.credential:{fb.SECRETS_SERIAL_CREDENTIAL}=yes"
         for f in ("run-tests.py", "cloudboot.py"):
             self.assertIn(arg, open(os.path.join(ROOT, "test", "qemu", f)).read(), f)

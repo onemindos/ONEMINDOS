@@ -1220,7 +1220,7 @@ def console(p: Paths, msg: str) -> None:
 # and to /run/onemind (the setup page and the recovery kit read them there). A serial port gets them only when the
 # machine booted with the system credential onemind.secrets-serial=yes (SMBIOS type 11 or systemd.set_credential= on
 # the kernel command line): set by whoever runs the machine or owns its locked boot menu, never by someone who can
-# only read the log. The QEMU battery sets it (test/qemu/CRITERIA-FIRSTBOOT.md section 33); no image does.
+# only read the log. The QEMU battery sets it (test/qemu/CRITERIA-FIRSTBOOT.md section 34); no image does.
 SECRETS_SERIAL_CREDENTIAL = "onemind.secrets-serial"
 SCREEN_TTY = re.compile(r"^tty\d+$")                          # the screen's virtual terminals (tty0 = the one in front)
 SERIAL_TTY = re.compile(r"^(ttyS|ttyAMA|ttyUSB|ttyGS)\d+$")
