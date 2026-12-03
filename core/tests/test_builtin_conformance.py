@@ -381,7 +381,7 @@ def test_a_made_up_credential_is_not_told_the_app_is_off(c, clock, headers):
 def test_public_and_websocket_routes_under_an_owned_prefix_are_shut_when_off(c, clock):
     add_probe_routes(c.app)
     assert c.get("/v1/photos/public-probe").status_code == 200
-    with c.websocket_connect("/v1/photos/live-probe", headers=OWNER) as ws:
+    with c.websocket_connect("/v1/photos/live-probe", headers={**OWNER}) as ws:  # it adds sec-websocket-* to the dict
         assert ws.receive_json() == {"ok": True}
 
     assert run(c, clock, "app.disable", {"app_id": "photos"}).json()["state"] == "succeeded"
@@ -390,7 +390,7 @@ def test_public_and_websocket_routes_under_an_owned_prefix_are_shut_when_off(c, 
     assert r.status_code == 409 and r.json()["reason"] == "app_disabled"
     for headers, status in ((OWNER, 409), ({}, 401), (BOGUS[0], 401)):
         with pytest.raises(WebSocketDenialResponse) as denied, \
-                c.websocket_connect("/v1/photos/live-probe", headers=headers):
+                c.websocket_connect("/v1/photos/live-probe", headers={**headers}):
             pass
         assert denied.value.status_code == status, headers
 

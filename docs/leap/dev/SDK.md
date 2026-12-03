@@ -253,7 +253,7 @@ console.log(done.state);                    // succeeded | failed | cancelled | 
 
 // Owner screen (dashboard / phone):
 try {
-  await om.actions.approve(a.id);
+  await om.actions.approve(a.id, a.plan_sha256);  // name the plan the owner read, or the gateway answers 409 plan_unchecked
 } catch (e) {
   if (e instanceof ExpiredError) showToast('This request expired before you decided.');
   else if (e instanceof PermissionDeniedError) showToast('Only an owner can approve.');
@@ -278,7 +278,7 @@ a = om.actions.request(type="app.install", app_id="ntfy", reason="owner asked fo
 print(a.id, a.state)                       # act_91d0 awaiting_approval
 
 try:
-    om.actions.approve(a.id)               # an agent token always gets this:
+    om.actions.approve(a.id, a.plan_sha256)  # an agent token always gets this:
 except errors.PermissionDenied as e:
     print(e.code, e.status)                # permission_denied 403
 

@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-import { useEffect, useMemo } from 'react';
+import { useEffect } from 'react';
 import { Link } from 'react-router';
-import { OneMind } from '@onemind/sdk';
 import { Card } from '@onemind/ui';
 import { useHub } from '../data/hub';
 import { RECENT_UPDATED } from '../data/homeRecent';
@@ -11,10 +10,11 @@ import { useSignedIn } from '../session';
 import { useShell } from '../shell/Shell';
 import { showsNav } from '../shell/roles';
 import { href } from '../shell/routes';
+import { useGateway } from '../lib/gateway';
 
 export function HomeRecent() {
   const { token, mock } = useSignedIn();
-  const sdk = useMemo(() => new OneMind({ baseUrl: window.location.origin, token }), [token]);
+  const sdk = useGateway(token);
   const { view, role } = useShell();
   const hub = useHub();
   const { data, error, loading, reload } = usePoll(async () => mock ? undefined : (await sdk.me.home.get()).home.recent ?? [], 30_000);

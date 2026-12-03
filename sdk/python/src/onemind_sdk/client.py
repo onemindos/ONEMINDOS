@@ -3,12 +3,14 @@
 
 from __future__ import annotations
 
+import re
 import ssl
 import time
 import warnings
 from collections.abc import Callable, Iterator
 from datetime import UTC, datetime, timedelta
 from typing import Any
+from urllib.parse import parse_qs, urlencode, urlsplit
 
 import httpx
 
@@ -158,21 +160,47 @@ class _Actions(_Ns):
         r = core.action_request(type, app_id, self.c.hub_now(), expires_in, idempotency_key, self.c._expiry)
         return Action.model_validate(self.c.call(r))
 
-    def list(self) -> list[Action]:
-        return [Action.model_validate(a) for a in self.c.call(core.Req("GET", "/v1/actions", retry=True))]
+    def list(self, state: str | None = None, limit: int | None = None) -> list[Action]:
+        """actions.list: ONE page, the newest 100 (the hub pages this list). Not every action: use list_all,
+        or pass state="awaiting_approval" when you only need what waits."""
+        return self.list_page(state=state, limit=limit)[0]
+
+    def list_page(self, state: str | None = None, limit: int | None = None,
+                  cursor: str | None = None) -> tuple[list[Action], str | None]:
+        """One page, newest first, and the cursor of the next page (None at the end)."""
+        q = {k: str(v) for k, v in (("state", state), ("limit", limit), ("cursor", cursor)) if v}
+        path = "/v1/actions" + (f"?{urlencode(q)}" if q else "")
+        body, headers = self.c.request(core.Req("GET", path, retry=True))
+        m = re.search(r'<([^>]+)>\s*;\s*rel="?next"?', headers.get("link", ""))
+        nxt = parse_qs(urlsplit(m.group(1)).query).get("cursor", [None])[0] if m else None
+        return [Action.model_validate(a) for a in body], nxt
+
+    def list_all(self, state: str | None = None, limit: int | None = None, max: int | None = None) -> list[Action]:
+        """Every action matching `state` (follows the cursors), newest first; stops at `max` when given."""
+        out: list[Action] = []
+        cursor = None
+        while True:
+            page, cursor = self.list_page(state=state, limit=limit, cursor=cursor)
+            out += page
+            if max is not None and len(out) >= max:
+                return out[:max]
+            if cursor is None:
+                return out
 
     def get(self, action_id: str) -> Action:
         return Action.model_validate(self.c.call(core.Req("GET", f"/v1/actions/{core.pid(action_id)}", retry=True)))
 
-    def approve(self, action_id: str) -> Action:
-        return self._decide(action_id, "approve")
+    def approve(self, action_id: str, plan_sha256: str | None = None) -> Action:
+        """plan_sha256: the plan the approver was shown (Action.plan_sha256). The gateway refuses an
+        approval of an action that has a plan without it (409 plan_unchecked)."""
+        return self._decide(action_id, "approve", {"plan_sha256": plan_sha256} if plan_sha256 else None)
 
     def deny(self, action_id: str) -> Action:
         return self._decide(action_id, "deny")
 
-    def _decide(self, action_id: str, verb: str) -> Action:
+    def _decide(self, action_id: str, verb: str, body: dict | None = None) -> Action:
         try:
-            return Action.model_validate(self.c.call(core.Req("POST", f"/v1/actions/{core.pid(action_id)}/{verb}")))
+            return Action.model_validate(self.c.call(core.Req("POST", f"/v1/actions/{core.pid(action_id)}/{verb}", body)))
         except OneMindError as e:
             if e.status and e.status < 500:
                 raise

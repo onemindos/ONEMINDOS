@@ -118,16 +118,18 @@ jobs:
           cd android
           gradle_log=$(mktemp)
           gradle_args=(assembleDebug --no-daemon --console=plain)
-          for attempt in 1 2 3; do
+          for attempt in 1 2 3 4 5; do
             if ./gradlew "${gradle_args[@]}" 2>&1 | tee "$gradle_log"; then
               break
             fi
-            if [ "$attempt" -eq 3 ] || ! grep -Fq "could not resolve plugin artifact 'org.gradle.toolchains.foojay-resolver-convention:" "$gradle_log"; then
+            if [ "$attempt" -eq 5 ] || ! grep -Fq "could not resolve plugin artifact 'org.gradle.toolchains.foojay-resolver-convention:" "$gradle_log"; then
               exit 1
             fi
+            # plugins.gradle.org (the only home of the Foojay plugin marker, pinned 1.0.0 by React Native) has short
+            # outages that outlast a 1 minute retry; back off for up to 7.5 minutes in total.
             echo "::warning::Gradle could not resolve the Foojay plugin. Retrying the debug build."
             gradle_args=(assembleDebug --no-daemon --console=plain --refresh-dependencies)
-            sleep "$((attempt * 15))"
+            sleep "$((attempt * 30))"
           done
           ls -l app/build/outputs/apk/debug/app-debug.apk
           # The release step below re-runs expo prebuild, which can remove android/build outputs: keep a copy.

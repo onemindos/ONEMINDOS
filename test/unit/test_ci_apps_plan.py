@@ -1,16 +1,15 @@
 # SPDX-License-Identifier: Apache-2.0
-"""ci-apps gates only the apps a pull request changes, and every app where it counts.
+"""ci-apps gates only the apps a change touches; OS pull requests no longer run app gates.
 
-Founder decision 2026-11-25: a pull request into release/next queued ~80 app gate jobs on the free
-runners even when it changed no app (a go.mod or CLI change re-gated everything). The plan
-(sdk/tools/app-select plan, logic in sdk/tools/applib/selection.py) now gates:
-  - on a pull request: only the apps whose apps/<id>/ files it changes (plus licence-matrix rows),
-    every app when a shared gate input changes, none when no app changes;
-  - on a pull request into main (a landing), the merge queue, the nightly schedule and a manual run:
-    every app.
-Validation of every manifest stays on every run. These tests run the plan through the four PR
-scenarios (no app change, one app change, a shared input change, base main), end to end through git,
-and lock the workflow wiring so nobody silently drops the full runs.
+Founder decision 2026-12-02 (Market 3.0 task 1, supersedes the 2026-11-25 "landings gate every app" rule).
+The plan (sdk/tools/app-select plan, logic in sdk/tools/applib/selection.py) gates:
+  - on a pull request (into any base, main included) and on a merge-queue run: only the apps whose
+    apps/<id>/ files the change touches (plus licence-matrix rows), every app when a shared gate input
+    changes, none when no app changes (an OS change: go.mod, cmd/onemind, gateway files);
+  - on the nightly schedule and a manual run: every app.
+Validation of every manifest (the fast static contract check) stays on every run. These tests run the plan
+through the scenarios, end to end through git, and lock the workflow wiring so nobody silently drops the
+full nightly run or the validate job.
 """
 from __future__ import annotations
 
@@ -76,14 +75,30 @@ class PullRequestScenarios(unittest.TestCase):
                 # Every app, the touched one first (its result comes back first at max-parallel 4).
                 self.assertEqual(plan([path, "apps/beta/README.md"]), ["beta", "alpha", "gamma"])
 
-    def test_a_pull_request_into_main_gates_every_app(self):
-        self.assertEqual(plan([], base="main"), KEYS)
-        self.assertEqual(plan(["docs/x.md"], base="main"), KEYS)
+    def test_a_landing_into_main_is_narrowed_like_any_pull_request(self):
+        """The 2026-11-25 rule (landings gate every app) is gone; OS changes into main gate nothing."""
+        self.assertEqual(plan([], base="main"), [])
+        self.assertEqual(plan(["docs/x.md", "go.mod", "cmd/onemind/main.go"], base="main"), [])
+        self.assertEqual(plan(["apps/beta/README.md"], base="main"), ["beta"])
+        self.assertEqual(plan(["sdk/tools/app-gate"], base="main"), KEYS)
+
+    def test_os_changes_gate_no_app_on_any_base(self):
+        for base in ("main", "release/next", "train/lanes-all", "feature"):
+            for path in ("go.mod", "cmd/onemind/plugin.go", "internal/plugin/validate/validate.go",
+                         "core/onemind_core/catalog.py", "core/onemind_core/scan.py"):
+                with self.subTest(base=base, path=path):
+                    self.assertEqual(plan([path], base=base), [])
 
 
 class OtherEvents(unittest.TestCase):
-    def test_merge_queue_nightly_manual_and_unknown_events_gate_every_app(self):
-        for event in ("merge_group", "schedule", "workflow_dispatch", "push", ""):
+    def test_merge_queue_is_narrowed_like_a_pull_request(self):
+        self.assertEqual(plan([], event="merge_group", base="main"), [])
+        self.assertEqual(plan(["go.mod", "core/onemind_core/scan.py"], event="merge_group", base="main"), [])
+        self.assertEqual(plan(["apps/gamma/onemind.app.yaml"], event="merge_group", base="main"), ["gamma"])
+        self.assertEqual(plan(["sdk/tools/applib/common.py"], event="merge_group", base="main"), KEYS)
+
+    def test_nightly_manual_and_unknown_events_gate_every_app(self):
+        for event in ("schedule", "workflow_dispatch", "push", ""):
             with self.subTest(event=event):
                 self.assertEqual(plan([], event=event, base=""), KEYS)
 
@@ -175,13 +190,35 @@ class EndToEnd(unittest.TestCase):
         self.write("sdk/tools/app-gate", "# gate v2\n")
         self.assertEqual(self.run_plan(self.commit("gate")), ["alpha", "beta"])
 
-    def test_base_main(self):
+    def test_landing_into_main_gates_only_what_it_changes(self):
         self.branch("landing")
         self.write("docs/readme.md", "landing\n")
-        self.assertEqual(self.run_plan(self.commit("landing"), base_ref="main"), ["alpha", "beta"])
+        self.assertEqual(self.run_plan(self.commit("landing"), base_ref="main"), [])
+
+    def test_landing_into_main_that_changes_an_app_gates_that_app(self):
+        self.branch("landing")
+        self.write("apps/alpha/README.md", "alpha\n")
+        self.assertEqual(self.run_plan(self.commit("alpha"), base_ref="main"), ["alpha"])
+
+    def test_merge_queue_gates_only_what_the_queued_change_touches(self):
+        self.branch("gh-readonly-queue/main/pr-1")
+        self.write("docs/readme.md", "queued\n")
+        self.assertEqual(self.run_plan(self.commit("os"), event="merge_group", base_ref="refs/heads/main"), [])
+
+    def test_merge_queue_with_an_app_change_gates_that_app(self):
+        self.branch("gh-readonly-queue/main/pr-2")
+        self.write("apps/beta/README.md", "beta\n")
+        self.assertEqual(self.run_plan(self.commit("beta"), event="merge_group", base_ref="refs/heads/main"), ["beta"])
+
+    def test_merge_queue_without_shas_fails_loudly(self):
+        proc = subprocess.run([sys.executable, "-I", str(self.repo / "sdk/tools/app-select"), "plan",
+                               "--event", "merge_group", "--apps-dir", str(self.repo / "apps"),
+                               "--repo", str(self.repo)], capture_output=True, text=True, env=self.env)
+        self.assertEqual(proc.returncode, 2)
+        self.assertEqual(proc.stdout, "")
 
     def test_full_events_need_no_diff(self):
-        for event in ("merge_group", "schedule", "workflow_dispatch"):
+        for event in ("schedule", "workflow_dispatch"):
             self.assertEqual(self.run_plan("", event=event, base_ref="", base=""), ["alpha", "beta"])
 
     def test_base_branch_moving_on_is_not_the_pull_requests_change(self):
@@ -234,7 +271,11 @@ class Wiring(unittest.TestCase):
         for flag in ('--event "$GITHUB_EVENT_NAME"', '--base-ref "$BASE_REF"', '--base-sha "$BASE_SHA"',
                      '--head-sha "$HEAD_SHA"'):
             self.assertIn(flag, run)
-        self.assertEqual(step["env"]["BASE_REF"], "${{ github.event.pull_request.base.ref }}")
+        # A pull request and a merge-queue run both carry a diff; both are narrowed to what it changes.
+        for name, key in (("BASE_REF", "base.ref"), ("BASE_SHA", "base.sha"), ("HEAD_SHA", "head.sha")):
+            self.assertIn("github.event.pull_request." + key, step["env"][name])
+        self.assertIn("github.event.merge_group.base_sha", step["env"]["BASE_SHA"])
+        self.assertIn("github.event.merge_group.head_sha", step["env"]["HEAD_SHA"])
         self.assertIn("set -euo pipefail", run)
         self.assertNotIn("|| true", run)
 
@@ -261,17 +302,24 @@ class Wiring(unittest.TestCase):
                 if str(step.get("uses", "")).startswith("actions/checkout@"):
                     self.assertEqual(step["with"].get("ref"), expr, f"{name}: nightly would test main")
 
-    def test_merge_gate_counts_a_skipped_gate_as_passed_and_ci_apps_as_blocking(self):
+    def test_merge_gate_counts_a_skipped_gate_as_passed_and_reports_ci_apps_without_blocking(self):
+        """Founder decision 2026-12-02: the app gates still run and report on every change that
+        touches the catalogue, but a red app gate no longer holds an OS merge (scripts/ci-gate.py)."""
         spec = importlib.util.spec_from_file_location("ci_gate", ROOT / "scripts" / "ci-gate.py")
         gate = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(gate)
         self.assertIn("skipped", gate.PASSING)
-        self.assertNotIn(self.wf["name"], gate.INFORMATIONAL)
+        self.assertIn(self.wf["name"], gate.INFORMATIONAL)
         runs = [{"id": 2, "workflow_id": 20, "name": self.wf["name"], "status": "completed",
                  "conclusion": "success", "created_at": "2026-11-25T12:00:00Z"},
                 {"id": 1, "workflow_id": 10, "name": "merge-gate", "status": "in_progress",
                  "conclusion": None, "created_at": "2026-11-25T12:00:00Z"}]
-        self.assertEqual(gate.verdict(runs, 1)["passed"], [self.wf["name"]])
+        out = gate.verdict(runs, 1)
+        self.assertEqual(out["informational"], [f"{self.wf['name']}=success"])   # reported, by name and result
+        self.assertEqual(out["failed"], [])
+        failed = [dict(runs[0], conclusion="failure"), runs[1]]
+        self.assertEqual(gate.verdict(failed, 1)["failed"], [], "a red app gate must not fail the merge gate")
+        self.assertEqual(gate.verdict(failed, 1)["informational"], [f"{self.wf['name']}=failure"])
 
 
 class SharedInputs(unittest.TestCase):

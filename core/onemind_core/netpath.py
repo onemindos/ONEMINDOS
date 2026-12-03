@@ -8,6 +8,10 @@ judges the connection instead.
 
 Paths, from the peer address the socket reports (never from a header the client controls):
 
+- pod: the peer is in the k3s pod or service network (10.42.0.0/16, 10.43.0.0/16): an app on this box.
+  Checked first because both ranges sit inside 10.0.0.0/8. A pod is never home and no tier admits it,
+  so a Market app cannot sign in with a password alone or open a private app as if it were on the LAN.
+  The host firewall treats it the same way (host.nft, chain pods).
 - mesh: the peer is inside the mesh ranges (100.64.0.0/10, fd7a:115c:a1e0::/48), the address the
   box CA also pins. Checked before LAN because 100.64.0.0/10 is not RFC 1918 but is "private" to
   Python's ipaddress module.
@@ -43,7 +47,7 @@ from typing import Literal
 
 from .ca import MESH_NETS
 
-NetPath = Literal["lan", "mesh", "tor", "public", "unknown"]
+NetPath = Literal["lan", "mesh", "tor", "public", "pod", "unknown"]
 PATH_HEADER = "x-onemind-path"
 SCOPE_PATH_KEY = "onemind.path"  # ASGI scope key a listener sets to pin the path of its connections
 EDGE_PATHS: frozenset[str] = frozenset({"lan", "mesh", "tor", "public"})
@@ -60,6 +64,9 @@ _IP = ipaddress.IPv4Address | ipaddress.IPv6Address
 # reach (Teredo 2001::/32, 6to4 2002::/16) and reserved ones (documentation, 198.18/15, 240/4).
 LAN_NETS = tuple(ipaddress.ip_network(n) for n in (
     "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "169.254.0.0/16", "fc00::/7", "fe80::/10"))
+# k3s's default pod and service networks (the image and deploy/install.sh keep the defaults). Same ranges as
+# set pod4 in host.nft and podNets in internal/rescue/auth.go.
+POD_NETS = tuple(ipaddress.ip_network(n) for n in ("10.42.0.0/16", "10.43.0.0/16"))
 
 
 def parse_networks(spec: str | tuple[str, ...] | list[str]) -> tuple[ipaddress.IPv4Network | ipaddress.IPv6Network, ...]:
@@ -85,6 +92,8 @@ def path_of_peer(peer: str | None) -> NetPath:
     ip = _peer_ip(peer)
     if ip is None or ip.is_loopback or ip.is_unspecified or ip.is_multicast:
         return "unknown"
+    if any(ip in n for n in POD_NETS if n.version == ip.version):
+        return "pod"
     if any(ip in n for n in MESH_NETS if n.version == ip.version):
         return "mesh"
     if any(ip in n for n in LAN_NETS if n.version == ip.version):

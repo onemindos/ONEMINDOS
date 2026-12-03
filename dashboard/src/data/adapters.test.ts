@@ -230,6 +230,33 @@ describe('per-person storage', () => {
   });
 });
 
+describe('install plan reach (rv6 S-02)', () => {
+  const base = { id: 'a2', type: 'app.install', params: { app_id: 'hermes-agent' }, idempotency_key: 'k', expires_at: '', state: 'awaiting_approval', plan_sha256: 'h' };
+  const image = `docker.io/example/agent:1.0@sha256:${'a'.repeat(64)}`;
+  it('shows the egress, the agent principal and the images, each once', () => {
+    const plan = {
+      summary: 'Install Hermes.', images: [image], egress: ['internet', '203.0.113.0/24'],
+      agent: { principal: 'agent:hermes-agent', secret: 'hermes-agent-onemind' },
+      warnings: ['Network access: the internet, but not your home network, the mesh or cloud metadata addresses.',
+        'Network access: also 203.0.113.0/24, which the app named itself.',
+        'Agent: the app gets its own principal agent:hermes-agent and a token in Secret hermes-agent-onemind. It can reach the hub and ask for actions; each still needs your approval.'],
+    };
+    const p = toActionPlan({ ...base, plan } as unknown as Action)!;
+    expect(p.effects.map((e) => [e.kind, e.risk, e.label])).toEqual([
+      ['note', 'low', 'Install Hermes.'],
+      ['egress', 'low', 'Reaches the internet'],
+      ['egress', 'medium', 'Reaches 203.0.113.0/24'],
+      ['agent-scope', 'medium', 'Acts as its own agent, agent:hermes-agent'],
+      ['image', 'low', 'Runs docker.io/example/agent:1.0'],
+    ]);
+    expect(p.effects.at(-1)!.detail).toBe(image);
+  });
+  it('says so when the app gets no network', () => {
+    const p = toActionPlan({ ...base, plan: { summary: 'Install x.', egress: ['none'], images: [], warnings: ['Network access: none outside the app itself.'] } } as unknown as Action)!;
+    expect(p.effects.map((e) => e.label)).toEqual(['Install x.', 'No network access outside the app']);
+  });
+});
+
 describe('tainted agent request (AIG-04, #168)', () => {
   const base = { id: 'a1', type: 'app.remove', params: { app_id: 'whoami' }, idempotency_key: 'k', expires_at: '', state: 'awaiting_approval', plan_sha256: 'h' };
   it('puts the gateway taint note first on the approval card, high risk, naming what the agent read', () => {

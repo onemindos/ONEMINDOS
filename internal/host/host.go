@@ -22,11 +22,13 @@ import (
 	"time"
 
 	"github.com/onemindos/onemindos/internal/keymap"
+	"github.com/onemindos/onemindos/internal/update"
 )
 
 // Kinds of host action. The gateway's action types map onto them:
 // system.restart, system.shutdown, system.factory_reset, os.update.install,
-// os.rollback, service.restart, system.set_timezone, instance.rename, storage.eject, system.set_keymap.
+// os.rollback, service.restart, system.set_timezone, instance.rename, storage.eject, system.set_keymap,
+// os.update.settings.
 const (
 	KindRestart        = "restart"
 	KindShutdown       = "shutdown"
@@ -36,12 +38,13 @@ const (
 	KindServiceRestart = "service-restart"
 	KindSetTimezone    = "set-timezone"
 	KindSetHostname    = "set-hostname"
-	KindEject          = "eject"      // P-10: unmount and power off one USB drive
-	KindSetKeymap      = "set-keymap" // P-11: the console and kiosk keyboard layout (keymap.go)
+	KindEject          = "eject"              // P-10: unmount and power off one USB drive
+	KindSetKeymap      = "set-keymap"         // P-11: the console and kiosk keyboard layout (keymap.go)
+	KindOSSettings     = "os-update-settings" // REL-02 (#154): the owner's update policy and window
 )
 
 // Kinds lists every kind in a stable order (GET /v1/status).
-var Kinds = []string{KindRestart, KindShutdown, KindFactoryReset, KindOSInstall, KindOSRollback, KindServiceRestart, KindSetTimezone, KindSetHostname, KindEject, KindSetKeymap}
+var Kinds = []string{KindRestart, KindShutdown, KindFactoryReset, KindOSInstall, KindOSRollback, KindServiceRestart, KindSetTimezone, KindSetHostname, KindEject, KindOSSettings, KindSetKeymap}
 
 // Operation states. going_down: the box was told to reboot or power off; the
 // next boot turns it into succeeded.
@@ -100,6 +103,10 @@ type Request struct {
 	// Layout and Variant (set-keymap only; Layout required) are the xkb names the owner approved ("de", "nodeadkeys").
 	Layout  string `json:"layout,omitempty"`
 	Variant string `json:"variant,omitempty"`
+	// Policy and Window (os-update-settings only, both required) are the update policy and
+	// maintenance window the owner approved.
+	Policy string `json:"policy,omitempty"`
+	Window string `json:"window,omitempty"`
 }
 
 // Validate refuses a malformed request (HTTP 400).
@@ -124,6 +131,9 @@ func (r Request) Validate() error {
 	}
 	if (r.Kind == KindSetKeymap) != (r.Layout != "") || (r.Kind != KindSetKeymap && r.Variant != "") {
 		return fmt.Errorf("layout is required for %s and only for it (variant too)", KindSetKeymap)
+	}
+	if r.Kind != KindOSSettings && (r.Policy != "" || r.Window != "") {
+		return fmt.Errorf("policy and window are only for %s", KindOSSettings)
 	}
 	switch r.Kind {
 	case KindEject:
@@ -185,8 +195,18 @@ func (r Request) Validate() error {
 		if err := keymap.ValidID(r.Layout, r.Variant); err != nil {
 			return err
 		}
+	case KindOSSettings:
+		if r.Version != "" || r.PlanSHA256 != "" {
+			return errors.New("os-update-settings takes only policy and window")
+		}
+		if _, err := update.ParsePolicy(r.Policy); err != nil {
+			return err
+		}
+		if _, err := update.ParseWindow(r.Window); err != nil {
+			return fmt.Errorf("window: %w", err)
+		}
 	default:
-		return fmt.Errorf("unknown kind %q (restart, shutdown, factory-reset, os-install, os-rollback, service-restart, set-timezone, set-hostname, eject, set-keymap)", r.Kind)
+		return fmt.Errorf("unknown kind %q (restart, shutdown, factory-reset, os-install, os-rollback, service-restart, set-timezone, set-hostname, eject, set-keymap, os-update-settings)", r.Kind)
 	}
 	return nil
 }
@@ -204,6 +224,8 @@ type Op struct {
 	Serial     string     `json:"serial,omitempty"`      // eject: its serial when approved
 	Layout     string     `json:"layout,omitempty"`      // set-keymap: the approved layout
 	Variant    string     `json:"variant,omitempty"`     // set-keymap: the approved variant
+	Policy     string     `json:"policy,omitempty"`      // os-update-settings: the approved policy
+	Window     string     `json:"window,omitempty"`      // os-update-settings: the approved window
 	State      string     `json:"state"`
 	Reason     string     `json:"reason,omitempty"` // failed: a stable code
 	Message    string     `json:"message,omitempty"`
@@ -231,6 +253,15 @@ type OSInstaller interface {
 	// before the engine reboots. A *Refusal is returned when version is not the
 	// update on offer. With rebooted false, note says why the box stays up.
 	Install(ctx context.Context, version string, goingDown func()) (note string, rebooted bool, err error)
+}
+
+// OSSettings stores the owner's approved update policy and window (REL-02,
+// #154) where the update engine reads them (internal/update owner.go).
+type OSSettings interface {
+	// SettingsUnavailable says why this box has no update settings to change, or "".
+	SettingsUnavailable() string
+	// SetSettings validates and durably stores policy and window, and returns a note for the owner.
+	SetSettings(policy, window string) (string, error)
 }
 
 // Resetter arms the two-phase factory reset (HOST-ACTIONS.md §4).
@@ -292,6 +323,7 @@ type Service struct {
 	SSH     SSHManager     // the owner's SSH keys and switch (ssh.go); nil: not on this box
 	Net     NetManager     // wired network changes with rollback (netset.go); nil: not on this box
 	Units   Units          // service-restart; nil: refused
+	Update  OSSettings     // os-update-settings; nil: refused
 	Zones   Zones          // set-timezone; nil: refused
 	Names   Hostnamer      // set-hostname; nil: refused
 	Media   Media          // storage housekeeping and eject (housekeeping.go); nil: not on this box
@@ -362,6 +394,11 @@ func (s *Service) Unavailable(kind string) string {
 			return "this host service cannot change the keyboard layout"
 		}
 		return s.Keymap.Unavailable()
+	case KindOSSettings:
+		if s.Update == nil {
+			return "this box has no OS update settings"
+		}
+		return s.Update.SettingsUnavailable()
 	case KindFactoryReset:
 		if s.Reset == nil {
 			return "factory reset is not in this OneMind version yet: the early-boot wipe ships separately (HOST-ACTIONS.md §4)"
@@ -395,7 +432,8 @@ func (s *Service) Submit(ctx context.Context, req Request) (op Op, created bool,
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if old, err := s.Store.Get(req.ActionID); err == nil {
-		if old.Kind != req.Kind || old.Version != req.Version || old.PlanSHA256 != req.PlanSHA256 || old.Unit != req.Unit || old.Zone != req.Zone || old.Hostname != req.Hostname || old.Device != req.Device || old.Serial != req.Serial || old.Layout != req.Layout || old.Variant != req.Variant {
+		if old.Kind != req.Kind || old.Version != req.Version || old.PlanSHA256 != req.PlanSHA256 || old.Unit != req.Unit || old.Zone != req.Zone || old.Hostname != req.Hostname || old.Device != req.Device || old.Serial != req.Serial || old.Layout != req.Layout || old.Variant != req.Variant ||
+			old.Policy != req.Policy || old.Window != req.Window {
 			return Op{}, false, &Refusal{"action_id_reused", "action " + req.ActionID + " was already sent as a different request"}
 		}
 		if s.active != nil && s.active.ID == old.ID {
@@ -413,8 +451,9 @@ func (s *Service) Submit(ctx context.Context, req Request) (op Op, created bool,
 	}
 	// A restart, shutdown or reset in the middle of an OS update would cut the
 	// install short or spend one of the health gate's trial boots.
-	// A keyboard layout change touches no update state, so it is allowed during one.
-	if req.Kind != KindOSInstall && req.Kind != KindSetKeymap && s.OS != nil {
+	// A keyboard layout change touches no update state, and changing the update settings takes nothing down,
+	// so both may run during an update.
+	if req.Kind != KindOSInstall && req.Kind != KindSetKeymap && req.Kind != KindOSSettings && s.OS != nil {
 		if why := s.OS.UpdateBusy(); why != "" {
 			return Op{}, false, &Refusal{"update_in_progress", why}
 		}
@@ -458,7 +497,7 @@ func (s *Service) Submit(ctx context.Context, req Request) (op Op, created bool,
 		}
 	}
 	now := s.now()
-	op = Op{ID: req.ActionID, Kind: req.Kind, Version: req.Version, PlanSHA256: req.PlanSHA256, Unit: req.Unit, Zone: req.Zone, Hostname: req.Hostname, Device: req.Device, Serial: req.Serial, Layout: req.Layout, Variant: req.Variant, State: StateAccepted, BootID: s.BootID,
+	op = Op{ID: req.ActionID, Kind: req.Kind, Version: req.Version, PlanSHA256: req.PlanSHA256, Unit: req.Unit, Zone: req.Zone, Hostname: req.Hostname, Device: req.Device, Serial: req.Serial, Layout: req.Layout, Variant: req.Variant, Policy: req.Policy, Window: req.Window, State: StateAccepted, BootID: s.BootID,
 		AcceptedAt: now, UpdatedAt: now, Message: "accepted"}
 	if err := s.Store.Put(op); err != nil {
 		return Op{}, false, err
@@ -623,6 +662,18 @@ func (s *Service) run(ctx context.Context, op Op) {
 			return
 		}
 		s.set(&op, StateSucceeded, "", "the keyboard layout is now "+label)
+	case KindOSSettings:
+		s.set(&op, StateRunning, "", "saving update policy "+op.Policy+", window "+op.Window)
+		note, err := s.Update.SetSettings(op.Policy, op.Window)
+		var r *Refusal
+		if errors.As(err, &r) {
+			s.set(&op, StateFailed, r.Reason, r.Message)
+			return
+		} else if err != nil {
+			s.set(&op, StateFailed, "host_error", "the update settings were not changed: "+err.Error())
+			return
+		}
+		s.set(&op, StateSucceeded, "", note)
 	case KindFactoryReset:
 		s.set(&op, StateRunning, "", "arming the factory reset")
 		if err := s.Reset.Arm(ctx, op); err != nil {

@@ -205,6 +205,7 @@ security GET /v1/monitoring/summary owner=core:monitoring
 security GET /v1/network owner=core:net
 security GET /v1/network/firewall owner=core:net
 security POST /v1/network/firewall/allow owner=core:net
+security POST /v1/network/check owner=core:net
 security DELETE /v1/network/firewall/allow/{rule_id} owner=core:net
 security POST /v1/network/firewall/allow/{rule_id}/confirm owner=core:net
 security PUT /v1/network/{iface} owner=core:net

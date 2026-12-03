@@ -11,6 +11,8 @@
 # @LOCAL leaves out point-to-point interfaces, so the mesh device is named with @IF(tailscale0)
 # (UNVERIFIED in a VM: prove it from a mesh peer on the Dell). /admin never gets it:
 # it is for localhost and a member of lpadmin (or root) only.
+# @LOCAL also covers the k3s bridge (cni0), so the pod and service networks are denied by name: an app's pod is not
+# a household device (S-01). With "Order allow,deny" a matching Deny wins over an Allow; host.nft drops 631 from pods too.
 LogLevel warn
 MaxLogSize 1m
 PageLogFormat
@@ -30,6 +32,8 @@ IdleExitTimeout 0
   Allow localhost
   Allow @LOCAL
   Allow @IF(tailscale0)
+  Deny 10.42.0.0/16
+  Deny 10.43.0.0/16
 </Location>
 <Location /admin>
   AuthType Default

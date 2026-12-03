@@ -19,7 +19,8 @@ KillMode=process
 Delegate=yes
 LimitNOFILE=1048576
 LimitNPROC=infinity
-LimitCORE=infinity
+# No LimitCORE=infinity (upstream's unit has it): containerd and every pod inherit this limit, and the box keeps no
+# core dumps (rv7 OS-10: sysctl.d/91-onemind-hardening.conf, system.conf.d/20-onemind-no-coredump.conf).
 TasksMax=infinity
 TimeoutStartSec=0
 Restart=always

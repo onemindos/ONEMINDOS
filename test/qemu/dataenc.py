@@ -16,6 +16,10 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 _spec = importlib.util.spec_from_file_location("battery", os.path.join(HERE, "run-tests.py"))
 battery = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(battery)
+# run-tests.py gives every battery VM the onemind.secrets-serial credential (PR #1612, CRITERIA-FIRSTBOOT.md section
+# 34), which also lets data_encrypt.py show the recovery key on the serial port. E1 and R2 check the default box, where
+# the key never reaches the serial console (CRITERIA-DATAENC.md section 4), so these VMs boot without that opt-in.
+battery.SECRETS_SERIAL = []
 
 # #1118 (CRITERIA-DATAENC.md section 4): the key is never on the serial console by default. The console says the key was
 # made (KEY_MADE); the harness reads the key from RAM over the test shell (read_key) and checks the boot's serial output

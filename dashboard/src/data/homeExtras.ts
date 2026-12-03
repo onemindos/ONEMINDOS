@@ -2,12 +2,12 @@
 // Home's backups, updates and mesh widgets, read from the real gateway routes:
 // GET /v1/backups/status, GET /v1/os/updates and GET /v1/mesh. Their OpenAPI responses are
 // unconstrained, so each mapper checks the shape and throws instead of inventing a value.
-import { useMemo } from 'react';
 import { OneMind, OneMindError } from '@onemind/sdk';
 import type { BackupStatus, HomeApp, HomeLoadable, MeshStatus, UpdatesStatus } from '@onemind/ui';
 import { ApiError } from '../api/types';
 import { usePoll, type Polled } from '../lib/hooks';
 import { useSignedIn } from '../session';
+import { useGateway } from '../lib/gateway';
 
 type Rec = Record<string, unknown>;
 function rec(v: unknown, what: string): Rec {
@@ -82,7 +82,7 @@ const DEMO = (what: string): HomeLoadable<never> => ({ state: 'error', error: 'n
 /** The three widget feeds. In demo mode nothing is fetched and each says so. */
 export function useHomeExtras(apps: HomeApp[] | undefined, observedAt: string) {
   const { token, mock } = useSignedIn();
-  const sdk = useMemo(() => new OneMind({ baseUrl: window.location.origin, token, retries: 1 }), [token]);
+  const sdk = useGateway(token);
   const interval = mock ? 0 : 30_000;
   const backups = usePoll(async () => (mock ? (undefined as never) : backupsFromStatus(await get(sdk, '/v1/backups/status'), observedAt)), interval);
   const os = usePoll(async () => (mock ? (undefined as never) : osUpdatesFromHub(await get(sdk, '/v1/os/updates'), observedAt)), interval);

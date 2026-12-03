@@ -9,19 +9,20 @@ import { execFileSync } from 'node:child_process';
 import { expect, test } from '@playwright/test';
 import { verifyChain, type AuditRecord } from '../lib/audit';
 import { hubEnv, type HubEnv } from '../lib/env';
+import { skipUnlessExpected } from '../lib/expected';
 import { Hub } from '../lib/hub';
 import { recordedActions } from '../lib/runlog';
 
 const env = hubEnv();
 const E = env as HubEnv;
-test.skip('missing' in env, 'missing' in env ? env.missing : '');
+skipUnlessExpected('missing' in env, 'missing' in env ? env.missing : '');
 
 function approvedBy(records: AuditRecord[], actionId: string) {
   return records.find((r) => r.event === 'action.approved' && r.action_id === actionId)?.principal;
 }
 
 test('the audit chain on the hub verifies and records requester and approver', async () => {
-  test.skip(!E.auditFetch, 'E2E_AUDIT_FETCH is not set: the harness provides it (reads audit.jsonl on the hub)');
+  skipUnlessExpected(!E.auditFetch, 'E2E_AUDIT_FETCH is not set: the harness provides it (reads audit.jsonl on the hub)');
   const text = execFileSync(E.auditFetch!, { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
   const chain = verifyChain(text);
   expect(chain.problem, `audit chain broke at line ${chain.firstBadLine}`).toBeUndefined();
@@ -53,7 +54,7 @@ test('the audit chain on the hub verifies and records requester and approver', a
 test('GET /v1/audit/verify agrees (§12.16)', async ({ request }) => {
   const hub = new Hub(request, E.url, E.ownerToken);
   const paths = await hub.openapiPaths();
-  test.skip(!paths.has('/v1/audit/verify'), 'not merged yet: audit API (§12.16; CORE-SEC-6, DEV-API-9)');
+  expect(paths.has('/v1/audit/verify'), 'the audit API (§12.16) is mounted on every gateway').toBe(true);
   const v = await hub.get<{ ok: boolean; records: number; first_bad_seq: number | null }>('/v1/audit/verify');
   expect(v.ok).toBe(true);
   expect(v.records).toBeGreaterThan(0);

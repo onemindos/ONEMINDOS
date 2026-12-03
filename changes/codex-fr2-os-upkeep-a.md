@@ -1,0 +1,5 @@
+---
+pr: 1619
+branch: codex/fr2-os-upkeep-a
+---
+Five upkeep fixes from the final OS review (rv7 OS-06, OS-07, OS-10, OS-11, OS-12). Snapshots of the owner's files can no longer fill the data disk: snapper's timeline limits are ranges, so its free-space cleanup runs and space an owner frees by deleting files comes back at the next cleanup (two hourly and two daily snapshots are always kept). Each box now keeps one machine id across reboots and updates: the first boot's id is saved on the data partition and put back early on every later boot, so the journal stays in one folder and NetworkManager goes back to private IPv6 addresses instead of addresses that carry the MAC. Core dumps are off for every program and container, so a crash loop cannot fill the disk with memory images that hold secrets. The update, catalog and fabric-join services and the box CA wait for the network clock, at most 60 seconds, so certificates get the right dates and an offline box still boots. TRIM now reaches the SSD on encrypted boxes, at the small cost of showing which disk blocks are free.

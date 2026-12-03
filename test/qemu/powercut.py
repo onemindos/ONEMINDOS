@@ -175,6 +175,24 @@ def app_uid(vm, wait=300):
     return (re.findall(r"^UID=(\S*)\s*$", out, re.M) or [""])[-1]
 
 
+def delete_fixture_app(vm):
+    """F27's starting state (CRITERIA-FIRSTBOOT.md §22): the healthy box with the fixture's apps/broken-app deleted,
+    waited for. F35 reboots the box right before F27 and only waits for the gateway, so k3s may still be starting: then
+    there is no kubeconfig yet, `k3s kubectl` falls back to localhost:8080 (the gateway, which answers HTML) and the
+    delete fails while the app stays in the datastore. Wait for the gate's own k3s check and for the app, delete it,
+    and confirm the API server says NotFound; a box that cannot reach this state aborts the run (HARNESS, a FAIL)."""
+    healthy, last = k3s_healthy(vm)
+    if not healthy:
+        diagnose(vm, f"k3s not healthy before F27: {last}")
+        raise RuntimeError(f"F27 starting state: k3s not healthy ({last})")
+    if not app_uid(vm):
+        raise RuntimeError("F27 starting state: the fixture's apps/broken-app never answered")
+    _, out = vm.run("k3s kubectl -n apps delete deployment broken-app --wait=true --timeout=90s 2>&1 | tail -2; sleep 10; "
+                    "echo GONE=$(k3s kubectl -n apps get deployment broken-app 2>&1 | grep -c NotFound)", 180)
+    if (re.findall(r"^GONE=(\d+)", out, re.M) or ["0"])[-1] == "0":
+        raise RuntimeError(f"F27 starting state: apps/broken-app not confirmed deleted: {out.strip()[-300:]}")
+
+
 def recovery_listing(vm):
     """(folders under k3s-recovery, last.json's action, scope and moved list)."""
     _, out = vm.run("for d in /data/onemind/k3s-recovery/*/; do echo QDIR=$d; done; "
@@ -209,6 +227,16 @@ def hold_state(vm):
             "db": [get(f"DB{i}") for i in range(len(DB_FILES))]}
 
 
+def gateway_journal(vm, why):
+    """The gateway never answered (CI #1627: a crash loop after the cut, and no traceback in the log): put its
+    journal in the log so the cause is visible. Keeps the run's fail-fast setting as it was."""
+    ff = getattr(vm, "failfast", False)
+    try:
+        fb.diagnose(vm, why)
+    finally:
+        vm.failfast = ff
+
+
 def owner_ok(vm, token):
     return fb.http_code(vm, f"{fb.GW}/v1/nodes", token, timeout=600) == "200"
 
@@ -222,6 +250,7 @@ def f35(vm, token):
     ready = fb.http_code(vm, files, token, timeout=120) if token else "missing-owner-token"
     if ready != "200":
         record("F35", False, f"the Files gateway was unavailable before setup (status={ready})")
+        gateway_journal(vm, f"F35: the Files gateway was unavailable (status={ready})")
         return
     control = "powercut-control.txt"
     filename = "powercut-upload.bin"
@@ -346,6 +375,8 @@ def main():
         _, out = vm.run(f"echo TOKSHA=$(grep -c {sha} /data/onemind/gateway/tokens.yaml)")
         tok_in_file = "TOKSHA=1" in out
         tok_200 = bool(token) and owner_ok(vm, token)
+        if token and not tok_200:
+            gateway_journal(vm, "F26: the gateway did not answer the owner's token after the power cut")
         recovered = RECOVERY.search(vm.since(0))
         # Recorded, not judged: the filesystem and options of /data (nodelalloc on ext4, flushoncommit on btrfs, set by
         # data-durable) and whether onemind-k3s-settle wrote its marker on this boot (it waits for the OS's own pods).
@@ -370,7 +401,7 @@ def main():
         # ---- F27: corrupt k3s state on a healthy box with no owner app (the fixture's test app deleted, §22)
         vm.mark("F27 corrupt k3s state, power cut, repair")
         ids = fb.ident(vm)
-        vm.run("k3s kubectl -n apps delete deployment broken-app --wait=true --timeout=90s 2>&1 | tail -2", 150)
+        delete_fixture_app(vm)
         marks = write_markers(vm)
         emptied = empty_and_cut(vm)
         al, g = boot_again(vm, "F27 boot after the corrupted k3s state")

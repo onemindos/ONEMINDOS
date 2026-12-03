@@ -98,6 +98,7 @@ tools:
     actions/setup-node: 49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
     actions/setup-python: 6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
     astral-sh/setup-uv: d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
+    crazy-max/ghaction-github-runtime: 04d248b84655b509d8c44dc1d6f990c879747487 # v4.0.0 (MIT), tag read with the GitHub API 2026-11-25; exposes the cache token to `docker buildx` run steps
   app_gate:   # sdk/tools/ci/install-tools.sh (linux amd64 + arm64), sha256 from each release's checksums file, amd64 read 2026-11-12, arm64 read 2026-11-12
     trivy: {version: 0.76.2, file: trivy_0.76.2_Linux-64bit.tar.gz, sha256: bc0fc726e017b8927a62b2d3531d7a84ee01769daf5c99ed866dced54089fdbf, arm64_file: trivy_0.76.2_Linux-ARM64.tar.gz, arm64_sha256: ab9d51f86e6a5fb936f605faff6b593ac51bc378fff4d3e8b9d58358b9c367c3}   # D-B1.5
     crane: {version: v0.22.1, file: go-containerregistry_Linux_x86_64.tar.gz, sha256: 0ab7a1d6932a213aed964ce97666c3077fe691c8606413674a8b3e0b9ec4cda0, arm64_file: go-containerregistry_Linux_arm64.tar.gz, arm64_sha256: 898c0cff975f898a33e8c4580bdafb0e7c02c7faa33374e946762f97c4ab7110}
@@ -123,20 +124,24 @@ onemind_layer:      # the OneMind layer of the image (os/rootfs/fetch-onemind.sh
     arm64: {tarball: 4a2088b3ec7103bf79d6484f55e80ab5d10204811d9ae6f7a33e8544d98dd45d, binary: 164cd17d29ed9ec762140c7389bc7d5e0d5bde04da1bad880fc276311c1dcc0b}
     source: release SHA256SUMS (tarballs) and sha256 of the extracted binary, read 2026-11-21; tag_commit = refs/tags/v2.15.3 (git ls-remote)
   tailscale:        # ships in the image as /usr/bin/tailscale and /usr/sbin/tailscaled (IMG-MESH-01, #292)
-    version: 1.104.6
-    amd64: {tarball: 82a85429f733e52fd1a95dedb2c8dd8cd46d6603504e566a56b1779c9a7a4809, tailscale: a781895a86932424dce380c8b445c77b8568dd2248a7fed20ba77ce3cb221185, tailscaled: 01106e93593dfe01ba6d8615ba5de40222ce3e54797525cc66ef7795f682c216}
-    arm64: {tarball: d0e4f297da3c428d02162c6235b9948e4ddc245c64502b7b05647da9b96a0971, tailscale: 2e547c5e8acb4e9dc7c3ae576c302346044bd2f30958515cca5b7a91fb5cd636, tailscaled: 904044a58d6b22426fa2ff2307f774dc69c0edda0c5053bc3de53fb11a0b8e40}
-    source: tarball sha256 = deploy/pins.env (tailscale_1.104.6_<arch>.tgz.sha256, read 2026-11-12), re-hashed after download 2026-11-15; tailscale/tailscaled = sha256 of the extracted binaries, computed 2026-11-15
+    version: 1.104.7
+    amd64: {tarball: e56693ff74a64f2591b7e819c280635a100aae1ddfb0ef058fcd052b7cd8d16c, tailscale: 6ff883f468ded6221ba16a34c09cbf8ba4488bf889bf6575e040684677e1a02c, tailscaled: 38f0ffb0f156ca3ebad33c420bea626933e877be54c38c66cfa155dfa84540af}
+    arm64: {tarball: d6bed2720310b328b861f943d7b4016c5358a9bad60575eb51e8143b79068484, tailscale: 362426a7417d85879cb76ae767375b1e839996cc63d5d2ebccd5b8bfdc736ec8, tailscaled: bd34e19b71fdbb11a6e603ac69af5e4d360ea983d0d9f93ff0a7210afff52ad5}
+    source: tarball sha256 = deploy/pins.env (tailscale_1.104.7_<arch>.tgz.sha256, read 2026-12-02), re-hashed after download 2026-12-02; tailscale/tailscaled = sha256 of the extracted binaries, computed 2026-12-02
   restic:           # backup engine, ships as /usr/lib/onemind/restic (BACKUPS.md B-R1; agent refuses another sha256)
     version: 0.19.1
     amd64: {archive: f415415624dcc452f2a02b8c33641791a8c6d6d3b65bbb3543fcf9a25151585c, binary: 20d4142678d0d95ec11a4759def1b73fd9190abc9ca19e4b62d067c0b387e639}
     arm64: {archive: a5f64aaab53d51e311fa3829124c5b703f2d14cf187d8640b6be3b2b49376465, binary: 2fb45ac6f9071b6f20eb883953a188f9e7c7cb6bbe43c67a2e47ada4e85ee7f0}
     source: restic_0.19.1_linux_<arch>.bz2 from the v0.19.1 release; same values as deploy/pins.env and internal/backup/pins.go (IMG-BACKUP-01)
+  map_assets:       # offline map glyphs and sprites, served at /map-assets/ by the dashboard (I3, MAP-2; fetch-onemind.sh map-assets)
+    commit: 028c18f713baecad011301ff7a69acc39bcc2ae7   # protomaps/basemaps-assets: fonts/ (Noto Sans, SIL OFL 1.1) and sprites/ (MIT)
+    sha256: 57e40e8c512bd8042d0a3a251f19d0d1c8523ad963c666c3c6643bada4dc92d0   # the codeload tarball, same digest the Offline Maps app pins
+    source: https://codeload.github.com/protomaps/basemaps-assets/tar.gz/<commit>, hashed 2026-12-02
   headscale:        # ships in the image as /usr/bin/headscale (only the hub runs it)
-    version: 0.29.7
-    amd64: e827fc9b12d958bc95b081c4401dd63f8e0471d025b45b508535a920532150a8
-    arm64: 4357b38ac63c1e425f190819fd2ee078f13e01a6d7559b15811154e2475df5e4
-    source: single binary headscale_0.29.7_linux_<arch>; sha256 = deploy/pins.env (release checksums.txt, read 2026-11-12), re-hashed after download 2026-11-15
+    version: 0.29.8
+    amd64: 4f55dc066924bdc234a4b300c7330df4fbd89d42ba180176b6335d4a3c19759b
+    arm64: 0b02e6f23e0fc3cbe679f9fd3abf9933f6c579e1cb7fca94e2d921d15948b755
+    source: single binary headscale_0.29.8_linux_<arch>; sha256 = deploy/pins.env (release checksums.txt, read 2026-12-02), re-hashed after download 2026-12-02
   go:               # builds onemindd + onemind (static, CGO_ENABLED=0); builder stage only
     version: 1.26.11
     amd64: 9849f4e04ee35303714e34fbc3ac8ab44ea3e448a95aa182f91e3b9b79c710ec
@@ -243,3 +248,15 @@ machines_extension:   # optional machines layer (MACH-2, #281): os/rootfs/fetch-
   source: GitHub release assets, re-downloaded and hashed 2026-11-21; same hashes as the spike (research-output/evidence/lab/machines-spike/scripts/fetch.sh)
   images: tags only (quay.io/kubevirt/*:v1.9.1 and :v1.66.1), digests UNVERIFIED; offline use needs them preloaded (left for LT-MACH-2). Until the digests are recorded here, the gateway refuses Turn on unless ONEMIND_MACHINES_ALLOW_TAG_IMAGES=1 (lab only)
   licence_note: virt-launcher bundles QEMU (GPL-2.0) and libvirt (LGPL-2.1+); OneMind pulls the upstream image and does not rebuild or mirror it, so no source-offer duty arises. Mirroring it would create one.
+identity:             # BD-03 / D-015: Kanidm as a host service on the hub. Not built into the image yet (CORE-SEC-10);
+                      # os/identity/kanidm/provision.yaml names this version (test_kanidm_provision.py checks it).
+  kanidm:
+    version: 1.12.1                  # D-030 (3): 1.12.0 -> 1.12.1, upstream "Security: HIGH" (unauthenticated DoS in SCIM filter parsing)
+    repo: https://github.com/kanidm/kanidm.git
+    tag: v1.12.1                     # lightweight tag, points straight at the commit
+    commit: fb052e5357cf09dcdffd07fef4045e8066a68c0b
+    git_archive_sha256: 6df7c8b77f6b21e6a9db6a6abe376f1cf96c155429857459881227441270cb2c   # git archive --format=tar <commit> (git 2.54)
+    debian_packaging_commit: d5327e7eab843f5a08ad16e49800703522aa0dab   # submodule platform/debian/kanidm_ppa_automation at the tag
+    licence: MPL-2.0                 # LICENSE.md and Cargo.toml read at the tag, 2026-11-25
+    release_assets: none             # the GitHub release ships no binaries; the lab built the .deb files from the tag (UMB-ACCT-1)
+    source: GitHub tag ref and release v1.12.1 (published 2026-11-13), read 2026-11-25; archive hashed from a fresh clone of the tag

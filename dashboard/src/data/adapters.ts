@@ -395,8 +395,8 @@ export function toPaletteApp(a: CatalogApp): PaletteApp {
   };
 }
 
-/** The gateway plan's own warning that the network path effects already say. */
-const NETWORK_WARNING = /^Opens a network path/;
+/** The gateway plan's own warnings that the network path, egress and agent effects already say. */
+const NETWORK_WARNING = /^(Opens a network path|Network access: |Agent: the app gets its own principal )/;
 
 /**
  * The gateway's plan (summary, objects, volumes, warnings, network paths; lifecycle.py) as the
@@ -416,6 +416,19 @@ export function toActionPlan(a: Action): ActionPlan | undefined {
   }
   for (const n of list(p.network_paths)) {
     effects.push({ kind: 'port', risk: 'medium', label: `Opens a path from ${String(n.from)} to ${String(n.to)}`, detail: `TCP port ${String(n.port)}${n.requirement ? `, needs ${String(n.requirement)}` : ''}` });
+  }
+  // rv6 S-02: what the app reaches, who it acts as and what it runs (hashed with the plan in lifecycle.py).
+  for (const e of Array.isArray(p.egress) ? p.egress : []) {
+    if (e === 'internet') effects.push({ kind: 'egress', risk: 'low', label: 'Reaches the internet', detail: 'Not your home network, the mesh or cloud metadata addresses' });
+    else if (e === 'none') effects.push({ kind: 'egress', risk: 'low', label: 'No network access outside the app' });
+    else effects.push({ kind: 'egress', risk: 'medium', label: `Reaches ${String(e)}`, detail: 'A network range the app named itself' });
+  }
+  const agent = p.agent as { principal?: unknown } | null | undefined;
+  if (agent && typeof agent.principal === 'string') {
+    effects.push({ kind: 'agent-scope', risk: 'medium', label: `Acts as its own agent, ${agent.principal}`, detail: 'It can reach the hub and ask for actions; each still needs your approval' });
+  }
+  for (const i of Array.isArray(p.images) ? p.images : []) {
+    if (typeof i === 'string' && i) effects.push({ kind: 'image', risk: 'low', label: `Runs ${i.split('@')[0]}`, detail: i });
   }
   for (const w of Array.isArray(p.warnings) ? p.warnings : []) {
     if (typeof w === 'string' && !NETWORK_WARNING.test(w)) effects.push({ kind: 'note', risk: /no undo|deleted|refus/i.test(w) ? 'high' : 'low', label: w });

@@ -39,6 +39,6 @@ Launch a hub (UEFI needs a Nitro instance type; 4 GiB RAM or more; open only por
   aws ec2 run-instances --region $REGION --image-id $AMI --instance-type t3.medium --key-name <your-key-pair> \\
     --security-group-ids <sg> --user-data file://hub.yaml \\
     --block-device-mappings 'DeviceName=/dev/xvda,Ebs={VolumeSize=40,VolumeType=gp3}'
-Owner token: aws ec2 get-console-output --latest --instance-id <id> --output text | grep 'ONEMIND OWNER TOKEN'
-         or: ssh admin@<ip> sudo cat /run/onemind/owner-token   (until the first reboot)
+Owner token (never printed on the serial console, so not in get-console-output):
+  ssh admin@<ip> sudo cat /run/onemind/owner-token   (until the first reboot)
 HINT

@@ -1321,8 +1321,21 @@ class IdentityService:
         self.emit("auth", "approver_key.revoked", {"user_id": user.id, "key_id": row.id, "label": row.label,
                                                    "key_kind": row.key_kind}, ctx.principal)
 
+    def credential_step_up(self, ctx: AuthContext, user: UserRow, op: str, what: str) -> None:
+        """#1281 (D-028): changing your own sign-in is a security setting. Once an owner on the box holds a passkey
+        (passkeys_active), it needs the gateway's step-up: a fresh passkey or password-and-authenticator sign-in,
+        or a grant made for this op (401 step_up_required names it, so the SDK confirms in place). A person with
+        neither a passkey nor an authenticator has nothing to step up with; their current password is the proof
+        (each route asks for it). The grant binds no body: passwords never go into a step-up's details."""
+        if not self.passkeys_active():
+            return
+        has_key = self.repo.count(PasskeyRow, PasskeyRow.user_id == user.id) > 0
+        if has_key or (user.password_hash and user.totp_secret):
+            self.require_step_up(ctx, ctx.principal, what, op=op)
+
     def change_password(self, request: Request, ctx: AuthContext | None, current: str, new: str) -> None:
         user = self._account(ctx, "change the password")
+        self.credential_step_up(ctx, user, "auth.password.change", "change the password")
         now, src = self.now(), source_of(request)
         self.limiter.check(src, now)
         if not verify_password(current or "", user.password_hash):
@@ -1366,10 +1379,18 @@ class IdentityService:
                 "passkeys": self.repo.count(PasskeyRow, PasskeyRow.user_id == user.id),
                 "passkeys_active": self.passkeys_active()}
 
-    def totp_setup(self, ctx: AuthContext | None) -> dict:
+    def totp_setup(self, request: Request, ctx: AuthContext | None, password: str | None = None) -> dict:
         user = self._account(ctx, "set up an authenticator")
         if user.totp_secret:
             raise ApiError(409, "conflict", "an authenticator is already set up; turn it off first")
+        self.credential_step_up(ctx, user, "auth.totp.setup", "set up an authenticator")
+        # #1281: the current password too, as turning it off asks, so an unlocked screen cannot add a code only the
+        # person at it knows. Not during first setup: the owner proved presence with the box code moments ago.
+        if user.password_hash and not user.setup_pending:
+            if not password:
+                raise ApiError(401, "unauthenticated", "type your current password to set up an authenticator",
+                               reason="password_required")
+            self._check_login_password(request, user.username or user.id, password, user)
         secret = new_totp_secret()
         if not self.repo.update(UserRow, [UserRow.id == user.id, UserRow.credential_revision == user.credential_revision,
                                           UserRow.totp_secret.is_(None)], {"totp_pending": secret}):
@@ -1379,6 +1400,7 @@ class IdentityService:
 
     def totp_confirm(self, ctx: AuthContext | None, code: str) -> None:
         user = self._account(ctx, "set up an authenticator")
+        self.credential_step_up(ctx, user, "auth.totp.confirm", "set up an authenticator")
         fresh = self.user(user.id)
         if not fresh.totp_pending:
             raise ApiError(409, "conflict", "start authenticator setup first")
@@ -1394,6 +1416,7 @@ class IdentityService:
         user = self._account(ctx, "turn off the authenticator")
         if not self.is_home(request):
             raise self.deny(ctx.principal, "turn off the authenticator away from the box", reason="home_network_required")
+        self.credential_step_up(ctx, user, "auth.totp.disable", "turn off the authenticator")
         self._check_login_password(request, user.username or user.id, password, user)
         self._change_credentials(ctx, {"totp_secret": None, "totp_pending": None, "totp_last_step": None},
                                  user.credential_revision,

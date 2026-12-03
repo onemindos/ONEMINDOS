@@ -70,7 +70,8 @@ def create_app(
     engine = getattr(repo, "engine", None)
     owns_engine = engine is None
     db = Database(engine if engine is not None else ledger.make_engine(settings.db_url))
-    migrate(db.engine)
+    # C-02: after an update that upgraded the schema rolled back, migrate restores the copy kept before it.
+    migrate(db.engine, on_restore=lambda note: audit.append("gateway.schema_restored", None, None, note))
     mesh = settings.section(MeshSettings)
     executor = executor or make_executor(
         settings.executor, settings.kubectl, settings.executor_timeout_s, settings.section(SandboxSettings),

@@ -9,8 +9,12 @@ ConditionCapability=CAP_SYS_TIME
 [Service]
 Type=exec
 User=_chrony
-# chronyd starts with the clock capability and switches to _chrony itself.
-ExecStart=!/usr/sbin/chronyd -d -F 1
+# chronyd runs as _chrony from the start (-U, upstream's chronyd-restricted.service pattern) with only the
+# clock and NTP-port capabilities. Starting it as root under this bounding set failed on first boot: root
+# without CAP_DAC_OVERRIDE cannot write /run/chrony/chronyd.pid into the _chrony-owned 0700 RuntimeDirectory,
+# and chronyd stops on that error before it drops root.
+ExecStart=/usr/sbin/chronyd -d -U -F 1
+AmbientCapabilities=CAP_SYS_TIME CAP_NET_BIND_SERVICE
 Restart=on-failure
 RuntimeDirectory=chrony
 RuntimeDirectoryMode=0700
@@ -18,7 +22,7 @@ StateDirectory=chrony
 StateDirectoryMode=0750
 LogsDirectory=chrony
 LogsDirectoryMode=0750
-CapabilityBoundingSet=CAP_SETUID CAP_SETGID CAP_SYS_TIME CAP_NET_BIND_SERVICE CAP_SYS_RESOURCE
+CapabilityBoundingSet=CAP_SYS_TIME CAP_NET_BIND_SERVICE
 NoNewPrivileges=yes
 ProtectSystem=strict
 ProtectHome=yes
@@ -37,7 +41,9 @@ RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
 LockPersonality=yes
 MemoryDenyWriteExecute=yes
 SystemCallArchitectures=native
-SystemCallFilter=@system-service @clock
+# -F 1 makes chronyd load its own seccomp filter; seccomp(2) is in @sandbox, not @system-service, so without
+# it systemd's allow-list kills chronyd with SIGSYS as it installs that filter.
+SystemCallFilter=@system-service @clock seccomp
 
 [Install]
 WantedBy=multi-user.target

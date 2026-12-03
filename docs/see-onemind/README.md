@@ -17,7 +17,7 @@ Where to find them: <https://github.com/onemindos/ONEMINDOS/releases> (tick "pre
 
 1. The first boot takes a few minutes (the box makes its own certificate authority and starts its services).
 2. A **setup page** answers at `http://onemind.local:8080/` on the same network (or at the box's IP address, port 8080). Choose the role **hub** (the box that holds the dashboard).
-3. The page shows your **owner token once**. Copy it: it is the key to the dashboard, only its checksum is kept, and it cannot be shown again. (It is also printed on the box's console.)
+3. The page shows your **owner token once**. Copy it: it is the key to the dashboard, only its checksum is kept, and it cannot be shown again. (It is also shown on the box's own screen, never on a serial console.)
 4. Reload the page after about a minute: the dashboard opens. Paste the token to sign in.
 
 ## Honest status

@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Backup read responses are unconstrained in OpenAPI: validate JSON, never invent API interfaces.
-import { useMemo, useRef, useState } from 'react';
+import { useRef, useState } from 'react';
 import { Link } from 'react-router';
-import { OneMind, OneMindError, uuid4, type components } from '@onemind/sdk';
+import { OneMindError, uuid4, type components } from '@onemind/sdk';
 import { Button, Card, Dialog, EmptyState, PageHeader, RecoveryKit, StatusPill } from '@onemind/ui';
 import { recoveryKit } from '../data/recoveryKit';
 import { usePoll } from '../lib/hooks';
@@ -15,6 +15,7 @@ import { OtherBoxRestore } from './backups/OtherBox';
 import { DestinationForm } from './backups/Destinations';
 import { ContentSection, VerificationsSection } from './backups/Content';
 import { GithubIssuesBackup } from './backups/GithubIssuesBackup';
+import { useGateway } from '../lib/gateway';
 
 type PendingBackup = { key: string; body: components['schemas']['RunBody'] };
 // In-tab navigation must not turn a lost reply into a second logical request. No tokens here.
@@ -46,7 +47,7 @@ function EmergencyKit() {
 }
 
 function LiveBackups({ token, person, owner }: { token: string; person: string; owner: boolean }) {
-  const sdk = useMemo(() => new OneMind({ baseUrl: window.location.origin, token, retries: 1 }), [token]);
+  const sdk = useGateway(token);
   const status = usePoll(async () => backupStatus(await read(sdk, '/v1/backups/status')), 30_000);
   const targets = usePoll(async () => rows(await read(sdk, '/v1/backups/destinations')), 30_000);
   const runs = usePoll(async () => rows(await read(sdk, '/v1/backups/runs')), 15_000);
@@ -62,13 +63,8 @@ function LiveBackups({ token, person, owner }: { token: string; person: string; 
     sending.current = true; setBusy(true); setError('');
     const pending = attempt.current ??= { key: uuid4(), body: { scope: 'box', approve: false, expires_at: new Date(sdk.hubNow() + 24 * 60 * 60 * 1000).toISOString() } };
     pendingBackups.set(person, pending);
-    const client = new OneMind({ baseUrl: sdk.baseUrl, token, retries: 1, fetch: (url, init) => {
-      const headers = new Headers(init?.headers);
-      headers.set('Idempotency-Key', pending.key);
-      return fetch(url, { ...init, headers });
-    } });
     try {
-      const action = object(await client.call<unknown>({ method: 'POST', path: '/v1/backups/runs', body: pending.body }));
+      const action = object(await sdk.call<unknown>({ method: 'POST', path: '/v1/backups/runs', body: pending.body, retry: true, headers: { 'Idempotency-Key': pending.key } }));
       if (typeof action.id !== 'string' || !action.id.trim() || action.type !== 'backup.run'
         || action.idempotency_key !== pending.key || object(action.params).scope !== 'box'
         || typeof action.expires_at !== 'string' || Date.parse(action.expires_at) !== Date.parse(pending.body.expires_at ?? '')
@@ -115,14 +111,18 @@ function LiveBackups({ token, person, owner }: { token: string; person: string; 
     </Card>}</Load>
     <Load res={targets} what="Loading backup destinations">{(items) => <Card title="Backup destinations">
       {items.length === 0 ? <p>No backup destinations configured.</p> : <ul>{items.map((d) => <li key={text(d.id)}><strong>{text(d.label)}</strong> — {text(d.kind)}{d.primary === true ? ' · primary' : ''}{d.append_only === true ? ' · append-only' : ''}</li>)}</ul>}
-      <DestinationForm sdk={sdk} token={token} />
+      <DestinationForm sdk={sdk} />
     </Card>}</Load>
-    <RestoreSection sdk={sdk} token={token} />
+    <Card as="section" title="What a restore covers today">
+      <p>This box restores one app at a time: all of its data, or one folder or file inside it, from a restore point below. It can also restore an app from another box’s backup. Each restore waits for the owner’s approval.</p>
+      <p>Restoring the whole box in one step (its settings, every app and the app platform together) is not on this image yet. If the box is lost, set up a new box with the same backup destination and restore each app.</p>
+    </Card>
+    <RestoreSection sdk={sdk} />
     {owner && <EmergencyKit />}
     {owner && <GithubIssuesBackup client={sdk} />}
     {targets.data && <OtherBoxRestore sdk={sdk} destinations={targets.data.flatMap((d) => (typeof d.id === 'string' ? [{ id: d.id, label: text(d.label, d.id) }] : []))} />}
-    <VerificationsSection sdk={sdk} token={token} />
-    <ContentSection sdk={sdk} token={token} owner={owner} />
+    <VerificationsSection sdk={sdk} />
+    <ContentSection sdk={sdk} owner={owner} />
     <Load res={runs} what="Loading backup runs">{(items) => <Card title="Backup runs">
       {items.length === 0 ? <p>No backup runs reported.</p> : <ul>{items.map((r) => <li key={text(r.id)}><strong>{text(r.id)}</strong> — {text(r.state)}{typeof r.finished_at === 'string' ? ` · finished ${r.finished_at}` : ''}{typeof r.error === 'string' ? ` · ${r.error}` : ''}</li>)}</ul>}
     </Card>}</Load>

@@ -41,6 +41,6 @@ Snapshot $SNAP. Hetzner has no default firewall: attach one that allows 22 (and 
   hcloud firewall add-rule onemind-ssh --direction in --protocol tcp --port 22 --source-ips <your-ip>/32
   hcloud server create --name onemind-hub --type cx32 --image $SNAP --ssh-key $KEY \\
     --user-data-from-file hub.yaml --firewall onemind-ssh
-Owner token (Hetzner's console is VGA, the token is printed on the serial console):
+Owner token (on the VGA console once, never on the serial console; or over SSH):
   ssh admin@<ip> sudo cat /run/onemind/owner-token     (until the first reboot)
 HINT

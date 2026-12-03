@@ -10,12 +10,13 @@
  */
 import { expect, test, type Page } from '@playwright/test';
 import { hubEnv, type HubEnv } from '../lib/env';
+import { skipUnlessExpected } from '../lib/expected';
 import { signIn } from '../lib/session';
 import { HEADSETS, emulateHeadset, exitFromHeadset, headsetSession, rendererInfo, scriptControllersAndHands, type Headset } from '../lib/xr';
 
 const env = hubEnv();
 const E = env as HubEnv;
-test.skip('missing' in env, 'missing' in env ? env.missing : '');
+skipUnlessExpected('missing' in env, 'missing' in env ? env.missing : '');
 
 const MODES = [
   { mode: 'immersive-vr', button: 'Start VR test', blendMode: 'opaque' },

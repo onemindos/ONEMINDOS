@@ -8,7 +8,7 @@ import { AppsSpace } from './Apps';
 import { HealthSpace } from './Health';
 
 const state = vi.hoisted(() => ({ enabled: true, mock: false, role: 'owner', calls: [] as string[], signOut: vi.fn() }));
-vi.mock('../../shell/spacesPreview', () => ({ useSpacesPreview: () => ({ enabled: state.enabled }) }));
+vi.mock('../../shell/spacesDesktop', () => ({ useSpacesDesktop: () => ({ enabled: state.enabled }) }));
 vi.mock('../../shell/Shell', () => ({ useShell: () => ({ role: state.role, view: 'pro' }) }));
 vi.mock('../../session', () => ({
   useSignedIn: () => ({ token: 'fixture', mock: state.mock }),
@@ -89,7 +89,7 @@ it('shows measurements and actual disk and service states, highlighting a report
 it('does not poll health in default or demo modes', () => {
   state.enabled = false;
   const view = render(<MemoryRouter><HealthSpace /></MemoryRouter>);
-  expect(screen.getByRole('link', { name: /Enable Spaces preview/ })).toHaveAttribute('href', '/settings/desktop');
+  expect(screen.getByRole('link', { name: /Turn on the Spaces desktop/ })).toHaveAttribute('href', '/settings/desktop');
   state.enabled = true;
   state.mock = true;
   view.rerender(<MemoryRouter><HealthSpace /></MemoryRouter>);

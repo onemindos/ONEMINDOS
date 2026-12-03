@@ -170,3 +170,22 @@ def test_openapi_lists_the_new_statuses(client):
     assert "429" in create
     err = doc["components"]["schemas"]["ErrorBody"]["properties"]
     assert {"reason", "details", "retry_after_s"} <= set(err)
+
+
+def test_default_read_budget_covers_cold_desktop_loads_and_still_bounds_a_flood():
+    # Golden-path run 47028183001: the Spaces desktop reads about 60 times per load, and an owner who
+    # signs in and opens a deep link loads it twice or three times inside a second. The burst covers
+    # three loads; the sustained rate, which is what stops a flood, stays at 20 a second.
+    limits = LimitSettings()
+    assert limits.read_rate == 20.0 and limits.read_burst >= 3 * 60
+    t = [0.0]
+    reads = TokenBuckets(limits.read_rate, limits.read_burst, lambda: t[0])
+    assert all(reads.take("tok:owner") == 0 for _ in range(3 * 60))
+    while reads.take("tok:owner") == 0:  # drain the rest of the burst
+        pass
+    assert reads.take("tok:owner") > 0  # a flood is refused
+    t[0] += 1.0  # one second later: only the sustained rate has come back
+    allowed = 0
+    while reads.take("tok:owner") == 0:
+        allowed += 1
+    assert allowed == 20

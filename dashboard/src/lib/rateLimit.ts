@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // A read the hub refused only for pace is asked again once the hub says it may be (H-18, contract §12.1).
 //
-// The gateway gives each signed-in person a read budget (20 a second, burst 60, core guard.py) and
+// The gateway gives each signed-in person a read budget (20 a second, burst 180, core guard.py) and
 // answers past it with 429 rate_limited and Retry-After. A cold load of the desktop plus a deep link
 // seconds later (sign in, then open /market/<app>) asks for more than that, and the screen that lost
 // the race showed "Could not load app: rate_limited" until the person pressed Try again. Here a GET

@@ -14,13 +14,14 @@ import { usePoll } from '../lib/hooks';
 import { useSignedIn } from '../session';
 import { useShell } from '../shell/Shell';
 import { FilesQuotas } from './FilesQuotas';
+import { FilesDownloads } from './FilesDownloads';
 import { FilesDropZone, FilesFooter, FilesLayout } from './files/FilesAtlas';
 import { FileHistory } from './files/FileHistory';
 import { Load, TextField, useRun } from './parts';
 
-type Tab = 'files' | 'documents' | 'trash' | 'sharing' | 'quotas';
+type Tab = 'files' | 'documents' | 'trash' | 'sharing' | 'downloads' | 'quotas';
 const tabName: Record<Tab, string> = {
-  files: 'Files', documents: 'Documents', trash: 'Trash', sharing: 'Sharing', quotas: 'Storage limits',
+  files: 'Files', documents: 'Documents', trash: 'Trash', sharing: 'Sharing', downloads: 'Held downloads', quotas: 'Storage limits',
 };
 type Office = components['schemas']['OfficeEngineView'];
 const parent = (p: string) => p.replace(/\/[^/]+$/, '') || '/';
@@ -73,7 +74,7 @@ function LiveFiles({ token, person, role, target }: {
   return <div className="dash-stack">
     <PageHeader title="Files" lede="Your files on your box. The owner reviews rename and sharing requests, folder access and permanent trash deletion in Sharing." />
     <div role="group" aria-label="Files sections">
-      {(['files', ...(office ? ['documents'] : []), ...(canUseTrash ? ['trash'] : []), 'sharing', ...(owner ? ['quotas'] : [])] as Tab[]).map((t) => <Button key={t} variant={active === t ? 'primary' : 'secondary'} aria-pressed={active === t} onClick={() => setTab(t)}>{tabName[t]}</Button>)}
+      {(['files', ...(office ? ['documents'] : []), ...(canUseTrash ? ['trash'] : []), 'sharing', ...(role === 'guest' ? [] : ['downloads']), ...(owner ? ['quotas'] : [])] as Tab[]).map((t) => <Button key={t} variant={active === t ? 'primary' : 'secondary'} aria-pressed={active === t} onClick={() => setTab(t)}>{tabName[t]}</Button>)}
     </div>
     {owner && engine.error?.reason === 'office_engine_unavailable' && <p role="status">The configured office engine is unavailable.</p>}
     <Load res={roots} what="Loading your spaces">{(rs) => rs.length === 0 ? <p>No space is available to this account.</p> : <>
@@ -85,6 +86,7 @@ function LiveFiles({ token, person, role, target }: {
           : showTarget && <p role="status">{target === null ? 'This file link is invalid.' : 'That file location is unavailable to this account.'}</p>}
       </FilesLayout>}
       {tab === 'trash' && canUseTrash && <TrashTab api={api} run={run} canUseSharedTrash={canUseSharedTrash} owner={owner} />}
+      {tab === 'downloads' && role !== 'guest' && <FilesDownloads api={api} run={run} owner={owner} />}
       {tab === 'quotas' && owner && <FilesQuotas api={api} run={run} />}
       {tab === 'sharing' && <Sharing api={api} run={run} person={person} roots={rs} canShare={canShare} owner={owner} />}
     </>}</Load>

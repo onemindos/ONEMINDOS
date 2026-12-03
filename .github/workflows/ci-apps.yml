@@ -9,13 +9,16 @@
 #             computed tier, or a committed scan.json "pass" the gate does not reproduce), or when a
 #             tool fails. An app that honestly fails (tier blocked/community) can still merge: the
 #             gateway refuses to install it without a passing scan (§10.3, §11.1).
-# Which apps the gate runs for (founder decision 2026-11-25: speed up landings without weakening checks):
-#   - a pull request into release/next or a feature branch: only the apps whose apps/<id>/ files it
-#     changes, plus the apps whose licence-matrix rows it changes; EVERY app when it changes a shared gate
-#     input (selection.SHARED_GATE_INPUTS: the gate's tools, its pinned tools and packages, the app schema,
-#     this workflow); none when it changes no app (the gate job is skipped and the run still passes);
-#   - a pull request into main (a landing), the merge queue, the nightly schedule and a manual run
-#     (test-all): every app. The nightly run checks out release/next, where every PR lands.
+# Which apps the gate runs for (founder decision 2026-12-02, Market 3.0 task 1: OS pull requests stop running
+# app gates; this replaces the 2026-11-25 rule that landings and the merge queue gate every app):
+#   - a pull request (into main, release/next or a feature branch) and a merge-queue run: only the apps whose
+#     apps/<id>/ files the change touches, plus the apps whose licence-matrix rows it changes; EVERY app when it
+#     changes a shared gate input (selection.SHARED_GATE_INPUTS: the gate's tools, its pinned tools and packages,
+#     the app schema, this workflow); none for an OS change (go.mod, cmd/onemind, gateway files): the gate jobs
+#     are skipped and the run still passes (merge-gate counts skipped as passed);
+#   - the nightly schedule and a manual run (test-all): every app. The nightly checks out release/next.
+# The `validate` job is the fast static contract check that every OS pull request keeps: unit tests,
+# validate-apps over every manifest, the gateway refusals, generated READMEs, gitleaks.
 # The scan.json each gate run writes is uploaded as an artifact; the committed scan.json is refreshed
 # by .github/workflows/apps-rescan.yml. test/unit/test_ci_apps_plan.py locks this wiring in.
 name: ci-apps
@@ -24,7 +27,7 @@ on:
   workflow_dispatch:   # docs/testing/README.md §2 (test-all)
   schedule:
     - cron: "47 6 * * *"   # nightly, every app on release/next (after apps-rescan at 04:17 and nightly)
-  merge_group:   # the merge queue into main: every app
+  merge_group:   # the merge queue into main: only the apps the queued change touches (plan reads its diff)
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
     paths:
@@ -195,9 +198,9 @@ jobs:
       - name: Apps to gate
         id: changed
         env:
-          BASE_REF: ${{ github.event.pull_request.base.ref }}
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          BASE_REF: ${{ github.event.pull_request.base.ref || github.event.merge_group.base_ref }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha }}
         run: |
           set -euo pipefail
           selector=(python3 -I sdk/tools/app-select)

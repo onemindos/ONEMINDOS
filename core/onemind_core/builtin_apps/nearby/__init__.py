@@ -139,8 +139,14 @@ class Nearby:
         # Interrupted copies can only leave their own private staging file behind.
         if self.entry is None:
             return
+        # Open the existing folder only: startup must never create the Files root, `.system` or `uploads`,
+        # because an unmounted storage path would then fill with directories on the system disk.
         try:
-            with self.files._system("uploads") as uploads, os.scandir(uploads) as items:
+            base = os.open(self.files.settings.root, paths.O_DIR)
+        except OSError:
+            return
+        try:
+            with paths.dir_at(base, (".system", "uploads")) as uploads, os.scandir(uploads) as items:
                 cutoff = time.time() - 3600
                 for item in items:
                     if (re.fullmatch(r"nearby-[0-9a-f]{32}\.part", item.name) and item.is_file(follow_symlinks=False)
@@ -148,6 +154,8 @@ class Nearby:
                         os.unlink(item.name, dir_fd=uploads)
         except (OSError, FilesError):
             pass  # Files may still be mounting when a development gateway runs startup.
+        finally:
+            os.close(base)
 
     def view(self, session):
         people = self.people()

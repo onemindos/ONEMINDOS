@@ -20,7 +20,6 @@ old cluster is used for the request it came with and held in memory only until t
 from __future__ import annotations
 
 import logging
-import os
 import platform
 import secrets
 import time
@@ -38,6 +37,7 @@ from ..auth import Principal
 from ..catalog import APP_ID_RE
 from ..errors import ApiError
 from ..executors import ExecResult
+from ..keyfile import create_once
 from ..ledger import Action, utc
 from ..scan import read_scan, scan_problem
 from ..sections import config_section
@@ -137,9 +137,8 @@ class MigrateService:
             return path.read_text().strip()
         except FileNotFoundError:
             value = secrets.token_urlsafe(32)
-            fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-            with os.fdopen(fd, "w") as f:
-                f.write(value)
+            if not create_once(path, value.encode()):  # whole or absent after a power cut
+                return path.read_text().strip()
             return value
 
     def repo_base(self) -> str:

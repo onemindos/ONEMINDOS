@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+# OneMind logs on /data (OS-15). wtmp and btmp are rotated by the stock /etc/logrotate.conf; lastlog is a sparse file
+# indexed by user id, so it does not grow with logins. copytruncate: the gate and recovery write with >> and keep no handle.
+/data/onemind/gate.log /data/onemind/data-failures.log {
+    size 512k
+    rotate 4
+    compress
+    missingok
+    notifempty
+    copytruncate
+}

@@ -230,6 +230,38 @@ func (c *Client) String() string {
 	return fmt.Sprintf("OneMind(hub=%s, principal=%s)", c.base, p)
 }
 
+// Raw sends one request and returns the open response, for endpoints that are not JSON (log text,
+// server-sent events, the MCP bridge). It applies the same token, User-Agent, plain-http warning
+// and TLS roots as Do, never follows a redirect (the token stays on this gateway), and does not
+// retry. The caller closes the body and bounds the call with ctx.
+func (c *Client) Raw(ctx context.Context, method, path string, headers map[string]string, body []byte) (*http.Response, error) {
+	c.checkTransport()
+	var rd io.Reader
+	if body != nil {
+		rd = bytes.NewReader(body)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, c.base.String()+path, rd)
+	if err != nil {
+		return nil, err
+	}
+	token, err := c.tokens.Token(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	req.Header.Set("User-Agent", c.userAgent)
+	for k, v := range headers {
+		req.Header.Set(k, v)
+	}
+	resp, err := withoutRedirects(c.http).Do(req)
+	if err != nil {
+		return nil, &Error{Code: "network", Message: redact(err.Error(), token), cause: ErrNetwork}
+	}
+	return resp, nil
+}
+
 func (c *Client) checkTransport() {
 	if c.base.Scheme != "http" {
 		return
@@ -518,6 +550,18 @@ type NetworkService struct{ c *Client }
 func (s *NetworkService) Firewall(ctx context.Context) (*FirewallView, error) {
 	var v FirewallView
 	return &v, s.c.Do(ctx, http.MethodGet, "/v1/network/firewall", nil, &v)
+}
+
+// Check is operation network.check (POST /v1/network/check, I26, "Check my connection"): ten probes from the box
+// to target (the gateway uses 1.1.1.1 when it is empty) and the hops on the way with the loss at each. A box with
+// no network, an unknown name or an image without the checker is a normal answer with Ok false and a Message.
+func (s *NetworkService) Check(ctx context.Context, target string) (*MtrReport, error) {
+	body := map[string]any{}
+	if target != "" {
+		body["target"] = target
+	}
+	var v MtrReport
+	return &v, s.c.Do(ctx, http.MethodPost, "/v1/network/check", body, &v)
 }
 
 // Allow is operation network.firewall.allow (POST /v1/network/firewall/allow, P-09 part 2): it files a

@@ -4,11 +4,12 @@
 // decides who may see what. The words typed are sent to the hub and nowhere else.
 import { useMemo, useRef, useState, type FormEvent } from 'react';
 import { Link } from 'react-router';
-import { OneMind, type components } from '@onemind/sdk';
+import { type components } from '@onemind/sdk';
 import { ApiError } from '../api/types';
 import { Button, Card, EmptyState, PageHeader } from '@onemind/ui';
 import { useSignedIn } from '../session';
 import { searchHitPath, searchHits } from '../shell/ask/hubSearch';
+import { useGateway } from '../lib/gateway';
 
 type Hit = components['schemas']['SearchHit'];
 
@@ -34,7 +35,7 @@ export function Search() {
 }
 
 function LiveSearch({ token }: { token: string }) {
-  const sdk = useMemo(() => new OneMind({ baseUrl: window.location.origin, token, retries: 1 }), [token]);
+  const sdk = useGateway(token);
   const [q, setQ] = useState('');
   const [asked, setAsked] = useState('');
   const [found, setFound] = useState<Hit[]>();

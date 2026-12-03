@@ -37,6 +37,22 @@ class Sysctl(unittest.TestCase):
         self.assertEqual(s["net.ipv4.conf.all.rp_filter"], "2")
         self.assertEqual(s["net.ipv4.conf.default.rp_filter"], "2")
 
+    def test_core_dumps_are_off(self):
+        """rv7 OS-10: no core file from any program (a crash loop would fill /data with memory images holding
+        secrets). The pattern discards every dump, the default limit is 0 for every unit, and k3s (whose limit
+        containerd and every pod inherit) no longer raises it."""
+        s = sysctls(rd(BASE, "etc/sysctl.d/91-onemind-hardening.conf"))
+        self.assertEqual(s["kernel.core_pattern"], "|/bin/false")
+        self.assertEqual(s["fs.suid_dumpable"], "0")
+        conf = rd(BASE, "etc/systemd/system.conf.d/20-onemind-no-coredump.conf")
+        self.assertRegex(conf, r"(?m)^\[Manager\]$")
+        self.assertRegex(conf, r"(?m)^DefaultLimitCORE=0$")
+        for root, _dirs, files in os.walk(os.path.join(ROOT, "os")):
+            for f in files:
+                if f.endswith((".service", ".conf")) and os.path.isfile(os.path.join(root, f)):
+                    body = re.sub(r"(?m)^\s*#.*$", "", rd(root, f))
+                    self.assertNotRegex(body, r"(?m)^LimitCORE=(?!0\b)", os.path.join(root, f))
+
     def test_no_file_sets_a_key_twice_to_different_values(self):
         seen = {}
         d = os.path.join(BASE, "etc/sysctl.d")

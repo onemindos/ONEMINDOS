@@ -12,6 +12,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"os"
 	"strconv"
 	"strings"
 
@@ -112,7 +113,7 @@ func mapCommands(a *App) []*cobra.Command {
 	}
 	fetch.Flags().StringVar(&fetchReason, "reason", "", "why, shown to the owner")
 	fetch.Flags().BoolVar(&previewOnly, "preview", false, "show the signed size without requesting the download")
-	root.AddCommand(packs, fetch)
+	root.AddCommand(packs, fetch, mapRegionsCmd(a), mapImportCmd(a), mapCatalogueCmd(a))
 
 	sites := &cobra.Command{Use: "sites", Short: "Map sites: buildings and properties with floors and areas"}
 	sites.AddCommand(&cobra.Command{
@@ -132,6 +133,118 @@ func mapCommands(a *App) []*cobra.Command {
 	})
 	root.AddCommand(sites)
 	return []*cobra.Command{root}
+}
+
+// mapRegionsCmd lists the signed catalogue (GET /v1/map/regions). A box with no catalogue says so and how to set one.
+func mapRegionsCmd(a *App) *cobra.Command {
+	return &cobra.Command{
+		Use:   "regions",
+		Short: "The regions this box can add from its signed catalogue (GET /v1/map/regions)",
+		Args:  cobra.NoArgs,
+		RunE: func(*cobra.Command, []string) error {
+			return a.read("/v1/map/regions", func(w io.Writer, v any) error {
+				m := obj(v)
+				switch str(m["state"]) {
+				case "not_configured":
+					fmt.Fprintln(w, "No map catalogue is set on this box. Set one with: onemind map catalogue set --url URL --public-key-file FILE")
+					return nil
+				case "unavailable":
+					fmt.Fprintf(w, "The installed catalogue does not verify against its key: %s\n", sanitize(str(m["problem"])))
+					return nil
+				}
+				if u := str(m["url"]); u != "" {
+					fmt.Fprintf(w, "catalogue: %s (key sha256 %s)\n", sanitize(u), sanitize(str(m["key_sha256"])))
+				}
+				rows := [][]string{}
+				for _, r := range list(m["regions"]) {
+					rm := obj(r)
+					size, have := "-", "no"
+					if f, ok := rm["bytes"].(float64); ok {
+						size = mapGB(f)
+					}
+					if rm["installed"] == true {
+						have = "yes"
+					}
+					rows = append(rows, []string{str(rm["id"]), sanitize(str(rm["region"])), size, have})
+				}
+				return table(w, "REGION\tNAME\tSIZE\tINSTALLED", rows)
+			})
+		},
+	}
+}
+
+// mapImportCmd lists the files waiting in the box's .incoming folder, or requests importing one of them.
+func mapImportCmd(a *App) *cobra.Command {
+	var id, name, reason string
+	c := &cobra.Command{
+		Use:   "import [FILE]",
+		Short: "List map files in the .incoming folder, or request importing FILE as a pack (map.pack.import)",
+		Args:  cobra.MaximumNArgs(1),
+		RunE: func(_ *cobra.Command, args []string) error {
+			if len(args) == 0 {
+				return a.read("/v1/map/imports", func(w io.Writer, v any) error {
+					m := obj(v)
+					rows := [][]string{}
+					for _, f := range list(m["files"]) {
+						fm := obj(f)
+						size, state := "-", "ok"
+						if b, ok := fm["bytes"].(float64); ok {
+							size = mapGB(b)
+						}
+						if fm["ok"] != true {
+							state = sanitize(str(fm["problem"]))
+						}
+						rows = append(rows, []string{sanitize(str(fm["name"])), size, str(fm["format"]), state})
+					}
+					fmt.Fprintf(w, "Copy a PMTiles file into the %s folder of the map packs volume, then import it by name.\n", sanitize(str(m["folder"])))
+					return table(w, "FILE\tSIZE\tFORMAT\tCHECK", rows)
+				})
+			}
+			params := map[string]any{"file": args[0]}
+			if id != "" {
+				params["id"] = id
+			}
+			if name != "" {
+				params["region"] = name
+			}
+			return a.fileAction("map.pack.import", params, reason, "Map file import")
+		},
+	}
+	c.Flags().StringVar(&id, "id", "", "pack id (letters, digits, dashes); default from the file name")
+	c.Flags().StringVar(&name, "name", "", "name shown on the map; default from the file name")
+	c.Flags().StringVar(&reason, "reason", "", "why, shown to the owner")
+	return c
+}
+
+// mapCatalogueCmd sets or refreshes where the signed region list comes from. The key is read from a file so it is
+// never typed into shell history; the request waits for an owner, and the catalogue is stored only if it verifies.
+func mapCatalogueCmd(a *App) *cobra.Command {
+	root := &cobra.Command{Use: "catalogue", Short: "Where the box gets its signed list of map regions"}
+	var catURL, keyFile, reason string
+	set := &cobra.Command{
+		Use:   "set [--url URL] [--public-key-file FILE]",
+		Short: "Request using a catalogue URL and Ed25519 public key; omit both to refresh (map.catalogue.set)",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			params := map[string]any{}
+			if catURL != "" {
+				params["url"] = catURL
+			}
+			if keyFile != "" {
+				pem, err := os.ReadFile(keyFile)
+				if err != nil {
+					return usageErr(cmd, "cannot read --public-key-file: "+err.Error())
+				}
+				params["public_key"] = string(pem)
+			}
+			return a.fileAction("map.catalogue.set", params, reason, "Map catalogue change")
+		},
+	}
+	set.Flags().StringVar(&catURL, "url", "", "HTTPS address of regions.json (its signature is at the same address plus .sig)")
+	set.Flags().StringVar(&keyFile, "public-key-file", "", "PEM file with the Ed25519 public key that signs the catalogue")
+	set.Flags().StringVar(&reason, "reason", "", "why, shown to the owner")
+	root.AddCommand(set)
+	return root
 }
 
 func subjectsCommands(a *App) []*cobra.Command {

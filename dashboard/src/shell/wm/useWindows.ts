@@ -7,7 +7,7 @@ import { personStorage } from '../../data/prefs';
 import { useSignedIn } from '../../session';
 import { useShell } from '../Shell';
 import { showsNav } from '../roles';
-import { useSpacesPreview } from '../spacesPreview';
+import { useSpacesDesktop } from '../spacesDesktop';
 import { routeFor } from './ScreenRoutes';
 import { isSpaceWindowPath, type SpaceWindow } from '../spaces/model';
 import { close, LIMIT, minimise, onWorkspace, open, restore, save, sendTo, top, validWorkspace, type Rect, type Windows } from './store';
@@ -37,7 +37,7 @@ export function useWindows() {
   }, [api, principal]);
   const person = principal?.id ?? hubPerson;
   const { view, role } = useShell();
-  const { enabled: spacesPreview } = useSpacesPreview();
+  const { enabled: spacesOn } = useSpacesDesktop();
   const toast = useToast();
   const storage = useMemo(() => person ? personStorage(person) : null, [person]);
   const narrow = useSyncExternalStore(watchWidth, isNarrow, () => false);
@@ -58,14 +58,14 @@ export function useWindows() {
   const allowed = useCallback((path: string) => {
     const route = routeFor(path);
     if (route?.screen.id === 'spaces') return;
-    if (!route || (!spacesPreview && route.screen.previewOnly) || (route.owner && role !== 'owner') || !showsNav(route.screen.id, view, role)) return;
+    if (!route || (!spacesOn && route.screen.spacesOnly) || (route.owner && role !== 'owner') || !showsNav(route.screen.id, view, role)) return;
     if (route.screen.id === 'settings' && route.section) {
       const section = SETTINGS_SECTIONS.find(s => s.id === route.section);
       if (!section || (view !== 'pro' && PRO_SETTINGS.has(section.id))) return;
     }
     if (route.screen.id === 'troubleshoot' && role !== 'owner') return;
     return route.screen.id;
-  }, [role, spacesPreview, view]);
+  }, [role, spacesOn, view]);
 
   const update = useCallback((next: Windows) => {
     latest.current = next;
@@ -98,7 +98,7 @@ export function useWindows() {
     if (role === undefined || !person) {
       // The current URL renders normally while identity resolves. Leave the saved session untouched.
       const match = atDesktop ? undefined : routeFor(path);
-      const next = match && (spacesPreview || !match.screen.previewOnly) ? open(latest.current, match.screen.id, path) : [];
+      const next = match && (spacesOn || !match.screen.spacesOnly) ? open(latest.current, match.screen.id, path) : [];
       latest.current = next;
       setWindows(next);
       return;
@@ -124,7 +124,7 @@ export function useWindows() {
     }
     const match = atDesktop ? undefined : routeFor(path);
     if (pathname !== '/') pendingRestore.current = undefined;
-    if (match && (spacesPreview || !match.screen.previewOnly)) {
+    if (match && (spacesOn || !match.screen.spacesOnly)) {
       if (next.length === LIMIT && !next.some(w => w.id === match.screen.id)) {
         toast.show({ title: `Closed ${routeFor(next[0]!.path)?.screen.title} to make room` });
       }

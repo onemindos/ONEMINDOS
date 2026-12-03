@@ -3,14 +3,15 @@
 // is ("MeshCore companion (USB)") is a person's statement, never an agent's: the gateway refuses
 // anyone but an owner, and the page offers the button to owners only. Confirming opens, probes and
 // sends nothing; passing the radio on to an app is a separate approval.
-import { useMemo, useState } from 'react';
-import { OneMind, OneMindError, type components } from '@onemind/sdk';
+import { useState } from 'react';
+import { OneMindError, type components } from '@onemind/sdk';
 import { Button, Card, Dialog, StatusPill } from '@onemind/ui';
 import { usePoll } from '../../lib/hooks';
 import { useSignedIn } from '../../session';
 import { useShell } from '../../shell/Shell';
 import { getJson } from '../records';
 import { Load } from '../parts';
+import { useGateway } from '../../lib/gateway';
 
 type RadioCard = components['schemas']['RadioCard'];
 /** A known radio: it has an id the confirm route takes. Other USB serial lines are never named. */
@@ -31,7 +32,7 @@ export function Radios() {
 }
 
 function LiveRadios({ token, owner }: { token: string; owner: boolean }) {
-  const sdk = useMemo(() => new OneMind({ baseUrl: window.location.origin, token, retries: 1 }), [token]);
+  const sdk = useGateway(token);
   const list = usePoll(async () => known(await getJson<RadioCard[]>(sdk, '/v1/radios')), 30_000);
   const [asking, setAsking] = useState<Radio>();
   const [busy, setBusy] = useState(false);

@@ -109,3 +109,19 @@ def test_model_rejects_blanket_owner_refusal(property_resources, op):
             machine._decide(op, PRINCIPAL, action_id)
     finally:
         machine.teardown()
+
+
+def test_shard_summary_counts_the_property_tests_so_ci_can_tell_none_from_missing(tmp_path):
+    """ci-core: a shard with no property test writes no allocation manifest; shard.json says so."""
+    import json
+    from types import SimpleNamespace
+
+    from conftest import write_property_shard_summary
+
+    items = [SimpleNamespace(fixturenames=["settings", "property_resources"]),
+             SimpleNamespace(fixturenames=["settings"]), SimpleNamespace()]
+    path = write_property_shard_summary(tmp_path / "postgresql", items, "3/20")
+    assert json.loads(path.read_text()) == {"shard": "3/20", "property_tests": 1}
+    path = write_property_shard_summary(tmp_path / "postgresql", items[1:], "4/20")
+    assert json.loads(path.read_text()) == {"shard": "4/20", "property_tests": 0}
+    assert [p.name for p in path.parent.iterdir()] == ["shard.json"]  # no temporary file left behind

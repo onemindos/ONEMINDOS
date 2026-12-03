@@ -57,7 +57,7 @@ traces are off for tests that show those values.
 | Files upload and sharing | Upload bytes, prove the link is closed until approval, download the same bytes anonymously and revoke the link | Real Files directory in the gateway's writable state directory |
 | Agent token and kill switch | Mint a reader credential, use it and see revoke take effect. Stop a live agent, keep owner access and resume the agent | Disposable owner and agent on the installer VM |
 | Add a machine | Issue a live one-time worker ticket, verify it names this box and revoke it | Actual enrollment also needs a second disposable machine and working mesh connectivity |
-| Backup run | Approve the run and find a successful snapshot ID in its recorded units | Set `E2E_BACKUP_DESTINATION_ID` only for a verified disposable primary Restic destination with a confirmed backup recovery kit. The standard installer VM has no such destination |
+| Backup run | Approve the run and find a successful snapshot ID in its recorded units | Set `E2E_BACKUP_DESTINATION_ID` only for a verified disposable primary Restic destination with a confirmed backup recovery kit. The standard installer VM has no such destination, so on the harness run this is the one named, expected skip (`lib/expected-skips.json`); every other skip fails the run |
 | First boot and physical box code | Appliance first-boot evidence comes from [the image battery](../../test/qemu/CRITERIA-FIRSTBOOT.md). Verifying a code from the physical screen also needs the appliance fixture | The installer VM cannot supply physical box evidence |
 
 ## Run it

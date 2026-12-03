@@ -30,8 +30,20 @@ export type NetworkConfigBody = components["schemas"]["NetworkConfigBody"];
 export type NetworkConfirmBody = components["schemas"]["NetworkConfirmBody"];
 /** The answer of `POST /v1/network/{iface}/confirm`. */
 export type NetworkConfirm = components["schemas"]["NetworkConfirm"];
+/** People's phones and laptops on the mesh and the one-time keys waiting for the caller (`GET /v1/mesh/devices`). */
+export type MeshDeviceList = components["schemas"]["MeshDeviceList"];
+/** One person's device on the mesh (a user-owned, untagged Headscale node). */
+export type MeshDevice = components["schemas"]["MeshDevice"];
+/** Ask to add a device (`POST /v1/mesh/devices`): it files `mesh.device.add`, which an owner approves. */
+export type MeshDeviceAddBody = components["schemas"]["MeshDeviceAddBody"];
+/** The approved one-time key, answered once to the person who asked (`POST /v1/mesh/devices/key`). */
+export type MeshDeviceKey = components["schemas"]["MeshDeviceKey"];
 /** The box's own screen as the full-screen dashboard (`/v1/instance/kiosk`, owner only). */
 export type KioskState = components["schemas"]["KioskState"];
+/** The box's own screen settings and the monitors connected now (`GET /v1/system/display`, owner only, I17). */
+export type DisplayView = components["schemas"]["DisplayView"];
+/** The whole screen setting a PUT replaces: blank time, brightness and each remembered monitor's mode and rotation. */
+export type DisplayChange = components["schemas"]["DisplayChange"];
 
 /** One name an owner asked for under their own domain (`<app>.<domain>`); `approved` is a recorded decision only. */
 export interface DomainHost {
@@ -57,6 +69,9 @@ export interface DomainsSummary {
   acme: { account_thumbprint: string | null; issuance: string };
   domains: DomainView[];
 }
+
+/** "Check my connection" (I26): the hops and loss from one mtr run on the box (`POST /v1/network/check`, owner only). */
+export type MtrReport = components["schemas"]["MtrReport"];
 
 /** The box's live firewall, explained in plain words, read only (`/v1/network/firewall`, owner only). */
 export type FirewallView = components["schemas"]["FirewallView"];
@@ -125,6 +140,13 @@ export interface ClientOptions {
   /** Asks the person for the code the box's own screen shows (N-1 b: an L2 change before the first proven
    *  key). Unset: such a change fails with reason box_code_required instead of showing a code nobody types. */
   boxCode?: BoxCodeAsker;
+}
+
+/** Filters of GET /v1/actions; the hub applies them. Omitted values are left out. */
+export interface ActionsQuery {
+  state?: Action["state"];
+  limit?: number;
+  cursor?: string;
 }
 
 export interface RequestActionInput {
@@ -252,6 +274,12 @@ export class OneMind {
     },
   };
 
+  /** The box's own screen: when it blanks, brightness, each monitor's mode and rotation. Owner only; applied within seconds. */
+  readonly display = {
+    get: () => this.call<DisplayView>({ method: "GET", path: "/v1/system/display" }),
+    set: (change: DisplayChange) => this.call<DisplayView>({ method: "PUT", path: "/v1/system/display", body: change }),
+  };
+
   /** Bring your own domain (NET-DOM-01, owner only). A domain is proved with a TXT record. Public host status reports HTTPS configuration on the hub. */
   readonly domains = {
     list: () => this.call<DomainsSummary>({ method: "GET", path: "/v1/domains" }),
@@ -272,16 +300,33 @@ export class OneMind {
   /** status.get (FD-01): what needs attention, per source. A source that cannot be read is "unknown", never "ok". */
   readonly status = { get: () => this.call<StatusView>({ method: "GET", path: "/v1/status" }) };
 
+  private async fileMapAction(type: string, params: Record<string, unknown>, idempotencyKey?: string): Promise<Action> {
+    await this.instance.get(); // learn the hub clock first
+    const key = idempotencyKey ?? uuid4();
+    return this.call<Action>({ method: "POST", path: "/v1/actions", retry: true,
+      body: { type, params, idempotency_key: key, expires_at: this.expiryFor(key, 24 * 3600_000) } });
+  }
+
   /** Offline maps: the installed basemap packs and the map sites. Removing a pack only FILES a request; the owner approves it. */
   readonly maps = {
     packs: () => this.call<components["schemas"]["Packs"]>({ method: "GET", path: "/v1/map/packs" }),
     sites: () => this.call<components["schemas"]["GeoSite"][]>({ method: "GET", path: "/v1/sites" }),
-    requestPackRemoval: async (packId: string, idempotencyKey?: string): Promise<Action> => {
-      await this.instance.get(); // learn the hub clock first
-      const key = idempotencyKey ?? uuid4();
-      return this.call<Action>({ method: "POST", path: "/v1/actions", retry: true,
-        body: { type: "map.pack.remove", params: { pack_id: packId }, idempotency_key: key, expires_at: this.expiryFor(key, 24 * 3600_000) } });
-    },
+    /** The signed catalogue of regions this box can add, or `state: "not_configured"` on a box with none. */
+    regions: () => this.call<components["schemas"]["Regions"]>({ method: "GET", path: "/v1/map/regions" }),
+    /** Map files the owner copied into the .incoming folder of the packs volume, each checked (owner only). */
+    imports: () => this.call<components["schemas"]["Imports"]>({ method: "GET", path: "/v1/map/imports" }),
+    requestPackRemoval: (packId: string, idempotencyKey?: string): Promise<Action> =>
+      this.fileMapAction("map.pack.remove", { pack_id: packId }, idempotencyKey),
+    /** Files map.pack.add with the size and digest the owner was shown, so a changed catalogue is refused. */
+    requestPackAdd: (region: { id: string; bytes: number; sha256: string }, idempotencyKey?: string): Promise<Action> =>
+      this.fileMapAction("map.pack.add", { region_id: region.id, expected_bytes: region.bytes, expected_sha256: region.sha256 }, idempotencyKey),
+    /** Files map.pack.import for a file in .incoming; the owner approves it, then the box checks and records it. */
+    requestPackImport: (file: { file: string; id?: string; region?: string }, idempotencyKey?: string): Promise<Action> =>
+      this.fileMapAction("map.pack.import", file, idempotencyKey),
+    /** Files map.catalogue.set. Omit both fields to refresh the catalogue already set. Owner only. */
+    requestCatalogue: (input: { url?: string; publicKey?: string } = {}, idempotencyKey?: string): Promise<Action> =>
+      this.fileMapAction("map.catalogue.set",
+        { ...(input.url === undefined ? {} : { url: input.url }), ...(input.publicKey === undefined ? {} : { public_key: input.publicKey }) }, idempotencyKey),
   };
 
   /** The event subject tree: who may publish where, and how long each stream keeps messages. Read only. */
@@ -299,6 +344,8 @@ export class OneMind {
 
   readonly network = {
     view: () => this.call<NetworkView>({ method: "GET", path: "/v1/network" }),
+    /** network.check (I26): ten probes from the box to `target` (default 1.1.1.1); `ok` false carries a plain `message`. */
+    check: (target?: string) => this.call<MtrReport>({ method: "POST", path: "/v1/network/check", body: target ? { target } : {} }),
     /** network.firewall (P-09 part 1): what the box's firewall lets in, and from where. Read only. */
     firewall: () => this.call<FirewallView>({ method: "GET", path: "/v1/network/firewall" }),
     /** network.firewall.allow (P-09 part 2): files a `firewall.allow` action; an owner approves it with a passkey,
@@ -314,6 +361,28 @@ export class OneMind {
     /** Keep the identified change after verifying the dashboard loads at the interface's new IPv4 address. */
     confirm: (iface: string, body: NetworkConfirmBody) =>
       this.call<NetworkConfirm>({ method: "POST", path: `/v1/network/${encodeURIComponent(iface)}/confirm`, body }),
+  };
+
+  /** People's phones and laptops on the mesh (NETWORKING.md §5.5). Adding one is an action an owner approves;
+   * the key it mints is collected once by the person who asked and never stored by the box. */
+  readonly mesh = {
+    devices: () => this.call<MeshDeviceList>({ method: "GET", path: "/v1/mesh/devices" }),
+    /** mesh.device_add: files `mesh.device.add`. Safe to retry (one idempotency key). */
+    addDevice: (body: Omit<MeshDeviceAddBody, "idempotency_key">, idempotencyKey: string = uuid4()) =>
+      this.call<Action>({ method: "POST", path: "/v1/mesh/devices", body, retry: true, headers: { "Idempotency-Key": idempotencyKey } }),
+    /** mesh.device_key_collect: the key, once. Never retried: the box keeps no copy, so a repeat with the same
+     * key answers 409 mesh_key_collected and any other repeat 404 mesh_key_gone. */
+    collectKey: (actionId: string, idempotencyKey: string = uuid4()) =>
+      this.call<MeshDeviceKey>({ method: "POST", path: "/v1/mesh/devices/key", body: { action_id: actionId },
+        headers: { "Idempotency-Key": idempotencyKey } }),
+    /** mesh.device_key_revoke: expire an approved key nobody used yet. Safe to retry (one idempotency key). */
+    revokeKey: (actionId: string, idempotencyKey: string = uuid4()) =>
+      this.call<void>({ method: "DELETE", path: `/v1/mesh/devices/key/${encodeURIComponent(actionId)}`, retry: true,
+        headers: { "Idempotency-Key": idempotencyKey } }),
+    /** mesh.device_remove: take a device off the mesh at once (owner, or the device's own person). Safe to retry. */
+    removeDevice: (deviceId: string, idempotencyKey: string = uuid4()) =>
+      this.call<void>({ method: "DELETE", path: `/v1/mesh/devices/${encodeURIComponent(deviceId)}`, retry: true,
+        headers: { "Idempotency-Key": idempotencyKey } }),
   };
 
   // Tips are served by the hub. Do not follow a redirect out to a content host.
@@ -379,9 +448,35 @@ export class OneMind {
       };
       return this.call<Action>({ method: "POST", path: "/v1/actions", body, retry: true });
     },
-    list: () => this.call<Action[]>({ method: "GET", path: "/v1/actions" }),
+    /** actions.list: ONE page, the newest 100 (the hub pages this list). It is not every action: use listAll, or
+     * ask for `state: "awaiting_approval"` when you only need what waits. */
+    list: (q: ActionsQuery = {}) => this.actions.listPage(q).then((p) => p.actions),
+    /** One page and the cursor of the next (undefined at the end), newest first. */
+    listPage: async (q: ActionsQuery = {}): Promise<{ actions: Action[]; next?: string }> => {
+      const qs = new URLSearchParams();
+      if (q.state) qs.set("state", q.state);
+      if (q.limit) qs.set("limit", String(q.limit));
+      if (q.cursor) qs.set("cursor", q.cursor);
+      const r = await this.callWithHeaders<Action[]>({ method: "GET", path: `/v1/actions${qs.size ? `?${qs}` : ""}` });
+      const m = /<([^>]+)>\s*;\s*rel="?next"?/.exec(r.headers.get("Link") ?? "");
+      const next = m?.[1] ? new URL(m[1], "http://hub.invalid").searchParams.get("cursor") ?? undefined : undefined;
+      return { actions: r.body ?? [], next };
+    },
+    /** Every action matching `q` (follows the Link cursors), newest first; stops at `max` when given. */
+    listAll: async (q: ActionsQuery = {}, max?: number): Promise<Action[]> => {
+      const all: Action[] = [];
+      let cursor = q.cursor;
+      for (;;) {
+        const page = await this.actions.listPage({ ...q, cursor });
+        all.push(...page.actions);
+        if (max !== undefined && all.length >= max) return all.slice(0, max);
+        if (!page.next) return all;
+        cursor = page.next;
+      }
+    },
     get: (id: string) => this.call<Action>({ method: "GET", path: `/v1/actions/${encodeURIComponent(id)}` }),
-    approve: (id: string) => this.decide(id, "approve"),
+    /** planSha256: the plan the approver was shown (Action.plan_sha256); an action with a plan is refused without it (409 plan_unchecked). */
+    approve: (id: string, planSha256?: string | null) => this.decide(id, "approve", planSha256),
     deny: (id: string) => this.decide(id, "deny"),
     /** Poll until the action is terminal (or the signal aborts). */
     wait: async (id: string, opts: { everyMs?: number; signal?: AbortSignal; onChange?: (a: Action) => void } = {}) => {
@@ -459,9 +554,10 @@ export class OneMind {
   };
 
   // ---- transport ---------------------------------------------------------------------------------
-  private async decide(id: string, verb: "approve" | "deny"): Promise<Action> {
+  private async decide(id: string, verb: "approve" | "deny", planSha256?: string | null): Promise<Action> {
     try {
-      return await this.call<Action>({ method: "POST", path: `/v1/actions/${encodeURIComponent(id)}/${verb}` });
+      return await this.call<Action>({ method: "POST", path: `/v1/actions/${encodeURIComponent(id)}/${verb}`,
+        ...(planSha256 ? { body: { plan_sha256: planSha256 } } : {}) });
     } catch (e) {
       if (e instanceof OneMindError && e.status !== 0 && e.status < 500) throw e;
       let got: Action;

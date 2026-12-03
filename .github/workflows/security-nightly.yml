@@ -18,6 +18,12 @@
 # (D-010), which only `main` may deploy to: the jobs that read them (decide, tuf, timestamp) declare
 # it, and test/unit/test_tuf_secrets.py fails if any other job or workflow reads them. So a manual
 # dispatch from another branch stops at `decide`; use a dry run on main.
+# The RAUC release keys (ONEMIND_RAUC_*) are secrets of the GitHub Environment `rauc-signing` (main only; rv8 F3).
+# Only `rauc-keys`, `build` and `installer-sign` (rv8 F17) declare it (a job has one environment, so `decide` gets rauc-keys' verdict as an
+# output), and test/unit/test_tuf_secrets.py pins that. Publishing needs ONEMIND_RAUC_KEYRING_CERT = the RAUC CA,
+# never the signer (rv8 F4, os/update/check-rauc-keys.sh): `decide` refuses a publishing run otherwise.
+# Before reading a RAUC secret, `rauc-keys` checks with the GitHub API that rauc-signing may deploy from `main` only
+# (os/update/check-env-policy.py, V-1611-4); if not, no secret is read and publishing is refused.
 name: security-nightly
 on:
   schedule:
@@ -29,7 +35,8 @@ on:
       dry_run: {type: boolean, default: true, description: 'Never publish, even with keys and the switch on'}
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
-    paths: ['os/update/**', 'scripts/tuf-bootstrap-root.sh', 'scripts/ceremony-guide.py', '.github/workflows/security-nightly.yml']
+    paths: ['os/update/**', 'scripts/tuf-bootstrap-root.sh', 'scripts/rauc-ca.sh', 'scripts/ceremony-offline.sh',
+            'scripts/ceremony-guide.py', '.github/workflows/security-nightly.yml']
 permissions:
   contents: read
 concurrency:
@@ -114,8 +121,60 @@ jobs:
           path: pk/
           retention-days: 7
 
-  decide:
+  # Are the RAUC release keys usable? Certificates are checked (os/update/check-rauc-keys.sh); the private key only for
+  # presence. state: ok | absent (no signer: a dry run) | no-keyring | bad. The signer's expiry warns 60 days ahead.
+  rauc-keys:
     needs: check
+    runs-on: ubuntu-24.04
+    environment: rauc-signing   # rv8 F3: the RAUC signing secrets are Environment secrets, main only
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read             # V-1611-4: read rauc-signing's deployment branch policy
+    outputs:
+      # unsafe-environment: rauc-signing is not restricted to main, so no secret was read and decide refuses to publish
+      state: ${{ steps.k.outputs.state || 'unsafe-environment' }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      # V-1611-4: "main only" is a repository setting, and the first run that names rauc-signing creates it with no
+      # branch policy. Checked before any step reads a RAUC secret; when it fails (red step, ::error) the secrets are
+      # not read and the state is unsafe-environment. continue-on-error keeps the dry-run nightly going.
+      - name: rauc-signing may deploy from main only (before any secret is read)
+        id: policy
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I os/update/check-env-policy.py rauc-signing --branch main
+      - name: RAUC keyring is the CA, the signer chains to it (public certificates only)
+        id: k
+        if: steps.policy.outcome == 'success'
+        env:
+          HAVE_KEY: ${{ secrets.ONEMIND_RAUC_SIGNING_KEY != '' }}
+          RAUC_CERT: ${{ secrets.ONEMIND_RAUC_SIGNING_CERT }}
+          RAUC_KEYRING: ${{ secrets.ONEMIND_RAUC_KEYRING_CERT }}
+        run: |
+          d=$(mktemp -d); state=bad
+          if [ "$HAVE_KEY" != true ] || [ -z "$RAUC_CERT" ]; then state=absent
+          elif [ -z "$RAUC_KEYRING" ]; then state=no-keyring
+          else
+            printf '%s\n' "$RAUC_CERT" > "$d/signer.pem"; printf '%s\n' "$RAUC_KEYRING" > "$d/keyring.pem"
+            if os/update/check-rauc-keys.sh "$d/keyring.pem" "$d/signer.pem"; then
+              state=ok
+              os/update/check-rauc-keys.sh "$d/keyring.pem" "$d/signer.pem" 60 >/dev/null 2>&1 \
+                || echo "::warning::the RAUC signer expires within 60 days: renew it (CEREMONY-CHECKLIST.md part C)"
+              # rv8 F13: the root-expiry job watches the committed copy, so it must be the signer CI really uses.
+              if [ ! -s os/update/rauc-signer.pem ]; then
+                echo "::warning::os/update/rauc-signer.pem is not committed: the nightly cannot watch the signer's expiry"
+              elif ! cmp -s <(openssl x509 -in os/update/rauc-signer.pem -outform DER) <(openssl x509 -in "$d/signer.pem" -outform DER); then
+                echo "::warning::os/update/rauc-signer.pem is not the signer in rauc-signing: commit the current signer.pem"
+              fi
+            fi
+          fi
+          rm -rf "$d"
+          echo "state=$state" >> "$GITHUB_OUTPUT"; echo "RAUC release keys: $state" | tee -a "$GITHUB_STEP_SUMMARY"
+
+  decide:
+    needs: [check, rauc-keys]
     runs-on: ubuntu-24.04
     environment: tuf-signing   # D-010: the online TUF keys are Environment secrets, main only
     timeout-minutes: 30
@@ -158,15 +217,21 @@ jobs:
           { echo "snapshot=$snap"; echo "version=$ver"; echo "rebuild=$rebuild"; } >> "$GITHUB_OUTPUT"
           { echo "### Security check"; echo; echo "snapshot \`$cur\` -> \`$snap\`, version \`$ver\`, rebuild: **$rebuild**"; echo;
             echo '```json'; python3 -I -c 'import json;r=json.load(open("decide/pick.json"));print(json.dumps({k:r[k] for k in ("new_fixes","not_picked_by_build","missing","rebuild_useful")},indent=1))'; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
-      - name: Publish switch (all keys present + ONEMIND_SECURITY_PUBLISH + not a dry run)
+      - name: Publish switch (all keys present + RAUC CA keyring + ONEMIND_SECURITY_PUBLISH + not a dry run)
         id: switch
         env:
           SW: ${{ vars.ONEMIND_SECURITY_PUBLISH }}
           DRY: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run && 'true' || 'false' }}
           # presence only: the secret values never enter this job
-          KEYS: ${{ secrets.ONEMIND_RAUC_SIGNING_KEY != '' && secrets.ONEMIND_RAUC_SIGNING_CERT != '' && secrets.ONEMIND_TUF_TARGETS_KEY != '' && secrets.ONEMIND_TUF_SNAPSHOT_KEY != '' && secrets.ONEMIND_TUF_TIMESTAMP_KEY != '' }}
+          KEYS: ${{ secrets.ONEMIND_TUF_TARGETS_KEY != '' && secrets.ONEMIND_TUF_SNAPSHOT_KEY != '' && secrets.ONEMIND_TUF_TIMESTAMP_KEY != '' }}
+          RAUC: ${{ needs.rauc-keys.outputs.state }}
         run: |
-          keys=false; [ "$KEYS" = true ] && keys=true
+          # rv8 F4: with the switch on, a signer without the RAUC CA as keyring (or one that fails the check) is refused.
+          if [ "$SW" = true ] && [ "$DRY" != true ] && [ "$RAUC" != ok ] && [ "$RAUC" != absent ]; then
+            echo "::error::refusing to publish: RAUC keys '$RAUC'; ONEMIND_RAUC_KEYRING_CERT must be the RAUC CA, never the signer (rauc-keys log)"
+            exit 1
+          fi
+          keys=false; [ "$KEYS" = true ] && [ "$RAUC" = ok ] && keys=true
           root=false; [ -s "os/rootfs/layers/base/usr/lib/onemind/tuf/$CHANNEL/root.json" ] && root=true
           publish=false
           [ "$keys" = true ] && [ "$root" = true ] && [ "$SW" = true ] && [ "$DRY" != true ] && publish=true
@@ -190,6 +255,7 @@ jobs:
           - {board: vm-do,      runner: ubuntu-24.04}
           - {board: arm64-efi,  runner: ubuntu-24.04-arm}
     runs-on: ${{ matrix.runner }}
+    environment: rauc-signing   # rv8 F3: reads the RAUC signing secrets (only when publishing)
     timeout-minutes: 120
     env:
       BOARD: ${{ matrix.board }}
@@ -237,7 +303,8 @@ jobs:
           umask 077; mkdir -p "$RUNNER_TEMP/keys"
           printf '%s\n' "$RAUC_KEY" > "$RUNNER_TEMP/keys/signer.key"
           printf '%s\n' "$RAUC_CERT" > "$RUNNER_TEMP/keys/signer.pem"
-          if [ -n "$RAUC_KEYRING" ]; then printf '%s\n' "$RAUC_KEYRING" > "$RUNNER_TEMP/keys/keyring.pem"; fi
+          printf '%s\n' "$RAUC_KEYRING" > "$RUNNER_TEMP/keys/keyring.pem"
+          os/update/check-rauc-keys.sh "$RUNNER_TEMP/keys/keyring.pem" "$RUNNER_TEMP/keys/signer.pem"   # rv8 F4, again
       - name: Assemble and sign the RAUC bundle
         run: |
           k=(); [ -d "$RUNNER_TEMP/keys" ] && k=(-v "$RUNNER_TEMP/keys:/keys:ro" -e KEYDIR=/keys)
@@ -354,15 +421,16 @@ jobs:
             # The stick trusts exactly the CA the channel's bundle was verified against, and carries no dev CA.
             cmp out/image-x86_64-efi/release-ca.cert.pem "rel/onemind-x86_64-efi-$VERSION.keyring.pem"
             test ! -e out/image-x86_64-efi/dev-ca.cert.pem
-            # That keyring is read back from the image; RAUC accepts this run's bundle with it; same packages as signed.
-            scripts/release/check-release-image.sh out/image-x86_64-efi rel x86_64-efi "$VERSION"
+            # That keyring is read back from the image; RAUC accepts this run's bundle with it; same packages as signed;
+            # the image carries the committed TUF root (rv8 F16: without it the box never updates).
+            REQUIRE_TUF_ROOT=1 scripts/release/check-release-image.sh out/image-x86_64-efi rel x86_64-efi "$VERSION"
           else
             # The dev path: the same command as image.yml's installer job, with this build's version.
             make image BOARD=x86_64-efi TOOLS=onemind-tools:ci VERSION="$VERSION"
           fi
           if [ "$PUBLISH" = true ] && [ ! -s out/image-x86_64-efi/release-ca.cert.pem ]; then
             echo "publishing run produced a dev-keyed installer image" >&2; exit 1; fi
-          sudo rm -f out/rootfs-debian-*.tar
+          rm -f out/rootfs-debian-*.tar
           make installer BOARD=installer-x86_64 TOOLS=onemind-tools:ci
       - name: Installer test (I1-I5)
         run: make installer-test BOARD=installer-x86_64 TOOLS=onemind-tools:ci
@@ -495,8 +563,8 @@ jobs:
           cd rel
           gh release create "os-$CHANNEL-$VERSION" -R "$GITHUB_REPOSITORY" --verify-tag --latest=false \
             --title "OneMind OS $VERSION ($CHANNEL)" \
-            --notes "Security rebuild from snapshot.debian.org $SNAPSHOT. Install through the $CHANNEL channel (TUF-verified); see os/update/CHANNEL.md." \
-            ./*.raucb ./*.spdx.json ./*.cve-report.json ./*.vex.json ./*.gate.json ./*.packages.txt ../meta/*.json
+            --notes "Security rebuild from snapshot.debian.org $SNAPSHOT. Install through the $CHANNEL channel (TUF-verified); see os/update/CHANNEL.md. Debian debsecan report per board: *.debsecan.txt; licences of the Lane I packages (also in the SBOM): *.licences.json." \
+            ./*.raucb ./*.spdx.json ./*.cve-report.json ./*.vex.json ./*.gate.json ./*.packages.txt ./*.debsecan.txt ./*.licences.json ../meta/*.json
       - name: Update the channel (targets first, timestamp.json last)
         run: |
           gh release view "$CHANNEL_TAG" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1 || \
@@ -521,6 +589,69 @@ jobs:
             case "$a" in *.json|current*) continue ;; esac
             echo "$keep" | grep -qxF "$a" || gh release delete-asset "$CHANNEL_TAG" "$a" -R "$GITHUB_REPOSITORY" -y
           done
+
+  # rv8 F17: the release-keyed stick outlives its 14-day artifact. On a publishing run only, its checksums are signed
+  # with the RAUC release signer (a detached CMS signature; anyone verifies it offline against the committed RAUC CA:
+  # scripts/release/installer-sums.sh verify), then the stick, the CA file and the signed sums go onto os-security-<v>.
+  # Still not a publishing gate: both jobs come after the channel is published, and a red stick holds nothing back.
+  installer-sign:
+    needs: [decide, installer]
+    if: needs.decide.outputs.publish == 'true'
+    runs-on: ubuntu-24.04
+    environment: rauc-signing   # rv8 F3: reads the RAUC signer (main only); writes nothing to the repository
+    timeout-minutes: 20
+    env:
+      VERSION: ${{ needs.decide.outputs.version }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: installer-security-x86_64-release
+          path: inst
+      - name: Sign the stick's checksums with the release signer (the signer must chain to the stick's CA)
+        env:
+          RAUC_KEY: ${{ secrets.ONEMIND_RAUC_SIGNING_KEY }}
+          RAUC_CERT: ${{ secrets.ONEMIND_RAUC_SIGNING_CERT }}
+        run: |
+          grep -q "^RELEASE-keyed stick of security build $VERSION:" inst/installer-x86_64/README.txt
+          umask 077; k=$(mktemp -d); trap 'rm -rf "$k"' EXIT
+          printf '%s\n' "$RAUC_KEY" > "$k/signer.key"; printf '%s\n' "$RAUC_CERT" > "$k/signer.pem"
+          scripts/release/installer-sums.sh sign inst/installer-x86_64 "$k/signer.pem" "$k/signer.key"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: installer-sums
+          path: inst/installer-x86_64/installer-SHA256SUMS*
+          retention-days: 14
+
+  installer-attach:
+    needs: [decide, publish, installer-sign]
+    if: needs.decide.outputs.publish == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ needs.decide.outputs.version }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: installer-security-x86_64-release
+          path: inst
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: installer-sums
+          path: inst/installer-x86_64
+      - name: Verify as a user would, then attach to the build release
+        run: |
+          d=inst/installer-x86_64
+          scripts/release/installer-sums.sh verify "$d" "$d/release-ca.cert.pem"
+          for f in "$d"/onemind-installer-*.img.xz; do   # GitHub's limit per release asset is 2 GiB
+            [ "$(stat -c %s "$f")" -lt 2147483648 ] || { echo "$f is over 2 GiB: GitHub cannot host it" >&2; exit 1; }
+          done
+          gh release upload "os-$CHANNEL-$VERSION" -R "$GITHUB_REPOSITORY" --clobber "$d"/onemind-installer-*.img.xz \
+            "$d/release-ca.cert.pem" "$d/installer-SHA256SUMS" "$d/installer-SHA256SUMS.p7s"
 
   timestamp:
     if: github.event.schedule == '41 */6 * * *'
@@ -550,6 +681,13 @@ jobs:
           root="os/rootfs/layers/base/usr/lib/onemind/tuf/$CHANNEL/root.json"
           $T refresh --repo repo --root "$root" "${a[@]}"   # verifies the downloaded metadata first
           $T verify --repo repo --root "os/rootfs/layers/base/usr/lib/onemind/tuf/$CHANNEL/root.json" --metadata-only
+          # rv8 F14: a renewed root committed since the last build goes out now, not with the next rebuild. add-root
+          # refuses a gap in the chain or a root the previous one did not sign; then a client that trusts only the
+          # channel's oldest root must walk to the committed one. Roots go up before the metadata that needs them.
+          added=$($T add-root --repo repo --root "$root")
+          first=$(ls repo | grep -E '^[0-9]+\.root\.json$' | sort -n | head -n 1)
+          $T verify --repo repo --root "repo/$first" --metadata-only
+          for f in $added; do gh release upload "$CHANNEL_TAG" -R "$GITHUB_REPOSITORY" --clobber "repo/$f"; done
           gh release upload "$CHANNEL_TAG" -R "$GITHUB_REPOSITORY" --clobber repo/targets.json
           gh release upload "$CHANNEL_TAG" -R "$GITHUB_REPOSITORY" --clobber repo/snapshot.json
           gh release upload "$CHANNEL_TAG" -R "$GITHUB_REPOSITORY" --clobber repo/timestamp.json
@@ -564,3 +702,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
       - name: Fail 60 days before a committed root expires
         run: python3 -I os/update/root-expiry.py --warn-days 60
+      # rv8 F13: the same for the committed public RAUC signer (365 days) and CA; renewal is CEREMONY-CHECKLIST part C.
+      - name: Fail 60 days before the committed RAUC signer or CA expires
+        if: success() || failure()
+        run: sh os/update/cert-expiry.sh --warn-days 60

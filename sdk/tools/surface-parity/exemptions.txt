@@ -108,11 +108,9 @@ cli work.comment_add s6-work
 cli work.comment_delete s6-work
 cli work.member_add s6-work
 cli work.member_remove s6-work
-cli work.project_delete s6-work
 cli work.section_create s6-work
 cli work.section_delete s6-work
 cli work.section_update s6-work
-cli work.task_delete s6-work
 group s8-cli-groups issue=#1232 S8: these settings have a dashboard screen but no `onemind` command group yet (automation, alerts, family, onboarding, files, sharing, plugins and others).
 cli alerts.ack s8-cli-groups
 cli alerts.resolve s8-cli-groups
@@ -162,9 +160,6 @@ cli agentbrowser.sessions.visit later-agent-browser
 group later-sites-map issue=#1232 Later: sites, map packs and subjects have no screen or command.
 cli geo.create_site later-sites-map
 group later-file-transfer issue=#1232 Later: some file download, quota and request operations have no dashboard screen.
-dashboard files.downloads.discard later-file-transfer
-dashboard files.downloads.list later-file-transfer
-dashboard files.downloads.release later-file-transfer
 dashboard files.quotas.list later-file-transfer
 dashboard files.quotas.set later-file-transfer
 dashboard files.requests.get later-file-transfer
@@ -199,10 +194,8 @@ dashboard bridges.resume found-owner-screens
 dashboard customapps.get found-owner-screens
 dashboard fabric.ticket_list found-owner-screens
 dashboard fabric.ticket_revoke found-owner-screens
-dashboard family.editor found-owner-screens
 dashboard family.apps.get found-owner-screens
 dashboard family.apps.set found-owner-screens
-dashboard family.profiles.set found-owner-screens
 dashboard machines.devices found-owner-screens
 dashboard machines.disable found-owner-screens
 dashboard machines.enable found-owner-screens
@@ -304,18 +297,6 @@ cli auth.passkeys.register_options cli-browser-ceremony
 group cli-visual-layout issue=#1232 A layout a person arranges on screen (Home, the dashboard card); a terminal has nothing to arrange. Founder to confirm.
 cli me.dashboard_card.save cli-visual-layout
 cli me.home.save cli-visual-layout
-group recovery-contact-phone issue=#1196 The recovery contact's own side (gateway permissions 25d) is called by that person's phone with a contact token, not by the owner's dashboard session; the phone screens and the contact-side commands are not built in this PR.
-dashboard recovery.contact.get recovery-contact-phone
-dashboard recovery.contact.notices recovery-contact-phone
-dashboard recovery.contact.resign recovery-contact-phone
-dashboard recovery.invites.accept recovery-contact-phone
-cli recovery.contact.resign recovery-contact-phone
-cli recovery.invites.accept recovery-contact-phone
-dashboard recovery.requests.list recovery-contact-phone
-dashboard recovery.requests.cancel recovery-contact-phone
-dashboard recovery.requests.vouch recovery-contact-phone
-cli recovery.requests.cancel recovery-contact-phone
-cli recovery.requests.vouch recovery-contact-phone
 group recovery-locked-out issue=#1197 The person who is locked out has no session, so these steps belong on the sign-in page, which this PR does not build; the `onemind recovery` commands run the flow from a terminal (start, code, status, complete).
 dashboard recovery.start recovery-locked-out
 dashboard recovery.code recovery-locked-out
@@ -323,20 +304,6 @@ dashboard recovery.status recovery-locked-out
 dashboard recovery.complete recovery-locked-out
 dashboard recovery.complete_options recovery-locked-out
 cli recovery.complete_options cli-browser-ceremony
-group legacy-contact-phone issue=#1208 The legacy contact's own side (a claim, the export and its download, accept and resign) is called by that person's phone with a legacy-contact token, not by the owner's dashboard session; the phone screens and the contact-side commands are not built in this PR.
-dashboard legacy.claims.list legacy-contact-phone
-dashboard legacy.claims.start legacy-contact-phone
-dashboard legacy.claims.confirm legacy-contact-phone
-dashboard legacy.contact.get legacy-contact-phone
-dashboard legacy.contact.notices legacy-contact-phone
-dashboard legacy.contact.resign legacy-contact-phone
-dashboard legacy.export.manifest legacy-contact-phone
-dashboard legacy.export.download legacy-contact-phone
-dashboard legacy.invites.accept legacy-contact-phone
-cli legacy.claims.start legacy-contact-phone
-cli legacy.claims.confirm legacy-contact-phone
-cli legacy.contact.resign legacy-contact-phone
-cli legacy.invites.accept legacy-contact-phone
 group legacy-household-screens issue=#1208 The owner's and adults' household views of a claim: the certificate and the invitations list have no dashboard screen yet (the invitations are accepted in the phone app).
 dashboard legacy.claims.certificate legacy-household-screens
 dashboard legacy.invitations.list legacy-household-screens

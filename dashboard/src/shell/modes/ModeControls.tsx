@@ -3,7 +3,7 @@ import { useState } from 'react';
 import { Link } from 'react-router';
 import { Button, Card, Dialog, Icon, PageHeader } from '@onemind/ui';
 import { useShell } from '../Shell';
-import { useSpacesPreview } from '../spacesPreview';
+import { useSpacesDesktop } from '../spacesDesktop';
 import { MODE_LABELS, useHubMode, type Mode } from './hubMode';
 import './modes.css';
 
@@ -13,7 +13,7 @@ const MODE_HINTS: Record<Mode, string> = {
 };
 
 export function ModeChip() {
-  const { enabled } = useSpacesPreview();
+  const { enabled } = useSpacesDesktop();
   const mode = useHubMode()?.mode;
   return enabled ? <Link to="/modes" className="dsk-mode-chip" data-mode={mode} aria-label={mode ? `Mode: ${MODE_LABELS[mode]}` : 'Mode'}>
     {mode ? MODE_LABELS[mode] : 'Mode'} <Icon name="chevron" size={14} />
@@ -21,13 +21,13 @@ export function ModeChip() {
 }
 
 export function ModeControls() {
-  const { enabled } = useSpacesPreview();
+  const { enabled } = useSpacesDesktop();
   const hub = useHubMode();
   const { role } = useShell();
   const [confirm, setConfirm] = useState(false);
   const owner = role === 'owner';
 
-  if (!enabled) return <Card title="Modes"><Link to="/settings/desktop">Enable Spaces preview in Desktop settings</Link></Card>;
+  if (!enabled) return <Card title="Modes"><Link to="/settings/desktop">Turn on the Spaces desktop in Desktop settings</Link></Card>;
   return <div className="dash-stack">
     <PageHeader title="Modes" lede="Mode is shared across the hub." />
     {hub?.changeError && <p role="alert">{hub.changeError}</p>}

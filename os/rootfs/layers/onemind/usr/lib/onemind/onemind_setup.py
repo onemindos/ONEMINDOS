@@ -11,7 +11,7 @@ checks every field again and refuses everything once the box has an owner.
 
 Lockdown (P0, image-security review 07): the page on the box itself (loopback, which is what the
 box screen asks) is open. A phone or computer on the LAN must type the one-time setup code that the
-box screen and console show, so nobody else on the network can claim the box first. Once an owner
+box screen shows (never a serial console, whose log may be stored), so nobody else on the network can claim the box first. Once an owner
 exists (state.json) every LAN request is refused and the process exits. Plain HTTP on the LAN is
 still v0; the owner passkey flow of brief 30 D-B9.1 replaces the token page in BM2.
 
@@ -377,7 +377,7 @@ class Wizard(BaseHTTPRequestHandler):
             err = f'<p role="alert"><strong>{msg}</strong></p>'
             return self._send(429 if wait else 403, self._form(err))
         try:
-            cfg = fb.validate({k: form.get(k, "") for k in fb.KEYS})
+            cfg = fb.validate({k: form.get(k, "") for k in fb.WIZARD_KEYS})
         except fb.ConfigError as exc:
             err = f'<p role="alert"><strong>{html.escape(str(exc))}</strong></p>'
             return self._send(400, self._form(err))
@@ -397,7 +397,7 @@ class Wizard(BaseHTTPRequestHandler):
                 token = ("<p>Your <strong>owner token</strong>. Copy it now: it is shown once and only its "
                          f"sha256 is kept.</p><p><code>{html.escape(t)}</code></p>" + MASK)
             else:
-                token = "<p>The owner token was printed on the box's console.</p>"
+                token = "<p>The owner token was shown on the box's screen.</p>"
             nxt = "Reload this address in a minute for the dashboard."
         else:
             nxt = ("It now asks the hub to join: approve it on the hub's dashboard (Approvals) after checking "
@@ -414,7 +414,7 @@ def main() -> int:
         if Wizard.helper.configured():
             print("onemind-setup: already configured; nothing to do")
             return 0
-        # the helper writes it to /run/onemind/setup-code for the box screen and prints it on the console
+        # the helper writes it to /run/onemind/setup-code for the box screen and shows it on the screen's terminals
         Wizard.gate.new(Wizard.helper.publish_code)
     except HelperError as exc:
         print(f"onemind-setup: {exc}", file=sys.stderr, flush=True)

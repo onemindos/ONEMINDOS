@@ -112,6 +112,27 @@ class AgentConf(unittest.TestCase):
         m = re.search(r"(?m)^k3s:\n  version: (\S+)", rd("os", "versions.lock.yaml"))
         self.assertEqual(fb.K3S_BACKUP_VERSION, m.group(1).replace("+", "-"))
 
+    def test_an_os_update_moves_the_k3s_tag_and_keeps_the_rest(self):
+        # C-08 (final review 2): agent.json was written at first boot with that image's k3s; after an update bumps
+        # k3s, the next boot must retag the k3s unit, or snapshots carry the old version into ExactRecoveryPoint.
+        import tempfile
+        with tempfile.TemporaryDirectory() as t:
+            p = fb.Paths(t)
+            os.makedirs(os.path.dirname(p.backup_conf))
+            old = fb.backup_agent_conf(p, "0123456789ab")
+            old["units"]["k3s"]["version"] = "v1.31.0-k3s1"                         # the first-boot image's k3s
+            old["retention"]["daily"] = 9                                              # an owner's own change
+            with open(p.backup_conf, "w") as f:
+                json.dump(old, f)
+            fb.upgrade_agent_conf(p)
+            got = json.load(open(p.backup_conf))
+            self.assertEqual(got["units"]["k3s"]["version"], fb.K3S_BACKUP_VERSION)
+            self.assertEqual(got["retention"]["daily"], 9)
+            self.assertEqual(got["units"]["k3s"]["paths"], old["units"]["k3s"]["paths"])
+            before = os.stat(p.backup_conf).st_mtime_ns
+            fb.upgrade_agent_conf(p)                                                   # idempotent: no rewrite
+            self.assertEqual(os.stat(p.backup_conf).st_mtime_ns, before)
+
     def test_no_destination_and_loopback_only(self):
         c = fb.backup_agent_conf(fb.Paths("/"), "0123456789ab")
         self.assertEqual(c["targets"], [])
