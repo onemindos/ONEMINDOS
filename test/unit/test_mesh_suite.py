@@ -146,7 +146,7 @@ class NoTailscaleInc(unittest.TestCase):
     def test_the_m5_criterion_is_unchanged(self):
         self.assertEqual(set(m.TS_INC_NAMES) - {"controlplane.tailscale.com", "login.tailscale.com", "log.tailscale.io"},
                          {f"derp{i}.tailscale.com" for i in range(1, 31)})
-        self.assertEqual(m.ts_inc_queries("12:00 IP 10.0.0.2.5 > 10.0.0.1.53: 1+ A? derp7.tailscale.com. (37)"),
+        self.assertEqual(m.ts_inc_queries("12:00 IP 192.0.2.2.5 > 192.0.2.1.53: 1+ A? derp7.tailscale.com. (37)"),
                          ["derp7.tailscale.com"])
 
     def test_m7_approves_once_bound_to_the_plan(self):
