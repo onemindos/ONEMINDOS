@@ -6,7 +6,7 @@ import copy, json, os, shutil, subprocess, sys, tempfile, unittest
 import unittest.mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from _load import UPDATE, load  # noqa: E402
+from _load import UPDATE, load, with_net  # noqa: E402
 
 try:
     tr = load("tuf-repo")
@@ -18,10 +18,11 @@ PASS = "throwaway-test-passphrase"
 
 
 def run_script(*args, **extra):
-    env = {k: v for k, v in os.environ.items() if k not in ("CI", "GITHUB_ACTIONS", "ONEMIND_TUF_PASSPHRASE")}
+    env = {k: v for k, v in os.environ.items()
+           if k not in ("CI", "GITHUB_ACTIONS", "ONEMIND_TUF_PASSPHRASE", "ONEMIND_CEREMONY_ALLOW_NETWORK")}
     env["PYTHON"] = sys.executable
     env.update(extra)
-    return subprocess.run(["sh", SCRIPT, *args], env=env, capture_output=True, text=True)
+    return subprocess.run(["sh", SCRIPT, *args], env=with_net(env), capture_output=True, text=True)
 
 
 @unittest.skipIf(tr is None, "python-tuf not installed (pip install --require-hashes -r os/update/requirements-tuf.txt)")

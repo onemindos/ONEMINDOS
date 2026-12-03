@@ -30,7 +30,8 @@ class RaucCa(unittest.TestCase):
         os.chmod(os.path.join(self.bin, "ip"), 0o755)
 
     def env(self, online=False, **extra):
-        env = {k: v for k, v in os.environ.items() if k not in ("CI", "GITHUB_ACTIONS", "ONEMIND_RAUC_REHEARSAL_ONLINE")}
+        env = {k: v for k, v in os.environ.items()
+               if k not in ("CI", "GITHUB_ACTIONS", "ONEMIND_RAUC_REHEARSAL_ONLINE", "ONEMIND_CEREMONY_ALLOW_NETWORK")}
         env.update(PATH=self.bin + os.pathsep + env.get("PATH", "/usr/bin:/bin"), FAKE_ROUTE="1" if online else "", **extra)
         return env
 
@@ -88,6 +89,20 @@ class RaucCa(unittest.TestCase):
         r = self.run_ca("ca", os.path.join(self.d, "ca"))
         self.assertEqual(r.returncode, 2)
         self.assertIn("terminal", r.stderr)
+        self.assertFalse(os.path.exists(os.path.join(self.d, "ca")))
+
+    def test_the_real_commands_share_the_tuf_offline_rule_and_its_override(self):
+        # Second review V-1611-3: one rule for both ceremony scripts (scripts/ceremony-offline.sh). Without the
+        # override a network refuses; with ONEMIND_CEREMONY_ALLOW_NETWORK=yes the network check warns and the next
+        # check (a terminal) is reached, so no key is made here either way.
+        for cmd in (("ca", os.path.join(self.d, "ca")), ("signer", os.path.join(self.d, "ca"), os.path.join(self.d, "s"), "2027")):
+            r = self.run_ca(*cmd, online=True)
+            self.assertEqual(r.returncode, 2)
+            self.assertIn("refusing: this machine has a network route", r.stderr)
+            r = self.run_ca(*cmd, online=True, ONEMIND_CEREMONY_ALLOW_NETWORK="yes")
+            self.assertEqual(r.returncode, 2)
+            self.assertIn("ONEMIND_CEREMONY_ALLOW_NETWORK=yes", r.stderr)
+            self.assertIn("terminal", r.stderr)
         self.assertFalse(os.path.exists(os.path.join(self.d, "ca")))
 
     def test_the_real_ca_and_signer_typed_at_a_terminal(self):

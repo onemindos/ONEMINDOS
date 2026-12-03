@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: Apache-2.0
 # The RAUC CA (K-RAUC-CA) and the yearly release signer (K-RAUC-SIGN); os/update/KEYS.md decision 1, option B (an
 # encrypted CA key file, a YubiKey slot later). OFFLINE ONLY, at the ceremony (os/update/CEREMONY.md, CEREMONY-CHECKLIST.md
-# Y7c and part C). Refuses: CI; a real ca/signer on a machine with a network route; overwriting any file.
+# Y7c and part C). Refuses: CI; a real ca/signer on a machine with a network route (scripts/ceremony-offline.sh, the same
+# rule as tuf-bootstrap-root.sh); overwriting any file.
 #
 #   scripts/rauc-ca.sh rehearse <dir>     everything on THROWAWAY keys; ends with REHEARSAL PASSED. With a network
 #                                         route it refuses unless ONEMIND_RAUC_REHEARSAL_ONLINE=yes, then warns.
@@ -18,16 +19,7 @@ HERE=$(cd "$(dirname "$0")/.." && pwd)
 CHECK="$HERE/os/update/check-rauc-keys.sh"
 EXT="$HERE/os/assemble/signer.ext"
 umask 077
-# True when this machine may be online; "cannot tell" counts as online.
-online() {
-  if [ "$(uname -s)" = Darwin ]; then
-    route -n get default >/dev/null 2>&1 || route -n get -inet6 default >/dev/null 2>&1; return
-  fi
-  command -v ip >/dev/null 2>&1 || return 0
-  r4=$(ip -4 route show default 2>/dev/null) || return 0
-  r6=$(ip -6 route show default 2>/dev/null || true)
-  [ -n "$r4$r6" ]
-}
+. "$HERE/scripts/ceremony-offline.sh"   # online, require_offline: the same rule as tuf-bootstrap-root.sh
 fp() { openssl x509 -in "$1" -noout -fingerprint -sha256; }
 # make_ca <dir> [<passout>]: no <passout> means openssl prompts (a person types it); a rehearsal passes a throwaway.
 make_ca() {
@@ -80,13 +72,13 @@ rehearse)
   ;;
 ca)
   [ $# -eq 1 ] || { echo "usage: $0 ca <dir>" >&2; exit 2; }
-  if online; then echo "refusing: this machine has a network route; the RAUC CA is made on the offline ceremony machine" >&2; exit 2; fi
+  require_offline "making the RAUC CA"
   [ -t 0 ] || { echo "refusing: run it in a terminal; you type the CA passphrase at openssl's prompt" >&2; exit 2; }
   make_ca "$1"
   ;;
 signer)
   [ $# -eq 3 ] || { echo "usage: $0 signer <ca-dir> <out-dir> <year>" >&2; exit 2; }
-  if online; then echo "refusing: this machine has a network route; the CA key is only ever used offline" >&2; exit 2; fi
+  require_offline "using the RAUC CA key"
   [ -t 0 ] || { echo "refusing: run it in a terminal; you type the CA passphrase at openssl's prompt" >&2; exit 2; }
   make_signer "$1" "$2" "$3"
   ;;

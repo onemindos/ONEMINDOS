@@ -7,7 +7,7 @@ import json, os, shutil, subprocess, sys, tempfile, unittest
 import unittest.mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from _load import UPDATE, load  # noqa: E402
+from _load import UPDATE, load, with_net  # noqa: E402
 
 try:
     tr = load("tuf-repo")
@@ -20,11 +20,12 @@ PASS = "throwaway-test-passphrase"
 REHEARSED = "rehearsal-throwaway-passphrase"     # the fixed throwaway one `rehearse` sets for its keys
 
 
-def script_env(**extra):
-    env = {k: v for k, v in os.environ.items() if k not in ("CI", "GITHUB_ACTIONS", "ONEMIND_TUF_PASSPHRASE")}
+def script_env(_online=False, **extra):
+    env = {k: v for k, v in os.environ.items()
+           if k not in ("CI", "GITHUB_ACTIONS", "ONEMIND_TUF_PASSPHRASE", "ONEMIND_CEREMONY_ALLOW_NETWORK")}
     env["PYTHON"] = sys.executable
     env.update(extra)
-    return env
+    return with_net(env, _online)       # offline unless the test says otherwise (scripts/ceremony-offline.sh)
 
 
 def run_script(*args, **env):
@@ -144,6 +145,45 @@ class Ceremony(unittest.TestCase):
             self.assertEqual(r.returncode, 1)
             self.assertIn("never in CI", r.stderr)
             self.assertFalse(os.path.exists(self.p("nope")))
+
+    def test_real_key_commands_refuse_a_network_like_rauc_ca(self):
+        # Second review V-1611-3: the same offline rule as scripts/rauc-ca.sh (scripts/ceremony-offline.sh).
+        self.sticks()
+        root_args = (self.p("out"), "security", "2", self.p("sticks", "a", "root.key"), self.p("sticks", "b", "root.key"),
+                     self.p("sticks", "c", "root.pub"), "--", self.p("online", "targets.pub"),
+                     self.p("online", "snapshot.pub"), self.p("online", "timestamp.pub"))
+        for args in (("root-key", self.p("stick-x"), "root"), ("online-keys", self.p("online2")), ("create",) + root_args,
+                     ("renew", self.p("none.json"), self.p("renewed"), self.p("sticks", "a", "root.key")),
+                     ("test-sign", self.p("none.json"), self.p("scratch"), self.p("sticks", "a", "root.key")),
+                     ("rotate-root", self.p("none.json"), self.p("rot"), "security", "2", "a.key", "--", "b.key"),
+                     ("token-keygen", "hsm:2?label=x"), ("yubikey-key", self.p("yk"), "a")):
+            r = run_script(*args, _online=True, ONEMIND_TUF_PASSPHRASE=PASS)
+            self.assertEqual(r.returncode, 2, (args[0], r.stderr))
+            self.assertIn("refusing: this machine has a network route", r.stderr, args[0])
+        for made in ("stick-x", "online2", "out", "renewed", "rot", "yk"):
+            self.assertFalse(os.path.exists(self.p(made)), made)
+        # The explicit override (throwaway keys only) lets it run, and says so.
+        r = run_script("online-keys", self.p("online3"), _online=True, ONEMIND_CEREMONY_ALLOW_NETWORK="yes")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("ONEMIND_CEREMONY_ALLOW_NETWORK=yes", r.stderr)
+        self.assertTrue(os.path.exists(self.p("online3", "targets.key")))
+        for word in ("1", "true", "YES", ""):                              # only the exact word
+            r = run_script("online-keys", self.p("online4"), _online=True, ONEMIND_CEREMONY_ALLOW_NETWORK=word)
+            self.assertEqual(r.returncode, 2, word)
+
+    def test_rehearsal_on_a_network_still_runs_and_warns(self):
+        r = run_script("rehearse", self.p("run"), _online=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("WARNING: this machine has a default route", r.stderr)
+        self.assertIn("REHEARSAL PASSED", r.stderr)
+
+    def test_both_ceremony_scripts_share_one_offline_rule(self):
+        repo = os.path.dirname(os.path.dirname(SCRIPT))
+        for name in ("tuf-bootstrap-root.sh", "rauc-ca.sh"):
+            with open(os.path.join(repo, "scripts", name)) as f:
+                body = f.read()
+            self.assertIn('. "$HERE/scripts/ceremony-offline.sh"', body, name)
+            self.assertNotIn("online() {", body, name)                      # no second, different copy
 
     def test_the_rehearsal_runs_the_whole_ceremony_on_throwaway_keys(self):
         r = run_script("rehearse", self.p("run"))

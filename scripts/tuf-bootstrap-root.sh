@@ -3,7 +3,9 @@
 # Create the TUF root of trust for one OneMind update channel. OFFLINE ONLY: run it on an
 # air-gapped machine at the key ceremony (decision D-010; runbook os/update/CEREMONY.md, printed
 # checklist os/update/CEREMONY-CHECKLIST.md). Never in CI: the script refuses when it sees a CI
-# environment. D-010: three root keys, each on its own encrypted USB stick, any 2 of the 3 sign.
+# environment. Every command that makes or signs with a real key (root-key, online-keys, create, renew,
+# test-sign, rotate-root, token-keygen, yubikey-key) refuses on a machine with a network route, as
+# rauc-ca.sh does (scripts/ceremony-offline.sh); the rehearse* commands only warn. D-010: three root keys, each on its own encrypted USB stick, any 2 of the 3 sign.
 #
 #   scripts/tuf-bootstrap-root.sh rehearse <dir>
 #       The whole ceremony on THROWAWAY keys in <dir> (do it in a VM or container with networking
@@ -83,10 +85,15 @@ PY=${PYTHON:-python3}
 "$PY" -c 'import tuf, securesystemslib' 2>/dev/null || {
   echo "needs python-tuf: python3 -m venv V && V/bin/pip install --require-hashes --only-binary :all: -r os/update/requirements-tuf.txt; PYTHON=V/bin/python $0 ..." >&2; exit 1; }
 tuf() { "$PY" -I "$HERE/os/update/tuf-repo.py" "$@"; }   # quoted: a stick mounted at a path with spaces works
-if ip route 2>/dev/null | grep -q '^default' || route -n get default >/dev/null 2>&1; then
-  echo "WARNING: this machine has a default route; a production root belongs on an air-gapped machine" >&2
-fi
+. "$HERE/scripts/ceremony-offline.sh"   # online, require_offline: the same rule as rauc-ca.sh (V-1611-3)
 cmd=${1:-}; shift || true
+# Every command that makes or signs with a real key refuses on a machine with a network route (unless
+# ONEMIND_CEREMONY_ALLOW_NETWORK=yes, for throwaway keys only). The rehearsals use throwaway keys and only warn;
+# check and token-pub read public data.
+case "$cmd" in
+  root-key|online-keys|create|renew|test-sign|rotate-root|token-keygen|yubikey-key) require_offline "tuf-bootstrap-root.sh $cmd" ;;
+  *) if online; then echo "WARNING: this machine has a default route; a production root belongs on an air-gapped machine" >&2; fi ;;
+esac
 umask 077
 # A PIN in the environment is for SoftHSM rehearsals and tests only (rehearse-tokens sets its own throwaway
 # one). A real token's PIN is typed at the no-echo prompt. tuf-repo.py refuses it too.
@@ -286,6 +293,7 @@ rehearse-tokens)
   mkdir -p "$D/softhsm/tokens" "$D/pubs"
   printf 'directories.tokendir = %s\nobjectstore.backend = file\nlog.level = ERROR\n' "$D/softhsm/tokens" >"$D/softhsm/softhsm2.conf"
   export SOFTHSM2_CONF="$D/softhsm/softhsm2.conf" PYKCS11LIB="$L" ONEMIND_TUF_PIN=123456   # throwaway PIN, rehearsal only
+  online && export ONEMIND_CEREMONY_ALLOW_NETWORK=yes       # the steps below use these throwaway tokens only
   for h in a b c; do "$U" --init-token --free --label "onemind-rehearsal-$h" --so-pin 87654321 --pin 123456 >/dev/null; done
   for h in a b c; do
     sh "$0" token-keygen "hsm:2?label=onemind-rehearsal-$h"           # the YubiKey run: yubikey-key (ykman)
