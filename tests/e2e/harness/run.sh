@@ -26,6 +26,9 @@ ROOT=$(cd "$E2E/../.." && pwd)
 
 BACKEND="" OUT="$E2E/out" PORT=${E2E_HOST_PORT:-18080} KEEP=0 REUSE=0 VERIFY=1 PLAYWRIGHT=1
 NAME=${E2E_VM_NAME:-onemind-e2e} SSH_PORT=${E2E_SSH_PORT:-2222} APP=${E2E_APP:-ntfy} AGENT_ID=e2e-agent
+# A verified-tier app the run leaves without a scan record (the committed record is removed on the hub), so the
+# Market spec proves the §10.3 gate in the UI. Its tier must not be "blocked": that wins over "Not scanned yet".
+UNSCANNED_APP=${E2E_UNSCANNED_APP:-bentopdf}
 
 die() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
 log() { printf '[e2e %s] %s\n' "$(date -u +%H:%M:%S)" "$*"; }
@@ -229,6 +232,14 @@ NOW=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 printf '{"scanned_at": "%s", "result": "pass", "images": [], "smoke": "skipped",\n "e2e_fixture": "tests/e2e/harness/run.sh: stands in for the 9.4 app-gate until it runs on the hub"}\n' "$NOW" \
   | vm_sh "sudo bash -c 'cat > /opt/onemind/apps/$APP/scan.json'"
 
+# The repository commits a scan.json for almost every app (the daily rescan). The Market spec needs one that
+# is in the catalogue without a record, so the hub's copy of that file goes; the gateway reads scan.json per
+# request, so no restart is needed. A missing app dir fails the run here instead of skipping the spec later.
+printf '%s' "$UNSCANNED_APP" | grep -Eqx '[a-z0-9][a-z0-9-]*' || die "E2E_UNSCANNED_APP is not an app id"
+[ "$UNSCANNED_APP" != "$APP" ] || die "E2E_UNSCANNED_APP must differ from E2E_APP"
+vm_sh "sudo test -f /opt/onemind/apps/$UNSCANNED_APP/onemind.app.yaml && sudo rm -f /opt/onemind/apps/$UNSCANNED_APP/scan.json" \
+  || die "app $UNSCANNED_APP is not in the hub's catalogue: cannot leave it unscanned"
+
 # Use the certificate's onemind.local name everywhere. The host must resolve it to 127.0.0.1, where the VM
 # port is forwarded. mDNS is not available on CI runners, so there an /etc/hosts line does it (the resolver
 # every client, including Playwright's API transport, honours). Elsewhere the process-local mapping below
@@ -279,14 +290,15 @@ if [ "$PLAYWRIGHT" = 1 ]; then
     NODE_OPTIONS="${NODE_OPTIONS:-} --require=\"$E2E/harness/loopback.cjs\"" \
     E2E_CHROMIUM_ARGS="[\"--ignore-certificate-errors-spki-list=$CA_SPKI\",\"--host-resolver-rules=MAP onemind.local 127.0.0.1\"]" \
     E2E_HUB_URL="$HUB" E2E_HUB_EXPECTED=1 E2E_DISPOSABLE_HUB=1 E2E_OWNER_TOKEN_FILE="$SECRETS/owner.token" \
-    E2E_AGENT_TOKEN_FILE="$SECRETS/agent.token" E2E_AGENT_ID="$AGENT_ID" E2E_APP="$APP" \
+    E2E_AGENT_TOKEN_FILE="$SECRETS/agent.token" E2E_AGENT_ID="$AGENT_ID" E2E_APP="$APP" E2E_UNSCANNED_APP="$UNSCANNED_APP" \
     E2E_AUDIT_FETCH="$WORK/fetch-audit.sh" E2E_OUT="$OUT" npx playwright test "${PW_PROJECTS[@]}")
   PW_RC=$?
   set -e
-  # A skipped test on the harness run is a hole, not a pass (E2E_HUB_EXPECTED=1 turns every "not configured" into a failure).
+  # A skipped test on the harness run is a hole, not a pass (E2E_HUB_EXPECTED=1 turns every "not configured" into a
+  # failure). The only skips allowed are the ones named, with a reason, in lib/expected-skips.json: any other skip
+  # fails, and a named test that is missing or failed fails too (harness/check-skips.mjs).
   if [ "$PW_RC" = 0 ] && [ -f "$OUT/junit.xml" ]; then
-    skipped=$(grep -o -m1 'skipped="[0-9]*"' "$OUT/junit.xml" | head -n1 | tr -dc '0-9')
-    if [ "${skipped:-0}" != 0 ]; then log "Playwright reported $skipped skipped test(s) on the hub run: failing"; PW_RC=1; fi
+    node "$HERE/check-skips.mjs" "$OUT/junit.xml" "$E2E/lib/expected-skips.json" "${PW_PROJECTS[*]}" || PW_RC=1
   fi
 fi
 

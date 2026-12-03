@@ -72,7 +72,8 @@ test('the Market lists the app with its trust facts, and blocks an unscanned one
   await expect(card.getByRole('button', { name: `Install ${app.name}` })).toBeEnabled();
 
   const blocked = (await hub.apps()).find((a) => a.id === E.unscannedApp);
-  test.skip(!blocked || !!blocked.scan, `${E.unscannedApp} is not in the catalog unscanned on this hub`);
+  // The harness removes this app's scan record, so it is there and unscanned; if not, the harness is broken: fail (E2E_HUB_EXPECTED=1).
+  skipUnlessExpected(!blocked || !!blocked.scan, `${E.unscannedApp} is not in the catalog unscanned on this hub`);
   const bcard = page.getByRole('article', { name: blocked!.name, exact: true });
   await expect(bcard.getByRole('button', { name: `Install ${blocked!.name}` })).toBeDisabled();
   await expect(bcard).toContainText('Not scanned yet');

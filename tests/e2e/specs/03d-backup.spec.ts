@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { expect, test } from '@playwright/test';
 import { APPROVE_TIMEOUT_MS, hubEnv, type HubEnv } from '../lib/env';
-import { skipUnlessExpected } from '../lib/expected';
+import { expectedSkipReason, skipUnlessExpected } from '../lib/expected';
 import { Hub } from '../lib/hub';
 import { signIn } from '../lib/session';
 
@@ -10,11 +10,12 @@ const E = env as HubEnv;
 const destination = process.env.E2E_BACKUP_DESTINATION_ID;
 skipUnlessExpected('missing' in env, 'missing' in env ? env.missing : '');
 skipUnlessExpected(process.env.E2E_DISPOSABLE_HUB !== '1', 'E2E_DISPOSABLE_HUB is not 1');
-// The standard installer VM has no real Restic destination, so this stays an honest skip even when a hub is expected.
-test.skip(!destination,
-  'requires a disposable VM with a real Restic destination and confirmed backup recovery kit');
+const TITLE = 'owner approves a whole-box backup and the report references its Restic snapshot';
+// The standard installer VM has no real Restic destination: this is a named, expected skip (lib/expected-skips.json),
+// and the harness fails the run if it skips under any other name or fails when it does run.
+test.skip(!destination, expectedSkipReason('03d-backup.spec.ts', TITLE));
 
-test('owner approves a whole-box backup and the report references its Restic snapshot', async ({ page, request }) => {
+test(TITLE, async ({ page, request }) => {
   const hub = new Hub(request, E.url, E.ownerToken);
   const targets = await hub.get<Array<{ id: string; primary: boolean }>>('/v1/backups/destinations');
   expect(targets).toContainEqual(expect.objectContaining({ id: destination, primary: true }));

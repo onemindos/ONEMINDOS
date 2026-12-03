@@ -16,3 +16,9 @@ test('missing without the flag: skip', () => {
 test('missing with the flag: fail, not skip', () => {
   expect(expectedOutcome(true, { E2E_HUB_EXPECTED: '1' })).toBe('fail');
 });
+
+test('expectedSkipReason: a listed skip has a reason, an unlisted one throws', async () => {
+  const { expectedSkipReason } = await import('../lib/expected');
+  expect(expectedSkipReason('03d-backup.spec.ts', 'owner approves a whole-box backup and the report references its Restic snapshot')).toMatch(/Restic destination/);
+  expect(() => expectedSkipReason('nope.spec.ts', 'nothing')).toThrow(/not listed/);
+});
