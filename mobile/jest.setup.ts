@@ -53,3 +53,12 @@ jest.mock('expo-screen-capture', () => ({
   preventScreenCaptureAsync: jest.fn(async () => undefined),
   allowScreenCaptureAsync: jest.fn(async () => undefined),
 }));
+
+// MapLibre Native is a native view: tests render plain stand-ins that expose the props the screen passes.
+jest.mock('@maplibre/maplibre-react-native', () => {
+  const { View } = jest.requireActual('react-native');
+  const React = jest.requireActual('react');
+  const host = (name: string) => ({ children, ...props }: Record<string, unknown> & { children?: unknown }) =>
+    React.createElement(View, { testID: `ml-${name}-${String(props.id ?? '')}`, ...props }, children as never);
+  return { Map: host('map'), Camera: host('camera'), GeoJSONSource: host('source'), Layer: host('layer') };
+});

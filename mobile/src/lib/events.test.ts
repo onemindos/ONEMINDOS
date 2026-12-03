@@ -32,6 +32,8 @@ describe('SseParser', () => {
     expect(staleBy(ev('notification.created'))).toEqual(['inbox']);
     expect(staleBy(ev('stream.reset'))).toEqual(['all']);
     expect(staleBy(ev('automation.fired'))).toEqual([]);
+    // A built-in app record event carries the record id: the phone's local copy re-reads.
+    expect(staleBy({ ...ev('notes.updated'), data: { record_id: 'r1', version: 2 } })).toEqual(['records']);
   });
 });
 

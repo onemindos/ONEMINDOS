@@ -1,10 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { NavigatorScreenParams } from '@react-navigation/native';
 
-/** Atlas phone tabs: Home, Map (#656), Needs you (Approvals route), Apps, Me. */
+/**
+ * Atlas phone bottom bar (G1): Spaces (the `Home` route; a box without Spaces shows Home), Map, Ask, Apps, Me.
+ * Needs you is a bar and sheet above the bar on every tab; its full review is the `Approvals` route, hidden from the bar.
+ */
 export type TabParams = {
-  Home: undefined;
+  /** `space` opens that Space first (a pinned Space icon). */
+  Home: { space?: string } | undefined;
   Map: undefined;
+  Ask: undefined;
   Approvals: { id?: string; reviewKey?: number } | undefined;
   Apps: undefined;
   Me: undefined;
@@ -17,14 +22,16 @@ export type RootParams = {
   BuiltinApp: { id: string; recordId?: string };
   Tips: { id?: string } | undefined;
   Settings: undefined;
-  Spaces: undefined;
   Permissions: undefined;
   PhotoBackup: undefined;
   PhotoAlbums: undefined;
   /** Under More (IA §3); pushes open it directly. */
   Inbox: { id?: string } | undefined;
   Nodes: undefined;
+  PhoneNode: undefined;
   Backups: undefined;
+  Sync: undefined;
+  Terminal: undefined;
   Automation: undefined;
   Files: undefined;
   Migrate: undefined;

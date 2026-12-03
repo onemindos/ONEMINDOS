@@ -11,10 +11,12 @@ mod approvals;
 mod discovery;
 mod events;
 mod files;
+mod hub;
 mod inbox;
 mod join;
 mod joinlink;
 mod manage;
+mod path;
 mod store;
 mod updates;
 
@@ -23,10 +25,10 @@ use serde_json::json;
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
-use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
+use tauri::menu::{Menu, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::Wry;
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, Rect, State, WebviewWindow, WindowEvent};
+use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, Rect, State, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent};
 use tauri_plugin_autostart::ManagerExt as AutostartExt;
 use tauri_plugin_notification::NotificationExt;
 use tauri_plugin_opener::OpenerExt;
@@ -55,6 +57,11 @@ struct App {
     /// One refresh at a time per box, so a slow poll cannot overwrite the newer status an event
     /// just fetched (and so banner bookkeeping always sees statuses in order).
     refreshing: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
+    /// The path each box is reached over right now (path.rs). Absent: not decided yet (home).
+    route: Mutex<HashMap<String, path::Route>>,
+    /// The box the hub window shows, and that window's cookies (hub.rs).
+    hub_box: Mutex<Option<String>>,
+    hub_jar: hub::Jar,
 }
 
 #[derive(Serialize)]
@@ -64,12 +71,14 @@ struct BoxView {
     has_token: bool,
     /// True while the box's event stream is open (updates arrive within seconds).
     live: bool,
+    /// The path in use: `lan` or `mesh` (path.rs).
+    route: path::Route,
     status: Option<api::Status>,
 }
 
 /// A saved box and its keychain token, or the error code the UI explains.
 fn box_and_token(app: &App, id: &str) -> Result<(store::SavedBox, String), String> {
-    let b = app.store.get(id).ok_or("unknown_box")?;
+    let b = current(app, &app.store.get(id).ok_or("unknown_box")?);
     let t = store::token(&b.id).ok_or("token_missing")?;
     Ok((b, t))
 }
@@ -85,6 +94,29 @@ fn http_for(app: &App, b: &store::SavedBox, stream: bool) -> Result<reqwest::Cli
     }
 }
 
+/// The box over the path in use now (the last one `routed` chose; home before the first choice).
+fn current(app: &App, b: &store::SavedBox) -> store::SavedBox {
+    let r = app.route.lock().unwrap().get(&b.id).copied().unwrap_or(path::Route::Lan);
+    path::with_route(b, r)
+}
+
+/// Choose the path for a box with a mesh address: probe the paths its preference allows over the
+/// pinned client and keep the answer. With no mesh address nothing is probed. When no allowed path
+/// answers, the last path stays (the status then reports the box as not reachable).
+async fn routed(app: &App, b: &store::SavedBox) -> store::SavedBox {
+    let Some(mesh) = b.mesh_url.as_deref() else { return b.clone() };
+    let Ok(http) = http_for(app, b, false) else { return current(app, b) };
+    let lan_up = b.path_pref != path::MESH_PREF && discovery::probe(&http, &b.url).await;
+    let mesh_up = b.path_pref != path::LAN_PREF && !(b.path_pref == path::AUTO && lan_up) && discovery::probe(&http, mesh).await;
+    match path::pick(&b.path_pref, true, lan_up, mesh_up) {
+        Some(r) => {
+            app.route.lock().unwrap().insert(b.id.clone(), r);
+            path::with_route(b, r)
+        }
+        None => current(app, b),
+    }
+}
+
 fn me_of(app: &App, id: &str) -> Option<approvals::Me> {
     app.last.lock().unwrap().get(id).and_then(|s| s.me.clone())
 }
@@ -95,12 +127,14 @@ fn me_of(app: &App, id: &str) -> Option<approvals::Me> {
 fn list_boxes(app: State<'_, App>) -> Vec<BoxView> {
     let last = app.last.lock().unwrap();
     let live = app.live.lock().unwrap();
+    let route = app.route.lock().unwrap();
     app.store
         .list()
         .into_iter()
         .map(|b| BoxView {
             has_token: store::token(&b.id).is_some(),
             live: live.contains(&b.id),
+            route: route.get(&b.id).copied().unwrap_or(path::Route::Lan),
             status: last.get(&b.id).cloned(),
             saved: b,
         })
@@ -147,7 +181,7 @@ async fn pair(app_handle: AppHandle, app: State<'_, App>, url: String, token: St
         .unwrap_or_else(|| base.clone());
     let name = inst.get("name").and_then(|v| v.as_str()).unwrap_or("OneMind").to_string();
     store::save_token(&id, &token)?;
-    let saved = store::SavedBox { id, name, url: base, insecure, ca_der: None };
+    let saved = store::SavedBox { id, name, url: base, insecure, ca_der: None, mesh_url: None, path_pref: path::default_pref() };
     app.store.upsert(saved.clone())?;
     refresh_one(&app_handle, &saved).await;
     ensure_followers(&app_handle);
@@ -160,6 +194,9 @@ async fn pair(app_handle: AppHandle, app: State<'_, App>, url: String, token: St
 async fn join_box(app_handle: AppHandle, app: State<'_, App>, input: join::JoinInput, sign_in: join::SignIn) -> Result<store::SavedBox, String> {
     let target = join::target(&input)?;
     let (base, der) = join::pin(&join::probe_client(), &target).await?;
+    // The address that answered may be the mesh one; the saved home address stays the link's hub.
+    let mesh_url = path::mesh_from_link(&input.link);
+    let home = path::home_for(&base, mesh_url.as_deref(), &target.bases[0]);
     let pinned = join::pinned_client(&der, false)?;
     let tokens = join::sign_in(&pinned, &base, &sign_in).await?;
     let inst = api::get(&pinned, &base, Some(&tokens.access_token), "/v1/instance")
@@ -176,11 +213,27 @@ async fn join_box(app_handle: AppHandle, app: State<'_, App>, input: join::JoinI
     store::save_token(&id, &tokens.access_token)?;
     store::save_refresh(&id, &tokens.refresh_token)?;
     let ca_der = Some(der.iter().map(|x| format!("{x:02x}")).collect());
-    let saved = store::SavedBox { id, name, url: base, insecure: false, ca_der };
+    let saved = store::SavedBox { id, name, url: home, insecure: false, ca_der, mesh_url, path_pref: path::default_pref() };
     app.store.upsert(saved.clone())?;
     refresh_one(&app_handle, &saved).await;
     ensure_followers(&app_handle);
     Ok(saved)
+}
+
+/// Choose how this box is reached: `auto`, `lan` (home network) or `mesh` (away). Applies at once.
+#[tauri::command]
+async fn set_path(app_handle: AppHandle, app: State<'_, App>, id: String, pref: String) -> Result<(), String> {
+    if !path::pref_valid(&pref) {
+        return Err("invalid_path".into());
+    }
+    let mut b = app.store.get(&id).ok_or("unknown_box")?;
+    if pref == path::MESH_PREF && b.mesh_url.is_none() {
+        return Err("no_mesh_address".into());
+    }
+    b.path_pref = pref;
+    app.store.upsert(b.clone())?;
+    refresh_one(&app_handle, &b).await;
+    Ok(())
 }
 
 #[tauri::command]
@@ -190,6 +243,7 @@ fn remove_box(app_handle: AppHandle, app: State<'_, App>, id: String) -> Result<
     app.last.lock().unwrap().remove(&id);
     app.inbox_primed.lock().unwrap().remove(&id);
     app.refreshing.lock().unwrap().remove(&id);
+    app.route.lock().unwrap().remove(&id);
     ensure_followers(&app_handle);
     update_tray(&app_handle);
     Ok(())
@@ -205,14 +259,101 @@ async fn refresh(app_handle: AppHandle, app: State<'_, App>) -> Result<(), Strin
 
 #[tauri::command]
 fn open_dashboard(app_handle: AppHandle, app: State<'_, App>, id: String) -> Result<(), String> {
-    let b = app.store.get(&id).ok_or("unknown_box")?;
+    let b = current(&app, &app.store.get(&id).ok_or("unknown_box")?);
     app_handle.opener().open_url(&b.url, None::<&str>).map_err(|_| "open_failed".to_string())
+}
+
+// ---- the hub window (hub.rs, Lane H2) ----
+
+/// Only a box joined by link or code has a pinned CA; the hub window refuses any other box rather
+/// than load it without the pin.
+fn hub_ready(b: &store::SavedBox) -> bool {
+    b.ca_der.is_some() && b.url.starts_with("https://")
+}
+
+/// Answers one request of the hub window's scheme over the pinned connection of the box shown.
+async fn hub_answer(app_handle: &AppHandle, req: tauri::http::Request<Vec<u8>>) -> tauri::http::Response<Vec<u8>> {
+    let app = app_handle.state::<App>();
+    let Some(id) = app.hub_box.lock().unwrap().clone() else { return hub::plain(404, "no_box") };
+    let Some(saved) = app.store.get(&id) else { return hub::plain(404, "unknown_box") };
+    let b = current(&app, &saved);
+    if !hub_ready(&b) {
+        return hub::plain(403, "needs_pinned_box");
+    }
+    match http_for(&app, &b, false) {
+        Ok(http) => hub::forward(&http, &b.url, &app.hub_jar, req).await,
+        Err(_) => hub::plain(503, "ca_invalid"),
+    }
+}
+
+/// Show the hub window for a box, creating it on first use. The window has no Tauri permissions.
+fn open_hub_for(app_handle: &AppHandle, id: &str) -> Result<(), String> {
+    let app = app_handle.state::<App>();
+    let b = app.store.get(id).ok_or("unknown_box")?;
+    if !hub_ready(&b) {
+        return Err("hub_needs_join".into());
+    }
+    let changed = {
+        let mut cur = app.hub_box.lock().unwrap();
+        let changed = cur.as_deref() != Some(id);
+        *cur = Some(id.to_string());
+        changed
+    };
+    if changed {
+        app.hub_jar.clear();
+    }
+    let url: tauri::Url = hub::window_url().parse().map_err(|_| "open_failed".to_string())?;
+    if let Some(w) = app_handle.get_webview_window(hub::LABEL) {
+        if changed {
+            w.navigate(url).map_err(|_| "open_failed".to_string())?;
+        }
+        let _ = w.show();
+        let _ = w.set_focus();
+        return Ok(());
+    }
+    WebviewWindowBuilder::new(app_handle, hub::LABEL, WebviewUrl::External(url))
+        .title("OneMind")
+        .inner_size(1280.0, 820.0)
+        .min_inner_size(640.0, 480.0)
+        .on_navigation(hub::allowed_navigation)
+        .build()
+        .map(|_| ())
+        .map_err(|_| "open_failed".to_string())
+}
+
+/// Open the dashboard inside the app (passkey approvals stay in the browser: `open_approvals`).
+#[tauri::command]
+fn open_hub(app_handle: AppHandle, id: String) -> Result<(), String> {
+    open_hub_for(&app_handle, &id)
+}
+
+/// The shortcut for the dashboard's run bar (⌥Space, ⌘K): show the hub window of the box in use,
+/// then focus the bar. Without a joined box it opens the popover so the person can join one.
+fn focus_runbar(app_handle: &AppHandle) {
+    let app = app_handle.state::<App>();
+    let shown = app.hub_box.lock().unwrap().clone();
+    let id = shown.or_else(|| app.store.list().into_iter().find(hub_ready).map(|b| b.id));
+    let fresh = app_handle.get_webview_window(hub::LABEL).is_none();
+    match id.map(|i| open_hub_for(app_handle, &i)) {
+        Some(Ok(())) => {
+            let h = app_handle.clone();
+            tauri::async_runtime::spawn(async move {
+                if fresh {
+                    tokio::time::sleep(Duration::from_millis(1500)).await;
+                }
+                if let Some(w) = h.get_webview_window(hub::LABEL) {
+                    let _ = w.eval("document.getElementById('dsk-runbar-input')?.focus()");
+                }
+            });
+        }
+        _ => toggle_popover(app_handle, None),
+    }
 }
 
 /// Opens a link that came from the box (an inbox item), only if it stays on the box's origin.
 #[tauri::command]
 fn open_link(app_handle: AppHandle, app: State<'_, App>, id: String, link: String) -> Result<(), String> {
-    let b = app.store.get(&id).ok_or("unknown_box")?;
+    let b = current(&app, &app.store.get(&id).ok_or("unknown_box")?);
     let url = address::box_link(&b.url, &link).ok_or("link_refused")?;
     app_handle.opener().open_url(url, None::<&str>).map_err(|_| "open_failed".to_string())
 }
@@ -284,12 +425,31 @@ async fn inbox_read(app_handle: AppHandle, app: State<'_, App>, id: String, item
     Ok(())
 }
 
-/// Open in Finder / Explorer / Files (files.rs, #722): Finder mounts the box's WebDAV door, a Linux
-/// file manager opens davs://, Windows opens the SMB share. The person signs in with an app password.
+/// Open in Finder / Explorer / Files (files.rs, #722; H3): on a Mac Finder mounts the person's own Samba
+/// share (so it shows in the sidebar under Locations while mounted), falling back to the WebDAV door when
+/// the box has no active home share; a Linux file manager opens davs://, Windows opens the SMB share.
 #[tauri::command]
-fn open_files(app_handle: AppHandle, app: State<'_, App>, id: String) -> Result<(), String> {
-    let b = app.store.get(&id).ok_or("unknown_box")?;
-    match files::target(std::env::consts::OS, &b.url).ok_or("invalid_address")? {
+async fn open_files(app_handle: AppHandle, id: String) -> Result<(), String> {
+    open_files_for(&app_handle, &id).await
+}
+
+async fn open_files_for(app_handle: &AppHandle, id: &str) -> Result<(), String> {
+    let app = app_handle.state::<App>();
+    let b = current(&app, &app.store.get(id).ok_or("unknown_box")?); // the path in use now (H3 + mesh paths)
+    let os = std::env::consts::OS;
+    let mut target = files::target(os, &b.url).ok_or("invalid_address")?;
+    if os == "macos" {
+        // The share list needs the sign-in; any failure keeps the WebDAV door rather than blocking Files.
+        if let (Ok((_, t)), Ok(http)) = (box_and_token(&app, id), http_for(&app, &b, false)) {
+            if let Ok(Some(v)) = api::get(&http, &b.url, Some(&t), files::SHARES_PATH).await {
+                let me = me_of(&app, id).and_then(|m| m.id);
+                if let Some(smb) = files::home_share(&v, me.as_deref()).and_then(|n| files::smb_url(&b.url, &n)) {
+                    target = files::Target::Mount(smb);
+                }
+            }
+        }
+    }
+    match target {
         files::Target::Mount(url) => {
             let script = files::mount_script(&url).ok_or("invalid_address")?;
             std::process::Command::new("/usr/bin/osascript").args(["-e", &script]).spawn().map(|_| ()).map_err(|_| "open_failed".to_string())
@@ -398,6 +558,8 @@ async fn refresh_one(app_handle: &AppHandle, b: &store::SavedBox) {
     let app = app_handle.state::<App>();
     let gate = app.refreshing.lock().unwrap().entry(b.id.clone()).or_default().clone();
     let _turn = gate.lock().await;
+    let routed_box = routed(&app, b).await;
+    let b = &routed_box;
     let st = match http_for(&app, b, false) {
         Err(e) => api::Status { error: Some(e), ..api::Status::unasked(&b.id) },
         Ok(http) => match store::token(&b.id) {
@@ -515,7 +677,8 @@ async fn follow(app_handle: AppHandle, box_id: String) {
     let mut last_id: Option<String> = None;
     let mut backoff = events::MIN_WAIT;
     loop {
-        let Some(b) = app_handle.state::<App>().store.get(&box_id) else { return };
+        let Some(saved) = app_handle.state::<App>().store.get(&box_id) else { return };
+        let b = current(&app_handle.state::<App>(), &saved);
         let client = http_for(&app_handle.state::<App>(), &b, true);
         let status = match (store::token(&b.id), client) {
             (_, Err(_)) => None,
@@ -652,6 +815,9 @@ pub fn run() {
                 live: Mutex::new(HashSet::new()),
                 followers: Mutex::new(HashMap::new()),
                 refreshing: Mutex::new(HashMap::new()),
+                route: Mutex::new(HashMap::new()),
+                hub_box: Mutex::new(None),
+                hub_jar: hub::Jar::default(),
             });
 
             let needs = MenuItem::with_id(app, "needs", "Nothing needs you", true, None::<&str>)?;
@@ -665,6 +831,28 @@ pub fn run() {
             let sep = PredefinedMenuItem::separator(app)?;
             let quit = MenuItem::with_id(app, "quit", "Quit OneMind", true, None::<&str>)?;
             let menu = Menu::with_items(app, &[&needs, &state, &show, &dash, &files, &sep, &quit])?;
+
+            // Application menu: the hub shortcuts, and the Edit items a web view needs for copy and paste.
+            let hub_open = MenuItem::with_id(app, "hub", "Open hub", true, Some("CmdOrCtrl+Shift+H"))?;
+            let ask = MenuItem::with_id(app, "ask", "Ask or search", true, Some("Alt+Space"))?;
+            let cmdbar = MenuItem::with_id(app, "cmdbar", "Command bar", true, Some("CmdOrCtrl+K"))?;
+            let (msep, hide, appquit) = (PredefinedMenuItem::separator(app)?, PredefinedMenuItem::hide(app, None)?, PredefinedMenuItem::quit(app, None)?);
+            let app_menu = Submenu::with_items(app, "OneMind", true, &[&hub_open, &ask, &cmdbar, &msep, &hide, &appquit])?;
+            let (undo, redo, esep) = (PredefinedMenuItem::undo(app, None)?, PredefinedMenuItem::redo(app, None)?, PredefinedMenuItem::separator(app)?);
+            let (cut, copy, paste, all) = (
+                PredefinedMenuItem::cut(app, None)?,
+                PredefinedMenuItem::copy(app, None)?,
+                PredefinedMenuItem::paste(app, None)?,
+                PredefinedMenuItem::select_all(app, None)?,
+            );
+            let edit_menu = Submenu::with_items(app, "Edit", true, &[&undo, &redo, &esep, &cut, &copy, &paste, &all])?;
+            let (minimize, close) = (PredefinedMenuItem::minimize(app, None)?, PredefinedMenuItem::close_window(app, None)?);
+            let window_menu = Submenu::with_items(app, "Window", true, &[&minimize, &close])?;
+            app.set_menu(Menu::with_items(app, &[&app_menu, &edit_menu, &window_menu])?)?;
+            app.on_menu_event(|app, ev| match ev.id().as_ref() {
+                "hub" | "ask" | "cmdbar" => focus_runbar(app),
+                _ => {}
+            });
 
             let icon = tauri::image::Image::from_bytes(include_bytes!("../icons/tray/44x44.png"))?;
             TrayIconBuilder::with_id("main")
@@ -688,7 +876,10 @@ pub fn run() {
                         }
                         "files" => {
                             if let Some(b) = first {
-                                let _ = open_files(app.clone(), app.state::<App>(), b.id);
+                                let handle = app.clone();
+                                tauri::async_runtime::spawn(async move {
+                                    let _ = open_files_for(&handle, &b.id).await;
+                                });
                             } else {
                                 toggle_popover(app, None);
                             }
@@ -723,12 +914,21 @@ pub fn run() {
             updates::spawn_checker(app.handle().clone());
             Ok(())
         })
+        .register_asynchronous_uri_scheme_protocol(hub::SCHEME, |ctx, request, responder| {
+            let handle = ctx.app_handle().clone();
+            tauri::async_runtime::spawn(async move {
+                let resp = hub_answer(&handle, request).await;
+                responder.respond(resp.map(std::borrow::Cow::Owned));
+            });
+        })
         .invoke_handler(tauri::generate_handler![
             list_boxes,
             discover,
             pair,
             join_box,
             remove_box,
+            set_path,
+            open_hub,
             refresh,
             open_dashboard,
             open_link,

@@ -7,6 +7,7 @@ import { Linking } from 'react-native';
 import App, { AppRoot } from './App';
 import { Features, OP, type BuiltinApp, type BuiltinRecord } from './src/api/client';
 import { makeActions, makeInbox } from './src/api/fixtures';
+import { forgetBox, listBoxes } from './src/boxes/boxes';
 import type { Connection } from './src/storage';
 import { v0Api } from './src/test/fakes';
 import { mockApi } from './src/test/mockHub';
@@ -20,6 +21,10 @@ const deps = (save = jest.fn(async (_c: Connection) => undefined)) => ({ load: a
 
 describe('app shell', () => {
   afterEach(() => jest.restoreAllMocks());
+  // Boxes the phone remembers outlive a test (the secure store fake is shared by the file): start each one with none.
+  beforeEach(async () => {
+    for (const b of await listBoxes()) await forgetBox(b.hubUrl);
+  });
 
   it('starts at Connect with passkey sign-in first, signs in with a token, and reaches the Inbox through Me', async () => {
     await render(<AppRoot deps={deps()} />);
@@ -105,6 +110,23 @@ describe('built-in apps', () => {
     expect(builtinRecord).toHaveBeenCalledWith('notes', 'record1');
   });
 
+  it('has the Spaces, Map, Ask, Apps and Me bar, with Needs you one tap away on every tab', async () => {
+    await render(<AppRoot deps={deps()} />);
+    await fireEvent.changeText(screen.getByTestId('hub-url'), 'https://hub.example');
+    await fireEvent.press(screen.getByTestId('use-token'));
+    await fireEvent.changeText(screen.getByTestId('token'), 'owner-demo');
+    await fireEvent.press(screen.getByTestId('connect'));
+    await screen.findByText('Home OneMind');
+    for (const name of ['Spaces', 'Map', 'Ask', 'Apps', 'Me']) expect(screen.getAllByRole('button', { name: new RegExp(`^${name}`) }).length).toBeGreaterThan(0);
+    await fireEvent.press(screen.getByTestId('tab-ask'));
+    expect(await screen.findByTestId('ask')).toBeTruthy();
+    // From the Ask tab, the sheet lists what is waiting and a row opens its review.
+    await fireEvent.press(screen.getByTestId('tab-needs-you'));
+    expect(await screen.findByTestId('needs-you-sheet')).toBeTruthy();
+    await fireEvent.press(await screen.findByTestId('needs-you-act-0001'));
+    expect(await screen.findByTestId('pending-act-0001')).toBeTruthy();
+  });
+
   it('displays the unavailable state without making up records', async () => {
     const builtinRecords = jest.fn();
     const api = v0Api({
@@ -159,6 +181,7 @@ describe('approval notifications open the named card', () => {
     const { session } = asOwner();
     await render(<AppRoot deps={session} />);
     await fireEvent.press(await screen.findByTestId('tab-needs-you'));
+    await fireEvent.press(await screen.findByTestId('needs-you-open'));
     expect(await screen.findByTestId('approvals')).toBeTruthy();
     expect(screen.getByText('Refuse')).toBeTruthy();
     await fireEvent.press(screen.getByRole('button', { name: 'Notification settings' }));

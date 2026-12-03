@@ -6,6 +6,7 @@ import { loadThisPhone } from '../lib/install';
 import { platformPasskeys } from '../lib/passkeys';
 import { passkeySignIn, SignInError } from '../lib/signin';
 import { PasskeyError, passkeyMessage, rpIdFor } from '../lib/webauthn';
+import { BoxesSection } from '../boxes/BoxesSection';
 import { JoinScanner } from '../pair/JoinScanner';
 import { enrolWithCode, PairError, pairPhone, trustNotice, type BoxPin } from '../pair/pair';
 import { useSession } from '../session';
@@ -36,7 +37,7 @@ function messageFor(e: unknown, hubUrl: string): string {
 export function ConnectScreen() {
   const t = useTheme();
   const scheme = useColorScheme();
-  const { connect, expiredHub } = useSession();
+  const { connect, expiredHub, addingBox, cancelAddBox } = useSession();
   const [hubUrl, setHubUrl] = useState(expiredHub ?? DEFAULT_HUB);
   const [token, setToken] = useState('');
   const [showToken, setShowToken] = useState(false);
@@ -102,10 +103,12 @@ export function ConnectScreen() {
           accessibilityLabel="OneMind"
           testID="brand-mark"
         />
-        <H1>Connect to your OneMind</H1>
+        <H1>{addingBox ? 'Add another box' : 'Connect to your OneMind'}</H1>
+        {addingBox && <Button testID="cancel-add-box" variant="secondary" label="Cancel" onPress={() => void cancelAddBox()} />}
         <P muted>Your phone talks only to your own hub. Nothing goes through a OneMind cloud.</P>
         {expiredHost && <Notice tone="warn" text={`Your sign-in to ${expiredHost} ended. Sign in again.`} />}
         {error && <Notice tone="bad" text={error} />}
+        {!addingBox && <BoxesSection />}
         <Card testID="pair-card">
           <H2>Pair with your box</H2>
           {scanning ? (

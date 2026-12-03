@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
+import { BottomTabBar, createBottomTabNavigator, type BottomTabBarProps } from '@react-navigation/bottom-tabs';
 import {
   createNavigationContainerRef,
   DarkTheme,
@@ -16,6 +16,8 @@ import { ActivityIndicator, View } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { BuiltinAppScreen } from './src/apps/BuiltinAppScreen';
 import { HubDataProvider, useHubData } from './src/data';
+import { SyncProvider } from './src/sync/SyncProvider';
+import { SyncScreen } from './src/screens/SyncScreen';
 import type { Alert } from './src/lib/alerts';
 import { deviceInfo, forgetDevice, renewWithDevice } from './src/lib/device';
 import { useThisPhone } from './src/lib/install';
@@ -26,6 +28,8 @@ import { PhotoBackupProvider } from './src/photos/controller';
 import { PhotoAlbumsScreen } from './src/photos/PhotoAlbumsScreen';
 import { PhotoBackupScreen } from './src/photos/PhotoBackupScreen';
 import { usePushPings } from './src/pushPings';
+import { clearWidgets, saveNeedsYou, type Target } from './src/lib/homeScreen';
+import { useHomeShortcuts } from './src/lib/useHomeShortcuts';
 import { IncomingFiles } from './src/files/IncomingFiles';
 import { allowNavigationLink, isRequestId } from './src/lock/actions';
 import { LockProvider } from './src/lock/LockProvider';
@@ -36,17 +40,21 @@ import { AgentsScreen } from './src/screens/AgentsScreen';
 import { PeopleScreen } from './src/screens/PeopleScreen';
 import { AutomationScreen } from './src/screens/AutomationScreen';
 import { BackupsScreen } from './src/screens/BackupsScreen';
+import { TerminalScreen } from './src/screens/TerminalScreen';
 import { FilesScreen } from './src/screens/FilesScreen';
 import { MigrateScreen } from './src/screens/MigrateScreen';
 import { AppsScreen } from './src/screens/AppsScreen';
 import { ApprovalsScreen } from './src/screens/ApprovalsScreen';
 import { ConnectScreen } from './src/screens/ConnectScreen';
-import { HomeScreen } from './src/screens/HomeScreen';
-import { SpacesScreen } from './src/screens/SpacesScreen';
+import { AskScreen } from './src/screens/AskScreen';
+import { NeedsYouBar } from './src/needs/NeedsYou';
+import { SpacesTab } from './src/screens/SpacesScreen';
 import { InboxScreen } from './src/screens/InboxScreen';
 import { MapScreen } from './src/screens/MapScreen';
 import { MoreScreen, useMoreBadge } from './src/screens/MoreScreen';
 import { NodesScreen } from './src/screens/NodesScreen';
+import { PhoneNodeScreen } from './src/screens/PhoneNodeScreen';
+import { usePhoneNodeSync } from './src/lib/usePhoneNode';
 import { DeviceInfoScreen, LiveUsageScreen, NetworkScreen, OsUpdatesScreen, SystemControlsScreen } from './src/screens/SystemScreens';
 import { TipsScreen } from './src/screens/TipsScreen';
 import { SettingsScreen } from './src/screens/SettingsScreen';
@@ -68,6 +76,7 @@ const SESSION_DEPS: SessionDeps = { renewWithDevice };
 onForgetHub(async (api, hubUrl) => {
   await disablePush(api, platformTransport(), await loadPushRecord(hubUrl));
   await forgetDevice();
+  clearWidgets(); // the home-screen widgets hold this box's numbers: forget them with it
 });
 
 const linking: LinkingOptions<RootParams> = {
@@ -76,7 +85,7 @@ const linking: LinkingOptions<RootParams> = {
   config: {
     initialRouteName: 'Tabs',
     screens: {
-      Tabs: { screens: { Home: 'home', Map: 'map', Approvals: 'approvals', Apps: 'apps', Me: { path: 'me', alias: ['more'] } } },
+      Tabs: { screens: { Home: { path: 'home', alias: ['spaces'], parse: { space: String } }, Map: 'map', Ask: 'ask', Approvals: 'approvals', Apps: 'apps', Me: { path: 'me', alias: ['more'] } } },
       Activity: 'activity',
       AppDetail: 'apps/:id',
       BuiltinApp: 'builtins/:id/:recordId?',
@@ -86,7 +95,9 @@ const linking: LinkingOptions<RootParams> = {
       PhotoAlbums: 'photos/albums',
       Inbox: 'inbox',
       Nodes: 'nodes',
+      PhoneNode: 'phone-node',
       Backups: 'backups',
+      Terminal: 'terminal',
       OsUpdates: 'os-updates',
       SystemControls: 'system-controls',
       DeviceInfo: 'device-info',
@@ -101,15 +112,31 @@ const linking: LinkingOptions<RootParams> = {
   },
 };
 
+/** The bottom bar with the Needs you bar above it, so Needs you is one tap away from every tab. */
+function TabBarWithNeedsYou(props: BottomTabBarProps) {
+  const review = useCallback((id?: string) => {
+    props.navigation.navigate('Approvals', id ? { id, reviewKey: Date.now() } : undefined);
+  }, [props.navigation]);
+  return (
+    <>
+      <NeedsYouBar review={review} />
+      <BottomTabBar {...props} />
+    </>
+  );
+}
+
 function Tabs() {
   const t = useTheme();
-  const { pendingCount } = useHubData();
+  const { pendingCount, actions } = useHubData();
   const moreBadge = useMoreBadge();
   useEffect(() => {
     void setBadge(pendingCount);
-  }, [pendingCount]);
+    // The Needs you widget shows this same count, but never a zero the app has not read yet.
+    if (actions !== undefined) saveNeedsYou(pendingCount);
+  }, [pendingCount, actions]);
   return (
     <Tab.Navigator
+      tabBar={(props) => <TabBarWithNeedsYou {...props} />}
       screenOptions={({ route }) => ({
         tabBarActiveTintColor: t.accent,
         tabBarInactiveTintColor: t.muted,
@@ -122,11 +149,12 @@ function Tabs() {
         tabBarIcon: ({ color }) => <TabIcon name={route.name} color={color} />,
       })}
     >
-      <Tab.Screen name="Home" component={HomeScreen} options={{ headerShown: false }} />
+      <Tab.Screen name="Home" component={SpacesTab} options={{ title: 'Spaces', headerShown: false, tabBarButtonTestID: 'tab-spaces' }} />
       <Tab.Screen name="Map" component={MapScreen} options={{ headerShown: false, tabBarButtonTestID: 'tab-map' }} />
-      <Tab.Screen name="Approvals" component={ApprovalsScreen}
-        options={{ title: 'Needs you', tabBarBadge: pendingCount || undefined, tabBarButtonTestID: 'tab-needs-you' }} />
+      <Tab.Screen name="Ask" component={AskScreen} options={{ headerShown: false, tabBarButtonTestID: 'tab-ask' }} />
       <Tab.Screen name="Apps" component={AppsScreen} />
+      {/* The full review behind the Needs you sheet; not a tab of its own. */}
+      <Tab.Screen name="Approvals" component={ApprovalsScreen} options={{ title: 'Needs you', tabBarItemStyle: { display: 'none' } }} />
       <Tab.Screen name="Me" component={MoreScreen} options={{ headerShown: false, tabBarBadge: moreBadge, tabBarButtonTestID: 'tab-me' }} />
     </Tab.Navigator>
   );
@@ -140,6 +168,7 @@ function PushPings() {
   const phone = useThisPhone();
   const install = useMemo(() => installField(features, phone?.installId), [features, phone?.installId]);
   usePushPings({ api, hubUrl: connection.hubUrl, label: phone?.name ?? deviceInfo('').name, install, reload });
+  usePhoneNodeSync({ api, features, label: phone?.name ?? deviceInfo('').name });
   return null;
 }
 
@@ -164,11 +193,25 @@ function SignedIn() {
       navRef.navigate('Inbox', { id });
     }
   }, [navRef]);
+  // A tapped app shortcut (long-press the icon, or an iPhone quick action) opens one fixed place.
+  const pendingTarget = useRef<Target | undefined>(undefined);
+  const openTarget = useCallback((t: Target) => {
+    if (!navRef.isReady()) {
+      pendingTarget.current = t;
+      return;
+    }
+    if (t.name === 'Tabs') navRef.navigate('Tabs', t.params);
+    else navRef.navigate(t.name, t.params);
+  }, [navRef]);
+  useHomeShortcuts(openTarget);
   const onNavReady = useCallback(() => {
     const target = pendingOpen.current;
     pendingOpen.current = undefined;
     open(target);
-  }, [open]);
+    const shortcut = pendingTarget.current;
+    pendingTarget.current = undefined;
+    if (shortcut) openTarget(shortcut);
+  }, [open, openTarget]);
 
   const dark = useIsDark();
   const t = useTheme();
@@ -190,6 +233,7 @@ function SignedIn() {
       <NotificationActions open={open} />
       <PushPings />
       <IncomingFiles />
+      <SyncProvider>
       <PrefsProvider>
       <PhotoBackupProvider>
         <NavigationContainer ref={navRef} linking={linking} theme={navTheme} onReady={onNavReady}>
@@ -200,11 +244,13 @@ function SignedIn() {
             <Stack.Screen name="AppDetail" component={AppDetailScreen} options={{ title: 'App' }} />
             <Stack.Screen name="Tips" component={TipsScreen} />
             <Stack.Screen name="Settings" component={SettingsScreen} />
-            <Stack.Screen name="Spaces" component={SpacesScreen} />
             <Stack.Screen name="Permissions" component={PermissionsScreen} />
             <Stack.Screen name="Inbox" component={InboxScreen} />
             <Stack.Screen name="Nodes" component={NodesScreen} />
+            <Stack.Screen name="PhoneNode" component={PhoneNodeScreen} options={{ title: 'This phone as a node' }} />
             <Stack.Screen name="Backups" component={BackupsScreen} />
+            <Stack.Screen name="Sync" component={SyncScreen} />
+            <Stack.Screen name="Terminal" component={TerminalScreen} />
             <Stack.Screen name="OsUpdates" component={OsUpdatesScreen} options={{ title: 'OS updates' }} />
             <Stack.Screen name="SystemControls" component={SystemControlsScreen} options={{ title: 'System controls' }} />
             <Stack.Screen name="DeviceInfo" component={DeviceInfoScreen} options={{ title: 'About this box' }} />
@@ -221,6 +267,7 @@ function SignedIn() {
         </NavigationContainer>
       </PhotoBackupProvider>
       </PrefsProvider>
+      </SyncProvider>
     </HubDataProvider>
     </LockProvider>
   );
@@ -228,7 +275,7 @@ function SignedIn() {
 
 function Root() {
   const t = useTheme();
-  const { ready, session } = useSession();
+  const { ready, session, addingBox } = useSession();
   const update = useUpdateNeeded();
   if (!ready)
     return (
@@ -238,7 +285,7 @@ function Root() {
     );
   if (update) return <UpdateNeededScreen state={update} />;
   // Keyed by the hub, so switching hubs starts with fresh state and no stale data (a renewed token keeps the screen).
-  return session ? <SignedIn key={session.connection.hubUrl} /> : <ConnectScreen />;
+  return session && !addingBox ? <SignedIn key={session.connection.hubUrl} /> : <ConnectScreen />;
 }
 
 /** The whole app. It always talks HTTP to the owner's hub; tests hand in a fake gateway through `deps`. */

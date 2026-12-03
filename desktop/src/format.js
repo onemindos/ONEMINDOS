@@ -3,6 +3,9 @@
 // No DOM and no Tauri here, so `node --test` can check them.
 
 const ERRORS = {
+  hub_needs_join:
+    'The hub window opens only for a box joined with its join link or code, because that is what pins its certificate. Join it again that way.',
+  needs_pinned_box: 'This box has no pinned certificate, so the hub window will not load it.',
   no_update_pending: 'That update is no longer ready. It will be checked again shortly.',
   update_endpoint_refused: 'The update address was refused because it is not HTTPS.',
   unauthorized: 'The box did not accept this token. Create a new one on the box and try again.',
@@ -40,6 +43,8 @@ const ERRORS = {
   ca_mismatch: 'The box at that address does not have the certificate from the join link. Nothing was sent.',
   ca_invalid: 'The saved box certificate cannot be read. Remove the box and join it again.',
   password_missing: 'Enter your password.',
+  invalid_path: 'Pick Auto, Home network or Mesh.',
+  no_mesh_address: 'This box has no mesh address yet. Join it again with a link that includes one.',
 };
 
 /** `message` is the box's own words, used when the code is one this app does not know. */
@@ -307,11 +312,31 @@ export function healthRows(st, now = Date.now() / 1000) {
   return [osRow(st), backupRow(st, now), storageRow(st)].filter(Boolean);
 }
 
-/** The Files button for this computer (files-webdav, #722): Finder mounts the box over WebDAV, a Linux
- * file manager opens davs://, Windows opens the SMB share. `platform` is navigator.platform. */
+/** The Files button for this computer (files-webdav, #722; H3): Finder mounts your own Samba share (shown
+ * in its sidebar under Locations), or the WebDAV door when the box has no share yet; a Linux file manager
+ * opens davs://, Windows opens the SMB share. `platform` is navigator.platform. */
 export function filesLabel(platform = '') {
   const p = String(platform).toLowerCase();
-  if (p.startsWith('mac')) return { text: 'Open in Finder', title: 'Mounts your files from the box in Finder. Sign in with an app password (Settings, Account and security, on the box).' };
+  if (p.startsWith('mac')) return { text: 'Open in Finder', title: 'Mounts your files share from the box in Finder; it appears under Locations in the sidebar while mounted. Sign in with your SMB password (Files, Network shares, on the box). With no share turned on yet it uses the web door and an app password instead.' };
   if (p.startsWith('win')) return { text: 'Open in Explorer', title: "Opens the box's file share (SMB) in File Explorer." };
   return { text: 'Open in Files', title: 'Opens your files from the box in your file manager (davs://). Sign in with an app password from the box.' };
+}
+
+// ---- connection path (src-tauri/src/path.rs; Lane H1) ----
+
+/** The badge for the path in use, or null for a box with a single path (no mesh address). */
+export function pathBadge(b) {
+  if (!b || !b.mesh_url) return null;
+  if (b.route === 'mesh') return { text: 'Mesh', title: 'Reached away from home through the box mesh. The certificate is pinned.', tone: 'warn' };
+  return { text: 'Home network', title: 'Reached on your home network. The certificate is pinned.', tone: 'ok' };
+}
+
+/** The three choices and which is selected: auto, home network, mesh. */
+export function pathChoices(b) {
+  const now = (b && b.path_pref) || 'auto';
+  return [
+    { id: 'auto', text: 'Auto', title: 'Home network first, the mesh when home does not answer.' },
+    { id: 'lan', text: 'Home', title: 'Only the home network.' },
+    { id: 'mesh', text: 'Mesh', title: 'Only the mesh.' },
+  ].map((c) => ({ ...c, selected: c.id === now }));
 }

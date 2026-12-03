@@ -825,6 +825,11 @@ export interface AppMetrics {
   at: string;
   components: Array<{ name: string; cpu_millicores: number | null; mem_mb: number | null; restarts: number }>;
 }
+/** `GET /v1/ssh` (owner only): the box's SSH switch, its rules and the keys that may log in. */
+export interface SshView {
+  service: { available: boolean; reason: string | null; message: string | null; state: string; enabled: boolean; running: boolean; port: number; user: string; reach: string[]; password_login: boolean };
+  keys: Array<{ id: string; fingerprint: string; type: string; bits: number | null; comment: string }>;
+}
 /** `GET /v1/mesh` (the names and mode only; addresses are never asked for). */
 export interface MeshView {
   mode: string;
@@ -855,3 +860,50 @@ export type HealthState = SdkStatusView['state'];
 
 /** `GET /v1/sites`: a site's reference anchors (plan x,y in metres with their WGS-84 place), floors and areas. */
 export type GeoSite = components['schemas']['GeoSite'];
+/** `GET /v1/map/packs`: the PMTiles packs installed on the box (id, region, bytes, sha256) and its free bytes. */
+export type MapPacks = components['schemas']['Packs'];
+export type MapPack = components['schemas']['InstalledPack'];
+
+/** G8: the sensors a phone may lend to its box, one approval at a time. */
+export type PhoneSensor = 'camera' | 'microphone' | 'gps' | 'notifications';
+export type PhoneNetwork = 'wifi' | 'cellular' | 'ethernet' | 'offline' | 'other';
+/** `PUT /v1/me/phone-node`: only what the person chose to share. */
+export interface PhoneNodeReport {
+  label: string;
+  battery_pct?: number | null;
+  charging?: boolean | null;
+  storage_free_bytes?: number | null;
+  storage_total_bytes?: number | null;
+  network: PhoneNetwork;
+  share_position: boolean;
+  latitude?: number | null;
+  longitude?: number | null;
+  accuracy_m?: number | null;
+  lends: PhoneSensor[];
+}
+/** `GET /v1/phone-nodes`: this person's phones as the box sees them. */
+export interface PhoneNodeView {
+  id: string;
+  kind: 'phone';
+  label: string;
+  status: NodeStatus;
+  last_seen: string;
+  battery_pct: number | null;
+  charging: boolean | null;
+  storage_free_bytes: number | null;
+  storage_total_bytes: number | null;
+  network: PhoneNetwork;
+  position: { latitude: number; longitude: number; accuracy_m: number | null } | null;
+  lends: PhoneSensor[];
+  grants: Array<{ sensor: PhoneSensor; until: string }>;
+}
+export interface PhoneSensorRequest {
+  id: string;
+  phone_id: string;
+  sensor: PhoneSensor;
+  reason: string;
+  requested_by: string;
+  created_at: string;
+  expires_at: string;
+  state: 'pending' | 'allowed' | 'denied' | 'expired';
+}

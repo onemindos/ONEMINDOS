@@ -94,6 +94,14 @@
       ],
       "./plugins/withPrivateDatabaseBackup",
       [
+        "@maplibre/maplibre-react-native",
+        {
+          "android": {
+            "locationEngine": "default"
+          }
+        }
+      ],
+      [
         "expo-local-authentication",
         {
           "faceIDPermission": "OneMind uses Face ID to unlock the app and to confirm a Deny from the lock screen."
@@ -113,6 +121,7 @@
           "android": {
             "enabled": true,
             "singleShareMimeTypes": [
+              "text/plain",
               "image/*",
               "application/*",
               "audio/*",
@@ -129,7 +138,9 @@
               "supportsImageWithMaxCount": 32,
               "supportsFileWithMaxCount": 32,
               "supportsAttachmentsWithMaxCount": 32,
-              "supportsMovieWithMaxCount": 32
+              "supportsMovieWithMaxCount": 32,
+              "supportsText": true,
+              "supportsWebUrlWithMaxCount": 1
             }
           }
         }
@@ -162,6 +173,7 @@
         }
       ],
       "expo-background-task",
+      "expo-quick-actions",
       [
         "expo-camera",
         {

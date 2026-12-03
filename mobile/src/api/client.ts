@@ -43,6 +43,7 @@ import {
   type LifecycleType,
   type LoginResult,
   type MeshView,
+  type SshView,
   type StatusView,
   type MonitoringSummary,
   type MyDeviceRemoved,
@@ -55,8 +56,12 @@ import {
   type SystemPlanPreview,
   type Me,
   type GeoSite,
+  type MapPacks,
   type MigratePlan,
   type NodeRecord,
+  type PhoneNodeReport,
+  type PhoneNodeView,
+  type PhoneSensorRequest,
   type Plan,
   type PlanPreview,
   type PushRegistration,
@@ -128,8 +133,15 @@ export const OP = {
   nodeMetrics: 'GET /v1/nodes/{}/metrics',
   appMetrics: 'GET /v1/apps/{}/metrics',
   mesh: 'GET /v1/mesh',
+  /** G8: this phone as a light node of the box. */
+  phoneNodes: 'GET /v1/phone-nodes',
+  phoneNodeReport: 'PUT /v1/me/phone-node',
+  phoneNodeRequests: 'GET /v1/me/phone-node/requests',
+  phoneNodeAnswer: 'POST /v1/me/phone-node/requests/{}',
   /** Phone Map tab (#656): the sites the plan is framed on. */
   sites: 'GET /v1/sites',
+  /** G2: the map areas (PMTiles packs) the box holds, which the phone can keep offline. */
+  mapPacks: 'GET /v1/map/packs',
   /** Health of every source at a glance. */
   status: 'GET /v1/status',
   /**
@@ -145,6 +157,10 @@ export const OP = {
   secretsPublicKey: 'GET /v1/secrets/public-key',
   /** G10: a one-time Headscale key for this device (owner session + step-up; mobile/src/mesh). */
   meshDeviceKey: 'POST /v1/mesh/device-keys',
+  /** G9 owner terminal: the box's SSH state and keys, asking to enrol a key, and the phone's session report. */
+  ssh: 'GET /v1/ssh',
+  sshKeyAdd: 'POST /v1/ssh/keys',
+  sshSessions: 'POST /v1/ssh/sessions',
 } as const;
 
 export type Op = (typeof OP)[keyof typeof OP];
@@ -223,6 +239,7 @@ export type MeshDeviceKey = operations['mesh.device_keys.create']['responses'][2
 export type BuiltinApp = operations['builtinapps.list']['responses'][200]['content']['application/json'][number];
 export type BuiltinRecord = operations['builtinapps.get_record']['responses'][200]['content']['application/json'];
 type BuiltinRecordInput = operations['builtinapps.create_record']['requestBody']['content']['application/json'];
+type BuiltinRecordUpdate = operations['builtinapps.update_record']['requestBody']['content']['application/json'];
 type Calculation = operations['calculator.calculate']['responses'][200]['content']['application/json'];
 export type BuiltinRecordPage = {
   records: operations['builtinapps.list_records']['responses'][200]['content']['application/json'];
@@ -236,13 +253,16 @@ export interface OneMindApi {
   node(nodeId: string): Promise<NodeRecord>;
   apps(): Promise<CatalogApp[]>;
   builtinApps?(): Promise<BuiltinApp[]>;
-  builtinRecords?(appId: string, cursor?: string): Promise<BuiltinRecordPage>;
+  /** `query` is the box's own search (`q`), so a phone never has to download everything to find one record. */
+  builtinRecords?(appId: string, cursor?: string, query?: string): Promise<BuiltinRecordPage>;
   builtinRecord?(appId: string, recordId: string): Promise<BuiltinRecord>;
   messagesChat?(room?: string, before?: string): Promise<MessagesChat>;
   submitMessagesChat?(body: MessagesCommand, key: string): Promise<MessagesReceipt>;
   recorderStatus?(): Promise<RecorderStatus>;
   saveRecording?(body: SaveRecording, key: string): Promise<SavedRecording>;
   createBuiltinRecord?(appId: string, body: BuiltinRecordInput, key: string): Promise<BuiltinRecord>;
+  /** PUT with the version the edit started from; the box answers 409 `stale_precondition` when the record moved on. */
+  updateBuiltinRecord?(appId: string, id: string, body: BuiltinRecordUpdate): Promise<BuiltinRecord>;
   deleteBuiltinRecord?(appId: string, id: string, version: number): Promise<void>;
   calculate?(expression: string): Promise<Calculation>;
   createAction(req: ActionRequest): Promise<Action>;
@@ -305,6 +325,11 @@ export interface OneMindApi {
   appPlan(appId: string, type: LifecycleType | 'app.install'): Promise<PlanPreview>;
   // §12.12 backups. Both writes only FILE a request (`approve: false` is always sent); an owner approves it.
   backupStatus(): Promise<BackupStatus>;
+  /** G9 (owner only; feature-detect with OP.ssh). */
+  sshState(): Promise<SshView>;
+  /** Files an `ssh.key.add` request; it waits for an owner's approval (never approves itself). */
+  requestSshKey(body: { publicKey: string; label?: string; reason?: string; idempotencyKey: string }): Promise<Action>;
+  reportSshSession(body: { event: 'opened' | 'closed' | 'refused'; fingerprint: string; host: string; detail?: string }): Promise<{ recorded: boolean }>;
   backupDestinations(): Promise<BackupDestination[]>;
   backupRuns(): Promise<BackupRun[]>;
   requestBackupRun(body: { reason?: string; destination_id?: string; idempotencyKey: string }): Promise<Action>;
@@ -344,7 +369,15 @@ export interface OneMindApi {
   nodeMetrics(nodeId: string, window?: string): Promise<NodeMetrics>;
   appMetrics(appId: string): Promise<AppMetrics>;
   mesh(): Promise<MeshView>;
+  phoneNodes(): Promise<PhoneNodeView[]>;
+  reportPhoneNode(body: PhoneNodeReport, idempotencyKey: string): Promise<PhoneNodeView>;
+  phoneNodeRequests(): Promise<PhoneSensorRequest[]>;
+  answerPhoneRequest(id: string, allow: boolean, idempotencyKey: string): Promise<PhoneSensorRequest>;
   sites(): Promise<GeoSite[]>;
+  /** G2: the box's installed map packs and its free space. */
+  mapPacks(): Promise<MapPacks>;
+  /** G2: where to download one pack's PMTiles archive, with the headers the box needs. */
+  mapPackRequest(id: string): { url: string; headers: Record<string, string> };
   status(): Promise<StatusView>;
   systemPlan(type: SystemControlType): Promise<SystemPlanPreview>;
   // #715 My devices: the caller's own devices; removing one revokes everything it holds (a fresh passkey once passkeys are on).
@@ -645,8 +678,9 @@ export class HttpApi implements OneMindApi {
   builtinApps() {
     return this.req<BuiltinApp[]>('GET', '/v1/builtin-apps', undefined, 'array');
   }
-  async builtinRecords(appId: string, cursor?: string): Promise<BuiltinRecordPage> {
-    const query = cursor ? `?cursor=${enc(cursor)}` : '';
+  async builtinRecords(appId: string, cursor?: string, q?: string): Promise<BuiltinRecordPage> {
+    const params = [q ? `q=${enc(q)}` : '', cursor ? `cursor=${enc(cursor)}` : ''].filter(Boolean);
+    const query = params.length ? `?${params.join('&')}` : '';
     let next: string | undefined;
     const records = await this.req<BuiltinRecordPage['records']>(
       'GET', `/v1/builtin-apps/${enc(appId)}/records${query}`, undefined, 'array',
@@ -657,6 +691,9 @@ export class HttpApi implements OneMindApi {
   createBuiltinRecord(appId: string, body: BuiltinRecordInput, key: string) {
     return this.req<BuiltinRecord>('POST', `/v1/builtin-apps/${enc(appId)}/records`, body, 'object',
       { headers: { 'Idempotency-Key': key } });
+  }
+  updateBuiltinRecord(appId: string, id: string, body: BuiltinRecordUpdate) {
+    return this.req<BuiltinRecord>('PUT', `/v1/builtin-apps/${enc(appId)}/records/${enc(id)}`, body, 'object');
   }
   deleteBuiltinRecord(appId: string, id: string, version: number) {
     return this.req<void>('DELETE', `/v1/builtin-apps/${enc(appId)}/records/${enc(id)}?version=${version}`);
@@ -838,6 +875,17 @@ export class HttpApi implements OneMindApi {
     return this.req<BackupRun[]>('GET', '/v1/backups/runs', undefined, 'array');
   }
   // `approve: false` is spelled out: a request from the phone never approves itself (§12.12).
+  sshState() {
+    return this.req<SshView>('GET', '/v1/ssh');
+  }
+  requestSshKey(body: { publicKey: string; label?: string; reason?: string; idempotencyKey: string }) {
+    return this.req<Action>('POST', '/v1/ssh/keys', { public_key: body.publicKey, label: body.label, reason: body.reason }, 'object', {
+      headers: { 'Idempotency-Key': body.idempotencyKey },
+    });
+  }
+  reportSshSession(body: { event: 'opened' | 'closed' | 'refused'; fingerprint: string; host: string; detail?: string }) {
+    return this.req<{ recorded: boolean }>('POST', '/v1/ssh/sessions', body);
+  }
   requestBackupRun(body: { reason?: string; destination_id?: string; idempotencyKey: string }) {
     const { idempotencyKey, ...rest } = body;
     return this.req<Action>('POST', '/v1/backups/runs', { scope: 'box', ...rest, approve: false }, 'object', {
@@ -971,8 +1019,32 @@ export class HttpApi implements OneMindApi {
   mesh() {
     return this.req<MeshView>('GET', '/v1/mesh');
   }
+  phoneNodes() {
+    return this.req<PhoneNodeView[]>('GET', '/v1/phone-nodes', undefined, 'array');
+  }
+  reportPhoneNode(body: PhoneNodeReport, idempotencyKey: string) {
+    return this.req<PhoneNodeView>('PUT', '/v1/me/phone-node', body, 'object', { headers: { 'Idempotency-Key': idempotencyKey } });
+  }
+  phoneNodeRequests() {
+    return this.req<PhoneSensorRequest[]>('GET', '/v1/me/phone-node/requests', undefined, 'array');
+  }
+  answerPhoneRequest(id: string, allow: boolean, idempotencyKey: string) {
+    return this.req<PhoneSensorRequest>('POST', `/v1/me/phone-node/requests/${enc(id)}`, { allow }, 'object', {
+      headers: { 'Idempotency-Key': idempotencyKey },
+    });
+  }
   sites() {
     return this.req<GeoSite[]>('GET', '/v1/sites', undefined, 'array');
+  }
+  mapPacks() {
+    return this.req<MapPacks>('GET', '/v1/map/packs');
+  }
+  mapPackRequest(id: string) {
+    const bearer = this.tokens.current();
+    return {
+      url: `${this.base}/v1/map/packs/${enc(id)}/archive`,
+      headers: { 'OneMind-API-Version': '1', [PROTOCOL_HEADER]: String(PROTOCOL_VERSION), ...(bearer ? { Authorization: `Bearer ${bearer}` } : {}) },
+    };
   }
   status() {
     return this.req<StatusView>('GET', '/v1/status');

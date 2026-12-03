@@ -72,6 +72,8 @@ const ROUTES: &[(&str, &str, &[&str], Option<(&[&str], &[&str])>)] = &[
     ("get", "/v1/onboarding/settings", &[], Some((&["200"], &["box_name", "time_zone", "backup_choice", "backup_destination_id", "saved"]))),
     ("put", "/v1/onboarding/settings", &[], None),
     ("get", "/v1/events", &["types"], None),
+    // H3: Open in Finder reads the person's active home share (`shares`: kind, state, person_id, name); the spec leaves the body untyped.
+    ("get", "/v1/shares/smb", &[], None),
 ];
 
 /// What the desktop uses that the spec does not declare today. Each is asserted still undeclared,

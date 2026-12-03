@@ -253,6 +253,9 @@ export class MockApi implements OneMindApi {
   backupDestinations = unsupported('Backups');
   backupRuns = unsupported('Backups');
   requestBackupRun = unsupported('Backups');
+  sshState = unsupported('The terminal');
+  requestSshKey = unsupported('The terminal');
+  reportSshSession = unsupported('The terminal');
   requestBackupVerify = unsupported('Backups');
   automationState = unsupported('Automation');
   automationRules = unsupported('Automation');
@@ -282,7 +285,15 @@ export class MockApi implements OneMindApi {
   nodeMetrics = unsupported('Live usage');
   appMetrics = unsupported('Live usage');
   mesh = unsupported('Network');
+  phoneNodes = unsupported('Phone node');
+  reportPhoneNode = unsupported('Phone node');
+  phoneNodeRequests = unsupported('Phone node');
+  answerPhoneRequest = unsupported('Phone node');
   sites = unsupported('Map');
+  mapPacks = unsupported('Map');
+  mapPackRequest = (): never => {
+    throw new Error('Map packs need a real box.');
+  };
   status = unsupported('Status');
   systemPlan = unsupported('System controls');
   myDevices = unsupported('My devices');

@@ -4,6 +4,7 @@ import type { components } from '@onemind/sdk';
 import { useCallback, useState } from 'react';
 import { sdkOf } from '../../api/client';
 import { useSignedIn } from '../../session';
+import { EmptyState } from '../../ui/atlas';
 import { Card, H2, Loading, P } from '../../ui/bits';
 
 type Catalogue = components['schemas']['CatalogueView'];
@@ -29,6 +30,6 @@ export function NativeLibrary({ kind }: { kind: Kind }) {
     case 'unavailable': return <P>{view.engine} could not be reached.</P>;
     case 'ready': return view.items?.length
       ? <>{view.items?.map((item) => <Card key={item.id}><H2>{item.title}</H2>{item.detail && <P>{item.detail}</P>}</Card>)}</>
-      : <P>No items in {view.engine} yet.</P>;
+      : <EmptyState title={`No items in ${view.engine} yet`} hint="Add media to it and it shows up here." />;
   }
 }

@@ -23,6 +23,13 @@ pub struct SavedBox {
     /// data. When set, every request to this box trusts only this CA.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ca_der: Option<String>,
+    /// The box's mesh address (the join link's `alt`), used when the home address does not
+    /// answer (path.rs). Public data; the same pinned CA is trusted on it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mesh_url: Option<String>,
+    /// `auto`, `lan` or `mesh` (path.rs).
+    #[serde(default = "crate::path::default_pref")]
+    pub path_pref: String,
 }
 
 pub struct Store {
