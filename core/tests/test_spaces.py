@@ -239,3 +239,11 @@ def test_spaces_desktop_is_the_default_and_the_classic_choice_is_personal_and_ke
     back = client.get(PATH, headers=ADULT)
     back_doc = {**back.json(), "classic_desktop": False}
     assert save(client, ADULT, back_doc, back.headers["etag"]).json()["classic_desktop"] is False
+
+
+def test_classic_desktop_takes_only_a_json_boolean(client):
+    first = client.get(PATH, headers=ADULT)
+    for wrong in ("true", "false", 1, 0, "yes"):
+        refused = save(client, ADULT, {**first.json(), "classic_desktop": wrong}, first.headers["etag"])
+        assert refused.status_code == 422, wrong
+    assert client.get(PATH, headers=ADULT).json()["classic_desktop"] is False

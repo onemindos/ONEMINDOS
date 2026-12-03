@@ -38,6 +38,28 @@ if [ "$t1" != "$t2" ]; then
   rc=1; echo "FAIL: the rootfs tar differs between two builds; first differences:" >&2
   tar -tvf "$R/rootfs-1.tar" > "$R/list-1.txt"; tar -tvf "$R/rootfs-2.tar" > "$R/list-2.txt"
   diff "$R/list-1.txt" "$R/list-2.txt" | head -40 >&2 || true
+  # Equal listings can still hide different bytes at the same size (a random UUID, a reordered file): name the
+  # entries whose content or metadata differ, by sha256 of each file.
+  python3 -I - "$R/rootfs-1.tar" "$R/rootfs-2.tar" >&2 <<'EOF' || true
+import hashlib, sys, tarfile
+def entries(path):
+    out = {}
+    with tarfile.open(path) as t:
+        for m in t:
+            meta = (m.type, m.linkname, m.mode, m.uid, m.gid, m.mtime, m.size)
+            if m.isfile():
+                h, f = hashlib.sha256(), t.extractfile(m)
+                for chunk in iter(lambda: f.read(1 << 20), b""):
+                    h.update(chunk)
+                meta += (h.hexdigest(),)
+            out[m.name] = meta
+    return out
+a, b = entries(sys.argv[1]), entries(sys.argv[2])
+diff = sorted(n for n in a.keys() | b.keys() if a.get(n) != b.get(n))
+print(f"{len(diff)} tar entries differ in content or metadata; first 40:")
+for n in diff[:40]:
+    print("  " + n)
+EOF
 fi
 [ "$e1" = "$e2" ] || { rc=1; echo "FAIL: rootfs.ext4 differs between two builds" >&2; }
 [ "$rc" != 0 ] || echo "PASS: two builds, identical rootfs tar and rootfs.ext4 ($e1)"
