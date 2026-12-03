@@ -110,17 +110,19 @@ jobs:
       # These three steps (SB1-SB9, U1-U5, RS1-RS5) use only the Secure Boot test image built from the rootfs tar, never
       # the fixtures, so they are the `secureboot` leg (image.yml battery-secureboot) and run nowhere else there.
       - name: Secure Boot and signed UKI (SB1-SB9)
+        id: sbtest
         if: inputs.secureboot && (inputs.part == 'all' || inputs.part == 'secureboot')
         run: make secureboot-test TOOLS=onemind-tools:ci
       # Lane S part S-IJ (test/qemu/CRITERIA-UKIFLOWS.md): boot lock, owner rollback, recovery mode and factory reset
-      # on the signed-UKI route, on the image the step above built. Blocking, like the step above.
+      # on the signed-UKI route, on the image the step above built. Blocking, like the step above. It and the rescue step
+      # run whenever the Secure Boot step ran, also after it failed, so one run reports every failure of the leg.
       - name: Boot lock, rollback, recovery and reset on the UKI route (U1-U5)
-        if: inputs.secureboot && (inputs.part == 'all' || inputs.part == 'secureboot')
+        if: ${{ !cancelled() && (steps.sbtest.outcome == 'success' || steps.sbtest.outcome == 'failure') }}
         run: make ukiflows-test TOOLS=onemind-tools:ci
       # Lane S part S-R (test/qemu/CRITERIA-RESCUE.md RS1-RS5): the rescue system on the same Secure Boot image. Not
       # blocking until its first green run (new harness, never booted yet); then continue-on-error goes, as for SB.
       - name: Rescue system in the recovery partition (RS1-RS5)
-        if: inputs.secureboot && (inputs.part == 'all' || inputs.part == 'secureboot')
+        if: ${{ !cancelled() && (steps.sbtest.outcome == 'success' || steps.sbtest.outcome == 'failure') }}
         continue-on-error: true
         run: make rescue-test TOOLS=onemind-tools:ci
       - name: Host firewall scan from a second VM (FW1-FW4, test/qemu/CRITERIA-FIREWALL.md)

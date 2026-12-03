@@ -71,7 +71,11 @@ class Wiring(unittest.TestCase):
         sb, uf = y.index("make secureboot-test"), y.index("make ukiflows-test")
         self.assertLess(sb, uf)
         step = y[y.rindex("- name:", 0, uf):uf]
-        self.assertIn("if: inputs.secureboot", step)
+        # Runs only when the Secure Boot step ran (that step carries `if: inputs.secureboot`), also after it failed.
+        self.assertIn("if: ${{ !cancelled() && (steps.sbtest.outcome == 'success' || steps.sbtest.outcome == 'failure') }}", step)
+        sbstep = y[y.rindex("- name:", 0, sb):sb]
+        self.assertIn("id: sbtest", sbstep)
+        self.assertIn("if: inputs.secureboot", sbstep)
         self.assertNotIn("continue-on-error", step)
         self.assertIn("out/ukiflows-${{ inputs.board }}/results.json", y)
 
@@ -179,6 +183,36 @@ class SeedDrive(unittest.TestCase):
             self.assertIn(f"if=virtio,format=raw,readonly=on,file={tmp}/seed.img", cmd)
             self.assertLess(cmd.index(f"if=virtio,format=raw,readonly=on,file={tmp}/seed.img"), cmd.index("-serial"))
             self.assertFalse(any("seed.img" in x for x in self.vm(False, tmp).qemu_cmd()))
+
+
+class SecureBootLine(unittest.TestCase):
+    """U1 needs the EFI stub's Secure Boot line (criteria unchanged); a missing line fails U1 but must not stop chain 1,
+    or U2 is only BLOCKED (first CI run of the train: U1 aborted on the wait, U2 never ran). The evidence must reach
+    the artifact: the trimmed serial log keeps the line, the kernel's reading and the firmware variables."""
+
+    def test_u1_still_needs_the_line_and_chain1_does_not_wait_on_it(self):
+        h = load()
+        self.assertFalse(h.u1_verdict(dict(Verdicts.U1, sb_on=False)))
+        src = rd("test", "qemu", "ukiflows.py")
+        body = src[src.index("def chain1("):src.index("def chain2(")]
+        self.assertNotIn("vm.expect(sb.SB_ON", body)
+        self.assertIn('c["sb_on"] = bool(re.search(sb.SB_ON, text))', body)
+        self.assertLess(body.index("text = vm.since(0)"), body.index('c["sb_on"]'))
+        self.assertEqual(h.sb.SB_ON, r"EFI stub: UEFI Secure Boot is enabled")
+
+    def test_trimmed_log_keeps_the_secure_boot_evidence(self):
+        import subprocess, tempfile
+        lines = ["EFI stub: UEFI Secure Boot is enabled.", "[    0.000000] secureboot: Secure boot enabled",
+                 "EFIVAR SecureBoot=  6   0   0   0   1", "some noise that is dropped"]
+        with tempfile.NamedTemporaryFile("w", suffix=".log", delete=False) as f:
+            f.write("\n".join(lines) + "\n")
+        try:
+            out = subprocess.run(["sh", os.path.join(Q, "trim-log.sh"), f.name], capture_output=True, text=True, check=True).stdout
+        finally:
+            os.remove(f.name)
+        for want in lines[:3]:
+            self.assertIn(want, out)
+        self.assertNotIn("noise", out)
 
 
 if __name__ == "__main__":

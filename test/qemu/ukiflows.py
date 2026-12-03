@@ -164,14 +164,17 @@ def chain1(vm, want):
     c = {}
     vm.mark("U1 first boot on the UKI route: no GRUB password, the firmware advice once")
     vm.start()
-    vm.expect(sb.SB_ON, 600)
-    c["sb_on"] = True
     c["configured"] = bool(vm.expect(fb.CONFIGURED, CONFIG_WAIT))
     time.sleep(3)
     vm.pos = 0                      # the gate line may come before the first-boot line (bootlock.py does the same)
     c["gate1"] = vm.wait_gate(GATE_WAIT)
     vm.shell_ready()
     text = vm.since(0)
+    # The Secure Boot line is judged on the whole first boot's console, not waited for first: a missing line fails
+    # U1 (u1_verdict) without stopping the chain, so U2 still gets its own verdict. The firmware's own reading is
+    # kept next to it for the record only (it is not part of the PASS rule).
+    c["sb_on"] = bool(re.search(sb.SB_ON, text))
+    c["sb_state"] = sb.parse_sb_state(vm.run(sb.SB_STATE_CMD)[1])
     advice = re.findall(ADVICE, text)
     c["advice"], c["advice_ok"] = len(advice), bool(advice) and "firmware admin password" in advice[0]
     c["pw_lines"] = text.count(PW_LINE)
@@ -278,6 +281,7 @@ def chain3(vm):
     c["recovered"] = bool(re.search(battery.RECOV, s))
     # Every boot of the chain: the first, the arming reboot (wipe, then the unit restarts the box) and the fresh boot.
     c["sb_boots"] = len(re.findall(sb.SB_ON, vm.since(0)))
+    c["sb_state"] = sb.parse_sb_state(vm.run(sb.SB_STATE_CMD)[1])   # for the record only, not in u5_verdict
     c["efi"] = efi(vm)
     record("U5", u5_verdict(c), f"{short(c)}")
 

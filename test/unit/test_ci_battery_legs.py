@@ -92,10 +92,12 @@ class BatteryLegs(unittest.TestCase):
             "Fixtures": "inputs.part != 'secureboot'",
             "First boot into OneMind": "inputs.firstboot && (inputs.part == 'all' || inputs.part == 'boot')",
             "Secure Boot and signed UKI": "inputs.secureboot && (inputs.part == 'all' || inputs.part == 'secureboot')",
+            # Whenever the Secure Boot step ran (it carries the inputs condition), also after it failed: one run
+            # reports every failure of the leg instead of skipping U1-U5 and RS1-RS5.
             "Boot lock, rollback, recovery and reset on the UKI route":
-                "inputs.secureboot && (inputs.part == 'all' || inputs.part == 'secureboot')",
+                "${{ !cancelled() && (steps.sbtest.outcome == 'success' || steps.sbtest.outcome == 'failure') }}",
             "Rescue system in the recovery partition":
-                "inputs.secureboot && (inputs.part == 'all' || inputs.part == 'secureboot')",
+                "${{ !cancelled() && (steps.sbtest.outcome == 'success' || steps.sbtest.outcome == 'failure') }}",
             "Host firewall scan": "inputs.firewall && (inputs.part == 'all' || inputs.part == 'boot')",
             "Battery up to": "inputs.part == 'all' || inputs.part == 'tests'",
         }
@@ -114,6 +116,7 @@ class BatteryLegs(unittest.TestCase):
         self.assertIn("make firstboot BOARD=${{ inputs.board }}", step(steps, "First boot into OneMind")["run"])
         self.assertIn("make firewall BOARD=${{ inputs.board }}", step(steps, "Host firewall scan")["run"])
         self.assertIn("make secureboot-test", step(steps, "Secure Boot and signed UKI")["run"])
+        self.assertEqual(step(steps, "Secure Boot and signed UKI")["id"], "sbtest")
 
     def test_legs_never_cancel_each_other_or_clash_on_artifacts(self):
         d = load("battery.yml")
