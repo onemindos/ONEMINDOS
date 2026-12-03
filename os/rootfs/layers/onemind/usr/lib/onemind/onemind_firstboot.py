@@ -716,20 +716,30 @@ def _append_missing(path: str, key: str, text: str) -> None:
 
 def upgrade_agent_conf(p: Paths) -> None:
     """A box set up before #616 (or before its /data/storage existed, #1148) keeps its agent.json; add the system paths
-    and excludes it lacks, change nothing else."""
+    and excludes it lacks. An OS update can also bump k3s: the k3s unit's version tag must follow the image's k3s
+    (K3S_BACKUP_VERSION), or every later snapshot keeps the first-boot tag and ExactRecoveryPoint pairs a datastore
+    with the wrong version (final review 2, C-08). Change nothing else."""
     conf = json.loads(_read(p.backup_conf) or "{}")
-    system = conf.get("units", {}).get("system")
-    if not isinstance(system, dict):
+    units = conf.get("units")
+    if not isinstance(units, dict):
         return
-    paths = list(system.get("paths") or [])
-    excludes = list(system.get("excludes") or [])
-    missing = [x for x in backup_system_paths(p) if x not in paths]
-    missing_ex = [x for x in backup_system_excludes(p) if x not in excludes]
-    if missing:
-        system["paths"] = paths + missing
-    if missing_ex:
-        system["excludes"] = excludes + missing_ex
-    if missing or missing_ex:
+    changed = False
+    system = units.get("system")
+    if isinstance(system, dict):
+        paths = list(system.get("paths") or [])
+        excludes = list(system.get("excludes") or [])
+        missing = [x for x in backup_system_paths(p) if x not in paths]
+        missing_ex = [x for x in backup_system_excludes(p) if x not in excludes]
+        if missing:
+            system["paths"] = paths + missing
+        if missing_ex:
+            system["excludes"] = excludes + missing_ex
+        changed = bool(missing or missing_ex)
+    k3s = units.get("k3s")
+    if isinstance(k3s, dict) and k3s.get("version") != K3S_BACKUP_VERSION:
+        k3s["version"] = K3S_BACKUP_VERSION
+        changed = True
+    if changed:
         write(p.backup_conf, json.dumps(conf, indent=2) + "\n")
 
 
