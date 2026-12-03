@@ -158,6 +158,11 @@ class Paths:
         self.dev = j("dev")
         self.console_active = j("sys", "class", "tty", "console", "active")    # the kernel console's terminals
         self.secrets_serial = j("run", "credentials", "@system", SECRETS_SERIAL_CREDENTIAL)
+        # The same credential as the unit sees it. A unit with a mount namespace (PrivateTmp=, ProtectHome=: first boot
+        # and the setup helper) cannot see /run/credentials/@system at all; systemd hides that tree and shows only the
+        # unit's own $CREDENTIALS_DIRECTORY, filled by ImportCredential=onemind.secrets-serial in the unit.
+        creds = os.environ.get("CREDENTIALS_DIRECTORY", "")
+        self.unit_secrets_serial = os.path.join(creds, SECRETS_SERIAL_CREDENTIAL) if creds else ""
         self.lib = j("usr", "lib", "onemind")
         self.custodian = j("data", "onemind", "custodian")              # the gateway's backup job key (IMG-BACKUP-01)
         self.job_key = j("data", "onemind", "custodian", "job.key")
@@ -1246,8 +1251,12 @@ def secret_terminals(p: Paths, serial: bool = False) -> list[str]:
 
 
 def serials_opted_in(p: Paths) -> bool:
-    """The machine booted with the onemind.secrets-serial credential (set by whoever runs the machine)."""
-    return (_read(p.secrets_serial) or "").strip().lower() in ("yes", "true", "1", "on")
+    """The machine booted with the onemind.secrets-serial credential (set by whoever runs the machine): read from the
+    unit's own credentials (ImportCredential=, the only copy a sandboxed unit can see), else the system's."""
+    for path in (p.unit_secrets_serial, p.secrets_serial):
+        if path and (_read(path) or "").strip().lower() in ("yes", "true", "1", "on"):
+            return True
+    return False
 
 
 def show_secret(p: Paths, msg: str, serial: bool = False) -> int:

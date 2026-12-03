@@ -1038,6 +1038,36 @@ class SecretsOffSerial(Box):
         self.assertEqual(fb.show_secret(self.p, "S2"), 2)
         self.assertEqual((self.screen(), self.serial(), self.console()), ("S2\n", "S2\n", ""))
 
+    def test_credential_from_the_units_own_credentials_directory(self):
+        """CI #1627 (smoke F1, cloud C1, installer I5: tokens_printed=0): first boot and the setup helper run with
+        PrivateTmp=/ProtectHome=, and in such a mount namespace systemd hides /run/credentials/@system. The unit
+        imports the credential (ImportCredential=) and the code reads it from $CREDENTIALS_DIRECTORY."""
+        creds = os.path.join(self.tmp.name, "unit-creds")
+        os.makedirs(creds)
+        with open(os.path.join(creds, "onemind.secrets-serial"), "w") as f:
+            f.write("yes")
+        self.assertFalse(os.path.exists(self.p.secrets_serial))           # the system copy is not visible
+        with mock.patch.dict(os.environ, {"CREDENTIALS_DIRECTORY": creds}):
+            p = fb.Paths(self.tmp.name)
+        self.assertTrue(fb.serials_opted_in(p))
+        self.assertIn(os.path.join(p.dev, "ttyS0"), fb.secret_terminals(p))
+        with open(os.path.join(creds, "onemind.secrets-serial"), "w") as f:
+            f.write("no")
+        self.assertFalse(fb.serials_opted_in(p))
+        with mock.patch.dict(os.environ, {}, clear=True):
+            self.assertEqual(fb.Paths(self.tmp.name).unit_secrets_serial, "")  # outside a unit: the system path only
+
+    def test_sandboxed_units_import_the_credential(self):
+        """Every unit that shows first-boot secrets and has a mount namespace imports the opt-in credential."""
+        sysd = os.path.join(ROOT, "os", "rootfs", "layers", "onemind", "usr", "lib", "systemd", "system")
+        for name in ("onemind-firstboot.service", "onemind-setup-helper@.service"):
+            text = open(os.path.join(sysd, name)).read()
+            dropin = os.path.join(sysd, name + ".d")
+            for extra in sorted(os.listdir(dropin)) if os.path.isdir(dropin) else []:
+                text += open(os.path.join(dropin, extra)).read()
+            self.assertRegex(text, r"(?m)^(PrivateTmp|ProtectHome)=", name)      # the namespace that hides @system
+            self.assertRegex(text, r"(?m)^ImportCredential=onemind\.secrets-serial$", name)
+
     def test_never_console_and_never_creates_a_file(self):
         self.put("sys/class/tty/console/active", "ttyS0 hvc0 ttyAMA0 console\n")   # no screen at all
         self.assertEqual(fb.secret_terminals(self.p), [])

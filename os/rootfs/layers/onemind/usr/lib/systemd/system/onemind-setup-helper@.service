@@ -34,6 +34,9 @@ ReadWritePaths=/data /run /boot/efi
 ReadWritePaths=-/etc/hosts
 ProtectHome=yes
 PrivateTmp=yes
+# The mount namespace above hides /run/credentials/@system; the serial opt-in for secrets (onemind.secrets-serial)
+# reaches the helper only through its own $CREDENTIALS_DIRECTORY (onemind_firstboot.serials_opted_in).
+ImportCredential=onemind.secrets-serial
 # The status lines go to /dev/console; the setup code, the owner token and the boot menu password only to the
 # screen's terminals (char-tty: tty0, tty1 ...; onemind_firstboot.show_secret never picks a serial port without the
 # onemind.secrets-serial credential or the owner's secrets_serial = yes).
