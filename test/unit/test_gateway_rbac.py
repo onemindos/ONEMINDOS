@@ -88,8 +88,7 @@ IMAGE_SCAN = {
     ("batch", "jobs", ""): {"get", "list", "watch", "create", "delete"},
     ("networking.k8s.io", "networkpolicies", ""): {"get", "list", "watch", "create", "update", "patch"},
     ("", "persistentvolumeclaims", ""): {"get", "list", "watch", "create", "update", "patch"},
-    # Market 3.0: the VEX mirror ConfigMap (task 7, applied) and one SBOM ConfigMap per re-match job (task 8, deleted after)
-    ("", "configmaps", ""): {"get", "create", "update", "patch", "delete"},
+    ("", "configmaps", ""): {"get", "create", "update", "patch"},  # the VEX mirror (Market 3.0 task 7); no delete, no list
     ("", "pods", ""): RO,
     ("", "pods/log", ""): {"get"},
 }
