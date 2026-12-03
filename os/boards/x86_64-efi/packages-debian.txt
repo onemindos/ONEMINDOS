@@ -16,6 +16,10 @@ labwc xdg-desktop-portal xdg-desktop-portal-wlr waybar fuzzel mako-notifier gree
 # wl-clipboard (the clipboard) and grim (screenshots, for the first-boot check). Settings: GET and PUT
 # /v1/system/display; the session runs them (onemind-display.service).
 brightnessctl grim kanshi swayidle wl-clipboard wlopm wlr-randr
+# I13: offline spoken alerts (`onemind say`, internal/say). espeak-ng with its voice data is 27.8 MB measured (research
+# DEBIAN-PACKAGES.md row 11, not 3.8); the sound goes out through PipeWire's pw-cat (audio line below). Debian's "piper" is a gaming-mouse
+# tool, not speech, and speech-dispatcher (28.5 MB) is skipped on purpose: espeak-ng is called directly.
+espeak-ng
 # Audio and Bluetooth for a box with its own screen (Step 3, issue #786 streamed desktop apps; the kiosk is
 # onemind-kiosk.service). Cloud boards and the other server boards never get these. Same list as rpi5.
 # PipeWire (sound server for the screen session and streamed apps; pipewire-pulse speaks the PulseAudio protocol that
@@ -23,7 +27,3 @@ brightnessctl grim kanshi swayidle wl-clipboard wlopm wlr-randr
 # on /data, adapter off until the owner turns it on), libspa-0.2-bluetooth (PipeWire's Bluetooth audio), alsa-ucm-conf
 # (sound card profiles for laptops and all-in-ones), dbus-user-session (the per-user bus PipeWire's user units need).
 alsa-ucm-conf bluez dbus-user-session libspa-0.2-bluetooth pipewire pipewire-bin pipewire-pulse pulseaudio-utils wireplumber
-# I13: offline spoken alerts (`onemind say`, internal/say). espeak-ng with its voice data is 27.8 MB measured (research
-# DEBIAN-PACKAGES.md row 11, not 3.8); the sound goes out through PipeWire's pw-cat above. Debian's "piper" is a gaming-mouse
-# tool, not speech, and speech-dispatcher (28.5 MB) is skipped on purpose: espeak-ng is called directly.
-espeak-ng
