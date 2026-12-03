@@ -79,6 +79,7 @@ class ShapeTests(unittest.TestCase):
         self.assertRegex(on["schedule"][0]["cron"], r"^\d+ \d+ \* \* \*$")
         self.assertIn("workflow_dispatch", on)
         self.assertIn("vars.ONEMIND_CATALOGUE_PUBLISH == 'true'", JOBS["publish"]["if"])
+        self.assertIn("github.ref == 'refs/heads/main'", JOBS["publish"]["if"])   # N-17: a dispatch from a branch never signs
         sign = next(s for s in steps("publish") if s.get("name") == "Sign and verify the catalogue release")
         self.assertIn("tuf-repo.py catalog ", sign["run"])
         self.assertIn("tuf-repo.py verify ", sign["run"])
@@ -117,10 +118,12 @@ class BuildTests(unittest.TestCase):
             if spec.get("status") is not None:
                 (d / "status").write_text(f"{spec['status']}\n")
             if spec.get("scan") is not None:
-                (d / "scan.json").write_text(json.dumps({"scanned_at": "2026-12-02T05:00:00Z", "result": spec["scan"],
-                                                         "smoke": "pass", "images": [{
-                                                             "ref": image, "archs": ["amd64", "arm64"], "cosign": "unsigned",
-                                                             "trivy": {"critical_fixable": int(spec["scan"] == "fail")}}]}))
+                record = {"scanned_at": "2026-12-02T05:00:00Z", "result": spec["scan"], "smoke": "pass", "images": [{
+                    "ref": image, "archs": ["amd64", "arm64"], "cosign": "unsigned",
+                    "trivy": {"critical_fixable": int(spec["scan"] == "fail")}}]}
+                for k, v in (spec.get("record") or {}).items():  # top-level or images[0] overrides
+                    (record["images"][0] if k in ("cosign", "trivy", "clamav", "secrets") else record)[k] = v
+                (d / "scan.json").write_text(json.dumps(record))
             for name, target in (spec.get("extra") or {}).items():
                 if target is None:
                     (d / name).write_text("x")
@@ -206,6 +209,25 @@ class BuildTests(unittest.TestCase):
         self.assertEqual((rc, out["errors"]), (0, "aaa"), err)
         self.assertEqual(self.index(rel)["apps"]["bbb"]["images"][0]["provenance"]["class"], "P2")
         self.assertNotIn("aaa", self.index(rel)["apps"])
+
+    # Second review N-03: a fail the box does not re-check is withdrawn in the signed index, not listed.
+    def test_non_cve_failures_are_withdrawn_in_the_signed_index(self):
+        cases = {"sig": {"cosign": "failed"}, "smk": {"smoke": "fail"}, "lic": {"licence": {"class": "blocked"}},
+                 "mal": {"clamav": {"infected": 1}}, "why": {"trivy": {"critical_fixable": 0}}}
+        apps = {k: {"status": 1, "scan": "fail", "record": r} for k, r in cases.items()}
+        apps["cve"] = {"status": 1, "scan": "fail"}                       # CVEs alone: the box re-scans them
+        apps["ok"] = {"status": 0, "scan": "pass"}
+        out, rc, err, rel = self.build(apps)
+        self.assertEqual(rc, 0, err)
+        idx = self.index(rel)["apps"]
+        for k in cases:
+            self.assertEqual(idx[k]["state"], "withdrawn", k)
+            self.assertTrue(idx[k]["reason"], k)
+        self.assertIn("cosign verify failed", idx["sig"]["reason"])
+        self.assertEqual((idx["cve"]["state"], idx["ok"]["state"]), ("listed", "listed"))
+        summary = json.loads((rel / "summary.json").read_text())
+        self.assertEqual(sorted(summary["withdrawn"]), sorted(cases))
+        self.assertEqual(out["errors"].split(), ["sig"])                  # tampering also fails the run
 
     def test_nothing_to_release_fails(self):
         _, rc, err, _ = self.build({"aaa": {"status": 0, "scan": "pass", "link": True}})

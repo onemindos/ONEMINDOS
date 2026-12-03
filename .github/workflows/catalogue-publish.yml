@@ -202,7 +202,8 @@ jobs:
 
   publish:
     needs: build
-    if: needs.build.result == 'success' && vars.ONEMIND_CATALOGUE_PUBLISH == 'true'
+    # Only main signs and ships a release: workflow_dispatch can run from any branch (second review N-17).
+    if: needs.build.result == 'success' && vars.ONEMIND_CATALOGUE_PUBLISH == 'true' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     environment: catalogue-signing

@@ -15,7 +15,12 @@ DIR holds one folder per app from the scan jobs, catalogue-scan-<id>/, with exac
 - one app's failure never stops the others: exit 1 (blocked) is recorded as an observation;
 - a tool error (exit 2+), a missing or unreadable result, a symlink or any other file is reported in
   summary.json "errors" and that app is listed without an observation (the box scans it);
-- newly_failing lists apps whose observation is now "fail" but was not in --previous.
+- newly_failing lists apps whose observation is now "fail" but was not in --previous;
+- an app the gate failed for a reason the box scan does not re-check (cosign verify failed, smoke test or
+  manifests/pinning, a blocked licence, malware, or a fail the record does not explain by a fixable CRITICAL)
+  is listed with state "withdrawn" and the reason; the gateway refuses to install or update it. Only a fail
+  that is CVEs alone stays "listed", because the box re-scans the CVEs itself (second review N-03). A cosign
+  verify failure is proof of tampering, so it is also reported in summary.json "errors" (the run fails).
 An app whose files the box would refuse (a link, an odd name, an image without a sha256 digest) is left
 out of the release and reported. Nothing here writes to the repository. Exit 2 on a usage problem.
 """
@@ -97,6 +102,35 @@ def image_entry(ref: str, scan: dict | None) -> dict:
     return entry
 
 
+def _n(value: object) -> int:
+    return value if isinstance(value, int) and not isinstance(value, bool) and value > 0 else 0
+
+
+def non_cve_failures(scan: dict | None) -> list[str]:
+    """Why the CI gate failed the app for a reason the box scan does not re-check ([] when none)."""
+    if not scan:
+        return []
+    images = [i for i in scan.get("images", []) if isinstance(i, dict)]
+    reasons = []
+    if any(i.get("cosign") == "failed" for i in images):
+        reasons.append("cosign verify failed (the signature does not match: possible tampering)")
+    if scan.get("smoke") not in (None, "pass", "skipped"):
+        reasons.append(f"smoke test {scan.get('smoke')!s} (or the manifest or pinning check failed)")
+    lic = scan.get("licence")
+    if isinstance(lic, dict) and lic.get("class") == "blocked":
+        reasons.append("licence class blocked")
+    bundle = scan.get("plugin_bundle")
+    if any(_n((i.get("clamav") or {}).get("infected")) for i in images) or (
+            isinstance(bundle, dict) and bundle.get("findings")):
+        reasons.append("malware found")
+    if any(_n(i.get("secrets")) for i in images):
+        reasons.append("secrets found in an image")
+    if (scan.get("result") == "fail" and not reasons
+            and not any(_n((i.get("trivy") or {}).get("critical_fixable")) for i in images)):
+        reasons.append("the CI gate failed it for a reason other than a fixable CRITICAL vulnerability")
+    return reasons
+
+
 def app_files(app_dir: Path) -> list[Path]:
     files = []
     for p in sorted(app_dir.rglob("*")):
@@ -118,7 +152,8 @@ def build(args: argparse.Namespace) -> dict:
     stamp = datetime.strptime(args.built_at, "%Y-%m-%dT%H:%M:%SZ")
     previous = json.loads(args.previous.read_text()) if args.previous and args.previous.is_file() else {"apps": {}}
     index = {"apiVersion": API, "version": args.version, "built_at": args.built_at, "apps": {}}
-    summary = {"version": args.version, "errors": {}, "failing": [], "newly_failing": [], "left_out": {}}
+    summary = {"version": args.version, "errors": {}, "failing": [], "newly_failing": [], "left_out": {},
+               "withdrawn": {}}
     members: list[tuple[str, Path]] = []
     for key in selection.inventory(args.apps_dir):
         if key.startswith(selection.SYSTEM_PREFIX):
@@ -134,6 +169,12 @@ def build(args: argparse.Namespace) -> dict:
             summary["left_out"][key] = str(exc)
             continue
         index["apps"][key] = {"state": "listed", "images": images}
+        withdrawn = non_cve_failures(scan)
+        if withdrawn:  # the box cannot re-check these: the signed index says so, and the gateway refuses
+            index["apps"][key] = {"state": "withdrawn", "reason": "; ".join(withdrawn)[:500], "images": images}
+            summary["withdrawn"][key] = "; ".join(withdrawn)
+            if any(i.get("cosign") == "failed" for i in (scan or {}).get("images", []) if isinstance(i, dict)):
+                summary["errors"][key] = "cosign verify failed: withdrawn from the release"
         members += [(f"apps/{key}/{p.relative_to(app_dir).as_posix()}", p) for p in files]
         if scan and scan["result"] == "fail":
             summary["failing"].append(key)
