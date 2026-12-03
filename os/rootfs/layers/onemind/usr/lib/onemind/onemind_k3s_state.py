@@ -22,6 +22,15 @@ only alerts. Two fixes live here, both stdlib-only:
            Apps are not installed again by the reset: the owner installs them again, and their old volumes
            stay on the disk.
 
+  settle   also repairs one thing recover never touches: the image store. A power cut while k3s unpacks its images
+           can leave containerd's records naming a file that never reached the disk, and the OS's own pods (coredns)
+           then stay in CreateContainerError for good (image run 47159585455, #1649). When a pod in the OS's own
+           namespaces is stuck that way, settle removes ONLY the damaged images that k3s imports from its own
+           read-only archive on the OS partition (/usr/lib/onemind/k3s-airgap-images.tar.zst, linked into
+           /data/k3s/agent/images; such images carry k3s's pinned label) and restarts k3s once, which imports them
+           again. Once per boot, recorded in last.json, never the whole store, never an image k3s cannot import again,
+           never owner data or apps' volumes.
+
 On the ext4 boards (rpi5, Jetson) /data is also mounted with nodelalloc (etc/fstab), so a file's data is on
 the disk before the metadata that names it; x86's /data line is "auto" (btrfs, or ext4 from before it), and
 data-durable remounts it with nodelalloc (ext4) or flushoncommit (btrfs) once the type is known. Repairing state
@@ -35,6 +44,7 @@ import argparse
 import ctypes
 import json
 import os
+import re
 import shutil
 import sqlite3
 import subprocess
@@ -55,6 +65,19 @@ HOLD = 3                    # recover's exit code while it waits for the owner: 
 ROLES = ("hub", "worker", "leaf")
 AGENT_FILES = (".crt", ".key", ".kubeconfig")   # directly under /data/k3s/agent: k3s asks its server for them at every start
 COPY_SUFFIX = "-datastore-copy"                 # a copy of a datastore that could not be read; not a repair
+
+# The image store (#1649). Only these waiting reasons, only with a message that names a missing file in the store.
+IMAGE_STORE = "/data/k3s/agent/containerd/"
+IMAGE_STUCK_REASONS = ("CreateContainerError", "ErrImagePull", "ImageInspectError")
+IMAGE_MISSING_WORDS = ("no such file", "not found")
+IMAGE_CHECK_EVERY_S = 10    # settle looks for stuck pods this often while it waits
+IMAGE_STUCK_S = 30          # a pod must stay stuck this long (two looks) before the store is repaired
+CTR_TIMEOUT_S = 60          # each `k3s ctr` call
+RM_TIMEOUT_S = 180          # `images rm --sync` waits for containerd's garbage collection
+K3S = "/usr/local/bin/k3s"
+CONTAINERD_SOCK = "/run/k3s/containerd/containerd.sock"
+K3S_PINNED = 'labels."io.cattle.k3s.pinned"==pinned'   # images k3s imported from its images folder (it re-imports them at every start)
+IMAGE_ACTIONS = ("image-repairing", "image-repaired", "image-not-repaired")
 
 
 class Paths:
@@ -77,6 +100,8 @@ class Paths:
         self.kubeconfig = j("run", "k3s", "k3s.yaml")
         self.gw_kubeconfig = j("data", "onemind", "gateway", "kubeconfig")   # the gateway's ServiceAccount token for THIS cluster
         self.console = j("dev", "console")
+        self.k3s_images = j("data", "k3s", "agent", "images")          # k3s imports every archive here at every start
+        self.boot_id = j("proc", "sys", "kernel", "random", "boot_id")
         self.data = j("data")
 
 
@@ -576,18 +601,217 @@ def k3s_ready(p: Paths) -> bool:
         return False
 
 
-def settle(p: Paths, timeout: int = SETTLE_TIMEOUT_S, sleep=time.sleep, ready=None, sync=None) -> int:
+# ------------------------------------------------------------------ image store (#1649)
+def get_pods(p: Paths, run=subprocess.run) -> dict | None:
+    """Every pod as kubectl's JSON, or None when k3s does not answer. Read-only, bounded."""
+    if not os.path.exists(p.kubeconfig):
+        return None
+    try:
+        r = run([K3S, "kubectl", "--kubeconfig", p.kubeconfig, "--request-timeout=10s", "get", "pods", "-A", "-o", "json"],
+                capture_output=True, check=False, timeout=30)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if r.returncode != 0:
+        return None
+    try:
+        pods = json.loads(r.stdout)
+    except (ValueError, TypeError):
+        return None
+    return pods if isinstance(pods, dict) else None
+
+
+def stuck_image_pods(pods: dict | None) -> list[dict]:
+    """Containers of the OS's own pods that cannot start because a file in the image store is missing: waiting with
+    CreateContainerError (or ErrImagePull, ImageInspectError) and a message naming a missing file under
+    /data/k3s/agent/containerd. Owners' apps never count, and neither does any other error."""
+    out = []
+    for pod in (pods or {}).get("items", []) or []:
+        meta = pod.get("metadata", {}) or {}
+        ns = meta.get("namespace")
+        if ns not in SYSTEM_NAMESPACES:
+            continue
+        status = pod.get("status", {}) or {}
+        for cs in (status.get("initContainerStatuses") or []) + (status.get("containerStatuses") or []):
+            waiting = ((cs or {}).get("state") or {}).get("waiting") or {}
+            reason, msg = waiting.get("reason") or "", waiting.get("message") or ""
+            if (reason in IMAGE_STUCK_REASONS and IMAGE_STORE in msg
+                    and any(w in msg.lower() for w in IMAGE_MISSING_WORDS)):
+                out.append({"pod": f"{ns}/{meta.get('name', '?')}", "container": cs.get("name", "?"),
+                            "image": cs.get("image", ""), "reason": reason, "message": msg[:300]})
+    return out
+
+
+def normalize_ref(image: str) -> str:
+    """A pod's image as containerd names it: rancher/x:1 -> docker.io/rancher/x:1, busybox -> docker.io/library/busybox."""
+    if not image:
+        return ""
+    first, _, rest = image.partition("/")
+    if not rest:
+        return "docker.io/library/" + image
+    if "." in first or ":" in first or first == "localhost":
+        return image
+    return "docker.io/" + image
+
+
+_CHECK_ROW = re.compile(r"^(\S+)\s+(\S+)\s+(sha256:[0-9a-f]{64})\s+(complete|incomplete|unavailable|error)\b(.*)$")
+
+
+def parse_images_check(out: str) -> list[dict]:
+    """Rows of `ctr images check`: REF TYPE DIGEST STATUS SIZE UNPACKED, where STATUS is "complete (n/m)",
+    "incomplete (n/m)", "unavailable (n/?)" or "error". "Not unpacked" is normal for an imported image (containerd
+    unpacks it when a container first needs it), so only STATUS decides."""
+    rows = []
+    for line in (out or "").splitlines():
+        m = _CHECK_ROW.match(line.strip())
+        if m:
+            rows.append({"ref": m.group(1), "digest": m.group(3), "status": m.group(4),
+                         "detail": m.group(5).strip()[:80]})
+    return rows
+
+
+def _ctr(run, args: list[str], timeout: int):
+    """`k3s ctr` in containerd's k8s.io namespace (where k3s and the kubelet keep their images); None if it could not run."""
+    try:
+        return run([K3S, "ctr", "--address", CONTAINERD_SOCK, "-n", "k8s.io", *args],
+                   capture_output=True, text=True, check=False, timeout=timeout)
+    except (OSError, subprocess.SubprocessError) as exc:
+        log(f"image store: k3s ctr {' '.join(args[:2])} could not run: {exc}")
+        return None
+
+
+def _boot_id(p: Paths) -> str:
+    try:
+        with open(p.boot_id, encoding="utf-8") as f:
+            return f.read().strip()
+    except (OSError, UnicodeDecodeError):
+        return ""
+
+
+def _last_record(p: Paths) -> dict:
+    try:
+        with open(p.last, encoding="utf-8") as f:
+            last = json.load(f)
+    except (OSError, ValueError, UnicodeDecodeError):
+        return {}
+    return last if isinstance(last, dict) else {}
+
+
+def image_repair_tried_this_boot(p: Paths, boot: str) -> bool:
+    last = _last_record(p)
+    return bool(boot) and last.get("action") in IMAGE_ACTIONS and last.get("boot_id") == boot
+
+
+def repair_image_store(p: Paths, stuck: list[dict], run=subprocess.run, now: float | None = None) -> dict | None:
+    """Once per boot: remove the damaged images among those k3s imports from its own archive, and restart k3s so it
+    imports them again. Returns the record written, or None when it already tried on this boot.
+
+    Damaged means `ctr images check` says the image is not complete (a blob its records name is gone). If every image
+    checks complete but a stuck pod's own image is one k3s imports, that image is the damaged one (its unpacked files
+    are gone, which images check does not see). Nothing is removed when the check cannot run, when k3s keeps an
+    import cache (it would then not import the image again), or when the image is not one k3s imports itself."""
+    now = time.time() if now is None else now
+    boot = _boot_id(p)
+    if image_repair_tried_this_boot(p, boot):
+        log("image store: already tried on this boot; not again (one attempt per boot)")
+        return None
+    prev = _last_record(p)
+    rec = {"at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now)), "action": "image-repairing", "boot_id": boot,
+           "scope": "images", "stuck_pods": stuck[:10]}
+    if prev.get("action"):
+        rec["previous"] = {"action": prev.get("action"), "at": prev.get("at")}
+
+    def not_repaired(reason: str) -> dict:
+        rec.update(action="image-not-repaired", reason=reason)
+        _record_quietly(p, rec)
+        say(p, f"ONEMIND-K3S-IMAGES: NOT repaired: {reason}. Stuck: {', '.join(s['pod'] for s in stuck[:3])}")
+        return rec
+
+    # Written before anything else: a crash or a power cut in the middle still counts as this boot's attempt.
+    try:
+        _record(p, rec)
+    except OSError as exc:
+        log(f"image store: could not write the record ({exc}); nothing is removed without one")
+        return None
+    cache = os.path.join(p.k3s_images, ".cache.json")
+    if _size(cache) > 0:
+        return not_repaired("k3s keeps an image import cache (/data/k3s/agent/images/.cache.json), so it would not "
+                            "import a removed image again")
+    r = _ctr(run, ["images", "check", K3S_PINNED], CTR_TIMEOUT_S)
+    rows = parse_images_check(r.stdout if r is not None else "")
+    if r is None or (not rows and r.returncode != 0):
+        why = "could not run" if r is None else f"failed ({(r.stderr or '').strip()[:160]})"
+        return not_repaired(f"containerd's image check {why}; the image store is left as it is")
+    by_digest: dict[str, list[str]] = {}
+    for row in rows:
+        by_digest.setdefault(row["digest"], []).append(row["ref"])
+    bad = {row["digest"] for row in rows if row["status"] != "complete"}
+    found_by = "images check"
+    if not bad:
+        wanted = {normalize_ref(s.get("image", "")) for s in stuck} - {""}
+        bad = {row["digest"] for row in rows if row["ref"] in wanted}
+        found_by = "stuck pod's own image"
+    rec["incomplete"] = [{"ref": row["ref"], "status": f"{row['status']} {row['detail']}".strip()}
+                         for row in rows if row["status"] != "complete"][:20]
+    if not bad:
+        return not_repaired("every image k3s imports checks complete and the stuck pods' images are not among them")
+    refs = sorted(ref for d in bad for ref in by_digest.get(d, []))
+    # k3s must come back to import them again: check that systemd answers before removing anything.
+    try:
+        ok = run(["systemctl", "is-active", "k3s.service"], capture_output=True, text=True, check=False, timeout=30)
+    except (OSError, subprocess.SubprocessError) as exc:
+        ok = None
+        log(f"image store: systemctl could not run: {exc}")
+    if ok is None or (ok.stdout or "").strip() not in ("active", "activating", "reloading"):
+        return not_repaired("k3s could not be confirmed running, so it could not be restarted to import the images again")
+    rec.update(found_by=found_by, planned=refs)
+    _record_quietly(p, rec)
+    rm = _ctr(run, ["images", "rm", "--sync", *refs], RM_TIMEOUT_S)
+    printed = set((rm.stdout if rm is not None else "").split())
+    removed = [ref for ref in refs if ref in printed]
+    rec.pop("planned", None)
+    rec.update(removed=removed, failed=[ref for ref in refs if ref not in printed])
+    if not removed:
+        why = "could not run" if rm is None else (rm.stderr or "").strip()[:160]
+        return not_repaired(f"could not remove the damaged image(s) {', '.join(refs[:3])} ({why})")
+    try:
+        rs = run(["systemctl", "restart", "--no-block", "k3s.service"], capture_output=True, text=True, check=False,
+                 timeout=30)
+        restarted = rs.returncode == 0
+    except (OSError, subprocess.SubprocessError) as exc:
+        restarted = False
+        log(f"image store: systemctl restart could not run: {exc}")
+    rec.update(action="image-repaired" if restarted else "image-not-repaired", restarted=restarted)
+    if not restarted:
+        rec["reason"] = "the damaged images were removed but k3s did not restart; restart it to import them again"
+    _record_quietly(p, rec)
+    names = ", ".join(removed[:3]) + (f" and {len(removed) - 3} more" if len(removed) > 3 else "")
+    if restarted:
+        say(p, f"ONEMIND-K3S-IMAGES: repaired the image store: removed {len(removed)} damaged image(s) ({names}, found by "
+               f"{found_by}); k3s restarted to import them again from the OS's own copy. The owner's data and the "
+               "apps' volumes were not touched")
+    else:
+        say(p, f"ONEMIND-K3S-IMAGES: NOT repaired: removed {names} but k3s did not restart; run systemctl restart k3s")
+    return rec
+
+
+def settle(p: Paths, timeout: int = SETTLE_TIMEOUT_S, sleep=time.sleep, ready=None, sync=None, stuck=None,
+           repair=None) -> int:
     """First boot's last step for k3s. Hub only, once: sync /data every few seconds while k3s starts (so a power
     cut loses seconds of its work, not the whole first start), wait until its first setup is done (API ready and
     the OS's own pods up), sync again, check its files, and only then write the marker that says the first setup
-    is on the disk."""
+    is on the disk. While it waits, an OS pod that stays stuck on a missing image-store file gets the image store
+    repaired once (repair_image_store)."""
     ready = ready or (lambda: k3s_ready(p))
     sync = sync or (lambda: sync_fs(p.data))
+    stuck = stuck or (lambda: stuck_image_pods(get_pods(p)))
+    repair = repair or (lambda pods: repair_image_store(p, pods))
     if os.path.exists(p.settled):
         return 0
     if not is_hub(p):
         return 0
     waited = 0
+    stuck_since = None
+    repair_tried = False
     while waited < timeout:
         sync()
         if ready():
@@ -601,6 +825,24 @@ def settle(p: Paths, timeout: int = SETTLE_TIMEOUT_S, sleep=time.sleep, ready=No
             atomic_write(p.settled, time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()) + "\n", 0o644)
             say(p, "ONEMIND-FIRSTBOOT: k3s finished its first setup and /data is synced (a power cut is safe now)")
             return 0
+        if not repair_tried and waited % IMAGE_CHECK_EVERY_S == 0:
+            try:
+                pods = stuck()
+            except Exception as exc:  # noqa: BLE001  (looking must never end the wait)
+                log(f"image store: could not look at the pods: {exc}")
+                pods = []
+            if not pods:
+                stuck_since = None
+            elif stuck_since is None:
+                stuck_since = waited
+                log(f"image store: {pods[0]['pod']} is stuck ({pods[0]['reason']}: {pods[0]['message'][:160]}); "
+                    f"repairing if it still is in {IMAGE_STUCK_S} s")
+            elif waited - stuck_since >= IMAGE_STUCK_S:
+                repair_tried = True
+                try:
+                    repair(pods)
+                except Exception as exc:  # noqa: BLE001  (a repair that fails must not end the wait)
+                    say(p, f"ONEMIND-K3S-IMAGES: could not repair the image store: {exc}")
         sleep(SETTLE_POLL_S)
         waited += SETTLE_POLL_S
     sync()
