@@ -8,11 +8,37 @@ import assemble  # noqa: E402
 import uki  # noqa: E402
 
 
+def grub_cmdline_words():
+    """Every word of the CMDLINE that grub.cfg.in builds, in order: it is assigned once from @CONSOLE@ and may then
+    be extended with "$CMDLINE ..." lines (the kernel hardening switches). Any other assignment is a test error."""
+    t = open(os.path.join(ROOT, "os", "assemble", "grub.cfg.in")).read()
+    words, lines = None, re.findall(r'^CMDLINE="(.*)"$', t, re.M)
+    for v in lines:
+        if v.startswith("@CONSOLE@ ") and words is None:
+            words = v[len("@CONSOLE@ "):].split()
+        elif v.startswith("$CMDLINE ") and words is not None:
+            words += v[len("$CMDLINE "):].split()
+        else:
+            raise AssertionError(f"grub.cfg.in: CMDLINE assignment this test does not understand: {v!r}")
+    if not words or len(lines) < 2:
+        raise AssertionError(f"grub.cfg.in: expected the base CMDLINE plus the hardening line, found {lines!r}")
+    return words
+
+
 class Cmdline(unittest.TestCase):
-    def test_tail_equals_grub_cfg_in(self):
-        t = open(os.path.join(ROOT, "os", "assemble", "grub.cfg.in")).read()
-        m = re.search(r'^CMDLINE="@CONSOLE@ (.*)"$', t, re.M)
-        self.assertEqual(m.group(1), uki.CMDLINE_TAIL)
+    def test_tail_equals_the_full_grub_command_line(self):
+        # rv7 OS-09: the UKI once copied only the first CMDLINE line and lost the hardening switches.
+        self.assertEqual(uki.CMDLINE_TAIL.split(), grub_cmdline_words())
+
+    def test_every_hardening_switch_reaches_the_signed_command_line(self):
+        c = uki.cmdline("console=ttyS0", "1234", "A").split()
+        for w in ("apparmor=1", "security=apparmor", "slab_nomerge", "page_alloc.shuffle=1",
+                  "randomize_kstack_offset=on", "debugfs=off"):
+            self.assertIn(w, grub_cmdline_words())
+            self.assertIn(w, c)
+        # Same order as GRUB's: the words sit between the console and root=, as one block.
+        i = c.index(grub_cmdline_words()[0])
+        self.assertEqual(c[i:i + len(grub_cmdline_words())], grub_cmdline_words())
 
     def test_names_root_and_slot_and_is_read_only(self):
         c = uki.cmdline("console=ttyS0", "1234", "B")

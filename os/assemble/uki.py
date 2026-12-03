@@ -13,9 +13,14 @@ python3-virt-firmware.
 import os, subprocess
 
 STUB = "/usr/lib/systemd/boot/efi/linuxx64.efi.stub"
-# Same words as CMDLINE in grub.cfg.in (test/unit/test_uki.py keeps them equal). In a UKI the command line is
-# signed, so it also names the slot and the root partition instead of leaving them to GRUB.
-CMDLINE_TAIL = "panic=10 rootwait ro loglevel=4 splash plymouth.ignore-serial-consoles"
+# Same words, in the same order, as the full CMDLINE that grub.cfg.in builds (both of its CMDLINE= lines: the base
+# words, then the kernel hardening switches). test/unit/test_uki.py keeps them equal (rv7 OS-09: the UKI once copied
+# only the first line and booted without the hardening switches). In a UKI the command line is signed, so it also
+# names the slot and the root partition instead of leaving them to GRUB.
+CMDLINE_BASE = "panic=10 rootwait ro loglevel=4 splash plymouth.ignore-serial-consoles"
+CMDLINE_HARDENING = ("apparmor=1 security=apparmor slab_nomerge page_alloc.shuffle=1 randomize_kstack_offset=on "
+                     "debugfs=off")
+CMDLINE_TAIL = f"{CMDLINE_BASE} {CMDLINE_HARDENING}"
 UKI_DIR = "EFI/Linux"
 
 
