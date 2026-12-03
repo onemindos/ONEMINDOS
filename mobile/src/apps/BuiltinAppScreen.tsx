@@ -16,6 +16,9 @@ import { NearbyApp } from './nearby/NearbyApp';
 import { useSyncOptional } from '../sync/SyncProvider';
 import { SyncedRecords } from '../sync/SyncedRecords';
 import { Records } from './records/RecordsApp';
+import { CamerasApp } from './cameras/CamerasApp';
+import { ProjectsApp } from './projects/ProjectsApp';
+import { VaultApp } from './vault/VaultApp';
 
 /** The list reads the phone's local copy when there is one (works offline); a single record and the fallback read the box. */
 function RecordsOrLocal({ appId, recordId }: { appId: string; recordId?: string }) {
@@ -38,6 +41,9 @@ export function BuiltinAppScreen() {
         : app?.state === 'existing' && id === 'calls' ? <CallsApp />
         : app?.state === 'existing' && id === 'nearby' ? <NearbyApp />
         : app?.state === 'records' ? <RecordsOrLocal key={`${id}/${recordId ?? ''}`} appId={id} recordId={recordId} />
+        : app?.state === 'existing' && id === 'cameras' ? <CamerasApp />
+        : app?.state === 'existing' && id === 'projects' ? <ProjectsApp />
+        : app?.state === 'existing' && id === 'vault' ? <VaultApp />
         : app?.state === 'existing' && id === 'weather' ? <WeatherApp />
         : app?.state === 'existing' && id === 'market' ? <MarketApps />
         : app?.state === 'existing' && id === 'messages' ? <Messages />

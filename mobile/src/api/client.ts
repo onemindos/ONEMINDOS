@@ -348,6 +348,8 @@ export interface OneMindApi {
    */
   getJson?(path: string): Promise<unknown>;
   deleteJson?(path: string): Promise<unknown>;
+  /** A POST that files a request (it still waits for an owner), with the idempotency key the box needs. */
+  postJson?(path: string, body: unknown, idempotencyKey: string): Promise<unknown>;
   /** `me`: the newer `/v1/me/devices` routes (only when `features()` lists OP.meDevices). */
   deviceRequest(body: DeviceRequestBody, o?: { me?: boolean }): Promise<DeviceRequest>;
   deviceRequestStatus(id: string, pollCode?: string, o?: { me?: boolean }): Promise<DeviceRequest>;
@@ -908,6 +910,9 @@ export class HttpApi implements OneMindApi {
   }
   getJson(path: string) {
     return this.req<unknown>('GET', path, undefined, 'any');
+  }
+  postJson(path: string, body: unknown, idempotencyKey: string) {
+    return this.req<unknown>('POST', path, body, 'any', { headers: { 'Idempotency-Key': idempotencyKey } });
   }
   deleteJson(path: string) {
     return this.req<unknown>('DELETE', path, undefined, 'any');
