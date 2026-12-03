@@ -40,6 +40,10 @@ class Box(unittest.TestCase):
         self.p = fb.Paths(self.tmp.name)
         os.makedirs(os.path.join(self.tmp.name, "dev"))
         open(self.p.console, "w").close()
+        # The kernel console as on an x86 or cloud board (console=tty0 console=ttyS0): the screen and the serial port.
+        for t in ("tty0", "ttyS0"):
+            open(os.path.join(self.p.dev, t), "w").close()
+        self.put("sys/class/tty/console/active", "tty0 ttyS0\n")
         self.started = []
         self.out = io.StringIO()
         patches = [mock.patch.object(fb, "systemctl", lambda *a: self.started.append(a) or 0),
@@ -67,6 +71,12 @@ class Box(unittest.TestCase):
 
     def console(self):
         return open(self.p.console).read()
+
+    def screen(self):
+        return open(os.path.join(self.p.dev, "tty0")).read()
+
+    def serial(self):
+        return open(os.path.join(self.p.dev, "ttyS0")).read()
 
     def read(self, path):
         return open(path).read()
@@ -400,9 +410,14 @@ class Hub(Box):
         st = self.first_boot()
         con = self.console()
         self.assertIn("ONEMIND-FIRSTBOOT: configured role=hub source=esp", con)
-        toks = re.findall(r"ONEMIND OWNER TOKEN: ([0-9a-f]{64})$", con, re.M)
-        self.assertEqual(len(toks), 1)
+        toks = re.findall(r"ONEMIND OWNER TOKEN: ([0-9a-f]{64})$", self.screen(), re.M)
+        self.assertEqual(len(toks), 1)                                   # once, on the screen (rv7 OS-03)
         self.assertNotIn(toks[0], self.out.getvalue())                   # never in the journal
+        self.assertNotIn(toks[0], con)                                   # never on /dev/console (the serial port)
+        self.assertNotIn(toks[0], self.serial())                         # nor on the serial port itself
+        self.assertNotIn("ONEMIND OWNER TOKEN", con + self.serial())
+        self.assertIn("sudo cat /run/onemind/owner-token", con)          # where to find it without a screen
+        self.assertEqual(self.read(os.path.join(self.p.run, "owner-token")), toks[0] + "\n")
         tokens = self.read(os.path.join(self.p.gateway, "tokens.yaml"))
         self.assertNotIn(toks[0], tokens)
         import hashlib
@@ -426,10 +441,10 @@ class Hub(Box):
         before = {f: self.etc(f) for f in os.listdir(self.p.etc) if os.path.isfile(os.path.join(self.p.etc, f))}
         ca_before = self.read(os.path.join(self.p.tls, "ca.crt"))
         # reboot: nothing regenerated, no new token, same units started
-        open(self.p.console, "w").close(); self.started.clear()
+        open(self.p.console, "w").close(); open(os.path.join(self.p.dev, "tty0"), "w").close(); self.started.clear()
         fb.apply(self.p)
         self.assertIn("already configured role=hub", self.console())
-        self.assertNotIn("OWNER TOKEN", self.console())
+        self.assertNotIn("OWNER TOKEN", self.console() + self.screen())
         self.assertNotIn("before the mesh", self.console())
         self.assertEqual(before, {f: self.etc(f) for f in before})
         self.assertEqual(ca_before, self.read(os.path.join(self.p.tls, "ca.crt")))
@@ -1004,6 +1019,140 @@ def in_process_helper(p):
     return setup.Helper(call=lambda req: json.loads(json.dumps(setup_helper.handle(p, json.dumps(req).encode()))))
 
 
+class SecretsOffSerial(Box):
+    """rv7 OS-03: the owner token and the boot menu password reach the screen's terminals and /run only, never
+    /dev/console or a serial port (cloud and hypervisor serial logs are stored), unless the machine booted with the
+    onemind.secrets-serial system credential."""
+
+    def test_screen_only_by_default(self):
+        self.assertEqual(fb.secret_terminals(self.p), [os.path.join(self.p.dev, "tty0")])
+        self.assertEqual(fb.show_secret(self.p, "S1"), 1)
+        self.assertEqual((self.screen(), self.serial(), self.console()), ("S1\n", "", ""))
+
+    def test_serial_only_with_the_credential(self):
+        for word, serial in (("no\n", False), ("", False), ("yes\n", True), ("1", True)):
+            self.put("run/credentials/@system/onemind.secrets-serial", word)
+            got = fb.secret_terminals(self.p)
+            self.assertEqual(os.path.join(self.p.dev, "ttyS0") in got, serial, word)
+            self.assertIn(os.path.join(self.p.dev, "tty0"), got)
+        self.assertEqual(fb.show_secret(self.p, "S2"), 2)
+        self.assertEqual((self.screen(), self.serial(), self.console()), ("S2\n", "S2\n", ""))
+
+    def test_never_console_and_never_creates_a_file(self):
+        self.put("sys/class/tty/console/active", "ttyS0 hvc0 ttyAMA0 console\n")   # no screen at all
+        self.assertEqual(fb.secret_terminals(self.p), [])
+        self.assertEqual(fb.show_secret(self.p, "S3"), 0)
+        os.unlink(os.path.join(self.p.dev, "tty0"))
+        self.put("sys/class/tty/console/active", "tty0 tty1\n")
+        self.assertEqual(fb.show_secret(self.p, "S4"), 0)                    # tty0/tty1 missing: nothing written
+        self.assertFalse(os.path.exists(os.path.join(self.p.dev, "tty0")))
+        os.unlink(self.p.console_active)
+        self.assertEqual(fb.secret_terminals(self.p), [])                     # unknown console: /run only
+        self.assertEqual(self.console(), "")
+
+    def test_boot_menu_password_on_the_screen_and_in_run_only(self):
+        os.makedirs(self.p.esp_boot)
+        self.put("boot/efi/onemind.conf", f"role = worker\njoin_code = {JOIN}\nhub_addr = {LAN}\n")
+        fb.apply(self.p)
+        pws = re.findall(r"ONEMIND BOOT MENU PASSWORD \(user onemind[^)]*\): (\S+)$", self.screen(), re.M)
+        self.assertEqual(len(pws), 1)
+        self.assertEqual(self.read(os.path.join(self.p.run, "boot-menu-password")), pws[0] + "\n")
+        for where in (self.console(), self.serial(), self.out.getvalue()):
+            self.assertNotIn(pws[0], where)
+        self.assertIn("/run/onemind/boot-menu-password", self.console())
+        self.assertNotIn("BOOT MENU PASSWORD", self.console())
+
+
+    def test_only_the_test_machines_opt_in(self):
+        # The QEMU harness opts its VMs in (CRITERIA-FIRSTBOOT.md section 33); nothing in the image may.
+        arg = f"io.systemd.credential:{fb.SECRETS_SERIAL_CREDENTIAL}=yes"
+        for f in ("run-tests.py", "cloudboot.py"):
+            self.assertIn(arg, open(os.path.join(ROOT, "test", "qemu", f)).read(), f)
+        self.assertIn("battery.SECRETS_SERIAL", open(os.path.join(ROOT, "test", "qemu", "installer.py")).read())
+        for d, _, files in os.walk(os.path.join(ROOT, "os")):
+            for f in files:
+                if os.path.islink(os.path.join(d, f)):
+                    continue
+                with open(os.path.join(d, f), "rb") as fh:
+                    body = fh.read()
+                for setter in (f"io.systemd.credential:{fb.SECRETS_SERIAL_CREDENTIAL}".encode(),   # SMBIOS / fw_cfg
+                               f"set_credential={fb.SECRETS_SERIAL_CREDENTIAL}".encode()):         # kernel command line
+                    self.assertNotIn(setter, body, os.path.join(d, f))
+
+class OwnerKeysValidate(unittest.TestCase):
+    """Second review V-1612-1: the two owner-only keys of onemind.conf and the user-data."""
+
+    def test_owner_token_sha256(self):
+        h = "AB" * 32
+        self.assertEqual(fb.validate(fb.parse_conf(f"role = hub\nowner_token_sha256 = {h}\n"))["owner_token_sha256"],
+                         h.lower())
+        self.assertEqual(fb.validate(fb.parse_userdata(f"#cloud-config\nonemind:\n  role: hub\n"
+                                                       f"  owner_token_sha256: {h}\n"))["owner_token_sha256"], h.lower())
+        for bad in ("abc", "g" * 64, h + "0", "sha256:" + h):
+            with self.assertRaisesRegex(fb.ConfigError, "owner_token_sha256"):
+                fb.validate({"role": "hub", "owner_token_sha256": bad})
+        with self.assertRaisesRegex(fb.ConfigError, "for a hub"):
+            fb.validate({"role": "worker", "join_code": JOIN, "owner_token_sha256": h})
+
+    def test_secrets_serial(self):
+        self.assertEqual(fb.validate({"role": "hub", "secrets_serial": "yes"})["secrets_serial"], "yes")
+        self.assertNotIn("secrets_serial", fb.validate({"role": "hub", "secrets_serial": "no"}))
+        self.assertNotIn("secrets_serial", fb.validate({"role": "hub"}))
+        with self.assertRaisesRegex(fb.ConfigError, "secrets_serial"):
+            fb.validate({"role": "hub", "secrets_serial": "maybe"})
+
+    def test_wizard_form_cannot_set_them(self):
+        self.assertNotIn("owner_token_sha256", fb.WIZARD_KEYS)
+        self.assertNotIn("secrets_serial", fb.WIZARD_KEYS)
+        self.assertIn("fb.WIZARD_KEYS", open(os.path.join(LIB, "onemind_setup.py")).read())
+        self.assertNotIn("fb.KEYS", open(os.path.join(LIB, "onemind_setup.py")).read())
+
+    def test_template_and_docs_explain_them(self):
+        tmpl = open(os.path.join(ROOT, "os", "assemble", "onemind.conf.in")).read()
+        doc = open(os.path.join(ROOT, "docs", "leap", "core", "IMAGES.md")).read()
+        for key in ("owner_token_sha256", "secrets_serial"):
+            self.assertIn(key, tmpl)
+            self.assertIn(key, doc)
+        self.assertIn("Proxmox", doc)
+
+
+@needs_core
+class HeadlessOwner(Box):
+    """Second review V-1612-1: a hub set up from onemind.conf with no screen still hands its owner the token."""
+
+    def test_owner_token_sha256_shows_no_secret(self):
+        import hashlib
+        tok = "c0ffee" * 10 + "abcd"
+        h = hashlib.sha256(tok.encode()).hexdigest()
+        self.put("boot/efi/onemind.conf", f"role = hub\nowner_token_sha256 = {h}\n")
+        fb.apply(self.p)
+        st = json.load(open(self.p.state))
+        self.assertEqual(st["owner_token"], "owner_token_sha256")
+        tokens = self.read(os.path.join(self.p.gateway, "tokens.yaml"))
+        self.assertIn(f'"sha256:{h}": {{id: owner, kind: person, role: owner, retire_on_setup: true}}', tokens)
+        self.assertEqual(tokens.count("sha256:"), 1)                      # no second, generated owner token
+        self.assertNotIn("ONEMIND OWNER TOKEN", self.screen() + self.serial() + self.console())
+        self.assertFalse(os.path.exists(os.path.join(self.p.run, "owner-token")))
+        self.assertIn("owner_token_sha256", self.console())
+        self.assertIn("box CA sha256", self.console())                    # the rest of the hub's lines still come
+
+    def test_secrets_serial_in_onemind_conf_shows_the_token_on_serial(self):
+        self.put("boot/efi/onemind.conf", "role = hub\nsecrets_serial = yes\n")
+        fb.apply(self.p)
+        toks = re.findall(r"ONEMIND OWNER TOKEN: ([0-9a-f]{64})$", self.serial(), re.M)
+        self.assertEqual(len(toks), 1)
+        self.assertIn(f"ONEMIND OWNER TOKEN: {toks[0]}", self.screen())
+        self.assertNotIn(toks[0], self.console())                         # still never /dev/console
+        self.assertNotIn(toks[0], self.out.getvalue())                    # nor the journal
+        self.assertIn("screen and its serial console", self.console())
+
+    def test_without_the_opt_in_serial_stays_clean(self):
+        self.put("boot/efi/onemind.conf", "role = hub\nsecrets_serial = no\n")
+        fb.apply(self.p)
+        self.assertNotIn("OWNER TOKEN", self.serial() + self.console())
+        self.assertIn("ONEMIND OWNER TOKEN", self.screen())
+
+
 class Wizard(Box):
     def serve(self):
         setup.Wizard.helper = in_process_helper(self.p)
@@ -1029,7 +1178,8 @@ class Wizard(Box):
         self.assertEqual(e.exception.code, 400)
         body = urllib.request.urlopen(base + "/setup", data=b"role=hub&name=Lab").read().decode()
         tok = re.search(r"<code>([0-9a-f]{64})</code>", body).group(1)
-        self.assertIn(f"ONEMIND OWNER TOKEN: {tok}", self.console())
+        self.assertIn(f"ONEMIND OWNER TOKEN: {tok}", self.screen())
+        self.assertNotIn(tok, self.console() + self.serial())                     # never on a serial console (rv7 OS-03)
         self.assertFalse(os.path.exists(os.path.join(self.p.run, "owner-token")))   # shown once
         self.assertTrue(setup.Wizard.done.is_set())
         self.assertEqual(json.load(open(self.p.state))["source"], "wizard")

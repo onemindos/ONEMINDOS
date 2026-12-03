@@ -2,12 +2,14 @@
 # Decides between the normal boot and recovery mode (os/recovery/README.md §2). The data mounts are
 # "nofail" in /etc/fstab, which also drops their "before local-fs.target" ordering; this unit restores
 # it: it waits for every data-dependent mount and runs before local-fs.target, so nothing that needs
-# /var/log or /var/lib/... starts before the answer. Keep After= in step with the binds in /etc/fstab
-# (test/unit/test_data_recovery.py checks it).
+# /var/log or /var/lib/... starts before the answer. The bind mounts are not listed here: the image build
+# generates them from the image's final /etc/fstab into onemind-data-check.service.d/10-fstab-binds.conf
+# (os/recovery/onemind-data-check-order, rv7 OS-01), so a bind a board or a layer appends is never missed.
+# var-lib-cloud.mount is a unit of its own on the cloud boards, not an fstab line.
 [Unit]
 Description=OneMind: check the data partition (recovery mode if it is not usable)
 DefaultDependencies=no
-After=data.mount onemind-data-layout.service etc-rancher-node.mount var-lib-rancher.mount var-lib-kubelet.mount var-lib-cni.mount var-log.mount var-lib-systemd.mount var-tmp.mount home.mount root.mount var-lib-cloud.mount var-lib-tailscale.mount var-lib-onemind\x2dheadscale.mount var-lib-onemind\x2dnats\x2dleaf.mount var-lib-onemind\x2dnats.mount etc-hosts.mount var-lib-btrfs.mount var-lib-fwupd.mount var-cache-fwupd.mount var-lib-rasdaemon.mount var-lib-udisks2.mount var-lib-smartmontools.mount etc-cups.mount var-spool-cups.mount var-cache-cups.mount var-lib-ipp\x2dusb.mount
+After=data.mount onemind-data-layout.service var-lib-cloud.mount
 Before=local-fs.target
 # Once per boot. The recovery isolate pulls local-fs.target in again, which would start this unit again;
 # it would fail again and isolate again, forever, and recovery mode would never be reached. The failing

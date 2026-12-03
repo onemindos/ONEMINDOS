@@ -288,6 +288,7 @@ COPY os/rootfs/layers/machines/ /
 COPY --from=machines-fetch /opt/machines/ /usr/lib/onemind/extensions/machines/
 COPY os/boards/${BOARD}/rootfs/ /
 COPY os/rootfs/layers/debian-services/ /tmp/onemind/debian-services/
+COPY os/recovery/onemind-data-check-order /tmp/onemind/
 # Printing (Step 3, docs/learning/printing.md): the OneMind cupsd.conf is the image default and the seed for the copy on
 # /data; the bind-mount points exist; cupsd runs from boot; cups-browsed is not installed (checked), so no queue is
 # ever added without the owner.
@@ -388,13 +389,14 @@ RUN set -eu; \
     if [ "${LEG}" = debian ]; then \
       cp -a /tmp/onemind/debian-services/. /; \
       mkdir -p /var/lib/chrony /var/lib/unbound; \
-      printf '%s\n' \
-        '/data/state/var-lib-chrony /var/lib/chrony none bind,nofail,x-systemd.requires=onemind-data-layout.service 0 0' \
-        '/data/state/var-lib-unbound /var/lib/unbound none bind,nofail,x-systemd.requires=onemind-data-layout.service 0 0' >> /etc/fstab; \
+      cat /usr/lib/onemind/fstab.debian-services >> /etc/fstab; \
       chmod 0644 /etc/unbound/unbound.conf.d/zz-onemind.conf; \
       systemctl mask unbound-resolvconf.service >/dev/null; \
       systemctl enable chrony.service unbound.service >/dev/null; \
     else systemctl enable systemd-timesyncd.service >/dev/null; fi; \
+    # /etc/fstab is final here: order the data check after every bind from /data in it (rv7 OS-01). \
+    mkdir -p /usr/lib/systemd/system/onemind-data-check.service.d; \
+    sh /tmp/onemind/onemind-data-check-order /etc/fstab > /usr/lib/systemd/system/onemind-data-check.service.d/10-fstab-binds.conf; \
     systemctl enable onemind-data-layout.service onemind-update-jobs.service \
       k3s.service onemind-offline-maps-rebind.timer onemind-local-api.service onemind-health-gate.service onemind-data-check.service onemind-leaf-local.service \
       onemind-factory-reset.service systemd-sysext.service systemd-confext.service >/dev/null; \

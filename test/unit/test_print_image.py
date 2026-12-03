@@ -180,7 +180,11 @@ class State(unittest.TestCase):
                 self.assertRegex(rd(f), r"(?m)^/data/state/%s\s+%s\s+none bind," % (re.escape(src), re.escape(dst)), f)
 
     def test_recovery_check_waits_for_the_new_mounts(self):
-        after = re.search(r"(?m)^After=(.*)$", rd("os/recovery/onemind-data-check.service")).group(1).split()
+        # the order the image build generates from the fstab (os/recovery/onemind-data-check-order, rv7 OS-01)
+        gen = subprocess.run(["sh", os.path.join(ROOT, "os", "recovery", "onemind-data-check-order"),
+                              os.path.join(ROOT, "os", "rootfs", "layers", "base", "etc", "fstab")],
+                             capture_output=True, text=True, check=True).stdout
+        after = re.search(r"(?m)^After=(.*)$", gen).group(1).split()
         for m in ("etc-cups.mount", "var-spool-cups.mount", "var-cache-cups.mount", "var-lib-ipp\\x2dusb.mount"):
             self.assertIn(m, after)
 

@@ -34,10 +34,13 @@ ReadWritePaths=/data /run /boot/efi
 ReadWritePaths=-/etc/hosts
 ProtectHome=yes
 PrivateTmp=yes
-# The setup code and the owner token are printed on /dev/console.
+# The status lines go to /dev/console; the setup code, the owner token and the boot menu password only to the
+# screen's terminals (char-tty: tty0, tty1 ...; onemind_firstboot.show_secret never picks a serial port without the
+# onemind.secrets-serial credential or the owner's secrets_serial = yes).
 PrivateDevices=no
 DevicePolicy=closed
 DeviceAllow=/dev/console w
+DeviceAllow=char-tty w
 ProtectKernelTunables=yes
 ProtectKernelModules=yes
 ProtectKernelLogs=yes

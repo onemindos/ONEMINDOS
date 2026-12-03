@@ -35,6 +35,10 @@ def strip_escapes(text):
 # The version stops at whitespace or ";": the fell-back line reads "version=2; slot B (v2) marked bad ...".
 GATE = r"HEALTH-GATE: \S+ RESULT (\S+) slot=(\w) version=([^\s;]+)([^\n]*)"
 ENV = "grub-editenv /boot/efi/EFI/BOOT/grubenv list"
+# First boot shows the owner token and the boot menu password on the screen only, never on a serial console, unless
+# the machine booted with this systemd credential (rv7 OS-03, CRITERIA-FIRSTBOOT.md section 33). The battery reads
+# them from the serial log, so every test VM opts in; the image itself is booted unmodified.
+SECRETS_SERIAL = ["-smbios", "type=11,value=io.systemd.credential:onemind.secrets-serial=yes"]
 B = "/run/onemind-test/bundles"
 ORDER = ["T1", "TC1", "T2", "T11", "T3", "T4", "T5", "T6", "T7", "T8", "T9", "T10"]
 # Data disk failure (CRITERIA-DATAFAIL.md): the GPT name the box mounts /data by, and the renamed one.
@@ -96,7 +100,7 @@ class VM:
                "-nodefaults", "-display", "none", "-vga", "none",
                "-nic", f"user,model=virtio-net-pci,restrict=on,hostfwd=tcp:127.0.0.1:{self.fwd}-:8080{self.nic_extra}",
                "-device", "i6300esb", "-action", "watchdog=reset"]
-        cmd += self.extra_args
+        cmd += self.extra_args + SECRETS_SERIAL
         if c["code"]:
             cmd += ["-drive", f"if=pflash,format=raw,readonly=on,file={c['code']}",
                     "-drive", f"if=pflash,format=raw,file={self.vars}"]

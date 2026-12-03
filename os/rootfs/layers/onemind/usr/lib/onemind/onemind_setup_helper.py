@@ -70,11 +70,11 @@ def parse(raw: bytes) -> dict:
         raise Refused("bad-request", "the setup code is not 10 symbols of the code alphabet")
     if op == "apply":
         cfg = req["config"]
-        if (not isinstance(cfg, dict) or "role" not in cfg or set(cfg) - set(fb.KEYS)
+        if (not isinstance(cfg, dict) or "role" not in cfg or set(cfg) - set(fb.WIZARD_KEYS)
                 or not all(isinstance(v, str) and len(v) <= MAX_FIELD for v in cfg.values())):
             raise Refused("bad-request", "config must map role, name, join_code, hub_addr to short text")
         try:
-            req = {"op": op, "config": fb.validate({k: cfg.get(k, "") for k in fb.KEYS})}
+            req = {"op": op, "config": fb.validate({k: cfg.get(k, "") for k in fb.WIZARD_KEYS})}
         except fb.ConfigError as exc:
             raise Refused("invalid", str(exc)) from None
     return req
@@ -109,7 +109,12 @@ def handle(p: fb.Paths, raw: bytes) -> dict:
         code_path = os.path.join(p.run, CODE_FILE)
         if req["op"] == "publish-code":
             fb.write(code_path, req["code"] + "\n", 0o600)
-            fb.console(p, f"ONEMIND SETUP CODE: {req['code']} (type it on the setup page from another device)")
+            # The code lets another device finish setup, and that page then shows the owner token: the same rule as
+            # the token (rv7 OS-03, second review V-1612-2), the screen's terminals only, a serial port only with the
+            # onemind.secrets-serial credential. /dev/console (often the serial port, whose log is stored) gets a pointer.
+            fb.show_secret(p, f"ONEMIND SETUP CODE: {req['code']} (type it on the setup page from another device)")
+            fb.console(p, "ONEMIND-SETUP: a setup code is shown on this box's screen (never on a serial console); "
+                          "or finish setup on the box itself, or over SSH: ssh -L 8080:localhost:8080")
             return {"ok": True}
         cfg = req["config"]
         fb.finish(p, cfg, "wizard")
