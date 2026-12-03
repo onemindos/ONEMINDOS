@@ -42,11 +42,17 @@ class HeavyJobsStartWithTheSmoke(unittest.TestCase):
             needs = jobs[name]["needs"]
             needs = [needs] if isinstance(needs, str) else needs
             self.assertEqual(needs, ["scope"], name)
-        # Nothing may wait for the smoke: it would put the 95-minute serial step back.
+        # Nothing may wait for the smoke: it would put the 95-minute serial step back. The one exception is the
+        # smoke's own aggregate check (smoke-gate, check name `smoke`, test/unit/test_smoke_legs.py): it waits for
+        # the smoke legs by design and nothing waits for it.
         for name, job in jobs.items():
             needs = job.get("needs", [])
             needs = [needs] if isinstance(needs, str) else needs
+            if name == "smoke-gate":
+                self.assertEqual(needs, ["smoke"])
+                continue
             self.assertNotIn("smoke", needs, name)
+            self.assertNotIn("smoke-gate", needs, name)
 
 
 class BatteryLegs(unittest.TestCase):
