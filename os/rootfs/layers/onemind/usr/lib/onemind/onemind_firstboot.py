@@ -7,7 +7,8 @@ deploy/install.sh box are set up the same way, IMG-MESH-01 #292).
 
   onemind-firstboot apply        configure once (role + secrets on /data), then start the role's units
   onemind-firstboot configure    --role R [--name N] [--join-code C] [--hub-addr IP] (same as the wizard)
-  onemind-firstboot kubeconfig   hub: wait for k3s, write the gateway's ServiceAccount kubeconfig
+  onemind-firstboot kubeconfig   hub: wait for k3s, write the gateway's kubeconfig with a 24-hour token
+                                 (onemind-gateway-kube.service at boot, its .timer every 6 hours)
   onemind-firstboot mesh         hub: Headscale up, the hub joins its own mesh, NATS leaf port, gateway mesh
                                  settings (onemind-mesh-setup.service; every boot, skips what is done)
   onemind-firstboot join         worker/leaf: `onemind fabric join` with the saved join code
@@ -57,7 +58,7 @@ ROLES = ("hub", "worker", "leaf")
 # its config); whoever creates the missing file starts the unit itself.
 ROLE_UNITS = {
     "hub": ["onemind-starting.service", "onemind-nats.service", "onemind-nats-accounts.path", "onemindd.service", "onemind-gateway.service",
-            "onemind-gateway-kube.service", "tailscaled.service", "onemind-headscale.service",
+            "onemind-gateway-kube.service", "onemind-gateway-kube.timer", "tailscaled.service", "onemind-headscale.service",
             "onemind-mesh-setup.service", "onemind-rescue.service", "onemind-host.service",
             "onemind-storage.service", "onemind-images.service", "onemind-k3s-settle.service"],
     # A worker and a leaf both get the mesh and a local NATS leaf (internal/fabric Installer.Apply).
@@ -67,7 +68,7 @@ ROLE_UNITS = {
 # A box configured before IMG-MESH-01 (state.json without "mesh") keeps the units it was set up for.
 LEGACY_ROLE_UNITS = {
     "hub": ["onemind-nats.service", "onemindd.service", "onemind-gateway.service", "onemind-gateway-kube.service",
-            "onemind-rescue.service", "onemind-host.service", "onemind-k3s-settle.service"],
+            "onemind-gateway-kube.timer", "onemind-rescue.service", "onemind-host.service", "onemind-k3s-settle.service"],
     "worker": ["onemindd.service"],
     "leaf": ["onemind-nats.service", "onemindd.service"],
 }
@@ -583,6 +584,7 @@ def gateway_env(p: Paths, st: dict, mesh_ip: str | None = None, js_max_bytes: in
            f"ONEMIND_DB_URL=sqlite:///{g}/onemind.db\nONEMIND_AUDIT_PATH={g}/audit.jsonl\n"
            "ONEMIND_APPS_DIR=/usr/lib/onemind/apps\nONEMIND_CATALOG_DIR=/data/onemind/catalog\nONEMIND_APP_SCHEMA=/usr/lib/onemind/sdk/schema/onemind.app.schema.json\n"
            "ONEMIND_SANDBOX_RULES=/usr/lib/onemind/sdk/policy/app-objects.yaml\n"
+           + GATEWAY_SA_ENV +
            "ONEMIND_DASHBOARD_DIST=/usr/lib/onemind/dashboard\nONEMIND_EXECUTOR=kubernetes\n"
            f"ONEMIND_KUBECTL=/usr/lib/onemind/bin/kubectl\nKUBECONFIG={g}/kubeconfig\n"
            "ONEMIND_NATS_URL=nats://127.0.0.1:4222\n"
@@ -1185,6 +1187,8 @@ def start_units(p: Paths, st: dict) -> None:
         # uid of "onemind" is fixed in the image (961), but re-own after an update anyway.
         chown_tree(p.gateway, ids)
         ensure_backup(p, st)               # boxes configured before IMG-BACKUP-01 get backups on this boot
+        # C-01: boxes configured before the image used the hardened identity; the gateway must bind its role per app.
+        _append_missing(os.path.join(p.etc, "gateway.env"), "ONEMIND_SANDBOX_GATEWAY_SA", GATEWAY_SA_ENV)
     units = ROLE_UNITS if st.get("mesh") else LEGACY_ROLE_UNITS
     systemctl("start", "--no-block", *units[role])
 
@@ -1452,6 +1456,19 @@ def join(p: Paths) -> int:
 
 
 # ------------------------------------------------------------------ hub: k3s kubeconfig for the gateway
+# The gateway's Kubernetes identity (hardening H-03; final review 2, C-01): manifests/onemind-gateway.yaml,
+# the same rules as deploy/k8s/gateway-rbac.yaml. With ONEMIND_SANDBOX_GATEWAY_SA set, the executor binds
+# onemind-app-deployer in each app-<id> namespace it creates; that binding is all it may do in there.
+GATEWAY_SA = "onemind-system/onemind-gateway"
+GATEWAY_SA_ENV = ("# The gateway binds its per-app role in each app namespace it makes (H-03, manifests/onemind-gateway.yaml).\n"
+                  f"ONEMIND_SANDBOX_GATEWAY_SA={GATEWAY_SA}\n")
+K3S_ADMIN = "/run/k3s/k3s.yaml"         # root-only; k3s writes it at every start
+TOKEN_TTL = "24h"                       # renewed every 6 hours by onemind-gateway-kube.timer
+# Earlier images: the cluster-wide `admin` binding and the never-expiring token Secret. Removed once the
+# new kubeconfig is written (deleting the Secret revokes the token the old kubeconfig carried).
+LEGACY_RBAC = (["delete", "clusterrolebinding", "onemind-gateway-admin", "--ignore-not-found=true"],
+               ["-n", "onemind-system", "delete", "secret", "onemind-gateway-token", "--ignore-not-found=true"])
+
 KUBECONFIG = """apiVersion: v1
 kind: Config
 clusters: [{{name: k3s, cluster: {{server: "https://127.0.0.1:6443", certificate-authority-data: "{ca}"}}}}]
@@ -1464,26 +1481,61 @@ current-context: onemind-gateway
 KUBECONFIG_POLL_S = 2  # k3s issues the token seconds after the API is up; 10 s polls added up to 10 s
 
 
-def kubeconfig(p: Paths, timeout: int = 3600) -> int:
-    """The gateway's ServiceAccount (manifests/onemind-gateway.yaml) -> its own kubeconfig."""
+def app_rolebindings(namespaces: dict) -> str:
+    """The gateway's RoleBinding (executors.py rolebinding_doc) for every app-<id> namespace in a
+    `kubectl get namespaces -o json` list. Apps installed while the image bound `admin` cluster-wide have none."""
+    sa_ns, sa_name = GATEWAY_SA.split("/", 1)
+    docs = []
+    for item in namespaces.get("items") or []:
+        meta = item.get("metadata") or {}
+        name, app = meta.get("name") or "", (meta.get("labels") or {}).get("onemind.io/app")
+        if not name.startswith("app-") or not app:
+            continue
+        docs.append({"apiVersion": "rbac.authorization.k8s.io/v1", "kind": "RoleBinding",
+                     "metadata": {"name": "onemind-gateway", "namespace": name,
+                                  "labels": {"onemind.io/app": app, "onemind.io/managed-by": "onemind-gateway"}},
+                     "roleRef": {"apiGroup": "rbac.authorization.k8s.io", "kind": "ClusterRole",
+                                 "name": "onemind-app-deployer"},
+                     "subjects": [{"kind": "ServiceAccount", "name": sa_name, "namespace": sa_ns}]})
+    return json.dumps({"apiVersion": "v1", "kind": "List", "items": docs}) if docs else ""
+
+
+def kubeconfig(p: Paths, timeout: int = 3600, run=subprocess.run, sleep=time.sleep) -> int:
+    """Write the gateway's kubeconfig with a fresh 24-hour bound token for its ServiceAccount (hub; at boot and
+    every 6 hours). Waits for k3s and for the ServiceAccount (k3s applies manifests/onemind-gateway.yaml shortly
+    after its API is up). Then binds the gateway's role in app namespaces that lack it and removes the identity
+    of earlier images."""
     dst = os.path.join(p.gateway, "kubeconfig")
-    if os.path.exists(dst):
-        return 0
-    k = ["/usr/local/bin/k3s", "kubectl", "--kubeconfig", "/run/k3s/k3s.yaml", "-n", "onemind-system",
-         "get", "secret", "onemind-gateway-token", "-o"]
+    k = ["/usr/local/bin/k3s", "kubectl", "--kubeconfig", os.path.join(p.root, K3S_ADMIN.lstrip("/")),
+         "--request-timeout=30s"]
+    sa_ns, sa_name = GATEWAY_SA.split("/", 1)
     end = time.time() + timeout
-    while time.time() < end:
-        r1 = subprocess.run(k + ["jsonpath={.data.token}"], capture_output=True, text=True)
-        r2 = subprocess.run(k + ["jsonpath={.data.ca\\.crt}"], capture_output=True, text=True)
-        if r1.returncode == 0 and r1.stdout and r2.stdout:
-            import base64
-            tok = base64.b64decode(r1.stdout).decode()
-            write(dst, KUBECONFIG.format(ca=r2.stdout.strip(), token=tok), 0o600, onemind_ids())
-            log("gateway kubeconfig written")
-            return 0
-        time.sleep(KUBECONFIG_POLL_S)
-    log("k3s did not issue the gateway's ServiceAccount token in time")
-    return 1
+    while True:
+        r = run(k + ["-n", sa_ns, "create", "token", sa_name, f"--duration={TOKEN_TTL}"],
+                capture_output=True, text=True)
+        admin = _read(os.path.join(p.root, K3S_ADMIN.lstrip("/"))) or ""
+        ca = re.search(r"certificate-authority-data:\s*\"?([A-Za-z0-9+/=]+)", admin)
+        if r.returncode == 0 and r.stdout.strip() and ca:
+            break
+        if time.time() >= end:
+            log("k3s did not issue the gateway's ServiceAccount token in time")
+            return 1
+        sleep(KUBECONFIG_POLL_S)
+    write(dst, KUBECONFIG.format(ca=ca.group(1), token=r.stdout.strip()), 0o600, onemind_ids())
+    log(f"gateway kubeconfig written (token valid {TOKEN_TTL})")
+    ns = run(k + ["get", "namespaces", "-l", "onemind.io/app", "-o", "json"], capture_output=True, text=True)
+    try:
+        docs = app_rolebindings(json.loads(ns.stdout)) if ns.returncode == 0 else ""
+    except ValueError:
+        docs = ""
+    if ns.returncode != 0:
+        log("could not list app namespaces; their gateway bindings are checked again at the next renewal")
+    if docs and run(k + ["apply", "-f", "-"], input=docs, capture_output=True, text=True).returncode != 0:
+        log("could not bind the gateway's role in every app namespace; tried again at the next renewal")
+    for argv in LEGACY_RBAC:
+        if run(k + argv, capture_output=True, text=True).returncode != 0:
+            log("could not remove " + " ".join(argv[-3:-1]) + " of an earlier image; tried again at the next renewal")
+    return 0
 
 
 def main(argv=None) -> int:

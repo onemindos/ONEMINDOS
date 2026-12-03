@@ -1,12 +1,12 @@
 # SPDX-License-Identifier: Apache-2.0
-# Hub only: once k3s has issued the gateway's ServiceAccount token (manifests/onemind-gateway.yaml),
-# write /data/onemind/gateway/kubeconfig. The gateway reads it per kubectl call, so it needs no restart.
+# Hub only: once k3s is up, write /data/onemind/gateway/kubeconfig with a fresh 24-hour token for the
+# gateway's ServiceAccount (manifests/onemind-gateway.yaml, hardening H-03). Runs at every boot and every
+# 6 hours (onemind-gateway-kube.timer). The gateway reads the file per kubectl call, so it needs no restart.
 [Unit]
-Description=OneMind gateway kubeconfig (waits for k3s)
+Description=OneMind gateway kubeconfig (24-hour Kubernetes token)
 After=k3s.service onemind-firstboot.service
 RequiresMountsFor=/data
 ConditionPathExists=/data/onemind/etc/gateway.env
-ConditionPathExists=!/data/onemind/gateway/kubeconfig
 
 [Service]
 Type=oneshot
