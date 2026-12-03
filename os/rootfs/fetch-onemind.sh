@@ -14,7 +14,7 @@ GO_VERSION=1.26.11
 NODE_VERSION=v24.22.3
 UV_VERSION=0.13.7
 NATS_VERSION=v2.15.3
-TAILSCALE_VERSION=1.104.6
+TAILSCALE_VERSION=1.104.7
 HEADSCALE_VERSION=0.29.8
 RESTIC_VERSION=0.19.1
 MAP_ASSETS_COMMIT=028c18f713baecad011301ff7a69acc39bcc2ae7
@@ -30,12 +30,12 @@ nats-amd64) URL=https://github.com/nats-io/nats-server/releases/download/$NATS_V
             BIN_SHA=c1a56aca1f0210120dd816a345a7da7561ad0adee9bcac59e1be5d7d111031f2 ;;
 nats-arm64) URL=https://github.com/nats-io/nats-server/releases/download/$NATS_VERSION/nats-server-$NATS_VERSION-linux-arm64.tar.gz; SHA=4a2088b3ec7103bf79d6484f55e80ab5d10204811d9ae6f7a33e8544d98dd45d
             BIN_SHA=164cd17d29ed9ec762140c7389bc7d5e0d5bde04da1bad880fc276311c1dcc0b ;;
-tailscale-amd64) URL=https://pkgs.tailscale.com/stable/tailscale_${TAILSCALE_VERSION}_amd64.tgz; SHA=82a85429f733e52fd1a95dedb2c8dd8cd46d6603504e566a56b1779c9a7a4809
-            BIN_SHA=a781895a86932424dce380c8b445c77b8568dd2248a7fed20ba77ce3cb221185
-            BIN2_SHA=01106e93593dfe01ba6d8615ba5de40222ce3e54797525cc66ef7795f682c216 ;;
-tailscale-arm64) URL=https://pkgs.tailscale.com/stable/tailscale_${TAILSCALE_VERSION}_arm64.tgz; SHA=d0e4f297da3c428d02162c6235b9948e4ddc245c64502b7b05647da9b96a0971
-            BIN_SHA=2e547c5e8acb4e9dc7c3ae576c302346044bd2f30958515cca5b7a91fb5cd636
-            BIN2_SHA=904044a58d6b22426fa2ff2307f774dc69c0edda0c5053bc3de53fb11a0b8e40 ;;
+tailscale-amd64) URL=https://pkgs.tailscale.com/stable/tailscale_${TAILSCALE_VERSION}_amd64.tgz; SHA=e56693ff74a64f2591b7e819c280635a100aae1ddfb0ef058fcd052b7cd8d16c
+            BIN_SHA=6ff883f468ded6221ba16a34c09cbf8ba4488bf889bf6575e040684677e1a02c
+            BIN2_SHA=38f0ffb0f156ca3ebad33c420bea626933e877be54c38c66cfa155dfa84540af ;;
+tailscale-arm64) URL=https://pkgs.tailscale.com/stable/tailscale_${TAILSCALE_VERSION}_arm64.tgz; SHA=d6bed2720310b328b861f943d7b4016c5358a9bad60575eb51e8143b79068484
+            BIN_SHA=362426a7417d85879cb76ae767375b1e839996cc63d5d2ebccd5b8bfdc736ec8
+            BIN2_SHA=bd34e19b71fdbb11a6e603ac69af5e4d360ea983d0d9f93ff0a7210afff52ad5 ;;
 headscale-amd64) URL=https://github.com/juanfont/headscale/releases/download/v$HEADSCALE_VERSION/headscale_${HEADSCALE_VERSION}_linux_amd64; SHA=4f55dc066924bdc234a4b300c7330df4fbd89d42ba180176b6335d4a3c19759b ;;
 headscale-arm64) URL=https://github.com/juanfont/headscale/releases/download/v$HEADSCALE_VERSION/headscale_${HEADSCALE_VERSION}_linux_arm64; SHA=0b02e6f23e0fc3cbe679f9fd3abf9933f6c579e1cb7fca94e2d921d15948b755 ;;
 restic-amd64) URL=https://github.com/restic/restic/releases/download/v$RESTIC_VERSION/restic_${RESTIC_VERSION}_linux_amd64.bz2; SHA=f415415624dcc452f2a02b8c33641791a8c6d6d3b65bbb3543fcf9a25151585c
