@@ -302,17 +302,24 @@ class Wiring(unittest.TestCase):
                 if str(step.get("uses", "")).startswith("actions/checkout@"):
                     self.assertEqual(step["with"].get("ref"), expr, f"{name}: nightly would test main")
 
-    def test_merge_gate_counts_a_skipped_gate_as_passed_and_ci_apps_as_blocking(self):
+    def test_merge_gate_counts_a_skipped_gate_as_passed_and_reports_ci_apps_without_blocking(self):
+        """Founder decision 2026-12-02: the app gates still run and report on every change that
+        touches the catalogue, but a red app gate no longer holds an OS merge (scripts/ci-gate.py)."""
         spec = importlib.util.spec_from_file_location("ci_gate", ROOT / "scripts" / "ci-gate.py")
         gate = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(gate)
         self.assertIn("skipped", gate.PASSING)
-        self.assertNotIn(self.wf["name"], gate.INFORMATIONAL)
+        self.assertIn(self.wf["name"], gate.INFORMATIONAL)
         runs = [{"id": 2, "workflow_id": 20, "name": self.wf["name"], "status": "completed",
                  "conclusion": "success", "created_at": "2026-11-25T12:00:00Z"},
                 {"id": 1, "workflow_id": 10, "name": "merge-gate", "status": "in_progress",
                  "conclusion": None, "created_at": "2026-11-25T12:00:00Z"}]
-        self.assertEqual(gate.verdict(runs, 1)["passed"], [self.wf["name"]])
+        out = gate.verdict(runs, 1)
+        self.assertEqual(out["informational"], [f"{self.wf['name']}=success"])   # reported, by name and result
+        self.assertEqual(out["failed"], [])
+        failed = [dict(runs[0], conclusion="failure"), runs[1]]
+        self.assertEqual(gate.verdict(failed, 1)["failed"], [], "a red app gate must not fail the merge gate")
+        self.assertEqual(gate.verdict(failed, 1)["informational"], [f"{self.wf['name']}=failure"])
 
 
 class SharedInputs(unittest.TestCase):
