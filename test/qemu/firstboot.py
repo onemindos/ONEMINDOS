@@ -572,8 +572,15 @@ def login(password, shell):
     os.write(fd, password.encode() + b"\n")
     if shell:
         got["shell"] = read_until([b"$ ", b"# "], 60)
-        os.write(fd, b"echo WHO=$(id -un) MARK$((1+1))\n")
-        got["who"] = read_until([b"MARK2"], 30)
+        # The shell prompt can show up before the session is ready to read input (login and PAM are still setting up
+        # the tty), and a command typed that early can be lost (#1217). Ask again every 6 s until the answer comes;
+        # the echoed command line itself says MARK$((1+1)), never MARK2, so only a real answer counts.
+        got["who"] = False
+        for _ in range(5):
+            os.write(fd, b"echo WHO=$(id -un) MARK$((1+1))\n")
+            if read_until([b"MARK2"], 6):
+                got["who"] = True
+                break
         os.write(fd, ("echo SUDOID=$(echo '%s' | sudo -S -p '' id -u) DONE$((2+3))\n" % password).encode())
         got["sudo"] = read_until([b"DONE5"], 60)
         os.write(fd, b"exit\n")
@@ -593,9 +600,10 @@ def login(password, shell):
     except OSError:
         pass
     return {"who": who and who.group(1), "sudo": sud and sud.group(1), "denied": b"Login incorrect" in buf,
-            "reached_shell": bool(who)}
+            "reached_shell": bool(who), "got": got}
 good = login(pw, True)
 bad = login(pw + "-wrong", False)
+print("F15GOT good=%s bad=%s" % (good["got"], bad["got"]))  # which waits were met: where a failed login stopped (#1217)
 print("F15LOGIN good_who=%s good_sudo=%s bad_denied=%s bad_shell=%s" % (good["who"], good["sudo"], bad["denied"], bad["reached_shell"]))
 """
 

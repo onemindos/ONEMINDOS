@@ -236,6 +236,9 @@ func (s *Supervisor) Check(ctx context.Context) Health {
 	d := s.Config.withDefaults()
 	s.mu.Unlock()
 	h := CheckHealth(ctx, hc, d.Monitor)
+	if ctx.Err() != nil { // our own shutdown cut the request short: that is not a failed check (#1149)
+		return h
+	}
 	s.mu.Lock()
 	prev := s.last.State
 	s.last = h
@@ -278,7 +281,11 @@ func (s *Supervisor) Run(ctx context.Context) {
 				synced = true
 			}
 		}
-		s.restartIfDown(ctx, s.Check(ctx))
+		h := s.Check(ctx)
+		if ctx.Err() != nil { // stopped while the check was in flight: record nothing, restart nothing
+			return
+		}
+		s.restartIfDown(ctx, h)
 		select {
 		case <-ctx.Done():
 			return
