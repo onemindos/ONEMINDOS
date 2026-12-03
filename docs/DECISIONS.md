@@ -339,13 +339,8 @@ This amends D-028 and point 2 of D-030. A person can choose a password, a passwo
 - **Ready now:** before OneMind Sync (D-033, #1299) ships, every record gets an ID that is unique across all hubs (made on the device as a UUID) and names the hub it was created on, and people are named as person-at-hub. That costs nothing today and avoids a data migration later.
 - **Open for research:** the hub-to-hub transport and how hubs find each other (over the internet or the mesh), and how far sharing goes beyond items and asks.
 
-## D-038 · One tile system for every kind of app, with Rectangle as the bar
-**Date:** 2026-11-29 · **Decided by:** Zeus
-> "ALSO FOR THE INTERNAL APPS AND OTHER APPS WE NEED TO HAVE A TILE SYSTEM FOR MASSIVE PRODUCTIVITY AND FOR MIXTURE OF INTERNAL APPS" and "https://rectangleapp.com is what i use for tiling on the mac" (founder, in a Claude session on 2026-11-27; accepted with "Yes do it" on 2026-11-29).
-- **One tile system holds every window side by side:** OneMind's own apps, Market apps, custom apps, community apps (D-039) and Linux apps streamed from the box (#786). This is the desktop of D-016 and D-018.
-- **Built today** (`dashboard/src/shell/wm/`): tiling on and off (Alt T) with halves, thirds, quarters and main-and-stack layouts; the snap menu (halves, two-thirds and one third, thirds); snapping by dragging to a screen edge; Alt Shift ← and → for the left and right halves; workspaces on Alt 1 to 9.
-- **Rectangle is the bar to match:** a keyboard shortcut for every position (halves including top and bottom, quarters, thirds, two-thirds, maximise, almost maximise, centre, restore), pressing a shortcut again to step through sizes, moving a window to the next screen in the desktop app, and saved layouts per workspace.
-- **Copy the behaviour, never the code.** Rectangle is a macOS app in Swift (MIT licence per its repository, UNVERIFIED until checked before anything is borrowed); ours runs in the web desktop.
+## D-038 · Not used
+This number was drafted for a tile-system decision and removed before merge: it is superseded by the founder's Spaces decision (2026-11-30). Apps live in Spaces. D-039 and D-040 keep their numbers so references stay stable.
 
 ## D-039 · Community apps combine OneMind's native features through the plugin doors
 **Date:** 2026-11-29 · **Decided by:** Zeus

@@ -2,7 +2,7 @@
 # OneMind apps: start here
 
 **For:** every builder (Claude, Codex, GPT, people) making a OneMind app, and Zeus · **Date:** 2026-11-29 · **Status:** founder-requested ("make sure this is documented somewhere for the apps. Because this would be the starting point for all the other one mind apps", 2026-11-29).
-**Rules this page puts into practice:** D-035 (complete inside the OneMind app, API/CLI/MCP native), D-036 (open data export, forever), D-037 (sharing between hubs later), D-038 (tiling), D-039 (community apps), D-033 (OneMind Sync). Full design: [`docs/design/ONEMIND-APPS.md`](../design/ONEMIND-APPS.md).
+**Rules this page puts into practice:** D-035 (complete inside the OneMind app, API/CLI/MCP native), D-036 (open data export, forever), D-037 (sharing between hubs later), D-039 (community apps), D-033 (OneMind Sync). Full design: [`docs/design/ONEMIND-APPS.md`](../design/ONEMIND-APPS.md).
 
 ## 1. Reminders is the template every app copies
 
@@ -54,7 +54,7 @@ The question (Zeus, 2026-11-29): to replace the apps people use today, the OneMi
 
 **Real phone features, not a web page.** Notifications, camera, microphone, location and the share sheet go through small native modules (Kotlin on Android, Swift on iPhone). Notifications come through the box's own push (UnifiedPush on Android), so nothing depends on Google.
 
-**The same app on every screen.** Domain logic and the local store live in one shared TypeScript app kit used by both the web desktop and the phone, so a reminder behaves the same on the Mac's desktop app (Tauri), the browser and the phone. On the desktop, apps tile side by side (D-038).
+**The same app on every screen.** Domain logic and the local store live in one shared TypeScript app kit used by both the web desktop and the phone, so a reminder behaves the same on the Mac's desktop app (Tauri), the browser and the phone. On the desktop, apps live in Spaces (a Space holds a place, its apps and widgets, and kits).
 
 **What makes it "amazing" and not just complete,** and therefore what the gate checks:
 - every common action in one or two taps, and the whole app usable with a keyboard on the desktop;
@@ -95,7 +95,7 @@ The founder's biggest worry about one app with many apps inside (2026-11-29): wi
 - A separate Reminders icon on iPhone would mean a separate app in the App Store that shares OneMind's code. That is possible later if people ask for it. It is not the plan for 1.0.
 
 ### Desktop and web
-- **Desktop app (Tauri):** each app opens in its own window, tiles beside the others (D-038), and has a link (`onemind://reminders`). Separate dock icons per app are UNVERIFIED and need a check of what Tauri allows on macOS and Windows.
+- **Desktop app (Tauri):** each app opens in its own window inside a Space, and has a link (`onemind://reminders`). Separate dock icons per app are UNVERIFIED and need a check of what Tauri allows on macOS and Windows.
 - **Browser:** each app can be installed from the browser as its own icon (a web app with its own name and start page). This is the same OneMind app underneath.
 
 ### When
