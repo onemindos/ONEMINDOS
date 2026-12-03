@@ -306,8 +306,8 @@ def register(app: FastAPI, gw: Gateway) -> None:
     def register_key(request: Request, p: Principal, name: str, nkey: str, binding: AgentBinding | None,
                      what: str, body: dict) -> dict:
         """#1322 review: registering or replacing an agent's NATS key needs the owner's body-bound step-up
-        (agents.nats_key.set). Sending the saved key again only retries the broker write; a new key is a new
-        holder, so what the old identity was granted ends first."""
+        (agents.nats_key.set), on the key route and on a lobby approval alike. Sending the saved key again only
+        retries the broker write; a new key is a new holder, so what the old identity was granted ends first."""
         pid = keys.validate_set(p, name, nkey)
         saved = keys.saved_key(pid)
         if saved == nkey:
@@ -401,12 +401,15 @@ def register(app: FastAPI, gw: Gateway) -> None:
     @app.post("/v1/agents/lobby/approve", operation_id="agents.lobby.approve", tags=TAGS,
               responses={200: {"model": AgentNatsKey}, **error_responses(401, 403, 404, 409, 422, 503)},
               openapi_extra={"security": [{"bearer": ["users:admin"]}]})
-    def lobby_approve(body: LobbyApproveBody, p: Principal = Depends(principal)):
-        """MH-6, owner only: register the waiting key that shows this pairing code under `name`."""
+    def lobby_approve(body: LobbyApproveBody, request: Request, p: Principal = Depends(principal)):
+        """MH-6, owner only: register the waiting key that shows this pairing code under `name` (the same
+        step-up as PUT /v1/agents/{name}/nats-key, bound to this request's body)."""
         if body.name == "agent:legacy" and p.is_owner:
             raise ApiError(422, "conflict", "Legacy's name belongs to the hub runtime")
         binding = owner_binding(body, p)
-        return lobby.approve(p, body.pairing_code, lambda nkey: keys.set(p, body.name, nkey, binding))
+        return lobby.approve(p, body.pairing_code, lambda nkey: register_key(
+            request, p, body.name, nkey, binding, "approve an agent waiting in the lobby",
+            body.model_dump(mode="json", exclude_unset=True)))
 
     teams = AgentTeams(gw.db, gw.actions, gw.audit, gw.clock, svc)
     app.state.agent_teams = teams

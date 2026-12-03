@@ -32512,7 +32512,7 @@
     },
     "/v1/agents/lobby/approve": {
       "post": {
-        "description": "MH-6, owner only: register the waiting key that shows this pairing code under `name`.",
+        "description": "MH-6, owner only: register the waiting key that shows this pairing code under `name` (the same\nstep-up as PUT /v1/agents/{name}/nats-key, bound to this request's body).",
         "operationId": "agents.lobby.approve",
         "requestBody": {
           "content": {

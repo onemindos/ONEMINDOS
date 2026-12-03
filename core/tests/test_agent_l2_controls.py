@@ -93,6 +93,25 @@ def test_agent_resume_budget_raise_and_nats_key_need_l2(household):
     assert proofs == {"agent.resumed": "passkey:L2", "agent.budget_set": "passkey:L2", "agent.nats_key_set": "passkey:L2"}
 
 
+def test_a_lobby_approval_needs_the_same_l2_as_the_key_route(household):
+    """Approving a waiting key registers it (agents.nats_key.set): the lobby is not a way around the L2 step-up."""
+    c, phone, bio = household
+    from onemind_core.agent_lobby import pairing_code
+
+    lobby = c.app.state.agent_lobby
+    lobby.enabled = True  # the auth callout's switch (routers/net.py); no broker is needed for the approval itself
+    nkey = new_user_key()[1]
+    assert lobby.admit(nkey) is not None
+    body = {"pairing_code": pairing_code(nkey), "name": PID}
+    step, _, out = needs_l2(c, "POST", "/v1/agents/lobby/approve", body, phone, bio)
+    assert (step["op"], step["target"], step["body"]) == ("agents.nats_key.set", PID, body)
+    assert out["nkey"] == nkey and out["id"] == PID
+    assert lobby.view()["candidates"] == []
+    approvals = [e["data"].get("approval") for e in audit_events(c.app.state.gateway.settings)
+                 if e["event"] == "agent.nats_key_set"]
+    assert approvals == ["passkey:L2"]
+
+
 def test_automation_resume_needs_l2_and_pause_stays_immediate(household):
     c, phone, bio = household
     assert c.post("/v1/automation/pause", json={"reason": "away"}, headers=csrf(c)).json()["paused"] is True
