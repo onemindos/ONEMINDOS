@@ -9,6 +9,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { OP } from '../api/client';
 import { ApiError } from '../api/types';
 import { applyEvent, askFailure, emptyAnswer, userMessage, type ChatMessage } from '../ask/legacy';
+import { CommandSheet } from '../ask/CommandSheet';
 import { useVoice } from '../ask/useVoice';
 import { uuidv4 } from '../lib/uuid';
 import { useSignedIn } from '../session';
@@ -46,6 +47,7 @@ export function AskScreen() {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [busy, setBusy] = useState(false);
   const [notSetUp, setNotSetUp] = useState('');
+  const [sheet, setSheet] = useState(false);
   const conversation = useRef<string | undefined>(undefined);
   const abort = useRef<AbortController | undefined>(undefined);
   const voice = useVoice((words) => setText((old) => (old ? `${old} ${words}` : words)));
@@ -89,7 +91,11 @@ export function AskScreen() {
   return (
     <SafeAreaView edges={['top']} style={{ flex: 1 }}>
       <Screen testID="ask">
-        <H1>Ask</H1>
+        <View style={s.row}>
+          <H1>Ask</H1>
+          {features.has(OP.search) ? <Button testID="ask-search" variant="secondary" label="Search" onPress={() => setSheet(true)} /> : null}
+        </View>
+        <CommandSheet visible={sheet} onClose={() => setSheet(false)} />
         {!offered ? (
           <Card>
             <P>This box does not offer Legacy chat yet.</P>
