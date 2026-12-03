@@ -425,7 +425,11 @@ RUN set -eu; \
     # Build-run leftovers that differ between two builds of one commit and that nothing reads: a random machine id \
     # (os/assemble/assemble.py reset_machine_id empties it again per image), ldconfig's cache of directory mtimes \
     # (rebuilt by ldconfig on demand) and update-alternatives' timestamped log. \
+    # nvme-cli's postinst also writes a random NVMe host identity (/etc/nvme/hostnqn, /etc/nvme/hostid): same size, \
+    # new UUID every build, and every box from one image would share it. Only NVMe over Fabrics uses it, and nvme-cli \
+    # derives one from the machine when the files are missing; local sanitize and id-ctrl (I27) do not read it. \
     rm -f /etc/machine-id /var/lib/dbus/machine-id /var/cache/ldconfig/aux-cache /var/log/alternatives.log; : > /etc/machine-id; \
+    rm -f /etc/nvme/hostnqn /etc/nvme/hostid; \
     # The build-time policy-rc.d and dpkg speedup (stage base), and any container-image leftovers a stock Ubuntu base \
     # brings: none may ship (a policy-rc.d would stop every service start on the box). \
     rm -f /usr/sbin/policy-rc.d /etc/dpkg/dpkg.cfg.d/onemind-build-speedup /etc/apt/apt.conf.d/docker-* /etc/dpkg/dpkg.cfg.d/docker-*; \
