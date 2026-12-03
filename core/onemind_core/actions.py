@@ -859,6 +859,8 @@ class ActionService:
         problem = None if (status in allowed or (status is None and allow_absent)) else (
             f"app {app.id!r} is {self.shown_status(status)}"
         )
+        if problem is None and action_type in ("app.install", "app.update"):
+            problem = (rendered["plan"]["objects"][0] or {}).get("images_unknown")   # V-1614-1
         return app, rendered, problem
 
     @staticmethod
@@ -907,6 +909,9 @@ class ActionService:
         for hook in self.app_checks:
             hook(req.type, params, app, "request")
         _, rendered, _ = self.render(req.type, params)
+        unknown = (rendered["plan"]["objects"][0] or {}).get("images_unknown")
+        if unknown:  # V-1614-1: the card could not show what would run, so there is nothing to approve
+            raise ApiError(409, "stale_precondition", unknown, reason="images_unknown")
         if req.plan_sha256 is not None and req.plan_sha256 != rendered["plan_sha256"]:
             raise ApiError(
                 409, "stale_precondition", "the plan changed since you read it; read it again",

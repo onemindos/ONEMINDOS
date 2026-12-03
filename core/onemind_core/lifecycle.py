@@ -188,6 +188,18 @@ def plan_images(app: AppEntry) -> list[str]:
     return static_scan(app)[1]
 
 
+def plan_images_problem(app: AppEntry) -> str | None:
+    """Why plan_images(app) may not be the images that would run (kustomize `images:`, an image-changing patch or
+    replacement; second review V-1614-1), or None. An install or update with a problem is refused at plan time, so
+    the approval card never shows one image while the box would run another."""
+    from .appstore.sources import image_rewrites
+    found = image_rewrites(app)
+    if not found:
+        return None
+    return ("the images this app would run cannot be read from its manifests, so the approval could not show them: "
+            + "; ".join(found))
+
+
 def plan_egress(app: AppEntry) -> list[str]:
     """spec.network.egress as declared, or the rule file's default (`internet`). The executor refuses a CIDR into the
     LAN, the mesh or link-local unless reviewed for the app (policy.egress_entries, X-02)."""
@@ -259,6 +271,10 @@ def render_plan(action_type: str, params: dict, app: AppEntry, runtime: AppRunti
         # S-02 (rv6): hashed with the plan, so the owner approves what the app runs, what it reaches and who it acts as.
         images = plan_images(app)
         obj["images"] = images
+        unknown = plan_images_problem(app)
+        if unknown:  # V-1614-1: refused before approval (ActionService.render and create say so)
+            obj["images_unknown"] = unknown
+            warnings.append("Refused: " + unknown)
         obj["egress"] = plan_egress(app)
         warnings.extend(_egress_warning(e) for e in obj["egress"])
         agent = app.agent
