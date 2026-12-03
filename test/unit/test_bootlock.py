@@ -171,7 +171,10 @@ class UkiRoute(unittest.TestCase):
         """finish() with configure and the role's units stubbed: what it prints and leaves in /run."""
         shown = []
         stubs = {"configure": lambda p, cfg, source: None, "load_state": lambda p: {"node_id": "0123456789ab"},
-                 "start_units": lambda p, st: None, "console": lambda p, m: shown.append(m), "log": lambda m: None}
+                 "start_units": lambda p, st: None, "console": lambda p, m: shown.append(m), "log": lambda m: None,
+                 # Since rv7 OS-03 (main) the password and owner token go through show_secret (screen terminals, the serial
+                 # port only when opted in), not console: capture both, so "no password shown" still means none anywhere.
+                 "show_secret": lambda p, m, serial=False: shown.append(m)}
         for name, fn in stubs.items():
             self.addCleanup(setattr, fb, name, getattr(fb, name))
             setattr(fb, name, fn)

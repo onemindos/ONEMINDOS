@@ -260,7 +260,7 @@ if cmd == "bundle":
         super().setUp()
         self.root = os.path.join(self.t, "repo")
         for rel in ("os/assemble/release-image.sh", "os/assemble/sbrelease.py", "os/update/build-release.sh",
-                    "os/update/channel.json", "os/assemble/signer.ext", "os/boards/x86_64-efi/board.yaml"):
+                    "os/update/check-rauc-keys.sh", "os/update/channel.json", "os/assemble/signer.ext", "os/boards/x86_64-efi/board.yaml"):
             os.makedirs(os.path.join(self.root, os.path.dirname(rel)), exist_ok=True)
             shutil.copy(os.path.join(ROOT, rel), os.path.join(self.root, rel))
         with open(os.path.join(self.root, "os", "assemble", "assemble.py"), "w") as f:
@@ -356,8 +356,22 @@ class BuildRelease(Fixture):
     def setUp(self):
         super().setUp()
         self.keydir = os.path.join(self.t, "keys")
-        crt, _ = cert(self.keydir, "/O=Example Org/CN=unit rauc signer", name="signer")
-        os.rename(crt, os.path.join(self.keydir, "signer.pem"))     # build-release.sh's names: signer.pem + signer.key
+        # build-release.sh's names: signer.pem + signer.key + keyring.pem. Since main's rv8 F4 a release needs keyring.pem =
+        # a RAUC CA the signer chains to (os/update/check-rauc-keys.sh), so the fixture is a throwaway CA and a leaf signer.
+        k = self.keydir
+        os.makedirs(k, exist_ok=True)
+        ssl = lambda *a: subprocess.run(["openssl", *a], check=True, capture_output=True)
+        ssl("req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "365", "-sha256", "-keyout", os.path.join(k, "ca.key"),
+            "-out", os.path.join(k, "keyring.pem"), "-subj", "/O=Example Org/CN=unit rauc ca",
+            "-addext", "basicConstraints=critical,CA:TRUE", "-addext", "keyUsage=critical,keyCertSign,cRLSign")
+        ssl("req", "-newkey", "rsa:2048", "-nodes", "-sha256", "-keyout", os.path.join(k, "signer.key"),
+            "-out", os.path.join(k, "signer.csr"), "-subj", "/O=Example Org/CN=unit rauc signer")
+        ssl("x509", "-req", "-in", os.path.join(k, "signer.csr"), "-CA", os.path.join(k, "keyring.pem"),
+            "-CAkey", os.path.join(k, "ca.key"), "-CAcreateserial", "-days", "365", "-sha256",
+            "-out", os.path.join(k, "signer.pem"), "-extfile", os.path.join(ROOT, "os", "assemble", "signer.ext"))
+        for f in ("ca.key", "signer.csr", "keyring.srl"):
+            if os.path.exists(os.path.join(k, f)):
+                os.remove(os.path.join(k, f))
         self.rel = os.path.join(self.t, "rel")
 
     def run_rel(self, **env):

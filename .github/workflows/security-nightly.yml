@@ -32,8 +32,10 @@
 # OPEN (merge of main into train lane-s, 2026-12-03): a job has one environment, and the x86_64-efi leg of `build` needs
 # both the RAUC signer (rauc-signing, rv8 F3) and the db key (secureboot-signing, Lane S). `build` keeps rauc-signing,
 # so on a publishing run its db-key step finds no key and refuses (fail closed: no x86_64-efi bundle is published
-# unsigned or GRUB-routed). test_sb_release_signing.py RS8 still expects `build` in secureboot-signing and stays red
-# until the x86_64-efi UKI signing moves into its own secureboot-signing job (as installer / installer-sign split, rv8 F17).
+# unsigned or GRUB-routed). Cost: tuf needs build, so that refusal stops the whole publishing run, every board; dry runs
+# are unaffected. Never add ONEMIND_SB_DB_* to rauc-signing or as a repository secret to get round it.
+# test_sb_release_signing.py RS8 still expects `build` in secureboot-signing and stays red until the x86_64-efi UKI
+# signing moves into its own secureboot-signing job (as the installer / installer-sign split did, rv8 F17).
 name: security-nightly
 on:
   schedule:

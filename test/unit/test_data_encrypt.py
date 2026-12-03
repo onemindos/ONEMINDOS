@@ -532,7 +532,8 @@ class Unlock(unittest.TestCase):
             self.assertEqual(de.unlock("/dev/vda7", True, r), "recovery-key")
         self.assertIn("systemd-ask-password", r.lines()[1])
         self.assertNotIn("headless", r.lines()[1])           # headless would forbid the prompt
-        self.assertEqual(r.calls[2], (["cryptsetup", "open", "--key-file", "-", "/dev/vda7", "onemind-data"], RECOVERY))
+        self.assertEqual(r.calls[2], (["cryptsetup", "open", "--allow-discards", "--key-file", "-", "/dev/vda7", "onemind-data"],
+                                      RECOVERY))
 
     def test_no_tpm_goes_straight_to_the_prompt(self):
         r = FakeRunner()
@@ -544,13 +545,27 @@ class Unlock(unittest.TestCase):
     def test_every_attach_passes_trim_to_the_ssd(self):
         """rv7 OS-12: without "discard" the weekly fstrim and btrfs's async discard stop at dm-crypt. On the attach
         line (not only in the header) so boxes encrypted before the fix get TRIM at their next boot too."""
-        for tpm, fail in ((True, None), (True, "tpm2-device"), (False, None)):
-            r = FakeRunner(fail=fail)
-            de.unlock("/dev/vda7", tpm, r)
-            for line in r.lines():
-                opts = line.split()[-1].split(",")
-                self.assertEqual(opts[0], "luks", line)
-                self.assertIn("discard", opts, line)
+        # Since Lane S item G a refused TPM asks for the recovery key and opens the disk with `cryptsetup open` (then
+        # re-seals): that attach must pass TRIM too. Every attach and open line is checked; there is at least one.
+        for tpm, fail, answers in ((True, None, ()), (True, "tpm2-device", ()), (True, "tpm2-device=auto,headless", [RECOVERY]),
+                                   (False, None, ())):
+            r = FakeRunner(fail=fail, answers=answers)
+            with tempfile.TemporaryDirectory() as d, mock.patch.multiple(de, RUN=d, RESEAL_FILE=d + "/r.json"), \
+                 mock.patch.object(de, "secure_boot", return_value="off"), mock.patch.object(de, "say"):
+                de.unlock("/dev/vda7", tpm, r)
+            attaches = [c for c, _ in r.calls if c[:2] in (["systemd-cryptsetup", "attach"], ["cryptsetup", "open"])
+                        or (len(c) > 1 and c[1] == "attach")]
+            self.assertTrue(attaches, r.lines())
+            if answers:
+                self.assertTrue(any(c[1] == "open" for c in attaches), r.lines())
+            for c in attaches:
+                line = " ".join(c)
+                if c[1] == "open":
+                    self.assertIn("--allow-discards", c, line)
+                else:
+                    opts = c[-1].split(",")
+                    self.assertEqual(opts[0], "luks", line)
+                    self.assertIn("discard", opts, line)
 
     def test_three_wrong_keys_leave_it_locked(self):
         self.assertIsNone(de.unlock("/dev/vda7", False, FakeRunner(fail="tries=3")))

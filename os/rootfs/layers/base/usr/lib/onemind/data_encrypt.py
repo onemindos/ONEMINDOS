@@ -687,7 +687,9 @@ def recovery_and_reseal(node, runner=run, tries=3):
         for _ in range(tries):
             a = runner(["systemd-ask-password", "--timeout=0", "--id=onemind-data-recovery", RECOVERY_PROMPT], check=False)
             typed = normalize_key(a.stdout) if a.returncode == 0 else ""
-            if typed and runner(["cryptsetup", "open", "--key-file", "-", node, NAME], input=typed, check=False).returncode == 0:
+            # --allow-discards: TRIM on this attach too (rv7 OS-12), as on the systemd-cryptsetup attach lines above.
+            if typed and runner(["cryptsetup", "open", "--allow-discards", "--key-file", "-", node, NAME], input=typed,
+                                check=False).returncode == 0:
                 key = typed
                 break
             say("that key did not unlock the data disk")
