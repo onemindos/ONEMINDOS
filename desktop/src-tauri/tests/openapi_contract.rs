@@ -72,6 +72,10 @@ const ROUTES: &[(&str, &str, &[&str], Option<(&[&str], &[&str])>)] = &[
     ("get", "/v1/onboarding/settings", &[], Some((&["200"], &["box_name", "time_zone", "backup_choice", "backup_destination_id", "saved"]))),
     ("put", "/v1/onboarding/settings", &[], None),
     ("get", "/v1/events", &["types"], None),
+    // Dictation anywhere: the status card, the model choice and the clip upload (reads `text`).
+    ("get", "/v1/dictation", &[], Some((&["200"], &["state", "message", "engine_configured", "active_model", "kit", "models"]))),
+    ("put", "/v1/dictation/model", &[], None),
+    ("post", "/v1/dictation/transcribe", &[], Some((&["200"], &["text", "record_id"]))),
     // H3: Open in Finder reads the person's active home share (`shares`: kind, state, person_id, name); the spec leaves the body untyped.
     ("get", "/v1/shares/smb", &[], None),
     // H5a: the popover's mode chip, Stop and search (controls.rs).

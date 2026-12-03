@@ -9,6 +9,7 @@ import { OP } from '../api/client';
 import { ApiError } from '../api/types';
 import { applyEvent, askFailure, emptyAnswer, userMessage, type ChatMessage } from '../ask/legacy';
 import { CommandSheet } from '../ask/CommandSheet';
+import { DictationKey } from '../dictation/DictationKey';
 import { useVoice } from '../ask/useVoice';
 import { uuidv4 } from '../lib/uuid';
 import { useSignedIn } from '../session';
@@ -132,6 +133,7 @@ export function AskScreen() {
             {voice.state !== 'unavailable' ? <P muted small>Spoken questions are turned into words on your box and kept as a voice note under Notes.</P> : null}
           </>
         )}
+        <DictationKey />
       </Screen>
     </>
   );

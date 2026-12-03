@@ -63,6 +63,11 @@ export function SettingsScreen() {
       <AppearanceSection />
       <LockSection />
       <BoxSettingsSection />
+      <H2>Dictation</H2>
+      <Card>
+        <P muted small>Speak instead of typing. The text is made on your box.</P>
+        <Button label="Models and history" variant="secondary" onPress={() => nav.navigate('DictationModels' as never)} />
+      </Card>
       <DeviceSection link={link} onLink={onLink} name={name} onName={onName}
         onPermissions={() => nav.navigate('Permissions' as never)} />
       <PushSection deviceApproved={link?.state === 'active'} phone={phone} />

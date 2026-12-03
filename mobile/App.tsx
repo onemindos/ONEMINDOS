@@ -61,6 +61,7 @@ import { usePhoneNodeSync } from './src/lib/usePhoneNode';
 import { DeviceInfoScreen, LiveUsageScreen, NetworkScreen, OsUpdatesScreen, SystemControlsScreen } from './src/screens/SystemScreens';
 import { TipsScreen } from './src/screens/TipsScreen';
 import { SettingsScreen } from './src/screens/SettingsScreen';
+import { DictationModelsScreen } from './src/screens/DictationModelsScreen';
 import { PermissionsScreen } from './src/screens/PermissionsScreen';
 import { useUpdateNeeded } from './src/lib/protocol';
 import { UpdateNeededScreen } from './src/screens/UpdateNeededScreen';
@@ -96,6 +97,7 @@ const linking: LinkingOptions<RootParams> = {
       BuiltinApp: 'builtins/:id/:recordId?',
       Tips: 'tips/:id?',
       Settings: 'settings',
+      DictationModels: 'settings/dictation',
       PhotoBackup: 'photos',
       PhotoAlbums: 'photos/albums',
       Nodes: 'nodes',
@@ -247,6 +249,7 @@ function SignedIn() {
             <Stack.Screen name="SecuritySettings" component={SecuritySettingsScreen} options={{ title: 'Security' }} />
             <Stack.Screen name="RecoverySettings" component={RecoverySettingsScreen} options={{ title: 'Recovery' }} />
             <Stack.Screen name="StandingApprovals" component={StandingApprovalsScreen} options={{ title: 'Standing approvals' }} />
+            <Stack.Screen name="DictationModels" component={DictationModelsScreen} options={{ title: 'Dictation' }} />
             <Stack.Screen name="Permissions" component={PermissionsScreen} />
             <Stack.Screen name="You" component={YouScreen} options={{ title: 'You and your box' }} />
             <Stack.Screen name="Nodes" component={NodesScreen} options={{ title: 'Machines' }} />

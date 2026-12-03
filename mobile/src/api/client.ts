@@ -269,6 +269,11 @@ export type LegacyTurnBody = components['schemas']['Turn'];
 export type SearchHit = components['schemas']['SearchHit'];
 export type RecorderStatus = operations['recorder.status']['responses'][200]['content']['application/json'];
 export type SaveRecording = operations['recorder.save']['requestBody']['content']['application/json'];
+export type DictationStatus = operations['dictation.status']['responses'][200]['content']['application/json'];
+type DictationBody = operations['dictation.transcribe']['requestBody']['content']['application/json'];
+export type DictationClip = Omit<DictationBody, 'format' | 'save'> & Partial<Pick<DictationBody, 'format' | 'save'>>;
+export type Dictated = operations['dictation.transcribe']['responses'][200]['content']['application/json'];
+export type DictationEntry = operations['dictation.history']['responses'][200]['content']['application/json'][number];
 export type SavedRecording = operations['recorder.save']['responses'][200]['content']['application/json'];
 export type MessagesChat = operations['messages.chat.get']['responses'][200]['content']['application/json'];
 export type MessagesCommand = operations['messages.chat.submit']['requestBody']['content']['application/json'];
@@ -304,6 +309,10 @@ export interface OneMindApi {
   legacyBriefing?(): Promise<{ text: string }>;
   /** G1g: the box's own search across apps, pages, files and tips. */
   search?(query: string): Promise<SearchHit[]>;
+  dictationStatus?(): Promise<DictationStatus>;
+  dictationChooseModel?(id: string): Promise<DictationStatus>;
+  dictationTranscribe?(clip: DictationClip): Promise<Dictated>;
+  dictationHistory?(): Promise<DictationEntry[]>;
   saveRecording?(body: SaveRecording, key: string): Promise<SavedRecording>;
   createBuiltinRecord?(appId: string, body: BuiltinRecordInput, key: string): Promise<BuiltinRecord>;
   /** PUT with the version the edit started from; the box answers 409 `stale_precondition` when the record moved on. */
@@ -825,6 +834,18 @@ export class HttpApi implements OneMindApi {
   }
   recorderStatus() {
     return this.req<RecorderStatus>('GET', '/v1/recorder');
+  }
+  dictationStatus() {
+    return this.req<DictationStatus>('GET', '/v1/dictation');
+  }
+  dictationChooseModel(id: string) {
+    return this.req<DictationStatus>('PUT', '/v1/dictation/model', { id });
+  }
+  dictationTranscribe(clip: DictationClip) {
+    return this.req<Dictated>('POST', '/v1/dictation/transcribe', clip, 'object', { timeoutMs: 110000 });
+  }
+  dictationHistory() {
+    return this.req<DictationEntry[]>('GET', '/v1/dictation/history', undefined, 'array');
   }
   saveRecording(body: SaveRecording, key: string) {
     return this.req<SavedRecording>('POST', '/v1/recorder', body, 'object', { timeoutMs: 110000, headers: { 'Idempotency-Key': key } });
