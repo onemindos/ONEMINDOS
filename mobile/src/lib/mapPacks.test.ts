@@ -28,7 +28,7 @@ jest.mock('../device/files', () => {
   return { Directory, File, Paths: { document: 'doc' } };
 });
 const api = { mapPackRequest: (id: string) => ({ url: `https://hub/v1/map/packs/${id}/archive`, headers: { Authorization: 'Bearer t' } }) } as never;
-const pack = { id: 'ny', region: 'New York', bytes: 100, sha256: 'a'.repeat(64), installed_at: '2026-12-01T00:00:00Z' };
+const pack = { id: 'ny', region: 'New York', bytes: 100, sha256: 'a'.repeat(64), installed_at: '2026-12-01T00:00:00Z', source: 'catalogue' as const };
 
 beforeEach(() => mockFiles.clear());
 

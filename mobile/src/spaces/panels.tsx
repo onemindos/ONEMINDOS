@@ -22,8 +22,8 @@ import {
 } from './summaries';
 
 const hasOwn = (o: object, k: string) => Object.prototype.hasOwnProperty.call(o, k);
-const TABS = { apps: 'Apps', map: 'Map', approvals: 'Approvals' } as const;
-const SCREENS = { activity: 'Activity', backups: 'Backups', files: 'Files', inbox: 'Inbox', nodes: 'Nodes', updates: 'OsUpdates' } as const;
+const TABS = { apps: 'Apps', map: 'Map', approvals: 'Approvals', inbox: 'Inbox' } as const;
+const SCREENS = { activity: 'Activity', backups: 'Backups', files: 'Files', nodes: 'Nodes', updates: 'OsUpdates' } as const;
 
 /** Whether the phone has a live card for this panel id. */
 export const hasLiveCard = (id: string) =>

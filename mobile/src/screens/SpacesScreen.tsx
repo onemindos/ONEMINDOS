@@ -4,7 +4,6 @@ import type { SpacesDocument } from '@onemind/sdk';
 import { useCallback, useMemo, useState } from 'react';
 import { PanResponder, View } from 'react-native';
 import { ApiError } from '../api/types';
-import { SafeAreaView } from 'react-native-safe-area-context';
 import type { TabParams } from '../nav';
 import { HomeScreenActions } from './HomeScreenActions';
 import { useSignedIn } from '../session';
@@ -106,7 +105,7 @@ export function SpacesScreen() {
   };
   const reload = () => { stopEdit(); setState({}); setReadVersion(v => v + 1); };
 
-  return <SafeAreaView edges={['top']} style={{ flex: 1 }}>
+  return <View style={{ flex: 1 }}>
     <View {...(draft ? {} : swipe.panHandlers)} style={{ flex: 1 }}>
       <Screen testID="spaces-screen">
         {!api.spaces && <P muted>Spaces are unavailable on this box.</P>}
@@ -142,7 +141,7 @@ export function SpacesScreen() {
         </>}
       </Screen>
     </View>
-  </SafeAreaView>;
+  </View>;
 }
 
 /** The first tab: the person's Spaces, or Home on a box that has no Spaces yet. */

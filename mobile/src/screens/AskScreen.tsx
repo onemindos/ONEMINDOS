@@ -5,7 +5,6 @@
 import { useNavigation } from '@react-navigation/native';
 import { useEffect, useRef, useState } from 'react';
 import { Pressable, ScrollView, Text, TextInput, View } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
 import { OP } from '../api/client';
 import { ApiError } from '../api/types';
 import { applyEvent, askFailure, emptyAnswer, userMessage, type ChatMessage } from '../ask/legacy';
@@ -89,7 +88,7 @@ export function AskScreen() {
   const openApproval = (id: string) => nav.navigate('Tabs', { screen: 'Approvals', params: { id, reviewKey: Date.now() } } as never);
 
   return (
-    <SafeAreaView edges={['top']} style={{ flex: 1 }}>
+    <>
       <Screen testID="ask">
         <View style={s.row}>
           <H1>Ask</H1>
@@ -134,6 +133,6 @@ export function AskScreen() {
           </>
         )}
       </Screen>
-    </SafeAreaView>
+    </>
   );
 }

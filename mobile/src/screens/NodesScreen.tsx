@@ -82,7 +82,7 @@ export function NodesScreen() {
   const list = [...(nodes ?? [])].sort((a, b) => (a.role === 'hub' ? -1 : b.role === 'hub' ? 1 : a.hostname.localeCompare(b.hostname)));
   return (
     <Screen testID="nodes">
-      <H1>Nodes</H1>
+      <H1>Machines</H1>
       <P muted small>A node is stale after 30 s without a heartbeat and offline after 2 minutes.</P>
       {list.length === 0 ? <P muted>No node has reported yet.</P> : list.map((n) => <NodeCard key={n.node_id} n={n} now={now} f={{ fetchedAt, hubOffsetMs }} />)}
       <PhoneNodes />

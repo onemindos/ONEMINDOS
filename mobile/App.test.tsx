@@ -26,7 +26,7 @@ describe('app shell', () => {
     for (const b of await listBoxes()) await forgetBox(b.hubUrl);
   });
 
-  it('starts at Connect with passkey sign-in first, signs in with a token, and reaches the Inbox through Me', async () => {
+  it('starts at Connect with passkey sign-in first, signs in with a token, then reaches the Inbox tab and the You screen behind the avatar', async () => {
     await render(<AppRoot deps={deps()} />);
     expect(await screen.findByTestId('brand-mark')).toBeTruthy();
     expect(screen.getByTestId('passkey-sign-in')).toBeTruthy();
@@ -38,12 +38,16 @@ describe('app shell', () => {
     expect(await screen.findByText('Home OneMind')).toBeTruthy();
     await fireEvent.press(screen.getByTestId('review-first'));
     expect(await screen.findByTestId('pending-act-0001')).toBeTruthy();
-    await fireEvent.press(screen.getByTestId('tab-me'));
-    for (const id of ['Settings', 'Activity', 'Inbox', 'Nodes', 'Tips', 'DeviceInfo', 'PhotoBackup']) {
-      expect(await screen.findByTestId(`more-${id}`)).toBeTruthy();
-    }
-    await fireEvent.press(await screen.findByTestId('more-Inbox'));
+    await fireEvent.press(screen.getByTestId('tab-inbox'));
+    await fireEvent.press(await screen.findByTestId('inbox-seg-alerts'));
     expect(await screen.findByTestId('ntf-ntf_demo_01')).toBeTruthy();
+    await fireEvent.press(screen.getByTestId('avatar'));
+    for (const id of ['Settings', 'Nodes', 'Tips', 'DeviceInfo', 'PhotoBackup']) {
+      expect(await screen.findByTestId(`you-${id}`)).toBeTruthy();
+    }
+    // Inbox and Activity have one home each, the Inbox tab; they are not repeated behind the avatar.
+    expect(screen.queryByTestId('you-Inbox')).toBeNull();
+    expect(screen.queryByTestId('you-Activity')).toBeNull();
   });
 
   it('Connect offers no demo: only your own hub', async () => {
@@ -110,16 +114,27 @@ describe('built-in apps', () => {
     expect(builtinRecord).toHaveBeenCalledWith('notes', 'record1');
   });
 
-  it('has the Spaces, Map, Ask, Apps and Me bar, with Needs you one tap away on every tab', async () => {
+  it('has the Spaces, Map, Ask, Apps and Inbox bar, a top bar on every tab, and a Needs you pill only while something waits', async () => {
     await render(<AppRoot deps={deps()} />);
     await fireEvent.changeText(screen.getByTestId('hub-url'), 'https://hub.example');
     await fireEvent.press(screen.getByTestId('use-token'));
     await fireEvent.changeText(screen.getByTestId('token'), 'owner-demo');
     await fireEvent.press(screen.getByTestId('connect'));
     await screen.findByText('Home OneMind');
-    for (const name of ['Spaces', 'Map', 'Ask', 'Apps', 'Me']) expect(screen.getAllByRole('button', { name: new RegExp(`^${name}`) }).length).toBeGreaterThan(0);
+    for (const name of ['Spaces', 'Map', 'Ask', 'Apps', 'Inbox']) expect(screen.getAllByRole('button', { name: new RegExp(`^${name}`) }).length).toBeGreaterThan(0);
+    expect(screen.queryByTestId('tab-me')).toBeNull();
+    for (const tab of ['tab-map', 'tab-ask', 'tab-apps', 'tab-inbox', 'tab-spaces']) {
+      await fireEvent.press(screen.getByTestId(tab));
+      expect(await screen.findByTestId('box-button')).toBeTruthy();
+      expect(screen.getByTestId('path-dot')).toBeTruthy();
+      expect(screen.getByTestId('avatar')).toBeTruthy();
+      expect(screen.getByTestId('tab-needs-you')).toBeTruthy();
+    }
     await fireEvent.press(screen.getByTestId('tab-ask'));
     expect(await screen.findByTestId('ask')).toBeTruthy();
+    // A long press on Ask is the push-to-talk entry; with no speech on the box it says so and records nothing.
+    await fireEvent(screen.getByTestId('tab-ask'), 'longPress');
+    expect(await screen.findByTestId('ask-talk')).toBeTruthy();
     // From the Ask tab, the sheet lists what is waiting and a row opens its review.
     await fireEvent.press(screen.getByTestId('tab-needs-you'));
     expect(await screen.findByTestId('needs-you-sheet')).toBeTruthy();
@@ -200,7 +215,7 @@ describe('approval notifications open the named card', () => {
     const { api, session } = asOwner();
     await render(<AppRoot deps={session} />);
     await waitFor(() => expect(clearResponse).toHaveBeenCalled());
-    expect(screen.queryByTestId('tab-me')).toBeNull();
+    expect(screen.queryByTestId('tab-inbox')).toBeNull();
     await act(async () => releaseLink(null));
     await expectTarget();
     expect(api.approve).not.toHaveBeenCalled();
@@ -220,8 +235,8 @@ describe('approval notifications open the named card', () => {
     expect(schedule).not.toHaveBeenCalled();
 
     notifications.mockResolvedValue([item]);
-    await fireEvent.press(screen.getByTestId('tab-me'));
-    await fireEvent.press(await screen.findByTestId('more-Inbox'));
+    await fireEvent.press(screen.getByTestId('tab-inbox'));
+    await fireEvent.press(await screen.findByTestId('inbox-seg-alerts'));
     await act(async () => screen.getByTestId('inbox').props.refreshControl.props.onRefresh());
     await waitFor(() => expect(schedule).toHaveBeenCalledWith({
       identifier: `ntf:${item.id}`,
@@ -244,7 +259,7 @@ describe('approval notifications open the named card', () => {
     });
     const { api, session } = asOwner();
     await render(<AppRoot deps={session} />);
-    await screen.findByTestId('tab-me');
+    await screen.findByTestId('tab-inbox');
     const tap = () => act(async () => {
       for (const fn of listeners) fn({ url: `onemind://approvals?review=${target}` });
     });
