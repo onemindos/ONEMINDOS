@@ -15,7 +15,7 @@ Run inside the tools container (os/rootfs/Containerfile target "tools"), as root
                      [--sb-key K --sb-cert C --work W]
   assemble.py image  (tree + ext4 + disk + bundle in one go; see --help)
 """
-import argparse, glob, hashlib, os, shutil, struct, subprocess, sys, tempfile, uuid
+import argparse, glob, hashlib, os, re, shutil, struct, subprocess, sys, tempfile, uuid
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import uki  # noqa: E402  (Secure Boot: signed unified kernel images, S-13)
@@ -579,12 +579,30 @@ def cmd_disk(a):
 
 
 # ------------------------------------------------------------------ bundle
+DATA_FORMAT_FILE = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                                "rootfs", "layers", "base", "usr", "lib", "onemind", "data-format")
+
+
+def data_format():
+    """The newest data disk format the image reads (#1117): ONEMIND_DATA_FORMAT in the image's data-format file."""
+    m = re.search(r"(?m)^ONEMIND_DATA_FORMAT=([0-9]+)$", open(DATA_FORMAT_FILE).read())
+    if not m:
+        sys.exit(f"ERROR: {DATA_FORMAT_FILE} has no ONEMIND_DATA_FORMAT=<n> line")
+    return int(m.group(1))
+
+
+def bundle_meta():
+    """RAUC custom metadata ([meta.<label>]): rauc-pre-install on the box reads data-format and refuses a bundle
+    that could not read the box's data disk (#1117). A bundle without it is from before #1117: format 1 (ext4)."""
+    return f"\n[meta.onemind]\ndata-format={data_format()}\n"
+
+
 def bundle_manifest(board, version, fmt, efi=False):
     m = (f"[update]\ncompatible={board['compatible']}\nversion={version}\n\n"
          f"[bundle]\nformat={fmt}\n\n[image.rootfs]\nfilename=rootfs.ext4\n")
     if efi:   # the slot's signed UKIs, written to the target's boot partition (system.conf: [slot.efi.N] parent=rootfs.N)
         m += "\n[image.efi]\nfilename=efi.vfat\n"
-    return m
+    return m + bundle_meta()
 
 
 def cmd_bundle(a):

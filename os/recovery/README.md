@@ -70,6 +70,16 @@ With the data disk gone there is no gateway, no NATS and no stored phone-push cr
 - The status page is plain HTTP on IPv4. The planned rescue console (UPDATES §3.5) is HTTPS with the box CA, which lives on `/data`.
 - Only the "partition missing" case is tested in QEMU; see `test/qemu/CRITERIA-DATAFAIL.md` §3.
 
+## 6a. A data disk made by a newer version (#1117)
+
+A box installed with #975 or later has a btrfs `/data`, inside LUKS2 when it has a TPM. A OneMind version from before #975 cannot open that disk; booted against it, it lands in recovery mode with the data out of reach. Three guards keep that from happening, and say so plainly when it does:
+
+1. **The update path refuses.** Every bundle carries `[meta.onemind] data-format=<n>` (from `/usr/lib/onemind/data-format`; a bundle without it reads only format 1, ext4). `rauc-pre-install` belongs to the *running* system, so even an old bundle is checked by new code: if the box's data disk is a higher format than the bundle reads, it exits before writing the trial marker or any slot, and RAUC aborts the install.
+2. **The disk says what it is.** On every good boot `onemind-data-check` writes `/data/onemind/data-format` (`format=1` for ext4, `format=2` for btrfs, plain or in LUKS2), raised and never lowered.
+3. **An older version refuses to touch it.** A version that finds a marker (or, when it cannot mount the disk, a filesystem signature) of a newer format than it reads never writes to it, not even the boot probe: it remounts `/data` read-only, puts RAM state over the binds and enters recovery mode with reason **`data-too-new`**. The page says the data is intact and how to go back. Recovery mode does **not** reset that slot's try counter, so after 3 restarts GRUB returns to the other (newer) slot by itself, and the health gate records that version as `image-bad` (it can never read this disk).
+
+Guard 3 only exists in versions with this change; a version from before it still shows the generic `unmountable` page. Guard 1 is what protects those boxes.
+
 ## 7. Files
 
 | File | Installed as | Role |
@@ -79,5 +89,6 @@ With the data disk gone there is no gateway, no NATS and no stored phone-push cr
 | `onemind-recovery` + `.service` | same | note, slot decision, alert, page (§2 step 5, §3, §4) |
 | `onemind-recovery-respond`, `onemind-recovery-web.service` | same | the status page on :8080 |
 | `os/rootfs/layers/base/etc/fstab`, `os/boards/rpi5/rootfs/etc/fstab` | `/etc/fstab` | `nofail` + device timeout |
-| `os/rauc/handlers/rauc-pre-install` | `/usr/lib/onemind/` | writes the ESP copy of the marker |
+| `os/rauc/handlers/rauc-pre-install` | `/usr/lib/onemind/` | writes the ESP copy of the marker; refuses a bundle that cannot read the data disk (§6a) |
+| `os/rootfs/layers/base/usr/lib/onemind/data-format` | `/usr/lib/onemind/` | the newest data disk format this version reads (§6a) |
 | `os/gate/onemind-health-gate` | `/usr/lib/onemind/` | reads the ESP notes, `environment-bad` on fall-back |
