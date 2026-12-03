@@ -40,6 +40,8 @@ import { AgentsScreen } from './src/screens/AgentsScreen';
 import { PeopleScreen } from './src/screens/PeopleScreen';
 import { AutomationScreen } from './src/screens/AutomationScreen';
 import { BackupsScreen } from './src/screens/BackupsScreen';
+import { NotificationsSettingsScreen, RecoverySettingsScreen, SecuritySettingsScreen } from './src/screens/settings/SettingsPages';
+import { StandingApprovalsScreen } from './src/screens/settings/StandingApprovalsScreen';
 import { TerminalScreen } from './src/screens/TerminalScreen';
 import { FilesScreen } from './src/screens/FilesScreen';
 import { MigrateScreen } from './src/screens/MigrateScreen';
@@ -244,6 +246,10 @@ function SignedIn() {
             <Stack.Screen name="AppDetail" component={AppDetailScreen} options={{ title: 'App' }} />
             <Stack.Screen name="Tips" component={TipsScreen} />
             <Stack.Screen name="Settings" component={SettingsScreen} />
+            <Stack.Screen name="NotificationsSettings" component={NotificationsSettingsScreen} options={{ title: 'Notifications' }} />
+            <Stack.Screen name="SecuritySettings" component={SecuritySettingsScreen} options={{ title: 'Security' }} />
+            <Stack.Screen name="RecoverySettings" component={RecoverySettingsScreen} options={{ title: 'Recovery' }} />
+            <Stack.Screen name="StandingApprovals" component={StandingApprovalsScreen} options={{ title: 'Standing approvals' }} />
             <Stack.Screen name="Permissions" component={PermissionsScreen} />
             <Stack.Screen name="Inbox" component={InboxScreen} />
             <Stack.Screen name="Nodes" component={NodesScreen} />
