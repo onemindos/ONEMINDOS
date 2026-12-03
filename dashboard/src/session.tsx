@@ -3,7 +3,7 @@ import { createContext, useCallback, useEffect, useContext, useMemo, useRef, use
 import { HttpApi, type OneMindApi } from './api/client';
 import { DEMO_TOKENS } from './api/fixtures';
 import { MockApi } from './api/mock';
-import type { Principal } from './api/types';
+import type { Principal, PrincipalRole } from './api/types';
 import { clearContactVault } from './data/contactVault';
 import { personKey } from './data/prefs';
 import type { PrincipalInfo } from './api/wiring';
@@ -12,9 +12,8 @@ import { readLock, saveLock, type LockSummary } from './shell/lock/state';
 /**
  * Can the signed-in principal approve or deny?
  * - 'yes' / 'no' when we know the role (mock mode, or after the gateway said 403).
- * - 'unknown' against a real gateway: contract v0 has no "who am I" route, so we
- *   leave the buttons on and let the gateway enforce owner-only (it returns 403
- *   permission_denied, after which we switch to 'no'). The gateway is the
+ * - 'unknown' against a real gateway until GET /v1/me answers (abilitiesFromMe);
+ *   a 403 permission_denied also switches it to 'no'. The gateway is the
  *   security boundary; the UI only avoids offering what will be refused.
  */
 export type DecideAbility = 'yes' | 'no' | 'unknown';
@@ -29,9 +28,29 @@ export function abilitiesFromMe(me: { scopes: string[]; capabilities: string[] }
   };
 }
 
+const PERSON_ROLES: ReadonlySet<string> = new Set<PrincipalRole>(['owner', 'adult', 'guest', 'child', 'teen']);
+
+/**
+ * The session principal from the GET /v1/me answer (#1284). A real hub's session starts with no principal
+ * (main.tsx passes no knownPrincipal), so every screen that gates on `principal.role` hid its owner controls
+ * until this filled it in. The gateway is the authority: it reads the role from the token's user row and
+ * still checks it on every owner route; this only decides what the UI offers. An agent is always role
+ * 'agent' whatever its tokens file says (core auth.Principal.is_owner refuses agents too). Any other kind
+ * (plugin, automation, node) or a role this dashboard does not know leaves the principal unknown.
+ */
+export function principalFromMe(p: PrincipalInfo | null | undefined): Principal | undefined {
+  if (!p || typeof p.id !== 'string' || !p.id) return undefined;
+  if (p.kind === 'agent') return { id: p.id, kind: 'agent', role: 'agent' };
+  if (p.kind === 'person' && typeof p.role === 'string' && PERSON_ROLES.has(p.role)) {
+    return { id: p.id, kind: 'person', role: p.role as PrincipalRole };
+  }
+  return undefined;
+}
+
 export interface Session {
   token: string;
   api: OneMindApi;
+  /** Who is signed in: known at once in the demo, filled from GET /v1/me on a real hub (principalFromMe). */
   principal: Principal | undefined;
   /** Whose preferences this browser shows: the principal id, or a token fingerprint (prefs.ts). */
   person: string;
@@ -117,7 +136,8 @@ export function SessionProvider({ deps, children }: { deps: SessionDeps; childre
           if (!live) return;
           const a = abilitiesFromMe(me);
           setSession((s) => (s && s.token === meToken ? { ...s, canDecide: s.canDecide === 'no' ? 'no' : a.canDecide,
-            canRequest: a.canRequest, account: me.principal, scoped: true, setupPending: !!me.setup_pending } : s));
+            canRequest: a.canRequest, account: me.principal, principal: s.principal ?? principalFromMe(me.principal),
+            scoped: true, setupPending: !!me.setup_pending } : s));
         },
         () => {
           if (!live) return;
