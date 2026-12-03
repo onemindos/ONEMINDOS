@@ -91,6 +91,16 @@ type Config struct {
 	// unchanged; only freshness is relaxed, because a box that was offline
 	// cannot have fresh metadata. Online checks never use it. Default 90 days.
 	OfflineGrace time.Duration
+	// Mirrors is the ordered list of places the channel is read from (key
+	// mirrors = a, b, c): each entry is an https URL (or loopback http) laid
+	// out like URL, or an absolute directory path (USB stick or mounted LAN
+	// share, read offline with OfflineGrace). The client tries them in order
+	// and falls back to the next on any failure; everything is verified by TUF
+	// whichever one answers. Default: just URL, as before.
+	Mirrors []string
+	// MirrorTimeout bounds each metadata request to one mirror, so a dead
+	// host costs seconds, not the cycle. Default 30s.
+	MirrorTimeout time.Duration
 	// Ignored lists the unknown keys found in the file (sorted).
 	Ignored []string
 }
@@ -112,6 +122,7 @@ func Defaults(channel string) Config {
 		RebootInhibitFile: "/run/onemind/reboot-inhibit",
 		CheckInterval:     time.Hour,
 		OfflineGrace:      DefaultOfflineGrace,
+		MirrorTimeout:     30 * time.Second,
 	}
 	c.Policy, c.RequireSnapshot = PolicyNotify, true
 	if channel == ChannelSecurity {
@@ -260,6 +271,13 @@ func parseConfig(b []byte, catalog bool) (*Config, error) {
 			if err == nil && (c.OfflineGrace < 0 || c.OfflineGrace > MaxOfflineGrace) {
 				err = fmt.Errorf("must be between 0 and %s", MaxOfflineGrace)
 			}
+		case "mirrors":
+			c.Mirrors, err = parseMirrors(v)
+		case "mirror_timeout":
+			c.MirrorTimeout, err = time.ParseDuration(v)
+			if err == nil && (c.MirrorTimeout < time.Second || c.MirrorTimeout > 10*time.Minute) {
+				err = fmt.Errorf("must be between 1s and 10m")
+			}
 		case "check_interval":
 			c.CheckInterval, err = time.ParseDuration(v)
 			if err == nil && c.CheckInterval < time.Minute {
@@ -289,6 +307,39 @@ func parseConfig(b []byte, catalog bool) (*Config, error) {
 		return nil, fmt.Errorf("restic_binary and restic_repository must be set together")
 	}
 	return &c, nil
+}
+
+// parseMirrors reads the mirrors value: entries separated by commas or spaces,
+// each an absolute directory path or a URL checkURL accepts, without
+// credentials in it (the list is shown in status output).
+func parseMirrors(v string) ([]string, error) {
+	var out []string
+	seen := map[string]bool{}
+	for _, m := range strings.FieldsFunc(v, func(r rune) bool { return r == ',' || r == ' ' || r == '\t' }) {
+		if strings.HasPrefix(m, "/") {
+			m = strings.TrimRight(m, "/")
+			if m == "" {
+				return nil, fmt.Errorf("mirror directory must not be /")
+			}
+		} else {
+			if err := checkURL(m); err != nil {
+				return nil, fmt.Errorf("%q: %w", m, err)
+			}
+			if u, _ := url.Parse(m); u.User != nil {
+				return nil, fmt.Errorf("%q: credentials in a mirror URL are not allowed", m)
+			}
+			m = strings.TrimRight(m, "/")
+		}
+		if seen[m] {
+			return nil, fmt.Errorf("%q listed twice", m)
+		}
+		seen[m] = true
+		out = append(out, m)
+	}
+	if len(out) == 0 {
+		return nil, fmt.Errorf("empty")
+	}
+	return out, nil
 }
 
 // checkURL allows https anywhere and plain http only to loopback (a local

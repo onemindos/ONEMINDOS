@@ -51,31 +51,97 @@ type Engine struct {
 
 // source is where one run reads the channel from.
 type source struct {
-	cfg    *Config // URL and TargetsURL rewritten for a mirror
-	hc     *http.Client
-	ref    time.Time // TUF reference time; zero = now
-	mirror string
+	cfg     *Config // URL and TargetsURL rewritten for this mirror
+	hc      *http.Client
+	ref     time.Time // TUF reference time; zero = now
+	mirror  string    // set for a directory mirror (offline grace applies)
+	name    string    // what to show: the URL or directory
+	timeout time.Duration
 }
 
-func (e *Engine) source(now time.Time) (source, error) {
-	if e.Mirror == "" {
-		return source{cfg: e.Cfg, hc: e.HTTP, ref: e.TUFTime}, nil
+// sources returns the ordered places to try. --mirror (Engine.Mirror) wins and
+// is the only one; otherwise Cfg.Mirrors, or the single URL.
+func (e *Engine) sources(now time.Time) ([]source, error) {
+	if e.Mirror != "" {
+		s, err := e.dirSource(e.Mirror, now)
+		return []source{s}, err
 	}
-	if !filepath.IsAbs(e.Mirror) {
-		return source{}, fmt.Errorf("mirror %q: must be an absolute directory path", e.Mirror)
+	if len(e.Cfg.Mirrors) == 0 {
+		return []source{{cfg: e.Cfg, hc: e.HTTP, ref: e.TUFTime, name: e.Cfg.URL, timeout: e.Cfg.MirrorTimeout}}, nil
 	}
-	if fi, err := os.Stat(e.Mirror); err != nil || !fi.IsDir() {
-		return source{}, fmt.Errorf("mirror %q: not a readable directory", e.Mirror)
+	var out []source
+	for _, m := range e.Cfg.Mirrors {
+		if strings.HasPrefix(m, "/") {
+			s, err := e.dirSource(m, now)
+			if err != nil {
+				// An unplugged stick is not fatal: keep the entry so the
+				// attempt is reported and the next mirror is tried.
+				s = source{name: m, mirror: m}
+				s.cfg = nil
+			}
+			out = append(out, s)
+			continue
+		}
+		mc := *e.Cfg
+		mc.URL = m
+		if m != e.Cfg.URL {
+			mc.TargetsURL = m
+		}
+		out = append(out, source{cfg: &mc, hc: e.HTTP, ref: e.TUFTime, name: m, timeout: e.Cfg.MirrorTimeout})
+	}
+	return out, nil
+}
+
+func (e *Engine) dirSource(dir string, now time.Time) (source, error) {
+	if !filepath.IsAbs(dir) {
+		return source{}, fmt.Errorf("mirror %q: must be an absolute directory path", dir)
+	}
+	if fi, err := os.Stat(dir); err != nil || !fi.IsDir() {
+		return source{}, fmt.Errorf("mirror %q: not a readable directory", dir)
 	}
 	tr := &http.Transport{}
-	tr.RegisterProtocol("file", http.NewFileTransport(http.Dir(e.Mirror)))
+	tr.RegisterProtocol("file", http.NewFileTransport(http.Dir(dir)))
 	mc := *e.Cfg
 	mc.URL, mc.TargetsURL = "file:///", "file:///"
 	ref := e.TUFTime
 	if ref.IsZero() {
 		ref = now
 	}
-	return source{cfg: &mc, hc: &http.Client{Transport: tr}, ref: ref.Add(-e.Cfg.OfflineGrace), mirror: e.Mirror}, nil
+	return source{cfg: &mc, hc: &http.Client{Transport: tr}, ref: ref.Add(-e.Cfg.OfflineGrace), mirror: dir, name: dir}, nil
+}
+
+// fetchFrom tries each source in order and returns the first verified index
+// and its position. A mirror that is unreachable, slow, stale, or serves
+// metadata TUF refuses is skipped (never trusted); the errors are joined.
+func (e *Engine) fetchFrom(srcs []source) (*Index, int, error) {
+	var errs []error
+	for i, s := range srcs {
+		idx, err := e.fetchOne(s)
+		if err == nil {
+			return idx, i, nil
+		}
+		if len(srcs) > 1 {
+			e.Log.Warn("mirror failed, trying the next", "mirror", s.name, "err", err)
+			err = fmt.Errorf("mirror %s: %w", s.name, err)
+		}
+		errs = append(errs, err)
+	}
+	return nil, -1, errors.Join(errs...)
+}
+
+func (e *Engine) fetchOne(s source) (*Index, error) {
+	if s.cfg == nil {
+		return nil, fmt.Errorf("mirror %q: not a readable directory", s.name)
+	}
+	hc := s.hc
+	if s.timeout > 0 && hc != nil {
+		c := *hc
+		if c.Timeout == 0 || c.Timeout > s.timeout {
+			c.Timeout = s.timeout
+		}
+		hc = &c
+	}
+	return fetchIndex(s.cfg, hc, s.ref)
 }
 
 // New returns an Engine wired to the real rauc, restic and reboot command.
@@ -193,11 +259,11 @@ func (e *Engine) run(ctx context.Context, mode Mode, noReboot bool, version stri
 	now := e.Now()
 	ts := now.UTC().Format(time.RFC3339)
 	st.LastCheck = &ts
-	src, err := e.source(now)
+	srcs, err := e.sources(now)
 	if err != nil {
 		return res, e.fail(st, "", err.Error())
 	}
-	idx, err := fetchIndex(src.cfg, src.hc, src.ref)
+	idx, used, err := e.fetchFrom(srcs)
 	if err != nil {
 		e.Log.Warn("update check failed", "channel", e.Cfg.Channel, "err", err)
 		st.LastResult = "check failed: " + err.Error()
@@ -206,6 +272,7 @@ func (e *Engine) run(ctx context.Context, mode Mode, noReboot bool, version stri
 		}
 		return res, errors.Join(err, st.Save(e.Cfg))
 	}
+	st.Mirror = srcs[used].name
 	cand, skips := selectTarget(e.Cfg, idx, box, bad, version)
 	res.Candidate, res.Skips = cand, skips
 	if version != "" && cand == nil {
@@ -248,7 +315,7 @@ func (e *Engine) run(ctx context.Context, mode Mode, noReboot bool, version stri
 		}
 		return res, st.Save(e.Cfg)
 	}
-	if err := e.install(ctx, st, src, idx, cand, box.Version); err != nil {
+	if err := e.install(ctx, st, srcs[used:], idx, cand, box.Version); err != nil {
 		return res, err
 	}
 	res.Rebooted = e.maybeReboot(ctx, st, mode, noReboot)
@@ -307,7 +374,7 @@ func (e *Engine) reconcile(st *Status, box Box, bad BadReleases, prev string) {
 	}
 }
 
-func (e *Engine) install(ctx context.Context, st *Status, src source, idx *Index, t *Target, from string) error {
+func (e *Engine) install(ctx context.Context, st *Status, srcs []source, idx *Index, t *Target, from string) error {
 	to := t.Meta.Version
 	st.State, st.TargetVersion, st.FromVersion, st.Warnings, st.Snapshot = heartbeat.UpdateDownloading, to, from, nil, ""
 	st.PreviousVersion = "" // the install is about to overwrite the other slot
@@ -315,14 +382,34 @@ func (e *Engine) install(ctx context.Context, st *Status, src source, idx *Index
 	if err := st.Save(e.Cfg); err != nil {
 		return err
 	}
-	if src.mirror != "" {
-		st.Warnings = append(st.Warnings, "installed from mirror "+src.mirror+" (metadata freshness grace "+src.cfg.OfflineGrace.String()+")")
+	// The index came from srcs[0]; if its bundle download fails, the next
+	// mirrors are tried. The bundle is checked against the signed length and
+	// hashes whoever served it.
+	var bundle string
+	var derrs []error
+	for _, src := range srcs {
+		if src.cfg == nil {
+			continue
+		}
+		url := downloadURL(src.cfg, idx, t)
+		e.Log.Info("downloading", "target", t.Path, "url", url, "bytes", t.Length, "mirror", src.name)
+		b, err := download(ctx, src.hc, url, e.Cfg.DownloadDir, t, e.Free)
+		if err != nil {
+			e.Log.Warn("download failed", "mirror", src.name, "err", err)
+			derrs = append(derrs, fmt.Errorf("mirror %s: %w", src.name, err))
+			if ctx.Err() != nil {
+				break
+			}
+			continue
+		}
+		bundle, st.Mirror = b, src.name
+		if src.mirror != "" {
+			st.Warnings = append(st.Warnings, "installed from mirror "+src.mirror+" (metadata freshness grace "+src.cfg.OfflineGrace.String()+")")
+		}
+		break
 	}
-	url := downloadURL(src.cfg, idx, t)
-	e.Log.Info("downloading", "target", t.Path, "url", url, "bytes", t.Length)
-	bundle, err := download(ctx, src.hc, url, e.Cfg.DownloadDir, t, e.Free)
-	if err != nil {
-		return e.fail(st, from, "download: "+err.Error())
+	if bundle == "" {
+		return e.fail(st, from, "download: "+errors.Join(derrs...).Error())
 	}
 	st.State, st.LastResult = heartbeat.UpdateInstalling, "installing "+to
 	if err := st.Save(e.Cfg); err != nil {
