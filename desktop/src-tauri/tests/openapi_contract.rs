@@ -79,8 +79,6 @@ const ROUTES: &[(&str, &str, &[&str], Option<(&[&str], &[&str])>)] = &[
 /// desktop tolerates both: it filters pending actions itself and treats a 404 preview as absent.
 const KNOWN_UNDECLARED: &[(&str, &str)] = &[
     ("path", "/v1/actions/{action_id}/preview"),
-    ("query", "/v1/actions:state"),
-    ("query", "/v1/actions:limit"),
 ];
 
 #[test]
