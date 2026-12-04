@@ -110,6 +110,7 @@ STEP_UP_ROWS = {
     # permission mode loosen what may happen without asking (D-028: permission rules are L2).
     "approvals.policies.update": "security.settings",
     "approvals.denies.delete": "security.settings",
+    "permissions.modes.set": "security.settings",  # both mode routes (the household default's target is "*")
     "physical.lockout.set": "physical.lockout_off",
     "stop.resume": "security.settings",
     "instance.mode.set": "security.settings",

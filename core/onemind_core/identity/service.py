@@ -31,6 +31,7 @@ from ..context import Gateway
 from ..errors import ApiError
 from ..netconf import NetSettings
 from ..netpath import SCOPE_PATH_KEY, PathClassifier, parse_networks
+from ..permissions import remember as rm
 from . import approver_keys as ak
 from . import levels as lv
 from . import passkeys as pk
@@ -178,6 +179,7 @@ class IdentityService:
         gw.tokens.retire_when = lambda: self.repo.count(UserRow) > 0
         # Features that give a new or re-roled person starting data (FAM-01 age presets): (user_id, role, actor).
         self.role_hooks: list[Callable[[str, str, Principal], None]] = []
+        self.gw_app_state = None  # the app's state, set by routers/identity.py (approve and remember reads automation)
         # Gateway permissions PR 9: fn("kind:id", reason) when an agent's credential changes but its
         # identity goes on (token rotated, a second token minted). Standing approvals naming it pause until
         # the owner confirms them again; ending the identity is ActionService.retire_agent.
@@ -1848,7 +1850,7 @@ class IdentityService:
                                                 and user.password_hash and user.totp_secret)}
 
     def approve_options(self, request: Request, p: Principal, action_id: str, *, at_box: bool = False,
-                        method: str = "passkey") -> dict:
+                        method: str = "passkey", remember=None) -> dict:
         if not p.is_owner:
             raise self.deny(p, "approve actions", action_id=action_id)
         action = self._approval_view(request, p, action_id)
@@ -1859,11 +1861,19 @@ class IdentityService:
             self._account(ctx, "approve a family invitation")
         a_sha = self.action_sha256(action)
         p_sha = action.get("plan_sha256") or ""
+        # Gateway permissions PR 12: "Approve and remember". The narrowest rule for this request is built here,
+        # its hash is bound into the challenge, and the approval must meet the rule's level too (D-028).
+        if remember is not None and method != "passkey":
+            raise ApiError(422, "conflict", "approve and remember needs your passkey", reason="remember_refused")
+        rule = self._remember_rule(action, remember) if remember is not None else None
+        r_sha = rm.rule_sha256(rule) if rule is not None else ""
         nonce = os.urandom(32)
-        raw = hashlib.sha256(action_id.encode() + a_sha.encode() + p_sha.encode() + nonce).digest()
+        raw = hashlib.sha256(action_id.encode() + a_sha.encode() + p_sha.encode() + r_sha.encode() + nonce).digest()
         user_id = ctx.user.id if ctx and ctx.user else None
         allow_users = [user_id] if user_id else self.active_owner_ids()
         need, strict, decided_by = self.levels.for_action(action)
+        if rule is not None:
+            need = max(need, lv.rank(rm.required_level(rule)))
         home = self.is_home(request)
         eased = home and self.levels.grace(need, strict)
         box = need == 2 and not strict and home and (at_box or eased)
@@ -1884,6 +1894,8 @@ class IdentityService:
                 "session_id": ctx.session.id if ctx and ctx.session else None}
         if box:
             data["box_sha256"] = self.presence.issue(what, self.now() + CHALLENGE_TTL)
+        if rule is not None:
+            data |= {"rule_sha256": r_sha, "rule": rule, "rule_need": need}
         row, _ = self._new_challenge("approve", user_id=user_id, action_id=action_id, data=data, raw=raw)
         public_key = self._assertion_options(request, raw, allow) if method == "passkey" else {}
         return {"challenge": row.challenge, "action_sha256": a_sha, "plan_sha256": p_sha or None,
@@ -1892,7 +1904,50 @@ class IdentityService:
                 "box_code_required": box,
                 "decided_by": decided_by,
                 "device_payload": ak.signing_payload(row.challenge, action_id, a_sha, p_sha or None).decode(),
-                "publicKey": public_key}
+                "publicKey": public_key,
+                **({"remember": {"rule": rule, "rule_sha256": r_sha, "summary": rm.summary(rule),
+                                 "required_level": rm.required_level(rule)}} if rule is not None else {})}
+
+    def _remember_rule(self, action: dict, choice) -> dict:
+        """The narrowest rule for this request with the person's choices, checked as a rule would be."""
+        why = rm.why_not(action, self.gw.actions.is_physical(str(action.get("type"))))
+        if why:
+            raise ApiError(422, "conflict", f"this request cannot be remembered: {why}", reason="remember_refused")
+        engine = getattr(self.gw.actions, "permissions", None)
+        modes = getattr(engine, "modes", None)
+        mode = modes.effective(rm.requester_key(action.get("requested_by") or {})) if modes is not None else "auto"
+        if mode in ("locked", "ask"):  # a remembered rule would never fire: say so instead of storing a dead rule
+            raise ApiError(409, "conflict", f"this agent is on {'Locked' if mode == 'locked' else 'Always ask'}, which "
+                           "ignores rules: set it to Ask once, then remember (or Auto within rules) first",
+                           reason="mode_ignores_rules")
+        try:
+            rule = rm.narrowest_rule(action, choice, self.now())
+        except ValueError as exc:
+            raise ApiError(422, "conflict", str(exc), reason="remember_refused") from None
+        self.remember_creatable(rule)
+        return rule
+
+    def remember_creatable(self, rule: dict) -> None:
+        """Every check a standing approval meets when it is made (F-8, validation), before any yes."""
+        svc = getattr(self.gw_app_state, "automation", None) if self.gw_app_state is not None else None
+        if svc is None:
+            raise ApiError(409, "conflict", "standing approvals are not available on this gateway", reason="remember_refused")
+        from ..automation.policies import PolicyBody
+
+        body = PolicyBody.model_validate(rule)
+        svc.policies._check_loosen()
+        svc.policies.validate(body)
+
+    def _check_rule_bound(self, p: Principal, action_id: str, row: ChallengeRow, body: dict, request: Request) -> None:
+        """PR 12: store a rule only if its canonical hash is the one bound into the consumed challenge."""
+        want = row.data.get("rule_sha256")
+        sent = (body.get("remember") or {}).get("rule")
+        if not want and sent is None:
+            return
+        if not want or not isinstance(sent, dict) or rm.rule_sha256(sent) != want:
+            raise self._step_up_failed(p, action_id, "the remembered rule differs from the one you were shown",
+                                       reason="rule_changed")
+        request.state.remember_rule = row.data["rule"]
 
     def action_view(self, row: dict) -> dict:
         """required_level on a request waiting for approval (D-028), so a card shows "Needs L2" before the
@@ -1936,6 +1991,13 @@ class IdentityService:
         family = action["type"] in lv.FAMILY_INVITE_ACTIONS
         if family:
             self._account(ctx, "approve a family invitation")
+        if body.get("remember") is not None and assertion is None:
+            # PR 12: remembering is a loosening bound to the passkey. The phone key is refused until the phone
+            # shows the rule before signing (PR 18a); a token, cookie or password alone never remembers.
+            self.emit("auth", "step_up.required", {"attempted": "approve and remember", "action_id": action_id}, p,
+                      severity="warning")
+            raise ApiError(401, "unauthenticated", "approve and remember needs your passkey (not the phone key yet)",
+                           reason="step_up_required")
         if body.get("device_signature") is not None:
             if family:
                 raise self._step_up_failed(p, action_id, "approve this family invitation with your passkey or authenticator")
@@ -1980,6 +2042,8 @@ class IdentityService:
         except ApiError as exc:
             raise self._step_up_failed(p, action_id, exc.message) from None
         self._check_bound(p, action_id, row, body, action=action)
+        self._check_rule_bound(p, action_id, row, body, request)
+        need = max(need, int(row.data.get("rule_need") or 0))  # PR 12: the remembered rule's level (D-028)
         if family and row.data.get("session_id") != ctx.session.id:
             raise self._step_up_failed(p, action_id, "challenge belongs to another session")
         if row.data.get("method", "passkey") != "passkey":
@@ -2001,6 +2065,7 @@ class IdentityService:
         if at_box:
             self._check_local_box(request, row.data["box_sha256"], body.get("box_code"), f"approve {action_id}")
         request.state.action_bound_proof = True
+        request.state.remember_approval = f"passkey:{lv.name(have)}{'+box' if at_box else ''}"
         if ctx is not None and ctx.session is not None:
             self.repo.update(SessionRow, [SessionRow.id == ctx.session.id], {"passkey_at": self.now(),
                                                                              "step_up_credential_id": cred.id})
@@ -2112,7 +2177,7 @@ class IdentityService:
     def _step_up_failed(self, p: Principal, action_id: str, why: str, reason: str = "assertion_invalid") -> ApiError:
         self.emit("auth", "step_up.failed", {"action_id": action_id, "reason": reason, "detail": why[:200]}, p,
                   severity="warning")
-        if reason == "plan_changed":
+        if reason in ("plan_changed", "rule_changed"):  # rule_changed: approve and remember (PR 12)
             return ApiError(409, "stale_precondition", why, reason=reason)
         return ApiError(401, "unauthenticated", f"passkey check failed: {why}"[:300], reason="step_up_required")
 
