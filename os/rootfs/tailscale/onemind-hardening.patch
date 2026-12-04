@@ -1,3 +1,4 @@
+SPDX-License-Identifier: Apache-2.0 (this patch text; the files it changes stay under Tailscale's BSD-3-Clause)
 OneMind hardening of the open-source Tailscale client (BSD-3-Clause), applied by
 os/rootfs/build-tailscale.sh to tailscale/tailscale at the pinned tag (D-044 point 1,
 issue #1648 step 5). Kept minimal: only what no upstream build tag (ts_omit_*) covers.
