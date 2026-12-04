@@ -378,9 +378,16 @@ print("F38SNAP=" + (snap.group(1) if snap else ""))
 
 
 def coredns_ready(vm, timeout=HEALTHY_S):
-    """F39: seconds until a kube-system coredns pod is Ready (None if not within timeout)."""
-    _, out = vm.run(f"t0=$SECONDS; while :; do r=$(k3s kubectl -n kube-system get pods -l k8s-app=kube-dns "
-                    "-o jsonpath='{range .items[*]}{.status.conditions[?(@.type==\"Ready\")].status}{\"\\n\"}{end}' 2>/dev/null); "
+    """F39: seconds until a kube-system coredns pod is Ready on THIS boot (None if not within timeout).
+    Harness fix after image run 47237676914 (named under section 1's rule): right after a power cut the API serves
+    the pods' statuses from before the cut, so coredns read Ready=True 6 s after the gate while its container was
+    of the last boot. A pod counts only when Ready=True and every container ID it names has a RUNNING task in
+    containerd now (tasks do not survive a reboot)."""
+    _, out = vm.run(f"t0=$SECONDS; while :; do run=\" $(k3s ctr -n k8s.io tasks ls 2>/dev/null | awk '$3==\"RUNNING\"{{printf \"%s \", $1}}')\"; "
+                    "r=$(k3s kubectl -n kube-system get pods -l k8s-app=kube-dns "
+                    "-o jsonpath='{range .items[*]}{.status.conditions[?(@.type==\"Ready\")].status}{\" \"}{.status.containerStatuses[*].containerID}{\"\\n\"}{end}' 2>/dev/null "
+                    "| while read -r st ids; do [ \"$st\" = True ] && [ -n \"$ids\" ] || continue; f=1; "
+                    "for i in $ids; do case \"$run\" in (*\" ${i#*://} \"*) ;; (*) f=;; esac; done; [ -n \"$f\" ] && echo True; done); "
                     "case \"$r\" in *True*) echo CDNS=$((SECONDS - t0)); break;; esac; "
                     f"[ $((SECONDS - t0)) -ge {timeout} ] && {{ echo CDNS=timeout; break; }}; sleep 5; done", timeout + 90)
     v = (re.findall(r"^CDNS=(\S+)\s*$", out, re.M) or ["timeout"])[-1]

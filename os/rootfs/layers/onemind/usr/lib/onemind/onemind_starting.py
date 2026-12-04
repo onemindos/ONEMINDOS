@@ -16,6 +16,14 @@ the gateway's loopback /healthz answers 200 AND, on every HTTPS port, a probe co
 gateway itself (an HTTP response without the X-OneMind-Starting header). The gateway then listens on every
 port, so closing the page's sockets leaves no connection with nobody to take it.
 
+No reset at the hand-over (image run 47237676914, F11: one probe of 108 got ECONNRESET). With SO_REUSEPORT each
+listener has its own accept queue, and the kernel picks the listener when the SYN arrives. Closing a listener
+used to reset every connection still waiting in its queue (or half-way through the handshake). Two things stop
+that: the image sets net.ipv4.tcp_migrate_req = 1 (base etc/sysctl.d/93-onemind-reuseport-handover.conf, Linux
+5.14+), so the kernel moves those connections to the gateway's listener in the same group when the page closes;
+and the page itself, once it stops, first accepts and answers whatever is already queued, then closes at once,
+so the window is as short as user space can make it even where that setting is missing.
+
 Started again while the gateway already answers (onemind-gateway.service Wants= this unit, so every start or
 restart of the gateway, such as the hub's mesh setup rewriting gateway.env, starts the page too, and systemd
 starts it before the gateway's restart job runs): the page then does not bind at all and exits at once. Before
@@ -57,6 +65,7 @@ RESPONSE = (b"HTTP/1.1 503 Service Unavailable\r\nContent-Type: text/html; chars
             b"X-OneMind-Starting: 1\r\nConnection: close\r\n\r\n")
 HEAD_RESPONSE = RESPONSE
 MARKER = b"x-onemind-starting: 1"
+MIGRATE_REQ = "/proc/sys/net/ipv4/tcp_migrate_req"
 POLL_S = 0.25          # while the gateway is not up yet
 PROBES = 4             # per port and round once /healthz is 200: each lands on the gateway with p ~ 1/2 (or 1 on BSD)
 PROBE_TIMEOUT_S = 2.0
@@ -162,6 +171,36 @@ def gateway_answers(host: str, ports: list[int], url: str, ready=gateway_ready, 
     return all(p in seen for p in ports)
 
 
+def migrate_on(path: str = MIGRATE_REQ) -> bool:
+    """The kernel moves queued connections to the gateway's listener when the page closes (see the docstring)."""
+    try:
+        with open(path, encoding="ascii") as f:
+            return f.read().strip() == "1"
+    except (OSError, ValueError):
+        return False
+
+
+def drain_and_close(socks: list[socket.socket], ctx: ssl.SSLContext | None,
+                    answering: list[threading.Thread]) -> None:
+    """Accept and answer every connection already queued on the page's listeners, then close them straight away
+    (closing a listener with connections still in its queue resets them unless the kernel migrates them)."""
+    for sock in socks:
+        try:
+            sock.setblocking(False)
+            while True:
+                conn, _ = sock.accept()
+                conn.setblocking(True)
+                t = threading.Thread(target=answer, args=(conn, ctx), daemon=True)
+                t.start()
+                answering.append(t)
+        except (BlockingIOError, InterruptedError):
+            pass
+        except OSError:
+            pass
+        finally:
+            sock.close()
+
+
 def notify(state: str) -> None:
     """sd_notify without libsystemd: Type=notify makes the gateway wait (After=) until the page listens."""
     path = os.environ.get("NOTIFY_SOCKET", "")
@@ -197,6 +236,9 @@ def run(env: dict[str, str], ready=gateway_ready, poll: float = POLL_S, probe=an
     ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     ctx.minimum_version = ssl.TLSVersion.TLSv1_2
     ctx.load_cert_chain(str(cert.cert_path), str(cert.key_path))
+    if not migrate_on():
+        print(f"onemind-starting: {MIGRATE_REQ} is not 1; a connection queued at the hand-over could be reset",
+              file=sys.stderr)
     socks = [bind(host, p) for p in ports]
     stop = threading.Event()
     answering: list[threading.Thread] = []
@@ -210,8 +252,8 @@ def run(env: dict[str, str], ready=gateway_ready, poll: float = POLL_S, probe=an
     stop.set()                                   # the gateway listens on every port: leave now, no overlap
     for t in threads:
         t.join(1)
-    for s in socks:
-        s.close()
+    with _ANSWERING_LOCK:
+        drain_and_close(socks, ctx, answering)   # queued connections get their page, then the listeners go
     end = time.monotonic() + 6                  # let the pages already accepted finish (answer() times out at 5 s)
     for t in list(answering):
         t.join(max(0.0, end - time.monotonic()))

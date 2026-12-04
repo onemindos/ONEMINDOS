@@ -245,6 +245,42 @@ class Handover(unittest.TestCase):
                 gw.close()
 
 
+class NoResetAtHandover(unittest.TestCase):
+    """Image run 47237676914 (F11): one probe got ECONNRESET when the page closed its listener. Queued connections are
+    answered before the close, and the kernel is told to move any that are left to the gateway's listener."""
+
+    def test_queued_connections_get_their_page_not_a_reset(self):
+        port = free_port()
+        lst = st.bind("127.0.0.1", port)
+        clients = [socket.create_connection(("127.0.0.1", port), 3) for _ in range(3)]   # queued, never accepted
+        for c in clients:
+            c.sendall(b"GET / HTTP/1.1\r\nHost: x\r\n\r\n")
+        answering = []
+        st.drain_and_close([lst], None, answering)
+        self.assertEqual(lst.fileno(), -1)                   # the listener is closed
+        for t in answering:
+            t.join(3)
+        self.assertEqual(len(answering), 3)
+        for c in clients:
+            buf = b""
+            with c:
+                while chunk := c.recv(4096):
+                    buf += chunk
+            self.assertTrue(buf.startswith(b"HTTP/1.1 503"))
+            self.assertIn(st.MARKER, buf.lower())
+
+    def test_the_image_moves_queued_connections_to_the_gateway(self):
+        conf = read("os", "rootfs", "layers", "base", "etc", "sysctl.d", "93-onemind-reuseport-handover.conf")
+        self.assertRegex(conf, r"(?m)^net\.ipv4\.tcp_migrate_req = 1$")
+        with tempfile.TemporaryDirectory() as d:
+            on, off = os.path.join(d, "on"), os.path.join(d, "off")
+            Path(on).write_text("1\n")
+            Path(off).write_text("0\n")
+            self.assertTrue(st.migrate_on(on))
+            self.assertFalse(st.migrate_on(off))
+            self.assertFalse(st.migrate_on(os.path.join(d, "missing")))
+
+
 class Wiring(unittest.TestCase):
     def test_f11_probe_compiles_and_budget_has_the_key(self):
         import ast, json, re as _re

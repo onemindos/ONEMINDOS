@@ -179,9 +179,16 @@ class Settle(Box):
         self.assertFalse(os.path.exists(self.p.settled))
 
 
-def pod(ns, phase="Running", ready=True):
-    return {"metadata": {"namespace": ns, "name": "x"},
-            "status": {"phase": phase, "conditions": [{"type": "Ready", "status": "True" if ready else "False"}]}}
+def pod(ns, phase="Running", ready=True, cid=None):
+    status = {"phase": phase, "conditions": [{"type": "Ready", "status": "True" if ready else "False"}]}
+    if cid:
+        status["containerStatuses"] = [{"name": "c", "containerID": "containerd://" + cid}]
+    return {"metadata": {"namespace": ns, "name": "x"}, "status": status}
+
+
+TASKS = ("TASK    PID    STATUS    \n"
+         + "a" * 64 + "    1201    RUNNING\n"
+         + "b" * 64 + "    1202    STOPPED\n")
 
 
 class FirstSetupDone(unittest.TestCase):
@@ -206,17 +213,44 @@ class FirstSetupDone(unittest.TestCase):
             self.assertFalse(ks.k3s_ready(p))                                # no kubeconfig on this boot yet
             os.makedirs(os.path.dirname(p.kubeconfig))
             open(p.kubeconfig, "w").close()
-            ok = mock.Mock(returncode=0, stdout=json.dumps({"items": [pod("kube-system")]}).encode())
+            ok = mock.Mock(returncode=0, stdout=json.dumps({"items": [pod("kube-system", cid="a" * 64)]}).encode())
             starting = mock.Mock(returncode=0, stdout=json.dumps({"items": [pod("kube-system", ready=False)]}).encode())
+            tasks = mock.Mock(returncode=0, stdout=TASKS, stderr="")
             with mock.patch.object(ks.subprocess, "run", side_effect=[mock.Mock(returncode=1)]) as run:
                 self.assertFalse(ks.k3s_ready(p))
                 self.assertEqual(run.call_count, 1)                           # /readyz failed: pods not asked
             with mock.patch.object(ks.subprocess, "run", side_effect=[mock.Mock(returncode=0), starting]):
                 self.assertFalse(ks.k3s_ready(p))
-            with mock.patch.object(ks.subprocess, "run", side_effect=[mock.Mock(returncode=0), ok]) as run:
+            with mock.patch.object(ks.subprocess, "run", side_effect=[mock.Mock(returncode=0), ok, tasks]) as run:
                 self.assertTrue(ks.k3s_ready(p))
                 self.assertIn("--raw=/readyz", run.call_args_list[0].args[0])
                 self.assertEqual(run.call_args_list[1].args[0][-4:], ["pods", "-A", "-o", "json"])
+                self.assertEqual(run.call_args_list[2].args[0][-2:], ["tasks", "ls"])
+
+    def test_ready_from_before_a_power_cut_is_not_done(self):
+        """F39 (#1649): after a cut the API serves the pods' last statuses (Ready=True) until the kubelet reports again;
+        their containers are of the last boot and containerd runs none of them, so the first setup is not done."""
+        stale = {"items": [pod("kube-system", cid="b" * 64), pod("kube-system", "Succeeded", False)]}
+        fresh = {"items": [pod("kube-system", cid="a" * 64), pod("kube-system", "Succeeded", False)]}
+        running = {"a" * 64}
+        self.assertTrue(ks.system_pods_ready(stale))                         # the API alone cannot tell
+        self.assertFalse(ks.system_pods_ready(stale, running))
+        self.assertTrue(ks.system_pods_ready(fresh, running))
+        self.assertFalse(ks.system_pods_ready({"items": [pod("kube-system")]}, running))   # no container named: not proven
+        self.assertEqual(ks.running_containers(mock.Mock(return_value=mock.Mock(returncode=0, stdout=TASKS))), running)
+        self.assertIsNone(ks.running_containers(mock.Mock(return_value=mock.Mock(returncode=1, stdout=""))))
+        self.assertIsNone(ks.running_containers(mock.Mock(side_effect=FileNotFoundError(2, "no k3s"))))
+        with tempfile.TemporaryDirectory() as d:
+            p = ks.Paths(d)
+            os.makedirs(os.path.dirname(p.kubeconfig))
+            open(p.kubeconfig, "w").close()
+            api = mock.Mock(returncode=0, stdout=json.dumps(stale).encode())
+            tasks = mock.Mock(returncode=0, stdout=TASKS, stderr="")
+            with mock.patch.object(ks.subprocess, "run", side_effect=[mock.Mock(returncode=0), api, tasks]):
+                self.assertFalse(ks.k3s_ready(p))
+            # containerd cannot be asked: the API alone decides, as before (never stuck because ctr failed)
+            with mock.patch.object(ks.subprocess, "run", side_effect=[mock.Mock(returncode=0), api, mock.Mock(returncode=1, stdout="")]):
+                self.assertTrue(ks.k3s_ready(p))
 
 
 COREDNS = "docker.io/rancher/mirrored-coredns-coredns:1.13.1"
@@ -242,9 +276,11 @@ def stuck_pod(ns="kube-system", reason="CreateContainerError", msg=STUCK_MSG, im
 class FakeRun:
     """subprocess.run for k3s ctr and systemctl: records every call, answers from a table."""
 
-    def __init__(self, check=CHECK_OUT, check_rc=0, check_err="", active="active", rm_ok=True, restart_rc=0, raises=None):
+    def __init__(self, check=CHECK_OUT, check_rc=0, check_err="", active="active", rm_ok=True, restart_rc=0, raises=None,
+                 containers=None):
         self.calls, self.check, self.check_rc, self.check_err = [], check, check_rc, check_err
         self.active, self.rm_ok, self.restart_rc, self.raises = active, rm_ok, restart_rc, raises
+        self.containers = containers or []
 
     def __call__(self, cmd, **kw):
         self.calls.append(cmd)
@@ -255,6 +291,12 @@ class FakeRun:
             return mock.Mock(returncode=0 if self.active == "active" else 3, stdout=self.active + "\n", stderr="")
         if cmd[:2] == ["systemctl", "restart"]:
             return mock.Mock(returncode=self.restart_rc, stdout="", stderr="")
+        if cmd[1] == "crictl":
+            sub = cmd[4:]
+            if sub[:2] == ["ps", "-a"]:
+                return mock.Mock(returncode=0, stdout=json.dumps({"containers": self.containers}), stderr="")
+            if sub[0] == "rm":
+                return mock.Mock(returncode=0, stdout="\n".join(sub[1:]) + "\n", stderr="")
         sub = cmd[cmd.index("k8s.io") + 1:]
         if sub[:2] == ["images", "check"]:
             return mock.Mock(returncode=self.check_rc, stdout=self.check, stderr=self.check_err)
@@ -273,6 +315,14 @@ class FakeRun:
 
     def restarts(self):
         return [c for c in self.calls if c[:2] == ["systemctl", "restart"]]
+
+    def cri_rm(self):
+        return [c for c in self.calls if c[1:2] == ["crictl"] and c[4:5] == ["rm"]]
+
+
+def cri(cid, pod="coredns-577d995dff-hbfng", ns="kube-system", state="CONTAINER_EXITED"):
+    return {"id": cid, "state": state, "metadata": {"name": "coredns"},
+            "labels": {"io.kubernetes.pod.name": pod, "io.kubernetes.pod.namespace": ns, "io.kubernetes.container.name": "coredns"}}
 
 
 class ImageStore(Box):
@@ -345,6 +395,31 @@ class ImageStore(Box):
         self.assertEqual(last["removed"], want)
         self.assertEqual(last["stuck_pods"][0]["pod"], "kube-system/coredns-577d995dff-hbfng")
         self.assertTrue(last["restarted"])
+
+    def test_removes_the_stuck_pods_stopped_containers_before_the_images(self):
+        """A container left from the last boot keeps its snapshot, whose parent is the damaged top layer: while it exists,
+        garbage collection keeps that layer's records and k3s's import skips unpacking it again (F39, #1649)."""
+        dead, live, other = "d" * 64, "e" * 64, "f" * 64
+        run = FakeRun(containers=[cri(dead), cri(live, state="CONTAINER_RUNNING"), cri(other, pod="local-path-x")])
+        rec = ks.repair_image_store(self.p, self.stuck(), run=run, now=0)
+        self.assertEqual(rec["action"], "image-repaired")
+        self.assertEqual(rec["dead_containers_removed"], [dead])
+        rms = run.cri_rm()
+        self.assertEqual(len(rms), 1)
+        self.assertEqual(rms[0][4:], ["rm", dead])                 # never a running one, never another pod's
+        self.assertEqual(rms[0][2:4], ["--runtime-endpoint", "unix://" + ks.CONTAINERD_SOCK])
+        order = [i for i, c in enumerate(run.calls) if c in rms or c in run.removed()]
+        self.assertEqual(order, sorted(order))
+        self.assertLess(run.calls.index(rms[0]), run.calls.index(run.removed()[0]))   # before the images go
+        self.assertEqual(self.last()["dead_containers_removed"], [dead])
+
+    def test_crictl_trouble_never_stops_the_repair(self):
+        def run(cmd, **kw):
+            if cmd[1] == "crictl":
+                raise FileNotFoundError(2, "No such file or directory", cmd[0])
+            return FakeRun()(cmd, **kw)
+        rec = ks.repair_image_store(self.p, self.stuck(), run=run, now=0)
+        self.assertEqual((rec["action"], rec["dead_containers_removed"]), ("image-repaired", []))
 
     def test_never_touches_owner_data_or_k3s_state(self):
         def snapshot():

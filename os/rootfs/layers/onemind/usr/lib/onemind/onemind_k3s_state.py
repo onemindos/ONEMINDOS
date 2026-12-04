@@ -30,6 +30,10 @@ only alerts. Two fixes live here, both stdlib-only:
            /data/k3s/agent/images; such images carry k3s's pinned label) and restarts k3s once, which imports them
            again. Once per boot, recorded in last.json, never the whole store, never an image k3s cannot import again,
            never owner data or apps' volumes.
+           Before removing the images it removes (through the CRI) the stuck pods' stopped containers from an earlier
+           boot: their snapshots hang on the damaged layer and would keep it listed, so the import would skip it.
+           The first setup counts as done only when the OS's pods are Ready with containers containerd runs now:
+           after a power cut the API serves the pods' statuses from before the cut until the kubelet reports again.
 
 On the ext4 boards (rpi5, Jetson) /data is also mounted with nodelalloc (etc/fstab), so a file's data is on
 the disk before the metadata that names it; x86's /data line is "auto" (btrfs, or ext4 from before it), and
@@ -568,9 +572,20 @@ def recover(p: Paths, force: bool = False, now: float | None = None) -> dict | N
 
 
 # ------------------------------------------------------------------ settle
-def system_pods_ready(pods: dict) -> bool:
+def _fresh(status: dict, running: set[str]) -> bool:
+    """The pod's containers run in containerd now (on this boot): every container status names a container ID whose
+    task containerd lists as RUNNING. A Ready=True left in the datastore from before a power cut names containers
+    of the last boot, whose tasks are gone, until the kubelet reports again."""
+    ids = [(cs or {}).get("containerID") or "" for cs in status.get("containerStatuses") or []]
+    return bool(ids) and all(i and i.split("://", 1)[-1] in running for i in ids)
+
+
+def system_pods_ready(pods: dict, running: set[str] | None = None) -> bool:
     """k3s's first setup is done when the OS's own pods (coredns, local-path, onemind-core, the helm jobs) have
-    started: at least one of them, every one either Ready or finished (Succeeded). Owners' apps never count."""
+    started: at least one of them, every one either Ready or finished (Succeeded). Owners' apps never count.
+    With `running` (the IDs of the containers containerd runs now), a Ready pod counts only when its containers
+    are among them: after a power cut the API serves the pods' statuses from before the cut (Ready=True) until the
+    kubelet reports again, and a pod stuck on a damaged image store must not count as started (F39, #1649)."""
     seen = 0
     for pod in pods.get("items", []):
         if pod.get("metadata", {}).get("namespace") not in SYSTEM_NAMESPACES:
@@ -581,7 +596,19 @@ def system_pods_ready(pods: dict) -> bool:
             continue
         if not any(c.get("type") == "Ready" and c.get("status") == "True" for c in status.get("conditions", [])):
             return False
+        if running is not None and not _fresh(status, running):
+            return False
     return seen > 0
+
+
+def running_containers(run=None) -> set[str] | None:
+    """IDs of the containers whose task containerd runs now (`k3s ctr -n k8s.io tasks ls`, STATUS RUNNING); None
+    when containerd cannot be asked. Tasks do not survive a reboot, so these all started on this boot."""
+    r = _ctr(run or subprocess.run, ["tasks", "ls"], CTR_TIMEOUT_S)
+    if r is None or r.returncode != 0:
+        return None
+    out = r.stdout if isinstance(r.stdout, str) else (r.stdout or b"").decode("utf-8", "replace")
+    return {parts[0] for parts in (line.split() for line in out.splitlines()[1:]) if len(parts) >= 3 and parts[2] == "RUNNING"}
 
 
 def k3s_ready(p: Paths) -> bool:
@@ -596,9 +623,17 @@ def k3s_ready(p: Paths) -> bool:
     if r.returncode != 0:
         return False
     try:
-        return system_pods_ready(json.loads(r.stdout))
+        pods = json.loads(r.stdout)
     except ValueError:
         return False
+    if not system_pods_ready(pods):
+        return False
+    running = running_containers()
+    if running is None:
+        # containerd cannot be asked: judge by the API alone, as before (never stricter than k3s can show)
+        log("first setup: containerd's task list could not be read; judging by the pods' statuses alone")
+        return True
+    return system_pods_ready(pods, running)
 
 
 # ------------------------------------------------------------------ image store (#1649)
@@ -677,6 +712,39 @@ def _ctr(run, args: list[str], timeout: int):
     except (OSError, subprocess.SubprocessError) as exc:
         log(f"image store: k3s ctr {' '.join(args[:2])} could not run: {exc}")
         return None
+
+
+def remove_dead_containers(run, stuck: list[dict]) -> list[str]:
+    """Remove (through the CRI, `k3s crictl rm`) the stopped containers of the stuck pods: containers left from an
+    earlier boot keep their snapshot, whose parent is the image's damaged top layer, so containerd's garbage
+    collection would keep that layer's records and k3s's import would skip it (the image looks unpacked). The CRI
+    removes the container with its own snapshot; the kubelet makes a new one. Running containers are never touched.
+    Best effort: returns the IDs removed."""
+    pods = {s.get("pod") for s in stuck} - {None}
+    cri = [K3S, "crictl", "--runtime-endpoint", "unix://" + CONTAINERD_SOCK]
+    try:
+        r = run(cri + ["ps", "-a", "-o", "json"], capture_output=True, text=True, check=False, timeout=CTR_TIMEOUT_S)
+        rows = json.loads(r.stdout).get("containers") or [] if r.returncode == 0 else []
+    except (OSError, subprocess.SubprocessError, ValueError, TypeError, AttributeError) as exc:
+        log(f"image store: k3s crictl ps could not run: {exc}")
+        return []
+    ids = []
+    for c in rows:
+        labels = (c or {}).get("labels") or {}
+        pod = f"{labels.get('io.kubernetes.pod.namespace')}/{labels.get('io.kubernetes.pod.name')}"
+        if pod in pods and c.get("state") != "CONTAINER_RUNNING" and c.get("id"):
+            ids.append(c["id"])
+    if not ids:
+        return []
+    try:
+        r = run(cri + ["rm", *ids], capture_output=True, text=True, check=False, timeout=CTR_TIMEOUT_S)
+    except (OSError, subprocess.SubprocessError) as exc:
+        log(f"image store: k3s crictl rm could not run: {exc}")
+        return []
+    if r.returncode != 0:
+        log(f"image store: k3s crictl rm: {(r.stderr or '').strip()[:160]}")
+    printed = set((r.stdout or "").split())
+    return [i for i in ids if i in printed] if printed else ([] if r.returncode != 0 else ids)
 
 
 def _boot_id(p: Paths) -> str:
@@ -765,6 +833,7 @@ def repair_image_store(p: Paths, stuck: list[dict], run=subprocess.run, now: flo
         return not_repaired("k3s could not be confirmed running, so it could not be restarted to import the images again")
     rec.update(found_by=found_by, planned=refs)
     _record_quietly(p, rec)
+    rec["dead_containers_removed"] = remove_dead_containers(run, stuck)
     rm = _ctr(run, ["images", "rm", "--sync", *refs], RM_TIMEOUT_S)
     printed = set((rm.stdout if rm is not None else "").split())
     removed = [ref for ref in refs if ref in printed]
