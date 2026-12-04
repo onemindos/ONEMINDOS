@@ -1,5 +1,5 @@
 ---
-pr: pending
+pr: 1660
 branch: fix/dataenc-secureboot
 ---
 Encrypted data disk after the Secure Boot work (issue 1659). The boot's TPM re-seal now really re-seals when the TPM refused a seal whose PCR 7 policy is unchanged (another TPM, a swapped board or a cleared TPM): systemd-cryptenroll treats an existing token with the same PCR policy as already enrolled and does nothing, so the old token that this TPM can never open stayed and the box asked for the recovery key at every start. data_encrypt.py now checks whether the TPM keyslots changed and, when they did not, wipes the dead TPM slots (the recovery key slot is kept) and seals a fresh one; the owner's console re-seal keeps its one-step behaviour. The dataenc QEMU harness now reads the LUKS2 header from the partition under the open mapping, because the image's udev rule points the onemind-data partition label at the unlocked volume (ES1 read nothing and reported no PCR binding). It also records which unit failed in E8, prints PCR 7 and the unlock unit's TPM messages in E3 and E9, and on an E9 prompt records the failure, types the key and goes on to E4 instead of timing out. No criterion changed.
