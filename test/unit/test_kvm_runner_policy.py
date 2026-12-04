@@ -96,8 +96,8 @@ class KvmRunnerPolicy(unittest.TestCase):
                                        "matrix.runner }}"),
             # Linux leg only; the macOS and Windows legs stay GitHub-hosted.
             ("ci-desktop.yml", "build"): f"${{{{ (matrix.os == 'ubuntu-24.04' && {kvm}) && {sel} || matrix.os }}}}",
-            # Chromium and Firefox only; WebKit stays GitHub-hosted (frame timing on the droplets).
-            ("ui-quality.yml", "browsers"): f"${{{{ (matrix.browser != 'webkit' && {kvm}) && {sel} || 'ubuntu-24.04' }}}}",
+            # Chromium only; WebKit and Firefox stay GitHub-hosted (timing tests failed on the droplets).
+            ("ui-quality.yml", "browsers"): f"${{{{ (matrix.browser == 'chromium' && {kvm}) && {sel} || 'ubuntu-24.04' }}}}",
             ("gate.yml", "merge-gate"): f"${{{{ ({kvm}) && {sel} || {local % ('LOCAL_GATE', 'onemind-gate')} }}}}",
             **{k: f"${{{{ {mq}({kvm}) && {sel} || {local % ('LOCAL_RUNNER', 'onemind-local')} }}}}" for k in LOCAL_THEN},
             **{k: (f"${{{{ {mq}({kvm}) && {sel} || {do}{local % ('LOCAL_RUNNER', 'onemind-local')} }}}}") for k in DO_THEN},

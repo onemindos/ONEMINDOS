@@ -117,8 +117,8 @@ jobs:
     name: ${{ matrix.browser }}
     needs: build
     # CI speed-up 2 (changes/ci-hosted-to-droplets.md): trusted events run on the onemind-kvm droplets (KVM_RUNNER); fork PRs stay GitHub-hosted.
-    # WebKit stays GitHub-hosted: on the droplets it failed two runs in a row on frame timing (PR 1667).
-    runs-on: ${{ (matrix.browser != 'webkit' && vars.KVM_RUNNER == 'on' && (contains(fromJSON('["push","schedule","workflow_dispatch","merge_group"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository))) && fromJSON('["self-hosted","onemind-kvm"]') || 'ubuntu-24.04' }}
+    # Only Chromium runs on the droplets: WebKit (2 of 2) and Firefox (2 of 3) failed there on timing tests (PR 1667).
+    runs-on: ${{ (matrix.browser == 'chromium' && vars.KVM_RUNNER == 'on' && (contains(fromJSON('["push","schedule","workflow_dispatch","merge_group"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository))) && fromJSON('["self-hosted","onemind-kvm"]') || 'ubuntu-24.04' }}
     timeout-minutes: 40
     permissions:
       contents: read

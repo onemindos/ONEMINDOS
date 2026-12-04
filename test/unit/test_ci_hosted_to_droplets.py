@@ -24,8 +24,8 @@ GUARD = ("(vars.KVM_RUNNER == 'on' && (contains(fromJSON('[\"push\",\"schedule\"
          "github.event.pull_request.head.repo.full_name == github.repository))) && fromJSON('[\"self-hosted\",\"onemind-kvm\"]')")
 # The x86 leg of a matrix job: the same guard with the matrix condition inside the parenthesis.
 GUARD_MATRIX = GUARD.replace("(vars.KVM_RUNNER", "(matrix.os == 'ubuntu-24.04' && vars.KVM_RUNNER", 1)
-# ui-quality browsers: Chromium and Firefox move, WebKit stays hosted (it failed twice on droplet frame timing).
-GUARD_BROWSER = GUARD.replace("(vars.KVM_RUNNER", "(matrix.browser != 'webkit' && vars.KVM_RUNNER", 1)
+# ui-quality browsers: only Chromium moves; WebKit (2 of 2) and Firefox (2 of 3) failed droplet timing tests.
+GUARD_BROWSER = GUARD.replace("(vars.KVM_RUNNER", "(matrix.browser == 'chromium' && vars.KVM_RUNNER", 1)
 MOVED = {
     "ci.yml": {"lint", "unit", "changes", "dco"},
     "ci-core.yml": {"plan"},
@@ -149,11 +149,11 @@ class MovedJobs(unittest.TestCase):
             events = {on} if isinstance(on, str) else set(on)
             self.assertFalse(events & {"pull_request_target", "workflow_run", "issue_comment"}, wf)
 
-    def test_webkit_stays_hosted_and_the_other_browsers_move(self):
+    def test_only_chromium_moves(self):
         j = job("ui-quality.yml", "browsers")
         for browser in j["strategy"]["matrix"]["browser"]:
             got = evaluate(j["runs-on"], "pull_request", variables={"KVM_RUNNER": "on"}, matrix={"browser": browser})
-            self.assertEqual(got, HOSTED if browser == "webkit" else DROPLET, browser)
+            self.assertEqual(got, DROPLET if browser == "chromium" else HOSTED, browser)
 
     def test_android_gets_swap_and_switches_it_off(self):
         text = TOOLS.read_text()
