@@ -445,13 +445,18 @@ mod tests {
 
     #[test]
     fn arguments_carry_no_secret_and_refuse_a_bad_control_url() {
-        let a = args("https://control.onemind.internal:8444", Path::new("/data/mesh/ab"), Some(Path::new("/data/mesh/ab/key")), None, "Zeus MacBook (work)").unwrap();
+        // Platform-absolute paths: args() refuses a relative state folder, and "/data" is not absolute on Windows.
+        let state = std::env::temp_dir().join("mesh").join("ab");
+        let key = state.join("key");
+        let a = args("https://control.onemind.internal:8444", &state, Some(&key), None, "Zeus MacBook (work)").unwrap();
+        let (st, k) = (state.to_string_lossy().to_string(), key.to_string_lossy().to_string());
         assert_eq!(
             a,
-            vec!["--login-server", "https://control.onemind.internal:8444", "--state-dir", "/data/mesh/ab", "--box-port", "443", "--hostname", "zeus-macbook-work", "--auth-key-file", "/data/mesh/ab/key"]
+            vec!["--login-server", "https://control.onemind.internal:8444", "--state-dir", st.as_str(), "--box-port", "443", "--hostname", "zeus-macbook-work", "--auth-key-file", k.as_str()]
         );
-        assert_eq!(args("http://control.onemind.internal:8444", Path::new("/d"), None, None, "x"), Err("mesh_control_refused"));
-        assert_eq!(args("", Path::new("/d"), None, None, "x"), Err("mesh_control_refused"));
+        assert!(!a.iter().any(|x| x.contains("hskey") || x.contains("token")), "no secret is ever an argument");
+        assert_eq!(args("http://control.onemind.internal:8444", &state, None, None, "x"), Err("mesh_control_refused"));
+        assert_eq!(args("", &state, None, None, "x"), Err("mesh_control_refused"));
         assert_eq!(args("https://c.example", Path::new("rel"), None, None, "x"), Err("mesh_state_dir"));
         assert_eq!(hostname_for("  ¿?  "), "onemind-desktop");
         assert_eq!(hostname_for(&"a".repeat(80)).len(), 63);
@@ -459,9 +464,11 @@ mod tests {
 
     #[test]
     fn state_folders_and_pem() {
-        let d = state_dir(Path::new("/data"), "../../etc");
-        assert!(d.starts_with("/data/mesh") && !d.to_string_lossy().contains(".."));
-        assert_ne!(state_dir(Path::new("/data"), "a"), state_dir(Path::new("/data"), "b"));
+        let data = std::env::temp_dir().join("onemind-data");
+        let d = state_dir(&data, "../../etc");
+        assert!(d.starts_with(data.join("mesh")) && !d.to_string_lossy().contains(".."));
+        assert_eq!(d.parent(), Some(data.join("mesh").as_path()), "one folder per box, directly under mesh/");
+        assert_ne!(state_dir(&data, "a"), state_dir(&data, "b"));
         assert_eq!(ca_pem(b"Man"), "-----BEGIN CERTIFICATE-----\nTWFu\n-----END CERTIFICATE-----\n");
         assert_eq!(ca_pem(b"Ma"), "-----BEGIN CERTIFICATE-----\nTWE=\n-----END CERTIFICATE-----\n");
         assert_eq!(ca_pem(b"M"), "-----BEGIN CERTIFICATE-----\nTQ==\n-----END CERTIFICATE-----\n");
