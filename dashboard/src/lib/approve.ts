@@ -66,7 +66,13 @@ function approvalRule(error: unknown): Rule | undefined {
   }
 }
 
-export async function approveWithStepUp<Result>(api: ApprovalApi<Result>, action: Pick<Action, 'id' | 'plan_sha256'>, opts: ApproveOpts = {}): Promise<Result> {
+/** Design 25b (data-first recovery): types that only reach the owner's own data. The gateway approves them with the
+ * everyday sign-in of the person who asked for them, even when a passkey is registered, so an owner who lost every
+ * passkey is not sent to a passkey prompt they cannot answer. Anyone else's approval still needs the usual proof: the
+ * page then asks for it when the gateway says so (step_up_required below). */
+export const DATA_ACCESS_TYPES: ReadonlySet<string> = new Set(['backup.restore.copy']);
+
+export async function approveWithStepUp<Result>(api: ApprovalApi<Result>, action: Pick<Action, 'id' | 'plan_sha256'> & { type?: string }, opts: ApproveOpts = {}): Promise<Result> {
   const extra: ApproveBody = { ...(opts.sealed ? { sealed: opts.sealed } : {}), ...(opts.acceptLicence ? { accept_licence: opts.acceptLicence } : {}),
     ...(opts.hold ? { hold_ms: opts.hold.ms } : {}) };
   // The hold is bound to the plan only when the action has one; many destructive actions have none.
@@ -124,7 +130,8 @@ export async function approveWithStepUp<Result>(api: ApprovalApi<Result>, action
     throw plainLevelError(error);
   }
   const body = checkedBody(challenge);
-  if (opts.forceProof || (opts.passkey && challenge.password_totp_available === undefined) || challenge.box_code_required) return proof(challenge, challenge);
+  const dataAccess = !!action.type && DATA_ACCESS_TYPES.has(action.type);
+  if (opts.forceProof || (opts.passkey && !dataAccess && challenge.password_totp_available === undefined) || challenge.box_code_required) return proof(challenge, challenge);
   try {
     return await api.approve(action.id, body);
   } catch (e) {

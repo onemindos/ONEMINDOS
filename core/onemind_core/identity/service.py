@@ -1924,7 +1924,15 @@ class IdentityService:
         need, strict, decided_by = self.levels.for_action(action)
         if assertion is None and password_totp is None:
             fresh = self._fresh_l1(ctx)
-            low_risk = need <= 1 and decided_by in {"tier.T0", "tier.T1"} and not strict
+            # Design 25b (D-028): a data_access type (a restore copy into a new folder) is judged by the data.access
+            # row, and the requester's own signed-in session approves it: at L0 with no further proof; at L1 (the
+            # owner raised the row) the same way as a reversible change.
+            own_data = decided_by == "data.access" and self._own_data_access(p, ctx, action)
+            if own_data and need == 0:
+                self.emit("auth", "approval.token", {"action_id": action_id, "via": ctx.session.auth_method,
+                                                     "data_access": True}, p)
+                return
+            low_risk = need <= 1 and (decided_by in {"tier.T0", "tier.T1"} or own_data) and not strict
             # D-028 keeps tightening at L0, including ending a public bearer link.
             tightening = bool(body.get("plan_sha256") and action_id.startswith("frq_")
                               and action["type"] == "files.shares.revoke")
@@ -2000,6 +2008,16 @@ class IdentityService:
         request.state.action_bound_proof = True
         self.emit("auth", "step_up.succeeded", {"action_id": action_id, "approval": "password+totp",
                                                 "level": "L2" if at_box else "L1", "at_box": at_box}, p)
+
+    def _own_data_access(self, p: Principal, ctx: AuthContext | None, action: dict) -> bool:
+        """Design 25b: the action only reaches the owner's OWN data (a restore copy into a new folder of their Files),
+        so the requesting owner's everyday sign-in approves it: losing every strong key never locks the owner out of
+        their data. Only that person's own signed-in session qualifies (review of #1193: "let the requesting owner's
+        L1 session approve"); a token (CLI, script) or another owner still needs the usual proof."""
+        if ctx is None or ctx.session is None or ctx.user is None or ctx.user.id != p.id:
+            return False
+        requester = (action.get("requested_by") or {}).get("id")
+        return requester == p.id and self.gw.actions.is_data_access(str(action.get("type")))
 
     def _check_bound(self, p: Principal, action_id: str, row: ChallengeRow, body: dict, *,
                      action: dict | None = None) -> None:

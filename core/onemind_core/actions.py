@@ -526,6 +526,12 @@ class FeatureAction:
     # their own phone). Only principals of kind person with exactly that role; approval stays owner-only,
     # and check_request must still confine what such a person may ask for (their own record only).
     person_roles: frozenset[str] = frozenset()
+    # Design 25b (data-first recovery, D-028): reaching the owner's own data never needs a strong key. A data_access
+    # type is judged by the verification table's data.access row (L0 by default, never above L1) instead of its risk
+    # tier, and at L0 the requester's own signed-in session approves it without a passkey or authenticator code
+    # (IdentityService._own_data_access): a token, another owner or anyone else's request still needs the usual proof.
+    # Only read and write types that change nothing that exists qualify (a restore copy into a new folder); never physical.
+    data_access: bool = False
 
 
 FEATURE_OUTCOMES = ("succeeded", "failed", "outcome_unknown")
@@ -644,6 +650,8 @@ class ActionService:
 
         if spec.person_roles - {"adult", "guest", "teen", "child"}:
             raise ValueError(f"{action_type}: person_roles names only household roles below owner")
+        if spec.data_access and (spec.physical or spec.risk not in ("read", "write") or spec.risk_for is not None):
+            raise ValueError(f"{action_type}: only a fixed read or write type that is not physical can be data access")
         if spec.physical:
             if spec.requesters & {"automation", "policy"}:
                 raise ValueError(f"{action_type}: a physical type is never requested by an automation or policy")
@@ -654,6 +662,10 @@ class ActionService:
     def can_file(self, action_type: str) -> bool:
         """True when a request of this type can be filed here (so a standing approval can fire on it)."""
         return action_type in APP_CLAIMS or action_type in self.handlers or action_type in self.feature_types
+
+    def is_data_access(self, action_type: str) -> bool:
+        spec = self.feature_types.get(action_type)
+        return spec is not None and spec.data_access
 
     def is_physical(self, action_type: str) -> bool:
         spec = self.feature_types.get(action_type)
