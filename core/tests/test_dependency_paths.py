@@ -282,6 +282,7 @@ def test_a_changed_provider_is_a_different_plan(settings, clock):
         assert a.status_code == 409 and a.json()["reason"] == "plan_changed"
 
 
+@pytest.mark.rules_may_fire  # the rule must be live (Auto) for "it never fires here" to test the path, not the mode
 def test_standing_approval_never_opens_a_path(lib, clock):
     with make_client(lib, clock, NoopExecutor()) as c:
         actions = c.app.state.actions

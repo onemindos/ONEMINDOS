@@ -215,11 +215,17 @@ def test_the_matrix_is_not_vacuous(world):
 
 
 # ---- one test per (route, principal) -----------------------------------------------------------------------
-CELLS = [(m, p, k) for (m, p) in POLICY for k in KINDS]
+# F-8 (#1682): no standing approval is made or confirmed before the owner has a passkey, so on a box without one the
+# owner's request is refused 409 no_owner_passkey before the route's own answer. These owner cells probe the route's
+# authorisation, so they run as a box whose owner has a passkey (conftest rules_may_fire); the F-8 refusal itself is
+# tested in test_permission_modes.py on the real defaults.
+NEEDS_OWNER_PASSKEY = {("POST", "/v1/approval-policies"), ("POST", "/v1/approval-policies/{policy_id}/confirm")}
+CELLS = [pytest.param(m, p, k, marks=[pytest.mark.rules_may_fire] if (m, p) in NEEDS_OWNER_PASSKEY and k == "owner" else [],
+                      id=f"{m} {p} as {k}") for (m, p) in POLICY for k in KINDS]
 _ROUTES: set[tuple[str, str]] = set()  # the app's routes, filled by the first cell (same code in every world)
 
 
-@pytest.mark.parametrize(("method", "path", "kind"), CELLS, ids=[f"{m} {p} as {k}" for m, p, k in CELLS])
+@pytest.mark.parametrize(("method", "path", "kind"), CELLS)
 def test_cell(method, path, kind, request):
     row = POLICY[(method, path)]
     # Skip before building a gateway when the answer is already known (keeps CI fast).
