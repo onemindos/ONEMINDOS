@@ -1,7 +1,10 @@
 #!/bin/sh
 # SPDX-License-Identifier: Apache-2.0
 # Pinned downloads for the OneMind layer (version + sha256 in os/versions.lock.yaml, onemind_layer).
-#   fetch-onemind.sh go|node|uv|nats|tailscale|headscale|restic|map-assets <amd64|arm64> <dest-dir>
+#   fetch-onemind.sh go|go-tailscale|node|uv|nats|tailscale|headscale|restic|map-assets <amd64|arm64> <dest-dir>
+# go-tailscale is the Go release that builds our own Tailscale client (os/rootfs/build-tailscale.sh, D-044):
+# upstream's go.mod needs a newer Go than the rest of the tree. Builder stages and CI only.
+# tailscale (the release tarball from pkgs.tailscale.com) is only the transition fallback, TAILSCALE_SOURCE=download.
 # go/node/uv are build toolchains (builder stages only); nats-server, tailscale/tailscaled and headscale ship in the image.
 # restic is one bzip2-compressed binary (needs bunzip2): it lands in <dest-dir>/restic, checked against the sha256
 # the backup agent enforces at every start (internal/backup/pins.go).
@@ -11,6 +14,7 @@
 set -eu
 WHAT=$1; ARCH=$2; DEST=$3
 GO_VERSION=1.26.11
+GO_TAILSCALE_VERSION=1.27.4
 NODE_VERSION=v24.22.3
 UV_VERSION=0.13.7
 NATS_VERSION=v2.15.3
@@ -22,6 +26,8 @@ MAP_ASSETS_SHA=57e40e8c512bd8042d0a3a251f19d0d1c8523ad963c666c3c6643bada4dc92d0
 case "$WHAT-$ARCH" in
 go-amd64)   URL=https://go.dev/dl/go$GO_VERSION.linux-amd64.tar.gz;  SHA=9849f4e04ee35303714e34fbc3ac8ab44ea3e448a95aa182f91e3b9b79c710ec ;;
 go-arm64)   URL=https://go.dev/dl/go$GO_VERSION.linux-arm64.tar.gz;  SHA=6c2f29b458b5add0835f18b776f69c8881a6d88428f1484a6da55755e620757e ;;
+go-tailscale-amd64) URL=https://go.dev/dl/go$GO_TAILSCALE_VERSION.linux-amd64.tar.gz; SHA=7226736c2339719cda28fbf3a54d71aa63bcefe376e98cef00034268dab24840 ;;
+go-tailscale-arm64) URL=https://go.dev/dl/go$GO_TAILSCALE_VERSION.linux-arm64.tar.gz; SHA=3392582988a273a87ab5043ee1b2c9c17a2c3c00580bf9326c47a2e0aaaeac92 ;;
 node-amd64) URL=https://nodejs.org/dist/$NODE_VERSION/node-$NODE_VERSION-linux-x64.tar.gz;   SHA=061ec3e3062115705b56b51fa9cc330ab50d34b6969387d4e4b1a50c6809acc2 ;;
 node-arm64) URL=https://nodejs.org/dist/$NODE_VERSION/node-$NODE_VERSION-linux-arm64.tar.gz; SHA=261af2af250dfd7e9f25cf151d1b2713a0adf8f10a9ad116c4947f68627affe8 ;;
 uv-amd64)   URL=https://github.com/astral-sh/uv/releases/download/$UV_VERSION/uv-x86_64-unknown-linux-gnu.tar.gz;  SHA=c5221ff41b7892bfc223543883600125f6a47fe845093e0f5bdff4f359196d83 ;;
