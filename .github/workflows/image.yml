@@ -219,18 +219,32 @@ jobs:
           path: trial-out/
           retention-days: 14
           compression-level: 0
-  # Smoke: one x86_64-efi first boot (F0-F4, test/qemu/CRITERIA-FIRSTBOOT.md) plus the boot-lock, rollback and
-  # power-cut checks. It also runs on payload-only PRs, where the heavy jobs are skipped. Since 2026-12-02 it runs
+  # Smoke: one x86_64-efi first boot (F0-F4, test/qemu/CRITERIA-FIRSTBOOT.md) plus the printing, rollback, power-cut and
+  # boot-lock checks. It also runs on payload-only PRs, where the heavy jobs are skipped. Since 2026-12-02 it runs
   # beside battery, cloud and installer, not before them (see PARALLEL, NOT SERIAL at the top).
-  # Same build, fixtures and `make firstboot` as the battery's first-boot leg; no criterion changes.
+  # SMOKE LEGS (founder, 2026-12-03; fast pipeline approved 2026-12-02 on proven coverage equality): the same suites,
+  # commands and pass criteria as the single serial job, run as four legs side by side, one VM per onemind-kvm runner.
+  # The one list of cases and the leg assignment live in test/qemu/smoke_legs.py; the `ci` unit job checks this job
+  # against it (test/unit/test_smoke_legs.py: no case missing, repeated or added, no dependent cases split, the serial
+  # job's exact commands), and the job named `smoke` (smoke-gate, below) checks that the legs' results.json files
+  # together hold every case exactly once. A suite (one harness run, one VM) is never split: its cases build on each
+  # other's state (F27 on the box F26 left). Every leg builds its own rootfs and tools image like the battery legs.
+  # Timing (run 47159585455 attempt 2, one droplet): serial 2 h 13 min = setup + rootfs 8.5, print check 5.8,
+  # fixtures 25.3, first boot 19.1, rollback 11.5, power cut 21.1, GRUB-route fixtures 35.9, boot lock 5.5.
+  # Expected legs: firstboot 53, rollback (+ print check) 51, powercut 55, bootlock 50 min: about 55-60 min in all.
   smoke:
     if: ${{ !github.event.pull_request.draft }}
+    name: smoke-leg (${{ matrix.leg }})
+    strategy:
+      fail-fast: false
+      matrix:
+        leg: [firstboot, rollback, powercut, bootlock]
     # CI-14: x86 + KVM on the onemind-kvm pool (R530 VMs, DigitalOcean droplets) when KVM_RUNNER=on and the event is trusted (allow-list); else GitHub-hosted
     runs-on: ${{ (vars.KVM_RUNNER == 'on' && (contains(fromJSON('["push","schedule","workflow_dispatch","merge_group"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository))) && fromJSON('["self-hosted","onemind-kvm"]') || 'ubuntu-24.04' }}
-    # 90, not 45: on a busy KVM host a PASSING smoke takes about 44 minutes (tools image 6, fixtures 13, first boot
-    # 20+), so 45 cancelled about half of them and each cancelled run cost 45 runner-minutes plus a re-run.
-    # A broken image still fails early: test/qemu/firstboot.py has its own per-step timeouts (10 to 15 minutes).
-    timeout-minutes: 150
+    # 120: a leg takes about 50-55 minutes on a droplet (the serial job, 2 h 13 min, had 150). Still more than double,
+    # so a busy KVM host never turns a pass into a cancel. A broken image still fails early: test/qemu/firstboot.py
+    # has its own per-step timeouts (10 to 15 minutes).
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
       - name: Free disk space
@@ -254,11 +268,15 @@ jobs:
           sh os/rootfs/buildx-cache.sh rootfs-debian-x86_64-efi -- docker buildx build -f os/rootfs/Containerfile --target rootfs --progress plain \
             --build-arg BOARD=x86_64-efi $(sed -n 's/^\([A-Z]*=.*\)/--build-arg \1/p' os/rootfs/debian.args) \
             --output type=tar,dest=out/rootfs-debian-x86_64-efi.tar .
+      # The marker results.json (case PRINT) is written only after check.py exited 0, so the gate can count the case.
       - name: Verify device TLS and owner-only print release
+        if: matrix.leg == 'rollback'
         run: |
           print_image=$(docker import out/rootfs-debian-x86_64-efi.tar)
           trap 'docker image rm "$print_image" >/dev/null' EXIT
           docker run --rm -v "$PWD:/src:ro" "$print_image" /usr/lib/onemind/gateway/venv/bin/python3 -I /src/test/printing/check.py
+          mkdir -p out/print-x86_64-efi
+          printf '%s\n' '{"env": {"board": "x86_64-efi"}, "criteria": "test/printing/check.py", "results": [{"test": "PRINT", "verdict": "PASS", "detail": "test/printing/check.py exited 0"}]}' > out/print-x86_64-efi/results.json
       - name: Build tools image
         run: |
           sh os/rootfs/buildx-cache.sh tools-ubuntu-24.04 -- docker buildx build -f os/rootfs/Containerfile --target tools --progress plain \
@@ -267,44 +285,84 @@ jobs:
       # The fixtures follow the board's boot route (Lane S part S-K, CRITERIA.md section 5): x86_64-efi makes
       # signed-UKI-route fixtures (throwaway db key, booted with Secure Boot off), so first boot, rollback and power cut
       # run on the route the box ships. GRUB coverage: the boot menu lock below on SECUREBOOT=0 fixtures, the vm-do
-      # battery, and the Ubuntu-leg nightly.
+      # battery, and the Ubuntu-leg nightly. The bootlock leg makes only the GRUB-route fixtures.
       - name: Fixtures
+        if: matrix.leg == 'firstboot' || matrix.leg == 'rollback' || matrix.leg == 'powercut'
         run: make fixtures BOARD=x86_64-efi UPTO=T5 TOOLS=onemind-tools:ci
       - name: First boot into OneMind (F0-F4)
+        if: matrix.leg == 'firstboot'
         run: make firstboot BOARD=x86_64-efi FUPTO=F4 TOOLS=onemind-tools:ci
       # Go back to the previous OS version (RB0-RB4, test/qemu/CRITERIA-ROLLBACK.md, P-16): a good update, then an
       # approved os-rollback through the host service boots slot A again and the gate commits it. Copies the fixture disk.
       - name: Go back to the previous version (RB0-RB4)
+        if: matrix.leg == 'rollback'
         run: make rollback BOARD=x86_64-efi TOOLS=onemind-tools:ci
       # Power cut in the first minute and k3s state repair (F26-F28 and F33, CRITERIA-FIRSTBOOT.md sections 21, 22 and 25;
       # VM 501 bug 1): own VM, own work dir.
       - name: Power cut in the first minute, k3s repair (F26-F28, F33)
+        if: matrix.leg == 'powercut'
         run: make powercut BOARD=x86_64-efi TOOLS=onemind-tools:ci
       # The boot menu lock tests GRUB's menu, which the signed-UKI route does not have (vm, cloud, the GPU variant and
-      # the realtime board still ship it). It needs GRUB-route fixtures, so they are remade here, last: no KVM, a few
-      # minutes of container time.
+      # the realtime board still ship it). It needs GRUB-route fixtures, made in its own leg: no KVM, container time.
       - name: GRUB-route fixtures for the boot menu lock
+        if: matrix.leg == 'bootlock'
         run: make fixtures BOARD=x86_64-efi UPTO=T1 SECUREBOOT=0 TOOLS=onemind-tools:ci
       # Boot menu lock (B1-B6, test/qemu/CRITERIA-BOOTLOCK.md): `e` at GRUB asks for a login.
       - name: Boot menu lock (B1-B6)
+        if: matrix.leg == 'bootlock'
         run: make bootlock BOARD=x86_64-efi TOOLS=onemind-tools:ci
+      # out/smoke-leg.txt names the leg: the gate checks it, and it keeps out/ the artifact's root (upload-artifact
+      # roots an artifact at the files' common folder, which would drop the suite folder in a one-suite leg).
       - name: Summary and trimmed log
         if: always()
+        env:
+          LEG: ${{ matrix.leg }}
         run: |
-          f=out/firstboot-x86_64-efi
+          mkdir -p out
           if [ "$RUNNER_ENVIRONMENT" = self-hosted ]; then deploy/ci/own-r530-output.sh; else sudo chmod -R a+r out; fi
-          if [ -f $f/results.json ]; then python3 -I test/qemu/summary.py $f/results.json >> "$GITHUB_STEP_SUMMARY"; fi
+          printf '%s\n' "$LEG" > out/smoke-leg.txt
+          for d in print firstboot rollback powercut bootlock; do
+            f=out/$d-x86_64-efi
+            if [ -f $f/results.json ]; then python3 -I test/qemu/summary.py $f/results.json >> "$GITHUB_STEP_SUMMARY"; fi
+          done
+          f=out/firstboot-x86_64-efi
           if [ -f $f/serial.log ]; then test/qemu/trim-log.sh $f/serial.log > $f/serial-trimmed.log; rm -f $f/serial.log; fi
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:
-          name: smoke-debian-x86_64-efi
+          name: smoke-debian-x86_64-efi-${{ matrix.leg }}
           path: |
+            out/smoke-leg.txt
+            out/print-x86_64-efi/results.json
             out/firstboot-x86_64-efi/results.json
             out/firstboot-x86_64-efi/serial-trimmed.log
             out/bootlock-x86_64-efi/results.json
             out/rollback-x86_64-efi/results.json
+            out/powercut-x86_64-efi/results.json
           retention-days: 14
+  # The check named `smoke`: green only when every leg passed AND the legs' results.json files together hold every case
+  # of test/qemu/smoke_legs.py exactly once (a leg that ran nothing, or ran the wrong suite, fails here). always():
+  # a failed or cancelled leg must turn this red, never `skipped`. Light job: a checkout, a download and Python.
+  smoke-gate:
+    name: smoke
+    needs: smoke
+    if: ${{ always() && !github.event.pull_request.draft }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: smoke-debian-x86_64-efi-*
+          path: smoke-evidence
+      - name: Every leg passed and every case ran exactly once
+        env:
+          LEGS_RESULT: ${{ needs.smoke.result }}
+        run: |
+          ok=0
+          python3 -I test/qemu/smoke_legs.py union smoke-evidence || ok=1
+          if [ "$LEGS_RESULT" != success ]; then echo "::error::smoke legs: needs.smoke.result=$LEGS_RESULT"; ok=1; fi
+          exit $ok
   # Encrypted /data (E1-E4, test/qemu/CRITERIA-DATAENC.md): a software TPM boots a luks2 image. Manual only
   # (Actions > image > Run workflow on the branch) until the data layout default flips to luks2; CI is saturated
   # and this is a 45-minute KVM job. Its first run is the first time this code boots anywhere.
