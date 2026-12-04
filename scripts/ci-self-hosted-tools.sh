@@ -40,7 +40,15 @@ for tool in "$@"; do
       mkdir -p "$root/gradle" "$root/android-user"
       { echo "ANDROID_HOME=$root/android"; echo "ANDROID_SDK_ROOT=$root/android"
         echo "ANDROID_USER_HOME=$root/android-user"; echo "GRADLE_USER_HOME=$root/gradle"; } >> "$GITHUB_ENV"
-      echo "$root/android/cmdline-tools/latest/bin" >> "$GITHUB_PATH" ;;
+      echo "$root/android/cmdline-tools/latest/bin" >> "$GITHUB_PATH"
+      # A droplet has 8 GB and no swap (GitHub's runner: 16 GB). The first runs were OOM-killed in the NDK build, so:
+      # at most two Gradle workers, and a swap file under RUNNER_TEMP that the job's last step switches off again.
+      echo "GRADLE_OPTS=-Dorg.gradle.workers.max=2" >> "$GITHUB_ENV"
+      if [ "$(awk 'NR > 1' /proc/swaps | wc -l)" -eq 0 ]; then
+        sudo fallocate -l 6G "$root/swapfile" && sudo chmod 0600 "$root/swapfile"
+        sudo mkswap -q "$root/swapfile" && sudo swapon "$root/swapfile"
+        echo "ONEMIND_CI_SWAPFILE=$root/swapfile" >> "$GITHUB_ENV"
+      fi ;;
     rust)  # rustup 1.29.3. The default toolchain is the channel of ./rust-toolchain.toml (run from desktop/src-tauri):
       # tauri-cli also calls rustc from desktop/, outside that file's reach, and the hosted image has a default there.
       channel=$(sed -nE 's/^channel = "([^"]+)"/\1/p' rust-toolchain.toml 2>/dev/null || true)

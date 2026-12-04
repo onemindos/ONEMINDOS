@@ -167,6 +167,9 @@ jobs:
           fi
       - name: Release-mode APK builds too (no secrets here, debug-signed, same script as the dev release)
         run: scripts/android-release-build.sh "$RUNNER_TEMP/android-release" 1 ci
+      - name: Switch the droplet's swap file off again (self-hosted droplets only)
+        if: always() && runner.environment == 'self-hosted' && env.ONEMIND_CI_SWAPFILE != ''
+        run: sudo swapoff "$ONEMIND_CI_SWAPFILE"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: onemind-mobile-debug-apk

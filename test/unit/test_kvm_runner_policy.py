@@ -30,7 +30,7 @@ MOVED = {("ci.yml", "mqtt-bridge"), ("ci.yml", "rauc-build"), ("ci-core.yml", "t
 # CI speed-up 2 (founder go 2026-12-03, changes/ci-hosted-to-droplets.md): the heavy, frequent GitHub-hosted jobs move
 # to the standing droplets so the free plan's ~20 hosted jobs stop being the bottleneck. Fork PRs stay hosted.
 # Plain hosted before: now exactly the image.yml expression.
-MOVED |= {("ui-quality.yml", "browsers"), ("ui-quality.yml", "visual"), ("ci-mobile.yml", "android")}
+MOVED |= {("ui-quality.yml", "visual"), ("ci-mobile.yml", "android")}
 # Mac-pool jobs (onemind-local) before: the droplet branch sits between the merge-queue branch and the Mac branch.
 LOCAL_THEN = {("ci.yml", "changes"), ("ci.yml", "dco"), ("ci-core.yml", "plan"), ("ci-dashboard.yml", "dashboard"),
               ("ci-sdk.yml", "stale"), ("ci-sdk.yml", "test"), ("ui-quality.yml", "build"), ("e2e.yml", "e2e-unit"),
@@ -59,7 +59,8 @@ class KvmRunnerPolicy(unittest.TestCase):
         # golden-path (e2e.yml) and spatial (xr-emulator.yml) stay hosted: their harness starts an 8 GiB QEMU guest
         # and the onemind-kvm label also lands on 8 GB hosts. Every hosted-only x86 job moved here to get past GitHub's free-plan hosted-job cap (a stated reason, not a
         # convenience): none reads a secret or an environment, none is on the release path.
-        for want in MOVED | LOCAL_THEN | DO_THEN | {("ci-desktop.yml", "build"), ("gate.yml", "merge-gate")}:
+        for want in MOVED | LOCAL_THEN | DO_THEN | {("ci-desktop.yml", "build"), ("gate.yml", "merge-gate"),
+                                                    ("ui-quality.yml", "browsers")}:
             self.assertIn(want, {(wf, name) for wf, _, name, _ in kvm_jobs()})
         found = {(wf, name) for wf, _, name, _ in kvm_jobs()}
         for want in [("image.yml", "image"), ("image.yml", "smoke"), ("image.yml", "cloud"),
@@ -95,6 +96,8 @@ class KvmRunnerPolicy(unittest.TestCase):
                                        "matrix.runner }}"),
             # Linux leg only; the macOS and Windows legs stay GitHub-hosted.
             ("ci-desktop.yml", "build"): f"${{{{ (matrix.os == 'ubuntu-24.04' && {kvm}) && {sel} || matrix.os }}}}",
+            # Chromium and Firefox only; WebKit stays GitHub-hosted (frame timing on the droplets).
+            ("ui-quality.yml", "browsers"): f"${{{{ (matrix.browser != 'webkit' && {kvm}) && {sel} || 'ubuntu-24.04' }}}}",
             ("gate.yml", "merge-gate"): f"${{{{ ({kvm}) && {sel} || {local % ('LOCAL_GATE', 'onemind-gate')} }}}}",
             **{k: f"${{{{ {mq}({kvm}) && {sel} || {local % ('LOCAL_RUNNER', 'onemind-local')} }}}}" for k in LOCAL_THEN},
             **{k: (f"${{{{ {mq}({kvm}) && {sel} || {do}{local % ('LOCAL_RUNNER', 'onemind-local')} }}}}") for k in DO_THEN},

@@ -24,6 +24,8 @@ GUARD = ("(vars.KVM_RUNNER == 'on' && (contains(fromJSON('[\"push\",\"schedule\"
          "github.event.pull_request.head.repo.full_name == github.repository))) && fromJSON('[\"self-hosted\",\"onemind-kvm\"]')")
 # The x86 leg of a matrix job: the same guard with the matrix condition inside the parenthesis.
 GUARD_MATRIX = GUARD.replace("(vars.KVM_RUNNER", "(matrix.os == 'ubuntu-24.04' && vars.KVM_RUNNER", 1)
+# ui-quality browsers: Chromium and Firefox move, WebKit stays hosted (it failed twice on droplet frame timing).
+GUARD_BROWSER = GUARD.replace("(vars.KVM_RUNNER", "(matrix.browser != 'webkit' && vars.KVM_RUNNER", 1)
 MOVED = {
     "ci.yml": {"lint", "unit", "changes", "dco"},
     "ci-core.yml": {"plan"},
@@ -95,7 +97,7 @@ class MovedJobs(unittest.TestCase):
         for wf, names in MOVED.items():
             for name in names:
                 ro, where = job(wf, name)["runs-on"], f"{wf}:{name}"
-                guard = GUARD_MATRIX if "matrix.os" in ro else GUARD
+                guard = GUARD_MATRIX if "matrix.os" in ro else GUARD_BROWSER if "matrix.browser" in ro else GUARD
                 self.assertEqual(ro.count(guard), 1, where)
                 self.assertEqual(ro.count("onemind-kvm"), 1, where)
                 self.assertTrue(ro.endswith(("|| 'ubuntu-24.04' }}", "|| matrix.os }}")), where)
@@ -115,7 +117,7 @@ class MovedJobs(unittest.TestCase):
             for name in names:
                 j = job(wf, name)
                 for event in ("pull_request_target", "workflow_run", "issue_comment"):
-                    got = evaluate(j["runs-on"], event, variables={"KVM_RUNNER": "on"}, matrix={"os": HOSTED})
+                    got = evaluate(j["runs-on"], event, variables={"KVM_RUNNER": "on"}, matrix={"os": HOSTED, "browser": "chromium"})
                     self.assertEqual(got, HOSTED, f"{wf}:{name} {event}")
 
     def test_trusted_events_use_the_droplets_when_the_switch_is_on(self):
@@ -123,7 +125,7 @@ class MovedJobs(unittest.TestCase):
             for name in names:
                 j = job(wf, name)
                 for event in ("pull_request", "push", "workflow_dispatch", "schedule"):
-                    got = evaluate(j["runs-on"], event, variables={"KVM_RUNNER": "on"}, matrix={"os": HOSTED})
+                    got = evaluate(j["runs-on"], event, variables={"KVM_RUNNER": "on"}, matrix={"os": HOSTED, "browser": "chromium"})
                     self.assertEqual(got, DROPLET, f"{wf}:{name} {event}")
 
     def test_switch_off_keeps_the_old_routing(self):
@@ -131,7 +133,7 @@ class MovedJobs(unittest.TestCase):
             for name in names:
                 j = job(wf, name)
                 for event in ("pull_request", "push"):
-                    got = evaluate(j["runs-on"], event, variables={}, matrix={"os": HOSTED})
+                    got = evaluate(j["runs-on"], event, variables={}, matrix={"os": HOSTED, "browser": "chromium"})
                     self.assertEqual(got, HOSTED, f"{wf}:{name} {event}")
 
     def test_desktop_moves_only_its_linux_leg(self):
@@ -146,6 +148,21 @@ class MovedJobs(unittest.TestCase):
             on = on.get(True, on.get("on"))
             events = {on} if isinstance(on, str) else set(on)
             self.assertFalse(events & {"pull_request_target", "workflow_run", "issue_comment"}, wf)
+
+    def test_webkit_stays_hosted_and_the_other_browsers_move(self):
+        j = job("ui-quality.yml", "browsers")
+        for browser in j["strategy"]["matrix"]["browser"]:
+            got = evaluate(j["runs-on"], "pull_request", variables={"KVM_RUNNER": "on"}, matrix={"browser": browser})
+            self.assertEqual(got, HOSTED if browser == "webkit" else DROPLET, browser)
+
+    def test_android_gets_swap_and_switches_it_off(self):
+        text = TOOLS.read_text()
+        self.assertIn('sudo swapon "$root/swapfile"', text)
+        self.assertIn("org.gradle.workers.max=2", text)
+        steps = job("ci-mobile.yml", "android")["steps"]
+        off = [s for s in steps if "swapoff" in s.get("run", "")]
+        self.assertEqual(len(off), 1)
+        self.assertTrue(off[0]["if"].startswith("always() && runner.environment == 'self-hosted'"))
 
     def test_the_jobs_that_must_stay_hosted_do(self):
         for wf, name in STAY_HOSTED:
