@@ -147,6 +147,12 @@ def phone_key_refusal(rule: object, action: dict) -> str | None:
     if level != "L1":
         return ("a rule for a change, or one with no end date, needs your proven key (L2); "
                 "this phone's approval key is L1 (D-028)")
+    # required_level reads the type's table risk only. This exact request must be read-only too: its parameters
+    # (registry.risk_of upgrades) or a feature's risk_for (the class stored on the request) may raise it.
+    t = str(action.get("type"))
+    stored = action["risk"] if action.get("risk") is not None else registry._UNSET
+    if registry.effective_risk(t, params, stored) != "read":
+        return "this request is not read-only, so a rule for it needs your proven key (L2) (D-028)"
     return None
 
 

@@ -225,3 +225,27 @@ def test_a_physical_action_is_refused_for_the_phone_key_before_remember(phoned, 
     r = c.post(f"/v1/actions/{a['id']}/approve", json=signed_remember(opts, key_id, key), headers=csrf(c))
     assert r.status_code == 401 and "physical" in r.json()["message"], r.text
     assert policies_from(c, a["id"]) == []
+
+
+@pytest.mark.rules_may_fire
+def test_a_read_type_raised_by_its_parameters_needs_the_proven_key(phoned, clock):
+    """Review of #1693: required_level reads the table risk only. A type that is read in the table but whose
+    risk_for raises this request (here to write, by its parameters) must not be remembered with the phone key."""
+    c, key, key_id, _bio = phoned
+    raised = "test.remember.raised"
+    c.app.state.actions.register_type(raised, FeatureAction(
+        risk="read", run=lambda a, finish: finish(ExecResult("succeeded", "ok")),
+        requesters=frozenset({"person", "agent"}), params_model=ReadParams,
+        risk_for=lambda params: "write" if params.get("app_id") == "whoami" else "read"))
+    r = c.post("/v1/actions", headers=AGENT, json={
+        "type": raised, "params": {"app_id": "whoami"}, "idempotency_key": "rs0",
+        "expires_at": (clock.now + timedelta(minutes=10)).isoformat().replace("+00:00", "Z")})
+    assert r.status_code == 201 and r.json()["risk"] == "write", r.text
+    a = r.json()
+    opts = options(c, a["id"], {}).json()
+    assert opts["remember"]["phone_key"]["allowed"] is False and "not read-only" in opts["remember"]["phone_key"]["why"]
+    r = c.post(f"/v1/actions/{a['id']}/approve", json=signed_remember(opts, key_id, key), headers=csrf(c))
+    assert r.status_code == 401 and r.json()["reason"] == "step_up_required", r.text
+    assert policies_from(c, a["id"]) == []
+    # The pure rule says the same: the table says read, the request says write.
+    assert rm.phone_key_refusal(opts["remember"]["rule"], {**a, "risk": "write"}) is not None

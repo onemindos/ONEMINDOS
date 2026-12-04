@@ -2167,6 +2167,10 @@ class IdentityService:
         key = self.repo.get(ApproverKeyRow, str(sig.get("key_id") or ""))
         if not why and remember is not None:
             why = rm.phone_key_refusal(remember.get("rule") if isinstance(remember, dict) else None, action)
+            # key_kind is what the phone declared at enrolment, not proven until key attestation (design PR 18b).
+            # So this check only drops keys that admit to living in app storage; it never raises the key above L1,
+            # and the rule check above keeps it to what D-028 lets any L1 key make ("Synced passkeys count as L1
+            # only"; an L1 key may create only a dated T0 "Approve and remember" rule).
             if not why and key is not None and key.key_kind == "software":
                 why = "this phone's approval key is kept in app storage, not secure hardware"
         if why:  # checked before the challenge is claimed, so the phone can fall back to its passkey
