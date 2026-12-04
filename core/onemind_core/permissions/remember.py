@@ -15,8 +15,18 @@ a malicious app screen could swap a wider rule under the owner's real passkey. S
 4. On approve the gateway stores the rule only if the canonical hash of the body sent equals the one
    in the consumed challenge. A changed body is refused (`rule_changed`), and so is any approval
    that would remember without a passkey assertion.
-5. The phone's approver key is refused for remember (step_up_required) until the phone app shows the
-   rule summary before signing (design PR 18a); the phone then falls back to its passkey.
+5. The phone's approver key may remember (design PR 18a) only with everything below; otherwise it is
+   refused with step_up_required before the challenge is used, and the phone falls back to its passkey:
+   - the signature is fresh and single use: it is over approve-options' challenge (2 minutes, claimed once);
+   - it is bound to this approval AND to the rule: the phone signs a payload with its own tag
+     (onemind-approve-remember-v1) that carries the action and plan hashes, `rule_sha256` and the sha256
+     of the exact summary text the phone showed before its biometric prompt;
+   - the key is an enrolled, unrevoked approver key of an active owner, kept in the phone's secure
+     hardware (a `software` key is refused), which signs only after a strong biometric on every use;
+   - the rule is one an L1 key may make anyway (D-028: dated and read-only), and it widens nothing past
+     this request: the same type and requester, every parameter pinned to this request's value. The
+     phone key stays L1 until its attestation is verified (design PR 18b), so a write rule, a forever
+     rule or an unpinned parameter still needs the proven key (L2), as on the dashboard.
 6. Refused for: tainted or exposed requests, physical actions, anything above write (T2 to T4), every
    hard-floor item, a type no rule may cover, the owner's own requests, and before the owner has a
    passkey (F-8). The design allows remember for an exposed agent's read-only (T0) requests; the floor
@@ -116,6 +126,39 @@ def required_level(rule: dict) -> str:
     """D-028: a dated read-only rule needs L1; T1 and up, or any forever rule, need L2."""
     risks = {registry.risk_of(t) for t in rule["allow"]["types"] if registry.known(t)}
     return "L1" if risks <= {"read"} and not rule.get("forever") else "L2"
+
+
+def phone_key_refusal(rule: object, action: dict) -> str | None:
+    """Why the phone's approver key (L1) cannot make this rule (point 5), or None when it can."""
+    if not isinstance(rule, dict) or not isinstance(rule.get("allow"), dict):
+        return "the rule is not one the gateway built"
+    allow = rule["allow"]
+    if allow.get("types") != [action.get("type")] or \
+            allow.get("requested_by") != [requester_key(action.get("requested_by") or {})]:
+        return "the rule covers more than this request: approve and remember it with your passkey"
+    params = action.get("params") or {}
+    pins = allow.get("params") or {}
+    if set(pins) != set(params) or any(pins[k] != {"const": params[k]} for k in params):
+        return "the rule leaves a parameter open, which widens it past this request: use your passkey"
+    try:
+        level = required_level(rule)
+    except (KeyError, TypeError):
+        return "the rule is not one the gateway built"
+    if level != "L1":
+        return ("a rule for a change, or one with no end date, needs your proven key (L2); "
+                "this phone's approval key is L1 (D-028)")
+    # required_level reads the type's table risk only. This exact request must be read-only too: its parameters
+    # (registry.risk_of upgrades) or a feature's risk_for (the class stored on the request) may raise it.
+    t = str(action.get("type"))
+    stored = action["risk"] if action.get("risk") is not None else registry._UNSET
+    if registry.effective_risk(t, params, stored) != "read":
+        return "this request is not read-only, so a rule for it needs your proven key (L2) (D-028)"
+    return None
+
+
+def summary_sha256(text: str) -> str:
+    """The hash of the exact summary the phone shows; it is part of what the phone key signs."""
+    return "sha256:" + hashlib.sha256(text.encode()).hexdigest()
 
 
 def summary(rule: dict) -> str:

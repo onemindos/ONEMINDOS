@@ -190,6 +190,8 @@ export interface ActionResult {
 export interface Action extends ActionRequest {
   id: string;
   state: ActionState;
+  /** Approve and remember: the standing rule this approval made (the hub's id). */
+  remembered_policy?: string;
   requested_by?: PrincipalRef;
   created_at?: string;
   updated_at?: string;
@@ -242,6 +244,31 @@ export interface ApproveOptions {
   allowCredentials?: Array<{ id: string; type: 'public-key'; transports?: string[] }>;
   userVerification?: 'required' | 'preferred' | 'discouraged';
   publicKey?: Partial<WebAuthnRequestOptions>;
+  /** Approve and remember: the rule the hub would store, its words and the proof it takes (asked for with `remember`). */
+  remember?: RememberOffer;
+}
+
+/** What the person chose on the "Approve and remember" sheet; everything else is the hub's narrowest rule. */
+export interface RememberChoice {
+  lifetime?: '30d' | '90d' | '180d' | 'forever';
+  lapse_unused?: boolean;
+  per_day?: number;
+  unpin?: string[];
+  notify_after?: 'each' | 'digest' | 'silent';
+}
+
+/** approve-options' `remember`: written by the hub from the rule it bound into the challenge, never by the phone. */
+export interface RememberOffer {
+  rule: Record<string, unknown>;
+  rule_sha256: string;
+  summary: string;
+  /** sha256 of `summary`: the phone key signs it, so the words shown are the words approved. */
+  summary_sha256: string;
+  required_level: string;
+  /** Plain words: which proof the hub takes for this rule. */
+  proof: string;
+  /** Whether this phone's approval key may make this rule (the hub checks again); `why` when it may not. */
+  phone_key: { allowed: boolean; why: string | null };
 }
 
 /** The assertion fields the gateway checks (§12.4 approve body `webauthn`). Base64url strings. */
@@ -296,6 +323,8 @@ export interface ApproveBody {
   device_signature?: DeviceSignature;
   /** #528: an install's owner-typed secrets, sealed on the phone to `GET /v1/secrets/public-key` (never a plain value). */
   sealed?: SealedInput;
+  /** Approve and remember: the rule exactly as approve-options returned it; stored only if its hash was signed. */
+  remember?: { rule: Record<string, unknown> };
 }
 
 // #528 install secrets. Same shapes as ui/src/secrets/types.ts (the gateway's responses are untyped in the
