@@ -145,6 +145,13 @@ def test_existing_passkey_owner_can_publish_to_new_target(idc, clock, tmp_path, 
     approved = _approve_kit_with_passkey(idc, authenticator, action["id"])
     assert "one_time" not in approved
     claim = f"/v1/backups/kit/{action['id']}/claim"
+    # A token-only caller (an owner API token has no session) can never collect the page, and a refused
+    # attempt must change nothing: the approving session still gets it afterwards. The second client is not
+    # entered as a context manager, which would run the shared app's shutdown hooks and drop the page.
+    token_only = new_session_client(idc)
+    refused = token_only.post(claim, headers=OWNER)
+    assert refused.status_code == 403 and "one_time" not in refused.text and "owner_key" not in refused.text
+    assert idc.app.state.backups._one_time is not None
     issued = idc.post(claim, headers=csrf(idc))
     assert issued.status_code == 200 and issued.headers["Cache-Control"] == "no-store", issued.text
     assert issued.json()["action"]["id"] == action["id"]
