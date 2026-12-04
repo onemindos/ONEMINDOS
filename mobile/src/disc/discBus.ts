@@ -17,9 +17,11 @@ export interface DiscBusState {
   sheetOpen: boolean;
   /** Words typed in the sheet's Ask box that became "Ask Legacy": the Ask tab (#1524) starts its question from them. */
   askDraft: string | undefined;
+  /** A stamp set when something other than the red Stop (the talk view, on a spoken stop word) asks for the Stop sheet. */
+  stopRequest: number | undefined;
 }
 
-const initial: DiscBusState = { listening: false, answering: false, speaking: false, movingIn: undefined, movingKind: undefined, sheetOpen: false, askDraft: undefined };
+const initial: DiscBusState = { listening: false, answering: false, speaking: false, movingIn: undefined, movingKind: undefined, sheetOpen: false, askDraft: undefined, stopRequest: undefined };
 let state = initial;
 const listeners = new Set<() => void>();
 

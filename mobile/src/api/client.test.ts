@@ -359,3 +359,21 @@ describe('legacyTurn stream', () => {
     await expect((async () => { for await (const _ of api.legacyTurn({ prompt: 'x', intent: 'chat', timezone: 'UTC', allow_action_request: true }, 'k')) void _; })()).rejects.toMatchObject({ status: 503 });
   });
 });
+
+describe('legacySpeak (the box voice)', () => {
+  it('posts the words with the bearer and returns the WAV bytes', async () => {
+    const seen: { url: string; init: RequestInit }[] = [];
+    const fetchFn: FetchLike = async (url, init) => { seen.push({ url: String(url), init: init ?? {} }); return new Response(new Uint8Array([82, 73, 70, 70, 1]), { status: 200, headers: { 'content-type': 'audio/wav' } }); };
+    const api = new HttpApi({ baseUrl: 'https://hub.example', token: 't', fetchFn });
+    const wav = await api.legacySpeak('Good morning');
+    expect([...wav]).toEqual([82, 73, 70, 70, 1]);
+    expect(seen[0]!.url).toBe('https://hub.example/v1/legacy/speak');
+    expect(seen[0]!.init.headers).toMatchObject({ Authorization: 'Bearer t', Accept: 'audio/wav' });
+    expect(JSON.parse(String(seen[0]!.init.body))).toEqual({ text: 'Good morning' });
+  });
+  it('throws the box error when it has no voice engine', async () => {
+    const fetchFn: FetchLike = async () => new Response('{"error":"unavailable","message":"The box has no voice engine set up"}', { status: 503 });
+    const api = new HttpApi({ baseUrl: 'https://hub.example', token: 't', fetchFn });
+    await expect(api.legacySpeak('x')).rejects.toMatchObject({ status: 503 });
+  });
+});
