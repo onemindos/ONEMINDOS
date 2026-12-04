@@ -24,6 +24,8 @@ export interface ApproveOpts {
   sealed?: ApproveBody['sealed'];
   /** #173: the app id the owner typed to accept a licence that is not green (blocked or unknown). */
   acceptLicence?: string;
+  /** The fingerprint rendered on the selected approval card. */
+  planSha256?: string;
   /** Hold-to-approve: the measured hold, and the plan fingerprint the owner read (absent when the action has no plan). */
   hold?: { ms: number; plan?: string };
   /** Test seam; defaults to the browser's WebAuthn. */
@@ -73,16 +75,18 @@ function approvalRule(error: unknown): Rule | undefined {
 export const DATA_ACCESS_TYPES: ReadonlySet<string> = new Set(['backup.restore.copy']);
 
 export async function approveWithStepUp<Result>(api: ApprovalApi<Result>, action: Pick<Action, 'id' | 'plan_sha256'> & { type?: string }, opts: ApproveOpts = {}): Promise<Result> {
+  const reviewed = opts.planSha256 ?? action.plan_sha256;
   const extra: ApproveBody = { ...(opts.sealed ? { sealed: opts.sealed } : {}), ...(opts.acceptLicence ? { accept_licence: opts.acceptLicence } : {}),
+    ...(opts.planSha256 ? { plan_sha256: opts.planSha256 } : {}),
     ...(opts.hold ? { hold_ms: opts.hold.ms } : {}) };
   // The hold is bound to the plan only when the action has one; many destructive actions have none.
-  if (opts.hold && action.plan_sha256 && action.plan_sha256 !== opts.hold.plan)
+  if (opts.hold && reviewed && reviewed !== opts.hold.plan)
     throw new ApiError(409, 'stale_precondition', 'Review the current plan before approving.', 'plan_changed');
   if (opts.hold && !api.approveOptions)
     throw new ApiError(400, 'unknown', 'Passkey approval is not available on this client.', 'approve_options_unavailable');
   if (!api.approveOptions) {
     // No approve-options on this client: still name the plan the owner read (G-03).
-    const body: ApproveBody = { ...extra, ...(action.plan_sha256 ? { plan_sha256: action.plan_sha256 } : {}) };
+    const body: ApproveBody = { ...extra, ...(reviewed ? { plan_sha256: reviewed } : {}) };
     return api.approve(action.id, Object.keys(body).length ? body : undefined);
   }
   const options = api.approveOptions.bind(api);
@@ -102,10 +106,11 @@ export async function approveWithStepUp<Result>(api: ApprovalApi<Result>, action
     }
   };
   const checkedBody = (challenge: ApproveOptions): ApproveBody => {
-    if (action.plan_sha256 && challenge.plan_sha256 !== action.plan_sha256) {
+    if (reviewed && challenge.plan_sha256 !== reviewed) {
       throw new ApiError(409, 'stale_precondition', 'The plan changed since you opened this request. Review it again before approving.', 'plan_changed');
     }
-    return { ...extra, ...(challenge.plan_sha256 ? { plan_sha256: challenge.plan_sha256 } : {}) };
+    const fingerprint = reviewed ?? challenge.plan_sha256;
+    return { ...extra, ...(fingerprint ? { plan_sha256: fingerprint } : {}) };
   };
   const proof = async (rule: Rule, initial?: ApproveOptions, refusal?: unknown) => {
     const request = { op: `approve ${action.id}`, target: action.id, body: extra,

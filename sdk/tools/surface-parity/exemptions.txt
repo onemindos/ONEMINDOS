@@ -327,6 +327,8 @@ indirect cli auth.recovery.remote.start account_security.go remote-recovery star
 indirect cli auth.recovery.remote.cancel account_security.go remote-recovery cancel sends c.Do(http.MethodDelete, path) with const path
 indirect cli users.create users.go createUserInvite sends c.Do(http.MethodPost, path) with const path "/v1/users"
 indirect cli users.reinvite users.go reinvite sends POST through requestFamilyInvite(path, body) (c.Do(http.MethodPost, path))
+group cli-starts-config-apply issue=#1285 Applying a settings bundle starts from the `onemind config apply --dir` command because the files are on the operator's machine; the dashboard shows the plan (config.diff) and the owner approves it in Approvals, but never posts the bundle itself.
+dashboard config.apply cli-starts-config-apply
 
 # ---- the phone's 1.0 scope: what the phone leaves to the dashboard (FOUNDER TO CONFIRM) --------------
 group mobile-files-browse-only issue=#1232 Mobile 1.0 scope (founder to confirm): the phone browses, downloads and uploads files and handles Send to; file requests, sharing, trash, quotas, app passwords, the office editor, and polling or cancelling an unfinished upload are dashboard-only.
