@@ -8,6 +8,7 @@ import { getPasskey } from '../lib/webauthn';
 import { askBoxCode } from '../lib/boxcode';
 import { askVerification } from '../lib/verification';
 import { approveWithStepUp } from '../lib/approve';
+import { gatewayFetch } from '../lib/gateway';
 
 const P = {
   roots: '/v1/files/roots',
@@ -102,7 +103,9 @@ function uploadOffset(header: string | null, min: number, max: number): number {
 
 export class FilesApi {
   private readonly sdk: OneMind;
-  constructor(private readonly token: string, private readonly fetchImpl: typeof fetch = (...a) => fetch(...a)) {
+  // The shared transport by default (lib/gateway.ts): a list read refused only for pace (429 with a short
+  // Retry-After) is sent again instead of leaving the window on "HTTP 429 rate_limited" (golden path run 47290194896).
+  constructor(private readonly token: string, private readonly fetchImpl: typeof fetch = gatewayFetch) {
     this.sdk = new OneMind({ baseUrl: window.location.origin, token, retries: 1, fetch: (...a) => this.fetchImpl(...a), stepUp: getPasskey, stepUpVerification: askVerification, boxCode: askBoxCode });
   }
   private async get(path: string) { try { return await this.sdk.call<unknown>({ method: 'GET', path }); } catch (e) { throw toApiError(e); } }
