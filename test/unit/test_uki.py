@@ -458,6 +458,57 @@ class SlotBHarness(unittest.TestCase):
         self.assertFalse(sb.sb5_verdict(installed, ("mark-good", "B", "1"), ("mark-good", "B", "2"), after))
 
 
+# A captured read where the tail of a split escape sequence ("\x1b[?20" in one serial read, "04h" in the next) lands
+# in front of the BootOrder line, so the parser's `^BootOrder:` anchor misses it (F-33, the battery run of 2026-12-03).
+EFI_TORN = EFI_ON_B.replace("BootOrder: ", "04hBootOrder: ")
+
+
+class TornEfiRead(unittest.TestCase):
+    """F-33: a torn `efibootmgr -v` read is read again (bounded) before a verdict sees it; the criterion is unchanged."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.sb = sb_harness()
+
+    class Vm:
+        def __init__(self, outs):
+            self.outs, self.cmds = list(outs), []
+
+        def run(self, cmd, *a):
+            self.cmds.append(cmd)
+            return 0, self.outs.pop(0) if len(self.outs) > 1 else self.outs[0]
+
+    def test_the_captured_fragment_hides_bootorder_only(self):
+        st = self.sb.parse_efi(EFI_TORN)
+        self.assertEqual(st["BootOrder"], [])
+        self.assertEqual((st["BootCurrent"], st["A"], st["B"]), ("0004", "0003", "0004"))
+        self.assertTrue(self.sb.boot_order_lost(st))
+        self.assertFalse(self.sb.boot_order_lost(self.sb.parse_efi(EFI_ON_B)))
+        self.assertFalse(self.sb.boot_order_lost(self.sb.parse_efi("")))      # nothing parsed: not a torn read
+
+    def test_a_torn_read_is_read_again_before_judging(self):
+        vm, sleeps = self.Vm([EFI_TORN, EFI_ON_B]), []
+        st = self.sb.efi_state(vm, sleep=sleeps.append)
+        self.assertEqual(st["BootOrder"], ["0004", "0003", "0001", "0000"])
+        self.assertEqual(vm.cmds, ["efibootmgr -v"] * 2)
+        self.assertEqual(sleeps, [self.sb.EFI_READ_PAUSE])
+
+    def test_a_good_read_is_read_once(self):
+        vm, sleeps = self.Vm([EFI_ON_B]), []
+        self.sb.efi_state(vm, sleep=sleeps.append)
+        self.assertEqual((len(vm.cmds), sleeps), (1, []))
+
+    def test_rereads_are_bounded_and_the_criterion_stays(self):
+        vm, sleeps = self.Vm([EFI_TORN]), []
+        st = self.sb.efi_state(vm, sleep=sleeps.append)
+        self.assertEqual(len(vm.cmds), self.sb.EFI_READ_TRIES)
+        self.assertEqual(sleeps, [self.sb.EFI_READ_PAUSE] * (self.sb.EFI_READ_TRIES - 1))
+        self.assertEqual(st["BootOrder"], [])
+        installed = self.sb.parse_efi(EFI_AFTER_INSTALL)
+        # Still torn after every try: SB5 still fails, B does not lead an empty BootOrder.
+        self.assertFalse(self.sb.sb5_verdict(installed, ("committed-boot", "A", "1"), ("mark-good", "B", "2"), st))
+
+
 EFI_BACK_ON_A = ("BootCurrent: 0003\nTimeout: 0 seconds\nBootOrder: 0003,0001,0000\n"
                  + EFI_AFTER_INSTALL.split("BootOrder: 0003,0001,0000\n")[1])
 

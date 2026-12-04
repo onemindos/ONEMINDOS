@@ -1894,19 +1894,36 @@ class IdentityService:
                 "session_id": ctx.session.id if ctx and ctx.session else None}
         if box:
             data["box_sha256"] = self.presence.issue(what, self.now() + CHALLENGE_TTL)
+        said = rm.summary(rule) if rule is not None else ""
+        s_sha = rm.summary_sha256(said) if rule is not None else ""
         if rule is not None:
-            data |= {"rule_sha256": r_sha, "rule": rule, "rule_need": need}
+            data |= {"rule_sha256": r_sha, "rule": rule, "rule_need": need, "summary_sha256": s_sha}
         row, _ = self._new_challenge("approve", user_id=user_id, action_id=action_id, data=data, raw=raw)
         public_key = self._assertion_options(request, raw, allow) if method == "passkey" else {}
+        # Approve and remember from the phone (PR 18a): a payload of its own that binds the rule and the summary.
+        device_payload = ak.signing_payload(row.challenge, action_id, a_sha, p_sha or None) if rule is None else \
+            ak.remember_payload(row.challenge, action_id, a_sha, p_sha or None, r_sha, s_sha)
         return {"challenge": row.challenge, "action_sha256": a_sha, "plan_sha256": p_sha or None,
                 **verification,
                 "expires_at": iso(row.expires_at), "required_level": lv.name(factor_need), "grace": eased,
                 "box_code_required": box,
                 "decided_by": decided_by,
-                "device_payload": ak.signing_payload(row.challenge, action_id, a_sha, p_sha or None).decode(),
+                "device_payload": device_payload.decode(),
                 "publicKey": public_key,
-                **({"remember": {"rule": rule, "rule_sha256": r_sha, "summary": rm.summary(rule),
-                                 "required_level": rm.required_level(rule)}} if rule is not None else {})}
+                **({"remember": self._remember_view(action, rule, r_sha, said, s_sha, need, box)}
+                   if rule is not None else {})}
+
+    def _remember_view(self, action: dict, rule: dict, r_sha: str, said: str, s_sha: str, need: int,
+                       box: bool) -> dict:
+        """What the "Approve and remember" sheet shows: the gateway's rule and words, and what proof it takes."""
+        why = rm.phone_key_refusal(rule, action) or self._device_key_refusal(action)
+        if why is None and (need >= 2 or box):
+            why = f"it needs your proven key ({lv.name(need)})"
+        proof = ("your passkey, or this phone's approval key after your fingerprint or face" if why is None
+                 else f"your passkey at {lv.name(need)}" + (" and the code on the box's own screen" if box else ""))
+        return {"rule": rule, "rule_sha256": r_sha, "summary": said, "summary_sha256": s_sha,
+                "required_level": rm.required_level(rule), "proof": proof,
+                "phone_key": {"allowed": why is None, "why": why}}
 
     def _remember_rule(self, action: dict, choice) -> dict:
         """The narrowest rule for this request with the person's choices, checked as a rule would be."""
@@ -1991,17 +2008,18 @@ class IdentityService:
         family = action["type"] in lv.FAMILY_INVITE_ACTIONS
         if family:
             self._account(ctx, "approve a family invitation")
-        if body.get("remember") is not None and assertion is None:
-            # PR 12: remembering is a loosening bound to the passkey. The phone key is refused until the phone
-            # shows the rule before signing (PR 18a); a token, cookie or password alone never remembers.
+        if body.get("remember") is not None and assertion is None and body.get("device_signature") is None:
+            # PR 12: remembering is a loosening bound to a per-action key proof: the passkey, or the phone key
+            # over the rule it showed (PR 18a, checked in _approve_with_device_key). A token, cookie or password
+            # alone never remembers.
             self.emit("auth", "step_up.required", {"attempted": "approve and remember", "action_id": action_id}, p,
                       severity="warning")
-            raise ApiError(401, "unauthenticated", "approve and remember needs your passkey (not the phone key yet)",
+            raise ApiError(401, "unauthenticated", "approve and remember needs your passkey or this phone's approval key",
                            reason="step_up_required")
         if body.get("device_signature") is not None:
             if family:
                 raise self._step_up_failed(p, action_id, "approve this family invitation with your passkey or authenticator")
-            return self._approve_with_device_key(p, ctx, action_id, body)
+            return self._approve_with_device_key(p, ctx, action_id, body, request)
         need, strict, decided_by = self.levels.for_action(action)
         if assertion is None and password_totp is None:
             fresh = self._fresh_l1(ctx)
@@ -2136,15 +2154,31 @@ class IdentityService:
             return None
         return f"its risk is {risk or 'unknown'}"
 
-    def _approve_with_device_key(self, p: Principal, ctx: AuthContext | None, action_id: str, body: dict) -> None:
-        """#702: an ECDSA signature by the owner's phone key over approve-options' device_payload."""
+    def _approve_with_device_key(self, p: Principal, ctx: AuthContext | None, action_id: str, body: dict,
+                                 request: Request | None = None) -> None:
+        """#702: an ECDSA signature by the owner's phone key over approve-options' device_payload.
+
+        PR 18a: with `remember`, the signature must be over the remember payload (rule and summary hashes) and the
+        rule must be one the phone key (L1) may make (permissions/remember.py point 5)."""
         sig = body["device_signature"]
-        why = self._device_key_refusal(self.gw.actions.get(action_id))
+        action = self.gw.actions.get(action_id)
+        why = self._device_key_refusal(action)
+        remember = body.get("remember")
+        key = self.repo.get(ApproverKeyRow, str(sig.get("key_id") or ""))
+        if not why and remember is not None:
+            why = rm.phone_key_refusal(remember.get("rule") if isinstance(remember, dict) else None, action)
+            # key_kind is what the phone declared at enrolment, not proven until key attestation (design PR 18b).
+            # So this check only drops keys that admit to living in app storage; it never raises the key above L1,
+            # and the rule check above keeps it to what D-028 lets any L1 key make ("Synced passkeys count as L1
+            # only"; an L1 key may create only a dated T0 "Approve and remember" rule).
+            if not why and key is not None and key.key_kind == "software":
+                why = "this phone's approval key is kept in app storage, not secure hardware"
         if why:  # checked before the challenge is claimed, so the phone can fall back to its passkey
-            self.emit("auth", "step_up.required", {"attempted": "approve", "action_id": action_id,
+            attempted = "approve and remember" if remember is not None else "approve"
+            self.emit("auth", "step_up.required", {"attempted": attempted, "action_id": action_id,
                                                    "reason": "device_key_not_allowed", "detail": why}, p,
                       severity="warning")
-            raise ApiError(401, "unauthenticated", f"approve this with your passkey: {why}", reason="step_up_required")
+            raise ApiError(401, "unauthenticated", f"{attempted} this with your passkey: {why}", reason="step_up_required")
         try:
             row = self._claim_challenge(str(sig.get("challenge") or ""), "approve")
         except ApiError as exc:
@@ -2152,7 +2186,16 @@ class IdentityService:
         self._check_bound(p, action_id, row, body)
         if row.data.get("method", "passkey") != "passkey" or row.data.get("box_sha256"):
             raise self._step_up_failed(p, action_id, "challenge requires a passkey or authenticator and box code")
-        key = self.repo.get(ApproverKeyRow, str(sig.get("key_id") or ""))
+        bound = row.data.get("rule_sha256")
+        if bound or remember is not None:
+            if request is None:
+                raise self._step_up_failed(p, action_id, "approve and remember needs the request", reason="rule_changed")
+            self._check_rule_bound(p, action_id, row, body, request)
+            # Checked again on the bound rule and its level, now the challenge is spent: never above L1.
+            again = rm.phone_key_refusal(row.data.get("rule"), action)
+            if again or int(row.data.get("rule_need") or 0) > 1:
+                raise self._step_up_failed(p, action_id, again or "this rule needs your proven key (L2)",
+                                           reason="level_unmet")
         if key is None or key.revoked_at is not None:
             raise self._step_up_failed(p, action_id, "unknown or revoked approver key")
         owner = self._live_user(key.user_id)
@@ -2161,18 +2204,29 @@ class IdentityService:
         if (ctx is not None and ctx.user is not None and ctx.user.id != owner.id) or \
                 (row.user_id is not None and row.user_id != owner.id):
             raise self._step_up_failed(p, action_id, "approver key belongs to another account")
-        payload = ak.signing_payload(row.challenge, action_id, row.data.get("action_sha256") or "",
-                                     row.data.get("plan_sha256") or None)
+        if bound:
+            payload = ak.remember_payload(row.challenge, action_id, row.data.get("action_sha256") or "",
+                                          row.data.get("plan_sha256") or None, bound, row.data.get("summary_sha256") or "")
+        else:
+            payload = ak.signing_payload(row.challenge, action_id, row.data.get("action_sha256") or "",
+                                         row.data.get("plan_sha256") or None)
         try:
             ak.verify(key.public_key, payload, str(sig.get("signature") or ""))
         except ak.ApproverKeyError as exc:
+            if request is not None:
+                request.state.remember_rule = None  # nothing is remembered on a failed signature
             raise self._step_up_failed(p, action_id, str(exc)) from None
         now = self.now()
         self._touch_owner(owner, now)
         self.repo.update(ApproverKeyRow, [ApproverKeyRow.id == key.id], {"last_used_at": now})
+        if bound and request is not None:
+            request.state.remember_approval = f"device_key:L1:{key.id}"
         self.emit("auth", "step_up.succeeded", {"action_id": action_id, "approval": "device_key", "key_id": key.id,
                                                 "key_kind": key.key_kind, "device": key.label,
-                                                "approver_user_id": owner.id}, p)
+                                                "approver_user_id": owner.id,
+                                                **({"remember": {"rule_sha256": bound,
+                                                                 "summary_sha256": row.data.get("summary_sha256")}}
+                                                   if bound else {})}, p)
 
     def _step_up_failed(self, p: Principal, action_id: str, why: str, reason: str = "assertion_invalid") -> ApiError:
         self.emit("auth", "step_up.failed", {"action_id": action_id, "reason": reason, "detail": why[:200]}, p,

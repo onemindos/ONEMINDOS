@@ -7,7 +7,7 @@ File server in one program: browse, upload, download and share files from a brow
 
 | | |
 |---|---|
-| Version | 1.20.27 (upstream release `v1.20.27`, published 2026-11-22) |
+| Version | 1.20.28 (upstream release `v1.20.28`, published 2026-11-24) |
 | Licence | `MIT`, Market class **L1** (licence gate, scan of 2026-12-04) |
 | Tier | `blocked` (set by CI: sdk/tools/app-gate) |
 | Quality | `none` (computed by the gate from its evidence, never set by hand) |
@@ -34,7 +34,7 @@ Storage: PVC `copyparty-config` 1Gi, PVC `copyparty-data` 100Gi.
 
 Images:
 
-- `docker.io/copyparty/ac:1.20.27@sha256:a49363016be176a6eaaa78c6bb6af04ca22a4dd43806da8f9421c9336b92c8f4`
+- `docker.io/copyparty/ac:1.20.28@sha256:75c58da287339fc4fd93974b4f19b72a2e7efe5431edf405b4b3295f0662a711`
 
 <!-- onemind:notes:begin -->
 ## What it is

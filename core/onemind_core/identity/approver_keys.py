@@ -31,6 +31,9 @@ from pydantic import BaseModel, Field
 KEY_KINDS = ("hardware-attested", "hardware-reported", "software")
 KeyKind = Literal["hardware-attested", "hardware-reported", "software"]
 PAYLOAD_TAG = "onemind-approve-v1"
+# Approve and remember from the phone (permissions follow-up to #1684): its own tag, so a signature over a
+# plain approval can never be lifted into making a standing rule, and the reverse.
+REMEMBER_TAG = "onemind-approve-remember-v1"
 MAX_ACTIVE_PER_USER = 10
 
 
@@ -70,6 +73,14 @@ def parse_public_key(value: str) -> tuple[bytes, str]:
 def signing_payload(challenge: str, action_id: str, action_sha256: str, plan_sha256: str | None) -> bytes:
     """What the phone signs (UTF-8): tag, action id, action hash, plan hash ("-" when none), challenge."""
     return "\n".join((PAYLOAD_TAG, action_id, action_sha256, plan_sha256 or "-", challenge)).encode()
+
+
+def remember_payload(challenge: str, action_id: str, action_sha256: str, plan_sha256: str | None,
+                     rule_sha256: str, summary_sha256: str) -> bytes:
+    """What the phone signs to approve AND remember (UTF-8): the plain payload's lines plus the hash of the rule
+    the gateway built and the hash of the exact summary text the phone showed before the biometric prompt."""
+    return "\n".join((REMEMBER_TAG, action_id, action_sha256, plan_sha256 or "-", rule_sha256, summary_sha256,
+                      challenge)).encode()
 
 
 def verify(public_key_der: bytes, payload: bytes, signature: str) -> None:

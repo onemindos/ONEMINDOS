@@ -198,3 +198,17 @@ def test_the_migration_lists_wildcard_rules_it_could_not_move(client, clock, pas
     assert modes.migrate(lambda: set(), lambda: ["pol_wild"]) == []
     migrated = [e for e in audit(client) if e["event"] == "permission.mode.migrated"]
     assert migrated[-1]["data"]["wildcard_rules_not_moved"] == ["pol_wild"]
+
+
+def test_with_no_owner_passkey_confirming_a_paused_standing_approval_gets_409(client, clock, monkeypatch):
+    # F-8: re-enabling a paused rule loosens, so it waits for a passkey like creating one does.
+    from onemind_core.routers import permissions
+    monkeypatch.setattr(permissions, "owner_has_passkey", lambda app: True)  # only to make the row
+    pol = policy(client, clock, requested_by=("agent:hermes",)).json()
+    client.app.state.automation.repo.pause_policies_naming("agent:hermes", "test")
+    monkeypatch.undo()  # back to the real default: no owner passkey
+    before = client.get("/v1/approval-policies", headers=OWNER).json()
+    assert [(x["id"], x["state"]) for x in before] == [(pol["id"], "paused")]
+    r = client.post(f"/v1/approval-policies/{pol['id']}/confirm", headers=OWNER)
+    assert r.status_code == 409 and r.json()["reason"] == "no_owner_passkey" and "passkey first" in r.json()["message"]
+    assert client.get("/v1/approval-policies", headers=OWNER).json() == before

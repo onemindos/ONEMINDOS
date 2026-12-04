@@ -12,7 +12,7 @@ import { SessionProvider, useSession, type SessionDeps } from '../session';
 import type { Connection } from '../storage';
 import { ApprovalsScreen } from './ApprovalsScreen';
 import { Features, OP } from '../api/client';
-import { signingPayload } from '../approvalKey';
+import { rememberPayload, signingPayload, summaryHash } from '../approvalKey';
 import { fakeKey } from '../approvalKey/testKey';
 import { makeActions } from '../api/fixtures';
 import type { ApprovalKeyNative } from '../../modules/onemind-approval-key';
@@ -296,5 +296,101 @@ describe('Approvals screen: approval key (#703)', () => {
     expect(approve).not.toHaveBeenCalled();
     expect(approverKeyRevoke).toHaveBeenCalledWith('ak_2');
     expect(await screen.findByTestId('approval-key-setup')).toBeTruthy();
+  });
+});
+
+describe('Approvals screen: approve and remember (PR 18a)', () => {
+  const RULE = { name: 'Remembered from act-0001', allow: { types: ['app.install'], requested_by: ['agent:ops-agent'], params: { app_id: { const: 'ollama' } } } };
+  const SUMMARY = 'agent:ops-agent may app.install for app_id = ollama, up to 10 a day, until 2027-01-03T00:00:00Z; it ends if unused for 14 days. Notices: digest.';
+  const keyRegister = (key_id: string) =>
+    jest.fn(async () => ({ key_id, label: 'Android phone', key_kind: 'hardware-reported', fingerprint: 'sha256:f', created_at: '', last_used_at: null, revoked_at: null }));
+
+  /** approve-options as the hub answers it: with `remember`, the rule, its words, their hashes and the proof it takes. */
+  function hubOptions(allowed: boolean, summaryShown = SUMMARY) {
+    let n = 0;
+    return jest.fn(async (id: string, body?: { remember?: object }) => {
+      const o = { challenge: `rc-${++n}`, action_sha256: 'sha256:a', plan_sha256: PLAN, expires_at: '2030-01-01T00:00:00Z' };
+      if (!body?.remember) return { ...o, device_payload: signingPayload(o.challenge, id, o.action_sha256, PLAN) };
+      const remember = {
+        rule: RULE, rule_sha256: 'sha256:rule', summary: summaryShown, summary_sha256: summaryHash(SUMMARY), required_level: allowed ? 'L1' : 'L2',
+        proof: allowed ? "your passkey, or this phone's approval key after your fingerprint or face" : 'your passkey at L2',
+        phone_key: allowed ? { allowed: true, why: null } : { allowed: false, why: 'a rule for a change, or one with no end date, needs your proven key (L2)' },
+      };
+      return { ...o, remember, device_payload: rememberPayload(o.challenge, id, o.action_sha256, PLAN, 'sha256:rule', summaryHash(SUMMARY)) };
+    });
+  }
+
+  async function withKey(api: ReturnType<typeof v0Api>, k: ReturnType<typeof fakeKey>) {
+    await renderApprovals(deps({ mode: 'live', hubUrl: 'https://hub.example', token: 't' }, () => api), k.native);
+    await fireEvent.press(await screen.findByTestId('approval-key-setup'));
+    await screen.findByTestId('approval-key-remove');
+  }
+
+  it("shows the hub's rule and proof, then signs the rule and its words with the approval key", async () => {
+    const k = fakeKey();
+    const approveOptions = hubOptions(true);
+    const approve = jest.fn(async (id: string) => ({ id, type: 'app.install', params: { app_id: 'ollama' }, state: 'accepted', remembered_policy: 'pol_1' }) as never);
+    const api = v0Api({ features: async () => new Features([OP.approveOptions, OP.approverKeys], 'openapi'), approverKeyRegister: keyRegister('ak_r'), approveOptions, approve });
+    await withKey(api, k);
+    await fireEvent.press(screen.getByTestId('remember-open-act-0001'));
+    expect(approveOptions).toHaveBeenCalledWith('act-0001', { remember: {} });
+    expect(await screen.findByTestId('remember-summary-act-0001')).toHaveTextContent(SUMMARY);
+    expect(screen.getByTestId('remember-proof-act-0001')).toHaveTextContent(/approval key after your fingerprint or face/);
+    expect(approve).not.toHaveBeenCalled(); // nothing is approved until the person confirms the rule they read
+    await fireEvent.press(screen.getByTestId('remember-confirm-act-0001'));
+    expect(await screen.findByText(/^Approved and remembered with this phone's approval key: Install ollama\. The rule is saved/)).toBeTruthy();
+    expect(k.native.sign).toHaveBeenCalledWith(
+      expect.stringMatching(/^onemind-approve-remember-v1\nact-0001\nsha256:a\n.*\nsha256:rule\nsha256:[0-9a-f]{64}\nrc-1$/),
+      'Approve and remember: Install ollama', SUMMARY);
+    expect((approve.mock.calls[0] as unknown[])[1]).toMatchObject({ device_signature: { key_id: 'ak_r', challenge: 'rc-1' }, remember: { rule: RULE } });
+    expect((approve.mock.calls[0] as unknown[])[1]).not.toHaveProperty('webauthn');
+  });
+
+  it('a rule the key may not make says why and is signed with the passkey instead', async () => {
+    const k = fakeKey();
+    const signed = { id: 'credential', response: { clientDataJSON: 'client', authenticatorData: 'auth', signature: 'sig' } };
+    jest.mocked(Passkey.isSupported).mockReturnValue(true);
+    jest.mocked(Passkey.get).mockResolvedValue(signed as Awaited<ReturnType<typeof Passkey.get>>);
+    const approve = jest.fn(async (id: string) => ({ id, type: 'app.install', params: { app_id: 'ollama' }, state: 'accepted' }) as never);
+    const api = v0Api({
+      features: async () => new Features([OP.me, OP.approveOptions, OP.approverKeys], 'openapi'), me: async () => owner(1),
+      approverKeyRegister: keyRegister('ak_p'), approveOptions: hubOptions(false), approve,
+    });
+    await withKey(api, k);
+    await fireEvent.press(screen.getByTestId('remember-open-act-0001'));
+    expect(await screen.findByTestId('remember-why-act-0001')).toHaveTextContent(/needs your proven key \(L2\)/);
+    const confirm = screen.getByTestId('remember-confirm-act-0001');
+    expect(confirm).toHaveTextContent('Approve and remember with passkey');
+    await fireEvent.press(confirm);
+    expect(await screen.findByText(/^Approved and remembered with your passkey/)).toBeTruthy();
+    expect(k.native.sign).not.toHaveBeenCalled();
+    expect((approve.mock.calls[0] as unknown[])[1]).toMatchObject({ webauthn: expect.objectContaining({ signature: 'sig' }), remember: { rule: RULE } });
+  });
+
+  it('words that do not match their hash are never signed', async () => {
+    const k = fakeKey();
+    const approve = jest.fn();
+    const api = v0Api({
+      features: async () => new Features([OP.approveOptions, OP.approverKeys], 'openapi'), approverKeyRegister: keyRegister('ak_t'),
+      approveOptions: hubOptions(true, 'agent:ops-agent may app.install with any parameters, with no end date.'), approve,
+    });
+    await withKey(api, k);
+    await fireEvent.press(screen.getByTestId('remember-open-act-0001'));
+    await fireEvent.press(await screen.findByTestId('remember-confirm-act-0001'));
+    expect(await screen.findByText(/asked this phone to sign something other than the card shows/)).toBeTruthy();
+    expect(k.native.sign).not.toHaveBeenCalled();
+    expect(approve).not.toHaveBeenCalled();
+  });
+
+  it("a request the hub will not remember shows the hub's reason and opens no sheet", async () => {
+    const k = fakeKey();
+    const approveOptions = jest.fn(async () => {
+      throw new ApiError(422, 'conflict', 'this request cannot be remembered: its risk is sensitive: a rule covers only read and write requests', { reason: 'remember_refused' });
+    });
+    const api = v0Api({ features: async () => new Features([OP.approveOptions, OP.approverKeys], 'openapi'), approverKeyRegister: keyRegister('ak_s'), approveOptions });
+    await withKey(api, k);
+    await fireEvent.press(screen.getByTestId('remember-open-act-0001'));
+    expect(await screen.findByText(/cannot be remembered: its risk is sensitive/)).toBeTruthy();
+    expect(screen.queryByTestId('remember-act-0001')).toBeNull();
   });
 });
