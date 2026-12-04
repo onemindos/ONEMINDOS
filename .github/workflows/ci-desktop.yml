@@ -56,7 +56,8 @@ jobs:
       # GitHub's image ships rustup; a droplet gets it, pinned, under RUNNER_TEMP (wiped per job).
       - name: rustup (self-hosted droplets only)
         if: runner.environment == 'self-hosted'
-        run: ../scripts/ci-self-hosted-tools.sh rust
+        working-directory: desktop/src-tauri
+        run: ../../scripts/ci-self-hosted-tools.sh rust
       - name: Rust toolchain (version from src-tauri/rust-toolchain.toml)
         working-directory: desktop/src-tauri
         run: rustup show active-toolchain || rustup toolchain install

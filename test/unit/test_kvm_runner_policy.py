@@ -36,7 +36,7 @@ LOCAL_THEN = {("ci.yml", "changes"), ("ci.yml", "dco"), ("ci-core.yml", "plan"),
               ("ci-sdk.yml", "stale"), ("ci-sdk.yml", "test"), ("ui-quality.yml", "build"), ("e2e.yml", "e2e-unit"),
               ("ci-mobile.yml", "test")}
 # DigitalOcean-pool jobs (onemind-do, CI-15) before: the same, ahead of the DO branch.
-DO_THEN = {("ci.yml", "lint"), ("ci.yml", "unit"), ("ci-core.yml", "test"), ("hygiene.yml", "hygiene")}
+DO_THEN = {("ci.yml", "lint"), ("ci.yml", "unit"), ("hygiene.yml", "hygiene")}
 # Required merge-queue jobs that need Docker: in the queue they try the merge-queue pool (onemind-mq) first.
 MQ_FIRST_KVM = {("ci-core.yml", "test-postgresql"), ("ci.yml", "mqtt-bridge"), ("ci.yml", "rauc-build")}
 

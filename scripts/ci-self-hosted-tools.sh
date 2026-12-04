@@ -41,12 +41,15 @@ for tool in "$@"; do
       { echo "ANDROID_HOME=$root/android"; echo "ANDROID_SDK_ROOT=$root/android"
         echo "ANDROID_USER_HOME=$root/android-user"; echo "GRADLE_USER_HOME=$root/gradle"; } >> "$GITHUB_ENV"
       echo "$root/android/cmdline-tools/latest/bin" >> "$GITHUB_PATH" ;;
-    rust)  # rustup 1.29.3; the toolchain itself comes from desktop/src-tauri/rust-toolchain.toml
+    rust)  # rustup 1.29.3. The default toolchain is the channel of ./rust-toolchain.toml (run from desktop/src-tauri):
+      # tauri-cli also calls rustc from desktop/, outside that file's reach, and the hosted image has a default there.
+      channel=$(sed -nE 's/^channel = "([^"]+)"/\1/p' rust-toolchain.toml 2>/dev/null || true)
+      [ -n "$channel" ] || { echo "rust: no channel in ./rust-toolchain.toml" >&2; exit 2; }
       fetch "https://static.rust-lang.org/rustup/archive/1.29.3/x86_64-unknown-linux-gnu/rustup-init" \
         b1c8cb14e30889e7e2999e6b69e62d9e9b9ffc0f4df8180564d306d9680e6c55 rustup-init
       chmod 0755 "$dl/rustup-init"
       RUSTUP_HOME="$root/rustup" CARGO_HOME="$root/cargo" "$dl/rustup-init" -y --no-modify-path --profile minimal \
-        --default-toolchain none >/dev/null
+        --default-toolchain "$channel" >/dev/null
       { echo "RUSTUP_HOME=$root/rustup"; echo "CARGO_HOME=$root/cargo"
         # linuxdeploy (the AppImage bundler) is itself an AppImage; droplets have no FUSE, so it unpacks itself.
         echo "APPIMAGE_EXTRACT_AND_RUN=1"; } >> "$GITHUB_ENV"

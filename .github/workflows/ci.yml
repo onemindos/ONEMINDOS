@@ -35,7 +35,8 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
-      - run: sudo apt-get install -y python3-yaml
+      # sqlite3: tools/maps/build-packs.sh records the source metadata with it (test_map_builder); the hosted image has it.
+      - run: sudo apt-get install -y python3-yaml sqlite3 || { sudo apt-get update -qq && sudo apt-get install -y python3-yaml sqlite3; }
       # test_unit_security.py (systemd-analyze score gate) must run on Linux runners, never skip there.
       - run: python3 -I -m unittest discover -s test/unit -v
         env:

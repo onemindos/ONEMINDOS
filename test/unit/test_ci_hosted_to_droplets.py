@@ -26,7 +26,7 @@ GUARD = ("(vars.KVM_RUNNER == 'on' && (contains(fromJSON('[\"push\",\"schedule\"
 GUARD_MATRIX = GUARD.replace("(vars.KVM_RUNNER", "(matrix.os == 'ubuntu-24.04' && vars.KVM_RUNNER", 1)
 MOVED = {
     "ci.yml": {"lint", "unit", "changes", "dco"},
-    "ci-core.yml": {"plan", "test"},
+    "ci-core.yml": {"plan"},
     "ci-dashboard.yml": {"dashboard"},
     "ci-sdk.yml": {"stale", "test"},
     "ui-quality.yml": {"build", "browsers", "visual"},
@@ -37,7 +37,8 @@ MOVED = {
     "ci-desktop.yml": {"build"},
 }
 # Stay GitHub-hosted on purpose: macOS/Windows runners; golden-path boots an 8 GiB QEMU guest (droplets have 8 GB).
-STAY_HOSTED = {("ci-mobile.yml", "ios"), ("e2e.yml", "golden-path")}
+# The SQLite core shards stay on their old routing: about 3x slower on a droplet, past their 30-minute hang net.
+STAY_HOSTED = {("ci-mobile.yml", "ios"), ("e2e.yml", "golden-path"), ("ci-core.yml", "test")}
 HOSTED = "ubuntu-24.04"
 DROPLET = ["self-hosted", "onemind-kvm"]
 EVERY_VAR_ON = {"KVM_RUNNER": "on", "MQ_RUNNER": "on", "LOCAL_RUNNER": "on", "LOCAL_GATE": "on", "DO_RUNNER": "on"}
@@ -148,7 +149,7 @@ class MovedJobs(unittest.TestCase):
 
     def test_the_jobs_that_must_stay_hosted_do(self):
         for wf, name in STAY_HOSTED:
-            self.assertNotIn("self-hosted", str(job(wf, name)["runs-on"]), f"{wf}:{name}")
+            self.assertNotIn("onemind-kvm", str(job(wf, name)["runs-on"]), f"{wf}:{name}")
 
     def test_the_evaluator_reads_the_reviewed_pattern(self):
         image = yaml.safe_load((WF / "image.yml").read_text())["jobs"]["smoke"]["runs-on"]
