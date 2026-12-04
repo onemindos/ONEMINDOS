@@ -29,6 +29,7 @@ audit lines: the audit log keeps only pauses, resumes and refusals of the princi
 from __future__ import annotations
 
 import json
+import logging
 import math
 import threading
 import uuid
@@ -49,6 +50,7 @@ from .ledger import Base, iso, utc
 from .sections import config_section
 from .store import FeatureSchema, SqlRepository
 
+log = logging.getLogger("onemind.bridges")
 SCHEMA = FeatureSchema("bridges")
 
 GRANT = "events:write:own"          # the plugin token grant minted for an approved bridge block
@@ -530,6 +532,8 @@ class BridgeIntake:
             "datapoint": self._datapoint(b, ev, core[0] if core else intake) if keep else None})
         if not written:
             return False  # a newer revision landed meanwhile
+        if keep and ev.kind == "asset" and ev.name == "device":
+            self._sync_device(b.app_id, ev.id, now)
         envelope = {"schema": "onemind.event/v1", "id": event_id, "type": f"bridge.{ev.kind}", "ts": iso(now),
                     "subject": {"app_id": b.app_id, "entity_id": ev.id, "field": ev.field}, "severity": "info",
                     "source_id": b.app_id, "dedupe_key": f"{key}@{ev.revision}", "observed_at": iso(ev.time),
@@ -541,6 +545,16 @@ class BridgeIntake:
             if keep:
                 self._send(f"$KV.{ASSET_KV_BUCKET}.{ev.name}.{ev.id}.{ev.field}", dp)
         return True
+
+    def _sync_device(self, app_id: str, entity: str, now: datetime) -> None:
+        """Project the device into the one device registry (integration_devices/registry.py). The stored latest
+        value stays the record: a failed projection is logged, and the next value or a gateway start repairs it."""
+        from .integration_devices.registry import sync_bridge_device  # it imports this module
+
+        try:
+            sync_bridge_device(self.gw.db, app_id, entity, now)
+        except Exception:  # noqa: BLE001
+            log.exception("device registry: could not project %s/%s", app_id, entity)
 
     def _send(self, subject: str, doc: dict) -> None:
         try:  # best effort: the stored latest value is the record; NATS down never fails the caller

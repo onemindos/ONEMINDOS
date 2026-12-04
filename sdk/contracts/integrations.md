@@ -13,7 +13,7 @@ install approval with its grants, revocation, the dispatch key. This contract ad
 command and the stop.
 
 Files: schema `sdk/schema/onemind.integration.schema.json`; gateway `core/onemind_core/integrations.py`; routes
-`GET /v1/integrations`, `GET /v1/integrations/devices`; SDK `sdk/integrations/` (lane J2).
+`GET /v1/integrations`, `GET /v1/integrations/devices` (the one device registry, below); SDK `sdk/integrations/` (lane J2).
 
 Words used here:
 - **Integration**: the app that drives one or more devices. It runs on the box (or on the device) as its own program.
@@ -115,3 +115,21 @@ door.post(rover.telemetry(door))             # position, state, battery, all qua
 
 Once registered, a device shows up as a Fabric node of kind `device` in `GET /v1/fabric` (owners and adults),
 in `GET /v1/integrations/devices`, and on OneMap with the name and type from its identity.
+
+## One device registry
+
+Every device lives in **one registry**: one table (`integration_devices`) with one record shape
+(`core/onemind_core/integration_devices/devices.py`, `DeviceRecord`). Devices reach it by two doors:
+
+- the bridge intake above: after each accepted `asset` `device` value the gateway rebuilds that device's identity,
+  state, battery and position from the bridge's latest values and writes them into its row;
+- the device door `PUT /v1/integration-devices/{id}` and `POST /v1/integration-devices/{id}/telemetry` (lane J3).
+
+Both lists read the same rows: `GET /v1/integrations/devices` (and the Fabric) shows each device with its contract
+state and actuate commands; `GET /v1/integration-devices` (OneMap, the Devices panel, Legacy) and
+`GET /v1/integration-devices/cot` (the TAK bridge) show each device that has a type, with its fix and trail. A device id
+is unique across integrations: the intake refuses an asset id another source publishes, and the door answers 409
+`device_id_taken` for an id another integration holds. A device only the bridge knows is shown while its integration
+is installed and running; a device registered at the door stays until an owner removes it. At gateway start an
+idempotent migration (`integration_devices/registry.py`, `reconcile`) brings rows written before the registry was
+one into this shape.

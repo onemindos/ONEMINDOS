@@ -10,8 +10,9 @@ bridge that emits `asset` `device` (sdk/contracts/connectors.md). So it already 
 intake that publishes `onemind.asset.device.<id>.<field>` for OneMap. This module adds the three
 things a device needs on top:
 
-1. **Devices**: the latest identity, state, battery and position of each device, read from the
-   bridge's latest-per-entity store (the record), for the Fabric, OneMap and the CLI.
+1. **Devices**: the latest identity, state, battery and position of each device, projected from the
+   bridge's latest-per-entity store (the record) into the one device registry
+   (integration_devices/registry.py), which the device door (lane J3), the Fabric, OneMap, TAK and the CLI share.
 2. **Actuate**: the action type `integration.actuate`, registered physical, so a person approves
    every command that moves or switches something, at that moment, with passkey and hold, never a
    standing approval or an automation, and never while the motion lockout or a Stop holds it. Only
@@ -36,7 +37,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from . import subjects
 from .actions import FeatureAction
 from .auth import Principal
-from .bridges import BridgeRepository, may_read
+from .bridges import may_read
 from .errors import ApiError
 from .executors import ExecResult
 from .plugins import dispatch
@@ -91,9 +92,11 @@ class ActuateParams(BaseModel):
 
 
 class Integrations:
-    def __init__(self, gw):
+    def __init__(self, gw, registry=None):
+        from .integration_devices.registry import Registry  # the registry module imports this one
+
         self.gw = gw
-        self.repo = BridgeRepository(gw.db)
+        self.registry = registry if registry is not None else Registry(gw)
         gw.actions.register_type(ACTUATE, FeatureAction(
             risk="actuate", run=self.run, requesters=frozenset({"person", "agent"}), params_model=ActuateParams,
             check_request=self.check_request, check=self.check, physical=True,
@@ -103,12 +106,7 @@ class Integrations:
     # ---- what is joined ---------------------------------------------------------------------
     def installed(self) -> dict[str, dict]:
         """Installed, running integrations by app id (a stopped or removed one is left out)."""
-        out = {}
-        for app_id, manifest in self.repo.installs().items():
-            state = self.gw.repo.get_app_state(app_id)
-            if state is not None and state.status == "installed" and is_integration(manifest):
-                out[app_id] = manifest
-        return out
+        return self.registry.running()
 
     @staticmethod
     def may_read(p: Principal) -> bool:
@@ -136,37 +134,12 @@ class Integrations:
                  "last_seen": d["last_seen"]} for d in self.devices()]
 
     def devices(self) -> list[dict]:
-        """Every device of every running integration, from the bridge's latest values (the record)."""
-        found: dict[tuple[str, str], dict] = {}
-        for app_id in sorted(self.installed()):
-            for row in self.repo.latest(app_id):
-                if row.kind != "asset" or row.name != ASSET_CLASS or row.datapoint is None:
-                    continue
-                d = found.setdefault((app_id, row.entity), {
-                    "id": row.entity, "kind": "device", "integration": app_id, "type": None, "name": row.entity,
-                    "state": None, "battery": None, "position": None, "simulated": False, "commands": [],
-                    "last_seen": None})
-                dp = row.datapoint
-                d["simulated"] = d["simulated"] or dp.get("quality") == "simulated"
-                d["last_seen"] = max(d["last_seen"] or "", dp.get("time") or "") or None
-                if row.field == "identity" and not problems("device", dp.get("value")):
-                    ident = dp["value"]
-                    d.update(type=ident["type"], name=ident["name"], simulated=d["simulated"] or bool(ident.get("simulator")),
-                             commands=[c["name"] for c in ident.get("commands", [])])
-                elif row.field == "state" and dp.get("value") in STATES:
-                    d["state"] = dp["value"]
-                elif row.field == "battery" and type(dp.get("value")) in (int, float) and 0 <= dp["value"] <= 100:
-                    d["battery"] = dp["value"]
-                elif row.field == "position" and isinstance(dp.get("position"), dict):
-                    d["position"] = dp["position"]
-        return [found[k] for k in sorted(found)]
+        """Every device in the one registry: those the bridge intake projected for a running integration
+        and those registered at the device door (lane J3)."""
+        return self.registry.views()
 
     def _identity(self, app_id: str, device_id: str) -> dict | None:
-        for row in self.repo.latest(app_id):
-            if (row.kind, row.name, row.entity, row.field) == ("asset", ASSET_CLASS, device_id, "identity"):
-                value = (row.datapoint or {}).get("value")
-                return value if not problems("device", value) else None
-        return None
+        return self.registry.identity(app_id, device_id)
 
     def _declared(self, params: dict) -> tuple[dict, dict, dict]:
         """(manifest backend, device identity, command declaration), or ApiError."""
