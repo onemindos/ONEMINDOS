@@ -45,6 +45,12 @@ def start(client, headers=OWNER):
     return r.json()
 
 
+def photos_off(client):
+    """The owner has switched Photos off (it is on by default, #1317): the phone path must say so."""
+    photos = client.app.state.move_in.photos
+    photos.settings = replace(photos.settings, enabled=False)
+
+
 def kind(job, name):
     return next(k for k in job["kinds"] if k["kind"] == name)
 
@@ -83,6 +89,9 @@ def test_icalendar_reader_never_guesses_a_time_zone():
 def test_kinds_are_honest_and_move_is_for_people_with_a_home(client):
     kinds = {k["kind"]: {p["path"]: p for p in k["paths"]} for k in client.get("/v1/move/kinds", headers=OWNER).json()}
     assert kinds["contacts"]["phone"]["state"] == "ready" and kinds["calendar"]["file"]["state"] == "ready"
+    assert kinds["photos"]["phone"] == {"path": "phone", "state": "ready", "reason": None}  # on by default
+    photos_off(client)
+    kinds = {k["kind"]: {p["path"]: p for p in k["paths"]} for k in client.get("/v1/move/kinds", headers=OWNER).json()}
     assert kinds["photos"]["phone"] == {"path": "phone", "state": "unavailable", "reason": "Photos is not turned on on this box"}
     assert kinds["calendar"]["connector"]["state"] == "unavailable"
     assert kinds["passwords"]["file"]["state"] == "ready" and kinds["notes"]["file"]["state"] == "coming"
@@ -155,6 +164,7 @@ def test_phone_items_with_the_phones_own_count(client):
     cal = client.post(f"/v1/move/jobs/{job['id']}/items", headers=ADULT, json={"kind": "calendar", "events": [
         {"source_id": "cal:9", "title": "Backwards", "starts_at": "2026-12-03T10:00:00Z", "ends_at": "2026-12-03T09:00:00Z"}]})
     assert kind(cal.json(), "calendar")["failed"] == 1
+    photos_off(client)
     found = client.put(f"/v1/move/jobs/{job['id']}/found", headers=ADULT,
                        json={"kind": "photos", "path": "phone", "found": 10})
     assert found.status_code == 409 and found.json()["reason"] == "unavailable"
