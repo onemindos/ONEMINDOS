@@ -309,12 +309,13 @@ secureboot-image: tools
 	@test -f $(OUT)/rootfs-$(LEG)-x86_64-efi.tar || $(MAKE) rootfs BOARD=x86_64-efi LEG=$(LEG)
 	$(DOCKER_RUN) $(TOOLS) /src/test/qemu/secureboot-image.sh /out/rootfs-$(LEG)-x86_64-efi.tar /out/secureboot-image
 
+# SECUREBOOT_ARGS="--only SB1,SB2" runs only those SB cases (image.yml's Secure Boot legs, test/qemu/battery_legs.py).
 secureboot-test:
 	@test -f $(OUT)/secureboot-image/disk.img || $(MAKE) secureboot-image BOARD=x86_64-efi
 	mkdir -p $(OUT)/secureboot-x86_64-efi
 	$(DOCKER_RUN) $(KVM) $(TOOLS) python3 -I /src/test/qemu/secureboot.py --disk /out/secureboot-image/disk.img \
 	  --keys /out/secureboot-image --work /out/secureboot-x86_64-efi/work --log /out/secureboot-x86_64-efi/serial.log \
-	  --results /out/secureboot-x86_64-efi/results.json; rc=$$?; rm -rf $(OUT)/secureboot-x86_64-efi/work; exit $$rc
+	  --results /out/secureboot-x86_64-efi/results.json $(SECUREBOOT_ARGS); rc=$$?; rm -rf $(OUT)/secureboot-x86_64-efi/work; exit $$rc
 
 # Lane S part S-IJ: the GRUB route's boot lock, owner rollback, recovery mode and factory reset asked again on the
 # signed-UKI route (U1-U5), on the same Secure Boot test image and throwaway keys. KVM host (CI image workflow).

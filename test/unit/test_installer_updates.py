@@ -147,10 +147,15 @@ class Wiring(unittest.TestCase):
     def test_battery_covers_the_image_the_installer_writes(self):
         target = read_board("installer-x86_64")["target_board"]
         wf = yaml.safe_load(read(".github", "workflows", "image.yml"))
-        # matrix.include is a fromJSON(...) expression with one JSON list per case (ordinary run, full dispatch).
-        # The installer target must reach T5 in every case, so tier 1 and 2 runs cover it too.
+        # matrix.include is the scope job's `battery` output since 2026-12-04, made by test/qemu/battery_legs.py; one
+        # row list per case (ordinary run, full dispatch). The installer target must reach T5 in every case, so tier 1
+        # and 2 runs cover it too.
         expr = wf["jobs"]["battery"]["strategy"]["matrix"]["include"]
-        lists = [json.loads(m) for m in re.findall(r"\[\{.*?\}\]", expr)]
+        self.assertEqual(expr, "${{ fromJSON(needs.scope.outputs.battery) }}")
+        spec = importlib.util.spec_from_file_location("battery_legs", os.path.join(ROOT, "test", "qemu", "battery_legs.py"))
+        bl = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(bl)
+        lists = [bl.matrices(full, "all")["battery"] for full in (False, True)]
         self.assertTrue(lists, expr)
         for rows in lists:
             self.assertTrue(any(m["board"] == target and m["upto"] == "T5" for m in rows), (target, rows))

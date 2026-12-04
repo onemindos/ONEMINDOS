@@ -72,7 +72,11 @@ class Wiring(unittest.TestCase):
         self.assertLess(sb, uf)
         step = y[y.rindex("- name:", 0, uf):uf]
         # Runs only when the Secure Boot step ran (that step carries `if: inputs.secureboot`), also after it failed.
-        self.assertIn("if: ${{ !cancelled() && (steps.sbtest.outcome == 'success' || steps.sbtest.outcome == 'failure') }}", step)
+        # Since the Secure Boot legs (2026-12-04, test/qemu/battery_legs.py): only in a leg that owns U cases, and in a
+        # leg without SB cases when every earlier step passed (the SB step is skipped there on purpose).
+        self.assertIn("if: ${{ !cancelled() && steps.cases.outputs.uki == 'true' && (steps.sbtest.outcome == 'success' || "
+                      "steps.sbtest.outcome == 'failure' || (success() && inputs.secureboot && (inputs.part == 'all' || "
+                      "inputs.part == 'secureboot') && steps.cases.outputs.sb != 'true')) }}", step)
         sbstep = y[y.rindex("- name:", 0, sb):sb]
         self.assertIn("id: sbtest", sbstep)
         self.assertIn("if: inputs.secureboot", sbstep)

@@ -127,7 +127,10 @@ class TheWorkflow(unittest.TestCase):
         self.assertIn("!github.event.pull_request.draft", gate["if"])
         # The leg job keeps the trusted KVM routing and the draft rule of the serial job.
         legs = self.doc["jobs"]["smoke"]
-        self.assertEqual(legs["if"], "${{ !github.event.pull_request.draft }}")
+        # Plus the dispatch input `only` (2026-12-04): the job runs on `all` (every push and pull request) or when
+        # `only` names one of its legs.
+        self.assertEqual(legs["if"], "${{ !github.event.pull_request.draft && contains(fromJSON("
+                                     "'[\"all\",\"firstboot\",\"rollback\",\"powercut\",\"bootlock\"]'), inputs.only || 'all') }}")
         self.assertIn('"self-hosted","onemind-kvm"', legs["runs-on"])
 
     def test_the_gate_fails_on_a_failed_leg(self):
