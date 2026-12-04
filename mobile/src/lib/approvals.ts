@@ -3,7 +3,7 @@
 // denies it. The gateway is the authority; these helpers only turn its answers
 // into what the screens say, and never decide anything on the phone.
 import { Features, OP, type OneMindApi } from '../api/client';
-import { ApiError, type Action, type ActionType, type ApproveBody, type PrincipalRef, type Risk, type SealedInput } from '../api/types';
+import { ApiError, type Action, type ActionType, type ApproveBody, type ApproveOptions, type PrincipalRef, type RememberChoice, type Risk, type SealedInput } from '../api/types';
 import { ApprovalKeyError, approvalKeyMessage, type ApprovalSigner } from '../approvalKey';
 import { uuidv4 } from './uuid';
 import { PasskeyError, passkeyMessage, requestOptionsFrom, rpIdFor, type Passkeys } from './webauthn';
@@ -194,37 +194,102 @@ export async function decide(api: OneMindApi, action: Action, decision: Decision
             : `Approved${how}: ${title} (${updated.state.replace(/_/g, ' ')}).`;
     return { ok: true, action: updated, message };
   } catch (e) {
-    if (e instanceof ApprovalKeyError)
-      return { ok: false, message: approvalKeyMessage(e), forbidden: false, code: 'approval_key', reason: e.kind };
-    if (e instanceof PasskeyError)
-      return { ok: false, message: passkeyMessage(e, rpIdFor(ctx.hubUrl)), forbidden: false, code: 'passkey', reason: e.kind };
+    return explain(e, title, decision, ctx);
+  }
+}
+
+/** A failed approve or deny in plain words: what the hub or the phone refused, and that nothing changed. */
+function explain(e: unknown, title: string, decision: Decision, ctx: StepUp): DecideResult & { ok: false } {
+  if (e instanceof ApprovalKeyError)
+    return { ok: false, message: approvalKeyMessage(e), forbidden: false, code: 'approval_key', reason: e.kind };
+  if (e instanceof PasskeyError)
+    return { ok: false, message: passkeyMessage(e, rpIdFor(ctx.hubUrl)), forbidden: false, code: 'passkey', reason: e.kind };
+  const err = e instanceof ApiError ? e : new ApiError(0, 'unknown', String(e));
+  const fail = (message: string) => ({ ok: false as const, message, forbidden: err.code === 'permission_denied', code: err.code, reason: err.reason });
+  if (err.reason === 'plan_changed') return fail(`${title} changed since you opened it. Nothing was approved; check the new version.`);
+  if (err.reason === 'licence_unconfirmed') return fail(`${title} has a licence that needs you to read and accept it by typing the app id. Nothing was approved; do that on the dashboard or with the onemind command.`);
+  if (err.reason === 'step_up_required') return fail('The hub needs your passkey for this, and this phone could not give one. Approve on the dashboard.');
+  switch (err.code) {
+    case 'policy_refused':
+      return fail(`The install sandbox refused this plan: ${err.message}`);
+    case 'rate_limited':
+      return fail(`The hub asks to slow down${err.retryAfterS ? `; try again in ${err.retryAfterS} s` : ''}.`);
+    case 'unavailable':
+      return fail(`The hub cannot do this right now: ${err.message}. Nothing was changed.`);
+    case 'permission_denied':
+      return fail('Only an owner can approve or deny. This token is not an owner.');
+    case 'expired':
+      return fail(`${title} expired before it was approved. Ask again if it is still needed.`);
+    case 'stale_precondition':
+      return fail(`The hub refused: ${err.message}`);
+    case 'conflict':
+      return fail(`${title} was already decided elsewhere. The list is refreshed.`);
+    case 'not_found':
+      return fail(`${title} no longer exists on the hub.`);
+    case 'network':
+      return fail(`Could not reach the hub: ${err.message}. Nothing was changed.`);
+    default:
+      return fail(`Could not ${decision}: ${err.message}`);
+  }
+}
+
+/**
+ * "Approve and remember", step 1: ask the hub for its narrowest rule for this request. The hub writes the rule, its
+ * words and the proof it takes, and binds the rule's hash into the challenge; the phone only shows them.
+ */
+export async function rememberOffer(api: OneMindApi, a: Action, choice: RememberChoice = {}): Promise<
+  { ok: true; opts: ApproveOptions & { remember: NonNullable<ApproveOptions['remember']> } } | { ok: false; message: string }
+> {
+  try {
+    const opts = await api.approveOptions(a.id, { remember: choice });
+    if (!opts.remember) return { ok: false, message: 'This hub cannot remember approvals yet. Approve once instead.' };
+    if (a.plan_sha256 && opts.plan_sha256 !== a.plan_sha256)
+      return { ok: false, message: `${actionTitle(a)} changed since you opened it. Nothing was approved; check the new version.` };
+    return { ok: true, opts: opts as ApproveOptions & { remember: NonNullable<ApproveOptions['remember']> } };
+  } catch (e) {
     const err = e instanceof ApiError ? e : new ApiError(0, 'unknown', String(e));
-    const fail = (message: string) => ({ ok: false as const, message, forbidden: err.code === 'permission_denied', code: err.code, reason: err.reason });
-    if (err.reason === 'plan_changed') return fail(`${title} changed since you opened it. Nothing was approved; check the new version.`);
-    if (err.reason === 'licence_unconfirmed') return fail(`${title} has a licence that needs you to read and accept it by typing the app id. Nothing was approved; do that on the dashboard or with the onemind command.`);
-    if (err.reason === 'step_up_required') return fail('The hub needs your passkey for this, and this phone could not give one. Approve on the dashboard.');
-    switch (err.code) {
-      case 'policy_refused':
-        return fail(`The install sandbox refused this plan: ${err.message}`);
-      case 'rate_limited':
-        return fail(`The hub asks to slow down${err.retryAfterS ? `; try again in ${err.retryAfterS} s` : ''}.`);
-      case 'unavailable':
-        return fail(`The hub cannot do this right now: ${err.message}. Nothing was changed.`);
-      case 'permission_denied':
-        return fail('Only an owner can approve or deny. This token is not an owner.');
-      case 'expired':
-        return fail(`${title} expired before it was approved. Ask again if it is still needed.`);
-      case 'stale_precondition':
-        return fail(`The hub refused: ${err.message}`);
-      case 'conflict':
-        return fail(`${title} was already decided elsewhere. The list is refreshed.`);
-      case 'not_found':
-        return fail(`${title} no longer exists on the hub.`);
-      case 'network':
-        return fail(`Could not reach the hub: ${err.message}. Nothing was changed.`);
-      default:
-        return fail(`Could not ${decision}: ${err.message}`);
-    }
+    if (err.reason === 'remember_refused' || err.reason === 'mode_ignores_rules') return { ok: false, message: err.message };
+    return { ok: false, message: `Could not ask the hub for a rule: ${err.message}. Nothing was approved.` };
+  }
+}
+
+/** Whether this phone's approval key will sign this rule: the hub allows it and the key is in secure hardware. */
+export function keyMayRemember(opts: Pick<ApproveOptions, 'remember' | 'device_payload'>, ctx: Pick<StepUp, 'approvalKey'>, keyInHardware: boolean): boolean {
+  return !!opts.remember?.phone_key.allowed && !!opts.device_payload && !!ctx.approvalKey && keyInHardware;
+}
+
+/**
+ * "Approve and remember", step 2: approve this request and make the rule shown, with one key proof over the same
+ * challenge. The approval key signs the rule's hash and the summary's hash inside the biometric prompt when the hub
+ * allows it (a dated read-only rule, D-028); otherwise the passkey signs. If the hub refuses the key before using the
+ * challenge, the passkey signs the same challenge, so the rule approved is still the one on screen.
+ */
+export async function approveAndRemember(
+  api: OneMindApi, a: Action, opts: ApproveOptions & { remember: NonNullable<ApproveOptions['remember']> }, ctx: StepUp, keyInHardware: boolean,
+): Promise<DecideResult & { usedKey?: boolean }> {
+  const title = actionTitle(a);
+  const base: ApproveBody = { ...(opts.plan_sha256 ? { plan_sha256: opts.plan_sha256 } : {}), remember: { rule: opts.remember.rule } };
+  const withPasskey = async () => api.approve(a.id, { ...base, webauthn: await sign(a, ctx, opts) });
+  try {
+    let usedKey = keyMayRemember(opts, ctx, keyInHardware);
+    let updated: Action;
+    if (usedKey) {
+      const prompt = { title: `Approve and remember: ${title}`, subtitle: opts.remember.summary.slice(0, 200) };
+      try {
+        updated = await api.approve(a.id, { ...base, device_signature: await ctx.approvalKey!.sign(a, opts, prompt) });
+      } catch (e) {
+        if (!(e instanceof ApiError && e.code === 'unauthenticated' && e.reason === 'step_up_required')) throw e;
+        usedKey = false;
+        updated = await withPasskey();
+      }
+    } else updated = await withPasskey();
+    const how = usedKey ? " with this phone's approval key" : ' with your passkey';
+    const rule = updated.remembered_policy ? ' The rule is saved; you can end it under Settings > Permissions.' : '';
+    return { ok: true, usedKey, action: updated, message: `Approved and remembered${how}: ${title}.${rule}` };
+  } catch (e) {
+    if (e instanceof ApiError && e.reason === 'rule_changed')
+      return { ok: false, message: 'The rule changed after it was shown. Nothing was approved or remembered; try again.', forbidden: false, code: e.code, reason: e.reason };
+    return explain(e, title, 'approve', ctx);
   }
 }
 

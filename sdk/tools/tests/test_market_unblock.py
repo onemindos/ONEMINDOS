@@ -19,7 +19,7 @@ APPS = Path(__file__).resolve().parents[3] / "apps"
 BUMPED = {
     "home-assistant": ("ghcr.io/home-assistant/home-assistant", "2026.11.2"),
     "audiobookshelf": ("ghcr.io/advplyr/audiobookshelf", "2.38.0"),
-    "copyparty": ("docker.io/copyparty/ac", "1.20.27"),
+    "copyparty": ("docker.io/copyparty/ac", "1.20.28"),
 }
 # Scanned clean of fixable CRITICALs on linux/amd64 and linux/arm64 after the bump.
 UNBLOCKED = {"copyparty"}
