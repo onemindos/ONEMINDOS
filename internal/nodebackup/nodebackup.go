@@ -4,7 +4,7 @@
 // this machine's own backup agent (Market 3.0 task 10, MARKET-3.md section 8).
 //
 // An app's data stays on the machine that runs it, so the hub's agent cannot read it. The gateway signs a
-// onemind.job/v1 backup.run job (its one job key) naming only this machine's apps and publishes it to
+// onemind.job/v2 backup.run job (its one job key, addressed to this machine; D-029) naming only this machine's apps and publishes it to
 // onemind.node.<node_id>.job.backup.run. This listener verifies the envelope (signature, expiry, replay) and
 // accepts only a run for app units, with volumes and no host paths: a worker is never asked for its system or
 // k3s units this way. It then hands the exact signed bytes to the agent's loopback API, which verifies them a
@@ -27,6 +27,7 @@ import (
 
 	"github.com/onemindos/onemindos/internal/backup"
 	"github.com/onemindos/onemindos/internal/heartbeat"
+	"github.com/onemindos/onemindos/internal/jobs"
 )
 
 // Kind is the job kind and the end of the subject onemind.node.<node_id>.job.backup.run.
@@ -115,6 +116,7 @@ func Listen(ctx context.Context, nc *nats.Conn, nodeID string, verify *backup.Jo
 		}
 		j, err := verify.Verify(msg.Data)
 		if err != nil {
+			jobs.ReportRefusal(nc, nodeID, j, err) // verified, but the stop and revoke snapshot said no
 			log.Warn("refused signed backup.run job", "err", err)
 			continue
 		}

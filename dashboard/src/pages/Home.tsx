@@ -25,6 +25,8 @@ import { useActivity, useShell } from '../shell/Shell';
 import { HomeCommandBar } from './HomeCommandBar';
 import { HomeHealth } from './HomeHealth';
 import { SimpleHome } from './SimpleHome';
+import { HomeContinuity } from './HomeContinuity';
+import { HomeMoments } from './HomeMoments';
 import { HomeRecent } from './HomeRecent';
 import './home-desktop.css';
 
@@ -177,7 +179,7 @@ function ProHome({ commandBar }: { commandBar: ReactNode }) {
         onRetry={onRetry}
         commandBar={commandBar}
         status={<HomeHealth pro={pro} status={boxStatus} />}
-        footer={<HomeRecent />}
+        footer={<HomeFooter />}
         links={links}
       />
     );
@@ -200,10 +202,21 @@ function ProHome({ commandBar }: { commandBar: ReactNode }) {
       commandBar={commandBar}
       // IA §2.1: the greeting first, then box health, the widgets and the apps; recent visits last.
       status={<HomeHealth pro={pro} status={boxStatus} />}
-      footer={<HomeRecent />}
+      footer={<HomeFooter />}
       onOpenSearch={shell.openPalette}
       showDock={shell.layout === 'console'}
       links={links}
     />
+  );
+}
+
+/** Under the tiles: the moments rail, what your other devices have open, then recent visits. */
+function HomeFooter() {
+  return (
+    <>
+      <HomeMoments />
+      <HomeContinuity />
+      <HomeRecent />
+    </>
   );
 }

@@ -140,6 +140,36 @@ class FlathubApp(BaseModel):
     folder: str | None = None
 
 
+class CuratedApp(BaseModel):
+    """A desktop app OneMind suggests (Market 2.0 task 8), with what Flathub says about it and the risk the owner sees."""
+
+    app_id: str
+    name: str
+    category: str
+    licence: str
+    verified_by: str | None = Field(default=None, description="Who Flathub verified the app for; null for an unverified build.")
+    risk: str = Field(description="green: verified on Flathub and open licence; amber: anything else, shown before approval")
+    note: str
+    installed: bool = False
+
+
+# Checked against the Flathub API (https://flathub.org/api/v2/appstream/<id>) on 2026-12-02: id, licence and the
+# flathub::verification metadata. Google Chrome (com.google.Chrome, LicenseRef-proprietary, not verified, downloads the
+# vendor .deb at install) is not offered until the founder decides MARKET-Z4; any app can still be installed by its ID.
+CURATED: tuple[dict, ...] = (
+    {"app_id": "com.brave.Browser", "name": "Brave", "category": "browser", "licence": "MPL-2.0", "verified_by": "Brave Software",
+     "note": "Verified on Flathub by its publisher."},
+    {"app_id": "org.mozilla.firefox", "name": "Firefox", "category": "browser", "licence": "MPL-2.0", "verified_by": "Mozilla",
+     "note": "Verified on Flathub by its publisher."},
+    {"app_id": "org.chromium.Chromium", "name": "Chromium", "category": "browser", "licence": "BSD-3-Clause and others",
+     "verified_by": None, "note": "Community build, not verified on Flathub."},
+)
+
+
+def curated(installed_ids: set[str]) -> list[dict]:
+    return [{**c, "risk": "green" if c["verified_by"] else "amber", "installed": c["app_id"] in installed_ids} for c in CURATED]
+
+
 class ServiceInfo(BaseModel):
     available: bool
     reason: str | None = None
@@ -157,6 +187,7 @@ class DesktopAppsView(BaseModel):
     service: ServiceInfo
     installed: list[FlathubApp]
     stream: StreamInfo
+    curated: list[CuratedApp] = []
 
 
 class SearchResult(BaseModel):
@@ -177,7 +208,8 @@ class DesktopAppsService:
         ok, reason, message, apps = self.host.status()
         return {"service": {"available": ok, "reason": None if ok else reason, "message": None if ok else message,
                             "remote": "flathub", "sandbox": SANDBOX},
-                "installed": apps, "stream": self.stream()}
+                "installed": apps, "stream": self.stream(),
+                "curated": curated({str(a.get("app_id")) for a in apps})}
 
     def search(self, q: str) -> dict:
         try:

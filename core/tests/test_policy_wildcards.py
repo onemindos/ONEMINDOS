@@ -32,6 +32,7 @@ def _legacy(client, clock, who, pid="pol_legacy", state="active"):
     return pid
 
 
+@pytest.mark.rules_may_fire
 @pytest.mark.parametrize("who", ["person:*", "automation:*", "agent:*", "plugin:*"])
 def test_new_wildcard_rules_are_refused(client, clock, who):
     r = policy(client, clock, requested_by=(who,))
@@ -71,6 +72,7 @@ def test_an_agent_proposed_automation_never_matches_an_automation_wildcard(clien
     assert s.policies.evaluate("app.restart", {"app_id": "whoami"}, ghost, clock.now, paused=False).outcome == "needs_approval"
 
 
+@pytest.mark.rules_may_fire
 def test_migration_pauses_old_automation_wildcards_until_the_owner_confirms(client, clock):
     eng = create_engine("sqlite://")
     with eng.begin() as c:
@@ -98,6 +100,7 @@ def test_migration_pauses_old_automation_wildcards_until_the_owner_confirms(clie
     assert client.post(f"/v1/approval-policies/{pid}/confirm", headers=OWNER).status_code == 404
 
 
+@pytest.mark.rules_may_fire
 def test_revoke_bumps_the_revision_and_a_racing_use_is_refused(client, clock):
     pid = policy(client, clock, requested_by=("agent:hermes",)).json()["id"]
     repo = client.app.state.automation.repo
@@ -111,6 +114,7 @@ def test_revoke_bumps_the_revision_and_a_racing_use_is_refused(client, clock):
     assert repo.uses_by_action(["act_two", "act_three"]) == {}
 
 
+@pytest.mark.rules_may_fire
 def test_a_new_rule_never_approves_a_request_already_waiting(client, clock):
     from conftest import action_body
     from test_automation import install

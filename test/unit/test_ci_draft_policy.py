@@ -91,7 +91,6 @@ INFORMATIONAL_PR_PATHS = {
     "go-fuzz.yml": {"internal/**/*fuzz*_test.go", ".github/workflows/go-fuzz.yml"},
     "perf-smoke.yml": {"test/perf/**", ".github/workflows/perf-smoke.yml"},
     "net-2vm.yml": {"test/net/**", ".github/workflows/net-2vm.yml"},
-    "net-mesh.yml": {"test/net/**", ".github/workflows/net-mesh.yml"},
     "restore-drill.yml": {"test/restore-drill/**", ".github/workflows/restore-drill.yml"},
     "security-nightly.yml": {"os/update/**", "scripts/tuf-bootstrap-root.sh", "scripts/rauc-ca.sh",
                              "scripts/ceremony-offline.sh", "scripts/ceremony-guide.py",
@@ -136,6 +135,23 @@ INFORMATIONAL_PR_PATHS = {
 }
 
 
+# Founder decision 2026-12-03 (D-044, #1648): net-mesh is a BLOCKING check (not in scripts/ci-gate.py INFORMATIONAL):
+# its M-5 and M-9 checks prove no packet reaches Tailscale company servers. It still runs on a PR only when the PR
+# touches the mesh, its install path or its image files, so its PR paths stay limited to this list.
+REQUIRED_PATH_LIMITED = {
+    # Issue #1648 step 6 (D-044): the standing "no packet to Tailscale Inc" check (M-5, M-9) runs on every PR that
+    # changes the mesh, its install path or its image files, not only its harness. Same list as its push trigger.
+    "net-mesh.yml": {"test/net/**", ".github/workflows/net-mesh.yml", "deploy/install.sh", "deploy/pins.env", "deploy/bundle.sh",
+                     "deploy/systemd/onemind-headscale.service", "os/rootfs/layers/onemind/usr/lib/onemind/onemind_firstboot.py",
+                     "os/rootfs/layers/onemind/usr/lib/onemind/mesh-*.nft",
+                     "os/rootfs/layers/onemind/usr/lib/systemd/system/tailscaled.service",
+                     "os/rootfs/layers/onemind/usr/lib/systemd/system/tailscaled.service.d/**",
+                     "os/rootfs/layers/onemind/usr/lib/systemd/system/onemind-headscale.service",
+                     "scripts/tailscale-inc-addrs.py", "internal/mesh/**", "internal/fabric/**", "core/onemind_core/mesh.py",
+                     "core/onemind_core/mesh_devices.py", "core/onemind_core/routers/net.py"},
+}
+
+
 class InformationalWorkflows(unittest.TestCase):
     def test_list_matches_the_gate(self):
         import importlib.util
@@ -161,6 +177,27 @@ class InformationalWorkflows(unittest.TestCase):
             if name in INFORMATIONAL_PR_PATHS:
                 self.assertTrue({"workflow_dispatch"} <= set(on), f"{name}: no manual run")
                 self.assertTrue({"schedule", "push"} & set(on), f"{name}: no schedule or push to main")
+
+    def test_net_mesh_blocks_merges(self):
+        """D-044 (founder, 2026-12-03): the gate waits for net-mesh like any required workflow."""
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("ci_gate", WF.parents[1] / "scripts" / "ci-gate.py")
+        gate = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(gate)
+        self.assertNotIn("net-mesh", gate.INFORMATIONAL)
+        self.assertNotIn("net-mesh.yml", INFORMATIONAL_PR_PATHS)
+
+    def test_required_path_limited_workflows_keep_their_own_files(self):
+        by_name = {n: on for n, _, on in load()}
+        for name, allowed in REQUIRED_PATH_LIMITED.items():
+            on = by_name[name]
+            pr = on.get("pull_request")
+            self.assertIsNotNone(pr, f"{name}: a blocking check must run on pull requests")
+            paths = set(pr.get("paths") or [])
+            self.assertTrue(paths, f"{name}: pull_request without a paths filter")
+            self.assertLessEqual(paths, allowed, f"{name}: PR paths are broader than its harness")
+            self.assertTrue({"workflow_dispatch"} <= set(on), f"{name}: no manual run")
+            self.assertTrue({"schedule", "push"} & set(on), f"{name}: no schedule or push to main")
 
     def test_net_mesh_is_exactly_as_strict_as_net_2vm(self):
         """The mesh suite (test/net/CRITERIA-MESH.md) keeps net-2vm's strictness: every ONEMIND_NET_STRICT it sets is

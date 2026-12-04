@@ -142,6 +142,7 @@ def test_agents_standing_approvals_and_automations_never_approve(client, clock, 
     assert svc.get(action["id"])["state"] == "awaiting_approval"
 
 
+@pytest.mark.rules_may_fire
 def test_policy_store_refuses_a_physical_type(client, clock, pump):
     r = client.post("/v1/approval-policies", headers=OWNER, json={
         "name": "pump", "allow": {"types": ["test.pump.run"], "requested_by": ["agent:hermes"]},

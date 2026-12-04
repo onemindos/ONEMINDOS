@@ -85,6 +85,8 @@ class AgentStop:
         self._on = bool(self.repo.state()["on"])  # read once at start: the switch survives a restart
         self.scoped_hold: Callable[[str | None], bool] = lambda _: False
         self.update_bus: Callable[[bool], bool | None] = lambda _: None
+        # Called with the new state after every change (fabric_policy.py: the machines' stop note).
+        self.listeners: list[Callable[[bool], None]] = []
         self._refused: dict[str, Any] = {"last": None, "suppressed": 0}
 
     # ---- state -----------------------------------------------------------------------------
@@ -115,6 +117,12 @@ class AgentStop:
             principal=principal.as_dict(), severity="warning" if on else "info",
             resource={"kind": "agents", "id": "all"}, dedupe_key="agents:kill_switch",
         )
+        for listener in list(self.listeners):
+            try:
+                listener(on)
+            except Exception as exc:  # noqa: BLE001 - the switch itself already holds in the gateway
+                self.gw.audit.append("agents.kill_switch.listener_failed", principal.as_dict(), None,
+                                     {"on": on, "error": f"{exc.__class__.__name__}: {exc}"[:300]})
         return {**self.state(), "broker_cutoff_confirmed": self.update_bus(on)}
 
     # ---- enforcement -----------------------------------------------------------------------

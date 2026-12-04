@@ -107,6 +107,11 @@ fn https(v: &str) -> Option<String> {
     })
 }
 
+/// The same strict rule for an address the box reports after joining (path.rs away addresses).
+pub fn https_base(v: &str) -> Option<String> {
+    https(v)
+}
+
 /// v1 codes are looser: three groups of four letters or digits, each dash optional.
 fn code_v1(c: &str) -> bool {
     let b = c.as_bytes();

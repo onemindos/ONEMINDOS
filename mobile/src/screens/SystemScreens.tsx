@@ -62,7 +62,7 @@ export function OsUpdatesScreen() {
   const d = status.data;
   return (
     <Screen testID="os-updates">
-      <H1>OS updates</H1>
+      <H1>Updates</H1>
       {status.error && !d ? <Failed e={status.error} forbidden={status.forbidden} what="OS updates" /> : null}
       {d && d.install.available !== true ? <Notice tone="warn" text={`Installing from the hub is not available yet. ${d.install.message ?? ''}`.trim()} /> : null}
       {msg ? <Notice tone={msg.tone} text={msg.text} /> : null}

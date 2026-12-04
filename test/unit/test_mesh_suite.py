@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """The mesh suite (test/net/CRITERIA-MESH.md, harness test/net/mesh_vm.py): pre-registration and the harness's
 parsers, on recorded output. The VM run itself is .github/workflows/net-mesh.yml. Stdlib only."""
-import hashlib, json, os, struct, sys, unittest
+import hashlib, json, os, re, struct, sys, unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 NET = os.path.join(ROOT, "test", "net")
@@ -26,8 +26,8 @@ class Preregistration(unittest.TestCase):
         for cid, _ in m.CRITERIA:
             self.assertIn(f"| {cid} |", crit)
             self.assertIn(f'"{cid}"', src)
-        self.assertEqual([c for c, _ in m.CRITERIA], [f"M-{i}" for i in range(1, 9)])
-        self.assertEqual(m.INFORMATIONAL, {"M-8"})            # §2 verdict rule
+        self.assertEqual([c for c, _ in m.CRITERIA], [f"M-{i}" for i in range(1, 10)])
+        self.assertEqual(m.INFORMATIONAL, {"M-8"})            # §2 verdict rule; §5: M-9 is judged
         self.assertEqual(m.M1_URLS, ["https://control.onemind.internal:8444", "https://control.onemind.internal",
                                      "https://onemind.internal:8444", "https://control.onemind-box.internal"])
 
@@ -37,6 +37,22 @@ class Preregistration(unittest.TestCase):
         self.assertIn("python3 -I test/net/mesh_vm.py $NEWEST", wf)
         self.assertIn("--with-newest-client", wf)
         self.assertIn("cron:", wf)
+
+    def test_pull_requests_touching_mesh_deploy_or_os_files_run_m9(self):
+        """#1648 step 6: the VM job (M-5 and M-9) runs on every pull request that changes the mesh, its install path
+        or its image files, with the same paths as pushes to main."""
+        wf = rd(".github", "workflows", "net-mesh.yml")
+        pr = wf[wf.index("  pull_request:"):wf.index("  push:")]
+        push = wf[wf.index("  push:"):wf.index("  schedule:")]
+        paths = lambda block: sorted(re.findall(r"^\s+- '([^']+)'$", block, re.M))
+        self.assertEqual(paths(pr), paths(push))
+        for want in ("deploy/install.sh", "deploy/pins.env", "deploy/bundle.sh", "internal/mesh/**",
+                     "os/rootfs/layers/onemind/usr/lib/onemind/mesh-*.nft",
+                     "os/rootfs/layers/onemind/usr/lib/systemd/system/tailscaled.service"):
+            self.assertIn(want, paths(pr))
+        self.assertIn("python3 -I test/net/mesh_vm.py $NEWEST --results", wf)   # no --only: the full suite, M-9 included
+        src = rd("test", "net", "mesh_vm.py")
+        self.assertIn("*((s.m8,) if a.with_newest_client else ()), s.m9)", src)
 
 
 class Parsers(unittest.TestCase):
@@ -176,6 +192,35 @@ class NoTailscaleInc(unittest.TestCase):
         self.assertIn("Environment=TS_NO_LOGS_NO_SUPPORT=true", sh)
         # a failed port-80 control dial makes tailscaled ask Tailscale Inc's DERP servers (bootstrap DNS, M-5)
         self.assertIn("Environment=TS_FORCE_NOISE_443=true", sh)
+
+    def test_m9_set_parser_reads_the_shipped_block_list(self):
+        nft = ("# set ts_inc4 { elements = { 9.9.9.9 } }\ntable inet t {\n  set ts_inc4 {\n    type ipv4_addr; flags interval;\n"
+               "    elements = {\n      192.0.2.0/24,\n      198.51.100.7\n    }\n  }\n  set ts_inc6 { type ipv6_addr; elements = { 2001:db8::1 } }\n}\n")
+        self.assertEqual(m.nft_set_elements(nft, "ts_inc4"), ["192.0.2.0/24", "198.51.100.7"])
+        self.assertEqual(m.nft_set_elements(nft, "ts_inc6"), ["2001:db8::1"])
+        self.assertEqual(m.nft_set_elements(nft, "nope"), [])
+        shipped = rd(m.NO_TS_INC)
+        self.assertIn("192.200.0.0/24", m.nft_set_elements(shipped, "ts_inc4"))
+        self.assertIn("2606:b740::/32", m.nft_set_elements(shipped, "ts_inc6"))
+        self.assertGreater(len(m.nft_set_elements(shipped, "ts_inc4")), 10)
+
+    def test_m9_judges_only_its_windows_in_the_dns_log(self):
+        log = "a A? deb.debian.org.\nb A? derp3.tailscale.com.\nc A? control.onemind.internal.\n"
+        self.assertEqual(m.ts_inc_queries(m.dns_lines_after(log, 2)), [])
+        self.assertEqual(m.ts_inc_queries(m.dns_lines_after(log, 1)), ["derp3.tailscale.com"])
+
+    def test_m9_counts_attempts_before_the_products_reject(self):
+        src = rd("test", "net", "mesh_vm.py")
+        m9 = src[src.index("    def m9(self):"):src.index("\ndef main():")]
+        self.assertIn("priority -10", m9)
+        self.assertIn("systemctl stop onemind-headscale", m9)
+        self.assertIn("systemctl restart tailscaled", m9)
+        self.assertIn("--auth-key file:", m9)
+        self.assertIn("TS_FORCE_NOISE_443=true", m9)   # the product's environment (tailscaled.service)
+        self.assertIn("nft list table inet m5", m9)    # M-5's counters must still be zero
+        self.assertLess(m9.index('"FAIL", evidence'), m9.index('"BLOCKED", f"a window'), "a leak must fail, never be BLOCKED")
+        nft = rd(m.NO_TS_INC)
+        self.assertIn("type filter hook output priority filter;", nft)   # 0, after the counters at -10
 
     def test_headscale_never_points_at_tailscale_inc(self):
         sh = rd("deploy", "install.sh")

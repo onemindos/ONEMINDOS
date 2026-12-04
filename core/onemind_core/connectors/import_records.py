@@ -12,8 +12,10 @@ from ..errors import ApiError
 
 
 class RecordImporter:
-    def __init__(self, records: Records, apps: dict[str, BuiltinAppEntry], person: Principal, provider: str):
-        if not person.is_owner:
+    def __init__(self, records: Records, apps: dict[str, BuiltinAppEntry], person: Principal, provider: str,
+                 *, require_owner: bool = True):
+        # Connectors are the owner's; Move to OneMind (movein/) imports into each person's own records.
+        if require_owner and not person.is_owner:
             raise ApiError(403, "permission_denied", "Only the owner can import connector data")
         self.records = records
         self.apps = apps
@@ -25,18 +27,30 @@ class RecordImporter:
 
     def contact(self, source_id: str, name: str, *, phone: str = "", email: str = "",
                 address: str = "", notes: str = "") -> UUID:
+        return self._import("contacts", source_id, self.contact_input(name, phone=phone, email=email,
+                                                                      address=address, notes=notes))
+
+    @staticmethod
+    def contact_input(name: str, *, phone: str = "", email: str = "", address: str = "", notes: str = "") -> RecordInput:
         body = "onemind.contact/v1\n" + json.dumps(
             {"phone": phone, "email": email, "address": address, "notes": notes}, ensure_ascii=False
         )
-        return self._import("contacts", source_id, RecordInput(kind="contact", title=name, body=body))
+        return RecordInput(kind="contact", title=name, body=body)
 
     def event(self, source_id: str, title: str, starts_at: datetime, ends_at: datetime, *, notes: str = "") -> UUID:
+        return self._import("calendar", source_id, self.event_input(title, starts_at, ends_at, notes=notes))
+
+    @staticmethod
+    def event_input(title: str, starts_at: datetime, ends_at: datetime, *, notes: str = "") -> RecordInput:
         if (starts_at.utcoffset() is None or ends_at.utcoffset() is None
                 or ends_at.astimezone(timezone.utc) <= starts_at.astimezone(timezone.utc)):
             raise ApiError(422, "conflict", "Imported event requires ordered start and end times with time zones")
         body = json.dumps({"schema_version": "onemind.calendar-event/v1", "starts_at": starts_at.isoformat(),
                            "ends_at": ends_at.isoformat(), "notes": notes}, ensure_ascii=False)
-        return self._import("calendar", source_id, RecordInput(kind="event", title=title, body=body))
+        return RecordInput(kind="event", title=title, body=body)
+
+    def put(self, app_id: str, source_id: str, entry: RecordInput) -> UUID:
+        return self._import(app_id, source_id, entry)
 
     def _import(self, app_id: str, source_id: str, entry: RecordInput) -> UUID:
         app = self.apps.get(app_id)

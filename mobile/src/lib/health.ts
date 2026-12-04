@@ -7,10 +7,10 @@ import { formatAgo, secondsSince } from './time';
 
 export type HealthSource = 'alerts' | 'approvals' | 'apps' | 'storage' | 'backups' | 'updates' | 'mesh';
 
-export type HealthTarget = { tab: 'Approvals' | 'Apps' } | { screen: 'Inbox' | 'Nodes' | 'Backups' | 'OsUpdates' };
+export type HealthTarget = { tab: 'Approvals' | 'Apps' | 'Inbox' } | { screen: 'Nodes' | 'Backups' | 'OsUpdates' };
 
 export const HEALTH_ROWS: ReadonlyArray<{ source: HealthSource; label: string; to: HealthTarget }> = [
-  { source: 'alerts', label: 'Alerts', to: { screen: 'Inbox' } },
+  { source: 'alerts', label: 'Alerts', to: { tab: 'Inbox' } },
   { source: 'approvals', label: 'Approvals', to: { tab: 'Approvals' } },
   { source: 'apps', label: 'Apps', to: { tab: 'Apps' } },
   { source: 'storage', label: 'Storage', to: { screen: 'Nodes' } },

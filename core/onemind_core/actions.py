@@ -51,6 +51,7 @@ from pydantic import (
 from . import ai_policy
 from .audit import AuditLog
 from .auth import Principal, new_agent_token, token_hash
+from .boxbundle import CONFIG_APPLY
 from .catalog import APP_ID_RE, GREEN_LICENCE_CLASSES, AppEntry, Catalog
 from .desktopapp_params import DESKTOP_APP_INSTALL, FlatpakAppParams
 from .errors import ApiError, SemanticValueError
@@ -526,6 +527,19 @@ class FeatureAction:
     # their own phone). Only principals of kind person with exactly that role; approval stays owner-only,
     # and check_request must still confine what such a person may ask for (their own record only).
     person_roles: frozenset[str] = frozenset()
+    # Design 25b (data-first recovery, D-028): reaching the owner's own data never needs a strong key. A data_access
+    # type is judged by the verification table's data.access row (L0 by default, never above L1) instead of its risk
+    # tier, and at L0 the requester's own signed-in session approves it without a passkey or authenticator code
+    # (IdentityService._own_data_access): a token, another owner or anyone else's request still needs the usual proof.
+    # Only read and write types that change nothing that exists qualify (a restore copy into a new folder); never physical.
+    data_access: bool = False
+    # Bind ordinary owner approval to the exact plan this feature puts on the approval card.
+    bind_plan: bool = False
+    # Gateway permissions PR 9: what a request writes to, matched against a rule's `target`
+    # (("notes", "vault:<owner>/Agent Inbox/x.md")), and how much it writes ((bytes, items)) for a rule's
+    # size caps. A type without target_for can never match a rule that names a target.
+    target_for: Callable[[dict], tuple[str, str] | None] | None = None
+    size_for: Callable[[dict], tuple[int, int]] | None = None
 
 
 FEATURE_OUTCOMES = ("succeeded", "failed", "outcome_unknown")
@@ -601,6 +615,9 @@ class ActionService:
         # MH-12: register / drop the bus key of a harness app (routers/agents.py wires AgentNatsKeys in).
         self.agent_key_join: Callable[[str, str, object, dict], None] | None = None
         self.agent_key_leave: Callable[[str], None] | None = None
+        # Gateway permissions PR 8: decide() on every filing path (permissions/engine.py), set by
+        # routers/permissions.py. Without it the older checks below still hold on their own.
+        self.permissions: Any = None
         self.handlers: dict[str, ActionHandler] = {}
         # How a background feature action's run() is started after approval; tests make it synchronous.
         self.spawn: Callable[[Callable[[], None]], None] = _worker
@@ -644,6 +661,8 @@ class ActionService:
 
         if spec.person_roles - {"adult", "guest", "teen", "child"}:
             raise ValueError(f"{action_type}: person_roles names only household roles below owner")
+        if spec.data_access and (spec.physical or spec.risk not in ("read", "write") or spec.risk_for is not None):
+            raise ValueError(f"{action_type}: only a fixed read or write type that is not physical can be data access")
         if spec.physical:
             if spec.requesters & {"automation", "policy"}:
                 raise ValueError(f"{action_type}: a physical type is never requested by an automation or policy")
@@ -654,6 +673,10 @@ class ActionService:
     def can_file(self, action_type: str) -> bool:
         """True when a request of this type can be filed here (so a standing approval can fire on it)."""
         return action_type in APP_CLAIMS or action_type in self.handlers or action_type in self.feature_types
+
+    def is_data_access(self, action_type: str) -> bool:
+        spec = self.feature_types.get(action_type)
+        return spec is not None and spec.data_access
 
     def is_physical(self, action_type: str) -> bool:
         spec = self.feature_types.get(action_type)
@@ -732,6 +755,7 @@ class ActionService:
             plan, plan_sha = feature_plan(action_type, params)
             if taint is not None:
                 plan = {**plan, PLAN_KEY: taint.note()}
+        self._gate(requested_by, action_type, params, risk, plan=plan)
         action = Action(
             id=new_action_id(), type=action_type, params=params, state="requested",
             requested_by=requested_by, idempotency_key=idempotency_key,
@@ -1069,6 +1093,11 @@ class ActionService:
         taint = self.taint.get(principal.id, principal.kind)
         if taint is not None:
             self._tainted_target_check(principal, app)
+        from .automation import registry  # imported late: the registry imports ActionType from here
+
+        # the effective risk, with the parameter upgrades (app.remove with delete_data is destructive)
+        self._gate({"id": principal.id, "kind": principal.kind}, req.type, params,
+                   registry.effective_risk(req.type, params, lc.TYPES[req.type].risk), plan=rendered["plan"])
         action = Action(
             id=new_action_id(),
             type=req.type,
@@ -1113,6 +1142,17 @@ class ActionService:
         """
         if not self.standing_approvals or _never_by_policy(a):
             return None
+        if self.permissions is not None:
+            try:
+                decision = self.permissions.filed(a)
+            except Exception:  # a broken engine never approves
+                log.exception("permission decision failed")
+                return None
+            if decision.outcome != "approve":
+                return None
+            step = {"permission": {"step": decision.step, "reason": decision.reason}}
+        else:
+            step = {}
         if plan_taint(a.plan):  # AIG-04: a requester that read third-party text always waits for a person
             return None
         if (a.plan or {}).get("network_paths"):  # §12.22: opening a path between apps needs a person
@@ -1130,7 +1170,7 @@ class ActionService:
             try:
                 return self._audited(
                     grant.principal, "approve action", a.id, {},
-                    lambda: self._approve(grant.principal, a.id, standing=grant.audit),
+                    lambda: self._approve(grant.principal, a.id, standing={**grant.audit, **step}),
                 )
             except ApiError:  # e.g. a stale precondition: the action stays awaiting_approval
                 grant.release()
@@ -1146,6 +1186,15 @@ class ActionService:
                     return None
                 return now.to_json()
         return None
+
+    def _gate(self, requested_by: dict, action_type: str, params: dict, risk: str | None, *,
+              physical: bool = False, plan: dict | None = None) -> None:
+        """Gateway permissions PR 8: refuse before anything is filed when decide() says so (deny first).
+
+        scope_ok is left at its default (True): the route's scope check already ran before this
+        handler, so decide() step 4 cannot fire from here (see Facts.scope_ok)."""
+        if self.permissions is not None:
+            self.permissions.gate(requested_by, action_type, params, risk, physical=physical, plan=plan)
 
     @staticmethod
     def _check_tainted_approval(a: Action, plan_sha256: str | None, standing: dict | None,
@@ -1230,7 +1279,7 @@ class ActionService:
         )
         if moved is None:
             raise ApiError(409, "conflict", f"action is {self._get(action_id).state}, not awaiting_approval")
-        self.audit.append("action.denied", principal.as_dict(), a.id, {"params": a.params})
+        self.audit.append("action.denied", principal.as_dict(), a.id, {"params": _audit_params(a.type, a.params)})
         self._release_feature(a)
         return moved.to_json()
 
@@ -1279,6 +1328,13 @@ class ActionService:
                 facts = {**(facts or {}), **unbound}
             if spec.plan_for and plan_sha256 is not None and plan_sha256 != a.plan_sha256:
                 raise ApiError(409, "stale_precondition", "the approval plan changed; review it again")
+            if spec.bind_plan and not spec.physical:
+                if plan_sha256 is None:
+                    raise ApiError(409, "stale_precondition", "send plan_sha256 for the plan you reviewed",
+                                   reason="plan_unchecked")
+                if plan_sha256 != a.plan_sha256 or feature_plan(a.type, a.params)[1] != a.plan_sha256:
+                    raise ApiError(409, "stale_precondition", "the approval names a different plan",
+                                   reason="plan_changed")
             return self._approve_feature(principal, a, spec, standing, facts)
         handler = self.handlers.get(a.type)
         if handler is not None:
@@ -1784,11 +1840,11 @@ class ActionService:
         pending_cap applies the per-requester limit on requests awaiting approval that POST /v1/actions
         enforces (_check_pending_cap), for routes an agent can call in a loop.
 
-        params are the feature's already-validated parameters (never secrets: they are stored and
-        audited). audit_extra adds facts to the action.requested line, e.g. credentials: provided.
+        params are the feature's already-validated parameters (never secrets: they are stored).
+        audit_extra adds facts to the action.requested line, e.g. credentials: provided.
         """
         spec = self.feature_types[action_type]
-        data = {"type": action_type, "params": params, "idempotency_key": idempotency_key}
+        data = {"type": action_type, "params": _audit_params(action_type, params), "idempotency_key": idempotency_key}
 
         def create() -> tuple[dict, bool]:
             return self._file_feature(
@@ -1864,8 +1920,10 @@ class ActionService:
             if plan is None:
                 plan, plan_sha = feature_plan(action_type, params)
             plan = {**plan, PLAN_KEY: taint.note()}
-        if plan is None and self._rule_could_cover(action_type, params, risk):
+        if plan is None and (spec.bind_plan or self._rule_could_cover(action_type, params, risk)):
             plan, plan_sha = feature_plan(action_type, params)  # an approval by rule is bound to these params
+        self._gate({"id": principal.id, "kind": principal.kind}, action_type, params, risk,
+                   physical=spec.physical, plan=plan)
         action = Action(
             id=new_action_id(), type=action_type, params=params, state="requested",
             requested_by={"id": principal.id, "kind": principal.kind}, idempotency_key=idempotency_key,
@@ -1874,9 +1932,12 @@ class ActionService:
         )
         stored, created = self.repo.create(action)
         if not created:
+            if (stored.type != action_type or stored.params != params
+                    or stored.requested_by.get("id") != principal.id):
+                raise ApiError(409, "conflict", "idempotency_key was already used for a different request")
             return self.expire_if_due(stored).to_json(), False
         self.audit.append("action.requested", principal.as_dict(), stored.id, {
-            "type": action_type, "params": params, "risk": risk, "expires_at": iso(exp),
+            "type": action_type, "params": _audit_params(action_type, params), "risk": risk, "expires_at": iso(exp),
             "requested_by": principal.id, **({"reason": reason} if reason else {}), **(audit_extra or {}),
             **({"tainted_by": list(taint.sources)} if taint else {}),
             **({"physical": True, "plan_sha256": plan_sha} if spec.physical else {}),
@@ -1913,8 +1974,10 @@ class ActionService:
             raise ApiError(409, "conflict", "action was decided concurrently")
         ids = {"requested_by": a.requested_by.get("id"), "approved_by": principal.id, **(standing or {})}
         self.audit.append("action.approved", principal.as_dict(), a.id,
-                          {"type": a.type, "params": a.params, "risk": a.risk or spec.risk, **ids, **(facts or {})})
-        if self.repo.transition(a.id, {"accepted"}, "dispatched", self.clock()) is None:
+                          {"type": a.type, "params": _audit_params(a.type, a.params),
+                           "risk": a.risk or spec.risk, **ids, **(facts or {})})
+        dispatched = self.repo.transition(a.id, {"accepted"}, "dispatched", self.clock())
+        if dispatched is None:
             self._mark_outcome_unknown(a, "accepted action could not move to dispatched")
             return self._get(a.id).to_json()
         self.audit.append("action.dispatched", None, a.id, {"executor": f"feature:{a.type}", **ids})
@@ -1936,7 +1999,7 @@ class ActionService:
                 if self.stop_held(a):
                     finish(ExecResult("failed", "A Stop held this action before dispatch"))
                     return
-                spec.run(a, finish)
+                spec.run(dispatched, finish)
             except Exception as exc:  # the feature could not even start: the effect is unknown
                 log.exception("feature action %s crashed", a.type)
                 finish(ExecResult("outcome_unknown", f"feature error: {exc.__class__.__name__}"))
@@ -1950,6 +2013,11 @@ class ActionService:
 
 def _params_of(req: ActionRequest) -> dict:
     return dict(req.params) if isinstance(req.params, dict) else req.params.model_dump(exclude_none=True)
+
+
+def _audit_params(action_type: str, params: dict) -> dict:
+    # Audit records can be read by adults and are published to NATS. Keep the patch in the ledger.
+    return {} if action_type == CONFIG_APPLY else params
 
 
 def _detail(v: dict) -> dict:

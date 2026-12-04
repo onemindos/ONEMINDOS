@@ -42,7 +42,8 @@ function LiveDesktopApps({ token }: { token: string }) {
   const client = useGateway(token);
   const status = usePoll(async () => {
     const s = record(await call(client, 'GET', '/v1/desktop-apps'), 'desktop apps status');
-    return { service: record(s.service, 'desktop apps status'), installed: list(s.installed, 'desktop apps status'), stream: record(s.stream, 'desktop apps status') };
+    return { service: record(s.service, 'desktop apps status'), installed: list(s.installed, 'desktop apps status'), stream: record(s.stream, 'desktop apps status'),
+      curated: s.curated === undefined ? [] : list(s.curated, 'desktop apps status') };
   }, 30_000);
   const [q, setQ] = useState('');
   const [appId, setAppId] = useState('');
@@ -102,6 +103,17 @@ function LiveDesktopApps({ token }: { token: string }) {
               {a.installed === true ? ' · installed' : owner ? <> <Button disabled={busy} onClick={() => void ask('install', id)}>Ask to install {text(a.name, id)}</Button></> : null}
             </li>;
           })}</ul>)}
+        </Card>}
+        {available && s.curated.length > 0 && <Card title="Browsers">
+          <p>Checked on Flathub: who published each one and its licence. Each install still waits for an owner.</p>
+          <ul aria-label="Suggested browsers">{s.curated.map((a) => {
+            const id = text(a.app_id);
+            const green = a.risk === 'green';
+            return <li key={id}>
+              {text(a.name, id)} · {id} · {text(a.licence)} · <span className={`om-note om-tone-${green ? 'good' : 'warn'}`}>{green ? `Verified by ${text(a.verified_by)}` : text(a.note, 'Not verified on Flathub')}</span>
+              {a.installed === true ? ' · installed' : owner ? <> <Button disabled={busy} onClick={() => void ask('install', id)}>Ask to install {text(a.name, id)}</Button></> : null}
+            </li>;
+          })}</ul>
         </Card>}
         {available && owner && <Card title="Install by app ID">
           <p id="flathub-first-install">The first approved install enables Flathub and downloads its catalogue when reachable. Search can show app IDs while details are unavailable.</p>

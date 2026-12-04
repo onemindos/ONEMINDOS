@@ -36,6 +36,7 @@ from ..catalog import AppEntry
 from ..context import Gateway
 from ..errors import ApiError
 from ..executors import ExecResult
+from ..files.errors import FilesError
 from ..ledger import Action, iso, utc
 from .jobs import AgentClient, AgentError, load_or_create_job_key
 from .kit import answer_ok, challenge, kit_text, new_owner_key, parse_typed_key, verifier, verifier_ok
@@ -44,7 +45,7 @@ from .manifest import BackupSpec, backup_spec, database_spec
 from .move import AppMoves, MoveParams
 from .nodes import NodeBackups
 from .settings import BackupsSettings
-from .units import EXPORT_FILE, public_view, unit_set, write_export
+from .units import EXPORT_FILE, dir_fingerprint, public_view, unit_set, write_export
 from .store import (
     SCHEMA,  # noqa: F401  (importing the module registers the tables)
     BackupsRepository,
@@ -59,6 +60,7 @@ from .store import (
 )
 
 log = logging.getLogger("onemind.backups")
+RESTORED_DIR = "Restored from backup"  # the folder in a person's Files Home that restore copies go into (25b)
 
 AGENT_KIND = {"usb": "usb", "box": "node", "rest": "node", "s3": "s3"}
 
@@ -153,6 +155,7 @@ class BackupService:
         # Serialize publishing a page, confirming it, and checking its console verifier and try count.
         self._kit_lock = threading.Lock()
         self.builtins = None  # the built-in registry (builtins.py); the router sets it (#616)
+        self.files = None  # the Files service (files/service.py); routers/files.py sets it (ORDER 300): restore copies
         self._pending_secrets: dict[str, dict] = {}  # action id -> destination credentials (memory only)
         self._one_time: _KitReveal | None = None  # only the current kit can be delivered and confirmed
         # action id -> (owner recovery key, expiry): a first-run restore from another box's backup. Memory only, never in
@@ -166,6 +169,11 @@ class BackupService:
         acts.register_type("backup.verify", FeatureAction("write", self._act_verify, frozenset({"person", "agent"})))
         # Agents may request a restore only with an explicit grant (§12.5); v0 has no grants.
         acts.register_type("backup.restore", FeatureAction("destructive", self._act_restore, check=self._check_restore))
+        # Design 25b: a copy into a NEW folder of the requester's Files is data access, never destructive (T1): nothing
+        # is overwritten and no app stops, so it never needs more than the everyday sign-in step (L1): data_access lets
+        # an owner who lost every passkey approve their OWN copy from their own session signed in with password and
+        # authenticator code (IdentityService._own_data_access); a token or another owner still needs the passkey.
+        acts.register_type("backup.restore.copy", FeatureAction("write", self._act_restore_copy, data_access=True))
         acts.register_type("backup.destination.add", FeatureAction("sensitive", self._act_dest_add))
         acts.register_type("backup.destination.remove", FeatureAction("destructive", self._act_dest_remove))
         acts.register_type("backup.kit.issue", FeatureAction("sensitive", self._act_kit_issue))
@@ -477,7 +485,11 @@ class BackupService:
                 finish(ExecResult("failed", str(e)))
                 return
             bad = [v for v in out if v.get("verdict") != "passed"]
-            self._event("verify.finished", {"result": "fail" if bad else "pass", "units": [v.get("unit") for v in out]},
+            # `passed` names each snapshot that passed, so a feature can tell what was stored before it (movein/).
+            passed = [{"unit": v.get("unit"), "snapshot_id": v.get("snapshot_id")} for v in out
+                      if v.get("verdict") == "passed" and v.get("snapshot_id")]
+            self._event("verify.finished", {"result": "fail" if bad else "pass", "units": [v.get("unit") for v in out],
+                                            "passed": passed},
                         severity="error" if bad else "info", action_id=a.id)
             finish(ExecResult("failed" if bad else "succeeded",
                               f"{len(out) - len(bad)} of {len(out)} verified",
@@ -501,7 +513,7 @@ class BackupService:
     def builtin_units(self) -> list[dict]:
         """The gateway database and every switched-on built-in's declared tables and folders (#616)."""
         return unit_set(self.gw, self.builtins, export=self.s.export_dir is not None,
-                        agent_dirs=self.s.agent_dir_names())
+                        agent_dirs=self.s.agent_dir_names(), agent_paths=self.s.agent_path_list())
 
     def _export_builtins(self, hooks: list[dict], failed: dict[str, str]) -> None:
         """Write the built-ins' table export where the agent's `system` unit copies it (#616). A failure
@@ -512,6 +524,10 @@ class BackupService:
         try:
             write_export(self.gw, self.builtins, Path(self.s.export_dir))
             rec["ok"] = True
+            # Which folders this snapshot carries, as they are now: the status reads this, never today's
+            # settings, so a folder added or moved later is not reported as in this snapshot (D-028).
+            rec["carried"] = {x["name"]: dir_fingerprint(x["path"]) for u in self.builtin_units()
+                              if u["kind"] == "builtin" for x in u["dirs"] if x["carried"]}
         except (OSError, ValueError, SQLAlchemyError) as e:
             rec.update(ok=False, error=str(e)[:300])
             for u in self.builtin_units():
@@ -519,13 +535,14 @@ class BackupService:
                     failed.setdefault(u["unit"], f"built-in export failed: {str(e)[:200]}")
         hooks.append(rec)
 
-    def _export_in_last_system_snapshot(self) -> bool:
-        """The newest run whose `system` unit succeeded also wrote the built-ins' export before it."""
+    def _export_in_last_system_snapshot(self) -> dict | None:
+        """The export hook of the newest run whose `system` unit succeeded, if that run wrote the built-ins'
+        export before it (its `carried` says which folders that snapshot holds)."""
         for r in self.repo.runs(50):
             if any(u.get("unit") == "system" and u.get("state") == "succeeded" for u in r.units or []):
-                return any(h.get("unit") == "builtins" and h.get("command") == EXPORT_FILE and h.get("ok")
-                           for h in r.hooks or [])
-        return False
+                return next((h for h in r.hooks or [] if h.get("unit") == "builtins"
+                             and h.get("command") == EXPORT_FILE and h.get("ok")), None)
+        return None
 
     def _agent_status(self, *, timeout: float | None = None) -> dict:
         return self._job("backup.status", {}, timeout=timeout) or {}
@@ -565,8 +582,9 @@ class BackupService:
         out["badges"] = {"box": s.get("box") or {"state": "none"}, "system": units.get("system") or {"state": "none"},
                          "apps": apps}
         snapped = {n for n, b in units.items() if _ts(b.get("last_success_at"))}
-        out["builtin_units"] = public_view(units_set, snapped,
-                                           snapped & {"system"} if self._export_in_last_system_snapshot() else set())
+        export = self._export_in_last_system_snapshot()
+        out["builtin_units"] = public_view(units_set, snapped, snapped & {"system"} if export else set(),
+                                           (export or {}).get("carried"))
         succ = [t for t in (_ts(b.get("last_success_at")) for b in units.values()) if t]
         ver = [t for t in (_ts(v.get("finished_at")) for v in (s.get("last_verified") or {}).values()) if t]
         out["last_success_at"] = iso(max(succ)) if succ else None
@@ -802,6 +820,86 @@ class BackupService:
                 created_at=utc(now)))
         return action, created
 
+    # ---- restore into a new folder (design 25b) -------------------------------------------------
+    def plan_copy(self, snapshot_id: str, scope: dict) -> tuple[dict, dict]:
+        """A copy needs no installed app (the data is reachable even after the app is gone) and changes nothing."""
+        snap = self.snapshot(snapshot_id)
+        app_id = scope.get("app_id")
+        if snap["unit"] != f"app:{app_id}":
+            raise ApiError(409, "stale_precondition", f"snapshot {snap['short_id']} is of {snap['unit']}, not app:{app_id}")
+        taken = snap.get("taken_at")
+        what = scope.get("path") or f"{app_id}'s saved folders"
+        if "path" in scope and not any(scope["path"] == p or scope["path"].startswith(p.rstrip("/") + "/")
+                                       for p in snap.get("paths") or []):
+            raise ApiError(409, "stale_precondition", "the path is not inside this snapshot")
+        plan = {"summary": f"Copy {what} as it was at {taken} into a new folder in your Files", "app_id": app_id,
+                "snapshot": {"id": snap["id"], "taken_at": taken, "reason": snap.get("reason")},
+                "steps": [f"make a new folder in your Files: {RESTORED_DIR}/{app_id}-<date>",
+                          f"copy {what} into it, as it was at {taken}",
+                          "nothing that exists is changed, and the app keeps running"],
+                "downtime": "none", "warnings": []}
+        return plan, snap
+
+    def request_restore_copy(self, principal, body: dict, *, idempotency_key: str, expires_at: datetime,
+                             reason: str | None):
+        if self.files is None:
+            raise ApiError(409, "stale_precondition", "Files is not running on this box, so there is no folder to copy into")
+        if principal.kind != "person":
+            raise ApiError(409, "stale_precondition", "a copy goes into your own Files: sign in as a person to ask for one")
+        plan, snap = self.plan_copy(body["snapshot_id"], body["scope"])
+        params = {"snapshot_id": snap["id"], "scope": body["scope"], "mode": "portable", "target": "new_folder",
+                  "person_id": principal.id}
+        action, created = self.gw.actions.request_feature(
+            principal, "backup.restore.copy", params, idempotency_key=idempotency_key, expires_at=expires_at, reason=reason)
+        if created:
+            self.repo.add_restore(RestoreRow(
+                id="rst_" + secrets.token_hex(10), action_id=action["id"], snapshot_id=snap["id"], scope=body["scope"],
+                mode="portable", target="new_folder", state="awaiting_approval", plan=plan, steps=[],
+                created_at=utc(self.gw.clock())))
+        return action, created
+
+    def _act_restore_copy(self, a: Action, finish: Callable[[ExecResult], None]) -> None:
+        self.worker.submit(lambda: self._do_restore_copy(a, finish))
+
+    def _do_restore_copy(self, a: Action, finish: Callable[[ExecResult], None]) -> None:
+        r = self.repo.restore_for_action(a.id)
+        scope = a.params.get("scope") or {}
+        now = self.gw.clock()
+
+        def end(outcome: str, message: str, out: list[dict]) -> None:
+            if r is not None:
+                self.repo.update_restore(r.id, state=outcome, finished_at=utc(self.gw.clock()),
+                                         error=None if outcome == "succeeded" else message, steps=out)
+            self._event("state_changed", {"restore_id": r.id if r else None, "action_id": a.id, "state": outcome},
+                        severity="info" if outcome == "succeeded" else "error", domain="restore", action_id=a.id)
+            finish(ExecResult(outcome, message, out))
+
+        if r is not None:
+            self.repo.update_restore(r.id, state="running", started_at=utc(now))
+        if (a.requested_by or {}).get("id") != a.params.get("person_id"):
+            end("failed", "a copy goes only into the Files of the person who asked for it", [])
+            return
+        if self.files is None:
+            end("failed", "Files is not running on this box", [])
+            return
+        try:
+            folder = self.files.new_restore_folder(a.params["person_id"], f"{scope.get('app_id')}-{now:%Y-%m-%d-%H%M}")
+        except (ApiError, FilesError, OSError) as e:
+            end("failed", f"the new folder could not be made: {getattr(e, 'message', None) or e}", [])
+            return
+        job = {"scope": "copy", "snapshot_id": a.params["snapshot_id"], "dest": folder["host_path"]}
+        if scope.get("path"):
+            job["path"] = scope["path"]
+        try:
+            res = self._job("backup.restore", job, a.id) or {}
+        except (AgentError, Unavailable) as e:
+            self.files.reindex_restore_folder(folder)
+            end("failed", f"the copy did not finish: {e}; what was copied is in {folder['path']}", [])
+            return
+        self.files.reindex_restore_folder(folder)
+        out = [{"root": folder["root"], "path": folder["path"], "files": res.get("files"), "skipped": res.get("skipped")}]
+        end("succeeded", f"copied into {folder['path']} in your Files", out)
+
     def restores(self) -> list[dict]:
         return [self._restore_view(r) for r in self.repo.restores()]
 
@@ -1027,6 +1125,8 @@ class BackupService:
         for d in rows:
             c = d["config"]
             t = {"id": d["id"], "kind": AGENT_KIND[d["kind"]], "name": d["label"], "primary": d["primary"]}
+            if c.get("sovereign") is True:
+                t["sovereign"] = True
             if d["kind"] == "usb":
                 t["usb_uuid"] = c["usb_uuid"]
             elif d["kind"] in ("box", "rest"):

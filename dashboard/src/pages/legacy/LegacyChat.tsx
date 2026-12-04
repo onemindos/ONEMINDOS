@@ -20,8 +20,12 @@ type Exchange = {
   sources: string[];
   references: Reference[];
   approvals: string[];
+  carried?: boolean;
   error?: string;
 };
+
+/** The box keeps 5 turns per conversation; the 6th starts a linked one with a recap the box writes. */
+const TURN_CAP = 5;
 
 const SOURCE_NAMES: Record<string, string> = {
   alerts: 'Alerts', approvals: 'Approvals', calendar: 'Calendar', feed: 'Feed',
@@ -61,6 +65,44 @@ function SourceList({ sources, references }: Pick<Exchange, 'sources' | 'referen
   </details>;
 }
 
+/** Read a Legacy answer aloud with the box's own voice (POST /v1/legacy/speak). The audio is made for this click only. */
+function ReadAloud({ text, speak }: { text: string; speak: (text: string, signal?: AbortSignal) => Promise<Blob> }) {
+  const [state, setState] = useState<'idle' | 'working' | 'playing'>('idle');
+  const [error, setError] = useState<string>();
+  const audio = useRef<HTMLAudioElement | null>(null);
+  const url = useRef<string | null>(null);
+  const done = () => {
+    if (url.current) URL.revokeObjectURL(url.current);
+    url.current = null;
+    audio.current = null;
+    setState('idle');
+  };
+  useEffect(() => () => { audio.current?.pause(); if (url.current) URL.revokeObjectURL(url.current); }, []);
+  async function toggle() {
+    if (state === 'playing') { audio.current?.pause(); done(); return; }
+    setError(undefined);
+    setState('working');
+    try {
+      const blob = await speak(text.slice(0, 2000));
+      url.current = URL.createObjectURL(blob);
+      const player = new Audio(url.current);
+      audio.current = player;
+      player.onended = done;
+      player.onerror = () => { setError('This browser could not play the voice.'); done(); };
+      await player.play();
+      setState('playing');
+    } catch (e) {
+      done();
+      setError(e instanceof OneMindError && e.status === 503 ? 'The box has no voice set up, or it could not read that.'
+        : e instanceof OneMindError && e.status === 0 ? 'Could not reach the box.' : e instanceof Error ? e.message : 'Could not read that aloud.');
+    }
+  }
+  return <>
+    <Button size="sm" variant="ghost" busy={state === 'working'} onClick={() => void toggle()}>{state === 'playing' ? 'Stop reading' : 'Read aloud'}</Button>
+    {error && <span role="alert" className="om-legacy-error">{error}</span>}
+  </>;
+}
+
 export function LegacyChat({ initialPrompt, initialPlaceId }: { initialPrompt?: string; initialPlaceId?: string }) {
   const { token, canDecide, canRequest, signOut } = useSignedIn();
   const gateway = useGateway(token);
@@ -72,7 +114,8 @@ export function LegacyChat({ initialPrompt, initialPlaceId }: { initialPrompt?: 
   const [retry, setRetry] = useState<Attempt>();
   const [running, setRunning] = useState(false);
   const active = useRef<AbortController | null>(null);
-  const conversation = useRef<{ id: string; place: string } | undefined>(undefined);
+  // `turns` counts the turns the box holds for this conversation; at the box's cap (5) the next one carries on in a linked conversation.
+  const conversation = useRef<{ id: string; place: string; turns: number } | undefined>(undefined);
   const mayPropose = canDecide === 'yes' && canRequest === 'yes';
 
   useEffect(() => { if (initialPrompt !== undefined) setPrompt(initialPrompt); }, [initialPrompt]);
@@ -101,6 +144,9 @@ export function LegacyChat({ initialPrompt, initialPlaceId }: { initialPrompt?: 
           case 'text':
             update(row => ({ ...row, reply: row.reply + (event.text ?? '') }));
             break;
+          case 'carried':
+            update(row => ({ ...row, carried: true }));
+            break;
           case 'approval': {
             const id = event.action_id;
             if (id) update(row => ({ ...row, approvals: [...new Set([...row.approvals, id])] }));
@@ -108,7 +154,7 @@ export function LegacyChat({ initialPrompt, initialPlaceId }: { initialPrompt?: 
           }
           case 'done':
             if (!event.conversation_id) throw new Error('Legacy could not confirm that this conversation was saved.');
-            conversation.current = { id: event.conversation_id, place: attempt.body.place_id ?? '' };
+            conversation.current = { id: event.conversation_id, place: attempt.body.place_id ?? '', turns: attempt.body.continue_from ? 1 : (conversation.current?.turns ?? 0) + 1 };
             return;
           case 'error':
             throw new Error(event.message || 'Legacy could not finish this reply.');
@@ -137,9 +183,11 @@ export function LegacyChat({ initialPrompt, initialPlaceId }: { initialPrompt?: 
     const body: Turn = {
       prompt: text, intent: intentFor(text, place),
       place_id: place || null, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
-      conversation_id: conversation.current?.place === place ? conversation.current.id : undefined,
       allow_action_request: mayPropose && allowsProposal,
     };
+    const earlier = conversation.current?.place === place ? conversation.current : undefined;
+    if (earlier && earlier.turns >= TURN_CAP) body.continue_from = earlier.id;
+    else if (earlier) body.conversation_id = earlier.id;
     void stream({ key: uuidv4(), body });
   }
 
@@ -148,6 +196,8 @@ export function LegacyChat({ initialPrompt, initialPlaceId }: { initialPrompt?: 
       {rows.map(row => <li key={row.key}>
         <p className="om-legacy-bubble om-legacy-bubble-user"><strong>You</strong><span>{row.prompt}</span></p>
         {row.reply && <p className="om-legacy-bubble"><strong>Legacy</strong><span>{row.reply}</span></p>}
+        {row.carried && <p role="note" className="om-hint">Continued from your earlier conversation. Legacy kept a short recap, and nothing was lost.</p>}
+        {row.reply && !running && <ReadAloud text={row.reply} speak={(text, signal) => gateway.legacy.speak(text, signal)} />}
         <SourceList sources={row.sources} references={row.references} />
         {row.approvals.map(id => <Link key={id} to={`/approvals?highlight=${encodeURIComponent(id)}`}>Review approval {id}</Link>)}
         {row.error && <p role="alert" className="om-legacy-error">{row.error}</p>}

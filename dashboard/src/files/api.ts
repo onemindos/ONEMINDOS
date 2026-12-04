@@ -8,6 +8,7 @@ import { getPasskey } from '../lib/webauthn';
 import { askBoxCode } from '../lib/boxcode';
 import { askVerification } from '../lib/verification';
 import { approveWithStepUp } from '../lib/approve';
+import { gatewayFetch } from '../lib/gateway';
 
 const P = {
   roots: '/v1/files/roots',
@@ -102,7 +103,9 @@ function uploadOffset(header: string | null, min: number, max: number): number {
 
 export class FilesApi {
   private readonly sdk: OneMind;
-  constructor(private readonly token: string, private readonly fetchImpl: typeof fetch = (...a) => fetch(...a)) {
+  // The shared transport by default (lib/gateway.ts): a list read refused only for pace (429 with a short
+  // Retry-After) is sent again instead of leaving the window on "HTTP 429 rate_limited" (golden path run 47290194896).
+  constructor(private readonly token: string, private readonly fetchImpl: typeof fetch = gatewayFetch) {
     this.sdk = new OneMind({ baseUrl: window.location.origin, token, retries: 1, fetch: (...a) => this.fetchImpl(...a), stepUp: getPasskey, stepUpVerification: askVerification, boxCode: askBoxCode });
   }
   private async get(path: string) { try { return await this.sdk.call<unknown>({ method: 'GET', path }); } catch (e) { throw toApiError(e); } }
@@ -253,7 +256,16 @@ export class FilesApi {
   async upload(file: File, root: string, dir: string, onProgress: (done: number) => void, overwrite = false): Promise<string> {
     const tus = { 'Tus-Resumable': '1.0.0' };
     const meta = [`filename ${b64(file.name)}`, `root ${b64(root)}`, `path ${b64(dir)}`, ...(overwrite ? [`overwrite ${b64('1')}`] : [])].join(',');
-    const made = await this.fetchImpl(P.uploads, { method: 'POST', headers: this.auth({ ...tus, 'Upload-Length': String(file.size), 'Upload-Metadata': meta }) });
+    // The gateway refuses a request over the pace limit before it does any work, so asking again creates nothing twice.
+    // The create step waits and retries like the chunks below; a busy desktop must not fail an upload the person just chose.
+    const create = () => this.fetchImpl(P.uploads, { method: 'POST', headers: this.auth({ ...tus, 'Upload-Length': String(file.size), 'Upload-Metadata': meta }) });
+    let made = await create();
+    for (let tries = 0; made.status === 429 && tries < 3; tries++) {
+      const seconds = Math.max(1, Math.min(10, Number(made.headers.get('Retry-After')) || 1));
+      void made.body?.cancel().catch(() => undefined);
+      await new Promise((resolve) => setTimeout(resolve, seconds * 1000));
+      made = await create();
+    }
     if (!made.ok) throw await failure(made);
     const location = new URL(made.headers.get('Location') ?? '', window.location.origin);
     if (location.origin !== window.location.origin || !/^\/v1\/files\/uploads\/upl_[0-9A-Z]+$/.test(location.pathname)) throw new Error('The hub returned an invalid upload location.');

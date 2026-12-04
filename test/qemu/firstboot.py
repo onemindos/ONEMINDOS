@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
-"""OneMind QEMU battery, first boot (F0-F25, F29-F32, F34, F37, FP1-FP3; F26-F28 are powercut.py's). Criteria:
+"""OneMind QEMU battery, first boot (F0-F25, F29-F32, F34, F37, FB1, FP1-FP3; F26-F28 are powercut.py's). Criteria:
 test/qemu/CRITERIA-FIRSTBOOT.md
 (pre-registered; never edited to make a result pass). Reuses run-tests.py's VM driver.
 
@@ -585,7 +585,7 @@ def f37(vm):
 # F15's pseudo-terminal login, run in the guest (section 11): what a getty on tty2 does, with login(1) and PAM.
 # The password arrives in the environment (F15_PW) and is never printed; only the parsed results are.
 F15_PY = r"""
-import os, pty, select, sys, time
+import os, pty, select, sys, termios, time
 pw = os.environ["F15_PW"]
 def login(password, shell):
     pid, fd = pty.fork()
@@ -608,8 +608,41 @@ def login(password, shell):
                     return any(m in buf for m in marks)
                 buf += d
         return any(m in buf for m in marks)
-    got = {"prompt": read_until([b"assword:"], 60)}
-    os.write(fd, password.encode() + b"\n")
+    def echo_off(t):
+        # The master reports the slave's termios (what pexpect's waitnoecho relies on).
+        end = time.time() + t
+        while time.time() < end:
+            try:
+                if not termios.tcgetattr(fd)[3] & termios.ECHO:
+                    return True
+            except termios.error:
+                return False
+            time.sleep(0.05)
+        return False
+    def type_password():
+        # PAM's conversation (libpam_misc misc_conv read_string) prints "Password: " and only THEN turns echo off
+        # with tcsetattr(TCSAFLUSH), which discards any input already typed. A password written the moment the
+        # prompt shows can land in that gap and vanish: login then waits for its 60 s timeout and exits, and the
+        # shell never comes (battery flake F15 tty2_login=False, runs 47268429206 and 47277397388: F15 took 71 s
+        # instead of 11 s). So type only once echo is off, as a person would, and type again once if login has
+        # said nothing at all for 15 s (the line was still lost).
+        got["echo_off"] = echo_off(15)
+        mark = len(buf)
+        os.write(fd, password.encode() + b"\n")
+        # With echo off nothing of the password comes back; PAM prints a newline once it has read the line, so any
+        # output past `mark` means login took it.
+        if not output_after(mark, 15):
+            got["retyped"] = True
+            echo_off(5)
+            os.write(fd, password.encode() + b"\n")
+    def output_after(mark, t):
+        end = time.time() + t
+        while len(buf) <= mark and time.time() < end:
+            read_until([b"\x00"], 0.5)
+            time.sleep(0.05)
+        return len(buf) > mark
+    got = {"prompt": read_until([b"assword:"], 60), "retyped": False}
+    type_password()
     if shell:
         got["shell"] = read_until([b"$ ", b"# "], 60)
         # The shell prompt can show up before the session is ready to read input (login and PAM are still setting up
@@ -1711,6 +1744,50 @@ def desktop_firstboot(vm, args, env):
     return 0 if RESULTS and all(result["verdict"] == "PASS" for result in RESULTS) else 1
 
 
+def fb1(vm):
+    """Exercise the installed gateway's crypto backend (CRITERIA-BOXBUNDLE.md, FB1)."""
+    probe = """\
+from datetime import UTC, datetime
+from hashlib import sha256
+
+import cryptography
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+from onemind_core.backups.kit import new_owner_key
+from onemind_core.boxbundle.envelope import (
+    CHUNK_SIZE, certify_export_key, kit_recipient_public_key, open_bundle, seal_bundle,
+)
+from onemind_core.boxbundle.manifest import BundleRefused
+
+assert cryptography.__version__ == "50.0.2", cryptography.__version__
+root = Ed25519PrivateKey.generate()
+export = Ed25519PrivateKey.generate()
+pin = sha256(root.public_key().public_bytes_raw()).hexdigest()
+kit = new_owner_key()
+phrase = "ephemeral QEMU probe"
+payload = b"a" * CHUNK_SIZE + b"b"
+bundle = seal_bundle(
+    payload, kit_public_key=kit_recipient_public_key(kit),
+    export_key=export, certificate=certify_export_key(root, export.public_key(), source_instance_id="qemu"),
+    box_name="QEMU", created_at=datetime.now(UTC), passphrase=phrase,
+)
+assert open_bundle(bundle, root_fingerprint=pin, owner_key=kit).payload == payload
+assert open_bundle(bundle, root_fingerprint=pin, passphrase=phrase).payload == payload
+changed = bundle[:-1] + bytes([bundle[-1] ^ 1])
+try:
+    open_bundle(changed, root_fingerprint=pin, owner_key=kit)
+except BundleRefused:
+    print("FB1_RECOVERY_CRYPTO_OK")
+else:
+    raise AssertionError("changed bundle accepted")
+"""
+    path = "/run/fb1-recovery-crypto.py"
+    send_file(vm, path, probe)
+    rc, out = vm.run(f'{PY} -I {path}; code=$?; rm -f {path}; (exit "$code")')
+    ok = rc == 0 and bool(re.search(r"^FB1_RECOVERY_CRYPTO_OK\s*$", out, re.M))
+    record("FB1", ok, "kit and passphrase opened, changed ciphertext refused" if ok else out.strip())
+
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--board", required=True, choices=sorted(ARCH))
@@ -1764,6 +1841,7 @@ def main():
         record("F2", body[1] == "200" and body[0] == fil and len(fil) == 64,
                f"code={body[1]} body_sha={body[0][:16]} index_sha={fil[:16]}")
 
+        vm.mark("FB1 recovery bundle crypto in the installed gateway venv"); fb1(vm)
         vm.mark("F5 PSA admission (H-01)"); f5(vm)
         vm.mark("F6 secrets encrypted at rest (H-12)"); f6(vm)
         vm.mark("F7 the hub on its own mesh, HTTPS with the box CA (IMG-MESH-01)"); ip = f7(vm)
@@ -1876,7 +1954,8 @@ def main():
         print(" | ".join((r["test"], r["verdict"], r["detail"])))
     logf.close()
     if a.results:
-        json.dump({"env": env, "minutes": round(total, 1), "criteria": "test/qemu/CRITERIA-FIRSTBOOT.md",
+        json.dump({"env": env, "minutes": round(total, 1),
+                   "criteria": "test/qemu/CRITERIA-FIRSTBOOT.md, test/qemu/CRITERIA-BOXBUNDLE.md",
                    "results": RESULTS}, open(a.results, "w"), indent=2)
     shutil.rmtree(os.path.join(a.work, "seed"), ignore_errors=True)
     return 0 if RESULTS and all(r["verdict"] == "PASS" for r in RESULTS) else 1

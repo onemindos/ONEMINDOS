@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<resources>
+  <string name="onemind_widget_needs_you">OneMind: Needs you</string>
+  <string name="onemind_widget_legacy">OneMind: Ask Legacy</string>
+  <string name="onemind_widget_space">OneMind: Space panel</string>
+  <string name="onemind_widget_needs_you_desc">How many requests wait for your decision. Tap to open them.</string>
+  <string name="onemind_widget_legacy_desc">A one-tap way into Legacy. It starts nothing by itself.</string>
+  <string name="onemind_widget_space_desc">The Space you chose in the app, and its key panel.</string>
+  <string name="onemind_tile_stop">Stop</string>
+  <string name="onemind_tile_needs_you">Needs you</string>
+  <string name="onemind_status_channel">OneMind status</string>
+  <string name="onemind_status_channel_desc">One quiet line showing whether OneMind is stopped, needs you, or is calm. Off until you turn it on in Settings.</string>
+  <string name="onemind_status_public">OneMind</string>
+  <string name="onemind_status_stop_action">Stop…</string>
+</resources>

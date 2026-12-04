@@ -76,3 +76,21 @@ func TestBuiltinRecordChangesOnlyFileApprovalRequests(t *testing.T) {
 	}
 	g.neverApproved(t)
 }
+
+func TestAppsRegistryAllListsEveryKind(t *testing.T) {
+	newRouteGW(t, map[string]func(map[string]any) (int, any){
+		"GET /v1/app-registry": func(map[string]any) (int, any) {
+			return 200, []any{
+				map[string]any{"id": "notes", "name": "Notes", "kind": "builtin", "open": map[string]any{"route": "/notes"}, "cli": "notes"},
+				map[string]any{"id": "ntfy", "name": "ntfy", "kind": "market", "open": map[string]any{"route": "/installed/ntfy"}, "cli": "apps info ntfy"},
+				map[string]any{"id": "com.brave.Browser", "name": "Brave", "kind": "desktop", "open": map[string]any{"flatpak": "com.brave.Browser"}, "cli": "desktop-app launch com.brave.Browser"},
+			}
+		},
+	})
+	r := run(t, "", false, "apps", "registry", "--all")
+	for _, want := range []string{"builtin", "/installed/ntfy", "apps info ntfy", "flatpak com.brave.Browser", "desktop-app launch com.brave.Browser"} {
+		if r.code != 0 || !strings.Contains(r.out, want) {
+			t.Fatalf("want %q in %+v", want, r)
+		}
+	}
+}

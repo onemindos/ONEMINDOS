@@ -21,6 +21,7 @@ from ..ai_policy import actions_for_agent
 from ..apimodels import Action
 from ..appsecrets.api import SealedInput
 from ..auth import Principal
+from ..boxbundle import CONFIG_APPLY
 from ..context import Gateway
 from ..errors import ApiError, error_responses
 from ..identity.approver_keys import DeviceSignature
@@ -44,6 +45,13 @@ class OverrideInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
     reason: str = Field(max_length=2000)
     confirm: str = Field(max_length=200)
+
+
+class RememberApproval(JsonBody):
+    """Gateway permissions PR 12: the rule exactly as approve-options returned it under remember.rule."""
+
+    model_config = ConfigDict(extra="forbid")
+    rule: dict = Field(description="the rule approve-options returned; stored only if its hash is the one the passkey signed")
 
 
 class ApproveBody(JsonBody):
@@ -72,6 +80,9 @@ class ApproveBody(JsonBody):
     # I15: how the approve control was used. A spoken or gestured approval is refused outright: an
     # approval stays a tap, a key or a hold on a screen. Clients that do not say are unchanged.
     input: Literal["touch", "key", "voice", "gesture"] | None = None
+    # Gateway permissions PR 12: approve and remember. Stored only when its canonical hash is the one bound into
+    # the passkey challenge, and only after the approval itself went through.
+    remember: RememberApproval | None = None
 
 
 # Route order in the app and in /openapi.json (routers/__init__.py).
@@ -117,6 +128,18 @@ def register(app: FastAPI, gw: Gateway) -> None:
     gw.principal_guards.append(taint_rest_reads)
 
     def seen_by(p: Principal, rows: list[dict]) -> list[dict]:
+        if not p.is_owner:
+            # Keep the decision status visible without exposing either copy of the configuration.
+            rows = [
+                {**a, "params": {}, "plan": None, "plan_sha256": None} if a["type"] == CONFIG_APPLY else a
+                for a in rows
+            ]
+        if not p.is_owner:
+            # Keep the decision status visible without exposing either copy of the configuration.
+            rows = [
+                {**a, "params": {}, "plan": None, "plan_sha256": None} if a["type"] == CONFIG_APPLY else a
+                for a in rows
+            ]
         # aiPolicy (#165): an app's tool output reaches an agent only when the app allows app data
         # to go to an AI, the same rule as the MCP tools. People and plugins see the action as stored.
         if is_agent(p):
@@ -251,7 +274,21 @@ def register(app: FastAPI, gw: Gateway) -> None:
             verified_presence=bool(getattr(request.state, "action_bound_proof", False)),
             hold_ms=body.hold_ms if body else None,
         )
+        rule = getattr(request.state, "remember_rule", None)
+        if body is not None and body.remember is not None and rule is None:  # no guard bound it to a passkey
+            raise ApiError(401, "unauthenticated", "approve and remember needs your passkey", reason="step_up_required")
+        if rule is not None:  # checked again just before the yes, so the rule is never half made
+            request.app.state.identity.remember_creatable(rule)
         action = actions.approve(p, action_id, body.plan_sha256 if body else None, strict, extra)
+        svc = getattr(request.app.state, "automation", None)
+        if rule is not None and svc is not None:
+            from ..automation.policies import PolicyBody
+
+            made = svc.policies.create(p, PolicyBody.model_validate(rule),
+                                       approval=getattr(request.state, "remember_approval", "passkey"),
+                                       created_from=action_id)
+            if isinstance(action, dict):
+                action = {**action, "remembered_policy": made["id"]}
         for observe in gw.approval_observers:
             observe(request, p, action)
         return action

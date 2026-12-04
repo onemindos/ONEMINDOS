@@ -186,7 +186,7 @@ uninstall() {
     /etc/systemd/system/onemind-nats.service.d /etc/systemd/system/k3s.service.d /etc/systemd/system/k3s-agent.service.d
   if [ "$ts" = 1 ]; then
     rm -rf /etc/systemd/system/tailscaled.service.d /var/lib/tailscale
-    rm -f /usr/bin/tailscale /usr/sbin/tailscaled /etc/default/tailscaled "$ETC/mesh-guard.nft" /etc/tailscale/syspolicy.json
+    rm -f /usr/bin/tailscale /usr/sbin/tailscaled /etc/default/tailscaled "$ETC/mesh-guard.nft" "$ETC/mesh-no-tailscale-inc.nft" /etc/tailscale/syspolicy.json
     rmdir /etc/tailscale 2>/dev/null || true
   fi
   systemctl daemon-reload
@@ -785,7 +785,7 @@ tailscale_install() {
   fi
   fetch "https://pkgs.tailscale.com/stable/$tgz" "$(pick TAILSCALE_SHA256)" "$CACHE/$tgz"
   if [ "$DRY_RUN" = 1 ]; then
-    plan "install tailscale, tailscaled and tailscaled.service (never replacing a Tailscale client this machine already had); SSL_CERT_FILE = the box CA"
+    plan "install tailscale, tailscaled and tailscaled.service (never replacing a Tailscale client this machine already had); SSL_CERT_FILE = the box CA; $ETC/mesh-no-tailscale-inc.nft (no packet to Tailscale Inc)"
     return 0
   fi
   if ! /usr/sbin/tailscaled --version 2>/dev/null | head -1 | grep -qxF "$TAILSCALE_VERSION"; then
@@ -806,7 +806,8 @@ Environment=TS_NO_LOGS_NO_SUPPORT=true
 # S12: the coordinator speaks HTTPS on its own port only. Without this tailscaled first tries a plaintext control
 # dial to port 80 of the control name; where nothing answers there (the hub's own 127.0.0.1 at its first join) the
 # failed dial makes it ask Tailscale Inc's DERP servers for the name at addresses built into the binary, with no
-# DNS query (tailscale 1.104.7 net/dnscache shouldTryBootstrap -> net/dnsfallback; mesh-vm M-5).
+# DNS query (tailscale 1.104.7 net/dnscache shouldTryBootstrap -> net/dnsfallback; mesh-vm M-5). 1.106 limits that
+# fallback to Tailscale's own names (c7b017dc17, D-044); the setting stays so no plaintext dial is tried at all.
 Environment=TS_FORCE_NOISE_443=true
 # Tailscale offers every local interface address as a path to its peers, and flannel's own interface
 # (flannel-wg, in the pod network) carries traffic inside tailscale0: a path through it is a loop.
@@ -814,6 +815,11 @@ Environment=TS_FORCE_NOISE_443=true
 # dropped on flannel's interfaces; the real LAN, relay and mesh paths are not touched.
 ExecStartPre=/usr/sbin/nft -f /etc/onemind/mesh-guard.nft
 ExecStopPost=-/usr/sbin/nft delete table inet onemind_mesh_guard
+# S12 stopgap (#1648, D-044): reject packets to Tailscale Inc's relays built into the client and its address blocks
+# (the image's list, generated from the pinned client by scripts/tailscale-inc-addrs.py). Our coordinator and relay
+# are on the hub and never in it.
+ExecStartPre=/usr/sbin/nft -f /etc/onemind/mesh-no-tailscale-inc.nft
+ExecStopPost=-/usr/sbin/nft delete table inet onemind_no_tailscale_inc
 EOF
   # add + flush + table: the same file loads on the first start and on every restart.
   cat > "$ETC/mesh-guard.nft" <<'EOF'
@@ -825,6 +831,7 @@ table inet onemind_mesh_guard {
   chain in { type filter hook input priority -10; policy accept; iifname "flannel*" udp dport 41641 drop; }
 }
 EOF
+  install -m0644 "$SRC/os/rootfs/layers/onemind/usr/lib/onemind/mesh-no-tailscale-inc.nft" "$ETC/mesh-no-tailscale-inc.nft"
   systemctl daemon-reload
   systemctl enable tailscaled >/dev/null 2>&1
 }
@@ -927,7 +934,7 @@ mesh_hub() {
   hosts_block 127.0.0.1
   # S12: the client's first control URL is this hub's coordinator, from its very first start. Without it a
   # fresh tailscaled defaults to controlplane.tailscale.com until `tailscale up --login-server` (mesh-vm M-5).
-  # tailscaled 1.104 reads this JSON system policy at start; internal/fabric writes the same file on a node.
+  # tailscaled (1.104 and later) reads this JSON system policy at start; internal/fabric writes the same file on a node.
   install -d -m0755 /etc/tailscale
   printf '{\n  "LoginURL": "https://control.onemind.internal:%s"\n}\n' "$HS_PORT" > /etc/tailscale/syspolicy.json
   systemctl restart tailscaled

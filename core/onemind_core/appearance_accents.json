@@ -1,0 +1,153 @@
+{
+ "_generated": "from ui/src/customize/accents.ts presetAccent() and ui/src/tokens/tokens.ts; regenerate when either changes",
+ "default": "teal",
+ "surfaces": {
+  "light": {
+   "bg": "#e8e7e3",
+   "surface": "#fafaf8",
+   "surface-raised": "#ffffff"
+  },
+  "dark": {
+   "bg": "#0d0e10",
+   "surface": "#17181b",
+   "surface-raised": "#232428"
+  }
+ },
+ "accents": {
+  "onemind": {
+   "name": "OneMind Red",
+   "light": {
+    "accent": "#b8141f",
+    "hover": "#9c0916",
+    "text": "#ffffff",
+    "soft": "#f3e3e2"
+   },
+   "dark": {
+    "accent": "#ff6a6f",
+    "hover": "#fb9897",
+    "text": "#0d0e10",
+    "soft": "#41272a"
+   }
+  },
+  "teal": {
+   "name": "Teal",
+   "light": {
+    "accent": "#1e6870",
+    "hover": "#01575f",
+    "text": "#ffffff",
+    "soft": "#e4ebea"
+   },
+   "dark": {
+    "accent": "#5fc4cb",
+    "hover": "#77dbe2",
+    "text": "#0d0e10",
+    "soft": "#24373b"
+   }
+  },
+  "lagoon": {
+   "name": "Lagoon",
+   "light": {
+    "accent": "#0b6283",
+    "hover": "#01506d",
+    "text": "#ffffff",
+    "soft": "#e2ebec"
+   },
+   "dark": {
+    "accent": "#6cc0e0",
+    "hover": "#83d7f7",
+    "text": "#0d0e10",
+    "soft": "#26363e"
+   }
+  },
+  "ink": {
+   "name": "Ink",
+   "light": {
+    "accent": "#34488f",
+    "hover": "#25377c",
+    "text": "#ffffff",
+    "soft": "#e6e8ee"
+   },
+   "dark": {
+    "accent": "#a6b6ec",
+    "hover": "#becdfe",
+    "text": "#0d0e10",
+    "soft": "#313441"
+   }
+  },
+  "graphite": {
+   "name": "Graphite",
+   "light": {
+    "accent": "#3f4b55",
+    "hover": "#2f3b45",
+    "text": "#ffffff",
+    "soft": "#e7e9e8"
+   },
+   "dark": {
+    "accent": "#bcc7cf",
+    "hover": "#d2dee6",
+    "text": "#0d0e10",
+    "soft": "#35383b"
+   }
+  },
+  "moss": {
+   "name": "Moss",
+   "light": {
+    "accent": "#4b6420",
+    "hover": "#3b530a",
+    "text": "#ffffff",
+    "soft": "#e9ebe2"
+   },
+   "dark": {
+    "accent": "#a9c977",
+    "hover": "#bfe08d",
+    "text": "#0d0e10",
+    "soft": "#31382c"
+   }
+  },
+  "copper": {
+   "name": "Copper",
+   "light": {
+    "accent": "#94461c",
+    "hover": "#813503",
+    "text": "#ffffff",
+    "soft": "#f0e8e2"
+   },
+   "dark": {
+    "accent": "#eba37a",
+    "hover": "#febb96",
+    "text": "#0d0e10",
+    "soft": "#3d312c"
+   }
+  },
+  "rose": {
+   "name": "Rose",
+   "light": {
+    "accent": "#a02c5a",
+    "hover": "#8c164a",
+    "text": "#ffffff",
+    "soft": "#f1e5e8"
+   },
+   "dark": {
+    "accent": "#f29bbd",
+    "hover": "#fcbad2",
+    "text": "#0d0e10",
+    "soft": "#3e3038"
+   }
+  },
+  "orchid": {
+   "name": "Orchid",
+   "light": {
+    "accent": "#8a3683",
+    "hover": "#772371",
+    "text": "#ffffff",
+    "soft": "#efe6ec"
+   },
+   "dark": {
+    "accent": "#e3a2dc",
+    "hover": "#fbb8f3",
+    "text": "#0d0e10",
+    "soft": "#3c313e"
+   }
+  }
+ }
+}

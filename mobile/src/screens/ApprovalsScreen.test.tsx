@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { fireEvent, render, screen, within } from '@testing-library/react-native';
 import { AccessibilityInfo } from 'react-native';
+import * as Haptics from 'expo-haptics';
 import { Passkey } from 'react-native-passkey';
 import { ApiError } from '../api/types';
 import { v0Api } from '../test/fakes';
@@ -109,10 +110,15 @@ describe('Approvals screen', () => {
       await fireEvent(button, 'longPress');
       await fireEvent(button, 'longPress');
       expect(await screen.findByText(/Approved.*Install ollama/)).toBeTruthy();
+      // Haptics: a tap at the start, a heavy beat when the two seconds are up, success once the box accepted it.
+      expect(Haptics.impactAsync).toHaveBeenCalledWith('light');
+      expect(Haptics.impactAsync).toHaveBeenCalledWith('heavy');
+      expect(Haptics.notificationAsync).toHaveBeenCalledWith('success');
       expect(approve).toHaveBeenCalledTimes(1);
       expect(approve).toHaveBeenCalledWith(a.id, expect.objectContaining({ hold_ms: 2000, plan_sha256: PLAN, webauthn: expect.objectContaining({ signature: 'sig' }) }));
       await fireEvent.press(screen.getByTestId('deny-act-0001'));
       expect(deny).toHaveBeenCalledTimes(1);
+      expect(Haptics.notificationAsync).toHaveBeenCalledWith('warning');
     } finally {
       clock.mockRestore();
       jest.mocked(Passkey.isSupported).mockReturnValue(false);
@@ -189,6 +195,28 @@ describe('Approvals screen', () => {
     expect(await screen.findByText(/This token is not an owner/)).toBeTruthy();
     expect(deny).toHaveBeenCalledTimes(1);
     expect(screen.getByTestId('approve-act-0001')).toBeDisabled();
+  });
+});
+
+describe('Approvals screen: iPhone without an associated domain (A1)', () => {
+  it('does not offer "Approve with passkey": says the phone cannot approve yet and still lets the owner refuse', async () => {
+    const { passkeysLinked } = jest.requireMock('../lib/passkeyLink') as { passkeysLinked: jest.Mock };
+    passkeysLinked.mockReturnValue(false);
+    try {
+      const approveOptions = jest.fn();
+      const deny = jest.fn(v0Api().deny);
+      const api = v0Api({ features: async () => new Features([OP.me, OP.approveOptions], 'openapi'), me: async () => owner(2), approveOptions, deny });
+      await renderApprovals(deps(mockConnection('owner-demo'), () => api));
+      expect(await screen.findByText(/This phone cannot approve yet: passkeys are not available/)).toBeTruthy();
+      expect(screen.queryByText('Approve with passkey')).toBeNull();
+      expect(screen.getByTestId('approve-act-0001')).toBeDisabled();
+      await fireEvent.press(screen.getByTestId('approve-act-0001'));
+      expect(approveOptions).not.toHaveBeenCalled();
+      await fireEvent.press(screen.getByTestId('deny-act-0001'));
+      expect(deny).toHaveBeenCalledTimes(1);
+    } finally {
+      passkeysLinked.mockReturnValue(true);
+    }
   });
 });
 

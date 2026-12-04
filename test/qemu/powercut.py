@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
-"""OneMind QEMU battery, power cut in the first minute and during Files upload (F26-F28, F33 and F35). Criteria: CRITERIA-FIRSTBOOT.md §21, §22, §25 and §30
+"""OneMind QEMU battery, power cut in the first minute and during Files upload (F26-F28, F33, F35 and F39). Criteria: CRITERIA-FIRSTBOOT.md §21, §22, §25, §30 and §36
 (pre-registered; never edited to make a result pass). VM 501 bug 1 (2026-11-25): a power cut about 45 s after the
 first boot left k3s's keys, certificates, token and node password empty and k3s never came back. Refs #234.
 
@@ -21,6 +21,8 @@ fix relies on, send a flush that a real drive honours.
        the rescue console, then k3s is healthy and the markers are intact.
 
   F35  during a 32 MiB Files upload: confirm bytes are still arriving, cut power, reboot and read back the control.
+  F39  last (§36, #1649): with k3s stopped, delete one coredns layer blob and its top unpacked snapshot while containerd's
+       records still list them, cut power: settle removes the damaged image, k3s imports it again, coredns is Ready.
 
 Needs the battery's fixtures (`make fixtures`). Run: make powercut BOARD=x86_64-efi (Linux with KVM).
 """
@@ -344,6 +346,102 @@ def f35(vm, token):
            + " ".join(f"{key}={value}" for key, value in checks.items()))
 
 
+# F39 (§36): on the box, find what to delete for the coredns image. Run with the gateway's Python; prints KEY=value lines.
+F38_PROBE = r"""
+import hashlib, json, platform, re, subprocess, sys
+K = ["k3s", "ctr", "-n", "k8s.io"]
+def sh(*a):
+    return subprocess.run(K + list(a), capture_output=True, text=True, check=True, timeout=60).stdout
+def blob(d):
+    return json.loads(sh("content", "get", d))
+img = sys.argv[1]
+first, _, rest = img.partition("/")
+ref = img if rest and ("." in first or ":" in first or first == "localhost") else ("docker.io/" + img if rest else "docker.io/library/" + img)
+rows = [l.split() for l in sh("images", "ls", "name==" + ref).splitlines()[1:] if l.strip()]
+target = rows[0][2]
+m = blob(target)
+if "manifests" in m:
+    arch = {"x86_64": "amd64", "aarch64": "arm64"}[platform.machine()]
+    m = blob(next(x["digest"] for x in m["manifests"] if (x.get("platform") or {}).get("architecture") == arch
+                  and (x.get("platform") or {}).get("os") == "linux"))
+cfg = blob(m["config"]["digest"])
+chain = cfg["rootfs"]["diff_ids"][0]
+for d in cfg["rootfs"]["diff_ids"][1:]:
+    chain = "sha256:" + hashlib.sha256((chain + " " + d).encode()).hexdigest()
+out = subprocess.run(K + ["snapshots", "view", "--mounts", "f38-probe", chain], capture_output=True, text=True, timeout=60).stdout
+subprocess.run(K + ["snapshots", "rm", "f38-probe"], capture_output=True, timeout=60)
+snap = re.search(r"(/data/k3s/agent/containerd/io\.containerd\.snapshotter\.v1\.overlayfs/snapshots/\d+)/fs", out)
+print("F38REF=" + ref)
+print("F38LAYER=/data/k3s/agent/containerd/io.containerd.content.v1.content/blobs/sha256/" + m["layers"][-1]["digest"].split(":", 1)[1])
+print("F38SNAP=" + (snap.group(1) if snap else ""))
+"""
+
+
+def coredns_ready(vm, timeout=HEALTHY_S):
+    """F39: seconds until a kube-system coredns pod is Ready on THIS boot (None if not within timeout).
+    Harness fix after image run 47237676914 (named under section 1's rule): right after a power cut the API serves
+    the pods' statuses from before the cut, so coredns read Ready=True 6 s after the gate while its container was
+    of the last boot. A pod counts only when Ready=True and every container ID it names has a RUNNING task in
+    containerd now (tasks do not survive a reboot)."""
+    _, out = vm.run(f"t0=$SECONDS; while :; do run=\" $(k3s ctr -n k8s.io tasks ls 2>/dev/null | awk '$3==\"RUNNING\"{{printf \"%s \", $1}}')\"; "
+                    "r=$(k3s kubectl -n kube-system get pods -l k8s-app=kube-dns "
+                    "-o jsonpath='{range .items[*]}{.status.conditions[?(@.type==\"Ready\")].status}{\" \"}{.status.containerStatuses[*].containerID}{\"\\n\"}{end}' 2>/dev/null "
+                    "| while read -r st ids; do [ \"$st\" = True ] && [ -n \"$ids\" ] || continue; f=1; "
+                    "for i in $ids; do case \"$run\" in (*\" ${i#*://} \"*) ;; (*) f=;; esac; done; [ -n \"$f\" ] && echo True; done); "
+                    "case \"$r\" in *True*) echo CDNS=$((SECONDS - t0)); break;; esac; "
+                    f"[ $((SECONDS - t0)) -ge {timeout} ] && {{ echo CDNS=timeout; break; }}; sleep 5; done", timeout + 90)
+    v = (re.findall(r"^CDNS=(\S+)\s*$", out, re.M) or ["timeout"])[-1]
+    return int(v) if v.isdigit() else None
+
+
+def f38(vm, token):
+    """§36: a damaged image store (coredns) after a power cut is repaired by settle (#1649)."""
+    vm.mark("F39 damaged image store (coredns): delete a layer blob and its unpacked top layer, power cut, repair")
+    healthy, last = k3s_healthy(vm)
+    if not healthy:
+        diagnose(vm, f"k3s not healthy before F39: {last}")
+        record("F39", False, f"starting state: k3s not healthy ({last})")
+        return
+    probe = base64.b64encode(F38_PROBE.encode()).decode()
+    _, out = vm.run("img=$(k3s kubectl -n kube-system get pods -l k8s-app=kube-dns -o jsonpath='{.items[0].spec.containers[0].image}'); "
+                    f"echo {probe} | base64 -d > /run/f38-probe.py; {fb.PY} -I /run/f38-probe.py \"$img\" 2>&1 | tail -5; "
+                    "rm -f /run/f38-probe.py", 180)
+    get = lambda k, o=None: (re.findall(rf"^{k}=(\S*)\s*$", o if o is not None else out, re.M) or [""])[-1]
+    ref, layer, snap = get("F38REF"), get("F38LAYER"), get("F38SNAP")
+    dirs0, _ = recovery_listing(vm)
+    marks = write_markers(vm)
+    _, out = vm.run(f"echo HAD=$([ -s '{layer}' ] && [ -d '{snap}/fs' ] && echo yes || echo no); systemctl stop k3s; "
+                    f"rm -f '{layer}'; rm -rf '{snap}'; rm -f /data/onemind/firstboot/k3s-settled; sync; "
+                    f"echo GONE=$([ ! -e '{layer}' ] && [ ! -e '{snap}' ] && echo yes || echo no)", 180)
+    injected = bool(ref and layer and snap) and get("HAD", out) == "yes" and get("GONE", out) == "yes"
+    if not injected:
+        record("F39", False, f"injection not confirmed (harness): ref={ref!r} layer={layer!r} snap={snap!r} {out.strip()[-300:]}")
+        return
+    vm.kill()
+    al, g = boot_again(vm, "F39 boot after the damaged image store")
+    secs = coredns_ready(vm)
+    line = re.search(r"ONEMIND-K3S-IMAGES: repaired[^\n]*", vm.since(0))
+    if secs is None:
+        diagnose(vm, "F39: coredns not Ready after the damaged image store")
+    _, out = vm.run(f"{fb.PY} -I -c 'import json; d=json.load(open(\"/data/onemind/k3s-recovery/last.json\")); "
+                    "print(\"LAST=\" + json.dumps({k: d.get(k) for k in (\"action\", \"removed\", \"found_by\", \"stuck_pods\", \"reason\")}))' 2>&1; "
+                    f"echo BLOB=$([ -s '{layer}' ] && echo back || echo missing)")
+    m = re.search(r"^LAST=(\{.*\})\s*$", out, re.M)
+    lastrec = json.loads(m.group(1)) if m else {}
+    dirs1, _ = recovery_listing(vm)
+    marks2 = read_markers(vm)
+    tok_200 = bool(token) and owner_ok(vm, token)
+    removed = lastrec.get("removed") or []
+    stuck = [(s.get("reason"), (s.get("message") or "")[:140]) for s in (lastrec.get("stuck_pods") or [])[:1]]
+    c = {"injected": injected, "coredns_ready": secs is not None, "record_image_repaired": lastrec.get("action") == "image-repaired",
+         "record_names_coredns": any("coredns" in r for r in removed), "repaired_line": line is not None,
+         "blob_back": "BLOB=back" in out, "no_new_quarantine_folder": dirs1 == dirs0,
+         "markers_kept": all(len(v) == 64 for v in marks.values()) and marks == marks2, "token_200": tok_200}
+    record("F39", all(c.values()), " ".join(f"{k}={v}" for k, v in c.items())
+           + f" ready_after={secs}s ref={ref} removed={removed} found_by={lastrec.get('found_by')} stuck={stuck} "
+           f"reason={lastrec.get('reason')} gate={g}")
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--board", required=True, choices=sorted(battery.BOARDS))
@@ -522,6 +620,9 @@ def main():
              "ids_unchanged": ids2 == ids and bool(ids["node_id"])}
         record("F28", all(c.values()), " ".join(f"{k}={v}" for k, v in c.items())
                + f" notrepaired={notrep.group(0)[:100] if notrep else None} gate={g} t={time.time() - t0:.0f}s")
+
+        # ---- F39: a damaged image store after a power cut is repaired (§36, #1649), last so F26-F28 are unchanged
+        f38(vm, token)
         rc = 0
     except (TimeoutError, RuntimeError) as e:
         record("HARNESS", False, f"aborted: {e}")
@@ -539,7 +640,7 @@ def finish(vm, logf, t0, env, a, rc):
         print(" | ".join((r["test"], r["verdict"], r["detail"])))
     logf.close()
     if a.results:
-        json.dump({"env": env, "minutes": round(total, 1), "criteria": "test/qemu/CRITERIA-FIRSTBOOT.md sections 21, 22, 25 and 30",
+        json.dump({"env": env, "minutes": round(total, 1), "criteria": "test/qemu/CRITERIA-FIRSTBOOT.md sections 21, 22, 25, 30 and 36",
                    "results": RESULTS}, open(a.results, "w"), indent=2)
     shutil.rmtree(os.path.join(a.work, "seed"), ignore_errors=True)
     return 0 if RESULTS and all(r["verdict"] == "PASS" for r in RESULTS) else 1

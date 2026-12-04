@@ -16,6 +16,7 @@ import re
 import secrets
 from datetime import datetime, timedelta
 from typing import Annotated, Any, Literal
+from urllib.parse import urlsplit
 
 from fastapi import Depends, FastAPI, Header, Path, Query, Request, Response
 from fastapi.responses import JSONResponse, StreamingResponse
@@ -23,12 +24,14 @@ from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, field_validato
 
 from ..apimodels import Action
 from ..auth import Principal
+from ..backups.copies import SovereignCopies
 from ..backups.jobs import AgentError
 from ..backups.service import BackupService, Unavailable
 from ..backups.settings import BackupsSettings
+from ..boxbundle.sovereign import KEY
 from ..catalog import APP_ID_RE
 from ..context import Gateway
-from ..errors import ApiError, error_responses as _error_responses
+from ..errors import ApiError, error_response, error_responses as _error_responses
 from ..identity.scopes import register_route_scope
 from ..identity.service import ctx_of
 from ..jsonbody import JsonBody
@@ -40,6 +43,7 @@ register_route_scope("GET,HEAD", r"/v1/backups/content", ("backups:read",))
 register_route_scope("GET,HEAD", r"/v1/backups/apps/[^/]+", ("backups:read",))  # one app's backup card
 register_route_scope("POST", r"/v1/backups/content", ("backups:admin",))
 register_route_scope("POST", r"/v1/backups/kit/(request|[^/]+/claim)", ("backups:admin",))
+register_route_scope("POST", r"/v1/backups/copies", ("*",))
 
 
 def error_responses(*statuses: int) -> dict[int, dict]:
@@ -117,7 +121,8 @@ class RestoreBody(_Request):
     snapshot_id: str = Field(pattern=SNAP_RE)
     scope: Literal["box"] | PathScope | AppScope
     mode: Literal["portable", "exact"] = "portable"
-    target: Literal["in_place", "new_namespace"] = "in_place"
+    # new_folder (design 25b): a copy into a new folder of the requester's Files; nothing is overwritten (T1).
+    target: Literal["in_place", "new_namespace", "new_folder"] = "in_place"
 
 
 class DestinationBody(_Request):
@@ -205,8 +210,40 @@ class IssuedKit(BaseModel):
     one_time: OneTimeKit
 
 
+class SovereignCopyBody(JsonBody):
+    model_config = ConfigDict(extra="forbid")
+    destination_id: str = Field(pattern=DEST_RE)
+    recovery_key: str = Field(pattern=KEY, json_schema_extra={"writeOnly": True})
+    reason: str | None = Field(default=None, max_length=500)
+
+
+def _https_origin(value: str | bool) -> bool:
+    # Match the whole authority before parsing the port or IPv6 literal.
+    if not isinstance(value, str) or not re.fullmatch(
+        r"https://(?:[A-Za-z0-9.-]+|\[[A-Fa-f0-9:.]+\])(?::[0-9]{1,5})?/?", value
+    ):
+        return False
+    try:
+        origin = urlsplit(value)
+        port = origin.port
+    except ValueError:
+        return False
+    host = origin.hostname
+    if not host or port == 0:
+        return False
+    if ":" in host:
+        return True  # urlsplit validated the IPv6 literal
+    return len(host) <= 253 and all(
+        re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", label)
+        for label in host.removesuffix(".").split(".")
+    )
+
+
 def _check_destination(b: DestinationBody) -> dict:
     c, creds = dict(b.config), b.credentials or {}
+    sovereign = c.get("sovereign", False)
+    if not isinstance(sovereign, bool) or (sovereign and b.kind not in ("usb", "s3")):
+        raise ApiError(422, "conflict", "sovereign copies require a mounted destination or S3")
     problem = None
     if b.kind == "usb":
         if not USB_UUID_RE.match(str(c.get("usb_uuid", ""))):
@@ -219,7 +256,9 @@ def _check_destination(b: DestinationBody) -> dict:
             problem = "credentials.password is required"
         c = {"url": c.get("url"), "user": c.get("user"), "append_only": bool(c.get("append_only", b.kind == "box"))}
     else:
-        if not str(c.get("endpoint", "")).startswith("https://") or not c.get("bucket"):
+        if sovereign and not _https_origin(c.get("endpoint", "")):
+            problem = "config.endpoint must be an HTTPS origin (host with optional port and trailing slash)"
+        elif not str(c.get("endpoint", "")).startswith("https://") or not c.get("bucket"):
             problem = "config.endpoint must be https:// and config.bucket is required"
         elif not creds.get("access_key") or not creds.get("secret_key"):
             problem = "credentials.access_key and credentials.secret_key are required"
@@ -228,6 +267,8 @@ def _check_destination(b: DestinationBody) -> dict:
         problem = "credentials may hold password, ca, access_key and secret_key only"
     if problem:
         raise ApiError(422, "conflict", problem)
+    if sovereign:
+        c["sovereign"] = True
     return c
 
 
@@ -244,6 +285,7 @@ def register(app: FastAPI, gw: Gateway) -> None:
         if getattr(app.state, "storage", None) else None
     svc.disk_key_forget = lambda: getattr(app.state, "storage").forget_recovery_key_for_kit() \
         if getattr(app.state, "storage", None) else None
+    copies = app.state.sovereign_copies = SovereignCopies(svc)
     svc.builtins = getattr(app.state, "builtins", None)  # registered earlier (ORDER 135): the backup set, #616
     gw.on_startup(svc.startup)
     gw.on_shutdown(svc.shutdown)
@@ -320,6 +362,16 @@ def register(app: FastAPI, gw: Gateway) -> None:
         return header or "auto:" + secrets.token_hex(16)
 
     tags = ["backups"]
+
+    @app.post("/v1/backups/copies", operation_id="backups.copies.request", tags=tags, status_code=202,
+              openapi_extra={"security": [{"bearer": ["*"]}]}, responses=error_responses(401, 403, 404, 409, 422))
+    def request_copy(body: SovereignCopyBody, p: Principal = Depends(owner), idem: IdemHeader = None):
+        """File an owner approval for a sovereign copy of the destination's latest whole-box backup."""
+        action, created = copies.request(p, body.destination_id, body.recovery_key, key(idem), body.reason)
+        headers = {"Location": f"/v1/actions/{action['id']}", "Cache-Control": "no-store"}
+        if not created:
+            headers["OneMind-Idempotent-Replay"] = "true"
+        return JSONResponse(status_code=202, content=action, headers=headers)
 
     @app.get("/v1/backups/status", operation_id="backups.status", tags=tags,
              response_model=BackupStatus, responses=error_responses(401, 403))
@@ -449,8 +501,14 @@ def register(app: FastAPI, gw: Gateway) -> None:
         if body.scope == "box":
             raise ApiError(409, "stale_precondition",
                            "a whole-box restore runs at onboarding on a fresh box (onemind init --restore), not on a running one")
+        if body.target == "new_folder" and body.mode == "portable":
+            b = {"snapshot_id": body.snapshot_id, "scope": body.scope.model_dump()}
+            action, created = svc.request_restore_copy(p, b, idempotency_key=key(idem), expires_at=window(body),
+                                                       reason=body.reason)
+            restore = next((r for r in svc.restores() if r["action_id"] == action["id"]), None)
+            return filed(p, body, action, created, request, {"restore": restore})
         if body.target != "in_place" or body.mode != "portable":
-            raise ApiError(409, "stale_precondition", "v0 restores in place, portable mode only")
+            raise ApiError(409, "stale_precondition", "v0 restores in place or into a new folder, portable mode only")
         b = {"snapshot_id": body.snapshot_id, "scope": body.scope.model_dump(), "mode": body.mode, "target": body.target}
         action, created = svc.request_restore(p, b, idempotency_key=key(idem), expires_at=window(body), reason=body.reason)
         restore = next((r for r in svc.restores() if r["action_id"] == action["id"]), None)
@@ -476,7 +534,9 @@ def register(app: FastAPI, gw: Gateway) -> None:
     def file_kit(p: Principal, idem: str | None) -> tuple[dict, bool]:
         if not svc.enabled and svc.repo.destinations():  # with no destination the kit needs no agent (D-028)
             raise Unavailable("backups are not switched on (ONEMIND_BACKUPS_ENABLED=1)", "backups_disabled")
-        action, created = gw.actions.request_feature(p, "backup.kit.issue", {}, idempotency_key=key(idem),
+        request_key = key(idem)
+        # The action service enforces that a replay belongs to the same requester.
+        action, created = gw.actions.request_feature(p, "backup.kit.issue", {}, idempotency_key=request_key,
                                                      expires_at=gw.clock() + timedelta(minutes=10))
         if action["type"] != "backup.kit.issue" or action["params"] != {} or action["requested_by"]["id"] != p.id:
             raise ApiError(409, "conflict", "idempotency_key was already used for a different request")

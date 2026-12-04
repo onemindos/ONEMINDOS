@@ -16,6 +16,9 @@ var testHookAfterOpen func()
 
 func safeParent(string) error { return errUnsupported }
 
+func serveNASRestic(string, string, bool) (string, func(), error) { return "", nil, errUnsupported }
+func openNASCopyStore(string, string, bool) (copyStore, error)    { return nil, errUnsupported }
+
 func openDirNoFollow(string, bool) (int, error) { return -1, errUnsupported }
 func closeDir(int)                              {}
 func checkDestAt(int, string, bool) (bool, error) {
@@ -32,3 +35,6 @@ func mkdirAt(int, string) (int, error)                          { return -1, err
 func setDirMeta(int, int, string, os.FileMode, time.Time) error { return errUnsupported }
 func metaAt(int, string) (dirMeta, error)                       { return dirMeta{}, errUnsupported }
 func applyMetaFd(int, dirMeta) error                            { return errUnsupported }
+
+func openEmptyDir(string) (int, error)                         { return -1, errUnsupported }
+func copyOwnedAt(string, bool, int, string, *CopyResult) error { return errUnsupported }

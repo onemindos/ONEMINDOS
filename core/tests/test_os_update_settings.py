@@ -156,6 +156,7 @@ def test_approval_rechecks_that_the_change_is_still_a_change(box):
     assert box.get(f"/v1/actions/{a['id']}", headers=OWNER).json()["state"] == "awaiting_approval"
 
 
+@pytest.mark.rules_may_fire  # the rule must be live (Auto) for "it never fires here" to test the path, not the mode
 def test_a_standing_approval_never_accepts_a_settings_change(plain, host):
     """Review (#1342): even a hook that grants everything cannot turn security updates off unattended:
     os.update.settings is `sensitive`, above the standing-approval ceiling (§12.3: read and write only)."""

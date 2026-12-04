@@ -125,6 +125,12 @@ pub fn probe_client() -> reqwest::Client {
 
 /// A client that trusts only the pinned CA (DER). `stream` is for `GET /v1/events`.
 pub fn pinned_client(ca_der: &[u8], stream: bool) -> Result<reqwest::Client, String> {
+    pinned_client_via(ca_der, stream, &[])
+}
+
+/// The pinned client, and on the domain and relay paths (`dial` not empty) the box's own TLS name
+/// resolved to the away addresses (path.rs). The pin, the name check and HTTPS-only stay the same.
+pub fn pinned_client_via(ca_der: &[u8], stream: bool, dial: &[std::net::SocketAddr]) -> Result<reqwest::Client, String> {
     let cert = reqwest::Certificate::from_der(ca_der).map_err(|_| "ca_invalid".to_string())?;
     let mut h = reqwest::header::HeaderMap::new();
     h.insert(api::API_VERSION_HEADER, reqwest::header::HeaderValue::from_static("1"));
@@ -135,6 +141,7 @@ pub fn pinned_client(ca_der: &[u8], stream: bool) -> Result<reqwest::Client, Str
         .redirect(reqwest::redirect::Policy::none())
         .https_only(true)
         .tls_certs_only([cert]);
+    let b = if dial.is_empty() { b } else { b.resolve_to_addrs(crate::path::AWAY_TLS_NAME, dial) };
     let b = if stream { b.read_timeout(Duration::from_secs(45)) } else { b.timeout(Duration::from_secs(6)) };
     b.build().map_err(|_| "ca_invalid".to_string())
 }

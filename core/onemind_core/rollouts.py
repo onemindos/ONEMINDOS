@@ -10,7 +10,7 @@ stays silent too long is a failure; more failures than `max_failures` pause the 
 - **AI never actuates without owner approval.** Starting and resuming a rollout are action types
   (`os.rollout.start`, `os.rollout.resume`) on the shared ledger: an owner or an agent may request
   one, only an owner approves, and nothing is offered to any machine before that approval.
-- **The offer is a signed job** (contract §12.11, `onemind.job/v1`, kind `update.apply`), published
+- **The offer is a signed job** (contract §12.11, `onemind.job/v2` addressed to that one machine, kind `update.apply`), published
   on `onemind.node.<node_id>.job.update.apply`, the subject the hub already sends to each node. It
   is signed with the gateway's job key (backups/jobs.py) and names the action the owner approved.
 - **Progress is read from heartbeats** the registry already keeps, so this needs no new subject
@@ -34,10 +34,11 @@ from sqlalchemy.orm import Mapped, mapped_column
 
 from .actions import FeatureAction
 from .auth import Principal
-from .backups.jobs import load_or_create_job_key, sign_job
+from .backups.jobs import load_or_create_job_key, sign_job_v2
 from .backups.settings import BackupsSettings
 from .errors import ApiError
 from .executors import ExecResult
+from .fabric_policy import EpochError, job_epoch
 from .ledger import Base, iso, utc
 from .store import FeatureSchema, SqlRepository
 
@@ -355,9 +356,17 @@ class RolloutService:
             self._key = load_or_create_job_key(Path(path))
         # A retry is the same signed offer, so even a reconnect or gateway restart cannot run it twice.
         identity = hashlib.sha256(f"{rid}:{node_id}:{offered_at}".encode()).hexdigest()[:26]
-        job = sign_job(self._key, JOB_KIND, {"version": version, "rollout_id": rid, "node_id": node_id},
-                       utc(datetime.fromisoformat(offered_at)), action_id=action_id, ttl=OFFER_TTL,
-                       job_id=f"job_{identity}")
+        # The current policy epoch (D-029 N7): a machine refuses this offer once a newer stop or revoke
+        # snapshot exists, so an offer made before "Stop" never runs after it.
+        try:
+            epoch = job_epoch(self.gw)
+        except EpochError as exc:  # never sign with a guessed epoch: the next pass retries, loudly
+            log.error("update offer to %s not signed: %s", node_id, exc)
+            return False
+        # onemind.job/v2 (D-029): addressed to this one machine, with the key id it pinned at join.
+        job = sign_job_v2(self._key, JOB_KIND, {"version": version, "rollout_id": rid, "node_id": node_id},
+                          utc(datetime.fromisoformat(offered_at)), node_id=node_id, action_id=action_id,
+                          ttl=OFFER_TTL, job_id=f"job_{identity}", policy_epoch=epoch)
         self.gw.bus.publish_threadsafe(job_subject(node_id), json.dumps(job).encode())
         return True
 

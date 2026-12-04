@@ -18,6 +18,7 @@ export const KEYMAP: readonly KeyEntry[] = [
   // The browser may receive a non-breaking space on macOS, so Ask matches the physical key.
   // Windows and many Linux desktops reserve Alt Space, where Ask is still available from the top bar.
   { id: 'ask', group: 'Open', description: 'Ask Legacy or open anything (Spaces desktop)', keys: 'Option Space', bindings: [{ mod: 'alt', code: 'Space' }] },
+  { id: 'apps', group: 'Open', description: 'Apps: browse every app (Spaces desktop)', keys: 'Alt A', bindings: [{ mod: 'alt', code: 'KeyA' }] },
   { id: 'run-bar', group: 'Open', description: 'Run bar in the dock (when switched on in Appearance)', keys: 'Alt R', bindings: [{ mod: 'alt', code: 'KeyR' }] },
   // Held, not tapped: useTalkKey (shell/voice) records while it is down and sends when it is let go.
   { id: 'talk', group: 'Open', description: 'Hold to talk to the Run bar (push-to-talk)', keys: 'Hold Alt V', bindings: [{ mod: 'alt', code: 'KeyV' }] },

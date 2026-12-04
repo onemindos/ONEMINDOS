@@ -653,6 +653,51 @@ func TestStatusDoesNotWaitForAChangeInProgress(t *testing.T) {
 	m.mu.Unlock()
 }
 
+// Battery flake NS1 (run 47268575787): the lease came back, but GET /v1/network/changes still said pending
+// with no last result, because Watch held the lock at that moment and Status answered from the stale record.
+// After the deadline Status waits for the lock and settles the change instead.
+func TestStatusAfterTheDeadlineSettlesInsteadOfAnsweringStale(t *testing.T) {
+	m, f, now := setup(t)
+	if _, err := m.Apply(context.Background(), "eth0", static); err != nil {
+		t.Fatal(err)
+	}
+	*now = now.Add(31 * time.Second)
+	f.checkpoint = ""
+	f.props = pristine()
+	m.mu.Lock() // Watch (or an Apply) is busy
+	got := make(chan Status, 1)
+	go func() { got <- m.Status(context.Background()) }()
+	select {
+	case st := <-got:
+		m.mu.Unlock()
+		t.Fatalf("answered before the lock was free: %+v", st)
+	case <-time.After(150 * time.Millisecond):
+	}
+	m.mu.Unlock()
+	select {
+	case st := <-got:
+		if st.Pending != nil || st.Last == nil || st.Last.Result != ResultRolledBack {
+			t.Fatalf("settled once the lock was free: pending=%+v last=%+v", st.Pending, st.Last)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Status never returned")
+	}
+	// The wait is bounded by the caller's context: a holder that never lets go gets the record as it stands.
+	m2, f2, now2 := setup(t)
+	if _, err := m2.Apply(context.Background(), "eth0", static); err != nil {
+		t.Fatal(err)
+	}
+	*now2 = now2.Add(31 * time.Second)
+	f2.checkpoint = ""
+	m2.mu.Lock()
+	defer m2.mu.Unlock()
+	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer cancel()
+	if st := m2.Status(ctx); st.Pending == nil {
+		t.Fatalf("lock never free: the record as it stands: %+v", st)
+	}
+}
+
 // A failed read of NetworkManager's checkpoint list decides nothing: Watch runs every few seconds, and treating
 // a D-Bus hiccup as "checkpoint gone" would undo a change before its deadline.
 func TestAnUnreadableCheckpointListLeavesTheChangePending(t *testing.T) {

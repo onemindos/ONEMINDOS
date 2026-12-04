@@ -127,10 +127,18 @@ HUMAN_ONLY: dict[str, str] = {
     "PUT /v1/find/device": CREDENTIAL,
     "POST /v1/find/devices/{device_id}/ring": OVERSIGHT,
     "GET /v1/builtin-apps": DOOR,
+    "GET /v1/app-registry": DOOR,  # the surface registry for every app (Market 2.0); agents read list_apps and get_app
     "GET /v1/mail/accounts": PERSON,
     "GET /v1/mail/requests/{action_id}": OVERSIGHT,
     "POST /v1/mail/requests": PERSON,
     "POST /v1/mail/sync": PERSON,
+    "GET /v1/move/kinds": PERSON,
+    "GET /v1/move/jobs": PERSON,
+    "POST /v1/move/jobs": PERSON,
+    "GET /v1/move/jobs/{job_id}": PERSON,
+    "PUT /v1/move/jobs/{job_id}/found": PERSON,
+    "POST /v1/move/jobs/{job_id}/items": PERSON,
+    "POST /v1/move/jobs/{job_id}/files": PERSON,
     "GET /v1/messages/chat": PERSON,
     "POST /v1/messages/chat": WRITE,
     "GET /v1/messages/chat/requests/{action_id}": OVERSIGHT,
@@ -141,6 +149,10 @@ HUMAN_ONLY: dict[str, str] = {
     "GET /v1/recorder/requests/{action_id}": OVERSIGHT,
     "GET /v1/glance": PERSON,  # The signed-in person's own small-surface summary; agents are refused.
     "POST /v1/voice/command": PERSON,  # A person's own microphone; an agent has no voice to transcribe.
+    "GET /v1/me/moments": PERSON,
+    "GET /v1/me/moments/settings": PERSON,
+    "PUT /v1/me/moments/settings": PERSON,
+    "POST /v1/me/moments/{moment_id}/dismiss": PERSON,
     "GET /v1/legacy/briefing": PERSON,
     "POST /v1/legacy/turns": PERSON,
     "GET /v1/builtin-apps/{app_id}/records/{record_id}/history": PERSON,
@@ -210,7 +222,18 @@ HUMAN_ONLY: dict[str, str] = {
     "GET /v1/approval-policies": OVERSIGHT,
     "POST /v1/approval-policies": OVERSIGHT,
     "POST /v1/approval-policies/{policy_id}/confirm": OVERSIGHT,
+    "PATCH /v1/approval-policies/{policy_id}": OVERSIGHT,
+    "POST /v1/approval-policies/{policy_id}/revoke": OVERSIGHT,
+    "POST /v1/approval-policies/revoke-all": OVERSIGHT,
+    "POST /v1/approval-policies/{policy_id}/keep": OVERSIGHT,
     "DELETE /v1/approval-policies/{policy_id}": OVERSIGHT,
+    "GET /v1/approval-denies": OVERSIGHT,
+    "GET /v1/permission-modes": OVERSIGHT,
+    "GET /v1/permission-modes/{principal}": OVERSIGHT,
+    "PUT /v1/permission-modes": OVERSIGHT,
+    "PUT /v1/permission-modes/{principal}": OVERSIGHT,
+    "POST /v1/approval-denies": OVERSIGHT,
+    "DELETE /v1/approval-denies/{deny_id}": OVERSIGHT,
     # FD-08 is an owner-only report for assessing the box before deciding on maintenance.
     "GET /v1/care/checkup": OVERSIGHT,
     "POST /v1/domains/hosts/{hostname}/approve": OVERSIGHT,
@@ -232,6 +255,7 @@ HUMAN_ONLY: dict[str, str] = {
     "POST /v1/apps/{app_id}/secrets": CREDENTIAL,
     "GET /v1/vault/credentials": CREDENTIAL,
     "POST /v1/vault/credentials": CREDENTIAL,
+    "POST /v1/vault/imports": CREDENTIAL,
     # Recovery contacts (25d, D-028): a person's way back into their own account; no agent tool, ever.
     "GET /v1/auth/recovery/contacts": CREDENTIAL,
     "POST /v1/auth/recovery/contacts": CREDENTIAL,
@@ -368,9 +392,13 @@ HUMAN_ONLY: dict[str, str] = {
     "PUT /v1/me/dashboard-card": PERSON,
     "GET /v1/me/dashboard-card/events": BYTES,
     "GET /v1/me/home": PERSON,
+    "GET /v1/appearance": PERSON,
     "PUT /v1/me/home": PERSON,
     "GET /v1/me/spaces": PERSON,
     "PUT /v1/me/spaces": PERSON,
+    "GET /v1/me/continuity": PERSON,
+    "PUT /v1/me/continuity": PERSON,
+    "DELETE /v1/me/continuity": PERSON,
     "GET /v1/notifications": PERSON,
     "GET /v1/notifications/summary": PERSON,
     "GET /v1/notifications/preferences": PERSON,
@@ -411,6 +439,9 @@ HUMAN_ONLY: dict[str, str] = {
     "POST /v1/files/wopi/files/{file_id}/contents": BYTES,
     "POST /v1/machines/{name}/console": BYTES,
     "POST /v1/machines/{name}/upload": BYTES,
+    "GET /v1/config/export": OVERSIGHT,  # owner-only export for private Git
+    "POST /v1/config/diff": OVERSIGHT,
+    "POST /v1/config/apply": OVERSIGHT,
     "GET /v1/metrics": BYTES,
     "POST /v1/migrate/repo/{plan_id}": BYTES,
     "POST /v1/migrate/repo/{plan_id}/": BYTES,
@@ -474,8 +505,13 @@ HUMAN_ONLY: dict[str, str] = {
     "GET /v1/custom-apps": OVERSIGHT,  # repository URLs and deploy history are the owner's; an agent requests app.install
     "GET /v1/custom-apps/{app_id}": OVERSIGHT,
     "GET /v1/apps/{app_id}/risk": OVERSIGHT,  # the approver's risk card (Market 3.0 task 4); an agent only asks, never approves
+    "GET /v1/kits": OVERSIGHT,  # Market 3.0 task 13: kits list member apps with their risk level; each install is its own approved request
+    "GET /v1/kits/{kit_id}": OVERSIGHT,
     "POST /v1/custom-apps/plan": OVERSIGHT,  # fetches a repository: an owner act, an agent only requests the install
     "POST /v1/custom-apps/{app_id}/rollback": OVERSIGHT,
+    "POST /v1/deploy/compose/plan": OVERSIGHT,  # Market 2.0: pins images and records a revision; an owner act
+    "POST /v1/deploy/helm/plan": OVERSIGHT,  # renders a chart in a Job and records a revision; an owner act
+    "POST /v1/market/updates/propose": OVERSIGHT,  # files app.update requests now; the box does it on a timer anyway
     "POST /v1/studio/plan": OVERSIGHT,  # preparing and scanning an install candidate is an owner action
     "POST /v1/domains": WRITE,
     "DELETE /v1/domains/hosts/{hostname}": WRITE,
@@ -514,8 +550,12 @@ HUMAN_ONLY: dict[str, str] = {
     "PUT /v1/notifications/sources/{source_id}": WRITE,
     "POST /v1/onboarding/restore/apps": WRITE,
     "POST /v1/onboarding/restore/candidates": WRITE,
+    "POST /v1/onboarding/restore/copy": WRITE,
+    "POST /v1/backups/copies": WRITE,
     "PUT /v1/onboarding/settings": WRITE,
     "POST /v1/photos/sources": WRITE,
+    "PUT /v1/settings/photos": WRITE,
+    "GET /v1/settings/photos": CONSOLE,  # the owner's Photos switch; an agent files app.enable/app.disable instead
     "POST /v1/photos/sources/{source_id}/check": WRITE,
     "POST /v1/plugins/{plugin_id}/settings": WRITE,
     "POST /v1/restores": WRITE,
@@ -555,6 +595,12 @@ HUMAN_ONLY: dict[str, str] = {
     "GET /v1/bridges/{bridge_id}/latest": CONSOLE,
     "GET /v1/integrations": CONSOLE,
     "GET /v1/integrations/devices": CONSOLE,
+    "GET /v1/integration-devices": CONSOLE,
+    "GET /v1/integration-devices/cot": CONSOLE,
+    "PUT /v1/integration-devices/{device_id}": WRITE,
+    "POST /v1/integration-devices/{device_id}/telemetry": WRITE,
+    "DELETE /v1/integration-devices/{device_id}": WRITE,
+    "GET /v1/integration-devices/{device_id}/commands": DOOR,
     "GET /v1/engine": CONSOLE,
     "GET /v1/system/services/{unit}/logs": CONSOLE,
     "GET /v1/system/keyboard": CONSOLE,
@@ -575,6 +621,9 @@ HUMAN_ONLY: dict[str, str] = {
     "POST /v1/system/keyboard": WRITE,
     "POST /v1/system/services/{unit}/restart": WRITE,
     "PUT /v1/mesh/settings": WRITE,
+    # Desktop app updates from the owner's box: signed release bytes for the app's own updater, not a tool result.
+    "GET /v1/desktop/update/{channel}/{platform}": DOOR,
+    "GET /v1/desktop/update/files/{channel}/{name}": BYTES,
     # People's phones and laptops (NETWORKING §5.5): adding one hands out a mesh key, removing one is device
     # trust. An agent never requests, lists, collects or revokes them; it reads the mesh through get_mesh.
     "GET /v1/mesh/devices": CREDENTIAL,
@@ -583,6 +632,22 @@ HUMAN_ONLY: dict[str, str] = {
     "POST /v1/mesh/devices/key": CREDENTIAL,
     "DELETE /v1/mesh/devices/key/{action_id}": CREDENTIAL,
     "POST /v1/mesh/device-keys": CREDENTIAL,  # G10: a one-time mesh key for the owner's own device
+    "GET /v1/mesh/reach": CREDENTIAL,
+    # Dictation (mic audio in, words out), the box's voice, the phone's terminal report and phone nodes are the owner's
+    # own devices and voice: no agent tool for any of them (an agent never listens through a microphone or speaks for a person).
+    "GET /v1/dictation": PERSON,
+    "GET /v1/dictation/history": PERSON,
+    "PUT /v1/dictation/model": WRITE,
+    "POST /v1/dictation/transcribe": PERSON,
+    "POST /v1/legacy/speak": PERSON,
+    "POST /v1/ssh/sessions": CREDENTIAL,  # the phone's own terminal session report; an owner's audit line
+    "GET /v1/phone-nodes": FLEET,
+    "POST /v1/phone-nodes/{phone_id}/sensor-requests": FLEET,
+    "GET /v1/me/phone-node/requests": PERSON,
+    "POST /v1/me/phone-node/requests/{request_id}": PERSON,
+    "PUT /v1/me/phone-node": PERSON,
+    "POST /v1/mesh/reach": WRITE,
+    "POST /v1/mesh/reach/test": CONSOLE,  # the live reach test probes the router and the box from inside, owner only
     # P-09 part 2: an owner allow rule (LAN or mesh only) reverts unless confirmed; owner writes, never an agent tool
     "POST /v1/network/firewall/allow": WRITE,
     "POST /v1/network/firewall/allow/{rule_id}/confirm": WRITE,

@@ -340,6 +340,8 @@ def register(app: FastAPI, gw: Gateway) -> None:
     # shared with search/providers.py (its index and grants) and routers/downloads.py
     # (one lock over every write into a space)
     app.state.files_service = svc
+    if (backups := getattr(app.state, "backups", None)) is not None:  # registered earlier (ORDER 200)
+        backups.files = svc  # design 25b: a restore copy goes into a new folder of the person's Home
     uploads = Uploads(svc)
     gw.requester_lookups.append(svc.requester)  # agent kill switch: an agent's frq_ cannot be approved
     gw.approval_lookups.append(svc.approval_request)
@@ -581,7 +583,7 @@ def register(app: FastAPI, gw: Gateway) -> None:
                              reason="content_type")
         cl = request.headers.get("content-length")
         patch = await run_in_threadpool(uploads.begin_patch, p, upload_id, upload_offset, upload_checksum,
-                                        int(cl) if cl and cl.isdigit() else None)
+                                        int(cl) if cl and cl.isascii() and cl.isdigit() else None)
         interrupted = False
         try:
             async for chunk in request.stream():

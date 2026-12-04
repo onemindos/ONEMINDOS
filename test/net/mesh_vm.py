@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Mesh suite: the hub's own relay, MagicDNS, no Tailscale Inc, device removal (criteria: test/net/CRITERIA-MESH.md).
 
-Reuses the 2-VM harness (two_vm.py) for setup: boot, hub install, owner-approved join. Then checks M-1..M-8, each
+Reuses the 2-VM harness (two_vm.py) for setup: boot, hub install, owner-approved join. Then checks M-1..M-9, each
 PASS, FAIL or BLOCKED with evidence; a criterion whose feature is not in the source tree is BLOCKED with the reason.
 The criteria file is pre-registered: do not change it to fit a result.
 
@@ -25,6 +25,7 @@ CRITERIA = [
     ("M-6", "removing a device cuts it off within 60 s"),
     ("M-7", "phone-style interactive sign-in through the owner's approval"),
     ("M-8", "newest Tailscale client joins the pinned Headscale (informational)"),
+    ("M-9", "nothing talks to Tailscale Inc while Headscale is down (join and reconnect)"),
 ]
 INFORMATIONAL = {"M-8"}
 TS_INC = re.compile(r"\b((?:controlplane|login)\.tailscale\.com|log\.tailscale\.io|derp[0-9a-z-]*\.tailscale\.com)\.?", re.I)
@@ -36,6 +37,9 @@ HS = "/usr/local/bin/headscale -c /etc/onemind/headscale/config.yaml"
 CONTROL = "https://control.onemind.internal:8444"
 CA = "/etc/onemind/identity/ca.pem"
 QUAD100 = ".".join(["100"] * 4)   # quad-100: the MagicDNS resolver every Tailscale client serves
+# M-9: the built-in addresses (CRITERIA-MESH.md §5) are the sets of the shipped block list in the tree under test.
+NO_TS_INC = "os/rootfs/layers/onemind/usr/lib/onemind/mesh-no-tailscale-inc.nft"
+HS_UP = f"for i in $(seq 1 60); do {HS} users list >/dev/null 2>&1 && break; sleep 1; done"
 
 
 # ---- pure helpers (unit-tested in test/unit/test_mesh_suite.py) ----------------------------------------------
@@ -136,6 +140,18 @@ def approve_args(filed: dict) -> str:
     the approval is bound to the plan the owner read. An action without a plan fingerprint sends an empty body."""
     body = {"plan_sha256": filed["plan_sha256"]} if filed.get("plan_sha256") else {}
     return "-X POST -H 'Content-Type: application/json' -d " + t2.sh_q(json.dumps(body))
+
+
+def nft_set_elements(nft_text: str, name: str) -> list[str]:
+    """The elements of `set <name> { ... elements = { a, b } }` in an nftables file (comments ignored)."""
+    text = re.sub(r"#[^\n]*", "", nft_text)
+    m = re.search(r"\bset\s+" + re.escape(name) + r"\s*\{.*?elements\s*=\s*\{([^}]*)\}", text, re.S)
+    return [e.strip() for e in m.group(1).split(",") if e.strip()] if m else []
+
+
+def dns_lines_after(dns_log: str, mark: int) -> str:
+    """The lines of a DNS log written after its first `mark` lines (M-9 judges its windows on their own)."""
+    return "\n".join(dns_log.splitlines()[mark:])
 
 
 def pins(path: str) -> dict:
@@ -306,12 +322,12 @@ echo "m5 started: v4=[$v4] v6=[$v6] left out (pkgs.tailscale.com)=[$(sed -n 3p /
         """This file and two_vm.py on the node, so VM-side checks reuse the same parsers (/opt/m)."""
         self.node.put(os.path.abspath(__file__), "mkdir -p /opt/m && cat > /opt/m/mesh_vm.py && cp /opt/src/test/net/two_vm.py /opt/m/")
 
-    def userspace(self, d, bin_dir="/usr", extra=""):
+    def userspace(self, d, bin_dir="/usr", extra="", env=""):
         """Start a userspace tailscaled with its own state and socket, trusting the box CA only, and with the product's
         no-log flags (tailscaled.service): a log upload attempt would rightly fail M-5. The braces keep `&` on tailscaled
         alone: `mkdir && tailscaled ... &` backgrounds the whole list in a subshell that keeps the ssh output pipe open
         until tailscaled exits, so the command never returns (the 60 s abort before M-5 to M-7)."""
-        return (f"mkdir -p {d} && {{ SSL_CERT_FILE={CA} TS_NO_LOGS_NO_SUPPORT=true setsid nohup {bin_dir}/sbin/tailscaled --no-logs-no-support --tun=userspace-networking "
+        return (f"mkdir -p {d} && {{ SSL_CERT_FILE={CA} TS_NO_LOGS_NO_SUPPORT=true {env}setsid nohup {bin_dir}/sbin/tailscaled --no-logs-no-support --tun=userspace-networking "
                 f"--state={d}/state --statedir={d} --socket={d}/sock --port=0 {extra} > {d}/d.log 2>&1 < /dev/null & }}; sleep 3")
 
     def m7(self):
@@ -379,6 +395,17 @@ echo "m5 started: v4=[$v4] v6=[$v6] left out (pkgs.tailscale.com)=[$(sed -n 3p /
         self.M.set("M-6", "PASS" if ok else "FAIL", f"pong before removal: {before}; DELETE answered {code}; no pong after {gone_at} s (limit 60); still in nodes list: {listed}")
         self.noderun("pkill -f 'socket=/run/m7/sock' || true", 30)
 
+    def mint_key(self, user):
+        """A single-use pre-auth key (10 min, tag:onemind-leaf) minted over the hub's local Headscale socket."""
+        rc, key = self.hubrun(f"{HS} users create {user} >/dev/null 2>&1; uid=$({HS} users list -o json | python3 -c "
+                              f"'import json,sys; print(next(u[\"id\"] for u in json.load(sys.stdin) if u[\"name\"] == \"{user}\"))'); "
+                              f"{HS} preauthkeys create --user $uid --tags tag:onemind-leaf --expiration 10m -o json | python3 -c 'import json,sys; print(json.load(sys.stdin)[\"key\"])'", 60)
+        return key.strip().splitlines()[-1] if key.strip() else ""
+
+    def delete_nodes(self, given):
+        self.hubrun(f"for id in $({HS} nodes list -o json | python3 -c 'import json,sys; print(\" \".join(str(n[\"id\"]) for n in json.load(sys.stdin) if (n.get(\"givenName\") or n.get(\"given_name\")) == \"{given}\"))'); "
+                    f"do {HS} nodes delete -i $id --force >/dev/null; done", 60)
+
     def m8(self):
         try:
             idx = json.load(urllib.request.urlopen("https://pkgs.tailscale.com/stable/?mode=json", timeout=30))
@@ -390,10 +417,7 @@ echo "m5 started: v4=[$v4] v6=[$v6] left out (pkgs.tailscale.com)=[$(sed -n 3p /
                                "echo \"$(cat t.sha)  t.tgz\" | sha256sum -c - && tar -xzf t.tgz --strip-components=1 && mkdir -p sbin && mv tailscaled sbin/", 300)
         if rc != 0:
             return self.M.set("M-8", "BLOCKED", f"tailscale {ver} download or checksum failed: {out.strip()[-150:]}")
-        rc, key = self.hubrun(f"{HS} users create m8-skew >/dev/null 2>&1; uid=$({HS} users list -o json | python3 -c "
-                              "'import json,sys; print(next(u[\"id\"] for u in json.load(sys.stdin) if u[\"name\"] == \"m8-skew\"))'); "
-                              f"{HS} preauthkeys create --user $uid --tags tag:onemind-leaf --expiration 10m -o json | python3 -c 'import json,sys; print(json.load(sys.stdin)[\"key\"])'", 60)
-        key = key.strip().splitlines()[-1] if key.strip() else ""
+        key = self.mint_key("m8-skew")
         ts = f"/opt/m8/tailscale --socket={d}/sock"
         rc, out = self.noderun(self.userspace(d, "/opt/m8") + f"; (umask 077; printf '%s' {t2.sh_q(key)} > {d}/key); "
                                f"SSL_CERT_FILE={CA} {ts} up --login-server {CONTROL} --auth-key file:{d}/key --hostname m8-newest --timeout 60s 2>&1; "
@@ -402,8 +426,76 @@ echo "m5 started: v4=[$v4] v6=[$v6] left out (pkgs.tailscale.com)=[$(sed -n 3p /
         ok = bool(ip) and "pong" in out
         self.M.set("M-8", "PASS" if ok else "FAIL", f"tailscale {ver} (newest stable) -> mesh IP {ip or 'none'}; pong: {'pong' in out}: {out.strip()[-160:]}")
         self.noderun(f"pkill -f 'socket={d}/sock' || true", 30)
-        self.hubrun(f"for id in $({HS} nodes list -o json | python3 -c 'import json,sys; print(\" \".join(str(n[\"id\"]) for n in json.load(sys.stdin) if (n.get(\"givenName\") or n.get(\"given_name\")) == \"m8-newest\"))'); "
-                    f"do {HS} nodes delete -i $id --force >/dev/null; done", 60)
+        self.delete_nodes("m8-newest")
+
+    # -- M-9: Headscale down during reconnect and join (CRITERIA-MESH.md §5, issue #1648)
+    def m9(self):
+        if any(v is None for v in self.m5.values()):
+            return self.M.set("M-9", "BLOCKED", f"M-5's monitoring could not start on {[n for n, v in self.m5.items() if v is None]}")
+        path = os.path.join(self.src, NO_TS_INC)
+        text = open(path).read() if os.path.exists(path) else ""
+        v4, v6 = nft_set_elements(text, "ts_inc4"), nft_set_elements(text, "ts_inc6")
+        if not v4 or not v6:
+            return self.M.set("M-9", "BLOCKED", f"the built-in address list is not in the tree ({NO_TS_INC}: {len(v4)} IPv4, {len(v6)} IPv6)")
+        # Counters at priority -10: before the product's reject (priority filter), so every attempt is counted.
+        table = "nft add table inet m9\nfor hook in output forward; do\n" \
+                "  nft add chain inet m9 $hook \"{ type filter hook $hook priority -10; policy accept; }\"\n" \
+                f"  nft add rule inet m9 $hook ip daddr \"{{ {', '.join(v4)} }}\" counter\n" \
+                f"  nft add rule inet m9 $hook ip6 daddr \"{{ {', '.join(v6)} }}\" counter\ndone\necho m9 started; wc -l < /var/log/m5-dns.log"
+        marks = {}
+        for vm in (self.hub, self.node):
+            rc, out = vm.run(table, 60, others=tuple(v for v in (self.hub, self.node) if v is not vm))
+            if rc != 0 or "m9 started" not in out:
+                return self.M.set("M-9", "BLOCKED", f"{vm.name}: the built-in-address counter table could not be created: {out.strip()[-200:]}")
+            marks[vm.name] = int(out.strip().splitlines()[-1])
+        down = []
+        # Reconnect window: both clients start a fresh control connection with no coordinator (and no relay: it is
+        # embedded in Headscale).
+        self.hubrun("systemctl stop onemind-headscale", 60)
+        self.hubrun("systemctl restart tailscaled", 120)
+        self.noderun("systemctl restart tailscaled", 120)
+        time.sleep(90)
+        down.append(self.hubrun("systemctl is-active onemind-headscale", 30)[1].strip().splitlines()[-1:])
+        # Join window: a key minted while Headscale runs, then a new device tries to join with Headscale stopped.
+        self.hubrun(f"systemctl start onemind-headscale; {HS_UP}", 120)
+        key = self.mint_key("m9-join")
+        self.hubrun("systemctl stop onemind-headscale", 60)
+        d, ts = "/run/m9", "tailscale --socket=/run/m9/sock"
+        rc, up = self.noderun(self.userspace(d, env="TS_FORCE_NOISE_443=true ") + f"; (umask 077; printf '%s' {t2.sh_q(key)} > {d}/key); "
+                              f"SSL_CERT_FILE={CA} {ts} up --login-server {CONTROL} --auth-key file:{d}/key --hostname m9-join --timeout 60s 2>&1; "
+                              f"echo up-rc=$?; rm -f {d}/key; sleep 30; echo ip=$({ts} ip -4 2>/dev/null)", 180)
+        down.append(self.hubrun("systemctl is-active onemind-headscale", 30)[1].strip().splitlines()[-1:])
+        joined = bool(re.search(r"^ip=\S", up, re.M)) or "up-rc=0" in up
+        # The windows end: read every counter and the DNS lines written since the first window began.
+        ev, leak, unread = [], False, []
+        for vm in (self.hub, self.node):
+            _, t5 = vm.run("nft list table inet m5", 60)
+            _, t9 = vm.run("nft list table inet m9", 60)
+            _, log = vm.run("cat /var/log/m5-dns.log", 60)
+            c5, c9, q = nft_counters(t5), nft_counters(t9), ts_inc_queries(dns_lines_after(log, marks[vm.name]))
+            leak |= any(c5) or any(c9) or bool(q)
+            unread += [f"{vm.name}: {t}" for t, c in (("M-5 table", c5), ("built-in-address table", c9)) if not c]
+            ev.append(f"{vm.name}: M-5 counters {c5}, built-in-address counters {c9}, Tailscale Inc queries in the windows {q or 'none'}")
+        # Headscale back: the existing device must reach the hub again.
+        self.hubrun(f"systemctl start onemind-headscale; {HS_UP}", 120)
+        self.noderun(f"pkill -f 'socket={d}/sock' || true", 30)
+        back_at, t0 = None, time.time()
+        while time.time() - t0 < 120:
+            if "pong" in self.noderun(f"tailscale ping -c 1 --timeout 5s {self.hub_mesh} 2>&1", 30)[1]:
+                back_at = int(time.time() - t0)
+                break
+            time.sleep(3)
+        self.delete_nodes("m9-join")
+        states = [x[0] if x else "?" for x in down]
+        windows = f"Headscale during the windows: {states} (want inactive); join completed with Headscale down: {joined}; up: {up.strip()[-160:]!r}"
+        evidence = f"{windows}; " + "; ".join(ev) + f"; pong from the hub {back_at} s after Headscale came back (limit 120)"
+        if leak:   # a packet or query to Tailscale Inc fails M-9 whatever else happened in the windows
+            return self.M.set("M-9", "FAIL", evidence)
+        if any(st == "active" for st in states) or joined:
+            return self.M.set("M-9", "BLOCKED", f"a window had a coordinator, so it did not test what it should: {evidence}")
+        if unread:
+            return self.M.set("M-9", "BLOCKED", f"counters not readable ({unread}): {evidence}")
+        self.M.set("M-9", "PASS" if back_at is not None else "FAIL", evidence)
 
 
 def main():
@@ -446,12 +538,12 @@ def main():
             s.n22()
             setup = [i for i in ("N2-0", "N2-1", "N2-2") if not s.R.ok(i)]
             if setup:
-                s.mblock(["M-2", "M-3", "M-4", "M-6", "M-7", "M-8"], f"setup did not complete: {', '.join(setup)} {[s.R.r.get(i, {}).get('evidence', '')[:120] for i in setup]}")
+                s.mblock(["M-2", "M-3", "M-4", "M-6", "M-7", "M-8", "M-9"], f"setup did not complete: {', '.join(setup)} {[s.R.r.get(i, {}).get('evidence', '')[:120] for i in setup]}")
             else:
                 s.mesh_ips()
                 code, _ = s.api("/v1/mesh/devices")
                 s.probes.update({"P-DEVICES": code == 200, "devices_code": code})
-                for step in (s.m2, s.m3, s.m4, s.m7, s.m6, *((s.m8,) if a.with_newest_client else ())):
+                for step in (s.m2, s.m3, s.m4, s.m7, s.m6, *((s.m8,) if a.with_newest_client else ()), s.m9):
                     step()
             s.m5_check()
     except t2.Abort as e:

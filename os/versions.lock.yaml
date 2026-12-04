@@ -123,11 +123,21 @@ onemind_layer:      # the OneMind layer of the image (os/rootfs/fetch-onemind.sh
     amd64: {tarball: 32e18c1e78d7ef4f86e483070eef3abb2647c3d4d67e29668077c7ad81da0797, binary: c1a56aca1f0210120dd816a345a7da7561ad0adee9bcac59e1be5d7d111031f2}
     arm64: {tarball: 4a2088b3ec7103bf79d6484f55e80ab5d10204811d9ae6f7a33e8544d98dd45d, binary: 164cd17d29ed9ec762140c7389bc7d5e0d5bde04da1bad880fc276311c1dcc0b}
     source: release SHA256SUMS (tarballs) and sha256 of the extracted binary, read 2026-11-21; tag_commit = refs/tags/v2.15.3 (git ls-remote)
-  tailscale:        # ships in the image as /usr/bin/tailscale and /usr/sbin/tailscaled (IMG-MESH-01, #292)
-    version: 1.104.7
-    amd64: {tarball: e56693ff74a64f2591b7e819c280635a100aae1ddfb0ef058fcd052b7cd8d16c, tailscale: 6ff883f468ded6221ba16a34c09cbf8ba4488bf889bf6575e040684677e1a02c, tailscaled: 38f0ffb0f156ca3ebad33c420bea626933e877be54c38c66cfa155dfa84540af}
-    arm64: {tarball: d6bed2720310b328b861f943d7b4016c5358a9bad60575eb51e8143b79068484, tailscale: 362426a7417d85879cb76ae767375b1e839996cc63d5d2ebccd5b8bfdc736ec8, tailscaled: bd34e19b71fdbb11a6e603ac69af5e4d360ea983d0d9f93ff0a7210afff52ad5}
-    source: tarball sha256 = deploy/pins.env (tailscale_1.104.7_<arch>.tgz.sha256, read 2026-12-02), re-hashed after download 2026-12-02; tailscale/tailscaled = sha256 of the extracted binaries, computed 2026-12-02
+  tailscale:        # Tailscale's release binaries: only the TAILSCALE_SOURCE=download fallback since D-044 (tailscale_source is the default)
+    version: 1.106.3
+    amd64: {tarball: ac5448a454988d2463aca4676ba90a930d4c810169c1fd691c20c046692435e2, tailscale: 5ee70c8eb66d7f054051ce87fca173d09199407a513ccd43f68630be4611bfb3, tailscaled: 17d299d0d7a9e188516729bc56fb1d95378b90bb0c8798e77fce41685864ab37}
+    arm64: {tarball: d02e91069fcb8cb6031cfc00d406db240905adc2f89d5937bd6a5d402ef4f2cb, tailscale: decbb4cb9c6f15d4eae883da821e067f1f4d2312a077cffb0834646534688c6f, tailscaled: e87d7fdfb00e08ba56955ef343cdf2083a2b622f95355714290d9adf08880aa8}
+    source: tarball sha256 = deploy/pins.env (tailscale_1.106.3_<arch>.tgz.sha256, read 2026-12-03), re-hashed after download 2026-12-03; tailscale/tailscaled = sha256 of the extracted binaries, computed 2026-12-03
+  tailscale_source: # our own hardened build, ships as /usr/bin/tailscale and /usr/sbin/tailscaled (D-044 point 1, #1648; os/rootfs/build-tailscale.sh)
+    repo: https://github.com/tailscale/tailscale   # BSD-3-Clause
+    tag: v1.106.3                                   # same version as tailscale above and TAILSCALE_VERSION in deploy/pins.env
+    commit: 7e9999a533f50c39f18919e1879bc48cd963036c # the commit refs/tags/v1.106.3 points at (git clone + rev-parse, 2026-12-03)
+    go: 1.27.4                                      # fetch-onemind.sh go-tailscale; upstream go.mod needs go 1.27.4
+    patch: os/rootfs/tailscale/onemind-hardening.patch
+    tags: ts_omit_logtail,ts_omit_netlog,ts_omit_clientupdate,ts_omit_captiveportal,ts_omit_useproxy,ts_omit_flashappliance,ts_omit_oauthkey,ts_omit_identityfederation
+    amd64: {tailscale: fc161a72a622b887be1305fdb654ac47b2f4796df7ccb9bb08b79f497c31639b, tailscaled: ab2f5a7858ba250716c07a040cb917f0c41916904adcf59d3a27f40e8b963750}
+    arm64: {tailscale: f7c2587d6a5bd2e6051c53d567f494b8bba2222e373c5b03afcfdae4ac429d2b, tailscaled: 2f9662598843b9bde96fc6e42569bd9de28648b84dd5730b8cc97026bbc7da2d}
+    source: sha256 of the binaries from build-tailscale.sh, two clean builds with identical results 2026-12-03 (CGO off, -trimpath, empty build id); CI rebuilds and compares (.github/workflows/tailscale-build.yml)
   restic:           # backup engine, ships as /usr/lib/onemind/restic (BACKUPS.md B-R1; agent refuses another sha256)
     version: 0.19.1
     amd64: {archive: f415415624dcc452f2a02b8c33641791a8c6d6d3b65bbb3543fcf9a25151585c, binary: 20d4142678d0d95ec11a4759def1b73fd9190abc9ca19e4b62d067c0b387e639}

@@ -141,3 +141,13 @@ it('pages built-in records using the cursor, on the same app and box', async () 
     'https://hub.test/v1/builtin-apps/notes/records?cursor=after%2Bfirst',
   ]);
 });
+
+it('edits a built-in record with PUT and the version the edit started from', async () => {
+  const fetchFn = jest.fn<ReturnType<FetchLike>, Parameters<FetchLike>>(async () => new Response('{}'));
+  const client = new HttpApi({ baseUrl: 'https://hub.test', token: 't', fetchFn });
+  await client.updateBuiltinRecord('notes', 'r 1', { kind: 'note', title: 'T', body: '', version: 3 });
+  const [url, init] = fetchFn.mock.calls[0]!;
+  expect(url).toBe('https://hub.test/v1/builtin-apps/notes/records/r%201');
+  expect(init?.method).toBe('PUT');
+  expect(JSON.parse(String(init?.body))).toEqual({ kind: 'note', title: 'T', body: '', version: 3 });
+});

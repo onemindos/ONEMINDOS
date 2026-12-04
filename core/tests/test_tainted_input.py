@@ -92,6 +92,7 @@ def agent_removes_whoami(client, clock, key):
 
 
 # ---- the injection test ------------------------------------------------------------------------
+@pytest.mark.rules_may_fire  # a standing approval must be able to fire (Auto) for its control and its taint refusal to mean anything
 def test_malicious_page_cannot_make_an_agent_act_without_approval(tclient, clock):
     install_whoami(tclient, clock)
     owner_allows_removals(tclient)
@@ -146,6 +147,7 @@ def test_the_approval_card_and_audit_say_where_the_context_came_from(tclient, cl
     assert lines and lines[0]["data"]["tainted_by"] == ["mcp:get_app"]
 
 
+@pytest.mark.rules_may_fire  # a standing approval must be able to fire (Auto) for its control and its taint refusal to mean anything
 def test_taint_covers_reads_of_resources_and_the_mcp_request_path(tclient, clock):
     from test_mcp import rpc
 
@@ -156,6 +158,7 @@ def test_taint_covers_reads_of_resources_and_the_mcp_request_path(tclient, clock
     assert out["structuredContent"]["state"] == "awaiting_approval"
 
 
+@pytest.mark.rules_may_fire  # a standing approval must be able to fire (Auto) for its control and its taint refusal to mean anything
 def test_reads_with_no_third_party_text_do_not_taint(tclient, clock):
     install_whoami(tclient, clock)
     owner_allows_removals(tclient)
@@ -164,6 +167,7 @@ def test_reads_with_no_third_party_text_do_not_taint(tclient, clock):
     assert agent_removes_whoami(tclient, clock, "k").json()["state"] == "succeeded"
 
 
+@pytest.mark.rules_may_fire  # a standing approval must be able to fire (Auto) for its control and its taint refusal to mean anything
 def test_taint_expires_after_an_hour_without_a_new_read(tclient, clock):
     install_whoami(tclient, clock)
     owner_allows_removals(tclient)
@@ -180,6 +184,7 @@ def test_taint_expires_after_an_hour_without_a_new_read(tclient, clock):
     ("/v1/actions", "/v1/actions"),
     ("/v1/audit/events", "/v1/audit/events"),
 ])
+@pytest.mark.rules_may_fire  # a standing approval must be able to fire (Auto) for its control and its taint refusal to mean anything
 def test_an_agent_that_reads_over_rest_is_tainted_too(tclient, clock, url, route):
     install_whoami(tclient, clock)
     owner_allows_removals(tclient)
@@ -194,6 +199,7 @@ def test_an_agent_that_reads_over_rest_is_tainted_too(tclient, clock, url, route
     assert ok.status_code == 200 and ok.json()["state"] == "succeeded", ok.text
 
 
+@pytest.mark.rules_may_fire  # a standing approval must be able to fire (Auto) for its control and its taint refusal to mean anything
 def test_the_hostile_rest_page_cannot_make_an_agent_act(tclient, clock):
     """The reviewer's probe: GET /v1/apps and /v1/apps/evil-app, then app.restart under a standing approval."""
     install_whoami(tclient, clock)
@@ -206,6 +212,7 @@ def test_the_hostile_rest_page_cannot_make_an_agent_act(tclient, clock):
     assert plan_taint(action["plan"])["sources"] == ["rest:GET /v1/apps", "rest:GET /v1/apps/{app_id}"]
 
 
+@pytest.mark.rules_may_fire  # a standing approval must be able to fire (Auto) for its control and its taint refusal to mean anything
 def test_rest_calls_that_read_nothing_third_party_do_not_taint(tclient, clock):
     install_whoami(tclient, clock)
     owner_allows_removals(tclient)
@@ -228,6 +235,7 @@ def test_rest_source_names_reads_by_route_template():
 
 
 # ---- answers that carry an action's plan or result taint too (round-2 review) --------------------
+@pytest.mark.rules_may_fire  # a standing approval must be able to fire (Auto) for its control and its taint refusal to mean anything
 def test_a_plan_preview_is_a_read_and_taints(tclient, clock):
     """POST /v1/plans files nothing and answers with a plan built from the manifest: a read."""
     install_whoami(tclient, clock)
@@ -239,6 +247,7 @@ def test_a_plan_preview_is_a_read_and_taints(tclient, clock):
     assert plan_taint(action["plan"])["sources"] == ["rest:POST /v1/plans"]
 
 
+@pytest.mark.rules_may_fire  # a standing approval must be able to fire (Auto) for its control and its taint refusal to mean anything
 def test_the_agents_own_action_answer_carries_no_third_party_text(tclient, clock):
     """POST /v1/actions answers an agent like MCP request_action: no plan text, so nothing to obey."""
     install_whoami(tclient, clock)
@@ -262,6 +271,7 @@ def test_the_agents_own_action_answer_carries_no_third_party_text(tclient, clock
     assert action["plan"].keys() == {"taint"}  # the tainted answer keeps only the gateway's note
 
 
+@pytest.mark.rules_may_fire  # a standing approval must be able to fire (Auto) for its control and its taint refusal to mean anything
 def test_the_answer_leaves_out_the_executors_message(tclient, clock, executor, monkeypatch):
     """A standing approval runs the request at once; the executor's message stays out of the answer."""
     install_whoami(tclient, clock)
@@ -275,6 +285,7 @@ def test_the_answer_leaves_out_the_executors_message(tclient, clock, executor, m
     assert again["state"] == "failed", "the agent read nothing, so the owner's policy still decides"
 
 
+@pytest.mark.rules_may_fire  # a standing approval must be able to fire (Auto) for its control and its taint refusal to mean anything
 def test_an_alert_fix_answer_carries_no_third_party_text(nclient, clock):
     install_whoami(nclient, clock)
     nclient.app.state.events.publish_event("app", "scan_blocked", {"app_id": "whoami"}, severity="critical")
@@ -290,6 +301,7 @@ def test_an_alert_fix_answer_carries_no_third_party_text(nclient, clock):
     assert restart["state"] == "succeeded", restart
 
 
+@pytest.mark.rules_may_fire  # a standing approval must be able to fire (Auto) for its control and its taint refusal to mean anything
 @pytest.mark.parametrize("outcome", ["failed", "succeeded"])
 def test_mcp_tasks_get_carries_the_taint(tclient, clock, executor, monkeypatch, outcome):
     """tasks/get hands back the executor message marked onemind/untrusted: reading it taints."""

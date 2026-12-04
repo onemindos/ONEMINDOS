@@ -30,6 +30,7 @@ import hashlib
 import ipaddress
 import re
 import shlex
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -137,9 +138,12 @@ def _label(name: str) -> str:
     return re.sub(r"[^a-z0-9-]", "-", name.lower()).strip("-")[:63].strip("-")
 
 
+Resolve = Callable[[str], "tuple[str | None, str]"]  # tag reference -> (digest-pinned reference or None, why not)
+
+
 class _Converter:
-    def __init__(self, app_id: str, name: str | None, res: Result):
-        self.app_id, self.name, self.res = app_id, name, res
+    def __init__(self, app_id: str, name: str | None, res: Result, resolve: Resolve | None = None):
+        self.app_id, self.name, self.res, self.resolve = app_id, name, res, resolve
         self.objects: list[tuple[str, dict]] = []
         self.pvcs: dict[str, str] = {}  # compose volume name -> PVC name
         self.web_port: int | None = None
@@ -390,6 +394,14 @@ class _Converter:
             else:
                 res.refuse(name, "F-07", f"services.{name}.cap_add", f"capability {c} is not on the reviewed list")
         image = s.get("image")
+        if isinstance(image, str) and image and not DIGEST_IMAGE_RE.match(image) and self.resolve is not None:
+            # Market 2.0 (3A): the box looks the tag up and pins what it found. I-01 below still runs on the result.
+            pinned, why = self.resolve(image)
+            if pinned:
+                res.warnings.append(f"services.{name}.image: {image} pinned to {pinned.rpartition('@')[2]} on this box")
+                image = pinned
+            else:
+                res.warnings.append(f"services.{name}.image: {image} could not be pinned on this box ({why})")
         if not isinstance(image, str) or not image:
             res.refuse(name, "C-02", f"services.{name}.image", "every service needs an image")
         elif not DIGEST_IMAGE_RE.match(image):
@@ -546,16 +558,17 @@ def _dump(obj: dict) -> str:
         obj, sort_keys=False, default_flow_style=False)
 
 
-def convert(compose_text: str, app_id: str, name: str | None = None) -> Result:
-    """Convert; raises ComposeError when the text is not a readable Compose document."""
+def convert(compose_text: str, app_id: str, name: str | None = None, resolve: Resolve | None = None) -> Result:
+    """Convert; raises ComposeError when the text is not a readable Compose document. `resolve`, when
+    given, pins a tag-only image to the digest the box found before the I-01 check runs."""
     try:
-        return _convert(compose_text, app_id, name)
+        return _convert(compose_text, app_id, name, resolve)
     except RecursionError as exc:  # hostile nesting: PyYAML and every walker recurse per level
         raise ComposeError(f"the document is nested too deeply (at most {MAX_DEPTH} levels)") from exc
 
 
 
-def _convert(compose_text: str, app_id: str, name: str | None = None) -> Result:
+def _convert(compose_text: str, app_id: str, name: str | None = None, resolve: Resolve | None = None) -> Result:
     if not isinstance(app_id, str) or not APP_ID_RE.match(app_id) or not LABEL_RE.match(app_id):
         raise ComposeError("app_id must be a DNS label starting with a letter (at most 59 characters)")
     data = compose_text.encode("utf-8")
@@ -580,7 +593,7 @@ def _convert(compose_text: str, app_id: str, name: str | None = None) -> Result:
         res.warnings.append("networks: ignored; every service of the app shares one namespace")
     if len(doc["services"]) > MAX_SERVICES:
         raise ComposeError(f"at most {MAX_SERVICES} services")
-    conv = _Converter(app_id, name, res)
+    conv = _Converter(app_id, name, res, resolve)
     conv.top_volumes(doc.get("volumes"))
     for sname, s in doc["services"].items():
         conv.service(str(sname), s)

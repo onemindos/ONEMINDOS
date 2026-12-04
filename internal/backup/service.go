@@ -40,6 +40,9 @@ func Service() service.Service {
 			if c, err = LoadConfig(ConfigPath()); err != nil {
 				return
 			}
+			if c.JobNodeID == "" && os.Getenv("ONEMIND_NODE_ROLE") == "node" { // a joined machine (fabric join)
+				c.JobNodeID = os.Getenv("ONEMIND_NODE_ID")
+			}
 			ag, err = New(c)
 		})
 		return ag, err

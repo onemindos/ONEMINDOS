@@ -10,6 +10,7 @@ exists only in the one response that shows it.
 from __future__ import annotations
 
 from datetime import datetime
+from typing import Literal
 
 from sqlalchemy import JSON, BigInteger, Boolean, DateTime, String, Text, delete, inspect, select, text, update
 from sqlalchemy.engine import Connection
@@ -33,6 +34,18 @@ def _backups_v2(conn: Connection) -> None:
         if not isinstance(columns[name], BigInteger):
             conn.execute(text(f"ALTER TABLE {table} ALTER COLUMN {name} TYPE BIGINT"))
 
+CopyCadence = Literal["every_backup", "hourly", "daily", "weekly", "manual"]
+DEFAULT_COPY_CADENCE: CopyCadence = "manual"
+
+
+@SCHEMA.step(3, "store the owner's sovereign copy cadence per destination")
+def _backups_v3(conn) -> None:
+    from sqlalchemy import inspect, text
+
+    if "copy_cadence" not in {c["name"] for c in inspect(conn).get_columns("backups_destinations")}:
+        conn.execute(text("ALTER TABLE backups_destinations ADD COLUMN copy_cadence VARCHAR(16) "
+                          "NOT NULL DEFAULT 'manual'"))
+
 
 class DestinationRow(Base):
     __tablename__ = "backups_destinations"
@@ -42,6 +55,7 @@ class DestinationRow(Base):
     is_primary: Mapped[bool] = mapped_column(Boolean, default=False)
     append_only: Mapped[bool] = mapped_column(Boolean, default=False)
     config: Mapped[dict] = mapped_column(JSON)  # never credentials
+    copy_cadence: Mapped[CopyCadence] = mapped_column(String(16), server_default=DEFAULT_COPY_CADENCE)
     action_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
 
@@ -195,6 +209,11 @@ class BackupsRepository(SqlRepository):
     def run(self, run_id: str) -> RunRow | None:
         with self.db.session() as s:
             return s.get(RunRow, run_id)
+
+    def runs_for_destination(self, destination_id: str) -> list[RunRow]:
+        with self.db.session() as s:
+            return list(s.scalars(select(RunRow).where(RunRow.destination_id == destination_id, RunRow.state == "succeeded")
+                                  .order_by(RunRow.started_at.desc(), RunRow.id.desc())))
 
     def fail_unfinished_runs(self, now: datetime) -> int:
         with self.db.session.begin() as s:

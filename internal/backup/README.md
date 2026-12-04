@@ -57,6 +57,7 @@ Result on 2026-11-12: both pass on Debian 13 arm64 (Lima, vz) with the linux/arm
 | **One service:** the agent runs inside onemindd as `backup.Service()` (`optionalServices`), enabled when `agent.json` exists. `onemindd backup-init` is a one-shot that creates the device key; it is not a daemon | `service.go`, `cmd/onemindd/backup.go` | done. There is no second backup process or unit. Restores write app data with its owners, so the onemindd unit needs a drop-in with four capabilities (see `docs/leap/core/BACKUP-WIRE-os.patch.md`); `deploy/backup.sh` installs it |
 | Loopback API on onemindd's `127.0.0.1:7480` under `/api/v1/backup/` (contract §12.12); the handler refuses non-loopback callers | `api.go`, `jobapi.go` | done |
 | Signed jobs `POST /api/v1/backup/jobs` (`onemind.job/v1`, Ed25519, canonical JSON shared with the gateway, params hash, expiry, done-list) | `job.go`, `canonical.go`, `jobapi.go` | done |
+| Machine job check `onemind.job/v2` (D-029): `NewNodeJobVerifier` takes only jobs whose `aud` is this machine, whose `kid` is the key pinned at join (`fabric.JobKeyFile`), whose `policy_epoch` is not below the listener's high-water mark, and not seen before. The update, image.fetch and node backup listeners use it, and so does a joined machine's agent (`job_node_id`, or `ONEMIND_NODE_ID` when `ONEMIND_NODE_ROLE=node`) | `job.go`, `job_v2_test.go` | done |
 | Gateway-managed destinations and apps (`managed.json`; credentials as 0600 files in `target-secrets/`; apps only by volume) | `managed.go` | done |
 | App restore with move-aside, commit or rollback; volumes matched by claim | `apprestore.go` | done |
 | Heartbeat `backup` object (§12.10) | `internal/heartbeat`, `internal/agent`, `cmd/onemindd/backup.go` | done |
@@ -116,3 +117,39 @@ Restores never start on their own: the agent obeys only a job signed with the ga
 | sqlite3 CLI | Debian 13 package, pinned by the image stream | public domain | separate executable for online copies |
 
 No code from umbrelOS or any other noncommercial-licensed project was used. The retention ladder values come from BACKUPS.md §3.
+
+## Sovereign copies
+
+A mounted NAS or an owner-operated S3 endpoint can hold an independent copy.
+Set up a fresh sovereign destination with `onemind backup copy add-nas LABEL MOUNT_ID`
+or `onemind backup copy add-s3 LABEL ENDPOINT BUCKET`. The NAS must already be mounted
+at `/run/onemind/backup/MOUNT_ID` and support hard links and directory sync. S3
+credentials are read as JSON on stdin, and the bucket must support conditional
+PUT. Approve destination setup through the usual queue. Existing repositories
+keep their original paths. A sovereign destination stores restic data at
+`boxes/<box-id>/data/` and publishes each bundle under `boxes/<box-id>/copies/`.
+Sovereign repositories retain all snapshots until copy expiry and reference-aware
+deletion are available.
+
+On the source box, create an Ed25519 export key readable only by the gateway
+user. From an offline machine with the owner's Ed25519 fabric root, run
+`onemind backup copy certify BOX_ID ROOT_PRIVATE_PEM EXPORT_PUBLIC_PEM > trust.json`.
+Keep the printed fabric root fingerprint with the recovery kit. Put the export
+private key in `export.key` alongside `trust.json` in the gateway's configured
+`ONEMIND_BACKUPS_COPY_KEYS_DIR`. Keep the fabric root private key offline.
+
+Run a whole-box backup to the destination. Read the key from your confirmed
+recovery kit into `onemind backup copy start DESTINATION` on stdin and approve the
+resulting `box.export` action. Publication attaches the existing kit key if the
+new repository needs it and verifies the backup with that key directly from the
+destination. On a fresh box, configure
+the same NAS mount or S3 bucket and prefix. Run
+`onemind backup copy discover DESTINATION OLD_BOX_ID ROOT_FINGERPRINT` with the kit
+key on stdin. Use the CLI's `--timeout` with large backups because discovery reads
+and verifies the required data. The result identifies the newest verified copy
+visible on that destination. The bundle contains box settings and snapshot
+references. Discovery leaves the fresh box untouched.
+
+Run the real restic and MinIO round trip on a Linux Docker worker with
+`ONEMIND_RESTIC` set to the pinned binary and
+`bash internal/backup/testdata/sovereign-integration.sh`.

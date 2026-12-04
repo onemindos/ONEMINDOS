@@ -12,6 +12,8 @@ import { usePoll, type Polled } from '../../lib/hooks';
 import { useSignedIn } from '../../session';
 import { useShell } from '../../shell/Shell';
 import { useSpacesDesktop } from '../../shell/spacesDesktop';
+import { useDisc } from '../../shell/disc/DiscProvider';
+import { OneMindDisc } from '../../shell/disc/OneMindDisc';
 import { routeFor } from '../../shell/wm/ScreenRoutes';
 import { OneMap } from '../map/MapScreen';
 import './overview.css';
@@ -52,6 +54,7 @@ function LiveOverview() {
   const { openPalette } = useShell();
   const sdk = useGateway(token);
   const [needsOpen, setNeedsOpen] = useState(false);
+  const disc = useDisc();
   // The brief is on unless the person turned it off (first run or here); an unreadable Home keeps it on.
   const home = usePoll(() => viaSdk(() => sdk.me.home.get()), 300_000);
   const showBrief = briefOn(home.data?.home);
@@ -79,7 +82,7 @@ function LiveOverview() {
   return <div className="om-overview dash-stack">
     <PageHeader title="This is your OneMind" />
     <Card className="om-overview-brief" variant={needs ? 'attention' : 'default'}>
-      <BrandMark size={36} />
+      {disc ? <OneMindDisc state={disc} size={72} showWord><BrandMark size={38} /></OneMindDisc> : <BrandMark size={36} />}
       <div>
         <h2>Briefing</h2>
         <p>{(showBrief && briefing.data?.text) || (loading ? 'Checking alerts and approvals…' : `${attention.join(' · ')}${stale ? ' · Last report' : ''}`)}</p>

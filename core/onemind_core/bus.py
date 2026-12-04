@@ -172,6 +172,25 @@ class NatsBus:
                 await self.nc.drain()
             self.nc = None
 
+    def run_threadsafe(self, make, timeout_s: float):
+        """Run the coroutine `make(nc)` on the bus loop from a request worker thread and wait for it, up
+        to `timeout_s` (raises TimeoutError, or RuntimeError when NATS is not connected or this is the
+        loop's own thread, where waiting would deadlock)."""
+        if not self.connected or self._loop is None:
+            raise RuntimeError("NATS is not connected")
+        try:
+            running = asyncio.get_running_loop()
+        except RuntimeError:
+            running = None
+        if running is self._loop:
+            raise RuntimeError("run_threadsafe called on the bus loop itself")
+        fut = asyncio.run_coroutine_threadsafe(make(self.nc), self._loop)
+        try:
+            return fut.result(timeout_s)
+        except BaseException:
+            fut.cancel()
+            raise
+
     def publish_threadsafe(self, subject: str, data: bytes) -> None:
         """Fire-and-forget publish, callable from request worker threads."""
         self._publish_threadsafe(subject, data, sign_event=False)

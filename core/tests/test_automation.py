@@ -283,19 +283,22 @@ def test_concurrency_one(client, clock):
     ({"window_id": "win_missing"}, 404, "no window"),
     ({"headers": AGENT}, 403, "may not"),
 ])
+@pytest.mark.rules_may_fire
 def test_bad_standing_approvals_are_refused(client, clock, kw, status, needle):
     r = policy(client, clock, **kw)
     assert r.status_code == status, r.text
     assert needle in r.json()["message"]
 
 
+@pytest.mark.rules_may_fire
 def test_standing_approval_expiry_is_bounded(client, clock):
     body = {"allow": {"types": ["app.restart"], "requested_by": ["automation:update-policy"]}, "limits": {"per_day": 1},
-            "expires_at": iso(clock.now + timedelta(days=91))}
+            "expires_at": iso(clock.now + timedelta(days=181))}
     r = client.post("/v1/approval-policies", json=body, headers=OWNER)
-    assert r.status_code == 422 and "90 days" in r.json()["message"]
+    assert r.status_code == 422 and "180 days" in r.json()["message"]  # D-028: 30, 90, 180 days or forever
 
 
+@pytest.mark.rules_may_fire
 def test_policy_limit_is_counted_in_the_database(client, clock, auto_settings, executor):
     pol = policy(client, clock, requested_by=("agent:hermes",), params={"app_id": {"enum": ["whoami"]}}).json()
     approver = f"policy:{pol['id']}@1"
@@ -354,6 +357,7 @@ def test_sensitive_requests_are_never_auto_approved(client, clock):
     assert a["type"] == "app.install" and a["state"] == "awaiting_approval"
 
 
+@pytest.mark.rules_may_fire
 def test_action_path_never_lets_a_policy_accept_above_write(client, clock):
     # docs/leap/core/AUTOMATION.md §4: enforced in the action path, not only where policies are made.
     install(client, clock)
@@ -372,6 +376,7 @@ def test_action_path_never_lets_a_policy_accept_above_write(client, clock):
     assert r.json()["state"] == "succeeded"
 
 
+@pytest.mark.rules_may_fire
 def test_a_failing_policy_approval_leaves_the_request_filed(client, clock, monkeypatch):
     install(client, clock)
     policy(client, clock, requested_by=("agent:hermes",))
@@ -386,6 +391,7 @@ def test_a_failing_policy_approval_leaves_the_request_filed(client, clock, monke
     assert client.get("/v1/approval-policies", headers=OWNER).json()[0]["uses_24h"] == 0  # the use came back
 
 
+@pytest.mark.rules_may_fire
 def test_window_bound_policy_and_revision_bump(client, clock):
     install(client, clock)
     pol = policy(client, clock, requested_by=("agent:hermes",), window_id="win_nightly").json()
@@ -412,6 +418,7 @@ def test_window_bound_policy_and_revision_bump(client, clock):
     assert client.get("/v1/approval-policies", headers=OWNER).json()[0]["state"] == "active"
 
 
+@pytest.mark.rules_may_fire
 def test_f6_patch_updates_of_verified_apps_inside_the_window(client, clock, auto_settings):
     path = auto_settings.apps_dir / "whoami" / "onemind.app.yaml"
     doc = yaml.safe_load(path.read_text())
@@ -443,6 +450,7 @@ def event_rule(client, **options):
     return rule
 
 
+@pytest.mark.rules_may_fire
 def test_event_rule_with_standing_approval_runs_and_is_audited(client, clock, executor):
     install(client, clock)
     rule = event_rule(client)
@@ -482,6 +490,7 @@ def test_template_error_files_nothing(client, clock):
     assert len(client.get("/v1/actions", headers=OWNER).json()) == before
 
 
+@pytest.mark.rules_may_fire
 def test_breaker_opens_after_three_failures(client, clock, executor):
     install(client, clock)
     executor.outcome = "failed"  # every remove fails; the app ends up "failed", which may be removed again
@@ -499,6 +508,7 @@ def test_breaker_opens_after_three_failures(client, clock, executor):
 
 
 # ---- kill switch and dry run ---------------------------------------------------------------------
+@pytest.mark.rules_may_fire
 def test_kill_switch_stops_rules_and_standing_approvals(client, clock):
     install(client, clock)
     event_rule(client)
@@ -517,6 +527,7 @@ def test_kill_switch_stops_rules_and_standing_approvals(client, clock):
     assert r.json()["state"] == "succeeded"
 
 
+@pytest.mark.rules_may_fire
 def test_dry_run_shows_verdicts_and_limits_without_side_effects(client, clock):
     install(client, clock)
     rule = create_rule(client, remove_rule({"schedule": {"cron": "0 * * * *"}}))
@@ -560,6 +571,7 @@ def test_routes_are_in_openapi(client):
     assert client.get("/v1/windows", headers=GUEST).json()[0]["id"] == "win_nightly"
 
 
+@pytest.mark.rules_may_fire
 def test_limit_counter_holds_under_concurrent_requests(client, clock):
     pol = policy(client, clock, per_day=3).json()
     repo = svc(client).repo
@@ -590,6 +602,7 @@ def test_background_worker_handles_events(auto_settings, clock, executor):
         assert runs[0]["outcome"] == "requested"
 
 
+@pytest.mark.rules_may_fire
 def test_standing_approvals_and_windows_require_verification_after_setup(client, clock):
     # The installer can still provision an unclaimed appliance through the install token.
     bootstrap = policy(client, clock)
@@ -612,6 +625,7 @@ def test_standing_approvals_and_windows_require_verification_after_setup(client,
     assert policy(client, clock, headers=AGENT).status_code == 403
 
 
+@pytest.mark.rules_may_fire
 def test_standing_approval_answers_match_the_documented_schema(client, clock):
     """The dashboard's standing approvals screen reads these through the generated SDK types (#1214)."""
     from onemind_core.routers.automation import ApprovalPolicy

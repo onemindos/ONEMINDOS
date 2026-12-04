@@ -227,3 +227,14 @@ export async function decide(api: OneMindApi, action: Action, decision: Decision
     }
   }
 }
+
+/**
+ * Which fresh biometric check an approval needs before it is sent (lock/deepAction.ts), or undefined when the
+ * approval already asks inside the system biometric prompt (the hardware approval key signs only after one).
+ * A physical action always gets the strict check, even with the key, because a person must be present.
+ * Denying never asks.
+ */
+export function deepCheckFor(a: Pick<Action, 'approval'>, signedByKey: boolean): 'physical' | 'approve' | undefined {
+  if (typeof a.approval === 'object' && a.approval?.physical === true) return 'physical';
+  return signedByKey ? undefined : 'approve';
+}

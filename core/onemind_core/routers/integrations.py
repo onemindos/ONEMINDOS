@@ -1,7 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
 """The integration door (lane J1): which device integrations are joined and the devices they registered.
 
-The rules live in core/onemind_core/integrations.py; the contract is sdk/contracts/integrations.md. An
+The rules live in core/onemind_core/integrations.py; the contract is sdk/contracts/integrations.md. Devices come
+from the one device registry (integration_devices/registry.py) that GET /v1/integration-devices reads too, so
+both lists, the Fabric and the TAK feed show the same devices. An
 actuate command is not a route of its own: it is POST /v1/actions type integration.actuate, so a person
 approves it at that moment. Stop reaches every integration through POST /v1/stop."""
 
@@ -16,9 +18,10 @@ from ..auth import Principal
 from ..context import Gateway
 from ..errors import error_responses
 from ..identity.scopes import register_route_scope
+from ..integration_devices.registry import shared
 from ..integrations import Integrations
 
-ORDER = 343  # after bridges (342): devices are read from the bridge intake's latest values
+ORDER = 343  # after bridges (342) and integration_devices (254), whose registry it shares
 TAGS = ["integrations"]
 
 register_route_scope("GET,HEAD", r"/v1/integrations(/devices)?", ("monitoring:read",))
@@ -49,7 +52,7 @@ class DeviceView(BaseModel):
 
 
 def register(app: FastAPI, gw: Gateway) -> None:
-    svc = Integrations(gw)
+    svc = Integrations(gw, shared(app, gw))
     app.state.integrations = svc
 
     @app.get("/v1/integrations", operation_id="integrations.list", tags=TAGS, response_model=list[IntegrationView],
@@ -62,7 +65,7 @@ def register(app: FastAPI, gw: Gateway) -> None:
     @app.get("/v1/integrations/devices", operation_id="integrations.devices", tags=TAGS,
              response_model=list[DeviceView], responses=error_responses(401, 403), openapi_extra=SECURITY)
     def list_devices(p: Principal = Depends(gw.principal)):
-        """Every device of every running integration: type, state, battery, position and its actuate
-        commands, from the latest values the integration posted (owners and adults)."""
+        """Every device in the device registry: type, state, battery, position and its actuate commands, from
+        the latest values each integration posted or registered at the device door (owners and adults)."""
         svc.reader(p)
         return svc.devices()

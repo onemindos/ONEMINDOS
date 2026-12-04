@@ -35,6 +35,13 @@ def call(method, path, body=None, tag="R"):
 STATE = (f"curl -s --unix-socket {SOCK} http://host/v1/network/changes | {PY} -c 'import sys,json;d=json.load(sys.stdin);"
          "p=d[\"pending\"];l=d[\"last\"];print(\"PENDING=\"+(p[\"interface\"] if p else \"none\"));"
          "print(\"LAST=\"+(l[\"result\"] if l else \"none\"))'; ")
+# STATE, asked again each second (up to 30 s) until it reads PENDING=none and LAST=rolled_back; prints the last answer.
+# The host service settles a rolled-back change against NetworkManager's checkpoints when it is asked or on its own
+# 10 s Watch tick, so the record can trail the lease by a few seconds (battery flake NS1, run 47268575787). The demand
+# is unchanged: the last answer must say nothing is pending and the change rolled back.
+STATE_SETTLED = ("for i in $(seq 1 30); do S=$(" + STATE.rstrip("; ") + "); "
+                 "echo \"$S\" | grep -qx PENDING=none && echo \"$S\" | grep -qx LAST=rolled_back && break; sleep 1; done; "
+                 "echo \"$S\"; ")
 FIND = ("for i in $(seq 1 45); do nmcli -t -f TYPE,STATE device | grep -q '^ethernet:connected$' && break; sleep 2; done; "
         "DEV=$(nmcli -t -f DEVICE,TYPE,STATE device | awk -F: '$2==\"ethernet\" && $3==\"connected\" {print $1; exit}'); "
         "CON=$(nmcli -g GENERAL.CONNECTION device show $DEV); ")
@@ -89,7 +96,7 @@ def ns1(vm, record):
         "for i in $(seq 1 60); do ip -4 -o addr show dev $DEV | grep -qF 192.0.2.50/24 || break; sleep 1; done; "
         "for i in $(seq 1 60); do ip -4 -o addr show dev $DEV scope global | grep -q inet && break; sleep 1; done; "
         "echo STATIC_LEFT=$(ip -4 -o addr show dev $DEV | grep -cF 192.0.2.50/24); " + SNAP
-        + "echo CONADDRS=$(nmcli -g ipv4.addresses connection show \"$CON\"); " + STATE, 200)
+        + "echo CONADDRS=$(nmcli -g ipv4.addresses connection show \"$CON\"); " + STATE_SETTLED, 240)
     after = {"static_left": kv(out, "STATIC_LEFT"), "addrs": kv(out, "ADDRS"), "method": kv(out, "METHOD"),
              "conaddrs": kv(out, "CONADDRS"), "pending": kv(out, "PENDING"), "last": kv(out, "LAST")}
     c = {"applied": during["put"] == "200" and during["applied"] == "1" and during["oldgone"] == "0",

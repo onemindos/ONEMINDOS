@@ -154,7 +154,10 @@ class F15OwnerShell(unittest.TestCase):
 import sys, time, termios
 w = lambda t: (sys.stdout.write(t), sys.stdout.flush())
 w("Password: ")
-if "wrong" in sys.stdin.readline():
+a = termios.tcgetattr(0); a[3] &= ~termios.ECHO; termios.tcsetattr(0, termios.TCSAFLUSH, a)
+pw = sys.stdin.readline()
+a[3] |= termios.ECHO; termios.tcsetattr(0, termios.TCSANOW, a)
+if "wrong" in pw:
     w("\\nLogin incorrect\\n"); sys.exit(1)
 w("\\n$ ")
 time.sleep(2); termios.tcflush(0, termios.TCIFLUSH)
@@ -169,6 +172,41 @@ for line in sys.stdin:
                            env={"F15_PW": "pw-for-the-test", "PATH": os.environ["PATH"]})
         self.assertIn("F15LOGIN good_who=admin good_sudo=0 bad_denied=True bad_shell=False", r.stdout, r.stdout + r.stderr)
         self.assertIn("F15GOT good=", r.stdout)
+
+    def test_f15_guest_login_waits_for_echo_off_before_typing_the_password(self):
+        # Battery flake F15 tty2_login=False (runs 47268429206, 47277397388): PAM's misc_conv prints "Password: " and
+        # only then turns echo off with tcsetattr(TCSAFLUSH), discarding anything typed in between. This fake login(1)
+        # does the same with a 1 s gap, and hangs (as login would until its timeout) when the password was flushed.
+        # The script must wait for echo off, so the good login reaches the shell and the bad one is refused.
+        import shutil, stat, subprocess, sys, tempfile
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d)
+        fake = os.path.join(d, "login")
+        open(fake, "w").write(f"""#!{sys.executable}
+import select, sys, time, termios
+w = lambda t: (sys.stdout.write(t), sys.stdout.flush())
+w("Password: ")
+time.sleep(1)
+a = termios.tcgetattr(0); a[3] &= ~termios.ECHO; termios.tcsetattr(0, termios.TCSAFLUSH, a)
+if not select.select([sys.stdin], [], [], 30)[0]:
+    w("\\nLogin timed out\\n"); sys.exit(1)
+pw = sys.stdin.readline()
+a[3] |= termios.ECHO; termios.tcsetattr(0, termios.TCSANOW, a)
+if "wrong" in pw:
+    w("\\nLogin incorrect\\n"); sys.exit(1)
+w("\\n$ ")
+for line in sys.stdin:
+    if "SUDOID" in line: w("SUDOID=0 DONE5\\n")
+    elif "WHO=" in line: w("WHO=admin MARK2\\n$ ")
+    elif line.startswith("exit"): break
+""")
+        os.chmod(fake, os.stat(fake).st_mode | stat.S_IEXEC)
+        script = self.fb.F15_PY.replace('"/bin/login"', repr(fake))
+        r = subprocess.run([sys.executable, "-I", "-c", script], capture_output=True, text=True, timeout=120,
+                           env={"F15_PW": "pw-for-the-test", "PATH": os.environ["PATH"]})
+        self.assertIn("F15LOGIN good_who=admin good_sudo=0 bad_denied=True bad_shell=False", r.stdout, r.stdout + r.stderr)
+        self.assertIn("'echo_off': True", r.stdout)
+        self.assertNotIn("'retyped': True", r.stdout)
 
     def test_f15_got_line_does_not_disturb_the_verdict(self):
         c = self.verdict(GOOD_F15.replace("F15LOGIN", "F15GOT good={'prompt': True} bad={}\nF15LOGIN"))

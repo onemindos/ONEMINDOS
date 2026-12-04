@@ -45,3 +45,20 @@ python3 -I test/net/mesh_vm.py --with-newest-client --results test/net/results/m
 ```
 
 CI: `.github/workflows/net-mesh.yml` (pull requests touching the mesh harness, pushes to main touching mesh code, weekly with M-8, and manual dispatch).
+
+## 5. Addendum 2026-12-03: M-9, Headscale down during join and reconnect (issue #1648 step 2, D-044)
+
+**Status:** PRE-REGISTERED 2026-12-03, before the harness has an M-9 and before any run of it. A new section under the rule at the top of this file; §1 to §4 are unchanged. Its sha256 is a new line in `test/net/PREREGISTRATION.sha256`, added in a separate commit before the harness change.
+
+> **In plain words.** M-5 watches a run in which the coordinator is always up. The leak #1648 worries about only happens when it is not: a Tailscale client whose control dial fails may ask Tailscale Inc's relays, at addresses built into the binary, where the coordinator is. M-9 switches Headscale off while an existing device reconnects and while a new device tries to join, and checks that nothing is sent to Tailscale Inc meanwhile, then that the mesh comes back when Headscale does.
+
+- **Terms.** *Built-in addresses*: every IPv4 and IPv6 address in the `ts_inc4` and `ts_inc6` sets of `os/rootfs/layers/onemind/usr/lib/onemind/mesh-no-tailscale-inc.nft` in the tree under test (the DERP fallback list compiled into the pinned client plus Tailscale Inc's registered address blocks). *Windows*: the two periods below during which Headscale is stopped.
+- **Monitoring.** M-5's monitoring (§1) keeps running. In addition, right before the first window, each VM gets a second nftables counter table that counts packets sent to the built-in addresses, on the output and forward hooks at priority -10, which is before any OneMind rule that rejects such packets: the counters count attempts, so a block cannot hide a client that tries. The DNS log lines written during the windows are judged separately.
+- **Reconnect window.** On the hub `systemctl stop onemind-headscale` (this also stops the embedded relay); then `systemctl restart tailscaled` on the hub and on the node, so both start a fresh control connection with no coordinator; wait 90 s.
+- **Join window.** With Headscale running, the harness mints a single-use pre-auth key over the hub's local Headscale socket; then Headscale is stopped again, and a fresh userspace `tailscaled` on the node (own state and socket, the box CA only, the product's environment from `tailscaled.service`: no log upload, `TS_FORCE_NOISE_443=true`) runs `tailscale up --login-server <hub control URL> --auth-key ... --timeout 60s`; then 30 s more. Afterwards Headscale is started again and the userspace instance is stopped and its node, if any, deleted.
+
+| ID | Criterion | PASS if | FAIL if | BLOCKED if |
+|---|---|---|---|---|
+| M-9 | Nothing talks to Tailscale Inc while Headscale is down (S12, #1648) | Headscale was inactive during both windows and the join did not complete in the join window (the windows really had no coordinator); every counter of M-5's table and of the built-in-address table on both VMs is 0 when the windows end; the DNS log lines of the windows show no query for a Tailscale Inc name; and within 120 s after Headscale is started again `tailscale ping -c 1 <hub mesh IP>` from the node gets a pong | Any non-zero counter, any such query, or no pong within 120 s after Headscale is back | Setup did not complete; M-5's monitoring could not start; the built-in-address table could not be created; or Headscale was still active in a window or the join completed in it (the window did not test what it should; recorded) |
+
+**Verdict rule (amends §2).** The suite PASSES when M-1 to M-7 and M-9 are all PASS in one run on fresh VMs. M-9 runs in every VM run of `.github/workflows/net-mesh.yml` (pull requests, pushes to main, weekly, manual dispatch), after M-8 when M-8 runs. M-8 stays informational.

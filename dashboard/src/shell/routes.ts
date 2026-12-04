@@ -11,11 +11,17 @@ export const href = {
   app: (id: string) => `/market/${encodeURIComponent(id)}`,
   /** Atlas Market (04): the person's own app requests, waiting and decided. */
   marketRequests: '/market/requests',
+  marketCatalogue: '/market/catalogue',
   installed: '/installed',
   /** #617: the Market's Built in tab (GET /v1/system-apps). */
   builtIn: '/built-in',
   sources: '/sources',
   compose: '/compose',
+  /** Market 2.0 task 7: plan a Compose file or Helm chart (what runs, ports, storage, risks), then request the install. */
+  bring: '/bring',
+  /** Market 3.0 task 13: kits, sets of apps each installed by its own approved request. */
+  kits: '/kits',
+  kit: (id: string) => `/kits/${encodeURIComponent(id)}`,
   /** PLG-GIT-01: the Market's Custom tab (apps linked from a Git repository). */
   custom: '/custom',
   manage: (id: string) => `/installed/${encodeURIComponent(id)}`,
@@ -95,6 +101,8 @@ export function toRoute(link: string): string | undefined {
     case 'storage':
       return href.storage;
     case 'settings':
+      // Permissions keeps its tab and rule (approval.auto notices link to /settings/permissions/rules/<id>).
+      if (parts[1] === 'permissions' && parts.length > 2 && parts.slice(2, 4).every((x) => /^[A-Za-z0-9_-]{1,80}$/.test(x))) return `/settings/permissions/${parts.slice(2, 4).join('/')}`;
       return parts[1] ? href.setting(SETTINGS_ALIAS[parts[1]] ?? parts[1]) : href.settings;
     default:
       p = path;

@@ -41,6 +41,7 @@ export interface BoxPin {
 }
 
 const PIN = 'onemind.boxpin.v1';
+const PIN_DER = 'onemind.boxpin.der.v1';
 const SPENT = 'onemind.pair.spent.v1';
 const SPENT_MAX = 64;
 
@@ -56,6 +57,19 @@ export async function loadPin(): Promise<BoxPin | undefined> {
 export async function forgetPin(trust: BoxTrust = defaultTrust()): Promise<void> {
   trust.clear();
   await deleteSecret(PIN);
+  await deleteSecret(PIN_DER);
+}
+
+/** The pinned box CA (public data, base64url DER), kept so a phone with several boxes can pin the right one again. */
+export async function loadPinDer(): Promise<string | undefined> {
+  return (await loadSecret(PIN_DER)) ?? undefined;
+}
+
+/** Pin a box this phone paired with earlier (switching boxes). The app's own TLS trusts one box CA at a time. */
+export async function restorePin(pin: BoxPin, caDer: string, trust: BoxTrust = defaultTrust()): Promise<void> {
+  trust.pin(caDer);
+  await saveSecret(PIN, JSON.stringify(pin));
+  await saveSecret(PIN_DER, caDer);
 }
 
 const codeHash = (code: string) => bytesToHex(sha256(utf8ToBytes(`onemind-pair:${code.trim()}`)));
@@ -143,8 +157,7 @@ async function verifyBox(q: JoinQR, trust: BoxTrust, now: number): Promise<{ pin
 }
 
 async function rememberBox(trust: BoxTrust, pin: BoxPin, caDer: string) {
-  trust.pin(caDer);
-  await saveSecret(PIN, JSON.stringify(pin));
+  await restorePin(pin, caDer, trust);
 }
 
 /** Find the box at one of the code's addresses, check its CA against the code, and pin it. */

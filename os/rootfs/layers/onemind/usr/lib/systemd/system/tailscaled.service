@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # The mesh client (docs/architecture/NETWORKING.md §4; IMG-MESH-01). Based on the unit in the Tailscale
-# 1.104.7 tarball, with deploy/install.sh's drop-in baked in: no log upload to Tailscale Inc (S12), the
+# 1.106.3 tarball, with deploy/install.sh's drop-in baked in: no log upload to Tailscale Inc (S12), the
 # coordinator's certificate checked against the box CA only, and the flannel guard. Ships disabled;
 # onemind-firstboot starts it once the box CA exists. Its state is the bind mount /var/lib/tailscale.
 [Unit]
@@ -19,9 +19,12 @@ Environment=TS_NO_LOGS_NO_SUPPORT=true
 Environment=TS_FORCE_NOISE_443=true
 # Tailscale offers flannel's interfaces as paths; drop its UDP port there (/usr/lib/onemind/mesh-guard.nft).
 ExecStartPre=/usr/sbin/nft -f /usr/lib/onemind/mesh-guard.nft
+# S12 stopgap (#1648, D-044): reject packets to Tailscale Inc's relays built into the client and its address blocks.
+ExecStartPre=/usr/sbin/nft -f /usr/lib/onemind/mesh-no-tailscale-inc.nft
 ExecStart=/usr/sbin/tailscaled --no-logs-no-support --port=41641 --state=/var/lib/tailscale/tailscaled.state --statedir=/var/lib/tailscale --socket=/run/tailscale/tailscaled.sock
 ExecStopPost=/usr/sbin/tailscaled --cleanup
 ExecStopPost=-/usr/sbin/nft delete table inet onemind_mesh_guard
+ExecStopPost=-/usr/sbin/nft delete table inet onemind_no_tailscale_inc
 Restart=on-failure
 RuntimeDirectory=tailscale
 RuntimeDirectoryMode=0755

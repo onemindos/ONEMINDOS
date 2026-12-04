@@ -97,6 +97,19 @@ NODE_EXPORTS = ("status", "event.>", "jobresult.>")
 # Subjects the hub sends to one node.
 NODE_IMPORTS = ("job.>",)
 
+POLICY_STREAM = "ONEMIND_POLICY"  # fabric_policy.py: the newest stop and revoke snapshot per machine (D-029 N7)
+
+
+def policy_get_subject(node_id: str) -> str:
+    """Where a node reads its newest policy snapshot (internal/jobs PolicyGetSubject)."""
+    return f"onemind.node.{node_id}.policyget"
+
+
+def policy_service(node_id: str) -> str:
+    """The one hub service that returns a node's own snapshot: JetStream direct get, last message of
+    its subject (allow_direct on ONEMIND_POLICY). Read-only; a node reads no other node's note."""
+    return f"$JS.API.DIRECT.GET.{POLICY_STREAM}.onemind.node.{node_id}.policy"
+
 # The AGENTS account (#627). An agent principal agent:<token> may use NATS only when <token> is one
 # subject token (the `agent_name` part regex of sdk/schema/onemind.subjects.json): a dotted name
 # would let agent "a" own a prefix of agent "a.b"'s subjects.
@@ -404,6 +417,8 @@ def render_accounts(nodes: Iterable[NodeAccount], services: Iterable[ServiceKey]
         f'      {{stream: "onemind.node.{n.node_id}.{s}", accounts: ["{n.account}"]}}'
         for n in nodes for s in NODE_IMPORTS
     ]
+    if jetstream_max_bytes > 0:  # D-029 N7: each node reads its own stop and revoke snapshot, nothing else
+        exports += [f'      {{service: "{policy_service(n.node_id)}", accounts: ["{n.account}"]}}' for n in nodes]
     if agents or callout:  # the gateway prompts agents and hears their status and heartbeats; agents send requests
         imports += [
             f'      {{service: {{account: "{AGENTS_ACCOUNT}", subject: "agents.prompt.>"}}}}',
@@ -427,6 +442,8 @@ def render_accounts(nodes: Iterable[NodeAccount], services: Iterable[ServiceKey]
             "    imports: [",
             *[f'      {{stream: {{account: "{HUB_ACCOUNT}", subject: "onemind.node.{n.node_id}.{s}"}}}}'
               for s in NODE_IMPORTS],
+            *([f'      {{service: {{account: "{HUB_ACCOUNT}", subject: "{policy_service(n.node_id)}"}}, '
+               f'to: "{policy_get_subject(n.node_id)}"}}'] if jetstream_max_bytes > 0 else []),
             "    ]",
             "  }",
         ]

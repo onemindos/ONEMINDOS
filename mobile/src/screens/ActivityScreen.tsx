@@ -14,7 +14,8 @@ export const APPROVAL_LABEL: Record<string, string> = {
   console: 'at the box console',
 };
 
-export function ActivityScreen() {
+/** Every request and decision: the Activity segment of the Inbox tab, and the standalone Activity route. */
+export function ActivityBody() {
   const t = useTheme();
   const now = useNow();
   const { actions, hubOffsetMs, loading } = useHubData();
@@ -22,8 +23,7 @@ export function ActivityScreen() {
   const hubNow = now + (hubOffsetMs ?? 0);
   const list = sortByRecent(actions ?? []);
   return (
-    <Screen testID="activity">
-      <H1>Activity</H1>
+    <>
       <P muted small>
         Every request and decision, newest first. The hub also keeps a hash-chained audit log; v0 does not serve it over the
         API yet, so this list shows actions only.
@@ -47,6 +47,15 @@ export function ActivityScreen() {
           <Row label="Action id" value={a.id} />
         </Card>
       ))}
+    </>
+  );
+}
+
+export function ActivityScreen() {
+  return (
+    <Screen testID="activity">
+      <H1>Activity</H1>
+      <ActivityBody />
     </Screen>
   );
 }

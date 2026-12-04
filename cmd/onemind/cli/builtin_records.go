@@ -14,11 +14,28 @@ import (
 const builtinRegistryPath = "/v1/builtin-apps"
 
 func builtinRegistryCommand(a *App) *cobra.Command {
-	return &cobra.Command{
-		Use:   "registry",
-		Short: "List the box's built-in apps and their record commands",
+	var all bool
+	cmd := &cobra.Command{
+		Use:   "registry [--all]",
+		Short: "List the box's built-in apps and their record commands; --all adds every installed app (Market, custom, desktop)",
 		Args:  cobra.NoArgs,
 		RunE: func(*cobra.Command, []string) error {
+			if all {
+				// Market 2.0 task 9: one registry for every app, however it was installed.
+				return a.read("/v1/app-registry", func(w io.Writer, value any) error {
+					rows := make([][]string, 0, len(list(value)))
+					for _, entry := range list(value) {
+						app := obj(entry)
+						open := obj(app["open"])
+						target := str(open["route"])
+						if target == "" {
+							target = "flatpak " + str(open["flatpak"])
+						}
+						rows = append(rows, []string{sanitize(str(app["id"])), sanitize(str(app["name"])), str(app["kind"]), sanitize(target), dash(sanitize(str(app["cli"])))})
+					}
+					return table(w, "ID\tNAME\tKIND\tOPENS\tONEMIND COMMAND", rows)
+				})
+			}
 			return a.read(builtinRegistryPath, func(w io.Writer, value any) error {
 				rows := make([][]string, 0, len(list(value)))
 				for _, entry := range list(value) {
@@ -33,6 +50,8 @@ func builtinRegistryCommand(a *App) *cobra.Command {
 			})
 		},
 	}
+	cmd.Flags().BoolVar(&all, "all", false, "every app on the box: built-in, Market, custom (Git, Compose, Helm) and desktop")
+	return cmd
 }
 
 // The generic apps records group discovers every app. These named entry points are
