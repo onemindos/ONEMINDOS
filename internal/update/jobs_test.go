@@ -55,7 +55,10 @@ func TestSignedUpdateJobs(t *testing.T) {
 		t.Fatal(err)
 	}
 	now := time.Now().UTC()
-	verify := &backup.JobVerifier{PubKeyFile: pub, DonePath: done, Now: func() time.Time { return now }}
+	// D-029: the listener's verifier is a machine's (onemind.job/v2 for n1 only, pinned kid, epoch mark).
+	verify := backup.NewNodeJobVerifier("n1", pub, done)
+	verify.Now = func() time.Time { return now }
+	v1 := false
 	signed := func(id, node, version string, issued time.Time) []byte {
 		t.Helper()
 		params := map[string]any{"node_id": node, "rollout_id": "rol_01234567890123456789012345", "version": version}
@@ -66,6 +69,9 @@ func TestSignedUpdateJobs(t *testing.T) {
 		job := map[string]any{"schema": backup.JobSchema, "job_id": id, "action_id": "approved", "kind": "update.apply",
 			"params": params, "params_sha256": fmt.Sprintf("sha256:%x", sha256.Sum256(p)),
 			"issued_at": issued.Format(time.RFC3339), "expires_at": issued.Add(time.Minute).Format(time.RFC3339)}
+		if !v1 {
+			job["schema"], job["aud"], job["kid"], job["policy_epoch"] = backup.JobSchemaV2, "node:"+node, backup.JobKeyID(public), json.Number("1")
+		}
 		canon, err := backup.CanonicalJSON(job)
 		if err != nil {
 			t.Fatal(err)
@@ -95,7 +101,10 @@ func TestSignedUpdateJobs(t *testing.T) {
 		t.Fatal(err)
 	}
 	valid := signed("job_accepted0001", "n1", "1.2.3", now)
-	for _, body := range [][]byte{[]byte(`{"kind":"update.apply"}`), signed("job_foreign0001", "n2", "9.0.0", now),
+	v1 = true
+	unaddressed := signed("job_version1001", "n1", "9.0.0", now) // a v1 job names no machine: refused
+	v1 = false
+	for _, body := range [][]byte{unaddressed, []byte(`{"kind":"update.apply"}`), signed("job_foreign0001", "n2", "9.0.0", now),
 		signed("job_expired0001", "n1", "9.0.0", now.Add(-time.Hour)), valid, valid,
 		signed("job_accepted0002", "n1", "1.2.4", now)} {
 		if err := nc.Publish("onemind.node.n1.job.update.apply", body); err != nil {
@@ -114,7 +123,8 @@ func TestSignedUpdateJobs(t *testing.T) {
 	}
 	stop()
 	<-finished
-	restarted := &backup.JobVerifier{PubKeyFile: pub, DonePath: done, Now: verify.Now}
+	restarted := backup.NewNodeJobVerifier("n1", pub, done)
+	restarted.Now = verify.Now
 	if _, err := restarted.Verify(valid); err == nil {
 		t.Fatal("accepted a replay after listener restart")
 	}

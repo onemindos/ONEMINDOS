@@ -5,7 +5,7 @@
 > The hub's backup agent cannot read a worker's disk, so when an app is installed on a worker the gateway
 > remembers "app X is backed up from machine Y" (one row in `backups_node_apps`). Every scheduled run the gateway
 > still lists the app's volumes and runs its hooks (kubectl reaches every machine), then signs a `backup.run`
-> job (onemind.job/v1, the gateway's one job key) naming only that app and publishes it to
+> job (onemind.job/v2 for that machine, the gateway's one job key) naming only that app and publishes it to
 > `onemind.node.<id>.job.backup.run`. The machine's own onemindd checks the signature and hands the job to its
 > own backup agent (internal/nodebackup). The result is the machine's heartbeat `backup` object, which the
 > app's backup card shows as it is: nothing is invented when the machine says nothing.
@@ -22,7 +22,7 @@ from datetime import timedelta
 from typing import TYPE_CHECKING
 
 from ..ledger import iso, utc
-from .jobs import sign_job
+from .jobs import sign_job_v2
 from .store import NodeAppRow
 
 if TYPE_CHECKING:
@@ -90,7 +90,8 @@ class NodeBackups:
             return "the message bus is not connected, so machine %s was not asked" % node_id
         params: dict = {"reason": reason, "run_id": f"{run_id}.{node_id}"[:128], "apps": entries,
                         "units": units or [f"app:{e['id']}" for e in entries]}
-        job = sign_job(key, RUN_KIND, params, self.gw.clock(), action_id=action_id, ttl=timedelta(minutes=TTL_MINUTES))
+        job = sign_job_v2(key, RUN_KIND, params, self.gw.clock(), node_id=node_id, action_id=action_id,
+                          ttl=timedelta(minutes=TTL_MINUTES))
         bus.publish_threadsafe(subject(node_id), json.dumps(job).encode())
         self.repo.mark_node_sent([e["id"] for e in entries], utc(self.gw.clock()))
         self.gw.audit.append("backup.node_job.sent", None, action_id,

@@ -39,7 +39,7 @@ func runImageFetch(ctx context.Context, key, stateDir string, log *slog.Logger) 
 		return
 	}
 	defer nc.Close()
-	verify := &backup.JobVerifier{PubKeyFile: key, DonePath: filepath.Join(stateDir, "image-jobs.json"), Now: time.Now}
+	verify := backup.NewNodeJobVerifier(os.Getenv("ONEMIND_NODE_ID"), key, filepath.Join(stateDir, "image-jobs.json"))
 	err = imagefetch.Listen(ctx, nc, os.Getenv("ONEMIND_NODE_ID"), runtime.GOARCH, verify,
 		imagefetch.Crictl(k3sBinary, 15*time.Minute), log)
 	if err != nil && ctx.Err() == nil {

@@ -54,6 +54,11 @@ type Config struct {
 	// JobPubKeyFile is the gateway's Ed25519 job public key (PEM). Without
 	// it, signed jobs (restore, browse, configure) are refused.
 	JobPubKeyFile string `json:"job_pubkey_file"`
+	// JobNodeID is set on a joined machine (D-029): the agent then takes only
+	// onemind.job/v2 jobs addressed to this machine, which its node backup
+	// listener forwards; the hub's agent (empty) takes v1 from its gateway.
+	// Empty in agent.json means: ONEMIND_NODE_ID when ONEMIND_NODE_ROLE=node.
+	JobNodeID string `json:"job_node_id,omitempty"`
 	// StorageRoots are the local-path provisioner folders that hold app
 	// volumes (<root>/<pv>_<namespace>_<claim>). App volumes named by the
 	// gateway must resolve under one of them.

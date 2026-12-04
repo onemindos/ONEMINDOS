@@ -35,7 +35,7 @@ func runNodeBackup(ctx context.Context, key, stateDir string, log *slog.Logger) 
 		return
 	}
 	defer nc.Close()
-	verify := &backup.JobVerifier{PubKeyFile: key, DonePath: filepath.Join(stateDir, "backup-jobs.json"), Now: time.Now}
+	verify := backup.NewNodeJobVerifier(os.Getenv("ONEMIND_NODE_ID"), key, filepath.Join(stateDir, "backup-jobs.json"))
 	err = nodebackup.Listen(ctx, nc, os.Getenv("ONEMIND_NODE_ID"), verify, nodebackup.Loopback("http://"+backup.DefaultConfig().Listen), log)
 	if err != nil && ctx.Err() == nil {
 		log.Error("backup.run job listener stopped", "err", err)
