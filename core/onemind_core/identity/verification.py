@@ -156,6 +156,14 @@ class Verification:
         if risk is None and registry.known(t):
             risk = registry.risk_of(t, action.get("params") or {})
         o = self.overrides()
+        if self.svc.gw.actions.is_data_access(t):
+            # Design 25b (D-028): a type that only reaches the owner's own data (a restore copy into a new folder) is
+            # the data.access row, not its risk tier, and never more than that row's ceiling (L1), whatever a
+            # per-type override says: the owner's data never depends on a strong key.
+            row = lv.ROWS["data.access"]
+            need = min(max(self.row_level("data.access", o), lv.rank(o.get(lv.TYPE_KEY_PREFIX + t, "L0"))),
+                       lv.rank(row.maximum))
+            return need, False, "data.access"
         rows = [lv.RISK_TIER.get(str(risk), "tier.T3")]  # an unknown risk is judged as destructive
         if self.svc.gw.actions.is_physical(t):
             rows.append("tier.P")
