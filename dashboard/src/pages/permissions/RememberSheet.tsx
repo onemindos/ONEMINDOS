@@ -10,9 +10,10 @@
 //    gateway returned it. A changed rule is refused (rule_changed), and so is remembering without a passkey.
 // The gateway also refuses what may not be remembered (physical, tainted, above write, hard-floor items,
 // a requester on Locked or Always ask, anything needing a proven key it cannot check yet) and says why.
-import { useMemo, useState } from 'react';
+import { useState } from 'react';
 import { Button, Dialog, type ActionSummary } from '@onemind/ui';
-import { OneMind, type components } from '@onemind/sdk';
+import { type components } from '@onemind/sdk';
+import { useGateway } from '../../lib/gateway';
 import { plainLevelError } from '../../lib/approve';
 import { askBoxCode } from '../../lib/boxcode';
 import { asApiError, explain, read } from '../../lib/permissions';
@@ -40,7 +41,7 @@ export function RememberSheet({ action, onClose, onDone, sign = getPasskey }: {
   // A plain client: the signed assertion is single use and this sheet answers its own step-up (the passkey it
   // shows), so the shared client's in-place step-up must never run a second ceremony or resend an approve.
   const { token } = useSignedIn();
-  const sdk = useMemo(() => new OneMind({ baseUrl: window.location.origin, token, retries: 0 }), [token]);
+  const sdk = useGateway(token);  // the shared client: step-up, verification and box-code handlers (noOwnClient.test)
   const [choice, setChoice] = useState<Choice>({ lifetime: '30d', lapse_unused: true, per_day: 10, notify_after: 'digest', unpin: [] });
   const [perDay, setPerDay] = useState('10'); // as typed: clamped on blur and when sent, never per keystroke
   const [challenge, setChallenge] = useState<Challenge>();

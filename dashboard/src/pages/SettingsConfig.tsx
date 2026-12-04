@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
-import { useId, useMemo, useState, type FormEvent } from 'react';
-import { OneMind, OneMindError, type paths } from '@onemind/sdk';
+import { useId, useState, type FormEvent } from 'react';
+import { OneMindError, type paths } from '@onemind/sdk';
 import { Button, Card } from '@onemind/ui';
 import { t } from '../i18n';
 import { useSignedIn } from '../session';
+import { useGateway } from '../lib/gateway';
 
 type Export = paths['/v1/config/export']['get']['responses'][200]['content']['application/json'];
 type Diff = paths['/v1/config/diff']['post']['responses'][200]['content']['application/json'];
@@ -37,7 +38,7 @@ export function SettingsConfig() {
 }
 
 function LiveConfig({ token }: { token: string }) {
-  const api = useMemo(() => new OneMind({ baseUrl: window.location.origin, token, retries: 1 }), [token]);
+  const api = useGateway(token);  // the shared client: step-up, verification and box-code handlers (noOwnClient.test)
   const input = useId();
   const [files, setFiles] = useState<File[]>([]);
   const [exported, setExported] = useState<Export>();
