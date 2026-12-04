@@ -22,6 +22,7 @@ mod inbox;
 mod join;
 mod joinlink;
 mod manage;
+mod meshd;
 mod meshjoin;
 mod path;
 mod shortcut;
@@ -84,6 +85,11 @@ struct App {
     config_dir: std::path::PathBuf,
     /// Held while a refresh token is traded (renew_token).
     renewing: tokio::sync::Mutex<()>,
+    /// The built-in mesh client (meshd.rs), and the boxes reached through it right now.
+    meshd: meshd::Meshd,
+    via_meshd: Mutex<HashSet<String>>,
+    /// The app's own data folder: the mesh node's state lives under it.
+    data_dir: std::path::PathBuf,
 }
 
 #[derive(Serialize)]
@@ -108,16 +114,26 @@ fn box_and_token(app: &App, id: &str) -> Result<(store::SavedBox, String), Strin
 /// The client for one box: a box joined by its link or code trusts only its pinned CA (join.rs);
 /// a box paired with a pasted token keeps the shared client. A pin that no longer loads fails
 /// closed: the box is then unreachable, never reached without the pin.
+///
+/// Through the built-in mesh client (`b.proxy`, path::via_proxy) the same pinned CA and the same name
+/// check apply (join::pinned_client_proxied); a box without a pinned CA is never reached that way.
 fn http_for(app: &App, b: &store::SavedBox, stream: bool) -> Result<reqwest::Client, String> {
-    match &b.ca_der {
-        Some(hex) => join::pinned_client_via(&join::from_hex(hex).ok_or("ca_invalid")?, stream, &b.dial),
-        None if stream => Ok(api::stream_client()),
-        None => Ok(app.http.clone()),
+    match (&b.ca_der, &b.proxy) {
+        (Some(hex), Some(p)) => join::pinned_client_proxied(&join::from_hex(hex).ok_or("ca_invalid")?, stream, p),
+        (None, Some(_)) => Err("hub_needs_join".into()),
+        (Some(hex), None) => join::pinned_client_via(&join::from_hex(hex).ok_or("ca_invalid")?, stream, &b.dial),
+        (None, None) if stream => Ok(api::stream_client()),
+        (None, None) => Ok(app.http.clone()),
     }
 }
 
 /// The box over the path in use now (the last one `routed` chose; home before the first choice).
 fn current(app: &App, b: &store::SavedBox) -> store::SavedBox {
+    if app.via_meshd.lock().unwrap().contains(&b.id) {
+        if let Some(p) = app.meshd.proxy_for(&b.id) {
+            return path::via_proxy(b, p);
+        }
+    }
     let (r, dial) = app.route.lock().unwrap().get(&b.id).cloned().unwrap_or((path::Route::Lan, Vec::new()));
     path::with_route(b, r, &dial)
 }
@@ -140,9 +156,14 @@ async fn resolve_away(addr: &str) -> Vec<std::net::SocketAddr> {
 /// Choose the path for a box: try the paths its preference allows, in path::ORDER, over the pinned
 /// client, and keep the first that answers. A box with only its home address is not probed. When no
 /// allowed path answers, the last path stays (the status then reports the box as not reachable).
+///
+/// Last, only when no direct path answered: the built-in mesh client, when it is connected for this
+/// box (meshd::decide), over the same pinned client.
 async fn routed(app: &App, b: &store::SavedBox) -> store::SavedBox {
     let tries = path::candidates(b);
-    if tries == [path::Route::Lan] && b.path_pref == path::AUTO {
+    let embedded = app.meshd.proxy_for(&b.id);
+    if tries == [path::Route::Lan] && b.path_pref == path::AUTO && embedded.is_none() {
+        app.via_meshd.lock().unwrap().remove(&b.id);
         return b.clone();
     }
     for r in tries {
@@ -156,10 +177,23 @@ async fn routed(app: &App, b: &store::SavedBox) -> store::SavedBox {
         let view = path::with_route(b, r, &dial);
         let Ok(http) = http_for(app, &view, false) else { return current(app, b) };
         if discovery::probe(&http, &view.url).await {
+            app.via_meshd.lock().unwrap().remove(&b.id);
             app.route.lock().unwrap().insert(b.id.clone(), (r, dial));
             return view;
         }
     }
+    let mesh_allowed = b.path_pref == path::AUTO || b.path_pref == path::MESH_PREF;
+    if let (true, meshd::Reach::Mesh(p)) = (mesh_allowed, meshd::decide(false, &app.meshd.status(), embedded.as_ref(), &b.id)) {
+        let view = path::via_proxy(b, p);
+        if let Ok(http) = http_for(app, &view, false) {
+            if discovery::probe(&http, &view.url).await {
+                app.via_meshd.lock().unwrap().insert(b.id.clone());
+                app.route.lock().unwrap().insert(b.id.clone(), (path::Route::Mesh, Vec::new()));
+                return view;
+            }
+        }
+    }
+    app.via_meshd.lock().unwrap().remove(&b.id);
     current(app, b)
 }
 
@@ -312,6 +346,10 @@ async fn set_path(app_handle: AppHandle, app: State<'_, App>, id: String, pref: 
 
 #[tauri::command]
 fn remove_box(app_handle: AppHandle, app: State<'_, App>, id: String) -> Result<(), String> {
+    // Unpairing ends this computer's mesh node for the box and forgets its state.
+    app.meshd.stop_for(&id);
+    app.via_meshd.lock().unwrap().remove(&id);
+    let _ = std::fs::remove_dir_all(meshd::state_dir(&app.data_dir, &id));
     store::delete_token(&id);
     app.store.remove(&id)?;
     app.last.lock().unwrap().remove(&id);
@@ -987,7 +1025,11 @@ async fn mesh_info(app: State<'_, App>, id: String) -> Result<meshjoin::MeshInfo
     let (b, t) = box_and_token(&app, &id)?;
     let http = http_for(&app, &b, false)?;
     match api::get(&http, &b.url, Some(&t), meshjoin::DEVICES_PATH).await.map_err(|e| e.code())? {
-        Some(v) => Ok(meshjoin::parse_devices(&v, meshjoin::find_client().is_some())),
+        Some(v) => {
+            let mut m = meshjoin::parse_devices(&v, meshjoin::find_client().is_some());
+            m.builtin = meshd::binary().is_some();
+            Ok(m)
+        }
         None => Err("mesh_not_offered".into()),
     }
 }
@@ -1031,12 +1073,34 @@ async fn mesh_request(app_handle: AppHandle, app: State<'_, App>, id: String, la
     Ok(api::s(&v, "id").unwrap_or_default())
 }
 
-/// Steps 3 and 4: only with the Tailscale client present, collect the approved key once and sign the
-/// client in to the box's Headscale with it (meshjoin::sign_in). The key never reaches the web view.
+/// Steps 3 and 4: collect the approved key once and join the box's Headscale with it. With the built-in
+/// client (meshd.rs) in this build, the key goes to it (start_meshd); otherwise only with the Tailscale
+/// client present, which is signed in with it (meshjoin::sign_in). The key never reaches the web view.
 #[tauri::command]
 async fn mesh_connect(app_handle: AppHandle, app: State<'_, App>, id: String, action_id: String) -> Result<(), String> {
     if !api::safe_id(&action_id) {
         return Err("invalid_id".into());
+    }
+    if meshd::binary().is_some() {
+        let (b, t) = box_and_token(&app, &id)?;
+        if b.ca_der.is_none() {
+            return Err("hub_needs_join".into());
+        }
+        let v = api::post(&http_for(&app, &b, false)?, &b.url, &t, meshjoin::KEY_PATH, &json!({ "action_id": action_id })).await.map_err(mesh_err)?;
+        let (control, key) = (api::s(&v, "control_url").unwrap_or_default(), api::s(&v, "auth_key").unwrap_or_default());
+        if !meshjoin::control_ok(&control) {
+            return Err("mesh_control_refused".into());
+        }
+        if !meshjoin::key_ok(&key) {
+            return Err("mesh_key_refused".into());
+        }
+        let mut saved = app.store.get(&id).ok_or("unknown_box")?;
+        saved.mesh_control = Some(control.trim_end_matches('/').to_string());
+        saved.mesh_label = api::s(&v, "label").filter(|l| meshjoin::label_ok(l));
+        saved.meshd_on = true;
+        only_meshd_box(&app, &id)?;
+        app.store.upsert(saved.clone())?;
+        return start_meshd(&app_handle, &app, &saved, Some(&key));
     }
     let client = meshjoin::find_client().ok_or("mesh_client_missing")?;
     let dir = app_handle.path().app_cache_dir().map_err(|_| "mesh_key_file".to_string())?;
@@ -1044,6 +1108,80 @@ async fn mesh_connect(app_handle: AppHandle, app: State<'_, App>, id: String, ac
     let v = api::post(&http_for(&app, &b, false)?, &b.url, &t, meshjoin::KEY_PATH, &json!({ "action_id": action_id })).await.map_err(mesh_err)?;
     let (control, key) = (api::s(&v, "control_url").unwrap_or_default(), api::s(&v, "auth_key").unwrap_or_default());
     meshjoin::sign_in(&client, &dir, &control, &key).await
+}
+
+// ---- the built-in mesh client (meshd.rs) ----
+
+/// Start the sidecar for a box that joined the mesh with it. `key`: the one-time key, only right after
+/// collecting it; later starts use the node's saved state. The key goes into a file only this user can
+/// read, which the sidecar deletes once it has read it (and the app deletes if the start fails).
+fn start_meshd(app_handle: &AppHandle, app: &App, b: &store::SavedBox, key: Option<&str>) -> Result<(), String> {
+    let bin = meshd::binary().ok_or("meshd_not_bundled")?;
+    let control = b.mesh_control.as_deref().ok_or("meshd_not_joined")?;
+    let der = join::from_hex(b.ca_der.as_deref().ok_or("hub_needs_join")?).ok_or("ca_invalid")?;
+    let dir = meshd::state_dir(&app.data_dir, &b.id);
+    std::fs::create_dir_all(&dir).map_err(|_| "mesh_state_dir".to_string())?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700));
+    }
+    let ca = dir.join("box-ca.pem");
+    std::fs::write(&ca, meshd::ca_pem(&der)).map_err(|_| "mesh_state_dir".to_string())?;
+    let key_file = match key {
+        Some(k) => {
+            let f = dir.join("join-key");
+            meshjoin::write_private(&f, k).map_err(|_| "mesh_key_file".to_string())?;
+            Some(f)
+        }
+        None => None,
+    };
+    let started = meshd::args(control, &dir, key_file.as_deref(), Some(&ca), b.mesh_label.as_deref().unwrap_or("onemind-desktop"))
+        .map_err(str::to_string)
+        .and_then(|args| {
+            let handle = app_handle.clone();
+            app.meshd.start(&bin, &args, &b.id, Arc::new(move |s: meshd::Status| {
+                let _ = handle.emit("meshd", &s);
+            }))
+        });
+    if started.is_err() {
+        if let Some(f) = key_file {
+            let _ = std::fs::remove_file(f);
+        }
+    }
+    started
+}
+
+/// One box at a time: switching the built-in client on for one box switches it off for the others.
+fn only_meshd_box(app: &App, id: &str) -> Result<(), String> {
+    for mut other in app.store.list().into_iter().filter(|b| b.id != id && b.meshd_on) {
+        other.meshd_on = false;
+        app.via_meshd.lock().unwrap().remove(&other.id);
+        app.store.upsert(other)?;
+    }
+    Ok(())
+}
+
+/// What the Settings row shows (real state only; `off` until the sidecar runs).
+#[tauri::command]
+fn meshd_status(app: State<'_, App>) -> meshd::Status {
+    app.meshd.status()
+}
+
+/// The Settings switch. On: start the built-in client for a box that joined the mesh with it. Off: stop it.
+#[tauri::command]
+async fn meshd_set(app_handle: AppHandle, app: State<'_, App>, id: String, on: bool) -> Result<meshd::Status, String> {
+    let mut b = app.store.get(&id).ok_or("unknown_box")?;
+    if on {
+        only_meshd_box(&app, &id)?;
+        start_meshd(&app_handle, &app, &b, None)?;
+    } else {
+        app.meshd.stop_for(&id);
+        app.via_meshd.lock().unwrap().remove(&id);
+    }
+    b.meshd_on = on;
+    app.store.upsert(b)?;
+    Ok(app.meshd.status())
 }
 
 // ---- box management (manage.rs): every write only FILES a request; an owner approves it ----
@@ -1235,6 +1373,13 @@ async fn refresh_one(app_handle: &AppHandle, b: &store::SavedBox) {
             }
         },
     };
+    let mut st = st;
+    if !st.reachable && st.error.as_deref() == Some("unreachable") && app.store.get(&b.id).is_some_and(|s| s.meshd_on) {
+        // Not reachable directly, and the built-in mesh could not stand in: say why (meshd::decide).
+        if let meshd::Reach::Unreachable(code) = meshd::decide(false, &app.meshd.status(), app.meshd.proxy_for(&b.id).as_ref(), &b.id) {
+            st.error = Some(code.into());
+        }
+    }
     notify_new(app_handle, b, &st);
     app.last.lock().unwrap().insert(b.id.clone(), st.clone());
     let _ = app_handle.emit("status", &st);
@@ -1529,7 +1674,17 @@ pub fn run() {
                 hub_box: Mutex::new(None),
                 hub_jar: hub::Jar::default(),
                 renewing: tokio::sync::Mutex::new(()),
+                meshd: meshd::Meshd::new(meshd::binary().is_some()),
+                via_meshd: Mutex::new(HashSet::new()),
+                data_dir: app.path().app_data_dir().expect("data dir"),
             });
+            // The built-in mesh client comes back on for the box it was switched on for.
+            {
+                let state = app.state::<App>();
+                if let Some(b) = state.store.list().into_iter().find(|b| b.meshd_on && b.mesh_control.is_some()) {
+                    let _ = start_meshd(app.handle(), &state, &b, None);
+                }
+            }
 
             let needs = MenuItem::with_id(app, "needs", "Nothing needs you", true, None::<&str>)?;
             app.manage(NeedsItem(needs.clone()));
@@ -1717,6 +1872,8 @@ pub fn run() {
             mesh_trust,
             mesh_request,
             mesh_connect,
+            meshd_status,
+            meshd_set,
             open_hub,
             open_hub_link,
             refresh,
@@ -1753,6 +1910,14 @@ pub fn run() {
             hide,
             quit
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running OneMind desktop");
+        .build(tauri::generate_context!())
+        .expect("error while running OneMind desktop")
+        .run(|app_handle, event| {
+            // Quitting ends the mesh node with the app (it would also exit when its stdin closes).
+            if let tauri::RunEvent::Exit = event {
+                if let Some(app) = app_handle.try_state::<App>() {
+                    app.meshd.stop_now();
+                }
+            }
+        });
 }

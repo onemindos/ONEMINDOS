@@ -30,7 +30,8 @@ import (
 type Config struct {
 	LoginServer string         // the box's Headscale, https://host[:port], from POST /v1/mesh/devices/key control_url
 	StateDir    string         // the node's state, under the app's own data folder
-	Box         netip.AddrPort // the box's mesh address (the gateway on ONEMIND_MESH_HUB_IP): the only place the proxy dials
+	Box         netip.AddrPort // the box's mesh address, when the app names it; else learned from the box's Headscale (BoxName)
+	BoxPort     uint16         // the gateway's port on the mesh (443: the mesh policy lets people reach the hub on tcp:443)
 	Hostname    string         // the name this computer shows on the mesh
 	AuthKeyFile string         // the one-time key, in a file only this user can read; deleted once read
 	CAFile      string         // the box CA (PEM), the only roots the node trusts where the OS allows it
@@ -40,6 +41,11 @@ type Config struct {
 // Mesh address ranges: the CGNAT block Headscale hands out and the Tailscale ULA block (the same two the
 // box CA pins, core/onemind_core/ca.py MESH_NETS).
 var meshNets = []netip.Prefix{netip.MustParsePrefix("100.64.0.0/10"), netip.MustParsePrefix("fd7a:115c:a1e0::/48")}
+
+// BoxName is the box's own name on its mesh: Headscale's extra record (NETWORKING §10, onemind_firstboot.py
+// mesh_extra_records) points it at the hub's mesh address, and the box certificate always carries it
+// (core/onemind_core/ca.py gateway_names). The desktop app speaks TLS to this name through the proxy.
+const BoxName = "hub.onemind.internal"
 
 // Company control and log hosts. A login server under one of these is refused before the node starts
 // (the hardening patch already maps the login/controlplane names to a dead default; this refuses the rest).
@@ -138,9 +144,11 @@ func ParseArgs(args []string, stderr io.Writer) (Config, error) {
 	fs.SetOutput(stderr)
 	var c Config
 	var login, box string
+	var boxPort uint
 	fs.StringVar(&login, "login-server", "", "the box's own Headscale, https://host[:port] (required, no default)")
 	fs.StringVar(&c.StateDir, "state-dir", "", "absolute folder for the node's state, under the app's data folder (required)")
-	fs.StringVar(&box, "box", "", "the box's mesh ip:port, the only address the proxy dials (required)")
+	fs.StringVar(&box, "box", "", "the box's mesh ip:port; default: what the box's Headscale says hub.onemind.internal is, on --box-port")
+	fs.UintVar(&boxPort, "box-port", 443, "the box gateway's port on the mesh")
 	fs.StringVar(&c.Hostname, "hostname", "onemind-desktop", "the name this computer shows on the mesh")
 	fs.StringVar(&c.AuthKeyFile, "auth-key-file", "", "file with the one-time join key (read once, then deleted)")
 	fs.StringVar(&c.CAFile, "ca-file", "", "the box CA in PEM, the only roots trusted where the OS allows it")
@@ -158,9 +166,16 @@ func ParseArgs(args []string, stderr io.Writer) (Config, error) {
 	if c.LoginServer, err = CheckLoginServer(login); err != nil {
 		return Config{}, err
 	}
-	if c.Box, err = CheckBox(box); err != nil {
-		return Config{}, err
+	if box != "" {
+		if c.Box, err = CheckBox(box); err != nil {
+			return Config{}, err
+		}
+		boxPort = uint(c.Box.Port())
 	}
+	if boxPort == 0 || boxPort > 65535 {
+		return Config{}, fmt.Errorf("--box-port must be 1-65535, got %d", boxPort)
+	}
+	c.BoxPort = uint16(boxPort)
 	if c.StateDir == "" || !filepath.IsAbs(c.StateDir) {
 		return Config{}, errors.New("--state-dir must be an absolute folder under the app's data folder")
 	}

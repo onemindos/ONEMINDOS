@@ -159,7 +159,10 @@ func run(c Config, ev *Emitter) error {
 	if err != nil {
 		return err
 	}
-	p := &Proxy{Box: c.Box, Token: token, Dial: srv.Dial}
+	p := &Proxy{BoxPort: c.BoxPort, Token: token, Dial: srv.Dial}
+	if c.Box.IsValid() {
+		p.SetBox(c.Box)
+	}
 	addr, err := p.Listen()
 	if err != nil {
 		return coded{"mesh_proxy_failed", err}
@@ -198,15 +201,29 @@ func run(c Config, ev *Emitter) error {
 			continue
 		}
 		word := StateWord(n.State.String())
-		ip := ""
+		ip, box := "", ""
 		if word == "connected" {
 			if st, err := lc.Status(ctx); err == nil && len(st.TailscaleIPs) > 0 {
 				ip = firstV4(st.TailscaleIPs).String()
+				if !c.Box.IsValid() {
+					var recs [][3]string
+					for _, r := range st.ExtraRecords {
+						recs = append(recs, [3]string{r.Name, r.Type, r.Value})
+					}
+					if a, ok := BoxFromRecords(recs, c.BoxPort); ok {
+						p.SetBox(a)
+					}
+				}
+			}
+			if a, ok := p.Box(); ok {
+				box = a.String()
+			} else {
+				ev.Emit(Event{Event: "error", Code: "mesh_box_unknown"})
 			}
 		}
-		if word+ip != last {
-			last = word + ip
-			ev.Emit(Event{Event: "state", State: word, IP: ip})
+		if word+ip+box != last {
+			last = word + ip + box
+			ev.Emit(Event{Event: "state", State: word, IP: ip, Box: box})
 		}
 	}
 }

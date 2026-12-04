@@ -121,13 +121,19 @@ func TestParseArgsRefusals(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.LoginServer != "https://hub.onemind.internal:8444" || c.Box != netip.MustParseAddrPort("100.64.0.1:8443") || c.Hostname != "onemind-desktop" {
+	if c.LoginServer != "https://hub.onemind.internal:8444" || c.Box != netip.MustParseAddrPort("100.64.0.1:8443") || c.BoxPort != 8443 || c.Hostname != "onemind-desktop" {
 		t.Fatalf("parsed %+v", c)
+	}
+	c, err = ParseArgs(without(validArgs(), "--box"), io.Discard)
+	if err != nil || c.Box.IsValid() || c.BoxPort != 443 {
+		t.Fatalf("without --box the box is learned later, on port 443: %+v %v", c, err)
 	}
 	cases := map[string][]string{
 		"no state dir":       without(validArgs(), "--state-dir"),
 		"relative state dir": append(without(validArgs(), "--state-dir"), "--state-dir", "mesh"),
-		"no box":             without(validArgs(), "--box"),
+		"box outside mesh":   append(without(validArgs(), "--box"), "--box", "192.0.2.1:443"),
+		"box port zero":      append(without(validArgs(), "--box"), "--box-port", "0"),
+		"box port too big":   append(without(validArgs(), "--box"), "--box-port", "70000"),
 		"bad hostname":       append(validArgs(), "--hostname", "Zeus Mac"),
 		"relative key file":  append(validArgs(), "--auth-key-file", "key"),
 		"relative ca file":   append(validArgs(), "--ca-file", "ca.pem"),

@@ -154,6 +154,17 @@ pub fn with_route(b: &SavedBox, route: Route, dial: &[SocketAddr]) -> SavedBox {
     v
 }
 
+/// The box through the built-in mesh client's proxy (meshd.rs): the box's own TLS name on the
+/// gateway's mesh port, sent through the loopback proxy, which maps that name to the box's mesh
+/// address. Same box, same pin: only the way in changes.
+pub fn via_proxy(b: &SavedBox, p: crate::meshd::ProxyCred) -> SavedBox {
+    let mut v = b.clone();
+    v.dial.clear();
+    v.url = away_url(crate::meshd::GATEWAY_PORT);
+    v.proxy = Some(p);
+    v
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -254,6 +265,18 @@ mod tests {
             assert_eq!(away_from_box(Some(bad), &b), None, "{bad}");
         }
         assert_eq!(away_from_box(None, &b), None);
+    }
+
+    #[test]
+    fn the_built_in_mesh_speaks_to_the_box_name_with_the_same_pin() {
+        let b = every_path();
+        let p = crate::meshd::ProxyCred { addr: "127.0.0.1:50000".into(), token: "t".into() };
+        let v = via_proxy(&b, p.clone());
+        assert_eq!(v.url, "https://hub.onemind.internal");
+        assert_eq!(v.proxy, Some(p));
+        assert_eq!((v.id.as_str(), v.ca_der.as_ref()), (b.id.as_str(), b.ca_der.as_ref()), "same box, same pin");
+        assert!(v.dial.is_empty());
+        assert_eq!(with_route(&b, Route::Lan, &[]).proxy, None, "the other paths never use the proxy");
     }
 
     #[test]

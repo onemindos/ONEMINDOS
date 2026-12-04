@@ -31,19 +31,40 @@ type DialFunc func(ctx context.Context, network, addr string) (net.Conn, error)
 //   - it listens on 127.0.0.1 only, on a random port;
 //   - every request needs the per-run token (Proxy-Authorization: Basic onemind:<token>), which only the
 //     parent process sees, on this process's stdout;
-//   - CONNECT only, and only to the one box mesh address it was started with: it is not a way onto the
-//     internet or onto other mesh devices;
+//   - CONNECT only, and only to the box: its mesh ip:port, or BoxName on the box port, which it never
+//     resolves but maps to the box's mesh address. It is not a way onto the internet or other mesh devices;
 //   - it only forwards bytes: the app still speaks TLS end to end to the box and checks the box CA pin,
 //     so the proxy (and the mesh) never sees or vouches for the content.
 type Proxy struct {
-	Box   netip.AddrPort
-	Token string
-	Dial  DialFunc
+	BoxPort uint16
+	Token   string
+	Dial    DialFunc
 	// DialTimeout bounds one mesh dial; 0 means 15 s.
 	DialTimeout time.Duration
 
-	ln net.Listener
-	wg sync.WaitGroup
+	mu  sync.Mutex
+	box netip.AddrPort // zero until known
+	ln  net.Listener
+	wg  sync.WaitGroup
+}
+
+// SetBox sets the box's mesh address. Anything outside the mesh ranges is ignored.
+func (p *Proxy) SetBox(a netip.AddrPort) bool {
+	a = netip.AddrPortFrom(a.Addr().Unmap(), a.Port())
+	if !IsMeshAddr(a.Addr()) || a.Port() == 0 {
+		return false
+	}
+	p.mu.Lock()
+	p.box = a
+	p.mu.Unlock()
+	return true
+}
+
+// Box is the box's mesh address, if known.
+func (p *Proxy) Box() (netip.AddrPort, bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.box, p.box.IsValid()
 }
 
 // NewToken returns 32 random bytes in hex.
@@ -92,10 +113,19 @@ func (p *Proxy) authorized(h string) bool {
 	return p.Token != "" && subtle.ConstantTimeCompare(raw, []byte(want)) == 1
 }
 
-// target is the box address in the form a CONNECT names it; a name or any other address is refused.
+// allowed: the CONNECT names the box, by BoxName on the box port or by its mesh ip:port. Any other name
+// or address is refused. The name is never resolved: it always means the box's mesh address.
 func (p *Proxy) allowed(hostport string) bool {
+	host, port, err := net.SplitHostPort(hostport)
+	if err != nil {
+		return false
+	}
+	if strings.EqualFold(strings.TrimSuffix(host, "."), BoxName) {
+		return port == strconv.Itoa(int(p.BoxPort))
+	}
 	ap, err := netip.ParseAddrPort(hostport)
-	return err == nil && netip.AddrPortFrom(ap.Addr().Unmap(), ap.Port()) == p.Box
+	box, known := p.Box()
+	return err == nil && known && netip.AddrPortFrom(ap.Addr().Unmap(), ap.Port()) == box
 }
 
 func reply(c net.Conn, code int, msg string) {
@@ -126,12 +156,17 @@ func (p *Proxy) handle(ctx context.Context, c net.Conn) {
 		reply(c, http.StatusForbidden, "only the paired box's mesh address")
 		return
 	}
+	box, known := p.Box()
+	if !known {
+		reply(c, http.StatusServiceUnavailable, "the box's mesh address is not known yet")
+		return
+	}
 	timeout := p.DialTimeout
 	if timeout == 0 {
 		timeout = 15 * time.Second
 	}
 	dctx, cancel := context.WithTimeout(ctx, timeout)
-	up, err := p.Dial(dctx, "tcp", p.Box.String())
+	up, err := p.Dial(dctx, "tcp", box.String())
 	cancel()
 	if err != nil {
 		reply(c, http.StatusBadGateway, "the box is not reachable over the mesh")
@@ -174,6 +209,7 @@ type Event struct {
 	Token string `json:"token,omitempty"` // proxy: the Basic password
 	State string `json:"state,omitempty"` // state: starting | needs_key | connecting | connected | stopped
 	IP    string `json:"ip,omitempty"`    // state connected: this computer's mesh address
+	Box   string `json:"box,omitempty"`   // state connected: the box's mesh address the proxy dials
 	Code  string `json:"code,omitempty"`  // error: a stable code the app turns into words
 }
 
@@ -188,6 +224,20 @@ func (e *Emitter) Emit(ev Event) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	_, _ = e.W.Write(append(b, '\n'))
+}
+
+// BoxFromRecords finds BoxName among the DNS records the box's Headscale sent (name, type, value) and
+// returns it on port, only when it is a mesh address.
+func BoxFromRecords(records [][3]string, port uint16) (netip.AddrPort, bool) {
+	for _, r := range records {
+		if !strings.EqualFold(strings.TrimSuffix(r[0], "."), BoxName) || (r[1] != "" && r[1] != "A" && r[1] != "AAAA") {
+			continue
+		}
+		if a, err := netip.ParseAddr(r[2]); err == nil && IsMeshAddr(a) && a.Zone() == "" {
+			return netip.AddrPortFrom(a.Unmap(), port), true
+		}
+	}
+	return netip.AddrPort{}, false
 }
 
 // StateWord maps an upstream backend state name to the app's word.
