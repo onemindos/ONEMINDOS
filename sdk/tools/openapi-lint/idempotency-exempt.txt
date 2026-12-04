@@ -129,3 +129,4 @@ POST /v1/ssh/sessions  # reports one phone terminal session to the audit log and
 PUT /v1/integration-devices/{device_id}  # registering the same device twice leaves one record with the same fields
 DELETE /v1/integration-devices/{device_id}  # removing a device twice is the same as once (the second answers 404)
 POST /v1/integration-devices/{device_id}/telemetry  # a replay only rewrites the device's latest values
+POST /v1/config/diff  # read-only comparison against a consistent snapshot, with no ledger or configuration writes

@@ -261,13 +261,20 @@ export class HttpApi implements OneMindApi {
     // A read refused only for pace (429 with a short Retry-After) is sent again, at most twice (lib/rateLimit.ts);
     // the same read asked for by several screens at once is one request (lib/coalesce.ts; a write ends that sharing).
     const transport = withProtocol(withReadCoalescing(withRateLimitRetry(opts.fetchFn ?? ((input, init) => fetch(input, init)))));
+    // Age hub timestamps against the hub's clock, including responses through the SDK.
+    const timed = async (input: string, init?: RequestInit) => {
+      const res = await transport(input, init);
+      const hubDate = Date.parse(res.headers.get('Date') ?? '');
+      if (!Number.isNaN(hubDate)) this.offsetMs = hubDate - Date.now();
+      return res;
+    };
     // Every request leaves through here (req, sdkCall and the SDK's own calls), so this is where a
     // write drops the shared reads: before it is sent, and again once it settles, so a read that
     // started while the write was in flight is not reused afterwards.
     this.fetchFn = (input, init) => {
-      if (!isWrite(init?.method)) return transport(input, init);
+      if (!isWrite(init?.method)) return timed(input, init);
       this.dropShared();
-      return transport(input, init).finally(() => this.dropShared());
+      return timed(input, init).finally(() => this.dropShared());
     };
     this.sdk = new OneMind({ baseUrl: new URL(this.base || '/', globalThis.location?.origin ?? 'http://localhost').href, token: opts.token, fetch: (input, init) => this.fetchFn(String(input), init), retries: 1, stepUp: getPasskey, stepUpVerification: askVerification, boxCode: askBoxCode });
   }
@@ -296,11 +303,6 @@ export class HttpApi implements OneMindApi {
     } catch (e) {
       throw new ApiError(0, 'network', e instanceof Error ? e.message : 'Network error');
     }
-    // The hub stamps last_seen with its own clock; the Date header lets the UI
-    // age it on that clock instead of the browser's (1 s resolution is enough
-    // for the 30 s / 120 s thresholds).
-    const hubDate = Date.parse(res.headers.get('Date') ?? '');
-    if (!Number.isNaN(hubDate)) this.offsetMs = hubDate - Date.now();
     const text = await res.text();
     let data: unknown = undefined;
     if (text) {
@@ -408,7 +410,11 @@ export class HttpApi implements OneMindApi {
       return value;
     }
     catch (e) {
-      if (e instanceof OneMindError) throw new ApiError(e.status, KNOWN_CODES.has(e.code) || e.code === 'network' ? e.code as ApiError['code'] : 'unknown', e.message, e.reason, e.details && [...e.details]);
+      if (e instanceof OneMindError) {
+        const fallback = e.status === 401 ? 'unauthenticated' : 'unknown';
+        const code = KNOWN_CODES.has(e.code) || e.code === 'network' ? e.code as ApiError['code'] : fallback;
+        throw new ApiError(e.status, code, e.message, e.reason, e.details && [...e.details]);
+      }
       throw e;
     }
   }

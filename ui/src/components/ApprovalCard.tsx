@@ -90,6 +90,7 @@ export const ACTION_WORDS: Record<string, string> = {
   'node.wake': 'Wake up',
   'node.remove': 'Remove',
   'repair.apply': 'Fix',
+  'config.apply': 'Apply box configuration',
   'exposure.enable': 'Expose to the internet',
   'legacy.contact.add': 'Add legacy contact',
   'machine.attach_device': 'Attach a device to a machine',

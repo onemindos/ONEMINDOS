@@ -115,6 +115,7 @@ var groups = []func(a *App) []*cobra.Command{
 	usersCommands,
 	legacyCommands,
 	backupCommands,
+	configCommands,
 	careCommands,
 	grantsCommands,
 	nameCommands,
