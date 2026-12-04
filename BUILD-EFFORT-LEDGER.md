@@ -9,6 +9,10 @@ How much AI work has gone into building OneMind OS: every Claude Code **dynamic 
 
 ## Totals
 
+Two separate measurements follow. They use different sources and different units, so they are **not added together**: the first is dynamic-workflow runs up to 2026-11-27 (rounded app figures), the second is a later window measured from repo history and local transcripts (see [2026-11-28 to 2026-12-04](#2026-11-28-to-2026-12-04)). Totals to date for the repo itself are in the later section.
+
+### Up to 2026-11-27 (dynamic workflow runs)
+
 | What | Amount |
 |---|---|
 | Workflow runs recorded | **164** (134 different workflows) |
@@ -21,7 +25,57 @@ How much AI work has gone into building OneMind OS: every Claude Code **dynamic 
 | Longest run | `sprint-wave-4`: 8h2m4s |
 | Most agents in one run | `landing-crew-2`: 98 agents |
 
-## By kind of work
+## 2026-11-28 to 2026-12-04
+
+Measured on 2026-12-04 (about 02:40 ET). Each number says whether it is **exact** (a count read from a source) or **approximate**. Nothing here is estimated or guessed, and the three blocks below measure different things, so do not add them together or to the workflow totals above.
+
+### (a) Repository facts (exact, from GitHub search and git)
+
+PR counts are by UTC day (GitHub search). Commit counts are by the commit's own date in New York time on `main`; a commit made on one day can land on `main` days later, so merges and commits do not line up per day.
+
+| Day | PRs opened | PRs merged | Commits on main |
+|---|--:|--:|--:|
+| 2026-11-28 | 33 | 83 | 263 |
+| 2026-11-29 | 3 | 15 | 12 |
+| 2026-11-30 | 3 | 0 | 0 |
+| 2026-12-01 | 85 | 0 | 264 |
+| 2026-12-02 | 159 | 0 | 566 |
+| 2026-12-03 | 44 | 151 | 105 |
+| 2026-12-04 (partial) | 28 | 2 | 0 |
+| **Window** | **355** | **251** | **1,210** |
+
+Merged PRs are those merged into any base branch (trains included). The trains landed in bulk on 2026-11-28 and 2026-12-03, which is why merges cluster there.
+
+To date (exact): **801 PRs merged**, **1,186 PRs opened**, **5,354 commits on main** (261 first-parent entries, meaning merges and direct commits; the rest arrive inside merged branches). First commit: 2026-11-10. Latest commit on main at measurement: 2026-12-03 23:42 ET.
+
+### (b) Claude Code subagent usage (approximate, partial)
+
+Source: task-notification blocks (`<subagent_tokens>`, `<tool_uses>`, `<duration_ms>`) in local Claude Code session transcripts modified 2026-11-28 to 2026-12-04, across 442 transcript files, de-duplicated by task id (the largest notification per task kept). A small script run outside the repo did the scan.
+
+| What | Amount |
+|---|--:|
+| Subagents with a recorded notification | 454 |
+| Subagent tokens, summed | about 231.9 million |
+| Tool calls, summed | 64,324 |
+| Subagent run time, summed | about 321 hours (agents ran in parallel, so not calendar time) |
+
+Limits: this covers **only agents whose notifications were recorded on this Mac**. It excludes the main sessions' own tokens (not measurable from here), agents run on other machines, and workflow runs not shown as task notifications. It may overlap with dynamic workflow agents, which is another reason not to add it to the earlier table. Treat it as a floor, not a total.
+
+### (c) Managed Agents on Console credits (exact, aggregates only)
+
+Source: the local Managed Agents ledger, cost as recorded per run at the time.
+
+| What | Amount |
+|---|--:|
+| Runs | 63 |
+| Dollars, total | $132.49 |
+| Sonnet runs | 43 runs, $31.07 |
+| Opus runs | 20 runs, $101.42 |
+| Date range | 2026-12-02 to 2026-12-03 (ET) |
+
+Chat sessions and their own subagents bill the Claude plan, not these credits, and are not in this block.
+
+## By kind of work (workflow runs up to 2026-11-27)
 
 | Kind | Runs | Agents | Run time | Tokens | Share of tokens |
 |---|--:|--:|--:|--:|--:|

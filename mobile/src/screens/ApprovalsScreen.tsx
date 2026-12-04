@@ -13,12 +13,12 @@ import { approvalKeyNative, type ApprovalKeyNative } from '../../modules/onemind
 import { forget } from '../approvalKey';
 import { ApprovalKeySection, useApprovalKey } from '../approvalKey/ApprovalKeySection';
 import { Pressable, Text, View } from 'react-native';
-import type { Action, AppSecrets, ApproveBody, Risk, SecretValues } from '../api/types';
+import type { Action, AppSecrets, ApproveBody, ApproveOptions, Risk, SecretValues } from '../api/types';
 import { sealInstallSecrets, secretsToAsk } from '../lib/installSecrets';
 import { InstallSecretsForm } from './InstallSecretsForm';
 import { useHubData, useNow } from '../data';
 import { useDeepGate } from '../lock/deepAction';
-import { actionTitle, decide, deepCheckFor, isPending, keyCovers, principalLabel, sortByRecent, type Decision, type StepUp } from '../lib/approvals';
+import { actionTitle, approveAndRemember, decide, deepCheckFor, isPending, keyCovers, keyMayRemember, principalLabel, rememberOffer, sortByRecent, type Decision, type StepUp } from '../lib/approvals';
 import { platformPasskeys } from '../lib/passkeys';
 import { formatAgo, secondsSince } from '../lib/time';
 import { summarizeAgents } from '../lib/people';
@@ -171,6 +171,40 @@ function PendingRow({ a, selected, onSelect }: { a: Action; selected: boolean; o
   );
 }
 
+type RememberOpts = ApproveOptions & { remember: NonNullable<ApproveOptions['remember']> };
+
+/**
+ * "Approve and remember": the rule exactly as the hub wrote it, and the proof it takes. The phone never writes or
+ * edits the rule; the approval key signs the hash of these words, so what is read here is what is approved.
+ */
+function RememberSheet({ a, opts, keyOk, passkeysHere, busy, onConfirm, onCancel }: {
+  a: Action; opts: RememberOpts; keyOk: boolean; passkeysHere: boolean; busy: boolean; onConfirm: () => void; onCancel: () => void;
+}) {
+  const t = useTheme();
+  const mem = opts.remember;
+  const blocked = !keyOk && !passkeysHere;
+  return (
+    <Card testID={`remember-${a.id}`}>
+      <Text accessibilityRole="header" style={{ color: t.text, fontSize: font.md, fontWeight: font.bold }}>Approve and remember</Text>
+      <P muted small>The hub approves this request and keeps this rule, in its own words:</P>
+      <View style={{ backgroundColor: t.neutralBg, borderRadius: 8, padding: space.md }}>
+        <Text testID={`remember-summary-${a.id}`} style={{ color: t.text, fontSize: 14 }}>{mem.summary}</Text>
+      </View>
+      <Row label="Needs" value={mem.required_level} />
+      <Text testID={`remember-proof-${a.id}`} style={{ color: t.text, fontSize: font.sm }}>{`Proof: ${mem.proof}.`}</Text>
+      {!mem.phone_key.allowed && mem.phone_key.why && (
+        <Notice testID={`remember-why-${a.id}`} text={`This phone's approval key cannot make this rule: ${mem.phone_key.why}.`} />
+      )}
+      {blocked && <Notice tone="warn" text="This rule needs a passkey, which this phone cannot give. Approve and remember it on the dashboard, or approve once." />}
+      <View style={{ gap: space.sm }}>
+        <Button testID={`remember-confirm-${a.id}`} disabled={busy || blocked} onPress={onConfirm}
+          label={keyOk ? 'Approve and remember with biometrics' : 'Approve and remember with passkey'} />
+        <Button testID={`remember-cancel-${a.id}`} label="Cancel" variant="secondary" disabled={busy} onPress={onCancel} />
+      </View>
+    </Card>
+  );
+}
+
 function PendingCard({
   a,
   now,
@@ -184,6 +218,7 @@ function PendingCard({
   hasCredential,
   passkeysHere,
   onDecide,
+  onRemember,
 }: {
   a: Action;
   now: number;
@@ -198,6 +233,8 @@ function PendingCard({
   /** A passkey can be used in this build (false on an iPhone app with no associated domain). */
   passkeysHere: boolean;
   onDecide: (a: Action, d: Decision, holdMs?: number) => void;
+  /** Open the "Approve and remember" sheet (agent requests only; the hub decides whether a rule may cover it). */
+  onRemember?: (a: Action) => void;
 }) {
   const t = useTheme();
   const [details, setDetails] = useState(false);
@@ -258,6 +295,10 @@ function PendingCard({
           <Button testID={`approve-${a.id}`} label={keyed && (keyCovers(a) || !passkeysHere) ? 'Approve with biometrics' : passkeysHere ? 'Approve with passkey' : 'Approve'}
             disabled={off || !canSign || !hasCredential} onPress={() => onDecide(a, 'approve')} />
         )}
+        {!hold && isAgent && onRemember && (
+          <Button testID={`remember-open-${a.id}`} label="Approve and remember" variant="secondary"
+            disabled={off || !canSign || !hasCredential} onPress={() => onRemember(a)} />
+        )}
         <Button testID={`deny-${a.id}`} label="Refuse" variant="secondary" disabled={off} onPress={() => onDecide(a, 'deny')} />
       </View>
       <P muted small>{expiryText(a.expires_at, now)}</P>
@@ -297,6 +338,38 @@ export function ApprovalsScreen({ keyNative = approvalKeyNative }: { keyNative?:
   // #528: the install secrets form, open for one request (the typed values live only inside the form).
   const [secretsForm, setSecretsForm] = useState<{ action: Action; secrets: AppSecrets; holdMs?: number; error?: string }>();
   const [sealing, setSealing] = useState(false);
+  // Approve and remember: the hub's rule for one request, open until approved, refused or cancelled.
+  const [remember, setRemember] = useState<{ action: Action; opts: RememberOpts }>();
+  const keyInHardware = !!key.rec && key.rec.securityLevel !== 'software';
+
+  async function onRemember(a: Action) {
+    if (deciding.current || busy !== undefined || error || canDecide === 'no') return;
+    setBusy(a.id);
+    setMsg(undefined);
+    const r = await rememberOffer(api, a);
+    setBusy(undefined);
+    if (r.ok) setRemember({ action: a, opts: r.opts });
+    else setMsg({ text: r.message, ok: false });
+  }
+
+  async function confirmRemember() {
+    if (!remember || deciding.current || error) return;
+    const { action: a, opts } = remember;
+    deciding.current = true;
+    setBusy(a.id);
+    setMsg(undefined);
+    // The approval key asks inside the system biometric prompt; the passkey path gets the explicit fresh check first.
+    const kind = deepCheckFor(a, keyMayRemember(opts, ctx, keyInHardware));
+    const ok = kind ? await gate.guard(kind, `Request ${a.id}`) : { ok: true as const };
+    const r = ok.ok ? await approveAndRemember(api, a, opts, ctx, keyInHardware) : { ok: false as const, message: ok.message };
+    if (!r.ok && 'forbidden' in r && r.forbidden) markForbidden();
+    pulse(r.ok ? 'approved' : 'failed');
+    setMsg({ text: r.message, ok: r.ok });
+    setRemember(undefined);
+    await reload();
+    deciding.current = false;
+    setBusy(undefined);
+  }
 
   /** Approve: an install whose app needs owner-typed secrets opens the form first; everything else goes straight on. */
   async function onApprove(a: Action, holdMs?: number) {
@@ -395,7 +468,13 @@ export function ApprovalsScreen({ keyNative = approvalKeyNative }: { keyNative?:
       <PendingCard a={a} now={hubNow} canDecide={canDecide} busy={busy !== undefined || !!openForm} offline={!!error}
         keyed={!!key.signer} canSign={canSign} hasCredential={hasCredential} passkeysHere={passkeysHere} expanded={a.id === expandedId}
         onExpand={() => setSelection({ reviewId, reviewKey, segment: 'Waiting', id: a.id })}
-        onDecide={(x, d, holdMs) => void (d === 'approve' ? onApprove(x, holdMs) : onDecide(x, d, holdMs))} />
+        onDecide={(x, d, holdMs) => void (d === 'approve' ? onApprove(x, holdMs) : onDecide(x, d, holdMs))}
+        onRemember={(x) => void onRemember(x)} />
+      {remember?.action.id === a.id && (
+        <RememberSheet a={a} opts={remember.opts} keyOk={keyMayRemember(remember.opts, ctx, keyInHardware)}
+          passkeysHere={passkeysHere} busy={busy !== undefined} onConfirm={() => void confirmRemember()}
+          onCancel={() => setRemember(undefined)} />
+      )}
       {openForm?.action.id === a.id && (
         <InstallSecretsForm appName={openForm.secrets.app_id} secrets={openForm.secrets}
           busy={sealing || busy !== undefined} error={openForm.error} submitLabel="Seal and approve"

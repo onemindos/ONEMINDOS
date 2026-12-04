@@ -5,7 +5,8 @@
 // first so it never signs something the card does not show, and never sends a "success" without a
 // signature that verifies against the key it enrolled.
 import { p256 } from '@noble/curves/nist.js';
-import { utf8ToBytes } from '@noble/hashes/utils.js';
+import { sha256 } from '@noble/hashes/sha2.js';
+import { bytesToHex, utf8ToBytes } from '@noble/hashes/utils.js';
 import { approvalKeyNative, type ApprovalKeyNative, type SecurityLevel } from '../../modules/onemind-approval-key';
 import type { OneMindApi } from '../api/client';
 import { ApiError, type Action, type ApproveOptions, type DeviceSignature } from '../api/types';
@@ -17,6 +18,20 @@ export const PAYLOAD_TAG = 'onemind-approve-v1';
 
 export function signingPayload(challenge: string, actionId: string, actionSha256: string, planSha256: string | null | undefined): string {
   return [PAYLOAD_TAG, actionId, actionSha256, planSha256 || '-', challenge].join('\n');
+}
+
+/** Must match approver_keys.py `REMEMBER_TAG` and `remember_payload`: approve AND make the rule the hub showed. */
+export const REMEMBER_TAG = 'onemind-approve-remember-v1';
+
+export function rememberPayload(
+  challenge: string, actionId: string, actionSha256: string, planSha256: string | null | undefined, ruleSha256: string, summarySha256: string,
+): string {
+  return [REMEMBER_TAG, actionId, actionSha256, planSha256 || '-', ruleSha256, summarySha256, challenge].join('\n');
+}
+
+/** `sha256:<hex>` of the summary text, as the hub computes it (remember.summary_sha256). */
+export function summaryHash(text: string): string {
+  return `sha256:${bytesToHex(sha256(utf8ToBytes(text)))}`;
 }
 
 export type ApprovalKeyFailure =
@@ -176,7 +191,14 @@ export function makeSigner(rec: ApprovalKeyRecord, native: ApprovalKeyNative, si
     async sign(action, opts, prompt) {
       if (action.plan_sha256 && opts.plan_sha256 !== action.plan_sha256)
         throw new ApprovalKeyError('plan_changed', 'the plan changed since this card was loaded');
-      const payload = signingPayload(opts.challenge, action.id, opts.action_sha256, opts.plan_sha256);
+      // Approve and remember: the payload names the rule's hash and the hash of the exact words this phone shows,
+      // so the key never signs a rule the person did not read (a changed summary fails here, before the prompt).
+      const mem = opts.remember;
+      if (mem && summaryHash(mem.summary) !== mem.summary_sha256)
+        throw new ApprovalKeyError('payload_mismatch', 'the rule summary does not match its hash');
+      const payload = mem
+        ? rememberPayload(opts.challenge, action.id, opts.action_sha256, opts.plan_sha256, mem.rule_sha256, mem.summary_sha256)
+        : signingPayload(opts.challenge, action.id, opts.action_sha256, opts.plan_sha256);
       if (opts.device_payload !== payload) throw new ApprovalKeyError('payload_mismatch', 'device_payload does not match this card');
       if (signed.has(opts.challenge)) throw new ApprovalKeyError('replay', 'challenge already signed');
       signed.add(opts.challenge);
