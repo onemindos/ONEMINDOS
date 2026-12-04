@@ -101,7 +101,9 @@ class SecureBootStep(unittest.TestCase):
         self.assertEqual(sb["timeout-minutes"], 90)  # the real step took 56 min (lanes-all) and 41 min (main nightly); 20 killed it every run
         # Since the fast pipeline (2026-12-02) the step also runs only in battery.yml part `all` or `secureboot` (the
         # battery-secureboot leg of image.yml); it is still gated by inputs.secureboot exactly as before.
-        self.assertEqual(sb["if"], "inputs.secureboot && (inputs.part == 'all' || inputs.part == 'secureboot')")
+        # Since the Secure Boot legs (2026-12-04) also only when the leg owns SB cases (empty `cases`: always, as before).
+        self.assertEqual(sb["if"], "inputs.secureboot && (inputs.part == 'all' || inputs.part == 'secureboot') "
+                                   "&& steps.cases.outputs.sb == 'true'")
         m = re.search(r"timeout --signal=INT --kill-after=\S+ (\d+)m make secureboot-test", sb["run"])
         self.assertIsNotNone(m, "SIGINT first, so secureboot.py writes partial verdicts and stops QEMU")
         self.assertLess(int(m.group(1)), sb["timeout-minutes"])
