@@ -3170,6 +3170,132 @@
         "title": "ApprovalChallenge",
         "type": "object"
       },
+      "ApprovalDeny": {
+        "description": "A deny rule: `principal` may never have `action_type` (or any request of `tier`) approved.",
+        "properties": {
+          "action_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Action Type"
+          },
+          "created_at": {
+            "title": "Created At",
+            "type": "string"
+          },
+          "created_by": {
+            "additionalProperties": true,
+            "title": "Created By",
+            "type": "object"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "principal": {
+            "title": "Principal",
+            "type": "string"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "tier": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "T0 read, T1 write, T2 sensitive, T3 destructive, T4 actuate, P physical",
+            "title": "Tier"
+          }
+        },
+        "required": [
+          "id",
+          "principal",
+          "created_by",
+          "created_at"
+        ],
+        "title": "ApprovalDeny",
+        "type": "object"
+      },
+      "ApprovalDenyBody": {
+        "additionalProperties": false,
+        "properties": {
+          "action_type": {
+            "anyOf": [
+              {
+                "maxLength": 80,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "one action type; or name a tier",
+            "title": "Action Type"
+          },
+          "principal": {
+            "description": "the principal it refuses, e.g. agent:notes-helper",
+            "maxLength": 100,
+            "title": "Principal",
+            "type": "string"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "why, shown to the owner and in the audit",
+            "title": "Reason"
+          },
+          "tier": {
+            "anyOf": [
+              {
+                "enum": [
+                  "T0",
+                  "T1",
+                  "T2",
+                  "T3",
+                  "T4",
+                  "P"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "every request of this tier",
+            "title": "Tier"
+          }
+        },
+        "required": [
+          "principal"
+        ],
+        "title": "ApprovalDenyBody",
+        "type": "object"
+      },
       "ApprovalLimit": {
         "description": "One limit shown on an approval card, with its unit (#723). The gateway and the device check it again.",
         "properties": {
@@ -3259,12 +3385,48 @@
             "type": "object"
           },
           "expires_at": {
-            "title": "Expires At",
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "null for a forever rule",
+            "title": "Expires At"
+          },
+          "forever": {
+            "default": false,
+            "title": "Forever",
+            "type": "boolean"
           },
           "id": {
             "title": "Id",
             "type": "string"
+          },
+          "lapse_unused_days": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "ends after this many days without a use",
+            "title": "Lapse Unused Days"
+          },
+          "last_used_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Used At"
           },
           "limits": {
             "$ref": "#/components/schemas/Limits"
@@ -3280,6 +3442,34 @@
             ],
             "title": "Name"
           },
+          "notify_after": {
+            "default": "digest",
+            "enum": [
+              "each",
+              "digest",
+              "silent"
+            ],
+            "title": "Notify After",
+            "type": "string"
+          },
+          "paused_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "why a paused rule waits for the owner",
+            "title": "Paused Reason"
+          },
+          "review_due": {
+            "default": false,
+            "description": "a forever rule's 90-day review is due; it ends nothing",
+            "title": "Review Due",
+            "type": "boolean"
+          },
           "revision": {
             "title": "Revision",
             "type": "integer"
@@ -3293,6 +3483,24 @@
             ],
             "title": "State",
             "type": "string"
+          },
+          "target": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target"
+          },
+          "uses": {
+            "default": 0,
+            "description": "uses in total (max_uses counts these)",
+            "title": "Uses",
+            "type": "integer"
           },
           "uses_24h": {
             "description": "requests it approved in the last 24 hours",
@@ -16476,6 +16684,48 @@
       "Limits": {
         "additionalProperties": false,
         "properties": {
+          "bytes_per_day": {
+            "anyOf": [
+              {
+                "maximum": 17179869184.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "bytes its uses may write in 24 hours",
+            "title": "Bytes Per Day"
+          },
+          "items_per_day": {
+            "anyOf": [
+              {
+                "maximum": 100000.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "items its uses may write in 24 hours",
+            "title": "Items Per Day"
+          },
+          "max_uses": {
+            "anyOf": [
+              {
+                "maximum": 100000.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "total uses, then the rule ends itself; 1 = once more",
+            "title": "Max Uses"
+          },
           "per_day": {
             "maximum": 1000.0,
             "minimum": 1.0,
@@ -16487,6 +16737,66 @@
           "per_day"
         ],
         "title": "Limits",
+        "type": "object"
+      },
+      "LimitsPatch": {
+        "additionalProperties": false,
+        "description": "Limits to change; the ones left out keep their value (null clears an optional one).",
+        "properties": {
+          "bytes_per_day": {
+            "anyOf": [
+              {
+                "maximum": 17179869184.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bytes Per Day"
+          },
+          "items_per_day": {
+            "anyOf": [
+              {
+                "maximum": 100000.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Items Per Day"
+          },
+          "max_uses": {
+            "anyOf": [
+              {
+                "maximum": 100000.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Uses"
+          },
+          "per_day": {
+            "anyOf": [
+              {
+                "maximum": 1000.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Per Day"
+          }
+        },
+        "title": "LimitsPatch",
         "type": "object"
       },
       "Link": {
@@ -23285,13 +23595,48 @@
       "PolicyBody": {
         "additionalProperties": false,
         "properties": {
+          "accept_injection_risk": {
+            "default": false,
+            "description": "needs a proven key (L2, D-028) behind the step-up",
+            "title": "Accept Injection Risk",
+            "type": "boolean"
+          },
           "allow": {
             "$ref": "#/components/schemas/Allow"
           },
           "expires_at": {
-            "format": "date-time",
-            "title": "Expires At",
-            "type": "string"
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "required unless forever is true; at most 180 days ahead",
+            "title": "Expires At"
+          },
+          "forever": {
+            "default": false,
+            "description": "no end date (read and write types only; never a floor item); needs a proven key (L2, D-028) behind the step-up",
+            "title": "Forever",
+            "type": "boolean"
+          },
+          "lapse_unused_days": {
+            "anyOf": [
+              {
+                "maximum": 90.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": 14,
+            "description": "end after this many days without a use; null keeps it",
+            "title": "Lapse Unused Days"
           },
           "limits": {
             "$ref": "#/components/schemas/Limits"
@@ -23308,6 +23653,26 @@
             ],
             "title": "Name"
           },
+          "notify_after": {
+            "default": "digest",
+            "enum": [
+              "each",
+              "digest",
+              "silent"
+            ],
+            "title": "Notify After",
+            "type": "string"
+          },
+          "target": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Target"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "window_id": {
             "anyOf": [
               {
@@ -23323,10 +23688,136 @@
         },
         "required": [
           "allow",
-          "limits",
-          "expires_at"
+          "limits"
         ],
         "title": "PolicyBody",
+        "type": "object"
+      },
+      "PolicyPatch": {
+        "additionalProperties": false,
+        "description": "A new revision. Fields left out keep their value. Narrowing applies at once; widening needs a\nfresh passkey (the route asks); either way the revision goes up.",
+        "properties": {
+          "allow": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Allow"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At"
+          },
+          "forever": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Forever"
+          },
+          "lapse_unused_days": {
+            "anyOf": [
+              {
+                "maximum": 90.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lapse Unused Days"
+          },
+          "limits": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LimitsPatch"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "name": {
+            "anyOf": [
+              {
+                "maxLength": 120,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "notify_after": {
+            "anyOf": [
+              {
+                "enum": [
+                  "each",
+                  "digest",
+                  "silent"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Notify After"
+          },
+          "revision": {
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "the revision you read; a newer one answers 409",
+            "title": "Revision"
+          },
+          "target": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Target"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "window_id": {
+            "anyOf": [
+              {
+                "maxLength": 40,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Window Id"
+          }
+        },
+        "title": "PolicyPatch",
         "type": "object"
       },
       "PolicyStop": {
@@ -25830,6 +26321,27 @@
           }
         },
         "title": "RevertBody",
+        "type": "object"
+      },
+      "RevokeAllBody": {
+        "additionalProperties": false,
+        "description": "Revoke every rule naming one principal (a person: only rules naming agents they own), or every rule.",
+        "properties": {
+          "principal": {
+            "anyOf": [
+              {
+                "maxLength": 100,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "revoke every rule naming this principal; null (owner only) revokes every rule",
+            "title": "Principal"
+          }
+        },
+        "title": "RevokeAllBody",
         "type": "object"
       },
       "RevokeRequest": {
@@ -31882,6 +32394,33 @@
           "pending"
         ],
         "title": "SystemControls",
+        "type": "object"
+      },
+      "Target": {
+        "additionalProperties": false,
+        "description": "RFC 9396-shaped resource pattern: what the request's target must be (e.g. a Notes folder).",
+        "properties": {
+          "locations": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 20,
+            "minItems": 1,
+            "title": "Locations",
+            "type": "array"
+          },
+          "type": {
+            "maxLength": 40,
+            "minLength": 1,
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "locations"
+        ],
+        "title": "Target",
         "type": "object"
       },
       "Task": {
@@ -38577,6 +39116,216 @@
         ]
       }
     },
+    "/v1/approval-denies": {
+      "get": {
+        "operationId": "approvals.denies.list",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/ApprovalDeny"
+                  },
+                  "title": "Response 200 Approvals.Denies.List",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "tokens:self"
+            ]
+          }
+        ],
+        "summary": "List Denies",
+        "tags": [
+          "permissions"
+        ]
+      },
+      "post": {
+        "operationId": "approvals.denies.create",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ApprovalDenyBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApprovalDeny"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "stale_precondition, expired, conflict or policy_refused"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request body over its limit (payload_too_large)"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request failed validation (conflict, with the bad fields in message)"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "tokens:self"
+            ]
+          }
+        ],
+        "summary": "Create Deny",
+        "tags": [
+          "permissions"
+        ]
+      }
+    },
+    "/v1/approval-denies/{deny_id}": {
+      "delete": {
+        "operationId": "approvals.denies.delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "deny_id",
+            "required": true,
+            "schema": {
+              "title": "Deny Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "No such resource (not_found)"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request failed validation (conflict, with the bad fields in message)"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "*"
+            ]
+          }
+        ],
+        "summary": "Delete Deny",
+        "tags": [
+          "permissions"
+        ]
+      }
+    },
     "/v1/approval-policies": {
       "get": {
         "operationId": "approvals.policies.list",
@@ -38701,6 +39450,82 @@
         ]
       }
     },
+    "/v1/approval-policies/revoke-all": {
+      "post": {
+        "operationId": "approvals.policies.revoke_all",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RevokeAllBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request body over its limit (payload_too_large)"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request failed validation (conflict, with the bad fields in message)"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "tokens:self"
+            ]
+          }
+        ],
+        "summary": "Revoke All",
+        "tags": [
+          "automation"
+        ]
+      }
+    },
     "/v1/approval-policies/{policy_id}": {
       "delete": {
         "operationId": "approvals.policies.delete",
@@ -38761,6 +39586,111 @@
           }
         },
         "summary": "Delete Policy",
+        "tags": [
+          "automation"
+        ]
+      },
+      "patch": {
+        "operationId": "approvals.policies.update",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "policy_id",
+            "required": true,
+            "schema": {
+              "title": "Policy Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PolicyPatch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "No such resource (not_found)"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "stale_precondition, expired, conflict or policy_refused"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request body over its limit (payload_too_large)"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request failed validation (conflict, with the bad fields in message)"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "*"
+            ]
+          }
+        ],
+        "summary": "Update Policy",
         "tags": [
           "automation"
         ]
@@ -38840,6 +39770,160 @@
           }
         ],
         "summary": "Confirm Policy",
+        "tags": [
+          "automation"
+        ]
+      }
+    },
+    "/v1/approval-policies/{policy_id}/keep": {
+      "post": {
+        "operationId": "approvals.policies.keep",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "policy_id",
+            "required": true,
+            "schema": {
+              "title": "Policy Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "No such resource (not_found)"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request failed validation (conflict, with the bad fields in message)"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "*"
+            ]
+          }
+        ],
+        "summary": "Keep Policy",
+        "tags": [
+          "automation"
+        ]
+      }
+    },
+    "/v1/approval-policies/{policy_id}/revoke": {
+      "post": {
+        "operationId": "approvals.policies.revoke",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "policy_id",
+            "required": true,
+            "schema": {
+              "title": "Policy Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "No such resource (not_found)"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request failed validation (conflict, with the bad fields in message)"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "tokens:self"
+            ]
+          }
+        ],
+        "summary": "Revoke Policy",
         "tags": [
           "automation"
         ]
