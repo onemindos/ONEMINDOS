@@ -511,24 +511,6 @@ cli move.import_items client-apps-own-routes
 cli move.import_file client-apps-own-routes
 dashboard vault.request_import client-apps-own-routes
 cli vault.request_import client-apps-own-routes
-group client-train-owner-views issue=#1654 Phone and desktop client train: the owner-side views of phones as light nodes (G8) have no dashboard screen or `onemind` command yet; the phone app is the only caller today.
-dashboard phones.list client-train-owner-views
-dashboard phones.request_sensor client-train-owner-views
-cli phones.request_sensor client-train-owner-views
-group client-train-no-caller-yet issue=#1654 Phone and desktop client train: the API landed with its feature (X3a moments, pick up where you left off, Legacy speech) but no screen, phone view or command calls it yet. Build the callers next; until then nothing in the product reaches these routes.
-dashboard moments.list client-train-no-caller-yet
-dashboard moments.settings.get client-train-no-caller-yet
-dashboard moments.settings.put client-train-no-caller-yet
-dashboard moments.dismiss client-train-no-caller-yet
-cli moments.settings.put client-train-no-caller-yet
-cli moments.dismiss client-train-no-caller-yet
-dashboard me.continuity.list client-train-no-caller-yet
-dashboard me.continuity.publish client-train-no-caller-yet
-dashboard me.continuity.stop client-train-no-caller-yet
-cli me.continuity.publish client-train-no-caller-yet
-cli me.continuity.stop client-train-no-caller-yet
-dashboard legacy.speak client-train-no-caller-yet
-cli legacy.speak client-train-no-caller-yet
 
 # ---- Market 2.0 train: signed catalogue and one app registry (M2-6, M2-8) ---------------------------
 group market-catalogue-dashboard issue=#1515 M2-6 ships the signed catalogue of upstream references and the proposed app updates as API plus `onemind market` commands. The dashboard Market screen does not show the catalogue or the update proposals yet; that screen is a follow-up in the next Market train.

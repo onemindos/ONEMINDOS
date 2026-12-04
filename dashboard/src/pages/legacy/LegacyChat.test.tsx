@@ -8,6 +8,7 @@ import { LegacyChat } from './LegacyChat';
 const fixture = vi.hoisted(() => ({
   canDecide: 'yes',
   turn: vi.fn(),
+  speak: vi.fn(),
   sites: vi.fn(async () => [{ id: 'yard', name: 'Service yard' }]),
   signOut: vi.fn(),
 }));
@@ -16,12 +17,12 @@ vi.mock('../../session', () => ({
   useSession: () => ({ signOut: fixture.signOut }),
 }));
 vi.mock('../../lib/gateway', () => ({
-  useGateway: () => ({ legacy: { turn: fixture.turn }, maps: { sites: fixture.sites } }),
+  useGateway: () => ({ legacy: { turn: fixture.turn, speak: fixture.speak }, maps: { sites: fixture.sites } }),
   viaSdk: (call: () => Promise<unknown>) => call(),
   sessionLapsed: () => false,
 }));
 
-beforeEach(() => { fixture.turn.mockReset(); fixture.canDecide = 'yes'; });
+beforeEach(() => { fixture.turn.mockReset(); fixture.speak.mockReset(); fixture.canDecide = 'yes'; });
 
 it('streams the reply and renders verified source links and an approval reference', async () => {
   let finish!: () => void;
@@ -76,4 +77,29 @@ it('retries a truncated response with the same key and keeps the confirmed conve
   await user.type(screen.getByRole('textbox', { name: 'Message Legacy' }), 'Tell me more');
   await user.click(screen.getByRole('button', { name: 'Send' }));
   await waitFor(() => expect(fixture.turn.mock.calls[2]?.[0]).toMatchObject({ conversation_id: 'conversation-fixture' }));
+});
+
+it('reads a finished answer aloud through the box voice and says so when the box has none', async () => {
+  fixture.turn.mockImplementation(async function* () {
+    yield { type: 'text', text: 'All quiet.' };
+    yield { type: 'done', conversation_id: 'c1' };
+  });
+  const played: string[] = [];
+  vi.stubGlobal('Audio', class { onended: (() => void) | null = null; onerror: (() => void) | null = null; constructor(public src: string) { played.push(src); }
+    play() { return Promise.resolve(); } pause() { /* nothing */ } });
+  vi.stubGlobal('URL', Object.assign(URL, { createObjectURL: () => 'blob:voice', revokeObjectURL: () => undefined }));
+  const user = userEvent.setup();
+  render(<MemoryRouter><LegacyChat initialPrompt="Status?" /></MemoryRouter>);
+  await user.click(screen.getByRole('button', { name: 'Send' }));
+  const read = await screen.findByRole('button', { name: 'Read aloud' });
+  fixture.speak.mockResolvedValueOnce(new Blob(['RIFF'], { type: 'audio/wav' }));
+  await user.click(read);
+  await waitFor(() => expect(played).toEqual(['blob:voice']));
+  expect(fixture.speak).toHaveBeenCalledWith('All quiet.', undefined);
+  expect(await screen.findByRole('button', { name: 'Stop reading' })).toBeVisible();
+  await user.click(screen.getByRole('button', { name: 'Stop reading' }));
+  const { OneMindError } = await import('@onemind/sdk');
+  fixture.speak.mockRejectedValueOnce(new OneMindError(503, 'unavailable', 'no voice'));
+  await user.click(await screen.findByRole('button', { name: 'Read aloud' }));
+  expect(await screen.findByRole('alert')).toHaveTextContent('no voice set up');
 });
