@@ -91,7 +91,16 @@ INFORMATIONAL_PR_PATHS = {
     "go-fuzz.yml": {"internal/**/*fuzz*_test.go", ".github/workflows/go-fuzz.yml"},
     "perf-smoke.yml": {"test/perf/**", ".github/workflows/perf-smoke.yml"},
     "net-2vm.yml": {"test/net/**", ".github/workflows/net-2vm.yml"},
-    "net-mesh.yml": {"test/net/**", ".github/workflows/net-mesh.yml"},
+    # Issue #1648 step 6 (D-044): the standing "no packet to Tailscale Inc" check (M-5, M-9) runs on every PR that
+    # changes the mesh, its install path or its image files, not only its harness. Same list as its push trigger.
+    "net-mesh.yml": {"test/net/**", ".github/workflows/net-mesh.yml", "deploy/install.sh", "deploy/pins.env", "deploy/bundle.sh",
+                     "deploy/systemd/onemind-headscale.service", "os/rootfs/layers/onemind/usr/lib/onemind/onemind_firstboot.py",
+                     "os/rootfs/layers/onemind/usr/lib/onemind/mesh-*.nft",
+                     "os/rootfs/layers/onemind/usr/lib/systemd/system/tailscaled.service",
+                     "os/rootfs/layers/onemind/usr/lib/systemd/system/tailscaled.service.d/**",
+                     "os/rootfs/layers/onemind/usr/lib/systemd/system/onemind-headscale.service",
+                     "scripts/tailscale-inc-addrs.py", "internal/mesh/**", "internal/fabric/**", "core/onemind_core/mesh.py",
+                     "core/onemind_core/mesh_devices.py", "core/onemind_core/routers/net.py"},
     "restore-drill.yml": {"test/restore-drill/**", ".github/workflows/restore-drill.yml"},
     "security-nightly.yml": {"os/update/**", "scripts/tuf-bootstrap-root.sh", "scripts/rauc-ca.sh",
                              "scripts/ceremony-offline.sh", "scripts/ceremony-guide.py",

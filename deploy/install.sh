@@ -186,7 +186,7 @@ uninstall() {
     /etc/systemd/system/onemind-nats.service.d /etc/systemd/system/k3s.service.d /etc/systemd/system/k3s-agent.service.d
   if [ "$ts" = 1 ]; then
     rm -rf /etc/systemd/system/tailscaled.service.d /var/lib/tailscale
-    rm -f /usr/bin/tailscale /usr/sbin/tailscaled /etc/default/tailscaled "$ETC/mesh-guard.nft" /etc/tailscale/syspolicy.json
+    rm -f /usr/bin/tailscale /usr/sbin/tailscaled /etc/default/tailscaled "$ETC/mesh-guard.nft" "$ETC/mesh-no-tailscale-inc.nft" /etc/tailscale/syspolicy.json
     rmdir /etc/tailscale 2>/dev/null || true
   fi
   systemctl daemon-reload
@@ -785,7 +785,7 @@ tailscale_install() {
   fi
   fetch "https://pkgs.tailscale.com/stable/$tgz" "$(pick TAILSCALE_SHA256)" "$CACHE/$tgz"
   if [ "$DRY_RUN" = 1 ]; then
-    plan "install tailscale, tailscaled and tailscaled.service (never replacing a Tailscale client this machine already had); SSL_CERT_FILE = the box CA"
+    plan "install tailscale, tailscaled and tailscaled.service (never replacing a Tailscale client this machine already had); SSL_CERT_FILE = the box CA; $ETC/mesh-no-tailscale-inc.nft (no packet to Tailscale Inc)"
     return 0
   fi
   if ! /usr/sbin/tailscaled --version 2>/dev/null | head -1 | grep -qxF "$TAILSCALE_VERSION"; then
@@ -815,6 +815,11 @@ Environment=TS_FORCE_NOISE_443=true
 # dropped on flannel's interfaces; the real LAN, relay and mesh paths are not touched.
 ExecStartPre=/usr/sbin/nft -f /etc/onemind/mesh-guard.nft
 ExecStopPost=-/usr/sbin/nft delete table inet onemind_mesh_guard
+# S12 stopgap (#1648, D-044): reject packets to Tailscale Inc's relays built into the client and its address blocks
+# (the image's list, generated from the pinned client by scripts/tailscale-inc-addrs.py). Our coordinator and relay
+# are on the hub and never in it.
+ExecStartPre=/usr/sbin/nft -f /etc/onemind/mesh-no-tailscale-inc.nft
+ExecStopPost=-/usr/sbin/nft delete table inet onemind_no_tailscale_inc
 EOF
   # add + flush + table: the same file loads on the first start and on every restart.
   cat > "$ETC/mesh-guard.nft" <<'EOF'
@@ -826,6 +831,7 @@ table inet onemind_mesh_guard {
   chain in { type filter hook input priority -10; policy accept; iifname "flannel*" udp dport 41641 drop; }
 }
 EOF
+  install -m0644 "$SRC/os/rootfs/layers/onemind/usr/lib/onemind/mesh-no-tailscale-inc.nft" "$ETC/mesh-no-tailscale-inc.nft"
   systemctl daemon-reload
   systemctl enable tailscaled >/dev/null 2>&1
 }
