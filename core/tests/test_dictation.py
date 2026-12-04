@@ -51,6 +51,22 @@ def test_dictation_is_saved_as_a_private_record_and_listed_newest_first(fc, monk
     assert "First" not in fc.app.state.gateway.settings.audit_path.read_text()
 
 
+def test_a_retried_dictation_with_the_same_key_files_one_note(fc, monkeypatch):
+    monkeypatch.setattr(fc.app.state.dictation_transcriber, "origin", "http://127.0.0.1:1")
+    runs = []
+    monkeypatch.setattr(fc.app.state.dictation_transcriber, "transcript", lambda name, file: runs.append(1) or "Buy [milk]")
+    headers = {**OWNER, "Idempotency-Key": "dictation-1"}
+    first = fc.post(PATH + "/transcribe", headers=headers, json={"audio": clip()})
+    again = fc.post(PATH + "/transcribe", headers=headers, json={"audio": clip()})
+    assert first.status_code == again.status_code == 200
+    assert again.json() == first.json() == {"text": "Buy [milk]", "record_id": first.json()["record_id"]}
+    assert again.headers["OneMind-Idempotent-Replay"] == "true" and len(runs) == 1
+    assert len(fc.get(PATH + "/history", headers=OWNER).json()) == 1
+    other = fc.post(PATH + "/transcribe", headers={**OWNER, "Idempotency-Key": "dictation-2"}, json={"audio": clip()})
+    assert other.json()["record_id"] != first.json()["record_id"]
+    assert len(fc.get(PATH + "/history", headers=OWNER).json()) == 2
+
+
 def test_only_installed_models_can_be_chosen_and_only_by_the_owner(fc):
     missing = fc.put(PATH + "/model", headers=OWNER, json={"id": "whisper-base.en"})
     assert missing.status_code == 409 and missing.json()["reason"] == "model_not_installed"

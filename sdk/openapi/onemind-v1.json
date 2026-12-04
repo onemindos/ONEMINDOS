@@ -52468,6 +52468,26 @@
     "/v1/dictation/transcribe": {
       "post": {
         "operationId": "dictation.transcribe",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Idempotency-Key"
+            }
+          }
+        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -75508,8 +75528,28 @@
     },
     "/v1/ssh/sessions": {
       "post": {
-        "description": "Write one phone SSH session event to the audit log (owner only). It is the phone's own account: the box's\nsshd journal remains the record of what actually logged in. Nothing here changes any access.",
+        "description": "Write one phone SSH session event to the audit log (owner only). It is the phone's own account: the box's\nsshd journal remains the record of what actually logged in. Nothing here changes any access. With an\nIdempotency-Key, a retry after a lost reply writes no second line (remembered until the gateway restarts).",
         "operationId": "ssh.sessions.report",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Idempotency-Key"
+            }
+          }
+        ],
         "requestBody": {
           "content": {
             "application/json": {

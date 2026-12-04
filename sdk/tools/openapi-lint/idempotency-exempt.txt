@@ -114,7 +114,7 @@ PUT /v1/agents/teams/{team}  # MH-17: replaces the team's controller and ceiling
 DELETE /v1/agents/teams/{team}  # dissolving a team twice is the same as once (the second answers 404)
 PUT /v1/agents/teams/{team}/members/{member}/budget  # sets one number; the same body twice leaves the same state
 DELETE /v1/agents/teams/{team}/members/{member}  # removing a member twice is the same as once (the second answers 404)
-POST /v1/notifications/test  # sends one labelled test to the caller's own inbox, channels and phones; a repeat is only a second test to the same person, capped per minute (429 rate_limited), and nothing is stored
+POST /v1/notifications/test  # sends one labelled test to the caller's own inbox, channels and phones; nothing is stored, so a retry after a lost reply is only another test to the same person; a retry inside a minute is capped by the per-minute limit (429 rate_limited), which a key could not change
 POST /v1/mesh/reach/test  # the live reach test only looks (router, names, a loop-back probe); a repeat looks again
 POST /v1/move/jobs  # one move per person: a repeat answers 200 with the same move
 PUT /v1/move/jobs/{job_id}/found  # sets the source's count; a repeat sets the same value
@@ -123,9 +123,7 @@ POST /v1/move/jobs/{job_id}/files  # each entry is keyed by its UID or content h
 PUT /v1/me/moments/settings  # replaces the caller's own choices; repeating the same document changes nothing
 POST /v1/me/moments/{moment_id}/dismiss  # hiding or muting the same card twice is the same as once
 PUT /v1/dictation/model  # sets the chosen speech model; the same body twice leaves the same state
-POST /v1/dictation/transcribe  # only listens: the same clip gives the same words and nothing is stored, except with save=true, where a repeat files one more labelled note (flagged for review)
 POST /v1/legacy/speak  # makes audio from the text with the box's own voice and stores nothing; a repeat makes the same audio
-POST /v1/ssh/sessions  # reports one phone terminal session to the audit log and changes no access; a repeat adds a second audit line (flagged for review)
 PUT /v1/integration-devices/{device_id}  # registering the same device twice leaves one record with the same fields
 DELETE /v1/integration-devices/{device_id}  # removing a device twice is the same as once (the second answers 404)
 POST /v1/integration-devices/{device_id}/telemetry  # a replay only rewrites the device's latest values
