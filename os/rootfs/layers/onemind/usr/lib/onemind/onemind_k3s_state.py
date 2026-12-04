@@ -38,6 +38,12 @@ only alerts. Two fixes live here, both stdlib-only:
            The first setup counts as done only when the OS's pods are Ready with containers containerd runs now:
            after a power cut the API serves the pods' statuses from before the cut until the kubelet reports again.
 
+  recover  (k3s.service's ExecCondition) also clears the image store once, before k3s's first start of a boot, on a
+           hub whose first setup never completed (no k3s-settled and no k3s-settled-once, read before recover runs)
+           although k3s did start before: a power cut in k3s's very first start can tear any number of unpacked
+           images, and k3s imports and unpacks them all again from the OS's own copy. Only /data/k3s/agent/containerd;
+           only with no owner workloads, no import cache and the OS's copy present; at most twice in all.
+
 On the ext4 boards (rpi5, Jetson) /data is also mounted with nodelalloc (etc/fstab), so a file's data is on
 the disk before the metadata that names it; x86's /data line is "auto" (btrfs, or ext4 from before it), and
 data-durable remounts it with nodelalloc (ext4) or flushoncommit (btrfs) once the type is known. Repairing state
@@ -96,6 +102,12 @@ IMAGE_ACTIONS = ("image-repairing", "image-repaired", "image-not-repaired")
 # that needs more than this has a problem a repair will not fix. It cannot loop: an image already tried this boot
 # is never tried again, and the count only grows until the next boot.
 IMAGE_REPAIRS_PER_BOOT = 3
+# The image store reset before k3s starts (recover): a hub whose first setup was cut short (F26: the power cut 25 s
+# into k3s's very first start, while it imports and unpacks its images) cannot trust any unpacked image, and waiting
+# for each torn one to crash in turn does not fit the first setup's time. At most this many resets ever, until the
+# first setup completes once; after that the reactive repair is the only one.
+IMAGE_STORE_RESETS = 2
+IMAGE_STORE_RESET = "image-store-reset"
 
 
 class Paths:
@@ -115,6 +127,13 @@ class Paths:
         # The image repair's record when last.json already holds a k3s state repair of this same boot (keeps it).
         self.images_last = j("data", "onemind", "k3s-recovery", "images.json")
         self.settled = j("data", "onemind", "firstboot", "k3s-settled")
+        # Written with k3s-settled and never removed: the first setup completed at least once on this box. (A state
+        # repair or F39 removes k3s-settled to make settle run again; this one stays.)
+        self.settled_once = j("data", "onemind", "firstboot", "k3s-settled-once")
+        self.store = j("data", "k3s", "agent", "containerd")           # containerd's root: images, snapshots, CRI state
+        self.store_resets = j("data", "onemind", "k3s-recovery", "image-store-resets.json")
+        self.airgap = j("usr", "lib", "onemind", "k3s-airgap-images.tar.zst")   # the OS's own copy (read-only slot)
+        self.store_checked = j("run", "onemind", "k3s-store-checked")  # tmpfs: the check ran on this boot
         self.role = j("data", "onemind", "etc", "role")
         self.state = j("data", "onemind", "firstboot", "state.json")   # first boot's "done" mark; it names the role too
         self.kubeconfig = j("run", "k3s", "k3s.yaml")
@@ -924,7 +943,8 @@ def repair_image_store(p: Paths, stuck: list[dict], run=subprocess.run, now: flo
         log("image store: the stuck pods' images were already repaired on this boot; not again (once per image)")
         return None
     prev = _last_record(p)
-    state_this_boot = bool(boot) and prev.get("boot_id") == boot and prev.get("action") not in (None, *IMAGE_ACTIONS)
+    state_this_boot = (bool(boot) and prev.get("boot_id") == boot
+                       and prev.get("action") not in (None, IMAGE_STORE_RESET, *IMAGE_ACTIONS))
     target = p.images_last if state_this_boot else p.last
     rec = {"at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now)), "action": "image-repairing", "boot_id": boot,
            "scope": "images", "attempt": attempts + 1, "tried_this_boot": sorted(tried), "stuck_pods": stuck[:10]}
@@ -1041,7 +1061,10 @@ def settle(p: Paths, timeout: int = SETTLE_TIMEOUT_S, sleep=time.sleep, ready=No
                 say(p, f"ONEMIND-FIRSTBOOT: k3s is up but {len(bad)} of its files are damaged ({_rel(p, bad[0][0])}: "
                        f"{bad[0][1]}); the next start repairs them")
                 return 1
-            atomic_write(p.settled, time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()) + "\n", 0o644)
+            stamp = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()) + "\n"
+            atomic_write(p.settled, stamp, 0o644)
+            if not os.path.exists(p.settled_once):
+                atomic_write(p.settled_once, stamp, 0o644)
             say(p, "ONEMIND-FIRSTBOOT: k3s finished its first setup and /data is synced (a power cut is safe now)")
             return 0
         if waited % IMAGE_CHECK_EVERY_S == 0:
@@ -1082,6 +1105,100 @@ def reset(p: Paths) -> int:
     return 0 if rec else 1
 
 
+# ------------------------------------------------------------------ image store reset (first setup cut short)
+def _dir_has_entries(path: str) -> bool:
+    try:
+        with os.scandir(path) as it:
+            return any(True for _ in it)
+    except OSError:
+        return False
+
+
+def first_setup_cut_short(p: Paths) -> bool:
+    """The first setup never completed on this box (no k3s-settled, no k3s-settled-once) and k3s did start before
+    (its containerd store is there and not empty). Read before recover runs: recover itself may remove k3s-settled."""
+    if os.path.exists(p.settled_once):
+        return False
+    if os.path.exists(p.settled):
+        return False
+    return _dir_has_entries(p.store)
+
+
+def remember_settled(p: Paths) -> None:
+    """Boxes that completed their first setup before k3s-settled-once existed: k3s-settled proves it."""
+    if os.path.exists(p.settled) and not os.path.exists(p.settled_once):
+        try:
+            atomic_write(p.settled_once, "from k3s-settled\n", 0o644)
+        except OSError as exc:
+            log(f"could not write k3s-settled-once: {exc}")
+
+
+def reset_image_store(p: Paths, cut_short: bool, now: float | None = None) -> dict | None:
+    """Before k3s's first start on this boot, on a hub whose first setup was cut short: move containerd's store
+    (/data/k3s/agent/containerd: images, unpacked layers, containers, the CRI's sandbox state; nothing else) aside
+    and delete it, so k3s imports and unpacks every image again from the OS's own copy. Returns the record, or None.
+
+    Only: a hub; once per boot, and only at the boot's first k3s start (a marker in /run; a k3s restart later in the
+    boot, such as the image repair's, never resets); the first setup never completed (cut_short, read before
+    recover); no owner workloads in the datastore ("none", not "found" or "unreadable"); k3s keeps no import cache
+    and the OS's copy is there (else k3s could not import again); at most IMAGE_STORE_RESETS times in all. Never
+    /data/k3s/server (datastore, token), /data/k3s/storage (volumes), the agent's certificates and kubeconfigs,
+    /data/k3s/agent/images, the node identity or owner data."""
+    now = time.time() if now is None else now
+    try:
+        if os.path.exists(p.store_checked):
+            return None
+        os.makedirs(os.path.dirname(p.store_checked), exist_ok=True)
+        with open(p.store_checked, "w", encoding="ascii") as f:
+            f.write("1\n")
+    except OSError as exc:
+        log(f"image store reset: no per-boot marker ({exc}); not resetting")
+        return None
+    if not cut_short or not is_hub(p):
+        return None
+    why = None
+    workloads, names = owner_workloads(p)
+    if workloads != "none":
+        why = f"the datastore's owner workloads are {workloads} ({', '.join(names[:3])})"
+    elif _size(os.path.join(p.k3s_images, ".cache.json")) > 0:
+        why = "k3s keeps an image import cache, so it would not import the images again"
+    elif _size(p.airgap) <= 0:
+        why = "the OS's own copy of the images is missing"
+    prior = _read_record(p.store_resets)
+    count = int(prior.get("count") or 0)
+    if why is None and count >= IMAGE_STORE_RESETS:
+        why = f"already reset {count} times without the first setup completing"
+    if why is not None:
+        log(f"image store reset: not done: {why}")
+        return None
+    stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime(now))
+    aside = f"{p.store}.stale-{stamp}"
+    boot = _boot_id(p)
+    rec = {"at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now)), "action": IMAGE_STORE_RESET, "boot_id": boot,
+           "scope": "images", "reason": "the first setup was cut short before it completed; unpacked images cannot be "
+           "trusted", "removed": [_rel(p, p.store)], "count": count + 1}
+    prev = _last_record(p)
+    if prev.get("action"):
+        rec["previous"] = {"action": prev.get("action"), "at": prev.get("at")}
+    state_this_boot = bool(boot) and prev.get("boot_id") == boot and prev.get("action") not in (None, IMAGE_STORE_RESET, *IMAGE_ACTIONS)
+    target = p.images_last if state_this_boot else p.last
+    try:
+        os.makedirs(p.recovery, mode=0o700, exist_ok=True)
+        atomic_write(p.store_resets, json.dumps({"count": count + 1, "last": rec["at"]}) + "\n", 0o600)
+        _record(p, rec, target)
+        os.rename(p.store, aside)                    # one step: a cut now leaves a clean start, not half a store
+        fsync_dir(os.path.dirname(p.store))
+    except OSError as exc:
+        log(f"image store reset: could not move the store aside: {exc}")
+        return None
+    for d in [aside] + [os.path.join(p.agent, n) for n in os.listdir(p.agent) if n.startswith("containerd.stale-")]:
+        shutil.rmtree(d, ignore_errors=True)
+    say(p, "ONEMIND-K3S-IMAGES: cleared the image store before k3s starts: the first setup was cut short, so k3s imports "
+           "and unpacks its images again from the OS's own copy. The cluster, the owner's data and the apps' volumes "
+           "were not touched")
+    return rec
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="onemind-k3s-state", description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -1093,6 +1210,11 @@ def main(argv=None) -> int:
         # ExecCondition of k3s.service: 0 starts k3s, HOLD (3) skips it while the owner decides. Anything that goes
         # wrong here returns 0: a repair that could not run must never keep k3s down by itself.
         try:
+            remember_settled(p)
+            cut_short = first_setup_cut_short(p)      # before recover, which may remove k3s-settled
+        except Exception:  # noqa: BLE001
+            cut_short = False
+        try:
             rec = recover(p)
         except Exception as exc:  # noqa: BLE001
             try:
@@ -1100,7 +1222,13 @@ def main(argv=None) -> int:
             except Exception:  # noqa: BLE001
                 pass
             return 0
-        return HOLD if rec and rec.get("action") == "needs-approval" else 0
+        if rec and rec.get("action") == "needs-approval":
+            return HOLD
+        try:
+            reset_image_store(p, cut_short)
+        except Exception as exc:  # noqa: BLE001  (never keeps k3s down)
+            log(f"image store reset: could not run: {exc}")
+        return 0
     return {"settle": settle, "reset": reset}[a.cmd](p)
 
 

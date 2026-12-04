@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 """onemind_k3s_state: durable writes and k3s settle (VM 501 bug 1, CRITERIA-FIRSTBOOT.md F26), against a temp root. Standard library only, no Docker or VM."""
-import hashlib, json, os, sys, tempfile, unittest
+import hashlib, json, os, shutil, sys, tempfile, unittest
 from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -732,6 +732,146 @@ class SettleRepairsTheImageStore(Box):
             rc = ks.settle(self.p, timeout=100, sleep=lambda s: None, ready=lambda: False, sync=lambda: True,
                            stuck=lambda: pods, repair=mock.Mock(side_effect=OSError("boom")))
         self.assertEqual(rc, 1)
+
+
+class ImageStoreResetBeforeStart(Box):
+    """Plan B for F26 (image run 47279017780): the power cut 25 s into k3s's very first start leaves any number of torn
+    unpacked images. recover (k3s.service's ExecCondition) clears containerd's store before k3s starts when the first
+    setup never completed, so k3s imports and unpacks everything again from the OS's own copy."""
+
+    def setUp(self):
+        super().setUp()
+        self.put(self.p.boot_id, "boot-1\n")
+        self.put(self.p.airgap, b"zstd archive")
+        self.put(os.path.join(self.p.store, "io.containerd.snapshotter.v1.overlayfs", "snapshots", "28", "fs", "bin"), b"torn")
+        self.console = mock.patch.object(ks, "console")
+        self.console.start()
+        self.addCleanup(self.console.stop)
+
+    def files(self):
+        out = {}
+        for f in ks._walk(self.p.data):
+            if "k3s-recovery" not in f and not f.startswith(self.p.store + os.sep):
+                with open(f, "rb") as fh:
+                    out[f] = fh.read()
+        return out
+
+    def last(self, path=None):
+        with open(path or self.p.last) as f:
+            return json.load(f)
+
+    def test_cut_short_first_setup_clears_only_the_store(self):
+        before = self.files()
+        self.assertTrue(ks.first_setup_cut_short(self.p))
+        rec = ks.reset_image_store(self.p, True, now=0)
+        self.assertEqual(rec["action"], "image-store-reset")
+        self.assertFalse(os.path.exists(self.p.store))                         # k3s makes a new one and imports again
+        self.assertEqual([n for n in os.listdir(self.p.agent) if n.startswith("containerd")], [])   # nothing stale left
+        self.assertEqual(before, self.files())                                  # server, storage, certs, images dir, owner data
+        self.assertTrue(os.path.isfile(os.path.join(self.p.agent, "etc", "containerd", "config.toml")))
+        self.assertTrue(os.path.isfile(os.path.join(self.p.k3s, "storage", "pvc-1_apps_db", "data")))
+        last = self.last()
+        self.assertEqual((last["action"], last["boot_id"], last["count"], last["removed"]),
+                         ("image-store-reset", "boot-1", 1, ["k3s/agent/containerd"]))
+        said = " ".join(c.args[1] for c in ks.console.call_args_list)
+        self.assertIn("ONEMIND-K3S-IMAGES: cleared the image store", said)
+        self.assertNotIn("ONEMIND-K3S-IMAGES: repaired", said)                 # F39's line stays the reactive repair's
+
+    def test_very_first_boot_settled_or_settled_once_is_nothing(self):
+        shutil.rmtree(self.p.store)
+        self.assertFalse(ks.first_setup_cut_short(self.p))                      # k3s never started: no store
+        os.makedirs(self.p.store)
+        self.assertFalse(ks.first_setup_cut_short(self.p))                      # empty store
+        self.put(os.path.join(self.p.store, "x"), "y")
+        self.put(self.p.settled, "t\n")
+        self.assertFalse(ks.first_setup_cut_short(self.p))
+        os.unlink(self.p.settled)
+        self.put(self.p.settled_once, "t\n")                                  # F39 / a state repair removed k3s-settled
+        self.assertFalse(ks.first_setup_cut_short(self.p))
+        self.assertIsNone(ks.reset_image_store(self.p, False, now=0))
+        self.assertTrue(os.path.isdir(self.p.store))
+
+    def test_worker_and_leaf_are_left_alone(self):
+        for role in ("worker", "leaf"):
+            self.put(self.p.role, role + "\n")
+            if os.path.exists(self.p.store_checked):
+                os.unlink(self.p.store_checked)
+            self.assertIsNone(ks.reset_image_store(self.p, True, now=0))
+            self.assertTrue(os.path.isdir(self.p.store))
+
+    def test_refused_with_an_import_cache_a_missing_archive_or_owner_workloads(self):
+        def fresh():
+            if os.path.exists(self.p.store_checked):
+                os.unlink(self.p.store_checked)
+        self.put(os.path.join(self.p.k3s_images, ".cache.json"), "{}")
+        self.assertIsNone(ks.reset_image_store(self.p, True, now=0))
+        os.unlink(os.path.join(self.p.k3s_images, ".cache.json"))
+        fresh()
+        os.unlink(self.p.airgap)
+        self.assertIsNone(ks.reset_image_store(self.p, True, now=0))
+        self.put(self.p.airgap, b"zstd archive")
+        for state in (("found", ["/registry/deployments/apps/db"]), ("unreadable", [])):
+            fresh()
+            with mock.patch.object(ks, "owner_workloads", return_value=state):
+                self.assertIsNone(ks.reset_image_store(self.p, True, now=0))
+        self.assertTrue(os.path.isdir(self.p.store))
+        self.assertFalse(os.path.exists(self.p.last))
+
+    def test_once_per_boot_only_at_the_first_start_and_bounded_across_boots(self):
+        self.assertEqual(ks.reset_image_store(self.p, True, now=0)["count"], 1)
+        self.put(os.path.join(self.p.store, "new"), "k3s started again")
+        self.assertIsNone(ks.reset_image_store(self.p, True, now=10))          # a restart later this boot: never
+        self.assertTrue(os.path.isdir(self.p.store))
+        for boot, want in (("boot-2", 2), ("boot-3", None), ("boot-4", None)):
+            self.put(self.p.boot_id, boot + "\n")
+            os.unlink(self.p.store_checked)                                     # /run is empty on a new boot
+            self.put(os.path.join(self.p.store, "new"), "x")
+            rec = ks.reset_image_store(self.p, True, now=20)
+            self.assertEqual(rec and rec["count"], want, boot)
+        self.assertTrue(os.path.isdir(self.p.store))                            # after the bound the store is kept
+
+    def test_a_state_repair_record_of_this_boot_is_kept(self):
+        agent = {"action": "repaired", "scope": "agent", "at": "2026-12-04T07:40:00Z", "moved": ["k3s/agent/client-ca.crt"]}
+        ks._record(self.p, agent)
+        ks.reset_image_store(self.p, True, now=0)
+        self.assertEqual({k: self.last()[k] for k in agent}, agent)
+        self.assertEqual(self.last(self.p.images_last)["action"], "image-store-reset")
+
+    def test_the_reactive_repair_still_counts_its_own_attempts_after_a_reset(self):
+        ks.reset_image_store(self.p, True, now=0)
+        self.assertEqual(ks.image_repairs_this_boot(self.p, "boot-1"), (0, set()))
+
+    def test_recover_entry_resets_only_a_cut_short_first_setup(self):
+        with mock.patch.object(ks, "recover", return_value=None):
+            self.assertEqual(ks.main(["--root", self.tmp.name, "recover"]), 0)
+        self.assertFalse(os.path.exists(self.p.store))
+        self.assertEqual(self.last()["action"], "image-store-reset")
+
+    def test_recover_entry_never_resets_after_a_state_repair_removed_k3s_settled(self):
+        """F27: a settled box whose k3s files are emptied; recover repairs them and removes k3s-settled so settle runs
+        again. The store must stay: the check reads the markers before recover runs."""
+        self.put(self.p.settled, "t\n")
+
+        def repair(p):
+            os.unlink(p.settled)
+            return {"action": "repaired"}
+        with mock.patch.object(ks, "recover", side_effect=repair):
+            self.assertEqual(ks.main(["--root", self.tmp.name, "recover"]), 0)
+        self.assertTrue(os.path.isdir(self.p.store))
+        self.assertTrue(os.path.isfile(self.p.settled_once))                   # remembered for every later boot
+
+    def test_recover_entry_holding_for_the_owner_resets_nothing(self):
+        with mock.patch.object(ks, "recover", return_value={"action": "needs-approval"}):
+            self.assertEqual(ks.main(["--root", self.tmp.name, "recover"]), ks.HOLD)
+        self.assertTrue(os.path.isdir(self.p.store))
+
+    def test_settle_writes_settled_once_with_settled(self):
+        rc = ks.settle(self.p, timeout=10, sleep=lambda s: None, ready=lambda: True, sync=lambda: True,
+                       stuck=lambda: [], repair=lambda pods: None)
+        self.assertEqual(rc, 0)
+        self.assertTrue(os.path.isfile(self.p.settled_once))
+        os.unlink(self.p.settled)
+        self.assertFalse(ks.first_setup_cut_short(self.p))                      # F39 removes k3s-settled only
 
 
 class SettleUnitMayWriteTheRecord(unittest.TestCase):
