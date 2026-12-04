@@ -25,6 +25,6 @@ if [ "$1" = --tail ]; then
   tail -n "$2" "$3" | tr -d '\r' | mask
   exit
 fi
-grep -a -E '#####|GRUB-RAUC|HEALTH-GATE|BAD-BOOT|BAD-HANG|Kernel panic|watchdog|pre-install: trial|Marking target|Copying image|writing data|LastError|signature|not allowed|rauc v?1\.15|bundle-formats|--- state|ONEMIND_VERSION|^ORDER=|^[AB]_(OK|TRY)=|Booted from|boot status|pending|status: |cloud-init|FAILED|A start job is running|Timed out|DEPEND|emergency mode|Triggering OnFailure|ONEMIND-RECOVERY|ONEMIND-DATA|EFI stub: UEFI Secure Boot|RESCUE-(SLOT|DATA|FW|CHECK|REINSTALL|BUNDLE)|^F15LOGIN |Secure boot (enabled|disabled)|^EFIVAR |DATA DISK|DATA-FAILURES|^(apps|kube-system|onemind-system) ' "$1" \
+grep -a -E '#####|GRUB-RAUC|HEALTH-GATE|BAD-BOOT|BAD-HANG|Kernel panic|watchdog|pre-install: trial|Marking target|Copying image|writing data|LastError|signature|not allowed|rauc v?1\.15|bundle-formats|--- state|ONEMIND_VERSION|^ORDER=|^[AB]_(OK|TRY)=|Booted from|boot status|pending|status: |cloud-init|FAILED|A start job is running|Timed out|DEPEND|emergency mode|Triggering OnFailure|ONEMIND-RECOVERY|ONEMIND-DATA|EFI stub: UEFI Secure Boot|RESCUE-(SLOT|DATA|FW|CHECK|REINSTALL|BUNDLE)|^F15LOGIN |^F15GOT |Secure boot (enabled|disabled)|^EFIVAR |DATA DISK|DATA-FAILURES|^(apps|kube-system|onemind-system) ' "$1" \
  | grep -a -v -E 'echo __R|grep -E' \
  | mask
