@@ -2,17 +2,18 @@
 // The Ask tab (E5): chat with Legacy, answered on the box. The answer streams in with the panels and records it used.
 // Push-to-talk turns speech into text on the box and puts it in the field to check before sending. A request Legacy
 // raises only goes to Needs you: nothing on this screen changes the box.
-import { useNavigation } from '@react-navigation/native';
+import { useNavigation, useRoute, type RouteProp } from '@react-navigation/native';
 import { useEffect, useRef, useState } from 'react';
 import { Pressable, ScrollView, Text, TextInput, View } from 'react-native';
 import { OP } from '../api/client';
-import { ApiError } from '../api/types';
-import { applyEvent, askFailure, emptyAnswer, userMessage, type ChatMessage } from '../ask/legacy';
+import type { ChatMessage } from '../ask/legacy';
+import { useLegacyChat } from '../ask/useLegacyChat';
 import { CommandSheet } from '../ask/CommandSheet';
 import { DictationKey } from '../dictation/DictationKey';
 import { useVoice } from '../ask/useVoice';
-import { uuidv4 } from '../lib/uuid';
+import type { TabParams } from '../nav';
 import { useSignedIn } from '../session';
+import { TalkView } from '../talk/TalkView';
 import { Badge, Button, Card, H1, Notice, P, Screen, s } from '../ui/bits';
 import { font, space, useTheme } from '../ui/theme';
 
@@ -32,6 +33,7 @@ function Bubble({ m, onOpen }: { m: ChatMessage; onOpen: (id: string) => void })
       {m.approvals.map((a) => (
         <Button key={a.actionId} testID={`ask-approval-${a.actionId}`} variant="secondary" label="Sent to Needs you: review it" onPress={() => onOpen(a.actionId)} />
       ))}
+      {m.carriedRecap ? <Notice text="Continued from your earlier conversation. Legacy kept a short recap, and nothing was lost." tone="info" /> : null}
       {m.error ? <Notice text={m.error} tone="warn" /> : null}
     </View>
   );
@@ -44,46 +46,33 @@ export function AskScreen() {
   const offered = features.has(OP.legacyTurn) && !!api.legacyTurn;
   const [briefing, setBriefing] = useState('');
   const [text, setText] = useState('');
-  const [messages, setMessages] = useState<ChatMessage[]>([]);
-  const [busy, setBusy] = useState(false);
-  const [notSetUp, setNotSetUp] = useState('');
   const [sheet, setSheet] = useState(false);
-  const conversation = useRef<string | undefined>(undefined);
-  const abort = useRef<AbortController | undefined>(undefined);
+  const [talking, setTalking] = useState(false);
+  const chat = useLegacyChat();
+  const { messages, busy, notSetUp } = chat;
+  // A hold on the OneMind disc lands here with a fresh `talk` stamp: open the talk view once per stamp.
+  const talkStamp = useRoute<RouteProp<TabParams, 'Ask'>>().params?.talk;
+  const seenTalk = useRef<number | undefined>(undefined);
   const voice = useVoice((words) => setText((old) => (old ? `${old} ${words}` : words)));
 
   useEffect(() => {
     let current = true;
     if (offered && api.legacyBriefing) void api.legacyBriefing().then((b) => { if (current) setBriefing(b.text); }, () => undefined);
-    return () => { current = false; abort.current?.abort(); };
+    return () => { current = false; };
   }, [api, offered]);
 
-  function patch(id: string, f: (m: ChatMessage) => ChatMessage) {
-    setMessages((all) => all.map((m) => (m.id === id ? f(m) : m)));
-  }
+  useEffect(() => {
+    if (talkStamp !== undefined && talkStamp !== seenTalk.current && offered) {
+      seenTalk.current = talkStamp;
+      setTalking(true);
+    }
+  }, [talkStamp, offered]);
 
   async function send() {
     const prompt = text.trim();
-    if (!prompt || busy || !api.legacyTurn) return;
-    const answer = emptyAnswer(uuidv4());
-    setMessages((all) => [...all, userMessage(uuidv4(), prompt), answer]);
+    if (!prompt || busy) return;
     setText('');
-    setBusy(true);
-    abort.current = new AbortController();
-    try {
-      const body = { prompt, intent: 'chat' as const, conversation_id: conversation.current ?? null, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC', allow_action_request: true };
-      for await (const e of api.legacyTurn(body, uuidv4(), abort.current.signal)) {
-        if (e.type === 'done' && e.conversation_id) conversation.current = e.conversation_id;
-        patch(answer.id, (m) => applyEvent(m, e));
-      }
-      patch(answer.id, (m) => (m.streaming ? { ...m, streaming: false } : m));
-    } catch (e) {
-      const err = e instanceof ApiError ? e : undefined;
-      if (err?.status === 503) setNotSetUp(askFailure(503, err.code));
-      patch(answer.id, (m) => ({ ...m, streaming: false, error: askFailure(err?.status, err?.code) }));
-    } finally {
-      setBusy(false);
-    }
+    await chat.send(prompt, false);
   }
 
   const openApproval = (id: string) => nav.navigate('Tabs', { screen: 'Approvals', params: { id, reviewKey: Date.now() } } as never);
@@ -116,6 +105,7 @@ export function AskScreen() {
               style={{ borderWidth: 1, borderColor: t.borderStrong, borderRadius: 12, color: t.text, padding: space.md, minHeight: 48, fontSize: font.md }}
             />
             <View style={s.row}>
+              <Button testID="ask-open-talk" variant="secondary" label="Talk to Legacy" onPress={() => setTalking(true)} />
               <Button testID="ask-send" label={busy ? 'Answering…' : 'Send'} onPress={() => void send()} disabled={busy || !text.trim()} />
               <Pressable
                 testID="ask-talk" accessibilityRole="button" accessibilityLabel="Hold to talk"
@@ -129,6 +119,7 @@ export function AskScreen() {
                 </Text>
               </Pressable>
             </View>
+            {talking ? <TalkView chat={chat} onClose={() => setTalking(false)} onOpenApproval={openApproval} /> : null}
             {voice.state === 'unavailable' ? <P muted small>Speech is not set up on this box, so talking is off. Type your question.</P> : null}
             {voice.message ? <Notice text={voice.message} tone="warn" /> : null}
             {voice.state !== 'unavailable' ? <P muted small>Spoken questions are turned into words on your box and kept as a voice note under Notes.</P> : null}

@@ -10,10 +10,12 @@ import { AskScreen } from './AskScreen';
 const mockNavigate = jest.fn();
 let mockApi: Partial<OneMindApi>;
 let mockFeatures: Features;
-jest.mock('@react-navigation/native', () => ({ useNavigation: () => ({ navigate: mockNavigate }) }));
+let mockParams: { talk?: number } | undefined;
+jest.mock('@react-navigation/native', () => ({ useNavigation: () => ({ navigate: mockNavigate }), useRoute: () => ({ params: mockParams }) }));
 jest.mock('react-native-safe-area-context', () => ({ SafeAreaView: ({ children }: { children: unknown }) => children }));
 jest.mock('../session', () => ({ useSignedIn: () => ({ api: mockApi, features: mockFeatures, me: { principal: { id: 'p' } } }) }));
 jest.mock('../data', () => ({ useHubData: () => ({ fetchedAt: undefined, error: undefined, refreshing: false, reload: jest.fn() }), useNow: () => Date.now() }));
+jest.mock('../device/speaker', () => ({ playWav: jest.fn() }));
 jest.mock('../device/mic', () => ({ useRecorder: () => ({ start: jest.fn(), stop: jest.fn() }) }));
 
 async function* stream(events: LegacyEvent[]) { for (const e of events) yield e; }
@@ -27,9 +29,16 @@ const ask = async (q: string) => {
   fireEvent.press(screen.getByTestId('ask-send'));
 };
 
-beforeEach(() => mockNavigate.mockClear());
+beforeEach(() => { mockNavigate.mockClear(); mockParams = undefined; });
 
 describe('Ask tab', () => {
+  it('opens the talk view when the disc is held, and also from its own button', async () => {
+    on({ legacyTurn: () => stream([{ type: 'done' }]) });
+    mockParams = { talk: 1 };
+    await render(<AskScreen />);
+    expect(await screen.findByTestId('talk')).toBeTruthy();
+  });
+
   it('shows the briefing, then the streamed answer with what it used', async () => {
     const turn = jest.fn((_b: unknown) => stream([{ type: 'sources', sources: ['Alerts'] }, { type: 'text', text: 'One alert.' }, { type: 'done', conversation_id: 'c1' }]));
     on({ legacyTurn: turn });
@@ -63,6 +72,16 @@ describe('Ask tab', () => {
     await render(<AskScreen />);
     expect(await screen.findByText(/Speech is not set up on this box/)).toBeTruthy();
     expect(screen.getByTestId('ask-talk').props.accessibilityState.disabled).toBe(true);
+  });
+
+  it('opens the talk view from the Ask tab on the same conversation, and closes it again', async () => {
+    on({ legacyTurn: () => stream([]) });
+    await render(<AskScreen />);
+    fireEvent.press(await screen.findByTestId('ask-open-talk'));
+    expect(await screen.findByTestId('talk')).toBeTruthy();
+    expect(screen.getByTestId('talk-no-speech')).toBeTruthy();
+    fireEvent.press(screen.getByTestId('talk-close'));
+    await waitFor(() => expect(screen.queryByTestId('talk')).toBeNull());
   });
 
   it('is honest when the box does not offer Legacy chat', async () => {

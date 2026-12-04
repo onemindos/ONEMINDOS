@@ -210,6 +210,8 @@ export const OP = {
   /** E5: the Ask tab. Legacy's chat stream and briefing, the box search, and the speech engine's status. */
   legacyTurn: 'POST /v1/legacy/turns',
   legacyBriefing: 'GET /v1/legacy/briefing',
+  /** P4: read an answer aloud with the box's own voice (espeak-ng). */
+  legacySpeak: 'POST /v1/legacy/speak',
   search: 'GET /v1/search',
   recorder: 'GET /v1/recorder',
 } as const;
@@ -320,6 +322,8 @@ export interface OneMindApi {
   /** E5: one Legacy question; events arrive as the box writes them (sources first, then text). */
   legacyTurn?(body: LegacyTurnBody, key: string, signal?: AbortSignal): AsyncIterable<LegacyEvent>;
   legacyBriefing?(): Promise<{ text: string }>;
+  /** P4: the box's voice reading `text` as WAV bytes. 503 `unavailable` when the box has no voice engine. */
+  legacySpeak?(text: string, signal?: AbortSignal): Promise<Uint8Array>;
   /** G1g: the box's own search across apps, pages, files and tips. */
   search?(query: string): Promise<SearchHit[]>;
   dictationStatus?(): Promise<DictationStatus>;
@@ -816,6 +820,23 @@ export class HttpApi implements OneMindApi {
   }
   legacyBriefing() {
     return this.req<{ text: string }>('GET', `/v1/legacy/briefing?timezone=${enc(Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC')}`);
+  }
+  async legacySpeak(text: string, signal?: AbortSignal): Promise<Uint8Array> {
+    const bearer = this.tokens.current();
+    const res = await this.fetchFn(`${this.base}/v1/legacy/speak`, {
+      method: 'POST', signal,
+      headers: {
+        Accept: 'audio/wav', 'Content-Type': 'application/json', 'OneMind-API-Version': '1',
+        [PROTOCOL_HEADER]: String(PROTOCOL_VERSION), ...(bearer ? { Authorization: `Bearer ${bearer}` } : {}),
+      },
+      body: JSON.stringify({ text }),
+    }).catch((e: unknown) => { throw new ApiError(0, 'network', e instanceof Error ? e.message : 'Network error'); });
+    if (!res.ok) {
+      let data: unknown;
+      try { data = JSON.parse(await res.text()); } catch { data = undefined; }
+      throw errorFrom(res.status, data, res.headers.get('Retry-After'), res.headers.get('DPoP-Nonce'));
+    }
+    return new Uint8Array(await res.arrayBuffer());
   }
   /** The chat stream: one JSON object per line. Errors before the stream opens are ApiErrors like any other call. */
   async *legacyTurn(body: LegacyTurnBody, key: string, signal?: AbortSignal, retried = false): AsyncIterable<LegacyEvent> {

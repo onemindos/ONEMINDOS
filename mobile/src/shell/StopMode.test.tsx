@@ -2,12 +2,13 @@
 // The mode chip and the red Stop in the top bar against a fake gateway: shown only when the box serves them,
 // Stop needs the hold and sends the idempotency key, resuming is the owner's, a tap never stops anything.
 import { NavigationContainer } from '@react-navigation/native';
-import { fireEvent, render, screen } from '@testing-library/react-native';
+import { act, fireEvent, render, screen } from '@testing-library/react-native';
 import type { ReactElement, ReactNode } from 'react';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { Features, OP } from '../api/client';
 import type { HubModeState, StopView } from '../api/types';
 import { HubDataProvider } from '../data';
+import { setDiscBus } from '../disc/discBus';
 import { SessionProvider, useSession, type SessionDeps } from '../session';
 import type { Connection } from '../storage';
 import { v0Api } from '../test/fakes';
@@ -95,6 +96,16 @@ describe('Stop', () => {
     await mount([OP.me], 'owner');
     await screen.findByTestId('box-button');
     expect(screen.queryByTestId('stop-button')).toBeNull();
+  });
+
+  it('opens the sheet when the talk view hears a stop word, and still needs the hold', async () => {
+    const applyStop = jest.fn(async () => stopView({ level: 'pause' }));
+    await mount(STOP_OPS, 'owner', { stops: async () => [], applyStop });
+    await screen.findByTestId('stop-button');
+    expect(screen.queryByTestId('stop-sheet')).toBeNull();
+    await act(async () => { setDiscBus({ stopRequest: Date.now() }); });
+    expect(await screen.findByTestId('stop-sheet')).toBeTruthy();
+    expect(applyStop).not.toHaveBeenCalled();
   });
 
   it('does nothing on a tap; the hold sends the level, scope and an idempotency key', async () => {

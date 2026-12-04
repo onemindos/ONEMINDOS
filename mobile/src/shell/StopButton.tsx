@@ -3,11 +3,12 @@
 // two-second hold so a pocket cannot trigger it, and it never approves anything. Releasing a hold is the owner's and
 // asks for a passkey (the client's step-up). This first version stops everything for a level and a duration; stopping
 // one place or one machine comes with the Places picker. Shown only when the box serves /v1/stop.
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Modal, Pressable, ScrollView, Text, View } from 'react-native';
 import { OP } from '../api/client';
 import { ApiError, type StopDuration, type StopLevel, type StopView } from '../api/types';
 import { formatAgo, secondsSince } from '../lib/time';
+import { useDiscBus } from '../disc/discBus';
 import { useLoad } from '../lib/useLoad';
 import { uuidv4 } from '../lib/uuid';
 import { useSignedIn } from '../session';
@@ -39,6 +40,15 @@ export function StopButton() {
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ text: string; ok: boolean }>();
   const stops = useLoad(() => (owner && open ? api.stops() : Promise.resolve([] as StopView[])).catch(() => [] as StopView[]), [api, owner, open]);
+  // The talk view asks for this sheet when it hears a stop word; the hold to confirm stays here.
+  const { stopRequest } = useDiscBus();
+  const seenRequest = useRef(stopRequest);
+  useEffect(() => {
+    if (stopRequest !== undefined && stopRequest !== seenRequest.current) {
+      seenRequest.current = stopRequest;
+      if (offered) { setMsg(undefined); setOpen(true); }
+    }
+  }, [stopRequest, offered]);
   if (!offered) return null;
   const active = (stops.data ?? []).filter((s) => s.active);
 

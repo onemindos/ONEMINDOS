@@ -77,3 +77,28 @@ it('retries a truncated response with the same key and keeps the confirmed conve
   await user.click(screen.getByRole('button', { name: 'Send' }));
   await waitFor(() => expect(fixture.turn.mock.calls[2]?.[0]).toMatchObject({ conversation_id: 'conversation-fixture' }));
 });
+
+it('carries on past the box turn cap in a linked conversation and says so', async () => {
+  fixture.canDecide = 'no';
+  let n = 0;
+  fixture.turn.mockImplementation(async function* (body: { continue_from?: string }) {
+    n += 1;
+    if (body.continue_from) yield { type: 'carried', carried_from: body.continue_from, text: 'You asked: q1' };
+    yield { type: 'text', text: `reply ${n}` };
+    yield { type: 'done', conversation_id: body.continue_from ? 'conversation-two' : 'conversation-one' };
+  });
+  const user = userEvent.setup();
+  render(<MemoryRouter><LegacyChat /></MemoryRouter>);
+  for (let i = 1; i <= 6; i += 1) {
+    await user.type(screen.getByRole('textbox', { name: 'Message Legacy' }), `question ${i}`);
+    await user.click(screen.getByRole('button', { name: 'Send' }));
+    await screen.findByText(`reply ${i}`);
+  }
+  expect(fixture.turn.mock.calls[4]?.[0]).toMatchObject({ conversation_id: 'conversation-one' });
+  expect(fixture.turn.mock.calls[5]?.[0]).toMatchObject({ continue_from: 'conversation-one' });
+  expect(fixture.turn.mock.calls[5]?.[0].conversation_id).toBeUndefined();
+  expect(screen.getByText(/Continued from your earlier conversation/)).toBeVisible();
+  await user.type(screen.getByRole('textbox', { name: 'Message Legacy' }), 'question 7');
+  await user.click(screen.getByRole('button', { name: 'Send' }));
+  await waitFor(() => expect(fixture.turn.mock.calls[6]?.[0]).toMatchObject({ conversation_id: 'conversation-two' }));
+});
