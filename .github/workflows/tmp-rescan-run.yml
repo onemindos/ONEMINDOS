@@ -2,8 +2,9 @@
 # Throwaway: real app-gate --tier write scan of copyparty and openclaw (never merged).
 name: tmp-rescan-run
 on:
-  push:
-    branches: [tmp/rescan-run]
+  pull_request:
+    paths: ['.github/workflows/tmp-rescan-run.yml']
+  workflow_dispatch:
 permissions:
   contents: read
 jobs:
