@@ -73,3 +73,9 @@ The founder chose to raise the gateway ceiling to **120 MiB** consciously ("do w
 4. precompile the managed Python's standard library at install (#1195; within noise on the CI runner).
 
 When those land, lower the ceiling again (target: back to 100 MiB).
+
+## Gateway ceiling raised to 150 MiB, onemindd to 12 MiB (founder, 2026-12-03)
+
+perf-smoke on 2026-12-03 measured the idle gateway at **142.4 to 143.3 MiB** against the 120 MiB ceiling (113.8 MiB on 2026-11-28), and onemindd at **10.3 to 10.6 MiB** against 10. There is still no leak and no busy loop. The gateway grew because the box nearly doubled in features since 2026-11-28: from about 316 to 519 `onemind_core` modules loaded at startup and from 370 to 622 routes (built-in apps, agent harness, connectors, recovery, Legacy, Move to OneMind, Market 3.0 and more). Cheap import trims save about 10 of the 23 MiB needed; the large lever is still item 3 above (load feature routers on first use), which also touches the OpenAPI spec, sec_policy and surface tests.
+
+The founder chose to raise the ceilings to **150 MiB** (gateway) and **12 MiB** (onemindd) ("whatever you need to do, go", 2026-12-03), so perf-smoke keeps guarding against new growth instead of being permanently red. 150 MiB is small on the 16 GB daily hub; the Pi 5 arithmetic above still holds. Lowering it again is the lazy-router project (item 3), to be planned when small devices need it.
