@@ -457,6 +457,11 @@ export class OneMind {
      * The brief made by rules from the box's own views (sections with sources, ages and links).
      * `words: "legacy"` also asks the on-box model to word the same facts; without a model it stays plain.
      */
+    /**
+     * Reads a text aloud with the box's own voice (espeak-ng) and returns the WAV audio. The box makes it for this
+     * call and never stores it. A box with no voice engine answers 503 `unavailable`.
+     */
+    speak: (text: string, signal?: AbortSignal): Promise<Blob> => this.legacySpeak(text, signal),
     briefing: (timezone?: string, opts: { words?: "rules" | "legacy" } = {}) => {
       const params = new URLSearchParams();
       if (timezone !== undefined) params.set("timezone", timezone);
@@ -714,6 +719,30 @@ export class OneMind {
         throw this.responseError(res, error);
       }
       yield* readLegacyEvents(res, ctrl.signal);
+    } finally {
+      ctrl.abort();
+      signal?.removeEventListener("abort", abort);
+    }
+  }
+
+  private async legacySpeak(text: string, signal?: AbortSignal): Promise<Blob> {
+    const ctrl = new AbortController();
+    const abort = () => ctrl.abort(signal?.reason);
+    checkAborted(signal);
+    signal?.addEventListener("abort", abort, { once: true });
+    const req: Req = { method: "POST", path: "/v1/legacy/speak", body: { text }, headers: { Accept: "audio/wav" } };
+    try {
+      this.checkTransport();
+      let res = await this.fetchResponse(req, ctrl);
+      if (res.status === 401 && this.tokens.onUnauthenticated && (await this.tokens.onUnauthenticated())) {
+        res = await this.fetchResponse(req, ctrl);
+      }
+      if (!res.ok) {
+        const error = await res.json().catch(() => undefined);
+        checkAborted(ctrl.signal);
+        throw this.responseError(res, error);
+      }
+      return await res.blob();
     } finally {
       ctrl.abort();
       signal?.removeEventListener("abort", abort);

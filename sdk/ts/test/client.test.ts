@@ -315,6 +315,20 @@ describe("legacy", () => {
   });
 });
 
+describe("legacy speak", () => {
+  it("posts the text and returns the WAV audio, and turns a refusal into a typed error", async () => {
+    const { om, calls } = client(() => new Response("RIFFxxxxWAVE", { status: 200, headers: { "content-type": "audio/wav" } }));
+    const audio = await om.legacy.speak("All quiet.");
+    expect(audio.type).toBe("audio/wav");
+    expect(calls[0]?.url).toBe("http://localhost:8080/v1/legacy/speak");
+    expect(calls[0]?.init.method).toBe("POST");
+    expect(JSON.parse(String(calls[0]?.init.body))).toEqual({ text: "All quiet." });
+    expect(new Headers(calls[0]?.init.headers).get("accept")).toBe("audio/wav");
+    const none = client(() => json(503, { error: "unavailable", message: "The box has no voice engine set up" }));
+    await expect(none.om.legacy.speak("x")).rejects.toMatchObject({ status: 503, code: "unavailable" });
+  });
+});
+
 describe("moments", () => {
   it("reads the rail, previews a mode and dismisses for the caller only", async () => {
     const rail = { mode: "calm", moments: [], held: 0, more: 0 };

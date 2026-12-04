@@ -65,6 +65,44 @@ function SourceList({ sources, references }: Pick<Exchange, 'sources' | 'referen
   </details>;
 }
 
+/** Read a Legacy answer aloud with the box's own voice (POST /v1/legacy/speak). The audio is made for this click only. */
+function ReadAloud({ text, speak }: { text: string; speak: (text: string, signal?: AbortSignal) => Promise<Blob> }) {
+  const [state, setState] = useState<'idle' | 'working' | 'playing'>('idle');
+  const [error, setError] = useState<string>();
+  const audio = useRef<HTMLAudioElement | null>(null);
+  const url = useRef<string | null>(null);
+  const done = () => {
+    if (url.current) URL.revokeObjectURL(url.current);
+    url.current = null;
+    audio.current = null;
+    setState('idle');
+  };
+  useEffect(() => () => { audio.current?.pause(); if (url.current) URL.revokeObjectURL(url.current); }, []);
+  async function toggle() {
+    if (state === 'playing') { audio.current?.pause(); done(); return; }
+    setError(undefined);
+    setState('working');
+    try {
+      const blob = await speak(text.slice(0, 2000));
+      url.current = URL.createObjectURL(blob);
+      const player = new Audio(url.current);
+      audio.current = player;
+      player.onended = done;
+      player.onerror = () => { setError('This browser could not play the voice.'); done(); };
+      await player.play();
+      setState('playing');
+    } catch (e) {
+      done();
+      setError(e instanceof OneMindError && e.status === 503 ? 'The box has no voice set up, or it could not read that.'
+        : e instanceof OneMindError && e.status === 0 ? 'Could not reach the box.' : e instanceof Error ? e.message : 'Could not read that aloud.');
+    }
+  }
+  return <>
+    <Button size="sm" variant="ghost" busy={state === 'working'} onClick={() => void toggle()}>{state === 'playing' ? 'Stop reading' : 'Read aloud'}</Button>
+    {error && <span role="alert" className="om-legacy-error">{error}</span>}
+  </>;
+}
+
 export function LegacyChat({ initialPrompt, initialPlaceId }: { initialPrompt?: string; initialPlaceId?: string }) {
   const { token, canDecide, canRequest, signOut } = useSignedIn();
   const gateway = useGateway(token);
@@ -159,6 +197,7 @@ export function LegacyChat({ initialPrompt, initialPlaceId }: { initialPrompt?: 
         <p className="om-legacy-bubble om-legacy-bubble-user"><strong>You</strong><span>{row.prompt}</span></p>
         {row.reply && <p className="om-legacy-bubble"><strong>Legacy</strong><span>{row.reply}</span></p>}
         {row.carried && <p role="note" className="om-hint">Continued from your earlier conversation. Legacy kept a short recap, and nothing was lost.</p>}
+        {row.reply && !running && <ReadAloud text={row.reply} speak={(text, signal) => gateway.legacy.speak(text, signal)} />}
         <SourceList sources={row.sources} references={row.references} />
         {row.approvals.map(id => <Link key={id} to={`/approvals?highlight=${encodeURIComponent(id)}`}>Review approval {id}</Link>)}
         {row.error && <p role="alert" className="om-legacy-error">{row.error}</p>}
