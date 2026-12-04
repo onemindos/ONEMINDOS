@@ -30,8 +30,9 @@ only alerts. Two fixes live here, both stdlib-only:
            /data/k3s/agent/images; such images carry k3s's pinned label) and restarts k3s once, which imports them
            again. Once per boot, recorded in last.json, never the whole store, never an image k3s cannot import again,
            never owner data or apps' volumes.
-           Before removing the images it removes (through the CRI) the stuck pods' stopped containers from an earlier
-           boot: their snapshots hang on the damaged layer and would keep it listed, so the import would skip it.
+           Before removing the images it removes the damaged image's unpacked top layer from containerd's records,
+           with the stopped containers and snapshots that hang on it: they would keep it listed, so the import would
+           skip unpacking it again and the container would still fail ("failed to stat parent").
            The first setup counts as done only when the OS's pods are Ready with containers containerd runs now:
            after a power cut the API serves the pods' statuses from before the cut until the kubelet reports again.
 
@@ -46,6 +47,7 @@ from __future__ import annotations
 
 import argparse
 import ctypes
+import hashlib
 import json
 import os
 import re
@@ -714,37 +716,119 @@ def _ctr(run, args: list[str], timeout: int):
         return None
 
 
-def remove_dead_containers(run, stuck: list[dict]) -> list[str]:
-    """Remove (through the CRI, `k3s crictl rm`) the stopped containers of the stuck pods: containers left from an
-    earlier boot keep their snapshot, whose parent is the image's damaged top layer, so containerd's garbage
-    collection would keep that layer's records and k3s's import would skip it (the image looks unpacked). The CRI
-    removes the container with its own snapshot; the kubelet makes a new one. Running containers are never touched.
-    Best effort: returns the IDs removed."""
-    pods = {s.get("pod") for s in stuck} - {None}
-    cri = [K3S, "crictl", "--runtime-endpoint", "unix://" + CONTAINERD_SOCK]
+def _json_of(r) -> dict:
+    """A ctr call's JSON output as a dict ({} when it failed or printed something else)."""
+    if r is None or r.returncode != 0:
+        return {}
     try:
-        r = run(cri + ["ps", "-a", "-o", "json"], capture_output=True, text=True, check=False, timeout=CTR_TIMEOUT_S)
-        rows = json.loads(r.stdout).get("containers") or [] if r.returncode == 0 else []
-    except (OSError, subprocess.SubprocessError, ValueError, TypeError, AttributeError) as exc:
-        log(f"image store: k3s crictl ps could not run: {exc}")
-        return []
-    ids = []
-    for c in rows:
-        labels = (c or {}).get("labels") or {}
-        pod = f"{labels.get('io.kubernetes.pod.namespace')}/{labels.get('io.kubernetes.pod.name')}"
-        if pod in pods and c.get("state") != "CONTAINER_RUNNING" and c.get("id"):
-            ids.append(c["id"])
-    if not ids:
-        return []
-    try:
-        r = run(cri + ["rm", *ids], capture_output=True, text=True, check=False, timeout=CTR_TIMEOUT_S)
-    except (OSError, subprocess.SubprocessError) as exc:
-        log(f"image store: k3s crictl rm could not run: {exc}")
-        return []
-    if r.returncode != 0:
-        log(f"image store: k3s crictl rm: {(r.stderr or '').strip()[:160]}")
-    printed = set((r.stdout or "").split())
-    return [i for i in ids if i in printed] if printed else ([] if r.returncode != 0 else ids)
+        d = json.loads(r.stdout)
+    except (ValueError, TypeError):
+        return {}
+    return d if isinstance(d, dict) else {}
+
+
+def _content(run, digest: str) -> dict:
+    return _json_of(_ctr(run, ["content", "get", digest], CTR_TIMEOUT_S)) if digest else {}
+
+
+def image_chain_ids(run, digest: str, machine: str | None = None) -> list[str]:
+    """The chain IDs of an image's layers, bottom first (the keys of its unpacked snapshots), from the image's index
+    or manifest `digest`: the config's rootfs.diff_ids folded as containerd does (chain = sha256(chain + " " + id))."""
+    m = _content(run, digest)
+    if m and "manifests" in m:
+        arch = {"x86_64": "amd64", "aarch64": "arm64"}.get(machine or os.uname().machine, "")
+        pick = [x.get("digest") for x in m.get("manifests") or []
+                if (x.get("platform") or {}).get("architecture") == arch and (x.get("platform") or {}).get("os") == "linux"]
+        m = _content(run, pick[0] or "") if pick else {}
+    cfg = _content(run, (m.get("config") or {}).get("digest") or "")
+    diffs = (cfg.get("rootfs") or {}).get("diff_ids") or []
+    chains = []
+    for d in diffs:
+        chains.append(d if not chains else "sha256:" + hashlib.sha256(f"{chains[-1]} {d}".encode()).hexdigest())
+    return chains
+
+
+def _snapshot_tree(run) -> dict[str, list[str]] | None:
+    """children of every snapshot (`ctr snapshots ls`: KEY PARENT KIND; a base layer has no PARENT)."""
+    r = _ctr(run, ["snapshots", "ls"], CTR_TIMEOUT_S)
+    if r is None or r.returncode != 0:
+        return None
+    kids: dict[str, list[str]] = {}
+    for line in (r.stdout or "").splitlines()[1:]:
+        parts = line.split()
+        if len(parts) == 3:
+            kids.setdefault(parts[1], []).append(parts[0])
+        if len(parts) in (2, 3):
+            kids.setdefault(parts[0], [])
+    return kids
+
+
+def _below(kids: dict[str, list[str]], top: str) -> list[str]:
+    """`top` and every snapshot that hangs on it, leaves first (a snapshot with children cannot be removed)."""
+    order, todo = [], [top]
+    while todo:
+        k = todo.pop()
+        order.append(k)
+        todo.extend(kids.get(k, []))
+    return order[::-1]
+
+
+def drop_unpacked(run, digests: set[str]) -> dict:
+    """Remove the damaged images' unpacked top layer from containerd's records, with whatever hangs on it.
+
+    The power cut (or F39) leaves containerd's records listing a snapshot whose folder is gone. Removing the image
+    is not enough (image run on bb3242f78): the stopped containers of an earlier boot keep snapshots whose parent is
+    that layer, so garbage collection keeps it, k3s's import sees the layer as unpacked and skips it, and creating
+    the container fails again with "failed to stat parent". So: the containers whose snapshot hangs on the layer
+    and have no running task are removed (`ctr containers rm`, with their own snapshot), then the snapshots left
+    on it and the layer itself (`ctr snapshots rm`, leaves first). Then the image's lower layers, top down, while
+    nothing else hangs on them (the folder lost may be a lower one); the first layer another image shares stops it
+    (containerd refuses to remove a snapshot with children). Never a running container or its snapshot. Best
+    effort: returns what was removed."""
+    out = {"chain_ids": [], "containers": [], "snapshots": []}
+    chains = [c for c in (image_chain_ids(run, d) for d in sorted(digests)) if c]
+    tops = [c[-1] for c in chains]
+    kids = _snapshot_tree(run) if tops else None
+    if not tops or kids is None:
+        log(f"image store: unpacked layers not looked at (chain ids {tops}, snapshot list {'ok' if kids else 'missing'})")
+        return out
+    tops = [t for t in tops if t in kids]
+    out["chain_ids"] = tops
+    doomed = {k for t in tops for k in _below(kids, t)}
+    if not doomed:
+        return out
+    running = running_containers(run) or set()
+    r = _ctr(run, ["containers", "ls", "-q"], CTR_TIMEOUT_S)
+    for cid in ((r.stdout or "").split() if r is not None and r.returncode == 0 else []):
+        if cid in running:
+            continue
+        info = _json_of(_ctr(run, ["containers", "info", cid], CTR_TIMEOUT_S))
+        if info.get("SnapshotKey") in doomed:
+            rm = _ctr(run, ["containers", "rm", cid], CTR_TIMEOUT_S)
+            if rm is not None and rm.returncode == 0:
+                out["containers"].append(cid)
+            else:
+                log(f"image store: ctr containers rm {cid[:12]}: {((rm.stderr if rm else '') or '').strip()[:160]}")
+    kids = _snapshot_tree(run) or kids          # the containers took their own snapshots with them
+
+    def rm_snapshot(k: str) -> bool:
+        if k in running:
+            return False
+        rm = _ctr(run, ["snapshots", "rm", k], CTR_TIMEOUT_S)
+        if rm is not None and rm.returncode == 0:
+            out["snapshots"].append(k)
+            return True
+        log(f"image store: ctr snapshots rm {k[:24]}: {((rm.stderr if rm else '') or '').strip()[:160]}")
+        return False
+    for chain in chains:
+        if chain[-1] not in tops:
+            continue
+        if not all([rm_snapshot(k) for k in _below(kids, chain[-1])]):
+            continue                            # something still hangs on the top layer: leave the lower ones
+        for k in reversed(chain[:-1]):
+            if k not in kids or not rm_snapshot(k):
+                break
+    return out
 
 
 def _boot_id(p: Paths) -> str:
@@ -833,7 +917,7 @@ def repair_image_store(p: Paths, stuck: list[dict], run=subprocess.run, now: flo
         return not_repaired("k3s could not be confirmed running, so it could not be restarted to import the images again")
     rec.update(found_by=found_by, planned=refs)
     _record_quietly(p, rec)
-    rec["dead_containers_removed"] = remove_dead_containers(run, stuck)
+    rec["unpacked_removed"] = drop_unpacked(run, bad)
     rm = _ctr(run, ["images", "rm", "--sync", *refs], RM_TIMEOUT_S)
     printed = set((rm.stdout if rm is not None else "").split())
     removed = [ref for ref in refs if ref in printed]

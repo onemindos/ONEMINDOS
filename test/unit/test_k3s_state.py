@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 """onemind_k3s_state: durable writes and k3s settle (VM 501 bug 1, CRITERIA-FIRSTBOOT.md F26), against a temp root. Standard library only, no Docker or VM."""
-import json, os, sys, tempfile, unittest
+import hashlib, json, os, sys, tempfile, unittest
 from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -277,10 +277,10 @@ class FakeRun:
     """subprocess.run for k3s ctr and systemctl: records every call, answers from a table."""
 
     def __init__(self, check=CHECK_OUT, check_rc=0, check_err="", active="active", rm_ok=True, restart_rc=0, raises=None,
-                 containers=None):
+                 store=None):
         self.calls, self.check, self.check_rc, self.check_err = [], check, check_rc, check_err
         self.active, self.rm_ok, self.restart_rc, self.raises = active, rm_ok, restart_rc, raises
-        self.containers = containers or []
+        self.store = store                      # a Store: containerd's content, snapshots, containers and tasks
 
     def __call__(self, cmd, **kw):
         self.calls.append(cmd)
@@ -291,13 +291,11 @@ class FakeRun:
             return mock.Mock(returncode=0 if self.active == "active" else 3, stdout=self.active + "\n", stderr="")
         if cmd[:2] == ["systemctl", "restart"]:
             return mock.Mock(returncode=self.restart_rc, stdout="", stderr="")
-        if cmd[1] == "crictl":
-            sub = cmd[4:]
-            if sub[:2] == ["ps", "-a"]:
-                return mock.Mock(returncode=0, stdout=json.dumps({"containers": self.containers}), stderr="")
-            if sub[0] == "rm":
-                return mock.Mock(returncode=0, stdout="\n".join(sub[1:]) + "\n", stderr="")
         sub = cmd[cmd.index("k8s.io") + 1:]
+        if sub[0] in ("content", "snapshots", "containers", "tasks"):
+            if self.store is None:
+                return mock.Mock(returncode=1, stdout="", stderr="ctr: not found")
+            return self.store(sub)
         if sub[:2] == ["images", "check"]:
             return mock.Mock(returncode=self.check_rc, stdout=self.check, stderr=self.check_err)
         if sub[:2] == ["images", "rm"]:
@@ -316,13 +314,63 @@ class FakeRun:
     def restarts(self):
         return [c for c in self.calls if c[:2] == ["systemctl", "restart"]]
 
-    def cri_rm(self):
-        return [c for c in self.calls if c[1:2] == ["crictl"] and c[4:5] == ["rm"]]
+    def ctr(self, *words):
+        return [c[c.index("k8s.io") + 1:] for c in self.calls if "k8s.io" in c and c[c.index("k8s.io") + 1:][:len(words)] == list(words)]
 
 
-def cri(cid, pod="coredns-577d995dff-hbfng", ns="kube-system", state="CONTAINER_EXITED"):
-    return {"id": cid, "state": state, "metadata": {"name": "coredns"},
-            "labels": {"io.kubernetes.pod.name": pod, "io.kubernetes.pod.namespace": ns, "io.kubernetes.container.name": "coredns"}}
+def chain_of(diffs):
+    out = []
+    for d in diffs:
+        out.append(d if not out else "sha256:" + hashlib.sha256(f"{out[-1]} {d}".encode()).hexdigest())
+    return out
+
+
+class Store:
+    """containerd as `k3s ctr` shows it: coredns's index D1 -> amd64 manifest -> config with three layers, unpacked
+    as chain C0 <- C1 <- C2; a stopped container of the last boot whose snapshot hangs on C2; another image that
+    shares C0; a running container on that other image."""
+    LAYERS = ["sha256:" + c * 64 for c in "123"]
+
+    def __init__(self, shared_top=False):
+        self.chain = chain_of(self.LAYERS)
+        c0, c1, c2 = self.chain
+        man, cfg = "sha256:" + "4" * 64, "sha256:" + "5" * 64
+        self.content = {D1: {"manifests": [{"digest": "sha256:" + "6" * 64, "platform": {"architecture": "arm64", "os": "linux"}},
+                                           {"digest": man, "platform": {"architecture": "amd64", "os": "linux"}}]},
+                        man: {"config": {"digest": cfg}}, cfg: {"rootfs": {"diff_ids": self.LAYERS}}}
+        self.dead, self.live = "d" * 64, "e" * 64
+        self.snaps = {c0: ("", "Committed"), c1: (c0, "Committed"), c2: (c1, "Committed"),
+                      self.dead: (c2, "Active"), "other-top": (c0, "Committed"), self.live: ("other-top", "Active")}
+        if shared_top:
+            self.snaps["running-on-c2"] = (c2, "Active")
+        self.containers = {self.dead: self.dead, self.live: self.live}
+        self.running = {self.live} | ({"running-on-c2"} if shared_top else set())
+
+    def ok(self, out=""):
+        return mock.Mock(returncode=0, stdout=out, stderr="")
+
+    def __call__(self, sub):
+        if sub[:2] == ["content", "get"]:
+            d = self.content.get(sub[2])
+            return self.ok(json.dumps(d)) if d else mock.Mock(returncode=1, stdout="", stderr="not found")
+        if sub[:2] == ["snapshots", "ls"]:
+            rows = ["KEY PARENT KIND"] + [f"{k} {p} {kind}".replace("  ", " ") for k, (p, kind) in self.snaps.items()]
+            return self.ok("\n".join(rows) + "\n")
+        if sub[:2] == ["snapshots", "rm"]:
+            if any(p == sub[2] for p, _ in self.snaps.values()):
+                return mock.Mock(returncode=1, stdout="", stderr="cannot remove snapshot with child: failed precondition")
+            self.snaps.pop(sub[2], None)
+            return self.ok()
+        if sub[:2] == ["tasks", "ls"]:
+            return self.ok("TASK PID STATUS\n" + "".join(f"{t} 1 RUNNING\n" for t in self.running))
+        if sub[:3] == ["containers", "ls", "-q"]:
+            return self.ok("\n".join(self.containers) + "\n")
+        if sub[:2] == ["containers", "info"]:
+            return self.ok(json.dumps({"ID": sub[2], "SnapshotKey": self.containers[sub[2]]}))
+        if sub[:2] == ["containers", "rm"]:
+            self.snaps.pop(self.containers.pop(sub[2]), None)        # ctr removes the container with its snapshot
+            return self.ok()
+        raise AssertionError(f"unexpected ctr {sub}")
 
 
 class ImageStore(Box):
@@ -396,30 +444,49 @@ class ImageStore(Box):
         self.assertEqual(last["stuck_pods"][0]["pod"], "kube-system/coredns-577d995dff-hbfng")
         self.assertTrue(last["restarted"])
 
-    def test_removes_the_stuck_pods_stopped_containers_before_the_images(self):
-        """A container left from the last boot keeps its snapshot, whose parent is the damaged top layer: while it exists,
-        garbage collection keeps that layer's records and k3s's import skips unpacking it again (F39, #1649)."""
-        dead, live, other = "d" * 64, "e" * 64, "f" * 64
-        run = FakeRun(containers=[cri(dead), cri(live, state="CONTAINER_RUNNING"), cri(other, pod="local-path-x")])
+    def test_drops_the_damaged_unpacked_layer_and_what_hangs_on_it_before_the_images(self):
+        """Image run on bb3242f78 (F39): the repair removed the image and k3s imported it again, but a stopped container
+        of the last boot kept its snapshot on the damaged top layer, so the layer stayed listed, was never unpacked
+        again, and coredns kept failing with "failed to stat parent"."""
+        store = Store()
+        c0, c1, c2 = store.chain
+        with mock.patch.object(ks.os, "uname", return_value=mock.Mock(machine="x86_64")):
+            run = FakeRun(store=store)
+            rec = ks.repair_image_store(self.p, self.stuck(), run=run, now=0)
+        self.assertEqual(rec["action"], "image-repaired")
+        got = rec["unpacked_removed"]
+        self.assertEqual(got["chain_ids"], [c2])
+        self.assertEqual(got["containers"], [store.dead])                        # the stopped one, never the running one
+        self.assertEqual(got["snapshots"], [c2, c1])                             # top, then the unshared lower layer
+        self.assertIn(c0, store.snaps)                                           # shared with another image: kept
+        self.assertIn(store.live, store.snaps)
+        self.assertIn(store.live, store.containers)
+        first_rm = run.calls.index(run.removed()[0])
+        self.assertTrue(all(run.calls.index(c) < first_rm for c in run.calls if "snapshots" in c and "rm" in c))
+        self.assertEqual(self.last()["unpacked_removed"]["snapshots"], [c2, c1])
+
+    def test_a_running_container_on_the_layer_keeps_it(self):
+        store = Store(shared_top=True)
+        with mock.patch.object(ks.os, "uname", return_value=mock.Mock(machine="x86_64")):
+            rec = ks.repair_image_store(self.p, self.stuck(), run=FakeRun(store=store), now=0)
+        self.assertEqual(rec["action"], "image-repaired")
+        self.assertNotIn("running-on-c2", rec["unpacked_removed"]["snapshots"])
+        self.assertIn(store.chain[2], store.snaps)                               # it still hangs there: not removed
+        self.assertIn(store.chain[1], store.snaps)                               # nor anything below it
+
+    def test_chain_ids_fold_like_containerd(self):
+        store = Store()
+        run = lambda cmd, **kw: store(cmd[cmd.index("k8s.io") + 1:])
+        self.assertEqual(ks.image_chain_ids(run, D1, machine="x86_64"), store.chain)
+        self.assertEqual(ks.image_chain_ids(run, D1, machine="riscv64"), [])
+        self.assertEqual(ks.image_chain_ids(run, D2, machine="x86_64"), [])
+
+    def test_ctr_trouble_with_the_layers_never_stops_the_repair(self):
+        run = FakeRun()                                                          # every content/snapshot call fails
         rec = ks.repair_image_store(self.p, self.stuck(), run=run, now=0)
         self.assertEqual(rec["action"], "image-repaired")
-        self.assertEqual(rec["dead_containers_removed"], [dead])
-        rms = run.cri_rm()
-        self.assertEqual(len(rms), 1)
-        self.assertEqual(rms[0][4:], ["rm", dead])                 # never a running one, never another pod's
-        self.assertEqual(rms[0][2:4], ["--runtime-endpoint", "unix://" + ks.CONTAINERD_SOCK])
-        order = [i for i, c in enumerate(run.calls) if c in rms or c in run.removed()]
-        self.assertEqual(order, sorted(order))
-        self.assertLess(run.calls.index(rms[0]), run.calls.index(run.removed()[0]))   # before the images go
-        self.assertEqual(self.last()["dead_containers_removed"], [dead])
-
-    def test_crictl_trouble_never_stops_the_repair(self):
-        def run(cmd, **kw):
-            if cmd[1] == "crictl":
-                raise FileNotFoundError(2, "No such file or directory", cmd[0])
-            return FakeRun()(cmd, **kw)
-        rec = ks.repair_image_store(self.p, self.stuck(), run=run, now=0)
-        self.assertEqual((rec["action"], rec["dead_containers_removed"]), ("image-repaired", []))
+        self.assertEqual(rec["unpacked_removed"], {"chain_ids": [], "containers": [], "snapshots": []})
+        self.assertEqual(run.ctr("snapshots", "rm"), [])
 
     def test_never_touches_owner_data_or_k3s_state(self):
         def snapshot():
