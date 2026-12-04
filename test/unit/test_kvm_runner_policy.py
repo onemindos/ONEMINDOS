@@ -26,7 +26,9 @@ MOVED = {("ci.yml", "mqtt-bridge"), ("ci.yml", "rauc-build"), ("ci-core.yml", "t
          ("go-fuzz.yml", "fuzz"), ("reproducible.yml", "repro"),
          ("net-2vm.yml", "two-vm"), ("restore-drill.yml", "restore-drill"),
          # I24: the pre-registered mesh suite boots VMs like net-2vm, with the same selection and no secret.
-         ("net-mesh.yml", "mesh-vm")}
+         ("net-mesh.yml", "mesh-vm"),
+         # D-044 (#1648 step 5): our own Tailscale client build and its check; Go only, no secret, no environment.
+         ("tailscale-build.yml", "build"), ("tailscale-build.yml", "check-can-fail")}
 # Required merge-queue jobs that need Docker: in the queue they try the merge-queue pool (onemind-mq) first.
 MQ_FIRST_KVM = {("ci-core.yml", "test-postgresql"), ("ci.yml", "mqtt-bridge"), ("ci.yml", "rauc-build")}
 

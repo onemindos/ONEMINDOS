@@ -1,0 +1,94 @@
+OneMind hardening of the open-source Tailscale client (BSD-3-Clause), applied by
+os/rootfs/build-tailscale.sh to tailscale/tailscale at the pinned tag (D-044 point 1,
+issue #1648 step 5). Kept minimal: only what no upstream build tag (ts_omit_*) covers.
+
+1. ipn/prefs.go: no default control plane. Upstream defaults to Tailscale Inc's
+   controlplane.tailscale.com; ours is a host under .invalid (RFC 6761, never resolves),
+   so a node without --login-server fails closed, and the company names (which
+   IsLoginServerSynonym maps to the default) fail closed too.
+2. net/dnsfallback: no DNS fallback through DERP. Upstream asks Tailscale Inc's DERP
+   servers, at addresses embedded in the binary, to resolve Tailscale's own names when
+   system DNS fails; ours never asks and embeds no DERP list.
+3. net/netmon: the proxy-detection URL names no company host (dead code anyway, since
+   we build with ts_omit_useproxy).
+
+git apply ignores this text: it starts at the first "diff --git" line.
+
+diff --git a/ipn/prefs.go b/ipn/prefs.go
+index aea9912..d7e2542 100644
+--- a/ipn/prefs.go
++++ b/ipn/prefs.go
+@@ -38,8 +38,14 @@
+ 
+ // DefaultControlURL is the URL base of the control plane
+ // ("coordination server") for use when no explicit one is configured.
+-// The default control plane is the hosted version run by Tailscale.com.
+-const DefaultControlURL = "https://controlplane.tailscale.com"
++//
++// OneMind (D-044): there is no default control plane. Upstream points at
++// Tailscale Inc's hosted service; ours names a host under the reserved
++// .invalid TLD (RFC 6761), which never resolves, so a node without an
++// explicit --login-server (the box's own Headscale) fails closed. Because
++// IsLoginServerSynonym maps login/controlplane.tailscale.com to this value,
++// those names fail closed too.
++const DefaultControlURL = "https://controlplane.invalid"
+ 
+ var (
+ 	// ErrExitNodeIDAlreadySet is returned from (*Prefs).SetExitNodeIP when the
+diff --git a/net/dnsfallback/dnsfallback.go b/net/dnsfallback/dnsfallback.go
+index 6f069ca..3bb02cd 100644
+--- a/net/dnsfallback/dnsfallback.go
++++ b/net/dnsfallback/dnsfallback.go
+@@ -75,6 +75,12 @@ func (fr *fallbackResolver) Lookup(ctx context.Context, host string) ([]netip.Ad
+ 	if ip, err := netip.ParseAddr(host); err == nil && ip.IsValid() {
+ 		return []netip.Addr{ip}, nil
+ 	}
++	// OneMind (D-044): never ask DERP servers to resolve names. Upstream asks
++	// Tailscale Inc's DERP servers, at addresses built into the binary, for
++	// Tailscale's own names; a OneMind node only talks to its own Headscale.
++	if true {
++		return nil, dnscache.ErrNoFallback
++	}
+ 	// DERP servers only answer for Tailscale's own names, so asking about
+ 	// any other name can't work. See
+ 	// https://github.com/tailscale/tailscale/issues/21028.
+@@ -235,17 +241,15 @@ func GetDERPMap() *tailcfg.DERPMap {
+ }
+ 
+ // getStaticDERPMap returns the DERP map that was compiled into this binary.
++//
++// OneMind (D-044): none. Upstream embeds dns-fallback-servers.json, Tailscale
++// Inc's DERP servers with their addresses; we embed nothing, so the only DERP
++// map a node ever has is the one its own Headscale sends (cached on disk by
++// UpdateCache).
+ func getStaticDERPMap() *tailcfg.DERPMap {
+-	dm := new(tailcfg.DERPMap)
+-	if err := json.Unmarshal(staticDERPMapJSON, dm); err != nil {
+-		panic(err)
+-	}
+-	return dm
++	return &tailcfg.DERPMap{Regions: map[tailcfg.DERPRegionID]*tailcfg.DERPRegion{}}
+ }
+ 
+-//go:embed dns-fallback-servers.json
+-var staticDERPMapJSON []byte
+-
+ // cachedDERPMap is the path to a cached DERP map that we loaded from our on-disk cache.
+ var cachedDERPMap atomic.Pointer[tailcfg.DERPMap]
+ 
+diff --git a/net/netmon/state.go b/net/netmon/state.go
+index c5e356c..b0ce5c2 100644
+--- a/net/netmon/state.go
++++ b/net/netmon/state.go
+@@ -30,7 +30,10 @@
+ 
+ // LoginEndpointForProxyDetermination is the URL used for testing
+ // which HTTP proxy the system should use.
+-var LoginEndpointForProxyDetermination = "https://controlplane.tailscale.com/"
++//
++// OneMind (D-044): built with ts_omit_useproxy, so this is never requested;
++// it names no company host either way.
++var LoginEndpointForProxyDetermination = "https://controlplane.invalid/"
+ 
+ func isUp(nif *net.Interface) bool       { return nif.Flags&net.FlagUp != 0 }
+ func isLoopback(nif *net.Interface) bool { return nif.Flags&net.FlagLoopback != 0 }
