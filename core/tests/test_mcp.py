@@ -17,7 +17,7 @@ from onemind_core.mcp import PROTOCOL_VERSION
 V0_AREA_TOOLS = ["map_packs_list", "get_backup_status", "get_app_backup", "list_backup_runs", "list_backup_snapshots", "get_box_status", "run_selftest",
                  "get_os_updates",
                  "get_os_update_history", "list_machines", "get_machine", "get_storage", "list_alerts", "get_alert",
-                 "get_mesh", "get_update_settings"]
+                 "get_fabric_policy", "get_mesh", "get_update_settings"]
 # The built-in apps' read tools, each declared by that app's manifest `mcp_tools` (studio, calls, nearby, calculator,
 # library/news/media) and placed by read_tools.py before the area tools.
 BUILTIN_APP_TOOLS = ["list_studio_templates", "market_catalogue", "market_updates", "get_calls_status", "get_nearby_status", "calculate", "native_library_status"]

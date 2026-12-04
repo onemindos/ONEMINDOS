@@ -61,6 +61,8 @@ class StopService:
         kube = Kube(gw.settings.kubectl, timeout_s=5) if gw.settings.executor == "kubernetes" else None
         self.apps = AppStop(kube) if kube else None
         self.machines = MachineStop(kube) if kube else None
+        # Called after a Stop is applied or resumed (fabric_policy.py: the machines' stop note).
+        self.listeners: list = []
 
     def owner_only(self, p: Principal) -> None:
         if not p.is_owner:
@@ -431,7 +433,18 @@ class StopService:
             self._emit(p, out, "resumed")
             return out
 
+    def physical_held(self) -> bool:
+        """A live Stop of everything or of physical things: the machines' stop note counts it as the
+        motion lockout (D-029 N7). A timed Stop counts until it ends; Stop everything until resumed."""
+        return any((row.request["scope"]["kind"] == "everything" or row.request["scope"] == {"kind": "category", "id": "physical"})
+                   and (row.request["scope"]["kind"] == "everything" or self._timed_hold(row)) for row in self.live())
+
     def _emit(self, p: Principal, result: dict, phase: str) -> None:
+        for listener in list(self.listeners):
+            try:
+                listener(phase == "applied")
+            except Exception as exc:  # noqa: BLE001 - Stop itself already holds in the gateway
+                log.warning("Stop listener failed: %s", exc.__class__.__name__)
         self.gw.events.publish_event("system", "stop", {"stop_id": result["id"], "scope": result["scope"],
                                      "level": result["level"], "phase": phase,
                                      "unconfirmed": sum(t["status"] == "unconfirmed" for t in result["targets"])},

@@ -27,6 +27,7 @@ import (
 
 	"github.com/onemindos/onemindos/internal/backup"
 	"github.com/onemindos/onemindos/internal/heartbeat"
+	"github.com/onemindos/onemindos/internal/jobs"
 )
 
 // Kind is the job kind and the end of the subject onemind.node.<node_id>.job.backup.run.
@@ -115,6 +116,7 @@ func Listen(ctx context.Context, nc *nats.Conn, nodeID string, verify *backup.Jo
 		}
 		j, err := verify.Verify(msg.Data)
 		if err != nil {
+			jobs.ReportRefusal(nc, nodeID, j, err) // verified, but the stop and revoke snapshot said no
 			log.Warn("refused signed backup.run job", "err", err)
 			continue
 		}

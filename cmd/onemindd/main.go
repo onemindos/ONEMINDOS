@@ -113,10 +113,15 @@ func runUpdate(args []string) int {
 		if os.Getenv("ONEMIND_NODE_ROLE") == "hub" {
 			key = "/data/onemind/backup/job.pub"
 		}
-		// D-029: only onemind.job/v2 for this machine, signed by the pinned key, not below the epoch mark.
-		verifier := backup.NewNodeJobVerifier(os.Getenv("ONEMIND_NODE_ID"), key, filepath.Join(c.StateDir, "update-jobs.json"))
-		go runImageFetch(ctx, key, c.StateDir, log)
-		go runNodeBackup(ctx, key, c.StateDir, log)
+		// D-029: only onemind.job/v2 for this machine, signed by the pinned key, not below the epoch mark,
+		// and allowed by the newest signed stop and revoke snapshot this machine holds (N7).
+		gate := policyGate(key, c.StateDir, log)
+		if gate.NC != nil {
+			defer gate.NC.Close()
+		}
+		verifier := gated(backup.NewNodeJobVerifier(os.Getenv("ONEMIND_NODE_ID"), key, filepath.Join(c.StateDir, "update-jobs.json")), gate)
+		go runImageFetch(ctx, key, c.StateDir, gate, log)
+		go runNodeBackup(ctx, key, c.StateDir, gate, log)
 		err := update.ListenJobs(ctx, os.Getenv("ONEMIND_NATS_URL"), os.Getenv("ONEMIND_NATS_NKEY_SEED"),
 			os.Getenv("ONEMIND_NODE_ID"), verifier, update.New(c, log).RunTarget, log)
 		if err != nil && ctx.Err() == nil {

@@ -31,6 +31,7 @@ from ..machines.fit import fit
 from ..actions import FeatureAction
 from ..backups.jobs import load_or_create_job_key, sign_job_v2
 from ..backups.settings import BackupsSettings
+from ..fabric_policy import EpochError, job_epoch
 from ..auth import Principal
 from .. import cpufit, gpufit, placement, streams
 from ..catalog import APP_ID_RE, MANIFEST, AppEntry
@@ -319,8 +320,12 @@ class AppStore:
         if self._job_key is None:
             cfg = self.gw.settings.section(BackupsSettings)  # the key every node trusts (job.pub), as rollouts.py
             self._job_key = load_or_create_job_key(Path(cfg.job_key_file or (self.gw.settings.audit_path.parent / "custodian" / "job.key")))
+        try:
+            epoch = job_epoch(self.gw)  # D-029 N7: the live stop and revoke epoch
+        except EpochError:  # a warm-up only: the kubelet pulls the same digests when the pods start
+            return
         job = sign_job_v2(self._job_key, IMAGE_FETCH, {"node_id": node_id, "app_id": app.id, "arch": arch, "images": images},
-                          self.gw.clock(), node_id=node_id, action_id=a.id, ttl=IMAGE_FETCH_TTL)
+                          self.gw.clock(), node_id=node_id, action_id=a.id, ttl=IMAGE_FETCH_TTL, policy_epoch=epoch)
         self.gw.bus.publish_threadsafe(f"onemind.node.{node_id}.job.{IMAGE_FETCH}", json.dumps(job).encode())
         self.gw.audit.append("app.image_fetch.sent", None, a.id, {"app_id": app.id, "node_id": node_id, "arch": arch,
                                                                  "images": len(images), "job_id": job["job_id"]})
