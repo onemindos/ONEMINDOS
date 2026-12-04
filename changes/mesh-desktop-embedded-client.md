@@ -1,5 +1,5 @@
 ---
-pr: pending
+pr: 1692
 branch: mesh/desktop-embedded-client
 ---
 The mesh client for inside the desktop app, first part (D-044, issue #1648, follow-up of #1685): cmd/onemind-meshd is a small sidecar built with tsnet, the upstream embeddable userspace node, from the same pinned and patched Tailscale source and the same omit tags as the box's own client, all read from os/versions.lock.yaml. It joins only the box's own Headscale: there is no default control server, a company or empty login server is refused before anything touches the network, TS_* environment variables are wiped, and a build whose hardening is incomplete refuses to start. Its only way out is a loopback CONNECT proxy, locked with a per-run token, that dials nothing but the paired box's mesh address. build-meshd.sh builds it for Linux, macOS and Windows and runs the company-host check and the self-test; CI builds all three. The Tauri side (start and stop the sidecar, use it when home is not reachable, a Settings row for the mesh state) comes in the next PR.
