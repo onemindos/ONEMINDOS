@@ -1,30 +1,34 @@
 {
-  "scanned_at": "2026-11-21T14:14:10Z",
+  "scanned_at": "2026-12-04T05:39:48Z",
   "result": "fail",
-  "images": [
-    {
-      "ref": "docker.io/nousresearch/hermes-agent:v0.23.0@sha256:adb7890916de63245523492be8f68f9d2095fecbec4e2a6dab7960381f0fc002",
-      "archs": [
-        "amd64",
-        "arm64"
-      ],
-      "trivy": {
-        "version": "0.76.2",
-        "critical_fixable": 2,
-        "critical": 4,
-        "high": 337
-      },
-      "clamav": {
-        "signatures": "daily-28190",
-        "infected": 0
-      },
-      "secrets": 0,
-      "cosign": "unsigned"
-    }
-  ],
+  "images": [],
   "licence": {
     "spdx": "MIT",
     "class": "L1"
   },
-  "smoke": "pass"
+  "smoke": "fail",
+  "quality": {
+    "tier": "none",
+    "evidence": {
+      "bronze": {
+        "gate_pass": false,
+        "licence_green": true,
+        "images_clean": false,
+        "upstream_alive": true,
+        "nothing_unverified": true
+      },
+      "silver": {
+        "smoke_pass": false,
+        "non_root": false,
+        "support_links": true,
+        "security_updates": false
+      },
+      "gold": {
+        "images_signed": false,
+        "no_critical": false,
+        "patch_automerge": false,
+        "backup_declared": false
+      }
+    }
+  }
 }
