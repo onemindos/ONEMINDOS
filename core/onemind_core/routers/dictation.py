@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Annotated, Literal
 from uuid import uuid4
 
-from fastapi import Depends, FastAPI, Query, Request, Response
+from fastapi import Depends, FastAPI, Header, Query, Request, Response
 from starlette.concurrency import run_in_threadpool
 from pydantic import StringConstraints
 
@@ -164,13 +164,21 @@ def register(app: FastAPI, gw: Gateway):
 
     @app.post(PATH + "/transcribe", operation_id="dictation.transcribe", tags=["dictation"],
               openapi_extra={"security": [{"bearer": [WRITE]}]}, response_model=Dictated, responses=errors)
-    async def transcribe(request: Request, response: Response, body: Clip, p: Principal = principal):
+    async def transcribe(request: Request, response: Response, body: Clip, p: Principal = principal,
+                         idempotency_key: Annotated[str | None, Header(alias="Idempotency-Key", min_length=1, max_length=200)] = None):
         ctx = ctx_of(request)
         if ctx is not None and not has_any(ctx.scopes, (WRITE,)):
             raise app.state.identity.deny(p, "dictate", reason="notes_access", tell=True)
         authorize(request, p, "recorder")
         notes = authorize(request, p, "notes") if body.save else None
         response.headers["Cache-Control"] = "no-store"
+        # A retry with the same key after a lost reply returns the note already filed: no second note, no second run.
+        note_key = "dictation:" + (idempotency_key or uuid4().hex)
+        if body.save and idempotency_key:
+            filed = records.read_revisions(records.path(notes, records.id_for_create(notes, p, note_key)))
+            if filed and filed[0].author == p.id:
+                response.headers["OneMind-Idempotent-Replay"] = "true"
+                return Dictated(text=unquote(filed[0].body or ""), record_id=str(filed[0].id))
         name = f"dictation.{body.format}"
         try:
             audio = b64decode(body.audio, validate=True)
@@ -189,7 +197,7 @@ def register(app: FastAPI, gw: Gateway):
             quoted = "\n".join("> " + line for line in escaped.splitlines())[:65000]
             title = "Dictation " + gw.clock().strftime("%Y-%m-%d %H:%M")
             note, _ = records.change(notes, p, CreateRecordRequest(change="create", record=RecordInput(
-                kind="note", title=title, body=quoted, tags=[TAG])), "dictation:" + uuid4().hex)
+                kind="note", title=title, body=quoted, tags=[TAG])), note_key)
             record_id = str(note.id)
         return Dictated(text=text, record_id=record_id)
 
