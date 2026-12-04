@@ -31,7 +31,15 @@ TRUST = ("(github.event_name != 'pull_request' || github.event.pull_request.head
 MAC = f"(vars.LOCAL_RUNNER == 'on' && {TRUST}) && fromJSON('[\"self-hosted\",\"onemind-local\"]') || 'ubuntu-24.04'"
 # The merge-queue pool (MQ_RUNNER) is the first branch, only for merge_group; the DO pool follows it.
 MQ = "(vars.MQ_RUNNER == 'on' && github.event_name == 'merge_group') && fromJSON('[\"self-hosted\",\"onemind-mq\"]') || "
-WANT = f"${{{{ {MQ}(vars.DO_RUNNER == 'on' && {TRUST}) && fromJSON('[\"self-hosted\",\"onemind-do\"]') || {MAC} }}}}"
+# CI speed-up 2 (changes/ci-hosted-to-droplets.md): the standing onemind-kvm droplets (KVM_RUNNER, image.yml's fork guard)
+# come right after the merge-queue branch; the DO pool and the Mac follow, unchanged, for when KVM_RUNNER is off.
+KVM = ("(vars.KVM_RUNNER == 'on' && (contains(fromJSON('[\"push\",\"schedule\",\"workflow_dispatch\",\"merge_group\"]'), "
+       "github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == "
+       "github.repository))) && fromJSON('[\"self-hosted\",\"onemind-kvm\"]') || ")
+WANT_DO = f"(vars.DO_RUNNER == 'on' && {TRUST}) && fromJSON('[\"self-hosted\",\"onemind-do\"]') || {MAC} }}}}"
+WANT = f"${{{{ {MQ}{KVM}{WANT_DO}"
+# The SQLite core shards stay off the droplets (about 3x slower there, past their 30-minute net): no KVM branch.
+WANT_BY_JOB = {("ci-core.yml", "test"): f"${{{{ {MQ}{WANT_DO}"}
 NEEDS_HOSTED = re.compile(
     r"/dev/kvm|\bkvm\b|qemu-system|setup-qemu-action|setup-buildx-action|docker[ /]|docker\b\s+compose|"
     r"ANDROID_HOME|xcodebuild|make image|make battery|battery\.yml|\bk3d\b", re.I)
@@ -63,7 +71,7 @@ class DoRunnerPolicy(unittest.TestCase):
     def test_selection_is_exactly_the_reviewed_expression(self):
         # Whole-string match: dropping the fork guard, the switch, or the fallback fails here.
         for wf, _, name, job in do_jobs():
-            self.assertEqual(job["runs-on"], WANT, f"{wf}:{name}")
+            self.assertEqual(job["runs-on"], WANT_BY_JOB.get((wf, name), WANT), f"{wf}:{name}")
 
     def test_off_by_default_the_expression_falls_through_to_mac_then_hosted(self):
         # DO_RUNNER unset or off: the first operand is false, so the Mac / hosted tail decides, as before.
