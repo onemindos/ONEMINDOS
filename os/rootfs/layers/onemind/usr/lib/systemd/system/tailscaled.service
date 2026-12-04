@@ -19,9 +19,12 @@ Environment=TS_NO_LOGS_NO_SUPPORT=true
 Environment=TS_FORCE_NOISE_443=true
 # Tailscale offers flannel's interfaces as paths; drop its UDP port there (/usr/lib/onemind/mesh-guard.nft).
 ExecStartPre=/usr/sbin/nft -f /usr/lib/onemind/mesh-guard.nft
+# S12 stopgap (#1648, D-044): reject packets to Tailscale Inc's relays built into the client and its address blocks.
+ExecStartPre=/usr/sbin/nft -f /usr/lib/onemind/mesh-no-tailscale-inc.nft
 ExecStart=/usr/sbin/tailscaled --no-logs-no-support --port=41641 --state=/var/lib/tailscale/tailscaled.state --statedir=/var/lib/tailscale --socket=/run/tailscale/tailscaled.sock
 ExecStopPost=/usr/sbin/tailscaled --cleanup
 ExecStopPost=-/usr/sbin/nft delete table inet onemind_mesh_guard
+ExecStopPost=-/usr/sbin/nft delete table inet onemind_no_tailscale_inc
 Restart=on-failure
 RuntimeDirectory=tailscale
 RuntimeDirectoryMode=0755
