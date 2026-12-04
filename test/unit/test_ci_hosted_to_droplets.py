@@ -29,7 +29,6 @@ GUARD_BROWSER = GUARD.replace("(vars.KVM_RUNNER", "(matrix.browser == 'chromium'
 MOVED = {
     "ci.yml": {"lint", "unit", "changes", "dco"},
     "ci-core.yml": {"plan"},
-    "ci-dashboard.yml": {"dashboard"},
     "ci-sdk.yml": {"stale", "test"},
     "ui-quality.yml": {"build", "browsers", "visual"},
     "e2e.yml": {"e2e-unit"},
@@ -41,7 +40,8 @@ MOVED = {
 # The SQLite core shards stay on their old routing: about 3x slower on a droplet, past their 30-minute hang net.
 # merge-gate only polls the API and sleeps, for up to 330 min per waiting PR: on a droplet it would hold a pool slot
 # doing no work and starve the real jobs, so it keeps main's routing (gate pool when LOCAL_GATE is on, else hosted).
-STAY_HOSTED = {("ci-mobile.yml", "ios"), ("e2e.yml", "golden-path"), ("ci-core.yml", "test"), ("gate.yml", "merge-gate")}
+# The dashboard vitest suite stays on its old routing: its timing tests failed on droplets twice (train/ci run 47347202486).
+STAY_HOSTED = {("ci-dashboard.yml", "dashboard"), ("ci-mobile.yml", "ios"), ("e2e.yml", "golden-path"), ("ci-core.yml", "test"), ("gate.yml", "merge-gate")}
 GATE_RUNS_ON = ("${{ (vars.LOCAL_GATE == 'on' && (github.event_name != 'pull_request' || "
                 "github.event.pull_request.head.repo.full_name == github.repository)) && "
                 "fromJSON('[\"self-hosted\",\"onemind-gate\"]') || 'ubuntu-24.04' }}")
