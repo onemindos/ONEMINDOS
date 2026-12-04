@@ -28,8 +28,9 @@ jobs:
     # LOCAL_GATE=on and the event is trusted (never a fork PR; merge_group is); otherwise GitHub-hosted.
     # Its own switch, not LOCAL_RUNNER: the runner loop sets LOCAL_GATE=on only while gate slots run, so an
     # empty or broken gate pool never stalls merges. docs/learning/self-hosted-runner.md
-    # CI speed-up 2 (changes/ci-hosted-to-droplets.md): trusted events run on the onemind-kvm droplets (KVM_RUNNER); fork PRs stay GitHub-hosted.
-    runs-on: ${{ (vars.KVM_RUNNER == 'on' && (contains(fromJSON('["push","schedule","workflow_dispatch","merge_group"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository))) && fromJSON('["self-hosted","onemind-kvm"]') || (vars.LOCAL_GATE == 'on' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)) && fromJSON('["self-hosted","onemind-gate"]') || 'ubuntu-24.04' }}
+    # Not on the onemind-kvm droplets (train/ci, review of #1667): this job only polls the API and sleeps for up to
+    # 330 min per waiting PR, so on a droplet it would hold a 40-droplet pool slot doing nothing and starve real jobs.
+    runs-on: ${{ (vars.LOCAL_GATE == 'on' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)) && fromJSON('["self-hosted","onemind-gate"]') || 'ubuntu-24.04' }}
     # The R530 KVM runner (CI-14) runs a PR's 13 x86 image/battery/cloud jobs on 5-6 job VMs, which takes
     # 3.5-4 h, so the gate waits up to 320 min (GATE_TIMEOUT_S) inside a 330-min job (GitHub-hosted max is 360).
     # A gate whose workflows finish early still passes early: it only polls while something is running.

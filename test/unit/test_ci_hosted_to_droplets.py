@@ -34,13 +34,17 @@ MOVED = {
     "ui-quality.yml": {"build", "browsers", "visual"},
     "e2e.yml": {"e2e-unit"},
     "hygiene.yml": {"hygiene"},
-    "gate.yml": {"merge-gate"},
     "ci-mobile.yml": {"test", "android"},
     "ci-desktop.yml": {"build"},
 }
 # Stay GitHub-hosted on purpose: macOS/Windows runners; golden-path boots an 8 GiB QEMU guest (droplets have 8 GB).
 # The SQLite core shards stay on their old routing: about 3x slower on a droplet, past their 30-minute hang net.
-STAY_HOSTED = {("ci-mobile.yml", "ios"), ("e2e.yml", "golden-path"), ("ci-core.yml", "test")}
+# merge-gate only polls the API and sleeps, for up to 330 min per waiting PR: on a droplet it would hold a pool slot
+# doing no work and starve the real jobs, so it keeps main's routing (gate pool when LOCAL_GATE is on, else hosted).
+STAY_HOSTED = {("ci-mobile.yml", "ios"), ("e2e.yml", "golden-path"), ("ci-core.yml", "test"), ("gate.yml", "merge-gate")}
+GATE_RUNS_ON = ("${{ (vars.LOCAL_GATE == 'on' && (github.event_name != 'pull_request' || "
+                "github.event.pull_request.head.repo.full_name == github.repository)) && "
+                "fromJSON('[\"self-hosted\",\"onemind-gate\"]') || 'ubuntu-24.04' }}")
 HOSTED = "ubuntu-24.04"
 DROPLET = ["self-hosted", "onemind-kvm"]
 EVERY_VAR_ON = {"KVM_RUNNER": "on", "MQ_RUNNER": "on", "LOCAL_RUNNER": "on", "LOCAL_GATE": "on", "DO_RUNNER": "on"}
@@ -167,6 +171,15 @@ class MovedJobs(unittest.TestCase):
     def test_the_jobs_that_must_stay_hosted_do(self):
         for wf, name in STAY_HOSTED:
             self.assertNotIn("onemind-kvm", str(job(wf, name)["runs-on"]), f"{wf}:{name}")
+
+    def test_merge_gate_stays_hosted_whatever_the_droplet_switch_says(self):
+        # Exactly main's expression; with KVM_RUNNER on (and the gate pool off) every event lands on GitHub-hosted,
+        # a fork PR lands there even with every switch on.
+        ro = job("gate.yml", "merge-gate")["runs-on"]
+        self.assertEqual(ro, GATE_RUNS_ON)
+        for event in ("pull_request", "push", "merge_group", "workflow_dispatch", "schedule"):
+            self.assertEqual(evaluate(ro, event, variables={"KVM_RUNNER": "on"}), HOSTED, event)
+        self.assertEqual(evaluate(ro, "pull_request", fork=True, variables=EVERY_VAR_ON), HOSTED)
 
     def test_the_evaluator_reads_the_reviewed_pattern(self):
         image = yaml.safe_load((WF / "image.yml").read_text())["jobs"]["smoke"]["runs-on"]

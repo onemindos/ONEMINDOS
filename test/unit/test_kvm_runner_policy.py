@@ -59,10 +59,12 @@ class KvmRunnerPolicy(unittest.TestCase):
         # golden-path (e2e.yml) and spatial (xr-emulator.yml) stay hosted: their harness starts an 8 GiB QEMU guest
         # and the onemind-kvm label also lands on 8 GB hosts. Every hosted-only x86 job moved here to get past GitHub's free-plan hosted-job cap (a stated reason, not a
         # convenience): none reads a secret or an environment, none is on the release path.
-        for want in MOVED | LOCAL_THEN | DO_THEN | {("ci-desktop.yml", "build"), ("gate.yml", "merge-gate"),
-                                                    ("ui-quality.yml", "browsers")}:
+        for want in MOVED | LOCAL_THEN | DO_THEN | {("ci-desktop.yml", "build"), ("ui-quality.yml", "browsers")}:
             self.assertIn(want, {(wf, name) for wf, _, name, _ in kvm_jobs()})
         found = {(wf, name) for wf, _, name, _ in kvm_jobs()}
+        # merge-gate stays off the droplets on purpose: it only polls the API and sleeps, for up to 330 min per waiting
+        # PR, so on a droplet it would hold a pool slot doing no work and starve the real jobs (train/ci, #1667 review).
+        self.assertNotIn(("gate.yml", "merge-gate"), found)
         for want in [("image.yml", "image"), ("image.yml", "smoke"), ("image.yml", "cloud"),
                      ("image.yml", "installer"), ("battery.yml", "battery"), ("ci-apps.yml", "gate-kvm")]:
             self.assertIn(want, found)
@@ -98,7 +100,6 @@ class KvmRunnerPolicy(unittest.TestCase):
             ("ci-desktop.yml", "build"): f"${{{{ (matrix.os == 'ubuntu-24.04' && {kvm}) && {sel} || matrix.os }}}}",
             # Chromium only; WebKit and Firefox stay GitHub-hosted (timing tests failed on the droplets).
             ("ui-quality.yml", "browsers"): f"${{{{ (matrix.browser == 'chromium' && {kvm}) && {sel} || 'ubuntu-24.04' }}}}",
-            ("gate.yml", "merge-gate"): f"${{{{ ({kvm}) && {sel} || {local % ('LOCAL_GATE', 'onemind-gate')} }}}}",
             **{k: f"${{{{ {mq}({kvm}) && {sel} || {local % ('LOCAL_RUNNER', 'onemind-local')} }}}}" for k in LOCAL_THEN},
             **{k: (f"${{{{ {mq}({kvm}) && {sel} || {do}{local % ('LOCAL_RUNNER', 'onemind-local')} }}}}") for k in DO_THEN},
             ("battery.yml", "battery"): (f"${{{{ (inputs.runner == 'ubuntu-24.04' && github.workflow != 'security-nightly' && "
