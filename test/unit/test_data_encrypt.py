@@ -614,6 +614,74 @@ class Reseal(unittest.TestCase):
         self.assertEqual((rec["trigger"], rec["ok"], rec["pcrs"], rec["secure_boot"]), ("boot", True, "7", "on"))
         self.assertNotIn(RECOVERY, json.dumps(rec) + repr(r.lines()))       # stdin only, never a file or command line
 
+    class Header(Disk):
+        """Disk, plus a LUKS2 header whose systemd-tpm2 tokens the fake systemd-cryptenroll changes like v257 does: a
+        token with the same PCR policy digest already there means no operation (exit 0, nothing changes)."""
+        def __init__(self, answers, same_policy, fresh_enrol_ok=True):
+            super().__init__(answers)
+            self.slots, self.same_policy, self.fresh_enrol_ok = ["1"], same_policy, fresh_enrol_ok
+
+        def __call__(self, cmd, input=None, check=True):
+            r = super().__call__(cmd, input, check)
+            if cmd[:3] == ["cryptsetup", "luksDump", "--dump-json-metadata"]:
+                tokens = {"0": {"type": "systemd-recovery", "keyslots": ["0"]}, "30": {"type": "onemind-storage"}}
+                tokens.update({str(i + 1): {"type": "systemd-tpm2", "keyslots": [s]} for i, s in enumerate(self.slots)})
+                r.stdout = json.dumps({"keyslots": {}, "tokens": tokens})
+            elif cmd[0] == "systemd-cryptenroll":
+                enrol, wipe = "--tpm2-device=auto" in cmd, "--wipe-slot=tpm2" in cmd
+                if enrol and not wipe:
+                    r.returncode = 0 if self.fresh_enrol_ok and input == RECOVERY else 1
+                elif wipe and not enrol:
+                    r.returncode = 0                            # wiping alone needs no key
+                if r.returncode == 0:
+                    if enrol and not (self.same_policy and self.slots):
+                        self.slots = ["2"]                      # a new slot; --wipe-slot=tpm2 removed the old one
+                    elif wipe and not enrol:
+                        self.slots = []
+            return r
+
+    def enrol_calls(self, r):
+        return [(c, i) for c, i in r.calls if c[0] == "systemd-cryptenroll"]
+
+    def test_pcr7_changed_re_seals_in_one_step(self):
+        r = self.Header([RECOVERY], same_policy=False)
+        self.assertEqual(de.unlock("/dev/vda7", True, r), "recovery-key")
+        self.assertEqual(len(self.enrol_calls(r)), 1)
+        self.assertEqual(r.slots, ["2"])
+        self.assertTrue(self.record()["ok"])
+
+    def test_another_tpm_with_the_same_pcr7_gets_a_fresh_seal_not_a_no_op(self):
+        """#1659 (QEMU E9): a moved disk or a cleared TPM with PCR 7 unchanged. systemd-cryptenroll keeps the old token
+        (same policy digest), which this TPM can never open; the boot then wipes it and seals a new one."""
+        r = self.Header([RECOVERY], same_policy=True)
+        self.assertEqual(de.unlock("/dev/vda7", True, r), "recovery-key")
+        calls = self.enrol_calls(r)
+        self.assertEqual(calls[1:], [
+            (["systemd-cryptenroll", "--wipe-slot=tpm2", "/dev/vda7"], None),
+            (["systemd-cryptenroll", "--unlock-key-file=/dev/stdin", "--tpm2-device=auto", "--tpm2-pcrs=7", "/dev/vda7"],
+             RECOVERY)])
+        self.assertEqual(r.slots, ["2"])
+        self.assertTrue(self.record()["ok"])
+        self.assertNotIn(RECOVERY, repr(r.lines()))
+
+    def test_a_fresh_seal_that_fails_after_the_wipe_says_not_re_sealed(self):
+        r = self.Header([RECOVERY], same_policy=True, fresh_enrol_ok=False)
+        self.assertEqual(de.unlock("/dev/vda7", True, r), "recovery-key")    # the recovery key still opened it
+        self.assertFalse(self.record()["ok"])
+        self.assertEqual(r.slots, [])
+
+    def test_the_console_command_keeps_a_seal_the_tpm_still_opens(self):
+        r = self.Header([], same_policy=True)
+        self.assertTrue(de.reseal("/dev/vda7", RECOVERY, r))
+        self.assertEqual(len(self.enrol_calls(r)), 1)               # refused=False: a no-op is the right answer
+        self.assertEqual(r.slots, ["1"])
+
+    def test_tpm2_keyslots_reads_only_systemd_tpm2_tokens(self):
+        r = self.Header([], same_policy=False)
+        self.assertEqual(de.tpm2_keyslots("/dev/vda7", r), ["1"])
+        self.assertIsNone(de.tpm2_keyslots("/dev/vda7", FakeRunner()))            # unreadable header: unknown
+        self.assertIsNone(de.tpm2_keyslots("/dev/vda7", FakeRunner(fail="luksDump")))
+
     def test_the_prompt_is_the_one_the_battery_and_a_person_know(self):
         self.assertRegex(de.RECOVERY_PROMPT, r"(?i)please enter recovery key for disk onemind-data")
 

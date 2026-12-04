@@ -30,6 +30,7 @@ def audit(client) -> list[dict]:
     return [json.loads(x) for x in client.app.state.settings.audit_path.read_text().splitlines()]
 
 
+@pytest.mark.rules_may_fire  # a standing approval must be able to fire (Auto) for its control and its taint refusal to mean anything
 def test_taint_survives_a_restart_and_keeps_its_ttl(settings, clock, executor):
     hostile_apps(settings)
     with make_client(settings, clock, executor) as c:
@@ -52,6 +53,7 @@ def test_taint_survives_a_restart_and_keeps_its_ttl(settings, clock, executor):
         assert "taint.set" in events
 
 
+@pytest.mark.rules_may_fire  # a standing approval must be able to fire (Auto) for its control and its taint refusal to mean anything
 def test_a_declared_input_taints_an_agent_forever_and_no_rule_accepts_it(tclient, clock):
     install_whoami(tclient, clock)
     owner_allows_removals(tclient)
@@ -119,6 +121,7 @@ def test_bad_inputs_are_refused(tclient):
     assert tclient.put("/v1/agents/Bad Name/inputs", json={"external_inputs": []}, headers=OWNER).status_code == 422
 
 
+@pytest.mark.rules_may_fire  # a standing approval must be able to fire (Auto) for its control and its taint refusal to mean anything
 def test_accept_injection_risk_is_owner_only_one_write_type_and_not_yet_in_effect(tclient, clock):
     ok = tclient.put(INPUTS, json={"external_inputs": ["web"], "accept_injection_risk": ["app.restart"]}, headers=OWNER)
     assert ok.status_code == 200, ok.text
@@ -136,6 +139,7 @@ def test_accept_injection_risk_is_owner_only_one_write_type_and_not_yet_in_effec
     assert agent_removes_whoami(tclient, clock, "still-waits").json()["state"] == "awaiting_approval"
 
 
+@pytest.mark.rules_may_fire  # a standing approval must be able to fire (Auto) for its control and its taint refusal to mean anything
 @pytest.mark.default_exposure
 def test_an_identity_token_agent_and_the_v0_token_are_tainted_until_the_owner_declares_none(tclient, clock):
     # D-028: a token the gateway knows nothing about (hermes here is the v0 agent token) reads outside
@@ -276,6 +280,7 @@ def test_only_the_fabric_node_join_request_skips_a_nodes_exposure(tclient, clock
     assert other.state == "awaiting_approval"
 
 
+@pytest.mark.rules_may_fire  # a standing approval must be able to fire (Auto) for its control and its taint refusal to mean anything
 @pytest.mark.default_exposure
 def test_a_node_token_holding_actions_request_is_still_taint_checked(tclient, clock, monkeypatch):
     """#1166 review: scopes.py lets a node token hold the broad actions:request scope (actions:request:*).

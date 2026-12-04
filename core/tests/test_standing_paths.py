@@ -156,6 +156,7 @@ def test_a_tainted_handler_request_waits_for_a_person(client, clock):
     assert a.plan_sha256 and plan_taint(a.plan)
 
 
+@pytest.mark.rules_may_fire  # the rule must be live (Auto) for "it never fires here" to test the path, not the mode
 def test_a_rule_never_fires_on_the_configure_with_secrets_path(client, clock):
     r = client.post("/v1/actions", json=action_body(clock, "whoami", key="sp-inst"), headers=OWNER)
     assert client.post(f"/v1/actions/{r.json()['id']}/approve", headers=OWNER).json()["state"] == "succeeded"
