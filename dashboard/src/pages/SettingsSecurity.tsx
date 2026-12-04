@@ -219,11 +219,11 @@ function PermissionDetail({ sdk, by, id, role }: { sdk: OneMind; by: By; id: str
   </>;
 }
 
-export function SettingsPermissions() {
+/** Settings > Permissions > Who has access (the tab; pages/permissions/PermissionsPage.tsx holds the tabs). */
+export function WhoHasAccess() {
   const sdk = useSecuritySdk();
   const [by, select] = useState<By>('person');
   return <>
-    <PageHeader title="Permissions" />
     <Card title="Who has access" subtitle="Pick a person, an app or an agent. Owners can change who opens an app and what an agent reads.">
       <div role="group" aria-label="View permissions">
         {(Object.keys(groups) as By[]).map((group) => <button type="button" key={group} aria-pressed={by === group} onClick={() => select(group)}>{groups[group]}</button>)}

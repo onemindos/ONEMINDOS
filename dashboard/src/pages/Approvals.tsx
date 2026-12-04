@@ -23,6 +23,7 @@ import { decideState } from '../shell/roles';
 import { href } from '../shell/routes';
 import { useShell } from '../shell/Shell';
 import { InviteDialog } from './InviteDialog';
+import { RememberSheet } from './permissions/RememberSheet';
 
 /** Shown when the gateway computed no plan for a request. */
 export const NO_PLAN_NOTE = 'The hub has not described what this request will change. Approve it only if you know what it does.';
@@ -83,6 +84,8 @@ export function Approvals() {
   const [sealing, setSealing] = useState(false);
   // #173: the gateway refused an install whose licence is not green until the owner types the app id.
   const [licence, setLicence] = useState<{ action: ActionSummary; appId: string; message: string; sealed?: ApproveOpts['sealed']; typed: string }>();
+  // Gateway permissions PR 12: "Approve and remember" for one request (a passkey binds the rule).
+  const [remember, setRemember] = useState<ActionSummary>();
 
   // The gateway wants a passkey (a password sign-in cannot approve this). Ask for it with a button, which
   // also gives the browser the tap it needs to open the passkey prompt.
@@ -234,6 +237,8 @@ export function Approvals() {
         : { allowed: false, reason: 'Only the owner can approve or deny. Agents can ask and only a person can approve.' }}
       onApprove={(a, elapsedMs) => void approve(a, elapsedMs)}
       onDeny={(a) => void decide(a, 'deny')}
+      onRemember={passkey && hub.canDecide === 'yes' ? setRemember : undefined}
+      canRemember={(a) => a.requested_by?.kind === 'agent' && !a.hold}
       onRetry={hub.reloadAll}
       initialId={params.get('highlight') ?? undefined}
       key={params.get('highlight') ?? ''}
@@ -275,6 +280,14 @@ export function Approvals() {
       >
         <p>{actionTitle(stepUp.action)}</p>
       </Dialog>
+    )}
+    {remember && (
+      <RememberSheet action={remember} onClose={() => setRemember(undefined)} onDone={() => {
+        setLast({ id: remember.id, title: actionTitle(remember) });
+        setRemember(undefined);
+        toast.show({ tone: 'ok', title: 'Approved and remembered', body: 'Requests like this now go through within your limits. See or revoke the rule under Settings, Permissions, Rules.' });
+        hub.reloadAll();
+      }} />
     )}
     {licence && (
       <Dialog

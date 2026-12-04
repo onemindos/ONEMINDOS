@@ -225,7 +225,7 @@ describe('Approvals page', () => {
 
   it('an approval that needs a proven key says so in plain words and the card shows the level', async () => {
     const { calls, user } = setup({ passkey: true, levelUnmet: true });
-    await user.click(await screen.findByRole('button', { name: /^Approve/ }, T));
+    await user.click(await screen.findByRole('button', { name: /^Approve(?! and remember)/ }, T));
     expect(await screen.findByText(/needs your proven key \(L2\).*Settings > Security > Sign-in keys/, {}, T)).toBeInTheDocument();
     expect(await screen.findByText('Needs L2 · Proven key', {}, T)).toBeInTheDocument();
     expect(calls).toEqual([]);
@@ -235,7 +235,7 @@ describe('Approvals page', () => {
     const { calls, options, user } = setup({ passkey: true });
     await screen.findByText('Keeps this app\'s files and databases', {}, T);
     await waitFor(() => expect(screen.getByText(/signs exactly this plan with your passkey/)).toBeInTheDocument(), T);
-    await user.click(screen.getByRole('button', { name: /^Approve/ }));
+    await user.click(screen.getByRole('button', { name: /^Approve(?! and remember)/ }));
     await waitFor(() => expect(calls).toHaveLength(1), T);
     expect(options).toEqual(['act-plan']);
     expect(calls[0]!.body).toEqual({ plan_sha256: SHA, webauthn: { id: 'cred-1', type: 'public-key' } });
@@ -246,7 +246,7 @@ describe('Approvals page', () => {
     await screen.findByText('Keeps this app\'s files and databases', {}, T);
     // The browser does not produce a passkey on the first try (no tap, or it was dismissed).
     vi.mocked(getPasskey).mockRejectedValueOnce(new DOMException('dismissed', 'NotAllowedError'));
-    await user.click(screen.getByRole('button', { name: /^Approve/ }));
+    await user.click(screen.getByRole('button', { name: /^Approve(?! and remember)/ }));
     const dlg = await screen.findByRole('alertdialog', { name: 'Use your passkey to approve' }, T);
     expect(calls.filter((c) => c.body?.webauthn)).toEqual([]);
     await user.click(within(dlg).getByRole('button', { name: 'Use your passkey' }));
@@ -260,7 +260,7 @@ describe('Approvals page', () => {
     await screen.findByText('Keeps this app\'s files and databases', {}, T);
     await waitFor(() => expect(screen.getByText(/Add a passkey in Account and security/)).toBeInTheDocument(), T);
     vi.mocked(getPasskey).mockRejectedValueOnce(new DOMException('dismissed', 'NotAllowedError'));
-    await user.click(screen.getByRole('button', { name: /^Approve/ }));
+    await user.click(screen.getByRole('button', { name: /^Approve(?! and remember)/ }));
     expect(await screen.findByText(/You have no passkey yet/, {}, T)).toBeInTheDocument();
     expect(screen.queryByRole('alertdialog', { name: 'Use your passkey to approve' })).toBeNull();
     expect(calls.filter((c) => c.body?.webauthn)).toEqual([]);
@@ -269,7 +269,7 @@ describe('Approvals page', () => {
   it('the page does not sign at first and the gateway asks for a passkey: signs the retry with no prompt', async () => {
     const { calls, user } = setup({ passkey: false, wantsPasskey: true });
     await screen.findByText('Keeps this app\'s files and databases', {}, T);
-    await user.click(screen.getByRole('button', { name: /^Approve/ }));
+    await user.click(screen.getByRole('button', { name: /^Approve(?! and remember)/ }));
     await waitFor(() => expect(calls.some((c) => c.body?.webauthn)).toBe(true), T);
     expect(calls[0]!.body).not.toHaveProperty('webauthn');
     expect(screen.queryByRole('alertdialog', { name: 'Use your passkey to approve' })).toBeNull();
@@ -279,7 +279,7 @@ describe('Approvals page', () => {
     const { calls, user } = setup({ passkey: true });
     await screen.findByText('Keeps this app\'s files and databases', {}, T);
     vi.mocked(getPasskey).mockRejectedValueOnce(new DOMException('dismissed', 'NotAllowedError')).mockRejectedValueOnce(new DOMException('dismissed', 'NotAllowedError'));
-    await user.click(screen.getByRole('button', { name: /^Approve/ }));
+    await user.click(screen.getByRole('button', { name: /^Approve(?! and remember)/ }));
     const dlg = await screen.findByRole('alertdialog', { name: 'Use your passkey to approve' }, T);
     await user.click(within(dlg).getByRole('button', { name: 'Use your passkey' }));
     expect(await screen.findByText('Your passkey was not used', {}, T)).toBeInTheDocument();
@@ -291,7 +291,7 @@ describe('Approvals page', () => {
     const { calls, user } = setup({ passkey: true });
     await screen.findByText('Keeps this app\'s files and databases', {}, T);
     vi.mocked(getPasskey).mockRejectedValueOnce(new DOMException('dismissed', 'NotAllowedError'));
-    await user.click(screen.getByRole('button', { name: /^Approve/ }));
+    await user.click(screen.getByRole('button', { name: /^Approve(?! and remember)/ }));
     const dlg = await screen.findByRole('alertdialog', { name: 'Use your passkey to approve' }, T);
     await user.click(within(dlg).getByRole('button', { name: 'Cancel' }));
     await waitFor(() => expect(screen.queryByRole('alertdialog', { name: 'Use your passkey to approve' })).toBeNull(), T);
@@ -304,7 +304,7 @@ describe('Approvals page', () => {
     vi.mocked(getPasskey).mockRejectedValue(new TypeError("Cannot read properties of undefined (reading 'get')"));
     const { calls, user } = setup({ passkey: true, wantsPasskey: true });
     await screen.findByText('Keeps this app\'s files and databases', {}, T);
-    await user.click(screen.getByRole('button', { name: /^Approve/ }));
+    await user.click(screen.getByRole('button', { name: /^Approve(?! and remember)/ }));
     expect(await screen.findByText(/cannot use a passkey/, {}, T)).toBeInTheDocument();
     expect(screen.queryByText(/Cannot read properties/)).toBeNull();
     expect(screen.queryByRole('alertdialog', { name: 'Use your passkey to approve' })).toBeNull();
@@ -315,7 +315,7 @@ describe('Approvals page', () => {
     const { calls, user } = setup({ passkey: true, otherOwnerPasskey: true });
     await screen.findByText('Keeps this app\'s files and databases', {}, T);
     vi.mocked(getPasskey).mockRejectedValueOnce(new DOMException('dismissed', 'NotAllowedError'));
-    await user.click(screen.getByRole('button', { name: /^Approve/ }));
+    await user.click(screen.getByRole('button', { name: /^Approve(?! and remember)/ }));
     expect(await screen.findByText(/You have no passkey yet/, {}, T)).toBeInTheDocument();
     expect(screen.queryByRole('alertdialog', { name: 'Use your passkey to approve' })).toBeNull();
     expect(calls).toEqual([]);
@@ -324,7 +324,7 @@ describe('Approvals page', () => {
   it('the typed install secrets survive the passkey prompt and are sent sealed with the passkey', async () => {
     const { calls, user } = setup({ secrets: true, passkey: true });
     await screen.findByText('Keeps this app\'s files and databases', {}, T);
-    await user.click(screen.getByRole('button', { name: /^Approve/ }));
+    await user.click(screen.getByRole('button', { name: /^Approve(?! and remember)/ }));
     const form = await screen.findByRole('dialog', { name: 'Secrets for Ollama' }, T);
     await user.type(within(form).getByLabelText('API_KEY'), 'sk-live-secret-value');
     vi.mocked(getPasskey).mockRejectedValueOnce(new DOMException('dismissed', 'NotAllowedError'));
@@ -341,7 +341,7 @@ describe('Approvals page', () => {
   it('a signed request the hub refuses shows the hub\'s reason, not "passkey not used", and no prompt', async () => {
     const { calls, user } = setup({ passkey: true, refuseSigned: true });
     await screen.findByText('Keeps this app\'s files and databases', {}, T);
-    await user.click(screen.getByRole('button', { name: /^Approve/ }));
+    await user.click(screen.getByRole('button', { name: /^Approve(?! and remember)/ }));
     expect(await screen.findByText(/passkey belongs to another account/, {}, T)).toBeInTheDocument();
     expect(screen.queryByText('Your passkey was not used')).toBeNull();
     expect(screen.queryByRole('alertdialog', { name: 'Use your passkey to approve' })).toBeNull();
@@ -352,7 +352,7 @@ describe('Approvals page', () => {
     const { user } = setup({ passkey: true, licenceOnSigned: true });
     await screen.findByText('Keeps this app\'s files and databases', {}, T);
     vi.mocked(getPasskey).mockRejectedValueOnce(new DOMException('dismissed', 'NotAllowedError'));
-    await user.click(screen.getByRole('button', { name: /^Approve/ }));
+    await user.click(screen.getByRole('button', { name: /^Approve(?! and remember)/ }));
     const dlg = await screen.findByRole('alertdialog', { name: 'Use your passkey to approve' }, T);
     await user.click(within(dlg).getByRole('button', { name: 'Use your passkey' }));
     await screen.findByRole('alertdialog', { name: /Accept the licence/ }, T);
@@ -362,7 +362,7 @@ describe('Approvals page', () => {
   it('refuses to approve when the plan changed since the card was loaded', async () => {
     const { calls, user } = setup({ passkey: true, serverSha: 'sha256:plan-two' });
     await screen.findByText('Keeps this app\'s files and databases', {}, T);
-    await user.click(screen.getByRole('button', { name: /^Approve/ }));
+    await user.click(screen.getByRole('button', { name: /^Approve(?! and remember)/ }));
     expect(await screen.findByText('Could not approve', {}, T)).toBeInTheDocument();
     expect(calls).toEqual([]);
   });
@@ -370,7 +370,7 @@ describe('Approvals page', () => {
   it('an install that needs secrets opens the form and sends them sealed, never as plain text', async () => {
     const { calls, user } = setup({ secrets: true });
     await screen.findByText('Keeps this app\'s files and databases', {}, T);
-    await user.click(screen.getByRole('button', { name: /^Approve/ }));
+    await user.click(screen.getByRole('button', { name: /^Approve(?! and remember)/ }));
     const dlg = await screen.findByRole('dialog', { name: 'Secrets for Ollama' }, T);
     expect(calls).toEqual([]);
     await user.type(within(dlg).getByLabelText('API_KEY'), 'sk-live-secret-value');
@@ -674,4 +674,19 @@ describe('toActionPlan', () => {
     // Approvals are bound to the plan the owner read (#1615), so even the first, refused try names it.
     expect(calls[0]).toEqual({ plan_sha256: SHA });
   });
+});
+
+it('offers Approve and remember on an agent request when the owner has a passkey, and opens the sheet', async () => {
+  const { user, calls } = setup({ passkey: true });
+  await user.click(await screen.findByRole('button', { name: /^Approve and remember/ }, T));
+  const sheet = await screen.findByRole('alertdialog', { name: 'Approve and remember' });
+  expect(within(sheet).getByLabelText('30 days')).toBeChecked();
+  expect(within(sheet).getByLabelText('End if unused for 14 days')).toBeChecked();
+  expect(calls).toEqual([]); // nothing is approved until the rule is shown and the passkey signs it
+});
+
+it('offers no Approve and remember without a passkey', async () => {
+  setup();
+  await screen.findByRole('button', { name: /^Approve(?! and remember)/ }, T);
+  expect(screen.queryByRole('button', { name: /^Approve and remember/ })).toBeNull();
 });
