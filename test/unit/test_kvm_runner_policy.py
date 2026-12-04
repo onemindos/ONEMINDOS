@@ -28,7 +28,20 @@ MOVED = {("ci.yml", "mqtt-bridge"), ("ci.yml", "rauc-build"), ("ci-core.yml", "t
          # I24: the pre-registered mesh suite boots VMs like net-2vm, with the same selection and no secret.
          ("net-mesh.yml", "mesh-vm"),
          # D-044 (#1648 step 5): our own Tailscale client build and its check; Go only, no secret, no environment.
-         ("tailscale-build.yml", "build"), ("tailscale-build.yml", "check-can-fail")}
+         ("tailscale-build.yml", "build"), ("tailscale-build.yml", "check-can-fail"),
+         # D-044 (#1648): the desktop app's built-in mesh client, cross-built from the same pin by the same workflow;
+         # Go only, no secret, no environment, nothing signed or published (ci-desktop bundles its own build).
+         ("tailscale-build.yml", "meshd")}
+# CI speed-up 2 (founder go 2026-12-03, changes/ci-hosted-to-droplets.md): the heavy, frequent GitHub-hosted jobs move
+# to the standing droplets so the free plan's ~20 hosted jobs stop being the bottleneck. Fork PRs stay hosted.
+# Plain hosted before: now exactly the image.yml expression.
+MOVED |= {("ui-quality.yml", "visual")}
+# Mac-pool jobs (onemind-local) before: the droplet branch sits between the merge-queue branch and the Mac branch.
+LOCAL_THEN = {("ci.yml", "changes"), ("ci.yml", "dco"), ("ci-core.yml", "plan"),
+              ("ci-sdk.yml", "stale"), ("ci-sdk.yml", "test"), ("ui-quality.yml", "build"), ("e2e.yml", "e2e-unit"),
+              ("ci-mobile.yml", "test")}
+# DigitalOcean-pool jobs (onemind-do, CI-15) before: the same, ahead of the DO branch.
+DO_THEN = {("ci.yml", "lint"), ("ci.yml", "unit"), ("hygiene.yml", "hygiene")}
 # Required merge-queue jobs that need Docker: in the queue they try the merge-queue pool (onemind-mq) first.
 MQ_FIRST_KVM = {("ci-core.yml", "test-postgresql"), ("ci.yml", "mqtt-bridge"), ("ci.yml", "rauc-build")}
 
@@ -51,9 +64,12 @@ class KvmRunnerPolicy(unittest.TestCase):
         # golden-path (e2e.yml) and spatial (xr-emulator.yml) stay hosted: their harness starts an 8 GiB QEMU guest
         # and the onemind-kvm label also lands on 8 GB hosts. Every hosted-only x86 job moved here to get past GitHub's free-plan hosted-job cap (a stated reason, not a
         # convenience): none reads a secret or an environment, none is on the release path.
-        for want in MOVED:
+        for want in MOVED | LOCAL_THEN | DO_THEN | {("ci-desktop.yml", "build"), ("ui-quality.yml", "browsers")}:
             self.assertIn(want, {(wf, name) for wf, _, name, _ in kvm_jobs()})
         found = {(wf, name) for wf, _, name, _ in kvm_jobs()}
+        # merge-gate stays off the droplets on purpose: it only polls the API and sleeps, for up to 330 min per waiting
+        # PR, so on a droplet it would hold a pool slot doing no work and starve the real jobs (train/ci, #1667 review).
+        self.assertNotIn(("gate.yml", "merge-gate"), found)
         for want in [("image.yml", "image"), ("image.yml", "smoke"), ("image.yml", "cloud"),
                      ("image.yml", "installer"), ("battery.yml", "battery"), ("ci-apps.yml", "gate-kvm")]:
             self.assertIn(want, found)
@@ -69,6 +85,11 @@ class KvmRunnerPolicy(unittest.TestCase):
         mq = "(vars.MQ_RUNNER == 'on' && github.event_name == 'merge_group') && fromJSON('[\"self-hosted\",\"onemind-mq\"]') || "
         mq_x86 = ("(matrix.runner == 'ubuntu-24.04' && vars.MQ_RUNNER == 'on' && github.event_name == 'merge_group') && "
                   "fromJSON('[\"self-hosted\",\"onemind-mq\"]') || ")
+        # The Mac and DO tails of the moved jobs, unchanged (reviewed in test_local_runner_policy.py and
+        # test_do_runner_policy.py): reached only when KVM_RUNNER is off.
+        same = "(github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)"
+        local = f"(vars.%s == 'on' && {same}) && fromJSON('[\"self-hosted\",\"%s\"]') || 'ubuntu-24.04'"
+        do = f"(vars.DO_RUNNER == 'on' && {same}) && fromJSON('[\"self-hosted\",\"onemind-do\"]') || "
         want = {
             ("image.yml", "image"): f"${{{{ (matrix.runner == 'ubuntu-24.04' && {kvm}) && {sel} || matrix.runner }}}}",
             ("image.yml", "smoke"): f"${{{{ ({kvm}) && {sel} || 'ubuntu-24.04' }}}}",
@@ -80,6 +101,12 @@ class KvmRunnerPolicy(unittest.TestCase):
             # rauc-build keeps its arm64 leg on GitHub-hosted arm64; only the x86 leg moves.
             ("ci.yml", "rauc-build"): (f"${{{{ {mq_x86}(matrix.runner == 'ubuntu-24.04' && {kvm}) && {sel} || "
                                        "matrix.runner }}"),
+            # Linux leg only; the macOS and Windows legs stay GitHub-hosted.
+            ("ci-desktop.yml", "build"): f"${{{{ (matrix.os == 'ubuntu-24.04' && {kvm}) && {sel} || matrix.os }}}}",
+            # Chromium only; WebKit and Firefox stay GitHub-hosted (timing tests failed on the droplets).
+            ("ui-quality.yml", "browsers"): f"${{{{ (matrix.browser == 'chromium' && {kvm}) && {sel} || 'ubuntu-24.04' }}}}",
+            **{k: f"${{{{ {mq}({kvm}) && {sel} || {local % ('LOCAL_RUNNER', 'onemind-local')} }}}}" for k in LOCAL_THEN},
+            **{k: (f"${{{{ {mq}({kvm}) && {sel} || {do}{local % ('LOCAL_RUNNER', 'onemind-local')} }}}}") for k in DO_THEN},
             ("battery.yml", "battery"): (f"${{{{ (inputs.runner == 'ubuntu-24.04' && github.workflow != 'security-nightly' && "
                                          f"{kvm}) && {sel} || inputs.runner }}}}"),
         }

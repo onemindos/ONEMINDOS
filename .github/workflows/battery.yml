@@ -10,6 +10,11 @@
 #   secureboot the Secure Boot test image's steps, if `secureboot`: SB1-SB9, the UKI-route flows (U1-U5) and the
 #              rescue system (RS1-RS5); they build from the rootfs tar, no fixtures
 #   tests      fixtures and `make battery` up to `upto` (the T tests)
+# `cases` (founder, 2026-12-04: the Secure Boot part was the slowest job of every image run, 133 min) splits the
+# `secureboot` part further: image.yml runs it as legs side by side, each naming its cases (test/qemu/battery_legs.py
+# holds the one list and the assignment). SB cases boot their own fresh disk each, the UKI-route flows run as whole
+# chains (U1+U2, U3+U4, U5), the rescue system as one suite (RS); empty `cases` runs every one of them, as before.
+# `shard` names the leg (concurrency group and artifact name), so the legs of one part never cancel each other.
 # Every leg builds its own rootfs and tools image, so no leg waits for another or shares a disk with it. The
 # fixture build (with its T0 build checks) runs in each leg that boots the fixture disk: boot and tests.
 name: battery
@@ -28,6 +33,8 @@ on:
       # route on x86_64-efi, GRUB on vm-do), 'grub' = GRUB-route fixtures (SECUREBOOT=0) on x86_64-efi too.
       route: {type: string, default: ''}
       part: {type: string, default: all}
+      cases: {type: string, default: ''}
+      shard: {type: string, default: ''}
   workflow_dispatch:
     inputs:
       board: {type: string, default: x86_64-efi}
@@ -36,13 +43,14 @@ on:
       runner: {type: string, default: ubuntu-24.04}
       route: {type: string, default: ''}
       part: {type: string, default: all}
+      cases: {type: string, default: ''}
 permissions:
   contents: read
 # Pull-request runs only: a newer push supersedes the old run. The group differs from the caller's
 # (image-<ref>), otherwise a called workflow would cancel its own caller. Main, nightly and tags never cancel.
-# The part is in the group too: the legs of one board run side by side and must never cancel each other.
+# The part and the shard are in the group too: the legs of one board run side by side and must never cancel each other.
 concurrency:
-  group: battery-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}-${{ inputs.board }}-${{ inputs.leg }}-${{ inputs.upto }}-${{ inputs.snapshot != '' }}-${{ inputs.route }}-${{ inputs.part }}
+  group: battery-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}-${{ inputs.board }}-${{ inputs.leg }}-${{ inputs.upto }}-${{ inputs.snapshot != '' }}-${{ inputs.route }}-${{ inputs.part }}-${{ inputs.shard }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 # Build cache (os/rootfs/buildx-cache.sh): every image build reads the GitHub Actions cache; pushes, the nightly and
 # manual runs also write it. Pull requests write none, so they cannot push the base branch's layers out of the 10 GB.
@@ -65,6 +73,13 @@ jobs:
             *) echo "::error::unknown battery part '$PART' (all, boot, secureboot or tests)"; exit 1 ;;
           esac
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      # Which Secure Boot steps this leg runs, and the --only each harness gets. Unknown ids or a split UKI-route
+      # chain fail the job here, before any build. Empty `cases`: all three steps, no --only (exactly as before).
+      - name: Pick the Secure Boot cases of this leg
+        id: cases
+        env:
+          CASES: ${{ inputs.cases }}
+        run: python3 -I test/qemu/battery_legs.py select --cases "$CASES" | tee -a "$GITHUB_OUTPUT"
       - name: Free disk space
         if: runner.environment == 'github-hosted'
         run: |
@@ -130,30 +145,46 @@ jobs:
       # In the `secureboot` leg (image.yml battery-secureboot) the steps above it are skipped, so the rootfs tar is
       # still in out/. This step and the two after it (SB1-SB9, U1-U5, RS1-RS5) use only the Secure Boot test image
       # built from the rootfs tar, never the fixtures, so they are that leg's tests and block there exactly as in `all`.
+      # In a leg (`cases` set) this step runs only the SB cases the leg owns (secureboot.py --only; every SB case boots
+      # its own fresh disk copy with its own firmware variables, so the cases share no state).
       - name: Secure Boot and signed UKI (SB1-SB9)
         id: sbtest
-        if: inputs.secureboot && (inputs.part == 'all' || inputs.part == 'secureboot')
+        if: inputs.secureboot && (inputs.part == 'all' || inputs.part == 'secureboot') && steps.cases.outputs.sb == 'true'
         timeout-minutes: 90
+        env:
+          SB_ARGS: ${{ steps.cases.outputs.sb_args }}
         run: |
           if ls out/sb-keep/rootfs-*.tar >/dev/null 2>&1; then mv out/sb-keep/rootfs-*.tar out/; fi
           # SIGINT at 85 minutes, 5 before the step limit: docker forwards it, secureboot.py writes the verdicts it
           # has so far (its finally block) and stops QEMU, so no VM is left running on a self-hosted runner.
-          timeout --signal=INT --kill-after=90s 85m make secureboot-test TOOLS=onemind-tools:ci
+          timeout --signal=INT --kill-after=90s 85m make secureboot-test TOOLS=onemind-tools:ci SECUREBOOT_ARGS="$SB_ARGS"
       # Lane S part S-IJ (test/qemu/CRITERIA-UKIFLOWS.md): boot lock, owner rollback, recovery mode and factory reset
       # on the signed-UKI route, on the image the step above built. Blocking, like the step above. It and the rescue step
       # run whenever the Secure Boot step ran, also after it failed, so one run reports every failure of the leg.
+      # A leg without SB cases (`cases` names only U chains or RS) skips the step above on purpose: then these run when
+      # every step before them passed (success()), and their make targets (ukiflows-test, rescue-test) build the
+      # Secure Boot test image themselves from the rootfs tar, exactly as the secureboot-test target does.
       - name: Boot lock, rollback, recovery and reset on the UKI route (U1-U5)
-        if: ${{ !cancelled() && (steps.sbtest.outcome == 'success' || steps.sbtest.outcome == 'failure') }}
-        run: make ukiflows-test TOOLS=onemind-tools:ci
+        if: ${{ !cancelled() && steps.cases.outputs.uki == 'true' && (steps.sbtest.outcome == 'success' || steps.sbtest.outcome == 'failure' || (success() && inputs.secureboot && (inputs.part == 'all' || inputs.part == 'secureboot') && steps.cases.outputs.sb != 'true')) }}
+        env:
+          UKI_ARGS: ${{ steps.cases.outputs.uki_args }}
+        run: make ukiflows-test TOOLS=onemind-tools:ci UKIFLOWS_ARGS="$UKI_ARGS"
       # Lane S part S-R (test/qemu/CRITERIA-RESCUE.md RS1-RS5): the rescue system on the same Secure Boot image. Not
       # blocking until its first green run (new harness, never booted yet); then continue-on-error goes, as for SB.
       - name: Rescue system in the recovery partition (RS1-RS5)
-        if: ${{ !cancelled() && (steps.sbtest.outcome == 'success' || steps.sbtest.outcome == 'failure') }}
+        if: ${{ !cancelled() && steps.cases.outputs.rescue == 'true' && (steps.sbtest.outcome == 'success' || steps.sbtest.outcome == 'failure' || (success() && inputs.secureboot && (inputs.part == 'all' || inputs.part == 'secureboot') && steps.cases.outputs.sb != 'true')) }}
         continue-on-error: true
         run: make rescue-test TOOLS=onemind-tools:ci
       - name: Trim and mask the serial log
         if: always()
+        env:
+          PART: ${{ inputs.part }}
+          SHARD: ${{ inputs.shard }}
         run: |
+          # out/battery-leg.txt names the leg (image.yml's battery-secureboot-gate checks it) and keeps out/ the
+          # artifact's root: upload-artifact roots it at the files' common folder, which drops the suite folder when
+          # a leg wrote only one suite's results.
+          mkdir -p out && printf '%s\n' "$PART${SHARD:+-$SHARD}" > out/battery-leg.txt
           d=out/battery-${{ inputs.board }}
           if [ -d out ]; then
             if [ "$RUNNER_ENVIRONMENT" = self-hosted ]; then deploy/ci/own-r530-output.sh; else sudo chmod -R a+r out; fi
@@ -179,8 +210,9 @@ jobs:
         if: always()
         with:
           # part all keeps the old name; a leg adds its part, so the legs of one run never upload the same name.
-          name: battery-${{ inputs.leg }}-${{ inputs.board }}-${{ inputs.upto }}${{ inputs.part != 'all' && format('-{0}', inputs.part) || '' }}${{ inputs.snapshot != '' && '-security' || '' }}
+          name: battery-${{ inputs.leg }}-${{ inputs.board }}-${{ inputs.upto }}${{ inputs.part != 'all' && format('-{0}', inputs.part) || '' }}${{ inputs.shard != '' && format('-{0}', inputs.shard) || '' }}${{ inputs.snapshot != '' && '-security' || '' }}
           path: |
+            out/battery-leg.txt
             out/battery-${{ inputs.board }}/
             out/firstboot-${{ inputs.board }}/results.json
             out/firstboot-${{ inputs.board }}/serial-trimmed.log

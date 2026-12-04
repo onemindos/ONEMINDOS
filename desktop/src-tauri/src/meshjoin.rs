@@ -59,6 +59,8 @@ pub struct MeshInfo {
     pub control: String,
     /// The official Tailscale client is installed on this computer.
     pub client_found: bool,
+    /// This build carries the built-in mesh client (meshd.rs), so no Tailscale app is needed.
+    pub builtin: bool,
     /// This person's devices on the mesh (labels and whether each is online).
     pub devices: Vec<Device>,
     /// Approved keys waiting for this person to collect them.
@@ -85,6 +87,7 @@ pub fn parse_devices(v: &Value, client_found: bool) -> MeshInfo {
         mesh: v.get("mesh").and_then(Value::as_str).unwrap_or("unknown").to_string(),
         control: v.get("control").and_then(Value::as_str).unwrap_or("off").to_string(),
         client_found,
+        builtin: false,
         devices: list("devices")
             .iter()
             .filter(|d| d.get("mine").and_then(Value::as_bool) == Some(true))
@@ -162,7 +165,7 @@ pub async fn sign_in(client: &Path, dir: &Path, control_url: &str, key: &str) ->
 }
 
 #[cfg(unix)]
-fn write_private(file: &Path, key: &str) -> std::io::Result<()> {
+pub(crate) fn write_private(file: &Path, key: &str) -> std::io::Result<()> {
     use std::io::Write;
     use std::os::unix::fs::OpenOptionsExt;
     let _ = std::fs::remove_file(file);
@@ -171,7 +174,7 @@ fn write_private(file: &Path, key: &str) -> std::io::Result<()> {
 }
 
 #[cfg(not(unix))]
-fn write_private(file: &Path, key: &str) -> std::io::Result<()> {
+pub(crate) fn write_private(file: &Path, key: &str) -> std::io::Result<()> {
     // The app's own data folder sits in the user's profile, which other users cannot read.
     let _ = std::fs::remove_file(file);
     std::fs::write(file, key)

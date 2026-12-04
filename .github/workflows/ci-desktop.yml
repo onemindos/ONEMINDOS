@@ -9,12 +9,18 @@ on:
     paths:
       - 'desktop/**'
       - 'ui/src/tokens/tokens.css'   # desktop/src/tokens.css must stay an exact copy (npm run check:ui)
+      - 'cmd/onemind-meshd/**'       # the built-in mesh client bundled into the app (src-tauri/src/meshd.rs)
+      - 'os/versions.lock.yaml'
+      - 'os/rootfs/tailscale/**'
       - '.github/workflows/ci-desktop.yml'
   push:
     branches: [main]
     paths:
       - 'desktop/**'
       - 'ui/src/tokens/tokens.css'
+      - 'cmd/onemind-meshd/**'
+      - 'os/versions.lock.yaml'
+      - 'os/rootfs/tailscale/**'
       - '.github/workflows/ci-desktop.yml'
 
 permissions:
@@ -25,8 +31,32 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  # The built-in mesh client (cmd/onemind-meshd, D-044) for each desktop target, cross-built on Linux from the
+  # pinned, patched Tailscale source with the company-host check (build-meshd.sh), staged under the names
+  # Tauri's bundle.externalBin expects (src-tauri/tauri.meshd.conf.json).
+  meshd:
+    if: ${{ !github.event.pull_request.draft }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - name: Build and stage onemind-meshd for macOS, Windows and Linux
+        run: |
+          set -eu
+          for t in aarch64-apple-darwin x86_64-pc-windows-msvc x86_64-unknown-linux-gnu; do
+            sh desktop/tools/stage-meshd.sh "$t" desktop/src-tauri/binaries
+          done
+          desktop/src-tauri/binaries/onemind-meshd-x86_64-unknown-linux-gnu --selftest
+          (cd desktop/src-tauri/binaries && sha256sum onemind-meshd-*)
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: onemind-meshd-binaries
+          path: desktop/src-tauri/binaries/
+          if-no-files-found: error
+          retention-days: 7
   build:
     if: ${{ !github.event.pull_request.draft }}
+    needs: meshd
     strategy:
       fail-fast: false
       matrix:
@@ -40,7 +70,8 @@ jobs:
           - os: ubuntu-24.04    # Linux tray (StatusNotifier / AppIndicator); .deb and AppImage
             bundles: deb,appimage
             pattern: '*.deb'
-    runs-on: ${{ matrix.os }}
+    # CI speed-up 2 (changes/ci-hosted-to-droplets.md): trusted events run on the onemind-kvm droplets (KVM_RUNNER); fork PRs stay GitHub-hosted.
+    runs-on: ${{ (matrix.os == 'ubuntu-24.04' && vars.KVM_RUNNER == 'on' && (contains(fromJSON('["push","schedule","workflow_dispatch","merge_group"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository))) && fromJSON('["self-hosted","onemind-kvm"]') || matrix.os }}
     defaults:
       run:
         shell: bash
@@ -52,6 +83,11 @@ jobs:
           node-version: '22'
           cache: npm
           cache-dependency-path: desktop/package-lock.json
+      # GitHub's image ships rustup; a droplet gets it, pinned, under RUNNER_TEMP (wiped per job).
+      - name: rustup (self-hosted droplets only)
+        if: runner.environment == 'self-hosted'
+        working-directory: desktop/src-tauri
+        run: ../../scripts/ci-self-hosted-tools.sh rust
       - name: Rust toolchain (version from src-tauri/rust-toolchain.toml)
         working-directory: desktop/src-tauri
         run: rustup show active-toolchain || rustup toolchain install
@@ -69,8 +105,25 @@ jobs:
       - name: Rust unit tests
         working-directory: desktop/src-tauri
         run: cargo test --locked
-      - name: Build (unsigned)
-        run: npx tauri build --bundles ${{ matrix.bundles }} -- --locked
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: onemind-meshd-binaries
+          path: desktop/src-tauri/binaries
+      - name: The sidecar is executable
+        run: chmod +x src-tauri/binaries/onemind-meshd-*
+      - name: Build (unsigned, with the built-in mesh client)
+        run: npx tauri build --bundles ${{ matrix.bundles }} --config src-tauri/tauri.meshd.conf.json -- --locked
+      - name: The bundled mesh client passes its self-test inside the app
+        if: runner.os != 'Windows'
+        run: |
+          set -eu
+          if [ "$RUNNER_OS" = macOS ]; then
+            bin=$(find src-tauri/target/release/bundle/macos -path '*.app/Contents/MacOS/onemind-meshd' | head -1)
+          else
+            bin=src-tauri/target/release/onemind-meshd
+          fi
+          test -x "$bin" || { echo "::error::onemind-meshd is not next to the app executable"; exit 1; }
+          "$bin" --selftest
       - name: Installer under 25 MB (CLIENT-8 acceptance)
         run: |
           f=$(find src-tauri/target/release/bundle -type f -name '${{ matrix.pattern }}' | head -1)

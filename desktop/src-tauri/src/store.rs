@@ -33,6 +33,16 @@ pub struct SavedBox {
     pub domain_url: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub relay_url: Option<String>,
+    /// The box's Headscale address, from the one-time key's `control_url` when this computer joined
+    /// the mesh with the built-in client (meshd.rs). Public data.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mesh_control: Option<String>,
+    /// The name this computer joined the mesh under (the label the person typed).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mesh_label: Option<String>,
+    /// The built-in mesh client is switched on for this box (Settings, meshd.rs). At most one box.
+    #[serde(default)]
+    pub meshd_on: bool,
     /// `auto`, `lan`, `mesh`, `domain` or `relay` (path.rs).
     #[serde(default = "crate::path::default_pref")]
     pub path_pref: String,
@@ -40,6 +50,10 @@ pub struct SavedBox {
     /// choice (path::with_route). Never saved, never shown.
     #[serde(skip)]
     pub dial: Vec<std::net::SocketAddr>,
+    /// When reached through the built-in mesh client: its loopback proxy (path::via_proxy). Never
+    /// saved, never shown (the token stays in Rust).
+    #[serde(skip)]
+    pub proxy: Option<crate::meshd::ProxyCred>,
 }
 
 pub struct Store {

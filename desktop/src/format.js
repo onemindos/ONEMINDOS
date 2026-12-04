@@ -73,6 +73,21 @@ const ERRORS = {
   mesh_client_timeout: 'The Tailscale app did not answer in time. Check it is running, then ask again.',
   mesh_client_failed: 'The Tailscale app could not sign in to your box. Ask again; if it repeats, check the Tailscale app.',
   mesh_trust_unavailable: 'The box did not hand over its trust profile. Try again on your home network.',
+  // The built-in mesh client (src-tauri/src/meshd.rs, cmd/onemind-meshd).
+  meshd_off: 'Not reachable on your home network, and the built-in mesh is off. Turn on Mesh in this app\'s settings.',
+  meshd_connecting: 'Not reachable on your home network. The built-in mesh is still connecting to your box.',
+  meshd_needs_key: 'Your box needs to let this computer onto its mesh again: Away from home, Ask your box, then Connect.',
+  meshd_error: 'Not reachable on your home network, and the built-in mesh stopped with an error (see Mesh in settings).',
+  meshd_not_bundled: 'This build has no built-in mesh client.',
+  meshd_not_joined: 'Join your box\'s mesh first: Away from home, Ask your box, then Connect.',
+  meshd_start_failed: 'The built-in mesh client could not start. Restart the app; if it repeats, reinstall it.',
+  meshd_proxy_invalid: 'The built-in mesh client gave an address this app does not accept, so it was not used.',
+  mesh_state_dir: 'The app could not keep the mesh state in its own data folder.',
+  mesh_ca_file: 'Your box\'s certificate could not be handed to the built-in mesh client. Join the box again.',
+  mesh_start_failed: 'The built-in mesh client could not start its node.',
+  mesh_proxy_failed: 'The built-in mesh client could not open its local door.',
+  mesh_control_error: 'Your box\'s mesh coordinator refused or did not answer.',
+  mesh_box_unknown: 'Connected, but your box\'s mesh did not say where the box is (hub.onemind.internal). Update the box.',
 };
 
 /** `message` is the box's own words, used when the code is one this app does not know. */
@@ -409,19 +424,54 @@ export function meshSteps(info) {
   }
   const online = (info.devices || []).filter((d) => d.online);
   const ready = (info.ready || [])[0] || null;
+  const builtin = Boolean(info.builtin);
+  const hasClient = builtin || Boolean(info.client_found);
   return {
-    next: !info.client_found ? 'client' : ready ? 'connect' : 'ask',
+    next: !hasClient ? 'client' : ready ? 'connect' : 'ask',
     ready,
     devices: info.devices || [],
     onMesh: online.length > 0,
     controlDown: info.control !== 'up',
     steps: [
-      { id: 'trust', text: '1. Trust your box', detail: "Opens your box's certificate; install it once in System Settings so the Tailscale app trusts your box." },
-      { id: 'client', text: '2. Tailscale app', detail: info.client_found ? 'Installed.' : 'Install the free, open-source Tailscale app. No Tailscale account: it signs in to your own box.', done: Boolean(info.client_found) },
+      { id: 'trust', text: '1. Trust your box', detail: builtin ? "Opens your box's certificate; install it once in System Settings so this computer trusts your box's mesh coordinator." : "Opens your box's certificate; install it once in System Settings so the Tailscale app trusts your box." },
+      builtin
+        ? { id: 'client', text: '2. Mesh client', detail: 'Built into this app. No Tailscale app and no account: it talks only to your own box.', done: true }
+        : { id: 'client', text: '2. Tailscale app', detail: info.client_found ? 'Installed.' : 'Install the free, open-source Tailscale app. No Tailscale account: it signs in to your own box.', done: Boolean(info.client_found) },
       { id: 'ask', text: '3. Ask your box', detail: ready ? 'Approved. The key is waiting for you.' : 'Files a request; an owner approves it on the box, the phone or Needs you here.', done: Boolean(ready) },
-      { id: 'connect', text: '4. Connect', detail: 'Signs the Tailscale app in to your box with the one-time key. The key is never shown.' },
+      { id: 'connect', text: '4. Connect', detail: builtin ? "Joins this app's built-in mesh client to your box with the one-time key. The key is never shown." : 'Signs the Tailscale app in to your box with the one-time key. The key is never shown.' },
     ],
   };
+}
+
+/**
+ * The Settings row for the built-in mesh client (src-tauri/src/meshd.rs), from `meshd_status` and the saved
+ * boxes. Real state only: `off` until the sidecar runs. `box` is the box the switch acts on: the one the
+ * client runs for, else the one it is switched on for, else the first box that joined the mesh with it.
+ * The switch is disabled when there is nothing it could start.
+ */
+export function meshdRow(status, boxes) {
+  const list = boxes || [];
+  if (!list.length) return { state: 'unpaired', text: 'Not paired. Pair a box first; then this computer can join its mesh.', tone: '', on: false, disabled: true, box: null };
+  if (!status || !status.bundled) return { state: 'absent', text: 'This build has no built-in mesh client.', tone: '', on: false, disabled: true, box: null };
+  const box = list.find((b) => b.id === status.box_id) || list.find((b) => b.meshd_on) || list.find((b) => b.mesh_control) || null;
+  if (!box || !box.mesh_control) {
+    return { state: 'not_joined', text: "Off. Join your box's mesh first: Away from home, Ask your box, then Connect.", tone: '', on: false, disabled: true, box };
+  }
+  const name = (box.status && box.status.name) || box.name;
+  const running = status.box_id === box.id;
+  const st = running ? status.state : 'off';
+  const on = running && st !== 'off' && st !== 'stopped' && st !== 'error';
+  const words = {
+    off: { text: 'Off.', tone: '' },
+    stopped: { text: 'Off. The mesh client stopped.', tone: '' },
+    starting: { text: `Connecting to ${name}…`, tone: 'warn' },
+    connecting: { text: `Connecting to ${name}…`, tone: 'warn' },
+    needs_key: { text: `${name} needs to let this computer on again: Away from home, Ask your box, then Connect.`, tone: 'warn' },
+    connected: { text: `Connected to ${name}${status.ip ? ` (${status.ip})` : ''}.`, tone: 'ok' },
+    error: { text: `Error: ${errorText(status.reason || 'meshd_start_failed')}`, tone: 'bad' },
+  };
+  const w = words[st] || words.off;
+  return { state: st, text: w.text, tone: w.tone, on, disabled: false, box };
 }
 
 /** What the approve step tells the person about the Mac check, from `deep_get`. null: nothing to say (an older build, or no check on this system). */

@@ -131,6 +131,24 @@ pub fn pinned_client(ca_der: &[u8], stream: bool) -> Result<reqwest::Client, Str
 /// The pinned client, and on the domain and relay paths (`dial` not empty) the box's own TLS name
 /// resolved to the away addresses (path.rs). The pin, the name check and HTTPS-only stay the same.
 pub fn pinned_client_via(ca_der: &[u8], stream: bool, dial: &[std::net::SocketAddr]) -> Result<reqwest::Client, String> {
+    let b = pinned_builder(ca_der, stream)?;
+    let b = if dial.is_empty() { b } else { b.resolve_to_addrs(crate::path::AWAY_TLS_NAME, dial) };
+    b.build().map_err(|_| "ca_invalid".to_string())
+}
+
+/// The pinned client through the built-in mesh client's loopback proxy (meshd.rs, path::via_proxy).
+/// Built by the same pinned_builder as every other path: only the pinned box CA is trusted, the name
+/// is checked (the box's own `hub.onemind.internal`), HTTPS only, no redirects. The proxy is told the
+/// per-run token; it only carries the TLS bytes and never sees inside them.
+pub fn pinned_client_proxied(ca_der: &[u8], stream: bool, p: &crate::meshd::ProxyCred) -> Result<reqwest::Client, String> {
+    if !crate::meshd::proxy_addr_ok(&p.addr) {
+        return Err("meshd_proxy_invalid".into());
+    }
+    let proxy = reqwest::Proxy::all(format!("http://{}", p.addr)).map_err(|_| "meshd_proxy_invalid".to_string())?.basic_auth(crate::meshd::PROXY_USER, &p.token);
+    pinned_builder(ca_der, stream)?.proxy(proxy).build().map_err(|_| "ca_invalid".to_string())
+}
+
+fn pinned_builder(ca_der: &[u8], stream: bool) -> Result<reqwest::ClientBuilder, String> {
     let cert = reqwest::Certificate::from_der(ca_der).map_err(|_| "ca_invalid".to_string())?;
     let mut h = reqwest::header::HeaderMap::new();
     h.insert(api::API_VERSION_HEADER, reqwest::header::HeaderValue::from_static("1"));
@@ -141,9 +159,7 @@ pub fn pinned_client_via(ca_der: &[u8], stream: bool, dial: &[std::net::SocketAd
         .redirect(reqwest::redirect::Policy::none())
         .https_only(true)
         .tls_certs_only([cert]);
-    let b = if dial.is_empty() { b } else { b.resolve_to_addrs(crate::path::AWAY_TLS_NAME, dial) };
-    let b = if stream { b.read_timeout(Duration::from_secs(45)) } else { b.timeout(Duration::from_secs(6)) };
-    b.build().map_err(|_| "ca_invalid".to_string())
+    Ok(if stream { b.read_timeout(Duration::from_secs(45)) } else { b.timeout(Duration::from_secs(6)) })
 }
 
 #[derive(Debug, PartialEq)]
@@ -322,5 +338,40 @@ mod tests {
         assert_eq!(from_hex("00ff10"), Some(vec![0, 255, 16]));
         assert_eq!(from_hex("0g"), None);
         assert_eq!(from_hex("abc"), None);
+    }
+
+    /// A public test CA (tests/fixtures/test-ca.der, made with openssl; no private key was kept).
+    const TEST_CA_DER: &[u8] = include_bytes!("../tests/fixtures/test-ca.der");
+
+    /// Over the built-in mesh, the pinned client asks the loopback proxy to CONNECT to the box's own
+    /// name with the per-run token, and then speaks TLS itself: the proxy is never asked to fetch
+    /// anything and never gets a plain request. A stand-in proxy records the first request.
+    #[tokio::test]
+    async fn the_mesh_path_tunnels_to_the_box_name_with_the_token() {
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = l.local_addr().unwrap().to_string();
+        let seen = Arc::new(Mutex::new(String::new()));
+        let log = seen.clone();
+        std::thread::spawn(move || {
+            if let Some(Ok(mut s)) = l.incoming().next() {
+                let mut buf = vec![0u8; 4096];
+                let n = s.read(&mut buf).unwrap_or(0);
+                *log.lock().unwrap() = String::from_utf8_lossy(&buf[..n]).to_string();
+                let _ = s.write_all(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n");
+            }
+        });
+        let token = "ab".repeat(32);
+        let p = crate::meshd::ProxyCred { addr, token: token.clone() };
+        let c = pinned_client_proxied(TEST_CA_DER, false, &p).unwrap();
+        assert!(c.get("https://hub.onemind.internal/v1/instance").send().await.is_err(), "a refused tunnel is an error, never a plain retry");
+        let req = seen.lock().unwrap().clone();
+        assert!(req.starts_with("CONNECT hub.onemind.internal:443 HTTP/1.1"), "{req}");
+        let b64 = crate::meshd::b64(format!("onemind:{token}").as_bytes());
+        assert!(req.to_ascii_lowercase().contains(&format!("proxy-authorization: basic {}", b64.to_ascii_lowercase())), "{req}");
+        assert!(!req.contains("/v1/instance"), "the path stays inside TLS");
+        // Only a loopback proxy is accepted, and plain http is refused like on every pinned path.
+        let far = crate::meshd::ProxyCred { addr: "192.0.2.1:8080".into(), token };
+        assert_eq!(pinned_client_proxied(TEST_CA_DER, false, &far).err().as_deref(), Some("meshd_proxy_invalid"));
+        assert!(c.get("http://hub.onemind.internal/v1/instance").send().await.is_err());
     }
 }

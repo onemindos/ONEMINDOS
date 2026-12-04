@@ -148,7 +148,18 @@ class Workflow(unittest.TestCase):
         self.assertIn("check-can-fail:", w)
         self.assertIn('if sh os/rootfs/check-tailscale-hosts.sh "rel-$arch/$b"; then', w)
         guard = re.search(r"(?m)^    runs-on: (.+)$", rd(".github/workflows/image.yml")).group(1)
-        self.assertEqual(w.count("runs-on: " + guard), 2)
+        # Exactly these jobs run, each on the reviewed runner guard: the two client builds (build, check-can-fail)
+        # and the desktop app's built-in mesh client from the same pin (meshd, cmd/onemind-meshd/build-meshd.sh).
+        jobs = re.findall(r"(?m)^  ([a-z][a-z0-9-]*):\n((?:    .*\n|\n)*)", w[w.index("\njobs:\n"):])
+        self.assertEqual([name for name, _ in jobs], ["build", "check-can-fail", "meshd"])
+        for name, body in jobs:
+            self.assertIn("    runs-on: " + guard + "\n", body, name)
+        self.assertEqual(w.count("runs-on: "), 3)
+        meshd = dict(jobs)["meshd"]
+        self.assertIn('sh cmd/onemind-meshd/build-meshd.sh "$os" "$arch"', meshd)
+        self.assertIn("target: [linux/amd64, linux/arm64, darwin/arm64, darwin/amd64, windows/amd64]", meshd)
+        self.assertIn("onemind-meshd --selftest", meshd)
+        self.assertIn("'cmd/onemind-meshd/**'", w)
         for path in (BUILD, "os/rootfs/check-tailscale-hosts.sh", "os/rootfs/tailscale/**"):
             self.assertIn("'%s'" % path, w)
 

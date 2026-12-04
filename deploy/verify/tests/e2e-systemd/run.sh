@@ -200,20 +200,42 @@ else
 fi
 # verify.sh removes its app at the end (its --keep clashes with the agent MCP check), so install it
 # once more the way the owner does: request app.install, approve it, then wait for k3s.
+# The plan an approval names includes the placement, which follows live node state; if that moved between the request
+# and the approval the gateway answers 409 plan_changed (G-03: the owner must approve what will run). Do what the owner
+# does then: file the request again and approve the new plan, at most 3 times. Any other refusal fails at once, and
+# every refusal's body is printed so a failure says why (e2e-systemd on #1692 failed twice with a bare 409).
 check "owner requests and approves app.install of $APP -> succeeded" on "$HUB" python3 -I -c '
-import datetime, json, sys, urllib.request, uuid
+import datetime, json, sys, urllib.error, urllib.request, uuid
 app, tok = sys.argv[1], open("/root/owner.token").read().strip()
 def call(path, body=None):
     rq = urllib.request.Request("http://127.0.0.1:8080" + path, method="POST", data=json.dumps(body or {}).encode(),
                                 headers={"Authorization": "Bearer " + tok, "Content-Type": "application/json"})
-    return json.load(urllib.request.urlopen(rq, timeout=420))
-exp = (datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(minutes=10)).strftime("%Y-%m-%dT%H:%M:%SZ")
-a = call("/v1/actions", {"type": "app.install", "params": {"app_id": app}, "idempotency_key": "e2e-" + uuid.uuid4().hex, "expires_at": exp})
-# An approval names the plan the owner read (G-03): send the fingerprint the action carries.
-plan = a.get("plan_sha256")
-if not plan:
-    sys.exit("the action carries no plan_sha256: " + json.dumps(a)[:300])
-sys.exit(0 if call("/v1/actions/%s/approve" % a["id"], {"plan_sha256": plan}).get("state") == "succeeded" else 1)' "$APP"
+    try:
+        return 200, json.load(urllib.request.urlopen(rq, timeout=420))
+    except urllib.error.HTTPError as e:
+        text = e.read().decode("utf-8", "replace")
+        print("%s %s -> HTTP %s: %s" % ("POST", path, e.code, text[:600]), file=sys.stderr)
+        try:
+            return e.code, json.loads(text)
+        except ValueError:
+            return e.code, {"raw": text}
+for attempt in range(1, 4):
+    exp = (datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(minutes=10)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    code, a = call("/v1/actions", {"type": "app.install", "params": {"app_id": app}, "idempotency_key": "e2e-" + uuid.uuid4().hex, "expires_at": exp})
+    if code != 200:
+        sys.exit("the request was refused (HTTP %s): %s" % (code, json.dumps(a)[:300]))
+    # An approval names the plan the owner read (G-03): send the fingerprint the action carries.
+    plan = a.get("plan_sha256")
+    if not plan:
+        sys.exit("the action carries no plan_sha256: " + json.dumps(a)[:300])
+    code, r = call("/v1/actions/%s/approve" % a["id"], {"plan_sha256": plan})
+    if code == 200:
+        sys.exit(0 if r.get("state") == "succeeded" else "approved but state=%s: %s" % (r.get("state"), json.dumps(r)[:300]))
+    blob = json.dumps(r)
+    if code == 409 and "plan_changed" in blob and attempt < 3:
+        print("attempt %d: plan_changed between request and approval; filing again" % attempt, file=sys.stderr)
+        continue
+    sys.exit("approval refused (HTTP %s) on attempt %d: %s" % (code, attempt, blob[:300]))' "$APP"
 check "$APP becomes Available in k3s" \
   on "$HUB" k3s kubectl -n "app-$APP" wait --for=condition=Available "deploy/$APP" --timeout=300s
 

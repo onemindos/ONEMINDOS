@@ -63,6 +63,18 @@ SETUP_PYTHON_PENDING = {("ci-apps.yml", "validate")}
 DO_PREFIX = ("(vars.DO_RUNNER == 'on' && (github.event_name != 'pull_request' || "
              "github.event.pull_request.head.repo.full_name == github.repository)) && "
              "fromJSON('[\"self-hosted\",\"onemind-do\"]') || ")
+# CI speed-up 2 (changes/ci-hosted-to-droplets.md): the jobs moved off GitHub-hosted try the onemind-kvm droplets
+# (switch KVM_RUNNER, same fork guard as image.yml) before the Mac pools. That branch is pinned whole-string, per job, in
+# test_kvm_runner_policy.py; the Mac checks below compare the rest of the expression, unchanged.
+KVM_PREFIX = ("(vars.KVM_RUNNER == 'on' && (contains(fromJSON('[\"push\",\"schedule\",\"workflow_dispatch\",\"merge_group\"]'), "
+              "github.event_name) || (github.event_name == 'pull_request' && "
+              "github.event.pull_request.head.repo.full_name == github.repository))) && "
+              "fromJSON('[\"self-hosted\",\"onemind-kvm\"]') || ")
+
+
+def mac_part(ro):
+    """The expression without the reviewed droplet branches (onemind-kvm, onemind-do): what picks the Mac."""
+    return ro.replace(KVM_PREFIX, "", 1).replace(DO_PREFIX, "", 1)
 
 
 def workflows():
@@ -98,7 +110,7 @@ class LocalRunnerPolicy(unittest.TestCase):
 
     def test_selection_is_switchable_fork_safe_and_has_a_hosted_fallback(self):
         for wf, d, name, job in mac_jobs():
-            ro = job["runs-on"].replace(DO_PREFIX, "", 1)
+            ro = mac_part(job["runs-on"])
             where = f"{wf}:{name}"
             label = next(lab for lab in MAC_LABELS if lab in ro)
             mq = MQ_FIRST if label == "onemind-local" else ""     # the gate pool has no merge-queue branch
@@ -109,7 +121,7 @@ class LocalRunnerPolicy(unittest.TestCase):
     def test_every_local_job_can_use_the_merge_queue_pool_on_merge_group_only(self):
         for wf, d, name, job in mac_jobs("onemind-local"):
             # the DO prefix (CI-15) sits between the merge-queue branch and the Mac branch on its four jobs
-            ro, where = job["runs-on"].replace(DO_PREFIX, "", 1), f"{wf}:{name}"
+            ro, where = mac_part(job["runs-on"]), f"{wf}:{name}"
             self.assertTrue(ro.startswith("${{ " + MQ_FIRST), where)
             self.assertEqual(ro.count("onemind-mq"), 1, where)
             self.assertLess(ro.index("onemind-mq"), ro.index("onemind-local"), where)

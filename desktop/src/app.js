@@ -18,6 +18,7 @@ import {
   isInsecureAddress,
   itemAge,
   meshSteps,
+  meshdRow,
   needsYou,
   nodesTile,
   outcomeText,
@@ -228,6 +229,7 @@ async function meshDo(id, cmd, args, after) {
   }
   a.busy = false;
   await loadMesh(id);
+  if (cmd === 'mesh_connect') await load(); // the box now carries its mesh address for the Mesh row
 }
 
 // Away from home: the box's own mesh, joined with the Tailscale app pointed at the box (no Tailscale account).
@@ -485,6 +487,50 @@ function deepRow() {
       },
     }),
     h('span', { class: 'note', text: 'Allow my Mac password when Touch ID is not available (approvals)' }),
+  );
+}
+
+// The built-in mesh client (src-tauri/src/meshd.rs): one row, real state only, and a switch.
+let meshd = null; // meshd_status; null until read, or when this build has no such command
+let meshdBusy = false;
+let meshdError = '';
+
+async function loadMeshd() {
+  try {
+    meshd = await invoke('meshd_status');
+  } catch {
+    meshd = null;
+  }
+  if (mode === 'home' || mode === 'add') render();
+}
+
+function meshdRowEl() {
+  if (meshd === null) return '';
+  const r = meshdRow(meshd, boxes);
+  return h(
+    'div',
+    { class: 'check', 'aria-label': 'Mesh', style: 'display:flex;gap:8px;align-items:center;margin:12px 4px 0' },
+    h('input', {
+      type: 'checkbox',
+      role: 'switch',
+      'aria-label': 'Built-in mesh',
+      checked: r.on,
+      disabled: r.disabled || meshdBusy,
+      onchange: async (ev) => {
+        const want = ev.currentTarget.checked;
+        meshdBusy = true;
+        meshdError = '';
+        render();
+        try {
+          meshd = await invoke('meshd_set', { id: r.box.id, on: want });
+        } catch (e) {
+          meshdError = errorText(String(e));
+        }
+        meshdBusy = false;
+        render();
+      },
+    }),
+    h('span', {}, h('span', { class: 'note', text: 'Mesh (built in): ' }), h('span', { class: `note ${r.tone}`, text: meshdError || r.text })),
   );
 }
 
@@ -782,7 +828,7 @@ function lookRow() {
 
 function homeView() {
   if (!boxes.length) return addView(true);
-  return [controlsBar(), updateCard(), ...boxes.map(boxCard), dictationCardView(), deepRow(), lookRow(), autostartRow(), shortcutRow()].filter(Boolean);
+  return [controlsBar(), updateCard(), ...boxes.map(boxCard), dictationCardView(), meshdRowEl(), deepRow(), lookRow(), autostartRow(), shortcutRow()].filter(Boolean);
 }
 
 // ---- approval card ----
@@ -1297,7 +1343,8 @@ function addView(first = false) {
     ),
   );
   if (!first) nodes.push(h('button', { class: 'link small', text: '← Back', onclick: back }));
-  return nodes;
+  if (first) nodes.push(meshdRowEl());
+  return nodes.filter(Boolean);
 }
 
 function joinInput(key, attrs) {
@@ -1388,6 +1435,7 @@ async function load() {
   if (shortcut === null) loadShortcut();
   loadDictation();
   if (deep === null) loadDeep();
+  loadMeshd();
   boxes = (await invoke('list_boxes')) || [];
   paintLook();
   if (!boxes.length && !found.length && !searching) search();
@@ -1454,6 +1502,11 @@ tauri.event.listen('status', (ev) => {
     else $('foot-note').textContent = footText(boxes);
   } else load();
 });
+tauri.event.listen('meshd', (ev) => {
+  meshd = ev.payload;
+  if (mode === 'home' || mode === 'add') render();
+});
+
 tauri.event.listen('live', (ev) => {
   const b = boxes.find((x) => x.id === ev.payload.box_id);
   if (b) b.live = ev.payload.live;
