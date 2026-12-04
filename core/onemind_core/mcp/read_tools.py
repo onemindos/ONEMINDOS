@@ -259,7 +259,8 @@ class AreaReads:
             raise ApiError(404, "not_found", "no such alert")
         return alert_json(row)
 
-    def get_fabric_policy(self, p: Principal, a: dict):
+    # Named "snapshot", not "policy": no agent tool name may read like policy management (e2e 02-agent-mcp).
+    def get_fabric_snapshot(self, p: Principal, a: dict):
         return self.svc("fabric_policy").view()  # routers/fabricpolicy.py: the same read as the REST route
 
     def get_mesh(self, p: Principal, a: dict):
@@ -347,6 +348,8 @@ SHAPES: dict[str, Shape] = {
     "list_alerts": Shape(("title", "body"), kind="alert"),
     "get_alert": Shape(("title", "body")),
     "get_update_settings": Shape(),
+    # The stop snapshot (#1681): switches, epochs and revoked key ids are the hub's own; only the error text is free.
+    "get_fabric_snapshot": Shape(("error",)),
     # Device and node names are chosen by whoever set the device up: third-party text.
     "get_mesh": Shape(("devices.*.label", "nodes.*.name")),
     "read_app_logs": Shape(("lines.*",)),

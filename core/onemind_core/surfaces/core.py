@@ -234,7 +234,7 @@ AREA_TOOLS: tuple[ToolSurface, ...] = (
           {"state": {"type": "string", "maxLength": 40}}, key="alerts"),
     _area("get_alert", "One alert", "One alert by id. Same data as GET /v1/alerts/{alert_id}.",
           "GET /v1/alerts/{alert_id}", "alerts:read", {"alert_id": ID}, ["alert_id"]),
-    _area("get_fabric_policy", "Machines' stop snapshot", "The signed stop and revoke snapshot every joined machine "
+    _area("get_fabric_snapshot", "Machines' stop snapshot", "The signed stop and revoke snapshot every joined machine "
           "keeps and enforces, also offline: its epoch, the stop switches, revoked job keys and which epoch each "
           "machine has on the hub (D-029). Same data as GET /v1/fabric/policy.", "GET /v1/fabric/policy", "nodes:read"),
     _area("get_mesh", "Mesh", "Whether the mesh is on, the coordinator's state, the machines and people's devices "
