@@ -199,9 +199,29 @@ def sb9_verdict(gate1, st, sb_on_seen):
     return committed_a(gate1) and st["SetupMode"] == 1 and sb_reads_off(st) and not sb_on_seen
 
 
-def efi_state(vm):
-    _, out = vm.run("efibootmgr -v")
-    return parse_efi(out)
+def boot_order_lost(st):
+    """The read came back torn (F-33): entries or BootCurrent parsed but BootOrder did not. An escape fragment from
+    the serial console can land in front of the `BootOrder:` line so its `^BootOrder:` anchor misses; the firmware
+    state is fine, the captured text is not."""
+    return not st["BootOrder"] and any(st[k] is not None for k in ("BootCurrent", "A", "B"))
+
+
+EFI_READ_TRIES, EFI_READ_PAUSE = 3, 2
+
+
+def efi_state(vm, tries=EFI_READ_TRIES, pause=EFI_READ_PAUSE, sleep=time.sleep):
+    """`efibootmgr -v` in the guest, parsed. A torn read (boot_order_lost) is read again, up to `tries` reads `pause`
+    seconds apart, before any verdict sees it. The criteria do not change: the last read is returned as it is, so a
+    BootOrder that really is empty still fails "A (or B) leads BootOrder"."""
+    st = None
+    for i in range(max(1, tries)):
+        if i:
+            sleep(pause)
+        _, out = vm.run("efibootmgr -v")
+        st = parse_efi(out)
+        if not boot_order_lost(st):
+            break
+    return st
 
 
 def short(st):
