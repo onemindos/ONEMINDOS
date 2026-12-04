@@ -35,7 +35,7 @@ func TestMachineProgramsRenderExactPermissions(t *testing.T) {
 	}
 	want := `authorization {
   users: [
-    {nkey: "` + goldenPubOnemindd + `", permissions: {publish: {allow: ["onemind.node.3f9c2a1b7d4e.status", "onemind.node.3f9c2a1b7d4e.event.>", "onemind.node.3f9c2a1b7d4e.jobresult.>", "outbox.>", "$JS.API.STREAM.CREATE.OUTBOX", "$JS.API.STREAM.UPDATE.OUTBOX", "$JS.API.STREAM.INFO.OUTBOX"]}, subscribe: {allow: ["_INBOX_onemindd.>", "onemind.node.3f9c2a1b7d4e.status", "onemind.node.3f9c2a1b7d4e.job.update.apply", "onemind.node.3f9c2a1b7d4e.job.image.fetch", "onemind.node.3f9c2a1b7d4e.job.backup.run"]}}}  # onemindd
+    {nkey: "` + goldenPubOnemindd + `", permissions: {publish: {allow: ["onemind.node.3f9c2a1b7d4e.status", "onemind.node.3f9c2a1b7d4e.event.>", "onemind.node.3f9c2a1b7d4e.jobresult.>", "onemind.node.3f9c2a1b7d4e.policyget", "outbox.>", "$JS.API.STREAM.CREATE.OUTBOX", "$JS.API.STREAM.UPDATE.OUTBOX", "$JS.API.STREAM.INFO.OUTBOX"]}, subscribe: {allow: ["_INBOX_onemindd.>", "onemind.node.3f9c2a1b7d4e.status", "onemind.node.3f9c2a1b7d4e.job.update.apply", "onemind.node.3f9c2a1b7d4e.job.image.fetch", "onemind.node.3f9c2a1b7d4e.job.backup.run"]}}}  # onemindd
     {nkey: "` + goldenPubCLI + `", permissions: {publish: {allow: ["outbox.>", "$JS.API.STREAM.CREATE.OUTBOX", "$JS.API.STREAM.UPDATE.OUTBOX", "$JS.API.STREAM.INFO.OUTBOX"]}, subscribe: {allow: ["_INBOX_cli.>"]}}}  # cli
   ]
 }

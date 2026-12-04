@@ -74,6 +74,10 @@ type Job struct {
 type JobError struct {
 	Code string // bad_job | bad_signature | expired | replayed | no_key | wrong_audience | unknown_kid | stale_epoch
 	Msg  string
+	// Verified is set when the job itself verified and was recorded, and Admit refused it (the
+	// machine's stop and revoke snapshot said no): Verify then also returns the job, so the
+	// listener can report it failed with Code as the reason.
+	Verified bool
 }
 
 func (e *JobError) Error() string { return e.Code + ": " + e.Msg }
@@ -94,6 +98,11 @@ type JobVerifier struct {
 	// whose policy_epoch is not below the high-water mark in EpochPath.
 	NodeID    string
 	EpochPath string // JSON {"kid": k, "policy_epoch": n}; required with NodeID
+
+	// Admit, when set, is asked about every job that verified, after it is recorded (so a refused
+	// job is never retried): the machine's signed stop and revoke snapshot (internal/jobs Gate,
+	// D-029 N7). A non-nil answer refuses the job; its code is the reason the listener reports.
+	Admit func(Job) (code string, err error)
 
 	mu sync.Mutex
 }
@@ -207,6 +216,11 @@ func (v *JobVerifier) Verify(body []byte) (Job, error) {
 	}
 	if err := v.remember(j, now); err != nil {
 		return Job{}, err
+	}
+	if v.Admit != nil {
+		if code, err := v.Admit(j); err != nil {
+			return j, &JobError{Code: code, Msg: err.Error(), Verified: true}
+		}
 	}
 	return j, nil
 }

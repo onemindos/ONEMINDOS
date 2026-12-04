@@ -22,6 +22,7 @@ from datetime import timedelta
 from typing import TYPE_CHECKING
 
 from ..ledger import iso, utc
+from ..fabric_policy import EpochError, job_epoch
 from .jobs import sign_job_v2
 from .store import NodeAppRow
 
@@ -90,8 +91,12 @@ class NodeBackups:
             return "the message bus is not connected, so machine %s was not asked" % node_id
         params: dict = {"reason": reason, "run_id": f"{run_id}.{node_id}"[:128], "apps": entries,
                         "units": units or [f"app:{e['id']}" for e in entries]}
+        try:
+            epoch = job_epoch(self.gw)  # D-029 N7: the live stop and revoke epoch
+        except EpochError as exc:
+            return f"machine {node_id} was not asked: the policy epoch cannot be read ({exc})"[:300]
         job = sign_job_v2(key, RUN_KIND, params, self.gw.clock(), node_id=node_id, action_id=action_id,
-                          ttl=timedelta(minutes=TTL_MINUTES))
+                          ttl=timedelta(minutes=TTL_MINUTES), policy_epoch=epoch)
         bus.publish_threadsafe(subject(node_id), json.dumps(job).encode())
         self.repo.mark_node_sent([e["id"] for e in entries], utc(self.gw.clock()))
         self.gw.audit.append("backup.node_job.sent", None, action_id,

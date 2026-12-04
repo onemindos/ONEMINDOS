@@ -460,6 +460,8 @@ dashboard mesh.device_keys.create g10-mesh-device-self
 cli mesh.device_keys.create g10-mesh-device-self
 
 # ---- features train: routes from lane PRs built before this check reached their base -----------------------
+group fabric-policy-screen issue=#1210 D-029 N7: the machines' signed stop and revoke snapshot is read-only and shown by `onemind fabric policy`; the switches it reflects (motion lockout, agent kill switch, Stop) have their dashboard screens. A "machines told" line on the Stop screen is the follow-up.
+dashboard fabric.policy fabric-policy-screen
 group glance-small-surfaces issue=#1562 GET /v1/glance is the few-number summary for a watch or a car screen; the dashboard shows the same data in full on Overview. The watch and car clients are its callers and are not built yet.
 dashboard glance.get glance-small-surfaces
 group integrations-door-screens issue=#1489 Lane J1 ships the integration door (contract, SDK, conformance suite). The dashboard view of integrations and their devices is J3 (#1496), which is not in this train yet: its device model overlaps J1's and needs one owner first.

@@ -28,6 +28,7 @@ import (
 
 	"github.com/onemindos/onemindos/internal/backup"
 	"github.com/onemindos/onemindos/internal/heartbeat"
+	"github.com/onemindos/onemindos/internal/jobs"
 )
 
 // Kind is the job kind and the last part of the subject onemind.node.<node_id>.job.image.fetch.
@@ -99,6 +100,7 @@ func Listen(ctx context.Context, nc *nats.Conn, nodeID, arch string, verify *bac
 		}
 		j, err := verify.Verify(msg.Data)
 		if err != nil {
+			jobs.ReportRefusal(nc, nodeID, j, err) // verified, but the stop and revoke snapshot said no
 			log.Warn("refused signed image.fetch job", "err", err)
 			continue
 		}

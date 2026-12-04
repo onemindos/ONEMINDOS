@@ -259,6 +259,9 @@ class AreaReads:
             raise ApiError(404, "not_found", "no such alert")
         return alert_json(row)
 
+    def get_fabric_policy(self, p: Principal, a: dict):
+        return self.svc("fabric_policy").view()  # routers/fabricpolicy.py: the same read as the REST route
+
     def get_mesh(self, p: Principal, a: dict):
         return self.svc("mesh_view")(p)  # the REST route itself, without ?addresses (owner-only, never to AI)
 

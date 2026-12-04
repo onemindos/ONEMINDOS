@@ -92,6 +92,7 @@ class Gateway:
     appstore: Any = None
     # #601: the hub's core JetStream streams and buckets (jetstream.JetStreamCore), set by routers/jetstream.py.
     jetstream: Any = None
+    policy: Any = None  # fabric_policy.PolicyPublisher (routers/fabricpolicy.py): the epoch machine jobs carry
     authenticators: list[Authenticator] = field(default_factory=list)
     approval_guards: list[ApprovalGuard] = field(default_factory=list)
     approval_observers: list[ApprovalObserver] = field(default_factory=list)

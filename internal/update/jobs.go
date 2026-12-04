@@ -15,6 +15,7 @@ import (
 
 	"github.com/onemindos/onemindos/internal/backup"
 	"github.com/onemindos/onemindos/internal/heartbeat"
+	"github.com/onemindos/onemindos/internal/jobs"
 )
 
 var (
@@ -71,6 +72,10 @@ func listenJobs(ctx context.Context, nc *nats.Conn, nodeID string, verify *backu
 			return err
 		}
 		j, err := verify.Verify(msg.Data)
+		if jobs.ReportRefusal(nc, nodeID, j, err) {
+			log.Warn("OS update job refused by the stop and revoke snapshot", "job", j.ID, "err", err)
+			continue
+		}
 		if err != nil {
 			var refusal *backup.JobError
 			if !errors.As(err, &refusal) || refusal.Code != "replayed" {

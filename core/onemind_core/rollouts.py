@@ -38,6 +38,7 @@ from .backups.jobs import load_or_create_job_key, sign_job_v2
 from .backups.settings import BackupsSettings
 from .errors import ApiError
 from .executors import ExecResult
+from .fabric_policy import EpochError, job_epoch
 from .ledger import Base, iso, utc
 from .store import FeatureSchema, SqlRepository
 
@@ -355,10 +356,17 @@ class RolloutService:
             self._key = load_or_create_job_key(Path(path))
         # A retry is the same signed offer, so even a reconnect or gateway restart cannot run it twice.
         identity = hashlib.sha256(f"{rid}:{node_id}:{offered_at}".encode()).hexdigest()[:26]
+        # The current policy epoch (D-029 N7): a machine refuses this offer once a newer stop or revoke
+        # snapshot exists, so an offer made before "Stop" never runs after it.
+        try:
+            epoch = job_epoch(self.gw)
+        except EpochError as exc:  # never sign with a guessed epoch: the next pass retries, loudly
+            log.error("update offer to %s not signed: %s", node_id, exc)
+            return False
         # onemind.job/v2 (D-029): addressed to this one machine, with the key id it pinned at join.
         job = sign_job_v2(self._key, JOB_KIND, {"version": version, "rollout_id": rid, "node_id": node_id},
                           utc(datetime.fromisoformat(offered_at)), node_id=node_id, action_id=action_id,
-                          ttl=OFFER_TTL, job_id=f"job_{identity}")
+                          ttl=OFFER_TTL, job_id=f"job_{identity}", policy_epoch=epoch)
         self.gw.bus.publish_threadsafe(job_subject(node_id), json.dumps(job).encode())
         return True
 
