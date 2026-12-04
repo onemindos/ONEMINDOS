@@ -1,0 +1,57 @@
+# SPDX-License-Identifier: Apache-2.0
+# Throwaway: real app-gate --tier write scan of copyparty and openclaw (never merged).
+name: tmp-rescan-run
+on:
+  push:
+    branches: [tmp/rescan-run]
+permissions:
+  contents: read
+jobs:
+  rescan:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        app: [copyparty, openclaw]
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - name: Install the gate's tools
+        run: |
+          set -euo pipefail
+          python3 -m pip install --disable-pip-version-check -r sdk/tools/requirements.txt
+          sdk/tools/ci/install-tools.sh "$RUNNER_TEMP/bin" trivy crane cosign k3d kubectl kustomize kubeconform
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+          bash sdk/tools/ci/install-clamav-ubuntu.sh
+      - name: Throwaway k3s cluster (k3d)
+        run: |
+          k3d cluster create gate --wait --timeout 300s --no-lb \
+            --image docker.io/rancher/k3s:v1.37.2-k3s1@sha256:21ea6e0fac4e3930c2ce8aa40ddd41a8b18cb3e9a0222c030dc005e7e88c4332
+          bash sdk/tools/ci/map-packs-volume.sh "${{ matrix.app }}" gate
+      - name: Scan (tier write)
+        env:
+          APP: ${{ matrix.app }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          set -uo pipefail
+          out="$RUNNER_TEMP/changed"; mkdir -p "$out"
+          rc=0
+          app_path=$(python3 -I sdk/tools/app-select path "$APP") || exit 1
+          python3 -I sdk/tools/app-gate --apps-dir "${app_path%/*}" "${app_path##*/}" --smoke --tier write --clamav-db /var/lib/clamav \
+            --workdir "$RUNNER_TEMP" --report "$out/report.json" || rc=$?
+          echo "gate exit code $rc"
+          git add -A -- apps
+          git diff --cached --name-only -- apps > "$out/files.txt"
+          git diff --cached -- apps > "$out/apps.diff"
+          tar -cf "$out/apps.tar" -T "$out/files.txt"
+          cat "$out/files.txt"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: rescan-${{ matrix.app }}
+          path: ${{ runner.temp }}/changed/
