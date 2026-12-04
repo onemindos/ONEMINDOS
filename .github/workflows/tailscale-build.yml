@@ -7,14 +7,16 @@
 # A second job runs the same check on Tailscale's own release binaries and requires it to FAIL there, so a check
 # that silently stopped matching anything would turn this workflow red. The image build runs the same script
 # (Containerfile stage tailscale-build); the mesh suite (net-mesh.yml M-5/M-9) proves it end to end on the image.
+# The meshd job builds the desktop app's embedded mesh client (cmd/onemind-meshd/build-meshd.sh) from the same pin, patch
+# and tags for Linux, macOS and Windows, with the same company-endpoint check, and runs its --selftest where it can.
 name: tailscale-build
 on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
-    paths: ['os/rootfs/build-tailscale.sh', 'os/rootfs/check-tailscale-hosts.sh', 'os/rootfs/tailscale/**', 'os/rootfs/fetch-onemind.sh', 'os/versions.lock.yaml', 'deploy/pins.env', '.github/workflows/tailscale-build.yml']
+    paths: ['os/rootfs/build-tailscale.sh', 'os/rootfs/check-tailscale-hosts.sh', 'os/rootfs/tailscale/**', 'os/rootfs/fetch-onemind.sh', 'os/versions.lock.yaml', 'deploy/pins.env', 'cmd/onemind-meshd/**', '.github/workflows/tailscale-build.yml']
   push:
     branches: [main]
-    paths: ['os/rootfs/build-tailscale.sh', 'os/rootfs/check-tailscale-hosts.sh', 'os/rootfs/tailscale/**', 'os/rootfs/fetch-onemind.sh', 'os/versions.lock.yaml', 'deploy/pins.env', '.github/workflows/tailscale-build.yml']
+    paths: ['os/rootfs/build-tailscale.sh', 'os/rootfs/check-tailscale-hosts.sh', 'os/rootfs/tailscale/**', 'os/rootfs/fetch-onemind.sh', 'os/versions.lock.yaml', 'deploy/pins.env', 'cmd/onemind-meshd/**', '.github/workflows/tailscale-build.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -65,3 +67,35 @@ jobs:
             done
           done
           echo "the check fails on every release binary, as it must"
+  meshd:
+    if: ${{ !github.event.pull_request.draft }}
+    runs-on: ${{ (vars.KVM_RUNNER == 'on' && (contains(fromJSON('["push","schedule","workflow_dispatch","merge_group"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository))) && fromJSON('["self-hosted","onemind-kvm"]') || 'ubuntu-24.04' }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [linux/amd64, linux/arm64, darwin/arm64, darwin/amd64, windows/amd64]
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - name: Build onemind-meshd from the pinned source, check for company endpoints, self-test (${{ matrix.target }})
+        run: |
+          set -eu
+          os=${TARGET%/*}; arch=${TARGET#*/}
+          sh cmd/onemind-meshd/build-meshd.sh "$os" "$arch" "out/meshd-$os-$arch"
+        env:
+          TARGET: ${{ matrix.target }}
+      - name: The linux/amd64 binary runs its self-test and refuses a missing login server
+        if: ${{ matrix.target == 'linux/amd64' && runner.arch == 'X64' }}
+        run: |
+          set -u
+          out/meshd-linux-amd64/onemind-meshd --selftest
+          if out/meshd-linux-amd64/onemind-meshd --state-dir "$RUNNER_TEMP/m" --box 100.64.0.1:8443 </dev/null; then
+            echo "::error::onemind-meshd started without --login-server"; exit 1
+          fi
+          if TS_CONTROL_URL=https://hub.example out/meshd-linux-amd64/onemind-meshd --state-dir "$RUNNER_TEMP/m" --box 100.64.0.1:8443 </dev/null; then
+            echo "::error::onemind-meshd took its control URL from the environment"; exit 1
+          fi
+          if out/meshd-linux-amd64/onemind-meshd --login-server https://controlplane.tailscale.com --state-dir "$RUNNER_TEMP/m" --box 100.64.0.1:8443 </dev/null; then
+            echo "::error::onemind-meshd accepted a Tailscale company control server"; exit 1
+          fi
+          echo "refusals hold on the real binary"
