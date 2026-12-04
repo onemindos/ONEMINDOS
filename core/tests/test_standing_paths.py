@@ -76,6 +76,7 @@ def audit(client):
     return [json.loads(x) for x in client.app.state.settings.audit_path.read_text().splitlines()]
 
 
+@pytest.mark.rules_may_fire
 def test_a_rule_approves_a_feature_request_and_the_audit_names_it(client, clock, ran):
     pol = rule(client, clock, ["test.sp.write"])
     assert pol.status_code == 201, pol.text
@@ -87,6 +88,7 @@ def test_a_rule_approves_a_feature_request_and_the_audit_names_it(client, clock,
     assert a["plan_sha256"]  # the approval is bound to these params
 
 
+@pytest.mark.rules_may_fire
 def test_a_feature_whose_params_raise_it_to_destructive_waits(client, clock, ran):
     assert rule(client, clock, ["test.sp.write"]).status_code == 201
     calm = file_feature(client, clock, {"x": 1})
@@ -97,6 +99,7 @@ def test_a_feature_whose_params_raise_it_to_destructive_waits(client, clock, ran
     assert len(ran.ids) == 1
 
 
+@pytest.mark.rules_may_fire
 def test_a_tainted_requester_waits_on_the_feature_path(client, clock, ran):
     assert rule(client, clock, ["test.sp.write"]).status_code == 201
     client.app.state.actions.taint.mark("hermes", "rest:GET /v1/apps/{app_id}")
@@ -105,6 +108,7 @@ def test_a_tainted_requester_waits_on_the_feature_path(client, clock, ran):
     assert not ran.ids
 
 
+@pytest.mark.rules_may_fire
 def test_a_physical_feature_is_never_approved_by_a_rule(client, clock):
     r = Ran()
     client.app.state.actions.register_type("test.sp.pump", FeatureAction(
@@ -124,6 +128,7 @@ class Handler:
         return ExecResult("succeeded", "ok")
 
 
+@pytest.mark.rules_may_fire
 def test_a_rule_approves_a_handler_request_and_the_audit_names_it(client, clock):
     h = Handler()
     acts = client.app.state.actions
@@ -138,6 +143,7 @@ def test_a_rule_approves_a_handler_request_and_the_audit_names_it(client, clock)
     assert h.dispatched == [a.id]
 
 
+@pytest.mark.rules_may_fire
 def test_a_tainted_handler_request_waits_for_a_person(client, clock):
     h = Handler()
     acts = client.app.state.actions
@@ -160,6 +166,7 @@ def test_a_rule_never_fires_on_the_configure_with_secrets_path(client, clock):
     assert a["state"] == "awaiting_approval"
 
 
+@pytest.mark.rules_may_fire
 def test_a_rule_for_a_type_nothing_files_is_refused(client, clock):
     r = rule(client, clock, ["node.drain"])  # no handler is registered in this gateway
     assert r.status_code == 422, r.text
@@ -167,6 +174,7 @@ def test_a_rule_for_a_type_nothing_files_is_refused(client, clock):
 
 @pytest.mark.parametrize("egress,consulted", [(["internet"], True), (["none"], True), (None, True),
                                              (["internet", "203.0.113.0/24"], False)])
+@pytest.mark.rules_may_fire
 def test_an_update_plan_that_names_an_egress_range_always_waits_for_a_person(client, clock, egress, consulted):
     # S-02 (rv6): a range the app named itself is shown on the card; no standing rule may accept it unseen. Install is
     # sensitive (never covered by a rule); update is write, and a new version can add a range.

@@ -164,6 +164,7 @@ def test_backoff_pauses_after_failures_in_a_row_until_the_owner_resumes(client, 
 
 
 # ---- the knobs hold standing approvals back, never the reverse ----------------------------------
+@pytest.mark.rules_may_fire
 def test_a_held_update_waits_for_a_person_even_with_a_standing_approval(client, clock, auto_settings):
     install(client, clock)
     offer(auto_settings, released=NIGHT - timedelta(hours=1))
@@ -179,6 +180,7 @@ def test_a_held_update_waits_for_a_person_even_with_a_standing_approval(client, 
 
 
 # ---- rule 4: the dry run ----------------------------------------------------------------------------
+@pytest.mark.rules_may_fire
 def test_dry_run_says_what_would_update_tonight(client, clock, auto_settings):
     install(client, clock)
     offer(auto_settings, released=NIGHT - timedelta(days=9))

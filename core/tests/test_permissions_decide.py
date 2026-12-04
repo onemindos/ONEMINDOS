@@ -115,6 +115,7 @@ def restart(client, clock, key, headers=AGENT):
     return client.post("/v1/actions", json=action_body(clock, "whoami", "app.restart", key=key), headers=headers)
 
 
+@pytest.mark.rules_may_fire
 def test_a_deny_rule_beats_a_standing_approval_until_the_owner_removes_it(client, clock):
     install(client, clock)
     assert policy(client, clock, requested_by=("agent:hermes",)).status_code == 201
@@ -152,6 +153,7 @@ def test_agents_and_other_people_cannot_manage_deny_rules(client, clock):
         assert client.post("/v1/approval-denies", headers=OWNER, json=b).status_code == 422, b
 
 
+@pytest.mark.rules_may_fire
 def test_a_clock_set_back_refuses_automatic_approval(client, clock):
     install(client, clock)
     policy(client, clock, requested_by=("agent:hermes",))
@@ -164,6 +166,7 @@ def test_a_clock_set_back_refuses_automatic_approval(client, clock):
     assert any(e["event"] == "clock.trusted" for e in audit(client))
 
 
+@pytest.mark.rules_may_fire
 def test_an_unsynchronised_clock_refuses_automatic_approval(client, clock, tmp_path):
     install(client, clock)
     policy(client, clock, requested_by=("agent:hermes",))
@@ -174,6 +177,7 @@ def test_an_unsynchronised_clock_refuses_automatic_approval(client, clock, tmp_p
     assert restart(client, clock, "s1").json()["state"] == "succeeded"
 
 
+@pytest.mark.rules_may_fire
 def test_rules_are_off_while_the_floors_own_settings_are_off(client, clock):
     install(client, clock)
     policy(client, clock, requested_by=("agent:hermes",))

@@ -63,4 +63,5 @@ markers = [
   "postgres: needs a reachable PostgreSQL (ONEMIND_TEST_DB_URL)",
   "default_exposure: keep the real default (every agent and plugin is exposed until the owner declares otherwise)",
   "real_mode_defaults: keep the real permission-mode defaults (Always ask; nothing loosened before an owner passkey)",
+  "rules_may_fire: run as a box whose owner has a passkey and whose household default is Auto within rules",
 ]

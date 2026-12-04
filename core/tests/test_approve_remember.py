@@ -50,6 +50,7 @@ def ask(c, clock, key_):
     return r.json()
 
 
+@pytest.mark.rules_may_fire
 def test_approve_and_remember_makes_the_narrowest_rule_bound_to_the_passkey(box, clock):
     c, _phone, bio = box
     a = ask(c, clock, "r0")
@@ -69,6 +70,7 @@ def test_approve_and_remember_makes_the_narrowest_rule_bound_to_the_passkey(box,
     assert ask(c, clock, "r1")["state"] == "succeeded"
 
 
+@pytest.mark.rules_may_fire
 def test_an_l1_key_cannot_remember_a_t1_rule_but_still_approves_once(box, clock):
     c, phone, _bio = box
     a = ask(c, clock, "l0")
@@ -79,6 +81,7 @@ def test_an_l1_key_cannot_remember_a_t1_rule_but_still_approves_once(box, clock)
     assert approve(c, a["id"], phone).status_code == 200  # approving once is T1: L1 is enough
 
 
+@pytest.mark.rules_may_fire
 def test_a_tampered_rule_body_after_the_challenge_is_refused(box, clock):
     c, _phone, bio = box
     a = ask(c, clock, "t0")
@@ -93,6 +96,7 @@ def test_a_tampered_rule_body_after_the_challenge_is_refused(box, clock):
     assert r.status_code == 409 and r.json()["reason"] == "rule_changed"
 
 
+@pytest.mark.rules_may_fire
 def test_remember_needs_the_passkey_not_the_phone_key_or_a_token(box, clock):
     c, _phone, _bio = box
     a = ask(c, clock, "p0")
@@ -105,6 +109,7 @@ def test_remember_needs_the_passkey_not_the_phone_key_or_a_token(box, clock):
     assert r.status_code == 401 and r.json()["reason"] == "step_up_required"
 
 
+@pytest.mark.rules_may_fire
 def test_the_person_may_widen_one_field_at_a_time_and_the_summary_follows(box, clock):
     c, _phone, bio = box
     a = ask(c, clock, "w0")

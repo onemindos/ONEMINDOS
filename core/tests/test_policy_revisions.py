@@ -53,6 +53,7 @@ def audit(client) -> list[dict]:
     return [json.loads(x) for x in client.app.state.settings.audit_path.read_text().splitlines()]
 
 
+@pytest.mark.rules_may_fire
 def test_narrowing_applies_at_once_and_every_widening_is_classified_as_one(client, clock):
     pol = make(client, clock).json()
     r = client.patch(f"/v1/approval-policies/{pol['id']}", headers=OWNER, json={"limits": {"per_day": 2}})
@@ -76,6 +77,7 @@ def test_narrowing_applies_at_once_and_every_widening_is_classified_as_one(clien
     assert r.status_code == 200 and r.json()["revision"] == 3
 
 
+@pytest.mark.rules_may_fire
 def test_max_uses_one_approves_once_then_the_rule_ends(client, clock):
     install(client, clock)
     pid = make(client, clock, max_uses=1).json()["id"]
@@ -84,6 +86,7 @@ def test_max_uses_one_approves_once_then_the_rule_ends(client, clock):
     assert client.app.state.automation.repo.get_policy(pid)["state"] == "ended"
 
 
+@pytest.mark.rules_may_fire
 def test_a_use_that_did_not_go_through_reopens_a_max_uses_rule_at_the_new_revision(client, clock):
     """Intended: release_use makes the ended rule live again but keeps the bumped revision, so an
     approval or plan pinned to the old revision is not silently valid again."""
@@ -100,6 +103,7 @@ def test_a_use_that_did_not_go_through_reopens_a_max_uses_rule_at_the_new_revisi
     assert repo.get_policy(pid)["uses"] == 0
 
 
+@pytest.mark.rules_may_fire
 def test_a_rule_unused_for_14_days_lapses(client, clock):
     install(client, clock)
     pid = make(client, clock).json()["id"]
@@ -139,6 +143,7 @@ def note(gw, clock, key, path="Agent Inbox/a.md", size=10):
     return out["state"]
 
 
+@pytest.mark.rules_may_fire
 def test_byte_caps_hold(client, clock, notes):
     gw, _ = notes
     assert make(client, clock, types=["test.note.write"], bytes_per_day=100, items_per_day=5).status_code == 201
@@ -148,6 +153,7 @@ def test_byte_caps_hold(client, clock, notes):
     assert any(e["event"] == "automation.policy.limit_reached" and e["data"]["reason"] == "cap_reached" for e in audit(client))
 
 
+@pytest.mark.rules_may_fire
 def test_a_target_rule_matches_only_inside_its_locations(client, clock, notes):
     gw, _ = notes
     r = make(client, clock, types=["test.note.write"], target={"type": "notes", "locations": ["vault:u1/Agent Inbox/**"]})
@@ -161,6 +167,7 @@ def test_a_target_rule_matches_only_inside_its_locations(client, clock, notes):
     assert make(client, clock, target={"type": "notes", "locations": ["x/**"]}).status_code == 422
 
 
+@pytest.mark.rules_may_fire
 def test_forever_rules_are_fenced(client, clock):
     assert make(client, clock, forever=True, expires_at=None, accept_injection_risk=True).status_code == 422
     assert make(client, clock, accept_injection_risk=True).status_code == 422  # needs L2 (design PR 11)
@@ -181,6 +188,7 @@ def test_forever_rules_are_fenced(client, clock):
     assert r.status_code == 201 and r.json()["forever"] is True and r.json()["expires_at"] is None
 
 
+@pytest.mark.rules_may_fire
 def test_forever_rules_get_a_90_day_review_that_ends_nothing(client, clock):
     install(client, clock)
     client.app.state.automation.policies.proven_key = lambda _via: True  # Forever needs L2 (D-028)
@@ -207,6 +215,7 @@ def covered(client, clock, who="agent:notes"):
         "app.restart", {"app_id": "whoami"}, {"id": who, "kind": "agent"}, clock.now, paused=False)
 
 
+@pytest.mark.rules_may_fire
 def test_rotating_the_agents_token_pauses_its_rules_until_confirmed(client, clock):
     tok = mint(client)
     pid = make(client, clock, requested_by=["agent:notes"]).json()["id"]
@@ -223,6 +232,7 @@ def test_rotating_the_agents_token_pauses_its_rules_until_confirmed(client, cloc
     assert "automation.policy.confirmed" in {e["event"] for e in audit(client)}
 
 
+@pytest.mark.rules_may_fire
 def test_a_second_token_for_the_same_agent_pauses_its_rules(client, clock):
     mint(client)
     make(client, clock, requested_by=["agent:notes"])
@@ -231,6 +241,7 @@ def test_a_second_token_for_the_same_agent_pauses_its_rules(client, clock):
     assert (row["state"], row["paused_reason"]) == ("paused", "token_reminted")
 
 
+@pytest.mark.rules_may_fire
 def test_an_agent_that_starts_reading_outside_text_has_its_rules_paused(client, clock):
     mint(client)
     client.put("/v1/agents/agent:notes/inputs", headers=OWNER, json={"external_inputs": [], "accept_injection_risk": []})
@@ -241,6 +252,7 @@ def test_an_agent_that_starts_reading_outside_text_has_its_rules_paused(client, 
     assert (row["state"], row["paused_reason"]) == ("paused", "became_exposed")
 
 
+@pytest.mark.rules_may_fire
 def test_a_revoked_token_pauses_and_confirm_covers_the_new_identity(client, clock):
     tok = mint(client)
     pid = make(client, clock, requested_by=["agent:notes"]).json()["id"]
@@ -253,6 +265,7 @@ def test_a_revoked_token_pauses_and_confirm_covers_the_new_identity(client, cloc
     assert covered(client, clock).outcome == "auto_approved"
 
 
+@pytest.mark.rules_may_fire
 def test_revoke_is_one_tap_without_a_passkey(client, clock):
     install(client, clock)
     a = make(client, clock).json()["id"]

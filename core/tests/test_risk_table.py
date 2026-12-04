@@ -51,6 +51,7 @@ def test_app_remove_is_sensitive_and_never_covered():
     assert _never_by_policy(_action("app.remove", {"app_id": "x"}, risk="sensitive"))
 
 
+@pytest.mark.rules_may_fire
 def test_a_rule_for_app_remove_gets_422(client, clock):
     body = {"allow": {"types": ["app.remove"], "requested_by": ["agent:hermes"], "params": {}},
             "limits": {"per_day": 1}, "expires_at": (clock.now + timedelta(days=7)).isoformat().replace("+00:00", "Z")}

@@ -328,10 +328,11 @@ def test_agent_reads_nothing(request):
 @pytest.fixture(autouse=True)
 def rules_may_fire(request):
     """Gateway permissions PR 10: a new principal starts on Always ask (F-7) and nothing is loosened before
-    the owner has a passkey (F-8), so no standing approval would fire in a test gateway. Tests of rules,
-    limits and the like run as a box whose owner has a passkey and whose household default is Auto
-    within rules; tests of the real defaults carry `@pytest.mark.real_mode_defaults`."""
-    if request.node.get_closest_marker("real_mode_defaults"):
+    the owner has a passkey (F-8), so no standing approval would fire in a test gateway. Every test runs on
+    those real defaults unless it opts in with `@pytest.mark.rules_may_fire` (tests of rules, limits and the
+    like): it then runs as a box whose owner has a passkey and whose household default is Auto within rules.
+    Opt-in, not opt-out, so the rest of the suite keeps exercising the product default (train review)."""
+    if not request.node.get_closest_marker("rules_may_fire") or request.node.get_closest_marker("real_mode_defaults"):
         yield
         return
     from onemind_core.permissions import modes

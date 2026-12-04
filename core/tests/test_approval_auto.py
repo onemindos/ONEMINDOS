@@ -52,6 +52,7 @@ def autos(c):
     return [n for n in inbox(c, OWNER) if n["title"].startswith("Approved by your rule")]
 
 
+@pytest.mark.rules_may_fire
 def test_each_use_is_pushed_with_a_revoke_action_and_never_an_approve_one(nc, clock, http):
     add_channel(nc, {"kind": "webhook", "label": "hook", "config": {"url": http.url}})
     pid = rule(nc, clock, "each")
@@ -73,6 +74,7 @@ def test_an_app_can_never_post_an_approve_button():
             topics.check_actions([{"id": "x", "label": "x", "kind": kind}], lambda _t: True)
 
 
+@pytest.mark.rules_may_fire
 def test_digest_rules_go_to_the_inbox_and_the_daily_list_and_silent_rules_say_nothing(nc, clock, http):
     add_channel(nc, {"kind": "webhook", "label": "hook", "config": {"url": http.url}})
     rule(nc, clock, "digest")
@@ -94,6 +96,7 @@ def test_silent_read_only_rules_are_not_notified(nc, clock):
     assert autos(nc) == []
 
 
+@pytest.mark.rules_may_fire
 def test_an_each_rule_pauses_when_the_push_transport_fails(nc, clock, http):
     http.status = 503
     add_channel(nc, {"kind": "webhook", "label": "hook", "config": {"url": http.url}})
@@ -109,6 +112,7 @@ def test_an_each_rule_pauses_when_the_push_transport_fails(nc, clock, http):
     assert restart(nc, clock, "f2")["state"] == "succeeded"
 
 
+@pytest.mark.rules_may_fire
 def test_an_each_rule_with_nowhere_to_push_pauses(nc, clock):
     pid = rule(nc, clock, "each")  # no channel, no phone
     assert restart(nc, clock, "n0")["state"] == "succeeded"
