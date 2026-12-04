@@ -29,7 +29,8 @@ only alerts. Two fixes live here, both stdlib-only:
            cut left half-written), settle removes ONLY the damaged images that k3s imports from its own
            read-only archive on the OS partition (/usr/lib/onemind/k3s-airgap-images.tar.zst, linked into
            /data/k3s/agent/images; such images carry k3s's pinned label) and restarts k3s once, which imports them
-           again. Once per boot, recorded in last.json, never the whole store, never an image k3s cannot import again,
+           again. Each image at most once per boot and at most 3 attempts per boot, recorded in last.json (or in
+           images.json when last.json holds a k3s state repair of the same boot), never the whole store, never an image k3s cannot import again,
            never owner data or apps' volumes.
            Before removing the images it removes the damaged image's unpacked top layer from containerd's records,
            with the stopped containers and snapshots that hang on it: they would keep it listed, so the import would
@@ -89,6 +90,12 @@ K3S = "/usr/local/bin/k3s"
 CONTAINERD_SOCK = "/run/k3s/containerd/containerd.sock"
 K3S_PINNED = 'labels."io.cattle.k3s.pinned"==pinned'   # images k3s imported from its images folder (it re-imports them at every start)
 IMAGE_ACTIONS = ("image-repairing", "image-repaired", "image-not-repaired")
+# Bound on image repairs per boot. Each image is tried at most once per boot (damage found later in ANOTHER image, as
+# in image run 47279017780 where coredns crashed first and local-path and helm later, still gets its turn), and at
+# most this many attempts in all: k3s imports only a handful of images, every attempt restarts k3s once, and a boot
+# that needs more than this has a problem a repair will not fix. It cannot loop: an image already tried this boot
+# is never tried again, and the count only grows until the next boot.
+IMAGE_REPAIRS_PER_BOOT = 3
 
 
 class Paths:
@@ -105,6 +112,8 @@ class Paths:
         self.node_password = j("data", "state", "etc-rancher-node", "password")
         self.recovery = j("data", "onemind", "k3s-recovery")
         self.last = j("data", "onemind", "k3s-recovery", "last.json")
+        # The image repair's record when last.json already holds a k3s state repair of this same boot (keeps it).
+        self.images_last = j("data", "onemind", "k3s-recovery", "images.json")
         self.settled = j("data", "onemind", "firstboot", "k3s-settled")
         self.role = j("data", "onemind", "etc", "role")
         self.state = j("data", "onemind", "firstboot", "state.json")   # first boot's "done" mark; it names the role too
@@ -326,16 +335,19 @@ def say(p: Paths, msg: str) -> None:
     console(p, msg)
 
 
-def _record(p: Paths, rec: dict) -> None:
+def _record(p: Paths, rec: dict, path: str | None = None) -> None:
+    """Write a record (last.json unless `path`), stamped with this boot's id so later steps of the same boot know it."""
     os.makedirs(p.recovery, mode=0o700, exist_ok=True)
-    atomic_write(p.last, json.dumps(rec, indent=2) + "\n", 0o600)
+    if "boot_id" not in rec:
+        rec = {**rec, "boot_id": _boot_id(p)}
+    atomic_write(path or p.last, json.dumps(rec, indent=2) + "\n", 0o600)
 
 
-def _record_quietly(p: Paths, rec: dict) -> None:
+def _record_quietly(p: Paths, rec: dict, path: str | None = None) -> None:
     """For a decision to wait: a record that cannot be written (a full disk) must not turn "hold k3s" into an error,
     which would let k3s start on the state the owner has to decide about."""
     try:
-        _record(p, rec)
+        _record(p, rec, path)
     except OSError as exc:
         log(f"could not record the decision ({exc}); still waiting for the owner")
 
@@ -861,14 +873,41 @@ def _last_record(p: Paths) -> dict:
     return last if isinstance(last, dict) else {}
 
 
+def _read_record(path: str) -> dict:
+    try:
+        with open(path, encoding="utf-8") as f:
+            d = json.load(f)
+    except (OSError, ValueError, UnicodeDecodeError):
+        return {}
+    return d if isinstance(d, dict) else {}
+
+
+def image_repairs_this_boot(p: Paths, boot: str) -> tuple[int, set[str]]:
+    """(attempts so far on this boot, image references already tried on this boot), from the latest image record of
+    this boot in last.json or images.json. Each record carries the boot's running totals."""
+    best: dict = {}
+    for path in (p.last, p.images_last):
+        r = _read_record(path)
+        if boot and r.get("boot_id") == boot and r.get("action") in IMAGE_ACTIONS:
+            if int(r.get("attempt") or 1) >= int(best.get("attempt") or 0):
+                best = r
+    if not best:
+        return 0, set()
+    tried = set(best.get("tried_this_boot") or []) | set(best.get("removed") or []) | set(best.get("planned") or [])
+    return int(best.get("attempt") or 1), tried
+
+
 def image_repair_tried_this_boot(p: Paths, boot: str) -> bool:
-    last = _last_record(p)
-    return bool(boot) and last.get("action") in IMAGE_ACTIONS and last.get("boot_id") == boot
+    """The per-boot bound is used up (IMAGE_REPAIRS_PER_BOOT attempts)."""
+    return image_repairs_this_boot(p, boot)[0] >= IMAGE_REPAIRS_PER_BOOT
 
 
 def repair_image_store(p: Paths, stuck: list[dict], run=subprocess.run, now: float | None = None) -> dict | None:
-    """Once per boot: remove the damaged images among those k3s imports from its own archive, and restart k3s so it
-    imports them again. Returns the record written, or None when it already tried on this boot.
+    """Remove the damaged images among those k3s imports from its own archive, and restart k3s so it imports them
+    again. Each image at most once per boot, at most IMAGE_REPAIRS_PER_BOOT attempts per boot. Returns the record
+    written, or None when the stuck pods' images were all tried on this boot already or the bound is used up.
+    The record goes to last.json, or to images.json when last.json holds a k3s state repair of this same boot (so
+    that record, which the owner and F33 read, is not overwritten).
 
     Damaged means `ctr images check` says the image is not complete (a blob its records name is gone). If every image
     checks complete but a stuck pod's own image is one k3s imports, that image is the damaged one (its unpacked files
@@ -876,24 +915,34 @@ def repair_image_store(p: Paths, stuck: list[dict], run=subprocess.run, now: flo
     import cache (it would then not import the image again), or when the image is not one k3s imports itself."""
     now = time.time() if now is None else now
     boot = _boot_id(p)
-    if image_repair_tried_this_boot(p, boot):
-        log("image store: already tried on this boot; not again (one attempt per boot)")
+    attempts, tried = image_repairs_this_boot(p, boot)
+    if attempts >= IMAGE_REPAIRS_PER_BOOT:
+        log(f"image store: {attempts} repairs on this boot already; not again (at most {IMAGE_REPAIRS_PER_BOOT} per boot)")
+        return None
+    stuck = [s for s in stuck if normalize_ref(s.get("image", "")) not in tried]
+    if not stuck:
+        log("image store: the stuck pods' images were already repaired on this boot; not again (once per image)")
         return None
     prev = _last_record(p)
+    state_this_boot = bool(boot) and prev.get("boot_id") == boot and prev.get("action") not in (None, *IMAGE_ACTIONS)
+    target = p.images_last if state_this_boot else p.last
     rec = {"at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now)), "action": "image-repairing", "boot_id": boot,
-           "scope": "images", "stuck_pods": stuck[:10]}
+           "scope": "images", "attempt": attempts + 1, "tried_this_boot": sorted(tried), "stuck_pods": stuck[:10]}
     if prev.get("action"):
         rec["previous"] = {"action": prev.get("action"), "at": prev.get("at")}
 
+    def save(quiet: bool = True) -> None:
+        (_record_quietly if quiet else _record)(p, rec, target)
+
     def not_repaired(reason: str) -> dict:
         rec.update(action="image-not-repaired", reason=reason)
-        _record_quietly(p, rec)
+        save()
         say(p, f"ONEMIND-K3S-IMAGES: NOT repaired: {reason}. Stuck: {', '.join(s['pod'] for s in stuck[:3])}")
         return rec
 
     # Written before anything else: a crash or a power cut in the middle still counts as this boot's attempt.
     try:
-        _record(p, rec)
+        save(quiet=False)
     except OSError as exc:
         log(f"image store: could not write the record ({exc}); nothing is removed without one")
         return None
@@ -918,6 +967,7 @@ def repair_image_store(p: Paths, stuck: list[dict], run=subprocess.run, now: flo
     if own:
         found_by = "images check and stuck pod's own image" if bad else "stuck pod's own image"
         bad |= own
+    bad = {d for d in bad if not set(by_digest.get(d, [])) & tried}       # once per image per boot
     rec["incomplete"] = [{"ref": row["ref"], "status": f"{row['status']} {row['detail']}".strip()}
                          for row in rows if row["status"] != "complete"][:20]
     if not bad:
@@ -931,8 +981,8 @@ def repair_image_store(p: Paths, stuck: list[dict], run=subprocess.run, now: flo
         log(f"image store: systemctl could not run: {exc}")
     if ok is None or (ok.stdout or "").strip() not in ("active", "activating", "reloading"):
         return not_repaired("k3s could not be confirmed running, so it could not be restarted to import the images again")
-    rec.update(found_by=found_by, planned=refs)
-    _record_quietly(p, rec)
+    rec.update(found_by=found_by, planned=refs, tried_this_boot=sorted(tried | set(refs)))
+    save()
     rec["unpacked_removed"] = drop_unpacked(run, bad)
     rm = _ctr(run, ["images", "rm", "--sync", *refs], RM_TIMEOUT_S)
     printed = set((rm.stdout if rm is not None else "").split())
@@ -952,7 +1002,7 @@ def repair_image_store(p: Paths, stuck: list[dict], run=subprocess.run, now: flo
     rec.update(action="image-repaired" if restarted else "image-not-repaired", restarted=restarted)
     if not restarted:
         rec["reason"] = "the damaged images were removed but k3s did not restart; restart it to import them again"
-    _record_quietly(p, rec)
+    save()
     names = ", ".join(removed[:3]) + (f" and {len(removed) - 3} more" if len(removed) > 3 else "")
     if restarted:
         say(p, f"ONEMIND-K3S-IMAGES: repaired the image store: removed {len(removed)} damaged image(s) ({names}, found by "
@@ -969,7 +1019,7 @@ def settle(p: Paths, timeout: int = SETTLE_TIMEOUT_S, sleep=time.sleep, ready=No
     cut loses seconds of its work, not the whole first start), wait until its first setup is done (API ready and
     the OS's own pods up), sync again, check its files, and only then write the marker that says the first setup
     is on the disk. While it waits, an OS pod that stays stuck on a missing image-store file gets the image store
-    repaired once (repair_image_store)."""
+    repaired (repair_image_store: each image once per boot, a few attempts at most)."""
     ready = ready or (lambda: k3s_ready(p))
     sync = sync or (lambda: sync_fs(p.data))
     stuck = stuck or (lambda: stuck_image_pods(get_pods(p)))
@@ -980,7 +1030,7 @@ def settle(p: Paths, timeout: int = SETTLE_TIMEOUT_S, sleep=time.sleep, ready=No
         return 0
     waited = 0
     stuck_since = None
-    repair_tried = False
+    offered: set[str] = set()   # images handed to the repair by this settle run: each once (the repair bounds the boot)
     while waited < timeout:
         sync()
         if ready():
@@ -994,9 +1044,9 @@ def settle(p: Paths, timeout: int = SETTLE_TIMEOUT_S, sleep=time.sleep, ready=No
             atomic_write(p.settled, time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()) + "\n", 0o644)
             say(p, "ONEMIND-FIRSTBOOT: k3s finished its first setup and /data is synced (a power cut is safe now)")
             return 0
-        if not repair_tried and waited % IMAGE_CHECK_EVERY_S == 0:
+        if waited % IMAGE_CHECK_EVERY_S == 0:
             try:
-                pods = stuck()
+                pods = [s for s in stuck() if normalize_ref(s.get("image", "")) not in offered]
             except Exception as exc:  # noqa: BLE001  (looking must never end the wait)
                 log(f"image store: could not look at the pods: {exc}")
                 pods = []
@@ -1007,7 +1057,8 @@ def settle(p: Paths, timeout: int = SETTLE_TIMEOUT_S, sleep=time.sleep, ready=No
                 log(f"image store: {pods[0]['pod']} is stuck ({pods[0]['reason']}: {pods[0]['message'][:160]}); "
                     f"repairing if it still is in {IMAGE_STUCK_S} s")
             elif waited - stuck_since >= IMAGE_STUCK_S:
-                repair_tried = True
+                offered |= {normalize_ref(s.get("image", "")) for s in pods}
+                stuck_since = None
                 try:
                     repair(pods)
                 except Exception as exc:  # noqa: BLE001  (a repair that fails must not end the wait)
