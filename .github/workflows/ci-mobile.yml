@@ -84,8 +84,9 @@ jobs:
     if: ${{ !github.event.pull_request.draft }}
     name: Android debug APK
     needs: test
-    # CI speed-up 2 (changes/ci-hosted-to-droplets.md): trusted events run on the onemind-kvm droplets (KVM_RUNNER); fork PRs stay GitHub-hosted.
-    runs-on: ${{ (vars.KVM_RUNNER == 'on' && (contains(fromJSON('["push","schedule","workflow_dispatch","merge_group"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository))) && fromJSON('["self-hosted","onemind-kvm"]') || 'ubuntu-24.04' }}
+    # Stays GitHub-hosted (not the droplets): the debug + release Gradle builds ran past the 1 h job limit on two droplets
+    # (train/ci ci-mobile 47358762766, #1692 47367413009). The droplet SDK steps below are skipped on hosted runners.
+    runs-on: ubuntu-24.04
     timeout-minutes: 60
     permissions:
       contents: read
