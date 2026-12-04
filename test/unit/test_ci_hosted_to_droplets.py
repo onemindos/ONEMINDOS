@@ -33,7 +33,7 @@ MOVED = {
     "ui-quality.yml": {"build", "browsers", "visual"},
     "e2e.yml": {"e2e-unit"},
     "hygiene.yml": {"hygiene"},
-    "ci-mobile.yml": {"test", "android"},
+    "ci-mobile.yml": {"test"},
     "ci-desktop.yml": {"build"},
 }
 # Stay GitHub-hosted on purpose: macOS/Windows runners; golden-path boots an 8 GiB QEMU guest (droplets have 8 GB).
@@ -41,7 +41,8 @@ MOVED = {
 # merge-gate only polls the API and sleeps, for up to 330 min per waiting PR: on a droplet it would hold a pool slot
 # doing no work and starve the real jobs, so it keeps main's routing (gate pool when LOCAL_GATE is on, else hosted).
 # The dashboard vitest suite stays on its old routing: its timing tests failed on droplets twice (train/ci run 47347202486).
-STAY_HOSTED = {("ci-dashboard.yml", "dashboard"), ("ci-mobile.yml", "ios"), ("e2e.yml", "golden-path"), ("ci-core.yml", "test"), ("gate.yml", "merge-gate")}
+# The Android Gradle build stays hosted: it ran past its 1 h limit on two droplets (ci-mobile runs 47358762766, 47367413009).
+STAY_HOSTED = {("ci-mobile.yml", "android"), ("ci-dashboard.yml", "dashboard"), ("ci-mobile.yml", "ios"), ("e2e.yml", "golden-path"), ("ci-core.yml", "test"), ("gate.yml", "merge-gate")}
 GATE_RUNS_ON = ("${{ (vars.LOCAL_GATE == 'on' && (github.event_name != 'pull_request' || "
                 "github.event.pull_request.head.repo.full_name == github.repository)) && "
                 "fromJSON('[\"self-hosted\",\"onemind-gate\"]') || 'ubuntu-24.04' }}")

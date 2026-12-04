@@ -35,7 +35,7 @@ MOVED = {("ci.yml", "mqtt-bridge"), ("ci.yml", "rauc-build"), ("ci-core.yml", "t
 # CI speed-up 2 (founder go 2026-12-03, changes/ci-hosted-to-droplets.md): the heavy, frequent GitHub-hosted jobs move
 # to the standing droplets so the free plan's ~20 hosted jobs stop being the bottleneck. Fork PRs stay hosted.
 # Plain hosted before: now exactly the image.yml expression.
-MOVED |= {("ui-quality.yml", "visual"), ("ci-mobile.yml", "android")}
+MOVED |= {("ui-quality.yml", "visual")}
 # Mac-pool jobs (onemind-local) before: the droplet branch sits between the merge-queue branch and the Mac branch.
 LOCAL_THEN = {("ci.yml", "changes"), ("ci.yml", "dco"), ("ci-core.yml", "plan"),
               ("ci-sdk.yml", "stale"), ("ci-sdk.yml", "test"), ("ui-quality.yml", "build"), ("e2e.yml", "e2e-unit"),
