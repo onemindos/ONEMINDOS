@@ -1,5 +1,5 @@
 ---
-pr: pending
+pr: 1684
 branch: perm/settings-screens
 ---
 Settings, Permissions in the dashboard, on the rebuilt permissions engine (replaces the old screen stack #1271 to #1276; stacked on the engine PRs #1676 and #1682). One page with five tabs, each with its own address. Modes: every agent and person with their mode, the household default, tighter modes for anyone and looser ones for the owner only, with the proven key (L2) and an owner passkey named before anything loosens and never a pretend success. Rules: standing approvals with their limits, uses and lifetime, one-tap Revoke and Revoke all, narrowing at once, widening and Confirm of a paused rule behind the L2 step-up, a rule's own history, and the 90-day Keep review. Never: deny rules, added with no key and removed behind the L2 step-up. Auto-approved: the last 30 days of requests a rule approved, each with Revoke rule. The inbox shows the Revoke rule button on approval.auto notices. Approve and remember: a sheet on the approval card that shows the rule the gateway wrote and signs exactly that rule with the passkey, with the key level it needs. The surface-parity exemptions for these routes are gone. D-027, D-028.
