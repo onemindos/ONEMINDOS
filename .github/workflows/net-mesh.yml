@@ -4,12 +4,30 @@
 # Criteria: test/net/CRITERIA-MESH.md (pre-registered). Same strictness as net-2vm: a criterion that could not run
 # reports BLOCKED, never PASS; pull requests, pushes to main and the weekly run are strict (BLOCKED fails).
 # The weekly run adds M-8 (the newest Tailscale client joins the pinned Headscale), which is informational.
+# Every VM run ends with M-9 (Headscale stopped during a reconnect and a join; no packet to Tailscale Inc, #1648).
 name: net-mesh
 on:
+  # Pull requests run the same paths as pushes to main (issue #1648 step 6): every change to the mesh, its install
+  # path or its image files runs M-5 and M-9, which fail on any packet to a Tailscale Inc address.
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - 'test/net/**'
+      - 'deploy/install.sh'
+      - 'deploy/pins.env'
+      - 'deploy/bundle.sh'
+      - 'deploy/systemd/onemind-headscale.service'
+      - 'os/rootfs/layers/onemind/usr/lib/onemind/onemind_firstboot.py'
+      - 'os/rootfs/layers/onemind/usr/lib/onemind/mesh-*.nft'
+      - 'os/rootfs/layers/onemind/usr/lib/systemd/system/tailscaled.service'
+      - 'os/rootfs/layers/onemind/usr/lib/systemd/system/tailscaled.service.d/**'
+      - 'os/rootfs/layers/onemind/usr/lib/systemd/system/onemind-headscale.service'
+      - 'scripts/tailscale-inc-addrs.py'
+      - 'internal/mesh/**'
+      - 'internal/fabric/**'
+      - 'core/onemind_core/mesh.py'
+      - 'core/onemind_core/mesh_devices.py'
+      - 'core/onemind_core/routers/net.py'
       - '.github/workflows/net-mesh.yml'
   push:
     branches: [main]
@@ -17,9 +35,16 @@ on:
       - 'test/net/**'
       - 'deploy/install.sh'
       - 'deploy/pins.env'
+      - 'deploy/bundle.sh'
       - 'deploy/systemd/onemind-headscale.service'
       - 'os/rootfs/layers/onemind/usr/lib/onemind/onemind_firstboot.py'
+      - 'os/rootfs/layers/onemind/usr/lib/onemind/mesh-*.nft'
+      - 'os/rootfs/layers/onemind/usr/lib/systemd/system/tailscaled.service'
+      - 'os/rootfs/layers/onemind/usr/lib/systemd/system/tailscaled.service.d/**'
+      - 'os/rootfs/layers/onemind/usr/lib/systemd/system/onemind-headscale.service'
+      - 'scripts/tailscale-inc-addrs.py'
       - 'internal/mesh/**'
+      - 'internal/fabric/**'
       - 'core/onemind_core/mesh.py'
       - 'core/onemind_core/mesh_devices.py'
       - 'core/onemind_core/routers/net.py'

@@ -8,6 +8,7 @@ import { photosPermission } from '../device/files';
 import { locationPermission } from '../device/location';
 import { microphonePermission } from '../device/mic';
 import { notificationPermission } from '../device/notifications';
+import { calendarPermission, contactsPermission } from '../device/pim';
 import { Button, Card, H1, H2, Notice, P, Row } from '../ui/bits';
 import { Contour } from '../ui/Contour';
 import { space } from '../ui/theme';
@@ -30,6 +31,10 @@ const capabilities: ReadonlyArray<{
   { title: 'Files', why: 'The system picker gives OneMind access to the files you choose.', apps: 'Files',
     status: async () => 'Access per file' },
   { title: 'Photos and videos', why: 'Back up the photos and videos you select.', apps: 'Photo backup', status: photosPermission, systemSetting: true },
+  { title: 'Contacts', why: 'Copy your contacts to your box when you choose Move to OneMind. OneMind never changes them.',
+    apps: 'Move to OneMind', status: contactsPermission, systemSetting: true },
+  { title: 'Calendars', why: 'Copy your calendars to your box when you choose Move to OneMind. OneMind never changes them.',
+    apps: 'Move to OneMind', status: calendarPermission, systemSetting: true },
   { title: 'Notifications', why: 'Tell you when a request is waiting or something changes on your box.', apps: 'Inbox and Approvals',
     status: notificationPermission, systemSetting: true },
   { title: 'Background tasks', why: 'Continue queued transfers when the phone allows it.', apps: 'Files and Photo backup',

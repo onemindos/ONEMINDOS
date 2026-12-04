@@ -54,10 +54,18 @@ type Config struct {
 	// JobPubKeyFile is the gateway's Ed25519 job public key (PEM). Without
 	// it, signed jobs (restore, browse, configure) are refused.
 	JobPubKeyFile string `json:"job_pubkey_file"`
+	// JobNodeID is set on a joined machine (D-029): the agent then takes only
+	// onemind.job/v2 jobs addressed to this machine, which its node backup
+	// listener forwards; the hub's agent (empty) takes v1 from its gateway.
+	// Empty in agent.json means: ONEMIND_NODE_ID when ONEMIND_NODE_ROLE=node.
+	JobNodeID string `json:"job_node_id,omitempty"`
 	// StorageRoots are the local-path provisioner folders that hold app
 	// volumes (<root>/<pv>_<namespace>_<claim>). App volumes named by the
 	// gateway must resolve under one of them.
 	StorageRoots []string `json:"storage_roots"`
+	// CopyRoot is where a restore into a new folder may land: the Files root
+	// (ONEMIND_FILES_ROOT on the image). Default /data/onemind/files.
+	CopyRoot string `json:"copy_root,omitempty"`
 }
 
 // ResticConfig locates the pinned restic binary.
@@ -96,6 +104,8 @@ type Target struct {
 	Kind    string `json:"kind"`
 	Name    string `json:"name"`
 	Primary bool   `json:"primary"`
+	// Sovereign targets use a per-box namespace and keep all snapshots.
+	Sovereign bool `json:"sovereign,omitempty"`
 
 	// usb: the disk is mounted at MountRoot/<USBUUID>; the repository is
 	// the "onemind-restic" directory on it.
@@ -284,6 +294,9 @@ func (c *Config) Validate() error {
 		if err := t.validate(); err != nil {
 			return fmt.Errorf("target %q: %w", t.ID, err)
 		}
+		if t.Sovereign && !copyBoxID(c.BoxID) {
+			return fmt.Errorf("box_id is not a safe copy namespace")
+		}
 		if seen[t.ID] {
 			return fmt.Errorf("target id %q used twice", t.ID)
 		}
@@ -326,6 +339,9 @@ func (c *Config) Validate() error {
 func (t *Target) validate() error {
 	if !tagValueRe.MatchString(t.ID) {
 		return fmt.Errorf("id must be tag-safe")
+	}
+	if t.Sovereign && t.Kind != KindUSB && t.Kind != KindS3 {
+		return fmt.Errorf("sovereign copies require a mounted path or S3")
 	}
 	switch t.Kind {
 	case KindUSB:

@@ -7,6 +7,7 @@ import {
   backupsTile,
   confirmText,
   errorText,
+  touchIdNote,
   filesLabel,
   expiresText,
   footText,
@@ -15,11 +16,15 @@ import {
   outcomeText,
   outcomeTone,
   passkeyNote,
+  meshSteps,
+  pathBadge,
+  pathChoices,
   reasonLabel,
   requesterText,
   riskInfo,
   severityTone,
   shortHash,
+  updateNote,
   updateStrip,
   updatesTile,
 } from '../src/format.js';
@@ -129,6 +134,16 @@ test('footer says what needs you first, and only says live when a stream is open
   assert.equal(footText([]), 'Not paired yet');
 });
 
+test('updateNote: an honest line when updates are off, and where they come from', () => {
+  assert.equal(updateNote(null), null);
+  assert.match(updateNote({ configured: false, note: 'key_missing' }), /key ceremony, Step 5/);
+  assert.match(updateNote({ configured: false, note: 'key_missing' }), /your own box/);
+  assert.match(updateNote({ configured: true, note: 'no_box' }), /Join your box/);
+  assert.equal(updateNote({ configured: true, available: null, source: 'home' }), 'Up to date. Updates come from home.');
+  assert.equal(updateNote({ configured: true, available: { version: '0.2.0' }, source: 'home' }), null, 'the strip shows it instead');
+  assert.match(errorText('update_download_refused'), /nothing was fetched/);
+});
+
 test('updateStrip: nothing to show when updates are off, current, or malformed', () => {
   assert.equal(updateStrip(null), null);
   assert.equal(updateStrip({ configured: false, channel: 'stable', current: '0.1.0', available: { version: '0.2.0' } }), null);
@@ -202,6 +217,8 @@ test('health rows hide what the box does not report and bytes read plainly', () 
 
 test('the Files button names the file manager of this computer (#722)', () => {
   assert.equal(filesLabel('MacIntel').text, 'Open in Finder');
+  assert.match(filesLabel('MacIntel').title, /Locations/);
+  assert.match(filesLabel('MacIntel').title, /SMB password/);
   assert.match(filesLabel('MacIntel').title, /app password/);
   assert.equal(filesLabel('Win32').text, 'Open in Explorer');
   assert.match(filesLabel('Win32').title, /SMB/);
@@ -214,4 +231,72 @@ test('join errors (issue #717)', () => {
   assert.match(errorText('ca_pin_missing'), /fingerprint/);
   assert.match(errorText('join_link_not_desktop'), /another kind of device/);
   assert.match(errorText('join_link_hub'), /not a OneMind join link/);
+});
+
+test('path badge: none without a mesh address, home or mesh with one', () => {
+  assert.equal(pathBadge({ route: 'lan' }), null);
+  assert.equal(pathBadge(null), null);
+  const home = pathBadge({ mesh_url: 'https://box.mesh.example', route: 'lan' });
+  assert.equal(home.text, 'Home network');
+  assert.equal(home.tone, 'ok');
+  const mesh = pathBadge({ mesh_url: 'https://box.mesh.example', route: 'mesh' });
+  assert.equal(mesh.text, 'Mesh');
+  assert.match(mesh.title, /pinned/);
+});
+
+test('path choices mark the saved preference, auto by default', () => {
+  assert.deepEqual(pathChoices({}).filter((c) => c.selected).map((c) => c.id), ['auto']);
+  assert.deepEqual(pathChoices({ path_pref: 'mesh' }).filter((c) => c.selected).map((c) => c.id), ['mesh']);
+  assert.deepEqual(pathChoices({}).map((c) => c.id), ['auto', 'lan', 'mesh']);
+});
+
+test('four paths: badges for domain and relay, choices only for paths the box has', () => {
+  const b = { mesh_url: 'https://hub.onemind.internal:8443', domain_url: 'https://box.example.org:8443', relay_url: 'https://relay.example.net' };
+  assert.equal(pathBadge({ ...b, route: 'domain' }).text, 'Your domain');
+  assert.equal(pathBadge({ ...b, route: 'relay' }).text, 'Relay');
+  assert.match(pathBadge({ ...b, route: 'relay' }).title, /own certificate/);
+  assert.equal(pathBadge({ domain_url: b.domain_url, route: 'lan' }).text, 'Home network', 'a domain alone is an away path');
+  assert.deepEqual(pathChoices(b).map((c) => c.id), ['auto', 'lan', 'mesh', 'domain', 'relay']);
+  assert.deepEqual(pathChoices({ ...b, relay_url: undefined, path_pref: 'domain' }).filter((c) => c.selected).map((c) => c.id), ['domain']);
+  assert.match(errorText('away_use_hub'), /Open hub/);
+  assert.match(errorText('no_domain_address'), /Reach from anywhere/);
+});
+
+test('mesh join steps follow what the box reports', () => {
+  assert.equal(meshSteps(null), null);
+  assert.equal(meshSteps({ mesh: 'off' }).off, true);
+  const base = { mesh: 'on', control: 'up', devices: [], ready: [] };
+  assert.equal(meshSteps({ ...base, client_found: false }).next, 'client');
+  assert.equal(meshSteps({ ...base, client_found: true }).next, 'ask');
+  const ready = meshSteps({ ...base, client_found: true, ready: [{ action_id: 'a1', label: 'Mac', expires_at: '' }] });
+  assert.equal(ready.next, 'connect');
+  assert.equal(ready.ready.action_id, 'a1');
+  assert.equal(meshSteps({ ...base, client_found: true, devices: [{ label: 'Mac', online: true }] }).onMesh, true);
+  assert.equal(meshSteps({ ...base, control: 'down', client_found: true }).controlDown, true);
+  assert.match(errorText('mesh_client_missing'), /no Tailscale account/);
+  assert.match(errorText('mesh_untrusted_ca'), /Trust your box/);
+});
+
+test('path errors have plain words', () => {
+  assert.match(errorText('invalid_path'), /Auto/);
+  assert.match(errorText('no_mesh_address'), /mesh address/);
+});
+
+test('hub window errors have plain words', () => {
+  assert.match(errorText('hub_needs_join'), /join link or code/);
+  assert.match(errorText('needs_pinned_box'), /pinned certificate/);
+});
+
+test('Touch ID refusals say that nothing was approved', () => {
+  for (const code of ['touch_id_cancelled', 'touch_id_unavailable', 'touch_id_not_enrolled', 'touch_id_lockout', 'touch_id_failed']) {
+    assert.match(errorText(code), /Nothing was approved/, code);
+  }
+  assert.match(errorText('touch_id_unavailable'), /Allow my Mac password/);
+});
+
+test('the approve step says a Touch ID check comes first, and only where this build has one', () => {
+  assert.match(touchIdNote({ touch_id: true, allow_password: false }), /ask for Touch ID\. Nothing is sent before that/);
+  assert.match(touchIdNote({ touch_id: true, allow_password: true }), /Mac password/);
+  assert.equal(touchIdNote({ touch_id: false, allow_password: false }), null);
+  assert.equal(touchIdNote(null), null);
 });

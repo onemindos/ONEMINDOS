@@ -4,6 +4,8 @@ import { Features, HttpApi, normalizeHubUrl, OP, type OneMindApi, type TokenSour
 import { platformPasskeys } from './lib/passkeys';
 import type { LoginResult, Me, Principal } from './api/types';
 import { clearConnection, loadConnection, saveConnection, type Connection, type LiveConnection } from './storage';
+import { forgetBox, listBoxes, loadBox, pickAddress, pinBox, rememberBox, type BoxSummary } from './boxes/boxes';
+import { forgetPin, loadPin, loadPinDer, restorePin } from './pair/pair';
 import { activateLocalDatabases, lockLocalDatabases, resumeLocalDatabases, wipeLocalDatabases } from './device/localDb';
 
 /**
@@ -45,6 +47,14 @@ interface SessionCtx {
   /** Set when a sign-in expired and could not be renewed: the Connect screen offers this hub again. */
   expiredHub: string | undefined;
   connect(c: Connection): Promise<void>;
+  /** Every box this phone is paired with (G5), the connected one included. */
+  boxes: BoxSummary[];
+  /** Switch to another saved box: finds it on the home network or its mesh/outside address, then signs in with what the phone kept. */
+  switchBox(id: string): Promise<void>;
+  /** The Connect screen is open on top of a signed-in session, to pair one more box. */
+  addingBox: boolean;
+  startAddBox(): void;
+  cancelAddBox(): Promise<void>;
   /** Forget this hub on this phone (secure store entries, best-effort sign-out on the hub). */
   disconnect(): Promise<void>;
   /** The hub refused the session: back to sign-in with the hub address kept. */
@@ -108,11 +118,26 @@ export function SessionProvider({ deps = {}, children }: { deps?: SessionDeps; c
   const [ready, setReady] = useState(false);
   const [session, setSession] = useState<Session | null>(null);
   const [expiredHub, setExpiredHub] = useState<string>();
+  const [boxes, setBoxes] = useState<BoxSummary[]>([]);
+  const [addingBox, setAddingBox] = useState(false);
   const { makeApi = defaultApi, load = loadConnection, save = saveConnection, clear = clearConnection, renewWithDevice } = deps;
   const conn = useRef<Connection | null>(null);
   const live = useRef<Session | null>(null);
   const signingOut = useRef(false);
   live.current = session;
+
+  const refreshBoxes = useCallback(() => listBoxes().then(setBoxes, () => undefined), []);
+  useEffect(() => {
+    void refreshBoxes();
+  }, [refreshBoxes, session?.connection.hubUrl]);
+  /** Save the sign-in, and keep it in the list of boxes on this phone. */
+  const persist = useCallback(
+    async (c: Connection, label?: string) => {
+      await save(c);
+      await rememberBox(c, label).then(refreshBoxes, () => undefined);
+    },
+    [save, refreshBoxes],
+  );
 
   /** Bearer for every request; renews a passkey session once when the hub says it expired. */
   const tokens = useMemo<TokenSource>(
@@ -134,12 +159,12 @@ export function SessionProvider({ deps = {}, children }: { deps?: SessionDeps; c
         if (!r || conn.current !== c || signingOut.current) return undefined;
         const next: LiveConnection = { ...c, token: r.access_token, expiresAt: r.expires_at, refreshToken: r.refresh_token ?? c.refreshToken };
         conn.current = next;
-        await save(next).catch(() => undefined);
+        await persist(next).catch(() => undefined);
         setSession((x) => (x ? { ...x, connection: next } : x));
         return next.token;
       },
     }),
-    [renewWithDevice, save],
+    [renewWithDevice, persist],
   );
 
   const adopt = useCallback(
@@ -156,6 +181,7 @@ export function SessionProvider({ deps = {}, children }: { deps?: SessionDeps; c
       await resumeLocalDatabases(c?.localAccount).catch(() => undefined);
       if (!alive) return;
       if (c) {
+        void rememberBox(c).then(refreshBoxes, () => undefined);
         const s = adopt(c);
         setSession(s);
         // Show the app at once; features and identity follow (an unreachable hub must not block the start).
@@ -170,7 +196,7 @@ export function SessionProvider({ deps = {}, children }: { deps?: SessionDeps; c
                 localAccount = key;
                 const next = { ...conn.current, localAccount: key };
                 conn.current = next;
-                await save(next).catch(() => undefined);
+                await persist(next).catch(() => undefined);
               }
             }
           }
@@ -202,16 +228,17 @@ export function SessionProvider({ deps = {}, children }: { deps?: SessionDeps; c
       const s = adopt(c);
       let remembered = true;
       try {
-        await save(c);
+        await persist(c, instance.name);
       } catch {
         // Secure store unavailable (e.g. an unsigned build without keychain entitlement).
         // Never fall back to plain storage; keep the session in memory only.
         remembered = false;
       }
       setExpiredHub(undefined);
+      setAddingBox(false);
       setSession({ ...verified, api: s.api, connection: c, remembered });
     },
-    [adopt, makeApi, save],
+    [adopt, makeApi, persist],
   );
 
   const disconnect = useCallback(async () => {
@@ -231,6 +258,7 @@ export function SessionProvider({ deps = {}, children }: { deps?: SessionDeps; c
         // Forget the stored sign-in while the signed-in screen is still up, so a failure can be shown there
         // and Disconnect tried again (the stored sign-in would otherwise return on the next launch).
         await clear();
+        if (before) await forgetBox(before.hubUrl).then(refreshBoxes, () => undefined);
       } catch (e) {
         conn.current = before;
         throw e;
@@ -240,7 +268,40 @@ export function SessionProvider({ deps = {}, children }: { deps?: SessionDeps; c
       setExpiredHub(undefined);
       setSession(null);
     }
-  }, [clear]);
+  }, [clear, refreshBoxes]);
+
+  const switchBox = useCallback(
+    async (id: string) => {
+      const rec = await loadBox(id);
+      if (!rec) throw new Error('This box is no longer saved on this phone. Add it again by scanning its code.');
+      const [prevPin, prevDer] = [await loadPin(), await loadPinDer()];
+      const restore = () => (prevPin && prevDer ? restorePin(prevPin, prevDer) : forgetPin()).catch(() => undefined);
+      await pinBox(rec);
+      try {
+        const url = await pickAddress(rec.addresses);
+        if (!url) throw new Error(`Could not reach ${rec.label}. Join its Wi-Fi, or turn on the mesh app (Tailscale) when you are away, then try again.`);
+        let c: LiveConnection = { ...rec.connection, hubUrl: url };
+        if (c.auth === 'passkey' && c.refreshToken) {
+          const r = await makeApi(c, { current: () => c.token }).refreshSession(c.refreshToken).catch(() => undefined);
+          if (r) c = { ...c, token: r.access_token, expiresAt: r.expires_at, refreshToken: r.refresh_token ?? c.refreshToken };
+        }
+        await connect(c);
+      } catch (e) {
+        await restore();
+        throw e;
+      }
+    },
+    [connect, makeApi],
+  );
+
+  const startAddBox = useCallback(() => setAddingBox(true), []);
+  const cancelAddBox = useCallback(async () => {
+    setAddingBox(false);
+    // Pairing another box pins its CA; put the connected box's back.
+    const here = live.current?.connection.hubUrl;
+    const rec = here ? await loadBox((await listBoxes()).find((b) => b.hubUrl === here)?.id ?? '') : undefined;
+    if (rec) await pinBox(rec).catch(() => undefined);
+  }, []);
 
   const expire = useCallback(async () => {
     if (signingOut.current) return;
@@ -262,8 +323,8 @@ export function SessionProvider({ deps = {}, children }: { deps?: SessionDeps; c
   }, []);
 
   const value = useMemo(
-    () => ({ ready, session, expiredHub, connect, disconnect, expire, markForbidden, refreshIdentity }),
-    [ready, session, expiredHub, connect, disconnect, expire, markForbidden, refreshIdentity],
+    () => ({ ready, session, expiredHub, connect, boxes, switchBox, addingBox, startAddBox, cancelAddBox, disconnect, expire, markForbidden, refreshIdentity }),
+    [ready, session, expiredHub, connect, boxes, switchBox, addingBox, startAddBox, cancelAddBox, disconnect, expire, markForbidden, refreshIdentity],
   );
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

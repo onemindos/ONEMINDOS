@@ -9,3 +9,5 @@ cli_group: calendar
 state: records
 kinds: [event]
 roles: [owner, adult, teen, child, guest]
+moments:
+  - {kind: next_event, class: timely, title: Next event}

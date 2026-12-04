@@ -51,6 +51,7 @@ from sqlalchemy.orm import Mapped, mapped_column
 from .agent_callout import callout_keys
 from .agents_nats import agent_users
 from .auth import Principal
+from .backups.jobs import job_kid_pem
 from .ca import MESH_DOMAIN, BoxCA
 from .errors import ApiError
 from .executors import ExecResult
@@ -863,6 +864,7 @@ class FabricService:
         mesh_cfg, mesh_svc = self.d.mesh_settings, self.d.mesh
         try:
             job_pubkey = self.d.job_pubkey() if self.d.job_pubkey is not None else None
+            kid = job_kid_pem(job_pubkey) if job_pubkey else None
             if req["role"] == "worker" and self.d.fabric.k3s and self.d.k3s is not None:
                 k3s_id, k3s_token = self.d.k3s.create(req["node_id"], now + K3S_TOKEN_TTL)
             if mesh_cfg.enabled and mesh_svc is not None:
@@ -881,6 +883,8 @@ class FabricService:
             "ca_cert": self.d.box_ca.ca_pem().decode(),
             "nats": {"url": self.nats_url(), "account": f"NODE_{req['node_id']}", "user_pubkey": req["nats_pubkey"]},
             "job_pubkey": job_pubkey,
+            # Its key id (D-029): the machine checks it matches the key and that every onemind.job/v2 names it.
+            "job_kid": kid,
         }
         if mesh_key is not None and mesh_svc is not None:
             creds["mesh"] = {

@@ -8,7 +8,7 @@ use serde::Serialize;
 use serde_json::Value;
 use std::time::Duration;
 
-use crate::{approvals, inbox};
+use crate::{approvals, controls, inbox};
 
 /// Contract §12.1: clients send `OneMind-API-Version: 1` (lower case: HTTP names are
 /// case-insensitive, and `http` refuses upper-case static names).
@@ -111,6 +111,35 @@ pub async fn post(c: &reqwest::Client, base: &str, token: &str, path: &str, body
     Err(refusal(status, &v))
 }
 
+/// POST with an `Idempotency-Key` (the gateway needs one for `POST /v1/stop`).
+pub async fn post_keyed(c: &reqwest::Client, base: &str, token: &str, path: &str, body: &Value, key: &str) -> Result<Value, ApiError> {
+    let resp = c
+        .post(format!("{base}{path}"))
+        .bearer_auth(token)
+        .header("idempotency-key", key)
+        .json(body)
+        .send()
+        .await
+        .map_err(|_| ApiError::Unreachable)?;
+    let status = resp.status().as_u16();
+    let v: Value = resp.json().await.unwrap_or(Value::Null);
+    if (200..300).contains(&status) {
+        return Ok(v);
+    }
+    Err(refusal(status, &v))
+}
+
+/// PUT a JSON body (the owner's desktop mode).
+pub async fn put(c: &reqwest::Client, base: &str, token: &str, path: &str, body: &Value) -> Result<Value, ApiError> {
+    let resp = c.put(format!("{base}{path}")).bearer_auth(token).json(body).send().await.map_err(|_| ApiError::Unreachable)?;
+    let status = resp.status().as_u16();
+    let v: Value = resp.json().await.unwrap_or(Value::Null);
+    if (200..300).contains(&status) {
+        return Ok(v);
+    }
+    Err(refusal(status, &v))
+}
+
 pub fn refusal(status: u16, v: &Value) -> ApiError {
     match s(v, "error") {
         Some(error) => ApiError::Refused {
@@ -187,6 +216,26 @@ pub struct StorageState {
     pub needs_scrub: bool,
 }
 
+/// The four accent colours of one theme from `GET /v1/appearance` (each already checked for contrast by the box).
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct AccentSet {
+    pub accent: String,
+    pub hover: String,
+    pub text: String,
+    pub soft: String,
+}
+
+/// How the box looks for this person (`GET /v1/appearance`, "theme from the box"): the tray applies it live.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct Appearance {
+    /// `system | light | dark`.
+    pub mode: String,
+    pub accent_id: String,
+    pub accent_name: String,
+    pub light: AccentSet,
+    pub dark: AccentSet,
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct Status {
     pub box_id: String,
@@ -211,8 +260,45 @@ pub struct Status {
     pub os: Option<OsState>,
     /// `None`: no `/v1/storage` on this box.
     pub storage: Option<StorageState>,
+    /// The hub's desktop mode (`GET /v1/instance/mode`: calm, focus, away, night, ops, omni). `None`:
+    /// the box does not serve it, or the token is not a person's.
+    pub mode: Option<String>,
+    /// The agent kill switch (`GET /v1/agents/kill-switch`): true while every AI agent is refused.
+    /// `None`: the box does not say (the disc then never shows Stopped).
+    pub stopped: Option<bool>,
+    /// What `GET /v1/agents` reports. `None`: no such route for this token.
+    pub agents: Option<Agents>,
+    /// `None`: this box does not serve `/v1/appearance`; the tray keeps its own look.
+    pub appearance: Option<Appearance>,
     /// Unix seconds when this was read, so the UI can say "from 3 min ago".
     pub fetched_at: u64,
+}
+
+/// The agents the box knows, from `GET /v1/agents`. The box does not yet say who is running a task
+/// right now, so this counts what it does say: requests in the last 24 hours and decisions waiting.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct Agents {
+    pub total: usize,
+    /// Agents (not cancelled) with at least one request in the last 24 hours.
+    pub active_24h: usize,
+    /// Approvals the agents are waiting on.
+    pub waiting: usize,
+}
+
+pub fn parse_agents(v: &Value) -> Agents {
+    let list = items(v);
+    let live: Vec<&Value> = list.iter().filter(|a| a.get("cancelled").and_then(Value::as_bool) != Some(true)).collect();
+    let n = |a: &Value, k: &str| a.get(k).and_then(Value::as_u64).unwrap_or(0);
+    Agents {
+        total: live.len(),
+        active_24h: live.iter().filter(|a| n(a, "used_24h") > 0).count(),
+        waiting: live.iter().map(|a| n(a, "pending_approvals") as usize).sum(),
+    }
+}
+
+/// `GET /v1/agents/kill-switch` is `{on: bool, ...}`; anything else is "not said".
+pub fn parse_kill_switch(v: &Value) -> Option<bool> {
+    v.get("on").and_then(Value::as_bool)
 }
 
 pub fn now() -> u64 {
@@ -373,6 +459,30 @@ pub fn parse_storage(v: &Value) -> StorageState {
     }
 }
 
+/// A colour the box sent: `#rrggbb` only, so nothing else ever reaches a style attribute.
+fn hex(v: &Value, k: &str) -> Option<String> {
+    let x = v.get(k)?.as_str()?;
+    let ok = x.len() == 7 && x.starts_with('#') && x[1..].chars().all(|c| c.is_ascii_hexdigit());
+    ok.then(|| x.to_ascii_lowercase())
+}
+
+fn accent_set(v: &Value) -> Option<AccentSet> {
+    Some(AccentSet { accent: hex(v, "accent")?, hover: hex(v, "hover")?, text: hex(v, "text")?, soft: hex(v, "soft")? })
+}
+
+/// `GET /v1/appearance`. A document that is not what the contract says is "no appearance", never a half look.
+pub fn parse_appearance(v: &Value) -> Option<Appearance> {
+    let mode = s(v, "mode").filter(|m| matches!(m.as_str(), "system" | "light" | "dark"))?;
+    let accent = v.get("accent")?;
+    Some(Appearance {
+        mode,
+        accent_id: clip(&s(accent, "id")?, 40),
+        accent_name: clip(&s(accent, "name")?, 40),
+        light: accent_set(accent.get("light")?)?,
+        dark: accent_set(accent.get("dark")?)?,
+    })
+}
+
 /// Pending approvals only (§12.4 filter; older gateways ignore the query and send everything,
 /// which `parse_pending` filters again).
 pub const PENDING_PATH: &str = "/v1/actions?state=awaiting_approval&limit=50";
@@ -400,6 +510,10 @@ impl Status {
             alerts: None,
             os: None,
             storage: None,
+            mode: None,
+            stopped: None,
+            agents: None,
+            appearance: None,
             fetched_at: now(),
         }
     }
@@ -408,7 +522,7 @@ impl Status {
 pub async fn status(c: &reqwest::Client, box_id: &str, base: &str, token: &str) -> Status {
     let mut st = Status::unasked(box_id);
     let t = Some(token);
-    let (inst, nodes, actions, upd, bk, me, ntf, alr, osu, sto) = tokio::join!(
+    let (inst, nodes, actions, upd, bk, me, ntf, alr, osu, sto, mode, kill, ags, look) = tokio::join!(
         get(c, base, t, "/v1/instance"),
         get(c, base, t, "/v1/nodes"),
         get(c, base, t, PENDING_PATH),
@@ -419,6 +533,10 @@ pub async fn status(c: &reqwest::Client, box_id: &str, base: &str, token: &str) 
         get(c, base, t, ALERTS_PATH),
         get(c, base, t, "/v1/os/updates"),
         get(c, base, t, "/v1/storage"),
+        get(c, base, t, controls::MODE_PATH),
+        get(c, base, t, "/v1/agents/kill-switch"),
+        get(c, base, t, "/v1/agents"),
+        get(c, base, t, "/v1/appearance"),
     );
     match inst {
         Ok(Some(i)) => {
@@ -464,6 +582,18 @@ pub async fn status(c: &reqwest::Client, box_id: &str, base: &str, token: &str) 
     if let Ok(Some(x)) = sto {
         st.storage = Some(parse_storage(&x));
     }
+    if let Ok(Some(m)) = mode {
+        st.mode = controls::parse_mode(&m);
+    }
+    if let Ok(Some(k)) = kill {
+        st.stopped = parse_kill_switch(&k);
+    }
+    if let Ok(Some(a)) = ags {
+        st.agents = Some(parse_agents(&a));
+    }
+    if let Ok(Some(a)) = look {
+        st.appearance = parse_appearance(&a);
+    }
     st
 }
 
@@ -471,6 +601,29 @@ pub async fn status(c: &reqwest::Client, box_id: &str, base: &str, token: &str) 
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn appearance_reads_the_box_look_and_refuses_anything_else() {
+        let set = |a: &str| json!({"accent": a, "hover": "#9c0916", "text": "#ffffff", "soft": "#F3E3E2"});
+        let good = json!({"version": 1, "mode": "dark",
+            "accent": {"id": "onemind", "name": "OneMind Red", "source": "chosen", "light": set("#b8141f"), "dark": set("#ff6a6f")}});
+        let a = parse_appearance(&good).expect("a well-formed look");
+        assert_eq!((a.mode.as_str(), a.accent_id.as_str()), ("dark", "onemind"));
+        assert_eq!(a.light.accent, "#b8141f");
+        assert_eq!(a.dark.soft, "#f3e3e2", "colours are normalised to lower case");
+
+        let mut bad_mode = good.clone();
+        bad_mode["mode"] = json!("neon");
+        assert!(parse_appearance(&bad_mode).is_none());
+        // A colour that is not #rrggbb could carry CSS into the page; the whole look is refused.
+        let mut bad_color = good.clone();
+        bad_color["accent"]["light"]["accent"] = json!("red;background:url(x)");
+        assert!(parse_appearance(&bad_color).is_none());
+        let mut short = good.clone();
+        short["accent"]["dark"]["text"] = json!("#fff");
+        assert!(parse_appearance(&short).is_none());
+        assert!(parse_appearance(&json!({"mode": "dark"})).is_none());
+    }
 
     #[test]
     fn pending_only_awaiting() {
@@ -496,6 +649,25 @@ mod tests {
         assert_eq!(p[0].requested_by.as_deref(), Some("agent:hermes-agent"));
         assert_eq!(p[0].risk.as_deref(), Some("destructive"));
         assert_eq!(p[0].target.as_deref(), Some("snap_01"));
+    }
+
+    #[test]
+    fn agents_count_what_the_box_says_and_skip_cancelled_ones() {
+        let v = json!([
+            {"id": "agent:a", "budget_per_day": 10, "used_24h": 3, "pending_approvals": 2, "cancelled": false},
+            {"id": "agent:b", "budget_per_day": 10, "used_24h": 0, "pending_approvals": 0, "cancelled": false},
+            {"id": "agent:c", "budget_per_day": 10, "used_24h": 9, "pending_approvals": 5, "cancelled": true}
+        ]);
+        assert_eq!(parse_agents(&v), Agents { total: 2, active_24h: 1, waiting: 2 });
+        assert_eq!(parse_agents(&json!([])), Agents { total: 0, active_24h: 0, waiting: 0 });
+    }
+
+    #[test]
+    fn the_kill_switch_is_only_known_when_the_box_says_so() {
+        assert_eq!(parse_kill_switch(&json!({"on": true, "reason": "x"})), Some(true));
+        assert_eq!(parse_kill_switch(&json!({"on": false})), Some(false));
+        assert_eq!(parse_kill_switch(&json!({"on": "yes"})), None);
+        assert_eq!(parse_kill_switch(&json!([])), None);
     }
 
     #[test]

@@ -42,3 +42,20 @@ it('allows the biometric prompt (USE_BIOMETRIC) and explains Face ID', () => {
   const la = plugin('expo-local-authentication') as [string, Record<string, unknown>];
   expect(typeof la[1].faceIDPermission).toBe('string');
 });
+
+it('ships MapLibre Native (MIT) at an exact version, without the Google Play Services location engine', () => {
+  expect(pkg.dependencies['@maplibre/maplibre-react-native']).toMatch(/^\d+\.\d+\.\d+$/);
+  const [, props] = plugin('@maplibre/maplibre-react-native') as [string, { android: { locationEngine: string } }];
+  expect(props.android.locationEngine).toBe('default');
+});
+
+it('reads contacts and calendars for Move to OneMind, and never asks to write them', () => {
+  expect(pkg.dependencies['expo-contacts']).toMatch(/^\d+\.\d+\.\d+$/);
+  expect(pkg.dependencies['expo-calendar']).toMatch(/^\d+\.\d+\.\d+$/);
+  expect(expo.android.permissions).toEqual(expect.arrayContaining(['android.permission.READ_CONTACTS', 'android.permission.READ_CALENDAR']));
+  expect(expo.android.blockedPermissions).toEqual(expect.arrayContaining(['android.permission.WRITE_CONTACTS', 'android.permission.WRITE_CALENDAR']));
+  const [, contacts] = plugin('expo-contacts') as [string, Record<string, string>];
+  const [, calendar] = plugin('expo-calendar') as [string, Record<string, string>];
+  expect(contacts.contactsPermission).toContain('Move to OneMind');
+  expect(calendar.calendarPermission).toContain('Move to OneMind');
+});

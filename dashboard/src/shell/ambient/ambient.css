@@ -1,0 +1,8 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+.om-ambient { position: fixed; inset: 0; z-index: 9000; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--om-space-6); background: var(--om-color-bg); color: var(--om-color-text); text-align: center; padding: var(--om-space-8); }
+.om-ambient[data-night] { filter: brightness(0.5); }
+.om-ambient-line { margin: 0; font-size: var(--om-font-size-2xl, 2rem); max-width: 28ch; }
+.om-ambient-places { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: var(--om-space-3); justify-content: center; color: var(--om-color-text-muted); }
+.om-ambient-places li { padding: var(--om-space-2) var(--om-space-4); border: 1px solid var(--om-color-border); border-radius: var(--om-radius-pill); }
+.om-ambient-clock { display: flex; flex-direction: column; color: var(--om-color-text-muted); }
+.om-ambient-clock strong { font-size: 4rem; font-weight: var(--om-font-weight-semibold); color: var(--om-color-text); font-variant-numeric: tabular-nums; }

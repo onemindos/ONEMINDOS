@@ -12,6 +12,7 @@ import { summarizeAgents } from '../lib/people';
 import { formatAgo, secondsSince } from '../lib/time';
 import { useLoad } from '../lib/useLoad';
 import { useHubData } from '../data';
+import { useDeepGate } from '../lock/deepAction';
 import { useSignedIn } from '../session';
 import { Badge, Button, Card, H1, H2, Loading, Notice, P, Row, Screen, StateBadge, s } from '../ui/bits';
 import { font, useTheme } from '../ui/theme';
@@ -22,6 +23,7 @@ export function AgentsScreen() {
   const { actions } = useHubData();
   const sw = useLoad(() => api.killSwitch(), [api]);
   const tokens = useLoad(() => (features.has(OP.tokens) ? api.apiTokens() : Promise.resolve(undefined)).catch(() => undefined), [api, features]);
+  const gate = useDeepGate();
   const [armed, setArmed] = useState(false);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ text: string; tone: 'ok' | 'bad' }>();
@@ -37,6 +39,14 @@ export function AgentsScreen() {
     setBusy(true);
     setMsg(undefined);
     try {
+      // Letting agents work again is a deeper action: a fresh fingerprint or face check first. Stopping never asks.
+      if (on) {
+        const ok = await gate.guard('resume_stop');
+        if (!ok.ok) {
+          setMsg({ text: ok.message, tone: 'bad' });
+          return;
+        }
+      }
       await api.setKillSwitch(!on, on ? undefined : 'Stopped from the phone');
       setMsg({ text: on ? 'Agents may work again. Each request still waits for approval.' : 'Every agent is stopped.', tone: 'ok' });
       await sw.reload();

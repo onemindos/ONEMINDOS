@@ -14,7 +14,8 @@ dependencies = [
   "jsonschema>=4.22,<5",
   "pydantic>=2.7,<3",
   # VAPID and Web Push encryption (RFC 8291/8292), sealed channel secrets; also passkeys. Apache-2.0 OR BSD-3-Clause.
-  "cryptography>=50.0.2,<51",
+  # Recovery bundle v1 also uses its hybrid HPKE and Argon2id APIs.
+  "cryptography==50.0.2",
   "h11>=0.16,<1",
   "httpx>=0.27,<1",
   "websockets>=15,<18",
@@ -61,4 +62,6 @@ markers = [
   "nats: needs a reachable NATS server (ONEMIND_TEST_NATS_URL)",
   "postgres: needs a reachable PostgreSQL (ONEMIND_TEST_DB_URL)",
   "default_exposure: keep the real default (every agent and plugin is exposed until the owner declares otherwise)",
+  "real_mode_defaults: keep the real permission-mode defaults (Always ask; nothing loosened before an owner passkey)",
+  "rules_may_fire: run as a box whose owner has a passkey and whose household default is Auto within rules",
 ]

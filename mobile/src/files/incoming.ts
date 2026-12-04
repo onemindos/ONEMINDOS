@@ -3,11 +3,30 @@ import { useEffect, useRef, useState } from 'react';
 import { AppState, Linking, Platform } from 'react-native';
 import { Sharing, type ResolvedSharePayload, type SharePayload } from '../device/files';
 import { badFileName } from '../lib/filesTransfer';
+import { safeHttpUrl } from '../lib/scan';
 import type { SharedFile } from './shareQueue';
 
 const keyOf = (raw: SharePayload[]) => JSON.stringify(raw.map(p => [p.shareType, p.mimeType, p.value]));
-type Incoming = { key: string; files: SharedFile[]; error?: string };
+/** A link or text shared into OneMind: it becomes a note on the box. */
+export type SharedText = { title: string; body: string };
+type Incoming = { key: string; files: SharedFile[]; error?: string; text?: SharedText };
 const cannotRead = 'OneMind could not read these attachments. Share the files again from the source app.';
+
+const MAX_NOTE_TITLE = 200;
+const MAX_NOTE_BODY = 65_536;
+
+/** The note a shared link or text becomes, or undefined when the share holds anything else (files go to Files). */
+export function textShare(raw: SharePayload[]): SharedText | undefined {
+  if (!raw.length || !raw.every(p => p.shareType === 'text' || p.shareType === 'url') || raw.some(p => !p.value.trim())) return undefined;
+  const parts = raw.map(p => p.value.trim());
+  const first = parts[0]!;
+  let title = first.split(/\r?\n/)[0]!.trim();
+  if (raw[0]!.shareType === 'url' || /^https?:\/\/\S+$/.test(title)) {
+    const link = safeHttpUrl(title);
+    title = link ? new URL(link).hostname : title;
+  }
+  return { title: title.slice(0, MAX_NOTE_TITLE) || 'Shared note', body: parts.join('\n\n').slice(0, MAX_NOTE_BODY) };
+}
 
 export function canResolve(raw: SharePayload[], android: boolean) {
   return raw.every(p => {
@@ -44,6 +63,11 @@ export function useFileShare() {
       const mine = ++generation.current;
       setIncoming(undefined);
       if (!raw.length) return;
+      const text = textShare(raw);
+      if (text) {
+        setIncoming({ key, files: [], text });
+        return;
+      }
       try {
         if (!canResolve(raw, Platform.OS === 'android')) throw new Error('Choose photos or files from the source app.');
         const files = stagedFiles(raw, await Sharing.getResolvedSharedPayloadsAsync());

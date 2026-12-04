@@ -62,10 +62,12 @@ class Pins(unittest.TestCase):
 
     def test_image_installs_binaries_and_prints_versions(self):
         c = rd("os/rootfs/Containerfile")
-        for src, dst in (("/opt/tailscale/tailscale", "/usr/bin/tailscale"),
-                         ("/opt/tailscale/tailscaled", "/usr/sbin/tailscaled"),
-                         ("/opt/headscale/headscale", "/usr/bin/headscale")):
-            self.assertIn("COPY --from=onemind-fetch %s %s" % (src, dst), c)
+        # tailscale/tailscaled come from tailscale-bin: our own build by default, the release download as a
+        # fallback (D-044 point 1; test_tailscale_build.py checks which).
+        for stage, src, dst in (("tailscale-bin", "/opt/tailscale/tailscale", "/usr/bin/tailscale"),
+                                ("tailscale-bin", "/opt/tailscale/tailscaled", "/usr/sbin/tailscaled"),
+                                ("onemind-fetch", "/opt/headscale/headscale", "/usr/bin/headscale")):
+            self.assertIn("COPY --from=%s %s %s" % (stage, src, dst), c)
         self.assertIn('fetch-onemind tailscale "$TARGETARCH"', c)
         self.assertIn('fetch-onemind headscale "$TARGETARCH"', c)
         self.assertIn("/usr/sbin/tailscaled --version", c)

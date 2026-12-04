@@ -75,8 +75,8 @@ func nodeSubjects(nodeID string, jobresult bool) []string {
 // MachinePrograms are the local programs of a joined machine, with the keys given by name
 // (ProgramOnemindd and ProgramCLI are both required). nodeID is the node id the hub knows.
 //
-//   - onemindd publishes this node's own status, event and jobresult subjects and writes the
-//     outbox; it subscribes only to its own replies, status, signed update offers and signed
+//   - onemindd publishes this node's own status, event and jobresult subjects, asks for its own
+//     stop and revoke snapshot (policyget) and writes the outbox; it subscribes only to its own replies, status, signed update offers and signed
 //     image.fetch and backup.run jobs (Market 3.0 tasks 9 and 10).
 //   - cli writes and reads the outbox and nothing else.
 func MachinePrograms(nodeID string, keys map[string]string) ([]LocalProgram, error) {
@@ -90,7 +90,8 @@ func MachinePrograms(nodeID string, keys map[string]string) ([]LocalProgram, err
 	}{
 		// onemindd may also read its own status subject, so `node-check.sh` can watch for the
 		// heartbeat on the machine; that is its own subject only, never a wildcard.
-		{ProgramOnemindd, append(nodeSubjects(nodeID, true), append([]string{OutboxPrefix + ">"}, outboxAPI()...)...), []string{"onemind.node." + nodeID + ".status", "onemind.node." + nodeID + ".job.update.apply", "onemind.node." + nodeID + ".job.image.fetch", "onemind.node." + nodeID + ".job.backup.run"}},
+		// It also asks the hub for this node's own stop and revoke snapshot (policyget, D-029 N7).
+		{ProgramOnemindd, append(nodeSubjects(nodeID, true), append([]string{"onemind.node." + nodeID + ".policyget", OutboxPrefix + ">"}, outboxAPI()...)...), []string{"onemind.node." + nodeID + ".status", "onemind.node." + nodeID + ".job.update.apply", "onemind.node." + nodeID + ".job.image.fetch", "onemind.node." + nodeID + ".job.backup.run"}},
 		{ProgramCLI, append([]string{OutboxPrefix + ">"}, outboxAPI()...), nil},
 	} {
 		k := keys[p.name]

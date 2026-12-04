@@ -348,7 +348,7 @@ def register(app: FastAPI, gw: Gateway) -> None:
                     and (ctx is None or live.scopes == ctx.scopes))
 
         resume = since_id
-        if resume is None and last_event_id and last_event_id.isdigit():
+        if resume is None and last_event_id and last_event_id.isascii() and last_event_id.isdigit():
             resume = int(last_event_id)
         return await start_stream(request, p, types=types, since_id=resume, resource_allowed=resource_allowed,
                                   kinds=kinds, bbox=box, asset_allowed=asset_allowed, still_valid=still_valid)

@@ -10,11 +10,12 @@ from __future__ import annotations
 
 import os
 import time
+from contextlib import nullcontext
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
 from sqlalchemy import JSON, Boolean, DateTime, Integer, String, UniqueConstraint, delete, func, select, update
-from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy.orm import Mapped, Session, mapped_column
 
 from ..ledger import Base, utc
 from ..store import FeatureSchema, SqlRepository
@@ -36,6 +37,33 @@ def _automation_v2(conn) -> None:
         if "automation:*" in (allow or {}).get("requested_by", []):
             conn.execute(text("UPDATE automation_policies SET state = 'paused', revision = revision + 1 WHERE id = :i"),
                          {"i": pid})
+
+
+# Gateway permissions PR 9 (F-10, D-028): rule revisions, limits, notices, lapse, target, forever. A rule whose
+# agent's credential or exposure changed is paused (main's pause, the owner confirms it again) with the reason.
+_V3_POLICY_COLUMNS = (
+    ("max_uses", "INTEGER"), ("bytes_per_day", "INTEGER"), ("items_per_day", "INTEGER"),
+    ("forever", "BOOLEAN DEFAULT FALSE"), ("notify_after", "VARCHAR(8) DEFAULT 'digest'"),
+    ("lapse_unused_days", "INTEGER"), ("target", "JSON"), ("paused_reason", "VARCHAR(80)"),
+    ("accept_injection_risk", "BOOLEAN DEFAULT FALSE"), ("created_from", "VARCHAR(64)"),
+    ("revoked_at", "TIMESTAMP WITH TIME ZONE"), ("revoked_by", "JSON"),
+    ("last_used_at", "TIMESTAMP WITH TIME ZONE"), ("uses", "INTEGER DEFAULT 0"),
+    ("reviewed_at", "TIMESTAMP WITH TIME ZONE"), ("review_notified_at", "TIMESTAMP WITH TIME ZONE"),
+)
+
+
+@SCHEMA.step(3, "gateway permissions PR 9: max_uses, size caps, notices, unused lapse, target, forever, pause reason, revoke")
+def _automation_v3(conn) -> None:
+    from sqlalchemy import inspect, text
+
+    have = {c["name"] for c in inspect(conn).get_columns("automation_policies")}
+    for name, kind in _V3_POLICY_COLUMNS:
+        if name not in have:
+            conn.execute(text(f"ALTER TABLE automation_policies ADD COLUMN {name} {kind}"))
+    have = {c["name"] for c in inspect(conn).get_columns("automation_policy_uses")}
+    for name, kind in (("size", "INTEGER DEFAULT 0"), ("items", "INTEGER DEFAULT 1")):
+        if name not in have:
+            conn.execute(text(f"ALTER TABLE automation_policy_uses ADD COLUMN {name} {kind}"))
 
 _CROCKFORD = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
 
@@ -113,6 +141,23 @@ class PolicyRow(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     state: Mapped[str] = mapped_column(String(16), default="active")  # active | paused | deleted
     lock_seq: Mapped[int] = mapped_column(Integer, default=0)  # bumped to serialise the counter
+    # Gateway permissions PR 9 (design §3.6). A forever rule keeps expires_at at FOREVER.
+    max_uses: Mapped[int | None] = mapped_column(Integer, nullable=True)  # total uses; then it ends itself
+    bytes_per_day: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    items_per_day: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    forever: Mapped[bool] = mapped_column(Boolean, default=False)
+    notify_after: Mapped[str] = mapped_column(String(8), default="digest")  # each | digest | silent
+    lapse_unused_days: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    target: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    paused_reason: Mapped[str | None] = mapped_column(String(80), nullable=True)  # why it waits for the owner
+    accept_injection_risk: Mapped[bool] = mapped_column(Boolean, default=False)
+    created_from: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    revoked_by: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    uses: Mapped[int] = mapped_column(Integer, default=0)
+    reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    review_notified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
 class PolicyUseRow(Base):
@@ -122,6 +167,8 @@ class PolicyUseRow(Base):
     revision: Mapped[int] = mapped_column(Integer)
     action_id: Mapped[str] = mapped_column(String(36), unique=True)
     used_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+    size: Mapped[int] = mapped_column(Integer, default=0)  # bytes this use wrote (PR 9 size caps)
+    items: Mapped[int] = mapped_column(Integer, default=1)
 
 
 class WindowRow(Base):
@@ -281,7 +328,8 @@ class AutomationRepository(SqlRepository):
     # ---- standing approvals --------------------------------------------------------------------
     def add_policy(self, **values) -> dict:
         with self.db.session.begin() as s:
-            s.add(PolicyRow(lock_seq=0, state="active", revision=1, **values))
+            s.add(PolicyRow(**{"lock_seq": 0, "state": "active", "revision": 1, "uses": 0, "forever": False,
+                               "notify_after": "digest", "accept_injection_risk": False, **values}))
         return self.get_policy(values["id"])  # type: ignore[return-value]
 
     def get_policy(self, policy_id: str) -> dict | None:
@@ -303,10 +351,11 @@ class AutomationRepository(SqlRepository):
             return s.execute(update(PolicyRow).where(PolicyRow.id == policy_id, PolicyRow.state.in_(("active", "paused")))
                              .values(state="deleted", revision=PolicyRow.revision + 1)).rowcount == 1
 
-    def confirm_policy(self, policy_id: str) -> bool:
+    def confirm_policy(self, policy_id: str, now: datetime | None = None) -> bool:
         with self.db.session.begin() as s:
             return s.execute(update(PolicyRow).where(PolicyRow.id == policy_id, PolicyRow.state == "paused")
-                             .values(state="active", revision=PolicyRow.revision + 1)).rowcount == 1
+                             .values(state="active", revision=PolicyRow.revision + 1, paused_reason=None,
+                                     **({"reviewed_at": now} if now is not None else {}))).rowcount == 1
 
     def bump_policies_for_window(self, window_id: str, *, pause: bool = False) -> list[str]:
         """New revision for every live rule on this window; pause: they also wait for the owner to confirm."""
@@ -315,17 +364,21 @@ class AutomationRepository(SqlRepository):
                                                             PolicyRow.state == "active")))
             if ids:
                 s.execute(update(PolicyRow).where(PolicyRow.id.in_(ids)).values(
-                    revision=PolicyRow.revision + 1, **({"state": "paused"} if pause else {})))
+                    revision=PolicyRow.revision + 1, **({"state": "paused", "paused_reason": "window_edited"} if pause else {})))
             return ids
 
-    def pause_policies_naming(self, requester: str) -> list[str]:
-        """Pause (and bump) every active rule whose allow.requested_by names this requester exactly."""
+    def pause_policies_naming(self, requester: str, reason: str | None = None, *,
+                              action_type: str | None = None) -> list[str]:
+        """Pause (and bump) every active rule whose allow.requested_by names this requester exactly (and, with
+        action_type, that also names that type). The reason is kept for the owner (PR 9)."""
         with self.db.session.begin() as s:
             ids = [r.id for r in s.scalars(select(PolicyRow).where(PolicyRow.state == "active"))
-                   if requester in (r.allow or {}).get("requested_by", [])]
+                   if requester in (r.allow or {}).get("requested_by", [])
+                   and (action_type is None or action_type in (r.allow or {}).get("types", []))]
             if ids:
                 s.execute(update(PolicyRow).where(PolicyRow.id.in_(ids), PolicyRow.state == "active")
-                          .values(state="paused", revision=PolicyRow.revision + 1))
+                          .values(state="paused", revision=PolicyRow.revision + 1,
+                                  paused_reason=(reason or None) and reason[:80]))
             return ids
 
     def count_uses(self, policy_id: str, since: datetime) -> int:
@@ -333,12 +386,16 @@ class AutomationRepository(SqlRepository):
             return s.scalar(select(func.count()).select_from(PolicyUseRow).where(
                 PolicyUseRow.policy_id == policy_id, PolicyUseRow.used_at > since)) or 0
 
-    def reserve_use(self, policy_id: str, revision: int, per_day: int, action_id: str, now: datetime) -> tuple[str, int]:
-        """Atomically count this policy's uses in the last 24 h and take one if under the limit.
+    def reserve_use(self, policy_id: str, revision: int, per_day: int, action_id: str, now: datetime, *,
+                    max_uses: int | None = None, size: int = 0, items: int = 1, bytes_per_day: int | None = None,
+                    items_per_day: int | None = None) -> tuple[str, int]:
+        """Atomically check every limit of this policy and take one use if all hold.
 
-        Returns ("ok", n) with n the use just taken, ("limit", n) with n the uses already made, or
-        ("changed", 0) when the policy is no longer active at this revision. The UPDATE on the
-        policy row serialises concurrent reservations on PostgreSQL (row lock) and SQLite (write lock).
+        Returns ("ok", n) with n the use just taken in the last 24 h, ("limit", n) when per_day is used up,
+        ("cap", n) when a size or item cap or max_uses would be passed, or ("changed", 0) when the policy
+        is no longer active at this revision. The UPDATE on the policy row serialises concurrent
+        reservations on PostgreSQL (row lock) and SQLite (write lock). The use that reaches max_uses
+        ends the rule in the same transaction (state "ended", revision + 1).
         """
 
         class _Over(Exception):
@@ -351,18 +408,52 @@ class AutomationRepository(SqlRepository):
                 ).values(lock_seq=PolicyRow.lock_seq + 1))
                 if res.rowcount != 1:
                     return "changed", 0
-                n = s.scalar(select(func.count()).select_from(PolicyUseRow).where(
-                    PolicyUseRow.policy_id == policy_id, PolicyUseRow.used_at > now - timedelta(days=1))) or 0
+                day = PolicyUseRow.used_at > now - timedelta(days=1)
+                n, sized, counted = s.execute(select(
+                    func.count(), func.coalesce(func.sum(PolicyUseRow.size), 0), func.coalesce(func.sum(PolicyUseRow.items), 0),
+                ).where(PolicyUseRow.policy_id == policy_id, day)).one()
                 if n >= per_day:
-                    raise _Over(n)
-                s.add(PolicyUseRow(policy_id=policy_id, revision=revision, action_id=action_id, used_at=now))
+                    raise _Over("limit", n)
+                total = s.scalar(select(PolicyRow.uses).where(PolicyRow.id == policy_id)) or 0
+                if (max_uses is not None and total >= max_uses) \
+                        or (bytes_per_day is not None and sized + size > bytes_per_day) \
+                        or (items_per_day is not None and counted + items > items_per_day):
+                    raise _Over("cap", n)
+                s.add(PolicyUseRow(policy_id=policy_id, revision=revision, action_id=action_id, used_at=now,
+                                   size=size, items=items))
+                ended = max_uses is not None and total + 1 >= max_uses
+                s.execute(update(PolicyRow).where(PolicyRow.id == policy_id).values(
+                    uses=PolicyRow.uses + 1, last_used_at=now,
+                    **({"state": "ended", "revision": PolicyRow.revision + 1} if ended else {})))
                 return "ok", n + 1
         except _Over as over:
-            return "limit", int(over.args[0])
+            return str(over.args[0]), int(over.args[1])
 
     def release_use(self, action_id: str) -> None:
         with self.db.session.begin() as s:
-            s.execute(delete(PolicyUseRow).where(PolicyUseRow.action_id == action_id))
+            pid = s.scalar(select(PolicyUseRow.policy_id).where(PolicyUseRow.action_id == action_id))
+            gone = s.execute(delete(PolicyUseRow).where(PolicyUseRow.action_id == action_id)).rowcount
+            if pid is not None and gone:
+                s.execute(update(PolicyRow).where(PolicyRow.id == pid).values(uses=PolicyRow.uses - 1))
+                # the use that ended a max_uses rule did not go through: the rule is live again
+                s.execute(update(PolicyRow).where(PolicyRow.id == pid, PolicyRow.state == "ended",
+                                                  PolicyRow.max_uses > PolicyRow.uses).values(state="active"))
+
+    def set_policy(self, policy_id: str, *, expect_revision: int | None = None, bump: bool = True,
+                   states: tuple[str, ...] = ("active", "paused"), **values) -> bool:
+        """Change a policy row (compare-and-swap on the revision when given); bumps the revision."""
+        q = update(PolicyRow).where(PolicyRow.id == policy_id, PolicyRow.state.in_(states))
+        if expect_revision is not None:
+            q = q.where(PolicyRow.revision == expect_revision)
+        if bump:
+            values["revision"] = PolicyRow.revision + 1
+        with self.db.session.begin() as s:
+            return s.execute(q.values(**values)).rowcount == 1
+
+    def list_uses(self, policy_id: str, limit: int = 100) -> list[dict]:
+        with self.db.session() as s:
+            return [_plain(r) for r in s.scalars(select(PolicyUseRow).where(PolicyUseRow.policy_id == policy_id)
+                                                 .order_by(PolicyUseRow.used_at.desc()).limit(limit))]
 
     def uses_by_action(self, action_ids: list[str]) -> dict[str, str]:
         if not action_ids:
@@ -372,8 +463,8 @@ class AutomationRepository(SqlRepository):
                                   .where(PolicyUseRow.action_id.in_(action_ids))).all())
 
     # ---- windows -------------------------------------------------------------------------------
-    def get_window(self, window_id: str) -> dict | None:
-        with self.db.session() as s:
+    def get_window(self, window_id: str, *, session: Session | None = None) -> dict | None:
+        with (self.db.session() if session is None else nullcontext(session)) as s:
             r = s.get(WindowRow, window_id)
             return _plain(r) if r else None
 
@@ -381,9 +472,10 @@ class AutomationRepository(SqlRepository):
         with self.db.session() as s:
             return [_plain(r) for r in s.scalars(select(WindowRow).order_by(WindowRow.id))]
 
-    def put_window(self, window_id: str, name: str, tz: str, ranges: list, now: datetime) -> None:
+    def put_window(self, window_id: str, name: str, tz: str, ranges: list, now: datetime,
+                   *, session: Session | None = None) -> None:
         values = {"name": name, "tz": tz, "ranges": ranges, "updated_at": now}
-        with self.db.session.begin() as s:
+        with (self.db.session.begin() if session is None else nullcontext(session)) as s:
             s.execute(self.db.insert()(WindowRow).values(id=window_id, **values)
                       .on_conflict_do_update(index_elements=[WindowRow.id], set_=values))
 

@@ -384,3 +384,39 @@ def test_the_host_client_speaks_the_host_protocol():
 def test_no_socket_means_unavailable_with_a_reason(tmp_path):
     st = HostSshClient(SshSettings(host_socket=tmp_path / "none.sock")).state()
     assert st["available"] is False and st["reason"] == "ssh_unavailable" and "host service" in st["message"]
+
+
+# ---- the phone's terminal reports its sessions (G9) ---------------------------------------------------
+def test_a_phone_terminal_session_is_written_to_the_audit_log_and_changes_no_access(web):
+    fp = fp_of(ed25519("phone", "phone"))
+    body = {"event": "opened", "fingerprint": fp, "host": "box.mesh.example", "detail": "owner terminal"}
+    r = web.post("/v1/ssh/sessions", headers=OWNER, json=body)
+    assert r.status_code == 200 and r.json() == {"recorded": True}
+    rows = web.get("/v1/audit/events?event=ssh.session.*", headers=OWNER).json()
+    rows = rows["events"] if isinstance(rows, dict) else rows
+    assert len(rows) == 1 and rows[0]["event"] == "ssh.session.opened"
+    assert rows[0]["data"]["fingerprint"] == fp and rows[0]["data"]["via"] == "phone"
+    assert web.box.calls == [] and web.get("/v1/actions", headers=OWNER).json() == []
+
+
+def test_a_retried_session_report_with_the_same_key_writes_one_audit_line(web):
+    fp = fp_of(ed25519("phone", "phone"))
+    body = {"event": "opened", "fingerprint": fp, "host": "box.mesh.example"}
+    key = {"Idempotency-Key": "ssh-report-1"}
+    for _ in range(3):
+        assert web.post("/v1/ssh/sessions", headers={**OWNER, **key}, json=body).json() == {"recorded": True}
+    rows = web.get("/v1/audit/events?event=ssh.session.*", headers=OWNER).json()
+    rows = rows["events"] if isinstance(rows, dict) else rows
+    assert len(rows) == 1
+    web.post("/v1/ssh/sessions", headers={**OWNER, "Idempotency-Key": "ssh-report-2"}, json=body)
+    rows = web.get("/v1/audit/events?event=ssh.session.*", headers=OWNER).json()
+    assert len(rows["events"] if isinstance(rows, dict) else rows) == 2
+
+
+def test_session_reports_are_owner_only_and_checked(web):
+    fp = fp_of(ed25519("phone", "phone"))
+    ok = {"event": "closed", "fingerprint": fp, "host": "box.mesh.example"}
+    for who in (ADULT, GUEST, AGENT):
+        assert web.post("/v1/ssh/sessions", headers=who, json=ok).status_code == 403
+    for bad in ({**ok, "event": "hacked"}, {**ok, "fingerprint": "nope"}, {**ok, "host": "a b;rm"}, {**ok, "extra": 1}):
+        assert web.post("/v1/ssh/sessions", headers=OWNER, json=bad).status_code == 422

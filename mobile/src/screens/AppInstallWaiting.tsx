@@ -105,7 +105,7 @@ export function AppInstallWaiting({ action, now, blocked, onDecision }: {
         ))}
       </View>
       {canAct && !needsHold && features.has(OP.approveOptions) && !blocked && !keyed && !canUsePasskey &&
-        <P small muted>Add a passkey to approve from this phone.</P>}
+        <P small muted>{passkeys ? 'Add a passkey to approve from this phone.' : 'This phone cannot approve yet: set up the approval key under Approvals, or approve in the dashboard.'}</P>}
       {canApprove && <Button testID="app-approve" label={keyed ? 'Approve with biometrics' : 'Approve with passkey'}
         disabled={busy} onPress={() => void send('approve')} />}
       {canAct && (

@@ -53,7 +53,7 @@ SUITES = {
         "step": "First boot into OneMind (F0-F4)",
         "results": "firstboot-x86_64-efi",
         "needs": "fixtures",
-        "cases": ["F0", "F1", "F2", "F5", "F6", "F7", "F8", "F9", "F10", "F11", "F12", "F13", "F37", "NW1", "NW2",
+        "cases": ["F0", "F1", "F2", "FB1", "F5", "F6", "F7", "F8", "F9", "F10", "F11", "F12", "F13", "F37", "NW1", "NW2",
                   "NW3", "F34", "F15", "F16", "F14", "F17", "F18", "F21", "F23", "F24", "F25", "FP1", "F29", "NS3",
                   "NS1", "F20", "F24b", "F25b", "F19", "F3", "F30", "FP2", "F22", "NW4", "F34r", "F16r", "NS2",
                   "F24c", "F25c", "F4", "F31", "FP3", "F16u", "F32"],
@@ -65,13 +65,13 @@ SUITES = {
         "needs": "fixtures",
         "cases": ["RB0", "RB1", "RB4", "RB2", "RB3"],
     },
-    # Power cut and k3s repair (test/qemu/powercut.py, CRITERIA-FIRSTBOOT.md sections 21, 22, 25, 30): F35, F27, F33,
-    # F28h and F28 each run on the box the previous case left.
+    # Power cut and k3s repair (test/qemu/powercut.py, CRITERIA-FIRSTBOOT.md sections 21, 22, 25, 30, 36): F35, F27,
+    # F33, F28h, F28 and F39 each run on the box the previous case left.
     "powercut": {
         "step": "Power cut in the first minute, k3s repair (F26-F28, F33)",
         "results": "powercut-x86_64-efi",
         "needs": "fixtures",
-        "cases": ["F26", "F35", "F27", "F33", "F28h", "F28"],
+        "cases": ["F26", "F35", "F27", "F33", "F28h", "F28", "F39"],
     },
     # Boot menu lock (test/qemu/bootlock.py, CRITERIA-BOOTLOCK.md): needs GRUB-route fixtures made right before it.
     "bootlock": {
@@ -115,7 +115,7 @@ LEGS = {
 # Cases that depend on each other's state. A suite keeps them in one harness run; these pairs are spelled out so a
 # future split of a suite into two steps cannot separate them without this check failing.
 DEPENDENT = [
-    ("F26", "F35"), ("F35", "F27"), ("F27", "F33"), ("F33", "F28h"), ("F28h", "F28"),   # powercut.py: one box
+    ("F26", "F35"), ("F35", "F27"), ("F27", "F33"), ("F33", "F28h"), ("F28h", "F28"), ("F28", "F39"),   # powercut.py: one box
     ("F1", "F3"), ("F3", "F4"), ("F2", "F4"),                                            # firstboot.py: one box
     ("RB0", "RB1"), ("RB1", "RB4"), ("RB4", "RB2"), ("RB2", "RB3"),                      # rollback.py: one box
     ("B1", "B2"), ("B2", "B3"),                                                          # bootlock.py: one box

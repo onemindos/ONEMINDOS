@@ -715,7 +715,7 @@ export interface MigratePlan {
 export type ApprovalCard = components['schemas']['ApprovalCard'];
 
 /** UMB-P07 `/v1/me/home`: the person's Home document, generated from the gateway's OpenAPI (`@onemind/sdk`). */
-export type { HomeBody, HomeView } from '@onemind/sdk';
+export type { AppearanceView, HomeBody, HomeView } from '@onemind/sdk';
 
 /** `GET /v1/users` (owner only, §12.6). */
 export interface UserInfo {
@@ -760,6 +760,32 @@ export interface KillSwitch {
   changed_by?: { id: string; kind: PrincipalKind } | null;
   changed_at?: string | null;
   reason?: string | null;
+}
+
+/** `GET`/`PUT /v1/instance/mode`: the box's mode. Omni lasts 30 minutes and then falls back to `previous_mode`. */
+export type HubMode = 'calm' | 'focus' | 'away' | 'night' | 'ops' | 'omni';
+export interface HubModeState {
+  mode: HubMode;
+  previous_mode?: HubMode | null;
+  expires_at?: string | null;
+  observed_at: string;
+}
+
+/** C9 software Stop, `/v1/stop`. Tightening is open to every sign-in; releasing is owner-only and asks for a passkey. */
+export type StopLevel = 'pause' | 'freeze' | 'safe_state';
+export type StopDuration = '15m' | '1h' | 'until_resumed';
+export interface StopRequest {
+  scope: { kind: 'everything' | 'category' | 'place' | 'node' | 'started_by'; id?: string | null };
+  level: StopLevel;
+  duration: StopDuration;
+}
+export interface StopView extends StopRequest {
+  id: string;
+  active: boolean;
+  created_at: string;
+  expires_at: string | null;
+  resumed_at: string | null;
+  targets: { kind: string; id: string; status: 'confirmed' | 'unconfirmed'; detail: string }[];
 }
 
 // ---- System screens (OS updates, usage, network, controls) ----
@@ -825,6 +851,11 @@ export interface AppMetrics {
   at: string;
   components: Array<{ name: string; cpu_millicores: number | null; mem_mb: number | null; restarts: number }>;
 }
+/** `GET /v1/ssh` (owner only): the box's SSH switch, its rules and the keys that may log in. */
+export interface SshView {
+  service: { available: boolean; reason: string | null; message: string | null; state: string; enabled: boolean; running: boolean; port: number; user: string; reach: string[]; password_login: boolean };
+  keys: Array<{ id: string; fingerprint: string; type: string; bits: number | null; comment: string }>;
+}
 /** `GET /v1/mesh` (the names and mode only; addresses are never asked for). */
 export interface MeshView {
   mode: string;
@@ -855,3 +886,58 @@ export type HealthState = SdkStatusView['state'];
 
 /** `GET /v1/sites`: a site's reference anchors (plan x,y in metres with their WGS-84 place), floors and areas. */
 export type GeoSite = components['schemas']['GeoSite'];
+/** `GET /v1/map/packs`: the PMTiles packs installed on the box (id, region, bytes, sha256) and its free bytes. */
+export type MapPacks = components['schemas']['Packs'];
+export type MapPack = components['schemas']['InstalledPack'];
+
+/** Move to OneMind (`/v1/move/*`): one move per person, three real numbers per kind, the clean-up lock. */
+export type MoveJob = components['schemas']['MoveJob'];
+export type MoveKindProgress = components['schemas']['MoveKindProgress'];
+export type MoveKindOption = components['schemas']['MoveKindOption'];
+export type MoveContactIn = components['schemas']['ContactIn'];
+export type MoveEventIn = components['schemas']['EventIn'];
+export type MoveKind = MoveKindOption['kind'];
+
+/** G8: the sensors a phone may lend to its box, one approval at a time. */
+export type PhoneSensor = 'camera' | 'microphone' | 'gps' | 'notifications';
+export type PhoneNetwork = 'wifi' | 'cellular' | 'ethernet' | 'offline' | 'other';
+/** `PUT /v1/me/phone-node`: only what the person chose to share. */
+export interface PhoneNodeReport {
+  label: string;
+  battery_pct?: number | null;
+  charging?: boolean | null;
+  storage_free_bytes?: number | null;
+  storage_total_bytes?: number | null;
+  network: PhoneNetwork;
+  share_position: boolean;
+  latitude?: number | null;
+  longitude?: number | null;
+  accuracy_m?: number | null;
+  lends: PhoneSensor[];
+}
+/** `GET /v1/phone-nodes`: this person's phones as the box sees them. */
+export interface PhoneNodeView {
+  id: string;
+  kind: 'phone';
+  label: string;
+  status: NodeStatus;
+  last_seen: string;
+  battery_pct: number | null;
+  charging: boolean | null;
+  storage_free_bytes: number | null;
+  storage_total_bytes: number | null;
+  network: PhoneNetwork;
+  position: { latitude: number; longitude: number; accuracy_m: number | null } | null;
+  lends: PhoneSensor[];
+  grants: Array<{ sensor: PhoneSensor; until: string }>;
+}
+export interface PhoneSensorRequest {
+  id: string;
+  phone_id: string;
+  sensor: PhoneSensor;
+  reason: string;
+  requested_by: string;
+  created_at: string;
+  expires_at: string;
+  state: 'pending' | 'allowed' | 'denied' | 'expired';
+}

@@ -35,7 +35,7 @@ jobs:
             bundles: app,dmg
             pattern: '*.dmg'
           - os: windows-2025    # Windows 11 class; WebView2 is part of the OS
-            bundles: nsis
+            bundles: nsis,msi     # the .exe installer and the .msi (managed rollouts); both under 25 MB
             pattern: '*-setup.exe'
           - os: ubuntu-24.04    # Linux tray (StatusNotifier / AppIndicator); .deb and AppImage
             bundles: deb,appimage
@@ -66,7 +66,7 @@ jobs:
         shell: bash
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libssl-dev libxdo-dev libdbus-1-dev pkg-config build-essential
+          sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libssl-dev libxdo-dev libdbus-1-dev libasound2-dev pkg-config build-essential
       - run: npm ci
       - name: Icons from the brand sources (desktop/assets, written by scripts/brand-sync.py)
         run: npm run icons && npm run icons:tray
@@ -84,12 +84,21 @@ jobs:
           size=$(wc -c < "$f")
           echo "$f: $size bytes"
           test "$size" -lt 26214400
+      - name: Windows .msi under 25 MB
+        if: runner.os == 'Windows'
+        run: |
+          f=$(find src-tauri/target/release/bundle -type f -name '*.msi' | head -1)
+          test -n "$f" || { echo "no .msi found"; exit 1; }
+          size=$(wc -c < "$f")
+          echo "$f: $size bytes"
+          test "$size" -lt 26214400
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: onemind-desktop-${{ matrix.os }}
           path: |
             desktop/src-tauri/target/release/bundle/dmg/*.dmg
             desktop/src-tauri/target/release/bundle/nsis/*-setup.exe
+            desktop/src-tauri/target/release/bundle/msi/*.msi
             desktop/src-tauri/target/release/bundle/deb/*.deb
             desktop/src-tauri/target/release/bundle/appimage/*.AppImage
           if-no-files-found: error

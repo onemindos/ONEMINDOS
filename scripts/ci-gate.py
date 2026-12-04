@@ -28,7 +28,10 @@ import urllib.parse
 import urllib.request
 
 INFORMATIONAL = frozenset({
-    "api-fuzz", "go-fuzz", "perf-smoke", "security-nightly", "net-2vm", "net-mesh", "apps-gate-all", "restore-drill",
+    "api-fuzz", "go-fuzz", "perf-smoke", "security-nightly", "net-2vm", "apps-gate-all", "restore-drill",
+    # net-mesh is NOT here: founder decision 2026-12-03 (D-044, #1648) makes it a blocking check. Its M-5 and M-9
+    # checks prove the box sends no packet to Tailscale company servers, even while our own Headscale is down, so
+    # a PR that changes the mesh, its install path or its image files cannot merge while that proof fails.
     # Founder decision 2026-12-02 (9:40 PM ET): the Market app gates no longer hold OS merges. An app
     # whose upstream image has an unfixed CVE is a catalogue problem, not an OS one: the gate still
     # runs and reports, the box refuses blocked apps at install (Market 3.0 checks on the box), and

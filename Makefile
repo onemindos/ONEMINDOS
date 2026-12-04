@@ -20,7 +20,7 @@
 #   make rescue-test                                    -> out/rescue-x86_64-efi/ (RS1-RS5, CRITERIA-RESCUE.md)
 #   make bootlock  BOARD=x86_64-efi                     -> out/bootlock-<board>/ (B1-B6, CRITERIA-BOOTLOCK.md)
 #   make rollback  BOARD=x86_64-efi                     -> out/rollback-<board>/ (RB0-RB4, CRITERIA-ROLLBACK.md)
-#   make powercut  BOARD=x86_64-efi                     -> out/powercut-<board>/ (F26-F28 and F33, CRITERIA-FIRSTBOOT.md sections 21, 22 and 25)
+#   make powercut  BOARD=x86_64-efi                     -> out/powercut-<board>/ (F26-F28, F33 and F39, CRITERIA-FIRSTBOOT.md sections 21, 22, 25 and 36)
 #   make edge      BOARD=x86_64-efi                     -> out/edge-<board>/ (EG1-EG7, CRITERIA-EDGE.md; fixtures with EDGE=1)
 #   make sysextguard BOARD=x86_64-efi                   -> out/sysextguard-<board>/ (T-W19-01 X0-X7, CRITERIA-SYSEXT.md)
 #   make update-signed BOARD=x86_64-efi                 -> out/updatesigned-<board>/ (US0-US6, CRITERIA-UPDATE-SIGNED.md; remakes fixtures)
@@ -205,7 +205,7 @@ edge:
 	  --log /out/edge-$(BOARD)/serial.log --results /out/edge-$(BOARD)/results.json; \
 	  rc=$$?; rm -f $(OUT)/edge-$(BOARD)/work/disk.img; exit $$rc
 
-# Power cut in the first minute (test/qemu/powercut.py, CRITERIA-FIRSTBOOT.md sections 21, 22 and 25, F26-F28 and F33; VM 501 bug 1):
+# Power cut in the first minute (test/qemu/powercut.py, CRITERIA-FIRSTBOOT.md sections 21, 22, 25 and 36, F26-F28, F33 and F39; VM 501 bug 1, #1649):
 # QEMU is killed 25 s after first boot, then again after k3s's files were emptied (with and without an owner's
 # app); k3s must come back healthy (by itself, or after the owner approves the reset) and the owner's data must
 # survive. Copies the fixture disk like `firstboot`.

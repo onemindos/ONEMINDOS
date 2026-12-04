@@ -7,14 +7,14 @@ import { Text } from 'react-native';
 import { Features, OP } from '../api/client';
 import { makeAlerts } from '../api/fixtures';
 import { HubDataProvider } from '../data';
-import type { RootParams } from '../nav';
+import type { TabParams } from '../nav';
 import { SessionProvider, useSession, type SessionDeps } from '../session';
 import type { Connection } from '../storage';
 import { v0Api } from '../test/fakes';
 import { mockApi, mockConnection } from '../test/mockHub';
-import { InboxScreen } from './InboxScreen';
+import { InboxTab } from './InboxTab';
 
-type TestStack = Pick<RootParams, 'Inbox' | 'Tabs'>;
+type TestStack = { Inbox: TabParams['Inbox']; Tabs: TabParams | undefined; Approvals: TabParams['Approvals'] };
 const Stack = createNativeStackNavigator<TestStack>();
 
 function deps(c: Connection, makeApi?: SessionDeps['makeApi']): SessionDeps {
@@ -27,12 +27,13 @@ function Gate({ children }: { children: ReactNode }) {
   return s && s.features.source !== 'unknown' ? children : null;
 }
 
-function Approvals({ route }: NativeStackScreenProps<TestStack, 'Tabs'>) {
-  const target = route.params;
-  return <Text testID="approvals-tab">{target?.screen === 'Approvals' ? target.params?.id : undefined}</Text>;
+/** Stands in for the review: both the Alerts rows (via Tabs) and the Needs you rows (direct) land here with the request id. */
+function Approvals({ route }: NativeStackScreenProps<TestStack, 'Tabs'> | NativeStackScreenProps<TestStack, 'Approvals'>) {
+  const p = route.params as { screen?: string; params?: { id?: string }; id?: string } | undefined;
+  return <Text testID="approvals-tab">{p?.screen === 'Approvals' ? p.params?.id : p?.id}</Text>;
 }
 
-async function renderInbox(d: SessionDeps, gate = true) {
+async function renderInbox(d: SessionDeps, gate = true, initial: TabParams['Inbox'] = { segment: 'alerts' }) {
   await render(
     <SessionProvider deps={d}>
       {gate ? (
@@ -40,8 +41,9 @@ async function renderInbox(d: SessionDeps, gate = true) {
           <HubDataProvider intervalMs={0}>
             <NavigationContainer>
               <Stack.Navigator>
-                <Stack.Screen name="Inbox" component={InboxScreen} />
+                <Stack.Screen name="Inbox" component={InboxTab} initialParams={initial} />
                 <Stack.Screen name="Tabs" component={Approvals} />
+                <Stack.Screen name="Approvals" component={Approvals} />
               </Stack.Navigator>
             </NavigationContainer>
           </HubDataProvider>
@@ -51,7 +53,7 @@ async function renderInbox(d: SessionDeps, gate = true) {
   );
 }
 
-describe('Inbox screen', () => {
+describe('Inbox tab', () => {
   it('shows open alerts and the owner\'s notifications, unread first-class, and marks all read', async () => {
     await renderInbox(deps(mockConnection('owner-demo'), mockApi));
     expect(await screen.findByTestId('alert-alrt_demo_01')).toBeTruthy();
@@ -102,5 +104,36 @@ describe('Inbox screen', () => {
     const api = v0Api({ features: async () => new Features([], 'openapi') });
     await renderInbox(deps({ mode: 'live', hubUrl: 'https://hub.example', token: 't' }, () => api));
     expect(await screen.findByText(/This hub has no inbox yet/)).toBeTruthy();
+  });
+});
+
+describe('Inbox tab segments', () => {
+  it('shows what needs a decision first, and a row opens its review', async () => {
+    await renderInbox(deps(mockConnection('owner-demo'), mockApi), true, {});
+    expect(await screen.findByTestId('inbox-needs-act-0001')).toBeTruthy();
+    expect(screen.queryByTestId('alert-alrt_demo_01')).toBeNull();
+    await fireEvent.press(screen.getByTestId('inbox-needs-act-0001'));
+    expect(await screen.findByTestId('approvals-tab')).toHaveTextContent('act-0001');
+  });
+
+  it('switches between Needs you, Alerts and Activity', async () => {
+    await renderInbox(deps(mockConnection('owner-demo'), mockApi), true, {});
+    await screen.findByTestId('inbox-needs-act-0001');
+    await fireEvent.press(screen.getByTestId('inbox-seg-alerts'));
+    expect(await screen.findByTestId('alert-alrt_demo_01')).toBeTruthy();
+    await fireEvent.press(screen.getByTestId('inbox-seg-activity'));
+    expect(await screen.findByTestId('activity-act-0001')).toBeTruthy();
+    expect(screen.getByTestId('inbox-seg-activity').props.accessibilityState.selected).toBe(true);
+  });
+
+  it('opens the segment a link names', async () => {
+    await renderInbox(deps(mockConnection('owner-demo'), mockApi), true, { segment: 'activity' });
+    expect(await screen.findByTestId('activity-act-0001')).toBeTruthy();
+  });
+
+  it('says plainly when nothing waits', async () => {
+    const api = v0Api({ features: async () => new Features([OP.me], 'openapi'), actions: async () => [] });
+    await renderInbox(deps({ mode: 'live', hubUrl: 'https://hub.example', token: 't' }, () => api), true, {});
+    expect(await screen.findByText('Nothing is waiting for you.')).toBeTruthy();
   });
 });

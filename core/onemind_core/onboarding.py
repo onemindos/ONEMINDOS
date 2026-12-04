@@ -2,6 +2,7 @@
 """First-run settings and the owner's recurring backup reminder."""
 from __future__ import annotations
 
+from contextlib import nullcontext
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING
 
@@ -17,6 +18,7 @@ if TYPE_CHECKING:
 
 SCHEMA = FeatureSchema("onboarding")
 REMINDER_INTERVAL = timedelta(days=7)
+BACKUP_DEFAULTS = {"backup_choice": "later", "backup_destination_id": None}
 
 
 class SettingsRow(Base):
@@ -41,12 +43,12 @@ class ReminderNoLongerDue(Exception):
 
 
 class OnboardingService(SqlRepository):
-    def read(self) -> dict:
-        with self.db.session() as s:
+    def read(self, *, session: Session | None = None) -> dict:
+        with (self.db.session() if session is None else nullcontext(session)) as s:
             row = s.get(SettingsRow, "box")
             if row is None:
-                return {"box_name": None, "time_zone": None, "backup_choice": "later",
-                        "backup_destination_id": None, "backup_reminder_at": None, "saved": False}
+                return {"box_name": None, "time_zone": None, **BACKUP_DEFAULTS, "backup_reminder_at": None,
+                        "saved": False}
             return {"box_name": row.box_name, "time_zone": row.time_zone, "backup_choice": row.backup_choice,
                     "backup_destination_id": row.backup_destination_id,
                     "backup_reminder_at": iso(row.backup_reminder_at), "saved": True}
@@ -61,10 +63,18 @@ class OnboardingService(SqlRepository):
                 (SettingsRow.backup_choice == "later", func.coalesce(SettingsRow.backup_reminder_at, reminder)),
                 else_=reminder,
             )
-        insert = self.db.insert()(SettingsRow).values(id="box", **insert_values)
+        # One upsert, not four independent settings writes; readers see a complete replacement.
         with self.db.session.begin() as s:
-            s.execute(insert.on_conflict_do_update(index_elements=[SettingsRow.id], set_=changes))
+            self._upsert(s, insert_values, changes)
         return values | {"saved": True}
+
+    def import_box_settings(self, session: Session, *, box: dict, changes: dict) -> None:
+        # A new box needs backup defaults. Existing rows keep any settings the import did not select.
+        self._upsert(session, {**BACKUP_DEFAULTS, **box}, changes)
+
+    def _upsert(self, session: Session, values: dict, changes: dict) -> None:
+        insert = self.db.insert()(SettingsRow).values(id="box", **values)
+        session.execute(insert.on_conflict_do_update(index_elements=[SettingsRow.id], set_=changes))
 
     def remind_about_backup(self, notify: NotifyService, now: datetime) -> bool:
         now = utc(now)

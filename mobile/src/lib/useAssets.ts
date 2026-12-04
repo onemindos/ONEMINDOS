@@ -3,11 +3,13 @@
 // memory. When the connection drops the last map stays on screen and every label keeps counting its age.
 // The gateway does not replay removals on reconnect (eventstream.py), so each new connection's snapshot is collected
 // into a fresh map and swapped in when `stream.snapshot` arrives: an asset removed meanwhile disappears.
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { AppState } from 'react-native';
 import { OP } from '../api/client';
 import type { HubEvent } from '../api/types';
 import { useSignedIn } from '../session';
+import type { Saved } from '../sync/snapshots';
+import { useSyncOptional } from '../sync/SyncProvider';
 import { EventStream, type StreamState } from './events';
 import { applyAssetEvent, type AssetMap } from './map';
 
@@ -20,11 +22,40 @@ export interface AssetFeed {
   store?: string;
   /** The snapshot's count differs from the values received: the map may be missing some. */
   incomplete: boolean;
+  /** G3b: set when `assets` is the copy saved on this phone (the box has not answered yet in this run), not live values. */
+  savedAt?: number;
 }
+
+/** Keep a copy of the map at most this often. */
+export const MAP_SAVE_EVERY_MS = 15_000;
 
 export function useAssets(): AssetFeed {
   const { api, features } = useSignedIn();
   const [feed, setFeed] = useState<AssetFeed>({ assets: {}, state: 'off', ready: false, incomplete: false });
+  // G3b: the last map the box showed is kept on the phone, so the Map opens with it (ages counting) when the box is out of reach.
+  const sync = useSyncOptional();
+  const syncReady = !!sync?.ready;
+  const syncRef = useRef(sync);
+  syncRef.current = sync;
+  const [saved, setSaved] = useState<Saved<AssetMap>>();
+  const lastSave = useRef(0);
+  const empty = !feed.ready && Object.keys(feed.assets).length === 0;
+  useEffect(() => {
+    if (!syncReady || !empty) return;
+    let alive = true;
+    void syncRef.current?.snapshot<AssetMap>('map').then((c) => { if (alive) setSaved(c); });
+    return () => { alive = false; };
+  }, [syncReady, empty]);
+  useEffect(() => {
+    if (!feed.ready || feed.state !== 'open' || feed.incomplete) return;
+    // The newest values are always saved: a change inside the quiet period is written when it ends.
+    const wait = Math.max(0, lastSave.current + MAP_SAVE_EVERY_MS - Date.now());
+    const timer = setTimeout(() => {
+      lastSave.current = Date.now();
+      void syncRef.current?.saveSnapshot('map', feed.assets);
+    }, wait);
+    return () => clearTimeout(timer);
+  }, [feed.assets, feed.ready, feed.state, feed.incomplete]);
 
   useEffect(() => {
     const ep = features.has(OP.events) ? api.eventsEndpoint() : undefined;
@@ -85,5 +116,5 @@ export function useAssets(): AssetFeed {
     };
   }, [api, features]);
 
-  return feed;
+  return empty && saved ? { ...feed, assets: saved.value, savedAt: saved.savedAt } : feed;
 }

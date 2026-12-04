@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 import { Text, View } from 'react-native';
 import type { NodeRecord } from '../api/types';
+import { OP } from '../api/client';
 import { useHubData, useNow } from '../data';
+import { useLoad } from '../lib/useLoad';
+import { useSignedIn } from '../session';
 import { effectiveStatus, formatAgo, secondsSince, type Freshness } from '../lib/time';
 import { Badge, Card, H1, Loading, Notice, P, Row, Screen, STATUS_TONE, s } from '../ui/bits';
 import { useTheme } from '../ui/theme';
@@ -47,6 +50,31 @@ function NodeCard({ n, now, f }: { n: NodeRecord; now: number; f: Freshness }) {
   );
 }
 
+/** Phones that report themselves to the box (G8). Nothing here when none has: no invented rows. */
+export function PhoneNodes() {
+  const { api, features } = useSignedIn();
+  const served = features.has(OP.phoneNodes);
+  const phones = useLoad(async () => (served ? api.phoneNodes() : []), [api, served]);
+  const list = phones.data ?? [];
+  if (!served || list.length === 0) return null;
+  return (
+    <>
+      <H1>Phones</H1>
+      {list.map((n) => (
+        <Card key={n.id} testID={`phone-node-${n.id}`}>
+          <View style={s.row}>
+            <Text style={{ fontWeight: '600' }}>{n.label}</Text>
+            <Badge label={n.status} tone={STATUS_TONE[n.status]} />
+          </View>
+          <P muted small>phone · last seen {formatAgo(secondsSince(n.last_seen, Date.now()))}</P>
+          <Row label="Battery" value={n.battery_pct == null ? 'unknown' : `${n.battery_pct}%${n.charging ? ' charging' : ''}`} />
+          <Row label="Network" value={n.network} />
+        </Card>
+      ))}
+    </>
+  );
+}
+
 export function NodesScreen() {
   const now = useNow();
   const { nodes, fetchedAt, hubOffsetMs, loading } = useHubData();
@@ -54,9 +82,10 @@ export function NodesScreen() {
   const list = [...(nodes ?? [])].sort((a, b) => (a.role === 'hub' ? -1 : b.role === 'hub' ? 1 : a.hostname.localeCompare(b.hostname)));
   return (
     <Screen testID="nodes">
-      <H1>Nodes</H1>
+      <H1>Machines</H1>
       <P muted small>A node is stale after 30 s without a heartbeat and offline after 2 minutes.</P>
       {list.length === 0 ? <P muted>No node has reported yet.</P> : list.map((n) => <NodeCard key={n.node_id} n={n} now={now} f={{ fetchedAt, hubOffsetMs }} />)}
+      <PhoneNodes />
     </Screen>
   );
 }

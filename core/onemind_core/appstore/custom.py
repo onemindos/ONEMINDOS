@@ -49,6 +49,8 @@ log = logging.getLogger("onemind.appstore")
 KEEP_CHECKOUTS = 5  # newest revisions whose checkout stays on disk (plus the served and deployed ones)
 CONTAINERFILES = ("Containerfile", "Dockerfile")
 STUDIO_SCHEME = "studio://"
+# Revisions generated on the box (Studio templates, Compose and Helm plans, Market 2.0): no remote to fetch again.
+LOCAL_SCHEMES = (STUDIO_SCHEME, "compose://", "helm://")
 
 
 class SigningPolicy(Protocol):
@@ -194,7 +196,15 @@ class CustomApps:
     def plan_studio(self, p: Principal, template: str, app_id: str, files: dict[str, str]) -> dict:
         if not p.is_owner:
             raise ApiError(403, "permission_denied", "only an owner can plan a Studio app")
-        url = f"{STUDIO_SCHEME}{template}/{app_id}"
+        return self.plan_local(p, f"{STUDIO_SCHEME}{template}/{app_id}", template, app_id, files)
+
+    def plan_local(self, p: Principal, url: str, ref: str, app_id: str, files: dict[str, str]) -> dict:
+        """A revision from files made on this box (a Studio template, a converted Compose file, a rendered
+        Helm chart). Exactly the Git path from here on: the same manifest checks, scan and approval."""
+        if not p.is_owner:
+            raise ApiError(403, "permission_denied", "only an owner can plan an app")
+        if not url.startswith(LOCAL_SCHEMES):
+            raise _refuse(422, "not a local app source")
         commit = hashlib.sha256(json.dumps(files, sort_keys=True).encode()).hexdigest()[:40]
         root = self.store.fetcher.path(self.key(url), commit)
         with self._lock:
@@ -202,7 +212,7 @@ class CustomApps:
             if clash:
                 raise _refuse(409, clash, reason="app_id_taken")
             self._save_studio_checkout(root, files)
-            return self._record(p, url, template, commit, root)
+            return self._record(p, url, ref, commit, root)
 
     @staticmethod
     def _save_studio_checkout(root: Path, files: dict[str, str]) -> None:
@@ -301,7 +311,7 @@ class CustomApps:
             return
         keep = {r.commit for r in revs[-KEEP_CHECKOUTS:]}
         keep |= {r.commit for r in revs if r.revision in (app.current_revision, app.deployed_revision)}
-        if app.url.startswith(STUDIO_SCHEME):
+        if app.url.startswith(LOCAL_SCHEMES):
             keep |= {r.commit for r in revs if r.deployed_at is not None}  # no remote source for rollback
         base = self.store.fetcher.path(self.key(app.url), "x").parent
         if not base.is_dir():
@@ -358,10 +368,10 @@ class CustomApps:
                     raise _refuse(409, "that revision is already running", reason="already_deployed")
             fetcher = self.store.fetcher
             try:
-                if app.url.startswith(STUDIO_SCHEME):
+                if app.url.startswith(LOCAL_SCHEMES):
                     root = fetcher.path(self.key(app.url), target.commit)
                     if root.is_symlink() or not root.is_dir():
-                        raise FetchError("the local Studio revision is missing")
+                        raise FetchError("the local revision is missing")
                 else:
                     root = fetcher.fetch(self.key(app.url), app.url, target.commit)
             except FetchError as exc:

@@ -484,7 +484,15 @@ def register(app: FastAPI, gw: Gateway) -> None:
                 and inputs.loosens(pid, body.external_inputs, body.accept_injection_risk)):
             via = ident.require_step_up(ctx_of(request), p, "declare what an agent reads", op="agents.inputs.set",
                                         target=name, body=body.model_dump(mode="json"))
-        return inputs.set(p, pid, body.external_inputs, body.accept_injection_risk, via=via)
+        before = set(inputs.inputs(pid, "agent")) if NAME_RE.fullmatch(pid) else set()
+        out = inputs.set(p, pid, body.external_inputs, body.accept_injection_risk, via=via)
+        if set(body.external_inputs) - before:
+            # Gateway permissions PR 9: it now reads more outside text, so the rules naming it wait for the
+            # owner to confirm them again (the AIG-04 guard refuses its tainted requests either way).
+            svc = getattr(request.app.state, "automation", None)
+            if svc is not None:
+                svc.policies.pause_naming(pid if pid.startswith("agent:") else f"agent:{pid}", "became_exposed")
+        return out
 
     @app.put("/v1/agents/{name}/budget", operation_id="agents.budget.set", tags=TAGS,
              responses={200: {"model": AgentView}, **error_responses(401, 403, 422)})

@@ -11,7 +11,7 @@ import { hubNode, installOffer, usedPct } from '../lib/system';
 import { SessionProvider, useSession, type SessionDeps } from '../session';
 import type { Connection } from '../storage';
 import { v0Api } from '../test/fakes';
-import { MoreScreen } from './MoreScreen';
+import { YouScreen } from './YouScreen';
 import { DeviceInfoScreen, LiveUsageScreen, NetworkScreen, OsUpdatesScreen, SystemControlsScreen } from './SystemScreens';
 
 const LIVE: Connection = { mode: 'live', hubUrl: 'https://hub.example', token: 't' };
@@ -166,12 +166,12 @@ describe('Network', () => {
   });
 });
 
-describe('More: System section', () => {
+describe('You: Your box group', () => {
   it('lists only what the hub serves', async () => {
-    await mount(<MoreScreen />, [OP.me, OP.osUpdates], { alerts: async () => [] });
-    expect(await screen.findByTestId('more-OsUpdates')).toBeTruthy();
-    expect(screen.getByTestId('more-DeviceInfo')).toBeTruthy();
-    for (const k of ['SystemControls', 'LiveUsage', 'Network']) expect(screen.queryByTestId(`more-${k}`)).toBeNull();
+    await mount(<YouScreen />, [OP.me, OP.osUpdates], { alerts: async () => [] });
+    expect(await screen.findByTestId('you-OsUpdates')).toBeTruthy();
+    expect(screen.getByTestId('you-DeviceInfo')).toBeTruthy();
+    for (const k of ['SystemControls', 'LiveUsage', 'Network']) expect(screen.queryByTestId(`you-${k}`)).toBeNull();
   });
 });
 

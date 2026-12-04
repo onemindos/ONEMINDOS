@@ -104,6 +104,16 @@ export interface TokenCreated extends TokenInfo {
 
 export type Severity = 'info' | 'warning' | 'critical';
 
+/** A button on a notification. `revoke` (set only by the gateway on an approval.auto notice) ends the rule `policy_id` names. */
+export interface NotificationAction {
+  id: string;
+  label: string;
+  kind: 'open' | 'request' | 'revoke';
+  link?: string | null;
+  request?: Record<string, unknown> | null;
+  policy_id?: string | null;
+}
+
 export interface NotificationItem {
   id: string;
   severity: Severity;
@@ -116,6 +126,8 @@ export interface NotificationItem {
   alert_id: string | null;
   created_at: string;
   read_at: string | null;
+  /** Buttons the gateway attached (an approval.auto notice carries Revoke rule, never Approve). */
+  actions?: NotificationAction[];
 }
 
 export interface ChannelInfo {

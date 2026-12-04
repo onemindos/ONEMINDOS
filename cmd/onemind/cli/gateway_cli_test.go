@@ -502,3 +502,15 @@ func TestUpdatePolicySetSkipsAISchedulePolicyWhenAbsent(t *testing.T) {
 		t.Fatalf("ai_schedule sent as %v", put[0].body["ai_schedule"])
 	}
 }
+
+// design 25b: --new-folder files a copy into a new folder of the owner's Files.
+func TestBackupRestoreNewFolder(t *testing.T) {
+	g := asOwner(t)
+	if r := run(t, "", false, "backup", "restore", "abcd1234", "--app", "photos", "--new-folder", "--json"); r.code != 0 {
+		t.Fatalf("%+v", r)
+	}
+	q := g.requests("POST", "/v1/restores")
+	if len(q) != 1 || q[0].body["target"] != "new_folder" {
+		t.Fatalf("sent %+v", q)
+	}
+}

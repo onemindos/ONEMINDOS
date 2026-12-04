@@ -8,8 +8,9 @@ The AI that really does things. Any OS. Any Platform. The lobster way. 🦞
 | | |
 |---|---|
 | Version | 2026.11.3 (upstream release `v2026.11.3`, published 2026-11-10) |
-| Licence | `MIT`, Market class **L1** (licence gate, scan of 2026-11-21) |
+| Licence | `MIT`, Market class **L1** (licence gate, scan of 2026-12-04) |
 | Tier | `blocked` (set by CI: sdk/tools/app-gate) |
+| Quality | `none` (computed by the gate from its evidence, never set by hand) |
 | Category | ai |
 | GitHub | <https://github.com/openclaw/openclaw> |
 | Website | <https://openclaw.ai> |
@@ -75,10 +76,10 @@ Earlier gate runs blocked this app (CRITICAL GHSA-cg2g-xh64-v4q7 in `dompurify` 
 
 ## Latest security scan
 
-Scanned 2026-11-21T15:52:33Z by `sdk/tools/app-gate`: **fail**. Licence `MIT` class L1; smoke test pass.
+Scanned 2026-12-04T02:05:54Z by `sdk/tools/app-gate`: **fail**. Licence `MIT` class L1; smoke test pass.
 
 | Image | Archs | CRITICAL (with fix) | HIGH | ClamAV | Secrets | cosign |
 |---|---|---|---|---|---|---|
-| `ghcr.io/openclaw/openclaw:2026.11.3@sha256:e73f689d663567f0fe3c5a85c54beb3e102dc21f0814bf375e9039ee2d2df51b` | amd64, arm64 | 3 (0) | 149 | 0 infected (daily-28190) | 1 | unsigned |
+| `ghcr.io/openclaw/openclaw:2026.11.3@sha256:e73f689d663567f0fe3c5a85c54beb3e102dc21f0814bf375e9039ee2d2df51b` | amd64, arm64 | 4 (1) | 164 | 0 infected (daily-28200) | 1 | unsigned |
 
 Trivy 0.76.2. A CRITICAL with a fix available fails the gate; other findings are recorded.

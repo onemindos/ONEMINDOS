@@ -21,7 +21,16 @@ export type AgentBrowserSiteRemoved = components["schemas"]["SiteRemoved"];
 export type AuditRecord = components["schemas"]["AuditRecord"];
 export type AuditVerify = components["schemas"]["AuditVerify"];
 export type LegacyTurnEvent = paths["/v1/legacy/turns"]["post"]["responses"][200]["content"]["application/x-ndjson"];
+/** The caller's OneMind rail: at most five moments, filtered by the mode (`GET /v1/me/moments`). */
+export type MomentList = components["schemas"]["MomentList"];
+/** One moment: a short card an app offers about one real record, request or machine; it always expires. */
+export type Moment = components["schemas"]["Moment"];
+/** The caller's push budget (at most three a day) and the apps and kinds they muted. */
+export type MomentSettingsView = components["schemas"]["MomentSettingsView"];
+export type MomentMode = NonNullable<MomentList["mode"]>;
 export type LegacyBriefing = paths["/v1/legacy/briefing"]["get"]["responses"][200]["content"]["application/json"];
+/** One section of the brief: its state, source and the lines (each with an in-app link and an age). */
+export type BriefSection = components["schemas"]["BriefSection"];
 /** This box's interfaces, gateway, DNS and listening ports, read only (`/v1/network`, owner only). */
 export type NetworkView = components["schemas"]["NetworkView"];
 /** What to change on a wired interface (`PUT /v1/network/{iface}`, P-08): a fixed IPv4 setup or back to DHCP. */
@@ -82,6 +91,8 @@ export type AllowRequest = components["schemas"]["AllowRequest"];
 /** The caller's own Home document (UMB-P07, `/v1/me/home`). */
 export type HomeView = components["schemas"]["HomeView"];
 export type HomeBody = components["schemas"]["HomeBody"];
+/** How the box looks for this person (`/v1/appearance`): mode, accent colours, wallpaper, brand. */
+export type AppearanceView = components["schemas"]["AppearanceView"];
 /** A Home document with the validator to send back on the next save. */
 export interface HomeWithEtag {
   home: HomeView;
@@ -330,6 +341,17 @@ export class OneMind {
         { ...(input.url === undefined ? {} : { url: input.url }), ...(input.publicKey === undefined ? {} : { public_key: input.publicKey }) }, idempotencyKey),
   };
 
+  /** Devices that joined through an integration (J3). Asking a device to act only FILES a physical action; a person approves it. */
+  readonly integrationDevices = {
+    list: () => this.call<components["schemas"]["IntegrationDevice"][]>({ method: "GET", path: "/v1/integration-devices" }),
+    requestCommand: async (deviceId: string, command: string, args: Record<string, string | number | boolean> = {}, idempotencyKey?: string): Promise<Action> => {
+      await this.instance.get(); // learn the hub clock first
+      const key = idempotencyKey ?? uuid4();
+      return this.call<Action>({ method: "POST", path: "/v1/actions", retry: true,
+        body: { type: "device.command", params: { device_id: deviceId, command, args }, idempotency_key: key, expires_at: this.expiryFor(key, 600_000) } });
+    },
+  };
+
   /** The event subject tree: who may publish where, and how long each stream keeps messages. Read only. */
   readonly subjects = {
     tree: () => this.call<components["schemas"]["SubjectTree"]>({ method: "GET", path: "/v1/subjects" }),
@@ -431,9 +453,21 @@ export class OneMind {
     /** Streams events from one chat turn, with a caller-supplied key for replaying the same turn. */
     turn: (body: components["schemas"]["Turn"], key: string, signal?: AbortSignal): AsyncIterable<LegacyTurnEvent> =>
       this.legacyTurn(body, key, signal),
-    briefing: (timezone?: string) => {
-      const query = timezone === undefined ? "" : `?timezone=${encodeURIComponent(timezone)}`;
-      return this.call<LegacyBriefing>({ method: "GET", path: `/v1/legacy/briefing${query}` });
+    /**
+     * The brief made by rules from the box's own views (sections with sources, ages and links).
+     * `words: "legacy"` also asks the on-box model to word the same facts; without a model it stays plain.
+     */
+    /**
+     * Reads a text aloud with the box's own voice (espeak-ng) and returns the WAV audio. The box makes it for this
+     * call and never stores it. A box with no voice engine answers 503 `unavailable`.
+     */
+    speak: (text: string, signal?: AbortSignal): Promise<Blob> => this.legacySpeak(text, signal),
+    briefing: (timezone?: string, opts: { words?: "rules" | "legacy" } = {}) => {
+      const params = new URLSearchParams();
+      if (timezone !== undefined) params.set("timezone", timezone);
+      if (opts.words !== undefined) params.set("words", opts.words);
+      const query = params.toString();
+      return this.call<LegacyBriefing>({ method: "GET", path: `/v1/legacy/briefing${query ? `?${query}` : ""}` });
     },
   };
 
@@ -500,6 +534,20 @@ export class OneMind {
   };
 
   readonly me = {
+    moments: {
+      /** The rail: at most five, attention first; `mode` previews another mode instead of the box's. */
+      list: (mode?: MomentMode) =>
+        this.call<MomentList>({ method: "GET", path: `/v1/me/moments${mode ? `?mode=${encodeURIComponent(mode)}` : ""}`, retry: true }),
+      /** Hide one card ("this"), Fewer like this ("kind") or Not from this app ("app"), for the caller only. */
+      dismiss: (id: string, scope: "this" | "kind" | "app" = "this") =>
+        this.call<MomentSettingsView>({ method: "POST", path: `/v1/me/moments/${encodeURIComponent(id)}/dismiss`, body: { scope } }),
+      settings: {
+        get: () => this.call<MomentSettingsView>({ method: "GET", path: "/v1/me/moments/settings", retry: true }),
+        /** Replace the caller's choices; the push budget can be lowered, never raised above three. */
+        save: (body: { push_limit: number; muted: string[] }) =>
+          this.call<MomentSettingsView>({ method: "PUT", path: "/v1/me/moments/settings", body }),
+      },
+    },
     spaces: {
       get: async (): Promise<SpacesWithEtag> => {
         const { body, headers } = await this.raw<SpacesDocument>({ method: "GET", path: "/v1/me/spaces", retry: true });
@@ -520,6 +568,13 @@ export class OneMind {
       save: async (doc: HomeBody, etag: string): Promise<HomeWithEtag> => {
         const { body, headers } = await this.raw<HomeView>({ method: "PUT", path: "/v1/me/home", body: doc, headers: { "If-Match": etag } });
         return { home: body, etag: headers.get("etag") ?? "" };
+      },
+    },
+    appearance: {
+      /** How the box looks for this person, and its ETag (it changes when their Home appearance does). */
+      get: async (): Promise<{ appearance: AppearanceView; etag: string }> => {
+        const { body, headers } = await this.raw<AppearanceView>({ method: "GET", path: "/v1/appearance", retry: true });
+        return { appearance: body, etag: headers.get("etag") ?? "" };
       },
     },
   };
@@ -664,6 +719,30 @@ export class OneMind {
         throw this.responseError(res, error);
       }
       yield* readLegacyEvents(res, ctrl.signal);
+    } finally {
+      ctrl.abort();
+      signal?.removeEventListener("abort", abort);
+    }
+  }
+
+  private async legacySpeak(text: string, signal?: AbortSignal): Promise<Blob> {
+    const ctrl = new AbortController();
+    const abort = () => ctrl.abort(signal?.reason);
+    checkAborted(signal);
+    signal?.addEventListener("abort", abort, { once: true });
+    const req: Req = { method: "POST", path: "/v1/legacy/speak", body: { text }, headers: { Accept: "audio/wav" } };
+    try {
+      this.checkTransport();
+      let res = await this.fetchResponse(req, ctrl);
+      if (res.status === 401 && this.tokens.onUnauthenticated && (await this.tokens.onUnauthenticated())) {
+        res = await this.fetchResponse(req, ctrl);
+      }
+      if (!res.ok) {
+        const error = await res.json().catch(() => undefined);
+        checkAborted(ctrl.signal);
+        throw this.responseError(res, error);
+      }
+      return await res.blob();
     } finally {
       ctrl.abort();
       signal?.removeEventListener("abort", abort);

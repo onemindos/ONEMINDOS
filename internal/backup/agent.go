@@ -87,9 +87,20 @@ func New(cfg Config) (*Agent, error) {
 		return NewRestic(&c, t, ExecRunner{})
 	}
 	a.Units = func(context.Context) ([]Unit, error) { c := a.conf(); return BuildUnits(&c, ExecRunner{}), nil }
-	a.Jobs = &JobVerifier{PubKeyFile: cfg.JobPubKeyFile, DonePath: filepath.Join(cfg.StateDir, "jobs-done.json"),
-		Now: func() time.Time { return a.Now() }}
+	a.Jobs = jobVerifier(cfg, func() time.Time { return a.Now() })
 	return a, nil
+}
+
+// jobVerifier is the agent's check of signed jobs: v1 from the gateway on this box, or, on a joined
+// machine (JobNodeID), only v2 jobs addressed to it (forwarded by internal/nodebackup; D-029).
+func jobVerifier(cfg Config, now func() time.Time) *JobVerifier {
+	done := filepath.Join(cfg.StateDir, "jobs-done.json")
+	if cfg.JobNodeID == "" {
+		return &JobVerifier{PubKeyFile: cfg.JobPubKeyFile, DonePath: done, Now: now}
+	}
+	v := NewNodeJobVerifier(cfg.JobNodeID, cfg.JobPubKeyFile, done)
+	v.Now = now
+	return v
 }
 
 func newAgent(cfg Config, st *Store) *Agent {
@@ -260,7 +271,9 @@ func (a *Agent) runLocked(ctx context.Context, req RunRequest) (Run, error) {
 			}
 		}
 	}
-	if !t.AppendOnly {
+	// Sovereign repositories keep their snapshot IDs stable for every published
+	// copy. Retiring copies and their snapshots needs a separate lifecycle.
+	if !t.AppendOnly && !t.Sovereign {
 		for _, u := range units {
 			if err := a.forget(ctx, repo, u.Name, keepClass(req.Reason)); err != nil {
 				a.Log.Warn("retention failed", "unit", u.Name, "error", err)

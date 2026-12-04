@@ -6,6 +6,7 @@ import { useMemo, useState } from 'react';
 import { Pressable, useWindowDimensions, Text, View } from 'react-native';
 import Svg, { G, Path, Rect, Circle, Line, Text as SvgText } from 'react-native-svg';
 import { OP } from '../api/client';
+import { currentPosition, requestLocationPermission } from '../device/location';
 import type { GeoSite } from '../api/types';
 import { useHubData, useNow } from '../data';
 import { liveIndicator, LIVE_WORD } from '../lib/health';
@@ -25,10 +26,16 @@ import {
   type Asset,
   type Freshness,
 } from '../lib/map';
+import { localPacks } from '../lib/mapPacks';
+import { emptyLayerNote, findHidden, isTak, findPins, LAYER_WORD, splitAssets, takPlaced, type FindPin, type LayerId } from '../lib/mapLayers';
 import { useAssets, type AssetFeed } from '../lib/useAssets';
+import { useFind } from '../lib/useFind';
 import { useLoad } from '../lib/useLoad';
 import { useSignedIn } from '../session';
-import { Card, H1, H2, Loading, Notice, P, Screen } from '../ui/bits';
+import { savedLine } from '../sync/useSaved';
+import { Button, Card, H1, H2, Loading, Notice, P, Screen } from '../ui/bits';
+import { MapAreas } from './MapAreas';
+import { MapLibreMap, type Me } from './MapLibreMap';
 import { font, radius, radiusControl, space, touchTarget, useTheme, type Palette } from '../ui/theme';
 
 const PLAN_H = 320;
@@ -211,6 +218,42 @@ function AssetRow({ a, now, on, onPress }: { a: Asset; now: number; on: boolean;
   );
 }
 
+/** The Find layer in words: each device that shares a position with its age, and the ones that do not, with the reason. */
+function FindList({ pins, hidden, now, on, onSelect }: { pins: FindPin[]; hidden: Array<{ id: string; label: string; why: string }>; now: number; on?: string; onSelect: (key: string) => void }) {
+  const t = useTheme();
+  return (
+    <View testID="find-list" style={{ gap: space.sm }}>
+      <H2>Find</H2>
+      {pins.map((p) => {
+        const word = `${p.label}${p.current ? ' (this phone)' : ''}`;
+        return (
+          <Pressable
+            key={p.id}
+            testID={`find-${p.id}`}
+            accessibilityRole="button"
+            accessibilityLabel={`${word}, ${FRESH_WORD[p.fresh]}, ${shortAge(ageSeconds(p.recordedAt, now))} ago`}
+            onPress={() => onSelect(`find.${p.id}`)}
+            style={{ minHeight: touchTarget, flexDirection: 'row', alignItems: 'center', gap: space.sm, padding: space.md, borderRadius: radiusControl, borderWidth: 1, borderColor: on === `find.${p.id}` ? t.accent : t.border, backgroundColor: t.card }}
+          >
+            <ShapeIcon f={p.fresh} />
+            <View style={{ flex: 1 }}>
+              <Text style={{ color: t.text, fontSize: font.md, fontWeight: font.semibold }}>{word}</Text>
+              <Text style={{ color: t.muted, fontSize: font.sm }}>{p.kind} · {FRESH_WORD[p.fresh]}</Text>
+            </View>
+            <Text style={{ color: t.text, fontSize: font.sm, fontVariant: ['tabular-nums'] }}>{shortAge(ageSeconds(p.recordedAt, now))}</Text>
+          </Pressable>
+        );
+      })}
+      {hidden.map((h) => (
+        <View key={h.id} testID={`find-off-${h.id}`} style={{ padding: space.md, borderRadius: radiusControl, borderWidth: 1, borderColor: t.border, backgroundColor: t.sunken }}>
+          <Text style={{ color: t.text, fontSize: font.md }}>{h.label}</Text>
+          <Text style={{ color: t.muted, fontSize: font.sm }}>{h.why}</Text>
+        </View>
+      ))}
+    </View>
+  );
+}
+
 type Gate = 'loading' | 'empty' | 'blocked';
 
 /** What an empty map means. "Nothing on the map yet" only when the box said its asset store is ready and the snapshot was empty. */
@@ -224,6 +267,7 @@ function gate(f: AssetFeed): Gate {
 
 /** One notice for the one thing that is going on; never two contradictory cards. */
 function notice(f: AssetFeed, count: number) {
+  if (f.savedAt !== undefined && f.state !== 'open') return <Notice tone="warn" text={`${savedLine(f.savedAt)} The box is out of reach or still connecting; every age keeps counting.`} />;
   if (f.state === 'off' || f.state === 'unsupported') return <Notice tone="warn" text="This box does not stream live values, so there is nothing to draw yet." />;
   if (f.state === 'forbidden') return <Notice tone="warn" text="You are not allowed to see device values on this box. Ask the owner." />;
   if (f.state === 'unauthenticated' || f.state === 'stopped') return <Notice tone="warn" text="The phone is not connected to the box. Sign in again or check the connection." />;
@@ -242,8 +286,29 @@ export function MapScreen() {
   const now = now0 + (hubOffsetMs ?? 0);
   const { api, features } = useSignedIn();
   const feed = useAssets();
+  const find = useFind();
+  const [layers, setLayers] = useState<ReadonlySet<LayerId>>(new Set<LayerId>(['devices', 'find', 'tak']));
+  const toggle = (l: LayerId) => setLayers((cur) => { const n = new Set(cur); if (n.has(l)) n.delete(l); else n.add(l); return n; });
   const sitesRes = useLoad<GeoSite[]>(() => (features.has(OP.sites) ? api.sites() : Promise.resolve([])), [api, features]);
-  const [view, setView] = useState<'plan' | 'list'>('plan');
+  // G2: the phone's kept map area (if any) turns the plan into a real map; its own position stays on the phone.
+  const [pack, setPack] = useState<string | undefined>(() => Object.keys(localPacks())[0]);
+  const [view, setView] = useState<'plan' | 'list' | 'map'>(pack ? 'map' : 'plan');
+  const [me, setMe] = useState<Me | undefined>();
+  const [meNote, setMeNote] = useState<string | undefined>();
+  const usePack = (id: string | undefined) => {
+    setPack(id);
+    setView(id ? 'map' : 'plan');
+  };
+  const locate = async () => {
+    setMeNote(undefined);
+    try {
+      await requestLocationPermission();
+      const p = await currentPosition();
+      setMe({ lat: p.latitude, lon: p.longitude });
+    } catch (e) {
+      setMeNote(e instanceof Error ? e.message : 'The phone could not find where it is.');
+    }
+  };
   const [siteId, setSiteId] = useState<string | undefined>();
   const [cls, setCls] = useState<string | undefined>();
   const [state, setState] = useState<Freshness | undefined>();
@@ -255,6 +320,7 @@ export function MapScreen() {
   const classes = useMemo(() => [...new Set(all.map((a) => a.cls))], [all]);
   const siteBounds = site ? boundsOf(site.anchors) : undefined;
   const visible = all.filter((a) => {
+    if (!layers.has(isTak(a) ? 'tak' : 'devices')) return false;
     if (cls && a.cls !== cls) return false;
     if (state && freshness(a, now) !== state) return false;
     if (siteBounds) {
@@ -264,9 +330,19 @@ export function MapScreen() {
     return true;
   });
   const counts = countsByFreshness(all, now);
+  const pins = useMemo(() => findPins(find.view, now), [find.view, now]);
+  const hiddenFind = useMemo(() => findHidden(find.view), [find.view]);
+  const split = useMemo(() => splitAssets(all), [all]);
+  const shown = splitAssets(visible);
+  const layerCount: Record<LayerId, number> = { devices: split.devices.length, find: pins.length, tak: split.tak.length };
+  const showLayers = feed.state !== 'off' || find.supported;
+  const findOn = layers.has('find') && find.supported;
   const chosen = selected ? feed.assets[selected] : undefined;
+  const chosenFind = selected?.startsWith('find.') ? pins.find((p) => `find.${p.id}` === selected) : undefined;
   const ind = liveIndicator(feed.state);
   const unplaced = visible.filter((a) => !positionOf(a)).length;
+  const showMap = !!pack && view === 'map';
+  const nativeMap = pack ? <MapLibreMap packId={pack} assets={shown.devices} tak={shown.tak} find={findOn ? pins : []} now={now} onSelect={setSelected} me={me} /> : null;
 
   return (
     <Screen testID="map">
@@ -280,13 +356,31 @@ export function MapScreen() {
       </View>
 
       {notice(feed, all.length)}
+      {showLayers && (
+        <View testID="map-layers" style={{ flexDirection: 'row', flexWrap: 'wrap', gap: space.sm }}>
+          {(['devices', ...(find.supported ? ['find'] : []), 'tak'] as LayerId[]).map((l) => (
+            <Chip key={l} testID={`layer-${l}`} text={`${LAYER_WORD[l]} ${layerCount[l]}`} on={layers.has(l)} onPress={() => toggle(l)} />
+          ))}
+        </View>
+      )}
+      {showLayers && layers.has('tak') && split.tak.length === 0 && feed.state === 'open' && feed.ready && (
+        <Notice tone="info" text={emptyLayerNote('tak', { feedOpen: feed.state === 'open', findSupported: find.supported, findFailed: find.failed })} />
+      )}
+      {showLayers && layers.has('tak') && split.tak.length > 0 && takPlaced(split.tak) < split.tak.length && (
+        <P muted small>{split.tak.length - takPlaced(split.tak)} TAK {split.tak.length - takPlaced(split.tak) === 1 ? 'unit has' : 'units have'} no position yet and show only in the list.</P>
+      )}
+      {find.supported && find.failed && <Notice tone="warn" text={find.view ? 'Find could not be refreshed. These are the last positions the box gave.' : emptyLayerNote('find', { feedOpen: feed.state === 'open', findSupported: true, findFailed: true })} />}
+      {findOn && !find.loading && !find.failed && pins.length === 0 && hiddenFind.length === 0 && (
+        <Notice tone="info" text={emptyLayerNote('find', { feedOpen: feed.state === 'open', findSupported: true, findFailed: false })} />
+      )}
+      {showMap && all.length === 0 && nativeMap}
 
       {all.length === 0 ? (
         gate(feed) === 'loading' ? (
           <Loading what="the map" />
         ) : gate(feed) === 'empty' ? (
           <Card testID="map-empty">
-            <H2>Nothing on the map yet</H2>
+            <H2>No devices on the map yet</H2>
             <P muted>
               When a sensor, camera, lock or machine reports to your box it appears here with the age of its last value. Add one from Apps, or ask the box owner.
             </P>
@@ -303,6 +397,7 @@ export function MapScreen() {
             </View>
           )}
           <View style={{ flexDirection: 'row', gap: space.sm }}>
+            {pack && <Chip text="Map" on={view === 'map'} onPress={() => setView('map')} testID="view-map" />}
             <Chip text="Plan" on={view === 'plan'} onPress={() => setView('plan')} testID="view-plan" />
             <Chip text="List" on={view === 'list'} onPress={() => setView('list')} testID="view-list" />
           </View>
@@ -315,6 +410,7 @@ export function MapScreen() {
             ))}
           </View>
 
+          {showMap && nativeMap}
           {view === 'plan' && <Plan assets={visible} sites={site ? [site] : sites} now={now} selected={selected} onSelect={setSelected} />}
           {view === 'plan' && unplaced > 0 && (
             <P muted small>
@@ -322,7 +418,7 @@ export function MapScreen() {
             </P>
           )}
           {chosen && <AssetCard a={chosen} now={now} onClose={() => setSelected(undefined)} />}
-          {(view === 'list' || !boundsOf(visible.flatMap((a) => positionOf(a) ?? []))) && (
+          {(view === 'list' || (view === 'plan' && !boundsOf(visible.flatMap((a) => positionOf(a) ?? [])))) && (
             <View style={{ gap: space.sm }}>
               {visible.length === 0 ? (
                 <P muted>No device matches this filter.</P>
@@ -331,6 +427,29 @@ export function MapScreen() {
               )}
             </View>
           )}
+        </>
+      )}
+
+      {chosenFind && (
+        <Card testID="find-card">
+          <Text style={{ color: t.text, fontSize: font.lg, fontWeight: font.semibold }}>{chosenFind.label}</Text>
+          <P muted>
+            {chosenFind.kind} · {FRESH_WORD[chosenFind.fresh]} · position {shortAge(ageSeconds(chosenFind.recordedAt, now))} old, shared by the device with your consent.
+          </P>
+          <Chip text="Close" on={false} onPress={() => setSelected(undefined)} testID="find-close" />
+        </Card>
+      )}
+      {findOn && (pins.length > 0 || hiddenFind.length > 0) && <FindList pins={pins} hidden={hiddenFind} now={now} on={selected} onSelect={setSelected} />}
+
+      {features.has(OP.mapPacks) && (
+        <>
+          {showMap && (
+            <View style={{ gap: space.sm }}>
+              <Button testID="map-locate" label="Show where I am" variant="secondary" onPress={() => void locate()} />
+              {meNote && <Notice tone="warn" text={meNote} />}
+            </View>
+          )}
+          <MapAreas using={pack} onUse={usePack} />
         </>
       )}
     </Screen>

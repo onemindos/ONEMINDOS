@@ -12,6 +12,7 @@ use serde_json::Value;
 use std::collections::HashSet;
 
 use crate::api::{self, Alert, Pending};
+use crate::deeplink;
 
 /// The newest items, read and unread, for the inbox view.
 pub const LIST_PATH: &str = "/v1/notifications?limit=30";
@@ -59,6 +60,9 @@ pub fn parse(v: &Value) -> Vec<Item> {
 pub struct Banner {
     pub title: String,
     pub body: String,
+    /// The `onemind://` link a click on the banner opens (deeplink.rs). Opening only shows the item;
+    /// a banner never approves.
+    pub open: String,
 }
 
 fn approval_banner(box_name: &str, p: &Pending) -> Banner {
@@ -70,18 +74,23 @@ fn approval_banner(box_name: &str, p: &Pending) -> Banner {
     Banner {
         title: format!("Approval needed on {box_name}"),
         body: format!("{who} asks: {what}. Review it in OneMind."),
+        open: deeplink::for_approval(&p.id),
     }
 }
 
 fn alert_banner(box_name: &str, a: &Alert) -> Banner {
     let lead = if a.severity == "critical" { "Critical alert" } else { "Alert" };
-    Banner { title: format!("{lead} on {box_name}"), body: a.title.clone() }
+    Banner { title: format!("{lead} on {box_name}"), body: a.title.clone(), open: deeplink::for_page(a.link.as_deref().or(Some("/alerts"))) }
 }
 
 fn item_banner(box_name: &str, it: &Item) -> Banner {
     let title = if it.title.is_empty() { "New notification".to_string() } else { it.title.clone() };
     let body = if it.body.is_empty() { "Open OneMind for details.".to_string() } else { api::clip(&it.body, 180) };
-    Banner { title: format!("{box_name}: {title}"), body }
+    let open = match &it.action_id {
+        Some(a) => deeplink::for_approval(a),
+        None => deeplink::for_page(it.link.as_deref()),
+    };
+    Banner { title: format!("{box_name}: {title}"), body, open }
 }
 
 /// Banners for what is new since the last call. `seen` holds keys across calls and is pruned to
@@ -140,6 +149,7 @@ pub fn banners(
         fresh.push(Banner {
             title: box_name.to_string(),
             body: format!("{more} more waiting. Open OneMind to see them."),
+            open: deeplink::NEEDS.to_string(),
         });
     }
     fresh
@@ -223,5 +233,28 @@ mod tests {
         banners("box", "Home", &[], None, None, &mut seen, false);
         assert!(!seen.contains("box/action/a1"));
         assert!(seen.contains("other/action/a9"));
+    }
+
+    #[test]
+    fn every_banner_opens_the_thing_it_is_about() {
+        use crate::deeplink::{parse, Target};
+        let open_of = |p: &[Pending], i: &[Item], a: &[Alert]| -> Vec<Option<Target>> {
+            banners("box", "Home", p, Some(i), Some(a), &mut HashSet::new(), false).iter().map(|x| parse(&x.open)).collect()
+        };
+        let mut linked = item("n2", None);
+        linked.link = Some("/backups".into());
+        let mut a = alert("al1", "open");
+        a.link = Some("/alerts".into());
+        // Approvals come first, then alerts, then inbox items.
+        let all = open_of(&[pending("a1")], &[item("n1", Some("a1")), linked.clone()], &[a]);
+        assert_eq!(all, vec![Some(Target::Approval("a1".into())), Some(Target::Hub("/alerts".into())), Some(Target::Hub("/backups".into()))]);
+        assert_eq!(open_of(&[], &[], &[alert("al2", "open")]), vec![Some(Target::Hub("/alerts".into()))], "an alert without a link opens Alerts");
+        assert_eq!(open_of(&[], &[item("n3", None)], &[]), vec![Some(Target::Needs)], "an item with nothing to open shows Needs you");
+        // An inbox item that is an approval opens its card.
+        assert_eq!(open_of(&[], &[item("n4", Some("a9"))], &[]), vec![Some(Target::Approval("a9".into()))]);
+        let many: Vec<Pending> = (0..5).map(|i| pending(&format!("p{i}"))).collect();
+        let summary = open_of(&many, &[], &[]);
+        assert_eq!(summary.len(), MAX_BANNERS + 1);
+        assert_eq!(summary[MAX_BANNERS], Some(Target::Needs));
     }
 }

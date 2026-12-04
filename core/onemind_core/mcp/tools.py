@@ -129,6 +129,9 @@ def tool_in_grant(p: Principal, name: str) -> bool:
 def resource_in_grant(p: Principal, uri: str) -> bool:
     name = {"catalog": "get_app", "actions": "get_action"}.get(uri.removeprefix("onemind://").split("/")[0], "")
     return tool_in_grant(p, name)
+def requested_by_agent(action: dict, agent_id: str) -> bool:
+    requester = action.get("requested_by") or {}
+    return requester.get("kind") == "agent" and requester.get("id") == agent_id
 
 
 def _under(prefix: str, fields: list[str]) -> list[str]:
@@ -304,7 +307,7 @@ class Catalogue:
         if installed is not None and not isinstance(installed, bool):
             raise RpcError(INVALID_PARAMS, "installed must be a boolean")
         cursor = _str(args, "cursor", max_len=20)
-        start = int(cursor) if cursor and cursor.isdigit() else 0
+        start = int(cursor) if cursor and cursor.isascii() and cursor.isdigit() else 0
         rows = self._apps(p, _str(args, "category", max_len=80), installed)
         page = rows[start: start + APPS_PAGE]
         s: dict[str, Any] = {"apps": page}
@@ -337,7 +340,7 @@ class Catalogue:
             a = self.svc.get_action(action_id)
         except ApiError:
             return None
-        if (a.get("requested_by") or {}).get("id") != p.id or not self._action_in_grant(p, a):
+        if not requested_by_agent(a, p.id) or not self._action_in_grant(p, a):
             return None
         return self._for_agent([a])[0]
 

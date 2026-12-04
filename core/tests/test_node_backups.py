@@ -66,6 +66,7 @@ def test_the_hub_run_leaves_the_worker_app_out_and_the_worker_gets_a_signed_job(
     assert [a["id"] for a in job["params"]["apps"]] == ["notes"] and job["params"]["units"] == ["app:notes"]
     assert job["params"]["apps"][0]["volumes"][0]["namespace"] == "app-notes"  # volumes only, as the agent insists
     assert job["params"]["run_id"].endswith(".pi5")
+    assert job["schema"] == "onemind.job/v2" and job["aud"] == "node:pi5"  # D-029: for that machine only
     bk.agent.key.public_key().verify(base64.b64decode(job.pop("sig")), canonical(job))
     assert {"unit": "app:notes", "node_id": "pi5", "state": "requested", "error": None} in run["units"]
     assert run["state"] == "succeeded"  # asked, with no claim that the machine finished

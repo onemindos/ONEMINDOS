@@ -90,6 +90,19 @@ class Verdicts(unittest.TestCase):
         self.assertFalse(self.run_ns(self.ns.ns1, self.WHERE, during.replace("PCODE=200", "PCODE=409"), after)[0][1])
         self.assertFalse(self.run_ns(self.ns.ns1, "DEV=\nCON=\nA0=\n")[0][1])
 
+    def test_ns1_waits_for_the_record_to_settle_but_demands_the_same_end_state(self):
+        # Battery flake NS1 (run 47268575787): the lease was back but the record still said pending for a moment.
+        during = "PCODE=200\nAPPLIED=1\nOLDGONE=0\nPENDING=enp0s3\nADDRS=192.0.2.50/24,\nMETHOD=manual\n"
+        after = "STATIC_LEFT=0\nADDRS=198.51.100.15/24,\nMETHOD=auto\nCONADDRS=\nPENDING=none\nLAST=rolled_back\n"
+        _, vm = self.run_ns(self.ns.ns1, self.WHERE, during, after)
+        self.assertIn(self.ns.STATE_SETTLED.rstrip("; "), vm.cmds[2], "the after step polls the record")
+        self.assertIn("grep -qx PENDING=none", self.ns.STATE_SETTLED)
+        self.assertIn("grep -qx LAST=rolled_back", self.ns.STATE_SETTLED)
+        self.assertIn("seq 1 30", self.ns.STATE_SETTLED, "bounded")
+        # Still pending after the whole wait: still a failure.
+        stale = after.replace("PENDING=none\nLAST=rolled_back", "PENDING=enp0s3\nLAST=none")
+        self.assertFalse(self.run_ns(self.ns.ns1, self.WHERE, during, stale)[0][1])
+
     def ns2(self, before=None, after=None):
         before = before or ("PCODE=200\nCCODE=200\nPENDING=none\nLAST=confirmed\nADDRS=198.51.100.15/24,\nMETHOD=manual\nDNS=192.0.2.53\nMODE=600\n"
                             "PENDING=none\nLAST=confirmed\n")

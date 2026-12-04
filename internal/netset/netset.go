@@ -264,11 +264,19 @@ func (m *Manager) save(cur, last *Change) error {
 }
 
 // Status reads the record and settles it against NetworkManager's own list of checkpoints, so a
-// rollback that NetworkManager did by itself shows up as rolled_back. It never waits behind an Apply or
-// Confirm in progress (those hold the lock for up to about 40 seconds of `nmcli up`): it then answers from
-// the record as it stands, and Watch settles it afterwards.
+// rollback that NetworkManager did by itself shows up as rolled_back. While a change is inside its window
+// it never waits behind an Apply, Confirm or Watch in progress (those hold the lock for up to about 40
+// seconds of `nmcli up`): it then answers from the record as it stands, and Watch settles it afterwards.
+// Once the window has ended, the record's "pending" is known to be stale, so Status waits (up to
+// StatusSettleWait, or until ctx ends) for the lock and settles the change, rather than reporting as
+// still waiting a change that NetworkManager has already rolled back.
 func (m *Manager) Status(ctx context.Context) Status {
 	if !m.mu.TryLock() {
+		if cur, _ := m.load(); cur != nil && cur.Result == ResultPending && !m.now().Before(cur.Deadline) &&
+			m.lockWithin(ctx, StatusSettleWait) {
+			defer m.mu.Unlock()
+			return m.statusLocked(ctx)
+		}
 		st := Status{Available: true}
 		if why := m.Unavailable(); why != "" {
 			st.Available, st.Reason = false, &why
@@ -282,6 +290,30 @@ func (m *Manager) Status(ctx context.Context) Status {
 	}
 	defer m.mu.Unlock()
 	return m.statusLocked(ctx)
+}
+
+// StatusSettleWait bounds how long Status waits for the lock to settle a change whose window has ended:
+// longer than the slowest holder (an Apply's `nmcli --wait 40 connection up`), short of an HTTP timeout.
+const StatusSettleWait = 45 * time.Second
+
+// lockWithin takes m.mu, giving up after d or when ctx ends. It reports whether the lock is held.
+func (m *Manager) lockWithin(ctx context.Context, d time.Duration) bool {
+	end := time.NewTimer(d)
+	defer end.Stop()
+	tick := time.NewTicker(50 * time.Millisecond)
+	defer tick.Stop()
+	for {
+		if m.mu.TryLock() {
+			return true
+		}
+		select {
+		case <-ctx.Done():
+			return false
+		case <-end.C:
+			return false
+		case <-tick.C:
+		}
+	}
 }
 
 // WatchEvery is how often Watch looks at a change that waits for confirmation.

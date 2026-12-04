@@ -25,7 +25,7 @@ const PLAN = { summary: 'Install Ollama.', objects: [], images: [], volumes: [{ 
 const SHA = 'sha256:plan-one';
 const future = () => new Date(Date.now() + 3600_000).toISOString();
 
-function setup(opts: { passkey?: boolean; secrets?: boolean; serverSha?: string; hold?: { plan: boolean; stepUp?: boolean }; legacy?: boolean; wantsPasskey?: boolean; otherOwnerPasskey?: boolean; refuseSigned?: boolean; licenceOnSigned?: boolean; who?: { action: Partial<Action>; users?: unknown[]; agents?: unknown[] }; levelUnmet?: boolean; level?: Action['required_level'] } = {}) {
+function setup(opts: { passkey?: boolean; secrets?: boolean; serverSha?: string; hold?: { plan: boolean; stepUp?: boolean }; additionalAction?: Action; legacy?: boolean; wantsPasskey?: boolean; otherOwnerPasskey?: boolean; refuseSigned?: boolean; licenceOnSigned?: boolean; who?: { action: Partial<Action>; users?: unknown[]; agents?: unknown[] }; levelUnmet?: boolean; level?: Action['required_level'] } = {}) {
   const calls: Array<{ id: string; body?: ApproveBody }> = [];
   const options: string[] = [];
   const api = new MockApi('owner-demo');
@@ -43,17 +43,19 @@ function setup(opts: { passkey?: boolean; secrets?: boolean; serverSha?: string;
   }
   if (opts.who) Object.assign(action, opts.who.action);
   if (opts.level) action.required_level = opts.level;
+  const actions = opts.additionalAction ? [action, opts.additionalAction] : [action];
+  const byId = (id: string) => actions.find((a) => a.id === id)!;
   Object.assign(api, {
     ...(opts.who ? { users: async () => opts.who!.users ?? [], agents: async () => opts.who!.agents ?? [] } : {}),
-    actions: async () => [action],
-    action: async () => action,
+    actions: async () => actions,
+    action: async (id: string) => byId(id),
     me: async () => ({ principal: { id: 'owner', kind: 'person', role: 'owner' }, token: null, session: null, passkeys: opts.passkey && !opts.otherOwnerPasskey ? 1 : 0, scopes: [], capabilities: [], step_up: { passkeys_active: !!opts.passkey, require_passkey_approval: false } }),
-    approveOptions: async (id: string) => { options.push(id); if (opts.levelUnmet) throw new ApiError(409, 'conflict', 'this needs your proven key (L2); add one under Settings > Security > Sign-in keys', 'verification_level_unmet'); return { challenge: 'c', action_sha256: 'a', plan_sha256: opts.hold && !opts.hold.plan ? undefined : (opts.serverSha ?? SHA), expires_at: future(), publicKey: { challenge: 'c' } }; },
+    approveOptions: async (id: string) => { options.push(id); if (opts.levelUnmet) throw new ApiError(409, 'conflict', 'this needs your proven key (L2); add one under Settings > Security > Sign-in keys', 'verification_level_unmet'); return { challenge: 'c', action_sha256: 'a', plan_sha256: opts.hold && !opts.hold.plan ? undefined : (opts.serverSha ?? (id === action.id ? SHA : byId(id).plan_sha256)), expires_at: future(), publicKey: { challenge: 'c' } }; },
     approve: async (id: string, body?: ApproveBody) => {
       if ((opts.hold?.stepUp || opts.wantsPasskey) && !body?.webauthn) { calls.push({ id, body }); throw new ApiError(401, 'unauthenticated', 'passkey needed', 'step_up_required'); }
       if (opts.refuseSigned && body?.webauthn) { calls.push({ id, body }); throw new ApiError(401, 'unauthenticated', 'passkey check failed: passkey belongs to another account', 'step_up_required'); }
       if (opts.licenceOnSigned && body?.webauthn) { calls.push({ id, body }); throw new ApiError(409, 'stale_precondition', 'app has licence class unknown', 'licence_unconfirmed'); }
-      calls.push({ id, body }); return { ...action, state: 'accepted' as const }; },
+      calls.push({ id, body }); return { ...byId(id), state: 'accepted' as const }; },
     appSecrets: async () => ({ app_id: 'ollama', key_id: 'k1', missing_required: opts.secrets ? ['ollama-auth/API_KEY'] : [], secrets: opts.secrets ? [{ name: 'ollama-auth', description: 'Auth', keys: [{ key: 'API_KEY', kind: 'api-key', description: 'Key', required: true, source: 'owner', set: false, version: null, updated_at: null }] }] : [] }),
     secretsPublicKey: async () => {
       const pair = (await crypto.subtle.generateKey({ name: 'X25519' }, true, ['deriveBits'])) as CryptoKeyPair;
@@ -140,6 +142,44 @@ describe('Approvals page', () => {
     expect(await screen.findByText('Needs L2 · Proven key', undefined, T)).toBeVisible();
   });
 
+  it('shows the selected configuration changes and signs the displayed plan fingerprint', async () => {
+    const patch = {
+      box: { before: { box_name: 'Old hub', time_zone: 'UTC' }, after: { box_name: 'New hub', time_zone: 'America/New_York' } },
+      updates: { before: null, after: { cool_off_hours: 48 } },
+      copy_cadence: { dst_0123456789abcdef: { before: 'manual', after: 'daily' } },
+    };
+    const action: Action = {
+      id: 'act-config', type: 'config.apply', state: 'awaiting_approval', idempotency_key: 'config',
+      params: { patch: { box: { before: { box_name: 'Unbound old value' }, after: { box_name: 'Unbound new value' } } } },
+      plan: { type: 'config.apply', params: { patch } }, plan_sha256: 'sha256:config-plan',
+      created_at: new Date().toISOString(), expires_at: future(), requested_by: { id: 'owner', kind: 'person', role: 'owner' },
+    };
+    const { calls, options, user } = setup({ passkey: true, additionalAction: action });
+    const queue = await screen.findByRole('list', { name: 'Waiting requests' }, T);
+    const initialCard = within(screen.getByRole('article')).getByRole('region', { name: 'What will happen' });
+    expect(within(initialCard).queryByText('New hub')).toBeNull();
+    await user.click(within(queue).getByRole('button', { name: /configuration|config\.apply/i }));
+    const card = within(screen.getByRole('article'));
+    const effects = within(card.getByRole('region', { name: 'What will happen' }));
+    for (const value of ['Box name', 'Old hub', 'New hub', 'UTC', 'America/New_York',
+      'Default policy', /"cool_off_hours": 48/, 'manual', 'daily', 'sha256:config-plan']) {
+      expect(effects.getByText(value)).toBeVisible();
+    }
+    expect(effects.getByText('Old hub').closest('div')).toHaveTextContent('Before');
+    expect(effects.getByText('New hub').closest('div')).toHaveTextContent('After');
+    expect(effects.queryByText(/Unbound (old|new) value/)).toBeNull();
+    expect(effects.queryByText('No changes beyond the action itself.')).toBeNull();
+    expect(effects.queryByText('Can be undone with one request.')).toBeNull();
+    expect(effects.getByText(/compare your earlier YAML.*approve the new plan/)).toBeVisible();
+    expect(effects.getByText(/Saved copy cadence for/)).toBeVisible();
+    expect(effects.getByText(/takes effect when the sovereign-copy publisher is available/)).toBeVisible();
+    await user.click(card.getByRole('button', { name: /^Approve / }));
+    await waitFor(() => expect(calls).toEqual([{
+      id: action.id, body: { plan_sha256: action.plan_sha256, webauthn: { id: 'cred-1', type: 'public-key' } },
+    }]), T);
+    expect(options).toEqual([action.id]);
+  });
+
   it('a hold card replaces Approve with Hold to approve, and a plain click approves nothing', async () => {
     const { calls, user } = setup({ hold: { plan: true } });
     const hold = await screen.findByRole('button', { name: /^Hold to approve/ }, T);
@@ -185,7 +225,7 @@ describe('Approvals page', () => {
 
   it('an approval that needs a proven key says so in plain words and the card shows the level', async () => {
     const { calls, user } = setup({ passkey: true, levelUnmet: true });
-    await user.click(await screen.findByRole('button', { name: /^Approve/ }, T));
+    await user.click(await screen.findByRole('button', { name: /^Approve(?! and remember)/ }, T));
     expect(await screen.findByText(/needs your proven key \(L2\).*Settings > Security > Sign-in keys/, {}, T)).toBeInTheDocument();
     expect(await screen.findByText('Needs L2 · Proven key', {}, T)).toBeInTheDocument();
     expect(calls).toEqual([]);
@@ -195,7 +235,7 @@ describe('Approvals page', () => {
     const { calls, options, user } = setup({ passkey: true });
     await screen.findByText('Keeps this app\'s files and databases', {}, T);
     await waitFor(() => expect(screen.getByText(/signs exactly this plan with your passkey/)).toBeInTheDocument(), T);
-    await user.click(screen.getByRole('button', { name: /^Approve/ }));
+    await user.click(screen.getByRole('button', { name: /^Approve(?! and remember)/ }));
     await waitFor(() => expect(calls).toHaveLength(1), T);
     expect(options).toEqual(['act-plan']);
     expect(calls[0]!.body).toEqual({ plan_sha256: SHA, webauthn: { id: 'cred-1', type: 'public-key' } });
@@ -206,7 +246,7 @@ describe('Approvals page', () => {
     await screen.findByText('Keeps this app\'s files and databases', {}, T);
     // The browser does not produce a passkey on the first try (no tap, or it was dismissed).
     vi.mocked(getPasskey).mockRejectedValueOnce(new DOMException('dismissed', 'NotAllowedError'));
-    await user.click(screen.getByRole('button', { name: /^Approve/ }));
+    await user.click(screen.getByRole('button', { name: /^Approve(?! and remember)/ }));
     const dlg = await screen.findByRole('alertdialog', { name: 'Use your passkey to approve' }, T);
     expect(calls.filter((c) => c.body?.webauthn)).toEqual([]);
     await user.click(within(dlg).getByRole('button', { name: 'Use your passkey' }));
@@ -220,7 +260,7 @@ describe('Approvals page', () => {
     await screen.findByText('Keeps this app\'s files and databases', {}, T);
     await waitFor(() => expect(screen.getByText(/Add a passkey in Account and security/)).toBeInTheDocument(), T);
     vi.mocked(getPasskey).mockRejectedValueOnce(new DOMException('dismissed', 'NotAllowedError'));
-    await user.click(screen.getByRole('button', { name: /^Approve/ }));
+    await user.click(screen.getByRole('button', { name: /^Approve(?! and remember)/ }));
     expect(await screen.findByText(/You have no passkey yet/, {}, T)).toBeInTheDocument();
     expect(screen.queryByRole('alertdialog', { name: 'Use your passkey to approve' })).toBeNull();
     expect(calls.filter((c) => c.body?.webauthn)).toEqual([]);
@@ -229,7 +269,7 @@ describe('Approvals page', () => {
   it('the page does not sign at first and the gateway asks for a passkey: signs the retry with no prompt', async () => {
     const { calls, user } = setup({ passkey: false, wantsPasskey: true });
     await screen.findByText('Keeps this app\'s files and databases', {}, T);
-    await user.click(screen.getByRole('button', { name: /^Approve/ }));
+    await user.click(screen.getByRole('button', { name: /^Approve(?! and remember)/ }));
     await waitFor(() => expect(calls.some((c) => c.body?.webauthn)).toBe(true), T);
     expect(calls[0]!.body).not.toHaveProperty('webauthn');
     expect(screen.queryByRole('alertdialog', { name: 'Use your passkey to approve' })).toBeNull();
@@ -239,7 +279,7 @@ describe('Approvals page', () => {
     const { calls, user } = setup({ passkey: true });
     await screen.findByText('Keeps this app\'s files and databases', {}, T);
     vi.mocked(getPasskey).mockRejectedValueOnce(new DOMException('dismissed', 'NotAllowedError')).mockRejectedValueOnce(new DOMException('dismissed', 'NotAllowedError'));
-    await user.click(screen.getByRole('button', { name: /^Approve/ }));
+    await user.click(screen.getByRole('button', { name: /^Approve(?! and remember)/ }));
     const dlg = await screen.findByRole('alertdialog', { name: 'Use your passkey to approve' }, T);
     await user.click(within(dlg).getByRole('button', { name: 'Use your passkey' }));
     expect(await screen.findByText('Your passkey was not used', {}, T)).toBeInTheDocument();
@@ -251,7 +291,7 @@ describe('Approvals page', () => {
     const { calls, user } = setup({ passkey: true });
     await screen.findByText('Keeps this app\'s files and databases', {}, T);
     vi.mocked(getPasskey).mockRejectedValueOnce(new DOMException('dismissed', 'NotAllowedError'));
-    await user.click(screen.getByRole('button', { name: /^Approve/ }));
+    await user.click(screen.getByRole('button', { name: /^Approve(?! and remember)/ }));
     const dlg = await screen.findByRole('alertdialog', { name: 'Use your passkey to approve' }, T);
     await user.click(within(dlg).getByRole('button', { name: 'Cancel' }));
     await waitFor(() => expect(screen.queryByRole('alertdialog', { name: 'Use your passkey to approve' })).toBeNull(), T);
@@ -264,7 +304,7 @@ describe('Approvals page', () => {
     vi.mocked(getPasskey).mockRejectedValue(new TypeError("Cannot read properties of undefined (reading 'get')"));
     const { calls, user } = setup({ passkey: true, wantsPasskey: true });
     await screen.findByText('Keeps this app\'s files and databases', {}, T);
-    await user.click(screen.getByRole('button', { name: /^Approve/ }));
+    await user.click(screen.getByRole('button', { name: /^Approve(?! and remember)/ }));
     expect(await screen.findByText(/cannot use a passkey/, {}, T)).toBeInTheDocument();
     expect(screen.queryByText(/Cannot read properties/)).toBeNull();
     expect(screen.queryByRole('alertdialog', { name: 'Use your passkey to approve' })).toBeNull();
@@ -275,7 +315,7 @@ describe('Approvals page', () => {
     const { calls, user } = setup({ passkey: true, otherOwnerPasskey: true });
     await screen.findByText('Keeps this app\'s files and databases', {}, T);
     vi.mocked(getPasskey).mockRejectedValueOnce(new DOMException('dismissed', 'NotAllowedError'));
-    await user.click(screen.getByRole('button', { name: /^Approve/ }));
+    await user.click(screen.getByRole('button', { name: /^Approve(?! and remember)/ }));
     expect(await screen.findByText(/You have no passkey yet/, {}, T)).toBeInTheDocument();
     expect(screen.queryByRole('alertdialog', { name: 'Use your passkey to approve' })).toBeNull();
     expect(calls).toEqual([]);
@@ -284,7 +324,7 @@ describe('Approvals page', () => {
   it('the typed install secrets survive the passkey prompt and are sent sealed with the passkey', async () => {
     const { calls, user } = setup({ secrets: true, passkey: true });
     await screen.findByText('Keeps this app\'s files and databases', {}, T);
-    await user.click(screen.getByRole('button', { name: /^Approve/ }));
+    await user.click(screen.getByRole('button', { name: /^Approve(?! and remember)/ }));
     const form = await screen.findByRole('dialog', { name: 'Secrets for Ollama' }, T);
     await user.type(within(form).getByLabelText('API_KEY'), 'sk-live-secret-value');
     vi.mocked(getPasskey).mockRejectedValueOnce(new DOMException('dismissed', 'NotAllowedError'));
@@ -301,7 +341,7 @@ describe('Approvals page', () => {
   it('a signed request the hub refuses shows the hub\'s reason, not "passkey not used", and no prompt', async () => {
     const { calls, user } = setup({ passkey: true, refuseSigned: true });
     await screen.findByText('Keeps this app\'s files and databases', {}, T);
-    await user.click(screen.getByRole('button', { name: /^Approve/ }));
+    await user.click(screen.getByRole('button', { name: /^Approve(?! and remember)/ }));
     expect(await screen.findByText(/passkey belongs to another account/, {}, T)).toBeInTheDocument();
     expect(screen.queryByText('Your passkey was not used')).toBeNull();
     expect(screen.queryByRole('alertdialog', { name: 'Use your passkey to approve' })).toBeNull();
@@ -312,7 +352,7 @@ describe('Approvals page', () => {
     const { user } = setup({ passkey: true, licenceOnSigned: true });
     await screen.findByText('Keeps this app\'s files and databases', {}, T);
     vi.mocked(getPasskey).mockRejectedValueOnce(new DOMException('dismissed', 'NotAllowedError'));
-    await user.click(screen.getByRole('button', { name: /^Approve/ }));
+    await user.click(screen.getByRole('button', { name: /^Approve(?! and remember)/ }));
     const dlg = await screen.findByRole('alertdialog', { name: 'Use your passkey to approve' }, T);
     await user.click(within(dlg).getByRole('button', { name: 'Use your passkey' }));
     await screen.findByRole('alertdialog', { name: /Accept the licence/ }, T);
@@ -322,7 +362,7 @@ describe('Approvals page', () => {
   it('refuses to approve when the plan changed since the card was loaded', async () => {
     const { calls, user } = setup({ passkey: true, serverSha: 'sha256:plan-two' });
     await screen.findByText('Keeps this app\'s files and databases', {}, T);
-    await user.click(screen.getByRole('button', { name: /^Approve/ }));
+    await user.click(screen.getByRole('button', { name: /^Approve(?! and remember)/ }));
     expect(await screen.findByText('Could not approve', {}, T)).toBeInTheDocument();
     expect(calls).toEqual([]);
   });
@@ -330,7 +370,7 @@ describe('Approvals page', () => {
   it('an install that needs secrets opens the form and sends them sealed, never as plain text', async () => {
     const { calls, user } = setup({ secrets: true });
     await screen.findByText('Keeps this app\'s files and databases', {}, T);
-    await user.click(screen.getByRole('button', { name: /^Approve/ }));
+    await user.click(screen.getByRole('button', { name: /^Approve(?! and remember)/ }));
     const dlg = await screen.findByRole('dialog', { name: 'Secrets for Ollama' }, T);
     expect(calls).toEqual([]);
     await user.type(within(dlg).getByLabelText('API_KEY'), 'sk-live-secret-value');
@@ -508,6 +548,17 @@ describe('approveWithStepUp', () => {
     expect(approve).toHaveBeenNthCalledWith(2, 'x', { plan_sha256: SHA, hold_ms: 2000, webauthn: { id: 'sig' } });
   });
 
+  it('a restore copy goes unsigned even with a passkey (data-first, design 25b); other types still sign', async () => {
+    const sign = vi.fn(async () => ({ id: 'sig' }));
+    const approve = vi.fn(async () => ({ id: 'x' }));
+    const api = { approveOptions: async () => opts, approve } as never;
+    await approveWithStepUp(api, { ...act, type: 'backup.restore.copy' }, { passkey: true, sign });
+    expect(sign).not.toHaveBeenCalled();
+    expect(approve).toHaveBeenLastCalledWith('x', { plan_sha256: SHA });
+    await approveWithStepUp(api, { ...act, type: 'backup.restore' }, { passkey: true, sign });
+    expect(approve).toHaveBeenLastCalledWith('x', { plan_sha256: SHA, webauthn: { id: 'sig' } });
+  });
+
   it('a hold on an action with no plan carries hold_ms and no plan binding', async () => {
     const approve = vi.fn(async () => ({ id: 'x' }));
     await approveWithStepUp({ approveOptions: async () => ({ ...opts, plan_sha256: undefined }), approve } as never, { id: 'x', plan_sha256: undefined }, { hold: { ms: 2000 } });
@@ -574,6 +625,19 @@ describe('approveWithStepUp', () => {
 });
 
 describe('toActionPlan', () => {
+  it('explains how to restore a snapshot that had an unset box name or time zone', () => {
+    const action: Action = {
+      id: 'config', type: 'config.apply', params: {}, state: 'awaiting_approval',
+      idempotency_key: 'config', expires_at: future(), plan_sha256: SHA,
+      plan: { params: { patch: { box: {
+        before: { box_name: null, time_zone: null }, after: { box_name: 'Home', time_zone: 'UTC' },
+      } } } },
+    };
+    expect(toActionPlan(action)?.effects).toContainEqual(expect.objectContaining({
+      label: 'Choose a box name and time zone to restore a snapshot that had either field unset.',
+    }));
+  });
+
   it('maps a deleted volume to a high-risk, one-way effect and is undefined without a plan', () => {
     const a = { id: '1', type: 'app.delete_data', params: {}, idempotency_key: 'k', expires_at: '', state: 'awaiting_approval', plan: { summary: 's', volumes: [{ effect: 'deleted' }], warnings: ['All files and databases of this app are deleted. There is no undo.'] }, plan_sha256: 'h' } as unknown as Action;
     const p = toActionPlan(a)!;
@@ -610,4 +674,19 @@ describe('toActionPlan', () => {
     // Approvals are bound to the plan the owner read (#1615), so even the first, refused try names it.
     expect(calls[0]).toEqual({ plan_sha256: SHA });
   });
+});
+
+it('offers Approve and remember on an agent request when the owner has a passkey, and opens the sheet', async () => {
+  const { user, calls } = setup({ passkey: true });
+  await user.click(await screen.findByRole('button', { name: /^Approve and remember/ }, T));
+  const sheet = await screen.findByRole('alertdialog', { name: 'Approve and remember' });
+  expect(within(sheet).getByLabelText('30 days')).toBeChecked();
+  expect(within(sheet).getByLabelText('End if unused for 14 days')).toBeChecked();
+  expect(calls).toEqual([]); // nothing is approved until the rule is shown and the passkey signs it
+});
+
+it('offers no Approve and remember without a passkey', async () => {
+  setup();
+  await screen.findByRole('button', { name: /^Approve(?! and remember)/ }, T);
+  expect(screen.queryByRole('button', { name: /^Approve and remember/ })).toBeNull();
 });

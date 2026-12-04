@@ -19,10 +19,19 @@ export const WAYS: Way[] = [
   },
   {
     title: 'A Compose file',
-    body: 'Paste a compose.yaml. OneMind turns it into an app folder and lists what it refuses; nothing is installed. Deploy the folder from Git.',
-    to: href.compose,
+    body: 'OneMind converts it, pins every image to the exact version it finds, checks and scans the result, then asks you once before it installs.',
+    to: href.bring,
     icon: 'storage',
+    command: 'onemind app deploy --compose FILE --app-id ID',
     open: 'Import a Compose file',
+  },
+  {
+    title: 'A Helm chart',
+    body: 'The box renders the chart in a locked-down job. Anything that reaches outside the app, such as cluster roles or host folders, is refused.',
+    to: href.bring,
+    icon: 'apps',
+    command: 'onemind app deploy --helm-chart CHART --helm-version V --helm-repo URL --app-id ID',
+    open: 'Deploy a Helm chart',
   },
   {
     title: 'A Git repository',

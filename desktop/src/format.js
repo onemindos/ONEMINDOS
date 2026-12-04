@@ -3,8 +3,13 @@
 // No DOM and no Tauri here, so `node --test` can check them.
 
 const ERRORS = {
+  hub_needs_join:
+    'The hub window opens only for a box joined with its join link or code, because that is what pins its certificate. Join it again that way.',
+  needs_pinned_box: 'This box has no pinned certificate, so the hub window will not load it.',
   no_update_pending: 'That update is no longer ready. It will be checked again shortly.',
   update_endpoint_refused: 'The update address was refused because it is not HTTPS.',
+  update_check_failed: 'Your box did not answer the update check. It is tried again in six hours.',
+  update_download_refused: 'Your box named a download outside its own update files, so nothing was fetched.',
   unauthorized: 'The box did not accept this token. Create a new one on the box and try again.',
   unreachable: 'Cannot reach the box. Check that it is on and that this computer is on the same network.',
   needs_https:
@@ -40,6 +45,34 @@ const ERRORS = {
   ca_mismatch: 'The box at that address does not have the certificate from the join link. Nothing was sent.',
   ca_invalid: 'The saved box certificate cannot be read. Remove the box and join it again.',
   password_missing: 'Enter your password.',
+  invalid_path: 'Pick Auto, Home network, Mesh, Your domain or Relay.',
+  touch_id_cancelled: 'Cancelled. Nothing was approved.',
+  touch_id_unavailable:
+    'This Mac cannot use Touch ID right now, and OneMind asks for it here. Nothing was approved. Turn on "Allow my Mac password" below if you want the password to stand in.',
+  touch_id_not_enrolled: 'No fingerprint is set up on this Mac. Add one in System Settings, then approve again. Nothing was approved.',
+  touch_id_lockout: 'Too many tries. Unlock the Mac with its password once, then approve again. Nothing was approved.',
+  touch_id_failed: 'The Mac could not confirm it is you. Nothing was approved.',
+  no_mesh_address: 'This box has no mesh address yet. Join it again with a link that includes one.',
+  no_domain_address: 'Your box has no domain set for reaching it from anywhere. Turn on Reach from anywhere on the box.',
+  no_relay_address: 'Your box has no relay set for reaching it from anywhere. Turn on Reach from anywhere on the box.',
+  away_use_hub: 'Away from home over your domain or relay, open the box with Open hub. A browser cannot check the box certificate on that path.',
+  away_files_home_or_mesh: 'Files open on your home network or through the mesh. Join the mesh to reach them from here.',
+  // Joining this computer to the box's own mesh (src-tauri/src/meshjoin.rs).
+  mesh_not_offered: 'This box does not offer joining its mesh yet. Update the box.',
+  mesh_off: 'The mesh is off on your box. An owner turns it on in Network, Mesh.',
+  mesh_label_invalid: 'Name this computer with letters, digits and spaces, up to 40 characters.',
+  mesh_client_missing: 'Install the free Tailscale app first (open source). It is only the client: it signs in to your own box, with no Tailscale account.',
+  mesh_key_gone: 'That key is no longer waiting: it was used, revoked, expired or the box restarted. Ask again.',
+  mesh_key_collected: 'That key was already collected. Ask again for a new one.',
+  mesh_key_refused: 'Your box refused the key (it is single use and lasts ten minutes). Ask again.',
+  mesh_key_file: 'The key could not be handed to the Tailscale app safely, so nothing was sent. Ask again.',
+  mesh_control_refused: 'The box sent a coordinator address this app does not accept, so nothing was run.',
+  mesh_untrusted_ca: 'This computer does not trust your box yet. Do step 1 (Trust your box), install the profile in System Settings, then ask again.',
+  mesh_control_unresolved: 'This computer cannot find your box\'s mesh coordinator. Join at home, or turn on Reach from anywhere on the box.',
+  mesh_client_not_running: 'Open the Tailscale app so it is running, then ask again.',
+  mesh_client_timeout: 'The Tailscale app did not answer in time. Check it is running, then ask again.',
+  mesh_client_failed: 'The Tailscale app could not sign in to your box. Ask again; if it repeats, check the Tailscale app.',
+  mesh_trust_unavailable: 'The box did not hand over its trust profile. Try again on your home network.',
 };
 
 /** `message` is the box's own words, used when the code is one this app does not know. */
@@ -242,6 +275,20 @@ export function updateStrip(check) {
   };
 }
 
+/**
+ * The quiet line about app updates when there is nothing to install: why they are off, or where they come from.
+ * Updates come only from the owner's own box, signed with the owner's update key (src-tauri/src/updates.rs).
+ */
+export function updateNote(check) {
+  if (!check) return null;
+  if (check.note === 'key_missing') {
+    return 'App updates are off until your update-signing key exists (made in the key ceremony, Step 5). Then they come from your own box, and this app checks your signature before installing.';
+  }
+  if (check.note === 'no_box') return 'App updates come from your own box. Join your box with its link to get them.';
+  if (check.configured && !check.available && check.source) return `Up to date. Updates come from ${check.source}.`;
+  return null;
+}
+
 // ---- "Needs you" and box health (D-016 home; src-tauri/src/api.rs parse_alerts, parse_os, parse_storage) ----
 
 const SEV_RANK = { critical: 0, warning: 1, info: 2 };
@@ -307,11 +354,80 @@ export function healthRows(st, now = Date.now() / 1000) {
   return [osRow(st), backupRow(st, now), storageRow(st)].filter(Boolean);
 }
 
-/** The Files button for this computer (files-webdav, #722): Finder mounts the box over WebDAV, a Linux
- * file manager opens davs://, Windows opens the SMB share. `platform` is navigator.platform. */
+/** The Files button for this computer (files-webdav, #722; H3): Finder mounts your own Samba share (shown
+ * in its sidebar under Locations), or the WebDAV door when the box has no share yet; a Linux file manager
+ * opens davs://, Windows opens the SMB share. `platform` is navigator.platform. */
 export function filesLabel(platform = '') {
   const p = String(platform).toLowerCase();
-  if (p.startsWith('mac')) return { text: 'Open in Finder', title: 'Mounts your files from the box in Finder. Sign in with an app password (Settings, Account and security, on the box).' };
+  if (p.startsWith('mac')) return { text: 'Open in Finder', title: 'Mounts your files share from the box in Finder; it appears under Locations in the sidebar while mounted. Sign in with your SMB password (Files, Network shares, on the box). With no share turned on yet it uses the web door and an app password instead.' };
   if (p.startsWith('win')) return { text: 'Open in Explorer', title: "Opens the box's file share (SMB) in File Explorer." };
   return { text: 'Open in Files', title: 'Opens your files from the box in your file manager (davs://). Sign in with an app password from the box.' };
+}
+
+// ---- connection path (src-tauri/src/path.rs; Lane H1) ----
+
+/** True when the box can be reached some other way than the home network. */
+export function hasAwayPath(b) {
+  return Boolean(b && (b.mesh_url || b.domain_url || b.relay_url));
+}
+
+const ROUTE_BADGES = {
+  lan: { text: 'Home network', title: 'Reached on your home network. The certificate is pinned.', tone: 'ok' },
+  mesh: { text: 'Mesh', title: "Reached away from home through your box's own mesh. The certificate is pinned.", tone: 'warn' },
+  domain: { text: 'Your domain', title: "Reached away from home through your own domain. The app still talks only to your box's own certificate.", tone: 'warn' },
+  relay: { text: 'Relay', title: "Reached away from home through your own relay. The app still talks only to your box's own certificate.", tone: 'warn' },
+};
+
+/** The badge for the path in use, or null for a box with a single path (only its home address). */
+export function pathBadge(b) {
+  if (!hasAwayPath(b)) return null;
+  return ROUTE_BADGES[b.route] || ROUTE_BADGES.lan;
+}
+
+/** The choices and which is selected: auto, home network, mesh, and the domain and relay when the box has them. */
+export function pathChoices(b) {
+  const now = (b && b.path_pref) || 'auto';
+  return [
+    { id: 'auto', text: 'Auto', title: 'Home network first, then the mesh, then your domain, then your relay: the first that answers.' },
+    { id: 'lan', text: 'Home', title: 'Only the home network.' },
+    { id: 'mesh', text: 'Mesh', title: "Only your box's own mesh." },
+    b && b.domain_url ? { id: 'domain', text: 'Domain', title: 'Only your own domain.' } : null,
+    b && b.relay_url ? { id: 'relay', text: 'Relay', title: 'Only your own relay.' } : null,
+  ]
+    .filter(Boolean)
+    .map((c) => ({ ...c, selected: c.id === now }));
+}
+
+/**
+ * The four steps to join this computer to the box's own mesh (src-tauri/src/meshjoin.rs), from what the box
+ * reports (`mesh_info`). `next` is the one step to act on now; `null` when this computer is already on the mesh.
+ */
+export function meshSteps(info) {
+  if (!info) return null;
+  if (info.mesh !== 'on') {
+    return { next: null, off: true, text: 'The mesh is off on your box. An owner turns it on in Network, Mesh; then this computer can join.' };
+  }
+  const online = (info.devices || []).filter((d) => d.online);
+  const ready = (info.ready || [])[0] || null;
+  return {
+    next: !info.client_found ? 'client' : ready ? 'connect' : 'ask',
+    ready,
+    devices: info.devices || [],
+    onMesh: online.length > 0,
+    controlDown: info.control !== 'up',
+    steps: [
+      { id: 'trust', text: '1. Trust your box', detail: "Opens your box's certificate; install it once in System Settings so the Tailscale app trusts your box." },
+      { id: 'client', text: '2. Tailscale app', detail: info.client_found ? 'Installed.' : 'Install the free, open-source Tailscale app. No Tailscale account: it signs in to your own box.', done: Boolean(info.client_found) },
+      { id: 'ask', text: '3. Ask your box', detail: ready ? 'Approved. The key is waiting for you.' : 'Files a request; an owner approves it on the box, the phone or Needs you here.', done: Boolean(ready) },
+      { id: 'connect', text: '4. Connect', detail: 'Signs the Tailscale app in to your box with the one-time key. The key is never shown.' },
+    ],
+  };
+}
+
+/** What the approve step tells the person about the Mac check, from `deep_get`. null: nothing to say (an older build, or no check on this system). */
+export function touchIdNote(deep) {
+  if (!deep || !deep.touch_id) return null;
+  return deep.allow_password
+    ? 'When you confirm, your Mac will ask for Touch ID (or your Mac password). Nothing is sent before that.'
+    : 'When you confirm, your Mac will ask for Touch ID. Nothing is sent before that.';
 }

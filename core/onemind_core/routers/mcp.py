@@ -18,6 +18,7 @@ from .. import __version__
 from ..auditread import AuditReader
 from ..mcp import Catalogue, Limits, McpEndpoint, McpSettings, Services
 from ..mcp.read_tools import AreaReads
+from ..mcp.tools import requested_by_agent
 from ..surfaces.core import CORE_TOOLS
 from ..work.access import work_reader_context
 from .apps import app_rows
@@ -44,7 +45,7 @@ def register(app: FastAPI, gw: Gateway) -> None:
         list_nodes=gw.registry.list,
         get_node=gw.registry.get,
         list_apps=lambda: app_rows(gw),
-        own_actions=actions.owned_by,
+        own_actions=lambda pid: [a for a in actions.owned_by(pid) if requested_by_agent(a, pid)],
         get_action=actions.get,
         request=lambda p, req, reason: actions.create(p, req, reason=reason),
         audit_list=reader.list,

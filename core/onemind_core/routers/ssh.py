@@ -8,7 +8,9 @@ passkey once passkeys are active (step-up). Nothing changes on the box before th
 
 from __future__ import annotations
 
+import threading
 import uuid
+from collections import OrderedDict
 from datetime import timedelta
 from typing import Annotated
 
@@ -26,6 +28,7 @@ from ..sshaccess import KEY_ADD, KEY_REMOVE, TOGGLE, SshService, parse_public_ke
 
 # Route order in the app and in /openapi.json (routers/__init__.py): after file sharing (337), before system (340).
 ORDER = 338
+REPORTS_KEPT = 2048   # session reports remembered for replay: the phone retries within seconds, not days
 REQUEST_TTL = timedelta(hours=24)
 READ = {"security": [{"bearer": ["system:admin"]}]}          # the scopes register_route_scope names below
 ASK = {"security": [{"bearer": ["actions:request"]}]}
@@ -36,6 +39,7 @@ register_route_scope("GET,HEAD", r"/v1/ssh(/keys)?", ("system:admin",))
 register_route_scope("POST", r"/v1/ssh/keys", ("actions:request",))
 register_route_scope("DELETE", r"/v1/ssh/keys/[^/]+", ("actions:request",))
 register_route_scope("PUT", r"/v1/ssh", ("actions:request",))
+register_route_scope("POST", r"/v1/ssh/sessions", ("actions:request",))
 
 
 class KeyAddRequest(JsonBody):
@@ -51,6 +55,20 @@ class SwitchRequest(JsonBody):
     enabled: bool
     reason: str | None = Field(default=None, max_length=500)
     idempotency_key: str | None = Field(default=None, min_length=1, max_length=200)
+
+
+class SessionReport(JsonBody):
+    """What the owner's phone says about an SSH session it opened or closed (G9)."""
+
+    model_config = ConfigDict(extra="forbid")
+    event: str = Field(pattern=r"^(opened|closed|refused)$")
+    fingerprint: str = Field(pattern=r"^SHA256:[A-Za-z0-9+/]{43}$", description="The key the phone used.")
+    host: str = Field(min_length=1, max_length=253, pattern=r"^[A-Za-z0-9.-]+$", description="The mesh name it dialled.")
+    detail: str | None = Field(default=None, max_length=200)
+
+
+class SessionRecorded(BaseModel):
+    recorded: bool
 
 
 class SshKey(BaseModel):
@@ -93,6 +111,8 @@ def register(app: FastAPI, gw: Gateway) -> None:
     svc = SshService(gw)
     svc.register()
     app.state.ssh = svc
+    reports: OrderedDict = OrderedDict()
+    reports_lock = threading.Lock()
 
     def passkey_step_up(p: Principal, action_id: str, body: dict, request: Request) -> None:
         """Approval guard: adding a key or switching SSH on needs a passkey (or a phone approver key's signature)
@@ -179,3 +199,23 @@ def register(app: FastAPI, gw: Gateway) -> None:
         # The approval card shows the params. Off is the one change that can lock an owner out, so it says what stays.
         params = {"enabled": req.enabled, **({} if req.enabled else {"note": OFF_WARNING})}
         return file(p, TOGGLE, params, idem, req.reason, req.idempotency_key)
+
+    @app.post("/v1/ssh/sessions", tags=["system"], operation_id="ssh.sessions.report", response_model=SessionRecorded,
+              responses=error_responses(401, 403, 422), openapi_extra=ASK)
+    def ssh_session_report(req: SessionReport, p: Principal = Depends(gw.principal), idem: IdemHeader = None):
+        """Write one phone SSH session event to the audit log (owner only). It is the phone's own account: the box's
+        sshd journal remains the record of what actually logged in. Nothing here changes any access. With an
+        Idempotency-Key, a retry after a lost reply writes no second line (remembered until the gateway restarts)."""
+        owner(p, "report an SSH session")
+        mark = (p.id, idem, req.model_dump_json())
+        with reports_lock:
+            if idem and mark in reports:
+                return {"recorded": True}
+        gw.audit.append(f"ssh.session.{req.event}", p.as_dict(), None,
+                        {"fingerprint": req.fingerprint, "host": req.host, "detail": req.detail, "via": "phone", "source": "client_report"})
+        if idem:
+            with reports_lock:
+                reports[mark] = None
+                while len(reports) > REPORTS_KEPT:
+                    reports.popitem(last=False)
+        return {"recorded": True}

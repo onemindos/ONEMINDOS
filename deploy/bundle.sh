@@ -221,9 +221,10 @@ else
     | tar -C "$OUT/src" -xf -
 fi
 
-# Use the exact image resources for the offline map volume and its rebind service.
+# Use the exact image resources for the offline map volume and its rebind service, and the mesh's Tailscale Inc block list.
 for file in onemind/manifests/offline-maps-packs-pv.yaml onemind/offline_maps_rebind.py \
-    systemd/system/onemind-offline-maps-rebind.service systemd/system/onemind-offline-maps-rebind.timer; do
+    systemd/system/onemind-offline-maps-rebind.service systemd/system/onemind-offline-maps-rebind.timer \
+    onemind/mesh-no-tailscale-inc.nft; do
   path="os/rootfs/layers/onemind/usr/lib/$file"
   mkdir -p "$(dirname "$OUT/src/$path")"
   install -m0644 "$REPO/$path" "$OUT/src/$path"

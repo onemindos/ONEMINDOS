@@ -145,6 +145,7 @@ def test_the_approved_install_is_pinned_and_the_worker_gets_a_signed_fetch_job(s
     assert subject == "onemind.node.pi5.job.image.fetch"
     assert job["kind"] == "image.fetch" and job["action_id"] == action_id
     assert job["params"] == {"node_id": "pi5", "app_id": "uptime-kuma", "arch": "arm64", "images": [REF_A]}
+    assert job["schema"] == "onemind.job/v2" and job["aud"] == "node:pi5"  # D-029: for that machine only
     pub = serialization.load_pem_public_key((settings.audit_path.parent / "custodian" / "job.pub").read_bytes())
     sig = base64.b64decode(job.pop("sig"))
     pub.verify(sig, canonical(job))  # raises if the job is not the gateway's

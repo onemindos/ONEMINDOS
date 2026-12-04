@@ -3,6 +3,7 @@
 import { NavigationContainer } from '@react-navigation/native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { fireEvent, render, screen } from '@testing-library/react-native';
+import * as LocalAuthentication from 'expo-local-authentication';
 import type { ReactElement, ReactNode } from 'react';
 import { Features, OP } from '../api/client';
 import { makeApps } from '../api/fixtures';
@@ -13,7 +14,7 @@ import type { Connection } from '../storage';
 import { v0Api } from '../test/fakes';
 import { AgentsScreen } from './AgentsScreen';
 import { AppDetailScreen } from './AppDetailScreen';
-import { MoreScreen } from './MoreScreen';
+import { YouScreen } from './YouScreen';
 import { PeopleScreen } from './PeopleScreen';
 
 const LIVE: Connection = { mode: 'live', hubUrl: 'https://hub.example', token: 't' };
@@ -46,17 +47,17 @@ async function mount(ui: ReactElement, ops: string[], over: Parameters<typeof v0
   return api;
 }
 
-describe('More hides People and Agents without their routes', () => {
+describe('You hides People and Agents without their routes', () => {
   it('shows neither on a hub without them', async () => {
-    await mount(<MoreScreen />, [OP.me]);
-    expect(await screen.findByTestId('more-Nodes')).toBeTruthy();
-    expect(screen.queryByTestId('more-People')).toBeNull();
-    expect(screen.queryByTestId('more-Agents')).toBeNull();
+    await mount(<YouScreen />, [OP.me]);
+    expect(await screen.findByTestId('you-Nodes')).toBeTruthy();
+    expect(screen.queryByTestId('you-People')).toBeNull();
+    expect(screen.queryByTestId('you-Agents')).toBeNull();
   });
   it('shows both when the hub serves them', async () => {
-    await mount(<MoreScreen />, OWNER_OPS);
-    expect(await screen.findByTestId('more-People')).toBeTruthy();
-    expect(screen.getByTestId('more-Agents')).toBeTruthy();
+    await mount(<YouScreen />, OWNER_OPS);
+    expect(await screen.findByTestId('you-People')).toBeTruthy();
+    expect(screen.getByTestId('you-Agents')).toBeTruthy();
   });
 });
 
@@ -152,6 +153,30 @@ describe('Agents screen', () => {
     await fireEvent.press(await screen.findByTestId('kill-switch-toggle'));
     expect(setKillSwitch).toHaveBeenCalledWith(false, undefined);
     expect(await screen.findByText(/wants your passkey/)).toBeTruthy();
+  });
+
+  it('letting agents work again needs a fresh biometric check; stopping never asks', async () => {
+    const authMock = LocalAuthentication.authenticateAsync as jest.Mock;
+    authMock.mockClear();
+    const setKillSwitch = jest.fn(async (on: boolean) => ({ on }));
+    // Stopping: two taps, no biometric prompt.
+    await mount(<AgentsScreen />, OWNER_OPS, { ...base, setKillSwitch });
+    await fireEvent.press(await screen.findByTestId('kill-switch-toggle'));
+    await fireEvent.press(screen.getByTestId('kill-switch-toggle'));
+    expect(setKillSwitch).toHaveBeenCalledWith(true, 'Stopped from the phone');
+    expect(authMock).not.toHaveBeenCalled();
+  });
+
+  it('resuming is refused, and sends nothing, when the check is cancelled', async () => {
+    const authMock = LocalAuthentication.authenticateAsync as jest.Mock;
+    authMock.mockClear();
+    authMock.mockResolvedValueOnce({ success: false, error: 'user_cancel' });
+    const setKillSwitch = jest.fn(async (on: boolean) => ({ on }));
+    await mount(<AgentsScreen />, OWNER_OPS, { ...base, killSwitch: async () => ({ on: true }), setKillSwitch });
+    await fireEvent.press(await screen.findByTestId('kill-switch-toggle'));
+    expect(await screen.findByText(/Cancelled\. Let agents work again did not happen/)).toBeTruthy();
+    expect(setKillSwitch).not.toHaveBeenCalled();
+    expect(authMock.mock.calls[0]![0]).toMatchObject({ promptMessage: 'Let agents work again', disableDeviceFallback: true });
   });
 
   it('shows the error, no badge and no toggle when the kill switch cannot be read', async () => {

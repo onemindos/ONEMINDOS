@@ -29,7 +29,7 @@ import {
   type Action,
   type ActionRequest,
   type ActionType, type AppParams, type ApproveBody, type PlanPreview, type AppSettings,
-  type AppDependencies, type AppHostPorts, type CommunitySource, type ComposeResult, type CustomApp, type CustomPlan, type CustomRollbackPlan,
+  type AppDependencies, type AppHostPorts, type CommunitySource, type ComposeResult, type CustomApp, type CustomPlan, type CustomRollbackPlan, type DeployPlan, type Kit,
   type ApiErrorBody,
   type CatalogApp,
   type Instance,
@@ -125,6 +125,14 @@ export interface OneMindApi extends WiringApi {
   /** Files a `source.add` request; it waits in Approvals until the owner approves it. */
   requestSourceAdd?(params: SourceAddParams, key: { idempotency_key: string; expires_at: string }): Promise<Action>;
   convertCompose?(body: { app_id: string; name?: string; compose: string }): Promise<ComposeResult>;
+  /** Market 2.0 task 7 (owner only): pins images, checks and scans a Compose file; installs nothing. */
+  planCompose?(body: { app_id: string; name?: string; compose: string }): Promise<DeployPlan>;
+  /** Market 2.0 task 7 (owner only): renders a Helm chart in a locked-down job, checks and scans it; installs nothing. */
+  planHelm?(body: { app_id: string; name?: string; chart: string; version: string; repo?: string }): Promise<DeployPlan>;
+  /** Market 3.0 task 13: the kits on this box with each member's status, tier and risk level. Read only. */
+  kits?(): Promise<Kit[]>;
+  /** One kit with the state of each member (GET /v1/kits/{kit_id}); 404 when the box has no such kit. */
+  kit?(id: string): Promise<Kit>;
   /** PLG-GIT-01: apps linked from a Git repository, with their revisions. */
   customApps?(): Promise<CustomApp[]>;
   /** Fetches and checks a repository (owner only). Records a revision; installs nothing. */
@@ -253,13 +261,20 @@ export class HttpApi implements OneMindApi {
     // A read refused only for pace (429 with a short Retry-After) is sent again, at most twice (lib/rateLimit.ts);
     // the same read asked for by several screens at once is one request (lib/coalesce.ts; a write ends that sharing).
     const transport = withProtocol(withReadCoalescing(withRateLimitRetry(opts.fetchFn ?? ((input, init) => fetch(input, init)))));
+    // Age hub timestamps against the hub's clock, including responses through the SDK.
+    const timed = async (input: string, init?: RequestInit) => {
+      const res = await transport(input, init);
+      const hubDate = Date.parse(res.headers.get('Date') ?? '');
+      if (!Number.isNaN(hubDate)) this.offsetMs = hubDate - Date.now();
+      return res;
+    };
     // Every request leaves through here (req, sdkCall and the SDK's own calls), so this is where a
     // write drops the shared reads: before it is sent, and again once it settles, so a read that
     // started while the write was in flight is not reused afterwards.
     this.fetchFn = (input, init) => {
-      if (!isWrite(init?.method)) return transport(input, init);
+      if (!isWrite(init?.method)) return timed(input, init);
       this.dropShared();
-      return transport(input, init).finally(() => this.dropShared());
+      return timed(input, init).finally(() => this.dropShared());
     };
     this.sdk = new OneMind({ baseUrl: new URL(this.base || '/', globalThis.location?.origin ?? 'http://localhost').href, token: opts.token, fetch: (input, init) => this.fetchFn(String(input), init), retries: 1, stepUp: getPasskey, stepUpVerification: askVerification, boxCode: askBoxCode });
   }
@@ -288,11 +303,6 @@ export class HttpApi implements OneMindApi {
     } catch (e) {
       throw new ApiError(0, 'network', e instanceof Error ? e.message : 'Network error');
     }
-    // The hub stamps last_seen with its own clock; the Date header lets the UI
-    // age it on that clock instead of the browser's (1 s resolution is enough
-    // for the 30 s / 120 s thresholds).
-    const hubDate = Date.parse(res.headers.get('Date') ?? '');
-    if (!Number.isNaN(hubDate)) this.offsetMs = hubDate - Date.now();
     const text = await res.text();
     let data: unknown = undefined;
     if (text) {
@@ -400,7 +410,11 @@ export class HttpApi implements OneMindApi {
       return value;
     }
     catch (e) {
-      if (e instanceof OneMindError) throw new ApiError(e.status, KNOWN_CODES.has(e.code) || e.code === 'network' ? e.code as ApiError['code'] : 'unknown', e.message, e.reason, e.details && [...e.details]);
+      if (e instanceof OneMindError) {
+        const fallback = e.status === 401 ? 'unauthenticated' : 'unknown';
+        const code = KNOWN_CODES.has(e.code) || e.code === 'network' ? e.code as ApiError['code'] : fallback;
+        throw new ApiError(e.status, code, e.message, e.reason, e.details && [...e.details]);
+      }
       throw e;
     }
   }
@@ -523,6 +537,30 @@ export class HttpApi implements OneMindApi {
   async rollbackCustomApp(appId: string, revision?: number) {
     const raw = await this.sdkCall<CustomRollbackPlan>('POST', `/v1/custom-apps/${encodeURIComponent(appId)}/rollback`, revision === undefined ? {} : { revision }, false, undefined, false);
     if (raw.app_id !== appId || !Number.isInteger(raw.to_revision) || !Number.isInteger(raw.from_revision) || raw.action_type !== 'app.update') throw new ApiError(200, 'unknown', 'Invalid gateway rollback plan');
+    return raw;
+  }
+  /** One POST, never retried: each call looks images up and records a revision. */
+  async planCompose(body: { app_id: string; name?: string; compose: string }) {
+    return this.checkedPlan(await this.sdkCall<DeployPlan>('POST', '/v1/deploy/compose/plan', body, false, undefined, false), 'compose');
+  }
+  async planHelm(body: { app_id: string; name?: string; chart: string; version: string; repo?: string }) {
+    return this.checkedPlan(await this.sdkCall<DeployPlan>('POST', '/v1/deploy/helm/plan', body, false, undefined, false), 'helm');
+  }
+  private checkedPlan(raw: DeployPlan, source: 'compose' | 'helm') {
+    const facts = raw.facts;
+    if (raw.source !== source || (raw.verdict !== 'ready' && raw.verdict !== 'blocked') || !Array.isArray(raw.problems) || !Array.isArray(raw.notes) || !Array.isArray(raw.warnings) || !Array.isArray(raw.refusals)
+      || (raw.verdict === 'ready' && (typeof raw.app_id !== 'string' || !raw.action_type))
+      || !facts || !Array.isArray(facts.workloads) || !Array.isArray(facts.services) || !Array.isArray(facts.storage)) throw new ApiError(200, 'unknown', 'Invalid gateway app plan');
+    return raw;
+  }
+  async kit(id: string) {
+    const raw = await this.sdkCall<Kit>('GET', `/v1/kits/${encodeURIComponent(id)}`, undefined, false);
+    if (!raw || raw.id !== id || !Array.isArray(raw.apps)) throw new ApiError(200, 'unknown', 'Invalid gateway kit');
+    return raw;
+  }
+  async kits() {
+    const raw = await this.sdkCall<Kit[]>('GET', '/v1/kits', undefined, true);
+    if (!Array.isArray(raw) || raw.some((k) => !k || typeof k.id !== 'string' || typeof k.name !== 'string' || !Array.isArray(k.apps) || k.apps.some((m) => !m || typeof m.id !== 'string' || typeof m.status !== 'string'))) throw new ApiError(200, 'unknown', 'Invalid gateway kits');
     return raw;
   }
   async convertCompose(body: { app_id: string; name?: string; compose: string }) {

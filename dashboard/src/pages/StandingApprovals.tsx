@@ -19,7 +19,8 @@ import { keyErrorText } from '../lib/keyErrors';
 import { Load } from './parts';
 
 type Policy = components['schemas']['ApprovalPolicy'];
-type Body = components['schemas']['PolicyBody'];
+// The fields this form never sets (forever, notify, lapse, injection risk) take the gateway's defaults.
+type Body = Pick<components['schemas']['PolicyBody'], 'allow' | 'limits'> & Partial<components['schemas']['PolicyBody']>;
 type Note = { tone: 'ok' | 'bad'; text: string };
 
 export const MAX_DAYS = 90;
@@ -52,6 +53,9 @@ export function buildPolicy(f: { name: string; types: string; from: string; perD
     expires_at: new Date(now + days * 86_400_000).toISOString(),
   };
 }
+
+/** A forever rule has no end date (expires_at is null). */
+const endDay = (p: Policy) => (p.expires_at ? formatDay(p.expires_at) : 'never');
 
 export function StandingApprovals() {
   // The role comes from the shell, as on every other owner-only screen (SettingsSecurity, Care): a real
@@ -124,11 +128,11 @@ function Live({ token, signOut }: { token: string; signOut: () => void }) {
           caption="Standing approvals" hideCaption rows={rows} rowKey={(p) => p.id}
           columns={[
             { key: 'name', header: 'Name', render: (p) => <><strong>{p.name ?? p.id}</strong><p className="om-hint">Covers {p.allow.types.join(', ')}</p>
-              <p className="om-hint">{p.state === 'expired' ? 'Ended' : 'Ends'} {formatDay(p.expires_at)} · {windowName(p.window_id)}</p></> },
+              <p className="om-hint">{p.state === 'expired' ? 'Ended' : 'Ends'} {endDay(p)} · {windowName(p.window_id)}</p></> },
             { key: 'from', header: 'Who may ask', render: (p) => p.allow.requested_by.join(', ') },
             { key: 'limit', header: 'Today', render: (p) => `${p.uses_24h} of ${p.limits.per_day}` },
             { key: 'window', header: 'Only during', render: (p) => windowName(p.window_id), secondary: true },
-            { key: 'ends', header: 'Ends', render: (p) => formatDay(p.expires_at) },
+            { key: 'ends', header: 'Ends', render: (p) => endDay(p) },
             { key: 'state', header: 'State', render: (p) => <StatusPill tone={p.state === 'active' ? 'ok' : p.state === 'paused' ? 'warn' : 'neutral'}
               label={p.state === 'active' ? 'On' : p.state === 'paused' ? 'Paused: confirm it' : 'Ended'} /> },
             { key: 'x', header: 'Actions', render: (p) => <span className="dash-actions">

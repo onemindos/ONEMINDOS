@@ -13,23 +13,33 @@ import {
   filesLabel,
   expiresText,
   footText,
+  hasAwayPath,
   healthRows,
   isInsecureAddress,
   itemAge,
+  meshSteps,
   needsYou,
   nodesTile,
   outcomeText,
   outcomeTone,
   passkeyNote,
+  pathBadge,
+  pathChoices,
   reasonLabel,
   requesterText,
   riskInfo,
   severityTone,
   shortHash,
+  updateNote,
+  touchIdNote,
   updateStrip,
   updatesTile,
 } from './format.js';
+import { barModel, controlError, nextBox, STOP_DEFAULT, STOP_DURATIONS, STOP_SCOPES, stopConsequence } from './controls.js';
+import { acceleratorFromEvent, shortcutError, shortcutLabel } from './shortcut.js';
+import { applyLook, boxLook, cleanDevice, DEVICE_KEY, TEXT_SCALES } from './look.js';
 import { backupHealth, backupPlan, CHOICES, destinationsFor, filedText, isOwner, lifecycleLabel, planCard, settingsProblem } from './manage.js';
+import { dictationCard } from './dictation.js';
 
 const tauri = window.__TAURI__;
 const invoke = (cmd, args) => tauri.core.invoke(cmd, args);
@@ -55,6 +65,10 @@ let card = null;
 let inbox = null;
 // Manage: { boxId, tab, data: {apps, backups, settings}, plan, form, notice, error, busy, denied }
 let manage = null;
+// The top bar (controls.js): which box it acts on, the open drawer (mode | search | stop), the search, the Stop sheet.
+const bar = { i: 0, open: '', query: '', hits: null, busy: false, stop: { ...STOP_DEFAULT }, notice: '' };
+// Away from home, per box id: { open, info, error, busy, label } (src-tauri/src/meshjoin.rs).
+const away = {};
 
 function h(tag, attrs = {}, ...kids) {
   const el = document.createElement(tag);
@@ -74,6 +88,7 @@ const ICON = {
   globe: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM3 12h18M12 3c2.5 2.7 2.5 15.3 0 18M12 3c-2.5 2.7-2.5 15.3 0 18',
   folder: 'M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z',
   search: 'M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM20 20l-4-4',
+  stop: 'M8 3h8l5 5v8l-5 5H8l-5-5V8z',
 };
 function icon(name) {
   const ns = 'http://www.w3.org/2000/svg';
@@ -150,7 +165,7 @@ function needsSection(b, st) {
     n.count > 5 ? h('div', { class: 'note', text: `${n.count - 5} more on the dashboard.` }) : null,
     h('div', { class: 'note', style: 'margin-top:6px', text: 'Review shows the exact plan first. A notification never approves anything.' }),
   );
-  return h('div', {}, nodes);
+  return h('div', { 'data-needs': '1' }, nodes);
 }
 
 function healthSection(st) {
@@ -170,6 +185,94 @@ function healthSection(st) {
   );
 }
 
+function pathBadgeEl(b) {
+  const p = pathBadge(b);
+  return p ? h('span', { class: `badge ${p.tone}`, title: p.title, text: p.text }) : null;
+}
+
+function pathPicker(b) {
+  if (!hasAwayPath(b)) return null;
+  return h(
+    'div',
+    { class: 'actions', style: 'margin-top:8px' },
+    pathChoices(b).map((c) =>
+      h('button', { class: c.selected ? 'btn primary' : 'btn', title: c.title, 'aria-pressed': String(c.selected), onclick: async () => { await run('set_path', { id: b.id, pref: c.id }); await load(); } }, c.text),
+    ),
+  );
+}
+
+async function loadMesh(id) {
+  const a = away[id];
+  a.busy = true;
+  a.error = '';
+  render();
+  try {
+    a.info = await invoke('mesh_info', { id });
+  } catch (e) {
+    a.error = errorText(String(e));
+  }
+  a.busy = false;
+  render();
+}
+
+async function meshDo(id, cmd, args, after) {
+  const a = away[id];
+  a.busy = true;
+  a.error = '';
+  render();
+  try {
+    await invoke(cmd, { id, ...args });
+    if (after) toast(after);
+  } catch (e) {
+    a.error = errorText(String(e));
+  }
+  a.busy = false;
+  await loadMesh(id);
+}
+
+// Away from home: the box's own mesh, joined with the Tailscale app pointed at the box (no Tailscale account).
+function awaySection(b) {
+  if (!b.ca_der) return null;
+  const a = away[b.id];
+  if (!a || !a.open) {
+    return h('button', {
+      class: 'btn',
+      style: 'margin-top:8px;width:100%',
+      title: "Keep using this box when you leave home: join your box's own mesh",
+      text: 'Away from home…',
+      onclick: () => {
+        away[b.id] = { open: true, info: null, error: '', busy: false, label: 'My computer' };
+        loadMesh(b.id);
+      },
+    });
+  }
+  const m = meshSteps(a.info);
+  const el = h('div', { class: 'pending', 'aria-label': 'Away from home' }, h('div', { class: 'section-title', text: 'Away from home' }));
+  el.append(h('div', { class: 'who', text: 'Paths, tried in order: home network, then your box\'s own mesh, then your domain, then your relay. Every path checks your box\'s certificate.' }));
+  if (a.busy && !a.info) el.append(h('div', { class: 'who', text: 'Checking…' }));
+  if (a.error) el.append(h('div', { class: 'error', role: 'alert', text: a.error }));
+  if (m && m.off) el.append(h('div', { class: 'who', text: m.text }));
+  if (m && !m.off) {
+    if (m.onMesh) el.append(h('div', { class: 'what', text: `This computer is on your box's mesh (${m.devices.filter((d) => d.online).map((d) => d.label).join(', ')}).` }));
+    if (m.controlDown) el.append(h('div', { class: 'who', text: "Your box's mesh coordinator is not answering right now. Joining waits until it does." }));
+    for (const st of m.steps) {
+      el.append(h('div', { class: 'pending-item' }, h('div', {}, h('div', { class: 'what', text: st.text }), h('div', { class: 'who', text: st.detail })), h('span', { class: `dot ${st.done ? 'ok' : ''}` })));
+    }
+    const row = h('div', { class: 'row' });
+    row.append(h('button', { class: 'btn', text: 'Trust your box', disabled: a.busy, onclick: () => meshDo(b.id, 'mesh_trust', {}, 'Opened. Install it in System Settings, then come back.') }));
+    if (m.next === 'ask' || m.next === 'client') {
+      const label = h('input', { type: 'text', value: a.label, maxlength: '40', 'aria-label': 'Name for this computer', oninput: (ev) => { a.label = ev.target.value; } });
+      row.append(label, h('button', { class: 'btn primary', text: 'Ask your box', disabled: a.busy || m.next === 'client', onclick: () => meshDo(b.id, 'mesh_request', { label: a.label }, 'Asked. An owner approves it; then press Connect here.') }));
+    }
+    if (m.next === 'connect') {
+      row.append(h('button', { class: 'btn primary', text: `Connect ${m.ready.label}`, disabled: a.busy, onclick: () => meshDo(b.id, 'mesh_connect', { actionId: m.ready.action_id }, "Connected. This computer now reaches your box through your box's own mesh.") }));
+    }
+    el.append(row);
+  }
+  el.append(h('button', { class: 'link small', text: 'Close', onclick: () => { away[b.id].open = false; render(); } }));
+  return el;
+}
+
 function boxCard(b) {
   const st = b.status;
   const online = st && st.reachable;
@@ -179,10 +282,13 @@ function boxCard(b) {
     h('span', { class: `dot ${st ? (online ? 'ok' : 'bad') : ''}` }),
     h('span', { text: !st ? 'Checking…' : online ? `Online${st.version ? ` · v${st.version}` : ''}` : 'Not reachable' }),
     b.live && online ? h('span', { class: 'badge', title: 'Changes on the box arrive within seconds.', text: 'Live' }) : null,
+    pathBadgeEl(b),
     b.insecure ? h('span', { class: 'badge warn', title: 'This box is paired over plain HTTP.', text: 'Not encrypted' }) : null,
   );
   const el = h('section', { class: 'card' }, h('div', { class: 'box-head' }, h('div', {}, h('div', { class: 'box-name', text: (st && st.name) || b.name }), sub)));
 
+  const picker = pathPicker(b);
+  if (picker) el.append(picker);
   if (st && !online) el.append(h('div', { class: 'error', style: 'margin-top:12px', text: errorText(st.error) }));
   if (st && online) {
     el.append(h('div', { class: 'tiles' }, tile(nodesTile(st)), tile(approvalsTile(st)), tile(updatesTile(st)), tile(backupsTile(st))));
@@ -193,7 +299,8 @@ function boxCard(b) {
     h(
       'div',
       { class: 'actions' },
-      h('button', { class: 'btn primary', onclick: () => run('open_dashboard', { id: b.id }) }, icon('globe'), 'Open dashboard'),
+      h('button', { class: 'btn primary', title: 'The dashboard in its own window, over the pinned connection (Control+Space from any app asks, Command+K opens the command bar, Option+1 to 9 switch Spaces)', onclick: () => run('open_hub', { id: b.id }) }, icon('globe'), 'Open hub'),
+      h('button', { class: 'btn', title: 'The dashboard in your browser. Passkey approvals always happen there.', onclick: () => run('open_dashboard', { id: b.id }) }, 'In browser'),
       h('button', { class: 'btn', title: filesLabel(navigator.platform).title, onclick: () => run('open_files', { id: b.id }) }, icon('folder'), filesLabel(navigator.platform).text),
     ),
   );
@@ -210,6 +317,7 @@ function boxCard(b) {
     );
   }
   if (online) el.append(h('button', { class: 'btn', style: 'margin-top:8px;width:100%', title: 'Apps, backups and box settings. Every change is a request an owner approves.', text: 'Manage…', onclick: () => openManage(b.id) }));
+  if (online) el.append(awaySection(b) || '');
   el.append(
     h(
       'div',
@@ -237,7 +345,10 @@ function boxCard(b) {
 
 function updateCard() {
   const u = updateStrip(update);
-  if (!u) return null;
+  if (!u) {
+    const note = updateNote(update);
+    return note ? h('div', { class: 'box-sub', style: 'margin:0 4px 8px', 'aria-label': 'App updates', text: note }) : null;
+  }
   return h(
     'section',
     { class: 'card update-strip', 'aria-label': 'App update' },
@@ -286,6 +397,97 @@ async function loadAutostart() {
   if (mode === 'home') render();
 }
 
+// Dictation anywhere: off until the person turns it on. The card shows only what this Mac and the box report.
+let dictation = null; // null until read; the card stays hidden if the call fails
+let dictationError = '';
+async function loadDictation() {
+  try {
+    dictation = await invoke('dictation_state');
+  } catch {
+    dictation = null;
+  }
+  if (mode === 'home') render();
+}
+
+// Touch ID for approvals (biometric.rs): the Mac asks at the moment of approving. The owner may let the Mac password
+// stand in; that is off by default, and changing it asks for a check first.
+let deep = null; // null until read, or when this build has no such command
+async function loadDeep() {
+  try {
+    deep = await invoke('deep_get');
+  } catch {
+    deep = null;
+  }
+  if (mode === 'home') render();
+}
+
+function dictationCardView() {
+  if (dictation === null || !boxes.length) return null;
+  const c = dictationCard(dictation);
+  const set = async (enabled) => {
+    dictationError = '';
+    try {
+      await invoke('dictation_set', { enabled, shortcut: dictation.shortcut });
+    } catch (e) {
+      dictationError = e === 'shortcut_unavailable' ? 'Another app already uses that key.' : errorText(String(e));
+    }
+    await loadDictation();
+    render();
+  };
+  return h(
+    'section',
+    { class: 'card', 'aria-label': 'Dictation' },
+    h('div', { class: 'box-name', text: 'Dictation' }),
+    h('div', { class: 'box-sub', text: c.status }),
+    h(
+      'label',
+      { class: 'check', style: 'display:flex;gap:8px;align-items:center;margin:8px 0' },
+      h('input', { type: 'checkbox', checked: dictation.enabled, onchange: (ev) => set(ev.currentTarget.checked) }),
+      h('span', { class: 'note', text: 'Type with my voice in any app' }),
+    ),
+    dictation.enabled ? h('div', { class: 'box-sub', text: c.howTo }) : null,
+    c.needsAccessibility
+      ? h(
+          'div',
+          { class: 'note' },
+          h('div', { text: c.accessibilityWhy }),
+          h('button', { class: 'btn small', text: 'Open Accessibility settings', onclick: () => run('dictation_open_accessibility') }),
+        )
+      : null,
+    dictationError ? h('div', { class: 'error', role: 'alert', text: dictationError }) : null,
+    ...c.models.map((m) =>
+      h(
+        'div',
+        { class: 'box-sub', style: 'display:flex;justify-content:space-between;gap:8px;align-items:center' },
+        h('span', { text: `${m.label} · ${m.detail}` }),
+        m.canUse ? h('button', { class: 'btn small', text: 'Use', onclick: async () => { await run('dictation_model', { id: m.id }); await loadDictation(); render(); } }) : null,
+      ),
+    ),
+    c.kit && c.models.some((m) => m.detail.includes('not installed'))
+      ? h('div', { class: 'note', text: `Models come in the ${c.kit} from Market on your box, not with the base system.` })
+      : null,
+  );
+}
+
+function deepRow() {
+  if (!deep || !deep.touch_id) return '';
+  return h(
+    'label',
+    { class: 'check', style: 'display:flex;gap:8px;align-items:center;margin:12px 4px 0' },
+    h('input', {
+      type: 'checkbox',
+      checked: deep.allow_password,
+      onchange: async (ev) => {
+        const want = ev.currentTarget.checked;
+        const got = await run('deep_set', { allowPassword: want });
+        if (got) deep = got;
+        render();
+      },
+    }),
+    h('span', { class: 'note', text: 'Allow my Mac password when Touch ID is not available (approvals)' }),
+  );
+}
+
 function autostartRow() {
   if (autostart === null) return '';
   return h(
@@ -305,9 +507,282 @@ function autostartRow() {
   );
 }
 
+// ---- top bar: box and path, mode, Needs you, search, Stop (controls.js, H5a) ----
+
+function barBox() {
+  if (bar.i >= boxes.length) bar.i = 0;
+  return boxes[bar.i];
+}
+
+function drawer(name) {
+  bar.open = bar.open === name ? '' : name;
+  bar.notice = '';
+  render();
+  if (bar.open === 'search') setTimeout(() => $('bar-search')?.focus(), 0);
+}
+
+async function barDo(fn) {
+  bar.busy = true;
+  bar.notice = '';
+  render();
+  try {
+    await fn();
+  } catch (e) {
+    bar.notice = controlError(String(e)) || errorText(String(e));
+  }
+  bar.busy = false;
+  render();
+}
+
+async function doSearch(b) {
+  const q = bar.query.trim();
+  if (!q) {
+    bar.hits = null;
+    return render();
+  }
+  await barDo(async () => {
+    bar.hits = await invoke('search_box', { id: b.id, q });
+  });
+  $('bar-search')?.focus();
+}
+
+function modeDrawer(b, m) {
+  return h(
+    'div',
+    { class: 'drawer', role: 'group', 'aria-label': 'Mode' },
+    m.choices.map((c) =>
+      h('button', {
+        class: c.selected ? 'btn small primary' : 'btn small',
+        'aria-pressed': String(c.selected),
+        disabled: bar.busy,
+        text: c.text,
+        onclick: () =>
+          barDo(async () => {
+            await invoke('set_mode', { id: b.id, mode: c.id });
+            bar.open = '';
+            await load();
+          }),
+      }),
+    ),
+    h('div', { class: 'note', text: 'Omni needs your passkey: set it on the hub.' }),
+  );
+}
+
+function searchDrawer(b) {
+  const input = h('input', {
+    id: 'bar-search',
+    type: 'search',
+    placeholder: 'Search your box',
+    'aria-label': 'Search your box',
+    value: bar.query,
+    oninput: (ev) => (bar.query = ev.currentTarget.value),
+    onkeydown: (ev) => {
+      if (ev.key === 'Enter') doSearch(b);
+    },
+  });
+  const hits = bar.hits;
+  return h(
+    'div',
+    { class: 'drawer' },
+    h('div', { class: 'row' }, input, h('button', { class: 'btn small', disabled: bar.busy, text: 'Search', onclick: () => doSearch(b) })),
+    hits && !hits.length ? h('div', { class: 'note', text: `Nothing on your box matches "${bar.query.trim()}".` }) : null,
+    hits && hits.length
+      ? h(
+          'div',
+          { class: 'pending' },
+          hits.map((x) =>
+            h(
+              'button',
+              { class: 'inbox-item compact', title: 'Opens in the hub window', onclick: async () => { await run('open_hub_link', { id: b.id, link: x.link }); } },
+              h('span', { class: 'what', text: x.title }),
+              x.subtitle ? h('span', { class: 'who', text: x.subtitle }) : null,
+            ),
+          ),
+        )
+      : null,
+  );
+}
+
+function stopDrawer(b) {
+  const s = bar.stop;
+  const pick = (key, list) =>
+    h(
+      'div',
+      { class: 'row', role: 'group' },
+      list.map((c) => h('button', { class: s[key] === c.id ? 'btn small primary' : 'btn small', 'aria-pressed': String(s[key] === c.id), text: c.text, onclick: () => { s[key] = c.id; render(); } })),
+    );
+  return h(
+    'div',
+    { class: 'drawer stop-sheet', role: 'alertdialog', 'aria-label': 'Stop' },
+    h('div', { class: 'what', text: 'Stop what?' }),
+    pick('scope', STOP_SCOPES),
+    h('div', { class: 'what', text: 'For how long?' }),
+    pick('duration', STOP_DURATIONS),
+    h('div', { class: 'note', text: stopConsequence(s.scope, s.duration) }),
+    h(
+      'div',
+      { class: 'row' },
+      h('button', {
+        class: 'btn small danger',
+        disabled: bar.busy,
+        text: bar.busy ? 'Stopping…' : 'Stop now',
+        onclick: () =>
+          barDo(async () => {
+            await invoke('stop_apply', { id: b.id, scope: s.scope, duration: s.duration });
+            bar.open = '';
+            bar.stop = { ...STOP_DEFAULT };
+            toast('Stopped. Resume it on the hub (it asks for your passkey).');
+          }),
+      }),
+      h('button', { class: 'btn small', text: 'Cancel', onclick: () => drawer('stop') }),
+    ),
+  );
+}
+
+function controlsBar() {
+  const b = barBox();
+  if (!b) return null;
+  const own = isOwner(b.status);
+  const m = barModel(b, own);
+  const row = h(
+    'div',
+    { class: 'bar' },
+    h(
+      'button',
+      { class: 'bar-box', title: boxes.length > 1 ? `${m.pathTitle || m.name}. Click for the next box.` : m.pathTitle || m.name, onclick: () => { bar.i = nextBox(boxes, bar.i); bar.open = ''; render(); } },
+      h('span', { class: `dot ${m.dot}`, 'aria-hidden': 'true' }),
+      h('span', { class: 'bar-name', text: m.name }),
+      m.path ? h('span', { class: 'bar-path', text: m.path }) : null,
+    ),
+    m.mode
+      ? h('button', { class: 'chip', title: m.mode.title, disabled: !m.mode.editable, 'aria-expanded': String(bar.open === 'mode'), text: m.mode.text, onclick: () => drawer('mode') })
+      : null,
+    h('span', { class: 'bar-fill' }),
+    m.needs
+      ? h('button', { class: 'pill', title: 'Approvals and alerts waiting for you', text: `Needs you · ${m.needs}`, onclick: () => document.querySelector('[data-needs]')?.scrollIntoView({ block: 'start' }) })
+      : null,
+    h('button', { class: 'icon-btn', title: 'Search your box', 'aria-label': 'Search', 'aria-expanded': String(bar.open === 'search'), onclick: () => drawer('search') }, icon('search')),
+    h('button', { class: 'stop-btn', title: 'Stop: pause agents or physical outputs. Asks first.', 'aria-label': 'Stop', disabled: !m.online, onclick: () => drawer('stop') }, icon('stop'), 'Stop'),
+  );
+  const open = !m.online ? null : bar.open === 'mode' && m.mode ? modeDrawer(b, m.mode) : bar.open === 'search' ? searchDrawer(b) : bar.open === 'stop' ? stopDrawer(b) : null;
+  return h('div', { class: 'bar-wrap' }, row, open, bar.notice ? h('div', { class: 'error', role: 'alert', text: bar.notice }) : null);
+}
+
+// The global key (shortcut.js, H2d): opens OneMind from any app. Change it by pressing the new keys.
+let shortcut = null; // { key, active }; null until read
+let shortcutCapture = false;
+let shortcutNote = '';
+
+async function loadShortcut() {
+  try {
+    shortcut = await invoke('shortcut_get');
+  } catch {
+    shortcut = null;
+  }
+  if (mode === 'home') render();
+}
+
+async function saveShortcut(key) {
+  try {
+    shortcut = await invoke('shortcut_set', { key });
+    shortcutNote = key && !shortcut.active ? 'The system did not give this key to OneMind.' : '';
+  } catch (e) {
+    shortcutNote = shortcutError(String(e)) || errorText(String(e));
+  }
+  shortcutCapture = false;
+  render();
+}
+
+function shortcutRow() {
+  if (!shortcut) return '';
+  const label = shortcutLabel(shortcut.key, navigator.platform);
+  return h(
+    'div',
+    { class: 'shortcut-row' },
+    h('span', { class: 'note', text: 'Open OneMind from any app' }),
+    shortcutCapture
+      ? h('span', { class: 'note', text: 'Press the new keys… (Esc cancels)' })
+      : h('kbd', { class: shortcut.key && !shortcut.active ? 'kbd bad' : 'kbd', text: label, title: shortcut.key && !shortcut.active ? 'Not active: another app holds this key' : 'The global key' }),
+    h('button', { class: 'link small', text: shortcutCapture ? 'Cancel' : 'Change', onclick: () => { shortcutCapture = !shortcutCapture; shortcutNote = ''; render(); } }),
+    shortcut.key && !shortcutCapture ? h('button', { class: 'link small', text: 'Off', onclick: () => saveShortcut('') }) : null,
+    shortcutNote ? h('div', { class: 'note shortcut-note', role: 'alert', text: shortcutNote }) : null,
+  );
+}
+
+document.addEventListener(
+  'keydown',
+  (e) => {
+    if (!shortcutCapture) return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (e.key === 'Escape') {
+      shortcutCapture = false;
+      return render();
+    }
+    const acc = acceleratorFromEvent(e);
+    if (acc) saveShortcut(acc);
+    else if (!['Control', 'Alt', 'Shift', 'Meta'].includes(e.key)) {
+      shortcutNote = shortcutError('invalid_shortcut');
+      render();
+    }
+  },
+  true,
+);
+
+// Theme from the box: the look the box serves is applied live; this computer may override the scheme and the
+// text size. The override is kept on this computer only (the webview's own storage), never sent to a box.
+const darkQuery = window.matchMedia ? window.matchMedia('(prefers-color-scheme: dark)') : null;
+let device = (() => {
+  try {
+    return cleanDevice(localStorage.getItem(DEVICE_KEY));
+  } catch {
+    return cleanDevice(null);
+  }
+})();
+
+function paintLook() {
+  applyLook(document.documentElement, boxLook(boxes.map((b) => b.status)), device, !!(darkQuery && darkQuery.matches));
+}
+if (darkQuery && darkQuery.addEventListener) darkQuery.addEventListener('change', paintLook);
+
+function setDevice(change) {
+  device = cleanDevice({ ...device, ...change });
+  try {
+    localStorage.setItem(DEVICE_KEY, JSON.stringify(device));
+  } catch {
+    /* not saved: the choice still applies until the app closes */
+  }
+  paintLook();
+  render();
+}
+
+const SCHEME_LABEL = { box: 'Follow my box', system: 'Follow this computer', light: 'Always light', dark: 'Always dark' };
+const SIZE_LABEL = { 1: 'Standard', 1.15: 'Large', 1.3: 'Larger' };
+
+function lookRow() {
+  const pick = (label, value, options, onchange) =>
+    h(
+      'label',
+      { class: 'look-pick' },
+      h('span', { class: 'note', text: label }),
+      h(
+        'select',
+        { onchange: (ev) => onchange(ev.currentTarget.value) },
+        options.map(([v, t]) => h('option', { value: String(v), text: t, selected: String(v) === String(value) })),
+      ),
+    );
+  return h(
+    'div',
+    { class: 'look' },
+    h('div', { class: 'section-title', text: 'Look on this computer' }),
+    pick('Colours', device.scheme, Object.entries(SCHEME_LABEL), (v) => setDevice({ scheme: v })),
+    pick('Text size', device.textScale, TEXT_SCALES.map((n) => [n, SIZE_LABEL[n]]), (v) => setDevice({ textScale: Number(v) })),
+  );
+}
+
 function homeView() {
   if (!boxes.length) return addView(true);
-  return [updateCard(), ...boxes.map(boxCard), autostartRow()].filter(Boolean);
+  return [controlsBar(), updateCard(), ...boxes.map(boxCard), dictationCardView(), deepRow(), lookRow(), autostartRow(), shortcutRow()].filter(Boolean);
 }
 
 // ---- approval card ----
@@ -395,6 +870,7 @@ function decisionRow(c, d) {
     'div',
     { class: 'stack' },
     c.confirm === 'approve' ? h('div', { class: 'check', text: confirmText(d) }) : null,
+    c.confirm === 'approve' && touchIdNote(deep) ? h('div', { class: 'note', text: touchIdNote(deep) }) : null,
     h('div', { class: 'row' }, h('button', { class: 'btn', disabled, text: 'Deny…', onclick: () => ((c.confirm = 'deny'), render()) }), approve),
   );
 }
@@ -909,7 +1385,11 @@ function toast(text) {
 
 async function load() {
   if (autostart === null) loadAutostart();
+  if (shortcut === null) loadShortcut();
+  loadDictation();
+  if (deep === null) loadDeep();
   boxes = (await invoke('list_boxes')) || [];
+  paintLook();
   if (!boxes.length && !found.length && !searching) search();
   if (mode === 'home' || mode === 'add') render();
   else $('foot-note').textContent = footText(boxes);
@@ -969,6 +1449,7 @@ tauri.event.listen('status', (ev) => {
   const b = boxes.find((x) => x.id === st.box_id);
   if (b) {
     b.status = st;
+    paintLook();
     if (mode === 'home') render();
     else $('foot-note').textContent = footText(boxes);
   } else load();
@@ -983,6 +1464,23 @@ tauri.event.listen('update', (ev) => {
   if (mode === 'home') render();
 });
 tauri.event.listen('shown', () => load());
+// A banner click or an onemind://approve/<id> link: show that request's plan card. Nothing is approved.
+tauri.event.listen('open-approval', async (ev) => {
+  boxes = (await invoke('list_boxes')) || boxes;
+  openApproval(ev.payload.box_id, ev.payload.action_id);
+});
+// An onemind-join: link opened from Mail or Messages: fill the join form; the person still presses Join.
+tauri.event.listen('join-link', (ev) => {
+  joining = { ...JOIN_EMPTY, link: ev.payload.link };
+  mode = 'add';
+  render();
+});
+// The tray's "Stop…" line: open the sheet. Nothing is stopped until "Stop now" is clicked.
+tauri.event.listen('open-stop', () => {
+  mode = 'home';
+  bar.open = 'stop';
+  load();
+});
 setInterval(() => mode === 'home' && render(), 15000);
 load();
 checkUpdate();

@@ -279,6 +279,9 @@ POLICY |= {
                                       lambda world: w.Req("/v1/legacy/turns", json={"prompt": "What needs me?"},
                                                            headers={"Idempotency-Key": "legacy-policy"}),
                                       "Legacy chat is person-only and these fixtures have no configured model", ID),
+    ("POST", "/v1/legacy/speak"): Row(cells(403, **GONE, owner=503, adult=503, child=404, **PENDING_DENY),
+                                      lambda world: w.Req("/v1/legacy/speak", json={"text": "Hello"}),
+                                      "P4 reading aloud is person-only and these fixtures have no voice engine", ID),
     # 25f legacy: owner-session routes as 25d; the household's claim views for owners and adults (static tokens too);
     # the invite accept with no principal; the legacy principal alone on /v1/legacy/... (no column for it: all refused).
     ("GET", "/v1/auth/legacy/contacts"): Row(cells(403, **GONE, **PENDING_DENY), w.p_static("/v1/auth/legacy/contacts"),
@@ -376,6 +379,16 @@ POLICY |= {
                                                   "§12.14 own preferences"),
     ("PUT", "/v1/notifications/preferences"): Row(PEOPLE_WRITE, w.p_preferences_put,
                                                   "§12.14 own preferences; a child holds no notifications:write"),
+    # X3a moments: the person's own rail and choices; agents have no rail. A child reads and dismisses
+    # (notifications:read is enough, as for its inbox) but holds no notifications:write to change settings.
+    ("GET", "/v1/me/moments"): Row(PEOPLE_READ, w.p_static("/v1/me/moments"), "own moments rail"),
+    ("GET", "/v1/me/moments/settings"): Row(PEOPLE_READ, w.p_static("/v1/me/moments/settings"), "own push budget"),
+    ("PUT", "/v1/me/moments/settings"): Row(PEOPLE_WRITE, lambda _: w.Req("/v1/me/moments/settings",
+                                                                      json={"push_limit": 3, "muted": []}),
+                                            "own push budget; a child holds no notifications:write"),
+    ("POST", "/v1/me/moments/{moment_id}/dismiss"): Row(
+        cells(404, **GONE, **AGENTS_DENIED), w.p_missing("/v1/me/moments/mom_none/dismiss", json={"scope": "this"}),
+        "own moments rail: a missing card is 404 for every person"),
     ("GET", "/v1/notifications/sources"): Row(PEOPLE_READ, w.p_static("/v1/notifications/sources"),
                                               "§12.14 #613 people read the notification sources (App notifications page)"),
     ("PUT", "/v1/notifications/sources/{source_id}"): Row(
@@ -568,6 +581,35 @@ POLICY |= {
                                                          f"{_AUTOMATION}: only the owner revokes one"),
     ("POST", "/v1/approval-policies/{policy_id}/confirm"): Row(OWNER_ONLY_404, w.p_missing("/v1/approval-policies/{policy}/confirm"),
                                                               f"{_AUTOMATION}: only the owner confirms a paused one"),
+    # Gateway permissions PR 8: deny rules. Adding one only tightens (the owner, or the person who owns that agent);
+    # removing one loosens (owner only). Agents never see them.
+    # Gateway permissions PR 10: modes. Anyone signed in sees the household default (an agent only its own mode
+    # besides); only someone with a say changes one, and only the owner loosens.
+    ("GET", "/v1/permission-modes"): Row(grid(200, 200, 200, 200, 200), w.p_static("/v1/permission-modes"),
+                                         f"{_AUTOMATION}: the household default, plus the modes the caller may read"),
+    ("GET", "/v1/permission-modes/{principal}"): Row(ONLY_OWNER, w.p_static("/v1/permission-modes/agent:probe"),
+                                                     f"{_AUTOMATION}: the owner, the agent's owning person, or the agent itself"),
+    ("PUT", "/v1/permission-modes"): Row(ONLY_OWNER, lambda _: w.Req("/v1/permission-modes", json={"mode": "ask"}),
+                                         f"{_AUTOMATION}: only the owner sets the household default"),
+    ("PUT", "/v1/permission-modes/{principal}"): Row(ONLY_OWNER, lambda _: w.Req("/v1/permission-modes/agent:probe", json={"mode": "locked"}),
+                                                     f"{_AUTOMATION}: tightening by anyone with a say; loosening by the owner"),
+    ("GET", "/v1/approval-denies"): Row(grid(200, 200, 403, 403, 403), w.p_static("/v1/approval-denies"),
+                                        f"{_AUTOMATION}: the owner sees all, a person those on agents they own"),
+    ("POST", "/v1/approval-denies"): Row(grid(201, 403, 403, 403, 403), w.p_deny_create,
+                                         f"{_AUTOMATION}: the owner, or the person who owns that agent"),
+    ("DELETE", "/v1/approval-denies/{deny_id}"): Row(OWNER_ONLY_404, w.p_missing("/v1/approval-denies/{policy}"),
+                                                     f"{_AUTOMATION}: removing a deny loosens: owner only"),
+    # Gateway permissions PR 9: edit (owner; widening needs a step-up), one-tap revoke (owner, or a person for rules
+    # naming only agents they own), and keep a forever rule (owner).
+    ("PATCH", "/v1/approval-policies/{policy_id}"): Row(OWNER_ONLY_404, w.p_missing("/v1/approval-policies/{policy}", json={"name": "x"}),
+                                                        f"{_AUTOMATION}: only the owner edits a rule"),
+    ("POST", "/v1/approval-policies/{policy_id}/revoke"): Row(grid(404, 404, 403, 403, 403), w.p_missing("/v1/approval-policies/{policy}/revoke"),
+                                                              f"{_AUTOMATION}: revoking narrows; a person may revoke rules for their own agents"),
+    ("POST", "/v1/approval-policies/revoke-all"): Row(grid(200, 200, 403, 403, 403),
+                                                      lambda _: w.Req("/v1/approval-policies/revoke-all", json={"principal": "agent:hermes"}),
+                                                      f"{_AUTOMATION}: revoking narrows"),
+    ("POST", "/v1/approval-policies/{policy_id}/keep"): Row(OWNER_ONLY_404, w.p_missing("/v1/approval-policies/{policy}/keep"),
+                                                            f"{_AUTOMATION}: only the owner keeps a forever rule"),
     ("GET", "/v1/automation/rules"): Row(READ_ANY, w.p_static("/v1/automation/rules"), f"{_AUTOMATION}: any reader"),
     ("POST", "/v1/automation/rules"): Row(grid(201, 403, 403, 403, 403), w.p_rule_create,
                                           f"{_AUTOMATION}: only the owner writes rules (an agent is refused)"),
@@ -658,6 +700,9 @@ POLICY |= {
     ("DELETE", "/v1/backups/destinations/{dest_id}"): Row(OWNER_ONLY_404, w.p_missing("/v1/backups/destinations/{dest}"),
                                                           f"{_BACKUPS}: only the owner changes where backups go"),
     ("POST", "/v1/backups/runs"): Row(OFF, w.p_missing("/v1/backups/runs", json={}), f"{_BACKUPS}: request; owner approves"),
+    ("POST", "/v1/backups/copies"): Row(OFF_OWNER_ONLY, w.p_missing("/v1/backups/copies", json={
+        "destination_id": "dst_0123456789abcdef", "recovery_key": "-".join(["AAAA"] * 13)}),
+        "sovereign export: only an owner can request a copy"),
     ("GET", "/v1/backups/runs"): Row(HOUSEHOLD, w.p_static("/v1/backups/runs"), f"{_BACKUPS}: household read"),
     ("GET", "/v1/backups/runs/{run_id}"): Row(HOUSEHOLD_404, w.p_missing("/v1/backups/runs/{run}"), f"{_BACKUPS}: household read"),
     ("GET", "/v1/backups/snapshots"): Row(OFF_HOUSEHOLD, w.p_static("/v1/backups/snapshots"), f"{_BACKUPS}: household read"),
@@ -689,11 +734,19 @@ POLICY |= {
                                              f"{_BACKUPS}: the emergency kit is owner only"),
     # ---- first-run settings (contract 12.41) ----------------------------------------------------------------
     ("GET", "/v1/onboarding/state"): Row(ONLY_OWNER, w.p_static("/v1/onboarding/state"), "contract 12.41: owner only, read-only wizard state"),
+    ("GET", "/v1/config/export"): Row(ONLY_OWNER, w.p_static("/v1/config/export"), "config-as-code: owner-only settings export"),
+    ("POST", "/v1/config/diff"): Row(grid(422, 403, 403, 403, 403), w.p_missing("/v1/config/diff", json={
+        "files": {"settings.yaml": "schema: unsupported"}}), "config-as-code: owner-only dry run validates the version"),
+    ("POST", "/v1/config/apply"): Row(grid(422, 403, 403, 403, 403), w.p_missing("/v1/config/apply", json={
+        "files": {"settings.yaml": "schema: unsupported"}, "revision": "a" * 64}), "config-as-code: owner-only filing"),
     ("GET", "/v1/onboarding/settings"): Row(ONLY_OWNER, w.p_static("/v1/onboarding/settings"), "contract 12.41: owner only, audited"),
     ("PUT", "/v1/onboarding/settings"): Row(ONLY_OWNER, w.p_missing("/v1/onboarding/settings", json={
         "box_name": "home-hub", "time_zone": "UTC", "backup_choice": "later"}), "contract 12.41: owner only, audited"),
     ("POST", "/v1/onboarding/restore/candidates"): Row(OFF_OWNER_ONLY, w.p_missing("/v1/onboarding/restore/candidates", json={
         "destination_id": "dst_0123456789abcdef"}), "UMB-P08: first-run restore listing is owner only (503: backups off in the matrix)"),
+    ("POST", "/v1/onboarding/restore/copy"): Row(OFF_OWNER_ONLY, w.p_missing("/v1/onboarding/restore/copy", json={
+        "destination_id": "dst_0123456789abcdef", "box_id": "old-box", "root_fingerprint": "a" * 64,
+        "recovery_key": "-".join(["AAAA"] * 13)}), "sovereign discovery: first-run owner only"),
     ("POST", "/v1/onboarding/restore/apps"): Row(OFF_OWNER_ONLY, w.p_missing("/v1/onboarding/restore/apps", json={
         "destination_id": "dst_0123456789abcdef", "box_id": "old-box", "recovery_key": "K" * 40, "run_id": "run_old",
         "app_id": "notes"}), "UMB-P08: restoring an app from another box's backup is owner only (503: backups off in the matrix)"),
@@ -704,6 +757,8 @@ POLICY |= {
                                 "desktop-ui.md 4.3: a person reads only their own Home; agents have none"),
     ("PUT", "/v1/me/home"): Row(grid(428, 428, 428, 428, 403), w.p_missing("/v1/me/home", json={}),
                                 "desktop-ui.md 4.3: a person writes only their own Home; If-Match is required"),
+    ("GET", "/v1/appearance"): Row(grid(200, 200, 200, 200, 403), w.p_static("/v1/appearance"),
+                                   "Theme from the box: a person reads their own look (Home appearance plus the box's accent and brand); agents have none"),
     ("GET", "/v1/me/spaces"): Row(grid(200, 200, 200, 200, 403), w.p_static("/v1/me/spaces"),
                                   "Spaces (B1): a person reads only their own Spaces; agents have none"),
     ("PUT", "/v1/me/spaces"): Row(grid(428, 428, 428, 428, 403),
@@ -786,6 +841,10 @@ POLICY |= {
     ("GET", "/v1/apps/{app_id}/exposure"): Row(grid(200, 200, 200, 404, 200), w.p_static(f"/v1/apps/{w.TARGET_APP}/exposure"), "12.22: any reader"),
     ("GET", "/v1/system-apps"): Row(grid(200, 200, 200, 200, 200), w.p_static("/v1/system-apps"),
                                     "built-in apps list: any reader; a child or agent sees only the apps shared with them, as in /v1/apps"),
+    ("GET", "/v1/settings/photos"): Row(grid(200, 200, 200, 404, 404), w.p_static("/v1/settings/photos"),
+                                          "Photos visibility follows /v1/system-apps; only owners with approval scope see pending IDs"),
+    ("PUT", "/v1/settings/photos"): Row(grid(202, 403, 403, 403, 403), w.p_missing("/v1/settings/photos", json={"enabled": False}),
+                                          "only an owner may ask to switch Photos; it files app.disable/app.enable for approval"),
     ("GET", "/v1/builtins"): Row(grid(200, 200, 200, 200, 200), w.p_static("/v1/builtins"),
                                  "#603 built-in descriptors: any reader; a child or agent sees only the apps shared with them"),
     # ---- share (Send to, #612; core/tests/test_share.py) -------------------------------------------------------
@@ -812,6 +871,21 @@ POLICY |= {
                                                        "PLG-GIT-01: owner only; a missing custom app is 404"),
     ("POST", "/v1/deploy/compose"): Row(grid(422, 403, 403, 403, 403), w.p_missing("/v1/deploy/compose", json={"app_id": "imp", "compose": "x"}),
                                         "12.22: Compose import is owner only; the probe's text is not Compose (422)"),
+    ("POST", "/v1/deploy/compose/plan"): Row(grid(422, 403, 403, 403, 403), w.p_missing("/v1/deploy/compose/plan", json={"app_id": "imp", "compose": "x"}),
+                                             "Market 2.0 task 7: a Compose plan pins images on the box, so owner only like /v1/custom-apps/plan; the probe's text is not Compose (422)"),
+    ("POST", "/v1/deploy/helm/plan"): Row(grid(422, 403, 403, 403, 403), w.p_missing("/v1/deploy/helm/plan", json={"app_id": "imp", "chart": "x", "version": "1.2.3"}),
+                                          "Market 2.0 task 7: a Helm plan renders a chart on the box, so owner only like /v1/custom-apps/plan; a bare chart name with no repo is refused (422) before any render"),
+    ("GET", "/v1/market/catalogue"): Row(ANY_PRINCIPAL, w.p_static("/v1/market/catalogue"),
+                                         "Market catalogue read: apps:read like /v1/apps; each caller sees only the apps shared with them"),
+    ("GET", "/v1/market/updates"): Row(ANY_PRINCIPAL, w.p_static("/v1/market/updates"),
+                                       "Market update list: apps:read like /v1/apps; each caller sees only the apps shared with them"),
+    ("POST", "/v1/market/updates/propose"): Row(ONLY_OWNER, w.p_static("/v1/market/updates/propose"),
+                                                "files app.update requests an owner approves; actions:approve and owner only like /v1/custom-apps/plan; agents never"),
+    ("GET", "/v1/app-registry"): Row(ANY_PRINCIPAL, w.p_static("/v1/app-registry"),
+                                     "every app the caller may see in one shape: apps:read like /v1/apps, filtered by sharing"),
+    ("GET", "/v1/kits"): Row(ANY_PRINCIPAL, w.p_static("/v1/kits"), "Market 3.0 task 13: kits are catalogue reads, apps:read like /v1/apps; members a caller cannot see are filtered"),
+    ("GET", "/v1/kits/{kit_id}"): Row(cells(404, **GONE, plugin=DECIDE, automation=DECIDE, node=DECIDE), w.p_static("/v1/kits/no-such-kit"),
+                                      "Market 3.0 task 13: apps:read like /v1/apps/{app_id}; a missing kit is 404 for every reader"),
     # ---- files ----------------------------------------------------------------------------------------------
     ("GET", "/v1/files/roots"): Row(grid(200, 200, 200, 200, 200), w.p_static("/v1/files/roots"), f"{_FILES}: people list their spaces"),
     ("GET", "/v1/files/list"): Row(grid(200, 200, 200, 200, 403), w.p_static("/v1/files/list?root=shared&path=/"),
@@ -1011,6 +1085,8 @@ POLICY |= {
         "the pairing screen; the matrix client is not loopback, so every token is refused"),
     ("GET", "/v1/fabric"): Row(CHILD_CANNOT, w.p_static("/v1/fabric"),
                                f"{_NET}: the fabric summary (nodes, pending joins) like /v1/nodes: a child has no nodes:read (§12.6)"),
+    ("GET", "/v1/fabric/policy"): Row(CHILD_CANNOT, w.p_static("/v1/fabric/policy"),
+                                      "core/onemind_core/routers/fabricpolicy.py: D-029 N7, the stop and revoke snapshot every machine enforces; read-only, like /v1/fabric (nodes:read)"),
     ("GET", "/v1/mesh"): Row(CHILD_CANNOT, w.p_static("/v1/mesh"),
                              f"{_NET}: the mesh view (nodes, devices, app URLs); a child has no nodes:read; mesh addresses are owner only (?addresses)"),
     ("PUT", "/v1/mesh/settings"): Row(ONLY_OWNER, w.p_missing("/v1/mesh/settings", json={}),
@@ -1033,6 +1109,19 @@ POLICY |= {
         "label": "Probe", "platform": "android", "owner_approval": True, "biometric_step_up": True}),
         f"{_NET}: G10, a mesh key for the owner's own device needs an owner session plus the step-up; static "
         "tokens, other roles and agents are refused before anything is minted (refusals audited)"),
+    ("GET", "/v1/mesh/reach"): Row(CHILD_CANNOT, w.p_static("/v1/mesh/reach"),
+                                   f"{_NET}: Reach from anywhere (reach.py): where the apps may dial away from home, to anyone "
+                                   "with fabric:read; the router answer and the live test are owner only inside the body"),
+    ("POST", "/v1/mesh/reach"): Row(ONLY_OWNER, w.p_missing("/v1/mesh/reach", json={"mode": "off"}),
+                                    f"{_NET}: only the owner flips the switch; off applies at once, any other mode files "
+                                    "mesh.reach.set for the owner's approval"),
+    ("POST", "/v1/mesh/reach/test"): Row(ONLY_OWNER, w.p_missing("/v1/mesh/reach/test"),
+                                         f"{_NET}: the live reach test probes the router and the box from inside, owner only"),
+    ("GET", "/v1/desktop/update/{channel}/{platform}"): Row(cells(204, **GONE, plugin=DECIDE, automation=DECIDE, node=DECIDE), w.p_static("/v1/desktop/update/stable/darwin-aarch64"),
+        "desktop app updates from the owner's box (routers/desktop_updates.py): any signed-in caller with instance:read "
+        "(signed release bytes are not secret); the matrix box has none, so 204"),
+    ("GET", "/v1/desktop/update/files/{channel}/{name}"): Row(cells(404, **GONE), w.p_missing("/v1/desktop/update/files/stable/none.tar.gz"),
+        "a desktop update file by name from the box's folder only; the matrix box has none, so a signed-in caller gets 404"),
     ("GET", "/v1/tls"): Row(CHILD_CANNOT, w.p_static("/v1/tls"),
                             "contract §12.7: CA fingerprint and names to any signed-in caller; a child's role defaults do not cover it"),
     ("GET", "/v1/tls/ca.crt"): Row(cells(200), w.p_static("/v1/tls/ca.crt"),
@@ -1310,7 +1399,7 @@ POLICY |= {
 
 # ---- bring your own domain (NET-DOM-01, #238: core/onemind_core/routers/domains.py) -----------------------------
 _DOM = "core/onemind_core/routers/domains.py"
-_OFF = grid(503, 403, 403, 403, 403)  # owner reaches the service, which is off in this world (domains_disabled)
+_OFF = grid(409, 403, 403, 403, 403)  # owner reaches the service, which is off in this world (409 domains_disabled)
 POLICY |= {
     ("GET", "/v1/domains"): Row(ONLY_OWNER, w.p_static("/v1/domains"), f"{_DOM}: owner only, no-store"),
     ("POST", "/v1/domains"): Row(_OFF, w.p_missing("/v1/domains", json={"domain": "example.org"}),
@@ -1485,6 +1574,31 @@ POLICY |= {
                                      f"{_INTEG}: owners and adults see which integrations are joined"),
     ("GET", "/v1/integrations/devices"): Row(INTEG_READ, w.p_static("/v1/integrations/devices"),
                                              f"{_INTEG}: owners and adults read the devices integrations registered"),
+}
+
+# ---- integration devices (lane J3: core/onemind_core/routers/integration_devices.py) ------------------------------
+# Reading the device list and the CoT feed needs nodes:read (owners and adults, like /v1/integrations/devices); every
+# write, and the adapter's command poll, is owner-only. A device that is not there is a 404 for the owner.
+_IDEV = "core/onemind_core/routers/integration_devices.py"
+IDEV_WRITE = cells(403, **GONE, owner=200, plugin=DENIED, automation=DENIED, node=DENIED)
+_NODEV = "/v1/integration-devices/no-such-device"
+POLICY |= {
+    ("GET", "/v1/integration-devices"): Row(INTEG_READ, w.p_static("/v1/integration-devices"),
+                                            f"{_IDEV}: owners and adults read the devices joined integrations report"),
+    ("GET", "/v1/integration-devices/cot"): Row(INTEG_READ, w.p_static("/v1/integration-devices/cot"),
+                                                f"{_IDEV}: owners and adults read the CoT feed for the TAK bridge"),
+    ("PUT", "/v1/integration-devices/{device_id}"): Row(
+        IDEV_WRITE, w.p_missing("/v1/integration-devices/probe-device", json={
+            "name": "Probe", "type": "sensor", "integration_id": "probe"}),
+        f"{_IDEV}: only an owner registers a device"),
+    ("POST", "/v1/integration-devices/{device_id}/telemetry"): Row(
+        {**IDEV_WRITE, "owner": 404}, w.p_missing(_NODEV + "/telemetry", json={}),
+        f"{_IDEV}: only an owner posts telemetry; a device nobody registered is a 404"),
+    ("GET", "/v1/integration-devices/{device_id}/commands"): Row(
+        {**IDEV_WRITE, "owner": 404}, w.p_missing(_NODEV + "/commands"),
+        f"{_IDEV}: only an owner (the adapter's token) polls approved commands"),
+    ("DELETE", "/v1/integration-devices/{device_id}"): Row(
+        {**IDEV_WRITE, "owner": 404}, w.p_missing(_NODEV), f"{_IDEV}: only an owner removes a device"),
 }
 
 # ---- radio-found cards (#732) ---------------------------------------------------------------------------------------
@@ -1686,4 +1800,71 @@ POLICY |= {
         "/v1/voice/command", json={"audio_base64": "AAAAAAAAAAAA"}, headers={"Idempotency-Key": "probe"}),
         "I15 push-to-talk: a person with actions:request (owner, adult, guest; a child has none); an agent is refused (person_only). The probe's bytes are "
         "no audio format, so a caller allowed past the gates gets 422 and nothing is sent to Whisper"),
+}
+
+
+# ---- phone and desktop client train (train/apps-2) -----------------------------------------------------------
+_CONT = "core/onemind_core/routers/continuity.py"
+_DICT = "core/onemind_core/routers/dictation.py"
+_PHONE = "core/onemind_core/routers/phone_nodes.py"
+_MOVE = "core/onemind_core/routers/move_in.py, movein/service.py"
+_VAULT = "core/onemind_core/routers/vault.py"
+_IDEM = {"Idempotency-Key": "probe-key"}
+_PICKUP = {"device": {"id": "probe-phone", "label": "Probe", "kind": "phone"},
+           "pointer": {"kind": "space", "link": "onemind://spaces/home", "title": "Home"}}
+_MOVE_JOB = "/v1/move/jobs/mvj_missing"
+PERSON_ONLY_204 = cells(204, **GONE, **AGENTS_DENIED)
+# A phone's own app session (bearer session with an install id) is the only caller; static tokens have none.
+PHONE_SESSION = cells(403, **GONE, **PENDING_DENY)
+# Move to OneMind: a person with a Home (owner, adult, teen, child); a guest has none; agents never move in.
+MOVE_PEOPLE = grid(200, 200, 403, 200, 403)
+MOVE_PEOPLE_404 = grid(404, 404, 403, 404, 403)
+POLICY |= {
+    ("PUT", "/v1/me/continuity"): Row(PEOPLE_READ, lambda _w: w.Req("/v1/me/continuity", json=_PICKUP),
+                                      f"{_CONT}: a person tells the box what this device has open (their own pointer); agents have no devices"),
+    ("GET", "/v1/me/continuity"): Row(PEOPLE_READ, w.p_static("/v1/me/continuity?device=probe-mac"),
+                                      f"{_CONT}: a person reads only their own other devices' pointers; agents have none"),
+    ("DELETE", "/v1/me/continuity"): Row(PERSON_ONLY_204, w.p_static("/v1/me/continuity?device=probe-mac"),
+                                         f"{_CONT}: a person stops sharing from one of their own devices; agents have none"),
+    ("GET", "/v1/dictation"): Row(grid(200, 200, 403, 403, 403), w.p_static("/v1/dictation"),
+                                  f"{_DICT}: a person the Recorder app is open to (owner, adult) reads the dictation status"),
+    ("GET", "/v1/dictation/history"): Row(grid(200, 200, 200, 403, 403), w.p_static("/v1/dictation/history"),
+                                          f"{_DICT}: past dictations are notes, so a person the Notes app is open to reads their own"),
+    ("PUT", "/v1/dictation/model"): Row(grid(404, 403, 403, 403, 403), lambda _w: w.Req("/v1/dictation/model", json={"id": "not-a-model"}),
+                                        f"{_DICT}: only an owner picks the box's speech model; the probe names no model, so 404"),
+    ("POST", "/v1/dictation/transcribe"): Row(grid(422, 422, 403, 403, 403), lambda _w: w.Req(
+        "/v1/dictation/transcribe", json={"audio": "AAAAAAAA", "format": "wav", "save": False}),
+        f"{_DICT}: a person with Recorder access dictates; the probe's bytes are no audio, so 422 and nothing is transcribed"),
+    ("PUT", "/v1/me/phone-node"): Row(PHONE_SESSION, lambda _w: w.Req("/v1/me/phone-node", json={"label": "Probe"}, headers=_IDEM),
+                                      f"{_PHONE}: G8, only the owner's phone app session reports the phone as a light node"),
+    ("GET", "/v1/me/phone-node/requests"): Row(PHONE_SESSION, w.p_static("/v1/me/phone-node/requests"),
+                                               f"{_PHONE}: G8, the sensor requests waiting on this phone, to its own app session only"),
+    ("POST", "/v1/me/phone-node/requests/{request_id}"): Row(PHONE_SESSION, lambda _w: w.Req(
+        "/v1/me/phone-node/requests/psr_00000000000000000000", json={"allow": False}, headers=_IDEM),
+        f"{_PHONE}: G8, a sensor request is allowed or denied on the phone itself, by its app session only"),
+    ("GET", "/v1/phone-nodes"): Row(PHONE_SESSION, w.p_static("/v1/phone-nodes"),
+                                    f"{_PHONE}: G8, an owner's signed-in session lists their own phones; static tokens have no session"),
+    ("POST", "/v1/phone-nodes/{phone_id}/sensor-requests"): Row(
+        cells(403, **GONE, agent=404, app_agent=404, **PENDING_DENY), lambda _w: w.Req(
+            "/v1/phone-nodes/mdv_000000000000000000000000/sensor-requests", json={"sensor": "gps", "reason": "probe"}, headers=_IDEM),
+        f"{_PHONE}: G8, an owner session or an agent that may request actions asks (the person still allows it on the "
+        "phone); static person tokens have no session; the probed phone does not exist, so the agent gets 404"),
+    ("GET", "/v1/move/kinds"): Row(MOVE_PEOPLE, w.p_static("/v1/move/kinds"), f"{_MOVE}: what can move in, for a person with a Home"),
+    ("GET", "/v1/move/jobs"): Row(MOVE_PEOPLE, w.p_static("/v1/move/jobs"), f"{_MOVE}: a person's own moves only"),
+    ("POST", "/v1/move/jobs"): Row(grid(201, 201, 403, 201, 403), w.p_static("/v1/move/jobs"),
+                                   f"{_MOVE}: a person with a Home starts their own move"),
+    ("GET", "/v1/move/jobs/{job_id}"): Row(MOVE_PEOPLE_404, w.p_static(_MOVE_JOB), f"{_MOVE}: a person's own move; the probed one does not exist"),
+    ("PUT", "/v1/move/jobs/{job_id}/found"): Row(MOVE_PEOPLE_404, lambda _w: w.Req(
+        _MOVE_JOB + "/found", json={"kind": "contacts", "path": "phone", "found": 1}), f"{_MOVE}: counts for a person's own move; none here"),
+    ("POST", "/v1/move/jobs/{job_id}/items"): Row(MOVE_PEOPLE_404, lambda _w: w.Req(_MOVE_JOB + "/items", json={"kind": "contacts"}),
+                                                  f"{_MOVE}: contacts or events into a person's own move; none here"),
+    ("POST", "/v1/move/jobs/{job_id}/files"): Row(MOVE_PEOPLE_404, lambda _w: w.Req(_MOVE_JOB + "/files", json={"kind": "contacts", "text": ""}),
+                                                  f"{_MOVE}: a .vcf or .ics into a person's own move; the caller and the move are "
+                                                  "checked before the file is read; none here"),
+    ("POST", "/v1/ssh/sessions"): Row(ONLY_OWNER, lambda _w: w.Req("/v1/ssh/sessions", json={
+        "event": "opened", "fingerprint": "SHA256:" + "A" * 43, "host": "home.mesh.example"}),
+        f"{_SSH}: G9, the owner's phone writes its own SSH session event to the audit log; nothing changes access"),
+    ("POST", "/v1/vault/imports"): Row(grid(422, 403, 403, 403, 403), lambda _w: w.Req("/v1/vault/imports", json={
+        "sealed": [{"alg": "X25519-AES256GCM", "epk": "AAAA", "ct": "AAAA"}]}, headers=_IDEM),
+        f"{_VAULT}: only an owner files a password import for approval; the probe's sealed part does not open, so 422"),
 }

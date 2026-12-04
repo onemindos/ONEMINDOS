@@ -43,6 +43,8 @@ import (
 	"time"
 
 	"github.com/nats-io/nkeys"
+
+	"github.com/onemindos/onemindos/internal/backup"
 )
 
 // PollContext prefixes the string a node signs to prove it holds its key
@@ -406,7 +408,10 @@ type Credentials struct {
 	NodeCert  string `json:"node_cert"`
 	CACert    string `json:"ca_cert"`
 	JobPubkey string `json:"job_pubkey"`
-	NATS      struct {
+	// JobKid is the job key's id (backup.JobKeyID; D-029). Check refuses a key and kid that do not
+	// match, so the machine pins exactly the key the gateway names in every onemind.job/v2 it signs.
+	JobKid string `json:"job_kid,omitempty"`
+	NATS   struct {
 		URL        string `json:"url"`
 		Account    string `json:"account"`
 		UserPubkey string `json:"user_pubkey"`
@@ -584,6 +589,15 @@ func (cr *Credentials) Check(id *Identity, pin string) (*x509.Certificate, error
 	}
 	if cr.NATS.UserPubkey != id.NkeyPub {
 		return nil, errors.New("credentials: NATS account is for another key")
+	}
+	if cr.JobPubkey != "" || cr.JobKid != "" {
+		pub, err := backup.ParseJobPublicKey([]byte(cr.JobPubkey))
+		if err != nil {
+			return nil, fmt.Errorf("credentials: job key: %w", err)
+		}
+		if kid := backup.JobKeyID(pub); kid != cr.JobKid {
+			return nil, fmt.Errorf("credentials: job key id %q does not match the key (%s)", cr.JobKid, kid)
+		}
 	}
 	return cert, nil
 }

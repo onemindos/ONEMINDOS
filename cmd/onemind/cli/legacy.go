@@ -150,6 +150,6 @@ func legacyCommands(a *App) []*cobra.Command {
 			return nil
 		}}
 	claims.AddCommand(claimList, cancel, confirm)
-	root.AddCommand(contacts, claims, contactCommands(a, "legacy"))
+	root.AddCommand(contacts, claims, contactCommands(a, "legacy"), legacySpeakCommand(a))
 	return []*cobra.Command{root}
 }

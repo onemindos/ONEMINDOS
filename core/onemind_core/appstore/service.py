@@ -29,8 +29,9 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from ..machines.fit import fit
 from ..actions import FeatureAction
-from ..backups.jobs import load_or_create_job_key, sign_job
+from ..backups.jobs import load_or_create_job_key, sign_job_v2
 from ..backups.settings import BackupsSettings
+from ..fabric_policy import EpochError, job_epoch
 from ..auth import Principal
 from .. import cpufit, gpufit, placement, streams
 from ..catalog import APP_ID_RE, MANIFEST, AppEntry
@@ -44,12 +45,14 @@ from ..sections import config_section
 from .. import systemlist
 from . import appsettings, compose, deps, exposure, hostports
 from .boxscan import BoxScans
+from .bringany import BringAny
 from .channelindex import ChannelIndexCheck
 from .imagescan import ARCHES
 from .custom import CustomApps
 from .desired import DesiredStates
 from .fabricmirror import AppMirror
 from .recheck import Recheck
+from .upstream import MarketWatch
 from .system import SystemApps
 from .sources import (
     COMMIT_RE, FetchError, GitFetcher, ImageScanner, NoImageScanner, SourceAppEntry, SourceCatalog,
@@ -138,6 +141,8 @@ class AppStore:
         self.mirror = AppMirror(gw, self.desired)    # ... and its copy in the JetStream KV bucket `apps`
         self._job_key = None  # the gateway job key, loaded at the first image.fetch job (Market 3.0 task 9)
         self.recheck = Recheck(self)  # Market 3.0 task 8: daily SBOM re-match, weekly ClamAV, update watch
+        self.bring = BringAny(self)  # Market 2.0 task 7: Compose files and Helm charts planned like a Git repo
+        self.watch = MarketWatch(self)  # Market 2.0 task 6: the signed catalogue's references and proposed updates
         self.reserved = hostports.load_reserved()
         # Built-in apps: the signed list is the only authority (systemlist.py).
         self.system = SystemApps(self, systemlist.load(cfg.system_apps_file))
@@ -301,7 +306,7 @@ class AppStore:
             raise _refuse(409, "stale_precondition", message, reason=code, details=details)
 
     def prefetch(self, a: Action, app: AppEntry, sched: dict | None) -> None:
-        """MARKET-3 §5.2 step 5: a signed `image.fetch` job (`onemind.job/v1`, the gateway's one job key) tells
+        """MARKET-3 §5.2 step 5: a signed `image.fetch` job (`onemind.job/v2` for that machine, the gateway's one job key) tells
         the owner's machine to pull the app's pinned digests before its pods are applied. Sent only after the
         owner approved, only to a worker the pods are pinned to. A warm-up, not a gate: if the bus is down the
         kubelet pulls the same digests through the k3s mirror (registries.yaml) when the pods start."""
@@ -315,8 +320,12 @@ class AppStore:
         if self._job_key is None:
             cfg = self.gw.settings.section(BackupsSettings)  # the key every node trusts (job.pub), as rollouts.py
             self._job_key = load_or_create_job_key(Path(cfg.job_key_file or (self.gw.settings.audit_path.parent / "custodian" / "job.key")))
-        job = sign_job(self._job_key, IMAGE_FETCH, {"node_id": node_id, "app_id": app.id, "arch": arch, "images": images},
-                       self.gw.clock(), action_id=a.id, ttl=IMAGE_FETCH_TTL)
+        try:
+            epoch = job_epoch(self.gw)  # D-029 N7: the live stop and revoke epoch
+        except EpochError:  # a warm-up only: the kubelet pulls the same digests when the pods start
+            return
+        job = sign_job_v2(self._job_key, IMAGE_FETCH, {"node_id": node_id, "app_id": app.id, "arch": arch, "images": images},
+                          self.gw.clock(), node_id=node_id, action_id=a.id, ttl=IMAGE_FETCH_TTL, policy_epoch=epoch)
         self.gw.bus.publish_threadsafe(f"onemind.node.{node_id}.job.{IMAGE_FETCH}", json.dumps(job).encode())
         self.gw.audit.append("app.image_fetch.sent", None, a.id, {"app_id": app.id, "node_id": node_id, "arch": arch,
                                                                  "images": len(images), "job_id": job["job_id"]})

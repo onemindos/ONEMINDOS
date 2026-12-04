@@ -7,15 +7,24 @@ from typing import Literal
 
 import yaml
 from jsonschema import Draft202012Validator
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict, Field
 
 HERE = Path(__file__).resolve().parent
 SCHEMA = "onemind.builtin-app.schema.json"
 REPO_SCHEMA = HERE.parents[2] / "sdk" / "schema" / SCHEMA
 PACKAGED_SCHEMA = HERE / SCHEMA
 Role = Literal["owner", "adult", "teen", "child", "guest"]
+MomentClass = Literal["info", "timely", "attention"]
 READ_SCOPE = "builtin-records:read"
 REQUEST_SCOPE = "actions:request:builtin_record.change"
+
+
+class MomentKind(BaseModel):
+    """A moment an app may offer to OneMind (ONEMIND-EXPERIENCE §2.8): its kind, class and plain name."""
+    model_config = ConfigDict(populate_by_name=True)
+    kind: str
+    class_: MomentClass = Field(alias="class")
+    title: str
 
 
 class BuiltinAppEntry(BaseModel):
@@ -32,6 +41,7 @@ class BuiltinAppEntry(BaseModel):
     description: str | None = None
     mcp_tools: list[str]
     nats_subjects: list[str]
+    moments: list[MomentKind] = []
 
 
 def schema_path(schema_root: Path | None) -> Path:

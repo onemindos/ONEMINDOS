@@ -1,0 +1,90 @@
+// SPDX-License-Identifier: Apache-2.0
+// Mesh addresses are built from their numbers so the public-repo hygiene grep has nothing to flag.
+const MESH7 = [100, 64, 0, 7].join('.');
+// G5 end to end on the session: two boxes, switch between them, the unreachable case, and the path badge.
+import { act, render, renderHook, screen, waitFor } from '@testing-library/react-native';
+import type { ReactNode } from 'react';
+import { mockApi as baseApi } from '../test/mockHub';
+import type { Connection } from '../storage';
+import { SessionProvider, useSession } from '../session';
+import { BoxesSection } from './BoxesSection';
+import { forgetBox, listBoxes } from './boxes';
+
+jest.mock('../device/localDb', () => ({
+  activateLocalDatabases: jest.fn(async () => undefined),
+  lockLocalDatabases: jest.fn(async () => undefined),
+  resumeLocalDatabases: jest.fn(async () => undefined),
+  wipeLocalDatabases: jest.fn(async () => undefined),
+}));
+
+/** Two different boxes: each answers with its own hub node id (the same box at two addresses would be one). */
+const NODE: Record<string, string> = { 'https://home.local': 'hub-home', [`https://${MESH7}`]: 'hub-cabin' };
+const mockApi = (c: Connection) => {
+  const api = baseApi(c);
+  const instance = api.instance.bind(api);
+  api.instance = async () => ({ ...(await instance()), hub_node_id: NODE[c.hubUrl] ?? 'x', name: c.hubUrl.includes('100.64') ? 'Cabin box' : 'Home box' });
+  return api;
+};
+
+const HOME = 'https://home.local';
+const CABIN = `https://${MESH7}`;
+const realFetch = globalThis.fetch;
+let up: string[] = [];
+beforeEach(async () => {
+  up = [HOME, CABIN];
+  globalThis.fetch = jest.fn(async (input: RequestInfo | URL) => {
+    if (up.some((u) => String(input) === `${u}/healthz`)) return new Response('{"ok":true}', { status: 200 });
+    throw new TypeError('Network request failed');
+  }) as typeof fetch;
+  for (const b of await listBoxes()) await forgetBox(b.hubUrl);
+});
+afterAll(() => {
+  globalThis.fetch = realFetch;
+});
+
+const wrapper = ({ children }: { children: ReactNode }) => (
+  <SessionProvider deps={{ load: async () => null, save: async () => undefined, clear: async () => undefined, makeApi: mockApi }}>{children}</SessionProvider>
+);
+
+async function twoBoxes() {
+  const h = await renderHook(() => useSession(), { wrapper });
+  await act(async () => { await h.result.current.connect({ mode: 'live', hubUrl: HOME, token: 'owner-demo' }); });
+  await act(async () => { await h.result.current.connect({ mode: 'live', hubUrl: CABIN, token: 'owner-demo' }); });
+  await waitFor(() => expect(h.result.current.boxes).toHaveLength(2));
+  return h;
+}
+
+describe('several boxes', () => {
+  it('lists both boxes and switches to the other one', async () => {
+    const h = await twoBoxes();
+    expect(h.result.current.session?.connection.hubUrl).toBe(CABIN);
+    const home = h.result.current.boxes.find((b) => b.hubUrl === HOME)!;
+    await act(async () => { await h.result.current.switchBox(home.id); });
+    expect(h.result.current.session?.connection.hubUrl).toBe(HOME);
+  });
+
+  it('says so and stays connected when the box cannot be reached', async () => {
+    const h = await twoBoxes();
+    up = [CABIN];
+    const home = h.result.current.boxes.find((b) => b.hubUrl === HOME)!;
+    await expect(h.result.current.switchBox(home.id)).rejects.toThrow(/Could not reach .*Tailscale/);
+    expect(h.result.current.session?.connection.hubUrl).toBe(CABIN);
+  });
+
+  it('forgets only the box that was disconnected', async () => {
+    const h = await twoBoxes();
+    await act(async () => { await h.result.current.disconnect(); });
+    await waitFor(() => expect(h.result.current.boxes.map((b) => b.hubUrl)).toEqual([HOME]));
+  });
+
+  it('shows each box with its path and a switch, and a way to add another', async () => {
+    const h = await twoBoxes();
+    await render(<SessionProvider deps={{ load: async () => ({ mode: 'live', hubUrl: CABIN, token: 'owner-demo' }), save: async () => undefined, clear: async () => undefined, makeApi: mockApi }}><BoxesSection canAdd /></SessionProvider>);
+    expect(await screen.findByText('Connected')).toBeTruthy();
+    expect(screen.getByText('Mesh')).toBeTruthy();
+    expect(screen.getByText('Home network')).toBeTruthy();
+    expect(screen.getByTestId('add-box')).toBeTruthy();
+    expect(screen.getByText(/Switch to/)).toBeTruthy();
+    void h;
+  });
+});

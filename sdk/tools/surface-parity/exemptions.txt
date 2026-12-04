@@ -48,8 +48,9 @@ group m2-radio-confirm issue=#1232 M2: confirming what a found radio is (human-o
 dashboard radios.list m2-radio-confirm
 group m5-step-up-owner-screens issue=#1214 M5: app sharing and standing approvals are written through the body-bound step-up, which no dashboard screen or command does yet.
 cli approvals.policies.create m5-step-up-owner-screens
-cli approvals.policies.confirm m5-step-up-owner-screens
 cli apps.access.set m5-step-up-owner-screens
+group perm-settings-screens issue=#1271 Settings > Permissions > Modes reads every mode in one call (permissions.modes.list); reading a single principal's mode has no screen of its own (it is `onemind permissions mode get`).
+dashboard permissions.modes.get perm-settings-screens
 group m7-approver-keys issue=#1213 M7: proven approver keys: the Sign-in keys screen is in PR #1186 and the `keys` command in PR #1184, not merged.
 dashboard auth.approver_keys.list m7-approver-keys
 dashboard auth.approver_keys.register m7-approver-keys
@@ -82,6 +83,7 @@ dashboard backups.snapshots.file s5-backups
 dashboard backups.snapshots.get s5-backups
 dashboard backups.snapshots.tree s5-backups
 dashboard backups.verify s5-backups
+dashboard backups.copies.request s5-backups
 dashboard restores.get s5-backups
 cli backups.content.set s5-backups
 cli backups.destinations.add s5-backups
@@ -101,7 +103,6 @@ dashboard work.section_delete s6-work
 dashboard work.section_update s6-work
 dashboard work.sections_list s6-work
 dashboard work.task_activity s6-work
-dashboard work.task_delete s6-work
 dashboard work.task_get s6-work
 cli work.capture s6-work
 cli work.comment_add s6-work
@@ -173,6 +174,7 @@ dashboard share.send later-search-share-restore-tips
 dashboard share.targets later-search-share-restore-tips
 dashboard share.types later-search-share-restore-tips
 dashboard tips.set_state later-search-share-restore-tips
+dashboard onboarding.restore.copy later-search-share-restore-tips
 
 # ---- found by this ratchet, not in the report (#1244) ------------------------------------------------
 group found-owner-screens issue=#1244 Found by the ratchet (not in the 2026-11-26 report): owner controls with an API but no dashboard screen.
@@ -231,6 +233,9 @@ dashboard push.vapid_key door
 dashboard surfaces.list door
 group dashboard-wider-read issue=#1232 The dashboard screen shows this same list through a wider read, so a second request would only repeat it: Settings > SSH keys (SshKeys.tsx) reads GET /v1/ssh (ssh.get), which returns the service state plus the same SshKey list from the same call (core/onemind_core/routers/ssh.py svc.view()); `onemind ssh-key list` calls the narrower read. test_surface_parity and core test_ssh_access check both halves. Founder to confirm.
 dashboard ssh.keys.list dashboard-wider-read
+group phone-session-report issue=#1232 G9: the owner's phone terminal tells the audit log when a session opens, closes or is refused. Only the phone sends it (the session lives there), so a dashboard screen or an `onemind` command for it would be a button that writes false audit rows. The box's sshd journal stays the record of real logins. Founder to confirm.
+dashboard ssh.sessions.report phone-session-report
+cli ssh.sessions.report phone-session-report
 group outsider-share-link issue=#1232 The page an outsider opens from a share link is served by the gateway itself, not the signed-in dashboard.
 dashboard share.download outsider-share-link
 dashboard share.open outsider-share-link
@@ -325,6 +330,8 @@ indirect cli auth.recovery.remote.start account_security.go remote-recovery star
 indirect cli auth.recovery.remote.cancel account_security.go remote-recovery cancel sends c.Do(http.MethodDelete, path) with const path
 indirect cli users.create users.go createUserInvite sends c.Do(http.MethodPost, path) with const path "/v1/users"
 indirect cli users.reinvite users.go reinvite sends POST through requestFamilyInvite(path, body) (c.Do(http.MethodPost, path))
+group cli-starts-config-apply issue=#1285 Applying a settings bundle starts from the `onemind config apply --dir` command because the files are on the operator's machine; the dashboard shows the plan (config.diff) and the owner approves it in Approvals, but never posts the bundle itself.
+dashboard config.apply cli-starts-config-apply
 
 # ---- the phone's 1.0 scope: what the phone leaves to the dashboard (FOUNDER TO CONFIRM) --------------
 group mobile-files-browse-only issue=#1232 Mobile 1.0 scope (founder to confirm): the phone browses, downloads and uploads files and handles Send to; file requests, sharing, trash, quotas, app passwords, the office editor, and polling or cancelling an unfinished upload are dashboard-only.
@@ -362,13 +369,15 @@ mobile files.wopi.get_file mobile-files-browse-only
 mobile files.wopi.lock mobile-files-browse-only
 mobile files.wopi.put_file mobile-files-browse-only
 mobile files.wopi.tokens.create mobile-files-browse-only
-group mobile-photos-backup-only issue=#1232 Mobile 1.0 scope (founder to confirm): the phone backs photos up; the library view is on the dashboard.
+group mobile-photos-backup-only issue=#1232 Mobile 1.0 scope (founder to confirm): the phone backs photos up; the library view and the owner-only Photos on/off switch (an owner approval) are on the dashboard and CLI.
 mobile photos.asset_content mobile-photos-backup-only
 mobile photos.asset_details mobile-photos-backup-only
 mobile photos.asset_thumbnail mobile-photos-backup-only
 mobile photos.library mobile-photos-backup-only
 mobile photos.pins mobile-photos-backup-only
 mobile photos.receipts mobile-photos-backup-only
+mobile photos.switch.get mobile-photos-backup-only
+mobile photos.switch.set mobile-photos-backup-only
 
 # ---- scanner blind spot, not a gap ---------------------------------------------------------------------
 # A resumable upload (tus) answers its create with a Location header, and every later chunk (PATCH) and
@@ -437,10 +446,14 @@ indirect dashboard legacy.claims.cancel RecoveryContacts.tsx LegacyClaims sends 
 indirect dashboard legacy.claims.confirm_adult RecoveryContacts.tsx LegacyClaims sends POST through its act(path, body) helper (sdk.call method POST)
 indirect mobile files.download FilesScreen.tsx downloads (GET) the url filesDownloadRequest returns
 # cmd/onemind/cli: the path is a constant or an argument of a helper that takes the method.
+indirect cli customapps.plan app_custom.go `app deploy --git` sends POST through c.Do(http.MethodPost, path, body) with the path deployInput returns
+indirect cli deploy.compose_plan app_custom.go `app deploy --compose` sends POST through c.Do(http.MethodPost, path, body) with the path deployInput returns
+indirect cli deploy.helm_plan app_custom.go `app deploy --helm-chart` sends POST through c.Do(http.MethodPost, path, body) with the path deployInput returns
 indirect cli agents.kill_switch.set agents.go sends PUT through call(http.MethodPut, body) with const path
 indirect cli agents.inputs.set agents.go `agents inputs set` sends PUT through c.Do(http.MethodPut, path(id), body)
 indirect cli backups.runs.request backup.go `backup run` sends POST through backupRequest, gwDoKeyed(http.MethodPost)
 indirect cli backups.verify backup.go `backup verify` sends POST through backupRequest, gwDoKeyed(http.MethodPost)
+indirect cli backups.copies.request backup_copy.go `backup copy start` sends POST through backupRequest, gwDoKeyed(http.MethodPost)
 indirect cli restores.request backup.go `restore` sends POST through backupRequest, gwDoKeyed(http.MethodPost)
 
 group phone-pairing-handshake issue=#1292 The phone submits the one-use code only after verifying the hub. This protocol step establishes no dashboard session and is not an operator command.
@@ -453,12 +466,58 @@ dashboard mesh.device_keys.create g10-mesh-device-self
 cli mesh.device_keys.create g10-mesh-device-self
 
 # ---- features train: routes from lane PRs built before this check reached their base -----------------------
+group fabric-policy-screen issue=#1210 D-029 N7: the machines' signed stop and revoke snapshot is read-only and shown by `onemind fabric policy`; the switches it reflects (motion lockout, agent kill switch, Stop) have their dashboard screens. A "machines told" line on the Stop screen is the follow-up.
+dashboard fabric.policy fabric-policy-screen
 group glance-small-surfaces issue=#1562 GET /v1/glance is the few-number summary for a watch or a car screen; the dashboard shows the same data in full on Overview. The watch and car clients are its callers and are not built yet.
 dashboard glance.get glance-small-surfaces
 group integrations-door-screens issue=#1489 Lane J1 ships the integration door (contract, SDK, conformance suite). The dashboard view of integrations and their devices is J3 (#1496), which is not in this train yet: its device model overlaps J1's and needs one owner first.
 dashboard integrations.list integrations-door-screens
 dashboard integrations.devices integrations-door-screens
+group integration-devices-bridge issue=#1496 Lane J3 (#1496): the devices panel on the Map reads the list; register, telemetry and commands are the device-bridge calls a device or bridge makes with its own token, and a person removing a device or reading the CoT feed has no screen or command yet.
+dashboard integrationdevices.commands integration-devices-bridge
+dashboard integrationdevices.cot integration-devices-bridge
+dashboard integrationdevices.register integration-devices-bridge
+dashboard integrationdevices.remove integration-devices-bridge
+dashboard integrationdevices.telemetry integration-devices-bridge
+cli integrationdevices.register integration-devices-bridge
+cli integrationdevices.remove integration-devices-bridge
+cli integrationdevices.telemetry integration-devices-bridge
 group notify-test-dashboard issue=#1475 The test-everywhere button belongs on the Notifications settings screen, which today tests one channel at a time; `onemind notify test` calls it now.
 dashboard notifications.test notify-test-dashboard
 group voice-command-cli issue=#1502 Push-to-talk needs a microphone in a person's session (the dashboard Ask bar, the phone); a terminal command has no audio to send.
 cli voice.command voice-command-cli
+group client-apps-own-routes issue=#1654 Phone and desktop client train: routes whose caller is the phone app (mobile/src/api/client.ts) or the desktop app (desktop/src-tauri/src), for that device itself. A dashboard tab is not the device, and the CLI has no device state, microphone or theme to send. Founder to confirm per row.
+dashboard appearance.get client-apps-own-routes
+dashboard desktop.update_check client-apps-own-routes
+dashboard desktop.update_file client-apps-own-routes
+dashboard dictation.status client-apps-own-routes
+dashboard dictation.history client-apps-own-routes
+dashboard dictation.choose_model client-apps-own-routes
+dashboard dictation.transcribe client-apps-own-routes
+cli dictation.choose_model client-apps-own-routes
+cli dictation.transcribe client-apps-own-routes
+dashboard me.phone_node.report client-apps-own-routes
+dashboard me.phone_node.requests client-apps-own-routes
+dashboard me.phone_node.answer client-apps-own-routes
+cli me.phone_node.report client-apps-own-routes
+cli me.phone_node.answer client-apps-own-routes
+dashboard mesh.reach_get client-apps-own-routes
+dashboard mesh.reach_set client-apps-own-routes
+dashboard mesh.reach_test client-apps-own-routes
+cli mesh.reach_set client-apps-own-routes
+cli mesh.reach_test client-apps-own-routes
+dashboard move.kinds client-apps-own-routes
+dashboard move.list_jobs client-apps-own-routes
+dashboard move.start client-apps-own-routes
+dashboard move.get_job client-apps-own-routes
+dashboard move.report_found client-apps-own-routes
+dashboard move.import_items client-apps-own-routes
+dashboard move.import_file client-apps-own-routes
+cli move.start client-apps-own-routes
+cli move.report_found client-apps-own-routes
+cli move.import_items client-apps-own-routes
+cli move.import_file client-apps-own-routes
+dashboard vault.request_import client-apps-own-routes
+cli vault.request_import client-apps-own-routes
+
+# ---- Market 2.0 train: signed catalogue and one app registry (M2-6, M2-8) ---------------------------

@@ -11,6 +11,9 @@
 #     $(sed -n 's/^\([A-Z]*=.*\)/--build-arg \1/p' os/rootfs/debian.args) --output type=tar,dest=rootfs.tar .
 ARG BASE=docker.io/library/debian:trixie@sha256:9c6e381421d0f48d1b8133e573f33c185ee16cbf505eda9c4a8a4791b25ea8a6
 ARG LEG=debian
+# Where tailscale/tailscaled come from (D-044 point 1): build = our own hardened build from source (the default);
+# download = Tailscale's release binaries, kept only as a fallback during the transition.
+ARG TAILSCALE_SOURCE=build
 
 # ---------------------------------------------------------------- base: pinned archive
 # Debian leg (the shipping base, D-007): the tree is made by mmdebstrap straight from the pinned snapshot
@@ -78,9 +81,27 @@ COPY --chmod=755 os/rootfs/fetch-onemind.sh /usr/local/sbin/fetch-onemind
 FROM onemind-buildbase AS onemind-fetch
 ARG TARGETARCH
 RUN fetch-onemind nats "$TARGETARCH" /opt/nats \
- && fetch-onemind tailscale "$TARGETARCH" /opt/tailscale \
  && fetch-onemind headscale "$TARGETARCH" /opt/headscale \
  && fetch-onemind restic "$TARGETARCH" /opt/restic
+
+# The mesh client, two ways; TAILSCALE_SOURCE picks one and BuildKit never runs the other.
+# tailscale-build (default): our own hardened client from the pinned upstream tag (D-044 point 1, issue #1648):
+# no log upload, update checks, captive-portal probes, DNS fallback through Tailscale's DERP servers or default
+# control plane. Go cross-compiles, so it runs on the build machine; the script checks the pinned digests and
+# fails if a Tailscale company endpoint is still compiled in (os/rootfs/check-tailscale-hosts.sh).
+FROM onemind-buildbase AS tailscale-build
+ARG BUILDARCH
+ARG TARGETARCH
+RUN apt-get update && apt-get install -y git && rm -rf /var/lib/apt/lists/*
+COPY --chmod=755 os/rootfs/build-tailscale.sh os/rootfs/check-tailscale-hosts.sh os/rootfs/fetch-onemind.sh /usr/local/lib/onemind-tailscale/
+COPY os/rootfs/tailscale/onemind-hardening.patch /usr/local/lib/onemind-tailscale/tailscale/
+RUN fetch-onemind go-tailscale "$BUILDARCH" /opt/go-tailscale \
+ && GO=/opt/go-tailscale/bin/go sh /usr/local/lib/onemind-tailscale/build-tailscale.sh "$TARGETARCH" /opt/tailscale
+# tailscale-download (fallback only): Tailscale's release tarball from pkgs.tailscale.com, sha256-pinned.
+FROM onemind-buildbase AS tailscale-download
+ARG TARGETARCH
+RUN fetch-onemind tailscale "$TARGETARCH" /opt/tailscale
+FROM tailscale-${TAILSCALE_SOURCE} AS tailscale-bin
 
 # Optional machines layer: KubeVirt and CDI manifests, pinned and checked, applied only after owner approval.
 FROM onemind-buildbase AS machines-fetch
@@ -273,8 +294,8 @@ COPY --from=onemind-go /out/completions/_onemind /usr/share/zsh/vendor-completio
 COPY --from=onemind-go /out/completions/onemind.fish /usr/share/fish/vendor_completions.d/onemind.fish
 COPY --from=onemind-go /out/man1/ /usr/share/man/man1/
 COPY --from=onemind-fetch /opt/nats/nats-server /usr/bin/nats-server
-COPY --from=onemind-fetch /opt/tailscale/tailscale /usr/bin/tailscale
-COPY --from=onemind-fetch /opt/tailscale/tailscaled /usr/sbin/tailscaled
+COPY --from=tailscale-bin /opt/tailscale/tailscale /usr/bin/tailscale
+COPY --from=tailscale-bin /opt/tailscale/tailscaled /usr/sbin/tailscaled
 COPY --from=onemind-fetch /opt/headscale/headscale /usr/bin/headscale
 # Backups (IMG-BACKUP-01): restic where the agent looks for it; the agent refuses any other sha256.
 COPY --from=onemind-fetch /opt/restic/restic /usr/lib/onemind/restic
@@ -405,6 +426,10 @@ RUN set -eu; \
     systemctl mask systemd-firstboot.service >/dev/null 2>&1 || true; \
     mandb -q; \
     systemctl mask man-db.timer man-db.service >/dev/null; \
+    # Debian's dpkg-db-backup copies the dpkg database into /var/backups every night. The image is read-only and the \
+    # database is part of it (an update swaps the whole image, RAUC keeps the previous slot), so there is nothing to \
+    # back up and no writable /var/backups for the copy: the unit failed at midnight. Masked, not worked around. \
+    systemctl mask dpkg-db-backup.timer dpkg-db-backup.service >/dev/null; \
     ln -sfn /data/state/localtime /etc/localtime; test "$(readlink /etc/localtime)" = /data/state/localtime; \
     passwd -l root >/dev/null; \
     if command -v plymouth-set-default-theme >/dev/null; then plymouth-set-default-theme onemind; \
@@ -416,7 +441,8 @@ RUN set -eu; \
     update-initramfs -u -k "$kver"; \
     mkdir -p /data /boot/efi /etc/rancher/node /var/lib/rancher /var/lib/kubelet /var/lib/cni \
       /var/lib/tailscale /var/lib/onemind-headscale /var/lib/onemind-nats-leaf /var/lib/onemind-nats /var/lib/btrfs \
-      /var/lib/fwupd /var/cache/fwupd /var/lib/rasdaemon /var/lib/udisks2 /var/lib/smartmontools; \
+      /var/lib/fwupd /var/cache/fwupd /var/lib/rasdaemon /var/lib/udisks2 /var/lib/smartmontools \
+      /var/lib/power-profiles-daemon; \
     grep -q '^SYSEXT_LEVEL=' /usr/lib/os-release || grep -E '^[A-Z_]+=' /usr/lib/onemind/os-release.sysext >> /usr/lib/os-release; \
     test -L /var/lib/extensions && test -L /var/lib/confexts; \
     dpkg-query -W -f='${Package} ${Version} ${Architecture} ${Installed-Size}\n' | sort > /usr/lib/onemind/packages.txt; \

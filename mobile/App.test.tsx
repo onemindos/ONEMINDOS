@@ -1,12 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 // Smoke test of the whole shell: Connect → sign in with a token → tabs → Me → Inbox. The gateway is the
 // in-memory fake (src/test/mockHub.ts) handed in for the test; the app itself has no demo to open.
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react-native';
 import * as Notifications from 'expo-notifications';
 import { Linking } from 'react-native';
 import App, { AppRoot } from './App';
 import { Features, OP, type BuiltinApp, type BuiltinRecord } from './src/api/client';
 import { makeActions, makeInbox } from './src/api/fixtures';
+import { ApiError } from './src/api/types';
+import { resetDiscBus } from './src/disc/discBus';
+import { forgetBox, listBoxes } from './src/boxes/boxes';
 import type { Connection } from './src/storage';
 import { v0Api } from './src/test/fakes';
 import { mockApi } from './src/test/mockHub';
@@ -20,8 +23,12 @@ const deps = (save = jest.fn(async (_c: Connection) => undefined)) => ({ load: a
 
 describe('app shell', () => {
   afterEach(() => jest.restoreAllMocks());
+  // Boxes the phone remembers outlive a test (the secure store fake is shared by the file): start each one with none.
+  beforeEach(async () => {
+    for (const b of await listBoxes()) await forgetBox(b.hubUrl);
+  });
 
-  it('starts at Connect with passkey sign-in first, signs in with a token, and reaches the Inbox through Me', async () => {
+  it('starts at Connect with passkey sign-in first, signs in with a token, then reaches the Inbox tab and the You screen behind the avatar', async () => {
     await render(<AppRoot deps={deps()} />);
     expect(await screen.findByTestId('brand-mark')).toBeTruthy();
     expect(screen.getByTestId('passkey-sign-in')).toBeTruthy();
@@ -33,12 +40,16 @@ describe('app shell', () => {
     expect(await screen.findByText('Home OneMind')).toBeTruthy();
     await fireEvent.press(screen.getByTestId('review-first'));
     expect(await screen.findByTestId('pending-act-0001')).toBeTruthy();
-    await fireEvent.press(screen.getByTestId('tab-me'));
-    for (const id of ['Settings', 'Activity', 'Inbox', 'Nodes', 'Tips', 'DeviceInfo', 'PhotoBackup']) {
-      expect(await screen.findByTestId(`more-${id}`)).toBeTruthy();
-    }
-    await fireEvent.press(await screen.findByTestId('more-Inbox'));
+    await fireEvent.press(screen.getByTestId('tab-inbox'));
+    await fireEvent.press(await screen.findByTestId('inbox-seg-alerts'));
     expect(await screen.findByTestId('ntf-ntf_demo_01')).toBeTruthy();
+    await fireEvent.press(screen.getByTestId('avatar'));
+    for (const id of ['Settings', 'Nodes', 'Tips', 'DeviceInfo', 'PhotoBackup']) {
+      expect(await screen.findByTestId(`you-${id}`)).toBeTruthy();
+    }
+    // Inbox and Activity have one home each, the Inbox tab; they are not repeated behind the avatar.
+    expect(screen.queryByTestId('you-Inbox')).toBeNull();
+    expect(screen.queryByTestId('you-Activity')).toBeNull();
   });
 
   it('Connect offers no demo: only your own hub', async () => {
@@ -75,7 +86,7 @@ describe('built-in apps', () => {
   const box: Connection = { mode: 'live', hubUrl: 'https://hub.example', token: 'test' };
   const app = (id: string, name: string, state: BuiltinApp['state']): BuiltinApp => ({
     id, name, state, color: '#12ab34', icon: 'circle', route: `/apps/${id}`, description: null, panels: [],
-    mcp_tools: [], cli_group: id, nats_subjects: [], kinds: [], roles: ['owner'],
+    mcp_tools: [], cli_group: id, nats_subjects: [], kinds: [], roles: ['owner'], moments: [],
   });
 
   it('opens a record from the live registry and keeps Market apps visible', async () => {
@@ -103,6 +114,33 @@ describe('built-in apps', () => {
     expect(await screen.findByText('The box sent this record.')).toBeTruthy();
     expect(builtinRecords).toHaveBeenCalledWith('notes', 'after-one');
     expect(builtinRecord).toHaveBeenCalledWith('notes', 'record1');
+  });
+
+  it('has the Spaces, Map, OneMind disc, Apps and Inbox bar, a top bar on every tab, and a Needs you pill only while something waits', async () => {
+    await render(<AppRoot deps={deps()} />);
+    await fireEvent.changeText(screen.getByTestId('hub-url'), 'https://hub.example');
+    await fireEvent.press(screen.getByTestId('use-token'));
+    await fireEvent.changeText(screen.getByTestId('token'), 'owner-demo');
+    await fireEvent.press(screen.getByTestId('connect'));
+    await screen.findByText('Home OneMind');
+    for (const name of ['Spaces', 'Map', 'OneMind', 'Apps', 'Inbox']) expect(screen.getAllByRole('button', { name: new RegExp(`^${name}`) }).length).toBeGreaterThan(0);
+    expect(screen.queryByTestId('tab-me')).toBeNull();
+    for (const tab of ['tab-map', 'tab-apps', 'tab-inbox', 'tab-spaces']) {
+      await fireEvent.press(screen.getByTestId(tab));
+      expect(await screen.findByTestId('box-button')).toBeTruthy();
+      expect(screen.getByTestId('path-dot')).toBeTruthy();
+      expect(screen.getByTestId('avatar')).toBeTruthy();
+      expect(screen.getByTestId('tab-needs-you')).toBeTruthy();
+    }
+    // The disc opens the OneMind sheet; closing it leaves the bar as it was.
+    await fireEvent.press(screen.getByTestId('tab-ask'));
+    expect(await screen.findByTestId('onemind-sheet')).toBeTruthy();
+    await fireEvent.press(screen.getByTestId('sheet-close'));
+    // From any tab, the Needs you sheet lists what is waiting and a row opens its review.
+    await fireEvent.press(screen.getByTestId('tab-needs-you'));
+    expect(await screen.findByTestId('needs-you-sheet')).toBeTruthy();
+    await fireEvent.press(await screen.findByTestId('needs-you-act-0001'));
+    expect(await screen.findByTestId('pending-act-0001')).toBeTruthy();
   });
 
   it('displays the unavailable state without making up records', async () => {
@@ -159,6 +197,7 @@ describe('approval notifications open the named card', () => {
     const { session } = asOwner();
     await render(<AppRoot deps={session} />);
     await fireEvent.press(await screen.findByTestId('tab-needs-you'));
+    await fireEvent.press(await screen.findByTestId('needs-you-open'));
     expect(await screen.findByTestId('approvals')).toBeTruthy();
     expect(screen.getByText('Refuse')).toBeTruthy();
     await fireEvent.press(screen.getByRole('button', { name: 'Notification settings' }));
@@ -177,7 +216,7 @@ describe('approval notifications open the named card', () => {
     const { api, session } = asOwner();
     await render(<AppRoot deps={session} />);
     await waitFor(() => expect(clearResponse).toHaveBeenCalled());
-    expect(screen.queryByTestId('tab-me')).toBeNull();
+    expect(screen.queryByTestId('tab-inbox')).toBeNull();
     await act(async () => releaseLink(null));
     await expectTarget();
     expect(api.approve).not.toHaveBeenCalled();
@@ -194,11 +233,13 @@ describe('approval notifications open the named card', () => {
     await render(<AppRoot deps={session} />);
     await waitFor(() => expect(notifications).toHaveBeenCalled());
     await act(async () => undefined);
-    expect(schedule).not.toHaveBeenCalled();
+    // Only this phone's two daily brief notifications (on by default, founder 2026-12-02); no approval notice yet.
+    expect(schedule.mock.calls.map(([request]) => request.identifier)).toEqual(['onemind-brief-morning', 'onemind-brief-evening']);
+    schedule.mockClear();
 
     notifications.mockResolvedValue([item]);
-    await fireEvent.press(screen.getByTestId('tab-me'));
-    await fireEvent.press(await screen.findByTestId('more-Inbox'));
+    await fireEvent.press(screen.getByTestId('tab-inbox'));
+    await fireEvent.press(await screen.findByTestId('inbox-seg-alerts'));
     await act(async () => screen.getByTestId('inbox').props.refreshControl.props.onRefresh());
     await waitFor(() => expect(schedule).toHaveBeenCalledWith({
       identifier: `ntf:${item.id}`,
@@ -221,7 +262,7 @@ describe('approval notifications open the named card', () => {
     });
     const { api, session } = asOwner();
     await render(<AppRoot deps={session} />);
-    await screen.findByTestId('tab-me');
+    await screen.findByTestId('tab-inbox');
     const tap = () => act(async () => {
       for (const fn of listeners) fn({ url: `onemind://approvals?review=${target}` });
     });
@@ -275,4 +316,62 @@ describe('approval notifications open the named card', () => {
     expect(screen.queryByTestId(`deny-${earlier}`)).toBeNull();
   });
 
+});
+
+describe('the OneMind disc in the bar', () => {
+  const box: Connection = { mode: 'live', hubUrl: 'https://hub.example', token: 'test' };
+  afterEach(() => resetDiscBus());
+  const open = async (over: Parameters<typeof v0Api>[0], ops: string[] = []) => {
+    const api = v0Api({ features: async () => new Features(ops, 'openapi'), ...over });
+    await render(<AppRoot deps={{ ...deps(), load: async () => box, makeApi: () => api }} />);
+  };
+
+  it('is Calm when nothing waits, and a tap opens the OneMind sheet', async () => {
+    await open({ actions: async () => [] });
+    expect(await screen.findByRole('button', { name: 'OneMind. All calm.' })).toBeTruthy();
+    await fireEvent.press(screen.getByTestId('tab-ask'));
+    expect(await screen.findByTestId('onemind-sheet')).toBeTruthy();
+  });
+
+  it('says Decisions are waiting when a request waits, from the real action list', async () => {
+    await open({});
+    expect(await screen.findByRole('button', { name: 'OneMind. Decisions are waiting in Inbox.' })).toBeTruthy();
+  });
+
+  it('says AI is working only for agent work in flight', async () => {
+    const now = Date.now();
+    const running = { ...makeActions(now)[0]!, id: 'run1', state: 'dispatched' as const, requested_by: { id: 'helper', kind: 'agent' as const } };
+    await open({ actions: async () => [running] });
+    expect(await screen.findByRole('button', { name: 'OneMind. AI is working on a task.' })).toBeTruthy();
+  });
+
+  it('says Stopped while the AI kill switch is on, and a hold opens the state sheet, which cannot resume', async () => {
+    await open({ actions: async () => [], killSwitch: async () => ({ on: true, reason: 'maintenance' }) }, [OP.killSwitch]);
+    expect(await screen.findByRole('button', { name: 'OneMind. Stopped: AI agents. Resume is in the top bar.' })).toBeTruthy();
+    await fireEvent(screen.getByTestId('tab-ask'), 'longPress');
+    const sheet = await screen.findByTestId('disc-state-sheet');
+    expect(sheet).toBeTruthy();
+    expect(screen.getByText('AI agents are stopped.')).toBeTruthy();
+    expect(screen.getByText('Reason: maintenance')).toBeTruthy();
+    expect(within(sheet).queryByRole('button', { name: /resume/i })).toBeNull();
+  });
+
+  it('says Not reachable when the box cannot be reached, and Try again asks the box again', async () => {
+    const actions = jest.fn(async () => { throw new ApiError(0, 'network', 'Network request failed'); });
+    await open({ actions });
+    expect(await screen.findByRole('button', { name: /^OneMind\. Box not reachable/ })).toBeTruthy();
+    await fireEvent(screen.getByTestId('tab-ask'), 'longPress');
+    expect(await screen.findByTestId('disc-state-sheet')).toBeTruthy();
+    expect(screen.getByText('Box not reachable')).toBeTruthy();
+    const before = actions.mock.calls.length;
+    await fireEvent.press(screen.getByTestId('disc-try-again'));
+    await waitFor(() => expect(actions.mock.calls.length).toBeGreaterThan(before));
+  });
+
+  it('a hold does nothing while Calm until the talk view is mounted', async () => {
+    await open({ actions: async () => [] });
+    await screen.findByRole('button', { name: 'OneMind. All calm.' });
+    await fireEvent(screen.getByTestId('tab-ask'), 'longPress');
+    expect(screen.queryByTestId('disc-state-sheet')).toBeNull();
+  });
 });

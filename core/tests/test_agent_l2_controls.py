@@ -135,6 +135,7 @@ def restart(client, clock, key: str) -> dict:
     return r.json()
 
 
+@pytest.mark.rules_may_fire
 def test_a_standing_approval_outside_its_window_or_for_another_identity_is_refused(client, clock):
     install(client, clock)
     nightly = policy(client, clock, requested_by=("agent:hermes",), window_id="win_nightly").json()
@@ -166,6 +167,7 @@ def test_a_standing_approval_outside_its_window_or_for_another_identity_is_refus
     assert restart(client, clock, "confirmed")["decided_by"]["id"] == f"policy:{pol['id']}@3"
 
 
+@pytest.mark.rules_may_fire
 def test_revoking_an_agent_token_pauses_rules_naming_it(client, clock):
     token = client.post("/v1/tokens", headers=OWNER, json={"name": "helper", "principal": {"kind": "agent", "id": PID},
                                                           "scopes": ["nodes:read"]})
@@ -176,6 +178,7 @@ def test_revoking_an_agent_token_pauses_rules_naming_it(client, clock):
     assert listed[pol["id"]]["state"] == "paused"
 
 
+@pytest.mark.rules_may_fire
 def test_removing_an_app_ends_its_agent_identity(client, clock):
     from test_agent_principals import APP, run_action
 
