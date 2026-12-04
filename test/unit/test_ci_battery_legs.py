@@ -6,6 +6,7 @@ The split must not drop or repeat a test: the legs `boot` (first boot F0-F4, fir
 run every step the single battery job ran, each once, and
 battery.yml's default part `all` keeps the nightly and security-nightly callers exactly as they were.
 """
+import importlib.util
 import json
 import re
 import unittest
@@ -13,8 +14,12 @@ from pathlib import Path
 
 import yaml
 
-WF = Path(__file__).resolve().parents[2] / ".github" / "workflows"
+ROOT = Path(__file__).resolve().parents[2]
+WF = ROOT / ".github" / "workflows"
 LEGS = {"boot", "secureboot", "tests"}
+_spec = importlib.util.spec_from_file_location("battery_legs", ROOT / "test" / "qemu" / "battery_legs.py")
+bl = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(bl)
 
 
 def load(name):
@@ -22,9 +27,11 @@ def load(name):
 
 
 def matrix_lists(job):
-    """Every JSON row list in a fromJSON(...) matrix expression (one per case: ordinary run, full dispatch)."""
+    """Every row list the matrix can get (one per case: ordinary run, full dispatch). Since 2026-12-04 the rows come
+    from test/qemu/battery_legs.py through the scope job's `battery` output, so they are read from there."""
     expr = job["strategy"]["matrix"]["include"]
-    lists = [json.loads(m) for m in re.findall(r"\[\{.*?\}\]", expr)]
+    assert expr == "${{ fromJSON(needs.scope.outputs.battery) }}", expr
+    lists = [bl.matrices(full, "all")["battery"] for full in (False, True)]
     assert lists, expr
     return lists
 
@@ -66,8 +73,12 @@ class BatteryLegs(unittest.TestCase):
         self.assertIs(sb["with"]["secureboot"], True)
         self.assertEqual(sb["with"]["board"], "x86_64-efi")
         # Same condition the old `secureboot:` input had on this branch: Lane S (D-019) runs the Secure Boot steps in
-        # every x86_64-efi battery, so the leg runs whenever the battery does (scope has no `sb` output here).
-        self.assertEqual(sb["if"], self.jobs["battery"]["if"])
+        # every x86_64-efi battery, so the leg runs whenever the battery does (scope has no `sb` output here). Since
+        # the legs come from the scope job (2026-12-04) each job also skips when the dispatch input `only` leaves its
+        # matrix empty; the shared part of the condition is still the same.
+        base = "${{ !github.event.pull_request.draft && needs.scope.outputs.os == 'true'"
+        self.assertEqual(sb["if"], base + " && needs.scope.outputs.secureboot != '[]' }}")
+        self.assertEqual(self.jobs["battery"]["if"], base + " && needs.scope.outputs.battery != '[]' }}")
         self.assertIn("needs.scope.outputs.os == 'true'", sb["if"])
         self.assertNotIn("outputs.sb", json.dumps(self.jobs))
         bat = self.jobs["battery"]
@@ -97,13 +108,20 @@ class BatteryLegs(unittest.TestCase):
         want = {
             "Fixtures": "inputs.part != 'secureboot'",
             "First boot into OneMind": "inputs.firstboot && (inputs.part == 'all' || inputs.part == 'boot')",
-            "Secure Boot and signed UKI": "inputs.secureboot && (inputs.part == 'all' || inputs.part == 'secureboot')",
+            # Since the Secure Boot legs (2026-12-04): only when this leg owns SB cases; empty `cases` = always, as before.
+            "Secure Boot and signed UKI": "inputs.secureboot && (inputs.part == 'all' || inputs.part == 'secureboot') "
+                                          "&& steps.cases.outputs.sb == 'true'",
             # Whenever the Secure Boot step ran (it carries the inputs condition), also after it failed: one run
-            # reports every failure of the leg instead of skipping U1-U5 and RS1-RS5.
+            # reports every failure of the leg instead of skipping U1-U5 and RS1-RS5. In a leg without SB cases they
+            # run when every earlier step passed, and only when the leg owns them.
             "Boot lock, rollback, recovery and reset on the UKI route":
-                "${{ !cancelled() && (steps.sbtest.outcome == 'success' || steps.sbtest.outcome == 'failure') }}",
+                "${{ !cancelled() && steps.cases.outputs.uki == 'true' && (steps.sbtest.outcome == 'success' || "
+                "steps.sbtest.outcome == 'failure' || (success() && inputs.secureboot && (inputs.part == 'all' || "
+                "inputs.part == 'secureboot') && steps.cases.outputs.sb != 'true')) }}",
             "Rescue system in the recovery partition":
-                "${{ !cancelled() && (steps.sbtest.outcome == 'success' || steps.sbtest.outcome == 'failure') }}",
+                "${{ !cancelled() && steps.cases.outputs.rescue == 'true' && (steps.sbtest.outcome == 'success' || "
+                "steps.sbtest.outcome == 'failure' || (success() && inputs.secureboot && (inputs.part == 'all' || "
+                "inputs.part == 'secureboot') && steps.cases.outputs.sb != 'true')) }}",
             "Host firewall scan": "inputs.firewall && (inputs.part == 'all' || inputs.part == 'boot')",
             "Battery up to": "inputs.part == 'all' || inputs.part == 'tests'",
         }
@@ -132,16 +150,19 @@ class BatteryLegs(unittest.TestCase):
     def test_legs_never_cancel_each_other_or_clash_on_artifacts(self):
         d = load("battery.yml")
         self.assertIn("inputs.part", d["concurrency"]["group"])
+        self.assertIn("inputs.shard", d["concurrency"]["group"])   # the Secure Boot legs share one part
         self.assertIn("inputs.route", d["concurrency"]["group"])
         upload = [s for s in d["jobs"]["battery"]["steps"] if "upload-artifact" in str(s.get("uses", ""))]
         self.assertEqual(len(upload), 1)
         self.assertIn("inputs.part", upload[0]["with"]["name"])
+        self.assertIn("inputs.shard", upload[0]["with"]["name"])
 
     def test_other_callers_keep_the_whole_battery(self):
         for wf in ("nightly.yml", "security-nightly.yml"):
             for name, job in load(wf)["jobs"].items():
                 if str(job.get("uses", "")).endswith("workflows/battery.yml"):
                     self.assertNotIn("part", job.get("with", {}), f"{wf}:{name}")
+                    self.assertNotIn("cases", job.get("with", {}), f"{wf}:{name}")
 
 
 if __name__ == "__main__":

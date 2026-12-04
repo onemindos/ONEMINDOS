@@ -164,6 +164,10 @@ def check_model() -> list[str]:
     return errors
 
 
+# image.yml's smoke matrix with the dispatch input `only`: all legs by default, one named leg on a dispatch. Only this
+# exact shape is read; anything else is reported as a wrong matrix.leg.
+_ONLY_MATRIX = re.compile(r"""^\$\{\{ fromJSON\(\(inputs\.only \|\| 'all'\) == 'all' && '(\[[^']*\])' \|\| """
+                          r"""format\('\["\{0\}"\]', inputs\.only\)\) \}\}$""")
 _LEG_IF = re.compile(r"^matrix\.leg == '([a-z0-9-]+)'(?: \|\| matrix\.leg == '([a-z0-9-]+)')*$")
 
 
@@ -194,6 +198,15 @@ def check_workflow(path: Path = WORKFLOW) -> list[str]:
         return [f"image.yml has no {LEG_JOB} job"]
     strategy = job.get("strategy") or {}
     legs = (strategy.get("matrix") or {}).get("leg")
+    if isinstance(legs, str):   # the dispatch input `only` (2026-12-04): `all` must still run exactly LEGS
+        m = _ONLY_MATRIX.match(legs.strip())
+        try:
+            legs = json.loads(m.group(1)) if m else legs
+        except ValueError:
+            pass
+        guard = f"contains(fromJSON('{json.dumps(['all'] + list(LEGS), separators=(',', ':'))}'), inputs.only || 'all')"
+        if guard not in str(job.get("if", "")):
+            errors.append(f"{LEG_JOB}: its `if` must skip the job unless `only` is all or a smoke leg ({guard})")
     if not isinstance(legs, list) or sorted(legs) != sorted(LEGS) or len(legs) != len(set(legs)):
         errors.append(f"{LEG_JOB} matrix.leg is {legs}, LEGS has {sorted(LEGS)}")
         legs = list(LEGS)

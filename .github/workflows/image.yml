@@ -22,6 +22,15 @@ on:
         description: 'Also make the trial VM files (UTM bundle for Apple-silicon Macs, OVA, VHDX, qcow2) from the tier 1 + 2 builds'
         type: boolean
         default: false
+      # Fast rerun of one failing area (founder, 2026-12-04): run only this leg on the chosen ref, nothing else (no
+      # image, cloud, installer, dataenc or tier 3 jobs, no aggregate checks). Smoke legs: firstboot, rollback,
+      # powercut, bootlock. Battery legs: battery-boot, battery-tests, battery-secureboot-1..3 (test/qemu/battery_legs.py).
+      # `all` (the default, and every push, pull request and nightly run) runs everything as before.
+      only:
+        description: 'Run only this one leg (all = the whole workflow)'
+        type: choice
+        default: all
+        options: [all, firstboot, rollback, powercut, bootlock, battery-boot, battery-tests, battery-secureboot-1, battery-secureboot-2, battery-secureboot-3]
 permissions:
   contents: read
 # WHICH MATRIX RUNS WHEN (founder, 2026-11-25: "tier 1 images and tier 2 images for now since we have devices to
@@ -29,7 +38,8 @@ permissions:
 # No test is weakened, only which entries run. The scope job output `full` decides about tier 3.
 #   Tier 1 (every run that builds images: PR, push to main or release/next, nightly, any dispatch):
 #     image x86_64-efi, the installer job (x86 USB installer), smoke (first boot F0-F4 + boot menu lock),
-#     battery x86_64-efi up to T5 (with first boot and its firewall check), run as parallel legs (see `battery`).
+#     battery x86_64-efi up to T5 (with first boot and its firewall check), run as parallel legs (see `battery`
+#     and `battery-secureboot`).
 #   Tier 2 (same runs): image arm64-efi, image vm (generic VM), cloud proxmox.
 #   Tier 3 (ONLY workflow_dispatch with full=true): images vm-do and rpi5 (rpi5 has no QEMU boot: structure check
 #     + LT-PI5-01), clouds aws, azure, gcp, hetzner, and the vm-do and arm64-efi batteries. Jetson is tier 3 too
@@ -73,6 +83,8 @@ jobs:
     outputs:
       os: ${{ steps.s.outputs.os }}
       full: ${{ steps.full.outputs.full }}
+      battery: ${{ steps.legs.outputs.battery }}
+      secureboot: ${{ steps.legs.outputs.secureboot }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
       - id: full
@@ -99,11 +111,19 @@ jobs:
             echo os=true | tee -a "$GITHUB_OUTPUT"; exit 0
           fi
           python3 -I scripts/ci-image-scope.py < files.txt | tee -a "$GITHUB_OUTPUT"
+      # The battery matrices (test/qemu/battery_legs.py, the one list of legs): boot, tests and the Secure Boot legs,
+      # plus the tier 3 boards on a full dispatch; with the dispatch input `only`, just that one leg.
+      - id: legs
+        name: Battery legs
+        env:
+          FULL: ${{ steps.full.outputs.full }}
+          ONLY: ${{ inputs.only }}
+        run: python3 -I test/qemu/battery_legs.py matrix --full "$FULL" --only "${ONLY:-all}" | tee -a "$GITHUB_OUTPUT"
       # Lane S (D-019): the signed-UKI route is the x86_64-efi default, so its Secure Boot test (SB1-SB9) runs in every
       # x86_64-efi battery, i.e. on every OS change, not only when the Secure Boot files change.
   image:
     needs: scope
-    if: ${{ !github.event.pull_request.draft && needs.scope.outputs.os == 'true' }}
+    if: ${{ !github.event.pull_request.draft && needs.scope.outputs.os == 'true' && (inputs.only || 'all') == 'all' }}
     strategy:
       fail-fast: false
       matrix:
@@ -232,13 +252,15 @@ jobs:
   # Timing (run 47159585455 attempt 2, one droplet): serial 2 h 13 min = setup + rootfs 8.5, print check 5.8,
   # fixtures 25.3, first boot 19.1, rollback 11.5, power cut 21.1, GRUB-route fixtures 35.9, boot lock 5.5.
   # Expected legs: firstboot 53, rollback (+ print check) 51, powercut 55, bootlock 50 min: about 55-60 min in all.
+  # The dispatch input `only` may name one smoke leg: then the matrix is that leg alone (test/unit/test_smoke_legs.py
+  # checks that `all`, every push and every pull request, still gets exactly smoke_legs.py LEGS).
   smoke:
-    if: ${{ !github.event.pull_request.draft }}
+    if: ${{ !github.event.pull_request.draft && contains(fromJSON('["all","firstboot","rollback","powercut","bootlock"]'), inputs.only || 'all') }}
     name: smoke-leg (${{ matrix.leg }})
     strategy:
       fail-fast: false
       matrix:
-        leg: [firstboot, rollback, powercut, bootlock]
+        leg: ${{ fromJSON((inputs.only || 'all') == 'all' && '["firstboot","rollback","powercut","bootlock"]' || format('["{0}"]', inputs.only)) }}
     # CI-14: x86 + KVM on the onemind-kvm pool (R530 VMs, DigitalOcean droplets) when KVM_RUNNER=on and the event is trusted (allow-list); else GitHub-hosted
     runs-on: ${{ (vars.KVM_RUNNER == 'on' && (contains(fromJSON('["push","schedule","workflow_dispatch","merge_group"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository))) && fromJSON('["self-hosted","onemind-kvm"]') || 'ubuntu-24.04' }}
     # 120: a leg takes about 50-55 minutes on a droplet (the serial job, 2 h 13 min, had 150). Still more than double,
@@ -346,7 +368,7 @@ jobs:
   smoke-gate:
     name: smoke
     needs: smoke
-    if: ${{ always() && !github.event.pull_request.draft }}
+    if: ${{ always() && !github.event.pull_request.draft && (inputs.only || 'all') == 'all' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -367,7 +389,7 @@ jobs:
   # (Actions > image > Run workflow on the branch) until the data layout default flips to luks2; CI is saturated
   # and this is a 45-minute KVM job. Its first run is the first time this code boots anywhere.
   dataenc:
-    if: ${{ github.event_name == 'workflow_dispatch' && !github.event.pull_request.draft }}
+    if: ${{ github.event_name == 'workflow_dispatch' && !github.event.pull_request.draft && (inputs.only || 'all') == 'all' }}
     runs-on: ${{ (vars.KVM_RUNNER == 'on' && (contains(fromJSON('["push","schedule","workflow_dispatch","merge_group"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository))) && fromJSON('["self-hosted","onemind-kvm"]') || 'ubuntu-24.04' }}
     timeout-minutes: 90
     steps:
@@ -413,19 +435,23 @@ jobs:
             out/dataenc-x86_64-efi/serial-trimmed.log
           retention-days: 14
   # The battery, in legs that run side by side (battery.yml, input `part`). x86_64-efi to T5 is two legs here:
-  # `boot` (fixtures, first boot F0-F4, firewall FW1-FW4) and `tests` (fixtures, the T tests up to T5); its third leg,
-  # Secure Boot (SB1-SB9, the UKI-route flows U1-U5, the rescue system RS1-RS5), is the battery-secureboot job below.
-  # Together the three run
-  # exactly the steps the single x86_64-efi battery job ran. The tier 3 boards keep one job each (part all, as before).
+  # `boot` (fixtures, first boot F0-F4, firewall FW1-FW4) and `tests` (fixtures, the T tests up to T5); its Secure Boot
+  # part (SB1-SB9, the UKI-route flows U1-U5, the rescue system RS1-RS5) is the battery-secureboot legs below.
+  # Together they run exactly the steps the single x86_64-efi battery job ran. The tier 3 boards keep one job each
+  # (part all, as before). The rows come from test/qemu/battery_legs.py (scope job, output `battery`): the same
+  # boards, parts and flags as the rows that stood here, plus a label for the check name, e.g. `battery-leg (boot)`.
+  # Why boot and tests are not split further: the T tests are one stateful harness run whose data-disk cases must
+  # run on the battery's own disk and VM after the others (pre-registered, CRITERIA-DATAFAIL.md section 1).
   battery:
-    if: ${{ !github.event.pull_request.draft && needs.scope.outputs.os == 'true' }}
+    name: battery-leg (${{ matrix.label }})
+    if: ${{ !github.event.pull_request.draft && needs.scope.outputs.os == 'true' && needs.scope.outputs.battery != '[]' }}
     needs: scope
     strategy:
       fail-fast: false
       matrix:
         # always x86_64-efi to T5 (legs boot + tests). Full dispatch (tier 3) adds vm-do and arm64-efi (T1: its F11
         # time_to_dashboard failed at 93.9 s against 90 s on the hosted arm64 runner; investigate, do not change the budget).
-        include: ${{ fromJSON(needs.scope.outputs.full == 'true' && '[{"board":"x86_64-efi","upto":"T5","runner":"ubuntu-24.04","part":"boot","firstboot":true,"firewall":true},{"board":"x86_64-efi","upto":"T5","runner":"ubuntu-24.04","part":"tests","firstboot":false,"firewall":false},{"board":"vm-do","upto":"T5","runner":"ubuntu-24.04","part":"all","firstboot":false,"firewall":false},{"board":"arm64-efi","upto":"T1","runner":"ubuntu-24.04-arm","part":"all","firstboot":true,"firewall":false}]' || '[{"board":"x86_64-efi","upto":"T5","runner":"ubuntu-24.04","part":"boot","firstboot":true,"firewall":true},{"board":"x86_64-efi","upto":"T5","runner":"ubuntu-24.04","part":"tests","firstboot":false,"firewall":false}]') }}
+        include: ${{ fromJSON(needs.scope.outputs.battery) }}
     uses: ./.github/workflows/battery.yml
     with:
       board: ${{ matrix.board }}
@@ -433,14 +459,25 @@ jobs:
       runner: ${{ matrix.runner }}
       part: ${{ matrix.part }}
       firstboot: ${{ matrix.firstboot }}
-      secureboot: false   # the x86_64-efi Secure Boot leg is battery-secureboot; the other boards never ran it
+      secureboot: false   # the x86_64-efi Secure Boot part is battery-secureboot; the other boards never ran it
       firewall: ${{ matrix.firewall }}
-  # The Secure Boot leg of the x86_64-efi battery: SB1-SB9 and the UKI-route flows (U1-U5) block, the rescue system
-  # (RS1-RS5) does not until its first green run, all as battery.yml has them. Lane S (D-019): it runs in every
-  # x86_64-efi battery, i.e. on every OS change, like the battery itself (scope no longer has an `sb` output).
+  # The Secure Boot part of the x86_64-efi battery, as parallel legs (founder, 2026-12-04): it was the slowest job of
+  # every image run (133 min on main, run 47237421807: rootfs 22, SB1-SB9 68 with the Secure Boot test image, U1-U5 35,
+  # RS1-RS5 8). test/qemu/battery_legs.py holds the one list of its cases and the leg assignment, balanced by measured
+  # minutes (about 67-72 min per leg); test/unit/test_battery_legs.py proves every case runs in exactly one leg with
+  # the same flags, and the job named `battery-secureboot` (below) checks the legs' results.json files together hold
+  # every SB and U case once, all PASS. SB1-SB9 and U1-U5 block, the rescue system (RS1-RS5) does not until its first
+  # green run, all as battery.yml has them. Lane S (D-019): it runs in every x86_64-efi battery, i.e. on every OS
+  # change, like the battery itself (scope no longer has an `sb` output). Each leg builds its own rootfs and Secure
+  # Boot test image: no leg waits for another.
   battery-secureboot:
-    if: ${{ !github.event.pull_request.draft && needs.scope.outputs.os == 'true' }}
+    name: battery-leg (secureboot, ${{ matrix.shard }}/${{ matrix.of }})
+    if: ${{ !github.event.pull_request.draft && needs.scope.outputs.os == 'true' && needs.scope.outputs.secureboot != '[]' }}
     needs: scope
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.scope.outputs.secureboot) }}
     uses: ./.github/workflows/battery.yml
     with:
       board: x86_64-efi
@@ -448,11 +485,36 @@ jobs:
       runner: ubuntu-24.04
       part: secureboot
       secureboot: true
+      cases: ${{ matrix.cases }}
+      shard: ${{ matrix.shard }}
+  # The check named `battery-secureboot`: green only when every Secure Boot leg passed AND their results.json files
+  # together hold every SB and U case of test/qemu/battery_legs.py exactly once, each PASS (RS1-RS5 are reported, not
+  # required, as in battery.yml). always(): a failed or cancelled leg must turn this red, never `skipped`. Light job.
+  battery-secureboot-gate:
+    name: battery-secureboot
+    needs: [scope, battery-secureboot]
+    if: ${{ always() && !github.event.pull_request.draft && needs.scope.outputs.os == 'true' && (inputs.only || 'all') == 'all' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: battery-debian-x86_64-efi-T5-secureboot-*
+          path: battery-secureboot-evidence
+      - name: Every Secure Boot leg passed and every case ran exactly once
+        env:
+          LEGS_RESULT: ${{ needs.battery-secureboot.result }}
+        run: |
+          ok=0
+          python3 -I test/qemu/battery_legs.py union battery-secureboot-evidence || ok=1
+          if [ "$LEGS_RESULT" != success ]; then echo "::error::Secure Boot legs: needs.battery-secureboot.result=$LEGS_RESULT"; ok=1; fi
+          exit $ok
   # Cloud images (docs/leap/core/CLOUD-IMAGES.md): one `cloud` rootfs, one image per cloud in the format
   # that cloud imports, then the cloud test on that exact artifact (test/qemu/CRITERIA-CLOUD.md).
   # Uploading to a cloud account is never done here (os/cloud/*-import.sh, run by the owner).
   cloud:
-    if: ${{ !github.event.pull_request.draft && needs.scope.outputs.os == 'true' }}
+    if: ${{ !github.event.pull_request.draft && needs.scope.outputs.os == 'true' && (inputs.only || 'all') == 'all' }}
     needs: scope   # not smoke: it starts beside smoke (PARALLEL, NOT SERIAL at the top)
     strategy:
       fail-fast: false
@@ -528,7 +590,7 @@ jobs:
   # through the menu, verify, reboot into OneMind. KVM here; TCG runs exceed the write budget.
   installer:
     # tier 1 (see the rule at the top): every run that builds images
-    if: ${{ !github.event.pull_request.draft && needs.scope.outputs.os == 'true' }}
+    if: ${{ !github.event.pull_request.draft && needs.scope.outputs.os == 'true' && (inputs.only || 'all') == 'all' }}
     needs: scope   # not smoke: it starts beside smoke (PARALLEL, NOT SERIAL at the top)
     # CI-14: x86 + KVM on the onemind-kvm pool (R530 VMs, DigitalOcean droplets) when KVM_RUNNER=on and the event is trusted (allow-list); else GitHub-hosted
     runs-on: ${{ (vars.KVM_RUNNER == 'on' && (contains(fromJSON('["push","schedule","workflow_dispatch","merge_group"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository))) && fromJSON('["self-hosted","onemind-kvm"]') || 'ubuntu-24.04' }}
