@@ -19,6 +19,7 @@ import {
   type ApproveBody,
   type ApproverKey,
   type ApproveOptions,
+  type RememberChoice,
   type AutomationRule,
   type AutomationRun,
   type AutomationState,
@@ -349,7 +350,8 @@ export interface OneMindApi {
   // §12 (feature-detected with `features()`).
   features(): Promise<Features>;
   me(): Promise<Me>;
-  approveOptions(id: string): Promise<ApproveOptions>;
+  /** With `remember`, the hub binds its narrowest rule for this request into the challenge. */
+  approveOptions(id: string, body?: { remember?: RememberChoice }): Promise<ApproveOptions>;
   preview(id: string): Promise<{ plan: Plan; plan_sha256: string }>;
   notifications(q?: { unread?: boolean; limit?: number }): Promise<InboxItem[]>;
   notification(id: string): Promise<InboxItem>;
@@ -912,7 +914,7 @@ export class HttpApi implements OneMindApi {
     return this.req<Action>('GET', `/v1/actions/${enc(id)}`);
   }
   approve(id: string, body?: ApproveBody) {
-    const b = body && (body.plan_sha256 || body.webauthn || body.device_signature || body.sealed) ? body : undefined;
+    const b = body && (body.plan_sha256 || body.webauthn || body.device_signature || body.sealed || body.remember) ? body : undefined;
     return this.req<Action>('POST', `/v1/actions/${enc(id)}/approve`, b);
   }
   deny(id: string, reason?: string) {
@@ -932,8 +934,8 @@ export class HttpApi implements OneMindApi {
   me() {
     return this.req<Me>('GET', '/v1/me');
   }
-  approveOptions(id: string) {
-    return this.req<ApproveOptions>('POST', `/v1/actions/${enc(id)}/approve-options`, {});
+  approveOptions(id: string, body?: { remember?: RememberChoice }) {
+    return this.req<ApproveOptions>('POST', `/v1/actions/${enc(id)}/approve-options`, body?.remember ? { remember: body.remember } : {});
   }
   preview(id: string) {
     return this.req<{ plan: Plan; plan_sha256: string }>('GET', `/v1/actions/${enc(id)}/preview`);
