@@ -368,13 +368,43 @@ def normalize_key(text):
     return text
 
 
-def reseal(node, key, runner=run):
+def tpm2_keyslots(node, runner=run):
+    """The keyslots the header's systemd-tpm2 tokens point at (sorted), or None when the header cannot be read."""
+    r = runner(["cryptsetup", "luksDump", "--dump-json-metadata", node], check=False)
+    try:
+        tokens = json.loads(r.stdout).get("tokens", {}) if r.returncode == 0 else None
+    except (ValueError, AttributeError):
+        tokens = None
+    if not isinstance(tokens, dict):
+        return None
+    return sorted(str(s) for t in tokens.values() if isinstance(t, dict) and t.get("type") == "systemd-tpm2"
+                  for s in t.get("keyslots", []))
+
+
+def reseal(node, key, runner=run, refused=False):
     """Bind the TPM to this boot's PCRs again. The key goes on stdin only. systemd-cryptenroll enrols the new TPM slot
     first and runs --wipe-slot only after that worked, never on the new slot (systemd-cryptenroll(1)), so a failure
-    leaves the old slots and the recovery key as they were. True when the TPM took it."""
+    leaves the old slots and the recovery key as they were. True when the TPM took it.
+
+    `refused` (the boot path: this TPM just refused the old seal): systemd-cryptenroll does nothing and exits 0 when a
+    token with the same PCR policy digest is already there ("This PCR set is already enrolled, executing no
+    operation", src/cryptenroll/cryptenroll-tpm2.c). That digest depends only on the PCR values, not on which TPM sealed
+    the slot, so after a TPM swap, a motherboard swap or a cleared TPM with PCR 7 unchanged, the old token stays, this
+    TPM can never open it, and the box would ask for the recovery key at every start (#1659, QEMU E9). So when the TPM
+    keyslots did not change, the dead slots are wiped (the recovery key slot is kept) and a fresh one is sealed by
+    this TPM."""
+    before = tpm2_keyslots(node, runner) if refused else None
     r = runner(["systemd-cryptenroll", "--unlock-key-file=/dev/stdin", "--tpm2-device=auto",
                 "--tpm2-pcrs=" + TPM2_PCRS, "--wipe-slot=tpm2", node], input=key, check=False)
-    return r.returncode == 0
+    if r.returncode != 0:
+        return False
+    if not before or tpm2_keyslots(node, runner) != before:
+        return True
+    # Wiping alone needs no key (systemd-cryptenroll does not unlock the volume for it); the enrol below does.
+    if runner(["systemd-cryptenroll", "--wipe-slot=tpm2", node], check=False).returncode != 0:
+        return False
+    return runner(["systemd-cryptenroll", "--unlock-key-file=/dev/stdin", "--tpm2-device=auto",
+                   "--tpm2-pcrs=" + TPM2_PCRS, node], input=key, check=False).returncode == 0
 
 
 def record_reseal(ok, trigger, sb=None):
@@ -695,7 +725,7 @@ def recovery_and_reseal(node, runner=run, tries=3):
             say("that key did not unlock the data disk")
     if key is None:
         return None, None
-    ok = reseal(node, key, runner)
+    ok = reseal(node, key, runner, refused=True)
     key = typed = None
     rec = record_reseal(ok, "boot")
     say("TPM re-sealed: it unlocks the data disk by itself again in this state (Secure Boot %s)" % rec["secure_boot"]

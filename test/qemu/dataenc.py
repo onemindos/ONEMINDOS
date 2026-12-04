@@ -335,14 +335,29 @@ UNLOCKED = r"ONEMIND-DATA-CRYPT: data disk unlocked \((\w[\w-]*)\)"
 # The data byte of the SecureBoot variable (4 attribute bytes, then the value), or "absent".
 SB_VAR_CMD = ("f=/sys/firmware/efi/efivars/SecureBoot-8be4df61-93ca-11d2-aa0d-00e098032b8c; "
               "if [ -e $f ]; then echo SBVAR=$(od -An -tu1 $f | awk '{print $5}'); else echo SBVAR=absent; fi")
-# The PCRs of every systemd-tpm2 token in the LUKS2 header, ";" between tokens: "7" or "7;7,11".
+# The PCRs of every systemd-tpm2 token in the LUKS2 header, ";" between tokens: "7" or "7;7,11". The header is read
+# from the LUKS2 partition under the open onemind-data mapping (as E1 and E3 find it): once the disk is open, the
+# image's udev rule (70-onemind-data-crypt.rules) points /dev/disk/by-partlabel/onemind-data at the unlocked volume,
+# which has no LUKS2 header, so reading that name printed nothing (#1659: ES1 saw tpm2_pcrs=None).
 PCRS_PY = r"""
-import json, subprocess
-m = json.loads(subprocess.check_output(["cryptsetup", "luksDump", "--dump-json-metadata", "/dev/disk/by-partlabel/onemind-data"]))
+import json, re, subprocess
+dev = re.search(r"^\s*device:\s*(\S+)", subprocess.check_output(["cryptsetup", "status", "onemind-data"], text=True), re.M).group(1)
+m = json.loads(subprocess.check_output(["cryptsetup", "luksDump", "--dump-json-metadata", dev]))
 print("TPM2PCRS=" + ";".join(",".join(str(p) for p in t.get("tpm2-pcrs", [])) for t in m.get("tokens", {}).values()
                               if t.get("type") == "systemd-tpm2"))
 """
 PCRS_CMD = "echo " + base64.b64encode(PCRS_PY.encode()).decode() + " | base64 -d | python3 -"
+
+
+# Diagnostics only (no verdict reads them): PCR 7 as the kernel reads it, the TPM2 tokens on the LUKS2 partition, and what
+# the unlock unit said about the TPM this boot. E3 and E9 print them so a refused TPM says why (#1659). Lines that hold
+# anything shaped like a recovery key are dropped.
+TPM_DIAG = ("echo PCR7=$(cut -c1-16 /sys/class/tpm/tpm0/pcr-sha256/7 2>/dev/null); "
+            "dev=$(cryptsetup status onemind-data | sed -n 's/^ *device: *//p'); "
+            "echo TPMTOKS=$(cryptsetup luksDump $dev | grep -c systemd-tpm2); "
+            "echo TPMLOG=$(journalctl -b -o cat --no-pager -u onemind-data-encrypt.service 2>/dev/null "
+            "| grep -iE 'tpm|pcr|srk|policy|enrol' | grep -vE '[cbdefghijklnrtuv]{8}-' "
+            "| tail -4 | tr -s ' \\n' ' ' | cut -c1-400)")
 
 
 def pcr7_bound(value):
@@ -593,7 +608,11 @@ def main():
                            f"cp /data/storage/.snapshots/{n}/snapshot/payload.bin /data/storage/restored2.bin; "
                            "echo H2=$(sha256sum /data/storage/restored2.bin | cut -c1-64); "
                            f"echo LISTED=$(snapper --no-dbus -c storage list 2>&1 | grep -cE '^ *{n} *\\|'); "
-                           "echo FAILED=$(systemctl --failed --no-legend | wc -l)")
+                           "echo FAILED=$(systemctl --failed --no-legend | wc -l); "
+                           # Diagnostics only: which unit failed and its last words (#1659: FAILED=1 named nothing).
+                           "echo FAILEDUNITS=$(systemctl --failed --no-legend --plain | awk '{print $1}' | tr '\\n' ,); "
+                           "echo FAILEDLOG=$(for u in $(systemctl --failed --no-legend --plain | awk '{print $1}'); do "
+                           "journalctl -b -o cat --no-pager -u $u | tail -3; done | tr -s ' \\n' ' ' | cut -c1-400)")
         survive_ok = (rc_up == 0 and g_up == ("mark-good", "A", "2") and post.get("INFO") == info0 and len(info0) == 64
                       and post.get("H2") == h0 and post.get("LISTED") == "1" and post.get("FAILED") == "0"
                       and "unlocked (tpm2)" in s_up and not re.search(PROMPT, s_up))
@@ -621,22 +640,30 @@ def main():
                        "echo RSKEY=$(grep -c " + (recovery or "no-key-read") + " /run/onemind/tpm-reseal.json 2>/dev/null)")
         resealed = ("ONEMIND-DATA-CRYPT: TPM re-sealed" in s3 and g("TPMTOK", rs) == "1" and g("RECTOK", rs) == "1"
                     and g("RSOK", rs) == "1" and g("RSBOOT", rs) == "1" and g("RSKEY", rs) == "0")
+        d3 = guest_vals(vm, TPM_DIAG)
         record("E3", g("MARK", o) == mark and resealed,
                f"prompted=True marker_kept={g('MARK', o) == mark} resealed_line={'TPM re-sealed' in s3} "
                f"tpm2_tokens={g('TPMTOK', rs)} recovery_tokens={g('RECTOK', rs)} record_ok={g('RSOK', rs)} "
-               f"record_boot={g('RSBOOT', rs)} key_in_record={g('RSKEY', rs)}")
+               f"record_boot={g('RSBOOT', rs)} key_in_record={g('RSKEY', rs)} diag={d3}")
         power_off(vm)
 
         # E9: the re-sealed disk opens with TPM #2 and nobody typing.
         vm.mark("E9 re-sealed disk unlocks unattended (swtpm #2)")
         boot(vm, tpm2, "E9 boot")
         seg = vm.here()
-        vm.expect(r"ONEMIND-DATA-CRYPT: data disk unlocked \((\w[\w-]*)\)", 900)
+        # A prompt is already E9's FAIL; the harness then types the key, so the box boots, says why the TPM refused
+        # (TPM_DIAG) and E4 still runs, instead of the whole run timing out at the prompt (#1659).
+        m9 = vm.expect(UNLOCKED + "|(?i:" + PROMPT[len("(?i)"):] + ")", 900)
+        if re.search(PROMPT, m9.group(0)):
+            vm.send(recovery)
+            vm.expect(UNLOCKED, 600)
         vm.wait_gate(); vm.shell_ready()
         s9 = vm.since(seg)
         _, o = vm.run(check)
+        d9 = guest_vals(vm, TPM_DIAG)
         record("E9", g("MARK", o) == mark and "unlocked (tpm2)" in s9 and not re.search(PROMPT, s9),
-               f"marker_kept={g('MARK', o) == mark} unlocked_with_tpm2={'unlocked (tpm2)' in s9} prompted={bool(re.search(PROMPT, s9))}")
+               f"marker_kept={g('MARK', o) == mark} unlocked_with_tpm2={'unlocked (tpm2)' in s9} prompted={bool(re.search(PROMPT, s9))} "
+               f"diag={d9}")
         power_off(vm)
 
         # E4: no TPM at all and a wrong key: stays locked, recovery mode, nothing formatted.
