@@ -136,7 +136,7 @@ func backupCommands(a *App) []*cobra.Command {
 	restore.Flags().BoolVar(&rNew, "new-folder", false, "copy into a new folder in your Files instead of overwriting the app's data")
 	restore.Flags().StringVar(&reason, "reason", "", "why, shown to the owner")
 
-	root.AddCommand(run, verify, snaps, restore, backupVerificationsCommand(a), backupContentCommand(a))
+	root.AddCommand(run, verify, snaps, restore, backupCopies(a), backupVerificationsCommand(a), backupContentCommand(a))
 	return []*cobra.Command{root}
 }
 

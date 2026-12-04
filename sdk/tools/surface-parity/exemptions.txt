@@ -82,6 +82,7 @@ dashboard backups.snapshots.file s5-backups
 dashboard backups.snapshots.get s5-backups
 dashboard backups.snapshots.tree s5-backups
 dashboard backups.verify s5-backups
+dashboard backups.copies.request s5-backups
 dashboard restores.get s5-backups
 cli backups.content.set s5-backups
 cli backups.destinations.add s5-backups
@@ -172,6 +173,7 @@ dashboard share.send later-search-share-restore-tips
 dashboard share.targets later-search-share-restore-tips
 dashboard share.types later-search-share-restore-tips
 dashboard tips.set_state later-search-share-restore-tips
+dashboard onboarding.restore.copy later-search-share-restore-tips
 
 # ---- found by this ratchet, not in the report (#1244) ------------------------------------------------
 group found-owner-screens issue=#1244 Found by the ratchet (not in the 2026-11-26 report): owner controls with an API but no dashboard screen.
@@ -450,6 +452,7 @@ indirect cli agents.kill_switch.set agents.go sends PUT through call(http.Method
 indirect cli agents.inputs.set agents.go `agents inputs set` sends PUT through c.Do(http.MethodPut, path(id), body)
 indirect cli backups.runs.request backup.go `backup run` sends POST through backupRequest, gwDoKeyed(http.MethodPost)
 indirect cli backups.verify backup.go `backup verify` sends POST through backupRequest, gwDoKeyed(http.MethodPost)
+indirect cli backups.copies.request backup_copy.go `backup copy start` sends POST through backupRequest, gwDoKeyed(http.MethodPost)
 indirect cli restores.request backup.go `restore` sends POST through backupRequest, gwDoKeyed(http.MethodPost)
 
 group phone-pairing-handshake issue=#1292 The phone submits the one-use code only after verifying the hub. This protocol step establishes no dashboard session and is not an operator command.
