@@ -35,7 +35,6 @@ import (
 	"os/signal"
 	"path/filepath"
 	"syscall"
-	"time"
 
 	"github.com/onemindos/onemindos/internal/agent"
 	"github.com/onemindos/onemindos/internal/backup"
@@ -114,7 +113,8 @@ func runUpdate(args []string) int {
 		if os.Getenv("ONEMIND_NODE_ROLE") == "hub" {
 			key = "/data/onemind/backup/job.pub"
 		}
-		verifier := &backup.JobVerifier{PubKeyFile: key, DonePath: filepath.Join(c.StateDir, "update-jobs.json"), Now: time.Now}
+		// D-029: only onemind.job/v2 for this machine, signed by the pinned key, not below the epoch mark.
+		verifier := backup.NewNodeJobVerifier(os.Getenv("ONEMIND_NODE_ID"), key, filepath.Join(c.StateDir, "update-jobs.json"))
 		go runImageFetch(ctx, key, c.StateDir, log)
 		go runNodeBackup(ctx, key, c.StateDir, log)
 		err := update.ListenJobs(ctx, os.Getenv("ONEMIND_NATS_URL"), os.Getenv("ONEMIND_NATS_NKEY_SEED"),

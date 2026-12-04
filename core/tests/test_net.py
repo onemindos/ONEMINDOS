@@ -29,6 +29,7 @@ from fastapi.testclient import TestClient
 
 import onemind_core.routers.net as net_router
 from onemind_core.app import create_app
+from onemind_core.backups.jobs import job_kid
 from onemind_core.ca import BoxCA, box_name_from_hostname
 from onemind_core.fabric import (POLL_CONTEXT, SourceLimiter, code_hash, match_code, new_join_code, normalize_code,
                                   parse_join_qr)
@@ -280,6 +281,8 @@ def test_join_end_to_end(nc, hs, kube, clock, net_settings):
     from cryptography.hazmat.primitives.serialization import load_pem_public_key
 
     assert isinstance(load_pem_public_key(c["job_pubkey"].encode()), Ed25519PublicKey)
+    # D-029: its key id, which every onemind.job/v2 the gateway signs names (and the machine checks).
+    assert c["job_kid"] == job_kid(load_pem_public_key(c["job_pubkey"].encode()))
     # ... and never again, never in the audit log
     again = node.poll(nc, rid, code).json()
     assert again["state"] == "delivered" and "credentials" not in again

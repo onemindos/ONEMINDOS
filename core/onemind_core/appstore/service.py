@@ -29,7 +29,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from ..machines.fit import fit
 from ..actions import FeatureAction
-from ..backups.jobs import load_or_create_job_key, sign_job
+from ..backups.jobs import load_or_create_job_key, sign_job_v2
 from ..backups.settings import BackupsSettings
 from ..auth import Principal
 from .. import cpufit, gpufit, placement, streams
@@ -305,7 +305,7 @@ class AppStore:
             raise _refuse(409, "stale_precondition", message, reason=code, details=details)
 
     def prefetch(self, a: Action, app: AppEntry, sched: dict | None) -> None:
-        """MARKET-3 §5.2 step 5: a signed `image.fetch` job (`onemind.job/v1`, the gateway's one job key) tells
+        """MARKET-3 §5.2 step 5: a signed `image.fetch` job (`onemind.job/v2` for that machine, the gateway's one job key) tells
         the owner's machine to pull the app's pinned digests before its pods are applied. Sent only after the
         owner approved, only to a worker the pods are pinned to. A warm-up, not a gate: if the bus is down the
         kubelet pulls the same digests through the k3s mirror (registries.yaml) when the pods start."""
@@ -319,8 +319,8 @@ class AppStore:
         if self._job_key is None:
             cfg = self.gw.settings.section(BackupsSettings)  # the key every node trusts (job.pub), as rollouts.py
             self._job_key = load_or_create_job_key(Path(cfg.job_key_file or (self.gw.settings.audit_path.parent / "custodian" / "job.key")))
-        job = sign_job(self._job_key, IMAGE_FETCH, {"node_id": node_id, "app_id": app.id, "arch": arch, "images": images},
-                       self.gw.clock(), action_id=a.id, ttl=IMAGE_FETCH_TTL)
+        job = sign_job_v2(self._job_key, IMAGE_FETCH, {"node_id": node_id, "app_id": app.id, "arch": arch, "images": images},
+                          self.gw.clock(), node_id=node_id, action_id=a.id, ttl=IMAGE_FETCH_TTL)
         self.gw.bus.publish_threadsafe(f"onemind.node.{node_id}.job.{IMAGE_FETCH}", json.dumps(job).encode())
         self.gw.audit.append("app.image_fetch.sent", None, a.id, {"app_id": app.id, "node_id": node_id, "arch": arch,
                                                                  "images": len(images), "job_id": job["job_id"]})

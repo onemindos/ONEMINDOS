@@ -5,7 +5,7 @@
 // the exact image digests of that plan; this machine pulls them into its container store before the
 // pods are applied, so they start from local bytes.
 //
-// The job is an onemind.job/v1 envelope signed with the gateway's job key (internal/backup.JobVerifier
+// The job is an onemind.job/v2 envelope (D-029: addressed to this machine) signed with the gateway's job key (internal/backup.JobVerifier
 // checks the signature, the expiry and replays). The pull goes through k3s's CRI (`k3s crictl pull`), so
 // containerd reads registries.yaml: with the embedded registry mirror on, a peer that already holds the
 // digest serves it before the upstream registry is asked, and containerd checks every blob against
