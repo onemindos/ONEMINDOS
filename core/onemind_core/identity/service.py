@@ -178,6 +178,10 @@ class IdentityService:
         gw.tokens.retire_when = lambda: self.repo.count(UserRow) > 0
         # Features that give a new or re-roled person starting data (FAM-01 age presets): (user_id, role, actor).
         self.role_hooks: list[Callable[[str, str, Principal], None]] = []
+        # Gateway permissions PR 9: fn("kind:id", reason) when an agent's credential changes but its
+        # identity goes on (token rotated, a second token minted). Standing approvals naming it pause until
+        # the owner confirms them again; ending the identity is ActionService.retire_agent.
+        self.credential_hooks: list[Callable[[str, str], None]] = []
         self.limiter = FailureLimiter(self.cfg.login_failures_per_min, timedelta(minutes=self.cfg.lockout_minutes))
         secure = self.cfg.cookie_secure
         # __Host- cookies must be Secure, path=/ and host-only: they cannot be set by a sibling name.
@@ -1670,10 +1674,23 @@ class IdentityService:
                      hash=sha256_hex(secret), kind=kind, principal_id=principal_id,
                      owner_user_id=user.id if user else None, scopes=wanted, source="api", created_by=p.id,
                      created_at=now, expires_at=expires_at)
+        # Gateway permissions PR 9: a second live credential for the same agent pauses the rules naming it.
+        reminted = kind == "agent" and bool(self.repo.all(select(TokenRow.id).where(
+            TokenRow.kind == "agent", TokenRow.principal_id == principal_id, TokenRow.revoked_at.is_(None))))
         self.repo.add(t)
+        if reminted:
+            self._credential_changed("agent", principal_id, "token_reminted")
         self.emit("auth", "token.created", {"token_id": t.id, "kind": kind, "principal_id": principal_id,
                                             "scopes": wanted, "expires_at": iso(t.expires_at)}, p)
         return {**self.token_json(t), "one_time": {"token": secret}}
+
+    def _credential_changed(self, kind: str, principal_id: str, reason: str) -> None:
+        key = principal_id if principal_id.startswith(kind + ":") else f"{kind}:{principal_id}"  # as a rule names it
+        for fn in list(self.credential_hooks):
+            try:
+                fn(key, reason)
+            except Exception:  # the credential changed either way; a listener failure is logged
+                log.exception("credential hook for %s (%s) failed", principal_id, reason)
 
     def _check_agent_id(self, principal_id: str, user: UserRow | None, p: Principal) -> None:
         """A personal agent id must not reuse an app's agent principal (agent:<app-id>, §11.2), a
@@ -1720,6 +1737,8 @@ class IdentityService:
         if not done:
             raise ApiError(409, "conflict", "token was rotated concurrently")
         self.emit("auth", "token.rotated", {"token_id": t.id, "grace_s": grace_s}, p)
+        if t.kind in ("agent", "plugin"):  # PR 9: a new credential pauses the rules naming it
+            self._credential_changed(t.kind, t.principal_id, "token_rotated")
         return {**self.token_json(self.repo.get(TokenRow, t.id)), "one_time": {"token": secret}}
 
     def revoke_token(self, ctx: AuthContext | None, p: Principal, token_id: str) -> None:

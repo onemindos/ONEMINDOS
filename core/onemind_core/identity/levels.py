@@ -106,6 +106,10 @@ STEP_UP_ROWS = {
     "apps.access.set": "security.settings",
     "approvals.policies.create": "security.settings",
     "approvals.policies.confirm": "security.settings",
+    # Gateway permissions PR 8 to 10: widening a standing approval, removing a deny rule and loosening a
+    # permission mode loosen what may happen without asking (D-028: permission rules are L2).
+    "approvals.policies.update": "security.settings",
+    "approvals.denies.delete": "security.settings",
     "physical.lockout.set": "physical.lockout_off",
     "stop.resume": "security.settings",
     "instance.mode.set": "security.settings",

@@ -206,7 +206,8 @@ func modelsCmd(a *App) *cobra.Command {
 }
 
 func permissionsCmd(a *App) *cobra.Command {
-	g := &cobra.Command{Use: "permissions", Short: "How approvals are checked"}
+	g := &cobra.Command{Use: "permissions", Short: "How approvals are checked: verification levels, deny rules, standing approvals"}
+	g.AddCommand(permissionsSubcommands(a)...)
 	v := &cobra.Command{Use: "verify", Short: "The verification table: which key level each kind of approval needs"}
 	v.AddCommand(&cobra.Command{
 		Use:   "get",

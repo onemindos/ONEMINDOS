@@ -129,3 +129,9 @@ PUT /v1/integration-devices/{device_id}  # registering the same device twice lea
 DELETE /v1/integration-devices/{device_id}  # removing a device twice is the same as once (the second answers 404)
 POST /v1/integration-devices/{device_id}/telemetry  # a replay only rewrites the device's latest values
 POST /v1/config/diff  # read-only comparison against a consistent snapshot, with no ledger or configuration writes
+POST /v1/approval-denies  # the same never (principal and type or tier) again returns the rule already there and adds nothing
+DELETE /v1/approval-denies/{deny_id}  # removing twice: the second finds no rule, answers 404 and changes nothing
+PATCH /v1/approval-policies/{policy_id}  # the same edit again changes no field, so it makes no new revision; a stale revision answers 409
+POST /v1/approval-policies/{policy_id}/revoke  # revoking twice: the second finds no live rule, answers 404 and changes nothing
+POST /v1/approval-policies/revoke-all  # a repeat finds no live rule left to revoke and answers an empty list
+POST /v1/approval-policies/{policy_id}/keep  # keeping twice sets the same review time again

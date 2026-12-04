@@ -141,6 +141,9 @@ def test_a_handled_approval_checks_the_plan_too(client, clock, monkeypatch):
     svc, handler = client.app.state.actions, Handler()
     svc.register_handler("demo.handled", handler)
     monkeypatch.setattr(registry, "policy_may_cover", lambda *a, **k: None)  # a rule could cover it: it gets a plan
+    # gateway permissions PR 8: a request with no known risk class is refused before it is filed, so the demo
+    # type gets one (a write), as every real handler type has in registry.TYPES
+    monkeypatch.setitem(registry.TYPES, "demo.handled", registry.TypeInfo("write", False))
     a = svc.file("demo.handled", {"n": 1}, {"id": "owner", "kind": "person"},
                  expires_at=clock.now + timedelta(minutes=5), idempotency_key="handled-1")
     monkeypatch.undo()

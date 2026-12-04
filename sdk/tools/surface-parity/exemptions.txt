@@ -48,8 +48,15 @@ group m2-radio-confirm issue=#1232 M2: confirming what a found radio is (human-o
 dashboard radios.list m2-radio-confirm
 group m5-step-up-owner-screens issue=#1214 M5: app sharing and standing approvals are written through the body-bound step-up, which no dashboard screen or command does yet.
 cli approvals.policies.create m5-step-up-owner-screens
-cli approvals.policies.confirm m5-step-up-owner-screens
 cli apps.access.set m5-step-up-owner-screens
+group perm-settings-screens issue=#1271 Gateway permissions engine (PR perm/engine-on-main): deny rules and rule revisions are reachable through `onemind permissions deny|rules`; the dashboard Settings > Permissions screens are #1271 to #1276, a separate later task.
+dashboard approvals.denies.list perm-settings-screens
+dashboard approvals.denies.create perm-settings-screens
+dashboard approvals.denies.delete perm-settings-screens
+dashboard approvals.policies.update perm-settings-screens
+dashboard approvals.policies.revoke perm-settings-screens
+dashboard approvals.policies.revoke_all perm-settings-screens
+dashboard approvals.policies.keep perm-settings-screens
 group m7-approver-keys issue=#1213 M7: proven approver keys: the Sign-in keys screen is in PR #1186 and the `keys` command in PR #1184, not merged.
 dashboard auth.approver_keys.list m7-approver-keys
 dashboard auth.approver_keys.register m7-approver-keys

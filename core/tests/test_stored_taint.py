@@ -249,7 +249,7 @@ def test_the_inputs_audit_records_how_presence_was_proved_and_a_removed_app_forg
 
 
 @pytest.mark.default_exposure
-def test_only_the_fabric_node_join_request_skips_a_nodes_exposure(tclient, clock):
+def test_only_the_fabric_node_join_request_skips_a_nodes_exposure(tclient, clock, monkeypatch):
     """#1166 review: kind "node" is exposed on every path; only ActionService.file("node.join") is exempt.
 
     POST /v1/actions and the feature path look the taint up as taint.get(principal.id, principal.kind),
@@ -259,6 +259,11 @@ def test_only_the_fabric_node_join_request_skips_a_nodes_exposure(tclient, clock
 
     actions = tclient.app.state.gateway.actions
     assert actions.taint.get("node:n1", "node").permanent  # the lookup the request paths make
+    from onemind_core.automation import registry
+
+    # gateway permissions PR 8: a request with no known risk class is refused before it is filed, so the test
+    # type gets one (a write), as every real handler type has in registry.TYPES
+    monkeypatch.setitem(registry.TYPES, "test.node_other", registry.TypeInfo("write", False))
     for t in ("node.join", "test.node_other"):
         if t not in actions.handlers:
             actions.register_handler(t, lambda *a, **k: None)
