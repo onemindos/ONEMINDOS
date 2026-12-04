@@ -290,6 +290,18 @@ class PolicyService:
         # D-028: a Forever rule needs a proven key (L2). fn(how the owner proved presence, require_step_up's
         # "<method>:<level>[+box]") -> whether that meets L2. A bare owner token ("token") never does.
         self.proven_key: Callable[[str], bool] = proven_via
+        # PR 10 (F-8): why nothing may be loosened yet (no owner passkey), or None. Creating, widening or
+        # confirming a paused rule loosens.
+        self.loosen_guard: Callable[[], str | None] = lambda: None
+        # PR 10: (kind:id) -> its permission mode, shown on each rule: a rule for a principal on Always ask
+        # (the default) or Locked never fires until its mode lets rules apply.
+        self.mode_of: Callable[[str], str] | None = None
+
+    def _check_loosen(self) -> None:
+        why = self.loosen_guard()
+        if why:
+            raise ApiError(409, "conflict", "add a passkey first: no standing approval is made or widened before the "
+                                            "owner has one (F-8)", reason=why)
 
     def _wildcard_covers(self, kind: str, who: str) -> bool:
         """May a legacy `person:*` / `automation:*` entry cover this requester? Fails closed."""
@@ -334,6 +346,7 @@ class PolicyService:
             "uses": p.get("uses") or 0, "last_used_at": iso(p["last_used_at"]) if p.get("last_used_at") else None,
             "uses_24h": self.repo.count_uses(p["id"], now - timedelta(days=1)),
             "review_due": forever and state == "active" and self._review_base(p) + REVIEW_EVERY <= now,
+            "modes": {w: self.mode_of(w) for w in p["allow"]["requested_by"]} if self.mode_of is not None else {},
         }
 
     @staticmethod
@@ -428,6 +441,7 @@ class PolicyService:
         reading), one whose window was edited, or one naming an agent whose identity ended or changed.
         Confirming binds it to the window and the agent as they are now (the route asks for L2)."""
         self._owner_only(principal, "confirm standing approvals")
+        self._check_loosen()  # re-enabling a paused rule loosens (F-8)
         if not self.repo.confirm_policy(policy_id, self.clock()):
             raise ApiError(404, "not_found", "no paused standing approval with that id")
         self.audit.append("automation.policy.confirmed", principal.as_dict(), None, {"policy_id": policy_id})
@@ -446,6 +460,7 @@ class PolicyService:
     def create(self, principal: Principal, body: PolicyBody, approval: str = "token", *,
                created_from: str | None = None) -> dict:
         self._owner_only(principal, "create standing approvals")
+        self._check_loosen()
         self.validate(body)
         if body.forever:
             self._require_proven("a Forever rule", approval)
@@ -558,6 +573,8 @@ class PolicyService:
         direction, changed = self.classify(old, new)
         if not changed:
             return self.to_json(p)
+        if direction == "widen":
+            self._check_loosen()
         if direction == "widen" and approval is None:
             raise ApiError(401, "unauthenticated", "widening a standing approval needs a fresh passkey", reason="step_up_required")
         self.validate(new)
@@ -601,6 +618,19 @@ class PolicyService:
                     self.revoke(principal, p["id"], owned)
                     done.append(p["id"])
         return done
+
+    def pause(self, policy_id: str, reason: str) -> bool:
+        """PR 13: an `each` rule whose notice could not be pushed pauses until the owner confirms it again.
+
+        Called on the first failed push attempt, before any retry: a transient failure pauses the rule too.
+        That fails closed by design (an `each` rule must not keep approving while the owner is not told)."""
+        p = self.repo.get_policy(policy_id)
+        if p is None or p["state"] != "active":
+            return False
+        if not self.repo.set_policy(policy_id, states=("active",), state="paused", paused_reason=reason[:80]):
+            return False
+        self.audit.append("automation.policy.paused", None, None, {"policy_id": policy_id, "reason": reason[:80]})
+        return True
 
     def keep(self, principal: Principal, policy_id: str) -> dict:
         """The 90-day review of a forever rule: keep it (End is revoke)."""

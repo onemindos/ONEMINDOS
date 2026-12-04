@@ -22,6 +22,7 @@ from ..identity import remote_recovery
 from ..identity.approver_keys import KeyKind
 from ..identity.family_invites import FamilyInvites
 from ..jsonbody import JsonBody
+from ..permissions.remember import RememberChoice
 
 SIGNIN_HTML = Path(__file__).resolve().parent.parent / "identity" / "signin.html"
 
@@ -38,9 +39,14 @@ class PasswordTotpProof(BaseModel):
 class ApprovalOptionsBody(JsonBody):
     method: ProofMethod = "passkey"
     at_box: bool = False
+    # Gateway permissions PR 12: ask for an "Approve and remember" challenge; the rule's hash is bound into it.
+    remember: RememberChoice | None = None
 
 
 class ApprovalChallenge(BaseModel):
+    # Gateway permissions PR 12: the rule approve-and-remember would store, its hash (bound into the challenge),
+    # the gateway-written summary and the level D-028 asks for it.
+    remember: dict[str, Any] | None = None
     challenge: str
     action_sha256: str
     plan_sha256: str | None
@@ -438,6 +444,7 @@ SIGNED_IN = [Security(_BEARER, scopes=["*"])]
 
 def register(app: FastAPI, gw: Gateway) -> None:
     svc = IdentityService(gw)
+    svc.gw_app_state = app.state  # approve and remember reads the automation service (PR 12)
     svc.builtin_roles = {entry.id: entry.roles for entry in app.state.builtin_apps.registry.values()
                          if entry.state != "existing"}
     gw.authenticators.append(svc.authenticate)
@@ -765,7 +772,7 @@ def register(app: FastAPI, gw: Gateway) -> None:
     def approve_options(action_id: str, request: Request, body: ApprovalOptionsBody | None = None,
                         p: Principal = Depends(principal)):
         opts = body or ApprovalOptionsBody()
-        return svc.approve_options(request, p, action_id, at_box=opts.at_box, method=opts.method)
+        return svc.approve_options(request, p, action_id, at_box=opts.at_box, method=opts.method, remember=opts.remember)
 
     # ---- rescue console step-up (D-014): called by the console on this box, never listed in the API ----
     @app.post("/v1/auth/rescue/options", include_in_schema=False)
