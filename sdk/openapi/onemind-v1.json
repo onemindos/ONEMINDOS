@@ -14248,7 +14248,7 @@
           "battery": {
             "anyOf": [
               {
-                "type": "integer"
+                "type": "number"
               },
               {
                 "type": "null"
@@ -59021,6 +59021,16 @@
             },
             "description": "The principal may not do this (permission_denied)"
           },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "stale_precondition, expired, conflict or policy_refused"
+          },
           "413": {
             "content": {
               "application/json": {
@@ -59209,6 +59219,16 @@
             },
             "description": "No such resource (not_found)"
           },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "stale_precondition, expired, conflict or policy_refused"
+          },
           "413": {
             "content": {
               "application/json": {
@@ -59298,7 +59318,7 @@
     },
     "/v1/integrations/devices": {
       "get": {
-        "description": "Every device of every running integration: type, state, battery, position and its actuate\ncommands, from the latest values the integration posted (owners and adults).",
+        "description": "Every device in the device registry: type, state, battery, position and its actuate commands, from\nthe latest values each integration posted or registered at the device door (owners and adults).",
         "operationId": "integrations.devices",
         "responses": {
           "200": {
