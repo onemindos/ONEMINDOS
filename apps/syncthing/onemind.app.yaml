@@ -7,7 +7,7 @@ kind: App
 metadata:
   id: syncthing
   name: "Syncthing"
-  version: "2.1.7"
+  version: "2.1.7+om.1"
   description: "Open Source Continuous File Synchronization"
   # Market category slug from docs/design/TAXONOMY.md §1 (sub-tags are listed in README.md until
   # the schema has metadata.tags).
@@ -26,6 +26,15 @@ metadata:
     support: "https://github.com/syncthing/syncthing/issues"
   upstream: {release: "v2.1.7", released_at: "2026-10-21T06:09:14Z", archived: false}
   # blocked by the CI app gate: CRITICAL CVE-2026-111497 in the image, fix exists (details in README.md)
+  build:   # written by sdk/tools/app-factory; the image below is built by OneMind, not by upstream
+    builder: onemind-app-factory
+    recipe: factory.yaml
+    revision: 1
+    upstreamTag: "v2.1.7"
+    base: docker.io/syncthing/syncthing:2.1.7@sha256:2b71da7c0d0a91a6ae5285ad079226fecc0a365d08b27720e1f7037b018f7546
+    patched: [brotli-libs]
+    builtAt: "2026-12-04T05:36:23Z"
+    image: ghcr.io/onemindos/apps/syncthing:2.1.7-om1@sha256:c8c5fdf894d26807465453d56f8296505671f7a4328e2bb933d1755952ef5bd1
   tier: blocked   # set by CI (sdk/tools/app-gate --tier write), not by hand
 spec:
   archs: [amd64, arm64]
