@@ -32,7 +32,8 @@ SERIAL_SMOKE = {
                   "NS1", "F20", "F24b", "F25b", "F19", "F3", "F30", "FP2", "F22", "NW4", "F34r", "F16r", "NS2",
                   "F24c", "F25c", "F4", "F31", "FP3", "F16u", "F32"],
     "rollback": ["RB0", "RB1", "RB4", "RB2", "RB3"],
-    "powercut": ["F26", "F35", "F27", "F33", "F28h", "F28"],
+    # F39 (CRITERIA-FIRSTBOOT.md section 36, damaged image store) joined powercut.py on train/core-2 (#1658).
+    "powercut": ["F26", "F35", "F27", "F33", "F28h", "F28", "F39"],
     "bootlock": ["B1", "B2", "B3", "B4", "B5", "B6"],
 }
 
@@ -41,7 +42,7 @@ class TheList(unittest.TestCase):
     def test_the_list_is_the_serial_smoke(self):
         self.assertEqual(list(sl.SUITES), list(SERIAL_SMOKE))
         self.assertEqual({k: v["cases"] for k, v in sl.SUITES.items()}, SERIAL_SMOKE)
-        self.assertEqual(len(sl.all_cases()), 67)
+        self.assertEqual(len(sl.all_cases()), 68)   # 67 + F39 (section 36)
 
     def test_the_model_is_consistent(self):
         self.assertEqual(sl.check_model(), [])
