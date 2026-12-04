@@ -405,6 +405,10 @@ RUN set -eu; \
     systemctl mask systemd-firstboot.service >/dev/null 2>&1 || true; \
     mandb -q; \
     systemctl mask man-db.timer man-db.service >/dev/null; \
+    # Debian's dpkg-db-backup copies the dpkg database into /var/backups every night. The image is read-only and the \
+    # database is part of it (an update swaps the whole image, RAUC keeps the previous slot), so there is nothing to \
+    # back up and no writable /var/backups for the copy: the unit failed at midnight. Masked, not worked around. \
+    systemctl mask dpkg-db-backup.timer dpkg-db-backup.service >/dev/null; \
     ln -sfn /data/state/localtime /etc/localtime; test "$(readlink /etc/localtime)" = /data/state/localtime; \
     passwd -l root >/dev/null; \
     if command -v plymouth-set-default-theme >/dev/null; then plymouth-set-default-theme onemind; \
