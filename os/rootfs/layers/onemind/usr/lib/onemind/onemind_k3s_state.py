@@ -25,7 +25,8 @@ only alerts. Two fixes live here, both stdlib-only:
   settle   also repairs one thing recover never touches: the image store. A power cut while k3s unpacks its images
            can leave containerd's records naming a file that never reached the disk, and the OS's own pods (coredns)
            then stay in CreateContainerError for good (image run 47159585455, #1649). When a pod in the OS's own
-           namespaces is stuck that way, settle removes ONLY the damaged images that k3s imports from its own
+           namespaces is stuck that way (or keeps dying of SIGSEGV, SIGBUS or SIGILL in CrashLoopBackOff: a binary the
+           cut left half-written), settle removes ONLY the damaged images that k3s imports from its own
            read-only archive on the OS partition (/usr/lib/onemind/k3s-airgap-images.tar.zst, linked into
            /data/k3s/agent/images; such images carry k3s's pinned label) and restarts k3s once, which imports them
            again. Once per boot, recorded in last.json, never the whole store, never an image k3s cannot import again,
@@ -76,6 +77,10 @@ COPY_SUFFIX = "-datastore-copy"                 # a copy of a datastore that cou
 IMAGE_STORE = "/data/k3s/agent/containerd/"
 IMAGE_STUCK_REASONS = ("CreateContainerError", "ErrImagePull", "ImageInspectError")
 IMAGE_MISSING_WORDS = ("no such file", "not found")
+# A container of the OS's own that keeps dying of one of these signals right after a power cut in the first setup ran a
+# torn binary: its unpacked image holds files the cut left half-written (VM 501 F13: coredns and helm SIGSEGV; image run
+# 47268429206 F26: local-path-provisioner exit 139 in CrashLoopBackOff for 17 min). exit code = 128 + signal.
+IMAGE_CRASH_CODES = {132: "SIGILL", 135: "SIGBUS", 139: "SIGSEGV"}
 IMAGE_CHECK_EVERY_S = 10    # settle looks for stuck pods this often while it waits
 IMAGE_STUCK_S = 30          # a pod must stay stuck this long (two looks) before the store is repaired
 CTR_TIMEOUT_S = 60          # each `k3s ctr` call
@@ -658,9 +663,11 @@ def get_pods(p: Paths, run=subprocess.run) -> dict | None:
 
 
 def stuck_image_pods(pods: dict | None) -> list[dict]:
-    """Containers of the OS's own pods that cannot start because a file in the image store is missing: waiting with
-    CreateContainerError (or ErrImagePull, ImageInspectError) and a message naming a missing file under
-    /data/k3s/agent/containerd. Owners' apps never count, and neither does any other error."""
+    """Containers of the OS's own pods stuck on a damaged image store: waiting with CreateContainerError (or
+    ErrImagePull, ImageInspectError) and a message naming a missing file under /data/k3s/agent/containerd; or in
+    CrashLoopBackOff after dying of SIGSEGV, SIGBUS or SIGILL (a torn binary in the unpacked image). Owners' apps never
+    count, and neither does any other error or exit code. settle only looks during the first setup, and the repair
+    only ever removes images k3s imports again from the OS's own copy."""
     out = []
     for pod in (pods or {}).get("items", []) or []:
         meta = pod.get("metadata", {}) or {}
@@ -671,8 +678,14 @@ def stuck_image_pods(pods: dict | None) -> list[dict]:
         for cs in (status.get("initContainerStatuses") or []) + (status.get("containerStatuses") or []):
             waiting = ((cs or {}).get("state") or {}).get("waiting") or {}
             reason, msg = waiting.get("reason") or "", waiting.get("message") or ""
-            if (reason in IMAGE_STUCK_REASONS and IMAGE_STORE in msg
-                    and any(w in msg.lower() for w in IMAGE_MISSING_WORDS)):
+            last = (((cs or {}).get("lastState") or {}).get("terminated") or {})
+            code = last.get("exitCode")
+            missing = (reason in IMAGE_STUCK_REASONS and IMAGE_STORE in msg
+                       and any(w in msg.lower() for w in IMAGE_MISSING_WORDS))
+            torn = reason == "CrashLoopBackOff" and code in IMAGE_CRASH_CODES
+            if torn:
+                msg = f"died of {IMAGE_CRASH_CODES[code]} (exit {code}) again and again: {msg}"
+            if missing or torn:
                 out.append({"pod": f"{ns}/{meta.get('name', '?')}", "container": cs.get("name", "?"),
                             "image": cs.get("image", ""), "reason": reason, "message": msg[:300]})
     return out
@@ -898,10 +911,13 @@ def repair_image_store(p: Paths, stuck: list[dict], run=subprocess.run, now: flo
         by_digest.setdefault(row["digest"], []).append(row["ref"])
     bad = {row["digest"] for row in rows if row["status"] != "complete"}
     found_by = "images check"
-    if not bad:
-        wanted = {normalize_ref(s.get("image", "")) for s in stuck} - {""}
-        bad = {row["digest"] for row in rows if row["ref"] in wanted}
-        found_by = "stuck pod's own image"
+    # The stuck pods' own images (only those k3s imports) too: a torn unpacked file or a lost snapshot folder is
+    # invisible to images check, so another image being incomplete must not hide the stuck pod's own.
+    wanted = {normalize_ref(s.get("image", "")) for s in stuck} - {""}
+    own = {row["digest"] for row in rows if row["ref"] in wanted} - bad
+    if own:
+        found_by = "images check and stuck pod's own image" if bad else "stuck pod's own image"
+        bad |= own
     rec["incomplete"] = [{"ref": row["ref"], "status": f"{row['status']} {row['detail']}".strip()}
                          for row in rows if row["status"] != "complete"][:20]
     if not bad:
