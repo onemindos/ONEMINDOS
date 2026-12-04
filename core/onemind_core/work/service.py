@@ -10,7 +10,7 @@ from itertools import groupby
 from typing import Annotated, Literal
 
 from pydantic import AfterValidator, AwareDatetime, BaseModel, ConfigDict, Field, StringConstraints, field_validator
-from sqlalchemy import case, delete, or_, select, update
+from sqlalchemy import and_, case, delete, or_, select, update
 from sqlalchemy.orm import Session
 
 from ..audit import canonical_json
@@ -820,6 +820,16 @@ class WorkService(SqlRepository):
             values = _task_values(fields)
             _keep_anchor(row, values)
             before = row.status
+            if before != "done" and fields.status == "done":
+                # A task that waits on an open task is not finished yet. Every edge counts, including ones
+                # this person cannot see, so hiding a task never lets its dependant be completed early.
+                open_requirements = select(DependencyRow.required_id).join(TaskRow, and_(
+                    TaskRow.project_id == DependencyRow.project_id, TaskRow.id == DependencyRow.required_id,
+                )).where(DependencyRow.project_id == project_id, DependencyRow.task_id == task_id,
+                         TaskRow.status != "done")
+                if session.scalars(open_requirements.limit(1)).first() is not None:
+                    raise ApiError(409, "conflict", "Finish the tasks this one waits on first",
+                                   reason="blocked_by_dependency")
             changed = [name for name, value in values.items() if getattr(row, name) != value
                        and not (name == "due_at" and row.due_at is not None and value is not None
                                 and utc(row.due_at) == value)]
