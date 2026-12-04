@@ -531,9 +531,3 @@ dashboard legacy.speak client-train-no-caller-yet
 cli legacy.speak client-train-no-caller-yet
 
 # ---- Market 2.0 train: signed catalogue and one app registry (M2-6, M2-8) ---------------------------
-group market-catalogue-dashboard issue=#1515 M2-6 ships the signed catalogue of upstream references and the proposed app updates as API plus `onemind market` commands. The dashboard Market screen does not show the catalogue or the update proposals yet; that screen is a follow-up in the next Market train.
-dashboard market.catalogue market-catalogue-dashboard
-dashboard market.updates market-catalogue-dashboard
-dashboard market.updates_propose market-catalogue-dashboard
-group app-registry-dashboard issue=#1516 M2-8 ships the one registry of every app (Market, Flathub browsers, custom) as API plus `onemind app registry`. The dashboard Apps and Market screens still read their own lists; moving them onto the registry is a follow-up in the next Market train.
-dashboard apps.registry app-registry-dashboard

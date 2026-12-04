@@ -12,7 +12,7 @@ import { href } from '../../shell/routes';
 import { isAppRequest } from './requests';
 import './market.css';
 
-export type MarketPlace = 'discover' | 'installed' | 'builtin' | 'requests' | 'plugins' | 'app';
+export type MarketPlace = 'discover' | 'installed' | 'builtin' | 'requests' | 'catalogue' | 'plugins' | 'app';
 
 function Item({ to, icon, label, count, current }: { to: string; icon: IconName; label: string; count?: number; current?: boolean }) {
   return (
@@ -48,6 +48,7 @@ export function MarketSidebar({ current }: { current: MarketPlace }) {
         <Item to={href.installed} icon="check" label="Installed" count={installed} current={current === 'installed'} />
         <Item to={href.updates} icon="updates" label="Updates" />
         <Item to={href.marketRequests} icon="clock" label="Requests" count={waiting} current={current === 'requests'} />
+        <Item to={href.marketCatalogue} icon="link" label="Signed catalogue" current={current === 'catalogue'} />
         <Item to={href.builtIn} icon="hub" label="Built in" current={current === 'builtin'} />
         <Item to={href.kits} icon="apps" label="Kits" />
       </ul>

@@ -13,6 +13,7 @@ const screen: ScreenDef = {
   load: () => import('../../pages/Market').then((m) => ({ default: m.Market })),
   extra: [
     { path: '/market/requests', load: () => import('../../pages/market/MarketRequests').then((m) => ({ default: m.MarketRequests })) },
+    { path: '/market/catalogue', load: () => import('../../pages/market/MarketCatalogue').then((m) => ({ default: m.MarketCatalogue })) },
     { path: '/market/:appId' },
     { path: '/built-in', load: () => import('../../pages/BuiltIn').then((m) => ({ default: m.BuiltInTab })) },
     { path: '/sources', load: () => import('../../pages/AppSources').then((m) => ({ default: m.Sources })), owner: 'Community sources' },
