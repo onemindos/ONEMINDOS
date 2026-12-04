@@ -38,7 +38,7 @@ spec:
           type: RuntimeDefault
       initContainers:
         - name: config
-          image: docker.io/copyparty/ac:1.20.27@sha256:a49363016be176a6eaaa78c6bb6af04ca22a4dd43806da8f9421c9336b92c8f4
+          image: docker.io/copyparty/ac:1.20.28@sha256:75c58da287339fc4fd93974b4f19b72a2e7efe5431edf405b4b3295f0662a711
           command:
             - /bin/ash
             - -c
@@ -84,7 +84,7 @@ spec:
               mountPath: /cfg
       containers:
         - name: copyparty
-          image: docker.io/copyparty/ac:1.20.27@sha256:a49363016be176a6eaaa78c6bb6af04ca22a4dd43806da8f9421c9336b92c8f4
+          image: docker.io/copyparty/ac:1.20.28@sha256:75c58da287339fc4fd93974b4f19b72a2e7efe5431edf405b4b3295f0662a711
           ports:
             - name: http
               containerPort: 3923
