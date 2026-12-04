@@ -604,10 +604,67 @@ class ImageStore(Box):
             self.assertIsNone(ks.repair_image_store(self.p, self.stuck(), run=run, now=0))
         self.assertEqual(run.calls, [])
 
+    def images(self):
+        with open(self.p.images_last) as f:
+            return json.load(f)
+
     def test_keeps_what_the_last_repair_was(self):
-        ks._record(self.p, {"action": "repaired", "at": "2026-12-03T18:00:00Z"})
+        """A state repair of an EARLIER boot: the image record replaces it in last.json and names it as previous."""
+        ks._record(self.p, {"action": "repaired", "at": "2026-12-03T18:00:00Z", "boot_id": "boot-0"})
         ks.repair_image_store(self.p, self.stuck(), run=FakeRun(), now=0)
+        self.assertEqual(self.last()["action"], "image-repaired")
         self.assertEqual(self.last()["previous"], {"action": "repaired", "at": "2026-12-03T18:00:00Z"})
+        self.assertFalse(os.path.exists(self.p.images_last))
+
+    def test_a_state_repair_of_this_boot_survives_an_image_repair(self):
+        """Image run 47279017780, F33: recover repaired the agent's files (last.json: repaired, scope agent), then on
+        the same boot settle repaired the image store and overwrote last.json, so F33 read moved=[]. The image record
+        now goes to images.json when last.json holds a state repair of this boot; records carry the boot id."""
+        agent = {"action": "repaired", "scope": "agent", "at": "2026-12-04T07:40:00Z", "moved": ["k3s/agent/client-ca.crt"]}
+        ks._record(self.p, agent)                                               # recover's record: stamped boot-1
+        self.assertEqual(self.last()["boot_id"], "boot-1")
+        rec = ks.repair_image_store(self.p, self.stuck(), run=FakeRun(), now=0)
+        self.assertEqual(rec["action"], "image-repaired")
+        self.assertEqual({k: self.last()[k] for k in agent}, agent)            # untouched
+        self.assertEqual(self.images()["action"], "image-repaired")
+        self.assertEqual(self.images()["previous"]["action"], "repaired")
+        run = FakeRun()                                                         # the bound reads images.json too
+        self.assertIsNone(ks.repair_image_store(self.p, self.stuck(), run=run, now=60))
+        self.assertEqual(run.calls, [])
+
+    def test_a_pod_that_breaks_later_gets_its_own_repair_on_the_same_boot(self):
+        """Image run 47279017780, F26: coredns crashed first and was repaired; local-path and helm crashed later on the
+        same boot and the one-attempt-per-boot rule left them broken for 17 min. Each image once, at most
+        IMAGE_REPAIRS_PER_BOOT attempts per boot."""
+        complete = CHECK_OUT.replace("incomplete (2/3)", "complete (3/3)")
+        first = ks.repair_image_store(self.p, self.stuck(), run=FakeRun(check=complete), now=0)
+        self.assertEqual((first["action"], first["attempt"]), ("image-repaired", 1))
+        lp = [{"pod": "kube-system/local-path-provisioner-x", "container": "c", "reason": "CrashLoopBackOff",
+               "image": "rancher/local-path-provisioner:v0.0.32", "message": "died of SIGSEGV (exit 139)"}]
+        run = FakeRun(check=complete)
+        second = ks.repair_image_store(self.p, self.stuck() + lp, run=run, now=60)   # coredns again, plus local-path
+        self.assertEqual((second["action"], second["attempt"]), ("image-repaired", 2))
+        self.assertEqual(second["removed"], ["docker.io/rancher/local-path-provisioner:v0.0.32"])   # coredns not again
+        self.assertEqual([s["pod"] for s in second["stuck_pods"]], ["kube-system/local-path-provisioner-x"])
+        self.assertIn(COREDNS, second["tried_this_boot"])
+        run = FakeRun(check=complete)
+        self.assertIsNone(ks.repair_image_store(self.p, self.stuck() + lp, run=run, now=120))   # both tried: nothing
+        self.assertEqual(run.calls, [])
+
+    def test_the_per_boot_bound_holds(self):
+        refs = [f"rancher/img{i}:1" for i in range(ks.IMAGE_REPAIRS_PER_BOOT + 2)]
+        check = "".join(f"docker.io/{r} application/vnd.oci.image.index.v1+json sha256:{str(i) * 64} complete (1/1) 1 B/1 B true\n"
+                        for i, r in enumerate(refs))
+        done = []
+        for i, r in enumerate(refs):
+            stuck = [{"pod": f"kube-system/p{i}", "container": "c", "reason": "CrashLoopBackOff", "image": r, "message": "m"}]
+            rec = ks.repair_image_store(self.p, stuck, run=FakeRun(check=check), now=i * 60)
+            done.append(rec["action"] if rec else None)
+        n = ks.IMAGE_REPAIRS_PER_BOOT
+        self.assertEqual(done, ["image-repaired"] * n + [None] * 2)
+        self.put(self.p.boot_id, "boot-2\n")                                   # a new boot starts again
+        stuck = [{"pod": "kube-system/p0", "container": "c", "reason": "CrashLoopBackOff", "image": refs[0], "message": "m"}]
+        self.assertEqual(ks.repair_image_store(self.p, stuck, run=FakeRun(check=check), now=999)["attempt"], 1)
 
     def test_get_pods_is_bounded_and_survives_errors(self):
         self.assertIsNone(ks.get_pods(self.p, run=mock.Mock()))                       # no kubeconfig: kubectl not called
@@ -639,6 +696,15 @@ class SettleRepairsTheImageStore(Box):
         self.assertEqual(rc, 1)
         self.assertEqual(calls, [pods])                    # once, not every look
         self.assertGreaterEqual(len(looks), 1 + ks.IMAGE_STUCK_S // ks.IMAGE_CHECK_EVERY_S)
+
+    def test_a_second_image_stuck_later_is_handed_to_the_repair_too(self):
+        coredns = ks.stuck_image_pods({"items": [stuck_pod()]})
+        lp = [{"pod": "kube-system/local-path-provisioner-x", "container": "c", "reason": "CrashLoopBackOff",
+               "image": "rancher/local-path-provisioner:v0.0.32", "message": "died of SIGSEGV (exit 139)"}]
+        looks = iter([coredns] * 6 + [coredns + lp] * 200)
+        rc, calls = self.go(ready=lambda: False, stuck=lambda: next(looks), timeout=400)
+        self.assertEqual(rc, 1)
+        self.assertEqual(calls, [coredns, lp])             # each image once; coredns is not offered again
 
     def test_a_stuck_pod_that_recovers_by_itself_is_left_alone(self):
         answers = iter([[{"pod": "kube-system/x", "reason": "CreateContainerError", "message": "m"}]] + [[]] * 100)
