@@ -41,6 +41,8 @@ class BackupsSettings:
     # writes them from agent.json). A folder named in agent_dirs counts as carried only when it is one of
     # these or inside one, so a relocated library is reported as outside the backup. Unset: agent_dirs alone.
     agent_paths: str = ""
+    # Owner-provisioned export.key and trust.json, separate from the gateway job key.
+    copy_keys_dir: Path | None = None
 
     def agent_dir_names(self) -> frozenset[str]:
         return frozenset(n for n in self.agent_dirs.replace(",", " ").split() if n)
@@ -49,6 +51,8 @@ class BackupsSettings:
         return tuple(Path(x.strip()) for x in self.agent_paths.split(",") if x.strip())
 
     def validate(self) -> None:
+        if self.copy_keys_dir is not None and not self.copy_keys_dir.is_absolute():
+            raise ValueError("ONEMIND_BACKUPS_COPY_KEYS_DIR must be absolute")
         u = urlsplit(self.agent_url)
         if u.scheme != "http" or (u.hostname or "") not in LOOPBACK_HOSTS:
             raise ValueError("ONEMIND_BACKUPS_AGENT_URL must be http://127.0.0.1:<port> (the agent is loopback-only)")
