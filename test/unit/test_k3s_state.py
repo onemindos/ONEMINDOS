@@ -408,6 +408,37 @@ class ImageStore(Box):
         self.assertEqual(ks.stuck_image_pods(None), [])
         self.assertEqual(ks.stuck_image_pods({"items": [{"metadata": {"namespace": "kube-system"}}]}), [])
 
+    def test_a_core_pod_crashing_on_a_torn_binary_counts(self):
+        """Image run 47268429206, F26: after the first-minute power cut local-path-provisioner died with exit 139
+        (SIGSEGV) in CrashLoopBackOff for 17 min; nothing named a missing file, so the repair never looked."""
+        def crashing(code, ns="kube-system", reason="CrashLoopBackOff"):
+            cs = {"name": "local-path-provisioner", "image": "rancher/local-path-provisioner:v0.0.32", "ready": False,
+                  "state": {"waiting": {"reason": reason, "message": "back-off 5m0s restarting failed container"}},
+                  "lastState": {"terminated": {"reason": "Error", "exitCode": code}}}
+            return {"metadata": {"namespace": ns, "name": "local-path-provisioner-56c6584955-82cb4"},
+                    "status": {"phase": "Running", "containerStatuses": [cs]}}
+        for code, sig in ((139, "SIGSEGV"), (135, "SIGBUS"), (132, "SIGILL")):
+            found = ks.stuck_image_pods({"items": [crashing(code)]})
+            self.assertEqual(len(found), 1, code)
+            self.assertEqual(found[0]["pod"], "kube-system/local-path-provisioner-56c6584955-82cb4")
+            self.assertIn(sig, found[0]["message"])
+        # an ordinary crash, an owner's app, or a segfault not (yet) in back-off: never
+        for item in (crashing(1), crashing(2), crashing(137), crashing(139, ns="apps"), crashing(139, reason="ContainerCreating")):
+            self.assertEqual(ks.stuck_image_pods({"items": [item]}), [])
+
+    def test_the_stuck_pods_own_image_is_removed_even_when_another_is_incomplete(self):
+        """A torn unpacked file does not show in images check: the crashing pod's own image is added to the ones the
+        check finds incomplete, never only those (otherwise local-path would be left broken behind coredns)."""
+        stuck = [{"pod": "kube-system/local-path-provisioner-x", "container": "c", "reason": "CrashLoopBackOff",
+                  "image": "rancher/local-path-provisioner:v0.0.32", "message": "died of SIGSEGV (exit 139)"}]
+        run = FakeRun()
+        rec = ks.repair_image_store(self.p, stuck, run=run, now=0)
+        self.assertEqual(rec["action"], "image-repaired")
+        self.assertEqual(rec["found_by"], "images check and stuck pod's own image")
+        self.assertIn("docker.io/rancher/local-path-provisioner:v0.0.32", rec["removed"])
+        self.assertIn(COREDNS, rec["removed"])                                  # incomplete: still repaired
+        self.assertFalse([r for r in rec["removed"] if "pause" in r])            # complete and not stuck: kept
+
     def test_parses_images_check(self):
         rows = ks.parse_images_check(CHECK_OUT)
         self.assertEqual([r["status"] for r in rows], ["incomplete", "incomplete", "complete", "complete"])
