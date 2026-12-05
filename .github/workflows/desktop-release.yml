@@ -78,8 +78,33 @@ jobs:
           case "$tag" in dev-*|*-dev*|*-rc*|*-beta*|*-alpha*) echo "prerelease=true" >> "$GITHUB_OUTPUT" ;; *) echo "prerelease=false" >> "$GITHUB_OUTPUT" ;; esac
           if [ -z "$tag" ]; then echo "No release to attach to: building only (dry run)." >> "$GITHUB_STEP_SUMMARY"; fi
 
-  build:
+  # The built-in mesh client (cmd/onemind-meshd, D-044), cross-built on Linux for every desktop target and staged
+  # under the names Tauri's bundle.externalBin expects. The build job bundles it, so the app signing below covers it.
+  meshd:
     needs: plan
+    if: needs.plan.outputs.tag != '' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ needs.plan.outputs.tag != '' && format('refs/tags/{0}', needs.plan.outputs.tag) || github.sha }}
+      - name: Build and stage onemind-meshd
+        run: |
+          set -eu
+          for t in aarch64-apple-darwin x86_64-apple-darwin x86_64-pc-windows-msvc x86_64-unknown-linux-gnu; do
+            sh desktop/tools/stage-meshd.sh "$t" desktop/src-tauri/binaries
+          done
+          desktop/src-tauri/binaries/onemind-meshd-x86_64-unknown-linux-gnu --selftest
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: onemind-meshd-binaries
+          path: desktop/src-tauri/binaries/
+          if-no-files-found: error
+          retention-days: 1
+
+  build:
+    needs: [plan, meshd]
     # An empty tag from a workflow_run means there was nothing to build for; a manual dry run still builds.
     if: needs.plan.outputs.tag != '' || github.event_name == 'workflow_dispatch'
     strategy:
@@ -130,6 +155,20 @@ jobs:
           rustup show active-toolchain || rustup toolchain install
           if [ "${{ matrix.platform }}" = macos ]; then rustup target add aarch64-apple-darwin x86_64-apple-darwin; fi
       - run: npm ci
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: onemind-meshd-binaries
+          path: desktop/src-tauri/binaries
+      - name: Stage the mesh client sidecar (universal binary on macOS)
+        run: |
+          set -eu
+          cd src-tauri/binaries
+          if [ "${{ matrix.platform }}" = macos ]; then
+            # --target universal-apple-darwin looks for the sidecar under that triple: one fat binary.
+            lipo -create -output onemind-meshd-universal-apple-darwin onemind-meshd-aarch64-apple-darwin onemind-meshd-x86_64-apple-darwin
+          fi
+          chmod +x onemind-meshd-* || true
+          ls -l
       - name: Icons from the brand sources
         run: npm run icons && npm run icons:tray
       - name: UI checks
@@ -184,7 +223,8 @@ jobs:
           NO_STRIP: 'true'   # linuxdeploy's bundled strip cannot read newer ELF sections
         run: |
           set -eu
-          args=(--bundles "${{ matrix.bundles }}")
+          # The mesh client sidecar is bundled, so the same signing (and macOS notarization) covers it.
+          args=(--bundles "${{ matrix.bundles }}" --config src-tauri/tauri.meshd.conf.json)
           [ -n "${{ matrix.target }}" ] && args+=(--target "${{ matrix.target }}")
           if [ "${{ matrix.platform }}" = windows ] && [ "$HAVE_WINDOWS" = true ]; then args+=(--config "$RUNNER_TEMP/sign.json"); fi
           if [ "${{ matrix.platform }}" = macos ] && [ "$HAVE_APPLE" != true ]; then

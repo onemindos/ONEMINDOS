@@ -8,7 +8,11 @@ a malicious app screen could swap a wider rule under the owner's real passkey. S
 1. The gateway builds the narrowest rule that covers *this* request: the same principal and type,
    every parameter pinned to this request's value, 30 days, at most 10 a day, "end if unused for
    14 days" on, notices in the daily digest. The person may widen it one field at a time (lifetime,
-   per day, unpin a parameter); each choice is part of the body.
+   per day, open a parameter); each choice is part of the body.
+   Open keys (F-25, G-8): the rule is closed. `allow.open` lists the parameters the owner unticked on the
+   sheet; a request matches only if every parameter it carries is pinned or open, so a parameter the
+   approved request did not have is refused, and a rule made from a request with no parameters matches
+   only requests with no parameters. Before this a rule with no pins matched a request with any parameters.
 2. `approve-options` canonicalises that body and binds its hash, `rule_sha256`, into the passkey
    challenge: sha256(action_id || action_sha256 || plan_sha256 || rule_sha256 || nonce).
 3. The plain-language summary is written by the gateway from the bound body, never from client text.
@@ -26,7 +30,7 @@ a malicious app screen could swap a wider rule under the owner's real passkey. S
    - the rule is one an L1 key may make anyway (D-028: dated and read-only), and it widens nothing past
      this request: the same type and requester, every parameter pinned to this request's value. The
      phone key stays L1 until its attestation is verified (design PR 18b), so a write rule, a forever
-     rule or an unpinned parameter still needs the proven key (L2), as on the dashboard.
+     rule or an open parameter still needs the proven key (L2), as on the dashboard.
 6. Refused for: tainted or exposed requests, physical actions, anything above write (T2 to T4), every
    hard-floor item, a type no rule may cover, the owner's own requests, and before the owner has a
    passkey (F-8). The design allows remember for an exposed agent's read-only (T0) requests; the floor
@@ -62,8 +66,11 @@ class RememberChoice(JsonBody):
     lifetime: Literal["30d", "90d", "180d", "forever"] = "30d"
     lapse_unused: bool = Field(default=True, description='"end if unused for 14 days" (on by default)')
     per_day: int = Field(default=DEFAULT_PER_DAY, ge=1, le=1000)
+    open: list[str] = Field(default_factory=list, max_length=20,
+                            description="parameter names that may take any value (open keys); every other parameter stays "
+                                        "this request's value, and a parameter this request did not have is refused")
     unpin: list[str] = Field(default_factory=list, max_length=20,
-                             description="parameter names to leave open; every other parameter stays this request's value")
+                             description="deprecated name for open; the two lists are joined")
     notify_after: Literal["each", "digest", "silent"] = "digest"
 
 
@@ -99,21 +106,22 @@ def why_not(action: dict, physical: bool) -> str | None:
 def narrowest_rule(action: dict, choice: RememberChoice, now: datetime) -> dict:
     """The PolicyBody JSON of the narrowest rule covering this request, with the person's choices."""
     params = action.get("params") or {}
-    unknown = sorted(set(choice.unpin) - set(params))
+    open_keys = set(choice.open) | set(choice.unpin)
+    unknown = sorted(open_keys - set(params))
     if unknown:
-        raise ValueError(f"unpin names parameters this request does not have: {', '.join(unknown)}")
+        raise ValueError(f"open names parameters this request does not have: {', '.join(unknown)}")
     pinned = {}
     for k, v in sorted(params.items()):
-        if k in choice.unpin:
+        if k in open_keys:
             continue
         if not isinstance(v, (str, int, float, bool)) or v is None:
-            raise ValueError(f"parameter {k!r} is not a plain value, so it cannot be pinned; unpin it or approve once")
+            raise ValueError(f"parameter {k!r} is not a plain value, so it cannot be pinned; leave it open or approve once")
         pinned[k] = {"const": v}
     days = LIFETIMES[choice.lifetime]
     return {
         "name": f"Remembered from {action.get('id')}",
         "allow": {"types": [action["type"]], "requested_by": [requester_key(action.get("requested_by") or {})],
-                  "params": pinned},
+                  "params": pinned, "open": sorted(open_keys)},
         "limits": {"per_day": choice.per_day},
         "expires_at": None if days is None else (now + timedelta(days=days)).isoformat().replace("+00:00", "Z"),
         "forever": days is None,
@@ -138,7 +146,7 @@ def phone_key_refusal(rule: object, action: dict) -> str | None:
         return "the rule covers more than this request: approve and remember it with your passkey"
     params = action.get("params") or {}
     pins = allow.get("params") or {}
-    if set(pins) != set(params) or any(pins[k] != {"const": params[k]} for k in params):
+    if set(pins) != set(params) or any(pins[k] != {"const": params[k]} for k in params) or allow.get("open") != []:
         return "the rule leaves a parameter open, which widens it past this request: use your passkey"
     try:
         level = required_level(rule)
@@ -165,8 +173,12 @@ def summary(rule: dict) -> str:
     """The plain-language line the person approves, written from the bound body (never client text)."""
     who = ", ".join(rule["allow"]["requested_by"])
     what = ", ".join(rule["allow"]["types"])
-    pins = rule["allow"]["params"]
-    on = (" for " + ", ".join(f"{k} = {c['const']}" for k, c in pins.items())) if pins else " with any parameters"
+    pins, open_keys = rule["allow"]["params"], rule["allow"].get("open")
+    parts = [f"{k} = {c['const']}" for k, c in pins.items()] + [f"any {k}" for k in open_keys or ()]
+    if open_keys is None:  # a rule written before open keys; not one narrowest_rule builds
+        on = (" for " + ", ".join(parts)) if parts else " with any parameters"
+    else:
+        on = (" for " + ", ".join(parts) + " and no other details") if parts else " with no parameters"
     life = "with no end date" if rule.get("forever") else f"until {rule['expires_at']}"
     lapse = f"; it ends if unused for {rule['lapse_unused_days']} days" if rule.get("lapse_unused_days") else ""
     return f"{who} may {what}{on}, up to {rule['limits']['per_day']} a day, {life}{lapse}. Notices: {rule['notify_after']}."

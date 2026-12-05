@@ -18,6 +18,8 @@ import {
   type ApiErrorBody,
   type ApproveBody,
   type ApproverKey,
+  type ApproverKeyRegisterBody,
+  type AttestationChallenge,
   type ApproveOptions,
   type RememberChoice,
   type AutomationRule,
@@ -106,6 +108,8 @@ export const OP = {
   passkeyRegisterOptions: 'POST /v1/auth/passkeys/register/options',
   /** #702: register this phone's approval key. */
   approverKeys: 'POST /v1/auth/approver-keys',
+  /** #1697: a one-time nonce for the approval key's Android Key Attestation. */
+  approverKeyAttestation: 'POST /v1/auth/approver-keys/attestation-challenge',
   /** Not in §12.6 (it returns a refresh_token but names no route); used only when the gateway lists it. */
   authRefresh: 'POST /v1/auth/refresh',
   deviceRequest: 'POST /v1/devices/requests',
@@ -373,7 +377,9 @@ export interface OneMindApi {
   passkeyRegisterOptions(): Promise<RegisterOptions>;
   passkeyRegister(body: { credential: WebAuthnAttestation; label: string; install_id?: string }): Promise<{ credential_id: string; label: string }>;
   /** #702 (optional: only the live client has them; feature-detect with OP.approverKeys). */
-  approverKeyRegister?(body: { public_key: string; label: string; key_kind: 'hardware-reported' | 'software' }): Promise<ApproverKey>;
+  approverKeyRegister?(body: ApproverKeyRegisterBody): Promise<ApproverKey>;
+  /** #1697: a hub without the route answers 404; the phone then enrols as hardware-reported. */
+  approverKeyAttestationChallenge?(): Promise<AttestationChallenge>;
   approverKeyRevoke?(keyId: string): Promise<void>;
   /** #528 (optional: only the live client has them; feature-detect with OP.appSecrets and OP.secretsPublicKey). */
   appSecrets?(appId: string): Promise<AppSecrets>;
@@ -425,7 +431,7 @@ export interface OneMindApi {
   sshState(): Promise<SshView>;
   /** Files an `ssh.key.add` request; it waits for an owner's approval (never approves itself). */
   requestSshKey(body: { publicKey: string; label?: string; reason?: string; idempotencyKey: string }): Promise<Action>;
-  reportSshSession(body: { event: 'opened' | 'closed' | 'refused'; fingerprint: string; host: string; detail?: string }): Promise<{ recorded: boolean }>;
+  reportSshSession(body: { event: 'opened' | 'closed' | 'refused'; fingerprint: string; host: string; detail?: string; idempotencyKey: string }): Promise<{ recorded: boolean }>;
   backupDestinations(): Promise<BackupDestination[]>;
   backupRuns(): Promise<BackupRun[]>;
   requestBackupRun(body: { reason?: string; destination_id?: string; idempotencyKey: string }): Promise<Action>;
@@ -545,7 +551,7 @@ export function errorFrom(status: number, data: unknown, retryAfterHeader?: stri
     const retry = typeof data.retry_after_s === 'number' ? data.retry_after_s : Number.isFinite(headerRetry) ? headerRetry : undefined;
     // API.md §8.4 spelled the step-up signal as details[0].problem; §12.2 as reason. Accept both.
     const reason = data.reason ?? data.details?.[0]?.problem;
-    return new ApiError(status, code, data.message, { reason, retryAfterS: retry, dpopNonce: nonce });
+    return new ApiError(status, code, data.message, { reason, retryAfterS: retry, dpopNonce: nonce, details: Array.isArray(data.details) ? data.details : undefined });
   }
   return new ApiError(status, codeForStatus(status), `HTTP ${status}`, {
     retryAfterS: Number.isFinite(headerRetry) ? headerRetry : undefined,
@@ -994,8 +1000,11 @@ export class HttpApi implements OneMindApi {
   passkeyRegister(body: { credential: WebAuthnAttestation; label: string; install_id?: string }) {
     return this.req<{ credential_id: string; label: string }>('POST', '/v1/auth/passkeys/register', body);
   }
-  approverKeyRegister(body: { public_key: string; label: string; key_kind: 'hardware-reported' | 'software' }) {
+  approverKeyRegister(body: ApproverKeyRegisterBody) {
     return this.req<ApproverKey>('POST', '/v1/auth/approver-keys', body);
+  }
+  approverKeyAttestationChallenge() {
+    return this.req<AttestationChallenge>('POST', '/v1/auth/approver-keys/attestation-challenge');
   }
   getJson(path: string) {
     return this.req<unknown>('GET', path, undefined, 'any');
@@ -1111,8 +1120,9 @@ export class HttpApi implements OneMindApi {
       headers: { 'Idempotency-Key': body.idempotencyKey },
     });
   }
-  reportSshSession(body: { event: 'opened' | 'closed' | 'refused'; fingerprint: string; host: string; detail?: string }) {
-    return this.req<{ recorded: boolean }>('POST', '/v1/ssh/sessions', body);
+  reportSshSession(body: { event: 'opened' | 'closed' | 'refused'; fingerprint: string; host: string; detail?: string; idempotencyKey: string }) {
+    const { idempotencyKey, ...report } = body;
+    return this.req<{ recorded: boolean }>('POST', '/v1/ssh/sessions', report, 'object', { headers: { 'Idempotency-Key': idempotencyKey } });
   }
   requestBackupRun(body: { reason?: string; destination_id?: string; idempotencyKey: string }) {
     const { idempotencyKey, ...rest } = body;

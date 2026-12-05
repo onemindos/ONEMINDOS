@@ -57,10 +57,12 @@ def test_approve_and_remember_makes_the_narrowest_rule_bound_to_the_passkey(box,
     assert a["state"] == "awaiting_approval"
     opts = options(c, a["id"], {}).json()
     rule = opts["remember"]["rule"]
-    assert rule["allow"] == {"types": ["app.restart"], "requested_by": ["agent:hermes"], "params": {"app_id": {"const": "whoami"}}}
+    assert rule["allow"] == {"types": ["app.restart"], "requested_by": ["agent:hermes"], "params": {"app_id": {"const": "whoami"}},
+                             "open": []}
     assert rule["limits"] == {"per_day": 10} and rule["lapse_unused_days"] == 14 and rule["forever"] is False
     assert opts["remember"]["rule_sha256"] == rm.rule_sha256(rule)
-    assert opts["remember"]["summary"].startswith("agent:hermes may app.restart for app_id = whoami, up to 10 a day")
+    assert opts["remember"]["summary"].startswith("agent:hermes may app.restart for app_id = whoami and no other details, "
+                                                  "up to 10 a day")
     assert opts["remember"]["required_level"] == "L2" and opts["required_level"] == "L2"  # a T1 rule needs L2
     r = approve(c, a["id"], bio, opts, rule)
     assert r.status_code == 200, r.text
@@ -117,7 +119,8 @@ def test_the_person_may_widen_one_field_at_a_time_and_the_summary_follows(box, c
     opts = options(c, a["id"], choice).json()
     rule = opts["remember"]["rule"]
     assert rule["forever"] is True and rule["expires_at"] is None and rule["allow"]["params"] == {}
-    assert "with any parameters, up to 3 a day, with no end date" in opts["remember"]["summary"]
+    assert rule["allow"]["open"] == ["app_id"]  # the unticked key is named open, nothing else is
+    assert "for any app_id and no other details, up to 3 a day, with no end date" in opts["remember"]["summary"]
     r = approve(c, a["id"], bio, opts, rule)
     assert r.status_code == 200, r.text
     made = [p for p in c.get("/v1/approval-policies", headers=OWNER).json() if p.get("created_from") == a["id"]]

@@ -170,6 +170,10 @@ POLICY |= {
     # and audited; static tokens hold no session); listing and revoking are the caller's own keys.
     ("POST", "/v1/auth/approver-keys"): Row(cells(403, **GONE, **PENDING_DENY), w.p_approver_key,
                                             "#702 an owner session with a fresh passkey", ID, UNAUDITED),
+    # #1697: the one-time attestation nonce for a new approver key, for an owner session only (as registering).
+    ("POST", "/v1/auth/approver-keys/attestation-challenge"): Row(cells(403, **GONE, **PENDING_DENY),
+                                                                  w.p_static("/v1/auth/approver-keys/attestation-challenge"),
+                                                                  "#1697 an owner session", ID, UNAUDITED),
     ("GET", "/v1/auth/approver-keys"): Row(own_credentials(200), w.p_static("/v1/auth/approver-keys"),
                                            "#702 own approver keys", ID, UNAUDITED),
     ("DELETE", "/v1/auth/approver-keys/{key_id}"): Row(own_credentials(404), w.p_static("/v1/auth/approver-keys/apk_none"),

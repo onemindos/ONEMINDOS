@@ -13,7 +13,7 @@ vi.mock('../../lib/webauthn', () => ({ webauthnSupported: () => true, getPasskey
 
 const action: ActionSummary = { id: 'act_1', type: 'notes.read', params: { vault: 'home', folder: 'inbox' }, state: 'awaiting_approval',
   expires_at: '2099-01-01T00:00:00Z', requested_by: { id: 'agent:reader', kind: 'agent' } };
-const rule = { allow: { types: ['notes.read'], requested_by: ['agent:reader'], params: { vault: { const: 'home' } } }, limits: { per_day: 10 } };
+const rule = { allow: { types: ['notes.read'], requested_by: ['agent:reader'], params: { vault: { const: 'home' } }, open: ['folder'] }, limits: { per_day: 10 } };
 type Call = { path: string; body: Record<string, unknown> };
 let calls: Call[] = [];
 let refuse: string | undefined;
@@ -48,7 +48,7 @@ it('shows the rule the gateway wrote, then signs exactly that rule with the pass
   await user.click(screen.getByRole('button', { name: 'Show the rule' }));
   expect(await screen.findByText(/agent:reader may notes.read for vault = home/)).toBeVisible();
   expect(calls[0]).toEqual({ path: '/v1/actions/act_1/approve-options',
-    body: { remember: { lifetime: '30d', lapse_unused: true, per_day: 10, notify_after: 'digest', unpin: ['folder'] } } });
+    body: { remember: { lifetime: '30d', lapse_unused: true, per_day: 10, notify_after: 'digest', open: ['folder'] } } });
   await user.click(screen.getByRole('button', { name: 'Approve and remember with passkey' }));
   expect(onDone).toHaveBeenCalledWith('pol_new');
   expect(sign).toHaveBeenCalledWith({ challenge: 'abc' });
@@ -108,4 +108,22 @@ it('says up front that a loosening rule needs the proven key (L2), and a key tha
   expect(await screen.findByRole('alert')).toHaveTextContent('needs your proven key (L2)');
   expect(onDone).not.toHaveBeenCalled();
   expect(calls.filter((c) => c.path.endsWith('/approve'))).toHaveLength(1); // never resent: the assertion is single use
+});
+
+it('sends every unticked detail as an explicit open key and none when all stay ticked (F-25)', async () => {
+  render(<RememberSheet action={action} onClose={vi.fn()} onDone={vi.fn()} sign={vi.fn()} />);
+  const user = userEvent.setup();
+  await user.click(screen.getByRole('button', { name: 'Show the rule' }));
+  await screen.findByRole('button', { name: 'Approve and remember with passkey' });
+  expect(calls[0]!.body).toEqual({ remember: expect.objectContaining({ open: [] }) }); // every detail pinned
+  expect(calls[0]!.body.remember).not.toHaveProperty('unpin');
+  await user.click(screen.getByLabelText('vault = home'));
+  await user.click(screen.getByLabelText('folder = inbox'));
+  await user.click(screen.getByRole('button', { name: 'Show the rule' }));
+  await screen.findByRole('button', { name: 'Approve and remember with passkey' });
+  expect(calls.at(-1)!.body).toEqual({ remember: expect.objectContaining({ open: ['folder', 'vault'] }) });
+  await user.click(screen.getByLabelText('vault = home')); // ticked again: pinned again
+  await user.click(screen.getByRole('button', { name: 'Show the rule' }));
+  await screen.findByRole('button', { name: 'Approve and remember with passkey' });
+  expect(calls.at(-1)!.body).toEqual({ remember: expect.objectContaining({ open: ['folder'] }) });
 });

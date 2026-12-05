@@ -96,7 +96,7 @@ describe('opening a session', () => {
   it('without an engine says so, connects to nothing and audits the refusal', async () => {
     const a = api();
     await expect(openTerminal(a, rec, mesh(['home.mesh.example']))).rejects.toThrow(/no SSH engine/);
-    expect(a.reportSshSession).toHaveBeenCalledWith({ event: 'refused', fingerprint: FP, host: 'home.mesh.example', detail: 'no SSH engine in this build' });
+    expect(a.reportSshSession).toHaveBeenCalledWith({ event: 'refused', fingerprint: FP, host: 'home.mesh.example', detail: 'no SSH engine in this build', idempotencyKey: expect.stringMatching(/^[0-9a-f-]{36}$/) });
   });
 
   it('connects as admin on port 22 to the mesh name after the biometric unlock, and audits open and close once each', async () => {

@@ -1,11 +1,173 @@
 # OneMind OS build effort ledger
 
-How much AI work has gone into building OneMind OS: every Claude Code **dynamic workflow** run (one run = one orchestrated job of many agents), with its agents, time, tokens and purpose. Keep adding to it so the full-scale effort stays on record.
+How much AI work has gone into building OneMind OS: every Claude Code **dynamic workflow** run (one run = one orchestrated job of many agents), with its agents, time, tokens and purpose. Keep adding to it so the full-scale effort stays on record. **The current all-time totals are in [All time](#all-time-2026-11-10-to-2026-12-04-measured-from-transcripts).**
 
 - **Source:** the Dynamic workflows list in the Claude desktop app (screenshots taken 2026-11-27). The list header said *167 completed*; **164 rows** were readable, so about 3 runs are missing at the screenshot edges.
 - **Purpose:** taken from each workflow script's own `meta.description`, shortened.
 - **Rounding:** the app rounds tokens (`1.5m` = 1.5 million), so totals are close, not exact.
 - **Time is per run, not calendar time.** Many runs ran at the same time, so summed hours are *agent-orchestration hours*, not days on the clock.
+
+## All time, 2026-11-10 to 2026-12-04 (measured from transcripts)
+
+Measured on 2026-12-04 at about 20:45 ET. **This section replaces the agent and token figures in the two sections below as the project total.** Those sections stay as they were for history. They are not added to this one, because this section already contains them: the screenshot list counted 2,060 workflow agents up to 2026-11-27, and the transcripts hold 2,330 for the same days, so the screenshots were a subset.
+
+**Method.** A local script read every Claude Code session transcript kept on the founder's Mac, for both Claude accounts, from 2026-11-10 on:
+- Each agent's own transcript counts as one agent. Workflow agents are counted separately from agents a chat started.
+- Tokens are the per-reply `usage` fields, de-duplicated by message and request ID.
+- Agent hours are first-to-last timestamp per agent, summed.
+
+Codex sessions were read the same way, from their own logs. The script ran outside the repo, and no transcript content is copied here.
+
+### Claude Code
+
+| What | Amount |
+|---|--:|
+| **Agents started** | **2,795** |
+| … by workflows | 2,498 agents in 216 workflow runs |
+| … by chat sessions directly | 297 |
+| Main chat sessions | 51 |
+| Agent working time, summed | **about 1,041 hours** (about 43 days end to end; agents ran in parallel) |
+| Tool calls | 105,632 (agents 96,504, main chats 9,128) |
+| **Tokens processed** | **about 17.1 billion** |
+| … read from cache (context re-read on every step, billed at a fraction) | 16.15 billion |
+| … written to cache (new context) | 840 million |
+| … written by the model (output) | 67.8 million |
+
+Split of tokens processed: agents about 12.03 billion, main chats about 5.03 billion.
+
+Agents started per day (by the agent's first reply, UTC date):
+
+| Day | Workflow agents | Other agents |
+|---|--:|--:|
+| 2026-11-10 | 19 | 13 |
+| 2026-11-21 | 1,004 | 11 |
+| 2026-11-22 | 465 | 6 |
+| 2026-11-23 | 436 | 1 |
+| 2026-11-25 | 294 | 16 |
+| 2026-11-26 | 112 | 26 |
+| 2026-11-27 | 0 | 17 |
+| 2026-11-28 | 0 | 73 |
+| 2026-11-29 | 0 | 2 |
+| 2026-11-30 | 0 | 11 |
+| 2026-12-02 | 141 | 2 |
+| 2026-12-03 | 27 | 84 |
+| 2026-12-04 | 0 | 35 |
+
+### Codex (OpenAI), building and reviewing lanes
+
+| What | Amount |
+|---|--:|
+| Sessions | 172 (2026-11-27 to 2026-12-04) |
+| Tokens processed | about 1.94 billion (1.91 billion of them cached input) |
+| Tokens written (output) | about 4.7 million |
+
+### Managed Agents on Console credits
+These are the same 63 runs and **$132.49** recorded below. They ran on Anthropic's servers, so they are not in the transcript counts above.
+
+### Cloud machines on DigitalOcean (exact, from DigitalOcean invoices)
+Source: the November 2026 invoice and the December 2026 month-to-date preview, read on 2026-12-04 with `doctl invoice get`. Droplets are DigitalOcean's rented virtual machines, used here as CI runners and build machines.
+
+| What | November | December (to 2026-12-04) | Total |
+|---|--:|--:|--:|
+| Droplet launches (one billing line each, from creation to deletion) | 242 | 69 | **311** |
+| CI runner droplet hours | 3,764 | 1,731 | **5,495** |
+| CI runner cost | $442.76 | $126.22 | **$568.98** |
+| Big build machines: om-big-1 to 6 and om-build-02, up to 32 vCPU | $487.94 | none | $487.94 |
+| All droplets | $933.95 | $135.52 | **$1,069.47** |
+| Kubernetes (the old DOKS cluster, now at zero nodes) | $457.20 | $9.39 | $466.59 |
+| Storage, snapshots and Spaces | $38.65 | $3.93 | $42.58 |
+| Serverless AI inference | $9.97 | none | $9.97 |
+| **All usage** | **$1,439.78** | **$148.84** | **$1,588.62** |
+| Covered by DigitalOcean credits | −$1,438.35 | −$148.84 | −$1,587.19 |
+| **Paid** | **$1.43** | **$0.00** | **$1.43** |
+
+- The CI fleet ran up to 81 runners at once, on 4-vCPU/8 GB and 8-vCPU/16 GB sizes, using about 111 reused names (`om-ci-NN`).
+- Each runner is created for a run of trains and deleted afterwards.
+- The two droplets that stay on are the public TAK demo and the content server.
+- November includes some cluster and storage costs from before 2026-11-10.
+
+#### Machine time and size: hours, processors (vCPU) and memory (RAM)
+Each droplet's hours on the invoice are multiplied by its size: virtual processors (vCPUs) and memory, taken from `doctl compute size list`. A **vCPU-hour** is one processor core running for one hour. A **GB-hour** is one gigabyte of memory held for one hour.
+
+| Droplet group | Launches | Machine hours | vCPU-hours | RAM GB-hours | Cost |
+|---|--:|--:|--:|--:|--:|
+| CI runners (4 vCPU/8 GB and 8 vCPU/16 GB) | 284 | 5,495 | 29,516 | 59,032 | $568.98 |
+| Big build machines (16 to 32 vCPU, 32 to 64 GB) | 21 | 457 | 13,232 | 27,504 | $487.94 |
+| Always-on and other (TAK demo, content, verify) | 6 | 172 | 688 | 1,376 | $12.55 |
+| **All droplets** | **311** | **6,124** | **43,436** | **87,912** | **$1,069.47** |
+
+- **Peak, all at once:** 96 droplets with 868 vCPUs and 1,736 GB of RAM, on 2026-11-28 at 07:32 ET.
+- **Scale:** 43,436 vCPU-hours equals one 8-core, 16 GB computer running non-stop for about 7.4 months. The project is 24 days old.
+- **Kubernetes:** the old DOKS cluster's node pools added about 1,057 node hours ($333.17), plus volumes and control plane. That cluster runs the older cloud services, not the build, and has had zero nodes since about 2026-11-28.
+- **The R530 and the Mac** are not on DigitalOcean. They are counted in the next section and in the all-machines total.
+
+### The founder's own machines: the R530 lab server and the Mac
+
+| Machine | What it is | Hours | Processor-hours | RAM GB-hours | Source |
+|---|---|--:|--:|--:|---|
+| **R530 lab server** | Dell PowerEdge R530, 2 × Xeon E5-2620 v4 (16 cores, 32 threads), 80 GB RAM, Proxmox | **326.9** powered on | 10,461 | 26,152 | The server's own management-chip log of every power-on and power-off, 2026-11-18 to 2026-12-04 (exact) |
+| **Mac** | MacBook Pro, Apple M2 Max (12 cores), 32 GB RAM | **206** with AI sessions active | 2,472 | 6,592 | Timestamps in every Claude Code and Codex transcript, counted in 10-minute steps since 2026-11-10 |
+
+**R530**
+- It was powered on in 16 stretches. The longest ran from 2026-11-29 to 2026-12-04. It has been off since 2026-12-04 04:40 ET.
+- Its hours are powered-on hours: the whole server was available to its build worker and CI runner virtual machines. How busy each virtual machine was is recorded only inside Proxmox, which can be read the next time the server is on.
+- Power draw: 253 W peak, about 105 to 115 W typical. That gives roughly 36 kWh for these hours (approximate; the server's energy counter has run since 2022 and cannot be split).
+
+**Mac**
+- The Mac's own power log starts on 2026-11-27. From then to this measurement it was awake 167.9 of 168.0 hours, so it has effectively been on all day, every day.
+- The 206 hours count only the time AI sessions were working. They are a floor: desktop-account transcripts from 2026-11-11 to 2026-11-20 are mostly gone.
+- The Mac also holds four local virtual machines for CI (9 vCPUs and 15 GB in total). Their running hours were not logged.
+
+### GitHub's hosted test machines (exact, from the organisation's billing usage)
+The repository is public, so GitHub charges nothing for these. The "list price" column is what the same minutes would cost a private repository.
+
+| Runner type | November minutes | December minutes (to 12-04) | Hours | List price |
+|---|--:|--:|--:|--:|
+| Linux (4 vCPU, 16 GB) | 273,475 | 54,958 | 5,473.9 | $1,970.60 |
+| Linux ARM (4 vCPU, 16 GB) | 23,202 | 2,874 | 434.6 | $130.38 |
+| Windows (4 vCPU, 16 GB) | 777 | 585 | 22.7 | $13.62 |
+| macOS (3 cores, 7 GB) | 5,643 | 3,332 | 149.6 | $556.45 |
+| **All hosted runners** | **303,097** | **61,749** | **6,080.8** | **$2,671.05** |
+
+- Stored build artifacts and caches: list price $1,131.51. Paid: $0.
+- Runner sizes are GitHub's published sizes for public repositories. They give about 24,174 processor-hours and 95,946 RAM GB-hours.
+
+### All machines together
+
+| Where | Machine hours | Processor-hours | RAM GB-hours | Money |
+|---|--:|--:|--:|--:|
+| DigitalOcean droplets (rented) | 6,124 | 43,436 | 87,912 | $1,069.47 of usage, credits covered it |
+| GitHub hosted runners | 6,081 | 24,174 | 95,946 | $0 (list price $2,671.05) |
+| R530 lab server (owned) | 327 | 10,461 | 26,152 | electricity only, about 36 kWh |
+| Mac (owned) | 206 | 2,472 | 6,592 | none |
+| **Total** | **12,738** | **80,543** | **216,602** | **$1.43 paid in cash** |
+
+- **Peak at one moment** (2026-11-28 07:32 ET, not counting GitHub's machines): 98 machines with 912 processors and 1,848 GB of RAM. That is 96 droplets plus the R530 and the Mac.
+- **Scale:** 80,543 processor-hours equals one 8-core computer running non-stop for about 14 months.
+- Hours for rented and hosted machines are hours switched on for the work. R530 hours are powered-on hours. Mac hours are AI-active hours.
+
+**Still not recorded anywhere we can read today**
+- How busy each R530 virtual machine was. That is in Proxmox's own history and needs the server on.
+- Which machine ran each of the 35,000+ CI workflow runs. GitHub has it per job; reading it all takes several hours of slow API calls.
+- The Mac's hours before 2026-11-27 beyond the AI-active count.
+
+### Repository, all time (exact, GitHub search and git, 2026-12-04 evening)
+
+| What | Amount |
+|---|--:|
+| PRs merged | **859** (60 on 2026-12-04, 151 on 2026-12-03) |
+| PRs opened | 1,194 |
+| PRs still open | 75 (43 are the kept placeholders #1009 to #1060) |
+| PRs closed without merging | 260 |
+| Commits on main | 5,749 |
+| Issues filed | 504 |
+| First commit | 2026-11-10 (24 days before this measurement) |
+
+### What is not counted, so these are floors
+- **Work on the desktop account from 2026-11-11 to 2026-11-20:** only some of those transcripts are still on the Mac.
+- **Agents on other machines:** agents that ran on the R530 build worker and on the CI droplets are not in the agent counts. Those machines' hours are counted in the machine tables.
+- **Managed Agents runs:** these are counted only in dollars.
+- **Hours are summed across parallel agents.** They are not hours on the clock.
 
 ## Totals
 

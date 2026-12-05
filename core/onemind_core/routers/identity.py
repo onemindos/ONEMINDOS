@@ -10,7 +10,7 @@ from typing import Annotated, Any, Literal
 from fastapi import Depends, FastAPI, Header, Request, Security
 from fastapi.responses import HTMLResponse, JSONResponse, Response
 from fastapi.security import HTTPBearer
-from pydantic import BaseModel, Field, SecretStr
+from pydantic import BaseModel, Field, SecretStr, field_validator
 
 from ..apimodels import Action
 from ..auth import Principal
@@ -277,10 +277,34 @@ class PasskeyRegisterBody(BaseModel):
                                  "completed (D-034)")
 
 
+class ApproverKeyAttestation(BaseModel):
+    """#1697: Android Key Attestation for a hardware-attested key."""
+
+    format: Literal["android-key"]
+    challenge: str = Field(max_length=128, description="The nonce from POST /v1/auth/approver-keys/attestation-challenge, "
+                           "given to the Keystore as the attestation challenge.")
+    chain: list[str] = Field(min_length=2, max_length=10, description="The key's certificate chain from the Android "
+                             "Keystore, leaf first, each certificate DER base64url.")
+
+    @field_validator("chain")
+    @classmethod
+    def _cert_size(cls, v: list[str]) -> list[str]:
+        if any(len(c) > 11000 for c in v):
+            raise ValueError("a certificate is too large")
+        return v
+
+
 class ApproverKeyBody(BaseModel):
     public_key: str = Field(max_length=400, description="P-256 SubjectPublicKeyInfo, DER, base64url.")
     label: str = Field(max_length=100, description="The phone this key lives on, e.g. 'Pixel 9'.")
     key_kind: KeyKind
+    attestation: ApproverKeyAttestation | None = Field(default=None, description="Required with key_kind "
+                                                       "hardware-attested, refused with any other kind.")
+
+
+class AttestationChallenge(BaseModel):
+    challenge: str = Field(description="base64url; single use, bound to this owner's session.")
+    expires_at: str
 
 
 class ApproverKey(BaseModel):
@@ -288,6 +312,12 @@ class ApproverKey(BaseModel):
     label: str
     key_kind: str
     fingerprint: str
+    level: Literal["L1", "L2", "L3"] = Field(description="What enrolment proved (D-028): L2 or L3 only for a verified "
+                                             "hardware attestation. Approvals still treat every approver key as L1 "
+                                             "until the level is honoured there (#1706).")
+    level_reason: str = Field(description="attested, attested_biometric_only, not_attested or software")
+    security_level: str | None = Field(description="tee or strongbox, from the attestation; null when not attested")
+    model: str | None = Field(description="The attested make and model, when the phone shares it")
     created_at: str
     last_used_at: str | None
     revoked_at: str | None
@@ -649,7 +679,13 @@ def register(app: FastAPI, gw: Gateway) -> None:
     @app.post("/v1/auth/approver-keys", operation_id="auth.approver_keys.register", tags=["auth"], status_code=201, response_model=ApproverKey, responses=R(401, 403, 409, 422))
     def approver_key_register(body: ApproverKeyBody, request: Request, _: Principal = Depends(principal)):
         """An owner adds a phone's P-256 approver key; needs a passkey sign-in on this session in the last minutes."""
-        return svc.register_approver_key(ctx_of(request), body.public_key, body.label, body.key_kind)
+        return svc.register_approver_key(ctx_of(request), body.public_key, body.label, body.key_kind,
+                                         body.attestation.model_dump() if body.attestation else None)
+
+    @app.post("/v1/auth/approver-keys/attestation-challenge", operation_id="auth.approver_keys.attestation_challenge", tags=["auth"], response_model=AttestationChallenge, responses=R(401, 403, 429))
+    def approver_key_attestation_challenge(request: Request, _: Principal = Depends(principal)):
+        """#1697: a one-time nonce (2 minutes) for the phone to put into its new key's Android Key Attestation."""
+        return svc.approver_attestation_challenge(ctx_of(request))
 
     @app.get("/v1/auth/approver-keys", operation_id="auth.approver_keys.list", tags=["auth"], response_model=list[ApproverKey], responses=R(401, 403))
     def approver_keys(request: Request, _: Principal = Depends(principal)):
