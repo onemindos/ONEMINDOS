@@ -3,6 +3,7 @@
 // audit reports before, after and when refused. The box's sshd decides who logs in (the key must be enrolled
 // through an approved `ssh.key.add`); this only decides what the phone dials and keeps its own record.
 import type { MeshView } from '../api/types';
+import { uuidv4 } from '../lib/uuid';
 import { getSshEngine, type SshSession } from './engine';
 import type { SshKeyRecord } from './keyStore';
 import { unlockKey } from './keyStore';
@@ -23,13 +24,13 @@ export function meshHost(mesh: MeshView | undefined): string | null {
 }
 
 export interface Reporter {
-  reportSshSession(body: { event: 'opened' | 'closed' | 'refused'; fingerprint: string; host: string; detail?: string }): Promise<unknown>;
+  reportSshSession(body: { event: 'opened' | 'closed' | 'refused'; fingerprint: string; host: string; detail?: string; idempotencyKey: string }): Promise<unknown>;
 }
 
 /** An audit report that fails never blocks or hides a session: the box's own sshd journal is the full record. */
 async function report(api: Reporter, event: 'opened' | 'closed' | 'refused', rec: SshKeyRecord, host: string, detail?: string): Promise<void> {
   try {
-    await api.reportSshSession({ event, fingerprint: rec.fingerprint, host, ...(detail ? { detail: detail.slice(0, 200) } : {}) });
+    await api.reportSshSession({ event, fingerprint: rec.fingerprint, host, idempotencyKey: uuidv4(), ...(detail ? { detail: detail.slice(0, 200) } : {}) });
   } catch {
     /* see above */
   }
