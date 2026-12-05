@@ -86,6 +86,21 @@ Source: the November 2026 invoice and the December 2026 month-to-date preview, r
 - The two droplets that stay on are the public TAK demo and the content server.
 - November includes some cluster and storage costs from before 2026-11-10.
 
+#### Machine time and size: hours, processors (vCPU) and memory (RAM)
+Each droplet's hours on the invoice are multiplied by its size: virtual processors (vCPUs) and memory, taken from `doctl compute size list`. A **vCPU-hour** is one processor core running for one hour. A **GB-hour** is one gigabyte of memory held for one hour.
+
+| Droplet group | Launches | Machine hours | vCPU-hours | RAM GB-hours | Cost |
+|---|--:|--:|--:|--:|--:|
+| CI runners (4 vCPU/8 GB and 8 vCPU/16 GB) | 284 | 5,495 | 29,516 | 59,032 | $568.98 |
+| Big build machines (16 to 32 vCPU, 32 to 64 GB) | 21 | 457 | 13,232 | 27,504 | $487.94 |
+| Always-on and other (TAK demo, content, verify) | 6 | 172 | 688 | 1,376 | $12.55 |
+| **All droplets** | **311** | **6,124** | **43,436** | **87,912** | **$1,069.47** |
+
+- **Peak, all at once:** 96 droplets with 868 vCPUs and 1,736 GB of RAM, on 2026-11-28 at 07:32 ET.
+- **Scale:** 43,436 vCPU-hours equals one 8-core, 16 GB computer running non-stop for about 7.4 months. The project is 24 days old.
+- **Kubernetes:** the old DOKS cluster's node pools added about 1,057 node hours ($333.17), plus volumes and control plane. That cluster runs the older cloud services, not the build, and has had zero nodes since about 2026-11-28.
+- **Not on DigitalOcean, so not counted here:** the R530 lab server (24 threads, 80 GB RAM) and the founder's Mac.
+
 ### Repository, all time (exact, GitHub search and git, 2026-12-04 evening)
 
 | What | Amount |
