@@ -71,10 +71,19 @@ KVM_PREFIX = ("(vars.KVM_RUNNER == 'on' && (contains(fromJSON('[\"push\",\"sched
               "github.event.pull_request.head.repo.full_name == github.repository))) && "
               "fromJSON('[\"self-hosted\",\"onemind-kvm\"]') || ")
 
+# Docs fast lane (founder go 2026-12-05, scripts/docs_only.py): the required cheap jobs pick GitHub-hosted first when
+# docs-classify says the PR is documentation only. That first branch is pinned whole-string, per job, in test_docs_only.py;
+# the checks below review the rest of the expression, unchanged. Only the exact prefix at the very start is removed.
+DOCS_FIRST = "${{ needs.docs-classify.outputs.docs_only == 'true' && 'ubuntu-24.04' || "
+
+
+def without_docs_lane(ro):
+    return "${{ " + ro[len(DOCS_FIRST):] if isinstance(ro, str) and ro.startswith(DOCS_FIRST) else ro
+
 
 def mac_part(ro):
-    """The expression without the reviewed droplet branches (onemind-kvm, onemind-do): what picks the Mac."""
-    return ro.replace(KVM_PREFIX, "", 1).replace(DO_PREFIX, "", 1)
+    """The expression without the reviewed docs-lane and droplet branches (onemind-kvm, onemind-do): what picks the Mac."""
+    return without_docs_lane(ro).replace(KVM_PREFIX, "", 1).replace(DO_PREFIX, "", 1)
 
 
 def workflows():
@@ -160,7 +169,7 @@ class LocalRunnerPolicy(unittest.TestCase):
     def test_merge_queue_pool_is_not_a_pull_request_pool(self):
         """Evaluate the routing: a pull_request event never lands on onemind-mq, whatever the variables say."""
         for wf, d, name, job in mac_jobs("onemind-local"):
-            first = job["runs-on"].split("||")[0]
+            first = without_docs_lane(job["runs-on"]).split("||")[0]
             self.assertIn("github.event_name == 'merge_group'", first)
             self.assertNotIn("github.event_name != ", first, f"{wf}:{name}")
 

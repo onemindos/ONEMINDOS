@@ -12,7 +12,8 @@ import yaml
 
 WF = Path(__file__).resolve().parents[2] / ".github" / "workflows"
 # The jobs a draft PR still runs: dco, hygiene, lint, unit (and the change-fragment check beside them).
-CHEAP = {"ci.yml": {"lint", "unit", "changes", "dco"}, "hygiene.yml": {"hygiene"}}
+# docs-classify (docs fast lane, scripts/docs_only.py) is a few seconds on GitHub-hosted and those cheap jobs need its answer.
+CHEAP = {"ci.yml": {"docs-classify", "lint", "unit", "changes", "dco"}, "hygiene.yml": {"docs-classify", "hygiene"}}
 # Own, hand-written concurrency: the gate keys on the PR number, security-nightly serialises PR runs.
 OWN_CONCURRENCY = {"gate.yml", "security-nightly.yml"}
 
