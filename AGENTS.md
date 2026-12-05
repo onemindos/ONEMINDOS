@@ -21,6 +21,7 @@
 - **The stack:** own read-only image, RAUC A/B with health-gated rollback, k3s, NATS, restic, plugin sockets E1–E10, and the capability gateway. **AI never actuates without human approval.**
 
 ## Continuing work (read first in a new session)
+- **[docs/leap/ROADMAP.md](docs/leap/ROADMAP.md)** is the order of work (alpha, standing tasks, later) and **[docs/leap/PIPELINE.md](docs/leap/PIPELINE.md)** how it is tested and released.
 - **[docs/leap/STATUS.md](docs/leap/STATUS.md)** is the board: what is done, in review and left.
 - **[docs/leap/ALPHA-CHECKLIST.md](docs/leap/ALPHA-CHECKLIST.md)** lists what a `v0.1.0-alpha` still needs.
 - **[docs/leap/AGENT-QUEUE.md](docs/leap/AGENT-QUEUE.md)** is how agents pick, claim, build and hand in issues: the `owner:`, `wave:`, `area:` and `agent-ready` labels, the definition of done (real data only, tests, DCO sign-off), and the Opus review before merge.
@@ -42,6 +43,15 @@ Every agent (Claude, Codex, GPT, Hermes or any other) follows this. It replaces 
 - **Who may do it.** Only the merge coordinator, the Claude session holding the founder's standing permission (given 2026-12-03, revocable). Builder agents never merge, never bypass protection and never change repository settings. A real test failure always means a fix round first, never a quick merge.
 - **A failing train holds only itself.** It gets one fix round (one push); the other trains keep landing.
 - **No idle runners, no starved merges.** While a train is landing or in the merge queue, its jobs come first: lower-priority runs (drafts, informational app gates) are cancelled and rerun afterwards. Changing many PRs' base branch at once starts a run on each one; cancel those that are not needed.
+
+## How OneMind is tested and released: the live pipeline (founder standard, 2026-12-05)
+Full text: [docs/leap/PIPELINE.md](docs/leap/PIPELINE.md). Order of work: [docs/leap/ROADMAP.md](docs/leap/ROADMAP.md) (alpha first, then the standing tasks, then later items).
+- **Two rings.** Every release goes to the **lab** ring first (an R530 VM and CI VMs, where AI may act freely), then to the **live** ring (the founder's own Dell, R530 production VM, phone, desktop app and other joined devices) only after it stayed healthy in the lab. On live devices AI reads only; any change goes through owner approval.
+- **The bug loop.** A live problem gets a `live-bug` issue → AI pulls the redacted diagnostics bundle (`onemind system diagnostics`) from the real device → reproduces it in the lab → writes a test that fails before and passes after → fixes it in its own PR → lands it in a train → releases lab, then live. The issue closes only when the founder's device runs the fix.
+- **Updates, never reflash.** After the alpha install the Dell is never reflashed: OS by signed RAUC A/B updates with automatic rollback, apps through k3s, phone and desktop apps through their own signed updates. A change that would force a reflash needs a written migration path and the founder's yes first.
+- **The daily-task suite** (PIPELINE.md lists the ten tasks) runs every night on the lab ring and on every release candidate, across box, dashboard, phone and desktop. A red task opens a `live-bug` issue.
+- **Features still land**, but fixes come first and a feature lands only when the founder picks it and the daily-task suite stays green. Small releases, about weekly. CI machines and the R530 run only for real fixes.
+- **One image first:** `x86_64-efi` for the Dell. Other boards get their own bug passes later.
 
 ## Engineering: where code lives and how to build it
 Run every command from the repo root. On a Mac, install the tools once:
