@@ -461,6 +461,9 @@ dashboard fabric.phone_claim phone-pairing-handshake
 cli fabric.phone_claim phone-pairing-handshake
 
 # ---- G10: the OneMind app is the mesh client ---------------------------------------------------
+group phone-attest-enrol issue=#1705 #1697: the attestation nonce goes into a key that the phone's own secure hardware makes and attests, so only the phone app can use it. A dashboard tab or a terminal has no Android Keystore to attest a key with. The phone app is the caller (#1705).
+dashboard auth.approver_keys.attestation_challenge phone-attest-enrol
+cli auth.approver_keys.attestation_challenge phone-attest-enrol
 group g10-mesh-device-self issue=#1498 G10: the one-time mesh key is for the device that asks for it, behind that device's owner session and body-bound passkey step-up. A dashboard tab cannot join a mesh, and the CLI signs in with an API token, which never steps up (the route refuses tokens). The phone app is the caller (mobile/src/mesh); the desktop app follows.
 dashboard mesh.device_keys.create g10-mesh-device-self
 cli mesh.device_keys.create g10-mesh-device-self

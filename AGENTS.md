@@ -21,6 +21,7 @@
 - **The stack:** own read-only image, RAUC A/B with health-gated rollback, k3s, NATS, restic, plugin sockets E1–E10, and the capability gateway. **AI never actuates without human approval.**
 
 ## Continuing work (read first in a new session)
+- **[docs/leap/ROADMAP.md](docs/leap/ROADMAP.md)** is the order of work (alpha, standing tasks, later) and **[docs/leap/PIPELINE.md](docs/leap/PIPELINE.md)** how it is tested and released.
 - **[docs/leap/STATUS.md](docs/leap/STATUS.md)** is the board: what is done, in review and left.
 - **[docs/leap/ALPHA-CHECKLIST.md](docs/leap/ALPHA-CHECKLIST.md)** lists what a `v0.1.0-alpha` still needs.
 - **[docs/leap/AGENT-QUEUE.md](docs/leap/AGENT-QUEUE.md)** is how agents pick, claim, build and hand in issues: the `owner:`, `wave:`, `area:` and `agent-ready` labels, the definition of done (real data only, tests, DCO sign-off), and the Opus review before merge.
@@ -29,8 +30,8 @@
 - **No robotics work until OneMind has a robot** (founder, 2026-11-14): issues labelled `parked` are not started.
 
 ## Branches and landing
-- **Branch from `origin/release/next` and open the PR (draft first) with base `release/next`.** `release/next` lands on `main` through the GitHub merge queue.
-- **Merge commits only (gate practice; repo settings also allow squash and rebase). Never rebase or force-push** (not without the founder's explicit permission); to catch up, merge `origin/release/next` into your branch.
+- **Branch from `origin/main` and open the PR with base `main`** (since 2026-12-04 every train lands on `main`; `release/next` is retired, last change 2026-11-29). The merge coordinator groups PRs into trains (see "How work lands").
+- **Merge commits only (gate practice; repo settings also allow squash and rebase). Never rebase or force-push** (not without the founder's explicit permission); to catch up, merge `origin/main` into your branch.
 - **Write `Refs #n`, never `Closes #n`.** Issues are closed by hand once the work is truly done.
 - **Informational CI workflows** are listed in `INFORMATIONAL` in `scripts/ci-gate.py`: `api-fuzz`, `go-fuzz`, `perf-smoke`, `net-2vm`, `security-nightly`, `apps-gate-all`, `restore-drill`. The merge gate reports them and never waits on or fails for them. On a pull request each one runs only when the PR touches that workflow's own harness paths (for example `core/tests/api_fuzz_check.py`, `test/perf/**`, `test/net/**`, `test/restore-drill/**`) or its workflow file; otherwise they run on pushes to `main` (api-fuzz, go-fuzz, perf-smoke and net-2vm, on their own path filters), nightly or weekly or monthly on a schedule (api-fuzz, go-fuzz, security-nightly, apps-gate-all, restore-drill), by hand, and api-fuzz also in the merge queue. The `nightly` workflow is not informational: it runs on a schedule or by hand only and never on a PR. Replay an api-fuzz seed with `gh workflow run api-fuzz.yml -f seed=N`. The apps CI runs only on changed apps. Runner routing is set by the repo variables `LOCAL_RUNNER` and `MQ_RUNNER` (see [docs/learning/self-hosted-runner.md](docs/learning/self-hosted-runner.md)).
 
@@ -43,6 +44,15 @@ Every agent (Claude, Codex, GPT, Hermes or any other) follows this. It replaces 
 - **A failing train holds only itself.** It gets one fix round (one push); the other trains keep landing.
 - **No idle runners, no starved merges.** While a train is landing or in the merge queue, its jobs come first: lower-priority runs (drafts, informational app gates) are cancelled and rerun afterwards. Changing many PRs' base branch at once starts a run on each one; cancel those that are not needed.
 - **Docs fast lane (founder, 2026-12-05).** A PR that changes only documentation (the allow-list in `scripts/docs_only.py`: `docs/**` text and pictures, `.md` in `research-output/`, `research/`, `context/`, top-level `.md` files and `changes/` fragments, and no other file mentions them) gets `lint` and `unit` reported as success in seconds on GitHub-hosted ("docs only: skipped"); `dco`, `hygiene`, the change-fragment check and `merge-gate` still run for real. One non-doc file means full CI as before.
+
+## How OneMind is tested and released: the live pipeline (founder standard, 2026-12-05)
+Full text: [docs/leap/PIPELINE.md](docs/leap/PIPELINE.md). Order of work: [docs/leap/ROADMAP.md](docs/leap/ROADMAP.md) (alpha first, then the standing tasks, then later items).
+- **Two rings.** Every release goes to the **lab** ring first (an R530 VM and CI VMs, where AI may act freely), then to the **live** ring (the founder's own Dell, R530 production VM, phone, desktop app and other joined devices) only after it stayed healthy in the lab. On live devices AI reads only; any change goes through owner approval.
+- **The bug loop.** A live problem gets a `live-bug` issue → AI pulls the redacted diagnostics bundle (`onemind system diagnostics`) from the real device → reproduces it in the lab → writes a test that fails before and passes after → fixes it in its own PR → lands it in a train → releases lab, then live. The issue closes only when the founder's device runs the fix.
+- **Updates, never reflash.** After the alpha install the Dell is never reflashed: OS by signed RAUC A/B updates with automatic rollback, apps through k3s, phone and desktop apps through their own signed updates. A change that would force a reflash needs a written migration path and the founder's yes first.
+- **The daily-task suite** (PIPELINE.md lists the ten tasks) runs every night on the lab ring and on every release candidate, across box, dashboard, phone and desktop. A red task opens a `live-bug` issue.
+- **Features still land**, but fixes come first and a feature lands only when the founder picks it and the daily-task suite stays green. Small releases, about weekly. CI machines and the R530 run only for real fixes.
+- **One image first:** `x86_64-efi` for the Dell. Other boards get their own bug passes later.
 
 ## Engineering: where code lives and how to build it
 Run every command from the repo root. On a Mac, install the tools once:

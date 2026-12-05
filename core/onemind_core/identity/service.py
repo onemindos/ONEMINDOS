@@ -87,6 +87,7 @@ ENROL_TTL = timedelta(hours=24)
 PAT_DEFAULT_DAYS, PAT_MAX_DAYS = 90, 365
 AGENT_DEFAULT_DAYS = AGENT_MAX_DAYS = 90  # F-15: personal agent tokens, renewable
 MAX_GRACE_S = 3600
+MAX_OPEN_ATTEST_CHALLENGES = 5  # per owner: one phone enrols at a time
 MAX_OPEN_RESCUE_CHALLENGES = 20  # an owner credential is needed, so far fewer than for login
 MAX_OPEN_LOGIN_CHALLENGES = 1000  # unauthenticated: bound the rows an anonymous caller can create
 MAX_CREDENTIAL_ID = 512  # PasskeyRow.id width; WebAuthn allows longer ids, which we refuse with a 422
@@ -1281,19 +1282,79 @@ class IdentityService:
     @staticmethod
     def approver_key_json(k: ApproverKeyRow) -> dict:
         return {"key_id": k.id, "label": k.label, "key_kind": k.key_kind, "fingerprint": k.fingerprint,
+                "level": k.level or "L1", "level_reason": k.level_reason or ak.legacy_reason(k.key_kind),
+                "security_level": k.att_security, "model": k.model,
                 "created_at": iso(k.created_at), "last_used_at": iso(k.last_used_at), "revoked_at": iso(k.revoked_at)}
 
-    def register_approver_key(self, ctx: AuthContext | None, public_key: str, label: str, key_kind: str) -> dict:
+    def approver_attestation_challenge(self, ctx: AuthContext | None) -> dict:
+        """#1697: a one-time nonce for Android Key Attestation. The phone puts it in the key it makes; the
+        statement the secure hardware signs then carries it, so an old or someone else's attestation never fits."""
+        user = self._account(ctx, "start an approver key attestation")
+        if user.role != "owner":
+            raise self.deny(ctx.principal, "start an approver key attestation", reason="owner_only")
+        now = self.now()
+        open_ = self.repo.count(ChallengeRow, ChallengeRow.purpose == "attest", ChallengeRow.user_id == user.id,
+                                ChallengeRow.used_at.is_(None), ChallengeRow.expires_at > now)
+        if open_ >= MAX_OPEN_ATTEST_CHALLENGES:
+            raise ApiError(429, "rate_limited", "too many key set-ups in progress; try again shortly",
+                           reason="too_many_pending", retry_after_s=int(CHALLENGE_TTL.total_seconds()))
+        row, _ = self._new_challenge("attest", user_id=user.id, data={"session_id": ctx.session.id})
+        return {"challenge": row.challenge, "expires_at": iso(row.expires_at)}
+
+    def _android_roots(self) -> tuple:
+        from . import android_attestation as aa  # late: pyasn1 and webauthn's schema load on the first enrolment
+
+        if getattr(self, "_aa_roots", None) is None:
+            self._aa_roots = aa.load_roots(self.cfg.android_attestation_roots_file or aa.SHIPPED_ROOTS)
+            self._aa_revoked = aa.load_revoked()
+        return self._aa_roots
+
+    def _verify_approver_attestation(self, ctx: AuthContext, user: UserRow, der: bytes,
+                                     attestation: dict | None):
+        """Claims the enrolment nonce (single use, verified or not) and checks the chain; 422 with the reason."""
+        from . import android_attestation as aa  # late: keeps webauthn out of gateway start-up (test_idle_memory)
+
+        if not attestation or attestation.get("format") != "android-key":
+            raise ApiError(422, "conflict", "a hardware-attested key needs its android-key attestation chain",
+                           reason="attestation_missing")
+        try:
+            row = self._claim_challenge(str(attestation.get("challenge") or ""), "attest")
+        except ApiError as exc:
+            self.emit("auth", "approver_key.attestation_refused", {"user_id": user.id, "reason": "challenge_invalid"},
+                      ctx.principal, severity="warning")
+            raise ApiError(422, "conflict", f"attestation challenge: {exc.message}", reason="attestation_refused",
+                           details=[{"attestation": "challenge_invalid"}]) from None
+        if row.user_id != user.id or row.data.get("session_id") != ctx.session.id:
+            self.emit("auth", "approver_key.attestation_refused", {"user_id": user.id, "reason": "challenge_invalid"},
+                      ctx.principal, severity="warning")
+            raise ApiError(422, "conflict", "the attestation challenge was made for another sign-in",
+                           reason="attestation_refused", details=[{"attestation": "challenge_invalid"}])
+        try:
+            chain = [ak.unb64(c) for c in attestation.get("chain") or []]
+            return aa.verify_android(chain, challenge=pk.unb64url(row.challenge), public_key_der=der,
+                                     roots=self._android_roots(), revoked=self._aa_revoked, now=self.now(),
+                                     packages=tuple(self.cfg.approver_attest_packages))
+        except (aa.AttestationError, ak.ApproverKeyError) as exc:
+            reason = getattr(exc, "reason", "malformed")
+            self.emit("auth", "approver_key.attestation_refused", {"user_id": user.id, "reason": reason,
+                                                                   "detail": str(exc)[:200]},
+                      ctx.principal, severity="warning")
+            raise ApiError(422, "conflict", f"this phone's key attestation was refused: {exc}"[:300],
+                           reason="attestation_refused", details=[{"attestation": reason}]) from None
+
+    def register_approver_key(self, ctx: AuthContext | None, public_key: str, label: str, key_kind: str,
+                              attestation: dict | None = None) -> dict:
         user = self._account(ctx, "register an approver key")
         if user.role != "owner":
             raise self.deny(ctx.principal, "register an approver key", reason="owner_only")
+        # The attestation is proof about the key, not part of the change: the step-up binds the key and its kind.
         self.require_step_up(ctx, ctx.principal, "register an approver key", op="auth.approver_keys.register",
                              body={"public_key": public_key, "label": label, "key_kind": key_kind})
         if key_kind not in ak.KEY_KINDS:
             raise ApiError(422, "conflict", f"key_kind must be one of {', '.join(ak.KEY_KINDS)}")
-        if key_kind == "hardware-attested":  # nothing verifies an attestation chain yet: never claim it
-            raise ApiError(422, "conflict", "hardware attestation is not verified yet; register as hardware-reported",
-                           reason="attestation_unverified")
+        if attestation is not None and key_kind != "hardware-attested":
+            raise ApiError(422, "conflict", "send an attestation only with key_kind hardware-attested",
+                           reason="attestation_unexpected")
         label = " ".join((label or "").split())[:100]
         if not label:
             raise ApiError(422, "conflict", "name the phone this key lives on")
@@ -1301,6 +1362,8 @@ class IdentityService:
             der, fingerprint = ak.parse_public_key(public_key)
         except ak.ApproverKeyError as exc:
             raise ApiError(422, "conflict", str(exc)) from None
+        attested = self._verify_approver_attestation(ctx, user, der, attestation) \
+            if key_kind == "hardware-attested" else None
         if self.repo.one(select(ApproverKeyRow.id).where(ApproverKeyRow.fingerprint == fingerprint)) is not None:
             raise ApiError(409, "conflict", "this key is already registered (or was revoked); make a new one")
         active = self.repo.all(select(ApproverKeyRow).where(ApproverKeyRow.user_id == user.id,
@@ -1310,10 +1373,20 @@ class IdentityService:
         if len(active) >= ak.MAX_ACTIVE_PER_USER:
             raise ApiError(409, "conflict", "too many approver keys; revoke one first")
         row = ApproverKeyRow(id=new_id("apk"), user_id=user.id, label=label, key_kind=key_kind, public_key=der,
-                             fingerprint=fingerprint, created_at=self.now())
+                             fingerprint=fingerprint, created_at=self.now(),
+                             level=attested.level if attested else "L1",
+                             level_reason=attested.level_reason if attested else ak.legacy_reason(key_kind),
+                             att_chain_sha256=attested.chain_sha256 if attested else None,
+                             att_security=attested.security_level if attested else None,
+                             model=attested.model if attested else None)
         self.repo.add(row)
+        proof = {"level": row.level, "level_reason": row.level_reason}
+        if attested:
+            proof |= {"chain_sha256": attested.chain_sha256, "security_level": attested.security_level,
+                      "model": attested.model, "root": attested.root, "attestation_version": attested.attestation_version}
         self.emit("auth", "approver_key.registered", {"user_id": user.id, "key_id": row.id, "label": label,
-                                                      "key_kind": key_kind, "fingerprint": fingerprint}, ctx.principal)
+                                                      "key_kind": key_kind, "fingerprint": fingerprint, **proof},
+                  ctx.principal)
         return self.approver_key_json(row)
 
     def list_approver_keys(self, ctx: AuthContext | None) -> list[dict]:
@@ -2139,7 +2212,9 @@ class IdentityService:
         if self.gw.actions.is_physical(action_type):
             return "it moves something physical"
         need, eased = self.levels.effective(*self.levels.for_action(action)[:2])
-        if need >= 2:  # an approver key is L1 until its attestation is verified (design PR 18b)
+        # Every approver key counts as L1 here. Enrolment now verifies Android Key Attestation and records L2/L3
+        # (#1697), but acting at that level is #1706, so nothing is loosened yet (D-028).
+        if need >= 2:
             return f"it needs your proven key ({lv.name(need)})"
         if eased:  # the grace's L1 approval also needs the code on the box's own screen, which a phone can't send
             return "it needs your passkey and the code on the box's own screen"
@@ -2167,7 +2242,7 @@ class IdentityService:
         key = self.repo.get(ApproverKeyRow, str(sig.get("key_id") or ""))
         if not why and remember is not None:
             why = rm.phone_key_refusal(remember.get("rule") if isinstance(remember, dict) else None, action)
-            # key_kind is what the phone declared at enrolment, not proven until key attestation (design PR 18b).
+            # key_kind is what the phone declared, or for hardware-attested what a verified chain proved (#1697).
             # So this check only drops keys that admit to living in app storage; it never raises the key above L1,
             # and the rule check above keeps it to what D-028 lets any L1 key make ("Synced passkeys count as L1
             # only"; an L1 key may create only a dated T0 "Approve and remember" rule).

@@ -21,6 +21,7 @@ POST /v1/backups/kit/{action_id}/claim  # returns a one-time kit that a replay s
 POST /v1/users/invites/{action_id}/claim  # returns a one-time invitation link that a replay store must never keep
 POST /v1/onboarding/restore/copy  # read-only discovery takes the kit in the request body and stores no replay data
 POST /v1/auth/approver-keys  # a retry with the same public key answers 409 (already registered), so a repeat never adds a second key (#702)
+POST /v1/auth/approver-keys/attestation-challenge  # issues a fresh single-use, two-minute nonce (at most five open per owner); a retry gets another nonce and nothing else changes (#1697)
 POST /v1/auth/step-up/options  # read only: returns a fresh single-use challenge, nothing changes (D-028)
 POST /v1/mesh/device-keys  # answers with a fresh single-use mesh key, which a replay store must never keep; each key spends its own single-use step-up grant, so a repeat is refused (G10)
 POST /v1/auth/step-up  # answers with a fresh single-use grant, which a replay store must not keep; the challenge is single use, so a repeat is refused (D-028)
