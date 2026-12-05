@@ -23,6 +23,7 @@ import java.security.KeyFactory
 import java.security.KeyPairGenerator
 import java.security.KeyStore
 import java.security.PrivateKey
+import java.security.ProviderException
 import java.security.Signature
 import java.security.spec.ECGenParameterSpec
 
@@ -34,6 +35,10 @@ import java.security.spec.ECGenParameterSpec
  * - BIOMETRIC_STRONG only: no PIN, pattern or password (no DEVICE_CREDENTIAL), so a destructive
  *   approval never accepts a passcode.
  * - Invalidated by a new enrolment: adding a finger or face kills the key; the app must enrol again.
+ * - Key Attestation (#1705): given the box's one-time challenge, the Keystore signs a certificate chain
+ *   (leaf first, up to Google's root) stating all of the above; the box verifies it and records L2/L3.
+ *   Device ID attestation is never requested: it needs a privileged permission and would send the
+ *   serial or IMEI.
  *
  * The private key never leaves the Keystore; JS only ever sees the public key and signatures.
  */
@@ -57,7 +62,7 @@ class ApprovalKeyModule : Module() {
   private fun strongBoxAvailable(): Boolean =
     Build.VERSION.SDK_INT >= 28 && context.packageManager.hasSystemFeature(PackageManager.FEATURE_STRONGBOX_KEYSTORE)
 
-  private fun spec(strongBox: Boolean): KeyGenParameterSpec {
+  private fun spec(strongBox: Boolean, challenge: ByteArray?): KeyGenParameterSpec {
     val b = KeyGenParameterSpec.Builder(ALIAS, KeyProperties.PURPOSE_SIGN)
       .setAlgorithmParameterSpec(ECGenParameterSpec("secp256r1"))
       .setDigests(KeyProperties.DIGEST_SHA256)
@@ -71,6 +76,7 @@ class ApprovalKeyModule : Module() {
       b.setUserAuthenticationValidityDurationSeconds(-1) // -1 = per use, biometric only
     }
     if (strongBox && Build.VERSION.SDK_INT >= 28) b.setIsStrongBoxBacked(true)
+    if (challenge != null && Build.VERSION.SDK_INT >= 24) b.setAttestationChallenge(challenge)
     return b.build()
   }
 
@@ -103,24 +109,46 @@ class ApprovalKeyModule : Module() {
       )
     }
 
-    /** Makes a new key (replacing any old one). Returns its SubjectPublicKeyInfo (DER, base64url). */
-    AsyncFunction("create") { promise: Promise ->
+    /**
+     * Makes a new key (replacing any old one). Returns its SubjectPublicKeyInfo (DER, base64url) and, when
+     * `challenge` (base64url, from the box) is given, the Key Attestation chain: each certificate DER
+     * base64url, leaf first.
+     */
+    AsyncFunction("create") { challenge: String?, promise: Promise ->
       val bio = biometrics()
       if (bio != "ok") {
         promise.reject("ERR_NO_BIOMETRIC", "strong biometrics are not set up on this phone ($bio)", null)
         return@AsyncFunction
       }
+      val nonce = try {
+        challenge?.let { Base64.decode(it, Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING) }
+      } catch (e: IllegalArgumentException) {
+        promise.reject("ERR_FAILED", "the box sent a challenge that is not base64url", e)
+        return@AsyncFunction
+      }
       keyStore().deleteEntry(ALIAS)
       val gen = KeyPairGenerator.getInstance(KeyProperties.KEY_ALGORITHM_EC, STORE)
+      val strongBox = strongBoxAvailable()
       val pair = try {
-        gen.initialize(spec(strongBoxAvailable()))
+        gen.initialize(spec(strongBox, nonce))
         gen.generateKeyPair()
       } catch (e: StrongBoxUnavailableException) {
-        gen.initialize(spec(false))
+        gen.initialize(spec(false, nonce))
+        gen.generateKeyPair()
+      } catch (e: ProviderException) {
+        // Some StrongBox chips refuse a key with attestation; the TEE then makes it. Anything else is real.
+        if (!strongBox) throw e
+        keyStore().deleteEntry(ALIAS)
+        gen.initialize(spec(false, nonce))
         gen.generateKeyPair()
       }
+      val chain = if (nonce == null) null else keyStore().getCertificateChain(ALIAS)?.map { b64url(it.encoded) }
       promise.resolve(
-        mapOf("publicKey" to b64url(pair.public.encoded), "securityLevel" to securityLevel(pair.private)),
+        mapOf(
+          "publicKey" to b64url(pair.public.encoded),
+          "securityLevel" to securityLevel(pair.private),
+          "chain" to chain,
+        ),
       )
     }
 

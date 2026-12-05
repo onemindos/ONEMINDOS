@@ -582,6 +582,7 @@ HUMAN_ONLY: dict[str, str] = {
     # ---- classified 2026-11-23 (hand-off gate): routes that landed without an entry
     "GET /v1/auth/approver-keys": CREDENTIAL,
     "POST /v1/auth/approver-keys": CREDENTIAL,
+    "POST /v1/auth/approver-keys/attestation-challenge": CREDENTIAL,
     "DELETE /v1/auth/approver-keys/{key_id}": CREDENTIAL,
     "GET /v1/me/devices": PERSON,
     "DELETE /v1/me/devices/{device_id}": PERSON,

@@ -3622,6 +3622,33 @@
             ],
             "title": "Last Used At"
           },
+          "level": {
+            "description": "What enrolment proved (D-028): L2 or L3 only for a verified hardware attestation. Approvals still treat every approver key as L1 until the level is honoured there (#1706).",
+            "enum": [
+              "L1",
+              "L2",
+              "L3"
+            ],
+            "title": "Level",
+            "type": "string"
+          },
+          "level_reason": {
+            "description": "attested, attested_biometric_only, not_attested or software",
+            "title": "Level Reason",
+            "type": "string"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The attested make and model, when the phone shares it",
+            "title": "Model"
+          },
           "revoked_at": {
             "anyOf": [
               {
@@ -3632,6 +3659,18 @@
               }
             ],
             "title": "Revoked At"
+          },
+          "security_level": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "tee or strongbox, from the attestation; null when not attested",
+            "title": "Security Level"
           }
         },
         "required": [
@@ -3639,6 +3678,10 @@
           "label",
           "key_kind",
           "fingerprint",
+          "level",
+          "level_reason",
+          "security_level",
+          "model",
           "created_at",
           "last_used_at",
           "revoked_at"
@@ -3646,8 +3689,52 @@
         "title": "ApproverKey",
         "type": "object"
       },
+      "ApproverKeyAttestation": {
+        "description": "#1697: Android Key Attestation for a hardware-attested key.",
+        "properties": {
+          "chain": {
+            "description": "The key's certificate chain from the Android Keystore, leaf first, each certificate DER base64url.",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 10,
+            "minItems": 2,
+            "title": "Chain",
+            "type": "array"
+          },
+          "challenge": {
+            "description": "The nonce from POST /v1/auth/approver-keys/attestation-challenge, given to the Keystore as the attestation challenge.",
+            "maxLength": 128,
+            "title": "Challenge",
+            "type": "string"
+          },
+          "format": {
+            "const": "android-key",
+            "title": "Format",
+            "type": "string"
+          }
+        },
+        "required": [
+          "format",
+          "challenge",
+          "chain"
+        ],
+        "title": "ApproverKeyAttestation",
+        "type": "object"
+      },
       "ApproverKeyBody": {
         "properties": {
+          "attestation": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ApproverKeyAttestation"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Required with key_kind hardware-attested, refused with any other kind."
+          },
           "key_kind": {
             "enum": [
               "hardware-attested",
@@ -3676,6 +3763,25 @@
           "key_kind"
         ],
         "title": "ApproverKeyBody",
+        "type": "object"
+      },
+      "AttestationChallenge": {
+        "properties": {
+          "challenge": {
+            "description": "base64url; single use, bound to this owner's session.",
+            "title": "Challenge",
+            "type": "string"
+          },
+          "expires_at": {
+            "title": "Expires At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "challenge",
+          "expires_at"
+        ],
+        "title": "AttestationChallenge",
         "type": "object"
       },
       "AuditHead": {
@@ -41790,6 +41896,58 @@
           }
         },
         "summary": "Approver Key Register",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/v1/auth/approver-keys/attestation-challenge": {
+      "post": {
+        "description": "#1697: a one-time nonce (2 minutes) for the phone to put into its new key's Android Key Attestation.",
+        "operationId": "auth.approver_keys.attestation_challenge",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AttestationChallenge"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Too many requests, attempts or open streams, or the pending-action cap (rate_limited); see Retry-After"
+          }
+        },
+        "summary": "Approver Key Attestation Challenge",
         "tags": [
           "auth"
         ]

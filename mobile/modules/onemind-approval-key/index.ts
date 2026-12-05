@@ -6,10 +6,21 @@ import { requireOptionalNativeModule } from 'expo';
 export type Biometrics = 'ok' | 'none_enrolled' | 'no_hardware' | 'update_required' | 'unavailable';
 export type SecurityLevel = 'strongbox' | 'tee' | 'secure-enclave' | 'software';
 
+export interface CreatedKey {
+  publicKey: string;
+  securityLevel: SecurityLevel;
+  chain?: string[] | null;
+}
+
 export interface ApprovalKeyNative {
   status(): { biometrics: Biometrics; strongBoxAvailable: boolean; publicKey: string | null };
-  /** New key (any old one is replaced): SubjectPublicKeyInfo DER, base64url. */
-  create(): Promise<{ publicKey: string; securityLevel: SecurityLevel }>;
+  /**
+   * New key (any old one is replaced): SubjectPublicKeyInfo DER, base64url. With the box's one-time
+   * `challenge` (base64url, #1705) Android makes it with Key Attestation and returns the Keystore's
+   * certificate chain (each DER base64url, leaf first); iPhone ignores the challenge and returns no chain.
+   * Pass `null` for no challenge (the native side takes a nullable argument).
+   */
+  create(challenge?: string | null): Promise<CreatedKey>;
   /** System biometric prompt, then ECDSA P-256 SHA-256 over `payload` (UTF-8). DER, base64url. */
   sign(payload: string, title: string, subtitle: string): Promise<string>;
   remove(): void;

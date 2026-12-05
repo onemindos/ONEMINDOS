@@ -220,10 +220,10 @@ def test_registering_needs_an_owner_session_with_a_fresh_passkey(idc, clock):
     assert add_key(idc, phone).status_code == 201  # confirmed in place, at the box
 
 
-def test_registration_refuses_bad_keys_duplicates_and_unverified_attestation(idc):
+def test_registration_refuses_bad_keys_duplicates_and_attestation_claims_without_a_chain(idc):
     ready(idc)
     phone = PhoneKey()
-    assert add_key(idc, phone, kind="hardware-attested").json()["reason"] == "attestation_unverified"
+    assert add_key(idc, phone, kind="hardware-attested").json()["reason"] == "attestation_missing"
     assert add_key(idc, phone, kind="tpm").status_code == 422
     ed = b64url(ed25519.Ed25519PrivateKey.generate().public_key().public_bytes(
         serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo))

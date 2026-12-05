@@ -24,10 +24,11 @@ from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.hazmat.primitives.asymmetric.utils import encode_dss_signature
 from pydantic import BaseModel, Field
 
-# hardware-attested: a verified attestation chain says the key never leaves secure hardware (needs
-#   attestation verification, not built yet, so registration refuses it for now);
-# hardware-reported: the phone app says the key is in secure hardware, unverified;
-# software: the key lives in app storage.
+# hardware-attested: a verified Android Key Attestation chain (android_attestation.py, #1697) proves the key
+#   was made in secure hardware, needs a biometric on every use and belongs to the OneMind app; it earns L2,
+#   or L3 when only a biometric unlocks it;
+# hardware-reported: the phone app says the key is in secure hardware, unverified (L1);
+# software: the key lives in app storage (L1).
 KEY_KINDS = ("hardware-attested", "hardware-reported", "software")
 KeyKind = Literal["hardware-attested", "hardware-reported", "software"]
 PAYLOAD_TAG = "onemind-approve-v1"
@@ -55,6 +56,16 @@ def _unb64(value: str) -> bytes:
         return base64.urlsafe_b64decode(s + "=" * (-len(s) % 4))
     except (binascii.Error, ValueError) as exc:
         raise ApproverKeyError("not base64") from exc
+
+
+def unb64(value: str) -> bytes:
+    """base64url (or base64) to bytes; ApproverKeyError on anything else."""
+    return _unb64(value)
+
+
+def legacy_reason(key_kind: str) -> str:
+    """Why a key without a verified attestation is L1 (shown with the key)."""
+    return "software" if key_kind == "software" else "not_attested"
 
 
 def parse_public_key(value: str) -> tuple[bytes, str]:
