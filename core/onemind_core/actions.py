@@ -40,6 +40,7 @@ import json
 import logging
 import threading
 from collections.abc import Callable
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Annotated, Any, Literal, Protocol
@@ -66,6 +67,10 @@ from .taint import PLAN_KEY, TaintLedger, plan_taint
 from .taint_store import NODE_JOIN_REQUESTER
 
 log = logging.getLogger("onemind.actions")
+
+# F-42: the machine an approved plan named, set only while an approval or dispatch renders the plan again
+# (ActionService._approved_render), so the fresh render keeps it instead of re-ranking live heartbeats.
+_APPROVED_MACHINE: ContextVar[str | None] = ContextVar("onemind_approved_machine", default=None)
 
 ActionType = Literal[
     "app.install", "app.remove", "app.start", "app.stop", "app.restart", "app.update", "app.configure",
@@ -1015,8 +1020,43 @@ class ActionService:
         return (moved or stored).to_json(), True
 
     # ---- plans (contract §12.4) -----------------------------------------------------------
+    def _schedule(self, app: AppEntry, action_type: str, params: dict, prefer: str | None = None) -> dict | None:
+        """placement for an install or update; prefer is the machine an approved plan named (F-42)."""
+        if self.placement is None or action_type not in ("app.install", "app.update"):
+            return None
+        return self.placement(app, params) if prefer is None else self.placement(app, params, prefer)
+
+    @staticmethod
+    def _approved_machine(a: Action) -> str | None:
+        """F-42: the machine the requested plan placed the app on, so a fresh render keeps it while it can
+        still run the app (heartbeat load or a passing warning must not move it). placement.HUB_CHOICE when
+        the plan named no machine (the hub, unpinned). Only steers the choice: the fresh plan must still
+        hash to the approved one, so another machine, image or version is still 409 plan_changed."""
+        if a.type not in ("app.install", "app.update") or not isinstance(a.plan, dict):
+            return None
+        objects = a.plan.get("objects")
+        obj = objects[0] if isinstance(objects, list) and objects and isinstance(objects[0], dict) else None
+        if obj is None:
+            return None
+        placed = obj.get("placement")
+        if isinstance(placed, dict):
+            node_id = placed.get("node_id")
+            return node_id if isinstance(node_id, str) and node_id else None
+        from .placement import HUB_CHOICE
+        return HUB_CHOICE
+
+    def _approved_render(self, a: Action) -> tuple[AppEntry | None, dict | None, str | None]:
+        """render() again for an approval or dispatch of `a`, keeping the machine its plan named (F-42)."""
+        token = _APPROVED_MACHINE.set(self._approved_machine(a))
+        try:
+            return self.render(a.type, {**a.params})
+        finally:
+            _APPROVED_MACHINE.reset(token)
+
     def render(self, action_type: str, params: dict) -> tuple[AppEntry | None, dict | None, str | None]:
-        """(app, rendered plan with plan_sha256, problem). Pure: nothing is filed or run."""
+        """(app, rendered plan with plan_sha256, problem). Pure: nothing is filed or run.
+
+        Inside _approved_render the placement keeps the machine the requested plan named (F-42)."""
         app = self.catalog.get(params["app_id"])
         if app is None:
             return None, None, f"app {params['app_id']!r} is not in the catalog"
@@ -1025,7 +1065,7 @@ class ActionService:
         network = None
         if self.dependency_paths is not None:
             network = self.dependency_paths(app)
-        sched = self.placement(app, params) if self.placement is not None and action_type in ("app.install", "app.update") else None
+        sched = self._schedule(app, action_type, params, _APPROVED_MACHINE.get())
         rendered = lc.render_plan(action_type, params, app, self.repo.get_runtime(app.id), status, network,
                                   streams.plan_entries(app.id, app.manifest), sched=sched)
         _, allowed, allow_absent = APP_CLAIMS[action_type]
@@ -1371,7 +1411,7 @@ class ActionService:
         if plan_taint(a.plan):
             self._check_tainted_approval(a, plan_sha256, standing)
         if a.plan_sha256 is not None and app is not None:
-            _, fresh, _ = self.render(a.type, a.params)
+            _, fresh, _ = self._approved_render(a)
             if fresh["plan_sha256"] != a.plan_sha256:
                 raise ApiError(
                     409, "stale_precondition",
@@ -1518,7 +1558,7 @@ class ActionService:
 
         # Last look before anything runs: what is about to execute must still be what was approved.
         if a.plan_sha256 is not None:
-            _, fresh, _ = self.render(a.type, {**a.params})
+            _, fresh, _ = self._approved_render(a)
             if fresh is None or fresh["plan_sha256"] != a.plan_sha256:
                 return self._refuse_dispatch(a, ids, prior)
 
@@ -1648,7 +1688,7 @@ class ActionService:
             if a.type != "app.remove":
                 paths = tuple((p["provider"], p["port"]) for p in (a.plan or {}).get("network_paths") or ())
             sync = a.type != "app.install" or bool(paths)  # a fresh install has nothing to close
-        sched = self.placement(app, a.params) if self.placement is not None and a.type in ("app.install", "app.update") else None
+        sched = self._schedule(app, a.type, a.params, self._approved_machine(a))
         return lc.ExecContext(params=dict(a.params), settings=settings, credentials=grant, restart=restart,
                               dependency_paths=paths, dependency_sync=sync, placement=sched)
 
