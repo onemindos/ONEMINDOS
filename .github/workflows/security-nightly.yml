@@ -77,8 +77,8 @@ jobs:
       - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5 # v5.5.0
         with:
           go-version-file: go.mod          # test_tuf_hsm.py also runs the box's go-tuf verifier on a rotated root
-      - name: SoftHSM (a software PKCS#11 token for the hardware-root-key tests, REL-02 #272; no real key anywhere)
-        run: sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends softhsm2
+      - name: SoftHSM and age (a software PKCS#11 token for the hardware-root-key tests, REL-02 #272, and age for the guided ceremony's transfer drive; no real key anywhere)
+        run: sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends softhsm2 age
       - name: Unit tests (stdlib scripts, then TUF with the pinned python-tuf and python-pkcs11)
         run: |
           python3 -I -m unittest discover -s os/update/tests -p 'test_*.py' -v

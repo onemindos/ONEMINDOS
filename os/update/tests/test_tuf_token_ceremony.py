@@ -49,6 +49,12 @@ WHY = "python-tuf, python-pkcs11 and SoftHSM are needed (requirements-tuf.txt; a
 PIN, SO_PIN = "123456", "87654321"                                      # throwaway, tests only
 
 
+def hashlib_sha256(p):
+    import hashlib
+    with open(p, "rb") as f:
+        return hashlib.sha256(f.read()).hexdigest()
+
+
 def clean_env(**extra):
     env = {k: v for k, v in os.environ.items()
            if k not in ("CI", "GITHUB_ACTIONS", "ONEMIND_TUF_PASSPHRASE", "ONEMIND_TUF_PIN", "SOFTHSM2_CONF", "PYKCS11LIB",
@@ -211,6 +217,7 @@ class Installed(unittest.TestCase):
     @unittest.skipUnless(os.environ.get("ONEMIND_TUF_REQUIRE_HSM"), "CI sets ONEMIND_TUF_REQUIRE_HSM")
     def test_the_token_tools_are_there_so_the_tests_below_do_not_skip_in_ci(self):
         self.assertTrue(HAVE_HSM and att is not None, WHY)
+        self.assertTrue(shutil.which("age"), "age is needed for the guided YubiKey rehearsal (apt-get install age)")
 
 
 CHILD = "ONEMIND_TOKEN_TESTS_CHILD"
@@ -547,15 +554,22 @@ class YubikeyKeyScript(unittest.TestCase):
         self.assertEqual(run_script("check", os.path.join(self.d, "out"), "2", "3", **self.env()).returncode, 0)
 
 
-@unittest.skipUnless(HAVE_HSM, WHY)
+HAVE_AGE = bool(shutil.which("age"))
+
+
+@unittest.skipUnless(HAVE_HSM and HAVE_AGE, WHY + "; and age (apt-get install age / brew install age) for the guided "
+                     "ceremony's transfer drive")
 class Guide(unittest.TestCase):
+    """scripts/ceremony-guide.py --yubikey --rehearsal: CEREMONY-CHECKLIST.md part Y, Y0 to Y13, through the same code as
+    the real day, on SoftHSM tokens behind os/update/rehearsal-standins.py (ykman, gh)."""
+
     def setUp(self):
         self.d = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, self.d, True)
 
     def guide(self, *args, **env):
         return subprocess.run([sys.executable, GUIDE, *args], env=clean_env(**env), capture_output=True, text=True,
-                              stdin=subprocess.DEVNULL)
+                              stdin=subprocess.DEVNULL, timeout=900)
 
     def test_the_guided_yubikey_rehearsal_end_to_end(self):
         work = os.path.join(self.d, "work")
@@ -567,15 +581,120 @@ class Guide(unittest.TestCase):
         self.assertNotIn("differs from D-010", r.stdout + r.stderr)
         self.assertNotIn("trusted person", r.stdout)                          # sole holder, 2026-11-27
         self.assertIn("three different places", r.stdout)
-        root = json.load(open(os.path.join(work, "out-security", "root.json")))["signed"]
-        self.assertEqual({root["keys"][k]["keytype"] for k in root["roles"]["root"]["keyids"]}, {"ecdsa"})
-        self.assertEqual(root["roles"]["root"]["threshold"], 2)
-        self.assertFalse(os.path.exists(os.path.join(work, "sticks")))      # no key files anywhere
+        root = json.load(open(os.path.join(work, "out", "root.json")))
+        signed = root["signed"]
+        self.assertEqual({signed["keys"][k]["keytype"] for k in signed["roles"]["root"]["keyids"]}, {"ecdsa"})
+        self.assertEqual(signed["roles"]["root"]["threshold"], 2)
+        self.assertEqual(len(root["signatures"]), 2)
+        self.assertFalse(os.path.exists(os.path.join(work, "sticks")))      # no root key files anywhere
         log = open(os.path.join(work, "guide.log")).read()
         self.assertNotIn("ONEMIND_TUF_PIN", log)
         resumed = self.guide("--rehearsal", "--work", work)                  # a stick-mode resume of a YubiKey run
         self.assertEqual(resumed.returncode, 1)
         self.assertIn("different mode", resumed.stderr)
+
+    def test_every_step_of_part_y_ran_left_the_right_traces_and_no_secret(self):
+        work = os.path.join(self.d, "work")
+        r = self.guide("--yubikey", "--rehearsal", "--work", work)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        out = r.stdout
+        for step in ("PREFLIGHT (Y3)", "Y0 ", "Y1 ", "Y2 ", "Y4 ", "Y5 ", "Y6 ", "Y7 ", "Y7b", "Y7c", "Y8 ", "Y9 ",
+                     "Y10", "Y11", "Y12", "Y13", "THE PAPER SHEET"):
+            self.assertIn(step, out, step)
+        self.assertEqual(out.count("REHEARSAL PASSED"), 4)        # rehearse-tokens, rauc-ca rehearse (Y0), headline, end
+        self.assertIn("TEST-SIGN PASSED", out)
+        state = os.path.join(work, "rehearsal", "state")
+        # Y1: the trial on production key A, reset before and after, then A prepared again and its NEW key made (Y4).
+        calls = open(os.path.join(state, "ykman.log")).read().splitlines()
+        a = [c for c in calls if c.startswith("--device 11111111 ")]
+        resets = [i for i, c in enumerate(a) if c.endswith("piv reset")]
+        gens = [i for i, c in enumerate(a) if "piv keys generate" in c]
+        self.assertEqual(len(resets), 2)
+        self.assertEqual(len(gens), 2)                               # the trial key, then the real key A
+        self.assertTrue(resets[0] < gens[0] < resets[1] < gens[1], a)
+        self.assertEqual(sum(c.endswith("change-pin") for c in a), 2)  # prepared for the trial and again in Y2
+        self.assertFalse(os.path.exists(os.path.join(work, "trial")))
+        for c in calls:
+            self.assertNotIn(PIN, c.split())                          # never a PIN on a command line
+        # Y7c: the CA key on both stick folders, identical; Y9: no private file left in the work folder.
+        sticks = [os.path.join(work, "rehearsal", f"ca-stick-{i}", "onemind-rauc-ca", "rauc-ca.key") for i in (1, 2)]
+        self.assertEqual(open(sticks[0], "rb").read(), open(sticks[1], "rb").read())
+        self.assertIn(b"ENCRYPTED PRIVATE KEY", open(sticks[0], "rb").read())
+        for rel in ("online/targets.key", "online/snapshot.key", "online/timestamp.key", "rauc/signer.key", "rauc-ca/rauc-ca.key"):
+            self.assertFalse(os.path.exists(os.path.join(work, rel)), rel)
+        # Y8 then Y13: the drive held only public files and age files, and the age files are gone after the wipe.
+        drive = os.path.join(work, "rehearsal", "transfer-drive")
+        for dp, _ds, fs in os.walk(drive):
+            for f in fs:
+                self.assertFalse(f.endswith((".key", ".age")), f)
+                self.assertNotIn(b"PRIVATE KEY", open(os.path.join(dp, f), "rb").read(), f)
+        # Y12: the six secrets went to the right environments; the keys as private keys, the keyring as the CA.
+        gh = json.load(open(os.path.join(state, "gh.json")))["secrets"]
+        self.assertEqual(sorted(gh["tuf-signing"]), ["ONEMIND_TUF_SNAPSHOT_KEY", "ONEMIND_TUF_TARGETS_KEY", "ONEMIND_TUF_TIMESTAMP_KEY"])
+        self.assertEqual(sorted(gh["rauc-signing"]), ["ONEMIND_RAUC_KEYRING_CERT", "ONEMIND_RAUC_SIGNING_CERT", "ONEMIND_RAUC_SIGNING_KEY"])
+        for n in ("ONEMIND_TUF_SNAPSHOT_KEY", "ONEMIND_TUF_TARGETS_KEY", "ONEMIND_TUF_TIMESTAMP_KEY"):
+            self.assertTrue(gh["tuf-signing"][n]["private_pem"], n)
+        self.assertTrue(gh["rauc-signing"]["ONEMIND_RAUC_SIGNING_KEY"]["private_pem"])
+        self.assertTrue(gh["rauc-signing"]["ONEMIND_RAUC_KEYRING_CERT"]["certificate"])
+        # Y10: the root PR files, complete and public (the same rule as test/unit/test_signing_upkeep.py).
+        copy = os.path.join(work, "rehearsal", "repo-copy")
+        recs = os.listdir(os.path.join(copy, "os", "update", "ceremony-records"))
+        self.assertEqual(len(recs), 1)
+        rec = os.path.join(copy, "os", "update", "ceremony-records", recs[0])
+        for n in [f"{h}{s}" for h in "abc" for s in (".pub", "-attest.pem", "-f9.pem")] + ["rauc-ca.pem", "signer.pem", "SHEET.md"]:
+            self.assertTrue(os.path.isfile(os.path.join(rec, n)), n)
+        for n in os.listdir(rec):
+            self.assertFalse(n.endswith((".key", ".age")), n)
+            self.assertNotIn(b"PRIVATE KEY", open(os.path.join(rec, n), "rb").read(), n)
+        self.assertEqual(open(os.path.join(copy, "os/rootfs/layers/base/usr/lib/onemind/tuf/security/root.json"), "rb").read(),
+                         open(os.path.join(work, "out", "root.json"), "rb").read())
+        sheet = open(os.path.join(rec, "SHEET.md")).read()
+        self.assertIn(hashlib_sha256(os.path.join(work, "out", "root.json")), sheet)
+        for s in ("11111111", "22222222", "33333333"):
+            self.assertIn(s, sheet)
+        # no PIN or passphrase in any output, log, state or sheet
+        texts = [r.stdout, r.stderr]
+        for dp, _ds, fs in os.walk(work):
+            for f in fs:
+                if f in ("guide.log", "state.json", "PAPER-SHEET.txt", "SHEET.md"):
+                    texts.append(open(os.path.join(dp, f)).read())
+        self.assertGreaterEqual(len(texts), 8)
+        for t in texts:
+            self.assertNotIn("rehearsal-throwaway-passphrase", t)
+            self.assertNotIn("PASSPHRASE=", t)
+            self.assertNotIn("PRIVATE KEY", t)
+        self.assertEqual(os.stat(os.path.join(work, "guide.log")).st_mode & 0o777, 0o600)
+
+    def test_resume_after_an_interruption(self):
+        work = os.path.join(self.d, "work")
+        r1 = self.guide("--yubikey", "--rehearsal", "--work", work, "--stop-after", "y4")
+        self.assertEqual(r1.returncode, 1, r1.stdout + r1.stderr)
+        self.assertIn("stopped after y4", r1.stderr)
+        self.assertFalse(os.path.exists(os.path.join(work, "out")))
+        r2 = self.guide("--yubikey", "--rehearsal", "--work", work)
+        self.assertEqual(r2.returncode, 0, r2.stdout + r2.stderr)
+        self.assertIn("Resuming an earlier run", r2.stdout)
+        for s in ("y0", "y1", "y2", "y4"):
+            self.assertIn(f"[skip] {s}", r2.stdout)
+        self.assertIn("REHEARSAL PASSED: guided", r2.stdout)
+
+    def test_fail_closed_through_the_stand_ins(self):
+        for env, word, never in ((dict(ONEMIND_STANDIN_BAD="otherkey"), "attestation", "out/root.json"),
+                                 (dict(ONEMIND_STANDIN_BAD="defaults"), "default PIN, PUK or management key", "pubs/a.pub"),
+                                 (dict(ONEMIND_STANDIN_BAD="noreset"), "still shows a key in slot 9c", "pubs/a.pub"),
+                                 (dict(ONEMIND_STANDIN_GH="protected"), "not set to Selected branches", None),
+                                 (dict(ONEMIND_STANDIN_GH="dropsecret"), "Do NOT wipe", None)):
+            work = os.path.join(self.d, "w-" + "-".join(env.values()))
+            r = self.guide("--yubikey", "--rehearsal", "--work", work, **env)
+            self.assertEqual(r.returncode, 1, env)
+            self.assertIn("STOP:", r.stderr, env)
+            self.assertIn(word, r.stderr, env)
+            self.assertNotIn("REHEARSAL PASSED: guided", r.stdout, env)
+            if never:
+                self.assertFalse(os.path.exists(os.path.join(work, never)), env)
+            else:                                             # the online part stopped: the age files are NOT wiped
+                drive = os.path.join(work, "rehearsal", "transfer-drive")
+                self.assertTrue(os.path.exists(os.path.join(drive, "rauc", "signer.key.age")), env)
 
     def test_refusals(self):
         r = self.guide("--yubikey", "--solo-differs-from-d010", "--work", os.path.join(self.d, "w1"))
