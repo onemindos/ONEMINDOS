@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from .ca import BOX_RE, MESH_NETS, box_name_from_hostname, existing_box_name
+from .ca import BOX_RE, LAN_NETS, MESH_NETS, box_name_from_hostname, existing_box_name
 from .netpath import parse_networks
 from .sections import config_section
 
@@ -21,6 +21,18 @@ from .sections import config_section
 # Documentation ranges (RFC 5737, RFC 3849) count as public here so examples and tests can use them;
 # Python's ip.is_global says False for them.
 _DOC_NETS = tuple(ipaddress.ip_network(n) for n in ("192.0.2.0/24", "198.51.100.0/24", "203.0.113.0/24", "2001:db8::/32"))
+
+
+def route_lan_addr() -> str | None:
+    """The IPv4 address this box's default route leaves from, now (#1719: the LAN address can change after first
+    boot). connect() on a UDP socket sends no packet; 192.0.2.1 is TEST-NET-1 (RFC 5737), never answered."""
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+            s.connect(("192.0.2.1", 9))
+            addr = s.getsockname()[0]
+    except OSError:
+        return None
+    return None if addr.startswith(("0.", "127.")) else addr
 
 
 @config_section("net")
@@ -91,6 +103,19 @@ class NetSettings:
         if renamed and BOX_RE.match(renamed):
             return renamed
         return self.box_name or box_name_from_hostname(socket.gethostname())
+
+    def lan_addrs(self) -> tuple[str, ...]:
+        """The box's LAN IPv4 addresses for its certificate and join QR (#1719): the one first boot found
+        (ONEMIND_NET_LAN_ADDR) and the one the default route uses now, private ranges only, without repeats."""
+        out: list[str] = []
+        for a in (self.lan_addr, route_lan_addr()):
+            try:
+                ip = ipaddress.ip_address(a) if a else None
+            except ValueError:
+                continue
+            if ip is not None and ip.version == 4 and any(ip in n for n in LAN_NETS) and str(ip) not in out:
+                out.append(str(ip))
+        return tuple(out)
 
     def tls_box(self, tls_dir: Path) -> str:
         """The box name for TLS: the one the existing CA was made with, else box(). A rename must not move the

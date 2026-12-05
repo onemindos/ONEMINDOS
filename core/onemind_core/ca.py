@@ -8,11 +8,13 @@ The first time it is needed the box creates its own CA under the data dir (ECDSA
 the server certificates the box presents on the LAN and the mesh:
 
 - the gateway certificate: onemind.local, <box>.local, hub/control/join.onemind.internal;
-- the apps wildcard: *.onemind.local, *.<box>.local, *.apps.onemind.internal.
+- the apps wildcard: *.onemind.local, *.<box>.local, *.apps.onemind.internal;
+- the HTTPS listener's certificate: both of the above plus the box's LAN IPv4 address(es) (#1719), so the
+  phone and the desktop app can dial the address from the join QR and still check the name.
 
 The CA certificate carries X.509 name constraints (RFC 5280 §4.2.1.10) that permit only the
-box's own names and the mesh address ranges, so a phone that trusts it cannot be fooled for any
-other site even if the key leaked. The CA private key is written 0600 in a 0700 directory and
+box's own names, the mesh address ranges and (CAs made since #1719) the private IPv4 ranges a LAN
+uses, so a phone that trusts it cannot be fooled for any public site even if the key leaked. The CA private key is written 0600 in a 0700 directory and
 there is no function that returns it: only the CA *certificate* is exported (PEM/DER + sha256
 fingerprint) for phones and laptops to install.
 """
@@ -46,6 +48,12 @@ LAN_DOMAIN = "onemind.local"
 MESH_DOMAIN = "onemind.internal"
 # Mesh address ranges (Headscale defaults, NETWORKING §3).
 MESH_NETS = (ipaddress.ip_network("100.64.0.0/10"), ipaddress.ip_network("fd7a:115c:a1e0::/48"))
+# The private IPv4 ranges a home or office LAN uses (RFC 1918). #1719: a box's HTTPS certificate names its LAN
+# address, because two boxes cannot share one .local name and a phone often cannot resolve .local at all. A CA
+# made before #1719 does not permit these (name constraints are fixed for a CA's life): its certificates carry
+# no LAN address and its clients keep using <box>.local.
+LAN_NETS = (ipaddress.ip_network("10.0.0.0/8"), ipaddress.ip_network("172.16.0.0/12"),
+            ipaddress.ip_network("192.168.0.0/16"))
 
 CA_KEY, CA_CERT = "ca.key", "ca.crt"
 
@@ -156,7 +164,7 @@ class BoxCA:
         ])
         constraints = x509.NameConstraints(
             permitted_subtrees=[x509.DNSName(d) for d in self.permitted_domains()]
-            + [x509.IPAddress(n) for n in MESH_NETS],
+            + [x509.IPAddress(n) for n in (*MESH_NETS, *LAN_NETS)],
             excluded_subtrees=None,
         )
         ski = x509.SubjectKeyIdentifier.from_public_key(key.public_key())
@@ -214,15 +222,43 @@ class BoxCA:
             return self.permitted_domains()
         return tuple(t.value for t in (nc.permitted_subtrees or []) if isinstance(t, x509.DNSName))
 
+    def _ca_permitted_nets(self) -> tuple[ipaddress.IPv4Network | ipaddress.IPv6Network, ...]:
+        """The address ranges the CA on disk may vouch for (its IP name constraints), as _ca_permitted_domains."""
+        if not self.started():
+            return (*MESH_NETS, *LAN_NETS)
+        cert = self.ensure()
+        try:
+            nc = cert.extensions.get_extension_for_class(x509.NameConstraints).value
+        except x509.ExtensionNotFound:
+            return MESH_NETS
+        return tuple(t.value for t in (nc.permitted_subtrees or []) if isinstance(t, x509.IPAddress))
+
+    def lan_ips(self, candidates: Iterable[str]) -> tuple[str, ...]:
+        """The LAN addresses among `candidates` this CA may put in a certificate: private IPv4 (LAN_NETS) inside
+        the CA's own constraints, in order, without repeats. Anything else (public, IPv6, a CA from before #1719)
+        is left out, never an error: the box then stays reachable by name."""
+        allowed = self._ca_permitted_nets()
+        out: list[str] = []
+        for c in candidates:
+            try:
+                ip = ipaddress.ip_address(str(c).strip())
+            except ValueError:
+                continue
+            if (ip.version == 4 and any(ip in n for n in LAN_NETS) and any(ip in n for n in allowed if n.version == 4)
+                    and str(ip) not in out):
+                out.append(str(ip))
+        return tuple(out)
+
     def issue(self, name: str, dns_names: Iterable[str], *, ip_addresses: Iterable[str] = ()) -> IssuedCert:
         """Issue (or re-issue) a server certificate; key and cert land in <tls_dir>/<name>.{key,crt}."""
         if not BOX_RE.match(name):
             raise ValueError("certificate name must be a lowercase DNS label")
         names = self._check_names(dns_names)
         ips = tuple(ipaddress.ip_address(i) for i in ip_addresses)
+        allowed = self._ca_permitted_nets() if ips else ()
         for ip in ips:
-            if not any(ip in net for net in MESH_NETS):
-                raise ValueError(f"{ip} is outside the box CA's address constraints (mesh ranges only)")
+            if not any(ip.version == n.version and ip in n for n in allowed):
+                raise ValueError(f"{ip} is outside the box CA's address constraints")
         ca_cert = self.ensure()
         with self._lock:
             assert self._key is not None
@@ -282,8 +318,21 @@ class BoxCA:
         """One certificate for the gateway's HTTPS listener: the box names and every app name."""
         return self.gateway_names() + self.wildcard_names()
 
-    def ensure_https_cert(self) -> IssuedCert:
-        return self.ensure_cert("https", self.https_names())
+    def ensure_https_cert(self, lan_ips: Iterable[str] | None = None) -> IssuedCert:
+        """The HTTPS listener's certificate. `lan_ips`: the box's LAN addresses now (the gateway passes them as it
+        starts, first boot passes the one it found); the certificate is re-issued when they changed. None keeps the
+        addresses the certificate already has, so a caller that does not know them never takes them away."""
+        ips = self.https_ips() if lan_ips is None else self.lan_ips(lan_ips)
+        return self.ensure_cert("https", self.https_names(), ip_addresses=self.lan_ips(ips))
+
+    def https_ips(self) -> tuple[str, ...]:
+        """The LAN addresses the HTTPS certificate on disk names (what the join QR may offer as the hub)."""
+        try:
+            cert = x509.load_pem_x509_certificate(self._path("https.crt").read_bytes())
+            san = cert.extensions.get_extension_for_class(x509.SubjectAlternativeName).value
+        except (OSError, ValueError, x509.ExtensionNotFound):
+            return ()
+        return tuple(str(i) for i in san.get_values_for_type(x509.IPAddress))
 
     def ensure_nats_cert(self, hub_mesh_ip: str) -> IssuedCert:
         """The hub's NATS leaf listener: nodes dial tls://<hub mesh ip>:7422, so the IP is a SAN."""

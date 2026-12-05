@@ -292,6 +292,18 @@ mod tests {
     }
 
     #[test]
+    fn a_second_box_link_names_that_box_and_its_lan_address() {
+        // #1719: box 2's link carries its LAN address and its own .local name, never onemind.local.
+        let ca = sha256_hex(CA);
+        let l = format!("onemind-join:v2?hub=https%3A%2F%2F192.168.1.21&mdns=onemind-3vx8hd.local&ca={ca}&code={CODE}&kind=desktop");
+        let t = target(&JoinInput { link: l, ..Default::default() }).unwrap();
+        assert_eq!(t.bases, vec!["https://192.168.1.21".to_string(), "https://onemind-3vx8hd.local".to_string()]);
+        // A link from a box made before the fix still reads; the CA pin decides which box answered.
+        let old = format!("onemind-join:v2?hub=https%3A%2F%2Fonemind.local&ca={ca}&code={CODE}&kind=desktop");
+        assert_eq!(target(&JoinInput { link: old, ..Default::default() }).unwrap().bases, vec!["https://onemind.local".to_string()]);
+    }
+
+    #[test]
     fn refuses_other_devices_and_joins_without_a_pin() {
         let ca = sha256_hex(CA);
         let link_of = |k: &str| JoinInput { link: link(k, &ca), ..Default::default() };

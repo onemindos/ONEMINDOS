@@ -584,9 +584,12 @@ def wait_for_clock(script: str = CLOCK_WAIT, seconds: int = CLOCK_WAIT_SECONDS, 
 def make_ca(p: Paths, box: str) -> str:
     """Create (or keep) the box CA with the HTTPS and control certificates, then publish its
     certificate as /data/onemind/identity/ca.pem, the file tailscaled trusts (SSL_CERT_FILE).
-    The CA key stays in the gateway's tls dir only. Returns the CA's sha256 fingerprint."""
+    The CA key stays in the gateway's tls dir only. Returns the CA's sha256 fingerprint.
+    The HTTPS certificate also names the LAN address first boot found (#1719), so the first join QR can offer it;
+    the gateway re-checks the address every time it starts (serve.https_cert)."""
     ca = box_ca(p, box)
-    ca.ensure_https_cert()
+    lan = known_lan(p)
+    ca.ensure_https_cert(lan_ips=[lan] if lan else [])
     ca.ensure_control_cert()
     os.makedirs(p.identity, mode=0o755, exist_ok=True)
     os.chmod(p.identity, 0o755)

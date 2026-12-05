@@ -473,6 +473,17 @@ class Hub(Box):
                       ctl.extensions.get_extension_for_class(x509.SubjectAlternativeName).value.get_values_for_type(x509.DNSName))
         self.assertFalse(os.path.exists(os.path.join(self.p.tls, "nats.crt")))   # needs the mesh IP first
 
+    def test_https_certificate_names_the_box_and_its_lan_address(self):
+        """#1719: a phone pairs by the address in the join QR, so the first certificate names the LAN address first
+        boot found, beside the box's own name (two boxes on one LAN cannot share onemind.local)."""
+        with mock.patch.object(fb, "lan_addr", lambda: "192.168.1.21"):
+            self.first_boot()
+        from cryptography import x509
+        leaf = x509.load_pem_x509_certificate(open(os.path.join(self.p.tls, "https.crt"), "rb").read())
+        san = leaf.extensions.get_extension_for_class(x509.SubjectAlternativeName).value
+        self.assertIn("home-box.local", san.get_values_for_type(x509.DNSName))
+        self.assertEqual([str(i) for i in san.get_values_for_type(x509.IPAddress)], ["192.168.1.21"])
+
     def test_nats_keys_and_conf(self):
         self.first_boot()
         conf = self.etc("nats.conf")

@@ -660,6 +660,24 @@ class FabricService:
         # (and avahi keeps answering for it), while <new>.local is outside the CA's name constraints.
         return self.d.fabric.hub_url or f"https://{self.d.box_ca.box}.local"
 
+    def join_addresses(self, kind: str, *, screen: bool = False) -> tuple[str, str]:
+        """(hub, mdns) for a join QR (#1719). mdns is this box's own .local name: the name its CA was made with,
+        which its certificate carries and avahi answers for (the host name, or after a rename an alias), unique
+        per box since first boot names each box onemind-<id>. Never onemind.local, which on a LAN with two
+        boxes answers from whichever claimed it first. A phone, desktop, browser or sensor gets this box's LAN
+        address as hub when the certificate being served names it (dialled first, as a phone often cannot
+        resolve .local); clients then try mdns, and always check the CA fingerprint, never the name alone.
+        Machines (worker, leaf) and an owner-set hub URL keep the configured hub: they keep that address."""
+        box_local = f"{self.d.box_ca.box}.local"
+        mdns = box_local if _QR_MDNS_RE.fullmatch(box_local) else ""
+        hub = f"https://{box_local}" if screen else self.hub_url()
+        if kind not in JOIN_MACHINE_KINDS and hub == f"https://{box_local}" and self.d.net.tls:
+            served = set(self.d.box_ca.https_ips())
+            ip = next((a for a in self.d.net.lan_addrs() if a in served), None)
+            if ip:
+                hub = f"https://{ip}"
+        return hub, mdns
+
     def nats_url(self) -> str | None:
         host = self.d.mesh_settings.hub_ip if self.d.mesh_settings.enabled else self.d.net.lan_addr
         return f"tls://{host}:{self.d.fabric.nats_leaf_port}" if host else None
@@ -696,8 +714,7 @@ class FabricService:
         tid = new_id("tkt_")
         expires = now + timedelta(seconds=body.expires_in_s)
         ca = self.d.box_ca.ca_fingerprint()
-        hub = "https://onemind.local" if screen else self.hub_url()
-        mdns = "" if screen else f"{self.d.net.box()}.local"
+        hub, mdns = self.join_addresses(role, screen=screen)
         try:  # v1 for OS images and install.sh that read only v1; v2 (FABRIC §4.3) for new clients
             payload = build_join_qr(version=1, hub=hub, ca=ca, code=code, kind=role) if role in JOIN_MACHINE_KINDS else None
             payload_v2 = build_join_qr(hub=hub, ca=ca, code=code, kind=role,

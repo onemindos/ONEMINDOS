@@ -74,6 +74,17 @@ describe('pairing from the join QR (issue 716)', () => {
     expect(trust.tried).toEqual(addresses(q));
   });
 
+  it('pairs a second box on the same LAN by its own address and name, never onemind.local (#1719)', async () => {
+    // Box 2's QR: its LAN address first, then its own .local name. Box 1 still answers at onemind.local.
+    const q = parseJoinQR(qr({ hub: 'https://192.168.1.21', mdns: 'onemind-3vx8hd.local' }));
+    expect(addresses(q)).toEqual(['https://192.168.1.21', 'https://onemind-3vx8hd.local']);
+    const trust = fakeTrust({ 'https://onemind.local': { ca: OTHER_CA }, 'https://192.168.1.21': 'down', 'https://onemind-3vx8hd.local': { ca: BOX_CA } });
+    expect((await trustBox(q, { trust })).hubUrl).toBe('https://onemind-3vx8hd.local');
+    expect(trust.tried).toEqual(['https://192.168.1.21', 'https://onemind-3vx8hd.local']);
+    // A QR from a box made before the fix (only onemind.local) still reads; the CA pin then decides.
+    expect(addresses(parseJoinQR(qr({ hub: 'https://onemind.local' })))).toEqual(['https://onemind.local']);
+  });
+
   it('refuses a box serving a different CA: nothing pinned, no later address tried, nothing sent', async () => {
     const q = parseJoinQR(qr({ alt: 'https://box1.example.net' }));
     const trust = fakeTrust({ 'https://box1.local:8443': { ca: OTHER_CA }, 'https://box1.example.net': { ca: BOX_CA } });
