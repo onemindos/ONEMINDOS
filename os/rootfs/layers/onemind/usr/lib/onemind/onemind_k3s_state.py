@@ -92,6 +92,17 @@ IMAGE_CHECK_EVERY_S = 10    # settle looks for stuck pods this often while it wa
 IMAGE_STUCK_S = 30          # a pod must stay stuck this long (two looks) before the store is repaired
 CTR_TIMEOUT_S = 60          # each `k3s ctr` call
 RM_TIMEOUT_S = 180          # `images rm --sync` waits for containerd's garbage collection
+# F-48 / F39 (CI run 47382456484): about 1 run in 5 the damaged top layer stayed listed after the repair (a snapshot
+# rm refused while something still hung on it, for instance the kubelet's next container attempt, which containerd
+# lists as a child for a moment before it rolls it back), k3s's import then skipped unpacking it and coredns kept
+# failing with "failed to stat parent" while the record said repaired. The layers are dropped in a few passes, each
+# on a fresh listing, and the repair never claims repaired while the top layer is still listed.
+DROP_PASSES = 3
+DROP_RETRY_S = 2
+# settle hands an image a second time (once) when its pod still names the same unpacked snapshot this long after the
+# first repair: k3s restarts and imports in that time, so the same snapshot then means the stale layer survived.
+IMAGE_AGAIN_S = 120
+_SNAPSHOT_NO = re.compile(r"snapshotter\.v1\.overlayfs/snapshots/(\d+)/")
 K3S = "/usr/local/bin/k3s"
 CONTAINERD_SOCK = "/run/k3s/containerd/containerd.sock"
 K3S_PINNED = 'labels."io.cattle.k3s.pinned"==pinned'   # images k3s imported from its images folder (it re-imports them at every start)
@@ -817,7 +828,16 @@ def _below(kids: dict[str, list[str]], top: str) -> list[str]:
     return order[::-1]
 
 
-def drop_unpacked(run, digests: set[str]) -> dict:
+def image_chains(run, digests: set[str]) -> list[list[str]]:
+    """The unpacked chain (base first) of each image digest that containerd can still describe."""
+    return [c for c in (image_chain_ids(run, d) for d in sorted(digests)) if c]
+
+
+def _err(r) -> str:
+    return "could not run" if r is None else ((r.stderr or r.stdout or "").strip()[:160] or f"exit {r.returncode}")
+
+
+def drop_unpacked(run, chains: list[list[str]], sleep=None) -> dict:
     """Remove the damaged images' unpacked top layer from containerd's records, with whatever hangs on it.
 
     The power cut (or F39) leaves containerd's records listing a snapshot whose folder is gone. Removing the image
@@ -827,51 +847,84 @@ def drop_unpacked(run, digests: set[str]) -> dict:
     and have no running task are removed (`ctr containers rm`, with their own snapshot), then the snapshots left
     on it and the layer itself (`ctr snapshots rm`, leaves first). Then the image's lower layers, top down, while
     nothing else hangs on them (the folder lost may be a lower one); the first layer another image shares stops it
-    (containerd refuses to remove a snapshot with children). Never a running container or its snapshot. Best
-    effort: returns what was removed."""
-    out = {"chain_ids": [], "containers": [], "snapshots": []}
-    chains = [c for c in (image_chain_ids(run, d) for d in sorted(digests)) if c]
+    (containerd refuses to remove a snapshot with children). Never a running container or its snapshot.
+
+    `chains` are the images' chain ids (image_chains), passed in so a second call after `images rm` still knows
+    them. Up to DROP_PASSES passes, each on a fresh listing (F-48: a refused rm left the top layer listed). Returns
+    what was removed, every refusal (`errors`, with ctr's own words) and the top layers still listed afterwards
+    (`left`, with what hangs on them; `held_by_running` when a running container keeps it, which proves its folder
+    is there). `listed` is False when the snapshot list could not be read at the end."""
+    sleep = sleep or time.sleep
+    out = {"chain_ids": [], "containers": [], "snapshots": [], "errors": [], "left": [], "listed": True}
+    chains = [c for c in chains if c]
     tops = [c[-1] for c in chains]
     kids = _snapshot_tree(run) if tops else None
     if not tops or kids is None:
         log(f"image store: unpacked layers not looked at (chain ids {tops}, snapshot list {'ok' if kids else 'missing'})")
+        out["listed"] = kids is not None or not tops
         return out
-    tops = [t for t in tops if t in kids]
-    out["chain_ids"] = tops
-    doomed = {k for t in tops for k in _below(kids, t)}
-    if not doomed:
-        return out
+    out["chain_ids"] = [t for t in tops if t in kids]
     running = running_containers(run) or set()
-    r = _ctr(run, ["containers", "ls", "-q"], CTR_TIMEOUT_S)
-    for cid in ((r.stdout or "").split() if r is not None and r.returncode == 0 else []):
-        if cid in running:
-            continue
-        info = _json_of(_ctr(run, ["containers", "info", cid], CTR_TIMEOUT_S))
-        if info.get("SnapshotKey") in doomed:
-            rm = _ctr(run, ["containers", "rm", cid], CTR_TIMEOUT_S)
-            if rm is not None and rm.returncode == 0:
-                out["containers"].append(cid)
-            else:
-                log(f"image store: ctr containers rm {cid[:12]}: {((rm.stderr if rm else '') or '').strip()[:160]}")
-    kids = _snapshot_tree(run) or kids          # the containers took their own snapshots with them
+
+    def error(op: str, key: str, why: str) -> None:
+        log(f"image store: ctr {op} {key[:24]}: {why}")
+        if len(out["errors"]) < 20:
+            out["errors"].append({"op": op, "key": key, "error": why})
 
     def rm_snapshot(k: str) -> bool:
         if k in running:
+            error("snapshots rm", k, "kept: a running container's snapshot")
             return False
         rm = _ctr(run, ["snapshots", "rm", k], CTR_TIMEOUT_S)
         if rm is not None and rm.returncode == 0:
             out["snapshots"].append(k)
             return True
-        log(f"image store: ctr snapshots rm {k[:24]}: {((rm.stderr if rm else '') or '').strip()[:160]}")
+        why = _err(rm)
+        if "not found" in why.lower():          # gone already (garbage collection, or a rolled back attempt)
+            return True
+        error("snapshots rm", k, why)
         return False
-    for chain in chains:
-        if chain[-1] not in tops:
-            continue
-        if not all([rm_snapshot(k) for k in _below(kids, chain[-1])]):
-            continue                            # something still hangs on the top layer: leave the lower ones
-        for k in reversed(chain[:-1]):
-            if k not in kids or not rm_snapshot(k):
-                break
+
+    for n in range(DROP_PASSES):
+        present = [t for t in tops if t in kids]
+        if not present:
+            break
+        doomed = {k for t in present for k in _below(kids, t)}
+        r = _ctr(run, ["containers", "ls", "-q"], CTR_TIMEOUT_S)
+        for cid in ((r.stdout or "").split() if r is not None and r.returncode == 0 else []):
+            if cid in running or cid in out["containers"]:
+                continue
+            info = _json_of(_ctr(run, ["containers", "info", cid], CTR_TIMEOUT_S))
+            if info.get("SnapshotKey") in doomed:
+                rm = _ctr(run, ["containers", "rm", cid], CTR_TIMEOUT_S)
+                if rm is not None and rm.returncode == 0:
+                    out["containers"].append(cid)
+                else:
+                    error("containers rm", cid, _err(rm))
+        kids = _snapshot_tree(run) or kids      # the containers took their own snapshots with them
+        for chain in chains:
+            if chain[-1] not in kids:
+                continue
+            if not all([rm_snapshot(k) for k in _below(kids, chain[-1])]):
+                continue                        # something still hangs on the top layer: leave the lower ones
+            for k in reversed(chain[:-1]):
+                if k not in kids or [c for c in kids[k] if c not in out["snapshots"]] or not rm_snapshot(k):
+                    break                       # another image shares it from here down: kept
+        after = _snapshot_tree(run)
+        if after is None:
+            out["listed"] = False
+            log("image store: the snapshot list could not be read after removing the unpacked layers")
+            break
+        kids = after
+        left = [t for t in tops if t in kids]
+        if not left or all(set(_below(kids, t)) & running for t in left):
+            break                               # clean, or kept by a running container (its folder is there)
+        if n + 1 < DROP_PASSES:
+            log(f"image store: {len(left)} damaged top layer(s) still listed after pass {n + 1}; trying again")
+            sleep(DROP_RETRY_S)
+    if out["listed"]:
+        out["left"] = [{"key": t, "children": kids.get(t, [])[:10], "held_by_running": bool(set(_below(kids, t)) & running)}
+                       for t in tops if t in kids]
     return out
 
 
@@ -901,15 +954,22 @@ def _read_record(path: str) -> dict:
     return d if isinstance(d, dict) else {}
 
 
-def image_repairs_this_boot(p: Paths, boot: str) -> tuple[int, set[str]]:
-    """(attempts so far on this boot, image references already tried on this boot), from the latest image record of
-    this boot in last.json or images.json. Each record carries the boot's running totals."""
+def _image_record_this_boot(p: Paths, boot: str) -> dict:
+    """The latest image record of this boot in last.json or images.json ({} if none). Each record carries the
+    boot's running totals."""
     best: dict = {}
     for path in (p.last, p.images_last):
         r = _read_record(path)
         if boot and r.get("boot_id") == boot and r.get("action") in IMAGE_ACTIONS:
             if int(r.get("attempt") or 1) >= int(best.get("attempt") or 0):
                 best = r
+    return best
+
+
+def image_repairs_this_boot(p: Paths, boot: str) -> tuple[int, set[str]]:
+    """(attempts so far on this boot, image references already tried on this boot), from the latest image record of
+    this boot in last.json or images.json. Each record carries the boot's running totals."""
+    best = _image_record_this_boot(p, boot)
     if not best:
         return 0, set()
     tried = set(best.get("tried_this_boot") or []) | set(best.get("removed") or []) | set(best.get("planned") or [])
@@ -921,7 +981,8 @@ def image_repair_tried_this_boot(p: Paths, boot: str) -> bool:
     return image_repairs_this_boot(p, boot)[0] >= IMAGE_REPAIRS_PER_BOOT
 
 
-def repair_image_store(p: Paths, stuck: list[dict], run=subprocess.run, now: float | None = None) -> dict | None:
+def repair_image_store(p: Paths, stuck: list[dict], run=subprocess.run, now: float | None = None,
+                       again: bool = False) -> dict | None:
     """Remove the damaged images among those k3s imports from its own archive, and restart k3s so it imports them
     again. Each image at most once per boot, at most IMAGE_REPAIRS_PER_BOOT attempts per boot. Returns the record
     written, or None when the stuck pods' images were all tried on this boot already or the bound is used up.
@@ -931,23 +992,40 @@ def repair_image_store(p: Paths, stuck: list[dict], run=subprocess.run, now: flo
     Damaged means `ctr images check` says the image is not complete (a blob its records name is gone). If every image
     checks complete but a stuck pod's own image is one k3s imports, that image is the damaged one (its unpacked files
     are gone, which images check does not see). Nothing is removed when the check cannot run, when k3s keeps an
-    import cache (it would then not import the image again), or when the image is not one k3s imports itself."""
+    import cache (it would then not import the image again), or when the image is not one k3s imports itself.
+
+    k3s is restarted only when the damaged images' unpacked top layers are proven gone from containerd's records
+    after the image is removed (F-48): a top layer still listed would be skipped by the import, so the record then
+    says image-not-repaired and names what holds the layer. again=True (settle, when a pod still names the same
+    unpacked snapshot after its image was repaired): images already tried on this boot get one more attempt each,
+    with the chains the earlier attempt recorded, inside the same per-boot bound."""
     now = time.time() if now is None else now
     boot = _boot_id(p)
     attempts, tried = image_repairs_this_boot(p, boot)
+    earlier = _image_record_this_boot(p, boot)
+    retried = set(earlier.get("retried_this_boot") or [])
     if attempts >= IMAGE_REPAIRS_PER_BOOT:
         log(f"image store: {attempts} repairs on this boot already; not again (at most {IMAGE_REPAIRS_PER_BOOT} per boot)")
         return None
-    stuck = [s for s in stuck if normalize_ref(s.get("image", "")) not in tried]
-    if not stuck:
-        log("image store: the stuck pods' images were already repaired on this boot; not again (once per image)")
-        return None
+    if again:
+        stuck = [s for s in stuck if normalize_ref(s.get("image", "")) in tried - retried]
+        if not stuck:
+            log("image store: the stuck pods' images were not repaired on this boot or were tried again already")
+            return None
+    else:
+        stuck = [s for s in stuck if normalize_ref(s.get("image", "")) not in tried]
+        if not stuck:
+            log("image store: the stuck pods' images were already repaired on this boot; not again (once per image)")
+            return None
     prev = _last_record(p)
     state_this_boot = (bool(boot) and prev.get("boot_id") == boot
                        and prev.get("action") not in (None, IMAGE_STORE_RESET, *IMAGE_ACTIONS))
     target = p.images_last if state_this_boot else p.last
     rec = {"at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now)), "action": "image-repairing", "boot_id": boot,
            "scope": "images", "attempt": attempts + 1, "tried_this_boot": sorted(tried), "stuck_pods": stuck[:10]}
+    again_refs = ({normalize_ref(s.get("image", "")) for s in stuck} - {""}) if again else set()
+    if retried or again_refs:
+        rec["retried_this_boot"] = sorted(retried | again_refs)
     if prev.get("action"):
         rec["previous"] = {"action": prev.get("action"), "at": prev.get("at")}
 
@@ -987,10 +1065,20 @@ def repair_image_store(p: Paths, stuck: list[dict], run=subprocess.run, now: flo
     if own:
         found_by = "images check and stuck pod's own image" if bad else "stuck pod's own image"
         bad |= own
-    bad = {d for d in bad if not set(by_digest.get(d, [])) & tried}       # once per image per boot
+    prior: list[list[str]] = []
+    if again:
+        # Only the images handed in again (one more time each), and the chains the earlier attempt recorded: the
+        # image itself may be gone already (removed, not imported again yet), its stale top layer still listed.
+        bad = {row["digest"] for row in rows if row["ref"] in again_refs}
+        prior = [c for c in (earlier.get("chains") or []) if isinstance(c, list) and c]
+        found_by = "the same unpacked snapshot after the repair"
+    else:
+        bad = {d for d in bad if not set(by_digest.get(d, [])) & tried}   # once per image per boot
     rec["incomplete"] = [{"ref": row["ref"], "status": f"{row['status']} {row['detail']}".strip()}
                          for row in rows if row["status"] != "complete"][:20]
-    if not bad:
+    if not bad and not prior:
+        if again:
+            return not_repaired("the image tried again is neither in the image store nor in the earlier record")
         return not_repaired("every image k3s imports checks complete and the stuck pods' images are not among them")
     refs = sorted(ref for d in bad for ref in by_digest.get(d, []))
     # k3s must come back to import them again: check that systemd answers before removing anything.
@@ -1001,17 +1089,35 @@ def repair_image_store(p: Paths, stuck: list[dict], run=subprocess.run, now: flo
         log(f"image store: systemctl could not run: {exc}")
     if ok is None or (ok.stdout or "").strip() not in ("active", "activating", "reloading"):
         return not_repaired("k3s could not be confirmed running, so it could not be restarted to import the images again")
-    rec.update(found_by=found_by, planned=refs, tried_this_boot=sorted(tried | set(refs)))
+    chains = image_chains(run, bad)
+    chains += [c for c in prior if c not in chains]
+    rec.update(found_by=found_by, planned=refs, tried_this_boot=sorted(tried | set(refs)), chains=chains[:10])
     save()
-    rec["unpacked_removed"] = drop_unpacked(run, bad)
-    rm = _ctr(run, ["images", "rm", "--sync", *refs], RM_TIMEOUT_S)
-    printed = set((rm.stdout if rm is not None else "").split())
-    removed = [ref for ref in refs if ref in printed]
+    rec["unpacked_removed"] = drop_unpacked(run, chains)
+    removed: list[str] = []
+    rm = None
+    if refs:
+        rm = _ctr(run, ["images", "rm", "--sync", *refs], RM_TIMEOUT_S)
+        printed = set((rm.stdout if rm is not None else "").split())
+        removed = [ref for ref in refs if ref in printed]
     rec.pop("planned", None)
-    rec.update(removed=removed, failed=[ref for ref in refs if ref not in printed])
-    if not removed:
+    rec.update(removed=removed, failed=[ref for ref in refs if ref not in removed])
+    if refs and not removed:
         why = "could not run" if rm is None else (rm.stderr or "").strip()[:160]
         return not_repaired(f"could not remove the damaged image(s) {', '.join(refs[:3])} ({why})")
+    # Again after the image is gone (F-48): garbage collection or a refused rm may have left the top layer listed,
+    # and k3s's import would skip unpacking a layer it finds listed. Never restart (and claim repaired) while it is.
+    after = drop_unpacked(run, chains)
+    rec["unpacked_after_rm"] = after
+    held = [x for x in after["left"] if not x["held_by_running"]]
+    if held:
+        x = held[0]
+        errs = [e["error"] for e in rec["unpacked_removed"]["errors"] + after["errors"]
+                if e["key"] in (x["key"], *x["children"])]
+        rec["blocked_by"] = {"key": x["key"], "children": x["children"], "errors": errs[:5]}
+        return not_repaired(f"the damaged unpacked layer {x['key'][:19]} is still listed after removing the image "
+                            f"(held by {', '.join(c[:19] for c in x['children'][:3]) or 'nothing listed'}"
+                            f"{'; ' + errs[-1] if errs else ''}), so k3s would not unpack it again; k3s not restarted")
     try:
         rs = run(["systemctl", "restart", "--no-block", "k3s.service"], capture_output=True, text=True, check=False,
                  timeout=30)
@@ -1024,6 +1130,7 @@ def repair_image_store(p: Paths, stuck: list[dict], run=subprocess.run, now: flo
         rec["reason"] = "the damaged images were removed but k3s did not restart; restart it to import them again"
     save()
     names = ", ".join(removed[:3]) + (f" and {len(removed) - 3} more" if len(removed) > 3 else "")
+    names = names or "none left to remove; their stale unpacked layers were dropped"
     if restarted:
         say(p, f"ONEMIND-K3S-IMAGES: repaired the image store: removed {len(removed)} damaged image(s) ({names}, found by "
                f"{found_by}); k3s restarted to import them again from the OS's own copy. The owner's data and the "
@@ -1033,17 +1140,26 @@ def repair_image_store(p: Paths, stuck: list[dict], run=subprocess.run, now: flo
     return rec
 
 
+def snapshot_named(msg: str) -> str:
+    """The overlayfs snapshot number a stuck container's message names ("" if none): .../snapshots/<N>/..."""
+    m = _SNAPSHOT_NO.search(msg or "")
+    return m.group(1) if m else ""
+
+
 def settle(p: Paths, timeout: int = SETTLE_TIMEOUT_S, sleep=time.sleep, ready=None, sync=None, stuck=None,
-           repair=None) -> int:
+           repair=None, repair_again=None) -> int:
     """First boot's last step for k3s. Hub only, once: sync /data every few seconds while k3s starts (so a power
     cut loses seconds of its work, not the whole first start), wait until its first setup is done (API ready and
     the OS's own pods up), sync again, check its files, and only then write the marker that says the first setup
     is on the disk. While it waits, an OS pod that stays stuck on a missing image-store file gets the image store
-    repaired (repair_image_store: each image once per boot, a few attempts at most)."""
+    repaired (repair_image_store: each image once per boot, a few attempts at most). If a repaired image's pod
+    still names the same unpacked snapshot IMAGE_AGAIN_S later (F-48: the stale layer survived), the image is
+    handed in once more (repair_image_store again=True), still inside the per-boot bound."""
     ready = ready or (lambda: k3s_ready(p))
     sync = sync or (lambda: sync_fs(p.data))
     stuck = stuck or (lambda: stuck_image_pods(get_pods(p)))
     repair = repair or (lambda pods: repair_image_store(p, pods))
+    repair_again = repair_again or (lambda pods: repair_image_store(p, pods, again=True))
     if os.path.exists(p.settled):
         return 0
     if not is_hub(p):
@@ -1051,6 +1167,8 @@ def settle(p: Paths, timeout: int = SETTLE_TIMEOUT_S, sleep=time.sleep, ready=No
     waited = 0
     stuck_since = None
     offered: set[str] = set()   # images handed to the repair by this settle run: each once (the repair bounds the boot)
+    offered_at: dict[str, tuple[int, str]] = {}   # image -> (when it was handed in, the snapshot its pod named then)
+    again_done: set[str] = set()                  # images handed in a second time: at most once each
     while waited < timeout:
         sync()
         if ready():
@@ -1068,24 +1186,36 @@ def settle(p: Paths, timeout: int = SETTLE_TIMEOUT_S, sleep=time.sleep, ready=No
             say(p, "ONEMIND-FIRSTBOOT: k3s finished its first setup and /data is synced (a power cut is safe now)")
             return 0
         if waited % IMAGE_CHECK_EVERY_S == 0:
+            ref = lambda s: normalize_ref(s.get("image", ""))   # noqa: E731
             try:
-                pods = [s for s in stuck() if normalize_ref(s.get("image", "")) not in offered]
+                seen = stuck()
+                pods = [s for s in seen if ref(s) not in offered]
+                again = [s for s in seen if ref(s) in offered_at and ref(s) not in again_done
+                         and waited - offered_at[ref(s)][0] >= IMAGE_AGAIN_S
+                         and snapshot_named(s.get("message", "")) == offered_at[ref(s)][1] != ""]
             except Exception as exc:  # noqa: BLE001  (looking must never end the wait)
                 log(f"image store: could not look at the pods: {exc}")
-                pods = []
-            if not pods:
+                pods, again = [], []
+            cand = pods + again
+            if not cand:
                 stuck_since = None
             elif stuck_since is None:
                 stuck_since = waited
-                log(f"image store: {pods[0]['pod']} is stuck ({pods[0]['reason']}: {pods[0]['message'][:160]}); "
+                log(f"image store: {cand[0]['pod']} is stuck ({cand[0]['reason']}: {cand[0]['message'][:160]}); "
                     f"repairing if it still is in {IMAGE_STUCK_S} s")
             elif waited - stuck_since >= IMAGE_STUCK_S:
-                offered |= {normalize_ref(s.get("image", "")) for s in pods}
+                for s in pods:
+                    offered_at.setdefault(ref(s), (waited, snapshot_named(s.get("message", ""))))
+                offered |= {ref(s) for s in pods}
+                again_done |= {ref(s) for s in again}
                 stuck_since = None
-                try:
-                    repair(pods)
-                except Exception as exc:  # noqa: BLE001  (a repair that fails must not end the wait)
-                    say(p, f"ONEMIND-K3S-IMAGES: could not repair the image store: {exc}")
+                for fn, group in ((repair, pods), (repair_again, again)):
+                    if not group:
+                        continue
+                    try:
+                        fn(group)
+                    except Exception as exc:  # noqa: BLE001  (a repair that fails must not end the wait)
+                        say(p, f"ONEMIND-K3S-IMAGES: could not repair the image store: {exc}")
         sleep(SETTLE_POLL_S)
         waited += SETTLE_POLL_S
     sync()
