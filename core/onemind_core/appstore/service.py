@@ -283,9 +283,10 @@ class AppStore:
                           reason=f"jetstream_{state['state']}",
                           details=[{"field": "spec.streams", "problem": state["reason"]}])
 
-    def app_schedule(self, app: AppEntry, params: dict | None = None) -> dict | None:
+    def app_schedule(self, app: AppEntry, params: dict | None = None, prefer: str | None = None) -> dict | None:
         """The machine and GPU request an install or update writes into the pods: the owner's machine
-        (placement.target) when params name one, else the best machine (placement.schedule)."""
+        (placement.target) when params name one, else the best machine (placement.schedule), keeping
+        `prefer` (the machine an approved plan named, F-42) while it can still run the app."""
         node_id = (params or {}).get("target_node")
         if node_id:
             sched = placement.target(app.manifest, self.gw.registry.list(), node_id,
@@ -295,7 +296,7 @@ class AppStore:
                 # N-04: the plan says the box scans the build that machine runs, for every kind of app.
                 sched = {**sched, "scan_arch": arch}
             return sched
-        return placement.schedule(app.manifest, self.gw.registry.list())
+        return placement.schedule(app.manifest, self.gw.registry.list(), prefer)
 
     def _check_target(self, app: AppEntry, params: dict) -> None:
         """Market 3.0 task 9: the owner's machine must run the app itself; no other machine stands in."""
