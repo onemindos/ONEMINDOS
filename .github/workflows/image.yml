@@ -5,7 +5,14 @@ name: image
 on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
-    paths: ['os/**', 'test/qemu/**', 'test/printing/**', 'cmd/**', 'internal/**', 'core/**', 'dashboard/**', 'ui/src/**', 'apps/**', 'go.mod', 'go.sum', '.dockerignore', 'Makefile', '.github/workflows/image.yml', '.github/workflows/battery.yml']
+    # The `!` patterns (founder, 2026-12-05) leave out files under os/ that nothing in the image build, the smoke or the
+    # battery reads: the update and ceremony guides at the top of os/update/ (os/update/*.md), the ceremony records,
+    # the update tools' own unit tests (run by unit tests, not here) and the ceremony rehearsal stand-ins (used only by
+    # scripts/ceremony-guide.py). A PR that changes only these no longer starts ~80 minutes of image build and boot
+    # tests. GitHub applies the patterns in order, the last match wins. Pushes, the nightly and dispatches keep the full
+    # list, so main still builds on every such change. scripts/ci-image-scope.py NOT_IMAGE lists the same patterns;
+    # test/unit/test_image_trigger_paths.py checks both.
+    paths: ['os/**', 'test/qemu/**', 'test/printing/**', 'cmd/**', 'internal/**', 'core/**', 'dashboard/**', 'ui/src/**', 'apps/**', 'go.mod', 'go.sum', '.dockerignore', 'Makefile', '.github/workflows/image.yml', '.github/workflows/battery.yml', '!os/update/*.md', '!os/update/ceremony-records/**', '!os/update/tests/**', '!os/update/rehearsal-standins.py']
   push:
     branches: [main, release/next]
     paths: ['os/**', 'test/qemu/**', 'test/printing/**', 'cmd/**', 'internal/**', 'core/**', 'dashboard/**', 'ui/src/**', 'apps/**', 'go.mod', 'go.sum', '.dockerignore', 'Makefile', '.github/workflows/image.yml', '.github/workflows/battery.yml']
