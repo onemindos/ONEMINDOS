@@ -208,6 +208,20 @@ describe('approval notifications open the named card', () => {
     let releaseLink!: (url: string | null) => void;
     const linking = new Promise<string | null>((resolve) => { releaseLink = resolve; });
     jest.spyOn(Linking, 'getInitialURL').mockReturnValue(linking);
+    // React Navigation waits for getInitialURL at most 150 ms of wall-clock time (useLinking.native), then shows
+    // the tabs anyway. On a loaded CI runner more than 150 ms can pass before the check below, so the test held
+    // only on fast machines. Hold that fallback until the link is released: the navigator then stays not ready
+    // for exactly as long as this test says, however slow the runner.
+    const heldFallbacks: Array<() => void> = [];
+    let linkReleased = false;
+    const realSetTimeout = globalThis.setTimeout;
+    jest.spyOn(globalThis, 'setTimeout').mockImplementation(((fn: (...a: unknown[]) => void, ms?: number, ...args: unknown[]) => {
+      if (ms === 150 && !linkReleased) {
+        heldFallbacks.push(() => fn(...args));
+        return 0 as unknown as ReturnType<typeof setTimeout>;
+      }
+      return realSetTimeout(fn, ms, ...args);
+    }) as unknown as typeof setTimeout);
     lastResponse.mockResolvedValue({
       actionIdentifier: 'review',
       notification: { request: { identifier: 'ntf-ios-cold', content: { data: { action_id: target } } } },
@@ -217,7 +231,11 @@ describe('approval notifications open the named card', () => {
     await render(<AppRoot deps={session} />);
     await waitFor(() => expect(clearResponse).toHaveBeenCalled());
     expect(screen.queryByTestId('tab-inbox')).toBeNull();
-    await act(async () => releaseLink(null));
+    await act(async () => {
+      linkReleased = true;
+      releaseLink(null);
+      heldFallbacks.forEach((f) => f());
+    });
     await expectTarget();
     expect(api.approve).not.toHaveBeenCalled();
     expect(api.deny).not.toHaveBeenCalled();
@@ -232,9 +250,11 @@ describe('approval notifications open the named card', () => {
 
     await render(<AppRoot deps={session} />);
     await waitFor(() => expect(notifications).toHaveBeenCalled());
-    await act(async () => undefined);
     // Only this phone's two daily brief notifications (on by default, founder 2026-12-02); no approval notice yet.
-    expect(schedule.mock.calls.map(([request]) => request.identifier)).toEqual(['onemind-brief-morning', 'onemind-brief-evening']);
+    // The briefs are scheduled once the navigator is up, a few awaits after the inbox fetch: wait for them rather
+    // than for one tick, which a loaded CI runner does not always give them.
+    await waitFor(() =>
+      expect(schedule.mock.calls.map(([request]) => request.identifier)).toEqual(['onemind-brief-morning', 'onemind-brief-evening']));
     schedule.mockClear();
 
     notifications.mockResolvedValue([item]);
