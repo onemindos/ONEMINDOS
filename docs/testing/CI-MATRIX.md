@@ -77,7 +77,7 @@ So the stall is real but not constant, and it is not tied to one CSS feature in 
 
 Until it is understood, WebKit skips those 5 screenshots, and the menu flow starts on Activity, so it never clicks on Home. `e2e/flows.spec.ts` "WK-1 ratchet" clicks on Home with `test.fail` in WebKit only, and `e2e/frames.spec.ts` counts frames on the three screens the same way. Because the stall is intermittent, a ratchet can also turn red when a lucky run passes; rerun the job before concluding it is fixed. Remove the markers and skips only after the WebKit job passes repeatedly with them removed.
 
-**Is it a Safari bug?** UNVERIFIED. Headless WebKit on Linux paints differently from Safari on a Mac or iPhone. Next steps: open Home in Safari with Web Inspector's Timelines recording (the founder's Safari check, TR-183), and bisect the three CSS features above with Playwright's WebKit in a disposable Linux VM.
+**Is it a Safari bug?** No. Not reproduced in real Safari (macOS 27.2: 50/50 rounds; iOS 27.2 simulator: 29/29 at 60 to 61 frames per second; 2026-12-05, same demo build as CI). It appears specific to Playwright's Linux WebKit build on the runners; the ratchets stay. The check is [`ui/test/real-safari/check.py`](../../ui/test/real-safari/README.md); run it again after a Safari or Playwright upgrade. Still open: bisecting the stall inside Playwright's Linux WebKit.
 
 ## 2. `apps-gate-all`: every app, both architectures, every week
 
