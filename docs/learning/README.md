@@ -58,6 +58,7 @@ Short answers to founder questions, saved so they are not lost in chat. Folder: 
 | 14 | [OneMind's own apps](founder/14-onemind-internal-apps.html) (web page: every built-in, built and planned app by state; built-in vs Market vs custom apps; how AI agents reach them; what to build next; 2026-11-26; open it in a browser) |
 | 15 | [One app on every device, own vs borrow, and the 3D map](founder/15-one-app-own-vs-borrow-and-3d-maps.md) (issues #1234, #1235; three shells + server-driven screens #641/#642 instead of an app per feature; own the experience, borrow the engine; MapLibre 2D, Cesium outdoor 3D, three.js indoor; 2026-11-26) |
 | 18 | [Release channels: one pipeline builds, channels promote the same bytes](founder/18-release-channels.md) (founder decision 2026-12-02; dev, security, beta, stable; what promote does; version names; where each image comes from; rollback of a bad promotion; open decisions) |
+| 19 | [Alpha, beta and the other release stages](founder/19-alpha-beta-and-release-stages.md) (founder question 2026-12-05; pre-alpha to LTS, what each promises and who uses it; version numbers; what moves OneMind from alpha to beta; stages versus channels) |
 
 Also from founder questions: [First Android build: the app live on a real phone, why the nightly APK crashed and how to build, install and connect it](android-first-build.md) (2026-11-26).
 
