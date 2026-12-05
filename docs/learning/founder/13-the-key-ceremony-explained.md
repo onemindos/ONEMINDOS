@@ -53,3 +53,29 @@ The founder has three YubiKeys, which is exactly what the move to hardware keys 
 ## What it will look like
 
 Once, with the key holders: follow `os/update/CEREMONY.md` (or `scripts/ceremony-guide.py`) on an offline computer, rehearsing first with throwaway keys. Each holder sets their own passphrase or PIN, which no agent ever sees. The only file that comes back into the repo is the public `root.json`. How long it takes depends on which version is used; nothing in the repo measures it yet.
+
+## How it works without the internet (added 2026-12-05)
+
+Asked by the founder on 2026-12-05: "how does it work without the internet". The offline computer gets all its software **before** it goes offline, does the secret work with **no network**, and only safe results travel to the online computer on a USB stick. The online computer is the only one that talks to GitHub.
+
+```
+ 1. PREPARE (online)               2. CEREMONY (offline)               3. PUBLISH (online)
+ ┌──────────────────┐              ┌──────────────────────┐            ┌──────────────────┐
+ │ Offline laptop   │   unplug     │ Offline laptop       │  transfer  │ Online computer  │
+ │ boots Debian USB │ ──network──► │ YubiKeys plugged in  │ ─────────► │ uploads to GitHub│
+ │ installs tools,  │              │ keys are MADE INSIDE │  drive     │ (root.json in a  │
+ │ copies OneMind   │              │ the YubiKeys; the    │ (public    │  PR, encrypted   │
+ │ scripts          │              │ owner types PINs     │  files +   │  signing keys as │
+ └──────────────────┘              └──────────────────────┘  age files)│  GitHub secrets) │
+                                                                       └──────────────────┘
+```
+
+- **Why offline:** whoever holds the root keys can make every OneMind box install anything. A computer with no network has no way in or out except the sticks the owner plugs in.
+- **Better still, the root keys never leave the YubiKeys.** A YubiKey makes the key inside its own chip and only ever gives out the public half and signatures, so even the offline computer never holds the secret.
+- **1. Prepare (about 20 minutes):** boot the laptop from the Debian live USB, connect once to install the YubiKey tools and copy the OneMind ceremony scripts, then turn off Wi-Fi and unplug the cable. A live USB keeps everything in memory and forgets it at shutdown.
+- **2. Ceremony (about 1.5 to 2 hours):** with the network off, each YubiKey makes its key and prints a proof that it did (`attestation OK`), the owner sets new PINs, and two YubiKeys together sign `root.json`. The day-to-day keys for the update service are made too and leave the laptop **only encrypted** with `age` and a passphrase chosen for the day.
+- **3. Publish (online):** the public `root.json` goes into the repository through a PR. Each encrypted key is unlocked straight into GitHub's secret store, never saved in plain form on the online computer. Then the transfer drive is wiped.
+- **Afterwards:** the YubiKeys live in three different places and are needed again about once a year, to renew `root.json`, or if a key must be replaced. Everyday update signing runs in GitHub with the day-to-day keys.
+- **A laptop that has Windows (or anything) on its disk is fine:** the live USB runs from memory and never touches the disk. Do not install Debian and do not open the Windows disk during the ceremony.
+
+The exact steps are in [`os/update/CEREMONY-RUNBOOK.md`](../../../os/update/CEREMONY-RUNBOOK.md) and the checklist in [`os/update/CEREMONY-CHECKLIST.md`](../../../os/update/CEREMONY-CHECKLIST.md) part Y.
