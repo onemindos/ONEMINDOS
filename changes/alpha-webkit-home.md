@@ -1,5 +1,5 @@
 ---
-pr: pending
+pr: 1702
 branch: alpha/webkit-home
 ---
-WK-1 (WebKit stops producing frames on Home, Appearance and the App Store): the cause is not yet proven, because the stall only happens in WebKit on the Linux runner and does not reproduce in WebKit on a Mac. This adds a frame-liveness ratchet for the three screens (expected to fail in WebKit, turns red when fixed) and one isolated probe per suspect CSS feature that prints its frames per second in the WebKit job log, so one CI run names the cause. Tests only.
+WK-1 closed: WebKit stops producing frames on Home, Appearance and the App Store did not reproduce on current code (a CI run measured 60 to 63 frames per second in WebKit). The WebKit skips and test.fail markers are removed, a frame-liveness check runs on the three screens in every engine and the Home click runs in WebKit, so a return of the stall fails CI. Tests and docs only.
