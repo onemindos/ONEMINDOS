@@ -68,7 +68,8 @@ def test_name_constraints(box):
     dns = sorted(n.value for n in nc.value.permitted_subtrees if isinstance(n, x509.DNSName))
     ips = sorted(str(n.value) for n in nc.value.permitted_subtrees if isinstance(n, x509.IPAddress))
     assert dns == ["box1.local", "onemind.internal", "onemind.local"]
-    assert ips == ["100.64.0.0/10", "fd7a:115c:a1e0::/48"]
+    # The mesh ranges, and the private LAN ranges (#1719: the HTTPS certificate names the box's LAN address).
+    assert ips == ["10.0.0.0/8", "100.64.0.0/10", "172.16.0.0/12", "192.168.0.0/16", "fd7a:115c:a1e0::/48"]
 
 
 def test_export_is_certificate_only(box):
@@ -124,6 +125,10 @@ def test_issue_refuses_names_outside_constraints(box):
         box.issue("bad", ["onemind.local"], ip_addresses=["192.0.2.10"])
     ok = box.issue("mesh", ["hub.onemind.internal"], ip_addresses=["100.64.0.1"])
     assert ok.dns_names == ("hub.onemind.internal",)
+    for public in ("8.8.8.8", "203.0.113.7", "2001:db8::1", "fd00::1"):
+        with pytest.raises(ValueError):
+            box.issue("bad", ["onemind.local"], ip_addresses=[public])
+    assert box.issue("lan", ["box1.local"], ip_addresses=["192.168.1.5"]).dns_names == ("box1.local",)
 
 
 def test_renewal(box, clock):
