@@ -45,6 +45,15 @@ DO_THEN = {("ci.yml", "lint"), ("ci.yml", "unit"), ("hygiene.yml", "hygiene")}
 # Required merge-queue jobs that need Docker: in the queue they try the merge-queue pool (onemind-mq) first.
 MQ_FIRST_KVM = {("ci-core.yml", "test-postgresql"), ("ci.yml", "mqtt-bridge"), ("ci.yml", "rauc-build")}
 
+# Docs fast lane (founder go 2026-12-05, scripts/docs_only.py): the required cheap jobs pick GitHub-hosted first when
+# docs-classify says the PR is documentation only. That first branch is pinned whole-string, per job, in test_docs_only.py;
+# this file reviews the rest of the expression, unchanged. Only the exact prefix at the very start is removed.
+DOCS_FIRST = "${{ needs.docs-classify.outputs.docs_only == 'true' && 'ubuntu-24.04' || "
+
+
+def without_docs_lane(ro):
+    return "${{ " + ro[len(DOCS_FIRST):] if isinstance(ro, str) and ro.startswith(DOCS_FIRST) else ro
+
 
 def workflows():
     for p in sorted(WF.glob("*.yml")):
@@ -112,7 +121,7 @@ class KvmRunnerPolicy(unittest.TestCase):
         }
         # ci-apps gate-kvm: a fixed runner list, with the whole trust expression in its `if` (and the hosted twin
         # `gate` taking exactly the opposite), so the KVM job and the hosted job can never both run or both skip.
-        got = {(wf, name): job["runs-on"] for wf, _, name, job in kvm_jobs()}
+        got = {(wf, name): without_docs_lane(job["runs-on"]) for wf, _, name, job in kvm_jobs()}
         apps = yaml.safe_load((WF / "ci-apps.yml").read_text())["jobs"]
         self.assertEqual(got.pop(("ci-apps.yml", "gate-kvm")), ["self-hosted", "onemind-kvm"])
         self.assertTrue(apps["gate-kvm"]["if"].endswith(f"&& ({kvm}) }}}}"), apps["gate-kvm"]["if"])
