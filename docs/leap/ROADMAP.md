@@ -1,0 +1,39 @@
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+# Roadmap after the sprint (founder, 2026-12-05)
+
+The order is fixed by the founder: **first the alpha list, then the standing tasks, then everything else.** How work is tested and released: [PIPELINE.md](PIPELINE.md).
+
+## 1. Alpha (now)
+| # | Item | Who |
+|---|---|---|
+| 1 | Power-cut image-store repair always works (F39, about 1 run in 5 fails today) | AI |
+| 2 | App-install approvals no longer refused as "plan changed" when placement data moves (F-42) | AI |
+| 3 | Build the alpha image, install it on an R530 lab VM, live tests with the S24 and the Mac desktop app | AI + founder |
+| 4 | One live desktop-app join over the mesh | AI + founder |
+| 5 | Key ceremony on three YubiKeys | founder |
+| 6 | First signed release, install on the Dell, prove update and rollback there | AI + founder |
+| 7 | The 7-day live week on the Dell | founder |
+
+Before anyone else uses it:
+- Remembered approval rules pin every parameter unless the owner opens one (G-8).
+- Phone approver key attestation, so the phone can "approve and remember" with fingerprint or face (#1697; D-028 unchanged).
+- Desktop mesh helper signed and notarized (needs the founder's Apple and Windows signing secrets).
+- Copyparty app rescan; Safari/iPhone Home screen stall (WK-1); test flakes NS1, F15, F08.
+- Pipeline tooling: daily-task suite on the lab ring, version check between clients and box, "Report a problem".
+
+## 2. Standing tasks (after the alpha)
+- **Port onto main:** permissions engine and its Settings screens (#1200–#1205, #1271–#1276); fabric signed jobs and the stop/revoke snapshot (#1165, #1210, then #1222); recovery kit leftovers (#1193, #1319); config export and sovereign copies (#1324, #1328, #1330); Sync (#1299, D-033); TAK bridge (D-032).
+- **Screens for built features:** 61 gateway features with no screen or command; 48 client-only API operations (#1661); signed catalogue and app registry screens.
+- **Not built yet:** Map twin, scenes, base map and placing the box on the map; Market kits and one-step image installs; Files copy count; plugin rollback; offline address lookup; passkeys on the Dell's screen; box code while kiosk is on; Talk to Legacy view (#1558, keep both Ask screens); Model Manager (#371, issue #240); Phone Hands; arm64 Mac VM (founder's go).
+- **Performance and clean-up:** dashboard reads per page load (55–70); six API contract findings; Tailscale fallback when Headscale is unreachable (#1648); Work audit events and quick-add follow-ups.
+- **Placeholders #1009–#1060:** planned future work, never closed.
+
+## 3. Later (founder picks the time)
+- **Air-gapped updates** (signed release on a USB stick, verified and approved at the box). See PIPELINE.md.
+- **XR** (decision entry first; open formats, WebXR, OpenXR).
+- **Other boards:** Pi 5, Jetson, cloud images, each with its own bug pass.
+
+## Founder calls recorded 2026-12-05
+- The DigitalOcean Kubernetes cluster is gone; nothing to migrate.
+- Gateway idle memory budget: raise it (already 150 MiB since 2026-12-03, `test/perf/budget.json`); no lazy-loading project.
+- No total feature freeze: fixes first, features when the founder picks them.
