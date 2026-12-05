@@ -44,6 +44,15 @@ NEEDS_HOSTED = re.compile(
     r"/dev/kvm|\bkvm\b|qemu-system|setup-qemu-action|setup-buildx-action|docker[ /]|docker\b\s+compose|"
     r"ANDROID_HOME|xcodebuild|make image|make battery|battery\.yml|\bk3d\b", re.I)
 
+# Docs fast lane (founder go 2026-12-05, scripts/docs_only.py): the required cheap jobs pick GitHub-hosted first when
+# docs-classify says the PR is documentation only. That first branch is pinned whole-string, per job, in test_docs_only.py;
+# this file reviews the rest of the expression, unchanged. Only the exact prefix at the very start is removed.
+DOCS_FIRST = "${{ needs.docs-classify.outputs.docs_only == 'true' && 'ubuntu-24.04' || "
+
+
+def without_docs_lane(ro):
+    return "${{ " + ro[len(DOCS_FIRST):] if isinstance(ro, str) and ro.startswith(DOCS_FIRST) else ro
+
 
 def workflows():
     for p in sorted(WF.glob("*.yml")):
@@ -71,7 +80,7 @@ class DoRunnerPolicy(unittest.TestCase):
     def test_selection_is_exactly_the_reviewed_expression(self):
         # Whole-string match: dropping the fork guard, the switch, or the fallback fails here.
         for wf, _, name, job in do_jobs():
-            self.assertEqual(job["runs-on"], WANT_BY_JOB.get((wf, name), WANT), f"{wf}:{name}")
+            self.assertEqual(without_docs_lane(job["runs-on"]), WANT_BY_JOB.get((wf, name), WANT), f"{wf}:{name}")
 
     def test_off_by_default_the_expression_falls_through_to_mac_then_hosted(self):
         # DO_RUNNER unset or off: the first operand is false, so the Mac / hosted tail decides, as before.
