@@ -81,7 +81,9 @@ public class OneMindApprovalKeyModule: Module {
       ]
     }
 
-    AsyncFunction("create") { (promise: Promise) in
+    // The challenge is Android Key Attestation's (#1705); Apple App Attest is its own issue (#1707), so it is
+    // ignored here and no chain is returned: the box records the key as hardware-reported (L1).
+    AsyncFunction("create") { (challenge: String?, promise: Promise) in
       guard self.biometrics() == "ok" else {
         promise.reject("ERR_NO_BIOMETRIC", "Face ID or Touch ID is not set up on this phone")
         return

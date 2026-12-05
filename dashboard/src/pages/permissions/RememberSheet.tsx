@@ -3,6 +3,8 @@
 //
 // 1. The person picks a lifetime (30 days preselected, 90, 180 or Forever), "end if unused for 14 days"
 //    (on), a daily limit, how they are told about uses, and which of this request's details may differ.
+//    Those unticked details are sent as explicit open keys (`open`, F-25): every other detail stays pinned to
+//    this request's value, and a request carrying a detail this one did not have is never covered.
 // 2. POST /v1/actions/{id}/approve-options with those choices: the gateway builds the narrowest rule,
 //    binds its hash into the passkey challenge and writes the summary shown here (never this page's text).
 // 3. The passkey signs (a rule that is not read-only needs the proven key, L2, and during the box's grace
@@ -42,7 +44,7 @@ export function RememberSheet({ action, onClose, onDone, sign = getPasskey }: {
   // shows), so the shared client's in-place step-up must never run a second ceremony or resend an approve.
   const { token } = useSignedIn();
   const sdk = useGateway(token);  // the shared client: step-up, verification and box-code handlers (noOwnClient.test)
-  const [choice, setChoice] = useState<Choice>({ lifetime: '30d', lapse_unused: true, per_day: 10, notify_after: 'digest', unpin: [] });
+  const [choice, setChoice] = useState<Choice>({ lifetime: '30d', lapse_unused: true, per_day: 10, notify_after: 'digest', open: [] });
   const [perDay, setPerDay] = useState('10'); // as typed: clamped on blur and when sent, never per keystroke
   const [challenge, setChallenge] = useState<Challenge>();
   const [busy, setBusy] = useState(false);
@@ -120,11 +122,11 @@ export function RememberSheet({ action, onClose, onDone, sign = getPasskey }: {
       </label>
       {params.length > 0 && (
         <fieldset>
-          <legend>Only for these details (untick one to allow any value)</legend>
+          <legend>Only for these details (untick one to allow any value; a request with other details always asks you)</legend>
           {params.map((k) => (
             <label key={k}>
-              <input type="checkbox" checked={!(choice.unpin ?? []).includes(k)}
-                onChange={(e) => pick({ unpin: e.target.checked ? (choice.unpin ?? []).filter((x) => x !== k) : [...(choice.unpin ?? []), k] })} />{' '}
+              <input type="checkbox" checked={!(choice.open ?? []).includes(k)}
+                onChange={(e) => pick({ open: e.target.checked ? (choice.open ?? []).filter((x) => x !== k) : [...(choice.open ?? []), k].sort() })} />{' '}
               {k} = {String(action.params[k])}
             </label>
           ))}

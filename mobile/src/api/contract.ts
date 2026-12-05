@@ -12,6 +12,10 @@ import type { components } from '@onemind/sdk';
 import type {
   Action,
   AppLinks,
+  ApproverKey,
+  ApproverKeyAttestation,
+  ApproverKeyRegisterBody,
+  AttestationChallenge,
   CatalogApp,
   FamilyProfile,
   FirstRunSettings,
@@ -74,4 +78,9 @@ export type ContractChecks = [
   // §12.41 first-run settings: what the phone reads back and what it sends.
   Expect<Agrees<FirstRunSettings, Schemas['OnboardingSettingsView']>>,
   Expect<Agrees<FirstRunSettingsBody, Schemas['OnboardingSettingsBody']>>,
+  // #1697/#1705: the approval key's attestation enrolment, what the phone sends and reads back.
+  Expect<Agrees<ApproverKey, Schemas['ApproverKey']>>,
+  Expect<Agrees<AttestationChallenge, Schemas['AttestationChallenge']>>,
+  Expect<Agrees<ApproverKeyAttestation, Schemas['ApproverKeyAttestation']>>,
+  Expect<Agrees<Omit<ApproverKeyRegisterBody, 'attestation'>, Schemas['ApproverKeyBody']>>,
 ];

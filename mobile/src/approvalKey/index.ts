@@ -7,9 +7,10 @@
 import { p256 } from '@noble/curves/nist.js';
 import { sha256 } from '@noble/hashes/sha2.js';
 import { bytesToHex, utf8ToBytes } from '@noble/hashes/utils.js';
-import { approvalKeyNative, type ApprovalKeyNative, type SecurityLevel } from '../../modules/onemind-approval-key';
+import { Platform } from 'react-native';
+import { approvalKeyNative, type ApprovalKeyNative, type CreatedKey, type SecurityLevel } from '../../modules/onemind-approval-key';
 import type { OneMindApi } from '../api/client';
-import { ApiError, type Action, type ApproveOptions, type DeviceSignature } from '../api/types';
+import { ApiError, type Action, type ApproverKey, type ApproverKeyLevel, type ApproveOptions, type DeviceSignature } from '../api/types';
 import { fromB64url } from '../lib/device';
 import { deleteSecret, loadSecret, saveSecret } from '../storage';
 
@@ -121,6 +122,12 @@ export interface ApprovalKeyRecord {
   keyId: string;
   publicKey: string;
   securityLevel: SecurityLevel;
+  /** #1705: the level the box recorded at enrolment (absent for keys enrolled before it: L1). */
+  level?: ApproverKeyLevel;
+  /** The box's level_reason: attested, attested_biometric_only, not_attested or software. */
+  levelReason?: string;
+  /** Set when the box refused this phone's attestation and the key was enrolled unverified: the box's reason code. */
+  attestationRefused?: string;
 }
 
 const STORE = 'onemind.approvalkey.v1';
@@ -138,27 +145,136 @@ export async function loadRecord(hubUrl: string): Promise<ApprovalKeyRecord | nu
   return null;
 }
 
+/** What the approval-key card says about the level the box recorded (D-028 names). */
+export function levelLabel(level: ApproverKeyLevel | undefined): string {
+  switch (level) {
+    case 'L3':
+      return 'Proven (L3): fingerprint or face only';
+    case 'L2':
+      return 'Proven (L2)';
+    default:
+      return 'Device check (L1)';
+  }
+}
+
 /**
- * Register a new key with the hub (#702). The hub asks for a passkey sign-in on this session in the
- * last minutes; its refusal is passed through. Android reports where the key lives, unverified, so the
- * kind is `hardware-reported` (or `software`).
+ * Why the box refused this phone's Key Attestation, in plain words. The codes are the gateway's
+ * (core/onemind_core/identity/android_attestation.py `AttestationError.reason`, and `challenge_invalid`
+ * from identity/service.py).
  */
-export async function enrol(api: OneMindApi, hubUrl: string, label: string, native: ApprovalKeyNative | undefined = approvalKeyNative): Promise<ApprovalKeyRecord> {
+export function attestationRefusalText(code: string | undefined): string {
+  switch (code) {
+    case 'boot_unverified':
+      return "this phone's bootloader is unlocked, or it runs a system its maker did not sign";
+    case 'no_biometric':
+      return 'the key also opened with a PIN, pattern or password, not only a fingerprint or face';
+    case 'no_user_auth':
+      return 'the key did not ask for a fingerprint or face on every use';
+    case 'revoked':
+      return "Google has revoked this phone's attestation certificate, so its secure hardware can no longer be trusted";
+    case 'unknown_root':
+    case 'chain_untrusted':
+      return "the phone's proof does not lead back to Google's attestation roots that the box knows";
+    case 'software_key':
+      return 'the key was made in software, not inside secure hardware';
+    case 'exportable':
+      return 'the key could be taken out of secure hardware';
+    case 'too_old':
+      return "this phone's secure hardware is too old to prove where the key lives";
+    case 'wrong_app':
+      return 'the key belongs to a build of the app the box does not know (a test or unofficial build)';
+    case 'wrong_challenge':
+    case 'challenge_invalid':
+      return "the box's one-time check expired or was already used; remove the key and set it up again to retry";
+    case 'wrong_key':
+      return 'the proof was made for a different key';
+    case 'malformed':
+      return "the phone's proof could not be read";
+    default:
+      return `the box could not verify this phone's proof${code ? ` (${code})` : ''}`;
+  }
+}
+
+/** The message after setting up the key: the level the box recorded, and why it stayed at L1 when it did. */
+export function enrolMessage(rec: ApprovalKeyRecord): string {
+  const base = 'Approval key set up. Read, write and sensitive approvals now ask for your fingerprint or face.';
+  if (rec.attestationRefused)
+    return `${base} The box recorded it as ${levelLabel('L1')}, not proven, because ${attestationRefusalText(rec.attestationRefused)}.`;
+  return `${base} The box recorded it as ${levelLabel(rec.level)}.`;
+}
+
+/** The box's `details[0].attestation` when it refused a key attestation (422 attestation_refused), else undefined. */
+function refusedAttestation(e: unknown): string | undefined {
+  if (!(e instanceof ApiError) || e.reason !== 'attestation_refused') return undefined;
+  return e.details?.find((d) => typeof d.attestation === 'string')?.attestation ?? 'unknown';
+}
+
+/**
+ * Register a new key with the hub (#702, #1705). The hub asks for a passkey sign-in on this session in the
+ * last minutes; its refusal is passed through.
+ *
+ * On Android the phone first asks the box for a one-time nonce and makes the key with Key Attestation, then
+ * registers it as `hardware-attested` with the certificate chain; the box verifies it and records L2 or L3.
+ * When the box refuses the attestation (422 attestation_refused) the same key is registered once more as
+ * `hardware-reported` (L1) and the record says why; the nonce is single use, so `hardware-attested` is never
+ * retried with it. A hub without the nonce route (404), an iPhone, or a key outside secure hardware takes the
+ * unverified path: `hardware-reported` (or `software`).
+ */
+export async function enrol(
+  api: OneMindApi,
+  hubUrl: string,
+  label: string,
+  native: ApprovalKeyNative | undefined = approvalKeyNative,
+  platform: string = Platform.OS,
+): Promise<ApprovalKeyRecord> {
   if (!native || !api.approverKeyRegister) throw new ApprovalKeyError('not_on_phone', 'this phone or hub has no approval keys');
-  let made: Awaited<ReturnType<ApprovalKeyNative['create']>>;
+  const register = api.approverKeyRegister.bind(api);
+  let nonce: string | undefined;
+  if (platform === 'android' && api.approverKeyAttestationChallenge) {
+    try {
+      nonce = (await api.approverKeyAttestationChallenge()).challenge;
+    } catch (e) {
+      if (!(e instanceof ApiError && e.status === 404)) throw e; // a hub from before #1697: enrol unverified
+    }
+  }
+  let made: CreatedKey;
   try {
-    made = await native.create();
+    made = await native.create(nonce ?? null);
   } catch (e) {
     throw fromNative(e);
   }
   pointFromSpki(made.publicKey);
+  const unverified = made.securityLevel === 'software' ? 'software' : 'hardware-reported';
+  const chain = made.chain ?? [];
+  const attest = nonce !== undefined && made.securityLevel !== 'software' && chain.length >= 2;
   try {
-    const k = await api.approverKeyRegister({
-      public_key: made.publicKey,
-      label,
-      key_kind: made.securityLevel === 'software' ? 'software' : 'hardware-reported',
-    });
-    const rec: ApprovalKeyRecord = { hubUrl, keyId: k.key_id, publicKey: made.publicKey, securityLevel: made.securityLevel };
+    let k: ApproverKey;
+    let refused: string | undefined;
+    if (attest) {
+      try {
+        k = await register({
+          public_key: made.publicKey,
+          label,
+          key_kind: 'hardware-attested',
+          attestation: { format: 'android-key', challenge: nonce as string, chain },
+        });
+      } catch (e) {
+        refused = refusedAttestation(e);
+        if (refused === undefined) throw e;
+        k = await register({ public_key: made.publicKey, label, key_kind: unverified });
+      }
+    } else {
+      k = await register({ public_key: made.publicKey, label, key_kind: unverified });
+    }
+    const rec: ApprovalKeyRecord = {
+      hubUrl,
+      keyId: k.key_id,
+      publicKey: made.publicKey,
+      securityLevel: made.securityLevel,
+      level: k.level ?? 'L1',
+      ...(k.level_reason ? { levelReason: k.level_reason } : {}),
+      ...(refused ? { attestationRefused: refused } : {}),
+    };
     await saveSecret(STORE, JSON.stringify(rec));
     return rec;
   } catch (e) {

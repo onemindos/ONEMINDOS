@@ -253,6 +253,9 @@ export interface RememberChoice {
   lifetime?: '30d' | '90d' | '180d' | 'forever';
   lapse_unused?: boolean;
   per_day?: number;
+  /** Open keys (F-25): details that may take any value; every other detail stays pinned, and a request with a detail this one lacked is never covered. */
+  open?: string[];
+  /** @deprecated the old name for `open`; the hub joins the two lists. */
   unpin?: string[];
   notify_after?: 'each' | 'digest' | 'silent';
 }
@@ -380,12 +383,43 @@ export interface DeviceSignature {
   signature: string;
 }
 
+export type ApproverKeyLevel = 'L1' | 'L2' | 'L3';
+
+/** #1697 `POST /v1/auth/approver-keys/attestation-challenge`: a one-time nonce (base64url) for Key Attestation. */
+export interface AttestationChallenge {
+  challenge: string;
+  expires_at: string;
+}
+
+/** #1697: Android Key Attestation sent with a hardware-attested key. */
+export interface ApproverKeyAttestation {
+  format: 'android-key';
+  challenge: string;
+  /** The Keystore chain, leaf first, each certificate DER base64url. */
+  chain: string[];
+}
+
+export interface ApproverKeyRegisterBody {
+  public_key: string;
+  label: string;
+  key_kind: 'hardware-attested' | 'hardware-reported' | 'software';
+  attestation?: ApproverKeyAttestation;
+}
+
 /** #702 `POST/GET /v1/auth/approver-keys`: a phone's approval key as the hub keeps it (public key only). */
 export interface ApproverKey {
   key_id: string;
   label: string;
   key_kind: string;
   fingerprint: string;
+  /** #1697: what enrolment proved (D-028). L2/L3 only for a verified hardware attestation; absent on older hubs (L1). */
+  level?: ApproverKeyLevel;
+  /** attested, attested_biometric_only, not_attested or software. */
+  level_reason?: string;
+  /** tee or strongbox, from the attestation; null when not attested. */
+  security_level?: string | null;
+  /** The attested make and model, when the phone shares it (this app never asks for device IDs, so usually null). */
+  model?: string | null;
   created_at: string;
   last_used_at: string | null;
   revoked_at: string | null;
@@ -577,8 +611,15 @@ export interface ApiErrorBody {
   message: string;
   reason?: string;
   request_id?: string;
-  details?: Array<{ field?: string; problem?: string }>;
+  details?: ApiErrorDetail[];
   retry_after_s?: number | null;
+}
+
+/** One entry of an error's `details`. `attestation` (#1697): why the box refused a key attestation. */
+export interface ApiErrorDetail {
+  field?: string;
+  problem?: string;
+  attestation?: string;
 }
 
 export class ApiError extends Error {
@@ -589,12 +630,14 @@ export class ApiError extends Error {
   readonly retryAfterS?: number;
   /** RFC 9449 §8: the server wants a fresh DPoP proof carrying this nonce. */
   readonly dpopNonce?: string;
+  /** The error body's `details`, when the hub sent any (e.g. `[{ attestation: 'boot_unverified' }]`). */
+  readonly details?: ApiErrorDetail[];
 
   constructor(
     status: number,
     code: ApiError['code'],
     message: string,
-    extra: { reason?: string; retryAfterS?: number; dpopNonce?: string } = {},
+    extra: { reason?: string; retryAfterS?: number; dpopNonce?: string; details?: ApiErrorDetail[] } = {},
   ) {
     super(message);
     this.name = 'ApiError';
@@ -603,6 +646,7 @@ export class ApiError extends Error {
     this.reason = extra.reason;
     this.retryAfterS = extra.retryAfterS;
     this.dpopNonce = extra.dpopNonce;
+    this.details = extra.details;
   }
 }
 

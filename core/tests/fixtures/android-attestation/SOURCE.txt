@@ -1,0 +1,14 @@
+SPDX-License-Identifier: Apache-2.0
+
+Real Android Key Attestation certificate chains (public test data, no private keys), copied unchanged (renamed from .pem to .crt, because
+the repo ignores *.pem) from
+Google's android-key-attestation project, Apache License 2.0:
+
+  https://github.com/google/android-key-attestation/tree/master/src/test/resources/pem
+  tee/       = algorithm_EC_SecurityLevel_TEE/cert0.pem .. cert3.pem (here cert0.crt .. cert3.crt)
+  strongbox/ = algorithm_EC_SecurityLevel_StrongBox/cert0.pem .. cert3.pem (here cert0.crt .. cert3.crt)
+  Fetched 2026-12-05.
+
+cert0 is the key certificate made by the phone, cert3 the root. The TEE chain ends at Google's production
+hardware attestation root (the 2016 copy of the RSA root key, which OneMind trusts by key); the StrongBox
+chain ends at a pre-production root that is not on Google's list. Used by core/tests/test_android_attestation.py.

@@ -3,13 +3,25 @@
 import type { ApprovalKeyNative } from '../../modules/onemind-approval-key';
 import { Features, HttpApi, OP } from '../api/client';
 import { makeActions } from '../api/fixtures';
-import { ApiError, type Action, type ApproveOptions } from '../api/types';
+import { ApiError, type Action, type ApproverKey, type ApproveOptions } from '../api/types';
 import { decide } from '../lib/approvals';
 import { toB64url } from '../lib/device';
 import type { Passkeys } from '../lib/webauthn';
 import { v0Api } from '../test/fakes';
 import { fakeKey } from './testKey';
-import { enrol, forget, loadRecord, makeSigner, pointFromSpki, signingPayload, verifyDeviceSignature, type ApprovalKeyRecord } from '.';
+import {
+  attestationRefusalText,
+  enrol,
+  enrolMessage,
+  forget,
+  levelLabel,
+  loadRecord,
+  makeSigner,
+  pointFromSpki,
+  signingPayload,
+  verifyDeviceSignature,
+  type ApprovalKeyRecord,
+} from '.';
 
 let n = 0;
 const challenge = () => `Y2hhbGxlbmdl${++n}`;
@@ -199,5 +211,171 @@ describe('enrolment', () => {
 
   it('without the native module (Expo Go, or a build without it) there is no enrolment', async () => {
     await expect(enrol(v0Api({ approverKeyRegister: jest.fn() }), 'https://hub.example', 'p', undefined)).rejects.toMatchObject({ kind: 'not_on_phone' });
+  });
+});
+
+describe('enrolment with Android Key Attestation (#1705)', () => {
+  const NONCE = 'bm9uY2UtZnJvbS10aGUtYm94';
+  const CHAIN = ['bGVhZg', 'aW50ZXJtZWRpYXRl', 'cm9vdA'];
+  const key = (over: Partial<ApproverKey> = {}): ApproverKey => ({
+    key_id: 'ak_att', label: 'Galaxy S24', key_kind: 'hardware-attested', fingerprint: 'sha256:f',
+    level: 'L3', level_reason: 'attested_biometric_only', security_level: 'tee', model: null,
+    created_at: '', last_used_at: null, revoked_at: null, ...over,
+  });
+  const refusal = (code: string) =>
+    new ApiError(422, 'conflict', "this phone's key attestation was refused", { reason: 'attestation_refused', details: [{ attestation: code }] });
+
+  function setup(over: { register?: jest.Mock; challenge?: jest.Mock; chain?: string[] | null; level?: string } = {}) {
+    const k = fakeKey();
+    k.native.create.mockImplementation(async (c?: string | null) => ({
+      publicKey: k.spki,
+      securityLevel: (over.level ?? 'strongbox') as never,
+      chain: over.chain === undefined ? (c ? CHAIN : null) : over.chain,
+    }));
+    const approverKeyAttestationChallenge = over.challenge ?? jest.fn(async () => ({ challenge: NONCE, expires_at: '2030-01-01T00:00:00Z' }));
+    const approverKeyRegister = over.register ?? jest.fn(async () => key());
+    const api = v0Api({ approverKeyRegister, approverKeyAttestationChallenge });
+    return { k, api, approverKeyRegister, approverKeyAttestationChallenge };
+  }
+
+  it('asks the box for a nonce, makes the key with it, and registers hardware-attested with the chain', async () => {
+    const { k, api, approverKeyRegister, approverKeyAttestationChallenge } = setup();
+    const r = await enrol(api, 'https://hub.example', 'Galaxy S24', k.native, 'android');
+    expect(approverKeyAttestationChallenge).toHaveBeenCalledTimes(1);
+    expect(k.native.create).toHaveBeenCalledWith(NONCE);
+    expect(approverKeyRegister).toHaveBeenCalledTimes(1);
+    expect(approverKeyRegister).toHaveBeenCalledWith({
+      public_key: k.spki,
+      label: 'Galaxy S24',
+      key_kind: 'hardware-attested',
+      attestation: { format: 'android-key', challenge: NONCE, chain: CHAIN },
+    });
+    expect(r).toMatchObject({ keyId: 'ak_att', level: 'L3', levelReason: 'attested_biometric_only' });
+    expect(r.attestationRefused).toBeUndefined();
+    expect(await loadRecord('https://hub.example')).toEqual(r);
+    expect(enrolMessage(r)).toMatch(/recorded it as Proven \(L3\): fingerprint or face only\.$/);
+    expect(k.native.remove).not.toHaveBeenCalled();
+  });
+
+  it.each(['boot_unverified', 'no_biometric', 'no_user_auth', 'revoked', 'unknown_root', 'chain_untrusted', 'software_key', 'exportable',
+    'too_old', 'wrong_app', 'wrong_challenge', 'wrong_key', 'malformed', 'challenge_invalid'])(
+    'when the box refuses the attestation (%s) it keeps the key, registers it once as hardware-reported and says why',
+    async (code) => {
+      const register = jest
+        .fn()
+        .mockRejectedValueOnce(refusal(code))
+        .mockResolvedValueOnce(key({ key_kind: 'hardware-reported', level: 'L1', level_reason: 'not_attested', security_level: null }));
+      const { k, api, approverKeyAttestationChallenge } = setup({ register });
+      const r = await enrol(api, 'https://hub.example', 'Galaxy S24', k.native, 'android');
+      expect(register).toHaveBeenCalledTimes(2);
+      expect(register.mock.calls[0][0]).toMatchObject({ key_kind: 'hardware-attested' });
+      // The nonce is single use: the second call never claims hardware-attested and carries no attestation.
+      expect(register.mock.calls[1][0]).toEqual({ public_key: k.spki, label: 'Galaxy S24', key_kind: 'hardware-reported' });
+      expect(approverKeyAttestationChallenge).toHaveBeenCalledTimes(1);
+      expect(k.native.create).toHaveBeenCalledTimes(1);
+      expect(k.native.remove).not.toHaveBeenCalled();
+      expect(r).toMatchObject({ level: 'L1', attestationRefused: code });
+      expect(await loadRecord('https://hub.example')).toEqual(r);
+      const msg = enrolMessage(r);
+      expect(msg).toMatch(/Device check \(L1\), not proven, because /);
+      expect(msg).toContain(attestationRefusalText(code));
+      expect(attestationRefusalText(code)).not.toMatch(/could not verify/); // every known code has its own words
+    },
+  );
+
+  it('an unlocked bootloader is named in plain words', () => {
+    expect(attestationRefusalText('boot_unverified')).toMatch(/bootloader is unlocked/);
+    expect(attestationRefusalText('something_new')).toMatch(/could not verify .*\(something_new\)/);
+  });
+
+  it('a refusal without a reason code still falls back, and the message stays honest', async () => {
+    const register = jest
+      .fn()
+      .mockRejectedValueOnce(new ApiError(422, 'conflict', 'refused', { reason: 'attestation_refused' }))
+      .mockResolvedValueOnce(key({ key_kind: 'hardware-reported', level: 'L1' }));
+    const { k, api } = setup({ register });
+    const r = await enrol(api, 'https://hub.example', 'p', k.native, 'android');
+    expect(r.attestationRefused).toBe('unknown');
+    expect(register).toHaveBeenCalledTimes(2);
+  });
+
+  it('a hub without the nonce route (404) gets the hardware-reported path', async () => {
+    const challenge = jest.fn(async () => {
+      throw new ApiError(404, 'not_found', 'Not Found');
+    });
+    const register = jest.fn(async () => key({ key_kind: 'hardware-reported', level: undefined, level_reason: undefined }));
+    const { k, api } = setup({ challenge, register });
+    const r = await enrol(api, 'https://hub.example', 'p', k.native, 'android');
+    expect(k.native.create).toHaveBeenCalledWith(null);
+    expect(register).toHaveBeenCalledTimes(1);
+    expect(register).toHaveBeenCalledWith({ public_key: k.spki, label: 'p', key_kind: 'hardware-reported' });
+    expect(r).toMatchObject({ level: 'L1' });
+    expect(r.attestationRefused).toBeUndefined();
+  });
+
+  it('any other refusal of the nonce (owner only, too many set-ups) is passed through and makes no key', async () => {
+    const challenge = jest.fn(async () => {
+      throw new ApiError(429, 'rate_limited', 'too many key set-ups in progress', { reason: 'too_many_pending' });
+    });
+    const { k, api, approverKeyRegister } = setup({ challenge });
+    await expect(enrol(api, 'https://hub.example', 'p', k.native, 'android')).rejects.toMatchObject({ reason: 'too_many_pending' });
+    expect(k.native.create).not.toHaveBeenCalled();
+    expect(approverKeyRegister).not.toHaveBeenCalled();
+  });
+
+  it('any other register refusal (step-up, conflict) deletes the new key and is not retried', async () => {
+    const register = jest.fn(async () => {
+      throw new ApiError(409, 'conflict', 'too many approver keys; revoke one first');
+    });
+    const { k, api } = setup({ register });
+    await expect(enrol(api, 'https://hub.example', 'p', k.native, 'android')).rejects.toMatchObject({ status: 409 });
+    expect(register).toHaveBeenCalledTimes(1);
+    expect(k.native.remove).toHaveBeenCalled();
+  });
+
+  it('an iPhone never asks for the nonce and registers hardware-reported', async () => {
+    const { k, api, approverKeyRegister, approverKeyAttestationChallenge } = setup({ level: 'secure-enclave' });
+    await enrol(api, 'https://hub.example', 'iPhone', k.native, 'ios');
+    expect(approverKeyAttestationChallenge).not.toHaveBeenCalled();
+    expect(k.native.create).toHaveBeenCalledWith(null);
+    expect((approverKeyRegister.mock.calls[0] as unknown as [{ key_kind: string }])[0].key_kind).toBe('hardware-reported');
+  });
+
+  it('a software key or a phone that returns no chain is registered unverified, not as hardware-attested', async () => {
+    const soft = setup({ level: 'software' });
+    await enrol(soft.api, 'https://hub.example', 'p', soft.k.native, 'android');
+    expect(soft.approverKeyRegister.mock.calls[0]).toEqual([{ public_key: soft.k.spki, label: 'p', key_kind: 'software' }]);
+    const bare = setup({ chain: null });
+    await enrol(bare.api, 'https://hub.example', 'p', bare.k.native, 'android');
+    expect(bare.approverKeyRegister.mock.calls[0]).toEqual([{ public_key: bare.k.spki, label: 'p', key_kind: 'hardware-reported' }]);
+  });
+
+  it('labels the levels as the card shows them', () => {
+    expect(levelLabel('L3')).toBe('Proven (L3): fingerprint or face only');
+    expect(levelLabel('L2')).toBe('Proven (L2)');
+    expect(levelLabel('L1')).toBe('Device check (L1)');
+    expect(levelLabel(undefined)).toBe('Device check (L1)');
+  });
+
+  it('the live client asks for the nonce and sends the chain in the register body; a refusal carries its reason code', async () => {
+    const answers = [
+      new Response(JSON.stringify({ challenge: NONCE, expires_at: '2030-01-01T00:00:00Z' }), { status: 200, headers: { 'Content-Type': 'application/json' } }),
+      new Response(JSON.stringify({ error: 'conflict', message: 'refused', reason: 'attestation_refused', details: [{ attestation: 'boot_unverified' }] }), {
+        status: 422,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+    ];
+    const fetchFn = jest.fn(async () => answers.shift()!);
+    const api = new HttpApi({ token: 't', baseUrl: 'https://h', fetchFn });
+    expect(await api.approverKeyAttestationChallenge()).toEqual({ challenge: NONCE, expires_at: '2030-01-01T00:00:00Z' });
+    const body = { public_key: 'pk', label: 'p', key_kind: 'hardware-attested' as const, attestation: { format: 'android-key' as const, challenge: NONCE, chain: CHAIN } };
+    const err = await api.approverKeyRegister(body).catch((e: unknown) => e);
+    const calls = fetchFn.mock.calls as unknown as Array<[string, RequestInit]>;
+    expect(calls[0]![0]).toBe('https://h/v1/auth/approver-keys/attestation-challenge');
+    expect(calls[0]![1].method).toBe('POST');
+    expect(calls[1]![0]).toBe('https://h/v1/auth/approver-keys');
+    expect(JSON.parse(calls[1]![1].body as string)).toEqual(body);
+    expect(err).toBeInstanceOf(ApiError);
+    expect(err).toMatchObject({ status: 422, reason: 'attestation_refused', details: [{ attestation: 'boot_unverified' }] });
   });
 });
