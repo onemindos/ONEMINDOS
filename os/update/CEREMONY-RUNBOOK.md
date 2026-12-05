@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Key ceremony runbook: the order of the day (first signed release)
 
-**What this is.** The one-page order of the whole job, from preparation to the first signed update on the Dell, after reviewer 8's outline (rv8 §5). It names each step; the commands and checks are in the **single source**: [CEREMONY.md](CEREMONY.md#rehearsal-checklist) ("Rehearsal checklist") and [CEREMONY-CHECKLIST.md](CEREMONY-CHECKLIST.md) part Y (Y0 to Y17) and part C. If this page and those differ, they win. [STEP5-SIGNED-UPDATE.md](STEP5-SIGNED-UPDATE.md) is superseded. You (Zeus) run every step; no agent sees a PIN, a passphrase or a private key.
+**What this is.** The one-page order of the whole job, from preparation to the first signed update on the Dell, after reviewer 8's outline (rv8 §5). It names each step; the commands and checks are in the **single source**: [CEREMONY.md](CEREMONY.md#rehearsal-checklist) ("Rehearsal checklist") and [CEREMONY-CHECKLIST.md](CEREMONY-CHECKLIST.md) part Y (Y0 to Y17) and part C. If this page and those differ, they win. **How to run it:** `python3 scripts/ceremony-guide.py --yubikey` on the offline PC walks steps 2 to 10 (part Y, Y0 to Y9) and `--yubikey --online <drive>` on the online computer walks step 11 (Y10 to Y13); see CEREMONY-CHECKLIST.md part Y. The printed checklist stays the paper record. [STEP5-SIGNED-UPDATE.md](STEP5-SIGNED-UPDATE.md) is superseded. You (Zeus) run every step; no agent sees a PIN, a passphrase or a private key.
 
 **Words.** *Offline PC*: a spare x86 laptop booted from a Debian live USB, never networked. *Transfer drive*: the exFAT stick that carries files between it and the online computer; private files on it are only ever `age`-encrypted, so the online computer can be the Mac (rv8 F9). *RAUC CA*: the certificate every box trusts for bundles (`/etc/rauc/keyring.pem`); *signer*: the yearly key the nightly signs bundles with, issued by the CA.
 
@@ -12,7 +12,7 @@
    - Print CEREMONY-CHECKLIST part Y.
 2. **Boot the offline PC** from the live USB; network off. `umask 077`, unset the env secrets. Check `date -u` against a phone (Y3).
 3. **Rehearse** (Y0): `rehearse-tokens` and `scripts/rauc-ca.sh rehearse <new dir>` must print `REHEARSAL PASSED`.
-4. **Spare YubiKey trial** (CEREMONY.md step 2, Y1), then reset the spare.
+4. **The trial** (CEREMONY.md step 2, Y1) on a spare or, with no spare, on one of the three production keys, then reset it; nothing from the trial is kept.
 5. **Prepare A, B and C** (Y2): new PIN, new PUK, management key `--generate --protect`, slot 9c empty. PINs and PUKs on paper for the envelope.
 6. **`yubikey-key` for A, B and C**, one at a time (Y4). Each must say `attestation OK`. Write the serials and key IDs on paper.
 7. **`online-keys`, `create security 2 A B c.pub`, `check 2 3`** (Y5 to Y7). Copy the sha256 onto the sheet.
