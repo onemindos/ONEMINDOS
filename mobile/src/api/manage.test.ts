@@ -67,6 +67,15 @@ describe('backups (§12.12)', () => {
     expect(header(c, 'Idempotency-Key')).toBe('k-1');
   });
 
+  it('an SSH session report sends its idempotency key as a header, not in the body', async () => {
+    const r = api(200, { recorded: true });
+    await r.api.reportSshSession({ event: 'opened', fingerprint: 'SHA256:x', host: 'h.mesh.example', idempotencyKey: 'k-ssh' });
+    const c = r.calls[0]!;
+    expect(c).toMatchObject({ url: 'https://hub.test/v1/ssh/sessions', init: { method: 'POST' } });
+    expect(bodyOf(c)).toEqual({ event: 'opened', fingerprint: 'SHA256:x', host: 'h.mesh.example' });
+    expect(header(c, 'Idempotency-Key')).toBe('k-ssh');
+  });
+
   it('a verify is a request too, never approving itself', async () => {
     const r = api(202, { id: 'act-10', state: 'awaiting_approval' });
     await r.api.requestBackupVerify({ idempotencyKey: 'k-2' });
