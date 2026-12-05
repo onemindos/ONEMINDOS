@@ -42,6 +42,7 @@ Every agent (Claude, Codex, GPT, Hermes or any other) follows this. It replaces 
 - **Who may do it.** Only the merge coordinator, the Claude session holding the founder's standing permission (given 2026-12-03, revocable). Builder agents never merge, never bypass protection and never change repository settings. A real test failure always means a fix round first, never a quick merge.
 - **A failing train holds only itself.** It gets one fix round (one push); the other trains keep landing.
 - **No idle runners, no starved merges.** While a train is landing or in the merge queue, its jobs come first: lower-priority runs (drafts, informational app gates) are cancelled and rerun afterwards. Changing many PRs' base branch at once starts a run on each one; cancel those that are not needed.
+- **Docs fast lane (founder, 2026-12-05).** A PR that changes only documentation (the allow-list in `scripts/docs_only.py`: `docs/**` text and pictures, `.md` in `research-output/`, `research/`, `context/`, top-level `.md` files and `changes/` fragments, and no other file mentions them) gets `lint` and `unit` reported as success in seconds on GitHub-hosted ("docs only: skipped"); `dco`, `hygiene`, the change-fragment check and `merge-gate` still run for real. One non-doc file means full CI as before.
 
 ## Engineering: where code lives and how to build it
 Run every command from the repo root. On a Mac, install the tools once:
