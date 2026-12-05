@@ -253,6 +253,9 @@ export interface RememberChoice {
   lifetime?: '30d' | '90d' | '180d' | 'forever';
   lapse_unused?: boolean;
   per_day?: number;
+  /** Open keys (F-25): details that may take any value; every other detail stays pinned, and a request with a detail this one lacked is never covered. */
+  open?: string[];
+  /** @deprecated the old name for `open`; the hub joins the two lists. */
   unpin?: string[];
   notify_after?: 'each' | 'digest' | 'silent';
 }

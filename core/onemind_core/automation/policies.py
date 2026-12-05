@@ -80,6 +80,16 @@ class Allow(BaseModel):
     types: list[str] = Field(min_length=1, max_length=20)
     requested_by: list[str] = Field(min_length=1, max_length=20)
     params: dict[str, dict] = Field(default_factory=dict)
+    open: list[str] | None = Field(
+        default=None, max_length=20,
+        description="open keys (F-25): when set, the rule is closed: a request matches only if every parameter it "
+                    "carries is constrained in params or named here, and a named parameter may take any value. "
+                    "Approve and remember always sets it ([] = only the pinned parameters). Left out, parameters "
+                    "params does not name are not checked (rules written by hand before open keys).")
+
+    def dump(self) -> dict:
+        """The stored JSON: `open` only when it is set, so a rule without open keys keeps its old shape."""
+        return self.model_dump(exclude={"open"} if self.open is None else set())
 
 
 class Limits(JsonBody):
@@ -182,6 +192,15 @@ def _param_ok(value: object, c: dict) -> bool:
         if k in c and not (isinstance(value, (int, float)) and not isinstance(value, bool) and ok(value, c[k])):
             return False
     return True
+
+
+def closed_keys_ok(allow: dict, params: dict) -> bool:
+    """Open keys (F-25, G-8): a closed rule (`open` set) covers a request only when every parameter the request
+    carries is constrained in `params` or named in `open`. A rule without `open` checks only what it names."""
+    open_keys = allow.get("open")
+    if open_keys is None:
+        return True
+    return set(params) <= set(allow.get("params") or {}) | set(open_keys)
 
 
 def canonical_location(loc: str) -> str | None:
@@ -380,6 +399,15 @@ class PolicyService:
                                      " (wildcards are no longer accepted)")
             for name, c in body.allow.params.items():
                 _check_constraint(name, c)
+            if body.allow.open is not None:
+                for name in body.allow.open:
+                    if not PARAM_NAME_RE.match(name):
+                        raise ValueError(f"allow.open: bad parameter name {name!r}")
+                if len(set(body.allow.open)) != len(body.allow.open):
+                    raise ValueError("allow.open lists a parameter twice")
+                both = sorted(set(body.allow.open) & set(body.allow.params))
+                if both:
+                    raise ValueError(f"allow.open names a parameter params also constrains: {', '.join(both)}")
             if "app.update" in body.allow.types and body.window_id is None:
                 raise ValueError("app.update needs a window_id (F-6: patch updates inside the window)")
             if body.accept_injection_risk:
@@ -449,7 +477,7 @@ class PolicyService:
 
     @staticmethod
     def _columns(body: PolicyBody) -> dict:
-        return {"name": body.name, "allow": body.allow.model_dump(), "per_day": body.limits.per_day,
+        return {"name": body.name, "allow": body.allow.dump(), "per_day": body.limits.per_day,
                 "max_uses": body.limits.max_uses, "bytes_per_day": body.limits.bytes_per_day,
                 "items_per_day": body.limits.items_per_day, "window_id": body.window_id,
                 "expires_at": FOREVER if body.forever else utc(body.expires_at), "forever": body.forever,
@@ -534,7 +562,18 @@ class PolicyService:
             note("allow.requested_by", not set(new.allow.requested_by) <= set(old.allow.requested_by))
         if new.allow.params != old.allow.params:
             kept = all(new.allow.params.get(k) == c for k, c in old.allow.params.items())
-            note("allow.params", not kept)
+            # In a closed rule (open keys) a parameter neither constrained nor open is refused, so constraining
+            # one more lets requests through that were refused before: that widens too.
+            added = set(new.allow.params) - set(old.allow.params) - set(old.allow.open or ())
+            note("allow.params", not kept or (old.allow.open is not None and bool(added)))
+        if new.allow.open != old.allow.open:
+            if new.allow.open is None:
+                widens = True  # closed -> unchecked extra parameters
+            elif old.allow.open is None:
+                widens = False  # closing the rule only refuses more
+            else:
+                widens = not set(new.allow.open) <= set(old.allow.open)
+            note("allow.open", widens)
         for k in ("per_day", "max_uses", "bytes_per_day", "items_per_day"):
             a, b = getattr(old.limits, k), getattr(new.limits, k)
             if a != b:
@@ -724,6 +763,9 @@ class PolicyService:
                                        and self._wildcard_covers(kind, who)):
                 continue
             if not all(_param_ok(params.get(k), c) for k, c in p["allow"]["params"].items()):
+                continue
+            if not closed_keys_ok(p["allow"], params):
+                reason = "parameter_not_pinned"
                 continue
             if action_type == "app.update":
                 problem = self._f6_problem(params, at)

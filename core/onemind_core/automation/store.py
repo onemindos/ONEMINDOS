@@ -65,6 +65,29 @@ def _automation_v3(conn) -> None:
         if name not in have:
             conn.execute(text(f"ALTER TABLE automation_policy_uses ADD COLUMN {name} {kind}"))
 
+# F-25 / G-8 open keys: a rule made by "Approve and remember" (created_from set) was stored without `allow.open`,
+# so it ignored every parameter it did not pin: one made from a request with no parameters matched a request with
+# any parameters. Such a rule now becomes closed with no open keys: it covers only requests whose parameters are
+# all pinned, so a parameterless one covers only parameterless requests. Tightening a rule needs no owner proof
+# (D-028: every tightening stays L0); the revision goes up so the change shows in the rule's history. A key the
+# owner had unticked is not known any more (the old rule simply left it out), so it closes too: the next such
+# request waits for the owner, who can remember it again. Rules written by hand keep their shape.
+@SCHEMA.step(4, "F-25 open keys: remembered standing approvals stop matching parameters they did not pin")
+def _automation_v4(conn) -> None:
+    import json
+
+    from sqlalchemy import JSON, bindparam, text
+
+    rows = conn.execute(text("SELECT id, allow FROM automation_policies WHERE created_from IS NOT NULL")).all()
+    put = text("UPDATE automation_policies SET allow = :a, revision = revision + 1 WHERE id = :i") \
+        .bindparams(bindparam("a", type_=JSON))
+    for pid, allow in rows:
+        allow = json.loads(allow) if isinstance(allow, str) else allow
+        if not isinstance(allow, dict) or allow.get("open") is not None:
+            continue
+        conn.execute(put, {"i": pid, "a": {**allow, "open": []}})
+
+
 _CROCKFORD = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
 
 

@@ -2058,6 +2058,22 @@
       "Allow": {
         "additionalProperties": false,
         "properties": {
+          "open": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "maxItems": 20,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "open keys (F-25): when set, the rule is closed: a request matches only if every parameter it carries is constrained in params or named here, and a named parameter may take any value. Approve and remember always sets it ([] = only the pinned parameters). Left out, parameters params does not name are not checked (rules written by hand before open keys).",
+            "title": "Open"
+          },
           "params": {
             "additionalProperties": {
               "additionalProperties": true,
@@ -25594,6 +25610,15 @@
             "title": "Notify After",
             "type": "string"
           },
+          "open": {
+            "description": "parameter names that may take any value (open keys); every other parameter stays this request's value, and a parameter this request did not have is refused",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 20,
+            "title": "Open",
+            "type": "array"
+          },
           "per_day": {
             "default": 10,
             "maximum": 1000.0,
@@ -25602,7 +25627,7 @@
             "type": "integer"
           },
           "unpin": {
-            "description": "parameter names to leave open; every other parameter stays this request's value",
+            "description": "deprecated name for open; the two lists are joined",
             "items": {
               "type": "string"
             },
