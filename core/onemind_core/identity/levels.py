@@ -7,8 +7,9 @@
 - L2 "Proven": a key with an attestation checked against the allow-list, a biometric-capable model,
   and a device-bound key (backup-eligible flag BE=0). On the home network, L1 plus the code on the
   box's own screen can meet L2 for the specific action or change.
-- L3 "Biometric-only key": L2, plus proof the hardware unlocks the key only with a biometric. Nothing
-  enrols at L3 yet (the Android approver key in design PR 18b, OneMind devices later).
+- L3 "Biometric-only key": L2, plus proof the hardware unlocks the key only with a biometric. The Android
+  approver key records it from a verified Key Attestation (android_attestation.py, #1697); approvals still
+  count every approver key as L1 until that level is honoured there (#1706). OneMind devices later.
 
 OneMind never receives or stores biometric data: only the public key, the AAGUID (a model number), the
 attestation format, a digest of the certificate chain, the BE/BS flags and the level.

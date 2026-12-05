@@ -31,6 +31,10 @@ class IdentitySettings:
     # #702 / F-2 (not yet decided): a phone's device-bound approver key may approve destructive and
     # actuate requests only when this is on. Off: those still need a passkey. Physical actions always do.
     approver_key_high_risk: bool = False
+    # #1697: Android Key Attestation for the phone approver key. The app ids whose attested keys count (a fork
+    # with its own app id lists its own), and an optional roots file instead of the shipped Google roots.
+    approver_attest_packages: tuple[str, ...] = ("com.onemindos.mobile",)
+    android_attestation_roots_file: Path | None = None
     # §12.6 / F-14: role default scopes for sessions. Static-file tokens always keep v0 behaviour.
     enforce_role_scopes: bool = True
     # Immediately offer the box code for eligible actions before the first proven key, as in D-028.
