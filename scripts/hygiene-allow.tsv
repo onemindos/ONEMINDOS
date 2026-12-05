@@ -155,3 +155,15 @@ mobile/src/shell/TopBar.test.tsx	(192\.168\.1\.20|100\.64\.0\.7)	B-FP-6
 mobile/src/shell/StopMode.test.tsx	192\.168\.1\.20	B-FP-6
 mobile/src/places/ArrivalCard.test.tsx	192\.168\.1\.5	B-FP-6
 mobile/src/ssh/ssh.test.ts	100\.64\.0\.1	B-FP-9
+# B-FP-18: #1719, a box's LAN address in its certificate and join QR. The RFC 1918 ranges the box CA may vouch for
+# (network addresses, not hosts), made-up LAN addresses of test boxes, and QEMU's fixed user-networking guest
+# address; none is a real network.
+core/onemind_core/ca.py	(10\.0\.0\.0|172\.16\.0\.0|192\.168\.0\.0)	B-FP-18
+test/qemu/firstboot.py	(10\.0\.0\.0|172\.16\.0\.0|192\.168\.0\.0)	B-FP-18
+core/tests/test_ca.py	(10\.0\.0\.0|172\.16\.0\.0|192\.168\.0\.0|192\.168\.1\.5)	B-FP-18
+core/tests/test_two_boxes_on_one_lan.py	(192\.168\.1\.(20|21|99)|10\.0\.0\.5)	B-FP-18
+desktop/src-tauri/src/join.rs	192\.168\.1\.21	B-FP-18
+mobile/src/pair/pair.test.ts	192\.168\.1\.21	B-FP-18
+sdk/testdata/join-qr/vectors.json	192\.168\.1\.21	B-FP-18
+test/unit/test_firstboot.py	192\.168\.1\.21	B-FP-18
+test/unit/test_unique_hostname.py	10\.0\.2\.15	B-FP-18
