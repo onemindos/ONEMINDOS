@@ -60,7 +60,7 @@ The first run on 2026-11-12 found five accessibility defects in `ui/`. Chromium 
 | A11Y-4 | `scrollable-region-focusable` (serious) | App Store screenshot strip `.om-store-shots-list`, `ui/src/store/AppDetail.tsx` | App Store app page | `tabIndex={0}`, `role="region"` and an `aria-label` on the scrolling list |
 | A11Y-5 | `scrollable-region-focusable` (serious) | `Table` wrapper `.om-table-wrap`, `ui/src/components/Table.tsx` | Updates history at 375 px | same as A11Y-4 on the wrapper (named by the caption) |
 
-### 1.5 WK-1: WebKit stops producing frames on three screens (open)
+### 1.5 WK-1: WebKit stops producing frames on three screens (open, intermittent)
 
 Seen on runs 1 and 2 of this PR, on GitHub's `ubuntu-24.04` runner with Playwright 1.64.1's WebKit. On the demo's **Home**, **Appearance** and **App Store** screens, WebKit stops producing rendering updates soon after the page loads:
 
@@ -69,9 +69,15 @@ Seen on runs 1 and 2 of this PR, on GitHub's `ubuntu-24.04` runner with Playwrig
 
 Chromium and Firefox render the same pages normally, and axe passes on them in WebKit too (it needs no frames). **Ruled out:** blur. Run 2 switched off every `filter` and `backdrop-filter` in WebKit and the stall stayed. **Not yet ruled out:** the features these three screens use and the others do not: `mask-image` on a scrolling chip row (Home), `conic-gradient` with `color-mix()` (Appearance and App Store), and the App Store's tall page.
 
-Until it is understood, WebKit skips those 5 screenshots, and the menu flow starts on Activity, so it never clicks on Home. `e2e/flows.spec.ts` "WK-1 ratchet" clicks on Home with `test.fail` in WebKit only. When the stall goes away, that test turns red ("expected to fail, but passed"), and the fix removes the marker and the skips.
+**Intermittent (2026-12-05).** Two manual `ui-quality` runs of the same code on `alpha/webkit-home` (which tested Home with no WebKit workaround) disagreed:
+- Run 47553483870 (webkit job 145782167830): every probe of the suspect features read 60 to 63 frames per second (empty control 62), and the Home click and three frame checks all passed.
+- Run 47556537663: two tests failed in WebKit, the Home click (flows.spec.ts) and the menu flow, both stuck 15 s and 60 s in "waiting for element to be visible, enabled and stable" on the first nav link. The trace and screenshot show Home fully drawn and the link not moving; the trace has no screencast frame after the page loaded and the check needs animation frames, so frames stopped while the page sat still. Not a covered or intercepted element, not a navigation that never fired.
 
-**Is it a Safari bug?** UNVERIFIED. Headless WebKit on Linux paints differently from Safari on a Mac or iPhone. Next steps: open Home in Safari with Web Inspector's Timelines recording (the founder's Safari check, TR-183), and bisect the three CSS features above with Playwright's WebKit in a disposable Linux VM.
+So the stall is real but not constant, and it is not tied to one CSS feature in the probes (they ran in the passing run only). The cause stays unknown.
+
+Until it is understood, WebKit skips those 5 screenshots, and the menu flow starts on Activity, so it never clicks on Home. `e2e/flows.spec.ts` "WK-1 ratchet" clicks on Home with `test.fail` in WebKit only, and `e2e/frames.spec.ts` counts frames on the three screens the same way. Because the stall is intermittent, a ratchet can also turn red when a lucky run passes; rerun the job before concluding it is fixed. Remove the markers and skips only after the WebKit job passes repeatedly with them removed.
+
+**Is it a Safari bug?** No. Not reproduced in real Safari (macOS 27.2: 50/50 rounds; iOS 27.2 simulator: 29/29 at 60 to 61 frames per second; 2026-12-05, same demo build as CI). It appears specific to Playwright's Linux WebKit build on the runners; the ratchets stay. The check is [`ui/test/real-safari/check.py`](../../ui/test/real-safari/README.md); run it again after a Safari or Playwright upgrade. Still open: bisecting the stall inside Playwright's Linux WebKit.
 
 ## 2. `apps-gate-all`: every app, both architectures, every week
 
