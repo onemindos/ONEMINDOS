@@ -425,7 +425,7 @@ export interface OneMindApi {
   sshState(): Promise<SshView>;
   /** Files an `ssh.key.add` request; it waits for an owner's approval (never approves itself). */
   requestSshKey(body: { publicKey: string; label?: string; reason?: string; idempotencyKey: string }): Promise<Action>;
-  reportSshSession(body: { event: 'opened' | 'closed' | 'refused'; fingerprint: string; host: string; detail?: string }): Promise<{ recorded: boolean }>;
+  reportSshSession(body: { event: 'opened' | 'closed' | 'refused'; fingerprint: string; host: string; detail?: string; idempotencyKey: string }): Promise<{ recorded: boolean }>;
   backupDestinations(): Promise<BackupDestination[]>;
   backupRuns(): Promise<BackupRun[]>;
   requestBackupRun(body: { reason?: string; destination_id?: string; idempotencyKey: string }): Promise<Action>;
@@ -1111,8 +1111,9 @@ export class HttpApi implements OneMindApi {
       headers: { 'Idempotency-Key': body.idempotencyKey },
     });
   }
-  reportSshSession(body: { event: 'opened' | 'closed' | 'refused'; fingerprint: string; host: string; detail?: string }) {
-    return this.req<{ recorded: boolean }>('POST', '/v1/ssh/sessions', body);
+  reportSshSession(body: { event: 'opened' | 'closed' | 'refused'; fingerprint: string; host: string; detail?: string; idempotencyKey: string }) {
+    const { idempotencyKey, ...report } = body;
+    return this.req<{ recorded: boolean }>('POST', '/v1/ssh/sessions', report, 'object', { headers: { 'Idempotency-Key': idempotencyKey } });
   }
   requestBackupRun(body: { reason?: string; destination_id?: string; idempotencyKey: string }) {
     const { idempotencyKey, ...rest } = body;

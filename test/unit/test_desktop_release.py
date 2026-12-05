@@ -32,6 +32,16 @@ class DesktopRelease(unittest.TestCase):
         self.assertEqual(set(inc["windows"]["bundles"].split(",")), {"nsis", "msi"})
         self.assertEqual(set(inc["linux"]["bundles"].split(",")), {"appimage", "deb"})
 
+    def test_mesh_client_sidecar_is_bundled_so_signing_covers_it(self):
+        # The sidecar must be staged and passed to `tauri build`, or the shipped app has no built-in mesh client
+        # and nothing for the Apple/Windows signing to cover.
+        self.assertIn("meshd", WF["jobs"])
+        self.assertIn("meshd", WF["jobs"]["build"]["needs"])
+        self.assertIn("--config src-tauri/tauri.meshd.conf.json", TEXT)
+        self.assertIn("onemind-meshd-universal-apple-darwin", TEXT)
+        conf = json.load(open(os.path.join(ROOT, "desktop", "src-tauri", "tauri.meshd.conf.json")))
+        self.assertEqual(conf["bundle"]["externalBin"], ["binaries/onemind-meshd"])
+
     def test_tauri_config_lists_every_bundle(self):
         conf = json.load(open(os.path.join(ROOT, "desktop", "src-tauri", "tauri.conf.json")))
         self.assertTrue({"dmg", "nsis", "msi", "deb", "appimage"} <= set(conf["bundle"]["targets"]))
