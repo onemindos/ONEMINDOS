@@ -99,7 +99,57 @@ Each droplet's hours on the invoice are multiplied by its size: virtual processo
 - **Peak, all at once:** 96 droplets with 868 vCPUs and 1,736 GB of RAM, on 2026-11-28 at 07:32 ET.
 - **Scale:** 43,436 vCPU-hours equals one 8-core, 16 GB computer running non-stop for about 7.4 months. The project is 24 days old.
 - **Kubernetes:** the old DOKS cluster's node pools added about 1,057 node hours ($333.17), plus volumes and control plane. That cluster runs the older cloud services, not the build, and has had zero nodes since about 2026-11-28.
-- **Not on DigitalOcean, so not counted here:** the R530 lab server (24 threads, 80 GB RAM) and the founder's Mac.
+- **The R530 and the Mac** are not on DigitalOcean. They are counted in the next section and in the all-machines total.
+
+### The founder's own machines: the R530 lab server and the Mac
+
+| Machine | What it is | Hours | Processor-hours | RAM GB-hours | Source |
+|---|---|--:|--:|--:|---|
+| **R530 lab server** | Dell PowerEdge R530, 2 × Xeon E5-2620 v4 (16 cores, 32 threads), 80 GB RAM, Proxmox | **326.9** powered on | 10,461 | 26,152 | The server's own management-chip log of every power-on and power-off, 2026-11-18 to 2026-12-04 (exact) |
+| **Mac** | MacBook Pro, Apple M2 Max (12 cores), 32 GB RAM | **206** with AI sessions active | 2,472 | 6,592 | Timestamps in every Claude Code and Codex transcript, counted in 10-minute steps since 2026-11-10 |
+
+**R530**
+- It was powered on in 16 stretches. The longest ran from 2026-11-29 to 2026-12-04. It has been off since 2026-12-04 04:40 ET.
+- Its hours are powered-on hours: the whole server was available to its build worker and CI runner virtual machines. How busy each virtual machine was is recorded only inside Proxmox, which can be read the next time the server is on.
+- Power draw: 253 W peak, about 105 to 115 W typical. That gives roughly 36 kWh for these hours (approximate; the server's energy counter has run since 2022 and cannot be split).
+
+**Mac**
+- The Mac's own power log starts on 2026-11-27. From then to this measurement it was awake 167.9 of 168.0 hours, so it has effectively been on all day, every day.
+- The 206 hours count only the time AI sessions were working. They are a floor: desktop-account transcripts from 2026-11-11 to 2026-11-20 are mostly gone.
+- The Mac also holds four local virtual machines for CI (9 vCPUs and 15 GB in total). Their running hours were not logged.
+
+### GitHub's hosted test machines (exact, from the organisation's billing usage)
+The repository is public, so GitHub charges nothing for these. The "list price" column is what the same minutes would cost a private repository.
+
+| Runner type | November minutes | December minutes (to 12-04) | Hours | List price |
+|---|--:|--:|--:|--:|
+| Linux (4 vCPU, 16 GB) | 273,475 | 54,958 | 5,473.9 | $1,970.60 |
+| Linux ARM (4 vCPU, 16 GB) | 23,202 | 2,874 | 434.6 | $130.38 |
+| Windows (4 vCPU, 16 GB) | 777 | 585 | 22.7 | $13.62 |
+| macOS (3 cores, 7 GB) | 5,643 | 3,332 | 149.6 | $556.45 |
+| **All hosted runners** | **303,097** | **61,749** | **6,080.8** | **$2,671.05** |
+
+- Stored build artifacts and caches: list price $1,131.51. Paid: $0.
+- Runner sizes are GitHub's published sizes for public repositories. They give about 24,174 processor-hours and 95,946 RAM GB-hours.
+
+### All machines together
+
+| Where | Machine hours | Processor-hours | RAM GB-hours | Money |
+|---|--:|--:|--:|--:|
+| DigitalOcean droplets (rented) | 6,124 | 43,436 | 87,912 | $1,069.47 of usage, credits covered it |
+| GitHub hosted runners | 6,081 | 24,174 | 95,946 | $0 (list price $2,671.05) |
+| R530 lab server (owned) | 327 | 10,461 | 26,152 | electricity only, about 36 kWh |
+| Mac (owned) | 206 | 2,472 | 6,592 | none |
+| **Total** | **12,738** | **80,543** | **216,602** | **$1.43 paid in cash** |
+
+- **Peak at one moment** (2026-11-28 07:32 ET, not counting GitHub's machines): 98 machines with 912 processors and 1,848 GB of RAM. That is 96 droplets plus the R530 and the Mac.
+- **Scale:** 80,543 processor-hours equals one 8-core computer running non-stop for about 14 months.
+- Hours for rented and hosted machines are hours switched on for the work. R530 hours are powered-on hours. Mac hours are AI-active hours.
+
+**Still not recorded anywhere we can read today**
+- How busy each R530 virtual machine was. That is in Proxmox's own history and needs the server on.
+- Which machine ran each of the 35,000+ CI workflow runs. GitHub has it per job; reading it all takes several hours of slow API calls.
+- The Mac's hours before 2026-11-27 beyond the AI-active count.
 
 ### Repository, all time (exact, GitHub search and git, 2026-12-04 evening)
 
@@ -115,7 +165,7 @@ Each droplet's hours on the invoice are multiplied by its size: virtual processo
 
 ### What is not counted, so these are floors
 - **Work on the desktop account from 2026-11-11 to 2026-11-20:** only some of those transcripts are still on the Mac.
-- **Agents on other machines:** agents on the R530 build worker and on the CI droplets ran there and are not counted.
+- **Agents on other machines:** agents that ran on the R530 build worker and on the CI droplets are not in the agent counts. Those machines' hours are counted in the machine tables.
 - **Managed Agents runs:** these are counted only in dollars.
 - **Hours are summed across parallel agents.** They are not hours on the clock.
 
