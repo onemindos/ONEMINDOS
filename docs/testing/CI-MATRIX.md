@@ -7,7 +7,7 @@
 | Workflow | Job | Runner | When | A pass proves | Register rows |
 |---|---|---|---|---|---|
 | [`ui-quality.yml`](../../.github/workflows/ui-quality.yml) | `build` | ubuntu-24.04 | PR or push touching `ui/`, `dashboard/` | The `ui/` demo and the dashboard mock build (on a PR also from its base, `main`); the browser-test dependencies are exact pins with allowed licences; the tests typecheck | – |
-| | `chromium`, `firefox`, `webkit` | ubuntu-24.04 | same | In each engine: no new serious/critical axe finding on any of 73 screens (light + dark, 1280 + 375 px); no uncaught exception or `console.error`; sign-in and menus work; on a PR, 29 screenshots of the PR compared with `main` drawn in the same job | TR-181, TR-183 |
+| | `chromium`, `firefox`, `webkit` | ubuntu-24.04 | same | In each engine: no new serious/critical axe finding on any of 73 screens (light + dark, 1280 + 375 px); no uncaught exception or `console.error`; sign-in and menus work; on a PR, 29 screenshots (WebKit: 24, §1.5) of the PR compared with `main` drawn in the same job | TR-181, TR-183 |
 | | `visual`, `visual-recheck` | ubuntu-24.04 | PR; `visual-recheck` when a label is added or removed | No screen differs from `main`, or the PR carries the label `visual:accepted` (§1.3) | – |
 | [`apps-gate-all.yml`](../../.github/workflows/apps-gate-all.yml) | `gate` (app × arch) | ubuntu-24.04 **and** ubuntu-24.04-arm | Mondays 05:23 UTC, manual | Every app in `apps/` passes `app-gate --smoke` on each CPU architecture: licence, pinning and archs, Trivy, ClamAV, cosign, non-root, and the app **starts** (and answers HTTP, if it has a web UI) on a k3s cluster running natively on amd64 and on arm64 | TR-081, TR-088 |
 | | `report`, `issue` | ubuntu-24.04 | after the gates | The run summary has one table of app × architecture; on full runs one issue lists every failing cell, or is closed when all pass | – |
@@ -30,7 +30,7 @@ The unit tests in `ui/` and `dashboard/` run in jsdom, which has no layout or pa
 | axe-core 4.14 (all default rules: WCAG 2.0, 2.1 and 2.2 A/AA plus best practices) | 67 `ui/` demo routes in light and dark, 6 dashboard pages in light (it has no dark theme yet), each at 1280 px and 375 px: 280 page visits | a **serious** or **critical** finding that is not a listed known finding (§1.4), or a listed one that no longer reproduces |
 | Console and exceptions | the same 280 visits | any uncaught exception or `console.error` |
 | Flows | dashboard: bad token refused, `owner-demo` signs in, menu to Nodes, Market, Approvals, Home, sign out; demo: each main menu entry opens its screen with `aria-current` | a step does not happen |
-| Visual | 29 screenshots: 22 whole pages at 1280 px light, 3 dark, 4 phone (390 px) | on a PR, more than 0.1 % of pixels differ from the same screen drawn from `main` in the same job, and the PR has no `visual:accepted` label (§1.3); not run on a push to `main` |
+| Visual | 29 screenshots: 22 whole pages at 1280 px light, 3 dark, 4 phone (390 px); WebKit skips the 5 of Home, Appearance and the App Store (§1.5) | on a PR, more than 0.1 % of pixels differ from the same screen drawn from `main` in the same job, and the PR has no `visual:accepted` label (§1.3); not run on a push to `main` |
 
 Determinism: the clock is fixed at 2026-11-12 15:05 UTC, motion is reduced, animations and the caret are off, and time zone and locale are fixed (UTC, en-US). Each engine is compared with itself, base and PR drawn in the same job, because fonts and anti-aliasing differ between engines and machines. A desktop shot stretches the viewport to the page's height and then captures it. A plain full-page capture draws `position: fixed` layers (the wallpaper, the Home dock, the dashboard background) only within the first 860 px, which put the dock in the middle of the picture. No screenshot is committed (CI-17).
 
@@ -60,11 +60,24 @@ The first run on 2026-11-12 found five accessibility defects in `ui/`. Chromium 
 | A11Y-4 | `scrollable-region-focusable` (serious) | App Store screenshot strip `.om-store-shots-list`, `ui/src/store/AppDetail.tsx` | App Store app page | `tabIndex={0}`, `role="region"` and an `aria-label` on the scrolling list |
 | A11Y-5 | `scrollable-region-focusable` (serious) | `Table` wrapper `.om-table-wrap`, `ui/src/components/Table.tsx` | Updates history at 375 px | same as A11Y-4 on the wrapper (named by the caption) |
 
-### 1.5 WK-1: WebKit stopping frames on three screens (closed)
+### 1.5 WK-1: WebKit stops producing frames on three screens (open, intermittent)
 
-On the first runs (2026-11-12, GitHub's `ubuntu-24.04` runner, Playwright 1.64.1's WebKit) the demo's **Home**, **Appearance** and **App Store** screens seemed to stop producing rendering updates soon after load: screenshots never completed and a click on Home waited 60 s in the actionability check. WebKit skipped those 5 screenshots and the menu flow avoided clicking on Home, with a `test.fail` ratchet to notice a fix.
+Seen on runs 1 and 2 of this PR, on GitHub's `ubuntu-24.04` runner with Playwright 1.64.1's WebKit. On the demo's **Home**, **Appearance** and **App Store** screens, WebKit stops producing rendering updates soon after the page loads:
 
-**Closed 2026-12-05.** A manual `ui-quality` run on the current code (run 47553483870, webkit job 145782167830) measured 60 to 63 frames per second in WebKit on isolated probes of every suspect feature (fixed wallpaper layer, repeating radial gradient, mask on a scroller, conic gradient with `color-mix()`, blur, `backdrop-filter`; the empty control read 62), and the ratchets reported "expected to fail, but passed" on all four checks. The stall does not reproduce on current `main`; the cause was never isolated and is UNVERIFIED (the Atlas glass work, the later wait for software paint in `atlas.spec.ts`, and runner differences are possible factors). The skips and `test.fail` markers are gone. `e2e/frames.spec.ts` counts frames on the three screens in every engine and the Home click in `flows.spec.ts` runs in WebKit, so a return of the stall fails the WebKit job. Safari on a real Mac or iPhone was not measured (TR-183).
+- the first screenshot capture never completes (the Playwright log stops at "waiting 100ms before taking screenshot"), so the screenshot fails after 5 s;
+- a click on the Home menu waits 60 s in Playwright's actionability check without a single retry, because the in-page check runs on animation frames.
+
+Chromium and Firefox render the same pages normally, and axe passes on them in WebKit too (it needs no frames). **Ruled out:** blur. Run 2 switched off every `filter` and `backdrop-filter` in WebKit and the stall stayed. **Not yet ruled out:** the features these three screens use and the others do not: `mask-image` on a scrolling chip row (Home), `conic-gradient` with `color-mix()` (Appearance and App Store), and the App Store's tall page.
+
+**Intermittent (2026-12-05).** Two manual `ui-quality` runs of the same code on `alpha/webkit-home` (which tested Home with no WebKit workaround) disagreed:
+- Run 47553483870 (webkit job 145782167830): every probe of the suspect features read 60 to 63 frames per second (empty control 62), and the Home click and three frame checks all passed.
+- Run 47556537663: two tests failed in WebKit, the Home click (flows.spec.ts) and the menu flow, both stuck 15 s and 60 s in "waiting for element to be visible, enabled and stable" on the first nav link. The trace and screenshot show Home fully drawn and the link not moving; the trace has no screencast frame after the page loaded and the check needs animation frames, so frames stopped while the page sat still. Not a covered or intercepted element, not a navigation that never fired.
+
+So the stall is real but not constant, and it is not tied to one CSS feature in the probes (they ran in the passing run only). The cause stays unknown.
+
+Until it is understood, WebKit skips those 5 screenshots, and the menu flow starts on Activity, so it never clicks on Home. `e2e/flows.spec.ts` "WK-1 ratchet" clicks on Home with `test.fail` in WebKit only, and `e2e/frames.spec.ts` counts frames on the three screens the same way. Because the stall is intermittent, a ratchet can also turn red when a lucky run passes; rerun the job before concluding it is fixed. Remove the markers and skips only after the WebKit job passes repeatedly with them removed.
+
+**Is it a Safari bug?** UNVERIFIED. Headless WebKit on Linux paints differently from Safari on a Mac or iPhone. Next steps: open Home in Safari with Web Inspector's Timelines recording (the founder's Safari check, TR-183), and bisect the three CSS features above with Playwright's WebKit in a disposable Linux VM.
 
 ## 2. `apps-gate-all`: every app, both architectures, every week
 
@@ -118,3 +131,4 @@ All three new workflows have `workflow_dispatch`, so `test-all` (branch `test/re
 | Android emulator launch (Maestro or Detox) | TR-201 | Needs a KVM emulator job and a smoke flow; the APK from `ci-mobile` is its input |
 | Home performance budget (initial JS over 200 KB gzip fails) | UMB-DESK-16 | Separate gate; ui-quality covers its axe half |
 | Dashboard dark theme | CORE-DASH-1 | The dashboard has no dark theme yet; it will be added to `a11y.spec.ts` when it exists |
+| WebKit on Home, Appearance and App Store | WK-1 (§1.5) | WebKit stops producing frames there; its root cause is open |
