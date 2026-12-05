@@ -1,11 +1,86 @@
 # OneMind OS build effort ledger
 
-How much AI work has gone into building OneMind OS: every Claude Code **dynamic workflow** run (one run = one orchestrated job of many agents), with its agents, time, tokens and purpose. Keep adding to it so the full-scale effort stays on record.
+How much AI work has gone into building OneMind OS: every Claude Code **dynamic workflow** run (one run = one orchestrated job of many agents), with its agents, time, tokens and purpose. Keep adding to it so the full-scale effort stays on record. **The current all-time totals are in [All time](#all-time-2026-11-10-to-2026-12-04-measured-from-transcripts).**
 
 - **Source:** the Dynamic workflows list in the Claude desktop app (screenshots taken 2026-11-27). The list header said *167 completed*; **164 rows** were readable, so about 3 runs are missing at the screenshot edges.
 - **Purpose:** taken from each workflow script's own `meta.description`, shortened.
 - **Rounding:** the app rounds tokens (`1.5m` = 1.5 million), so totals are close, not exact.
 - **Time is per run, not calendar time.** Many runs ran at the same time, so summed hours are *agent-orchestration hours*, not days on the clock.
+
+## All time, 2026-11-10 to 2026-12-04 (measured from transcripts)
+
+Measured on 2026-12-04 at about 20:45 ET. **This section replaces the agent and token figures in the two sections below as the project total.** Those sections stay as they were for history. They are not added to this one, because this section already contains them: the screenshot list counted 2,060 workflow agents up to 2026-11-27, and the transcripts hold 2,330 for the same days, so the screenshots were a subset.
+
+**Method.** A local script read every Claude Code session transcript kept on the founder's Mac, for both Claude accounts, from 2026-11-10 on:
+- Each agent's own transcript counts as one agent. Workflow agents are counted separately from agents a chat started.
+- Tokens are the per-reply `usage` fields, de-duplicated by message and request ID.
+- Agent hours are first-to-last timestamp per agent, summed.
+
+Codex sessions were read the same way, from their own logs. The script ran outside the repo, and no transcript content is copied here.
+
+### Claude Code
+
+| What | Amount |
+|---|--:|
+| **Agents started** | **2,795** |
+| … by workflows | 2,498 agents in 216 workflow runs |
+| … by chat sessions directly | 297 |
+| Main chat sessions | 51 |
+| Agent working time, summed | **about 1,041 hours** (about 43 days end to end; agents ran in parallel) |
+| Tool calls | 105,632 (agents 96,504, main chats 9,128) |
+| **Tokens processed** | **about 17.1 billion** |
+| … read from cache (context re-read on every step, billed at a fraction) | 16.15 billion |
+| … written to cache (new context) | 840 million |
+| … written by the model (output) | 67.8 million |
+
+Split of tokens processed: agents about 12.03 billion, main chats about 5.03 billion.
+
+Agents started per day (by the agent's first reply, UTC date):
+
+| Day | Workflow agents | Other agents |
+|---|--:|--:|
+| 2026-11-10 | 19 | 13 |
+| 2026-11-21 | 1,004 | 11 |
+| 2026-11-22 | 465 | 6 |
+| 2026-11-23 | 436 | 1 |
+| 2026-11-25 | 294 | 16 |
+| 2026-11-26 | 112 | 26 |
+| 2026-11-27 | 0 | 17 |
+| 2026-11-28 | 0 | 73 |
+| 2026-11-29 | 0 | 2 |
+| 2026-11-30 | 0 | 11 |
+| 2026-12-02 | 141 | 2 |
+| 2026-12-03 | 27 | 84 |
+| 2026-12-04 | 0 | 35 |
+
+### Codex (OpenAI), building and reviewing lanes
+
+| What | Amount |
+|---|--:|
+| Sessions | 172 (2026-11-27 to 2026-12-04) |
+| Tokens processed | about 1.94 billion (1.91 billion of them cached input) |
+| Tokens written (output) | about 4.7 million |
+
+### Managed Agents on Console credits
+These are the same 63 runs and **$132.49** recorded below. They ran on Anthropic's servers, so they are not in the transcript counts above.
+
+### Repository, all time (exact, GitHub search and git, 2026-12-04 evening)
+
+| What | Amount |
+|---|--:|
+| PRs merged | **859** (60 on 2026-12-04, 151 on 2026-12-03) |
+| PRs opened | 1,194 |
+| PRs still open | 75 (43 are the kept placeholders #1009 to #1060) |
+| PRs closed without merging | 260 |
+| Commits on main | 5,749 |
+| Issues filed | 504 |
+| First commit | 2026-11-10 (24 days before this measurement) |
+
+### What is not counted, so these are floors
+- **Work on the desktop account from 2026-11-11 to 2026-11-20:** only some of those transcripts are still on the Mac.
+- **Agents on other machines:** agents on the R530 build worker and on the CI droplets ran there and are not counted.
+- **Managed Agents runs:** these are counted only in dollars.
+- **Hours are summed across parallel agents.** They are not hours on the clock.
 
 ## Totals
 
