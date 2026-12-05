@@ -19,6 +19,7 @@ an unreadable list, or GitHub's 3000-file cap on the PR files API. The workflow 
 """
 from __future__ import annotations
 
+import re
 import sys
 
 # What the image carries but does not boot or update with: the gateway, dashboard, design system, app
@@ -40,8 +41,37 @@ OS_FILES = {
     "go.mod", "go.sum", ".dockerignore", "Makefile",
     ".github/workflows/image.yml", ".github/workflows/battery.yml", "scripts/ci-image-scope.py",
 }
+# Under os/ but read by nothing in the image build, the smoke or the battery (founder, 2026-12-05): the update and
+# ceremony guides at the top of os/update/, the ceremony records, the update tools' unit tests and the ceremony
+# rehearsal stand-ins (scripts/ceremony-guide.py only). image.yml's pull_request `paths:` leaves out the same
+# patterns with `!`, so a PR with only these files starts no image run; with other files they count as neither OS
+# nor payload. GitHub glob rules: `*` stops at `/`, `**` does not.
+NOT_IMAGE = ("os/update/*.md", "os/update/ceremony-records/**", "os/update/tests/**", "os/update/rehearsal-standins.py")
 # The PR files API returns at most 3000 files; a list that long may be cut, so assume the OS changed.
 API_CAP = 3000
+
+
+def glob_re(pattern: str) -> re.Pattern[str]:
+    """A GitHub Actions path filter glob as a regex: `**` crosses folders, `*` and `?` do not."""
+    out, i = "", 0
+    while i < len(pattern):
+        if pattern.startswith("**", i):
+            out, i = out + ".*", i + 2
+        elif pattern[i] == "*":
+            out, i = out + "[^/]*", i + 1
+        elif pattern[i] == "?":
+            out, i = out + "[^/]", i + 1
+        else:
+            out, i = out + re.escape(pattern[i]), i + 1
+    return re.compile(out + r"\Z")
+
+
+_NOT_IMAGE_RES = tuple(glob_re(p) for p in NOT_IMAGE)
+
+
+def not_image(path: str) -> bool:
+    """A file under os/ that nothing in the image build, smoke or battery reads."""
+    return any(r.match(path) for r in _NOT_IMAGE_RES)
 
 
 def needs_full_image(files: list[str]) -> bool:
@@ -56,6 +86,8 @@ def is_os(path: str) -> bool:
     """A path that changes how the image is built, boots or updates (or what the cloud tests prove)."""
     if path in PAYLOAD_EXCEPTIONS or path in OS_FILES:
         return True
+    if not_image(path):
+        return False
     if path.startswith(PAYLOAD):
         return False
     return path.startswith(OS_PREFIXES)
