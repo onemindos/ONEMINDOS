@@ -13,6 +13,7 @@ What runs (CI: [`.github/workflows/ui-quality.yml`](../../.github/workflows/ui-q
 | `e2e/known-a11y.ts` | The defects the first run found in `ui/` (A11Y-1 to A11Y-5, [CI-MATRIX §1.4](../../docs/testing/CI-MATRIX.md)). The list is a ratchet: a finding that is not on it fails, and a listed one that no longer reproduces fails too, so **the PR that fixes one deletes its entry**. |
 | `e2e/flows.spec.ts` | Dashboard: a bad token is refused, `owner-demo` signs in, the menu reaches Nodes, Market, Approvals and Home, then sign-out. Demo: every main menu entry opens its screen. The WK-1 ratchet. |
 | `e2e/visual-vs-main.spec.ts` | No browser: fails when `visual-vs-main.sh` skips a step CI runs on the base (SDK schema before the dashboard build, the redraw of a failed base screenshot, the default base branch). |
+| `e2e/frames.spec.ts` | WK-1: counts animation frames on Home, Appearance and the App Store (a ratchet in WebKit), and logs frames per second for each suspect CSS feature on its own ("WK-1 probe" lines in the job log). |
 | `e2e/visual.spec.ts` | 29 screenshots per engine (24 in WebKit, see WK-1 below). On a PR they are drawn from `main` first, then the PR is compared with them; more than 0.1 % of pixels different counts as a change (next section). Desktop shots stretch the viewport to the page's height, so fixed layers (wallpaper, Home dock) sit where a person sees them. |
 
 The clock is fixed at 2026-11-12 15:05 UTC, so every "5 min ago" renders the same way each run. Animations are off.
