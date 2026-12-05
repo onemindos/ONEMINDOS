@@ -516,7 +516,8 @@ class ImageStore(Box):
         run = FakeRun()                                                          # every content/snapshot call fails
         rec = ks.repair_image_store(self.p, self.stuck(), run=run, now=0)
         self.assertEqual(rec["action"], "image-repaired")
-        self.assertEqual(rec["unpacked_removed"], {"chain_ids": [], "containers": [], "snapshots": []})
+        self.assertEqual(rec["unpacked_removed"], {"chain_ids": [], "containers": [], "snapshots": [], "errors": [],
+                                                   "left": [], "listed": True})
         self.assertEqual(run.ctr("snapshots", "rm"), [])
 
     def test_never_touches_owner_data_or_k3s_state(self):
@@ -676,6 +677,150 @@ class ImageStore(Box):
         self.assertIsNone(ks.get_pods(self.p, run=mock.Mock(return_value=mock.Mock(returncode=0, stdout=b"not json"))))
 
 
+class KubeletRace(Store):
+    """The kubelet retries coredns every few seconds; containerd lists each attempt's snapshot as a child of the top
+    layer for a moment before it rolls it back. The first `snapshots rm` of the top layer lands in that moment."""
+
+    def __init__(self, races=1):
+        super().__init__()
+        self.races = races
+
+    def __call__(self, sub):
+        if sub[:2] == ["snapshots", "rm"] and sub[2] == self.chain[2] and self.races:
+            self.races -= 1
+            self.snaps["attempt"] = (self.chain[2], "Active")
+            r = super().__call__(sub)                   # refused: it has a child right now
+            self.snaps.pop("attempt")                   # the attempt failed and was rolled back
+            return r
+        return super().__call__(sub)
+
+
+class StuckChild(Store):
+    """Something no repair can remove hangs on the damaged top layer (neither a container nor a running task)."""
+
+    def __init__(self):
+        super().__init__()
+        self.snaps["stuck-child"] = (self.chain[2], "Active")
+
+    def __call__(self, sub):
+        if sub[:3] == ["snapshots", "rm", "stuck-child"]:
+            return mock.Mock(returncode=1, stdout="", stderr="ctr: failed to remove stuck-child: device or resource busy")
+        return super().__call__(sub)
+
+
+COMPLETE = CHECK_OUT.replace("incomplete (2/3)", "complete (3/3)")
+WITHOUT_COREDNS = "".join(l + "\n" for l in CHECK_OUT.splitlines() if "coredns" not in l)
+
+
+class ImageStoreTopLayerProvenGone(Box):
+    """F-48 / F39 (CI run 47382456484, job 145217147090): about 1 run in 5 the repair recorded image-repaired with
+    unpacked_removed.snapshots empty; the damaged top layer stayed listed, k3s's import skipped unpacking it, and
+    coredns stayed in CreateContainerError "failed to stat parent" on the same snapshot. The repair must drop the
+    layer in passes on a fresh listing, record ctr's refusals, and never claim repaired while the layer is listed."""
+
+    last, stuck = ImageStore.last, ImageStore.stuck
+
+    def setUp(self):
+        super().setUp()
+        self.put(self.p.boot_id, "boot-1\n")
+        console = mock.patch.object(ks, "console")
+        console.start()
+        self.addCleanup(console.stop)
+
+    def go(self, store, check=CHECK_OUT, **kw):
+        sleeps = []
+        with mock.patch.object(ks.os, "uname", return_value=mock.Mock(machine="x86_64")), \
+                mock.patch.object(ks.time, "sleep", side_effect=sleeps.append):
+            run = FakeRun(store=store, check=check)
+            rec = ks.repair_image_store(self.p, self.stuck(), run=run, now=0, **kw)
+        return rec, run, sleeps
+
+    def test_happy_path_proves_the_top_layer_gone_and_restarts_once(self):
+        store = Store()
+        c0, c1, c2 = store.chain
+        rec, run, sleeps = self.go(store)
+        self.assertEqual(rec["action"], "image-repaired")
+        self.assertEqual(rec["unpacked_removed"]["snapshots"], [c2, c1])
+        self.assertEqual(rec["unpacked_removed"]["errors"], [])
+        self.assertEqual(rec["unpacked_after_rm"]["left"], [])
+        self.assertTrue(rec["unpacked_after_rm"]["listed"])
+        self.assertEqual(rec["chains"], [store.chain])                          # kept for a second attempt
+        self.assertNotIn(c2, store.snaps)
+        self.assertEqual(len(run.restarts()), 1)
+        self.assertEqual(sleeps, [])                                            # no retry needed
+        rm_at = run.calls.index(run.removed()[0])
+        relists = [i for i, c in enumerate(run.calls) if c[-2:] == ["snapshots", "ls"] and i > rm_at]
+        self.assertTrue(relists and relists[0] < run.calls.index(run.restarts()[0]))   # looked again after images rm
+
+    def test_a_refused_rm_with_child_is_recorded_and_retried_on_a_fresh_listing(self):
+        store = KubeletRace()
+        c0, c1, c2 = store.chain
+        rec, run, sleeps = self.go(store)
+        self.assertEqual(rec["action"], "image-repaired")
+        got = rec["unpacked_removed"]
+        self.assertEqual([e["key"] for e in got["errors"]], [c2])
+        self.assertIn("cannot remove snapshot with child", got["errors"][0]["error"])
+        self.assertIn(c2, got["snapshots"])                                     # the second pass removed it
+        self.assertEqual(got["left"], [])
+        self.assertNotIn(c2, store.snaps)
+        self.assertEqual(sleeps, [ks.DROP_RETRY_S])
+        self.assertEqual(len(run.restarts()), 1)
+
+    def test_top_layer_still_listed_after_images_rm_is_not_repaired_and_k3s_not_restarted(self):
+        store = StuckChild()
+        c2 = store.chain[2]
+        rec, run, sleeps = self.go(store)
+        self.assertEqual(rec["action"], "image-not-repaired")
+        self.assertEqual(run.restarts(), [])                                    # never claims repaired
+        self.assertIn("still listed", rec["reason"])
+        self.assertIn("stuck-child", rec["reason"])
+        self.assertEqual(rec["blocked_by"]["key"], c2)
+        self.assertEqual(rec["blocked_by"]["children"], ["stuck-child"])
+        self.assertTrue(any("device or resource busy" in e for e in rec["blocked_by"]["errors"]))
+        self.assertTrue(any("cannot remove snapshot with child" in e for e in rec["blocked_by"]["errors"]))
+        self.assertEqual(rec["unpacked_after_rm"]["left"], [{"key": c2, "children": ["stuck-child"], "held_by_running": False}])
+        self.assertEqual(len(sleeps), 2 * (ks.DROP_PASSES - 1))                 # both calls tried every pass
+        self.assertTrue(rec["removed"])                                         # the image itself was removed
+        last = self.last()
+        self.assertEqual(last["action"], "image-not-repaired")
+        self.assertEqual(last["blocked_by"]["key"], c2)
+
+    def test_a_second_attempt_drops_the_recorded_chain_even_when_the_image_is_gone(self):
+        """The first attempt removed the image but the layer stayed listed (not repaired, no restart). settle hands the
+        image in again: the image is no longer in the store, so the chain comes from the earlier record."""
+        store = StuckChild()
+        c2 = store.chain[2]
+        first, _, _ = self.go(store)
+        self.assertEqual(first["action"], "image-not-repaired")
+        del store.snaps["stuck-child"]                                          # whatever held it let go
+        self.assertIsNone(self.go(store, check=WITHOUT_COREDNS)[0])             # not again without again=True
+        rec, run, _ = self.go(store, check=WITHOUT_COREDNS, again=True)
+        self.assertEqual((rec["action"], rec["attempt"]), ("image-repaired", 2))
+        self.assertEqual(rec["found_by"], "the same unpacked snapshot after the repair")
+        self.assertEqual(run.removed(), [])                                     # nothing left to remove
+        self.assertIn(c2, rec["unpacked_removed"]["snapshots"])
+        self.assertNotIn(c2, store.snaps)
+        self.assertEqual(len(run.restarts()), 1)
+        self.assertEqual(rec["retried_this_boot"], [COREDNS])
+        run = FakeRun(store=store, check=WITHOUT_COREDNS)
+        self.assertIsNone(ks.repair_image_store(self.p, self.stuck(), run=run, now=0, again=True))   # once only
+        self.assertEqual(run.calls, [])
+
+    def test_again_counts_inside_the_per_boot_bound(self):
+        for i in range(ks.IMAGE_REPAIRS_PER_BOOT):
+            ks._record(self.p, {"action": "image-repaired", "attempt": i + 1, "scope": "images",
+                                "tried_this_boot": [COREDNS], "chains": [Store().chain]})
+        run = FakeRun(store=Store(), check=COMPLETE)
+        self.assertIsNone(ks.repair_image_store(self.p, self.stuck(), run=run, now=0, again=True))
+        self.assertEqual(run.calls, [])
+
+    def test_snapshot_named(self):
+        self.assertEqual(ks.snapshot_named(STUCK_MSG), "41")
+        self.assertEqual(ks.snapshot_named("failed to stat parent: stat /data/k3s/agent/containerd/"
+                                           "io.containerd.snapshotter.v1.overlayfs/snapshots/29/fs: no such file"), "29")
+        self.assertEqual(ks.snapshot_named("blob sha256:ab not found"), "")
+
+
 class SettleRepairsTheImageStore(Box):
     def go(self, ready, stuck, timeout=120):
         calls = []
@@ -732,6 +877,27 @@ class SettleRepairsTheImageStore(Box):
             rc = ks.settle(self.p, timeout=100, sleep=lambda s: None, ready=lambda: False, sync=lambda: True,
                            stuck=lambda: pods, repair=mock.Mock(side_effect=OSError("boom")))
         self.assertEqual(rc, 1)
+
+    def test_the_same_snapshot_after_the_repair_gets_one_more_attempt(self):
+        """F-48: the pod still names the same snapshots/<N> long after its image was repaired: the stale layer
+        survived. settle hands the image in once more (again=True), never a third time."""
+        pods = ks.stuck_image_pods({"items": [stuck_pod()]})
+        calls, again = [], []
+        rc = ks.settle(self.p, timeout=900, sleep=lambda s: None, ready=lambda: False, sync=lambda: True,
+                       stuck=lambda: pods, repair=calls.append, repair_again=again.append)
+        self.assertEqual(rc, 1)
+        self.assertEqual((calls, again), ([pods], [pods]))
+
+    def test_a_new_snapshot_after_the_repair_is_not_tried_again(self):
+        """After the restart the image is unpacked anew (a new snapshot number): a still stuck pod then has another
+        problem; and the old status right after the restart (same number, too early) does not count."""
+        first = ks.stuck_image_pods({"items": [stuck_pod()]})
+        later = ks.stuck_image_pods({"items": [stuck_pod(msg=STUCK_MSG.replace("/41/", "/57/"))]})
+        looks = iter([first] * 8 + [later] * 1000)       # one look every IMAGE_CHECK_EVERY_S
+        calls, again = [], []
+        ks.settle(self.p, timeout=900, sleep=lambda s: None, ready=lambda: False, sync=lambda: True,
+                  stuck=lambda: next(looks), repair=calls.append, repair_again=again.append)
+        self.assertEqual((calls, again), ([first], []))
 
 
 class ImageStoreResetBeforeStart(Box):
