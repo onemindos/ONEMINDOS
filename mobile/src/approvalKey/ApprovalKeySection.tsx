@@ -6,7 +6,19 @@ import { OP, type Features, type OneMindApi } from '../api/client';
 import { ApiError } from '../api/types';
 import { deviceInfo } from '../lib/device';
 import { Button, Card, H2, Notice, P, Row } from '../ui/bits';
-import { ApprovalKeyError, approvalKeyMessage, enrol, forget, loadRecord, makeSigner, type ApprovalKeyRecord, type ApprovalSigner } from '.';
+import {
+  ApprovalKeyError,
+  approvalKeyMessage,
+  attestationRefusalText,
+  enrol,
+  enrolMessage,
+  forget,
+  levelLabel,
+  loadRecord,
+  makeSigner,
+  type ApprovalKeyRecord,
+  type ApprovalSigner,
+} from '.';
 
 export interface ApprovalKeyState {
   /** undefined while loading; null when this phone has no key for this hub. */
@@ -86,6 +98,10 @@ export function ApprovalKeySection({
       {rec ? (
         <>
           <Row label="Kept in" value={WHERE[rec.securityLevel]} />
+          <Row label="Box recorded" value={levelLabel(rec.level)} />
+          {rec.attestationRefused ? (
+            <P muted small>{`Not proven: ${attestationRefusalText(rec.attestationRefused)}.`}</P>
+          ) : null}
           <P muted small>Read, write and sensitive approvals ask for your fingerprint or face and sign the exact plan; a PIN or pattern is not accepted for them. Destructive requests use your passkey unless the hub allows the key for them, and physical actions always use the passkey, which also takes your screen lock. Adding a new fingerprint or face turns the key off until you set it up again.</P>
           <Button
             testID="approval-key-remove"
@@ -110,8 +126,9 @@ export function ApprovalKeySection({
             disabled={busy}
             onPress={() =>
               void run(async () => {
-                state.set(await enrol(api, hubUrl, deviceInfo('').name, native));
-                return 'Approval key set up. Read, write and sensitive approvals now ask for your fingerprint or face.';
+                const made = await enrol(api, hubUrl, deviceInfo('').name, native);
+                state.set(made);
+                return enrolMessage(made);
               })
             }
           />
