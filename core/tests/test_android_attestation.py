@@ -266,7 +266,7 @@ def test_malformed_input_is_refused_without_crashing(google, phone):
 def _pem_chain(folder: str) -> list[bytes]:
     out = []
     for i in range(4):
-        pem = (FIXTURES / folder / f"cert{i}.pem").read_text()
+        pem = (FIXTURES / folder / f"cert{i}.crt").read_text()
         out.append(base64.b64decode("".join(line for line in pem.splitlines() if "-----" not in line)))
     return out
 

@@ -32,7 +32,6 @@ from ..errors import ApiError
 from ..netconf import NetSettings
 from ..netpath import SCOPE_PATH_KEY, PathClassifier, parse_networks
 from ..permissions import remember as rm
-from . import android_attestation as aa
 from . import approver_keys as ak
 from . import levels as lv
 from . import passkeys as pk
@@ -1302,15 +1301,19 @@ class IdentityService:
         row, _ = self._new_challenge("attest", user_id=user.id, data={"session_id": ctx.session.id})
         return {"challenge": row.challenge, "expires_at": iso(row.expires_at)}
 
-    def _android_roots(self) -> tuple[aa.Root, ...]:
+    def _android_roots(self) -> tuple:
+        from . import android_attestation as aa  # late: pyasn1 and webauthn's schema load on the first enrolment
+
         if getattr(self, "_aa_roots", None) is None:
             self._aa_roots = aa.load_roots(self.cfg.android_attestation_roots_file or aa.SHIPPED_ROOTS)
             self._aa_revoked = aa.load_revoked()
         return self._aa_roots
 
     def _verify_approver_attestation(self, ctx: AuthContext, user: UserRow, der: bytes,
-                                     attestation: dict | None) -> aa.Attested:
+                                     attestation: dict | None):
         """Claims the enrolment nonce (single use, verified or not) and checks the chain; 422 with the reason."""
+        from . import android_attestation as aa  # late: keeps webauthn out of gateway start-up (test_idle_memory)
+
         if not attestation or attestation.get("format") != "android-key":
             raise ApiError(422, "conflict", "a hardware-attested key needs its android-key attestation chain",
                            reason="attestation_missing")
