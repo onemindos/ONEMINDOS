@@ -69,7 +69,7 @@ Source: the November 2026 invoice and the December 2026 month-to-date preview, r
 
 | What | November | December (to 2026-12-04) | Total |
 |---|--:|--:|--:|
-| Droplet launches (one billing line each, from creation to deletion) | 242 | 70 | **312** |
+| Droplet launches (one billing line each, from creation to deletion) | 242 | 69 | **311** |
 | CI runner droplet hours | 3,764 | 1,731 | **5,495** |
 | CI runner cost | $442.76 | $126.22 | **$568.98** |
 | Big build machines: om-big-1 to 6 and om-build-02, up to 32 vCPU | $487.94 | none | $487.94 |
