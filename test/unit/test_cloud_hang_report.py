@@ -168,6 +168,15 @@ class TrimTail(unittest.TestCase):
             text = f.read()
         self.assertIn("trim-log.sh --tail 400 $d/serial.log > $d/serial-tail.log", text)
 
+    def test_powercut_leg_uploads_its_masked_serial_logs(self):
+        """2026-12-05: two powercut legs stalled on the F35 reboot and the artifact held only results.json."""
+        with open(os.path.join(ROOT, ".github", "workflows", "image.yml")) as f:
+            text = f.read()
+        self.assertIn("d=out/powercut-x86_64-efi", text)
+        for name in ("serial-trimmed.log", "serial-tail.log"):
+            self.assertIn(f"out/powercut-x86_64-efi/{name}", text)
+        self.assertNotIn("out/powercut-x86_64-efi/serial.log\n", text)          # never the raw, unmasked log
+
 
 if __name__ == "__main__":
     unittest.main()

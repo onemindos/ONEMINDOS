@@ -349,6 +349,14 @@ jobs:
           done
           f=out/firstboot-x86_64-efi
           if [ -f $f/serial.log ]; then test/qemu/trim-log.sh $f/serial.log > $f/serial-trimmed.log; rm -f $f/serial.log; fi
+          # The power-cut leg's serial log too (F35 reboot stalls of 2026-12-05 left only results.json): the evidence
+          # lines plus the last 400 lines unfiltered, both masked, for a boot that hangs before its first-boot line.
+          d=out/powercut-x86_64-efi
+          if [ -f $d/serial.log ]; then
+            test/qemu/trim-log.sh $d/serial.log > $d/serial-trimmed.log
+            test/qemu/trim-log.sh --tail 400 $d/serial.log > $d/serial-tail.log
+            rm -f $d/serial.log
+          fi
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:
@@ -361,6 +369,8 @@ jobs:
             out/bootlock-x86_64-efi/results.json
             out/rollback-x86_64-efi/results.json
             out/powercut-x86_64-efi/results.json
+            out/powercut-x86_64-efi/serial-trimmed.log
+            out/powercut-x86_64-efi/serial-tail.log
           retention-days: 14
   # The check named `smoke`: green only when every leg passed AND the legs' results.json files together hold every case
   # of test/qemu/smoke_legs.py exactly once (a leg that ran nothing, or ran the wrong suite, fails here). always():
