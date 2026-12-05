@@ -15,9 +15,10 @@ export type AuditRecord = components['schemas']['AuditRecord'];
 
 const who = (name: string) => name.replace(/^(agent|person|plugin|automation):/, '');
 
-/** "notes-helper may app.restart (app_id = notes)". */
+/** "notes-helper may app.restart (app_id = notes)"; an open key reads "any <name>" (F-25). */
 export function ruleLine(r: Rule): string {
-  const pins = Object.entries(r.allow.params ?? {}).map(([k, c]) => `${k} = ${String((c as { const?: unknown }).const ?? 'limited')}`);
+  const pins = Object.entries(r.allow.params ?? {}).map(([k, c]) => `${k} = ${String((c as { const?: unknown }).const ?? 'limited')}`)
+    .concat((r.allow.open ?? []).map((k) => `any ${k}`));
   return `${r.allow.requested_by.map(who).join(', ')} may ${r.allow.types.join(', ')}${pins.length ? ` (${pins.join(', ')})` : ''}`;
 }
 

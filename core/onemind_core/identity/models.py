@@ -94,6 +94,22 @@ def _identity_v7(conn) -> None:
         conn.execute(text("ALTER TABLE identity_passkeys ALTER COLUMN sign_count TYPE BIGINT"))
 
 
+# #1697: what a phone approver key's Android Key Attestation proved at enrolment. Only a digest of the chain, the
+# secure-hardware kind, the attested model (when the phone shares it) and the level; never the hardware's unique id.
+_V8_APPROVER = {"level": "VARCHAR(2)", "level_reason": "VARCHAR(32)", "att_chain_sha256": "VARCHAR(71)",
+                "att_security": "VARCHAR(16)", "model": "VARCHAR(100)"}
+
+
+@SCHEMA.step(8, "approver key attestation: chain digest, secure-hardware kind, model and level (#1697)")
+def _identity_v8(conn) -> None:
+    from sqlalchemy import inspect, text
+
+    have = {c["name"] for c in inspect(conn).get_columns("identity_approver_keys")}
+    for col, typ in _V8_APPROVER.items():
+        if col not in have:
+            conn.execute(text(f"ALTER TABLE identity_approver_keys ADD COLUMN {col} {typ}"))
+
+
 T = TypeVar("T", bound=Base)
 
 
@@ -210,6 +226,12 @@ class ApproverKeyRow(Base):
     created_at: Mapped[datetime] = mapped_column(TS)
     last_used_at: Mapped[datetime | None] = mapped_column(TS, nullable=True)
     revoked_at: Mapped[datetime | None] = mapped_column(TS, nullable=True)
+    # #1697 (schema v8): what attestation proved. Rows from before v8 have nulls and count as L1.
+    level: Mapped[str | None] = mapped_column(String(2), nullable=True)
+    level_reason: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    att_chain_sha256: Mapped[str | None] = mapped_column(String(71), nullable=True)
+    att_security: Mapped[str | None] = mapped_column(String(16), nullable=True)  # tee | strongbox
+    model: Mapped[str | None] = mapped_column(String(100), nullable=True)  # the model, never the person
 
 
 class SessionRow(Base):

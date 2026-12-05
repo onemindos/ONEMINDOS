@@ -35,6 +35,14 @@ machine's own sentence, and nothing falls back to another machine. App data stay
 runs the app (k3s local-path volumes are node-local), so its data disk is checked too: an SD card or
 eMMC is refused unless the owner says yes (`allow_sd_storage`), because k3s warns that they cannot take
 heavy writes (docs.k3s.io/installation/requirements). The disk kind and free space go into the plan.
+
+6. **The approved machine stays chosen** (F-42). The ranking reads live heartbeat numbers (free memory,
+a busy or stale report), so between a request and the owner's approval the "best" machine can flip
+with no real change. An approval or dispatch therefore passes `prefer`, the machine the approved plan
+named: it is picked again as long as it can still run the app (no blocking reason). Only when it can
+no longer run the app does the ranking pick another one, and that different machine is a different
+plan (409 plan_changed). `prefer` only steers the choice; the fresh plan must still hash to the one
+the owner approved.
 """
 
 from __future__ import annotations
@@ -56,6 +64,8 @@ GPU_RUNTIME_CLASS = "nvidia"
 GPU_RESOURCE = "nvidia.com/gpu"
 HOSTNAME_LABEL = "kubernetes.io/hostname"
 SLOW_DISKS = {"sd": "an SD card", "emmc": "eMMC storage"}  # heartbeat capabilities.data_disk.kind
+# `prefer` value for an approved plan that named no machine: the app runs on the hub, unpinned.
+HUB_CHOICE = "@hub"
 
 
 def labels(node: dict) -> dict[str, str]:
@@ -185,11 +195,20 @@ def _rank(line: dict, node: dict) -> tuple:
     return (line["verdict"] != "fits", node.get("role") != "hub", -free, line["node_id"])
 
 
-def place(manifest: dict, nodes: list[dict]) -> dict:
-    """The Market verdict for one app over every node that has reported."""
+def _preferred(pair: tuple[dict, dict], prefer: str) -> bool:
+    line, node = pair
+    return line["node_id"] == prefer or (prefer == HUB_CHOICE and node.get("role") == "hub")
+
+
+def place(manifest: dict, nodes: list[dict], prefer: str | None = None) -> dict:
+    """The Market verdict for one app over every node that has reported.
+
+    prefer: a node_id (or HUB_CHOICE) the owner already approved; it wins while it can run the app (F-42)."""
     lines = [assess(manifest, n) for n in nodes]
     name = _app_name(manifest)
     ok = sorted(((ln, n) for ln, n in zip(lines, nodes, strict=True) if ln["verdict"] != "no"), key=lambda p: _rank(*p))
+    if prefer is not None:
+        ok = sorted(ok, key=lambda p: not _preferred(p, prefer))  # stable: the rest keep their rank
     if not nodes:
         verdict, node_id, message = "unknown", None, "No machine has reported yet, so OneMind cannot tell where this app would run."
     elif not ok:
@@ -209,15 +228,16 @@ def place(manifest: dict, nodes: list[dict]) -> dict:
     return {"verdict": verdict, "node_id": node_id, "message": message, "nodes": lines}
 
 
-def schedule(manifest: dict, nodes: list[dict]) -> dict | None:
+def schedule(manifest: dict, nodes: list[dict], prefer: str | None = None) -> dict | None:
     """What an install or update must put into the pods, or None when nothing needs to change.
 
     {node_id, hostname, pin, gpu: {count} | None}. Pure and deterministic over the registry, and
     hashed into the plan, so an approval covers exactly this machine and this GPU request.
     `pin` is only set when the best machine is not the hub and it reported its hostname (k3s names
     a node after it); without a hostname the pods are left to the scheduler and the plan says so.
+    prefer: the approved machine (see place); it keeps an approval valid while heartbeats move.
     """
-    where = place(manifest, nodes)
+    where = place(manifest, nodes, prefer)
     want = gpu_request(manifest)
     if where["verdict"] not in ("here", "elsewhere"):
         return None
