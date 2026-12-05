@@ -2,4 +2,4 @@
 pr: pending
 branch: docs/effort-ledger-all-time
 ---
-Adds an all-time section to BUILD-EFFORT-LEDGER.md, measured from every local session transcript since 2026-11-10: 2,795 Claude Code agents in 216 workflow runs plus chat agents, about 1,041 agent hours, about 17.1 billion tokens processed (67.8 million written), 172 Codex sessions, and repository totals (859 PRs merged, 5,749 commits on main). The section says what it does not count, so the figures read as floors.
+Adds an all-time section to BUILD-EFFORT-LEDGER.md, measured from every local session transcript since 2026-11-10: 2,795 Claude Code agents in 216 workflow runs plus chat agents, about 1,041 agent hours, about 17.1 billion tokens processed (67.8 million written), 172 Codex sessions, DigitalOcean machine use from the invoices (312 droplet launches, 5,495 CI runner hours, $1,588.62 of usage, $1.43 paid after credits), and repository totals (859 PRs merged, 5,749 commits on main). The section says what it does not count, so the figures read as floors.

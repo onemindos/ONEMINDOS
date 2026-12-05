@@ -64,6 +64,28 @@ Agents started per day (by the agent's first reply, UTC date):
 ### Managed Agents on Console credits
 These are the same 63 runs and **$132.49** recorded below. They ran on Anthropic's servers, so they are not in the transcript counts above.
 
+### Cloud machines on DigitalOcean (exact, from DigitalOcean invoices)
+Source: the November 2026 invoice and the December 2026 month-to-date preview, read on 2026-12-04 with `doctl invoice get`. Droplets are DigitalOcean's rented virtual machines, used here as CI runners and build machines.
+
+| What | November | December (to 2026-12-04) | Total |
+|---|--:|--:|--:|
+| Droplet launches (one billing line each, from creation to deletion) | 242 | 70 | **312** |
+| CI runner droplet hours | 3,764 | 1,731 | **5,495** |
+| CI runner cost | $442.76 | $126.22 | **$568.98** |
+| Big build machines: om-big-1 to 6 and om-build-02, up to 32 vCPU | $487.94 | none | $487.94 |
+| All droplets | $933.95 | $135.52 | **$1,069.47** |
+| Kubernetes (the old DOKS cluster, now at zero nodes) | $457.20 | $9.39 | $466.59 |
+| Storage, snapshots and Spaces | $38.65 | $3.93 | $42.58 |
+| Serverless AI inference | $9.97 | none | $9.97 |
+| **All usage** | **$1,439.78** | **$148.84** | **$1,588.62** |
+| Covered by DigitalOcean credits | −$1,438.35 | −$148.84 | −$1,587.19 |
+| **Paid** | **$1.43** | **$0.00** | **$1.43** |
+
+- The CI fleet ran up to 81 runners at once, on 4-vCPU/8 GB and 8-vCPU/16 GB sizes, using about 111 reused names (`om-ci-NN`).
+- Each runner is created for a run of trains and deleted afterwards.
+- The two droplets that stay on are the public TAK demo and the content server.
+- November includes some cluster and storage costs from before 2026-11-10.
+
 ### Repository, all time (exact, GitHub search and git, 2026-12-04 evening)
 
 | What | Amount |
