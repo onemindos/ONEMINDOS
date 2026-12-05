@@ -29,11 +29,17 @@ Before anyone else uses it:
 - **Placeholders #1009–#1060:** planned future work, never closed.
 
 ## 3. Later (founder picks the time)
+- **Before beta: desktop app signing.** Apple Developer ID (Apple Developer Program, $99 a year; 5 GitHub secrets the founder sets) and Windows signing (Azure Trusted Signing, about $10 a month, needs a small build change; or a classic certificate on a hardware token). Without them the alpha app runs on the founder's own Mac after one right-click, Open.
+- **Radio kit (ham radio).** Debian 13 already packages the tools (DebConf25 talk "Ham Radio in Debian"): WSJT-X, JS8Call and fldigi (digital text modes), direwolf (APRS positions onto OneMap and TAK), hamlib `rigctl` (transceiver control), GNU Radio and SDR receivers, gpredict (satellites), logging and Morse training. Ships as Market apps (most are GPL, so separate apps, never linked into OneMind code). D-024's guard rails apply: transmit only on the owner's tap, agents only draft, OneMind never writes RF settings. Receiving needs no licence; transmitting needs the owner's amateur licence.
+- **PC kit (KDE Plasma), optional.** For owners who also want the box as a full computer (browser, office, games). Installed on top of the OneMind desktop (labwc and the Spaces shell), never instead of it. Screenless images stay headless.
 - **Air-gapped updates** (signed release on a USB stick, verified and approved at the box). See PIPELINE.md.
 - **XR** (decision entry first; open formats, WebXR, OpenXR).
 - **Other boards:** Pi 5, Jetson, cloud images, each with its own bug pass.
 
 ## Founder calls recorded 2026-12-05
+- Debian 13 stays the base (re-checked against Ubuntu on 2026-12-05: sovereignty, no snaps, no account for long-term fixes; the gaps are newest hardware, met with the backports kernel, and NVIDIA/AI tooling, met by L4T on Jetson and the Ubuntu CI hedge).
+- The desktop stays labwc with the Spaces shell; headless for screenless images; KDE Plasma only as an optional kit.
+- Key ceremony: plan A (offline laptop and the guided script, #1715); tuf-on-ci scouted and not used (it counts one signer per GitHub account and keeps online keys in cloud vaults).
 - The DigitalOcean Kubernetes cluster is gone; nothing to migrate.
 - Gateway idle memory budget: raise it (already 150 MiB since 2026-12-03, `test/perf/budget.json`); no lazy-loading project.
 - No total feature freeze: fixes first, features when the founder picks them.
