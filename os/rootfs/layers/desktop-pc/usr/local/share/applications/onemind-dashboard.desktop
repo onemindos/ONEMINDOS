@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# The OneMind dashboard in the launcher (fuzzel), opened as its own app window.
 [Desktop Entry]
 Type=Application
 Name=OneMind
