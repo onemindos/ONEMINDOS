@@ -161,6 +161,7 @@ class Paths:
         self.trial_full = j("data", "onemind", "firstboot", "trial-full")    # the owner's switch: everything on, as on a real box
         self.cmdline = j("proc", "cmdline")
         self.compositor = j(KIOSK_COMPOSITOR.lstrip("/"))
+        self.espeak = j("usr", "bin", "espeak-ng")                       # the box's voice (Debian espeak-ng), x86 image
         self.esp_conf = j("boot", "efi", "onemind.conf")
         self.esp_boot = j("boot", "efi", "EFI", "BOOT")                  # grub.cfg, grubenv and user.cfg live here
         self.esp_user_cfg = j("boot", "efi", "EFI", "BOOT", "user.cfg")  # the boot menu lock (os/assemble/grub.cfg.in)
@@ -1706,6 +1707,22 @@ def ensure_map_storage(p: Paths, ids: tuple[int, int] | None) -> None:
             write(path, env.rstrip("\n") + "\n" + "\n".join(missing) + "\n")
 
 
+# The box's voice for Legacy's read-aloud (core/onemind_core/legacy/model.py speech_engine). Debian's espeak-ng ships in
+# the x86 image (os/boards/x86_64-efi/packages-debian.txt) and the gateway runs it directly (routers/legacy.py speak).
+VOICE_ENV = ("# The box's voice (Debian espeak-ng, shipped in this image): Legacy reads answers aloud. An empty value turns\n"
+             "# it off and is kept, as is any other value the owner sets.\n"
+             "ONEMIND_LEGACY_SPEECH_ENGINE=espeak-ng\n")
+
+
+def ensure_voice(p: Paths) -> None:
+    """On every hub boot: turn the box's voice on when the image ships espeak-ng and gateway.env does not set it yet.
+    The x86 image shipped espeak-ng, but nothing set ONEMIND_LEGACY_SPEECH_ENGINE, so every box said it had no voice.
+    An existing line (the owner's, even an empty one that turns the voice off) is never touched; no espeak-ng (the
+    Raspberry Pi image), no line, and the gateway says honestly that there is no voice."""
+    if os.path.isfile(p.espeak) and os.access(p.espeak, os.X_OK):
+        _append_missing(os.path.join(p.etc, "gateway.env"), "ONEMIND_LEGACY_SPEECH_ENGINE", VOICE_ENV)
+
+
 def ensure_flags_readable(p: Paths) -> None:
     """On every hub boot: let the gateway open the trial flag (ONEMIND_TRIAL_FILE) by name. The folder is made under
     this unit's UMask=0077 (root 0700), and then GET /v1/os/about failed on the alpha lab box. 0711: it may enter,
@@ -1757,6 +1774,7 @@ def start_units(p: Paths, st: dict) -> None:
         ensure_builtin_app_storage(p, ids)
         ensure_map_storage(p, ids)
         ensure_flags_readable(p)           # the gateway reads the trial flag (GET /v1/os/about)
+        ensure_voice(p)                    # before the gateway reads gateway.env: espeak-ng ships, so the box speaks
         ensure_rescue_tls(p)               # boxes configured before CORE-UPDATE-9 get their pair now
         # uid of "onemind" is fixed in the image (961), but re-own after an update anyway.
         chown_tree(p.gateway, ids)

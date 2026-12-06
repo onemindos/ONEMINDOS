@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
-"""OneMind QEMU battery, first boot (F0-F25, F29-F32, F34, F37, F40-F43, F45, F47, FB1, FP1-FP3; F36 and F44 with --desktop; F26-F28 are powercut.py's). Criteria:
+"""OneMind QEMU battery, first boot (F0-F25, F29-F32, F34, F37, F40-F43, F45, F47-F49, FB1, FP1-FP3; F36 and F44 with --desktop; F26-F28 are powercut.py's). Criteria:
 test/qemu/CRITERIA-FIRSTBOOT.md
 (pre-registered; never edited to make a result pass). Reuses run-tests.py's VM driver.
 
@@ -1094,6 +1094,132 @@ def f47(vm, token):
     info = " ".join(f"{k}={seen(k)}" for k in ("index_error", "plan_code", "app.install_scan_confirm",
                                                "app.install_detail", "app.remove_detail"))
     record("F47", all(c.values()), " ".join(f"{k}={v}" for k, v in c.items()) + " " + info)
+
+# F48 (section 45, alpha fix-safety): the dashboard Terminal's socket is up at first boot, and through it the gateway's
+# identity gets a PAM login shell for admin (PR #1756's open risk: `login -f admin` under PAM on the image).
+F48_CLIENT = "/data/onemind/gateway/.f48-client.py"
+F48_PY = r"""
+import re, socket, struct, sys, time
+def out(k, v): print("F48 %s=%s" % (k, v), flush=True)
+def fr(kind, payload): return struct.pack(">BH", kind, len(payload)) + payload
+s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+s.settimeout(1.0)
+try:
+    s.connect("/run/onemind/terminal.sock")
+except Exception as e:
+    out("connect", e.__class__.__name__); sys.exit(0)
+out("connect", "ok")
+s.sendall(fr(1, struct.pack(">HH", 120, 40)))
+buf, closed = b"", False
+def pump(until, t):
+    global buf, closed
+    end = time.time() + t
+    while time.time() < end and not closed and not until():
+        try:
+            d = s.recv(65536)
+        except socket.timeout:
+            continue
+        except OSError:
+            closed = True; break
+        if not d:
+            closed = True; break
+        buf += d
+    return until()
+out("first_output", pump(lambda: len(buf) > 0, 15))
+if not closed:
+    s.sendall(fr(0, b"id; echo F48-END-$((6*7))\n"))
+out("marker", pump(lambda: b"F48-END-42" in buf, 60))
+text = buf.decode("utf-8", "replace")
+m = re.search(r"uid=(\d+)\(([a-z_][a-z0-9_-]*)\)", text)
+out("uid", m.group(1) if m else "")
+out("user", m.group(2) if m else "")
+if not closed:
+    try:
+        s.sendall(fr(0, b"exit\n"))
+    except OSError:
+        closed = True
+out("ended", pump(lambda: closed, 20))
+tail = re.sub(r"[^ -~]", " ", text[-160:])
+out("tail", " ".join(tail.split()))
+"""
+F48_RUN = ("systemd-run --wait --pipe --quiet --collect -p User=onemind -p Group=onemind -p AppArmorProfile=onemind-gateway "
+           f"-p Environment=HOME=/data/onemind/gateway {PY} -I {F48_CLIENT} </dev/null")
+
+
+def f48_judge(out):
+    """F48's verdict from the guest's output (pure, so test/unit can feed it canned text)."""
+    g = lambda k: (re.findall(r"^F48 " + re.escape(k) + r"=(.*?)\s*$", out, re.M) or [""])[-1]
+    s = lambda k: (re.findall(rf"^{k}=(.*?)\s*$", out, re.M) or [""])[-1]
+    pam = s("PAM")
+    return {"socket_active": s("ACTIVE") == "active",
+            "socket_owner_mode": s("STAT") == "socket onemind onemind 600",
+            "connects_as_gateway": g("connect") == "ok",
+            "id_is_admin": g("user") == "admin" and g("uid").isdigit() and g("uid") != "0",
+            "shell_ran": g("marker") == "True",
+            "session_ends": g("ended") == "True",
+            "pam_session": pam.isdigit() and int(pam) >= 1}
+
+
+def f48(vm):
+    """Through the terminal socket, with the gateway's user and AppArmor profile, a login shell for admin runs `id`
+    and ends on `exit`; pam_unix logs the admin session (section 45)."""
+    _, pre = vm.run("echo ACTIVE=$(systemctl is-active onemind-terminal.socket); "
+                    "echo \"STAT=$(stat -c '%F %U %G %a' /run/onemind/terminal.sock 2>/dev/null)\"", 60)
+    send_file(vm, F48_CLIENT, F48_PY)
+    _, o = vm.run(f"chmod 0644 {F48_CLIENT}; T0=$(date +%s); {F48_RUN} 2>&1 | tail -20; rm -f {F48_CLIENT}; sleep 2; "
+                  "echo PAM=$(journalctl -b --since @$T0 --no-pager -o cat 2>/dev/null | grep -c 'session opened for user admin'); "
+                  "echo \"LAST=$(last -n 3 admin 2>/dev/null | head -n 1 | tr -s ' ')\"", 180)
+    out = pre + "\n" + o
+    c = f48_judge(out)
+    seen = lambda k: (re.findall(r"^F48 " + re.escape(k) + r"=(.*?)\s*$", out, re.M) or ["-"])[-1][:160]
+    last = (re.findall(r"^LAST=(.*?)\s*$", out, re.M) or ["-"])[-1][:120]
+    record("F48", all(c.values()), " ".join(f"{k}={v}" for k, v in c.items())
+           + f" tail={seen('tail')!r} last={last!r} (last is information)")
+
+# F49 (section 45, alpha fix-safety): first boot turns the box's voice on when the image ships espeak-ng.
+F49_ENV = "/data/onemind/etc/gateway.env"
+
+
+def f49_judge(out):
+    """F49's verdict from the guest's output (pure, so test/unit can feed it canned text)."""
+    g = lambda k: (re.findall(rf"^{k}=(.*?)\s*$", out, re.M) or [""])[-1]
+    try:
+        voice = json.loads(g("VOICE") or "null")
+    except ValueError:
+        voice = None
+    voice = voice if isinstance(voice, dict) else None
+    size = g("SIZE")
+    if g("BIN") == "yes":
+        return {"env_once": g("ANY") == "1" and g("ENV") == "1",
+                "voice_on": g("AICODE") == "200" and voice is not None and voice.get("available") is True
+                and voice.get("engine") == "espeak-ng",
+                "speaks": g("SPEAK") == "200" and g("HEAD") == "RIFF" and size.isdigit() and int(size) > 1000,
+                "no_denials": g("DENIED") == "0"}
+    return {"binary_known": g("BIN") == "no",
+            "no_env_line": g("ANY") == "0",
+            "says_no_voice": g("AICODE") == "200" and voice is not None and voice.get("available") is False}
+
+
+def f49(vm, token):
+    """With espeak-ng in the image, gateway.env names it once, GET /v1/ai says the voice is on and the gateway returns
+    spoken audio; without it, no line and an honest "no voice" (section 45)."""
+    auth = f"-H 'Authorization: Bearer {token}'"
+    pyvoice = f"{PY} -I -c 'import json,sys; d=json.load(sys.stdin); print(json.dumps(d.get(\"voice\")))'"
+    cmd = [f"echo BIN=$(test -f /usr/bin/espeak-ng -a -x /usr/bin/espeak-ng && echo yes || echo no)",
+           f"echo ANY=$(grep -c '^ONEMIND_LEGACY_SPEECH_ENGINE=' {F49_ENV})",
+           f"echo ENV=$(grep -cx 'ONEMIND_LEGACY_SPEECH_ENGINE=espeak-ng' {F49_ENV})",
+           f"echo AICODE=$(curl -s -o /run/f49-ai.json -w '%{{http_code}}' {auth} {GW}/v1/ai)",
+           f"echo \"VOICE=$({pyvoice} < /run/f49-ai.json 2>/dev/null)\"",
+           f"echo SPEAK=$(curl -s -o /run/f49.wav -w '%{{http_code}}' -X POST {auth} -H 'Content-Type: application/json' "
+           f"-d '{{\"text\": \"OneMind voice check\"}}' {GW}/v1/legacy/speak)",
+           "echo HEAD=$(head -c 4 /run/f49.wav 2>/dev/null | tr -cd 'A-Za-z')", "echo SIZE=$(stat -c %s /run/f49.wav 2>/dev/null)",
+           "rm -f /run/f49.wav /run/f49-ai.json",
+           "echo DENIED=$(journalctl -k -b --no-pager -o cat 2>/dev/null | grep 'apparmor=\"DENIED\"' "
+           "| grep 'profile=\"onemind-gateway\"' | grep -c espeak)"]
+    _, out = vm.run("; ".join(cmd), 120)
+    c = f49_judge(out)
+    v = (re.findall(r"^VOICE=(.*?)\s*$", out, re.M) or ["-"])[-1][:200]
+    record("F49", all(c.values()), " ".join(f"{k}={v}" for k, v in c.items()) + f" voice={v}")
 
 # F40 (section 37, #1719): every box has its own name from first boot, and its certificate and settings use it.
 F40_NAME = re.compile(r"^onemind-[0-9a-hjkmnp-tv-z]{6}$")
@@ -2482,6 +2608,8 @@ def main():
         vm.mark("F45 the health gate is the check boot-complete.target requires (Debian-native audit rank 10)"); f45(vm)
         vm.mark("F42 an app installs, answers through the gateway and is removed (alpha)"); f42(vm, token)
         vm.mark("F47 a starter app installs offline from the images the OS image ships (alpha item 9)"); f47(vm, token)
+        vm.mark("F48 the dashboard Terminal's socket opens a PAM login shell for admin (alpha fix-safety)"); f48(vm)
+        vm.mark("F49 first boot turns the box's voice on when espeak-ng ships (alpha fix-safety)"); f49(vm, token)
         vm.mark("NW1-NW4 NetworkManager: wired DHCP, k3s order, unmanaged k3s links, saved profile")
         netcheck.nw1(vm, record); netcheck.nw2(vm, record); netcheck.nw3(vm, record)
         nw4 = netcheck.nw4_before(vm)
