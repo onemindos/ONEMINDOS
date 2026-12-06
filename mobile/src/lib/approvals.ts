@@ -182,6 +182,16 @@ async function approvePlain(api: OneMindApi, a: Action, ctx: StepUp): Promise<Ac
   }
 }
 
+/** D-046: the hub's refusal says this owner may confirm with the password alone (approval_verification). */
+function passwordOffered(e: unknown): boolean {
+  if (!(e instanceof ApiError)) return false;
+  return (e.details ?? []).some((d) => {
+    if (!d || typeof d !== 'object' || !('approval_verification' in d)) return false;
+    const v = (d as { approval_verification?: { password_available?: unknown } }).approval_verification;
+    return v?.password_available === true;
+  });
+}
+
 /** Approve or deny one action and say what happened in plain words. Deny never needs a passkey. */
 export async function decide(api: OneMindApi, action: Action, decision: Decision, ctx: StepUp = NO_STEP_UP): Promise<DecideResult> {
   const title = actionTitle(action);
@@ -258,7 +268,15 @@ export async function rememberOffer(api: OneMindApi, a: Action, choice: Remember
   { ok: true; opts: ApproveOptions & { remember: NonNullable<ApproveOptions['remember']> } } | { ok: false; message: string }
 > {
   try {
-    const opts = await api.approveOptions(a.id, { remember: choice });
+    let opts: ApproveOptions;
+    try {
+      opts = await api.approveOptions(a.id, { remember: choice });
+      // D-046: an owner with no stronger factor confirms the rule with the password, over a password challenge.
+      if (opts.password_available) opts = await api.approveOptions(a.id, { remember: choice, method: 'password' });
+    } catch (e) {
+      if (!passwordOffered(e)) throw e;
+      opts = await api.approveOptions(a.id, { remember: choice, method: 'password' });
+    }
     if (!opts.remember) return { ok: false, message: 'This hub cannot remember approvals yet. Approve once instead.' };
     if (a.plan_sha256 && opts.plan_sha256 !== a.plan_sha256)
       return { ok: false, message: `${actionTitle(a)} changed since you opened it. Nothing was approved; check the new version.` };
@@ -290,6 +308,12 @@ export async function approveAndRemember(
   try {
     let usedKey = keyMayRemember(opts, ctx, keyInHardware);
     let updated: Action;
+    if (ctx.password !== undefined && opts.password_available && !usedKey) {
+      // D-046 password_bootstrap: opts came from approve-options with method "password" (rememberOffer).
+      updated = await api.approve(a.id, { ...base, password: { challenge: opts.challenge, password: ctx.password } });
+      const rule = updated.remembered_policy ? ' The rule is saved; you can end it under Settings > Permissions.' : '';
+      return { ok: true, usedKey: false, action: updated, message: `Approved and remembered with your password: ${title}.${rule}` };
+    }
     if (usedKey) {
       const prompt = { title: `Approve and remember: ${title}`, subtitle: opts.remember.summary.slice(0, 200) };
       try {

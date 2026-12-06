@@ -112,7 +112,7 @@ class StepUpOptionsBody(JsonBody):
                                  description="the request body with every field (defaults filled in)")
     at_box: bool = Field(default=False, description="when the step-up allows it (details box: alt, e.g. revoking a "
                          "lost last proven key): confirm with L1 plus the code on the box's own screen")
-    method: ProofMethod = "passkey"
+    method: ApprovalMethod = Field(default="passkey", description="D-046: password (owner under password_bootstrap)")
 
 
 class StepUpOptions(BaseModel):
@@ -129,6 +129,7 @@ class StepUpOptions(BaseModel):
 class StepUpBody(BaseModel):
     credential: dict[str, Any] | None = None
     password_totp: PasswordTotpProof | None = None
+    password: PasswordProof | None = None  # D-046: an owner under password_bootstrap
     box_code: str | None = Field(default=None, max_length=12, description="the code on the box's own screen")
 
 
@@ -665,7 +666,8 @@ def register(app: FastAPI, gw: Gateway) -> None:
     @app.post("/v1/auth/step-up", operation_id="auth.step_up.verify", tags=["auth"], response_model=StepUpGrant, responses=R(401, 403, 422), openapi_extra={"security": [{"bearer": ["*"]}]})
     def step_up_verify(body: StepUpBody, request: Request, _: Principal = Depends(principal)):
         return svc.step_up_verify(request, ctx_of(request), body.credential, body.box_code,
-                                  body.password_totp.model_dump() if body.password_totp else None)
+                                  body.password_totp.model_dump() if body.password_totp else None,
+                                  body.password.model_dump() if body.password else None)
 
     @app.get("/v1/verification-requirements", operation_id="verification.requirements.get", tags=["auth"], response_model=VerificationTable, responses=R(401, 403), openapi_extra={"security": [{"bearer": ["actions:approve"]}]})
     def verification_requirements(p: Principal = Depends(principal)):

@@ -640,6 +640,8 @@ export interface ApiErrorDetail {
   field?: string;
   problem?: string;
   attestation?: string;
+  /** D-045/D-046: what this approval accepts; `password_available` means the account password alone will do. */
+  approval_verification?: { required_level?: string; password_available?: boolean; password_totp_available?: boolean; box_available?: boolean };
 }
 
 export class ApiError extends Error {

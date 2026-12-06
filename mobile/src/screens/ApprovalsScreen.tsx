@@ -182,7 +182,8 @@ function RememberSheet({ a, opts, keyOk, passkeysHere, busy, onConfirm, onCancel
 }) {
   const t = useTheme();
   const mem = opts.remember;
-  const blocked = !keyOk && !passkeysHere;
+  const withPassword = !!opts.password_available && !keyOk; // D-046: the password typed on the card
+  const blocked = !keyOk && !passkeysHere && !withPassword;
   return (
     <Card testID={`remember-${a.id}`}>
       <Text accessibilityRole="header" style={{ color: t.text, fontSize: font.md, fontWeight: font.bold }}>Approve and remember</Text>
@@ -198,7 +199,7 @@ function RememberSheet({ a, opts, keyOk, passkeysHere, busy, onConfirm, onCancel
       {blocked && <Notice tone="warn" text="This rule needs a passkey, which this phone cannot give. Approve and remember it on the dashboard, or approve once." />}
       <View style={{ gap: space.sm }}>
         <Button testID={`remember-confirm-${a.id}`} disabled={busy || blocked} onPress={onConfirm}
-          label={keyOk ? 'Approve and remember with biometrics' : 'Approve and remember with passkey'} />
+          label={keyOk ? 'Approve and remember with biometrics' : withPassword ? 'Approve and remember with password' : 'Approve and remember with passkey'} />
         <Button testID={`remember-cancel-${a.id}`} label="Cancel" variant="secondary" disabled={busy} onPress={onCancel} />
       </View>
     </Card>
@@ -314,9 +315,9 @@ function PendingCard({
           <Button testID={`approve-${a.id}`} label={needsPassword ? 'Approve with password' : keyed && (keyCovers(a) || !passkeysHere) ? 'Approve with biometrics' : passkeysHere ? 'Approve with passkey' : 'Approve'}
             disabled={approveOff} onPress={() => onDecide(a, 'approve')} />
         )}
-        {!hold && isAgent && onRemember && !needsPassword && (
+        {!hold && isAgent && onRemember && (
           <Button testID={`remember-open-${a.id}`} label="Approve and remember" variant="secondary"
-            disabled={off || !canSign || !hasCredential} onPress={() => onRemember(a)} />
+            disabled={off || !canSign || !hasCredential || (needsPassword && !password)} onPress={() => onRemember(a)} />
         )}
         <Button testID={`deny-${a.id}`} label="Refuse" variant="secondary" disabled={off} onPress={() => onDecide(a, 'deny')} />
       </View>
@@ -384,7 +385,9 @@ export function ApprovalsScreen({ keyNative = approvalKeyNative }: { keyNative?:
     // The approval key asks inside the system biometric prompt; the passkey path gets the explicit fresh check first.
     const kind = deepCheckFor(a, keyMayRemember(opts, ctx, keyInHardware));
     const ok = kind ? await gate.guard(kind, `Request ${a.id}`) : { ok: true as const };
-    const r = ok.ok ? await approveAndRemember(api, a, opts, ctx, keyInHardware) : { ok: false as const, message: ok.message };
+    const withPassword = passwordOnly && !!password ? { ...ctx, password } : ctx;  // D-046: the password typed on the card
+    const r = ok.ok ? await approveAndRemember(api, a, opts, withPassword, keyInHardware) : { ok: false as const, message: ok.message };
+    if (withPassword !== ctx) setPassword('');
     if (!r.ok && 'forbidden' in r && r.forbidden) markForbidden();
     pulse(r.ok ? 'approved' : 'failed');
     setMsg({ text: r.message, ok: r.ok });

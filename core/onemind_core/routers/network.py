@@ -82,7 +82,7 @@ def network_step_up(gw: Gateway):
         if action.get("type") != NET_ACTION:
             return
         identity_present = any(getattr(g, "__name__", "") == "approval_guard" for g in gw.approval_guards)
-        if body.get("webauthn") is None or not identity_present:
+        if (body.get("webauthn") is None and body.get("password") is None) or not identity_present:
             gw.events.publish_event(
                 "auth", "step_up.required",
                 {"attempted": "approve", "action_id": action_id, "type": NET_ACTION, "reason": "network_change_needs_passkey"},
@@ -296,7 +296,7 @@ def firewall_step_up(gw: Gateway):
         if action.get("type") != ALLOW_ACTION:
             return
         identity_present = any(getattr(g, "__name__", "") == "approval_guard" for g in gw.approval_guards)
-        if body.get("webauthn") is None or not identity_present:
+        if (body.get("webauthn") is None and body.get("password") is None) or not identity_present:
             gw.events.publish_event(
                 "auth", "step_up.required",
                 {"attempted": "approve", "action_id": action_id, "type": ALLOW_ACTION, "reason": "firewall_allow_needs_passkey"},
