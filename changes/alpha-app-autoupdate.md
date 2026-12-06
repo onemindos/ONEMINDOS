@@ -1,5 +1,5 @@
 ---
-pr: pending
+pr: 1773
 branch: alpha/app-autoupdate
 ---
 App pipeline step 4: automatic app updates. A new switch on the update policy page, "Update apps automatically from the OneMind catalogue", is off by default. Turning it on creates one standing approval through the owner's step-up (the password counts under D-046), listed and revocable under Standing approvals.
