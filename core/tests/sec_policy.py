@@ -1600,7 +1600,13 @@ POLICY |= {
         f"{_IDEV}: only an owner posts telemetry; a device nobody registered is a 404"),
     ("GET", "/v1/integration-devices/{device_id}/commands"): Row(
         {**IDEV_WRITE, "owner": 404}, w.p_missing(_NODEV + "/commands"),
-        f"{_IDEV}: only an owner (the adapter's token) polls approved commands"),
+        f"{_IDEV}: only an owner (the adapter's token) reads pending commands"),
+    ("POST", "/v1/integration-devices/{device_id}/commands/claim"): Row(
+        {**IDEV_WRITE, "owner": 404}, w.p_missing(_NODEV + "/commands/claim"),
+        f"{_IDEV}: only an owner (the adapter's token) collects approved commands, each exactly once"),
+    ("POST", "/v1/integration-devices/{device_id}/commands/{action_id}/ack"): Row(
+        {**IDEV_WRITE, "owner": 404}, w.p_missing(_NODEV + "/commands/act_x/ack", json={"result": "done"}),
+        f"{_IDEV}: only an owner (the adapter's token) acknowledges a delivered command"),
     ("DELETE", "/v1/integration-devices/{device_id}"): Row(
         {**IDEV_WRITE, "owner": 404}, w.p_missing(_NODEV), f"{_IDEV}: only an owner removes a device"),
 }

@@ -478,10 +478,14 @@ dashboard integrations.list integrations-door-screens
 dashboard integrations.devices integrations-door-screens
 group integration-devices-bridge issue=#1496 Lane J3 (#1496): the devices panel on the Map reads the list; register, telemetry and commands are the device-bridge calls a device or bridge makes with its own token, and a person removing a device or reading the CoT feed has no screen or command yet.
 dashboard integrationdevices.commands integration-devices-bridge
+dashboard integrationdevices.commands_ack integration-devices-bridge
+dashboard integrationdevices.commands_claim integration-devices-bridge
 dashboard integrationdevices.cot integration-devices-bridge
 dashboard integrationdevices.register integration-devices-bridge
 dashboard integrationdevices.remove integration-devices-bridge
 dashboard integrationdevices.telemetry integration-devices-bridge
+cli integrationdevices.commands_ack integration-devices-bridge
+cli integrationdevices.commands_claim integration-devices-bridge
 cli integrationdevices.register integration-devices-bridge
 cli integrationdevices.remove integration-devices-bridge
 cli integrationdevices.telemetry integration-devices-bridge

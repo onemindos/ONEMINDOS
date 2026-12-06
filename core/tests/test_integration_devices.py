@@ -91,3 +91,97 @@ def test_legacy_reads_devices_read_only_and_says_which_are_simulators(settings, 
         [device] = data["devices"]
         assert device["simulated"] is True and device["position"]["lat"] == 40.5 and device["battery"] == 71
         assert "approval" in data["requests"]
+
+
+# ---- the honest command lifecycle: queued -> delivered -> acknowledged | failed | expired ----------------------------
+
+def _approved_command(client, clock, key="c1", command="goto"):
+    from test_physical_actions import OWNER_P, PASSKEY_HOLD
+    b = action_body(clock, type_="device.command", key=key)
+    b["params"] = {"device_id": "drone-1", "command": command, "args": {"lat": 40.1, "lon": 170.1}}
+    filed = client.post("/v1/actions", json=b, headers=OWNER)
+    assert filed.status_code in (200, 201), filed.text
+    action = filed.json()
+    return client.app.state.actions.approve(OWNER_P, action["id"], action["plan_sha256"], extra=PASSKEY_HOLD)
+
+
+def _state(client, action_id):
+    return client.app.state.repo.get(action_id).state
+
+
+def test_an_approved_command_is_queued_not_reported_as_done(client, clock):
+    register(client)
+    out = _approved_command(client, clock)
+    # Approval only queues it: nothing has reached the device yet, so the action must not say "succeeded".
+    assert out["state"] == "dispatched"
+    [entry] = client.get(f"{BASE}/drone-1/commands", headers=OWNER).json()
+    assert entry["action_id"] == out["id"] and entry["state"] == "queued" and entry["delivered_at"] is None
+
+
+def test_the_adapter_collects_a_command_exactly_once_and_its_ack_finishes_the_action(client, clock):
+    register(client)
+    out = _approved_command(client, clock)
+    [got] = client.post(f"{BASE}/drone-1/commands/claim", headers=OWNER).json()
+    assert got["action_id"] == out["id"] and got["command"] == "goto" and got["state"] == "delivered"
+    assert client.post(f"{BASE}/drone-1/commands/claim", headers=OWNER).json() == []  # never handed out twice
+    assert _state(client, out["id"]) == "dispatched"  # delivered is still not done
+    ack = client.post(f"{BASE}/drone-1/commands/{out['id']}/ack", json={"result": "done"}, headers=OWNER)
+    assert ack.status_code == 200, ack.text
+    assert _state(client, out["id"]) == "succeeded"
+    assert client.get(f"{BASE}/drone-1/commands", headers=OWNER).json() == []
+    again = client.post(f"{BASE}/drone-1/commands/{out['id']}/ack", json={"result": "done"}, headers=OWNER)
+    assert again.status_code == 404
+
+
+def test_an_adapter_reports_failure_and_cannot_ack_what_it_never_collected(client, clock):
+    register(client)
+    first = _approved_command(client, clock, key="c1")
+    second = _approved_command(client, clock, key="c2", command="stop")
+    early = client.post(f"{BASE}/drone-1/commands/{second['id']}/ack", json={"result": "done"}, headers=OWNER)
+    assert early.status_code == 409 and early.json()["reason"] == "command_not_collected"
+    claimed = client.post(f"{BASE}/drone-1/commands/claim", headers=OWNER).json()
+    assert [c["action_id"] for c in claimed] == [first["id"], second["id"]]  # oldest first
+    client.post(f"{BASE}/drone-1/commands/{first['id']}/ack", json={"result": "failed", "detail": "no GPS"}, headers=OWNER)
+    assert _state(client, first["id"]) == "failed"
+    assert "no GPS" in client.app.state.repo.get(first["id"]).result["message"]
+    assert client.post(f"{BASE}/drone-1/commands/{first['id']}/ack", json={"result": "done"},
+                       headers=AGENT).status_code == 403
+
+
+def test_a_command_nobody_collects_expires_as_failed_and_an_unconfirmed_one_as_unknown(client, clock):
+    from onemind_core.integration_devices.devices import COMMAND_TTL_S
+    register(client)
+    waiting = _approved_command(client, clock, key="c1")
+    clock.advance(COMMAND_TTL_S + 1)
+    assert client.post(f"{BASE}/drone-1/commands/claim", headers=OWNER).json() == []  # too late: never delivered
+    assert _state(client, waiting["id"]) == "failed"
+    assert "nothing was sent" in client.app.state.repo.get(waiting["id"]).result["message"]
+    taken = _approved_command(client, clock, key="c2")
+    assert len(client.post(f"{BASE}/drone-1/commands/claim", headers=OWNER).json()) == 1
+    clock.advance(COMMAND_TTL_S + 1)
+    assert client.get(f"{BASE}/drone-1/commands", headers=OWNER).json() == []
+    assert _state(client, taken["id"]) == "outcome_unknown"  # the adapter has it but never said what happened
+
+
+def test_a_stop_keeps_queued_commands_from_reaching_the_adapter(client, clock):
+    register(client)
+    out = _approved_command(client, clock)
+    client.app.state.actions.stop_held = lambda a: True
+    assert client.post(f"{BASE}/drone-1/commands/claim", headers=OWNER).json() == []
+    assert _state(client, out["id"]) == "failed"
+
+
+def test_removing_a_device_ends_its_queued_commands_honestly(client, clock):
+    register(client)
+    out = _approved_command(client, clock)
+    assert client.delete(f"{BASE}/drone-1", headers=OWNER).status_code == 204
+    assert _state(client, out["id"]) == "failed"
+
+
+def test_a_full_outbox_refuses_a_command_instead_of_dropping_an_older_one(client, clock):
+    from onemind_core.integration_devices.devices import COMMANDS_MAX
+    register(client)
+    outs = [_approved_command(client, clock, key=f"c{i}") for i in range(COMMANDS_MAX + 1)]
+    assert [o["state"] for o in outs[:COMMANDS_MAX]] == ["dispatched"] * COMMANDS_MAX
+    assert outs[-1]["state"] == "failed"
+    assert len(client.get(f"{BASE}/drone-1/commands", headers=OWNER).json()) == COMMANDS_MAX

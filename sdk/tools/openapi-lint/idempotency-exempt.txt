@@ -129,6 +129,8 @@ POST /v1/legacy/speak  # makes audio from the text with the box's own voice and 
 PUT /v1/integration-devices/{device_id}  # registering the same device twice leaves one record with the same fields
 DELETE /v1/integration-devices/{device_id}  # removing a device twice is the same as once (the second answers 404)
 POST /v1/integration-devices/{device_id}/telemetry  # a replay only rewrites the device's latest values
+POST /v1/integration-devices/{device_id}/commands/claim  # each command is handed out exactly once; a lost answer leaves it delivered, so it ends outcome_unknown and is never sent twice
+POST /v1/integration-devices/{device_id}/commands/{action_id}/ack  # an ack finishes its command once; a repeat answers 404 and changes nothing
 POST /v1/config/diff  # read-only comparison against a consistent snapshot, with no ledger or configuration writes
 POST /v1/approval-denies  # the same never (principal and type or tier) again returns the rule already there and adds nothing
 DELETE /v1/approval-denies/{deny_id}  # removing twice: the second finds no rule, answers 404 and changes nothing

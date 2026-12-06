@@ -6849,6 +6849,31 @@
         "title": "Clip",
         "type": "object"
       },
+      "CommandAck": {
+        "additionalProperties": false,
+        "description": "The adapter's answer for one delivered command.",
+        "properties": {
+          "detail": {
+            "default": "",
+            "maxLength": 200,
+            "title": "Detail",
+            "type": "string"
+          },
+          "result": {
+            "enum": [
+              "done",
+              "failed"
+            ],
+            "title": "Result",
+            "type": "string"
+          }
+        },
+        "required": [
+          "result"
+        ],
+        "title": "CommandAck",
+        "type": "object"
+      },
       "Comment": {
         "additionalProperties": false,
         "properties": {
@@ -24413,6 +24438,61 @@
           "gold"
         ],
         "title": "QualityEvidence",
+        "type": "object"
+      },
+      "QueuedCommand": {
+        "description": "One approved device.command on its way to the adapter.\n\nqueued: approved, waiting for the adapter to collect it (POST .../commands/claim);\ndelivered: handed to the adapter exactly once, waiting for its ack (POST .../commands/{action_id}/ack).\nThe action stays `dispatched` until the ack (succeeded or failed) or expiry: a queued command that\nexpires was never sent (failed), a delivered one that expires has an unknown effect (outcome_unknown).",
+        "properties": {
+          "action_id": {
+            "title": "Action Id",
+            "type": "string"
+          },
+          "args": {
+            "additionalProperties": true,
+            "default": {},
+            "title": "Args",
+            "type": "object"
+          },
+          "command": {
+            "title": "Command",
+            "type": "string"
+          },
+          "delivered_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Delivered At"
+          },
+          "expires_at": {
+            "title": "Expires At",
+            "type": "string"
+          },
+          "queued_at": {
+            "title": "Queued At",
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "queued",
+              "delivered"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "action_id",
+          "command",
+          "state",
+          "queued_at",
+          "expires_at"
+        ],
+        "title": "QueuedCommand",
         "type": "object"
       },
       "QuickAddBody": {
@@ -61361,7 +61441,7 @@
     },
     "/v1/integration-devices/{device_id}/commands": {
       "get": {
-        "description": "Approved commands waiting for the adapter, oldest first.",
+        "description": "Approved commands not yet finished, oldest first, each `queued` or `delivered`. Reading hands\nnothing out: the adapter collects with POST .../commands/claim.",
         "operationId": "integrationdevices.commands",
         "parameters": [
           {
@@ -61382,8 +61462,7 @@
               "application/json": {
                 "schema": {
                   "items": {
-                    "additionalProperties": true,
-                    "type": "object"
+                    "$ref": "#/components/schemas/QueuedCommand"
                   },
                   "title": "Response Integrationdevices.Commands",
                   "type": "array"
@@ -61441,6 +61520,216 @@
           }
         ],
         "summary": "Commands",
+        "tags": [
+          "integrations"
+        ]
+      }
+    },
+    "/v1/integration-devices/{device_id}/commands/claim": {
+      "post": {
+        "description": "The adapter collects its queued commands, oldest first. Each is handed out exactly once: it is\n`delivered` from then on and never returned by a later claim. While a Stop holds, queued commands\nend `failed` and none is handed out.",
+        "operationId": "integrationdevices.commands_claim",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "device_id",
+            "required": true,
+            "schema": {
+              "maxLength": 64,
+              "pattern": "^[a-z0-9][a-z0-9._-]{0,63}$",
+              "title": "Device Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/QueuedCommand"
+                  },
+                  "title": "Response Integrationdevices.Commands Claim",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "No such resource (not_found)"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request failed validation (conflict, with the bad fields in message)"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "integrations:write"
+            ]
+          }
+        ],
+        "summary": "Claim",
+        "tags": [
+          "integrations"
+        ]
+      }
+    },
+    "/v1/integration-devices/{device_id}/commands/{action_id}/ack": {
+      "post": {
+        "description": "The adapter's answer for one delivered command: done finishes the action `succeeded`, failed\nfinishes it `failed`. A command it never collected cannot be acknowledged (409).",
+        "operationId": "integrationdevices.commands_ack",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "device_id",
+            "required": true,
+            "schema": {
+              "maxLength": 64,
+              "pattern": "^[a-z0-9][a-z0-9._-]{0,63}$",
+              "title": "Device Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "action_id",
+            "required": true,
+            "schema": {
+              "maxLength": 64,
+              "minLength": 1,
+              "pattern": "^[A-Za-z0-9_-]+$",
+              "title": "Action Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CommandAck"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QueuedCommand"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "No such resource (not_found)"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "stale_precondition, expired, conflict or policy_refused"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request body over its limit (payload_too_large)"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request failed validation (conflict, with the bad fields in message)"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "integrations:write"
+            ]
+          }
+        ],
+        "summary": "Ack",
         "tags": [
           "integrations"
         ]

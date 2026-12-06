@@ -602,6 +602,8 @@ HUMAN_ONLY: dict[str, str] = {
     "POST /v1/integration-devices/{device_id}/telemetry": WRITE,
     "DELETE /v1/integration-devices/{device_id}": WRITE,
     "GET /v1/integration-devices/{device_id}/commands": DOOR,
+    "POST /v1/integration-devices/{device_id}/commands/claim": DOOR,
+    "POST /v1/integration-devices/{device_id}/commands/{action_id}/ack": DOOR,
     "GET /v1/engine": CONSOLE,
     "GET /v1/system/services/{unit}/logs": CONSOLE,
     "GET /v1/system/keyboard": CONSOLE,
