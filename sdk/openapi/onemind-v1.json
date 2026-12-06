@@ -34863,6 +34863,18 @@
             ],
             "description": "None when no signed pack for this OS version was found"
           },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why Tips are hidden (no signed pack, or a pack that failed its check); None when shown",
+            "title": "Reason"
+          },
           "tips": {
             "items": {
               "$ref": "#/components/schemas/TipView"
@@ -34873,6 +34885,7 @@
         },
         "required": [
           "pack",
+          "reason",
           "tips"
         ],
         "title": "TipList",
