@@ -5,8 +5,9 @@ from __future__ import annotations
 
 import pytest
 
-from conftest import ADULT, AGENT, GUEST, OWNER, OWNER_BOUND, action_body, owner_approve
+from conftest import ADULT, AGENT, GUEST, OWNER, OWNER_BOUND, ScriptedExecutor, action_body, make_client, owner_approve
 from onemind_core.automation import registry
+from onemind_core.executors import ExecResult
 from onemind_core.hostgrants.kinds import NO_HOST, HostAllowance
 
 PATH = "/v1/host-grants"
@@ -105,3 +106,102 @@ def test_no_standing_approval_or_unapproved_run_activates_a_grant(client, clock)
 
 def test_revoking_an_unknown_grant_is_404(client):
     assert client.post(f"{PATH}/hg_unknown/revoke", headers=OWNER).status_code == 404
+
+
+# ---- a revocation takes effect on the running app (endpoint audit, QUALITY-m-z #3) ------------------
+def _install(client, clock, key="inst"):
+    r = client.post("/v1/actions", json=action_body(clock, key=key), headers=OWNER)
+    assert r.status_code == 201, r.text
+    ok = client.post(f"/v1/actions/{r.json()['id']}/approve", headers=OWNER)
+    assert ok.json()["state"] == "succeeded", ok.text
+
+
+def _lifecycle(client, clock, type_, key):
+    return client.post("/v1/actions", json=action_body(clock, type_=type_, key=key), headers=OWNER)
+
+
+def _grant(client, clock, key="g1"):
+    filed = client.post(PATH + "/requests", json=body(clock, key=key), headers=OWNER).json()
+    assert approve(client, filed["id"]).json()["state"] == "succeeded"
+    return client.get(PATH, headers=OWNER).json()["grants"][0]["id"]
+
+
+def _status(client, app_id="uptime-kuma"):
+    state = client.app.state.host_grants.gw.actions.repo.get_app_state(app_id)
+    return state.status if state else None
+
+
+def _audit(settings, event):
+    import json
+    return [json.loads(x) for x in settings.audit_path.read_text().splitlines() if f'"{event}"' in x]
+
+
+def test_revoking_redeploys_the_running_app_without_the_grant(client, clock, executor, settings):
+    _install(client, clock)
+    gid = _grant(client, clock)
+    executor.calls.clear()
+    clock.advance(1)
+    r = client.post(f"{PATH}/{gid}/revoke", headers=OWNER)
+    assert r.status_code == 200, r.text
+    assert r.json()["active"] is False and r.json()["enforcement"] == "redeployed"
+    assert r.json()["enforced_at"] is not None
+    assert executor.calls == [("app.update", "uptime-kuma")]  # re-rendered under the reduced allowance
+    assert _status(client) == "installed"
+    [event] = _audit(settings, "hostgrant.enforced")
+    assert event["data"] == {"id": gid, "app_id": "uptime-kuma", "how": "redeployed", "message": "scripted succeeded"}
+
+
+class _NeedsTheGrant(ScriptedExecutor):
+    """The re-render is refused: the app's manifests ask for the device it no longer has."""
+
+    def run(self, action_type, app, agent=None, ctx=None):
+        self.calls.append((action_type, app.id))
+        if action_type == "app.update" and self.refuse:
+            return ExecResult("failed", "the install sandbox refused the render", violations=[{"rule": "F-04"}])
+        return ExecResult("succeeded", f"scripted {action_type}")
+
+
+def test_an_app_that_cannot_run_without_the_grant_is_stopped(settings, clock):
+    ex = _NeedsTheGrant()
+    ex.refuse = False
+    with make_client(settings, clock, ex) as c:
+        _install(c, clock)
+        gid = _grant(c, clock)
+        ex.calls.clear()
+        ex.refuse = True
+        clock.advance(1)
+        r = c.post(f"{PATH}/{gid}/revoke", headers=OWNER)
+        assert r.status_code == 200 and r.json()["enforcement"] == "stopped", r.text
+        assert ex.calls == [("app.update", "uptime-kuma"), ("app.stop", "uptime-kuma")]
+        assert _status(c) == "stopped"
+        assert [e["data"]["how"] for e in _audit(settings, "hostgrant.enforced")] == ["stopped"]
+        # Starting it again would scale up the old render that still names the device: refused.
+        start = _lifecycle(c, clock, "app.start", "st")
+        assert start.status_code == 409 and start.json()["reason"] == "host_grant_revoked", start.text
+
+
+def test_a_stopped_app_never_starts_on_the_render_that_had_the_grant(client, clock, executor):
+    _install(client, clock)
+    gid = _grant(client, clock)
+    stop = _lifecycle(client, clock, "app.stop", "s")
+    assert client.post(f"/v1/actions/{stop.json()['id']}/approve", headers=OWNER).json()["state"] == "succeeded"
+    executor.calls.clear()
+    clock.advance(1)
+    r = client.post(f"{PATH}/{gid}/revoke", headers=OWNER)
+    assert r.json()["enforcement"] == "due" and r.json()["enforced_at"] is None
+    assert executor.calls == []  # nothing runs; nothing is started just to re-render it
+    for type_ in ("app.start", "app.restart"):
+        refused = _lifecycle(client, clock, type_, type_)
+        assert refused.status_code == 409, refused.text
+    # Removing it (data kept) ends the old render; a fresh install renders without the grant.
+    rm = _lifecycle(client, clock, "app.remove", "rm")
+    assert client.post(f"/v1/actions/{rm.json()['id']}/approve", headers=OWNER).json()["state"] == "succeeded"
+    assert client.get(PATH, headers=OWNER).json()["grants"][0]["enforced_at"] is not None
+
+
+def test_revoking_a_grant_of_an_app_that_is_not_installed_runs_nothing(client, clock, executor):
+    gid = _grant(client, clock)
+    executor.calls.clear()
+    clock.advance(1)
+    r = client.post(f"{PATH}/{gid}/revoke", headers=OWNER)
+    assert r.json()["enforcement"] == "not_running" and executor.calls == []

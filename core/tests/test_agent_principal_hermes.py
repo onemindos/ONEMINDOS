@@ -51,6 +51,35 @@ def test_budget_refuses_requests_past_the_daily_limit_and_resets_after_24h(clien
     assert client.post("/v1/actions", json=action_body(clock, key="late"), headers=AGENT).status_code == 201
 
 
+def test_the_budget_check_reads_only_the_last_24_hours(client, clock, monkeypatch):
+    """Endpoint audit QUALITY-a-l #10: the budget check read the whole action ledger, every state and every
+    requester, on each agent request. It now asks the ledger only for actions created in the window, over an index
+    on created_at, and still counts exactly the agent's own requests in it."""
+    from sqlalchemy import inspect
+
+    client.put(f"/v1/agents/{HERMES}/budget", json={"budget_per_day": 3}, headers=OWNER)
+    assert [r.status_code for r in file_actions(client, clock, 2)] == [201, 201]
+    client.post("/v1/actions", json=action_body(clock, key="owner-1"), headers=OWNER)  # not the agent's
+    clock.advance(25 * 3600)  # those two fall out of the window
+    repo = client.app.state.gateway.actions.repo
+    asked: list = []
+    real_list, real = repo.list, getattr(repo, "list_since", None)
+
+    def whole_ledger(states=None):
+        assert states is not None, "the whole ledger was read"
+        return real_list(states)
+
+    monkeypatch.setattr(repo, "list", whole_ledger)
+    monkeypatch.setattr(repo, "list_since", lambda since, *a, **k: asked.append(since) or real(since, *a, **k),
+                        raising=False)
+    codes = [client.post("/v1/actions", json=action_body(clock, key=f"n{i}"), headers=AGENT).status_code for i in range(4)]
+    assert codes == [201, 201, 201, 429]
+    assert asked and all(since == clock.now - timedelta(hours=24) for since in asked)
+    assert client.get(f"/v1/agents/{HERMES}", headers=OWNER).json()["used_24h"] == 3
+    engine = client.app.state.gateway.db.engine
+    assert any(ix["column_names"] == ["created_at"] for ix in inspect(engine).get_indexes("actions"))
+
+
 def test_budget_does_not_limit_the_owner(client, clock):
     client.put(f"/v1/agents/{HERMES}/budget", json={"budget_per_day": 0}, headers=OWNER)
     assert client.post("/v1/actions", json=action_body(clock), headers=AGENT).status_code == 429
@@ -99,3 +128,21 @@ def test_only_the_owner_runs_the_agent_controls(client, clock):
 def test_bad_agent_id_and_budget_are_422(client):
     assert client.get("/v1/agents/BAD%20ID", headers=OWNER).status_code == 422
     assert client.put(f"/v1/agents/{HERMES}/budget", json={"budget_per_day": -1}, headers=OWNER).status_code == 422
+
+
+def test_an_upgraded_ledger_gets_the_created_at_index(tmp_path):
+    """Core schema step 4 adds the index to a ledger made before it, once."""
+    from sqlalchemy import create_engine, inspect, text
+
+    from onemind_core.ledger import ActionRow
+    from onemind_core.store import _core_v4
+
+    engine = create_engine(f"sqlite:///{tmp_path / 'old.db'}")
+    ActionRow.__table__.create(engine)
+    with engine.begin() as conn:
+        conn.execute(text("DROP INDEX ix_actions_created_at"))
+    assert not any(ix["column_names"] == ["created_at"] for ix in inspect(engine).get_indexes("actions"))
+    for _ in range(2):  # a second run changes nothing
+        with engine.begin() as conn:
+            _core_v4(conn)
+    assert [ix for ix in inspect(engine).get_indexes("actions") if ix["column_names"] == ["created_at"]]

@@ -7,9 +7,12 @@ One registry line in app.py. What it registers:
 - the app reverse proxy as an ASGI middleware (proxy.py: sign-in first, then the app's access);
 - the mDNS publisher for onemind.local and the app names, when ONEMIND_NET_MDNS=1 (lan.py);
 - routes under /v1/fabric, /v1/mesh, /v1/tls and /v1/auth;
-- the owner's mesh state (CORE-NET-8): PUT /v1/mesh/settings stores it (mesh.py, table mesh_state),
-  audits the change and applies it at once: the coordinator client, the box CA and the join bundle
-  follow it. With no provider chosen the mesh answers 'not set up' with the next step;
+- the owner's mesh state (CORE-NET-8): PUT /v1/mesh/settings. Turning the mesh off applies at once;
+  any change that adds reach (on, a provider, a control URL) files the action `mesh.settings.set`,
+  which an owner approves like its siblings mesh.reach.set and mesh.device.add (endpoint audit
+  2026-12-06). On approval it is stored (mesh.py, table mesh_state), audited and applied: the
+  coordinator client, the box CA and the join bundle follow it. With no provider chosen the mesh
+  answers 'not set up' with the next step;
 - people's phones and laptops (mesh_devices.py): the `mesh.device.add` action and /v1/mesh/devices*.
 """
 
@@ -32,11 +35,14 @@ from fastapi import Body, Depends, FastAPI, Header, Request, Response
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from ..actions import FeatureAction
 from ..agent_callout import CalloutService
+from ..appsession import AppSessions, load_key as load_app_session_key
 from ..auth import Principal
 from ..ca import MESH_NETS, BoxCA, box_name_from_hostname
 from ..context import Gateway
 from ..errors import ApiError, error_responses
+from ..executors import ExecResult
 from ..backups.jobs import load_or_create_job_key, public_pem
 from ..backups.settings import BackupsSettings
 from ..fabric import FabricDeps, FabricService, JoinRequestBody, JoinTicketIssued, K3sBootstrapTokens, TicketRequest
@@ -88,7 +94,6 @@ log = logging.getLogger("onemind.net")
 
 TICK_S = 5.0
 LAN_SYNC_S = 10.0
-APP_COOKIE_MAX_AGE = 12 * 3600
 
 
 def _source(request: Request) -> str:
@@ -208,6 +213,36 @@ class MeshSettingsBody(JsonBody):
         return v
 
 
+MESH_SETTINGS_SET = "mesh.settings.set"
+
+
+class MeshSettingsParams(BaseModel):
+    """What the owner approves: exactly the fields the request changes."""
+
+    model_config = ConfigDict(extra="forbid")
+    enabled: bool | None = None
+    provider: Literal["headscale", "none"] | None = None
+    control_url: str | None = Field(default=None, max_length=255)
+
+    @field_validator("control_url")
+    @classmethod
+    def _https(cls, v: str | None) -> str | None:
+        return MeshSettingsBody._https(v)
+
+
+def mesh_settings_plan(params: dict) -> dict:
+    steps = []
+    if params.get("enabled") is True:
+        steps.append("Turn the mesh on: the box starts minting keys for machines and devices that join.")
+    elif params.get("enabled") is False:
+        steps.append("Turn the mesh off.")
+    if "provider" in params:
+        steps.append("Clear the mesh provider." if params["provider"] == "none" else f"Use {params['provider']} as the mesh provider.")
+    if "control_url" in params:
+        steps.append(f"Machines and phones reach the mesh coordinator at {params['control_url']}.")
+    return {"summary": "Change this box's mesh: " + " ".join(steps), "steps": steps}
+
+
 def register(app: FastAPI, gw: Gateway) -> None:
     settings = gw.settings
     net = settings.section(NetSettings)
@@ -307,12 +342,15 @@ def register(app: FastAPI, gw: Gateway) -> None:
         """The app's tier (§12.22, default private), read when a request arrives on a mesh name."""
         return app.state.appstore.repo.get_exposure(app_id)[0]
 
+    # The app-host cookie's own credential (appsession.py): sealed by this box, app hosts only, short-lived.
+    app_sessions = AppSessions(load_app_session_key(settings.audit_path.parent / "app-session.key"), gw.clock)
+    app.state.app_sessions = app_sessions
     classify = PathClassifier(parse_networks(net.trusted_proxies))  # the tier is enforced by network path too (#285)
     proxy = AppProxy(
         gw.catalog, lambda i: (st := gw.repo.get_app_state(i)) and st.status,
-        gateway_session_resolver(gw.tokens, gw.authenticators), KubectlServiceResolver(settings.kubectl),
+        gateway_session_resolver(gw.tokens, gw.authenticators, app_sessions=app_sessions), KubectlServiceResolver(settings.kubectl),
         box_domains=net.box_domains(), audit=gw.audit.append, path_routes=net.path_routes,
-        exposure=exposure_of, shared=sharing_check(gw.authenticators, gw.app_filters),
+        exposure=exposure_of, shared=sharing_check(gw.authenticators, gw.app_filters, app_sessions=app_sessions),
         classify=classify, path_aware_sessions=True,
         browsers=getattr(app.state, "browsers", None),  # routers/browsers.py (#692)
     )
@@ -634,42 +672,97 @@ def register(app: FastAPI, gw: Gateway) -> None:
         """The live test (owner only): each piece of the way in as this box sees it, and what the final proof is."""
         return reach.test(p)
 
+    def change_mesh(changes: dict, by: dict, action_id: str | None) -> None:
+        """Store, apply and audit `changes` on top of the current state (the PUT and the approved action)."""
+        with state_lock:
+            before = mesh_state()
+            after = before.values()
+            if changes.get("enabled") is not None:
+                after["enabled"] = changes["enabled"]
+            if changes.get("provider") is not None:
+                after["provider"] = None if changes["provider"] == "none" else changes["provider"]
+            if changes.get("control_url") is not None:
+                after["control_url"] = changes["control_url"]
+            if after["enabled"] and after["provider"] is None:
+                raise ApiError(409, "conflict", f"No mesh provider is chosen. {NEXT_PICK}", reason="mesh_no_provider")
+            if after == before.values():
+                return
+            try:
+                cfg, svc = build(MeshState(**after, saved=True))
+            except (OSError, ValueError) as exc:  # the key file went missing or lost its 0600 mode
+                raise ApiError(409, "conflict", f"The mesh provider on this box cannot be used: {exc.__class__.__name__}. "
+                               "Run the box installer again, then retry.", reason="mesh_provider_unusable") from None
+            state_repo.put(after, by=by, now=gw.clock())
+            apply(cfg, svc)
+            gw.audit.append("mesh.settings.changed", by, action_id, {"before": before.values(), "after": after})
+            if svc is not None:
+                push_policy()
+
+    def only_takes_reach_away(changes: dict) -> bool:
+        return changes == {"enabled": False}
+
+    def check_mesh_settings(params: dict, p: Principal | None) -> None:
+        if p is not None and not p.is_owner:
+            raise gw.actions._deny(p, "change the mesh settings")
+        before = mesh_state().values()
+        enabled = params["enabled"] if params.get("enabled") is not None else before["enabled"]
+        provider = before["provider"] if params.get("provider") is None else (
+            None if params["provider"] == "none" else params["provider"])
+        if enabled and provider is None:
+            raise ApiError(409, "conflict", f"No mesh provider is chosen. {NEXT_PICK}", reason="mesh_no_provider")
+
+    def run_mesh_settings(a, finish) -> None:
+        try:
+            decided = gw.repo.get(a.id)
+            change_mesh(a.params, (decided.decided_by if decided and decided.decided_by else a.requested_by), a.id)
+        except ApiError as exc:
+            finish(ExecResult("failed", exc.message))
+            return
+        finish(ExecResult("succeeded", mesh_settings_plan(a.params)["summary"]))
+
+    def recheck_mesh_settings(a) -> str | None:
+        try:
+            check_mesh_settings(a.params, None)
+        except ApiError as exc:
+            return exc.message
+        return None
+
+    gw.actions.register_type(MESH_SETTINGS_SET, FeatureAction(
+        "sensitive", run_mesh_settings, frozenset({"person"}), check=recheck_mesh_settings,
+        params_model=MeshSettingsParams, check_request=check_mesh_settings, plan_for=mesh_settings_plan))
+
     @app.put("/v1/mesh/settings", operation_id="mesh.settings_update", tags=["mesh"],
-             responses=error_responses(401, 403, 409, 422))
-    def put_mesh_settings(body: MeshSettingsBody, p: Principal = Depends(principal)):
-        """Change the mesh (owner only, audited): on or off, the provider, the control URL. It applies at once.
+             responses={202: {"model": Action, "description": "mesh.settings.set filed; an owner approves it"},
+                        **error_responses(401, 403, 409, 422)})
+    def put_mesh_settings(body: MeshSettingsBody, p: Principal = Depends(principal),
+                          idem: str | None = Header(default=None, alias="Idempotency-Key", min_length=1, max_length=200)):
+        """Change the mesh (owner only, audited): on or off, the provider, the control URL.
+
+        Turning it off applies at once (200, the settings): it stops minting keys and fails joins still
+        waiting for their mesh check; it does not stop the coordinator or disconnect machines and phones
+        that already joined. Any change that adds reach (turning it on, a provider, a control URL) files
+        the action mesh.settings.set (202), which an owner approves with step-up like mesh.reach.set; the
+        change applies when it is approved. The same values again change nothing (200).
 
         Turning the mesh on with no provider chosen is refused with the next step. A provider that is
-        chosen but not installed on this box is stored, and GET /v1/mesh says how to install it.
-        Turning it off stops minting keys and fails joins still waiting for their mesh check; it does not
-        stop the coordinator or disconnect machines and phones that already joined."""
+        chosen but not installed on this box is stored, and GET /v1/mesh says how to install it."""
         if not p.is_owner:
             gw.audit.append("authz.denied", p.as_dict(), None,
                             {"attempted": "change the mesh settings", "reason": "permission_denied"})
             raise ApiError(403, "permission_denied", f"{p.kind}/{p.role} may not change the mesh settings")
-        with state_lock:
-            before = mesh_state()
-            after = before.values()
-            if body.enabled is not None:
-                after["enabled"] = body.enabled
-            if body.provider is not None:
-                after["provider"] = None if body.provider == "none" else body.provider
-            if body.control_url is not None:
-                after["control_url"] = body.control_url
-            if after["enabled"] and after["provider"] is None:
-                raise ApiError(409, "conflict", f"No mesh provider is chosen. {NEXT_PICK}", reason="mesh_no_provider")
-            if after != before.values():
-                try:
-                    cfg, svc = build(MeshState(**after, saved=True))
-                except (OSError, ValueError) as exc:  # the key file went missing or lost its 0600 mode
-                    raise ApiError(409, "conflict", f"The mesh provider on this box cannot be used: {exc.__class__.__name__}. "
-                                   "Run the box installer again, then retry.", reason="mesh_provider_unusable") from None
-                state_repo.put(after, by=p.as_dict(), now=gw.clock())
-                apply(cfg, svc)
-                gw.audit.append("mesh.settings.changed", p.as_dict(), None, {"before": before.values(), "after": after})
-                if svc is not None:
-                    push_policy()
-        return mesh_settings_json()
+        changes = body.model_dump(exclude_none=True)
+        before = mesh_state().values()
+        same = all(before[k] == (None if k == "provider" and v == "none" else v) for k, v in changes.items())
+        if same:
+            return mesh_settings_json()
+        if only_takes_reach_away(changes):
+            change_mesh(changes, p.as_dict(), None)
+            return mesh_settings_json()
+        check_mesh_settings(changes, p)
+        out, created = gw.actions.request_feature(
+            p, MESH_SETTINGS_SET, changes, idempotency_key=idem or f"mesh-settings:{uuid.uuid4()}",
+            expires_at=gw.clock() + DEVICE_REQUEST_TTL, pending_cap=True)
+        return JSONResponse(status_code=202 if created else 200, content=out, headers={"Location": f"/v1/actions/{out['id']}"})
 
     @app.post("/v1/mesh/device-keys", operation_id=OWNER_DEVICE_OP, tags=["mesh"], status_code=201,
               response_model=MeshOwnerDeviceKey, responses=error_responses(401, 403, 409, 422, 503),
@@ -745,14 +838,20 @@ def register(app: FastAPI, gw: Gateway) -> None:
             gw.audit.append("authz.denied", p.as_dict(), None, {"attempted": "open an app session", "reason": "permission_denied"})
             raise ApiError(403, "permission_denied", "only people open apps")
         scheme, _, token = request.headers.get("authorization", "").partition(" ")
+        domain = _cookie_domain(request)
+        # Never the caller's own token: a separate credential the proxy alone accepts (appsession.py).
+        value, ttl = app_sessions.mint(token.strip(), domain)
         resp = Response(status_code=204)
-        resp.set_cookie(SESSION_COOKIE, token.strip(), max_age=APP_COOKIE_MAX_AGE, path="/",
-                        domain=_cookie_domain(request), secure=True, httponly=True, samesite="lax")
-        gw.audit.append("auth.app_session.set", p.as_dict(), None, {"domain": _cookie_domain(request)})
+        resp.set_cookie(SESSION_COOKIE, value, max_age=ttl, path="/",
+                        domain=domain, secure=True, httponly=True, samesite="lax")
+        gw.audit.append("auth.app_session.set", p.as_dict(), None, {"domain": domain, "ttl_s": ttl})
         return resp
 
     @app.delete("/v1/auth/app-session", operation_id="auth.app_session_clear", tags=["auth"], status_code=204)
     def app_session_clear(request: Request):
+        """Clear the app-host cookie and revoke the credential it held, so a copy of it opens nothing either."""
+        if app_sessions.revoke(request.cookies.get(SESSION_COOKIE, "")):
+            gw.audit.append("auth.app_session.cleared", None, None, {"domain": _cookie_domain(request)})
         resp = Response(status_code=204)
         resp.delete_cookie(SESSION_COOKIE, path="/", domain=_cookie_domain(request), secure=True, httponly=True,
                            samesite="lax")

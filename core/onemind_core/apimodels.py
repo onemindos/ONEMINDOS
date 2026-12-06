@@ -346,6 +346,8 @@ class AuditRecord(BaseModel):
     principal: PrincipalRef | None
     action_id: str | None
     data: dict[str, Any]
+    mac: str | None = Field(default=None, description="keyed MAC of the record's place in the chain (box audit key); "
+                            "absent on records written before the log was keyed. Part of the hashed body when present.")
     prev_hash: str
     hash: str
 
@@ -356,7 +358,8 @@ class AuditHead(BaseModel):
 
 
 class AuditVerify(BaseModel):
-    """GET /v1/audit/verify (§12.16). `last_checkpoint` stays null until signed checkpoints ship (H-10)."""
+    """GET /v1/audit/verify (§12.16). `last_checkpoint` is the signed checkpoint {seq, hash, ok} the log was checked
+    against (H-10, audit.py), or null when the gateway has no audit key or the log is not keyed yet."""
 
     ok: bool
     records: int

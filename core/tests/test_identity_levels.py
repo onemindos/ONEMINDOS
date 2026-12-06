@@ -1400,3 +1400,19 @@ def test_a_password_only_owner_adds_a_contact_with_an_authenticator_and_the_box_
     assert r.status_code == 200 and r.json()["level"] == "L2", r.text
     added = lvc.post(CONTACTS, json=_contact("Ana"), headers={**csrf(lvc), "OneMind-Step-Up": r.json()["step_up"]})
     assert added.status_code == 201, added.text
+
+
+def test_a_host_grant_needs_the_level_of_a_plugin_key_change(lvc):
+    """Endpoint audit QUALITY-m-z #6 (D-028): a host grant makes the app's namespace privileged, so approving one
+    is a security setting (L2), like enrolling or revoking a plugin signing key, never its sensitive tier's L1. It
+    is also on the hard floor's grants-access list, so no mode or rule approves it and the password alone
+    (D-045) never does."""
+    from onemind_core.identity import levels as lv
+    from onemind_core.permissions.floor import GRANTS_ACCESS
+
+    levels = lvc.app.state.identity.levels
+    grant = levels.for_action({"type": "host.grant", "risk": "sensitive", "params": {}})
+    key = levels.for_action({"type": "plugin.key.enroll", "risk": "sensitive", "params": {}})
+    assert grant[0] == key[0] == 2 and grant[2] == key[2] == "security.settings"
+    assert lv.TYPE_ROWS["host.grant"] == lv.TYPE_ROWS["plugin.key.enroll"]
+    assert "host.grant" in GRANTS_ACCESS

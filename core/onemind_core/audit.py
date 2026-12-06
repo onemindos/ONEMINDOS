@@ -10,11 +10,29 @@ Each line is one JSON object:
 canonical_json = sorted keys, no whitespace, UTF-8. The first line uses prev_hash = 64 zeros.
 Changing, removing or reordering any earlier line breaks every later hash, which verify() detects.
 Every appended line is also published to NATS subject onemind.audit when NATS is connected.
+
+Keyed chain and signed checkpoints (endpoint audit 2026-12-06; H-10). The plain chain shows a changed
+line, but anyone who can write the file can recompute every hash after an edit, or cut the tail off,
+and it still checks. With the box's audit key (`audit.key`, 32 random bytes, 0600, made once):
+
+- every new line carries `"mac"`: HMAC-SHA256(key, "onemind-audit-v1" NUL prev_hash NUL
+  canonical_json(line without prev_hash, hash and mac)). The mac is inside the hashed body, so tools
+  that only check the plain chain (deploy/verify, the Go SDK, backups) keep working unchanged;
+- in a log that already has unkeyed lines, the first keyed line is the event `audit.keyed` (from_seq,
+  key_id); a new log is keyed from its first line. After the first keyed line every line must carry a
+  valid mac, so stripping them is reported. Lines written before the key stay verifiable by the plain
+  chain (the migration: nothing old is rewritten);
+- every CHECKPOINT_EVERY lines (and at each start) the gateway writes `<log>.checkpoint`: {seq, hash,
+  mac} signed with the key, durably (temp file, fsync, rename). verify() reports a log that ends before
+  the checkpoint or whose line at that seq differs (records removed or rewritten), and a checkpoint
+  that is missing or forged. A start that finds the log shorter than its checkpoint records
+  `audit.checkpoint_mismatch` in the chain, so the evidence stays.
 """
 
 from __future__ import annotations
 
 import gzip
+import hmac
 import zlib
 import hashlib
 import json
@@ -32,6 +50,11 @@ log = logging.getLogger("onemind.audit")
 GENESIS = "0" * 64
 AUDIT_SUBJECT = "onemind.audit"
 PRUNED_EVENT = "audit.pruned"
+KEYED_EVENT = "audit.keyed"
+MISMATCH_EVENT = "audit.checkpoint_mismatch"
+CHECKPOINT_EVERY = 32
+_MAC_TAG = b"onemind-audit-v1\0"
+_CP_TAG = b"onemind-audit-checkpoint-v1\0"
 # The active file is compressed into a segment once it reaches this size. A record is about 1.4 KB
 # as JSON; gzip makes a segment roughly a quarter of that, so the log costs well under 1 KB per
 # event on disk instead of growing without bound in one file.
@@ -115,6 +138,116 @@ def chain_hash(prev_hash: str, body: dict) -> str:
     return hashlib.sha256((prev_hash + canonical_json(body)).encode("utf-8")).hexdigest()
 
 
+def record_mac(key: bytes, prev_hash: str, body: dict) -> str:
+    """The keyed MAC of a line: its place in the chain (prev_hash) and its content, without the mac itself."""
+    plain = {k: v for k, v in body.items() if k != "mac"}
+    return hmac.new(key, _MAC_TAG + prev_hash.encode() + b"\0" + canonical_json(plain).encode("utf-8"),
+                    hashlib.sha256).hexdigest()
+
+
+def checkpoint_mac(key: bytes, seq: int, digest: str) -> str:
+    return hmac.new(key, _CP_TAG + f"{seq}\0{digest}".encode(), hashlib.sha256).hexdigest()
+
+
+def key_id(key: bytes) -> str:
+    return hashlib.sha256(b"onemind-audit-key-id\0" + key).hexdigest()[:16]
+
+
+def checkpoint_path(path: Path) -> Path:
+    return path.with_name(path.name + ".checkpoint")
+
+
+def read_checkpoint(path: Path) -> dict | None:
+    """The checkpoint beside the log as written ({seq, hash, mac}), or None when there is none. A file that
+    cannot be read as one is returned as {"unreadable": True}."""
+    try:
+        raw = checkpoint_path(path).read_bytes()
+    except FileNotFoundError:
+        return None
+    except OSError:
+        return {"unreadable": True}
+    try:
+        cp = json.loads(raw)
+        if isinstance(cp, dict) and type(cp.get("seq")) is int and isinstance(cp.get("hash"), str) \
+                and isinstance(cp.get("mac"), str):
+            return cp
+    except (ValueError, UnicodeError):
+        pass
+    return {"unreadable": True}
+
+
+def load_key(path: Path) -> bytes:
+    """The box's audit key: 32 random bytes (hex, 0600), created once (keyfile.create_once)."""
+    from .keyfile import create_once
+
+    try:
+        key = bytes.fromhex(path.read_text().strip())
+    except FileNotFoundError:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        key = os.urandom(32)
+        if not create_once(path, key.hex().encode()):
+            key = bytes.fromhex(path.read_text().strip())
+    if len(key) != 32:
+        raise ValueError(f"{path.name} must hold 32 bytes")
+    return key
+
+
+class KeyedCheck:
+    """The keyed part of verify(), shared with auditread.verify_lines. Feed it every record in order."""
+
+    def __init__(self, key: bytes | None, path: Path | None):
+        self.key = key
+        self.keyed = False
+        self.mismatch: dict | None = None
+        self.hashes: dict[int, str] = {}
+        self.cp = read_checkpoint(path) if (key is not None and path is not None) else None
+        self.want = self.cp.get("seq") if self.cp and not self.cp.get("unreadable") else None
+
+    def record(self, rec: dict, prev: str, digest: str) -> str | None:
+        """rec without prev_hash and hash. Returns why it fails, or None."""
+        if self.key is None:
+            return None
+        seq = rec.get("seq")
+        if seq == self.want:
+            self.hashes[seq] = digest
+        mac = rec.get("mac")
+        if mac is not None:
+            if not isinstance(mac, str) or not hmac.compare_digest(mac, record_mac(self.key, prev, rec)):
+                return f"seq {seq}: the keyed MAC does not match (record forged, or written with another key)"
+            self.keyed = True
+        elif self.keyed:
+            return f"seq {seq}: no keyed MAC after the chain was keyed (MACs stripped or record forged)"
+        if rec.get("event") == KEYED_EVENT and mac is None:
+            return f"seq {seq}: the audit.keyed marker has no keyed MAC"
+        if rec.get("event") == MISMATCH_EVENT and self.mismatch is None:
+            self.mismatch = rec
+        return None
+
+    def finish(self, last_seq: int) -> tuple[str | None, dict | None]:
+        """(why it fails or None, last_checkpoint for the API)."""
+        if self.key is None:
+            return None, None
+        if self.mismatch is not None:
+            d = self.mismatch.get("data") or {}
+            return (f"seq {self.mismatch.get('seq')}: at a start the log ended at seq {d.get('log_seq')} but the "
+                    f"signed checkpoint covered seq {d.get('checkpoint_seq')}: records were removed or rewritten"), None
+        cp = self.cp
+        if cp is None:  # the gateway writes one at every start, so a log with lines and no checkpoint lost it
+            return ("the signed checkpoint is missing" if (self.keyed or last_seq) else None), None
+        if cp.get("unreadable"):
+            return "the signed checkpoint cannot be read", {"ok": False}
+        view = {"seq": cp["seq"], "hash": cp["hash"], "ok": False}
+        if not hmac.compare_digest(cp["mac"], checkpoint_mac(self.key, cp["seq"], cp["hash"])):
+            return "the signed checkpoint's signature does not match (forged or another key)", view
+        if cp["seq"] > last_seq:
+            return (f"the log ends at seq {last_seq} but the signed checkpoint covers seq {cp['seq']}: "
+                    "records were removed"), view
+        if self.hashes.get(cp["seq"], GENESIS if cp["seq"] == 0 else None) != cp["hash"]:
+            return f"seq {cp['seq']} differs from the signed checkpoint: records were rewritten", view
+        view["ok"] = True
+        return None, view
+
+
 def _record(line: str | bytes) -> dict:
     """Read one unambiguous UTF-8 object, including nested objects.
 
@@ -145,6 +278,8 @@ class AuditLog:
         publish: Callable[[str, bytes], None] | None = None,
         max_bytes: int | None = DEFAULT_MAX_BYTES,
         keep_segments: int | None = None,
+        key: bytes | None = None,
+        checkpoint_every: int = CHECKPOINT_EVERY,
     ):
         """max_bytes: compress the active file into a segment at this size (None = never).
 
@@ -164,10 +299,58 @@ class AuditLog:
         self._written = 0  # lines written (flushed to the OS), guarded by _lock
         self._synced = 0  # lines known to be on disk, guarded by _sync_lock
         self.path.parent.mkdir(parents=True, exist_ok=True)
+        self.key = key  # keyed chain and signed checkpoints (module docstring); None: the plain chain only
+        self.checkpoint_every = max(1, checkpoint_every)
+        self._cp_lock = threading.Lock()
+        self._cp_seq = 0
+        self._since_cp = 0
+        self._head_keyed = False
         self._seq, self._last_hash, recovered = self._resume()
+        if key is not None:
+            self._start_keyed()
         if recovered is not None:
             log.warning("audit log had an incomplete tail; moved it to %s", recovered["moved_to"])
             self.append("audit.recovered", None, None, recovered)
+        if key is not None:
+            self._checkpoint(self._seq, self._last_hash)
+
+    def _start_keyed(self) -> None:
+        """At a start: say in the chain when the log is shorter than (or differs from) its signed checkpoint,
+        then begin keying with the audit.keyed marker when the head is not keyed yet."""
+        assert self.key is not None
+        cp = read_checkpoint(self.path)
+        if cp is not None:
+            forged = cp.get("unreadable") or not hmac.compare_digest(
+                cp["mac"], checkpoint_mac(self.key, cp["seq"], cp["hash"]))
+            behind = not forged and (cp["seq"] > self._seq or (cp["seq"] == self._seq and cp["hash"] != self._last_hash))
+            if forged or behind:
+                log.error("audit log does not match its signed checkpoint (records removed or rewritten)")
+                self.append(MISMATCH_EVENT, None, None, {
+                    "checkpoint_seq": None if forged else cp["seq"], "checkpoint_hash": None if forged else cp["hash"],
+                    "log_seq": self._seq, "reason": "checkpoint unreadable or forged" if forged else "log behind checkpoint"})
+        if self._seq and not self._head_keyed:  # an empty log is keyed from its first line: no marker needed
+            self.append(KEYED_EVENT, None, None, {"from_seq": self._seq + 1, "key_id": key_id(self.key)})
+
+    def _checkpoint(self, seq: int, digest: str) -> None:
+        """Write the signed checkpoint durably (temp file, fsync, rename, fsync the folder). Never moves back."""
+        assert self.key is not None
+        with self._cp_lock:
+            if seq < self._cp_seq:
+                return
+            target = checkpoint_path(self.path)
+            tmp = target.with_name(target.name + ".tmp")
+            data = canonical_json({"seq": seq, "hash": digest, "mac": checkpoint_mac(self.key, seq, digest)})
+            try:
+                with tmp.open("w", encoding="utf-8") as fh:
+                    fh.write(data + "\n")
+                    fh.flush()
+                    os.fsync(fh.fileno())
+                os.replace(tmp, target)
+                _fsync_dir(target.parent)
+            except OSError:  # the log itself is the record; a missed checkpoint is retried at the next one
+                log.exception("audit checkpoint not written")
+                return
+            self._cp_seq, self._since_cp = seq, 0
 
     @staticmethod
     def _parse_record(line: bytes) -> dict | None:
@@ -209,6 +392,7 @@ class AuditLog:
                 rec = self._parse_record(line)
                 if rec is not None:
                     seq, last_hash, good_end = rec["seq"], rec["hash"], pos
+                    self._head_keyed = "mac" in rec
         if good_end == 0:
             seq, last_hash = self._after_segments(segs)[:2]
         tail = data[good_end:]
@@ -252,13 +436,13 @@ class AuditLog:
                 os.close(fd)
             self._synced = upto
 
-    @staticmethod
-    def _after_segments(segs: list[tuple[int, int, Path]]) -> tuple[int, str, None]:
+    def _after_segments(self, segs: list[tuple[int, int, Path]]) -> tuple[int, str, None]:
         if not segs:
             return 0, GENESIS, None
         rec = _last_record(segs[-1][2])
         if rec is None:
             raise ValueError(f"audit segment {segs[-1][2].name} is empty")
+        self._head_keyed = "mac" in rec
         return rec["seq"], rec["hash"], None
 
     def _rotate(self) -> None:
@@ -319,6 +503,12 @@ class AuditLog:
             if self.max_bytes and self.path.stat().st_size >= self.max_bytes:
                 self._rotate()
         self._sync_to(mine)
+        if self.key is not None:  # only after the line is on disk, so a checkpoint never runs ahead of the log
+            with self._cp_lock:
+                self._since_cp += 1
+                due = self._since_cp >= self.checkpoint_every
+            if due:
+                self._checkpoint(record["seq"], record["hash"])
         if self.publish is not None:
             try:
                 self.publish(AUDIT_SUBJECT, line.encode("utf-8"))
@@ -340,6 +530,8 @@ class AuditLog:
             "action_id": clean(action_id),
             "data": clean(data or {}),
         }
+        if self.key is not None:  # inside the hashed body: plain-chain readers keep working
+            body["mac"] = record_mac(self.key, self._last_hash, body)
         digest = chain_hash(self._last_hash, body)
         record = {**body, "prev_hash": self._last_hash, "hash": digest}
         line = canonical_json(record) + "\n"
@@ -364,13 +556,15 @@ def _fsync_dir(d: Path) -> None:
         os.close(fd)
 
 
-def verify(path: Path) -> tuple[bool, int, str]:
+def verify(path: Path, key: bytes | None = None) -> tuple[bool, int, str]:
     """Check the whole chain, across closed segments and the active file.
 
     Returns (ok, number of lines checked, reason). When old segments were pruned the chain starts
     at the first retained record; its prev_hash must be the one an audit.pruned event inside the
-    chain recorded, so deleting history without that event is reported.
+    chain recorded, so deleting history without that event is reported. With the box's audit key,
+    also the keyed MACs and the signed checkpoint (module docstring).
     """
+    keyed = KeyedCheck(key, path)
     prev = GENESIS
     n = 0
     segs = segments(path)
@@ -410,6 +604,9 @@ def verify(path: Path) -> tuple[bool, int, str]:
             return False, n, f"line {lineno}: invalid Unicode in record"
         if digest != got_hash:
             return False, n, f"line {lineno}: hash mismatch (line was altered)"
+        why = keyed.record(rec, prev, got_hash)
+        if why:
+            return False, n, f"line {lineno}: {why}"
         if anchor and rec.get("event") == PRUNED_EVENT:
             d = rec.get("data") or {}
             accounted = accounted or (d.get("through_seq"), d.get("through_hash")) == anchor
@@ -417,6 +614,9 @@ def verify(path: Path) -> tuple[bool, int, str]:
         n += 1
     if anchor and not accounted:
         return False, n, "old records are missing and no audit.pruned event in the chain accounts for them"
+    why, _ = keyed.finish(n)
+    if why:
+        return False, n, why
     return True, n, "ok"
 
 
@@ -425,7 +625,14 @@ def main(argv: list[str] | None = None) -> int:
     if len(argv) != 1:
         print("usage: onemind-audit-verify <audit.jsonl>", file=sys.stderr)
         return 2
-    ok, n, reason = verify(Path(argv[0]))
+    log_path = Path(argv[0])
+    key_file = log_path.with_name("audit.key")  # beside the log, as the gateway keeps it
+    try:
+        key = bytes.fromhex(key_file.read_text().strip()) if key_file.exists() else None
+    except (OSError, ValueError):
+        print(f"cannot read {key_file.name}; checking the plain chain only", file=sys.stderr)
+        key = None
+    ok, n, reason = verify(log_path, key)
     print(f"{'OK' if ok else 'BROKEN'}: {n} lines verified; {reason}")
     return 0 if ok else 1
 
