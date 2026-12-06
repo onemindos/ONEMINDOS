@@ -4,7 +4,7 @@ import { Features, HttpApi, normalizeHubUrl, OP, type OneMindApi, type TokenSour
 import { platformPasskeys } from './lib/passkeys';
 import type { LoginResult, Me, Principal } from './api/types';
 import { clearConnection, loadConnection, saveConnection, type Connection, type LiveConnection } from './storage';
-import { forgetBox, listBoxes, loadBox, pickAddress, pinBox, rememberBox, type BoxSummary } from './boxes/boxes';
+import { forgetBox, listBoxes, loadBox, movedHub, pickAddress, pinBox, rememberBox, type BoxSummary } from './boxes/boxes';
 import { forgetPin, loadPin, loadPinDer, restorePin } from './pair/pair';
 import { activateLocalDatabases, lockLocalDatabases, resumeLocalDatabases, wipeLocalDatabases } from './device/localDb';
 
@@ -124,6 +124,8 @@ export function SessionProvider({ deps = {}, children }: { deps?: SessionDeps; c
   const conn = useRef<Connection | null>(null);
   const live = useRef<Session | null>(null);
   const signingOut = useRef(false);
+  // The start-up check for a moved box (#1719) runs before connect is defined in this render.
+  const connectRef = useRef<((c: Connection) => Promise<void>) | null>(null);
   live.current = session;
 
   const refreshBoxes = useCallback(() => listBoxes().then(setBoxes, () => undefined), []);
@@ -184,6 +186,13 @@ export function SessionProvider({ deps = {}, children }: { deps?: SessionDeps; c
         void rememberBox(c).then(refreshBoxes, () => undefined);
         const s = adopt(c);
         setSession(s);
+        // The box's LAN IP may have changed since pairing (#1719): find it at its other saved addresses (its own
+        // .local name, then the mesh) and switch over, in the background so the app still shows at once.
+        void (async () => {
+          const rec = (await listBoxes()).find((b) => b.addresses.includes(c.hubUrl));
+          const url = rec ? await movedHub(c.hubUrl, rec.addresses) : undefined;
+          if (url && alive && conn.current === c) await connectRef.current?.({ ...c, hubUrl: url });
+        })().catch(() => undefined);
         // Show the app at once; features and identity follow (an unreachable hub must not block the start).
         void enrich(s).then(async (e) => {
           // A sign-in saved before local data existed has no account key: derive it once the hub names the person.
@@ -240,6 +249,7 @@ export function SessionProvider({ deps = {}, children }: { deps?: SessionDeps; c
     },
     [adopt, makeApi, persist],
   );
+  connectRef.current = connect;
 
   const disconnect = useCallback(async () => {
     signingOut.current = true;

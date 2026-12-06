@@ -67,3 +67,20 @@ class F40(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class DiscoveryListsEachBox(unittest.TestCase):
+    """#1719 follow-up: the desktop app browses `_onemind._tcp` (desktop/src-tauri/src/discovery.rs SERVICE) and
+    otherwise only tries the shared onemind.local, which on a LAN with two boxes reaches whichever claimed it first.
+    The box announces that service on its HTTPS port, so avahi lists every box under its own <name>.local."""
+
+    def test_the_box_announces_the_service_the_desktop_browses(self):
+        import xml.etree.ElementTree as ET
+        svc = ET.parse(os.path.join(ROOT, "os", "rootfs", "layers", "onemind", "etc", "avahi", "services",
+                                    "onemind.service")).getroot()
+        disc = rd(ROOT, "desktop", "src-tauri", "src", "discovery.rs")
+        browsed = disc.split('pub const SERVICE: &str = "', 1)[1].split('"', 1)[0]      # "_onemind._tcp.local."
+        found = [s for s in svc.iter("service") if s.findtext("type") + ".local." == browsed]
+        self.assertEqual(len(found), 1, "the box must announce %s" % browsed)
+        self.assertEqual(found[0].findtext("port"), "443")                             # the gateway's HTTPS port
+        self.assertIn("tls=1", [t.text for t in found[0].iter("txt-record")])

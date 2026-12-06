@@ -121,7 +121,7 @@ fn http_for(app: &App, b: &store::SavedBox, stream: bool) -> Result<reqwest::Cli
     match (&b.ca_der, &b.proxy) {
         (Some(hex), Some(p)) => join::pinned_client_proxied(&join::from_hex(hex).ok_or("ca_invalid")?, stream, p),
         (None, Some(_)) => Err("hub_needs_join".into()),
-        (Some(hex), None) => join::pinned_client_via(&join::from_hex(hex).ok_or("ca_invalid")?, stream, &b.dial),
+        (Some(hex), None) => join::pinned_client_via(&join::from_hex(hex).ok_or("ca_invalid")?, stream, &b.url, &b.dial),
         (None, None) if stream => Ok(api::stream_client()),
         (None, None) => Ok(app.http.clone()),
     }
@@ -162,24 +162,29 @@ async fn resolve_away(addr: &str) -> Vec<std::net::SocketAddr> {
 async fn routed(app: &App, b: &store::SavedBox) -> store::SavedBox {
     let tries = path::candidates(b);
     let embedded = app.meshd.proxy_for(&b.id);
-    if tries == [path::Route::Lan] && b.path_pref == path::AUTO && embedded.is_none() {
+    let hint = path::lan_hint_dial(b);
+    if tries == [path::Route::Lan] && b.path_pref == path::AUTO && embedded.is_none() && hint.is_empty() {
         app.via_meshd.lock().unwrap().remove(&b.id);
         return b.clone();
     }
     for r in tries {
-        let dial = match path::address_of(b, r) {
-            Some(a) if r.is_away_dial() => resolve_away(a).await,
-            _ => Vec::new(),
+        // The home path tries the box's own name, then its LAN hint (#1719); the away paths their resolved address.
+        let dials = match path::address_of(b, r) {
+            Some(a) if r.is_away_dial() => vec![resolve_away(a).await],
+            _ if r == path::Route::Lan && !hint.is_empty() => vec![Vec::new(), hint.clone()],
+            _ => vec![Vec::new()],
         };
-        if r.is_away_dial() && dial.is_empty() {
-            continue;
-        }
-        let view = path::with_route(b, r, &dial);
-        let Ok(http) = http_for(app, &view, false) else { return current(app, b) };
-        if discovery::probe(&http, &view.url).await {
-            app.via_meshd.lock().unwrap().remove(&b.id);
-            app.route.lock().unwrap().insert(b.id.clone(), (r, dial));
-            return view;
+        for dial in dials {
+            if r.is_away_dial() && dial.is_empty() {
+                continue;
+            }
+            let view = path::with_route(b, r, &dial);
+            let Ok(http) = http_for(app, &view, false) else { return current(app, b) };
+            if discovery::probe(&http, &view.url).await {
+                app.via_meshd.lock().unwrap().remove(&b.id);
+                app.route.lock().unwrap().insert(b.id.clone(), (r, dial));
+                return view;
+            }
         }
     }
     let mesh_allowed = b.path_pref == path::AUTO || b.path_pref == path::MESH_PREF;
@@ -300,9 +305,14 @@ async fn pair(app_handle: AppHandle, app: State<'_, App>, url: String, token: St
 async fn join_box(app_handle: AppHandle, app: State<'_, App>, input: join::JoinInput, sign_in: join::SignIn) -> Result<store::SavedBox, String> {
     let target = join::target(&input)?;
     let (base, der) = join::pin(&join::probe_client(), &target).await?;
-    // The address that answered may be the mesh one; the saved home address stays the link's hub.
+    // The address that answered may be the LAN IP or the mesh one; the saved home address is the box's own
+    // .local name, with the IP kept only as a hint (#1719: DHCP moves the IP, the name stays).
     let mesh_url = path::mesh_from_link(&input.link);
-    let home = path::home_for(&base, mesh_url.as_deref(), &target.bases[0]);
+    let (home, lan_hint) = if input.link.trim().is_empty() {
+        (path::home_for(&base, mesh_url.as_deref(), &target.bases[0]), None)
+    } else {
+        path::home_for_join(&base, mesh_url.as_deref(), &input.link)
+    };
     let pinned = join::pinned_client(&der, false)?;
     let tokens = join::sign_in(&pinned, &base, &sign_in).await?;
     let inst = api::get(&pinned, &base, Some(&tokens.access_token), "/v1/instance")
@@ -319,7 +329,7 @@ async fn join_box(app_handle: AppHandle, app: State<'_, App>, input: join::JoinI
     store::save_token(&id, &tokens.access_token)?;
     store::save_refresh(&id, &tokens.refresh_token)?;
     let ca_der = Some(der.iter().map(|x| format!("{x:02x}")).collect());
-    let saved = store::SavedBox { id, name, url: home, ca_der, mesh_url, path_pref: path::default_pref(), ..Default::default() };
+    let saved = store::SavedBox { id, name, url: home, lan_hint, ca_der, mesh_url, path_pref: path::default_pref(), ..Default::default() };
     app.store.upsert(saved.clone())?;
     refresh_one(&app_handle, &saved).await;
     ensure_followers(&app_handle);
@@ -1308,7 +1318,7 @@ fn update_source(app_handle: &AppHandle) -> Option<updates::Source> {
         let ca_der = join::from_hex(b.ca_der.as_deref()?)?;
         let token = store::token(&b.id)?;
         let name = app.last.lock().unwrap().get(&b.id).and_then(|s| s.name.clone()).unwrap_or_else(|| b.name.clone());
-        Some(updates::Source { name, base: b.url.clone(), ca_der, dial: Vec::new(), token })
+        Some(updates::Source { name, base: b.url.clone(), ca_der, dial: b.dial.clone(), token })
     })
 }
 

@@ -6,7 +6,7 @@ import { toB64url } from '../lib/device';
 import { loadPin, loadPinDer, restorePin, type BoxPin } from '../pair/pair';
 import type { BoxTrust } from '../pair/trust';
 import type { LiveConnection } from '../storage';
-import { forgetBox, listBoxes, loadBox, pickAddress, pinBox, rememberBox } from './boxes';
+import { forgetBox, listBoxes, loadBox, movedHub, pickAddress, pinBox, rememberBox } from './boxes';
 
 const trust = (log: string[]): BoxTrust => ({ mode: 'pinned', probe: async () => { throw new Error('n/a'); }, pin: (d) => void log.push(d), clear: () => undefined });
 const der = (s: string) => toB64url(new TextEncoder().encode(s));
@@ -73,5 +73,18 @@ describe('boxes on one phone', () => {
     expect(await pickAddress(['https://a.local', `https://${MESH}`], away)).toBe(`https://${MESH}`);
     expect(asked).toEqual(['https://a.local', `https://${MESH}`]);
     expect(await pickAddress(['https://a.local'], async () => false)).toBeUndefined();
+  });
+  // #1719: a phone pairs over the box's LAN IP (the QR's hub) and keeps the box's own .local name as the next
+  // address. When DHCP gives the box a new IP, the app must find it again by name at start, not only on a switch.
+  it('finds a box whose LAN IP changed at its own name, and leaves a box that answers alone', async () => {
+    const ip = 'https://' + [192, 0, 2, 21].join('.');
+    const name = 'https://onemind-3vx8hd.local';
+    const asked: string[] = [];
+    const moved = async (u: string) => { asked.push(u); return u === name; };
+    expect(await movedHub(ip, [ip, name], moved)).toBe(name);
+    expect(asked).toEqual([ip, name]);
+    expect(await movedHub(ip, [ip, name], async () => true)).toBeUndefined();
+    expect(await movedHub(ip, [ip, name], async () => false)).toBeUndefined();
+    expect(await movedHub(ip, [], async (u) => u === name)).toBeUndefined();
   });
 });
