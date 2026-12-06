@@ -12,7 +12,8 @@ Per app:
        archived upstream or no release in 18 months caps the tier at community
   8    non-root where the image allows it
   9    --smoke: install into namespace app-<id> with the current kubectl context, wait for
-       rollout, HTTP 200/3xx from spec.web.port (skipped when the app has no spec.web)
+       rollout, HTTP 200/3xx from spec.web.port on spec.updates.health.path or / (skipped when the
+       app has no spec.web)
 
 Run with: python3 -I sdk/tools/app-gate [options] APP_ID [APP_ID ...]
 Exit codes: 0 every app passes, 1 at least one app fails, 2 usage or environment error.
@@ -390,18 +391,20 @@ class Gate:
             with socket.socket() as s:
                 s.bind(("127.0.0.1", 0))
                 local = s.getsockname()[1]
+            # spec.updates.health.path (app pipeline): the app's own health probe instead of GET /.
+            path = health_path(self.spec)
             pf = subprocess.Popen([kubectl, "-n", ns, "port-forward", f"svc/{svc}", f"{local}:{port}"],
                                   stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
             try:
-                status = http_status(f"http://127.0.0.1:{local}/", deadline=time.time() + 120)
+                status = http_status(f"http://127.0.0.1:{local}{path}", deadline=time.time() + 120)
             finally:
                 pf.terminate()
                 pf.wait(timeout=30)
             if status is not None and 200 <= status < 400:
-                c.note(f"GET / on Service {svc}:{port} returned {status}")
+                c.note(f"GET {path} on Service {svc}:{port} returned {status}")
                 passed = True
                 return "pass"
-            c.fail(f"GET / on Service {svc}:{port} returned {status}")
+            c.fail(f"GET {path} on Service {svc}:{port} returned {status}")
             return "fail"
         finally:
             if not passed and self.args.logs_dir:
@@ -495,6 +498,11 @@ class Gate:
         self.report["checks"] = {n: {"ok": c.ok, "notes": c.notes} for n, c in self.checks.items()}
         self.report.update({"result": result, "computed_tier": tier, "quality_tier": scan["quality"]["tier"]})
         return scan, tier
+
+
+def health_path(spec: dict) -> str:
+    """The smoke test's probe path: spec.updates.health.path when the app declares one, else /."""
+    return (((spec.get("updates") or {}).get("health") or {}).get("path")) or "/"
 
 
 def secret_values(secrets_json: str) -> list[str]:

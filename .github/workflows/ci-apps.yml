@@ -16,7 +16,8 @@
 #     changes a shared gate input (selection.SHARED_GATE_INPUTS: the gate's tools, its pinned tools and packages,
 #     the app schema, this workflow); none for an OS change (go.mod, cmd/onemind, gateway files): the gate jobs
 #     are skipped and the run still passes (merge-gate counts skipped as passed);
-#   - the nightly schedule and a manual run (test-all): every app. The nightly checks out release/next.
+#   - the nightly schedule and a manual run (test-all): every app. The nightly checks out main (release/next is
+#     retired since 2026-12-04, AGENTS.md).
 # The `validate` job is the fast static contract check that every OS pull request keeps: unit tests,
 # validate-apps over every manifest, the gateway refusals, generated READMEs, gitleaks.
 # The scan.json each gate run writes is uploaded as an artifact; nightly scan results travel in the
@@ -26,7 +27,7 @@ name: ci-apps
 on:
   workflow_dispatch:   # docs/testing/README.md §2 (test-all)
   schedule:
-    - cron: "47 6 * * *"   # nightly, every app on release/next (after catalogue-publish at 04:17 and nightly)
+    - cron: "47 6 * * *"   # nightly, every app on main (after catalogue-publish at 04:17 and nightly)
   merge_group:   # the merge queue into main: only the apps the queued change touches (plan reads its diff)
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
@@ -53,6 +54,10 @@ on:
       - "core/onemind_core/appsecrets/spec.py"
       - "core/onemind_core/hostgrants/__init__.py"
       - "core/onemind_core/hostgrants/kinds.py"
+      # catalog.py checks spec.agent.scopes with the scope grammar (MH-12); kept outside identity/ so validate-apps
+      # needs none of the gateway's dependencies.
+      - "core/onemind_core/scope_rules.py"
+      - "core/onemind_core/natsconf.py"
       # validate-apps check 12 reads the NetworkPolicies the gateway writes (policy.py, its rules and imports, #786).
       - "core/onemind_core/policy.py"
       - "core/onemind_core/sections.py"
@@ -88,8 +93,7 @@ jobs:
       - name: Check out
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
-          # A scheduled run starts on main; the nightly checks release/next, where every PR lands.
-          ref: ${{ github.event_name == 'schedule' && 'release/next' || '' }}
+          # Every event checks out main (a scheduled run starts there); release/next is retired since 2026-12-04.
           fetch-depth: 0
           persist-credentials: false
 
@@ -186,8 +190,7 @@ jobs:
       - name: Check out
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
-          # A scheduled run starts on main; the nightly checks release/next, where every PR lands.
-          ref: ${{ github.event_name == 'schedule' && 'release/next' || '' }}
+          # Every event checks out main (a scheduled run starts there); release/next is retired since 2026-12-04.
           fetch-depth: 0
           persist-credentials: false
 
@@ -233,7 +236,6 @@ jobs:
       - name: Check out
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
-          ref: ${{ github.event_name == 'schedule' && 'release/next' || '' }}
           persist-credentials: false
 
       - name: Set up Go for the shared plugin validator
@@ -345,7 +347,6 @@ jobs:
       - name: Check out
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
-          ref: ${{ github.event_name == 'schedule' && 'release/next' || '' }}
           persist-credentials: false
 
       - name: Set up Go for the shared plugin validator

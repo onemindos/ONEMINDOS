@@ -295,12 +295,17 @@ class Wiring(unittest.TestCase):
                                                "--plugin-validator", '"$ONEMIND_PLUGIN_VALIDATOR"'],
                          "validate-apps must check every app (no app ids)")
 
-    def test_nightly_checks_out_release_next(self):
-        expr = "${{ github.event_name == 'schedule' && 'release/next' || '' }}"
+    def test_nightly_checks_out_main(self):
+        """release/next is retired since 2026-12-04 (AGENTS.md) and froze on 2026-11-29: a nightly that checked it
+        out gated a stale catalogue. Every checkout now takes the event's own ref (main for the schedule)."""
+        checkouts = 0
         for name, job in self.jobs.items():
             for step in job["steps"]:
                 if str(step.get("uses", "")).startswith("actions/checkout@"):
-                    self.assertEqual(step["with"].get("ref"), expr, f"{name}: nightly would test main")
+                    checkouts += 1
+                    self.assertNotIn("ref", step.get("with") or {}, f"{name}: the nightly must test main")
+        self.assertGreaterEqual(checkouts, 4)
+        self.assertNotIn("'release/next'", (ROOT / ".github/workflows/ci-apps.yml").read_text())
 
     def test_merge_gate_counts_a_skipped_gate_as_passed_and_reports_ci_apps_without_blocking(self):
         """Founder decision 2026-12-02: the app gates still run and report on every change that

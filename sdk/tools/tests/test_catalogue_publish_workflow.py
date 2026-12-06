@@ -68,7 +68,8 @@ class ShapeTests(unittest.TestCase):
 
     def test_scans_and_builds_the_revision_it_planned(self):
         # Ported from "does not replace newer release content": entries and scans always come from one revision.
-        self.assertEqual(steps("plan")[0]["with"]["ref"], "release/next")
+        # main: release/next is retired since 2026-12-04 and froze on 2026-11-29 (a stale catalogue otherwise).
+        self.assertEqual(steps("plan")[0]["with"]["ref"], "main")
         for job in ("scan", "build"):
             self.assertEqual(steps(job)[0]["with"]["ref"], "${{ needs.plan.outputs.revision }}", job)
         plan = next(s["run"] for s in steps("plan") if s.get("id") == "ids")

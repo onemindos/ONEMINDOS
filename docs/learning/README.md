@@ -22,6 +22,7 @@ Read in order: each builds on the one before.
 | 08 | [From a Debian fix to your box: security pipeline and TUF](08-security-pipeline-and-tuf.md) | yes; publishing waits for the founder's keys |
 | 09 | [The gateway: approvals, agents and MCP](09-gateway-approvals-agents-mcp.md) | yes |
 | 10 | [App pipeline, scan gate and install sandbox](10-app-pipeline-scan-gate-sandbox.md) | yes; the install sandbox is on `main` (PR #40), the host firewall part is still open |
+| 10b | [The app pipeline: apps that keep themselves up to date](app-pipeline.md) (daily refresh, version policy, `app-broken` issues, catalogue cadence, how to add an app; 2026-12-06) | in review (alpha) |
 | 11 | [The mesh: Headscale, DERP, NATS leaves and the FB-3 lab](11-mesh-headscale-derp-nats-leaf.md) | design, lab and tested parts; `onemind mesh status` and `onemindd mesh` are wired, the gateway side is not |
 | 12 | [Backups and restore](12-backups-and-restore.md) | backup agent runs in `onemindd` when its settings file exists; nothing installs one yet |
 | 13 | [Identity and passkeys](13-identity-and-passkeys.md) | contract and code on `main` (PR #41); browser sign-in needs HTTPS or localhost |

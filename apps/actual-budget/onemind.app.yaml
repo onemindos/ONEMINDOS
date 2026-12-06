@@ -29,4 +29,10 @@ spec:
   requires: {gpu: false, minMemoryMb: 512}   # the container's memory limit; upstream publishes no sizing
   web: {port: 5006}
   manifests: manifests/
-  updates: {channel: stable, automerge: none}
+  updates:
+    channel: stable
+    automerge: none
+    # App pipeline (docs/learning/app-pipeline.md): releases are named year.month.patch (26.11.0), so the first
+    # number is a year, not a major version; follow every release from today's on.
+    track:
+      - {image: docker.io/actualbudget/actual-server, range: '>=26.11'}
