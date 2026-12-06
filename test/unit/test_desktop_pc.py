@@ -182,8 +182,11 @@ class EverydayApps(unittest.TestCase):
         self.assertIn("d /home/onemind-kiosk 0700 onemind-kiosk onemind-kiosk -", tmpfiles.splitlines())
         fstab = (LAYERS / "base/etc/fstab").read_text()
         self.assertRegex(fstab, r"(?m)^/data/state/home\s+/home\s+none\s+bind")
-        self.assertIn("--home-dir /home/onemind-kiosk", (ROOT / "os/rootfs/Containerfile").read_text())
-        self.assertIn(" /home/onemind-kiosk ", (LAYERS / "onemind/usr/lib/sysusers.d/onemind-kiosk.conf").read_text())
+        # The account comes from sysusers.d (fixed id 965, #1752); the build checks the home it gets there.
+        self.assertIn('test "$(getent passwd onemind-kiosk | cut -d: -f6)" = /home/onemind-kiosk',
+                      (ROOT / "os/rootfs/Containerfile").read_text())
+        self.assertIn('u onemind-kiosk 965 "OneMind kiosk" /home/onemind-kiosk /usr/sbin/nologin',
+                      (LAYERS / "onemind/usr/lib/sysusers.d/onemind-kiosk.conf").read_text().splitlines())
 
     def test_packages_and_wiring(self):
         lines = (ROOT / "os/boards/x86_64-efi/packages-debian.txt").read_text().splitlines()
