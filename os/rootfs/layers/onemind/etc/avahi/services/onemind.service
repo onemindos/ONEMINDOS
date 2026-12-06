@@ -1,7 +1,9 @@
 <?xml version="1.0" standalone='no'?>
 <!-- SPDX-License-Identifier: Apache-2.0 -->
-<!-- OneMind on the LAN: the box answers as onemind.local (avahi publishes the host name);
-     this record also announces the dashboard / setup wizard on :8080 for mDNS browsers. -->
+<!-- OneMind on the LAN: avahi publishes the box's own name (<name>.local, unique per box since #1719).
+     The first record announces the dashboard / setup wizard on :8080 for mDNS browsers; the second is the
+     service the desktop app browses (desktop/src-tauri/src/discovery.rs), on the gateway's HTTPS port, so the
+     app lists every box on the LAN by its own name instead of the shared onemind.local. -->
 <!DOCTYPE service-group SYSTEM "avahi-service.dtd">
 <service-group>
   <name replace-wildcards="yes">OneMind on %h</name>
@@ -9,5 +11,10 @@
     <type>_http._tcp</type>
     <port>8080</port>
     <txt-record>path=/</txt-record>
+  </service>
+  <service>
+    <type>_onemind._tcp</type>
+    <port>443</port>
+    <txt-record>tls=1</txt-record>
   </service>
 </service-group>
