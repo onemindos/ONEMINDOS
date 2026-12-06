@@ -179,3 +179,5 @@ os/rootfs/layers/onemind/*	/home/onemind-kiosk	B-FP-19
 test/qemu/*	/home/onemind-kiosk	B-FP-19
 test/unit/*	/home/onemind-kiosk	B-FP-19
 scripts/hygiene-allow.tsv	/home/onemind-kiosk	B-FP-19
+# B-FP-20: the contact address in the own-screens test is made up, on example.org, a domain RFC 2606 reserves for examples (#1775); no real person.
+dashboard/src/apps/ownScreens.test.tsx	ana@example\.org	B-FP-20
