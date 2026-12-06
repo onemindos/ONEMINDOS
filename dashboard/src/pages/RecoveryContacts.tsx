@@ -10,7 +10,7 @@
 // household's view of claims: owners cancel (and may block), an adult can be the second person.
 import { useState } from 'react';
 import { Link } from 'react-router';
-import { OneMindError, PROTOCOL_HEADER, PROTOCOL_VERSION, type components } from '@onemind/sdk';
+import { OneMindError, type components } from '@onemind/sdk';
 import { Button, Card } from '@onemind/ui';
 import { ApiError } from '../api/types';
 import { usePoll } from '../lib/hooks';
