@@ -87,3 +87,6 @@ internal/leaf/testdata/hub-accounts-agents-bound.golden.conf:generic-api-key:22
 # same public Raspberry Pi archive fingerprint, dir-scan form (line moved again by the sprint train merges, then by
 # restic.not_debian, alpha/deb-quick-wins)
 os/versions.lock.yaml:generic-api-key:188
+# same public Raspberry Pi archive fingerprint, dir-scan form (line moved by train alpha-4: basemap-image's
+# builtin_map and deb-quick-wins' lines together)
+os/versions.lock.yaml:generic-api-key:190
