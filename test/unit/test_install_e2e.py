@@ -132,10 +132,15 @@ class F42HttpsProbe(unittest.TestCase):
             subprocess.run(["openssl", *args], check=True, capture_output=True)
 
         for ca in ("ca", "other"):
+            # The extensions the box CA carries (core/onemind_core/ca.py): Python 3.13's strict verification asks for them.
             ossl("req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "2", "-subj", f"/CN=test {ca}",
+                 "-addext", "basicConstraints=critical,CA:TRUE,pathlen:0",
+                 "-addext", "keyUsage=critical,keyCertSign,cRLSign", "-addext", "subjectKeyIdentifier=hash",
                  "-keyout", d(ca + ".key"), "-out", d(ca + ".crt"))
         with open(d("san.ext"), "w") as f:
-            f.write(f"subjectAltName=DNS:{cls.NAME}\nextendedKeyUsage=serverAuth\n")
+            f.write(f"subjectAltName=DNS:{cls.NAME}\nextendedKeyUsage=serverAuth\nbasicConstraints=critical,CA:FALSE\n"
+                    "keyUsage=critical,digitalSignature,keyEncipherment\nsubjectKeyIdentifier=hash\n"
+                    "authorityKeyIdentifier=keyid\n")
         ossl("req", "-new", "-newkey", "rsa:2048", "-nodes", "-subj", f"/CN={cls.NAME}", "-keyout", d("srv.key"),
              "-out", d("srv.csr"))
         ossl("x509", "-req", "-in", d("srv.csr"), "-CA", d("ca.crt"), "-CAkey", d("ca.key"), "-CAcreateserial",
