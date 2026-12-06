@@ -1,0 +1,5 @@
+---
+pr: pending
+branch: alpha/tak-bridge
+---
+TAK native, the TAK Server link (D-032, follows the closed #1260 design). The box can now open one TLS connection to a TAK Server: the positions the owner picks (this box from its GNSS receiver, and assets as `class.id` from the map's asset feed) go out as Cursor-on-Target every few seconds, and what ATAK, iTAK and WinTAK users report comes back as `tak` markers on the OneMind map (`GET /v1/tak/markers`, and on `/v1/events` where the phone's TAK layer already draws them). Nothing connects until the owner approves `tak.bridge.connect` in Approvals; switching off is immediate. The client certificate comes from the box CA, an imported `.p12`, or the TAK Server's own enrollment API (`tak.cert.enroll`, also owner-approved; the TAK password is held in memory only and never stored). People are never sent, TAK tasking is counted and never acted on, and hostile CoT is refused (size caps, no DOCTYPE, strict XML, time and coordinate checks). New: `onemind tak bridge` (status, connect, off, cert, enroll), `onemind tak markers`, and a TAK Server link card in the TAK app.
