@@ -76,7 +76,8 @@ AGENT_KEYS = {"principal", "secret", "harness", "sessions", "scopes", "permissio
 
 
 def _harness_errors(agent: dict) -> list[str]:
-    from .identity.scopes import allowed_for_kind, parse_scope
+    # scope_rules, not identity.scopes: importing the identity package loads the whole gateway (ci-apps has none of it).
+    from .scope_rules import allowed_for_kind, parse_scope
     from .natsconf import AGENT_HARNESS_RE, RESERVED_HARNESSES
 
     errs: list[str] = []

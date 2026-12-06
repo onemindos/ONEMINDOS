@@ -3,7 +3,7 @@
 # daily apps-rescan pull request: scan results that change every day now travel in a signed catalogue
 # release on the catalogue's own TUF channel (internal/update/catalog.go, its own root), never in git.
 # This workflow writes no commit, opens no pull request and pushes no branch.
-# Shape: `plan` lists the catalogue apps at one release/next revision; `scan` runs the gate for ONE app per
+# Shape: `plan` lists the catalogue apps at one main revision; `scan` runs the gate for ONE app per
 # matrix job (8 at a time, each on its own runner and k3d cluster; one app's block or tool error never stops
 # the others) and uploads only its exit code and scan record; `build` (sdk/tools/catalogue-build) turns the
 # apps' git entries at that same revision plus the scan records into index.json and catalog-<version>.tar.gz;
@@ -16,12 +16,22 @@
 # ceremony, MARKET3-Z2): until then the built release is a run artifact and boxes keep the image's catalogue.
 # If the secret ONEMIND_NTFY_URL (a full ntfy topic URL) is set, newly failing apps are posted there;
 # ONEMIND_NTFY_TOKEN (optional) is sent as a bearer token. No secret values live in this repository.
+# Own cadence (app pipeline, docs/learning/app-pipeline.md): besides the nightly run, a push to main that changes an
+# app's pins or manifest (the merged daily refresh pull request, .github/workflows/app-refresh.yml) rebuilds the
+# release, independently of OS releases. Every app the nightly scan fails gets its one `app-broken` issue
+# (sdk/tools/app-refresh issues --source nightly), so a failing scan no longer goes unnoticed.
+# It reads main: release/next is retired since 2026-12-04 (AGENTS.md) and stopped changing on 2026-11-29.
 name: catalogue-publish
 
 on:
   schedule:
     - cron: "17 4 * * *"
   workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - "apps/*/manifests/**"
+      - "apps/*/onemind.app.yaml"
 
 permissions:
   contents: read
@@ -46,7 +56,7 @@ jobs:
       - name: Check out
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
-          ref: release/next
+          ref: main
           persist-credentials: false
 
       - name: List the catalogue apps
@@ -325,3 +335,35 @@ jobs:
         run: |
           echo "could not scan or package: $ERRORS (listed without an observation, or left out; see the build log)" >&2
           exit 1
+
+  issues:
+    needs: build
+    # The one app-broken issue per app the nightly scan fails (sdk/tools/app-refresh issues --source nightly). Its own
+    # job, so `report` keeps a read-only token; this one can write issues only and runs no app code. Only runs on main
+    # speak for the catalogue: a manual run from a branch reports nothing.
+    if: always() && needs.build.result == 'success' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - name: Check out (the issue tool only)
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+
+      - name: Download every app's result
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: catalogue-scan-*
+          path: ${{ runner.temp }}/results
+
+      - name: Open, update or close app-broken issues
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          python3 -I sdk/tools/app-refresh issues --source nightly --results "$RUNNER_TEMP/results" \
+            --run-url "$RUN_URL" --repo "$GH_REPO"
