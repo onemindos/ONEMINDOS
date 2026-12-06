@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
-"""OneMind QEMU battery, first boot (F0-F25, F29-F32, F34, F37, F40-F43, F45, F47-F49, F58, F60-F61, F66, F68, FB1, FP1-FP3; F36, F44, F67 and F68 with --desktop; F26-F28 are powercut.py's). Criteria:
+"""OneMind QEMU battery, first boot (F0-F25, F29-F32, F34, F37, F40-F43, F45, F47-F49, F58, F60-F61, F66, F68, F72-F73, FB1, FP1-FP3; F36, F44, F67 and F68 with --desktop; F26-F28 are powercut.py's). Criteria:
 test/qemu/CRITERIA-FIRSTBOOT.md
 (pre-registered; never edited to make a result pass). Reuses run-tests.py's VM driver.
 
@@ -2891,6 +2891,252 @@ def f66(vm, token):
         record("F66", False, str(exc))
 
 
+# F72 and F73 (CRITERIA-FIRSTBOOT.md section 51): the Calls relay. Debian's coturn runs as onemind-turn.service with a
+# per-box secret, refuses every request without a valid credential, allows only the box's own relay address as a peer,
+# and two gateway credentials can pass data to each other through it (the path relay-only call media takes). The probe
+# speaks STUN/TURN (RFC 8489, RFC 8656) over plain sockets and runs as root with the gateway venv's Python.
+F72_PROBE = r"""
+import base64, hashlib, hmac, ipaddress, json, os, re, secrets, socket, struct, subprocess, sys, time, uuid
+from datetime import datetime, timedelta, timezone
+MAGIC, PORT, CONF, SECRET = 0x2112A442, 3479, "/run/onemind-turn/turnserver.conf", "/data/onemind/etc/turn.secret"
+def fact(k, v):
+    print(f"F72 {k}={json.dumps(v)}", flush=True)
+def sh(*cmd):
+    try:
+        p = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
+        return p.returncode, p.stdout
+    except Exception as e:
+        return -1, str(e)
+for _ in range(120):
+    if sh("systemctl", "is-active", "onemind-turn.service")[1].strip() == "active":
+        break
+    time.sleep(1)
+rc, owner = sh("dpkg", "-S", "/usr/bin/turnserver")
+_, masked = sh("systemctl", "is-enabled", "coturn.service")
+_, active = sh("systemctl", "is-active", "onemind-turn.service")
+_, pid = sh("systemctl", "show", "-P", "MainPID", "onemind-turn.service")
+try:
+    exe = os.readlink(f"/proc/{pid.strip()}/exe")
+    uid = os.stat(f"/proc/{pid.strip()}").st_uid
+except OSError:
+    exe, uid = None, None
+fact("a", {"pkg": owner.split(":", 1)[0].strip() if rc == 0 else None, "coturn": masked.strip(), "active": active.strip(),
+           "exe": exe, "uid": uid})
+def listening(flags):
+    _, out = sh("ss", "-H", flags)
+    return sorted({int(m.group(1)) for line in out.splitlines() if "turnserver" in line
+                   for m in [re.search(r"\S+:(\d+)\s+\S+:\S+", line)] if m})
+fact("b", {"udp": listening("-lnup"), "tcp": listening("-lntp")})
+try:
+    secret = open(SECRET, encoding="ascii").read().strip()
+    st = os.stat(SECRET)
+    sec = {"hex64": bool(re.fullmatch(r"[0-9a-f]{64}", secret)), "mode": oct(st.st_mode & 0o7777),
+           "owner": __import__("pwd").getpwuid(st.st_uid).pw_name}
+except OSError as e:
+    secret, sec = "", {"error": str(e)}
+leak = sh("grep", "-rlsF", "--", secret, "/etc", "/usr/lib/onemind")[1].split() if secret else ["no-secret"]
+env = {}
+try:
+    for line in open("/data/onemind/etc/gateway.env", encoding="utf-8"):
+        k, _, v = line.strip().partition("=")
+        env[k] = v
+except OSError:
+    pass
+sec.update({"leaks": leak, "env": env.get("ONEMIND_CALLS_TURN_SECRET_FILE")})
+fact("c", sec)
+try:
+    conf = open(CONF, encoding="ascii").read().splitlines()
+except OSError:
+    conf = []
+val = lambda k: [l.partition("=")[2] for l in conf if l.startswith(k + "=")]
+relay = (val("relay-ip") or [""])[0]
+realm = (val("realm") or [""])[0]
+fact("d", {"auth": "use-auth-secret" in conf, "realm": realm, "port": val("listening-port"), "min": val("min-port"),
+           "max": val("max-port"), "cli": "no-cli" in conf, "tcprelay": "no-tcp-relay" in conf,
+           "denied4": "denied-peer-ip=0.0.0.0-255.255.255.255" in conf, "allowed": val("allowed-peer-ip"), "relay": relay})
+
+def attr(t, v):
+    return struct.pack("!HH", t, len(v)) + v + b"\0" * (-len(v) % 4)
+def xaddr(ip, port):
+    return struct.pack("!BBH", 0, 1, port ^ (MAGIC >> 16)) + struct.pack("!I", int(ipaddress.IPv4Address(ip)) ^ MAGIC)
+def unxaddr(v):
+    return str(ipaddress.IPv4Address(struct.unpack("!I", v[4:8])[0] ^ MAGIC)), struct.unpack("!H", v[2:4])[0] ^ (MAGIC >> 16)
+def build(mtype, attrs, key=None):
+    tid = secrets.token_bytes(12)
+    body = b"".join(attrs)
+    if key is not None:
+        head = struct.pack("!HHI", mtype, len(body) + 24, MAGIC) + tid
+        body += attr(0x0008, hmac.new(key, head + body, hashlib.sha1).digest())
+    return struct.pack("!HHI", mtype, len(body), MAGIC) + tid + body, tid
+def parse(data):
+    mtype, length = struct.unpack("!HH", data[:4])
+    attrs, i = {}, 20
+    while i + 4 <= 20 + length:
+        t, n = struct.unpack("!HH", data[i:i + 4])
+        attrs.setdefault(t, data[i + 4:i + 4 + n])
+        i += 4 + n + (-n % 4)
+    return mtype, data[8:20], attrs
+def err(attrs):
+    v = attrs.get(0x0009)
+    return v[2] * 100 + v[3] if v else None
+class Client:
+    def __init__(self, tcp=False):
+        self.tcp = tcp
+        self.s = socket.socket(socket.AF_INET, socket.SOCK_STREAM if tcp else socket.SOCK_DGRAM)
+        self.s.settimeout(5)
+        self.s.connect((relay, PORT))
+        self.key = self.user = self.realm = self.nonce = None
+    def recv(self):
+        if not self.tcp:
+            return self.s.recv(65535)
+        head = b""
+        while len(head) < 20:
+            head += self.s.recv(20 - len(head))
+        n, body = struct.unpack("!H", head[2:4])[0], b""
+        while len(body) < n:
+            body += self.s.recv(n - len(body))
+        return head + body
+    def ask(self, mtype, attrs, signed=True):
+        extra = [attr(0x0006, self.user.encode()), attr(0x0014, self.realm.encode()), attr(0x0015, self.nonce)] if signed and self.key else []
+        msg, tid = build(mtype, attrs + extra, self.key if signed else None)
+        self.s.send(msg)
+        end = time.time() + 5
+        while time.time() < end:
+            t, rtid, a = parse(self.recv())
+            if rtid == tid:
+                return t, a
+        raise TimeoutError("no answer")
+    def login(self, user, password):
+        t, a = self.ask(0x0003, [attr(0x0019, b"\x11\0\0\0")], signed=False)
+        self.realm, self.nonce = a.get(0x0014, b"").decode(), a.get(0x0015, b"")
+        first = {"code": err(a) if t == 0x0113 else t, "realm": self.realm, "nonce": bool(self.nonce)}
+        if user is None:
+            return first, None
+        self.user = user
+        self.key = hashlib.md5(f"{user}:{self.realm}:{password}".encode()).digest()
+        t, a = self.ask(0x0003, [attr(0x0019, b"\x11\0\0\0")])
+        if t == 0x0103 and 0x0016 in a:
+            ip, port = unxaddr(a[0x0016])
+            return first, {"code": "ok", "ip": ip, "port": port}
+        return first, {"code": err(a) if t == 0x0113 else t}
+    def permit(self, ip):
+        t, a = self.ask(0x0008, [attr(0x0012, xaddr(ip, 0))])
+        return "ok" if t == 0x0108 else err(a)
+    def send_to(self, ip, port, data):
+        self.s.send(build(0x0016, [attr(0x0012, xaddr(ip, port)), attr(0x0013, data)])[0])
+    def data(self):
+        end = time.time() + 5
+        while time.time() < end:
+            t, _, a = parse(self.recv())
+            if t == 0x0017:
+                return unxaddr(a.get(0x0012, b"\0" * 8)), a.get(0x0013)
+        raise TimeoutError("no data")
+    def close(self):
+        try:
+            if self.key:
+                self.ask(0x0004, [attr(0x000D, b"\0\0\0\0")])   # Refresh with lifetime 0 frees the allocation
+        except Exception:
+            pass
+        self.s.close()
+
+# The installed gateway's own credential code and the secret file its gateway.env names.
+from onemind_core.builtin_apps.calls import turn_credential, turn_username
+gw_secret = open(env.get("ONEMIND_CALLS_TURN_SECRET_FILE") or SECRET, encoding="ascii").read().strip()
+def cred(side, call=None, minutes=10, key=None):
+    user = turn_username(datetime.now(timezone.utc) + timedelta(minutes=minutes), call or uuid.uuid4(), side)
+    return user, turn_credential(key or gw_secret, user)
+e, opened = {}, []
+try:
+    c = Client(); opened.append(c); e["none"] = c.login(None, None)[0]
+    c = Client(); opened.append(c); e["wrong"] = c.login(*cred("dialer", key=secrets.token_hex(32)))[1]
+    c = Client(); opened.append(c); e["expired"] = c.login(*cred("dialer", minutes=-1))[1]
+except Exception as x:
+    e["error"] = repr(x)
+fact("e", e)
+f, g = {}, {}
+try:
+    u = Client(); opened.append(u); f["udp"] = u.login(*cred("dialer"))[1]
+    t = Client(tcp=True); opened.append(t); f["tcp"] = t.login(*cred("answerer"))[1]
+    g = {ip: u.permit(ip) for ip in ("127.0.0.1", "10.0.2.2", "192.0.2.1", relay)}
+except Exception as x:
+    f["error"] = repr(x)
+fact("f", f)
+fact("g", g)
+h = {}
+try:
+    call = uuid.uuid4()
+    a, b = Client(), Client(); opened += [a, b]
+    ra, rb = a.login(*cred("dialer", call))[1], b.login(*cred("answerer", call))[1]
+    h["alloc"] = [ra, rb]
+    h["permit"] = [a.permit(rb["ip"]), b.permit(ra["ip"])]
+    one, two = secrets.token_bytes(32), secrets.token_bytes(32)
+    a.send_to(rb["ip"], rb["port"], one)
+    (pip, pport), got = b.data()
+    h["a_to_b"] = {"same": got == one, "from": [pip, pport], "want": [ra["ip"], ra["port"]]}
+    b.send_to(ra["ip"], ra["port"], two)
+    (pip, pport), got = a.data()
+    h["b_to_a"] = {"same": got == two, "from": [pip, pport], "want": [rb["ip"], rb["port"]]}
+except Exception as x:
+    h["error"] = repr(x)
+fact("h", h)
+for c in opened:
+    c.close()
+print("F72_DONE", flush=True)
+"""
+
+
+def f72_judge(facts):
+    """F72's and F73's checks from the probe's facts (a pure function: test/unit tests it)."""
+    a, b, c, d, e, f, g, h = (facts.get(k) if isinstance(facts.get(k), dict) else {} for k in "abcdefgh")
+    relay = d.get("relay") or ""
+    in_range = lambda r: isinstance(r, dict) and r.get("code") == "ok" and r.get("ip") == relay \
+        and isinstance(r.get("port"), int) and 49160 <= r["port"] <= 49259
+    none = e.get("none") or {}
+    f72 = {
+        "a_debian_coturn_sandboxed": a.get("pkg") == "coturn" and a.get("coturn") == "masked" and a.get("active") == "active"
+                                     and a.get("exe") == "/usr/bin/turnserver" and isinstance(a.get("uid"), int) and a["uid"] != 0,
+        "b_listens_3479_only": all(3479 in (b.get(p) or []) and not {3478, 5349, 5766} & set(b.get(p) or []) for p in ("udp", "tcp")),
+        "c_per_box_secret": c.get("hex64") is True and c.get("mode") == "0o600" and c.get("owner") == "onemind"
+                            and c.get("leaks") == [] and c.get("env") == "/data/onemind/etc/turn.secret",
+        "d_config": d.get("auth") is True and bool(d.get("realm")) and d.get("port") == ["3479"] and d.get("min") == ["49160"]
+                    and d.get("max") == ["49259"] and d.get("cli") is True and d.get("tcprelay") is True
+                    and d.get("denied4") is True and bool(relay) and d.get("allowed") == [relay],
+        "e_refuses_without_valid_credential": none.get("code") == 401 and none.get("realm") == d.get("realm") and none.get("nonce") is True
+                                              and (e.get("wrong") or {}).get("code") == 401 and (e.get("expired") or {}).get("code") == 401,
+        "f_gateway_credential_allocates": in_range(f.get("udp")) and in_range(f.get("tcp")),
+        "g_no_open_relay": bool(relay) and all(g.get(ip) == 403 for ip in ("127.0.0.1", "10.0.2.2", "192.0.2.1")) and g.get(relay) == "ok",
+    }
+    alloc = h.get("alloc") or [None, None]
+    f73 = {
+        "two_allocations": len(alloc) == 2 and all(in_range(r) for r in alloc),
+        "permissions": h.get("permit") == ["ok", "ok"],
+        "a_to_b": (h.get("a_to_b") or {}).get("same") is True and (h.get("a_to_b") or {}).get("from") == (h.get("a_to_b") or {}).get("want"),
+        "b_to_a": (h.get("b_to_a") or {}).get("same") is True and (h.get("b_to_a") or {}).get("from") == (h.get("b_to_a") or {}).get("want"),
+    }
+    return f72, f73
+
+
+def f72(vm):
+    vm.mark("F72-F73 the Calls relay: Debian's coturn, box-only peers, gateway credentials, two clients through the relay")
+    path = "/run/f72-probe.py"
+    try:
+        send_file(vm, path, F72_PROBE.strip() + "\n")
+        _, out = vm.run(f"{PY} -I {path}; rm -f {path}", 300)
+        facts = {}
+        for k, v in re.findall(r"^F72 (\w)=(.*?)\s*$", out, re.M):
+            try:
+                facts[k] = json.loads(v)
+            except ValueError:
+                facts[k] = {}
+        c72, c73 = f72_judge(facts)
+        done = "F72_DONE" in out
+        record("F72", all(c72.values()) and done, f"checks={c72} facts={ {k: facts.get(k) for k in 'abcdefg'} }")
+        record("F73", all(c73.values()) and done, f"checks={c73} facts={facts.get('h')}")
+    except Exception as exc:  # noqa: BLE001 - a harness failure is a FAIL with its reason, never a crash
+        record("F72", False, str(exc))
+        record("F73", False, str(exc))
+
+
 # F67 (CRITERIA-FIRSTBOOT.md section 50): the box screen's launcher lists Flatpak apps and an approved launch can
 # reach the screen session. Runs right after F44 on the same boot (--desktop); reads only.
 F67_PROBE = r"""
@@ -3003,6 +3249,7 @@ def main():
         vm.mark("F48 the rescue console's owner terminal: off by default, the owner's switch, never a shell on the token (section 47)"); f48(vm, token)
         vm.mark("F49 first boot turns the box's voice on when espeak-ng ships (alpha fix-safety)"); f49(vm, token)
         f66(vm, token)   # section 50: Flatpak on /data and the trusted-source rule (downloads nothing)
+        f72(vm)          # section 51: the Calls relay (F72) and two clients through it (F73)
         vm.mark("NW1-NW4 NetworkManager: wired DHCP, k3s order, unmanaged k3s links, saved profile")
         netcheck.nw1(vm, record); netcheck.nw2(vm, record); netcheck.nw3(vm, record)
         nw4 = netcheck.nw4_before(vm)

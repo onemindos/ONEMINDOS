@@ -22,6 +22,7 @@ libsonic0
 wl-clipboard
 grim
 wsdd2
+coturn
 ncdu
 wireguard-tools
 mtr-tiny

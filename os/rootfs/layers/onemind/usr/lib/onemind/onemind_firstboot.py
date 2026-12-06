@@ -61,7 +61,7 @@ ROLE_UNITS = {
     "hub": ["onemind-starting.service", "onemind-nats.service", "onemind-nats-accounts.path", "onemindd.service", "onemind-gateway.service",
             "onemind-gateway-kube.service", "onemind-gateway-kube.timer", "tailscaled.service", "onemind-headscale.service",
             "onemind-mesh-setup.service", "onemind-rescue.service", "onemind-host.service",
-            "onemind-storage.service", "onemind-images.service", "onemind-k3s-settle.service"],
+            "onemind-storage.service", "onemind-images.service", "onemind-k3s-settle.service", "onemind-turn.service"],
     # A worker and a leaf both get the mesh and a local NATS leaf (internal/fabric Installer.Apply).
     "worker": ["tailscaled.service", "onemind-nats-leaf.service", "onemindd.service", "onemind-fabric-join.service"],
     "leaf": ["tailscaled.service", "onemind-nats-leaf.service", "onemindd.service", "onemind-fabric-join.service"],
@@ -69,7 +69,8 @@ ROLE_UNITS = {
 # A box configured before IMG-MESH-01 (state.json without "mesh") keeps the units it was set up for.
 LEGACY_ROLE_UNITS = {
     "hub": ["onemind-nats.service", "onemindd.service", "onemind-gateway.service", "onemind-gateway-kube.service",
-            "onemind-gateway-kube.timer", "onemind-rescue.service", "onemind-host.service", "onemind-k3s-settle.service"],
+            "onemind-gateway-kube.timer", "onemind-rescue.service", "onemind-host.service", "onemind-k3s-settle.service",
+            "onemind-turn.service"],
     "worker": ["onemindd.service"],
     "leaf": ["onemind-nats.service", "onemindd.service"],
 }
@@ -145,6 +146,7 @@ class Paths:
         self.hs_conf = j("data", "onemind", "etc", "headscale", "config.yaml")
         self.hs_records = j(HS_RECORDS_PATH.lstrip("/"))
         self.hs_key = j("data", "onemind", "etc", "headscale.key")
+        self.turn_secret = j("data", "onemind", "etc", "turn.secret")     # the Calls relay's shared secret (coturn)
         self.hs_sock = j("run", "onemind-headscale", "headscale.sock")
         self.ts_state = j("var", "lib", "tailscale", "tailscaled.state")  # tailscaled's own state (bind from /data)
         self.lan_file = j("data", "onemind", "etc", "lan-addr")
@@ -587,6 +589,7 @@ def box_ca(p: Paths, box: str):
 # chrony-wait.service (with the debian-services drop-in) or, on the Ubuntu CI hedge, systemd-time-wait-sync.service.
 CLOCK_WAIT_UNITS = ("chrony-wait.service", "systemd-time-wait-sync.service")
 SYSTEMD_UNITS = "/usr/lib/systemd/system"
+TURN_SECRET_PATH = "/data/onemind/etc/turn.secret"   # Paths.turn_secret on the box; onemind_turn.SECRET_FILE
 CLOCK_WAIT_TIMEOUT = 150   # past the units' own TimeoutStartSec (120 s on Debian, 90 s on Ubuntu)
 
 
@@ -746,7 +749,7 @@ def gateway_env(p: Paths, st: dict, mesh_ip: str | None = None, js_max_bytes: in
            f"ONEMIND_FABRIC_NATS_SERVICE_KEYS={p.nats_keys}\n"
            f"ONEMIND_FABRIC_NATS_NKEY_SEED={p.nats_keys}/gateway.nk\n"
            f"ONEMIND_FABRIC_JETSTREAM_MAX_BYTES={js_max_bytes}\nONEMIND_FABRIC_JETSTREAM_PATH={JETSTREAM_MOUNT}\n")
-    out += map_gateway_env(p) + backup_gateway_env(p)
+    out += map_gateway_env(p) + backup_gateway_env(p) + calls_gateway_env(p)
     if mesh_ip:
         out += ("# The mesh (written by `onemind-firstboot mesh` once the hub has its mesh address).\n"
                 "ONEMIND_MESH_ENABLED=1\n"
@@ -755,6 +758,37 @@ def gateway_env(p: Paths, st: dict, mesh_ip: str | None = None, js_max_bytes: in
                 f"ONEMIND_MESH_HEADSCALE_KEY_FILE={p.hs_key}\n"
                 f"ONEMIND_MESH_HUB_IP={mesh_ip}\n")
     return out
+
+
+def calls_gateway_env(p: Paths) -> str:
+    """Calls (F4): the gateway signs short-lived TURN credentials with the relay's secret. The relay's host is the name
+    each person used to reach the gateway (ONEMIND_CALLS_TURN_HOST stays unset), its port 3479 (onemind_turn.py)."""
+    return f"ONEMIND_CALLS_TURN_SECRET_FILE={TURN_SECRET_PATH}\n"
+
+
+def ensure_calls_relay(p: Paths, ids: tuple[int, int] | None) -> bool:
+    """On every hub boot: the Calls relay's shared secret, made once per box (never in the image), 0600 and owned by
+    the gateway's user; root (onemind-turn.service's renderer) reads it too. A missing or damaged file is made new:
+    a call in progress then fails, nothing else does. Returns True when a new secret was written. Also points a
+    gateway.env written before Calls had a relay at the secret."""
+    # A symlink is never followed (BUILDER-BRIEFING item 7): it counts as damaged and the rename replaces it.
+    current = "" if os.path.islink(p.turn_secret) else (_read(p.turn_secret) or "").strip()
+    made = False
+    if not re.fullmatch(r"[0-9a-f]{64}", current):
+        write(p.turn_secret, token() + "\n", 0o600, ids)   # atomic and durable (temp, fsync, rename, fsync folder)
+        made = True
+    elif ids:
+        try:
+            st = os.stat(p.turn_secret)
+            if (st.st_uid, st.st_gid) != ids or (st.st_mode & 0o7777) != 0o600:
+                os.chown(p.turn_secret, *ids, follow_symlinks=False)
+                os.chmod(p.turn_secret, 0o600)   # not a symlink: checked above
+        except OSError:
+            pass
+    env = os.path.join(p.etc, "gateway.env")
+    if os.path.exists(env):
+        _append_missing(env, "ONEMIND_CALLS_TURN_SECRET_FILE", calls_gateway_env(p))
+    return made
 
 
 def map_gateway_env(p: Paths) -> str:
@@ -1775,6 +1809,7 @@ def start_units(p: Paths, st: dict) -> None:
         ensure_map_storage(p, ids)
         ensure_flags_readable(p)           # the gateway reads the trial flag (GET /v1/os/about)
         ensure_voice(p)                    # before the gateway reads gateway.env: espeak-ng ships, so the box speaks
+        ensure_calls_relay(p, ids)         # before the gateway and onemind-turn.service: the relay's per-box secret
         ensure_rescue_tls(p)               # boxes configured before CORE-UPDATE-9 get their pair now
         # uid of "onemind" is fixed in the image (961), but re-own after an update anyway.
         chown_tree(p.gateway, ids)

@@ -119,6 +119,8 @@ services:
      description: "Shares the folders the owner approved with computers on the home network (SMB)."}
   - {unit: onemind-wsdd2.service, name: Windows discovery, docs: docs/leap/core/FILE-SHARING.md, restartable: true, risk: low, depends_on: [onemind-smb.service],
      description: "Lets Windows computers on the home network find the box under Network while file sharing is on. It starts and stops with file sharing."}
+  - {unit: onemind-turn.service, name: Calls relay, docs: docs/learning/lane-f-calls-relay.md, restartable: true, risk: low, depends_on: [onemind-firewall.service],
+     description: "Carries voice and video calls between people signed in to this box (TURN, Debian's coturn). It only links two callers on this box and cannot reach any other address."}
   # ---- host actions, updates, rescue and recovery ----
   - {unit: onemind-host.service, name: Host actions, docs: docs/leap/core/HOST-ACTIONS.md, restartable: false, risk: high, depends_on: [onemind-host.socket],
      description: "Restarts, shuts down or updates the box, and only after the owner approved it. It also reads these service cards."}
