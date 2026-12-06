@@ -423,6 +423,10 @@ RUN set -eu; \
       systemctl enable onemind-node-exporter.service >/dev/null; \
       command -v prometheus-node-exporter >/dev/null; \
       command -v gpsd >/dev/null; command -v gpsdctl >/dev/null; \
+      # OneRadio core (debian-common.txt): Debian's direwolf.service asserts an /etc/direwolf.conf the image does not have, \
+      # and a modem must never start by itself, so it is masked. The tools F60 runs must be there. \
+      systemctl mask direwolf.service >/dev/null; \
+      for t in rigctl rotctl direwolf rtl_test kissattach axlisten SoapySDRUtil; do command -v $t >/dev/null || { echo "missing $t"; exit 1; }; done; \
       systemctl mask radicale.service >/dev/null; \
     else rm -f /usr/lib/sysusers.d/onemind-pim-dav.conf; fi; \
     for db in passwd group shadow; do \

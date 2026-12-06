@@ -70,7 +70,7 @@ def test_ping(client):
 
 def test_tools_list_is_exactly_the_contract_set(client):
     tools = rpc(client, "tools/list").json()["result"]["tools"]
-    assert [t["name"] for t in tools] == ["get_instance", "list_nodes", "get_node", "list_apps", "get_app", "list_actions", "get_action", "search_audit", "request_action", *BUILTIN_APP_TOOLS, *V0_AREA_TOOLS]
+    assert [t["name"] for t in tools] == ["get_instance", "list_nodes", "get_node", "get_oneradio", "list_apps", "get_app", "list_actions", "get_action", "search_audit", "request_action", *BUILTIN_APP_TOOLS, *V0_AREA_TOOLS]
     for t in tools:
         assert t["inputSchema"]["type"] == "object"
     names = json.dumps(tools)
@@ -242,7 +242,7 @@ def test_official_mcp_client(live_gateway, executor):
                 assert init.protocolVersion == PROTOCOL_VERSION
                 await session.send_ping()
                 tools = await session.list_tools()
-                assert [t.name for t in tools.tools] == ["get_instance", "list_nodes", "get_node", "list_apps", "get_app", "list_actions", "get_action", "search_audit", "request_action", *BUILTIN_APP_TOOLS, *V0_AREA_TOOLS]
+                assert [t.name for t in tools.tools] == ["get_instance", "list_nodes", "get_node", "get_oneradio", "list_apps", "get_app", "list_actions", "get_action", "search_audit", "request_action", *BUILTIN_APP_TOOLS, *V0_AREA_TOOLS]
                 apps = await session.call_tool("list_apps", {})
                 assert not apps.isError
                 assert "uptime-kuma" in {a["id"] for a in apps.structuredContent["apps"]}

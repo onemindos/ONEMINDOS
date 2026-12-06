@@ -1,0 +1,740 @@
+{
+ "$comment": "SPDX-License-Identifier: Apache-2.0. OneRadio (founder 2026-12-06: ham radio packages and LoRa, Debian native first). One table, read by the gateway (core/onemind_core/oneradio.py, GET /v1/oneradio) and the image test (test/unit/test_image_oneradio.py). core: the headless tools os/rootfs/packages/debian-common.txt installs; the gateway reports each one's version from the image's /usr/lib/onemind/packages.txt. kits: the Debian Hamradio Pure Blend tasks (the hamradio-* 0.10 metapackages of Debian 13), each package checked on packages.debian.org (trixie, amd64) on 2026-12-06 with its version and own installed size in KiB (not the closure: a GUI package brings Qt or GTK too); gui true when it needs a screen. Kits are listed, not installed, until signed kit images exist (docs/learning/oneradio-debian.md). receivers: the USB ids Debian's rtl-sdr 2.0.2-2 gives ID_SOFTWARE_RADIO (rtl-sdr.rules, the 60-librtlsdr0.rules of librtlsdr0); a USB device with one of these ids in a machine's heartbeat is shown as an RTL-SDR receiver. OneMind never opens or probes it to find out.",
+ "schema": "onemind.oneradio/v1",
+ "checked": {
+  "on": "2026-12-06",
+  "where": "https://packages.debian.org/trixie/",
+  "suite": "trixie",
+  "arch": "amd64"
+ },
+ "core": [
+  {
+   "package": "libhamlib-utils",
+   "command": "rigctl",
+   "purpose": "Rig and rotator control (rigctl, rigctld, rotctl): Hamlib talks to over 400 radio models."
+  },
+  {
+   "package": "direwolf",
+   "command": "direwolf",
+   "purpose": "The Dire Wolf soundcard modem: APRS and AX.25 packet, as a KISS or AGW TNC."
+  },
+  {
+   "package": "rtl-sdr",
+   "command": "rtl_test",
+   "purpose": "Tools for RTL2832U receiver dongles (rtl_fm, rtl_tcp, rtl_power, rtl_test)."
+  },
+  {
+   "package": "ax25-tools",
+   "command": "kissattach",
+   "purpose": "The Linux kernel AX.25 tools: attach a KISS TNC as a network port."
+  },
+  {
+   "package": "ax25-apps",
+   "command": "axlisten",
+   "purpose": "AX.25 programs: monitor (axlisten) and connect (axcall)."
+  },
+  {
+   "package": "soapysdr-tools",
+   "command": "SoapySDRUtil",
+   "purpose": "SoapySDR's probe: lists the SDR receivers the box can drive."
+  },
+  {
+   "package": "soapysdr-module-rtlsdr",
+   "command": null,
+   "purpose": "SoapySDR's driver for RTL2832U dongles."
+  }
+ ],
+ "receivers": {
+  "kind": "rtl-sdr",
+  "model": "RTL2832U receiver (RTL-SDR)",
+  "source": "https://sources.debian.org/src/rtl-sdr/2.0.2-2/rtl-sdr.rules/",
+  "ids": [
+   "0bda:2832",
+   "0bda:2838",
+   "0413:6680",
+   "0413:6f0f",
+   "0458:707f",
+   "0ccd:00a9",
+   "0ccd:00b3",
+   "0ccd:00b4",
+   "0ccd:00b5",
+   "0ccd:00b7",
+   "0ccd:00b8",
+   "0ccd:00b9",
+   "0ccd:00c0",
+   "0ccd:00c6",
+   "0ccd:00d3",
+   "0ccd:00d7",
+   "0ccd:00e0",
+   "1554:5020",
+   "15f4:0131",
+   "15f4:0133",
+   "185b:0620",
+   "185b:0650",
+   "185b:0680",
+   "1b80:d393",
+   "1b80:d394",
+   "1b80:d395",
+   "1b80:d397",
+   "1b80:d398",
+   "1b80:d39d",
+   "1b80:d3a4",
+   "1b80:d3a8",
+   "1b80:d3af",
+   "1b80:d3b0",
+   "1d19:1101",
+   "1d19:1102",
+   "1d19:1103",
+   "1d19:1104",
+   "1f4d:a803",
+   "1f4d:b803",
+   "1f4d:c803",
+   "1f4d:d286",
+   "1f4d:d803"
+  ]
+ },
+ "kits": [
+  {
+   "id": "packet-aprs",
+   "name": "Packet and APRS",
+   "task": "hamradio-packetmodes",
+   "description": "APRS and AX.25 packet: soundcard modems, digipeaters and iGates, Winlink email (Pat), BBS and node software, and the Xastir map.",
+   "packages": [
+    {
+     "name": "direwolf",
+     "version": "1.7+dfsg-2+deb13u1",
+     "installed_kib": 1812,
+     "gui": false
+    },
+    {
+     "name": "ax25-tools",
+     "version": "0.0.10-rc5+git20230513+d3e6d4f-3",
+     "installed_kib": 845,
+     "gui": false
+    },
+    {
+     "name": "ax25-apps",
+     "version": "0.0.8-rc5+git20230513+afc4a5f-3",
+     "installed_kib": 313,
+     "gui": false
+    },
+    {
+     "name": "aprx",
+     "version": "2.9.1-3",
+     "installed_kib": 1152,
+     "gui": false
+    },
+    {
+     "name": "aprsdigi",
+     "version": "3.11.0-1",
+     "installed_kib": 169,
+     "gui": false
+    },
+    {
+     "name": "pat",
+     "version": "0.16.0-1",
+     "installed_kib": 12854,
+     "gui": false
+    },
+    {
+     "name": "linpac",
+     "version": "0.28-3",
+     "installed_kib": 1247,
+     "gui": false
+    },
+    {
+     "name": "uronode",
+     "version": "2.15-5",
+     "installed_kib": 326,
+     "gui": false
+    },
+    {
+     "name": "axmail",
+     "version": "2.13-1",
+     "installed_kib": 114,
+     "gui": false
+    },
+    {
+     "name": "ax25mail-utils",
+     "version": "0.15-1",
+     "installed_kib": 214,
+     "gui": false
+    },
+    {
+     "name": "minimodem",
+     "version": "0.24-1",
+     "installed_kib": 71,
+     "gui": false
+    },
+    {
+     "name": "soundmodem",
+     "version": "0.20-7",
+     "installed_kib": 458,
+     "gui": false
+    },
+    {
+     "name": "xastir",
+     "version": "2.2.0-1",
+     "installed_kib": 1964,
+     "gui": true
+    },
+    {
+     "name": "ax25-xtools",
+     "version": "0.0.10-rc5+git20230513+d3e6d4f-3",
+     "installed_kib": 156,
+     "gui": true
+    }
+   ]
+  },
+  {
+   "id": "digital-modes",
+   "name": "Digital modes",
+   "task": "hamradio-datamodes",
+   "description": "FT8, FT4 and weak-signal modes (WSJT-X, JTDX), JS8Call, PSK, RTTY and the NBEMS tools (Fldigi, Flmsg, Flamp, Flwrap), slow-scan TV and the multimon-ng decoder.",
+   "packages": [
+    {
+     "name": "wsjtx",
+     "version": "2.7.0+repack-1",
+     "installed_kib": 10652,
+     "gui": true
+    },
+    {
+     "name": "jtdx",
+     "version": "2.2.159+improved-3",
+     "installed_kib": 14308,
+     "gui": true
+    },
+    {
+     "name": "js8call",
+     "version": "2.2.0+ds-5",
+     "installed_kib": 25831,
+     "gui": true
+    },
+    {
+     "name": "fldigi",
+     "version": "4.2.06-1+deb13u1",
+     "installed_kib": 10894,
+     "gui": true
+    },
+    {
+     "name": "flmsg",
+     "version": "4.0.23-1",
+     "installed_kib": 2973,
+     "gui": true
+    },
+    {
+     "name": "flamp",
+     "version": "2.2.14-1",
+     "installed_kib": 1222,
+     "gui": true
+    },
+    {
+     "name": "flwrap",
+     "version": "1.3.6-1",
+     "installed_kib": 126,
+     "gui": true
+    },
+    {
+     "name": "qsstv",
+     "version": "9.5.8-6",
+     "installed_kib": 2449,
+     "gui": true
+    },
+    {
+     "name": "multimon-ng",
+     "version": "1.3.1+dfsg-1",
+     "installed_kib": 138,
+     "gui": false
+    },
+    {
+     "name": "psk31lx",
+     "version": "2.2-1",
+     "installed_kib": 91,
+     "gui": false
+    },
+    {
+     "name": "twpsk",
+     "version": "4.3-1",
+     "installed_kib": 234,
+     "gui": true
+    },
+    {
+     "name": "comptext",
+     "version": "1.0.1-6",
+     "installed_kib": 99,
+     "gui": true
+    },
+    {
+     "name": "comptty",
+     "version": "1.0.1-5",
+     "installed_kib": 103,
+     "gui": true
+    }
+   ]
+  },
+  {
+   "id": "rig-control",
+   "name": "Rig control",
+   "task": "hamradio-rigcontrol",
+   "description": "Control and program radios: Hamlib, Flrig, Grig, CHIRP memory programming, wfview for Icom rigs, and DMR codeplug tools.",
+   "packages": [
+    {
+     "name": "libhamlib-utils",
+     "version": "4.6.2-1",
+     "installed_kib": 1663,
+     "gui": false
+    },
+    {
+     "name": "flrig",
+     "version": "2.0.05-1",
+     "installed_kib": 6667,
+     "gui": true
+    },
+    {
+     "name": "grig",
+     "version": "0.9.0-3",
+     "installed_kib": 360,
+     "gui": true
+    },
+    {
+     "name": "chirp",
+     "version": "1:20250502-1",
+     "installed_kib": 8460,
+     "gui": true
+    },
+    {
+     "name": "wfview",
+     "version": "2.03-2",
+     "installed_kib": 13827,
+     "gui": true
+    },
+    {
+     "name": "kappanhang",
+     "version": "1.3-2",
+     "installed_kib": 4520,
+     "gui": false
+    },
+    {
+     "name": "qdmr",
+     "version": "0.12.1-1",
+     "installed_kib": 2129,
+     "gui": true
+    },
+    {
+     "name": "dmrconfig",
+     "version": "1.1+git20230126.03bb768-1",
+     "installed_kib": 1319,
+     "gui": false
+    }
+   ]
+  },
+  {
+   "id": "meshtastic",
+   "name": "Meshtastic and LoRa",
+   "task": "hamradio-rigcontrol",
+   "description": "The Meshtastic command line and Python library for LoRa mesh radios over USB serial, network or Bluetooth. Its Bluetooth library brings BlueZ (python3-bleak depends on bluez).",
+   "packages": [
+    {
+     "name": "python3-meshtastic",
+     "version": "2.6.0-1",
+     "installed_kib": 1254,
+     "gui": false
+    }
+   ]
+  },
+  {
+   "id": "sdr",
+   "name": "Software-defined radio",
+   "task": "hamradio-sdr",
+   "description": "Receivers and SDR toolkits: Gqrx, CubicSDR, GNU Radio with the osmocom source, HackRF and Airspy tools, Inspectrum, Quisk and SoapySDR remote.",
+   "packages": [
+    {
+     "name": "rtl-sdr",
+     "version": "2.0.2-2",
+     "installed_kib": 254,
+     "gui": false
+    },
+    {
+     "name": "soapysdr-tools",
+     "version": "0.8.1-5",
+     "installed_kib": 116,
+     "gui": false
+    },
+    {
+     "name": "gqrx-sdr",
+     "version": "2.17.6-2",
+     "installed_kib": 2265,
+     "gui": true
+    },
+    {
+     "name": "cubicsdr",
+     "version": "0.2.7+dfsg-4",
+     "installed_kib": 3345,
+     "gui": true
+    },
+    {
+     "name": "gnuradio",
+     "version": "3.10.12.0-1",
+     "installed_kib": 23433,
+     "gui": true
+    },
+    {
+     "name": "gr-osmosdr",
+     "version": "0.2.6-4",
+     "installed_kib": 728,
+     "gui": false
+    },
+    {
+     "name": "hackrf",
+     "version": "2024.02.1-3",
+     "installed_kib": 221,
+     "gui": false
+    },
+    {
+     "name": "airspy",
+     "version": "1.0.10-3",
+     "installed_kib": 164,
+     "gui": false
+    },
+    {
+     "name": "soapysdr-module-hackrf",
+     "version": "0.3.4-2",
+     "installed_kib": 10,
+     "gui": false
+    },
+    {
+     "name": "soapysdr-module-airspy",
+     "version": "0.2.0-4",
+     "installed_kib": 6,
+     "gui": false
+    },
+    {
+     "name": "inspectrum",
+     "version": "0.3.1-1",
+     "installed_kib": 320,
+     "gui": true
+    },
+    {
+     "name": "quisk",
+     "version": "4.2.32-2",
+     "installed_kib": 1984,
+     "gui": true
+    },
+    {
+     "name": "soapyremote-server",
+     "version": "0.5.2-4",
+     "installed_kib": 321,
+     "gui": false
+    },
+    {
+     "name": "limesuite",
+     "version": "23.11.0+dfsg-3",
+     "installed_kib": 5224,
+     "gui": true
+    }
+   ]
+  },
+  {
+   "id": "satellite",
+   "name": "Satellites",
+   "task": "hamradio-satellite",
+   "description": "Satellite tracking and Doppler control (Gpredict) and the gr-satellites telemetry decoders.",
+   "packages": [
+    {
+     "name": "gpredict",
+     "version": "2.3-115-g0f3beb6-4",
+     "installed_kib": 570,
+     "gui": true
+    },
+    {
+     "name": "gr-satellites",
+     "version": "5.5.0-2",
+     "installed_kib": 7032,
+     "gui": false
+    }
+   ]
+  },
+  {
+   "id": "digital-voice",
+   "name": "Digital voice",
+   "task": "hamradio-digitalvoice",
+   "description": "FreeDV and the Codec 2 tools, the DSDcc decoder library and the SvxLink repeater and EchoLink software.",
+   "packages": [
+    {
+     "name": "freedv",
+     "version": "1.8.11-1",
+     "installed_kib": 2714,
+     "gui": true
+    },
+    {
+     "name": "codec2",
+     "version": "1.2.0-3",
+     "installed_kib": 281,
+     "gui": false
+    },
+    {
+     "name": "dsdcc",
+     "version": "1.9.3-2.1",
+     "installed_kib": 39,
+     "gui": false
+    },
+    {
+     "name": "svxlink-server",
+     "version": "24.02-5",
+     "installed_kib": 2741,
+     "gui": false
+    },
+    {
+     "name": "svxreflector",
+     "version": "24.02-5",
+     "installed_kib": 401,
+     "gui": false
+    },
+    {
+     "name": "qtel",
+     "version": "24.02-5",
+     "installed_kib": 547,
+     "gui": true
+    }
+   ]
+  },
+  {
+   "id": "logging",
+   "name": "Logging",
+   "task": "hamradio-logging",
+   "description": "Station logs and contest loggers: CQRLOG, KLog, Xlog, PyQSO, TLF, Tucnak and TrustedQSL for Logbook of the World.",
+   "packages": [
+    {
+     "name": "cqrlog",
+     "version": "2.5.2-5",
+     "installed_kib": 17385,
+     "gui": true
+    },
+    {
+     "name": "klog",
+     "version": "2.4.1-1.1",
+     "installed_kib": 6599,
+     "gui": true
+    },
+    {
+     "name": "xlog",
+     "version": "2.0.24-4",
+     "installed_kib": 442,
+     "gui": true
+    },
+    {
+     "name": "pyqso",
+     "version": "1.1.0-10",
+     "installed_kib": 1554,
+     "gui": true
+    },
+    {
+     "name": "tlf",
+     "version": "1.4.1-351-ge9217b2-1",
+     "installed_kib": 719,
+     "gui": false
+    },
+    {
+     "name": "tucnak",
+     "version": "4.67-1",
+     "installed_kib": 6813,
+     "gui": true
+    },
+    {
+     "name": "trustedqsl",
+     "version": "2.8.1-1",
+     "installed_kib": 30282,
+     "gui": true
+    },
+    {
+     "name": "python3-pyhamtools",
+     "version": "0.11.0-2",
+     "installed_kib": 362,
+     "gui": false
+    }
+   ]
+  },
+  {
+   "id": "morse",
+   "name": "Morse code",
+   "task": "hamradio-morse",
+   "description": "Morse sending, keying and training: the unixcw tools, cwdaemon, ebook2cw, qrq, Aldo and the Morse decoders.",
+   "packages": [
+    {
+     "name": "cw",
+     "version": "3.6.1-2",
+     "installed_kib": 136,
+     "gui": false
+    },
+    {
+     "name": "cwcp",
+     "version": "3.6.1-2",
+     "installed_kib": 215,
+     "gui": false
+    },
+    {
+     "name": "xcwcp",
+     "version": "3.6.1-2",
+     "installed_kib": 293,
+     "gui": true
+    },
+    {
+     "name": "cwdaemon",
+     "version": "0.10.2-3",
+     "installed_kib": 249,
+     "gui": false
+    },
+    {
+     "name": "ebook2cw",
+     "version": "0.8.5-1",
+     "installed_kib": 111,
+     "gui": false
+    },
+    {
+     "name": "qrq",
+     "version": "0.3.5-2",
+     "installed_kib": 407,
+     "gui": false
+    },
+    {
+     "name": "aldo",
+     "version": "0.7.8-2",
+     "installed_kib": 167,
+     "gui": false
+    },
+    {
+     "name": "morse",
+     "version": "2.6-2",
+     "installed_kib": 284,
+     "gui": false
+    },
+    {
+     "name": "morse2ascii",
+     "version": "0.2.1+dfsg-1",
+     "installed_kib": 153,
+     "gui": false
+    },
+    {
+     "name": "xdemorse",
+     "version": "3.6.7-3",
+     "installed_kib": 170,
+     "gui": true
+    }
+   ]
+  },
+  {
+   "id": "antenna",
+   "name": "Antennas and coverage",
+   "task": "hamradio-antenna",
+   "description": "Antenna modelling (NEC2, xnec2c, Yagi design) and SPLAT! terrain coverage maps.",
+   "packages": [
+    {
+     "name": "nec2c",
+     "version": "1.3.1-3",
+     "installed_kib": 312,
+     "gui": false
+    },
+    {
+     "name": "xnec2c",
+     "version": "1:4.4.16-1",
+     "installed_kib": 3398,
+     "gui": true
+    },
+    {
+     "name": "yagiuda",
+     "version": "1.19-12",
+     "installed_kib": 320,
+     "gui": false
+    },
+    {
+     "name": "splat",
+     "version": "1.4.2-3",
+     "installed_kib": 553,
+     "gui": false
+    }
+   ]
+  },
+  {
+   "id": "listening",
+   "name": "Listening beyond amateur radio",
+   "task": "hamradio-nonamateur",
+   "description": "Receive-only decoders for an RTL-SDR: weather and sensor transmitters (rtl_433), ship positions (AIS), aircraft (Mode S) and DAB radio.",
+   "packages": [
+    {
+     "name": "rtl-433",
+     "version": "25.02-1+deb13u1",
+     "installed_kib": 1206,
+     "gui": false
+    },
+    {
+     "name": "rtl-ais",
+     "version": "0.3+git20240507+ds-1",
+     "installed_kib": 53,
+     "gui": false
+    },
+    {
+     "name": "gnuais",
+     "version": "0.3.3-9.1+deb13u1",
+     "installed_kib": 123,
+     "gui": false
+    },
+    {
+     "name": "gr-air-modes",
+     "version": "0.0.20210211-3.1",
+     "installed_kib": 385,
+     "gui": false
+    },
+    {
+     "name": "welle.io",
+     "version": "2.4+ds-4",
+     "installed_kib": 2231,
+     "gui": true
+    },
+    {
+     "name": "dablin",
+     "version": "1.16.0-2",
+     "installed_kib": 756,
+     "gui": false
+    }
+   ]
+  },
+  {
+   "id": "training",
+   "name": "Licence training",
+   "task": "hamradio-training",
+   "description": "Exam practice and Morse trainers for the amateur licence.",
+   "packages": [
+    {
+     "name": "hamexam",
+     "version": "1.11.2-1",
+     "installed_kib": 2106,
+     "gui": false
+    },
+    {
+     "name": "canadian-ham-exam",
+     "version": "1.0.1-3",
+     "installed_kib": 72,
+     "gui": false
+    },
+    {
+     "name": "aldo",
+     "version": "0.7.8-2",
+     "installed_kib": 167,
+     "gui": false
+    },
+    {
+     "name": "cw",
+     "version": "3.6.1-2",
+     "installed_kib": 136,
+     "gui": false
+    },
+    {
+     "name": "cwcp",
+     "version": "3.6.1-2",
+     "installed_kib": 215,
+     "gui": false
+    }
+   ]
+  }
+ ]
+}
