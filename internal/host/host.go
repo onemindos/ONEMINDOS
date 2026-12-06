@@ -107,12 +107,19 @@ type Request struct {
 	// maintenance window the owner approved.
 	Policy string `json:"policy,omitempty"`
 	Window string `json:"window,omitempty"`
+	// RestoreData (os-rollback only, optional) asks for the data from before the update too: the local
+	// snapshot internal/datasnap took is put back on the next boot and what the newer version wrote is kept
+	// read-only beside it (worklist 59). False: the data stays as it is (P-16).
+	RestoreData bool `json:"restore_data,omitempty"`
 }
 
 // Validate refuses a malformed request (HTTP 400).
 func (r Request) Validate() error {
 	if !actionIDRe.MatchString(r.ActionID) {
 		return errors.New("action_id must be 1-128 characters of A-Z a-z 0-9 _ . : -")
+	}
+	if r.RestoreData && r.Kind != KindOSRollback {
+		return fmt.Errorf("restore_data is only for %s", KindOSRollback)
 	}
 	if (r.Kind == KindServiceRestart) != (r.Unit != "") {
 		return fmt.Errorf("unit is required for %s and only for it", KindServiceRestart)
@@ -213,26 +220,28 @@ func (r Request) Validate() error {
 
 // Op is the journal record of one action, keyed by the gateway's action id.
 type Op struct {
-	ID         string     `json:"action_id"`
-	Kind       string     `json:"kind"`
-	Version    string     `json:"version,omitempty"`
-	PlanSHA256 string     `json:"plan_sha256,omitempty"` // factory-reset: the approved plan
-	Unit       string     `json:"unit,omitempty"`        // service-restart: the approved unit
-	Zone       string     `json:"zone,omitempty"`        // set-timezone: the approved zone
-	Hostname   string     `json:"hostname,omitempty"`    // set-hostname: the approved name
-	Device     string     `json:"device,omitempty"`      // eject: the approved drive
-	Serial     string     `json:"serial,omitempty"`      // eject: its serial when approved
-	Layout     string     `json:"layout,omitempty"`      // set-keymap: the approved layout
-	Variant    string     `json:"variant,omitempty"`     // set-keymap: the approved variant
-	Policy     string     `json:"policy,omitempty"`      // os-update-settings: the approved policy
-	Window     string     `json:"window,omitempty"`      // os-update-settings: the approved window
-	State      string     `json:"state"`
-	Reason     string     `json:"reason,omitempty"` // failed: a stable code
-	Message    string     `json:"message,omitempty"`
-	BootID     string     `json:"boot_id"` // the boot it was accepted on
-	AcceptedAt time.Time  `json:"accepted_at"`
-	UpdatedAt  time.Time  `json:"updated_at"`
-	FinishedAt *time.Time `json:"finished_at,omitempty"`
+	ID         string `json:"action_id"`
+	Kind       string `json:"kind"`
+	Version    string `json:"version,omitempty"`
+	PlanSHA256 string `json:"plan_sha256,omitempty"` // factory-reset: the approved plan
+	Unit       string `json:"unit,omitempty"`        // service-restart: the approved unit
+	Zone       string `json:"zone,omitempty"`        // set-timezone: the approved zone
+	Hostname   string `json:"hostname,omitempty"`    // set-hostname: the approved name
+	Device     string `json:"device,omitempty"`      // eject: the approved drive
+	Serial     string `json:"serial,omitempty"`      // eject: its serial when approved
+	Layout     string `json:"layout,omitempty"`      // set-keymap: the approved layout
+	Variant    string `json:"variant,omitempty"`     // set-keymap: the approved variant
+	Policy     string `json:"policy,omitempty"`      // os-update-settings: the approved policy
+	Window     string `json:"window,omitempty"`      // os-update-settings: the approved window
+	// RestoreData: os-rollback with the data from before the update (worklist 59).
+	RestoreData bool       `json:"restore_data,omitempty"`
+	State       string     `json:"state"`
+	Reason      string     `json:"reason,omitempty"` // failed: a stable code
+	Message     string     `json:"message,omitempty"`
+	BootID      string     `json:"boot_id"` // the boot it was accepted on
+	AcceptedAt  time.Time  `json:"accepted_at"`
+	UpdatedAt   time.Time  `json:"updated_at"`
+	FinishedAt  *time.Time `json:"finished_at,omitempty"`
 }
 
 // Power turns the box off or restarts it (systemd in production).
@@ -433,7 +442,7 @@ func (s *Service) Submit(ctx context.Context, req Request) (op Op, created bool,
 	defer s.mu.Unlock()
 	if old, err := s.Store.Get(req.ActionID); err == nil {
 		if old.Kind != req.Kind || old.Version != req.Version || old.PlanSHA256 != req.PlanSHA256 || old.Unit != req.Unit || old.Zone != req.Zone || old.Hostname != req.Hostname || old.Device != req.Device || old.Serial != req.Serial || old.Layout != req.Layout || old.Variant != req.Variant ||
-			old.Policy != req.Policy || old.Window != req.Window {
+			old.Policy != req.Policy || old.Window != req.Window || old.RestoreData != req.RestoreData {
 			return Op{}, false, &Refusal{"action_id_reused", "action " + req.ActionID + " was already sent as a different request"}
 		}
 		if s.active != nil && s.active.ID == old.ID {
@@ -497,7 +506,7 @@ func (s *Service) Submit(ctx context.Context, req Request) (op Op, created bool,
 		}
 	}
 	now := s.now()
-	op = Op{ID: req.ActionID, Kind: req.Kind, Version: req.Version, PlanSHA256: req.PlanSHA256, Unit: req.Unit, Zone: req.Zone, Hostname: req.Hostname, Device: req.Device, Serial: req.Serial, Layout: req.Layout, Variant: req.Variant, Policy: req.Policy, Window: req.Window, State: StateAccepted, BootID: s.BootID,
+	op = Op{ID: req.ActionID, Kind: req.Kind, Version: req.Version, PlanSHA256: req.PlanSHA256, Unit: req.Unit, Zone: req.Zone, Hostname: req.Hostname, Device: req.Device, Serial: req.Serial, Layout: req.Layout, Variant: req.Variant, Policy: req.Policy, Window: req.Window, RestoreData: req.RestoreData, State: StateAccepted, BootID: s.BootID,
 		AcceptedAt: now, UpdatedAt: now, Message: "accepted"}
 	if err := s.Store.Put(op); err != nil {
 		return Op{}, false, err
@@ -588,7 +597,7 @@ func (s *Service) run(ctx context.Context, op Op) {
 				release()
 			}
 		}()
-		if err := s.Roll.Prepare(ctx, op.Version); err != nil {
+		if err := s.Roll.Prepare(ctx, op.Version, op.RestoreData); err != nil {
 			var r *Refusal
 			if errors.As(err, &r) {
 				s.set(&op, StateFailed, r.Reason, r.Message)

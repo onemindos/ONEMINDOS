@@ -26,7 +26,9 @@ type OSRoller interface {
 	// Prepare checks that version is still the version of the other slot and
 	// that the slot is known good, then makes it the one the box boots next.
 	// It does not reboot. A *Refusal is returned when it must not go back.
-	Prepare(ctx context.Context, version string) error
+	// With restoreData it also asks the next boot to put back the data from before the update
+	// (DataRestoreRequested); it refuses (no_data_snapshot) when this box has no such copy.
+	Prepare(ctx context.Context, version string, restoreData bool) error
 	// Cancel undoes Prepare when the reboot that was meant to follow failed or never came.
 	Cancel(ctx context.Context)
 	// Hold keeps the update engine from running (its timer would clear the version being left from
@@ -59,6 +61,11 @@ type SlotRollback struct {
 
 // DefaultUKIRouteMarker is where assemble.py (tree --boot efi) puts the signed-UKI route's marker.
 const DefaultUKIRouteMarker = "/usr/lib/onemind/uki-route"
+
+// DataRestoreRequested is the marker, in the gate's state folder inside the data, that tells the early-boot
+// restore (internal/datasnap, onemind-data-rollback.service) the owner going back asked for the data from before
+// the update too. It names the version left and the version gone back to, so it only ever matches that record.
+const DataRestoreRequested = "data-restore-requested"
 
 // RollbackRequested is the marker, in the gate's state folder, that tells onemind-uki-check the owner approved going
 // back to an older version. The gate's next successful commit uses it up and lowers the version floor.
@@ -201,7 +208,7 @@ func (r *SlotRollback) RollbackUnavailable() string {
 }
 
 // Prepare implements OSRoller.
-func (r *SlotRollback) Prepare(ctx context.Context, version string) error {
+func (r *SlotRollback) Prepare(ctx context.Context, version string, restoreData bool) error {
 	t, c, rf := r.Target(ctx)
 	if rf != nil {
 		return rf
@@ -213,23 +220,41 @@ func (r *SlotRollback) Prepare(ctx context.Context, version string) error {
 	if err != nil {
 		return err
 	}
+	_ = os.Remove(filepath.Join(c.GateDir, DataRestoreRequested)) // never a stale request from an earlier go-back
+	if restoreData {
+		st, err := update.LoadStatus(c)
+		if err != nil {
+			return err
+		}
+		if st.PreviousData == "" || st.PreviousVersion != version {
+			return &Refusal{"no_data_snapshot", fmt.Sprintf("this box has no copy of the data from before %s, so it cannot be put back; go back without it, or stay on %s; nothing was changed", box.Version, box.Version)}
+		}
+		if err := writeMarker(c, DataRestoreRequested, fmt.Sprintf("from=%s to=%s snapshot=%s", box.Version, version, st.PreviousData)); err != nil {
+			return fmt.Errorf("could not ask the next boot to put the data back: %w", err)
+		}
+	}
+	undo := func() {
+		_, _ = update.ClearBadRelease(c, box.Version)
+		_ = os.Remove(filepath.Join(c.GateDir, RollbackRequested))
+		_ = os.Remove(filepath.Join(c.GateDir, DataRestoreRequested))
+	}
 	// Remember the version we leave, so the update service does not put it straight back
 	// (the security channel installs on its own). The gate's own list, same format:
 	// an unknown verdict is "never retried" (update.ReadBadReleases).
 	if err := appendBadRelease(c, box.Version); err != nil {
+		_ = os.Remove(filepath.Join(c.GateDir, DataRestoreRequested))
 		return fmt.Errorf("could not record that %s was rolled back: %w", box.Version, err)
 	}
 	// The signed-UKI route's gate refuses to commit an older version without this marker (Lane S, S-E): without it
 	// the box would boot the previous slot and never commit it.
 	if r.ukiRoute() {
 		if err := writeRollbackRequested(c, version); err != nil {
-			_, _ = update.ClearBadRelease(c, box.Version)
+			undo()
 			return fmt.Errorf("could not tell the health gate that the owner asked to go back: %w", err)
 		}
 	}
 	if _, err := r.rauc(ctx, c, "status", "mark-active", "other"); err != nil {
-		_, _ = update.ClearBadRelease(c, box.Version)
-		_ = os.Remove(filepath.Join(c.GateDir, RollbackRequested))
+		undo()
 		return err
 	}
 	return nil
@@ -271,21 +296,27 @@ func (r *SlotRollback) Cancel(ctx context.Context) {
 			_, _ = update.ClearBadRelease(c, box.Version)
 		}
 		_ = os.Remove(filepath.Join(c.GateDir, RollbackRequested))
+		_ = os.Remove(filepath.Join(c.GateDir, DataRestoreRequested))
 	}
 }
 
 // writeRollbackRequested writes the marker atomically and syncs it: the box reboots right after.
 func writeRollbackRequested(c *update.Config, version string) error {
+	return writeMarker(c, RollbackRequested, "version="+version)
+}
+
+// writeMarker writes "<time> <fields>" to name in the gate's folder, atomically and synced.
+func writeMarker(c *update.Config, name, fields string) error {
 	if err := os.MkdirAll(c.GateDir, 0o755); err != nil {
 		return err
 	}
-	path := filepath.Join(c.GateDir, RollbackRequested)
+	path := filepath.Join(c.GateDir, name)
 	tmp := path + ".tmp"
 	f, err := os.OpenFile(tmp, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o644)
 	if err != nil {
 		return err
 	}
-	_, err = fmt.Fprintf(f, "%s version=%s\n", time.Now().UTC().Format(time.RFC3339), version)
+	_, err = fmt.Fprintf(f, "%s %s\n", time.Now().UTC().Format(time.RFC3339), fields)
 	if err2 := f.Sync(); err == nil {
 		err = err2
 	}

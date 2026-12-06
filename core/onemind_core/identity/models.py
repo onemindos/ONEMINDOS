@@ -110,6 +110,16 @@ def _identity_v8(conn) -> None:
             conn.execute(text(f"ALTER TABLE identity_approver_keys ADD COLUMN {col} {typ}"))
 
 
+@SCHEMA.step(9, "box screen sessions: which sessions the box's own screen opened, and when the screen locked them")
+def _identity_v9(conn) -> None:
+    from sqlalchemy import inspect, text
+
+    have = {c["name"] for c in inspect(conn).get_columns("identity_sessions")}
+    for col, typ in {"screen": "BOOLEAN", "locked_at": "TIMESTAMP WITH TIME ZONE"}.items():
+        if col not in have:
+            conn.execute(text(f"ALTER TABLE identity_sessions ADD COLUMN {col} {typ}"))
+
+
 T = TypeVar("T", bound=Base)
 
 
@@ -254,6 +264,10 @@ class SessionRow(Base):
     expires_at: Mapped[datetime] = mapped_column(TS)
     revoked_at: Mapped[datetime | None] = mapped_column(TS, nullable=True)
     install_id: Mapped[str | None] = mapped_column(String(64), nullable=True)  # #715, see devices/service.py
+    # Worklist 60: a cookie session the box's own screen opened (loopback, no proxy), and when the screen lock
+    # locked it (identity/screenlock.py). A locked session is refused until its person or an owner unlocks it.
+    screen: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    locked_at: Mapped[datetime | None] = mapped_column(TS, nullable=True)
 
 
 class TokenRow(Base):

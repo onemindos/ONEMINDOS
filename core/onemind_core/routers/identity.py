@@ -15,7 +15,7 @@ from pydantic import BaseModel, Field, SecretStr, field_validator
 from ..apimodels import Action
 from ..auth import Principal
 from ..context import Gateway
-from ..errors import error_responses
+from ..errors import ApiError, error_responses
 from ..identity import IdentityService, ctx_of
 from ..identity import email as account_email
 from ..identity import remote_recovery
@@ -192,6 +192,21 @@ class LoginBody(BaseModel):
     client: Literal["browser", "cli", "app"] = "browser"
     client_name: str | None = Field(default=None, max_length=200)
     install_id: str | None = Field(default=None, pattern=INSTALL_ID)
+
+
+class ScreenUnlockBody(BaseModel):
+    password: str = Field(min_length=1, max_length=1024, description="the password of an owner, or of the person whose box screen session is locked")
+
+
+class ScreenLockResult(BaseModel):
+    locked_sessions: int = Field(description="screen sessions this locked (ones already locked are not counted)")
+    lock_screen: bool = Field(description="false before anyone has a password: the screen then stays open, since nobody could unlock it")
+    locked_at: str
+
+
+class ScreenUnlockResult(BaseModel):
+    unlocked_sessions: int
+    person: str = Field(description="whose password unlocked the screen")
 
 
 class SetupBody(BaseModel):
@@ -638,6 +653,30 @@ def register(app: FastAPI, gw: Gateway) -> None:
         for name in (svc.cookie, svc.csrf_cookie):
             resp.delete_cookie(name, path="/", secure=cfg.cookie_secure, samesite="strict")
         return resp
+
+    # ---- the box screen's lock (worklist 60, identity/screenlock.py) ----------------------------------------
+    @app.post("/v1/auth/screen/lock", operation_id="auth.screen.lock", tags=["auth"], response_model=ScreenLockResult,
+              responses=R(401, 403))
+    def screen_lock(request: Request) -> dict:
+        """Lock the box's screen and every session signed in on it. The screen's own idle timer calls this over
+        loopback with no credential (locking only ever takes access away); from anywhere else only an owner may."""
+        at_box = svc._from_this_box(request)
+        try:
+            p: Principal | None = principal(request)
+        except ApiError:
+            if not at_box:
+                raise
+            p = None
+        if not at_box and (p is None or not p.is_owner):
+            raise svc.deny(p, "lock the box's screen")
+        return svc.screen.lock(p, "screen" if at_box and p is None else "owner" if p is not None and p.is_owner else "person")
+
+    @app.post("/v1/auth/screen/unlock", operation_id="auth.screen.unlock", tags=["auth"], response_model=ScreenUnlockResult,
+              responses=R(401, 403, 422, 429))
+    def screen_unlock(body: ScreenUnlockBody, request: Request) -> dict:
+        """At the box only (loopback, no proxy): the screen lock's PAM helper sends the typed password. An owner's
+        password unlocks every screen session; anyone else's their own. Rate limited like sign-in; audited."""
+        return svc.screen.unlock(request, body.password)
 
     @app.get("/v1/auth/sessions", operation_id="auth.sessions.list", tags=["auth"], responses=R(401, 403))
     def sessions(request: Request, p: Principal = Depends(principal)):

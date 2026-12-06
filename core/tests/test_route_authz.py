@@ -50,6 +50,7 @@ PUBLIC = {
     ("POST", "/v1/auth/login"),                # the sign-in itself; rate limited per source
     ("POST", "/v1/auth/enrol"),                # one-time enrolment code in the body; rate limited
     ("POST", "/v1/auth/refresh"),              # refresh token in the body; rate limited
+    ("POST", "/v1/auth/screen/unlock"),        # worklist 60: at the box only (403 elsewhere); the password in the body is the credential; rate limited
     ("GET", "/signin"),                        # static sign-in page
     ("POST", "/v1/fabric/join-requests"),      # a joining node: the one-time join code authenticates; files node.join only; rate limited
     ("POST", "/v1/fabric/phone-pairings/claim"),  # a phone's one-time code in the body is the only credential; unknown code is 401; grants no session; rate limited

@@ -208,12 +208,14 @@ class HostLink:
         kind = KINDS.get(a.type)
         if kind is None or not ACTION_ID.match(a.id):
             return ExecResult("failed", f"{a.type} cannot be sent to the host service", steps=[{"step": "host", "result": "bad_request"}])
-        body: dict[str, str] = {"action_id": a.id, "kind": kind}
+        body: dict[str, str | bool] = {"action_id": a.id, "kind": kind}
         if kind in ("os-install", "os-rollback"):
             version = (a.params or {}).get("version")
             if not isinstance(version, str) or not version:
                 return ExecResult("failed", "the action has no approved version", steps=[{"step": "host", "result": "bad_request"}])
             body["version"] = version
+        if kind == "os-rollback" and (a.params or {}).get("restore_data") is True:
+            body["restore_data"] = True  # worklist 59: the host checks again that the data copy is there
         if kind == "factory-reset":
             plan = (a.params or {}).get("plan_sha256")
             if not isinstance(plan, str) or not PLAN_SHA.fullmatch(plan):

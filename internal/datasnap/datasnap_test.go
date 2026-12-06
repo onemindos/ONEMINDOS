@@ -437,6 +437,61 @@ func TestOwnerGoBackBeforeTheCommitWasRecordedKeepsData(t *testing.T) {
 	}
 }
 
+// Worklist 59: the owner goes back after the commit and asks for the data from before the update too. The data
+// comes back and what the newer version wrote is kept read-only; a request naming another update does nothing.
+func TestOwnerGoBackWithDataRestoresAndKeepsTheNewerData(t *testing.T) {
+	for _, recorded := range []bool{true, false} { // the commit was recorded by a boot of 0.2, or not yet
+		b := newBox(t, "btrfs")
+		pre := b.take("0.1", "0.2").Snapshot
+		b.write("@/onemind/pending", "B 0.2\n")
+		b.boot("0.2")
+		os.Remove(b.path("@/onemind/pending"))
+		b.write("@/onemind/db", "a month of new data")
+		if recorded {
+			if res := b.boot("0.2"); res.Action != ActionCommitted {
+				t.Fatalf("%+v", res)
+			}
+		}
+		b.write("@/onemind/bad-releases", "2026-12-06T03:00:00Z version=0.2 verdict=owner-rollback\n")
+		b.write("@/onemind/"+RestoreRequestName, "2026-12-06T03:00:00Z from=0.2 to=0.1 snapshot="+pre+"\n")
+		res := b.boot("0.1")
+		if res.Action != ActionRestored || !strings.Contains(res.Detail, "asked for the data") {
+			t.Fatalf("recorded=%v: %+v", recorded, res)
+		}
+		r := b.record()
+		if b.read("@/onemind/db") != "old database" || r.Phase != PhaseRestored {
+			t.Fatalf("recorded=%v: data %q, record %+v", recorded, b.read("@/onemind/db"), r)
+		}
+		if got := b.read(Dir + "/" + r.Post + "/onemind/db"); got != "a month of new data" || !b.f.ro[b.m.snap(r.Post)] {
+			t.Fatalf("recorded=%v: newer data kept as %q", recorded, got)
+		}
+		if b.read("@/onemind/"+RestoreRequestName) != "<missing>" {
+			t.Fatal("the request came along into the restored data")
+		}
+		if !strings.Contains(b.read("@/onemind/bad-releases"), "verdict=owner-rollback") {
+			t.Fatal("the owner's verdict was not carried over")
+		}
+	}
+}
+
+func TestDataRestoreRequestForAnotherUpdateKeepsData(t *testing.T) {
+	b := newBox(t, "btrfs")
+	b.take("0.1", "0.2")
+	b.write("@/onemind/pending", "B 0.2\n")
+	b.boot("0.2")
+	os.Remove(b.path("@/onemind/pending"))
+	b.boot("0.2")
+	b.write("@/onemind/db", "new data")
+	b.write("@/onemind/bad-releases", "2026-12-06T03:00:00Z version=0.2 verdict=owner-rollback\n")
+	b.write("@/onemind/"+RestoreRequestName, "2026-12-06T03:00:00Z from=0.2 to=0.1 snapshot=some-other-snapshot\n")
+	if res := b.boot("0.1"); res.Action != ActionNone {
+		t.Fatalf("%+v", res)
+	}
+	if b.read("@/onemind/db") != "new data" {
+		t.Fatal("data restored for a request that names another snapshot")
+	}
+}
+
 func TestOldVerdictBeforeTheSnapshotDoesNotTriggerARestore(t *testing.T) {
 	b := newBox(t, "btrfs")
 	b.write("@/onemind/bad-releases", "2026-12-01T00:00:00Z version=0.2 verdict=environment-bad\n") // an earlier try

@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/onemindos/onemindos/internal/backup"
+	"github.com/onemindos/onemindos/internal/datasnap"
 	"github.com/onemindos/onemindos/internal/heartbeat"
 	"github.com/onemindos/onemindos/internal/update/tuftest"
 )
@@ -930,5 +931,43 @@ func TestOwnerGoBackIsRecorded(t *testing.T) {
 	}
 	if st := f.status(); len(st.History) != 2 {
 		t.Fatalf("history %+v", st.History)
+	}
+}
+
+// Worklist 59: a commit notes the local data snapshot taken before it next to the previous version, so the owner's
+// go-back can offer that data; the go-back that used it reports the restore, and both notes are then cleared.
+func TestCommitNotesThePreviousDataAndAGoBackReportsItsRestore(t *testing.T) {
+	f := newFixture(t, "security", "window = any\n")
+	f.add("vm", "0.1.1", true)
+	f.publish(0)
+	if _, err := f.run(ModeScheduled); err != nil {
+		t.Fatal(err)
+	}
+	st := f.status()
+	st.LocalSnapshot = "20261112T030000Z_pre-update_0.1.0_to_0.1.1" // what onemind-data-snapshot.service took
+	if err := st.Save(f.cfg); err != nil {
+		t.Fatal(err)
+	}
+	os.Remove(filepath.Join(f.dir, "gate", "pending"))
+	f.write("os-release", "ONEMIND_VERSION=\"0.1.1\"\nONEMIND_BOARD=\"vm\"\n")
+	if _, err := f.run(ModeScheduled); err != nil {
+		t.Fatal(err)
+	}
+	if st := f.status(); st.PreviousVersion != "0.1.0" || st.PreviousData != "20261112T030000Z_pre-update_0.1.0_to_0.1.1" {
+		t.Fatalf("committed status %+v", st)
+	}
+	// The owner went back with the data: the early boot put it back and left its note in the state folder.
+	f.write("os-release", "ONEMIND_VERSION=\"0.1.0\"\nONEMIND_BOARD=\"vm\"\n")
+	f.write("gate/bad-releases", "2026-11-12T03:05:00Z version=0.1.1 verdict=owner-rollback\n")
+	f.write("state/"+datasnap.NoteName, `{"from":"0.1.0","to":"0.1.1","restored_from":"20261112T030000Z_pre-update_0.1.0_to_0.1.1","kept_as":"20261113T030000Z_post-update_0.1.0_to_0.1.1","at":"x","reason":"owner"}`)
+	if _, err := f.run(ModeScheduled); err != nil {
+		t.Fatal(err)
+	}
+	st = f.status()
+	if !strings.Contains(st.LastResult, "(owner request); data from before the update put back") || st.PreviousData != "" || st.PreviousVersion != "" {
+		t.Fatalf("status %+v", st)
+	}
+	if !strings.Contains(st.History[0].Detail, "kept read-only as 20261113T030000Z_post-update_0.1.0_to_0.1.1") {
+		t.Fatalf("history %+v", st.History[0])
 	}
 }

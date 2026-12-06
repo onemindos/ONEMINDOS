@@ -101,6 +101,9 @@ class RollbackParams(BaseModel):
     model_config = ConfigDict(extra="forbid")
     node_id: str = Field(pattern=r"^[A-Za-z0-9_-]{1,64}$")
     version: str = Field(pattern=r"^[0-9A-Za-z.+-]{1,64}$")
+    # Worklist 59: also put back the data from before the update (the local snapshot #1733 takes). What the newer
+    # version wrote is kept read-only beside it, never deleted. False (default): the data stays as it is (P-16).
+    restore_data: bool = False
 
 
 def valid_window(v: object) -> bool:
@@ -164,11 +167,27 @@ class OsUpdateRepository(SqlRepository):
             return [r.to_json() for r in rows]
 
 
+NO_DATA = ("This box has no copy of the data from before the update (its data disk is not btrfs, the copy was not "
+           "taken, or a newer update replaced it), so going back keeps the data as it is.")
+
+
+def _data_view(current: str | None, previous_data: str | None) -> dict:
+    """Worklist 59: whether going back can also put back the data from before the update, and what that means."""
+    if not previous_data:
+        return {"available": False, "snapshot": None, "message": NO_DATA}
+    return {"available": True, "snapshot": previous_data,
+            "message": f"The data from before {current or 'this version'} can come back with the old system. Everything "
+                       "changed since that update (new files in apps, settings, accounts) then disappears from view, but "
+                       "nothing is deleted: it is kept read-only as a snapshot on the data disk."}
+
+
 def _no_rollback(reason: str, message: str) -> dict:
-    return {"available": False, "version": None, "slot": None, "reason": reason, "message": message}
+    return {"available": False, "version": None, "slot": None, "reason": reason, "message": message,
+            "data": {"available": False, "snapshot": None, "message": NO_DATA}}
 
 
-def rollback_view(reported: bool, state: str | None, current: str | None, rauc: dict, previous: str | None = None) -> dict:
+def rollback_view(reported: bool, state: str | None, current: str | None, rauc: dict, previous: str | None = None,
+                  previous_data: str | None = None) -> dict:
     """What going back would boot, from the node's heartbeat: the one other rootfs slot, when it is marked
     good and holds a known, different version. The version is the slot's own record, else the one the update
     engine noted when it committed the update that replaced it (`previous_version`: a slot the image builder
@@ -192,7 +211,21 @@ def rollback_view(reported: bool, state: str | None, current: str | None, rauc: 
         return _no_rollback("previous_unknown", f"Slot {name} holds no known OneMind version.")
     if version == current:
         return _no_rollback("same_version", f"The other slot holds {current}, the version already running.")
-    return {"available": True, "version": version, "slot": o.get("bootname"), "reason": None, "message": None}
+    # The data copy belongs to the update from `previous` to `current`: offered only when the slot holds that version.
+    data = _data_view(current, previous_data if previous and version == previous else None)
+    return {"available": True, "version": version, "slot": o.get("bootname"), "reason": None, "message": None, "data": data}
+
+
+def rollback_plan(p: dict) -> dict:
+    """What the approval card says, plainly (worklist 59): the box restarts into the old system, and with the data
+    choice the newer data leaves view but is kept."""
+    steps = [f"Restart into the previous system, OneMind {p['version']}, on {p['node_id']}."]
+    if p.get("restore_data"):
+        steps.append("The data from before the update comes back too; everything changed since then is kept read-only "
+                     "as a snapshot on the data disk, not deleted.")
+    else:
+        steps.append("Your data stays as it is now; the older system reads it.")
+    return {"summary": f"Go back to OneMind {p['version']}. " + " ".join(steps[1:]), "steps": steps}
 
 
 def staged_rollout_view(v: object) -> dict | None:
@@ -246,7 +279,8 @@ def node_view(n: dict) -> dict:
         # Staged rollout of the update on offer (null: open to every box, or an onemindd that predates it).
         "staged_rollout": staged_rollout_view(up.get("staged_rollout")) if up else None,
         "rauc": view_rauc,
-        "rollback": rollback_view(up is not None, state, current, view_rauc, _text(up.get("previous_version")) if up else None),
+        "rollback": rollback_view(up is not None, state, current, view_rauc, _text(up.get("previous_version")) if up else None,
+                                  _text(up.get("previous_data")) if up else None),
     }
 
 
@@ -404,6 +438,8 @@ class OsUpdateService:
         if rb["version"] != params["version"]:
             return "no_such_version", (f"Version {params['version']} is not the previous version of node {v['node_id']} "
                                        f"({rb['version']}).")
+        if params.get("restore_data") and not rb["data"]["available"]:
+            return "no_data_snapshot", rb["data"]["message"] + " Go back without the data, or stay on this version."
         if self.link is not None and self.link.present() and v["node_id"] != self.gw.settings.node_id:
             return "other_node", "The host service goes back on this hub only; other machines go back at the box."
         # The heartbeat cannot see the host's own refusals (a version just rolled back sits in the gate's
@@ -491,7 +527,7 @@ class OsUpdateService:
         # approval guard in routers/osupdates.py. A person files it; an agent or the CLI only requests.
         self.gw.actions.register_type(ROLLBACK, FeatureAction(
             "destructive", self._run_rollback, frozenset({"person"}), check=self.rollback_check,
-            params_model=RollbackParams, check_request=self._check_rollback_request))
+            params_model=RollbackParams, check_request=self._check_rollback_request, plan_for=rollback_plan))
         # "sensitive": it changes whether security updates install by themselves (REL-02). Only an owner
         # files it (contract §12.5: O); approving any change takes the owner's passkey (routers/osupdates.py).
         self.gw.actions.register_type(SETTINGS, FeatureAction(

@@ -63,8 +63,9 @@ CapabilityBoundingSet=CAP_NET_BIND_SERVICE
 AmbientCapabilities=CAP_NET_BIND_SERVICE
 ProtectSystem=strict
 # /data/onemind/kiosk holds only the kiosk flag file the owner switches over the API (UX-07, #242); /data/onemind/display
-# only the screen settings files (I17), which the screen session reads.
-ReadWritePaths=/data/onemind/gateway /data/onemind/files -/data/onemind/kiosk -/data/onemind/display -/data/onemind/maps/packs -/data/storage/apps
+# only the screen settings files (I17), which the screen session reads. /data/onemind/screen-downloads is where the box
+# screen's browser saves (worklist 60): the gateway takes each file out into quarantine (files/downloads.py).
+ReadWritePaths=/data/onemind/gateway /data/onemind/files -/data/onemind/kiosk -/data/onemind/display -/data/onemind/screen-downloads -/data/onemind/maps/packs -/data/storage/apps
 ProtectHome=yes
 PrivateTmp=yes
 PrivateDevices=yes

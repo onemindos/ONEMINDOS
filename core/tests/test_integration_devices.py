@@ -185,3 +185,29 @@ def test_a_full_outbox_refuses_a_command_instead_of_dropping_an_older_one(client
     assert [o["state"] for o in outs[:COMMANDS_MAX]] == ["dispatched"] * COMMANDS_MAX
     assert outs[-1]["state"] == "failed"
     assert len(client.get(f"{BASE}/drone-1/commands", headers=OWNER).json()) == COMMANDS_MAX
+
+
+def _restart(settings, clock):
+    from fastapi.testclient import TestClient
+    from onemind_core.app import create_app
+    from conftest import ScriptedExecutor
+    return TestClient(create_app(settings, clock=clock, executor=ScriptedExecutor()))
+
+
+def test_a_command_never_sent_before_a_restart_ends_failed_with_a_plain_reason(settings, clock):
+    with _restart(settings, clock) as client:
+        register(client)
+        waiting = _approved_command(client, clock, key="c1")
+        taken = _approved_command(client, clock, key="c2")
+        claimed = client.post(f"{BASE}/drone-1/commands/claim", headers=OWNER).json()
+        assert [c["action_id"] for c in claimed] == [waiting["id"], taken["id"]]
+        late = _approved_command(client, clock, key="c3")  # queued after the claim: never collected
+    with _restart(settings, clock) as client:
+        # Never sent: failed, in words a person understands, not "outcome unknown" and never "queued" forever.
+        never = client.app.state.repo.get(late["id"])
+        assert never.state == "failed"
+        assert "box restarted before this was sent" in never.result["message"]
+        # Collected but never confirmed: the device may have acted, so the effect stays unknown.
+        assert _state(client, taken["id"]) == "outcome_unknown"
+        assert client.get(f"{BASE}/drone-1/commands", headers=OWNER).json() == []
+        assert client.post(f"{BASE}/drone-1/commands/claim", headers=OWNER).json() == []
