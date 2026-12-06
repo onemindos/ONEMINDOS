@@ -346,6 +346,7 @@ indirect mobile files.download FilesScreen.tsx downloads (GET) the url filesDown
 indirect cli customapps.plan app_custom.go `app deploy --git` sends POST through c.Do(http.MethodPost, path, body) with the path deployInput returns
 indirect cli deploy.compose_plan app_custom.go `app deploy --compose` sends POST through c.Do(http.MethodPost, path, body) with the path deployInput returns
 indirect cli deploy.helm_plan app_custom.go `app deploy --helm-chart` sends POST through c.Do(http.MethodPost, path, body) with the path deployInput returns
+indirect cli deploy.image_plan app_custom.go `app deploy --image` sends POST through c.Do(http.MethodPost, path, body) with the path deployInput returns
 indirect cli agents.kill_switch.set agents.go sends PUT through call(http.MethodPut, body) with const path
 indirect cli agents.inputs.set agents.go `agents inputs set` sends PUT through c.Do(http.MethodPut, path(id), body)
 indirect cli backups.runs.request backup.go `backup run` sends POST through backupRequest, gwDoKeyed(http.MethodPost)
