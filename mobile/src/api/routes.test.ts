@@ -24,7 +24,7 @@ it('calls only routes the hub serves (or feature-detected ones it does not ship 
   const fn: FetchLike = async (url, init) => {
     const path = new URL(url).pathname.replace(/\/x1(?=\/|$)/g, '/{}');
     seen.push(`${init?.method ?? 'GET'} ${path}`);
-    const list = /\/(nodes|apps|builtin-apps|records|actions|notifications|alerts|registrations|destinations|runs|rules|roots|list|plans|sites|phone-nodes|requests)$/.test(path) && init?.method !== 'POST';
+    const list = /\/(nodes|apps|builtin-apps|records|actions|notifications|alerts|registrations|destinations|runs|rules|roots|list|plans|sites|phone-nodes|requests|trash|shares|grants|pins)$/.test(path) && init?.method !== 'POST';
     return new Response(JSON.stringify(list ? [] : { key: 'k', marked: 0 }), { status: 200 });
   };
   const api = new HttpApi({ baseUrl: 'https://hub.test', token: 't', fetchFn: fn });
@@ -55,6 +55,14 @@ it('calls only routes the hub serves (or feature-detected ones it does not ship 
     () => api.automationState(), () => api.automationRules(), () => api.automationRuns(),
     () => api.setRuleEnabled(id, true), () => api.setRuleEnabled(id, false), () => api.setAutomationPaused(true), () => api.setAutomationPaused(false),
     () => api.filesRoots(), () => api.filesList('r', '/'), () => api.filesVersions('r', '/a'), () => api.migratePlans(),
+    () => api.filesStat('r', '/a'), () => api.filesPreview('r', '/a'), () => api.filesOp({ op: 'mkdir', root: 'r', path: '/a' }),
+    () => api.filesTrash('home'), () => api.filesTrashEmpty('home', 'k'), () => api.filesShares(),
+    () => api.filesShareCreate({ items: [{ kind: 'file', root: 'r', path: '/a' }], expires_at: '2027-01-01T00:00:00Z' }), () => api.filesShareRevoke(id),
+    () => api.filesRequests(), () => api.filesRequest(id), () => api.filesRequestApprove(id, { plan_sha256: 'p' }), () => api.filesRequestDeny(id, 'no'), () => api.filesRequestCancel(id),
+    () => api.filesGrants(), () => api.filesGrantRequest({ root: 'r', path: '/a', access: 'r', subject: { kind: 'app', id } }, 'k'), () => api.filesGrantRevoke(id),
+    () => api.filesHeldDownloads(), () => api.filesDownloadRelease(id, 'k'), () => api.filesDownloadDiscard(id),
+    () => api.appPasswords(), () => api.appPasswordCreate({ label: 'l', scopes: ['home:r'] }), () => api.appPasswordRevoke(id),
+    () => api.photosLibrary(), () => api.photoDetails(id), () => api.photoPins(), () => api.photoReceipts(id), () => api.photosSwitch(), () => api.setPhotosSwitch(true, 'k'),
     () => api.osUpdates(), () => api.osUpdateHistory(), () => api.monitoringSummary(), () => api.nodeMetrics(id), () => api.appMetrics(id),
     () => api.mesh(), () => api.sites(),
     () => api.myDevices(), () => api.removeMyDevice(id),

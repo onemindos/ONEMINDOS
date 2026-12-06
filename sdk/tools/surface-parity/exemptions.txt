@@ -231,33 +231,10 @@ dashboard box.imports.inspect box-bundle-card
 dashboard box.imports.request box-bundle-card
 
 # ---- the phone's 1.0 scope: what the phone leaves to the dashboard (FOUNDER TO CONFIRM) --------------
-group mobile-files-browse-only issue=#1232 Mobile 1.0 scope (founder to confirm): the phone browses, downloads and uploads files and handles Send to; file requests, sharing, trash, quotas, app passwords, the office editor, and polling or cancelling an unfinished upload are dashboard-only.
-mobile files.app_passwords.create mobile-files-browse-only
-mobile files.app_passwords.list mobile-files-browse-only
-mobile files.app_passwords.revoke mobile-files-browse-only
-mobile files.downloads.discard mobile-files-browse-only
-mobile files.downloads.list mobile-files-browse-only
-mobile files.downloads.release mobile-files-browse-only
-mobile files.grants.list mobile-files-browse-only
-mobile files.grants.request mobile-files-browse-only
-mobile files.grants.revoke mobile-files-browse-only
-mobile files.ops mobile-files-browse-only
+group mobile-files-browse-only issue=#1232 Mobile scope: the phone browses, downloads, uploads, renames, trashes and shares files and handles requests, trash, held downloads, access and app passwords (Files > Manage). Owner quotas, the file-details dump, the office editor (WOPI, a protocol for the editor's own client) and polling or cancelling an unfinished upload (the phone's tus client resumes by HEAD) stay on the dashboard.
 mobile files.details mobile-files-browse-only
-mobile files.preview mobile-files-browse-only
-mobile files.thumbnail mobile-files-browse-only
 mobile files.quotas.list mobile-files-browse-only
 mobile files.quotas.set mobile-files-browse-only
-mobile files.requests.approve mobile-files-browse-only
-mobile files.requests.cancel mobile-files-browse-only
-mobile files.requests.deny mobile-files-browse-only
-mobile files.requests.get mobile-files-browse-only
-mobile files.requests.list mobile-files-browse-only
-mobile files.shares.create mobile-files-browse-only
-mobile files.shares.list mobile-files-browse-only
-mobile files.shares.revoke mobile-files-browse-only
-mobile files.stat mobile-files-browse-only
-mobile files.trash.empty mobile-files-browse-only
-mobile files.trash.list mobile-files-browse-only
 mobile files.uploads.delete mobile-files-browse-only
 mobile files.uploads.status mobile-files-browse-only
 mobile files.wopi.check_file_info mobile-files-browse-only
@@ -266,15 +243,6 @@ mobile files.wopi.get_file mobile-files-browse-only
 mobile files.wopi.lock mobile-files-browse-only
 mobile files.wopi.put_file mobile-files-browse-only
 mobile files.wopi.tokens.create mobile-files-browse-only
-group mobile-photos-backup-only issue=#1232 Mobile 1.0 scope (founder to confirm): the phone backs photos up; the library view and the owner-only Photos on/off switch (an owner approval) are on the dashboard and CLI.
-mobile photos.asset_content mobile-photos-backup-only
-mobile photos.asset_details mobile-photos-backup-only
-mobile photos.asset_thumbnail mobile-photos-backup-only
-mobile photos.library mobile-photos-backup-only
-mobile photos.pins mobile-photos-backup-only
-mobile photos.receipts mobile-photos-backup-only
-mobile photos.switch.get mobile-photos-backup-only
-mobile photos.switch.set mobile-photos-backup-only
 
 # ---- scanner blind spot, not a gap ---------------------------------------------------------------------
 # A resumable upload (tus) answers its create with a Location header, and every later chunk (PATCH) and
@@ -342,6 +310,9 @@ indirect dashboard system.journal.read LogViewer.tsx reads the journal with fetc
 indirect dashboard legacy.claims.cancel RecoveryContacts.tsx LegacyClaims sends POST through its act(path, body) helper (sdk.call method POST)
 indirect dashboard legacy.claims.confirm_adult RecoveryContacts.tsx LegacyClaims sends POST through its act(path, body) helper (sdk.call method POST)
 indirect mobile files.download FilesScreen.tsx downloads (GET) the url filesDownloadRequest returns
+indirect mobile files.thumbnail FileActions.tsx hands filesThumbnailRequest (GET url and bearer header) to the Image component, which fetches it
+indirect mobile photos.asset_thumbnail PhotoLibraryScreen.tsx hands photoThumbnailRequest (GET url and bearer header) to the Image component, which fetches it
+indirect mobile photos.asset_content PhotoLibraryScreen.tsx hands photoContentRequest (GET url and bearer header) to the Image component, which fetches it
 # cmd/onemind/cli: the path is a constant or an argument of a helper that takes the method.
 indirect cli customapps.plan app_custom.go `app deploy --git` sends POST through c.Do(http.MethodPost, path, body) with the path deployInput returns
 indirect cli deploy.compose_plan app_custom.go `app deploy --compose` sends POST through c.Do(http.MethodPost, path, body) with the path deployInput returns

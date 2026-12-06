@@ -57,6 +57,15 @@ describe('HttpApi', () => {
     expect((calls[0]!.init!.headers as Record<string, string>).Authorization).toBe('Bearer tok');
   });
 
+  it('sends a password approval and a hold even when the action has no plan (D-046)', async () => {
+    const { fn, calls } = fakeFetch(200, makeActions(Date.now())[0]);
+    const api = new HttpApi({ token: 't', baseUrl: 'http://h', fetchFn: fn });
+    await api.approve('a', { password: { challenge: 'c', password: 'pw' }, hold_ms: 1500 } as never);
+    expect(JSON.parse(String(calls[0]!.init?.body))).toEqual({ password: { challenge: 'c', password: 'pw' }, hold_ms: 1500 });
+    await api.approve('a', {});
+    expect(calls[1]!.init?.body).toBeUndefined();
+  });
+
   it('posts approve to the encoded action path', async () => {
     const { fn, calls } = fakeFetch(200, { id: 'a/1', state: 'succeeded' });
     await new HttpApi({ token: 't', baseUrl: 'http://h', fetchFn: fn }).approve('a/1');

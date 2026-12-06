@@ -50,6 +50,8 @@ import { NotificationsSettingsScreen, RecoverySettingsScreen, SecuritySettingsSc
 import { StandingApprovalsScreen } from './src/screens/settings/StandingApprovalsScreen';
 import { TerminalScreen } from './src/screens/TerminalScreen';
 import { FilesScreen } from './src/screens/FilesScreen';
+import { FilesManageScreen } from './src/screens/files/FilesManageScreen';
+import { PhotoLibraryScreen } from './src/photos/PhotoLibraryScreen';
 import { MigrateScreen } from './src/screens/MigrateScreen';
 import { MoveScreen } from './src/move/MoveScreen';
 import { AppsScreen } from './src/screens/AppsScreen';
@@ -109,6 +111,7 @@ const linking: LinkingOptions<RootParams> = {
       DictationModels: 'settings/dictation',
       PhotoBackup: 'photos',
       PhotoAlbums: 'photos/albums',
+      PhotoLibrary: 'photos/library',
       Nodes: 'nodes',
       PhoneNode: 'phone-node',
       Backups: 'backups',
@@ -120,6 +123,7 @@ const linking: LinkingOptions<RootParams> = {
       Network: 'network',
       Automation: 'automation',
       Files: 'files',
+      FilesManage: 'files/manage',
       Migrate: 'migrate',
       MoveIn: 'move-in',
       People: 'people',
@@ -286,11 +290,13 @@ function SignedIn() {
             <Stack.Screen name="Network" component={NetworkScreen} />
             <Stack.Screen name="Automation" component={AutomationScreen} />
             <Stack.Screen name="Files" component={FilesScreen} />
+            <Stack.Screen name="FilesManage" component={FilesManageScreen} options={{ title: 'Manage files' }} />
             <Stack.Screen name="Migrate" component={MigrateScreen} options={{ title: 'Migration' }} />
             <Stack.Screen name="MoveIn" component={MoveScreen} options={{ title: 'Move to OneMind' }} />
             <Stack.Screen name="People" component={PeopleScreen} options={{ title: 'Family' }} />
             <Stack.Screen name="Agents" component={AgentsScreen} />
             <Stack.Screen name="PhotoBackup" component={PhotoBackupScreen} options={{ title: 'Photo backup' }} />
+            <Stack.Screen name="PhotoLibrary" component={PhotoLibraryScreen} options={{ title: 'Photos on the box' }} />
             <Stack.Screen name="PhotoAlbums" component={PhotoAlbumsScreen} options={{ title: 'Albums to back up' }} />
           </Stack.Navigator>
         </NavigationContainer>
