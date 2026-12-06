@@ -293,6 +293,60 @@ mod tests {
         assert_eq!(home_for("https://192.0.2.5:8443", mesh, "https://192.0.2.5:8443"), "https://192.0.2.5:8443");
     }
 
+    // #1719: the join QR's hub is the box's LAN IP (dialled first: many computers cannot resolve .local), but
+    // that IP changes with DHCP. The saved home address is the box's own .local name; the IP stays a hint.
+    fn link(hub: &str, mdns: &str, alt: &str) -> String {
+        format!("onemind-join:v2?hub={hub}&alt={alt}&mdns={mdns}&ca={CA}&code=ABCD-EFGH-JKMN&kind=desktop")
+    }
+
+    #[test]
+    fn a_join_over_the_lan_ip_saves_the_box_name_as_home_and_the_ip_as_a_hint() {
+        let l = link("https://192.0.2.21", "onemind-3vx8hd.local", "");
+        assert_eq!(home_for_join("https://192.0.2.21", None, &l), ("https://onemind-3vx8hd.local".to_string(), Some("https://192.0.2.21".to_string())));
+        // Joined over the name itself: the same home, the same hint.
+        assert_eq!(home_for_join("https://onemind-3vx8hd.local", None, &l).0, "https://onemind-3vx8hd.local");
+        // The hub's port goes with the name, as join::target dials it.
+        let l = link("https://192.0.2.21:8443", "onemind-3vx8hd.local", "");
+        assert_eq!(home_for_join("https://192.0.2.21:8443", None, &l), ("https://onemind-3vx8hd.local:8443".to_string(), Some("https://192.0.2.21:8443".to_string())));
+    }
+
+    #[test]
+    fn a_join_over_the_mesh_still_saves_the_box_name_as_home() {
+        let l = link("https://192.0.2.21", "onemind-3vx8hd.local", "https://box.mesh.example:8443");
+        let mesh = Some("https://box.mesh.example:8443");
+        assert_eq!(home_for_join("https://box.mesh.example:8443", mesh, &l), ("https://onemind-3vx8hd.local".to_string(), Some("https://192.0.2.21".to_string())));
+    }
+
+    #[test]
+    fn a_link_without_a_name_or_with_a_named_hub_keeps_the_hub_and_no_hint() {
+        let old = format!("onemind-join:v2?hub=https://onemind.local&ca={CA}&code=ABCD-EFGH-JKMN&kind=desktop");
+        assert_eq!(home_for_join("https://onemind.local", None, &old), ("https://onemind.local".to_string(), None));
+        let named = link("https://onemind-3vx8hd.local", "onemind-3vx8hd.local", "");
+        assert_eq!(home_for_join("https://onemind-3vx8hd.local", None, &named), ("https://onemind-3vx8hd.local".to_string(), None));
+        // A typed code (no link): the address the person typed.
+        assert_eq!(home_for_join("https://192.0.2.21", None, ""), ("https://192.0.2.21".to_string(), None));
+    }
+
+    #[test]
+    fn the_home_path_falls_back_to_the_ip_hint_but_still_speaks_to_the_box_name() {
+        let mut b = boxed(None);
+        b.url = "https://onemind-3vx8hd.local".into();
+        b.lan_hint = Some("https://192.0.2.21".into());
+        let dial = lan_hint_dial(&b);
+        assert_eq!(dial, vec![SocketAddr::from(([192, 0, 2, 21], 443))]);
+        let v = with_route(&b, Route::Lan, &dial);
+        assert_eq!(v.url, "https://onemind-3vx8hd.local", "the TLS name stays the box's own: the pinned CA is checked against it");
+        assert_eq!(v.dial, dial);
+        assert_eq!(v.ca_der, b.ca_der);
+        // A hint that is not an IP, or a home address that is already an IP: nothing to dial.
+        b.lan_hint = Some("https://box.example".into());
+        assert!(lan_hint_dial(&b).is_empty());
+        b.url = "https://192.0.2.30".into();
+        b.lan_hint = Some("https://192.0.2.21".into());
+        assert!(lan_hint_dial(&b).is_empty());
+        assert!(lan_hint_dial(&boxed(None)).is_empty());
+    }
+
     #[test]
     fn mesh_address_comes_only_from_a_good_link() {
         let link = format!("onemind-join:v2?hub=https://192.0.2.5:8443&alt=https://box.mesh.example:8443&mdns=onemind.local&ca={CA}&code=ABCD-EFGH-JKMN&kind=desktop");
