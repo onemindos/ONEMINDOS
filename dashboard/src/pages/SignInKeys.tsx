@@ -31,6 +31,7 @@ import { useSignedIn } from '../session';
 import { useShell } from '../shell/Shell';
 import { Load, TextField, useBusy } from './parts';
 import { RecoveryKit } from './RecoveryKit';
+import { IdentityFactors } from './IdentityFactors';
 
 type Key = components['schemas']['Passkey'];
 type Registered = components['schemas']['PasskeyRegistered'];
@@ -143,12 +144,29 @@ function LiveSignInKeys({ token, owner }: { token: string; owner: boolean }) {
         </Card>
       </>}
     </Load>
+    <AuthenticatorCard />
     {owner && <>
       <PhoneApprovalKeys client={client} onError={(text) => setNote({ tone: 'bad', text })} />
       <RecoverRemoteApprovals client={client} onRegistered={keys.reload} />
       <TrustedModels client={client} keys={keys.data ?? []} onError={(text) => setNote({ tone: 'bad', text })} />
     </>}
   </div>;
+}
+
+/**
+ * #1735: the authenticator app, optional and never forced. Settings > Permissions' D-046 reminder ("Add one")
+ * links here. Scanning the QR code and confirming a code turns it on and gives ten recovery codes once; from
+ * then on D-046's password_bootstrap ends for this owner and approvals ask for the password and a code.
+ */
+export function AuthenticatorCard() {
+  const { api } = useSignedIn();
+  const me = usePoll(() => (api?.me ? api.me() : Promise.resolve(undefined)), 0);
+  if (!api?.setupTotp) return null;
+  return <Card title="Authenticator app (optional)">
+    <Load res={me} what="Loading your sign-in">
+      {(m) => <IdentityFactors api={api} askPassword explain totp={m?.totp} recoveryLeft={m?.totp_recovery_codes_left} reload={me.reload} />}
+    </Load>
+  </Card>;
 }
 
 export function RecoverRemoteApprovals({ client, onRegistered }: { client: OneMind; onRegistered: () => Promise<void> }) {

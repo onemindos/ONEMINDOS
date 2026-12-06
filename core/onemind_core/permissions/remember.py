@@ -27,11 +27,15 @@ a malicious app screen could swap a wider rule under the owner's real passkey. S
      of the exact summary text the phone showed before its biometric prompt;
    - the key is an enrolled, unrevoked approver key of an active owner, kept in the phone's secure
      hardware (a `software` key is refused), which signs only after a strong biometric on every use;
-   - the rule is one an L1 key may make anyway (D-028: dated and read-only), and it widens nothing past
-     this request: the same type and requester, every parameter pinned to this request's value. The
-     phone key stays L1 until its attestation is verified (design PR 18b), so a write rule or a forever
-     rule still needs the proven key (L2). An open parameter does not raise the level: required_level
-     looks only at risk and forever, so an L1 key can make a dated read-only rule with open keys (D-028).
+   - the rule widens nothing past this request: the same type and requester, every parameter pinned to
+     this request's value, and it is dated (a Forever rule is made with the passkey, founder call
+     2026-12-06 "approve and remember for the phone: add attestation", #1706);
+   - the rule's level is one the key meets (D-028): a key the box proved by Android Key Attestation
+     acts at its recorded level (L2, or L3 when only a biometric unlocks it), so it may make a dated T1
+     rule; any other key is L1;
+   - and, founder call 2026-12-04 ("phone remember only with solid biometric proof"), the key is proven
+     by attestation at all: an L1 phone key approves once but never remembers (service.py
+     `_phone_remember_refusal`), stricter than D-028's L1 exception for passkeys.
 6. Refused for: tainted or exposed requests, physical actions, anything above write (T2 to T4), every
    hard-floor item, a type no rule may cover, the owner's own requests, and before the owner has a
    passkey (F-8). The design allows remember for an exposed agent's read-only (T0) requests; the floor
@@ -137,8 +141,9 @@ def required_level(rule: dict) -> str:
     return "L1" if risks <= {"read"} and not rule.get("forever") else "L2"
 
 
-def phone_key_refusal(rule: object, action: dict) -> str | None:
-    """Why the phone's approver key (L1) cannot make this rule (point 5), or None when it can."""
+def phone_key_refusal(rule: object, action: dict, key_level: int = 1) -> str | None:
+    """Why a phone approver key at `key_level` (1 = L1, 2 = L2, 3 = L3) cannot make this rule (point 5), or
+    None when the rule's shape and level allow it. The attestation requirement itself is the caller's."""
     if not isinstance(rule, dict) or not isinstance(rule.get("allow"), dict):
         return "the rule is not one the gateway built"
     allow = rule["allow"]
@@ -153,15 +158,20 @@ def phone_key_refusal(rule: object, action: dict) -> str | None:
         level = required_level(rule)
     except (KeyError, TypeError):
         return "the rule is not one the gateway built"
-    if level != "L1":
+    if key_level < 2 and level != "L1":
         return ("a rule for a change, or one with no end date, needs your proven key (L2); "
                 "this phone's approval key is L1 (D-028)")
-    # required_level reads the type's table risk only. This exact request must be read-only too: its parameters
+    if rule.get("forever") or rule.get("expires_at") is None:
+        return "a rule with no end date is made with your passkey; from the phone pick 30, 90 or 180 days"
+    # required_level reads the type's table risk only. This exact request must fit the key too: its parameters
     # (registry.risk_of upgrades) or a feature's risk_for (the class stored on the request) may raise it.
     t = str(action.get("type"))
     stored = action["risk"] if action.get("risk") is not None else registry._UNSET
-    if registry.effective_risk(t, params, stored) != "read":
+    risk = registry.effective_risk(t, params, stored)
+    if risk != "read" and key_level < 2:
         return "this request is not read-only, so a rule for it needs your proven key (L2) (D-028)"
+    if risk not in ("read", "write"):  # why_not already refuses T2 and up; never let a phone key make one
+        return f"a rule for a {risk} request is never made from the phone"
     return None
 
 

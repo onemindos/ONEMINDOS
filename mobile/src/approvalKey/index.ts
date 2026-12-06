@@ -158,11 +158,21 @@ export function levelLabel(level: ApproverKeyLevel | undefined): string {
 }
 
 /**
- * A plain line under the level when the box proved the key (L2/L3): approvals still count every phone
- * key as basic (L1) until issue #1706, so the proof does not yet unlock more. Undefined for L1.
+ * A plain line under the level (#1706): a key the box proved (L2/L3) approves at that level and may approve and
+ * remember (dated rules); any other key approves once. An iPhone's key cannot be proven yet: Apple's App Attest
+ * proves the app, not that the key needs Face ID on every use, so the box records it as L1 (honest stub).
  */
-export function levelNote(level: ApproverKeyLevel | undefined): string | undefined {
-  return level === 'L2' || level === 'L3' ? 'Approvals still treat this key as basic (L1) for now.' : undefined;
+export function levelNote(level: ApproverKeyLevel | undefined, platform: string = Platform.OS): string {
+  if (level === 'L3') return 'Approvals treat this key as proven (L3), so it can also approve and remember dated rules.';
+  if (level === 'L2') return 'Approvals treat this key as proven (L2), so it can also approve and remember dated rules.';
+  if (platform === 'ios')
+    return 'This iPhone key approves one request at a time. iPhones cannot prove their key to the box yet, so approve and remember needs your passkey.';
+  return 'This key approves one request at a time. Approve and remember needs a key the box proved (L2), or your passkey.';
+}
+
+/** #1706: this phone's key may approve and remember: kept in secure hardware and proven by the box (L2/L3). */
+export function keyRemembers(rec: Pick<ApprovalKeyRecord, 'securityLevel' | 'level'> | null | undefined): boolean {
+  return !!rec && rec.securityLevel !== 'software' && (rec.level === 'L2' || rec.level === 'L3');
 }
 
 /**
