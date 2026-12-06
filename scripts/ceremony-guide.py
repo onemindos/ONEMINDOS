@@ -892,6 +892,8 @@ def media_mounts(kind):
         target, source, fstype = (x.replace("\\x20", " ") for x in parts)
         if not target.startswith(("/media/", "/run/media/")):
             continue
+        if target in found:
+            continue
         if kind == "exfat" and fstype == "exfat":
             found.append(target)
         elif kind == "crypt":
@@ -903,7 +905,8 @@ def media_mounts(kind):
 
 def _findmnt(field, p):
     ok, out, _e = _probe(["findmnt", "-n", "-o", field, "-T", p])
-    return out.strip() if ok else ""
+    lines = out.strip().splitlines() if ok else []
+    return lines[0].strip() if lines else ""            # one answer even when mounts are stacked on the folder
 
 
 def paper_sheet(v):
