@@ -145,3 +145,5 @@ PUT /v1/permission-modes  # sets the household default to a value; the same valu
 PUT /v1/permission-modes/{principal}  # sets one principal's mode to a value; the same value again changes nothing and is not audited twice
 POST /v1/auth/screen/lock  # locking twice is the same as once
 POST /v1/auth/screen/unlock  # unlocking twice is the same as once; the password is never stored for a replay
+DELETE /v1/tak/bridge  # switching the TAK link off twice is the same as once: off stays off (D-032)
+POST /v1/tak/bridge/certificate  # the body may carry a .p12 password, which a replay store must never keep; a retry replaces the certificate with an equal one and connects nowhere

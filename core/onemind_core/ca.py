@@ -492,6 +492,41 @@ class BoxCA:
             )
         return cert
 
+    def issue_client(self, common_name: str, dns_name: str, *, validity: timedelta = LEAF_VALIDITY
+                     ) -> tuple[ec.EllipticCurvePrivateKey, x509.Certificate]:
+        """A TLS *client* certificate (clientAuth only) for a link this box opens to someone else's server, such as
+        the TAK Server link (D-032). The key is made here and returned, never written by this method; the one name
+        must sit inside the CA's name constraints, so the certificate cannot vouch for any other host."""
+        (name,) = self._check_names([dns_name])
+        if not BOX_RE.match(common_name):
+            raise ValueError("common name must be a lowercase DNS label")
+        ca_cert = self.ensure()
+        with self._lock:
+            assert self._key is not None
+            key = ec.generate_private_key(ec.SECP256R1())
+            now = self.clock()
+            cert = (
+                x509.CertificateBuilder()
+                .subject_name(x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, common_name)]))
+                .issuer_name(ca_cert.subject)
+                .public_key(key.public_key())
+                .serial_number(x509.random_serial_number())
+                .not_valid_before(now - CLOCK_SKEW)
+                .not_valid_after(min(now + validity, ca_cert.not_valid_after_utc))
+                .add_extension(x509.BasicConstraints(ca=False, path_length=None), critical=True)
+                .add_extension(x509.KeyUsage(
+                    digital_signature=True, content_commitment=False, key_encipherment=False,
+                    data_encipherment=False, key_agreement=False, key_cert_sign=False, crl_sign=False,
+                    encipher_only=False, decipher_only=False,
+                ), critical=True)
+                .add_extension(x509.ExtendedKeyUsage([ExtendedKeyUsageOID.CLIENT_AUTH]), critical=False)
+                .add_extension(x509.SubjectAlternativeName([x509.DNSName(name)]), critical=False)
+                .add_extension(x509.SubjectKeyIdentifier.from_public_key(key.public_key()), critical=False)
+                .add_extension(x509.AuthorityKeyIdentifier.from_issuer_public_key(self._key.public_key()), critical=False)
+                .sign(self._key, hashes.SHA256())
+            )
+        return key, cert
+
     def ensure_gateway_cert(self) -> IssuedCert:
         return self.ensure_cert("gateway", self.gateway_names())
 
