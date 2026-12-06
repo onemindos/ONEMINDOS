@@ -359,7 +359,7 @@ export interface OneMindApi {
   features(): Promise<Features>;
   me(): Promise<Me>;
   /** With `remember`, the hub binds its narrowest rule for this request into the challenge. */
-  approveOptions(id: string, body?: { remember?: RememberChoice }): Promise<ApproveOptions>;
+  approveOptions(id: string, body?: { remember?: RememberChoice; method?: 'password' }): Promise<ApproveOptions>;
   preview(id: string): Promise<{ plan: Plan; plan_sha256: string }>;
   notifications(q?: { unread?: boolean; limit?: number }): Promise<InboxItem[]>;
   notification(id: string): Promise<InboxItem>;
@@ -944,8 +944,9 @@ export class HttpApi implements OneMindApi {
   me() {
     return this.req<Me>('GET', '/v1/me');
   }
-  approveOptions(id: string, body?: { remember?: RememberChoice }) {
-    return this.req<ApproveOptions>('POST', `/v1/actions/${enc(id)}/approve-options`, body?.remember ? { remember: body.remember } : {});
+  approveOptions(id: string, body?: { remember?: RememberChoice; method?: 'password' }) {
+    return this.req<ApproveOptions>('POST', `/v1/actions/${enc(id)}/approve-options`,
+      { ...(body?.remember ? { remember: body.remember } : {}), ...(body?.method ? { method: body.method } : {}) });
   }
   preview(id: string) {
     return this.req<{ plan: Plan; plan_sha256: string }>('GET', `/v1/actions/${enc(id)}/preview`);
