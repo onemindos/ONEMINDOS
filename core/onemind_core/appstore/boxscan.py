@@ -217,6 +217,12 @@ class BoxScans:
                 self._require_pass(app, images, arches[1])
             return
         self.store.gw.audit.append("app.scan.unavailable", None, None, {**audit, "detail": problem[:300]})
+        if phase == "approve" and self._preloaded_scan(app, images, arches[-1], now):
+            # Alpha item 9: every image ships in this OS image and the release shipped a passing scan for exactly
+            # those digests. The box could not rescan (no internet, or no scanner database), so the approval gate
+            # judges the release scan (ActionService._release_scan), which may still ask the owner to confirm it.
+            log.info("on-box scan of %s could not finish; its images are preloaded, the release scan decides", app.id)
+            return
         if phase == "approve":
             raise ApiError(
                 409, "stale_precondition",
@@ -224,6 +230,14 @@ class BoxScans:
                 "Nothing unscanned runs; try again when the scanner is back",
                 reason="scan_unavailable",
             )
+
+    def _preloaded_scan(self, app: AppEntry, images: list[str], arch: str, now: datetime) -> bool:
+        """True when all of the app's images ship in this OS image for `arch` with the release's scan for them."""
+        preloaded = getattr(getattr(self.store.gw, "actions", None), "preloaded", None)
+        if preloaded is None or not images:
+            return False
+        facts = preloaded.facts(app.id, images, now, arch if arch != self.arch() else None) or {}
+        return bool(facts.get("installs_offline") and facts.get("scan"))
 
     def _ensure_target(self, app: AppEntry, phase: str, arch: str, now: datetime) -> None:
         """Scan the `arch` build of every image of an app that is not an official catalogue app (its own

@@ -120,6 +120,18 @@ RUN GO=/opt/go/bin/go GOTOOLCHAIN=local GOCACHE=/tmp/go-build GOPATH=/tmp/gopath
     /usr/local/lib/onemind-basemap/fetch-basemap.sh /opt/maps \
  && test -s /opt/maps/world-overview/archive.pmtiles && test -s /opt/maps/places/cities.sqlite
 
+# Starter apps' container images (alpha worklist item 9, docs/learning/offline-starter-apps.md): the images of the
+# apps in os/rootfs/starter-apps.txt, for this CPU only, every byte checked against the digest the app pins, as OCI
+# archives that k3s imports at start (the k3s air-gap pattern). Debian's python3, standard library only.
+FROM onemind-buildbase AS starter-images
+ARG TARGETARCH
+ARG MAN_DATE_EPOCH=0
+RUN apt-get update && apt-get install -y python3 && rm -rf /var/lib/apt/lists/*
+COPY apps/ /tmp/apps/
+COPY os/rootfs/starter-apps.txt os/rootfs/fetch-starter-images.py /tmp/starter/
+RUN python3 -I /tmp/starter/fetch-starter-images.py "$TARGETARCH" /tmp/apps /tmp/starter/starter-apps.txt /out \
+      --released-at "$MAN_DATE_EPOCH"
+
 FROM onemind-buildbase AS onemind-go
 ARG BUILDARCH
 ARG TARGETARCH
@@ -335,6 +347,8 @@ COPY --from=onemind-dashboard /src/dashboard/dist/ /usr/lib/onemind/dashboard/
 COPY sdk/schema/ /usr/lib/onemind/sdk/schema/
 COPY sdk/policy/app-objects.yaml /usr/lib/onemind/sdk/policy/app-objects.yaml
 COPY apps/ /usr/lib/onemind/apps/
+# The starter apps' images and their index (the starter-images stage); k3s.service links them for import.
+COPY --from=starter-images /out/ /usr/lib/onemind/starter-images/
 COPY os/rootfs/layers/onemind/ /
 COPY os/rootfs/layers/machines/ /
 COPY --from=machines-fetch /opt/machines/ /usr/lib/onemind/extensions/machines/

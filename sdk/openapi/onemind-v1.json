@@ -36316,6 +36316,19 @@
             "description": "#173: the app id typed by the owner to accept a licence class that is not green (blocked or unknown). Required to approve app.install for such an app; ignored otherwise.",
             "title": "Accept Licence"
           },
+          "accept_scan": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The app id typed by the owner to install an app whose images all ship in this OS image with the scan the release shipped, when that scan was more than 7 days old on the release date (the approval answered 409 with reason scan_unconfirmed and the plan's offline.scan shows the date); ignored otherwise.",
+            "title": "Accept Scan"
+          },
           "box_code": {
             "anyOf": [
               {

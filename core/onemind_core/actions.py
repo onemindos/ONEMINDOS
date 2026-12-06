@@ -61,6 +61,7 @@ from . import lifecycle as lc
 from . import streams
 from .natsconf import NODE_ID_RE
 from .scan import scan_problem
+from .appstore import preloaded as pre
 from .approvalcard import APPROVAL_LIMIT_VALUE, HOLD_MIN_MS, approval_card, hold_required  # noqa: F401 (re-exported)
 from .ledger import Action, ActionRepository, iso, new_action_id, utc
 from .taint import PLAN_KEY, TaintLedger, plan_taint
@@ -129,6 +130,9 @@ class ApprovalInput:
     override: dict | None = None
     # #173: the app id the owner typed to accept a licence class that is not green.
     accept_licence: str | None = None
+    # Alpha item 9: the app id the owner typed to install a preloaded app with the scan its OS release shipped,
+    # when that scan was more than 7 days old on the release date (appstore/preloaded.py).
+    accept_scan: str | None = None
     webauthn: bool = False
     verified_presence: bool = False  # proof validated by the gateway for this action and plan (D-034)
     # How long the owner held the approve control, in ms (hold-to-approve). A physical action needs
@@ -667,6 +671,9 @@ class ActionService:
         # Extra preconditions for lifecycle types: fn(type, params, app, phase) raises ApiError;
         # phase is "request" or "approve" (§12.22 dependencies, host ports, settings values).
         self.app_checks: list[Callable[[str, dict, AppEntry, str], None]] = []
+        # Alpha item 9: the starter apps' images that ship in the OS image (appstore/preloaded.py). None = none;
+        # the plan then says nothing about offline installs and the scan rule is exactly scan.py's.
+        self.preloaded: pre.Preloaded | None = None
         # Checks on the app id alone, before the catalog is asked: fn(type, app_id) raises ApiError.
         # A native built-in has no catalog entry, and removing it must still be 409, not 404 (#603).
         self.id_checks: list[Callable[[str, str], None]] = []
@@ -1125,6 +1132,15 @@ class ActionService:
         rendered = lc.render_plan(action_type, params, app, self.repo.get_runtime(app.id), status, network,
                                   streams.plan_entries(app.id, app.manifest), sched=sched, rollback=rollback,
                                   data_note=note)
+        if self.preloaded is not None and action_type in ("app.install", "app.update"):
+            # Not hashed (plan_sha256 covers the objects only): whether the images are on this box is a fact about
+            # the box, shown on the card, not part of what the owner approves.
+            facts = self.preloaded.facts(app.id, rendered["plan"]["images"], self.clock(),
+                                         (sched or {}).get("scan_arch") or None)
+            if facts is not None:
+                name = (app.manifest.get("metadata") or {}).get("name") or app.id
+                rendered["plan"]["offline"] = facts
+                rendered["plan"]["warnings"] = [*rendered["plan"]["warnings"], *pre.plan_warnings(facts, name)]
         _, allowed, allow_absent = APP_CLAIMS[action_type]
         problem = None if (status in allowed or (status is None and allow_absent)) else (
             f"app {app.id!r} is {self.shown_status(status)}"
@@ -1504,6 +1520,8 @@ class ActionService:
                     409, "stale_precondition", f"app {app_id!r} is tier blocked; a human has to review it first"
                 )
             problem = scan_problem(app_id, app.scan, now)
+            if problem is not None:
+                problem = self._release_scan(principal, a, app, problem, standing, extra)
             kev = self.risk_gate.kev_problem(app, now) if self.risk_gate is not None else None
             if kev and extra.override is not None:
                 # Market 3.0 task 7: a KEV CVE is never lifted by the F-7 override, whether the scan passed or
@@ -1576,6 +1594,43 @@ class ActionService:
         kev = self.risk_gate.kev_problem(app, now) if self.risk_gate is not None else None
         if kev:
             raise ApiError(409, "stale_precondition", kev)
+
+    def _release_scan(self, principal: Principal, a: Action, app: AppEntry, problem: str, standing: dict | None,
+                      extra: ApprovalInput) -> str | None:
+        """Alpha item 9: `problem` (scan.py's refusal), or None when the release scan rule allows a preloaded app.
+
+        Only for an app whose every image ships in this OS image for the machine it will run on (the fresh plan's
+        `offline`), and only when the box has no newer failing record for it: a failed scan is never lifted. The
+        scan the release shipped for exactly those digests is valid for the release when it was at most 7 days
+        old on the release date; otherwise the owner, in person, types the app id as accept_scan. Downloaded images
+        never get here (installs_offline is false), so their 7-day rule is unchanged."""
+        record = app.scan
+        if self.preloaded is None or (record is not None and record.result != "pass"):
+            return problem
+        _, fresh, _ = self._approved_render(a)
+        facts = ((fresh or {}).get("plan") or {}).get("offline") or {}
+        scan = facts.get("scan") if facts.get("installs_offline") else None
+        if not scan:
+            return problem
+        facts_line = {"app_id": app.id, "scanned_at": scan["scanned_at"], "released_at": scan["released_at"],
+                      "age_days": scan["age_days"]}
+        if scan["valid_for_release"]:
+            self.audit.append("app.scan.release", principal.as_dict(), a.id, facts_line)
+            return None
+        if standing is not None or not principal.is_owner:
+            return problem  # only the owner, in person, confirms an old shipped scan; a standing approval never does
+        if extra.accept_scan != app.id:
+            self.audit.append("authz.denied", principal.as_dict(), a.id,
+                              {"attempted": "approve " + a.type, **facts_line, "reason": "scan_unconfirmed"})
+            raise ApiError(
+                409, "stale_precondition",
+                f"app {app.id!r} installs offline from images this OS ships, with the scan the release shipped from "
+                f"{scan['scanned_at'][:10]} ({scan['age_days']} days ago), which was more than 7 days old on the "
+                f"release date and cannot be redone on this box now: send accept_scan with the app id to install it "
+                "with that scan", reason="scan_unconfirmed",
+            )
+        self.audit.append("app.scan_date_accepted", principal.as_dict(), a.id, facts_line)
+        return None
 
     def _check_licence_class(self, principal: Principal, a: Action, app: AppEntry, standing: dict | None,
                              extra: ApprovalInput) -> None:

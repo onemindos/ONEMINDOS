@@ -68,6 +68,12 @@ class ApproveBody(JsonBody):
         description="#173: the app id typed by the owner to accept a licence class that is not green "
         "(blocked or unknown). Required to approve app.install for such an app; ignored otherwise.",
     )
+    accept_scan: str | None = Field(
+        default=None, max_length=200,
+        description="The app id typed by the owner to install an app whose images all ship in this OS image with "
+        "the scan the release shipped, when that scan was more than 7 days old on the release date (the approval "
+        "answered 409 with reason scan_unconfirmed and the plan's offline.scan shows the date); ignored otherwise.",
+    )
     webauthn: dict | None = None
     password_totp: PasswordTotpProof | None = None
     # D-045: or the account password alone, for an L1 tier (approve-options method=password).
@@ -272,6 +278,7 @@ def register(app: FastAPI, gw: Gateway) -> None:
             sealed=body.sealed.model_dump(exclude_none=True) if body and body.sealed else None,
             override=body.override.model_dump() if body and body.override else None,
             accept_licence=body.accept_licence if body else None,
+            accept_scan=body.accept_scan if body else None,
             webauthn=bool(body and body.webauthn),
             verified_presence=bool(getattr(request.state, "action_bound_proof", False)),
             hold_ms=body.hold_ms if body else None,
