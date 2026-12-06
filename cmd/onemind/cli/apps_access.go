@@ -94,7 +94,7 @@ func appAccessCommand(a *App) *cobra.Command {
 				return err
 			}
 			var out any
-			if err := c.Do(bg(), http.MethodPut, path(args[0]), body, &out); err != nil {
+			if err := c.Do(bg(), http.MethodPut, idPath("/v1/apps/{app_id}/access", args[0]), body, &out); err != nil {
 				var ge *onemind.Error
 				if errors.As(err, &ge) && ge.Reason == "step_up_required" {
 					return exitWith(ExitUsage, "usage", "sharing an app with more people, or moving it to its own sign-in, needs your passkey: do it in the dashboard (Settings > Permissions > By app), which asks for it in place; the CLI cannot make that confirmation. Taking access away works here")

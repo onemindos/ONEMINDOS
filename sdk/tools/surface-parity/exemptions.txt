@@ -44,66 +44,19 @@ cli find.update_device find-install-consent
 
 
 # ---- must-have gaps: the #1232 checklist -------------------------------------------------------------
-group m5-step-up-owner-screens issue=#1214 M5: app sharing and standing approvals are written through the body-bound step-up, which no dashboard screen or command does yet.
-cli approvals.policies.create m5-step-up-owner-screens
-cli apps.access.set m5-step-up-owner-screens
 group m7-approver-keys issue=#1213 M7: proven approver keys: Settings > Sign-in keys lists and revokes them. Registering one is the phone's call: the private half lives in the phone's secure hardware and the attestation covers it, so a dashboard tab cannot make or attest the key.
 dashboard auth.approver_keys.register m7-approver-keys
 cli auth.approver_keys.revoke m7-approver-keys
 
 # ---- should-have gaps named in the report (#1232 S-rows) ---------------------------------------------
-group s3-notifications issue=#1232 S3: Settings > Notifications now has sources, channel edits, one notification in full and the test button. POST /v1/notifications/send is an agent's or plugin's call under its own topic (the gateway refuses everyone else), so it has no person's screen. The CLI still lacks preferences, sources, inbox and channel edits.
+group s3-notifications issue=#1232 S3: Settings > Notifications now has sources, channel edits, one notification in full and the test button. POST /v1/notifications/send is an agent's or plugin's call under its own topic (the gateway refuses everyone else), so it has no person's screen. The CLI has preferences, sources, inbox and channel edits.
 dashboard notifications.send s3-notifications
-cli notifications.channels.delete s3-notifications
-cli notifications.channels.update s3-notifications
-cli notifications.read s3-notifications
-cli notifications.read_all s3-notifications
 cli notifications.send s3-notifications
-group s4-storage-domains issue=#1232 The data set's recovery key is handed over once, inside the printed emergency kit (D-028, backups.kit.*). The general route (storage.recovery_key.take) is off by default pending F-61/F-62/F-63, so no screen or command shows the disk key on its own; storage actions and plans have a screen, and domain names are in the Domains card. The domains.check and domains.remove commands are still to build.
+group s4-storage-domains issue=#1232 The data set's recovery key is handed over once, inside the printed emergency kit (D-028, backups.kit.*). The general route (storage.recovery_key.take) is off by default pending F-61/F-62/F-63, so no screen or command shows the disk key on its own; storage actions and plans have a screen, and domain names are in the Domains card. The domains check and remove commands exist.
 dashboard storage.recovery_key.take s4-storage-domains
-cli domains.check s4-storage-domains
-cli domains.remove s4-storage-domains
 cli storage.recovery_key.take s4-storage-domains
-group s5-backups issue=#1232 S5: the backup screens are built (destination status, removal, run and restore-point detail, file browser, independent copies); several backup writes still have no `onemind` command.
-cli backups.content.set s5-backups
-cli backups.destinations.add s5-backups
-cli backups.destinations.remove s5-backups
-cli backups.kit.confirm s5-backups
+group s5-backups issue=#1232 S5: the backup screens are built (destination status, removal, run and restore-point detail, file browser, independent copies); the backup destination, content, kit confirm and removal commands exist.
 dashboard backups.kit.attach s5-backups
-group s6-work issue=#1232 S6: Work has project and task management screens, but the project detail and delete routes, sections, member changes, comments, task activity, parse and task details and deletion have no dashboard caller; some Work writes lack a recognized `onemind` caller.
-cli work.capture s6-work
-cli work.comment_add s6-work
-cli work.comment_delete s6-work
-cli work.member_add s6-work
-cli work.member_remove s6-work
-cli work.section_create s6-work
-cli work.section_delete s6-work
-cli work.section_update s6-work
-group s8-cli-groups issue=#1232 S8: these settings have a dashboard screen but no `onemind` command group yet (automation, alerts, family, onboarding, files, sharing, plugins and others).
-cli alerts.ack s8-cli-groups
-cli alerts.resolve s8-cli-groups
-cli automation.pause s8-cli-groups
-cli automation.resume s8-cli-groups
-cli automation.rules.disable s8-cli-groups
-cli automation.rules.enable s8-cli-groups
-cli automation.rules.update s8-cli-groups
-cli content.auto_update s8-cli-groups
-cli content.changes s8-cli-groups
-cli content.plan s8-cli-groups
-cli fabric.ticket_revoke s8-cli-groups
-cli instance.kiosk.set s8-cli-groups
-cli machines.disable s8-cli-groups
-cli machines.enable s8-cli-groups
-cli machines.upload s8-cli-groups
-cli migrate.copy s8-cli-groups
-cli migrate.cutover s8-cli-groups
-cli migrate.import s8-cli-groups
-cli migrate.revert s8-cli-groups
-cli physical.lockout.set s8-cli-groups
-cli shares.smb.password s8-cli-groups
-cli tips.set_state s8-cli-groups
-cli updates.policy.resume s8-cli-groups
-cli users.update s8-cli-groups
 
 # ---- later (report section 4) ------------------------------------------------------------------------
 group later-agent-browser issue=#1232 Not built yet, so no screen: starting a session and opening a page are the AI agent's own calls (the agent browser's sites, sessions list and End now already have a screen), and the box cannot run them at all until the locked-down browser image is part of OneMind (GET /v1/agent-browser says so: available false, and a start answers 409 agent_browser_off). A button for them would only fail. Revisit when the image ships. No `onemind` command either, for the same reason.
@@ -111,16 +64,8 @@ dashboard agentbrowser.sessions.start later-agent-browser
 dashboard agentbrowser.sessions.visit later-agent-browser
 cli agentbrowser.sessions.start later-agent-browser
 cli agentbrowser.sessions.visit later-agent-browser
-group later-sites-map issue=#1232 Later: sites, map packs and subjects have no screen or command.
-cli geo.create_site later-sites-map
 
 # ---- found by this ratchet, not in the report (#1244) ------------------------------------------------
-group found-owner-commands issue=#1244 Found by the ratchet (not in the 2026-11-26 report): owner controls for agents with an API and a phone or dashboard path but no `onemind` command.
-cli agents.budget.set found-owner-commands
-cli agents.cancel found-owner-commands
-cli agents.nats_key.delete found-owner-commands
-cli agents.nats_key.set found-owner-commands
-cli agents.resume found-owner-commands
 
 # ---- not a person's screen or command, by design -----------------------------------------------------
 group door issue=#1232 A door for machines, not a person's screen: the MCP endpoint, the protocol and surface registries, Prometheus metrics, the built-in and database listings for operators, loopback forward-auth, token refresh and the web-push key. Confirm per row when a screen is wanted.
@@ -212,8 +157,6 @@ dashboard backups.kit.issue kit-issue-shortcut
 cli backups.kit.issue kit-issue-shortcut
 group family-invite-filed issue=#1325 The filed invitation request (POST /v1/users/invites, approved separately) has no screen or command yet: people are invited with POST /v1/users (step-up in place) and re-invited with POST /v1/users/{id}/invite; the CLI tells the owner to collect a link in the dashboard's Approvals, which claims it.
 dashboard users.invite family-invite-filed
-cli users.invite family-invite-filed
-cli users.invites.claim family-invite-filed
 indirect dashboard auth.recovery.remote.status SignInKeys.tsx RecoverRemoteApprovals sends GET through its call(client, method, path) helper (usePoll)
 indirect dashboard auth.recovery.remote.start SignInKeys.tsx RecoverRemoteApprovals sends POST through its call(client, 'POST', path, body) helper
 indirect dashboard auth.recovery.remote.cancel SignInKeys.tsx RecoverRemoteApprovals sends DELETE through its call(client, 'DELETE', path) helper
@@ -348,10 +291,6 @@ indirect cli deploy.compose_plan app_custom.go `app deploy --compose` sends POST
 indirect cli deploy.helm_plan app_custom.go `app deploy --helm-chart` sends POST through c.Do(http.MethodPost, path, body) with the path deployInput returns
 indirect cli agents.kill_switch.set agents.go sends PUT through call(http.MethodPut, body) with const path
 indirect cli agents.inputs.set agents.go `agents inputs set` sends PUT through c.Do(http.MethodPut, path(id), body)
-indirect cli backups.runs.request backup.go `backup run` sends POST through backupRequest, gwDoKeyed(http.MethodPost)
-indirect cli backups.verify backup.go `backup verify` sends POST through backupRequest, gwDoKeyed(http.MethodPost)
-indirect cli backups.copies.request backup_copy.go `backup copy start` sends POST through backupRequest, gwDoKeyed(http.MethodPost)
-indirect cli restores.request backup.go `restore` sends POST through backupRequest, gwDoKeyed(http.MethodPost)
 
 group phone-pairing-handshake issue=#1292 The phone submits the one-use code only after verifying the hub. This protocol step establishes no dashboard session and is not an operator command.
 dashboard fabric.phone_claim phone-pairing-handshake
