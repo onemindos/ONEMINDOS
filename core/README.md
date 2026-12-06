@@ -209,7 +209,7 @@ umbrelOS-level app management, with the rule kept: every change is a request an 
 
 ## Run it
 
-Needs [uv](https://docs.astral.sh/uv/) (it downloads Python 3.12 itself).
+Needs [uv](https://docs.astral.sh/uv/) (it downloads Python 3.13 itself).
 
 ```sh
 make -C core test               # 211 tests, SQLite, no NATS (1 NATS test skipped)

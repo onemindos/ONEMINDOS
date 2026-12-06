@@ -162,11 +162,13 @@ onemind_layer:      # the OneMind layer of the image (os/rootfs/fetch-onemind.sh
     amd64: 061ec3e3062115705b56b51fa9cc330ab50d34b6969387d4e4b1a50c6809acc2
     arm64: 261af2af250dfd7e9f25cf151d1b2713a0adf8f10a9ad116c4947f68627affe8
     source: https://nodejs.org/dist/v24.22.3/SHASUMS256.txt, read 2026-11-12
-  uv:               # installs the gateway from core/uv.lock (--frozen) with a uv-managed Python 3.12
+  uv:               # exports core/uv.lock with hashes and builds the gateway wheel; build machine only
     version: 0.13.7
     amd64: c5221ff41b7892bfc223543883600125f6a47fe845093e0f5bdff4f359196d83
     arm64: 71279f8d3c67241e807b9d8db872d1bf541579fb9f08b7d1eb1682196d1e57dc
-    python: cpython-3.12.16 (uv python install, for the target arch; uv pins and hash-checks the download)
+    # The gateway runs on Debian 13's own python3 (3.13, from the snapshot above; DEBIAN-NATIVE-AUDIT row 83).
+    # Only the Ubuntu 26.04 CI hedge (Python 3.14, never published) installs this uv-managed one for the target arch.
+    python_ubuntu_hedge: cpython-3.13.18 (uv python install; uv pins and hash-checks the download)
     source: release .sha256 files, read 2026-11-12 (same version as core/Dockerfile)
 
 firmware:

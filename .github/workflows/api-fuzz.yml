@@ -155,7 +155,7 @@ jobs:
 
       - name: Install the gateway and the pinned fuzz group (versions and hashes from uv.lock)
         working-directory: core
-        run: uv sync --locked --python 3.12 --group fuzz
+        run: uv sync --locked --python 3.13 --group fuzz
 
       - name: Licence check of everything installed, the fuzz group included
         working-directory: core
@@ -354,5 +354,5 @@ jobs:
           ONEMIND_PROPERTY_BACKEND: sqlite
           ONEMIND_PROPERTY_ARTIFACTS: ${{ github.workspace }}/property-evidence/sqlite-deep
         run: |
-          uv sync --locked --python 3.12
+          uv sync --locked --python 3.13
           .venv/bin/python -m pytest -q tests/test_properties_*.py tests/test_property_resources.py tests/test_action_model_controls.py

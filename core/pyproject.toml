@@ -3,7 +3,7 @@ name = "onemind-core"
 version = "0.1.0"
 description = "OneMind OS Core gateway v0: REST API, action ledger, approvals, audit, node registry, app catalog"
 readme = "README.md"
-requires-python = ">=3.12,<3.13"
+requires-python = ">=3.13,<3.14"
 license = { text = "Apache-2.0" }
 dependencies = [
   "fastapi>=0.115,<1",

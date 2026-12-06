@@ -65,9 +65,10 @@ RUN build-rauc.sh /opt/rauc-dest
 # docs/leap/core/IMAGES.md §2. Toolchains are pinned downloads (os/rootfs/fetch-onemind.sh,
 # os/versions.lock.yaml onemind_layer). Go and the dashboard build on the build machine's arch
 # (Go cross-compiles statically; the dashboard is arch-independent). The gateway venv has native
-# wheels: uv runs on the build machine only (fetch the target's Python, export core/uv.lock with
-# hashes, build the project wheel), then the target's own Python and pip make the venv with
-# --require-hashes (uv itself crashes under qemu-user emulation; docs/leap/core/IMAGES.md §2).
+# wheels: uv runs on the build machine only (export core/uv.lock with hashes, build the project
+# wheel), then the target's own Python and pip make the venv with --require-hashes (uv itself
+# crashes under qemu-user emulation; docs/leap/core/IMAGES.md §2). On the Debian leg that Python is
+# Debian's own python3 (3.13, "Debian native first", DEBIAN-NATIVE-AUDIT row 83).
 FROM --platform=$BUILDPLATFORM base-${LEG}-build AS onemind-buildbase
 ARG LEG=debian
 ARG SNAPSHOT=20261111T000000Z
@@ -184,18 +185,24 @@ RUN npm run build && test -f dist/index.html && test -f "dist/map-assets/fonts/N
 FROM onemind-buildbase AS onemind-pyprep
 ARG BUILDARCH
 ARG TARGETARCH
+ARG LEG=debian
 RUN fetch-onemind uv "$BUILDARCH" /opt/uv
 WORKDIR /src/core
 COPY core/pyproject.toml core/uv.lock core/README.md ./
 COPY core/onemind_core/ onemind_core/
-# Python 3.12.16 for the TARGET arch (uv pins and hash-checks the python-build-standalone download),
-# installed at its final path; the locked dependency set with hashes; the project as a wheel.
-RUN set -eu; case "$TARGETARCH" in amd64) T=x86_64 ;; arm64) T=aarch64 ;; esac; \
-    UV_PYTHON_INSTALL_DIR=/usr/lib/onemind/gateway/python UV_PYTHON_BIN_DIR=/tmp/uv-bin UV_CACHE_DIR=/tmp/uv-cache \
-      /opt/uv/uv python install "cpython-3.12.16-linux-$T-gnu"; \
-    mkdir -p /out; \
+# The locked dependency set with hashes and the project as a wheel (pure Python; the build-machine Python uv fetches
+# for this never ships). The gateway runs on the distribution's python3 (Debian 13: 3.13), so no interpreter is
+# downloaded for the target. The Ubuntu 26.04 CI hedge (D-007, never published) ships Python 3.14, outside
+# core/pyproject.toml's requires-python, so that leg alone keeps a uv-managed CPython 3.13 (python-build-standalone,
+# pinned and hash-checked by uv) under /usr/lib/onemind/gateway/python; the Debian leg leaves that folder empty.
+RUN set -eu; mkdir -p /out /usr/lib/onemind/gateway/python; \
+    if [ "$LEG" = ubuntu ]; then \
+      case "$TARGETARCH" in amd64) T=x86_64 ;; arm64) T=aarch64 ;; esac; \
+      UV_PYTHON_INSTALL_DIR=/usr/lib/onemind/gateway/python UV_PYTHON_BIN_DIR=/tmp/uv-bin UV_CACHE_DIR=/tmp/uv-cache \
+        /opt/uv/uv python install "cpython-3.13.18-linux-$T-gnu"; \
+    fi; \
     UV_CACHE_DIR=/tmp/uv-cache /opt/uv/uv export --frozen --no-dev --no-emit-project --format requirements.txt -o /out/requirements.txt; \
-    UV_CACHE_DIR=/tmp/uv-cache UV_PYTHON_INSTALL_DIR=/tmp/uv-python /opt/uv/uv build --wheel --python 3.12 -o /out/dist; \
+    UV_CACHE_DIR=/tmp/uv-cache UV_PYTHON_INSTALL_DIR=/tmp/uv-python /opt/uv/uv build --wheel --python 3.13 -o /out/dist; \
     rm -rf /tmp/uv-cache /tmp/uv-python /tmp/uv-bin; ls /out/dist
 
 FROM base AS onemind-gateway
@@ -203,8 +210,18 @@ FROM base AS onemind-gateway
 ARG SOURCE_DATE_EPOCH
 COPY --from=onemind-pyprep /usr/lib/onemind/gateway/python/ /usr/lib/onemind/gateway/python/
 COPY --from=onemind-pyprep /out/ /tmp/py/
+# Debian leg: python3 is the interpreter the image ships (os/rootfs/packages/debian-common.txt, same pinned snapshot),
+# python3-venv only gives this stage ensurepip (pip inside the venv); only /usr/lib/onemind/gateway leaves this stage.
+# The venv's bin/python3 is a symlink to /usr/bin/python3, so the unit, wrapper and AppArmor paths stay the same.
 RUN set -eu; \
-    py=$(ls -d /usr/lib/onemind/gateway/python/cpython-3.12.16-linux-*/bin/python3.12); \
+    if [ -z "$(ls -A /usr/lib/onemind/gateway/python)" ]; then \
+      rmdir /usr/lib/onemind/gateway/python; \
+      apt-get update; apt-get install -y python3 python3-venv; rm -rf /var/lib/apt/lists/*; \
+      py=/usr/bin/python3; \
+    else \
+      py=$(ls -d /usr/lib/onemind/gateway/python/cpython-3.13.18-linux-*/bin/python3.13); \
+    fi; \
+    "$py" -I -c 'import sys; assert sys.version_info[:2] == (3, 13), sys.version'; \
     "$py" -m venv /usr/lib/onemind/gateway/venv; \
     V=/usr/lib/onemind/gateway/venv/bin/python3; \
     "$V" -m pip install --no-cache-dir --disable-pip-version-check --require-hashes --no-deps --only-binary :all: \
@@ -216,10 +233,13 @@ RUN set -eu; \
     # Python stamps each .pyc with its source file's mtime, which is the build time here, so two builds differ in \
     # thousands of .pyc files. Rebuild them all keyed to a hash of the source instead (PEP 552 checked-hash): same \
     # bytes every build, and still rejected if a source file changes. Test and demo folders stay uncompiled. \
+    # Debian's own standard library (/usr/lib/python3.13) is not compiled here: its packages' postinst (py3compile) \
+    # does that in the rootfs stage, as it already did for radicale and gunicorn, which ran on this python3 before. \
     find /usr/lib/onemind/gateway -name __pycache__ -type d -prune -exec rm -rf {} +; \
+    if [ -d /usr/lib/onemind/gateway/python ]; then std="$(dirname "$(dirname "$py")")/lib"; else std=; fi; \
     "$py" -m compileall -q -f --invalidation-mode checked-hash \
       -x '/(test|tests|idlelib|lib2to3|turtledemo|site-packages/pip/_vendor/.*/tests)/' \
-      "$(dirname "$(dirname "$py")")/lib" /usr/lib/onemind/gateway/venv/lib
+      $std /usr/lib/onemind/gateway/venv/lib
 
 # ---------------------------------------------------------------- the OS tree
 FROM base AS rootfs
@@ -409,6 +429,12 @@ RUN set -eu; \
     for t in loadkeys dumpkeys ckbcomp setupcon; do command -v $t >/dev/null || { echo "missing $t"; exit 1; }; done; \
     test -f /usr/share/X11/xkb/symbols/de; test -f /usr/share/X11/xkb/rules/base.lst; \
     /usr/lib/onemind/gateway/venv/bin/python3 -I -c "import onemind_core" ; \
+    # Debian leg: the gateway runs on Debian's python3 (DEBIAN-NATIVE-AUDIT row 83), never a downloaded interpreter. \
+    if [ "${LEG}" = debian ]; then \
+      case "$(readlink -f /usr/lib/onemind/gateway/venv/bin/python3)" in /usr/bin/python3.13) ;; \
+        *) echo "ERROR: the gateway venv is not on Debian's python3.13" >&2; exit 1 ;; esac; \
+      test ! -e /usr/lib/onemind/gateway/python; \
+    fi; \
     if [ -x /tmp/onemind/board/post-install.sh ]; then /tmp/onemind/board/post-install.sh; fi; \
     if [ "$(cat /usr/lib/onemind/network-stack)" = networkmanager ]; then \
       systemctl enable NetworkManager.service NetworkManager-wait-online.service systemd-resolved.service >/dev/null; \

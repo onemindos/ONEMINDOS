@@ -54,13 +54,13 @@ volumeBindingMode: WaitForFirstConsumer
 YAML
 ok "platform StorageClass onemind-local present"
 
-step "gateway (uv-managed Python 3.12, kubernetes executor)"
+step "gateway (uv-managed Python 3.13, kubernetes executor)"
 if ! command -v uv >/dev/null; then
   fetch "$UV_URL" "$UV_SHA256" /tmp/uv.tgz
   tar -xzf /tmp/uv.tgz -C /tmp && install -m 0755 /tmp/uv-*/uv /usr/local/bin/uv
 fi
 cd "$KIT/core"
-uv sync -q --python 3.12 --frozen
+uv sync -q --python 3.13 --frozen
 NODE_IP=$(kubectl get node -o jsonpath='{.items[0].status.addresses[?(@.type=="InternalIP")].address}')
 # A clean slate on every run (the VM may be reused with KEEP_VM=1).
 pkill -f 'python -m onemind_core' 2>/dev/null || true
