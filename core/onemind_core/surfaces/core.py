@@ -96,6 +96,13 @@ CORE_TOOLS: tuple[ToolSurface, ...] = (
         "read", "GET /v1/nodes/{node_id}", "nodes:read", obj({"node_id": ID}, ["node_id"]),
     ),
     ToolSurface(
+        "get_oneradio", "OneRadio",
+        "The box's radio side: the ham radio and LoRa tools in its image with their Debian versions, the RTL-SDR "
+        "receivers and USB radios the machines report, and the OneRadio kits with what the image has. Same data as "
+        "GET /v1/oneradio. Read-only: nothing is opened, probed or sent.",
+        "read", "GET /v1/oneradio", "nodes:read", obj(),
+    ),
+    ToolSurface(
         "list_apps", "List Market apps",
         "The app catalog with install status, links, licence, tier and last scan. Same data "
         "as GET /v1/apps. Optional filters: category, installed. Read-only.",

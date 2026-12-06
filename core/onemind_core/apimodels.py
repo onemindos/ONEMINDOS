@@ -238,6 +238,65 @@ class RadioConfirmRequest(BaseModel):
     profile: Literal["meshcore-companion-usb"]
 
 
+class OneRadioTool(BaseModel):
+    """One OneRadio core tool: a Debian package the image installs, with the version its package list says."""
+
+    package: str
+    command: str | None = Field(description="the program to run, e.g. rigctl; null for a library or driver")
+    purpose: str
+    present: bool = Field(description="the image's package list (/usr/lib/onemind/packages.txt) names the package")
+    version: str | None = Field(description="the installed Debian version; null when not present")
+
+
+class OneRadioReceiver(BaseModel):
+    """An SDR receiver on a machine, matched by USB id in its latest heartbeat. Never opened or probed."""
+
+    node_id: str
+    hostname: str | None = None
+    node_status: str = Field(description="online | stale | offline", json_schema_extra=OPEN_ENUM)
+    kind: str = Field(description="rtl-sdr", json_schema_extra=OPEN_ENUM)
+    model: str | None = None
+    usb_id: str = Field(pattern=VID_PID)
+    usb_port: str | None = Field(pattern=USB_PORT)
+
+
+class OneRadioKitPackage(BaseModel):
+    name: str
+    version: str | None = Field(description="the Debian 13 version the kit table was checked against")
+    installed_kib: int | None = Field(description="the package's own installed size in KiB (not its dependencies)")
+    gui: bool = Field(description="needs a screen")
+    in_image: bool = Field(description="this box's image already has the package")
+
+
+class OneRadioKit(BaseModel):
+    """A OneRadio kit: one Debian Hamradio blend task (or Meshtastic), listed with what this box has."""
+
+    id: str
+    name: str
+    task: str = Field(description="the Debian metapackage the kit follows, e.g. hamradio-datamodes")
+    description: str
+    packages: list[OneRadioKitPackage]
+    installed: bool = Field(description="the kit's signed system extension is merged on this box")
+
+
+class OneRadioAvailability(BaseModel):
+    available: bool
+    reason: str
+
+
+class OneRadioView(BaseModel):
+    """GET /v1/oneradio: the box's radio side, read-only."""
+
+    schema_: Literal["onemind.oneradio/v1"] = Field(alias="schema")
+    package_list: bool = Field(description="the image's package list could be read; false off the image")
+    tools: list[OneRadioTool]
+    receivers: list[OneRadioReceiver]
+    radios: list[RadioCard]
+    kits: list[OneRadioKit]
+    kit_install: OneRadioAvailability
+    messages: OneRadioAvailability
+
+
 # MH-11: the agent programs the machine probe looks for. Must equal internal/heartbeat AgentHarnesses
 # (core/tests/test_agent_connect.py reads the Go list to keep them equal).
 HARNESSES = ("claude", "codex", "hermes", "opencode", "pi", "gemini", "grok", "openclaw", "deerflow")
