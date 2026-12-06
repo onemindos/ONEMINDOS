@@ -591,5 +591,75 @@ class LivePrepare(unittest.TestCase):
         self.assertIn("--proto '=https'", text)
 
 
+class SecureBootPart(unittest.TestCase):
+    """The optional Secure Boot part of Y7c (generation only; enrolment is a later step). No efitools needed here; the
+    whole path runs in os/update/tests/test_tuf_token_ceremony.py where efitools is installed."""
+
+    def setUp(self):
+        env = {k: v for k, v in os.environ.items() if k not in ("CI", "GITHUB_ACTIONS", "ONEMIND_GUIDE_TEST_ROUTE")}
+        p = unittest.mock.patch.dict(os.environ, env, clear=True)
+        p.start()
+        self.addCleanup(p.stop)
+        self.d = tempfile.mkdtemp()
+        self.addCleanup(__import__("shutil").rmtree, self.d, True)
+
+    def drive(self, db_plain=False, db_age=True):
+        t = os.path.join(self.d, "drive")
+        for rel in cg.PUBLIC_FILES + cg.SB_PUBLIC:
+            os.makedirs(os.path.dirname(os.path.join(t, rel)), exist_ok=True)
+            with open(os.path.join(t, rel), "w") as f:
+                f.write(f"public {rel}\n")
+        for rel in cg.PRIVATE_FILES + (cg.SB_PRIVATE if db_age else []):
+            with open(os.path.join(t, rel + ".age"), "wb") as f:
+                f.write(b"age-encryption.org/v1\n-> scrypt abc 18\nxyz\n")
+        if db_plain:
+            with open(os.path.join(t, "sb", "db.key"), "w") as f:
+                f.write(FAKE_PRIVATE)
+        return t
+
+    def test_the_drive_carries_db_only_age_encrypted_and_never_pk_or_kek(self):
+        self.assertEqual(cg.transfer_problems(self.drive()), [])
+        __import__("shutil").rmtree(os.path.join(self.d, "drive"))
+        self.assertIn("missing sb/db.key.age", cg.transfer_problems(self.drive(db_age=False)))
+        __import__("shutil").rmtree(os.path.join(self.d, "drive"))
+        self.assertTrue(any("PLAIN KEY FILE on the drive: sb/db.key" in p for p in cg.transfer_problems(self.drive(db_plain=True))))
+        for k in ("PK.key", "KEK.key", "db.key.enc"):
+            self.assertNotIn("sb/" + k, cg.SB_PUBLIC + cg.SB_PRIVATE)       # those live on the CA sticks only
+            self.assertIn(k, cg.SB_ON_STICKS)
+
+    def test_the_trust_files_are_what_the_pipeline_and_the_installer_read(self):
+        spec2 = importlib.util.spec_from_file_location("installer_payload", os.path.join(ROOT, "scripts", "release",
+                                                                                          "installer-payload.py"))
+        ip = importlib.util.module_from_spec(spec2)
+        spec2.loader.exec_module(ip)
+        self.assertEqual(sorted(cg.SB_TRUST), sorted(("db.crt",) + ip.ENROL))
+        self.assertEqual(cg.SB_SECRETS["ONEMIND_SB_DB_KEY"], ("age", "sb/db.key.age"))
+
+    def ceremony(self, answers=(), rehearsal=False):
+        os.makedirs(os.path.join(self.d, "work"), exist_ok=True)
+        return cg.YubiKeyCeremony(cg.Io(answers=list(answers), auto=not answers), os.path.join(self.d, "work"),
+                                  rehearsal=rehearsal)
+
+    def test_sb_needs_efitools_and_skip_goes_on_without_it(self):
+        with unittest.mock.patch.dict(os.environ, {"PATH": os.path.join(self.d, "empty")}):
+            g = self.ceremony(answers=["SB"])
+            with self.assertRaises(cg.Stop) as c:
+                g.sb_offer()
+            self.assertIn("efitools", str(c.exception))
+            self.assertNotIn("sb", g.state)
+            g = self.ceremony(answers=["SKIP"])
+            g.sb_offer()
+            self.assertEqual(g.state["sb"], "skipped at the table")
+            self.assertEqual(g.drive_lists(), (cg.PUBLIC_FILES, cg.PRIVATE_FILES))
+            g = self.ceremony(answers=["maybe"])
+            with self.assertRaises(cg.Stop):
+                g.sb_offer()
+
+    def test_the_offer_says_enrolment_waits(self):
+        self.assertIn("NOT done today", cg.SB_TEXT)
+        self.assertIn("enrolment", cg.SB_TEXT)
+        self.assertIn("PROPOSED", cg.SB_TEXT)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: Apache-2.0
 # The ONE online step of the YubiKey ceremony (CEREMONY-CHECKLIST.md Y0, CEREMONY.md "Before the day"), on the
 # Debian 13 live USB, before the network goes off. It does what the founder would otherwise type by hand:
-#   1. installs the tools (Debian packages; the live image has no git and no python3-venv, so they are added here)
+#   1. installs the tools (Debian packages; the live image has no git and no python3-venv, so they are added here;
+#      efitools, sbsigntool and uuid-runtime for the optional Secure Boot part)
 #   2. fetches this repository at the reviewed commit and checks it is exactly that commit
 #   3. installs the pinned python-tuf tools into a venv (hashes checked by pip)
 #   4. downloads Yubico's PIV attestation CAs (old root, new intermediates, new root, for firmware before and after
@@ -19,7 +20,7 @@ set -eu
 REPO_URL=${ONEMIND_CEREMONY_REPO_URL:-https://github.com/onemindos/ONEMINDOS.git}
 H=${ONEMIND_CEREMONY_HOME:-$HOME}
 YUBICO=https://developers.yubico.com
-PKGS="git python3-venv yubikey-manager ykcs11 pcscd softhsm2 age openssl cryptsetup exfatprogs"
+PKGS="git python3-venv yubikey-manager ykcs11 pcscd softhsm2 age openssl cryptsetup exfatprogs efitools sbsigntool uuid-runtime"
 
 commit=${1:-}
 if [ -z "$commit" ] && [ -f "$(dirname "$0")/commit.txt" ]; then commit=$(tr -d ' \r\n' <"$(dirname "$0")/commit.txt"); fi
