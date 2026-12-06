@@ -20,6 +20,10 @@ CONFINED = {"onemind-gateway": "onemind-gateway.service", "onemindd": "onemindd.
 # The one exec from a writable folder, and why: `k3s kubectl` extracts its binaries under the caller's HOME
 # (k3s cmd/k3s stageAndRun; the gateway's HOME is /data/onemind/gateway). A read-only kubectl is the follow-up.
 WRITABLE_EXEC = {("onemind-gateway", "/data/onemind/gateway/.rancher/k3s/data/*/bin/*")}
+# The only profile flag allowed, and why: attach_disconnected changes how a disconnected path is named, never what is
+# allowed or the mode. The gateway's unit has PrivateDevices=yes, so its stdin (/dev/null, opened by systemd on the
+# host's /dev) is a disconnected path inside its namespace (train alpha-4: 6 getattr refusals of "dev/null").
+FLAGS = {"onemind-gateway": "attach_disconnected"}
 RULE = re.compile(r"^(?P<deny>deny\s+)?(?:owner\s+)?(?P<path>[/@]\S*)\s+(?P<perms>[rwaklmixuUpPcC]+)\s*,$")
 
 
@@ -102,7 +106,8 @@ class Syntax(unittest.TestCase):
             lines = body(name)
             self.assertEqual(lines[0], "abi <abi/4.0>,", name)
             self.assertEqual(lines[1], "include <tunables/global>", name)
-            self.assertEqual(lines[2], "profile %s {" % name, name)   # named after its file, attached by name only
+            flags = f" flags=({FLAGS[name]})" if name in FLAGS else ""
+            self.assertEqual(lines[2], "profile %s%s {" % (name, flags), name)   # named after its file, attached by name only
             self.assertEqual(lines[-1], "}", name)
             for l in lines[3:-1]:
                 self.assertTrue(l.endswith(",") or l.startswith("include <abstractions/"), f"{name}: {l!r}")
@@ -110,7 +115,9 @@ class Syntax(unittest.TestCase):
 
     def test_enforce_mode_only(self):
         for name in CONFINED:
-            self.assertNotRegex(rd(PROFILES, name), r"flags\s*=", name)   # no complain, no unconfined, no kill
+            # no complain, no unconfined, no kill: the one flag allowed (FLAGS) only names disconnected paths
+            self.assertEqual(re.findall(r"flags\s*=\s*\(([^)]*)\)", rd(PROFILES, name)), [FLAGS[name]] if name in FLAGS else [], name)
+            self.assertEqual(len(re.findall(r"flags\s*=", rd(PROFILES, name))), 1 if name in FLAGS else 0, name)
             # nothing that would let it leave the profile or change what the box sees
             self.assertNotRegex("\n".join(body(name)), r"\b(change_profile|pivot_root|mount|umount|remount)\b", name)
 
@@ -119,7 +126,9 @@ class Confinement(unittest.TestCase):
     def test_children_stay_under_the_profile(self):
         for name in CONFINED:
             for r in file_rules(name):
-                if "x" in r["perms"]:
+                if "x" in r["perms"] and r["deny"]:
+                    self.assertEqual(r["perms"], "x", f"{name}: {r}")       # a deny runs nothing; plain x only
+                elif "x" in r["perms"]:
                     self.assertIn("ix", r["perms"], f"{name}: {r}")
                     self.assertFalse(set(r["perms"]) & set("uUpPcC"), f"{name}: {r}")
 
@@ -206,6 +215,23 @@ class GatewayKubectl(unittest.TestCase):
 
     def test_the_wrapper_runs_the_k3s_the_image_installs(self):
         self.assertIn('install -D -m 755 "$T/$BIN" "$R%s"' % self.chain()[1], rd(ROOT, "os", "rootfs", "fetch-k3s.sh"))
+
+    def test_the_gateway_never_runs_iptables_and_the_refusal_is_quiet(self):
+        # Train alpha-4: 3x exec of /usr/sbin/xtables-nft-multi by comm=kubectl (k3s kubectl), refused, and kubectl
+        # still answered. Never granted; denied explicitly, which AppArmor does not log unless the rule says audit.
+        for prog in ("/usr/sbin/xtables-nft-multi", "/usr/sbin/xtables-legacy-multi"):
+            self.assertFalse(execs("onemind-gateway", prog), prog)
+            denies = [r for r in file_rules("onemind-gateway") if r["deny"] and to_regex(r["path"]).match(prog)]
+            self.assertEqual([r["perms"] for r in denies], ["x"], prog)
+        self.assertNotRegex("\n".join(body("onemind-gateway")), r"^audit\s+deny", "a logged deny would fail F41 again")
+
+    def test_disconnected_dev_null_is_named_and_allowed(self):
+        unit = rd(UNITS, "onemind-gateway.service")
+        self.assertRegex(unit, r"(?m)^PrivateDevices=yes$")             # the cause: a private /dev
+        self.assertNotRegex(unit, r"(?m)^StandardInput=")               # stdin is systemd's default, /dev/null
+        self.assertEqual(FLAGS["onemind-gateway"], "attach_disconnected")
+        rules = [r for r in file_rules("onemind-gateway") if not r["deny"] and to_regex(r["path"]).match("/dev/null")]
+        self.assertTrue(any(set("rw") <= set(r["perms"]) for r in rules), rules)
 
     def test_only_k3s_itself_runs_from_the_root_data_folder(self):
         # containerd, runc and the CNI plugins sit next to it; the gateway never runs them.
@@ -294,10 +320,14 @@ class F41(unittest.TestCase):
             'GWDENY 2 apparmor="DENIED" operation="file_inherit" class="file" namespace="root" profile="onemind-gateway" '
             'name="/dev/ttyS0" comm="sh" requested_mask="wr" denied_mask="wr"\n'
             'GWDENY 1 apparmor="DENIED" operation="capable" class="cap" profile="onemind-gateway" comm="python3" '
-            'capability=2 capname="dac_read_search"\n')
+            'capability=2 capname="dac_read_search"\n'
+            'GWDENY 6 apparmor="DENIED" operation="getattr" class="file" info="Failed name lookup - disconnected path" '
+            'error=-13 profile="onemind-gateway" name="dev/null" comm="python3" requested_mask="r" denied_mask="r"\n')
         self.assertEqual(self.fb.f41_denials(out), [
             "2x operation=file_inherit class=file name=/dev/ttyS0 requested_mask=wr denied_mask=wr comm=sh",
-            "1x operation=capable class=cap capname=dac_read_search comm=python3"])
+            "1x operation=capable class=cap capname=dac_read_search comm=python3",
+            "6x operation=getattr class=file info=Failed name lookup - disconnected path name=dev/null requested_mask=r "
+            "denied_mask=r comm=python3"])
         self.assertEqual(self.fb.f41_denials(F41_GOOD), [])
         self.assertIn("F41_DENIALS]", rd(ROOT, "test", "qemu", "firstboot.py"))   # collected after the kubectl run
 
