@@ -203,6 +203,12 @@ HUMAN_ONLY: dict[str, str] = {
     "GET /v1/agents/discovered": OVERSIGHT,
     "GET /v1/agents/{name}/runs": OVERSIGHT,
     "PUT /v1/agents/kill-switch": OVERSIGHT,
+    # OneMCP (mcp/manage.py): which tools agents see, the per-tool switches and the call log are the owner's controls
+    # over agents; an agent never reads or changes its own grants.
+    "GET /v1/mcp/overview": OVERSIGHT,
+    "GET /v1/mcp/calls": OVERSIGHT,
+    "POST /v1/mcp/tools/{tool}/disable": OVERSIGHT,
+    "POST /v1/mcp/tools/{tool}/enable": OVERSIGHT,
     "PUT /v1/agents/{name}/budget": OVERSIGHT,
     "GET /v1/agents/{name}/inputs": OVERSIGHT,
     "PUT /v1/agents/{name}/inputs": OVERSIGHT,

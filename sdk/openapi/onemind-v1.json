@@ -13468,6 +13468,7 @@
               "map.pack.planet",
               "map.pack.remove",
               "map.pack.tak_export",
+              "mcp.tool.enable",
               "mesh.device.add",
               "mesh.reach.set",
               "mesh.settings.set",
@@ -14373,6 +14374,421 @@
           "app_id"
         ],
         "title": "FlathubApp",
+        "type": "object"
+      },
+      "FleetAction": {
+        "description": "One thing the API already offers for this member. `kind` request: POST /v1/actions with `type` and `params`\n(waits for an owner's approval). `kind` direct: call `method` `path` (with `body`). `confirm`: the field the owner\nmust type (a machine's name before it is deleted).",
+        "properties": {
+          "body": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Body"
+          },
+          "confirm": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Confirm"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "request",
+              "direct"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "method": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Method"
+          },
+          "params": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Params"
+          },
+          "path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Path"
+          },
+          "type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Type"
+          }
+        },
+        "required": [
+          "id",
+          "label",
+          "kind"
+        ],
+        "title": "FleetAction",
+        "type": "object"
+      },
+      "FleetLocation": {
+        "properties": {
+          "accuracy_m": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Accuracy M"
+          },
+          "latitude": {
+            "title": "Latitude",
+            "type": "number"
+          },
+          "longitude": {
+            "title": "Longitude",
+            "type": "number"
+          },
+          "source": {
+            "description": "where the position comes from: phone, device",
+            "title": "Source",
+            "type": "string"
+          }
+        },
+        "required": [
+          "latitude",
+          "longitude",
+          "source"
+        ],
+        "title": "FleetLocation",
+        "type": "object"
+      },
+      "FleetMember": {
+        "properties": {
+          "actions": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/FleetAction"
+            },
+            "title": "Actions",
+            "type": "array"
+          },
+          "detail": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "board, architecture, integration or owner, as reported",
+            "title": "Detail"
+          },
+          "health": {
+            "enum": [
+              "online",
+              "stale",
+              "offline",
+              "unknown"
+            ],
+            "title": "Health",
+            "type": "string"
+          },
+          "id": {
+            "description": "kind-prefixed, unique in this list, e.g. node:abc, vm:web, phone:mdv_…",
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "hub",
+              "node",
+              "vm",
+              "phone",
+              "app_device",
+              "mesh_device",
+              "integration_device"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "last_seen": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Seen"
+          },
+          "location": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FleetLocation"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "os": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FleetOS"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "role": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "hub | worker | leaf for machines; the device type otherwise",
+            "title": "Role"
+          },
+          "rollout": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FleetRollout"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "name",
+          "health"
+        ],
+        "title": "FleetMember",
+        "type": "object"
+      },
+      "FleetOS": {
+        "properties": {
+          "available_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Available Version"
+          },
+          "channel": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Channel"
+          },
+          "update_state": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Update State"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version"
+          }
+        },
+        "required": [
+          "version",
+          "channel",
+          "update_state",
+          "available_version"
+        ],
+        "title": "FleetOS",
+        "type": "object"
+      },
+      "FleetRollout": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "state": {
+            "description": "this member's state in the active rollout: waiting | offered | succeeded | failed",
+            "title": "State",
+            "type": "string"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version"
+          }
+        },
+        "required": [
+          "id",
+          "version",
+          "state"
+        ],
+        "title": "FleetRollout",
+        "type": "object"
+      },
+      "FleetSource": {
+        "properties": {
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "ok",
+              "off",
+              "unavailable",
+              "not_allowed"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "state"
+        ],
+        "title": "FleetSource",
+        "type": "object"
+      },
+      "FleetView": {
+        "description": "GET /v1/fleet.",
+        "properties": {
+          "active_rollout_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Active Rollout Id"
+          },
+          "counts": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "description": "members per kind, plus online",
+            "title": "Counts",
+            "type": "object"
+          },
+          "members": {
+            "items": {
+              "$ref": "#/components/schemas/FleetMember"
+            },
+            "title": "Members",
+            "type": "array"
+          },
+          "sources": {
+            "items": {
+              "$ref": "#/components/schemas/FleetSource"
+            },
+            "title": "Sources",
+            "type": "array"
+          },
+          "versions": {
+            "description": "OS versions in use and how many machines run each",
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Versions",
+            "type": "array"
+          }
+        },
+        "required": [
+          "members",
+          "counts",
+          "versions",
+          "active_rollout_id",
+          "sources"
+        ],
+        "title": "FleetView",
         "type": "object"
       },
       "Forecast": {
@@ -19349,6 +19765,320 @@
           "images"
         ],
         "title": "MarketCatalogueEntry",
+        "type": "object"
+      },
+      "McpAgent": {
+        "properties": {
+          "id": {
+            "description": "the principal id the gateway records, e.g. hermes or agent:claude",
+            "title": "Id",
+            "type": "string"
+          },
+          "last_used_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Used At"
+          },
+          "names": {
+            "description": "the names of this principal's live tokens",
+            "items": {
+              "type": "string"
+            },
+            "title": "Names",
+            "type": "array"
+          },
+          "scopes": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Scopes",
+            "type": "array"
+          },
+          "source": {
+            "enum": [
+              "file",
+              "token"
+            ],
+            "title": "Source",
+            "type": "string"
+          },
+          "tools": {
+            "description": "the tools tools/list shows this agent now",
+            "items": {
+              "type": "string"
+            },
+            "title": "Tools",
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "source",
+          "names",
+          "scopes",
+          "tools"
+        ],
+        "title": "McpAgent",
+        "type": "object"
+      },
+      "McpCall": {
+        "properties": {
+          "agent": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agent"
+          },
+          "event": {
+            "title": "Event",
+            "type": "string"
+          },
+          "outcome": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "ok | refused | error for mcp.call; denied for a refusal at the door",
+            "title": "Outcome"
+          },
+          "seq": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Seq"
+          },
+          "tool": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tool"
+          },
+          "ts": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ts"
+          }
+        },
+        "required": [
+          "seq",
+          "ts",
+          "event",
+          "agent",
+          "tool",
+          "outcome"
+        ],
+        "title": "McpCall",
+        "type": "object"
+      },
+      "McpOverview": {
+        "description": "GET /v1/mcp/overview.",
+        "properties": {
+          "agents": {
+            "items": {
+              "$ref": "#/components/schemas/McpAgent"
+            },
+            "title": "Agents",
+            "type": "array"
+          },
+          "kill_switch": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "true: every agent is refused (GET /v1/agents/kill-switch); null: unknown",
+            "title": "Kill Switch"
+          },
+          "server": {
+            "$ref": "#/components/schemas/McpServerInfo"
+          },
+          "tools": {
+            "items": {
+              "$ref": "#/components/schemas/McpTool"
+            },
+            "title": "Tools",
+            "type": "array"
+          }
+        },
+        "required": [
+          "server",
+          "tools",
+          "agents",
+          "kill_switch"
+        ],
+        "title": "McpOverview",
+        "type": "object"
+      },
+      "McpServerInfo": {
+        "properties": {
+          "endpoint": {
+            "title": "Endpoint",
+            "type": "string"
+          },
+          "instructions": {
+            "title": "Instructions",
+            "type": "string"
+          },
+          "protocol_versions": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Protocol Versions",
+            "type": "array"
+          },
+          "transports": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Transports",
+            "type": "array"
+          }
+        },
+        "required": [
+          "endpoint",
+          "protocol_versions",
+          "transports",
+          "instructions"
+        ],
+        "title": "McpServerInfo",
+        "type": "object"
+      },
+      "McpTool": {
+        "properties": {
+          "app_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "App Id"
+          },
+          "available": {
+            "description": "false: the app that owns the tool's route is switched off",
+            "title": "Available",
+            "type": "boolean"
+          },
+          "disabled_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Disabled At"
+          },
+          "disabled_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Disabled By"
+          },
+          "effect": {
+            "description": "read, or write: it only files a request an owner approves",
+            "title": "Effect",
+            "type": "string"
+          },
+          "enabled": {
+            "description": "false: the owner switched this tool off for every agent",
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "scope": {
+            "description": "the scope an agent token needs; actions:request:* means the requested type's own",
+            "title": "Scope",
+            "type": "string"
+          },
+          "source": {
+            "enum": [
+              "core",
+              "builtin",
+              "app",
+              "records"
+            ],
+            "title": "Source",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "title",
+          "source",
+          "effect",
+          "scope",
+          "available",
+          "enabled"
+        ],
+        "title": "McpTool",
+        "type": "object"
+      },
+      "McpToolSwitched": {
+        "properties": {
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "tool": {
+            "title": "Tool",
+            "type": "string"
+          }
+        },
+        "required": [
+          "tool",
+          "enabled"
+        ],
+        "title": "McpToolSwitched",
         "type": "object"
       },
       "Me": {
@@ -39527,7 +40257,7 @@
     },
     "/mcp": {
       "post": {
-        "description": "One JSON-RPC 2.0 message per request: initialize, ping, tools/list, tools/call. Read tools (get_instance, list_nodes, get_node, get_oneradio, list_apps, get_app, list_actions, get_action, search_audit, list_studio_templates, market_catalogue, market_updates, get_calls_status, get_weather, get_nearby_status, calculate, native_library_status, map_packs_list, map_places_search, work_tasks_list, work_task_get, get_backup_status, get_app_backup, list_backup_runs, list_backup_snapshots, get_box_status, run_selftest, get_os_updates, get_os_update_history, stat_file, list_machines, get_machine, get_storage, list_alerts, get_alert, get_fabric_snapshot, get_mesh, get_update_settings, get_app_releases, read_app_logs), one request-only tool (request_action) and onemind:// resources. No approve tool. Notifications get 202; over the per-agent message limit, 429.",
+        "description": "One JSON-RPC 2.0 message per request: initialize, ping, tools/list, tools/call. Read tools (get_instance, list_nodes, get_node, get_oneradio, list_apps, get_app, list_actions, get_action, search_audit, list_studio_templates, market_catalogue, market_updates, get_calls_status, get_weather, get_nearby_status, calculate, native_library_status, map_packs_list, map_places_search, work_tasks_list, work_task_get, get_backup_status, get_app_backup, list_backup_runs, list_backup_snapshots, get_box_status, run_selftest, get_os_updates, get_os_update_history, stat_file, list_machines, get_machine, get_storage, list_alerts, get_alert, get_fabric_snapshot, get_mesh, get_fleet, get_update_settings, get_app_releases, read_app_logs), one request-only tool (request_action) and onemind:// resources. No approve tool. Notifications get 202; over the per-agent message limit, 429.",
         "operationId": "mcp.post",
         "requestBody": {
           "content": {
@@ -65430,6 +66160,55 @@
         ]
       }
     },
+    "/v1/fleet": {
+      "get": {
+        "description": "Every machine (hub, workers, leaves), virtual machine, phone and app install, mesh device and integration\ndevice, with health, OS version, update and rollout state, position when known, and (owners only) the\nactions the API already offers for each. Owners, adults and agents; not guests or children.",
+        "operationId": "fleet.list",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FleetView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "nodes:read"
+            ]
+          }
+        ],
+        "summary": "Fleet List",
+        "tags": [
+          "fleet"
+        ]
+      }
+    },
     "/v1/glance": {
       "get": {
         "description": "The small-surface summary for the signed-in person. Stop and approvals are the owner's alone.",
@@ -70193,6 +70972,376 @@
         "summary": "Market Updates Propose",
         "tags": [
           "apps"
+        ]
+      }
+    },
+    "/v1/mcp/calls": {
+      "get": {
+        "description": "Agents' MCP tool calls (tool and outcome, never arguments), refusals at the door and switch changes, newest\nfirst, from the hash-chained audit log. Owner only.",
+        "operationId": "mcp.calls",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "agent",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 100,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Agent"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 100,
+              "maximum": 500,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^[0-9]{1,18}$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/McpCall"
+                  },
+                  "title": "Response 200 Mcp.Calls",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response",
+            "headers": {
+              "Link": {
+                "description": "The next page: `<...?cursor=...>; rel=\"next\"` (contract §12.1)",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request failed validation (conflict, with the bad fields in message)"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "*"
+            ]
+          }
+        ],
+        "summary": "Mcp Calls",
+        "tags": [
+          "mcp"
+        ]
+      }
+    },
+    "/v1/mcp/overview": {
+      "get": {
+        "description": "The box's MCP server: where it listens, every tool it can serve with its scope and switch, and every agent\ncredential that can reach it with the tools its scopes show it now. Owner only.",
+        "operationId": "mcp.overview",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/McpOverview"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "*"
+            ]
+          }
+        ],
+        "summary": "Mcp Overview",
+        "tags": [
+          "mcp"
+        ]
+      }
+    },
+    "/v1/mcp/tools/{tool}/disable": {
+      "post": {
+        "description": "Switch a tool off for every agent, at once. It only reduces what agents can do, so it needs no approval;\naudited as mcp.tool.disabled. Owner only.",
+        "operationId": "mcp.tools.disable",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "tool",
+            "required": true,
+            "schema": {
+              "maxLength": 128,
+              "pattern": "^[a-z][a-z0-9_.:-]{0,127}$",
+              "title": "Tool",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/McpToolSwitched"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "No such resource (not_found)"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request failed validation (conflict, with the bad fields in message)"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "*"
+            ]
+          }
+        ],
+        "summary": "Mcp Tool Disable",
+        "tags": [
+          "mcp"
+        ]
+      }
+    },
+    "/v1/mcp/tools/{tool}/enable": {
+      "post": {
+        "description": "Ask to switch a tool back on: files mcp.tool.enable, which an owner approves in Approvals (it gives agents\nmore). Owner only.",
+        "operationId": "mcp.tools.enable",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "tool",
+            "required": true,
+            "schema": {
+              "maxLength": 128,
+              "pattern": "^[a-z][a-z0-9_.:-]{0,127}$",
+              "title": "Tool",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Idempotency-Key"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Action"
+                }
+              }
+            },
+            "description": "Idempotent replay"
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Action"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "No such resource (not_found)"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "stale_precondition, expired, conflict or policy_refused"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request failed validation (conflict, with the bad fields in message)"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "*"
+            ]
+          }
+        ],
+        "summary": "Mcp Tool Enable",
+        "tags": [
+          "mcp"
         ]
       }
     },

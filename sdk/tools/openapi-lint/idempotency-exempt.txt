@@ -152,3 +152,4 @@ POST /v1/auth/totp/recovery-codes  # answers with fresh single-use recovery code
 PUT /v1/map/twin/places/{key}  # sets one placement to a value; the same value again changes nothing
 DELETE /v1/map/twin/places/{key}  # removing a placement twice leaves it removed (the second answers 404)
 PUT /v1/me/map-scenes  # replaces this person's saved scenes with the body; the same body again changes nothing
+POST /v1/mcp/tools/{tool}/disable  # OneMCP: switching a tool off twice is the same as once
