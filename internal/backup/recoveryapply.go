@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -135,9 +136,16 @@ func prepareExactInstall(ctx context.Context, prof recoveryProfile, stage string
 		return nil, nil, err
 	}
 	nodes, err := recoverySQLite(ctx, k3sDB, "SELECT substr(name, length('/registry/minions/')+1) FROM kine WHERE name LIKE '/registry/minions/%' GROUP BY name HAVING deleted=0 AND id=max(id);")
-	hostname, hostErr := os.Hostname()
-	if err != nil || hostErr != nil || nodes != hostname {
-		return nil, nil, errors.New("exact restore requires one backed-up k3s node and the same hostname on the replacement")
+	if err != nil {
+		return nil, nil, errors.New("could not read the backed-up Kubernetes node from the backup")
+	}
+	hostname, err := os.Hostname()
+	if err != nil {
+		return nil, nil, errors.New("could not read this machine's host name")
+	}
+	// The replacement takes the backed-up box's name and k3s node (recoveryname.go) instead of having to match it.
+	if _, err := adoptRecoveryName(prof, filepath.Join(stage, "system"), nodes, hostname); err != nil {
+		return nil, nil, err
 	}
 	installed, err := recoverySQLite(ctx, prof.live(prof.GatewayDB), "SELECT count(*) FROM app_states WHERE status='installed';")
 	if err != nil || installed != "0" {
@@ -384,6 +392,9 @@ func applyExactInstall(ctx context.Context, cfg Config, repo *Restic, point BoxR
 	if err := os.WriteFile(restoreChecking, nil, 0o600); err != nil {
 		return err
 	}
+	if err := applyRecoveryName(ctx, prof); err != nil {
+		return err
+	}
 	if err := restoreSystemctl(ctx, "start", "k3s.service"); err != nil {
 		return err
 	}
@@ -439,6 +450,25 @@ func applyExactInstall(ctx context.Context, cfg Config, repo *Restic, point BoxR
 		}
 	}
 	return restoreSystemctl(ctx, append([]string{"start"}, rest...)...)
+}
+
+// applyRecoveryName gives the running system the name now saved in the settings folder (the adopted one after a
+// swap, the clean box's own after a rollback), so avahi answers to it before k3s and the gateway start. Every
+// later boot applies the same file before avahi. Nothing to do on an install without a saved name.
+func applyRecoveryName(ctx context.Context, prof recoveryProfile) error {
+	if prof.HostnameUnit == "" {
+		return nil
+	}
+	if err := restoreSystemctl(ctx, "start", prof.HostnameUnit); err != nil {
+		return fmt.Errorf("could not give this box the backed-up box's name: %w", err)
+	}
+	// avahi reads the name when it starts; the alias list (old names that keep answering) came with the settings.
+	for _, unit := range []string{"avahi-daemon.service", "onemind-mdns-aliases.service"} {
+		if err := restoreSystemctl(ctx, "try-restart", unit); err != nil {
+			log.Printf("box recovery: %v; other devices see the box's name after the next boot", err)
+		}
+	}
+	return nil
 }
 
 func recoveryLock(prof recoveryProfile) (func(), error) {
@@ -518,6 +548,10 @@ func RollbackExactInstall(ctx context.Context) error {
 	}
 	if err := tx.rollback(ctx); err != nil {
 		return err
+	}
+	// The clean box's own saved name is back in place: give the running system that name again.
+	if err := applyRecoveryName(ctx, prof); err != nil {
+		log.Printf("box recovery: rolled back, but the box's name was not re-applied (%v); the next boot applies it", err)
 	}
 	if err := os.Remove(restoreChecking); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err

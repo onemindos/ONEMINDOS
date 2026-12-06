@@ -34,6 +34,12 @@ type recoveryProfile struct {
 	Guard      string   // drop-in that keeps services off after a crash mid-restore
 	Stop       []string // services stopped before files are replaced, in order
 	Start      []string // services started again after a rollback, in order
+	// The box's saved name, the k3s node-name pin and the unit that applies the saved name, all inside Etc so they
+	// move with it. Empty on an install whose name is the machine's own (the developer hub): a restore there
+	// needs the same host name. Set: the restore adopts the backed-up name (recoveryname.go).
+	HostnameFile string
+	K3sEnv       string
+	HostnameUnit string
 	// NotYet is empty when this profile may activate a restore. Otherwise it
 	// says why not; staging (read and verify only) still works.
 	NotYet string
@@ -72,6 +78,10 @@ var recoveryProfiles = map[string]recoveryProfile{
 		Guard:      "/usr/lib/systemd/system/k3s.service.d/40-onemind-box-restore.conf",
 		Stop:       []string{"onemind-gateway.service", "onemindd.service", "k3s.service"},
 		Start:      []string{"k3s.service", "onemindd.service", "onemind-gateway.service"},
+		// internal/host/rename.go DefaultHostnameFile and DefaultK3sEnv (this package cannot import host).
+		HostnameFile: "/data/onemind/etc/hostname",
+		K3sEnv:       "/data/onemind/etc/k3s.env",
+		HostnameUnit: "onemind-hostname.service",
 		NotYet: "activating a whole-box restore on the OneMind image waits for the identity step " +
 			"(box CA, mesh, first-boot state and the restore boot guard); this run can only stage and verify the backup",
 	},

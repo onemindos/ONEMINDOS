@@ -94,10 +94,13 @@ class BoxCA:
         return (LAN_DOMAIN, self.box_domain, MESH_DOMAIN)
 
     def gateway_names(self) -> tuple[str, ...]:
-        return (LAN_DOMAIN, self.box_domain, f"hub.{MESH_DOMAIN}", f"control.{MESH_DOMAIN}", f"join.{MESH_DOMAIN}")
+        # The box's own name first: a certificate's subject CN is its first name, and since #1719 every box has its
+        # own name while onemind.local belongs to whichever box claimed it first on the LAN (lan.py).
+        names = (self.box_domain, LAN_DOMAIN, f"hub.{MESH_DOMAIN}", f"control.{MESH_DOMAIN}", f"join.{MESH_DOMAIN}")
+        return tuple(dict.fromkeys(names))
 
     def wildcard_names(self) -> tuple[str, ...]:
-        return (f"*.{LAN_DOMAIN}", f"*.{self.box_domain}", f"*.apps.{MESH_DOMAIN}")
+        return tuple(dict.fromkeys((f"*.{self.box_domain}", f"*.{LAN_DOMAIN}", f"*.apps.{MESH_DOMAIN}")))
 
     # ---- files -------------------------------------------------------------------------------
     def _path(self, name: str) -> Path:
@@ -308,7 +311,10 @@ class BoxCA:
                 have = tuple(san.get_values_for_type(x509.DNSName))
                 have_ips = sorted(str(i) for i in san.get_values_for_type(x509.IPAddress))
                 fresh = cert.not_valid_after_utc - self.clock() > RENEW_BEFORE
-                if fresh and sorted(have) == sorted(names) and have_ips == ips and cert.issuer == ca_cert.subject:
+                # The main name too (#1719): a certificate made when onemind.local came first is re-issued once.
+                cn = [a.value for a in cert.subject.get_attributes_for_oid(NameOID.COMMON_NAME)]
+                if (fresh and sorted(have) == sorted(names) and have_ips == ips and cert.issuer == ca_cert.subject
+                        and cn == [names[0]]):
                     return IssuedCert(name, cert_path, key_path, cert.not_valid_after_utc, names)
             except (ValueError, x509.ExtensionNotFound, PermissionError):
                 pass  # unreadable, wrong or too open: re-issue

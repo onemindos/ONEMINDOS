@@ -15,6 +15,7 @@ import {
   enrolMessage,
   forget,
   levelLabel,
+  levelNote,
   loadRecord,
   makeSigner,
   pointFromSpki,
@@ -355,6 +356,10 @@ describe('enrolment with Android Key Attestation (#1705)', () => {
     expect(levelLabel('L2')).toBe('Proven (L2)');
     expect(levelLabel('L1')).toBe('Device check (L1)');
     expect(levelLabel(undefined)).toBe('Device check (L1)');
+    expect(levelNote('L2')).toBe('Approvals still treat this key as basic (L1) for now.');
+    expect(levelNote('L3')).toBe('Approvals still treat this key as basic (L1) for now.');
+    expect(levelNote('L1')).toBeUndefined();
+    expect(levelNote(undefined)).toBeUndefined();
   });
 
   it('the live client asks for the nonce and sends the chain in the register body; a refusal carries its reason code', async () => {

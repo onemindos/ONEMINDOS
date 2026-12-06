@@ -37,7 +37,8 @@ pub struct Source {
     pub name: String,
     pub base: String,
     pub ca_der: Vec<u8>,
-    /// On the domain and relay paths, the addresses the box's own name resolves to (empty elsewhere).
+    /// The addresses the base's name connects to: the away addresses on the domain and relay paths, the
+    /// LAN hint on the home path when the box's name did not answer (empty: resolve the name normally).
     pub dial: Vec<SocketAddr>,
     pub token: String,
 }
@@ -142,6 +143,8 @@ pub async fn check(app: &AppHandle, pending: &Pending, src: Option<Source>) -> R
     let url = url::Url::parse(&endpoint).map_err(|_| "update_endpoint_refused".to_string())?;
     let cert = reqwest::Certificate::from_der(&src.ca_der).map_err(|_| "ca_invalid".to_string())?;
     let dial = src.dial.clone();
+    // The name in the base (the away name, or the box's .local name over its LAN hint) connects to `dial`.
+    let dial_host = crate::path::host_port(&src.base).map(|(h, _)| h).unwrap_or_else(|| AWAY_TLS_NAME.to_string());
     let updater = app
         .updater_builder()
         .endpoints(vec![url])
@@ -151,7 +154,7 @@ pub async fn check(app: &AppHandle, pending: &Pending, src: Option<Source>) -> R
         .no_proxy()
         .configure_client(move |b| {
             let b = b.tls_certs_only([cert.clone()]).https_only(true).redirect(reqwest::redirect::Policy::none());
-            if dial.is_empty() { b } else { b.resolve_to_addrs(AWAY_TLS_NAME, &dial) }
+            if dial.is_empty() { b } else { b.resolve_to_addrs(&dial_host, &dial) }
         })
         .build()
         .map_err(|e| e.to_string())?;

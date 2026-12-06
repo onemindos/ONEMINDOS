@@ -27,6 +27,11 @@ pub struct SavedBox {
     /// answer (path.rs). Public data; the same pinned CA is trusted on it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mesh_url: Option<String>,
+    /// The box's LAN IP from the join link (`https://ip[:port]`): where the home path dials when the box's
+    /// own name (`url`) does not answer (path::lan_hint_dial). TLS still names the box and trusts only the
+    /// pinned CA. Public data; may be stale after a DHCP change, which is why it is never the home address.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lan_hint: Option<String>,
     /// The owner's own domain and relay, as the box reports them (`GET /v1/mesh/reach`, `away`):
     /// addresses to dial when away. Public data; the app still trusts only the pinned CA there.
     #[serde(default, skip_serializing_if = "Option::is_none")]

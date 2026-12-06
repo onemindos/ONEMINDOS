@@ -125,3 +125,14 @@ export async function pickAddress(addresses: string[], probe: Probe = reachable)
   for (const url of addresses) if (await probe(url)) return url;
   return undefined;
 }
+
+/**
+ * Where a saved box went when its saved address stopped answering (#1719): the phone pairs over the box's LAN IP
+ * (the code's hub), which DHCP can change, and keeps the box's own .local name and its mesh address next. Returns
+ * the first other saved address that answers, or undefined when the saved address still answers (or none does).
+ * The pinned CA is checked on every address by the phone's TLS, never the name alone.
+ */
+export async function movedHub(hubUrl: string, addresses: string[], probe: Probe = reachable): Promise<string | undefined> {
+  if (!addresses.some((a) => originOf(a) === originOf(hubUrl)) || (await probe(hubUrl))) return undefined;
+  return pickAddress(addresses.filter((a) => originOf(a) !== originOf(hubUrl)), probe);
+}
