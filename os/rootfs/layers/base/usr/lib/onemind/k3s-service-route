@@ -1,0 +1,22 @@
+#!/bin/sh
+# SPDX-License-Identifier: Apache-2.0
+# A route for k3s's service network (10.43.0.0/16, its default; host.nft's pod4 names the same range) that does not
+# depend on the LAN having a router. Run by k3s.service before k3s, every start; idempotent.
+#
+# Why: a program on the box (the gateway's app proxy) reaches an app through its Service's ClusterIP. kube-proxy
+# rewrites that address to the pod's only after the kernel has found a route for the ClusterIP, and normally the
+# default route is that route. A box on a LAN without a router (offline, or QEMU's restrict=on network in the battery)
+# has no default route, so every connection to a ClusterIP failed with "network unreachable" before kube-proxy saw
+# it: the dashboard said "installed but not answering" for every app (train alpha-6, F42). k3s's air-gap guide asks
+# for a default route, "even a black-hole route via a dummy interface" (docs.k3s.io, Air-Gap Install). This route
+# covers only the service range, so the LAN address, the internet route and k3s's node address are untouched.
+#
+# The dummy link has no address: the kernel picks the box's own address as the source, as it did through the default
+# route, so the app's network policy sees the same local caller. Its name starts with kube- so the box screen, the
+# LAN-address lookup and NetworkManager treat it as cluster plumbing, never as the LAN.
+set -eu
+LINK=${ONEMIND_SVC_LINK:-kube-svc0}
+CIDR=${ONEMIND_SVC_CIDR:-10.43.0.0/16}
+ip link show "$LINK" >/dev/null 2>&1 || ip link add "$LINK" type dummy
+ip link set "$LINK" up
+ip route replace "$CIDR" dev "$LINK"
