@@ -232,6 +232,9 @@ POLICY |= {
     ("POST", "/v1/auth/rescue/kit"): Row({**OWNER_ONLY, "owner": 403}, w.p_rescue_kit,
                                           "D-028 3.13: accepted from the box itself only; the matrix probe is a network source, "
                                           "so even the owner is refused before the key is looked at", ID),
+    ("POST", "/v1/auth/rescue/password"): Row({**OWNER_ONLY, "owner": 403}, w.p_rescue_password,
+                                               "D-046 password stand-in for the rescue terminal: accepted from the rescue "
+                                               "console on the box only; the matrix probe is a network source", ID),
     ("GET", "/signin"): Row(OPEN, w.p_static("/signin"), "the sign-in page is public", ID),
     # 25d recovery contacts (D-028): an owner's signed-in session only (a static token holds no session), the
     # invitee's own list, the box-signed invite as the only credential to accept, and the contact principal alone
@@ -1279,17 +1282,6 @@ POLICY |= {
                                              f"{_SSH}: only an owner asks to remove a key; the one probed does not exist"),
     ("PUT", "/v1/ssh"): Row(grid(409, 403, 403, 403, 403), lambda _w: w.Req("/v1/ssh", json={"enabled": False}),
                             f"{_SSH}: only an owner asks to switch SSH on or off (409: no host service here); never an agent"),
-}
-
-# ---- The dashboard Terminal (worklist #35: core/onemind_core/routers/terminal.py) ----------------------------------
-# Owner only. This world has no box terminal socket, so the owner's ticket request answers 409 terminal_unavailable
-# before any step-up; test_terminal.py covers the session and step-up paths. The WebSocket is a middleware (its ticket is
-# the credential), like the machine console, so it has no row here.
-_TERM = "core/onemind_core/routers/terminal.py"
-POLICY |= {
-    ("GET", "/v1/terminal"): Row(ONLY_OWNER, w.p_static("/v1/terminal"), f"{_TERM}: whether the box can open a shell; owner only"),
-    ("POST", "/v1/terminal/sessions"): Row(grid(409, 403, 403, 403, 403), lambda _w: w.Req("/v1/terminal/sessions"),
-                                           f"{_TERM}: only an owner asks for a shell ticket (409: no terminal service here); never an agent"),
 }
 
 # ---- WebDAV app passwords (files-webdav, #722: core/onemind_core/routers/webdav.py) --------------------------

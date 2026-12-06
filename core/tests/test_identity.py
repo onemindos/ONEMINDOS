@@ -741,8 +741,13 @@ def _rescue_ready(idc):
 
 def test_rescue_stepup_needs_a_passkey_and_an_owner(idc, settings):
     setup_owner(idc)
-    # No passkey registered yet: nothing to step up with, so the console must refuse (409).
+    # No passkey registered yet. Under D-046 the password-only owner's password stands in (test_password_bootstrap);
+    # with that policy off there is nothing to step up with, so the console must refuse (409).
+    ident = idc.app.state.identity
+    assert idc.post("/v1/auth/rescue/options", headers=OWNER).json() == {"methods": ["password"], "kit": False}
+    ident.cfg = replace(ident.cfg, password_bootstrap=False)
     assert idc.post("/v1/auth/rescue/options", headers=OWNER).status_code == 409
+    ident.cfg = replace(ident.cfg, password_bootstrap=True)
     key = SoftAuthenticator()
     register_passkey(idc, key)
     assert new_session_client(idc).post("/v1/auth/rescue/options").status_code == 401  # no credential at all
@@ -900,6 +905,8 @@ def _issue_kit(idc, clock):
 
 
 def test_rescue_console_with_no_passkey_offers_the_kit_not_a_dead_end(idc, settings, clock):
+    # D-046's password stand-in off, so the owner has no proof but the kit (test_password_bootstrap covers it on).
+    idc.app.state.identity.cfg = replace(idc.app.state.identity.cfg, password_bootstrap=False)
     setup_owner(idc)
     # nothing to step up with and no kit: still 409 (standing at the box is never enough)
     assert idc.post("/v1/auth/rescue/options", headers=OWNER).status_code == 409

@@ -125,10 +125,6 @@ services:
      description: "The private door the host service uses to read the firewall rules. Only root may use it, and it can only print."}
   - {unit: onemind-firewall-read@.service, name: Firewall read, docs: docs/architecture/NETWORKING.md, restartable: false, risk: medium, depends_on: [onemind-firewall-read.socket],
      description: "Prints the firewall rules so the Network screen can show them. It cannot change a rule."}
-  - {unit: onemind-terminal.socket, name: Terminal socket, docs: docs/learning/box-terminal.md, restartable: false, risk: high, depends_on: [],
-     description: "The private door the dashboard Terminal uses. Only the gateway may use it, and only for the owner after a fresh sign-in check."}
-  - {unit: onemind-terminal@.service, name: Terminal session, docs: docs/learning/box-terminal.md, restartable: false, risk: high, depends_on: [onemind-terminal.socket],
-     description: "One shell for the box admin, opened from the dashboard Terminal. Closing the window, or 15 idle minutes, ends it."}
   - {unit: onemind-media.socket, name: Media socket, docs: docs/leap/core/FILES.md, restartable: true, risk: low, depends_on: [],
      description: "The private door the gateway uses to make thumbnails and read photo and video details. Only the gateway may use it."}
   - {unit: onemind-media@.service, name: Media job, docs: docs/leap/core/FILES.md, restartable: false, risk: low, depends_on: [onemind-media.socket],

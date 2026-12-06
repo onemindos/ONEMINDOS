@@ -234,11 +234,11 @@ class GatewayKubectl(unittest.TestCase):
         self.assertTrue(any(set("rw") <= set(r["perms"]) for r in rules), rules)
 
     def test_the_gateway_may_connect_to_every_socket_its_unit_wants(self):
-        # Train alpha-4: #1756 added onemind-terminal.socket to the gateway's unit but not to its profile, so the
-        # Terminal's connect() would have been refused (and logged, failing F41 (b)); media.sock had the same gap.
+        # Train alpha-4: media.sock was in the gateway's unit but not in its profile, so its connect() would have been
+        # refused (and logged, failing F41 (b)).
         unit = rd(UNITS, "onemind-gateway.service")
         sockets = sorted(set(re.findall(r"\b(onemind-[a-z-]+\.socket)\b", unit)))
-        self.assertIn("onemind-terminal.socket", sockets)
+        self.assertIn("onemind-media.socket", sockets)
         writes = [to_regex(r["path"]) for r in file_rules("onemind-gateway") if not r["deny"] and "w" in r["perms"]]
         for sock in sockets:
             paths = [p for d in glob.glob(os.path.join(ROOT, "os", "rootfs", "layers", "*", "usr", "lib", "systemd",

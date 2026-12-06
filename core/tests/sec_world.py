@@ -541,6 +541,10 @@ def p_rescue_options(w: World) -> Req:
     return Req("/v1/auth/rescue/options")
 
 
+def p_rescue_password(w: World) -> Req:
+    return Req("/v1/auth/rescue/password", json={"username": "owner", "password": "not the password"})
+
+
 def p_rescue_kit(w: World) -> Req:
     return Req("/v1/auth/rescue/kit", json={"kit_key": "AAAA-BBBB-CCCC-DDDD-EEEE-FFFF-GGGG-HHHH-IIII-JJJJ-KKKK-LLLL-MMMM"})
 
