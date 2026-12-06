@@ -52,7 +52,9 @@ def user_unit(command: list[str], env: dict[str, str]) -> list[str]:
     kiosk lockdown is bound (greetd.service) and no-new-privileges is set, so the browser is not locked to the
     dashboard and sudo works in the terminal for the owner account."""
     pass_env = [f"--setenv={key}={env[key]}" for key in PASS_ENV if env.get(key)]
-    return ["/usr/bin/systemd-run", "--user", "--collect", "--quiet", "--no-block",
+    # UMask 0027: a file the browser saves into /data/onemind/screen-downloads (setgid group onemind, Chromium policy
+    # onemind-downloads.json) is readable by the gateway, which takes it into quarantine (worklist 60); others see nothing.
+    return ["/usr/bin/systemd-run", "--user", "--collect", "--quiet", "--no-block", "--property=UMask=0027",
             f"--description=OneMind Desktop: {Path(command[0]).name}", *pass_env, "--", *command]
 
 

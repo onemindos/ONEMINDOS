@@ -21,7 +21,19 @@ func displayHub(t *testing.T, puts *[]map[string]any) {
 			_ = json.Unmarshal(b, &m)
 			*puts = append(*puts, m)
 		}
-		jsonOut(w, 200, map[string]any{"blank_after_minutes": 10, "brightness_percent": 70, "monitors_known": true,
+		if r.Method == http.MethodPost {
+			b, _ := io.ReadAll(r.Body)
+			var m map[string]any
+			_ = json.Unmarshal(b, &m)
+			*puts = append(*puts, map[string]any{"path": r.URL.Path, "body": m})
+			if r.URL.Path == "/v1/auth/screen/lock" {
+				jsonOut(w, 200, map[string]any{"locked_sessions": 1, "lock_screen": true, "locked_at": "2026-12-06T10:00:00Z"})
+			} else {
+				jsonOut(w, 200, map[string]any{"unlocked_sessions": 1, "person": "Zeus"})
+			}
+			return
+		}
+		jsonOut(w, 200, map[string]any{"blank_after_minutes": 10, "lock_after_minutes": 5, "brightness_percent": 70, "monitors_known": true,
 			"outputs":  []any{map[string]any{"output": "Dell U2720Q 123", "mode": "1920x1080", "rotation": "90"}},
 			"monitors": []any{map[string]any{"id": "Dell U2720Q 123", "connector": "HDMI-A-1"}}})
 	}))
@@ -53,5 +65,30 @@ func TestSystemDisplaySetKeepsRememberedMonitors(t *testing.T) {
 	}
 	if r := run(t, "", false, "system", "display", "set"); r.code == 0 {
 		t.Fatalf("set with no flag must be a usage error: %+v", r)
+	}
+}
+
+// Worklist 60: the screen lock from the CLI. `set` keeps the owner's lock time unless --lock-after changes it.
+func TestSystemDisplayLockTimeLockAndUnlock(t *testing.T) {
+	var puts []map[string]any
+	displayHub(t, &puts)
+	if r := run(t, "", false, "system", "display"); r.code != 0 || !strings.Contains(r.out, "Locks       after 5 minutes") {
+		t.Fatalf("%+v", r)
+	}
+	if r := run(t, "", false, "system", "display", "set", "--brightness", "50"); r.code != 0 || len(puts) != 1 || puts[0]["lock_after_minutes"] != 5.0 {
+		t.Fatalf("%+v puts=%v: the lock time must be kept", r, puts)
+	}
+	if r := run(t, "", false, "system", "display", "set", "--lock-after", "0"); r.code != 0 || puts[1]["lock_after_minutes"] != 0.0 {
+		t.Fatalf("%+v puts=%v", r, puts)
+	}
+	if r := run(t, "", false, "system", "display", "lock"); r.code != 0 || !strings.Contains(r.out, "Locked the box's screen (1 ") || puts[2]["path"] != "/v1/auth/screen/lock" {
+		t.Fatalf("%+v puts=%v", r, puts)
+	}
+	r := run(t, "hunter2 horse\n", false, "system", "display", "unlock", "--password-stdin")
+	if r.code != 0 || !strings.Contains(r.out, "Unlocked by Zeus") {
+		t.Fatalf("%+v", r)
+	}
+	if body, _ := puts[3]["body"].(map[string]any); puts[3]["path"] != "/v1/auth/screen/unlock" || body["password"] != "hunter2 horse" {
+		t.Fatalf("puts %v", puts)
 	}
 }

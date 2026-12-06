@@ -141,3 +141,5 @@ POST /v1/approval-policies/{policy_id}/keep  # keeping twice sets the same revie
 PUT /v1/permission-modes  # sets the household default to a value; the same value again changes nothing and is not audited twice
 PUT /v1/permission-modes/{principal}  # sets one principal's mode to a value; the same value again changes nothing and is not audited twice
 POST /v1/terminal/sessions  # answers with a fresh one-use shell ticket, which a replay store must never keep; a retry mints another
+POST /v1/auth/screen/lock  # locking twice is the same as once
+POST /v1/auth/screen/unlock  # unlocking twice is the same as once; the password is never stored for a replay

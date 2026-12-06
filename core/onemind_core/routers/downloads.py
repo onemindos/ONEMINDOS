@@ -64,6 +64,12 @@ class HeldDownloads(BaseModel):
 def register(app: FastAPI, gw: Gateway) -> None:
     downloads = Downloads(app.state.files_service, gw.settings.section(DownloadSettings))
     app.state.downloads = downloads
+
+    def screen_person() -> str | None:  # worklist 60: the box screen's downloads go to whoever is signed in there
+        identity = getattr(app.state, "identity", None)
+        return identity.screen.person_id() if identity is not None else None
+
+    downloads.screen_person = screen_person
     gw.actions.register_type(RELEASE_ACTION, FeatureAction(
         risk="sensitive", run=downloads.run_release, check=downloads.check_release, params_model=ReleaseParams,
         # Releasing a file ClamAV flagged is a destructive-risk approval (hold to approve).

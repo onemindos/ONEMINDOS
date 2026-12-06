@@ -502,3 +502,6 @@ dashboard vault.request_import client-apps-own-routes
 cli vault.request_import client-apps-own-routes
 
 # ---- Market 2.0 train: signed catalogue and one app registry (M2-6, M2-8) ---------------------------
+
+group screen-unlock-at-box issue=#1232 Worklist 60: the box screen is unlocked at the box only (loopback, no proxy), by swaylock's PAM helper (os/rootfs/layers/onemind/usr/lib/onemind/onemind-screen-unlock) and `onemind system display unlock`. A dashboard tab is either on the locked screen itself, behind swaylock, or somewhere else, where the route refuses it; the dashboard signs a locked session out and offers sign-in instead. Founder to confirm.
+dashboard auth.screen.unlock screen-unlock-at-box

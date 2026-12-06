@@ -158,6 +158,13 @@ POLICY |= {
                                            node=NOT_2XX | {409}), w.p_static("/v1/auth/logout"),
                                      "§12.6 the session; a token is not a session (409 not_a_session)", ID),
     ("GET", "/v1/auth/sessions"): Row(SIGNED_IN, w.p_static("/v1/auth/sessions"), "§12.6 own; owner all", ID),
+    # Worklist 60: the box screen's lock. The probes come from the LAN, not the box: locking takes an owner there
+    # (the screen's own idle timer locks over loopback with no credential), and unlocking is refused away from the box
+    # whoever asks (the password in the body is the only credential, and only at the box).
+    ("POST", "/v1/auth/screen/lock"): Row(cells(403, **GONE, owner=200, plugin=DENIED, automation=DENIED, node=DENIED),
+                                          w.p_static("/v1/auth/screen/lock"), "worklist 60: an owner, or the box itself", ID),
+    ("POST", "/v1/auth/screen/unlock"): Row(cells(403), lambda world: w.Req("/v1/auth/screen/unlock", json={"password": "probe"}),
+                                            "worklist 60: at the box only, by password", ID),
     ("DELETE", "/v1/auth/sessions/{session_id}"): Row(others_objects(owner=204), w.p_session_delete, "§12.6 own; owner all", ID),
     ("POST", "/v1/auth/passkeys/register/options"): Row(own_credentials(200), w.p_static("/v1/auth/passkeys/register/options"),
                                                         "§12.6 a signed-in person", ID, UNAUDITED),

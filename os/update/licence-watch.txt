@@ -11,6 +11,7 @@ libimage-exiftool-perl
 kanshi
 wlr-randr
 swayidle
+swaylock
 wlopm
 brightnessctl
 espeak-ng

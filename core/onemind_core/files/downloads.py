@@ -14,6 +14,12 @@ it and no app reads it. The worker here, once the file has stopped changing:
    existing file) and the person gets an Inbox item; anything else stays held and the owners get an
    alert in their Inbox (notify/catalogue.py `files.download.quarantined`).
 
+The box's own screen (worklist 60) has one more intake folder outside Files, `screen_intake`
+(/data/onemind/screen-downloads): its regular browser saves there (Chromium policy onemind-downloads.json), as the
+screen's Unix account, and the folder is group-readable by the gateway. Each finished file is taken in the same way and
+belongs to the person signed in on the screen (identity/screenlock.py person_id: the most recently used screen
+session, else the first owner), so it lands in their Downloads or waits in their quarantine.
+
 A held file leaves quarantine only through `files.download.release`, an action an owner requests
 (the alert's fix, or POST /v1/files/downloads/{id}/release) and an owner approves. Releasing an
 infected file is a destructive-risk approval. A scanner that is missing or fails is never a clean
@@ -80,6 +86,8 @@ class DownloadSettings:
     settle_s: float = 3.0             # ONEMIND_DOWNLOADS_SETTLE_S: unchanged this long = the download finished
     scanner: str = "clamdscan"        # ONEMIND_DOWNLOADS_SCANNER: clamdscan (clamd) or clamscan, by path or name
     scan_timeout_s: float = 300.0     # ONEMIND_DOWNLOADS_SCAN_TIMEOUT_S
+    # ONEMIND_DOWNLOADS_SCREEN_INTAKE: where the box screen's browser saves (worklist 60); skipped while it is missing
+    screen_intake: Path | None = Path("/data/onemind/screen-downloads")
 
     def validate(self) -> None:
         if self.poll_s <= 0 or self.settle_s < 0 or self.scan_timeout_s <= 0:
@@ -169,6 +177,8 @@ class Downloads:
         self._lock = threading.RLock()
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
+        # Who the box screen's downloads belong to now (routers/downloads.py wires identity's screen lock in).
+        self.screen_person: Callable[[], str | None] = lambda: None
 
     # ---- the worker ----------------------------------------------------------------------------
     async def start(self) -> None:
@@ -220,13 +230,44 @@ class Downloads:
                             done += 1
                 finally:
                     os.close(held)
-        return done
+        return done + self._sweep_screen()
+
+    def _sweep_screen(self) -> int:
+        """The box screen's intake: every finished file goes to the person signed in on the screen (worklist 60)."""
+        folder = self.cfg.screen_intake
+        if folder is None:
+            return 0
+        try:
+            inc = os.open(folder, paths.O_DIR)  # never through a symbolic link
+        except OSError:
+            return 0  # no screen on this box, or the folder is not made yet
+        try:
+            if not os.listdir(inc):
+                return 0
+            person_id = self.screen_person()
+            if person_id is None:
+                return 0  # nobody to give it to yet (before setup): it waits, unread
+            self.intake_dir(person_id)
+            with self._lock, self.files._system(DOWNLOADS, self.files.space_dir_name(person_id)) as top:
+                held = _ensure_dir(top, HELD, 0o700)
+                try:
+                    return self._take_in_dir(person_id, inc, held, source="screen")
+                finally:
+                    os.close(held)
+        finally:
+            os.close(inc)
 
     def _take_in(self, person_id: str, top: int, held: int) -> int:
         try:
             inc = os.open(INCOMING, paths.O_DIR, dir_fd=top)
         except OSError:
             return 0
+        try:
+            return self._take_in_dir(person_id, inc, held)
+        finally:
+            os.close(inc)
+
+    def _take_in_dir(self, person_id: str, inc: int, held: int, source: str = "browser") -> int:
         n = 0
         try:
             names = os.listdir(inc)
@@ -239,20 +280,20 @@ class Downloads:
                     continue
                 if stat_mod.S_ISLNK(st.st_mode):  # never followed: removed, and the attempt is audited
                     os.unlink(name, dir_fd=inc)
-                    self._event("download.refused", {"person_id": person_id, "reason": "symlink"}, "warning")
+                    self._event("download.refused", {"person_id": person_id, "reason": "symlink", "source": source}, "warning")
                     continue
                 if not stat_mod.S_ISREG(st.st_mode) or time.time() - max(st.st_mtime, st.st_ctime) < self.cfg.settle_s:
                     continue
                 try:
-                    self._process(person_id, inc, held, name)
+                    self._process(person_id, inc, held, name, source)
                     n += 1
                 except (OSError, FilesError):  # one unreadable file never stops the others
                     log.exception("could not take in a download")
-        finally:
-            os.close(inc)
+        except OSError:
+            log.exception("could not read a download intake folder")
         return n
 
-    def _process(self, person_id: str, inc: int, held: int, name: str) -> None:
+    def _process(self, person_id: str, inc: int, held: int, name: str, source: str = "browser") -> None:
         """Copy the file into a new one the gateway owns (mode 0640: never executable, never a link
         to another file), then remove it from the intake folder; then check, scan and decide."""
         did = "dl_" + secrets.token_hex(12)
@@ -281,7 +322,7 @@ class Downloads:
         except FilesError:
             safe = None
         self._event("download.received", {"download_id": did, "person_id": person_id, "name": safe or "?",
-                                          "size": size, "sha256": h.hexdigest()})
+                                          "size": size, "sha256": h.hexdigest(), "source": source})
         result = scan(self.cfg.scanner, self._host_path(person_id, did), self.cfg.scan_timeout_s, self.runner)
         if result.result == "infected":
             verdict = "infected"

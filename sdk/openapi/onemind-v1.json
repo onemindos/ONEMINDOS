@@ -11116,6 +11116,14 @@
             "description": "backlight level for a built-in panel; null leaves it as the hardware has it",
             "title": "Brightness Percent"
           },
+          "lock_after_minutes": {
+            "default": 10,
+            "description": "the screen locks after this many minutes without input, and whatever is signed in on it is refused until someone unlocks it with their password; 0 never locks it",
+            "maximum": 720.0,
+            "minimum": 0.0,
+            "title": "Lock After Minutes",
+            "type": "integer"
+          },
           "outputs": {
             "items": {
               "$ref": "#/components/schemas/OutputSetting"
@@ -11153,6 +11161,10 @@
             ],
             "title": "Brightness Percent"
           },
+          "lock_after_minutes": {
+            "title": "Lock After Minutes",
+            "type": "integer"
+          },
           "monitors": {
             "description": "the monitors connected now; empty when the box has no screen session running",
             "items": {
@@ -11176,6 +11188,7 @@
         },
         "required": [
           "blank_after_minutes",
+          "lock_after_minutes",
           "brightness_percent",
           "outputs",
           "monitors",
@@ -28187,6 +28200,66 @@
           "class"
         ],
         "title": "ScannedLicence",
+        "type": "object"
+      },
+      "ScreenLockResult": {
+        "properties": {
+          "lock_screen": {
+            "description": "false before anyone has a password: the screen then stays open, since nobody could unlock it",
+            "title": "Lock Screen",
+            "type": "boolean"
+          },
+          "locked_at": {
+            "title": "Locked At",
+            "type": "string"
+          },
+          "locked_sessions": {
+            "description": "screen sessions this locked (ones already locked are not counted)",
+            "title": "Locked Sessions",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "locked_sessions",
+          "lock_screen",
+          "locked_at"
+        ],
+        "title": "ScreenLockResult",
+        "type": "object"
+      },
+      "ScreenUnlockBody": {
+        "properties": {
+          "password": {
+            "description": "the password of an owner, or of the person whose box screen session is locked",
+            "maxLength": 1024,
+            "minLength": 1,
+            "title": "Password",
+            "type": "string"
+          }
+        },
+        "required": [
+          "password"
+        ],
+        "title": "ScreenUnlockBody",
+        "type": "object"
+      },
+      "ScreenUnlockResult": {
+        "properties": {
+          "person": {
+            "description": "whose password unlocked the screen",
+            "title": "Person",
+            "type": "string"
+          },
+          "unlocked_sessions": {
+            "title": "Unlocked Sessions",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "unlocked_sessions",
+          "person"
+        ],
+        "title": "ScreenUnlockResult",
         "type": "object"
       },
       "SealedInput": {
@@ -46847,6 +46920,130 @@
           }
         },
         "summary": "Refresh",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/v1/auth/screen/lock": {
+      "post": {
+        "description": "Lock the box's screen and every session signed in on it. The screen's own idle timer calls this over\nloopback with no credential (locking only ever takes access away); from anywhere else only an owner may.",
+        "operationId": "auth.screen.lock",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScreenLockResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          }
+        },
+        "summary": "Screen Lock",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/v1/auth/screen/unlock": {
+      "post": {
+        "description": "At the box only (loopback, no proxy): the screen lock's PAM helper sends the typed password. An owner's\npassword unlocks every screen session; anyone else's their own. Rate limited like sign-in; audited.",
+        "operationId": "auth.screen.unlock",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ScreenUnlockBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScreenUnlockResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request body over its limit (payload_too_large)"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request failed validation (conflict, with the bad fields in message)"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Too many requests, attempts or open streams, or the pending-action cap (rate_limited); see Retry-After"
+          }
+        },
+        "summary": "Screen Unlock",
         "tags": [
           "auth"
         ]
