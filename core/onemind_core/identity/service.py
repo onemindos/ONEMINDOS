@@ -45,9 +45,12 @@ from .crypto import (
     b64url,
     hash_password,
     new_id,
+    new_recovery_codes,
     new_secret,
     new_totp_secret,
+    normalize_recovery_code,
     otpauth_uri,
+    recovery_code_hash,
     sha256_hex,
     totp_match,
     verify_password,
@@ -592,6 +595,8 @@ class IdentityService:
             raise ApiError(401, "unauthenticated", "sign in with an authenticator code",
                            reason="totp_required")
         now, src = self.now(), source_of(request)
+        if self._consume_recovery_code(user, totp):
+            return
         step = totp_match(user.totp_secret, totp, now.timestamp(), user.totp_last_step)
         if step is not None and self.repo.update(UserRow, [
             UserRow.id == user.id, UserRow.disabled.is_(False), UserRow.totp_secret == user.totp_secret,
@@ -604,6 +609,60 @@ class IdentityService:
         self.emit("auth", "login.failed", {"user_id": user.id, "method": "password+totp",
                                            "source": src, "reason": "totp_invalid"}, severity="warning")
         raise ApiError(401, "unauthenticated", "wrong or reused authenticator code", reason="totp_invalid")
+
+    @staticmethod
+    def _recovery_hashes(user: UserRow) -> list[str]:
+        try:
+            got = json.loads(user.totp_recovery or "[]")
+        except ValueError:
+            return []
+        return [h for h in got if isinstance(h, str)] if isinstance(got, list) else []
+
+    def _consume_recovery_code(self, user: UserRow, code: str) -> bool:
+        """#1735: one of the authenticator's single-use recovery codes, in place of a 6-digit code. Spent with a
+        compare-and-set on the stored list, so two requests can never both use one code."""
+        norm = normalize_recovery_code(code)
+        hashes = self._recovery_hashes(user)
+        if norm is None or not hashes:
+            return False
+        h = recovery_code_hash(norm)
+        if not any(hmac.compare_digest(h, x) for x in hashes):
+            return False
+        left = [x for x in hashes if not hmac.compare_digest(h, x)]
+        if not self.repo.update(UserRow, [UserRow.id == user.id, UserRow.disabled.is_(False),
+                                          UserRow.totp_secret == user.totp_secret,
+                                          UserRow.totp_recovery == user.totp_recovery],
+                                {"totp_recovery": json.dumps(left)}):
+            return False
+        self.emit("auth", "totp.recovery_code_used", {"user_id": user.id, "left": len(left)}, severity="warning")
+        return True
+
+    def _issue_recovery_codes(self) -> tuple[list[str], str]:
+        codes = new_recovery_codes()
+        return codes, json.dumps([recovery_code_hash(normalize_recovery_code(c) or "") for c in codes])
+
+    def totp_recovery_codes(self, request: Request, ctx: AuthContext | None, password: str) -> dict:
+        """#1735: a new set of recovery codes (the old set stops working), shown once. The current password and,
+        once the box has passkeys, a fresh check, as turning the authenticator off asks."""
+        user = self._account(ctx, "make new authenticator recovery codes")
+        if not user.totp_secret:
+            raise ApiError(409, "conflict", "set up an authenticator first")
+        if not self.is_home(request):
+            raise self.deny(ctx.principal, "make new recovery codes away from the box", reason="home_network_required")
+        self.credential_step_up(ctx, user, "auth.totp.recovery_codes", "make new authenticator recovery codes")
+        self._check_login_password(request, user.username or user.id, password, user)
+        codes, stored = self._issue_recovery_codes()
+        if not self.repo.update(UserRow, [UserRow.id == user.id, UserRow.totp_secret == user.totp_secret,
+                                          UserRow.disabled.is_(False)], {"totp_recovery": stored}):
+            raise ApiError(409, "conflict", "the account credentials changed; sign in and try again")
+        self.emit("auth", "totp.recovery_codes_issued", {"user_id": user.id, "count": len(codes)}, ctx.principal)
+        return {"recovery_codes": codes}
+
+    def recovery_codes_left(self, user: UserRow | None) -> int | None:
+        """How many recovery codes this person has left (None without an authenticator)."""
+        if user is None or not user.totp_secret:
+            return None
+        return len(self._recovery_hashes(user))
 
     def verify_password_totp(self, request: Request, user: UserRow, password: str, totp: str | None) -> None:
         self._check_login_password(request, user.username or user.id, password, user)
@@ -1329,10 +1388,38 @@ class IdentityService:
 
     # ---- password and TOTP -------------------------------------------------------------------------
     # ---- device-bound approver keys (#702) ------------------------------------------------------
-    @staticmethod
-    def approver_key_json(k: ApproverKeyRow) -> dict:
+    def _revoked_now(self) -> frozenset[str]:
+        """Google's attestation revocation snapshot shipped in this image (a newer one arrives with an update)."""
+        if getattr(self, "_ak_revoked", None) is None:
+            self._ak_revoked = ak.load_revoked()
+        return self._ak_revoked
+
+    def approver_key_level(self, key: ApproverKeyRow) -> tuple[int, str | None]:
+        """#1706: (the level this phone key acts at now, why it is lower than recorded or None)."""
+        return ak.acting_level(key.key_kind, key.level, key.att_serials, self._revoked_now())
+
+    def _approver_keys_meeting(self, user_ids: list[str], need: int) -> bool:
+        """Some unrevoked phone key of these owners acts at `need` or more now (D-028, #1706)."""
+        if not user_ids:
+            return False
+        rows = self.repo.all(select(ApproverKeyRow).where(ApproverKeyRow.user_id.in_(user_ids),
+                                                          ApproverKeyRow.revoked_at.is_(None),
+                                                          ApproverKeyRow.key_kind == "hardware-attested"))
+        return any(self.approver_key_level(r)[0] >= need for r in rows)
+
+    def _best_approver_level(self, user_ids: list[str]) -> int:
+        """The highest level any unrevoked phone key of these owners acts at now (0 with none)."""
+        if not user_ids:
+            return 0
+        rows = self.repo.all(select(ApproverKeyRow).where(ApproverKeyRow.user_id.in_(user_ids),
+                                                          ApproverKeyRow.revoked_at.is_(None)))
+        return max((self.approver_key_level(r)[0] for r in rows if r.key_kind != "software"), default=0)
+
+    def approver_key_json(self, k: ApproverKeyRow) -> dict:
+        acting, lowered = self.approver_key_level(k) if k.revoked_at is None else (lv.rank(k.level or "L1"), None)
         return {"key_id": k.id, "label": k.label, "key_kind": k.key_kind, "fingerprint": k.fingerprint,
-                "level": k.level or "L1", "level_reason": k.level_reason or ak.legacy_reason(k.key_kind),
+                "level": lv.name(acting) if lowered else (k.level or "L1"),
+                "level_reason": lowered or k.level_reason or ak.legacy_reason(k.key_kind),
                 "security_level": k.att_security, "model": k.model,
                 "created_at": iso(k.created_at), "last_used_at": iso(k.last_used_at), "revoked_at": iso(k.revoked_at)}
 
@@ -1356,7 +1443,7 @@ class IdentityService:
 
         if getattr(self, "_aa_roots", None) is None:
             self._aa_roots = aa.load_roots(self.cfg.android_attestation_roots_file or aa.SHIPPED_ROOTS)
-            self._aa_revoked = aa.load_revoked()
+            self._aa_revoked = self._revoked_now()
         return self._aa_roots
 
     def _verify_approver_attestation(self, ctx: AuthContext, user: UserRow, der: bytes,
@@ -1428,7 +1515,8 @@ class IdentityService:
                              level_reason=attested.level_reason if attested else ak.legacy_reason(key_kind),
                              att_chain_sha256=attested.chain_sha256 if attested else None,
                              att_security=attested.security_level if attested else None,
-                             model=attested.model if attested else None)
+                             model=attested.model if attested else None,
+                             att_serials=ak.serials_text(attested.serials) if attested else None)
         self.repo.add(row)
         proof = {"level": row.level, "level_reason": row.level_reason}
         if attested:
@@ -1534,7 +1622,7 @@ class IdentityService:
         return {"one_time": {"secret": secret,
                              "otpauth_uri": otpauth_uri(secret, user.username or user.id, self.cfg.rp_name)}}
 
-    def totp_confirm(self, ctx: AuthContext | None, code: str) -> None:
+    def totp_confirm(self, ctx: AuthContext | None, code: str, recovery_codes: bool = False) -> dict | None:
         user = self._account(ctx, "set up an authenticator")
         self.credential_step_up(ctx, user, "auth.totp.confirm", "set up an authenticator")
         fresh = self.user(user.id)
@@ -1543,10 +1631,16 @@ class IdentityService:
         step = totp_match(fresh.totp_pending, code, self.now().timestamp())
         if step is None:
             raise ApiError(422, "conflict", "that code does not match", reason="totp_invalid")
+        # #1735: asked for (the dashboard and the CLI do), a first set of recovery codes comes back once.
+        codes, stored = self._issue_recovery_codes() if recovery_codes else ([], None)
         self._change_credentials(ctx, {"totp_secret": fresh.totp_pending, "totp_pending": None,
-                                       "totp_last_step": step}, user.credential_revision,
+                                       "totp_last_step": step, "totp_recovery": stored}, user.credential_revision,
                                  UserRow.totp_pending == fresh.totp_pending, UserRow.totp_secret.is_(None))
-        self.emit("auth", "totp.enabled", {"user_id": user.id}, ctx.principal)
+        # D-046: an authenticator is a stronger factor, so password_bootstrap ends for this owner now.
+        self.emit("auth", "totp.enabled", {"user_id": user.id, "recovery_codes": len(codes),
+                                           "password_bootstrap_ended": user.role == "owner"
+                                           and self.cfg.password_bootstrap}, ctx.principal)
+        return {"recovery_codes": codes} if recovery_codes else None
 
     def totp_disable(self, request: Request, ctx: AuthContext | None, password: str) -> None:
         user = self._account(ctx, "turn off the authenticator")
@@ -1554,7 +1648,8 @@ class IdentityService:
             raise self.deny(ctx.principal, "turn off the authenticator away from the box", reason="home_network_required")
         self.credential_step_up(ctx, user, "auth.totp.disable", "turn off the authenticator")
         self._check_login_password(request, user.username or user.id, password, user)
-        self._change_credentials(ctx, {"totp_secret": None, "totp_pending": None, "totp_last_step": None},
+        self._change_credentials(ctx, {"totp_secret": None, "totp_pending": None, "totp_last_step": None,
+                                       "totp_recovery": None},
                                  user.credential_revision,
                                  auth_method="password" if ctx.session.auth_method == "password+totp" else None)
         self.emit("auth", "totp.disabled", {"user_id": user.id}, ctx.principal, severity="warning")
@@ -2082,12 +2177,15 @@ class IdentityService:
         elif method == "password+totp":
             user = self._account(ctx, "approve with an authenticator")
             self._require_totp_available(user, p, what, factor_need)
-        elif (at_box and need == 2 and not home) or (not allow and self.account_setup_exists() and need >= 2):
+        elif (at_box and need == 2 and not home) or (
+                not allow and self.account_setup_exists() and need >= 2
+                # #1706: an owner whose attested phone key meets the level approves with it (same challenge)
+                and not (method == "passkey" and not at_box and self._approver_keys_meeting(allow_users, need))):
             if box and not self.presence.available:
                 self.presence.issue(what, self.now() + CHALLENGE_TTL)  # raises box_presence_unavailable
             raise self._level_unmet(p, what, need, details=[{"approval_verification": verification}])
         data = {"action_sha256": a_sha, "plan_sha256": p_sha or None, "need": factor_need, "method": method,
-                "session_id": ctx.session.id if ctx and ctx.session else None}
+                "row_need": need, "session_id": ctx.session.id if ctx and ctx.session else None}
         if box:
             data["box_sha256"] = self.presence.issue(what, self.now() + CHALLENGE_TTL)
         said = rm.summary(rule) if rule is not None else ""
@@ -2106,14 +2204,18 @@ class IdentityService:
                 "decided_by": decided_by,
                 "device_payload": device_payload.decode(),
                 "publicKey": public_key,
-                **({"remember": self._remember_view(action, rule, r_sha, said, s_sha, need, box)}
+                **({"remember": self._remember_view(action, rule, r_sha, said, s_sha, need, box,
+                                                    self._best_approver_level(allow_users))}
                    if rule is not None else {})}
 
     def _remember_view(self, action: dict, rule: dict, r_sha: str, said: str, s_sha: str, need: int,
-                       box: bool) -> dict:
-        """What the "Approve and remember" sheet shows: the gateway's rule and words, and what proof it takes."""
-        why = rm.phone_key_refusal(rule, action) or self._device_key_refusal(action)
-        if why is None and (need >= 2 or box):
+                       box: bool, key_level: int) -> dict:
+        """What the "Approve and remember" sheet shows: the gateway's rule and words, and what proof it takes.
+        `key_level` is the best level this owner's phone keys act at now (#1706); the phone checks its own."""
+        level = max(key_level, 1)
+        why = rm.phone_key_refusal(rule, action, level) or self._device_key_refusal(action, level) \
+            or self._phone_remember_refusal(level)
+        if why is None and need > level:
             why = f"it needs your proven key ({lv.name(need)})"
         proof = ("your passkey, or this phone's approval key after your fingerprint or face" if why is None
                  else f"your passkey at {lv.name(need)}" + (" and the code on the box's own screen" if box else ""))
@@ -2371,18 +2473,32 @@ class IdentityService:
         if body.get("plan_sha256") and body["plan_sha256"] != (row.data.get("plan_sha256") or None):
             raise self._step_up_failed(p, action_id, "plan_sha256 differs from the one signed", reason="plan_changed")
 
-    def _device_key_refusal(self, action: dict) -> str | None:
-        """Why this action cannot be approved with a device key (F-2), or None when it can."""
+    @staticmethod
+    def _phone_remember_refusal(level: int) -> str | None:
+        """Founder call 2026-12-04 ("phone remember only with solid biometric proof (key attestation)"): only a
+        phone key the box proved by Android Key Attestation (L2 or L3) may approve and remember."""
+        if level >= 2:
+            return None
+        return ("this phone's approval key is not proven by key attestation (it counts as L1), so it approves "
+                "once but cannot remember; remember with your passkey (L2), or set the key up again on a phone "
+                "whose secure hardware can prove it")
+
+    def _device_key_refusal(self, action: dict, level: int = 1) -> str | None:
+        """Why this action cannot be approved with a phone key acting at `level` (F-2), or None when it can.
+
+        #1706: the key acts at the level its verified attestation recorded (approver_key_level, L1 for every
+        other key), exactly as D-028 is written: an L2 key approves what a row asks L2 for, an L3 key what
+        asks L3; physical actions never (D-027, D-029)."""
         action_type = str(action.get("type"))
         if self.gw.actions.is_physical(action_type):
             return "it moves something physical"
-        need, eased = self.levels.effective(*self.levels.for_action(action)[:2])
-        # Every approver key counts as L1 here. Enrolment now verifies Android Key Attestation and records L2/L3
-        # (#1697), but acting at that level is #1706, so nothing is loosened yet (D-028).
-        if need >= 2:
-            return f"it needs your proven key ({lv.name(need)})"
-        if eased:  # the grace's L1 approval also needs the code on the box's own screen, which a phone can't send
-            return "it needs your passkey and the code on the box's own screen"
+        raw_need, strict = self.levels.for_action(action)[:2]
+        if raw_need > level:
+            need, eased = self.levels.effective(raw_need, strict)
+            if need > level:
+                return f"it needs your proven key ({lv.name(need)})"
+            if eased:  # the grace's L1 approval also needs the code on the box's own screen, which a phone can't send
+                return "it needs your passkey and the code on the box's own screen"
         risk = action.get("risk")
         if risk is None:
             from ..automation import registry  # late, as in actions.py
@@ -2390,8 +2506,8 @@ class IdentityService:
             risk = registry.risk_of(action_type, action.get("params") or {}) if registry.known(action_type) else None
         if risk in ("read", "write", "sensitive"):
             return None
-        if risk in ("destructive", "actuate") and self.cfg.approver_key_high_risk:
-            return None
+        if risk in ("destructive", "actuate") and (self.cfg.approver_key_high_risk or level >= 3):
+            return None  # D-028: "the phone key may approve destructive or reboot actions only as an L3 key"
         return f"its risk is {risk or 'unknown'}"
 
     def _approve_with_device_key(self, p: Principal, ctx: AuthContext | None, action_id: str, body: dict,
@@ -2402,17 +2518,18 @@ class IdentityService:
         rule must be one the phone key (L1) may make (permissions/remember.py point 5)."""
         sig = body["device_signature"]
         action = self.gw.actions.get(action_id)
-        why = self._device_key_refusal(action)
         remember = body.get("remember")
         key = self.repo.get(ApproverKeyRow, str(sig.get("key_id") or ""))
+        # #1706: the level this key acts at now: its verified attestation's L2/L3, checked against the current
+        # revocation snapshot; every other key (and an unknown or revoked one, refused below) is L1.
+        level = self.approver_key_level(key)[0] if key is not None and key.revoked_at is None else 1
+        why = self._device_key_refusal(action, level)
         if not why and remember is not None:
-            why = rm.phone_key_refusal(remember.get("rule") if isinstance(remember, dict) else None, action)
-            # key_kind is what the phone declared, or for hardware-attested what a verified chain proved (#1697).
-            # So this check only drops keys that admit to living in app storage; it never raises the key above L1,
-            # and the rule check above keeps it to what D-028 lets any L1 key make ("Synced passkeys count as L1
-            # only"; an L1 key may create only a dated T0 "Approve and remember" rule).
+            why = rm.phone_key_refusal(remember.get("rule") if isinstance(remember, dict) else None, action, level)
             if not why and key is not None and key.key_kind == "software":
                 why = "this phone's approval key is kept in app storage, not secure hardware"
+            if not why:
+                why = self._phone_remember_refusal(level)
         if why:  # checked before the challenge is claimed, so the phone can fall back to its passkey
             attempted = "approve and remember" if remember is not None else "approve"
             self.emit("auth", "step_up.required", {"attempted": attempted, "action_id": action_id,
@@ -2424,17 +2541,19 @@ class IdentityService:
         except ApiError as exc:
             raise self._step_up_failed(p, action_id, exc.message) from None
         self._check_bound(p, action_id, row, body)
-        if row.data.get("method", "passkey") != "passkey" or row.data.get("box_sha256"):
+        # The box's code stands in for a level an L1 key lacks; a key that meets the row's level itself needs none.
+        if row.data.get("method", "passkey") != "passkey" or (
+                row.data.get("box_sha256") and level < int(row.data.get("row_need") or 99)):
             raise self._step_up_failed(p, action_id, "challenge requires a passkey or authenticator and box code")
         bound = row.data.get("rule_sha256")
         if bound or remember is not None:
             if request is None:
                 raise self._step_up_failed(p, action_id, "approve and remember needs the request", reason="rule_changed")
             self._check_rule_bound(p, action_id, row, body, request)
-            # Checked again on the bound rule and its level, now the challenge is spent: never above L1.
-            again = rm.phone_key_refusal(row.data.get("rule"), action)
-            if again or int(row.data.get("rule_need") or 0) > 1:
-                raise self._step_up_failed(p, action_id, again or "this rule needs your proven key (L2)",
+            # Checked again on the bound rule and its level, now the challenge is spent: never above the key's level.
+            again = rm.phone_key_refusal(row.data.get("rule"), action, level) or self._phone_remember_refusal(level)
+            if again or int(row.data.get("rule_need") or 0) > level:
+                raise self._step_up_failed(p, action_id, again or f"this rule needs a key above {lv.name(level)}",
                                            reason="level_unmet")
         if key is None or key.revoked_at is not None:
             raise self._step_up_failed(p, action_id, "unknown or revoked approver key")
@@ -2460,9 +2579,10 @@ class IdentityService:
         self._touch_owner(owner, now)
         self.repo.update(ApproverKeyRow, [ApproverKeyRow.id == key.id], {"last_used_at": now})
         if bound and request is not None:
-            request.state.remember_approval = f"device_key:L1:{key.id}"
+            request.state.remember_approval = f"device_key:{lv.name(level)}:{key.id}"
         self.emit("auth", "step_up.succeeded", {"action_id": action_id, "approval": "device_key", "key_id": key.id,
                                                 "key_kind": key.key_kind, "device": key.label,
+                                                "level": lv.name(level),
                                                 "approver_user_id": owner.id,
                                                 **({"remember": {"rule_sha256": bound,
                                                                  "summary_sha256": row.data.get("summary_sha256")}}
@@ -2584,6 +2704,7 @@ class IdentityService:
         n_passkeys = 0
         profile_name = None
         email, email_verified, totp, setup_pending = None, False, False, False
+        codes_left = None
         if ctx is None:  # static-file token, or an app agent token of §11.2
             header = request.headers.get("authorization", "")
             raw = header.partition(" ")[2].strip()
@@ -2599,6 +2720,7 @@ class IdentityService:
                 if ctx.session is not None:
                     email, totp, setup_pending = ctx.user.email, bool(ctx.user.totp_secret), bool(ctx.user.setup_pending)
                     email_verified = bool(ctx.user.email_verified_at)
+                    codes_left = self.recovery_codes_left(ctx.user)
             if ctx.token is not None:
                 token = {"id": ctx.token.id, "scopes": list(ctx.token.scopes), "expires_at": iso(ctx.token.expires_at),
                          "source": ctx.token.source}
@@ -2617,6 +2739,7 @@ class IdentityService:
             caps.append("can_create_tokens")
         return {"principal": principal, "display_name": profile_name, "token": token, "session": session,
                 "email": email, "email_verified": email_verified, "totp": totp, "setup_pending": setup_pending,
+                "totp_recovery_codes_left": codes_left,
                 "passkeys": n_passkeys,
                 "scopes": scopes, "capabilities": caps,
                 "step_up": {"passkeys_active": self.passkeys_active(),

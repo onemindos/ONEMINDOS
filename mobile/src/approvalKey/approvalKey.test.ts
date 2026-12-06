@@ -15,6 +15,7 @@ import {
   enrolMessage,
   forget,
   levelLabel,
+  keyRemembers,
   levelNote,
   loadRecord,
   makeSigner,
@@ -356,10 +357,21 @@ describe('enrolment with Android Key Attestation (#1705)', () => {
     expect(levelLabel('L2')).toBe('Proven (L2)');
     expect(levelLabel('L1')).toBe('Device check (L1)');
     expect(levelLabel(undefined)).toBe('Device check (L1)');
-    expect(levelNote('L2')).toBe('Approvals still treat this key as basic (L1) for now.');
-    expect(levelNote('L3')).toBe('Approvals still treat this key as basic (L1) for now.');
-    expect(levelNote('L1')).toBeUndefined();
-    expect(levelNote(undefined)).toBeUndefined();
+    // #1706: the box now honours the recorded level; an unproven key approves once, an iPhone's says why.
+    expect(levelNote('L2', 'android')).toBe('Approvals treat this key as proven (L2), so it can also approve and remember dated rules.');
+    expect(levelNote('L3', 'android')).toBe('Approvals treat this key as proven (L3), so it can also approve and remember dated rules.');
+    expect(levelNote('L1', 'android')).toMatch(/approves one request at a time\. Approve and remember needs a key the box proved/);
+    expect(levelNote(undefined, 'android')).toMatch(/approves one request at a time/);
+    expect(levelNote('L1', 'ios')).toMatch(/iPhones cannot prove their key to the box yet/);
+  });
+
+  it('only a hardware key the box proved may approve and remember (#1706)', () => {
+    expect(keyRemembers({ securityLevel: 'tee', level: 'L2' })).toBe(true);
+    expect(keyRemembers({ securityLevel: 'strongbox', level: 'L3' })).toBe(true);
+    expect(keyRemembers({ securityLevel: 'tee', level: 'L1' })).toBe(false);
+    expect(keyRemembers({ securityLevel: 'tee' })).toBe(false);
+    expect(keyRemembers({ securityLevel: 'software', level: 'L2' })).toBe(false);
+    expect(keyRemembers(null)).toBe(false);
   });
 
   it('the live client asks for the nonce and sends the chain in the register body; a refusal carries its reason code', async () => {

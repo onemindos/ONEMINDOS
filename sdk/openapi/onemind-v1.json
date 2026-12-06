@@ -7319,6 +7319,22 @@
         "title": "Clip",
         "type": "object"
       },
+      "CodeBody": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "description": "the 8 ASCII digits your contact's app shows",
+            "maxLength": 16,
+            "title": "Code",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code"
+        ],
+        "title": "CodeBody",
+        "type": "object"
+      },
       "CommandAck": {
         "additionalProperties": false,
         "description": "The adapter's answer for one delivered command.",
@@ -18266,6 +18282,18 @@
           "totp": {
             "title": "Totp",
             "type": "boolean"
+          },
+          "totp_recovery_codes_left": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "#1735: authenticator recovery codes left (null without an authenticator)",
+            "title": "Totp Recovery Codes Left"
           }
         },
         "required": [
@@ -34873,6 +34901,43 @@
         "title": "ToolCall",
         "type": "object"
       },
+      "TotpConfirmBody": {
+        "properties": {
+          "code": {
+            "maxLength": 12,
+            "title": "Code",
+            "type": "string"
+          },
+          "recovery_codes": {
+            "default": false,
+            "description": "#1735: answer 200 with a first set of single-use recovery codes, shown once (without it the answer stays 204, as before)",
+            "title": "Recovery Codes",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "code"
+        ],
+        "title": "TotpConfirmBody",
+        "type": "object"
+      },
+      "TotpRecoveryCodes": {
+        "properties": {
+          "recovery_codes": {
+            "description": "Ten single-use codes, each standing in for one authenticator code when the phone with the app is lost. Shown once; a new set replaces the old.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Recovery Codes",
+            "type": "array"
+          }
+        },
+        "required": [
+          "recovery_codes"
+        ],
+        "title": "TotpRecoveryCodes",
+        "type": "object"
+      },
       "TotpSecret": {
         "properties": {
           "otpauth_uri": {
@@ -37072,36 +37137,6 @@
           }
         },
         "title": "ApproveBody",
-        "type": "object"
-      },
-      "onemind_core__routers__identity__CodeBody": {
-        "properties": {
-          "code": {
-            "maxLength": 12,
-            "title": "Code",
-            "type": "string"
-          }
-        },
-        "required": [
-          "code"
-        ],
-        "title": "CodeBody",
-        "type": "object"
-      },
-      "onemind_core__routers__recovery__CodeBody": {
-        "additionalProperties": false,
-        "properties": {
-          "code": {
-            "description": "the 8 ASCII digits your contact's app shows",
-            "maxLength": 16,
-            "title": "Code",
-            "type": "string"
-          }
-        },
-        "required": [
-          "code"
-        ],
-        "title": "CodeBody",
         "type": "object"
       }
     },
@@ -46340,7 +46375,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/onemind_core__routers__recovery__CodeBody"
+                "$ref": "#/components/schemas/CodeBody"
               }
             }
           },
@@ -47478,18 +47513,29 @@
     },
     "/v1/auth/totp/confirm": {
       "post": {
+        "description": "Turn the authenticator on with the code it shows now. D-046: for an owner this ends password_bootstrap.",
         "operationId": "auth.totp.confirm",
         "requestBody": {
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/onemind_core__routers__identity__CodeBody"
+                "$ref": "#/components/schemas/TotpConfirmBody"
               }
             }
           },
           "required": true
         },
         "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TotpRecoveryCodes"
+                }
+              }
+            },
+            "description": "with recovery_codes: the codes, shown once"
+          },
           "204": {
             "description": "Successful Response"
           },
@@ -47619,6 +47665,98 @@
           }
         },
         "summary": "Totp Disable",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/v1/auth/totp/recovery-codes": {
+      "post": {
+        "description": "#1735: a new set of authenticator recovery codes (the old set stops working). Home network, password.",
+        "operationId": "auth.totp.recovery_codes",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PasswordOnlyBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TotpRecoveryCodes"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "stale_precondition, expired, conflict or policy_refused"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request body over its limit (payload_too_large)"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request failed validation (conflict, with the bad fields in message)"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Too many requests, attempts or open streams, or the pending-action cap (rate_limited); see Retry-After"
+          }
+        },
+        "summary": "Totp Recovery Codes",
         "tags": [
           "auth"
         ]

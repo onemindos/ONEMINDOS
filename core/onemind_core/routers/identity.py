@@ -353,6 +353,16 @@ class CodeBody(BaseModel):
     code: str = Field(max_length=12)
 
 
+class TotpConfirmBody(CodeBody):
+    recovery_codes: bool = Field(default=False, description="#1735: answer 200 with a first set of single-use "
+                                 "recovery codes, shown once (without it the answer stays 204, as before)")
+
+
+class TotpRecoveryCodes(BaseModel):
+    recovery_codes: list[str] = Field(description="Ten single-use codes, each standing in for one authenticator code "
+                                      "when the phone with the app is lost. Shown once; a new set replaces the old.")
+
+
 class EmailCodeBody(CodeBody):
     challenge_id: str = Field(max_length=40)
 
@@ -396,6 +406,8 @@ class Me(BaseModel):
     email: str | None
     email_verified: bool
     totp: bool
+    totp_recovery_codes_left: int | None = Field(default=None, description="#1735: authenticator recovery codes left "
+                                                 "(null without an authenticator)")
     setup_pending: bool
     token: dict[str, Any] | None
     session: dict[str, Any] | None
@@ -728,10 +740,23 @@ def register(app: FastAPI, gw: Gateway) -> None:
         response.headers["Cache-Control"] = "no-store"
         return svc.totp_setup(request, ctx_of(request), body.password if body else None)
 
-    @app.post("/v1/auth/totp/confirm", operation_id="auth.totp.confirm", tags=["auth"], status_code=204, responses=R(401, 403, 409, 422))
-    def totp_confirm(body: CodeBody, request: Request, _: Principal = Depends(principal)):
-        svc.totp_confirm(ctx_of(request), body.code)
-        return Response(status_code=204)
+    @app.post("/v1/auth/totp/confirm", operation_id="auth.totp.confirm", tags=["auth"], status_code=204,
+              responses={**R(401, 403, 409, 422), 200: {"model": TotpRecoveryCodes,
+                                                         "description": "with recovery_codes: the codes, shown once"}})
+    def totp_confirm(body: TotpConfirmBody, request: Request, _: Principal = Depends(principal)):
+        """Turn the authenticator on with the code it shows now. D-046: for an owner this ends password_bootstrap."""
+        out = svc.totp_confirm(ctx_of(request), body.code, body.recovery_codes)
+        if out is None:
+            return Response(status_code=204)
+        return JSONResponse(out, headers={"Cache-Control": "no-store"})
+
+    @app.post("/v1/auth/totp/recovery-codes", operation_id="auth.totp.recovery_codes", tags=["auth"],
+              response_model=TotpRecoveryCodes, responses=R(401, 403, 409, 429))
+    def totp_recovery_codes(body: PasswordOnlyBody, request: Request, response: Response,
+                            _: Principal = Depends(principal)):
+        """#1735: a new set of authenticator recovery codes (the old set stops working). Home network, password."""
+        response.headers["Cache-Control"] = "no-store"
+        return svc.totp_recovery_codes(request, ctx_of(request), body.password)
 
     @app.post("/v1/auth/totp/disable", operation_id="auth.totp.disable", tags=["auth"], status_code=204, responses=R(401, 403, 429))
     def totp_disable(body: PasswordOnlyBody, request: Request, _: Principal = Depends(principal)):
