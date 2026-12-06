@@ -304,6 +304,9 @@ def f35(vm, token):
     if rc != 0 or f"F35_CONTROL={expected}" not in before:
         curl_errors = re.findall(r"^curl: \((\d+)\)", before, re.M)
         record("F35", False, f"control file could not be uploaded and read back (exit={rc}, curl={curl_errors})")
+        # CI #1739: curl exit 7 (connection refused) right after the Files list answered 200, with no journal in the
+        # log; show the gateway's journal so a restart or crash between the two calls is visible.
+        gateway_journal(vm, f"F35: the control upload failed (exit={rc}, curl={curl_errors})")
         return
 
     rc, in_flight = vm.run(
