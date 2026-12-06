@@ -9,6 +9,7 @@ import { useHub } from '../data/hub';
 import { usePoll } from '../lib/hooks';
 import { useSignedIn } from '../session';
 import { href } from '../shell/routes';
+import { NodeMetrics } from './nodes/NodeMetrics';
 import { Radios } from './nodes/Radios';
 import { PhonesCard } from './PhonesCard';
 import { useGateway } from '../lib/gateway';
@@ -97,7 +98,7 @@ export function Nodes() {
             {nodes.map((n) => (
               <li key={n.node_id}>
                 <NodeCard node={{ ...n, status: hub.nodeStatus(n) }} now={hub.now}
-                  actions={<WakeControls nodeId={n.node_id} disabled={hub.freshness !== 'live' || !!hub.nodes.error || hub.canRequest === 'no'} />} />
+                  actions={<><NodeMetrics nodeId={n.node_id} label={n.hostname} /><WakeControls nodeId={n.node_id} disabled={hub.freshness !== 'live' || !!hub.nodes.error || hub.canRequest === 'no'} /></>} />
               </li>
             ))}
           </ul>

@@ -10,6 +10,7 @@ import { usePoll } from '../lib/hooks';
 import { useSignedIn } from '../session';
 import { useStopControls, type Change } from '../shell/stop/StopControls';
 import { StopHolds } from './StopHolds';
+import { StopMotion } from './StopMotion';
 
 const GROUPS = ['AI agents', 'Apps', 'Machines', 'Automations', 'Sessions and tokens', 'Network'] as const;
 type Group = (typeof GROUPS)[number];
@@ -97,6 +98,7 @@ function StopPanel({ state }: { state: NonNullable<ReturnType<typeof useStopCont
       {failed && <p role="alert">Stop change unconfirmed. {failed}</p>}
     </Card>
     {owner && <StopHolds />}
+    {owner && <StopMotion />}
     <div className="stop-filters">
       <label>Group <select value={group} onChange={event => setGroup(event.currentTarget.value as Group | '')}>
         <option value="">All groups</option>{GROUPS.map(item => <option key={item}>{item}</option>)}

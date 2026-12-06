@@ -25,6 +25,7 @@ type fakeGateway struct {
 	options  int
 	verifies int
 	kits     int
+	pws      int
 	auth     []string
 	hosts    []string
 	bodies   []string
@@ -54,6 +55,19 @@ func (g *fakeGateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		_, _ = w.Write([]byte(`{"credential_id":"kit:abc123","user_id":"usr_1"}`))
+	case "/v1/auth/rescue/password":
+		g.pws++
+		var in struct {
+			Username string `json:"username"`
+			Password string `json:"password"`
+		}
+		_ = json.Unmarshal(b, &in)
+		if in.Username != "zeus" || in.Password != "correct horse battery" {
+			w.WriteHeader(401)
+			_, _ = w.Write([]byte(`{"error":"unauthenticated","reason":"bad_credentials"}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"credential_id":"password:usr_1","user_id":"usr_1"}`))
 	case "/v1/auth/rescue/verify":
 		g.verifies++
 		var in struct {
@@ -348,6 +362,52 @@ func TestPageOffersTheKitWhenThereIsNoPasskey(t *testing.T) {
 	b, _ := io.ReadAll(e.req(t, "GET", "/terminal", ownerToken, false, "").Body)
 	page := string(b)
 	for _, want := range []string{`id="kit"`, "kit_key", "const atBox= true ", "printed emergency kit"} {
+		if !strings.Contains(page, want) {
+			t.Errorf("page lacks %q", want)
+		}
+	}
+}
+
+// D-046: a password-only owner opens the terminal with the account password; the gateway decides whether the policy
+// still applies to that account. A mixed or empty proof never reaches the gateway, and the password never reaches the chain.
+func TestPasswordOpensTheShellUnderPasswordBootstrap(t *testing.T) {
+	e := newPkEnv(t, acceptOnce())
+	for _, bad := range []string{
+		`{"password":{"username":"zeus","password":""}}`,
+		`{"password":{"username":"zeus","password":"correct horse battery"},"kit_key":"KIT-KEY-FOR-TESTS"}`,
+		`{"password":{"username":"zeus","password":"correct horse battery"},"webauthn":{"id":"cred-1"}}`,
+	} {
+		if got := e.startWith(t, ownerToken, bad).StatusCode; got != 401 {
+			t.Errorf("%s = %d, want 401", bad, got)
+		}
+	}
+	if e.gw.pws != 0 {
+		t.Fatal("a malformed password proof was forwarded to the gateway")
+	}
+	if got := e.startWith(t, ownerToken, `{"password":{"username":"zeus","password":"wrong"}}`).StatusCode; got != 401 {
+		t.Errorf("wrong password = %d, want 401", got)
+	}
+	if e.spawn.count() != 0 || len(e.events(t)) != 0 {
+		t.Fatalf("a refused password start opened something: %d %v", e.spawn.count(), e.eventNames(t))
+	}
+	resp := e.startWith(t, ownerToken, `{"password":{"username":"zeus","password":"correct horse battery"}}`)
+	if resp.StatusCode != 200 || e.spawn.count() != 1 {
+		t.Fatalf("password start = %d spawned=%d", resp.StatusCode, e.spawn.count())
+	}
+	ev := e.events(t)
+	if len(ev) != 1 || ev[0]["data"].(map[string]any)["credential"] != "password:usr_1" {
+		t.Fatalf("chain = %v", ev)
+	}
+	if strings.Contains(string(mustRead(t, e.audit)), "correct horse battery") {
+		t.Error("the password reached the audit chain")
+	}
+}
+
+func TestPageOffersThePasswordAndTheCLIHint(t *testing.T) {
+	e := newPkEnv(t, acceptOnce())
+	b, _ := io.ReadAll(e.req(t, "GET", "/terminal", ownerToken, false, "").Body)
+	page := string(b)
+	for _, want := range []string{`id="pw"`, "methods.includes('password')", "{password:p}", "onemind login --hub http://127.0.0.1:8080"} {
 		if !strings.Contains(page, want) {
 			t.Errorf("page lacks %q", want)
 		}

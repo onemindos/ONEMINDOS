@@ -73,7 +73,7 @@ done
 
 # ---- safety 1: the founder's allow-list on this computer ---------------------------------------------------------
 [ -e "$HOSTS_FILE" ] || refuse "no allow-list at $HOSTS_FILE. This script never creates it; the founder adds lab hosts there by hand."
-[ -f "$HOSTS_FILE" ] && [ ! -L "$HOSTS_FILE" ] || refuse "$HOSTS_FILE must be a plain file, not a link"
+if [ ! -f "$HOSTS_FILE" ] || [ -L "$HOSTS_FILE" ]; then refuse "$HOSTS_FILE must be a plain file, not a link"; fi
 [ -O "$HOSTS_FILE" ] || refuse "$HOSTS_FILE must be owned by you"
 # shellcheck disable=SC2012 # one known file name; ls -ln is the portable way to read its mode (BSD and GNU stat differ)
 mode=$(ls -ln "$HOSTS_FILE" | cut -c1-10)

@@ -119,6 +119,9 @@ INFORMATIONAL_PR_PATHS = {
         "core/onemind_core/appsecrets/spec.py",
         "core/onemind_core/hostgrants/__init__.py",
         "core/onemind_core/hostgrants/kinds.py",
+        # catalog.py's spec.agent.scopes check (MH-12) reads the scope grammar and the harness names.
+        "core/onemind_core/scope_rules.py",
+        "core/onemind_core/natsconf.py",
         "core/onemind_core/policy.py",
         "core/onemind_core/sections.py",
         "sdk/policy/app-objects.yaml",

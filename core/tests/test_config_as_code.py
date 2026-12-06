@@ -94,6 +94,38 @@ def test_unavailable_export_schema_refuses_without_a_success_event(client, setti
     assert '"event":"config.exported"' not in settings.audit_path.read_text()
 
 
+def test_destination_detail_outside_settings_yaml_never_blocks_the_export(client, clock):
+    # #1324 review: the destination validator accepts a 501-character S3 prefix, the recovery layer caps it at
+    # 500. settings.yaml never carries destination details, so the cleartext export must still succeed.
+    assert client.put(SETTINGS, headers=OWNER, json=BODY).status_code == 200
+    client.app.state.backups.repo.add_destination(DestinationRow(
+        id="dst_0123456789abcdef", kind="s3", label="Bucket", is_primary=True, append_only=False,
+        config={"endpoint": "https://s3.example.org", "bucket": "box", "prefix": "p" * 501}, created_at=clock.now))
+    files = exported(client)
+    assert "p" * 501 not in "".join(files.values())
+    assert yaml.safe_load(files["settings.yaml"])["box"]["box_name"] == "home-hub"
+    # The recovery bundle keeps its strict whole-layer check.
+    from onemind_core.boxbundle import box_config
+    with pytest.raises(manifest.BundleRefused):
+        box_config.collect(client.app.state.gateway.db)
+
+
+def test_settings_that_fail_the_cleartext_rules_answer_409_without_an_event(client, settings, monkeypatch):
+    real = config_export.settings_rules
+
+    def stricter():
+        rules = real()
+        rules["properties"]["box"]["properties"]["box_name"]["maxLength"] = 3
+        return rules
+
+    assert client.put(SETTINGS, headers=OWNER, json=BODY).status_code == 200
+    monkeypatch.setattr(config_export, "settings_rules", stricter)
+    response = client.get(EXPORT, headers=OWNER)
+    assert response.status_code == 409 and response.json()["error"] == "conflict"
+    assert "home-hub" not in response.text
+    assert '"event":"config.exported"' not in settings.audit_path.read_text()
+
+
 @pytest.mark.parametrize("files", [
     {"network.yaml": "schema: onemind.io/config-as-code/network/v1"},
     {"settings.yaml": "schema: onemind.io/config-as-code/settings/v2"},

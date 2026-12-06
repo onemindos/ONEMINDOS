@@ -14,7 +14,7 @@ from onemind_core.automation.registry import automatable, policy_may_cover
 
 from conftest import ADULT, AGENT, OWNER
 from test_backups import FakeAgent, approve
-from test_identity import SoftAuthenticator, _approve_kit_with_passkey, at_box, csrf, idc, new_session_client, register_passkey, setup_owner
+from test_identity import SoftAuthenticator, _approve_kit_with_passkey, at_box, csrf, idc, new_session_client, register_passkey, setup_owner_without_kit
 
 START = "/v1/backups/copies"
 DISCOVER = "/v1/onboarding/restore/copy"
@@ -112,7 +112,7 @@ def copy_box(client, clock, tmp_path):
 @pytest.mark.parametrize("issue_key", ["first-kit-after-passkey", None])
 def test_existing_passkey_owner_can_publish_to_new_target(idc, clock, tmp_path, issue_key):
     svc, box, root, _ = provision_copy(idc, clock, tmp_path)
-    setup_owner(idc)
+    setup_owner_without_kit(idc)
     headers = csrf(idc)
     authenticator = SoftAuthenticator()
     register_passkey(idc, authenticator)

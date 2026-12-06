@@ -5,7 +5,7 @@ On by default on the boards that ship a compositor and a browser (founder decisi
 creates the flag file below once (onemind_firstboot.kiosk_default), so a monitor on a fresh box shows the setup
 page and then the desktop, not the text screen. The owner can turn it off in setup, with `onemind kiosk
 disable` or over the API; first boot never turns it back on. The kiosk browser opens only the local gateway
-address (Chromium's managed policy /etc/chromium/policies/managed/onemind-kiosk.json blocks every other URL,
+address, http://localhost:8080 (Chromium's managed policy /etc/chromium/policies/managed/onemind-kiosk.json blocks every other URL,
 developer tools, downloads, file dialogs, printing and saved passwords), in a private profile on tmpfs that is
 gone at stop. The launcher holds no token; a person who signs in at the box holds that session's token in the
 browser until it ends, and the dashboard locks it after an idle time it will not let anyone switch off here
@@ -20,7 +20,14 @@ PORT = 8080
 FLAG = "/data/onemind/kiosk/enabled"
 URL = f"http://127.0.0.1:{PORT}/"
 # What the browser opens: kiosk=1 tells the dashboard it runs on the box's own screen (forced idle lock).
-KIOSK_URL = URL + "?kiosk=1"
+# localhost, not 127.0.0.1 (founder "Not built" list: passkeys on the Dell's screen): both are secure contexts with
+# no certificate, but WebAuthn refuses an IP address as the relying party ID, so a security key could never sign in
+# at 127.0.0.1. At localhost the gateway's relying party is "localhost" (identity/service.py rp() allows
+# http://localhost). Chromium resolves localhost itself to loopback, never through DNS. The gateway counts this
+# browser's loopback connections as the home network because the kernel says the onemind-kiosk account opened them
+# (core/onemind_core/screenpeer.py). A key registered on this screen is bound to "localhost": a key registered from a
+# phone at https://<box>.local is a different registration (WebAuthn scopes keys per name); one YubiKey can hold both.
+KIOSK_URL = f"http://localhost:{PORT}/?kiosk=1"
 RUNTIME = "/run/onemind-kiosk"
 PROFILE = RUNTIME + "/profile"
 # The owner's keyboard layout (P-11), the file onemind-console-keyboard also reads: /etc/default/keyboard format.

@@ -34,7 +34,8 @@ HARNESS = {"firstboot": "firstboot.py", "rollback": "rollback.py", "powercut": "
 # Helper modules each harness loads (spec_from_file_location): alias in the harness -> file. A harness that starts
 # loading another file fails test_every_loaded_helper_is_known, so its cases cannot slip past this guard.
 HELPERS = {
-    "firstboot": {"battery": "run-tests.py", "netcheck": "netcheck.py", "netset": "netset.py"},
+    "firstboot": {"battery": "run-tests.py", "netcheck": "netcheck.py", "netset": "netset.py",
+                  "recoveryconsole": "recoveryconsole.py"},
     "rollback": {"fb": "firstboot.py"},
     "powercut": {"fb": "firstboot.py"},
     "bootlock": {"fb": "firstboot.py"},

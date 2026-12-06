@@ -11,6 +11,7 @@ import { usePoll } from '../lib/hooks';
 import { useSignedIn } from '../session';
 import { href } from '../shell/routes';
 import { StoreTabs } from './Market';
+import { CustomAppDetail, Toggle } from './OwnerPanels';
 
 export function CustomApps() {
   const { api, canDecide } = useSignedIn();
@@ -99,6 +100,7 @@ export function CustomApps() {
               <td>{r.deployed_at ? new Date(r.deployed_at).toLocaleString() : '-'}</td><td>{r.deployed ? 'running' : r.current ? 'next' : ''}</td>
             </tr>)}</tbody>
           </table>
+          {api.customApp && <Toggle label={`details of ${a.app_id}`}><CustomAppDetail api={api} id={a.app_id} /></Toggle>}
           {a.rollback_to !== null && a.status === 'installed' && <Button disabled={busy || notOwner} onClick={() => void goBack(a.app_id)}>{`Roll back ${a.app_id} to revision ${a.rollback_to}`}</Button>}
         </li>)}
       </ul>}

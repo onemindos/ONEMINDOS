@@ -1,53 +1,37 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
-# The box Terminal: how a shell reaches your browser
+# The box Terminal: where the shell lives and why
 
-**What it is.** Apps > Terminal in the dashboard opens a real command line on the box, as the `admin` account (the
-same account SSH uses, which can run `sudo`). It is worklist item #35; the code is `core/onemind_core/terminal.py`,
-`core/onemind_core/routers/terminal.py`, `internal/boxterm`, `dashboard/src/pages/Terminal.tsx`.
+**What it is.** Apps > Terminal in the dashboard opens a command line on the box. It is worklist item #35. The shell
+itself lives in the **rescue console** (`onemindd rescue`, port 7443), not in the gateway; the dashboard screen
+(`dashboard/src/pages/Terminal.tsx`) opens the console's terminal page in a new tab.
 
-## The path of one keystroke
+## Why not in the gateway
+The gateway is the box's front door for people, apps and AI agents alike: everything in its API (the OpenAPI document,
+the SDKs, the MCP tools) is something an agent could one day be pointed at. A shell can do anything on the box, so the
+founder's decision D-014 and its build SEC-TERM-01 keep it out of that door entirely: it exists only in the rescue
+console's own process, and a test (`internal/rescue/terminal_test.go`, `TestNoTerminalInTheGatewaySurface`) fails if
+the gateway's API or code ever mentions one. The rescue console also keeps working when Kubernetes or the gateway
+is broken, which is exactly when a shell is most useful.
 
-1. **Browser.** xterm.js (an MIT-licensed terminal drawn in the page) turns your key into bytes and sends them over a
-   WebSocket (a two-way connection that stays open) to the gateway.
-2. **Gateway.** It checks the WebSocket's ticket, then copies the bytes into a Unix socket,
-   `/run/onemind/terminal.sock`. The gateway runs as an unprivileged user in a sandbox, so it never starts a shell
-   itself.
-3. **systemd.** `onemind-terminal.socket` is *socket activated*: for each connection systemd starts one
-   `onemind-terminal@.service`, with the connection as its input and output. That is a standard systemd feature, so
-   nothing of ours has to run as root all the time.
-4. **The box.** `onemindd terminal` opens a *pty* (a pseudo-terminal: the kernel's stand-in for a keyboard and screen)
-   and runs Debian's own `/bin/login -f admin` on it. That is exactly how `agetty --autologin` logs a console in, so
-   the session gets PAM, a logind session and an entry in `last`, like the tty2 console and SSH.
+## What stands between a browser and the shell
+Threat model: `docs/security/rescue-terminal.md`. In short:
 
-The screen output travels the same way back. Window size changes go along as small "resize" messages, and the
-kernel tells the shell (SIGWINCH) so programs like `htop` redraw.
+1. **LAN only and the box owner token.** The console refuses the internet and the mesh, and every page needs the owner
+   token (the browser asks for it: any user name, the token as the password). An agent's token gets 403.
+2. **The switch.** Off by default. The owner turns it on at the box: `sudo onemindd rescue terminal enable`.
+3. **A fresh proof that it is you, once per session.** Your passkey, checked by the gateway over loopback. While your
+   account has no passkey, authenticator or phone approval key yet, your **account password** does it instead
+   (founder decision D-046, "password bootstrap"); the moment you add one of those, the console asks for it and the
+   password no longer opens a shell. At the box itself, the printed emergency kit also works.
+4. **An audit line first.** No record, no shell. Start and end are recorded (who, how long, how many bytes), never
+   what you type.
+5. **Timeouts.** 10 quiet minutes, one hour at most, one session at a time.
 
-## Why so many checks before it opens
+## The shell you get
+A root shell with **no capabilities** and a read-only system: good for looking (logs, `rauc status`, `systemctl`),
+not for changing files outside `/var/lib/onemind` and `/tmp`. For everyday administration SSH as `admin` stays the
+full shell. The page is line mode (type a line, Send, Ctrl-C), not a full-screen terminal.
 
-A shell as `admin` can do anything on the box, so it is treated like the most sensitive approval:
-
-- **Owner only, a person only.** Agents, apps, the automation engine, adults, children and guests are refused.
-- **A browser sign-in, not a token.** An API token (a script, the CLI with a token) never gets a shell.
-- **A fresh step-up every time** (D-028 L1): your password and authenticator code, or your passkey, within the last
-  few minutes. The dashboard asks for it in place.
-- **A one-minute ticket that works once**, which a page from another site cannot use.
-- **An audit line at the start and at the end** (who, how long, how many bytes, why it ended), never what you typed:
-  a password typed into the shell must not sit in an append-only log. No audit line, no shell.
-- **Timeouts:** 15 quiet minutes, 8 hours at most, four sessions at once.
-
-## Why the shell is not sandboxed
-
-Most OneMind services run with many systemd sandbox lines. A shell cannot: it inherits its parent's view of the
-system, so a read-only `/data` or a missing `sudo` would make it useless. `getty@.service` and `ssh.service` are not
-sandboxed either. The protection is in front of the door (the checks above), not around the room.
-
-## The onemind CLI inside the shell
-
-The `onemind` command is installed on the box. Sign it in once with
-`onemind login --hub http://127.0.0.1:8080 --username <your user name>` (the gateway's local port on the box). It
-saves the box as a context, so later commands need no `--hub`.
-
-## Joined machines
-
-The Terminal opens a shell on the box. A virtual machine's screen is under Machines (Open console). A joined Linux
-machine is reachable with `ssh` from this shell over the mesh.
+## The onemind CLI
+`onemind` is installed on the box. Sign it in once with
+`onemind login --hub http://127.0.0.1:8080 --username <your user name>` (the gateway's local port on the box).

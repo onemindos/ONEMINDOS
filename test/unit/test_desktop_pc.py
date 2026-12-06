@@ -27,11 +27,11 @@ class Desktop(unittest.TestCase):
         args = self.launcher["browser_args"]
         profile = Path("/run/user/965/session/browser")
         desktop = args(profile, kiosk=False)
-        self.assertIn("--app=http://127.0.0.1:8080/?kiosk=1", desktop)
+        self.assertIn("--app=http://localhost:8080/?kiosk=1", desktop)
         self.assertIn("--start-maximized", desktop)
         self.assertIn("--class=onemind-dashboard", desktop)
         kiosk = args(profile, kiosk=True)
-        self.assertEqual(kiosk[-2:], ["--kiosk", "http://127.0.0.1:8080/?kiosk=1"])
+        self.assertEqual(kiosk[-2:], ["--kiosk", "http://localhost:8080/?kiosk=1"])
         for command in (desktop, kiosk):
             self.assertIn(f"--user-data-dir={profile}", command)
             self.assertIn("--incognito", command)

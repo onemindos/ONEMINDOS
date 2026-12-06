@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
-"""OneMind QEMU battery, first boot (F0-F25, F29-F32, F34, F37, F40-F43, F45, F47, FB1, FP1-FP3; F36 and F44 with --desktop; F26-F28 are powercut.py's). Criteria:
+"""OneMind QEMU battery, first boot (F0-F25, F29-F32, F34, F37, F40-F43, F45, F47, F58, FB1, FP1-FP3; F36 and F44 with --desktop; F26-F28 are powercut.py's). Criteria:
 test/qemu/CRITERIA-FIRSTBOOT.md
 (pre-registered; never edited to make a result pass). Reuses run-tests.py's VM driver.
 
@@ -23,6 +23,9 @@ _spec.loader.exec_module(netcheck)       # NW1-NW4, CRITERIA-NETWORK.md
 _spec = importlib.util.spec_from_file_location("netset", os.path.join(HERE, "netset.py"))
 netset = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(netset)         # NS1-NS3, CRITERIA-NETWORK-SET.md
+_spec = importlib.util.spec_from_file_location("recoveryconsole", os.path.join(HERE, "recoveryconsole.py"))
+recoveryconsole = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(recoveryconsole)  # RC1, CRITERIA-RECOVERY.md
 
 PY = "/usr/lib/onemind/gateway/venv/bin/python3"
 GW = "http://127.0.0.1:8080"
@@ -1185,7 +1188,11 @@ def login(password, shell):
                 try:
                     d = os.read(fd, 4096)
                 except OSError:
-                    return any(m in buf for m in marks)
+                    # login(1) calls vhangup() on its terminal when it starts, so the master reads EIO for a moment.
+                    # Giving up there sent the password before the prompt (echoed, then lost, and login timed out
+                    # after 60 s): F15's intermittent tty2_login or wrong-password failures. Keep waiting instead.
+                    time.sleep(0.2)
+                    continue
                 if not d:
                     return any(m in buf for m in marks)
                 buf += d
@@ -2283,12 +2290,12 @@ def f36(vm, work):
     vm.expect(CONFIGURED, 900)
     vm.shell_ready()
     command = ("s=$SECONDS; until pgrep -u onemind-kiosk -f "
-               "'[/]usr/lib/chromium/chromium.*--app=http://127.0.0.1:8080/'; do "
+               "'[/]usr/lib/chromium/chromium.*--app=http://(localhost|127[.]0[.]0[.]1):8080/'; do "
                "[ $((SECONDS - s)) -lt 90 ] || break; sleep 1; done; "
                "echo GREETD=$(systemctl is-active greetd.service); "
                "echo LABWC=$(pgrep -u onemind-kiosk -x labwc | wc -l); "
                "echo CHROMIUM=$(pgrep -u onemind-kiosk -f "
-               "'[/]usr/lib/chromium/chromium.*--app=http://127.0.0.1:8080/' | wc -l); "
+               "'[/]usr/lib/chromium/chromium.*--app=http://(localhost|127[.]0[.]0[.]1):8080/' | wc -l); "
                "echo CHOICES=$(grep -E '^Name=OneMind (Desktop|Kiosk)$' "
                "/usr/share/wayland-sessions/onemind-{desktop,kiosk}.desktop | wc -l)")
     _, out = vm.run(command, 115)
@@ -2326,7 +2333,7 @@ p=$(pgrep -u onemind-kiosk -x labwc | head -n1)
 ok E "$(tr '\0' '\n' < /proc/$p/environ 2>/dev/null | grep -x 'HOME=.*' | head -n1)"
 s=$SECONDS; until [ -f $h/.config/gtk-3.0/bookmarks ] || [ $((SECONDS - s)) -ge 30 ]; do sleep 1; done
 grep -qxF "davs://$(hostname).local/dav/Home OneMind Files" $h/.config/gtk-3.0/bookmarks 2>/dev/null && ok F ok || ok F bad
-d=$(pgrep -u onemind-kiosk -f '[/]usr/lib/chromium/chromium.*--app=http://127.0.0.1:8080/' | head -n1)
+d=$(pgrep -u onemind-kiosk -f '[/]usr/lib/chromium/chromium.*--app=http://(localhost|127[.]0[.]0[.]1):8080/' | head -n1)
 grep -q '"URLBlocklist"' /proc/$d/root/etc/chromium/policies/managed/onemind-kiosk.json 2>/dev/null && in=locked || in=open
 grep -q '"URLBlocklist"' /etc/chromium/policies/managed/onemind-kiosk.json && out=locked || out=open
 ok G "$in/$out"
@@ -2412,6 +2419,133 @@ else:
 
 
 
+# F58 (CRITERIA-FIRSTBOOT.md section 45): the box's own screen: security keys and the box code while the kiosk is on.
+# A probe run as root in the hub's shell; requests "as the screen account" go through setpriv, as F16 does for its user.
+F58_PROBE = r"""
+import json, os, re, subprocess, time
+GW = "http://127.0.0.1:8080"
+AS_SCREEN = ["setpriv", "--reuid=onemind-kiosk", "--regid=onemind-kiosk", "--clear-groups"]
+def fact(k, v):
+    print(f"F58 {k}={json.dumps(v)}", flush=True)
+def read(path):
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            return f.read()
+    except OSError:
+        return None
+def curl(method, path, as_screen):
+    cmd = (AS_SCREEN if as_screen else []) + ["curl", "-s", "-D", "-", "-X", method, "-H", "Content-Type: application/json",
+           *(["--data", "{}"] if method == "POST" else []), GW + path]
+    out = subprocess.run(cmd, capture_output=True, text=True, timeout=30).stdout
+    head, _, body = out.partition("\r\n\r\n")
+    m = re.match(r"HTTP/\S+ (\d+)", head)
+    return (int(m.group(1)) if m else 0), head.lower(), body
+fido = read("/usr/lib/udev/rules.d/60-fido-id.rules") or ""
+pkg = subprocess.run(["dpkg", "-S", "/usr/lib/udev/rules.d/60-fido-id.rules"], capture_output=True, text=True).stdout
+fact("a", {"rules": bool(fido), "pkg_udev": pkg.split(":", 1)[0].strip() == "udev",
+           "imports_fido_id": 'IMPORT{program}="fido_id"' in fido, "token_env": "ID_SECURITY_TOKEN" in fido,
+           "helper": os.access("/usr/lib/udev/fido_id", os.X_OK)})
+uacc = read("/usr/lib/udev/rules.d/70-uaccess.rules") or ""
+rule = any("ID_SECURITY_TOKEN" in l and 'TAG+="uaccess"' in l for l in uacc.splitlines() if not l.lstrip().startswith("#"))
+seat = None
+if os.path.exists("/data/onemind/kiosk/enabled"):
+    seat = False
+    for _ in range(30):
+        out = subprocess.run(["loginctl", "list-sessions", "--no-legend"], capture_output=True, text=True).stdout
+        for line in out.splitlines():
+            f = line.split()
+            if len(f) >= 3 and f[2] == "onemind-kiosk":
+                show = subprocess.run(["loginctl", "show-session", f[0], "-p", "Seat", "-p", "Active"],
+                                      capture_output=True, text=True).stdout.split()
+                if "Seat=seat0" in show and "Active=yes" in show:
+                    seat = True
+        if seat:
+            break
+        time.sleep(2)
+fact("b", {"uaccess_rule": rule, "kiosk_flag": seat is not None, "seat_session_active": seat})
+pol = None
+try:
+    pol = json.loads(read("/usr/lib/onemind/chromium-kiosk/onemind-kiosk.json") or "")
+except ValueError:
+    pass
+url = subprocess.run(["/usr/lib/onemind/gateway/venv/bin/python3", "-I", "-c",
+                      "import sys; sys.path.insert(0, '/usr/lib/onemind'); import onemind_kiosk as k; print(k.KIOSK_URL)"],
+                     capture_output=True, text=True).stdout.strip()
+fact("c", {"allow_localhost": isinstance(pol, dict) and "http://localhost:8080/*" in pol.get("URLAllowlist", []),
+           "kiosk_url": url})
+st, _, body = curl("GET", "/v1/auth/setup/status", False)
+try:
+    state = json.loads(body).get("state")
+except ValueError:
+    state = None
+fact("d", {"status": st, "state": state})
+st_opts, _, body = curl("POST", "/v1/auth/setup/options", False)
+try:
+    reason = json.loads(body).get("reason")
+except ValueError:
+    reason = None
+st_scr, _, _ = curl("GET", "/v1/instance/kiosk/screen", False)
+fact("e", {"root_options": st_opts, "root_reason": reason, "root_screen": st_scr})
+st_opts, _, body = curl("POST", "/v1/auth/setup/options", True)
+try:
+    challenge = bool(json.loads(body).get("challenge_id"))
+except ValueError:
+    challenge = False
+st_scr, head, body = curl("GET", "/v1/instance/kiosk/screen", True)
+try:
+    shown = (json.loads(body).get("box_code") or {}).get("code")
+except ValueError:
+    shown = None
+try:
+    on_file = json.loads(read("/data/onemind/gateway/box-code.json") or "{}").get("code")
+except ValueError:
+    on_file = None
+fact("f", {"screen_options": st_opts, "challenge": challenge, "screen_status": st_scr,
+           "no_store": "cache-control: no-store" in head, "six_digits": bool(shown and re.fullmatch(r"\d{6}", shown)),
+           "matches_file": bool(shown) and shown == on_file})
+st_scr, _, body = curl("GET", "/v1/instance/kiosk/screen", False)
+fact("g", {"root_screen": st_scr, "no_digits": re.search(r"(?<!\d)\d{6}(?!\d)", body) is None})
+print("F58_DONE", flush=True)
+"""
+
+
+def f58_judge(facts):
+    """(checks, precondition_ok) from the probe's F58 facts (a pure function: test/unit tests it)."""
+    a, b, c, d = facts.get("a", {}), facts.get("b", {}), facts.get("c", {}), facts.get("d", {})
+    e, f, g = facts.get("e", {}), facts.get("f", {}), facts.get("g", {})
+    checks = {
+        "a_fido_rules": all(a.get(k) is True for k in ("rules", "pkg_udev", "imports_fido_id", "token_env", "helper")),
+        "b_uaccess": b.get("uaccess_rule") is True and (b.get("seat_session_active") is True or b.get("kiosk_flag") is False),
+        "c_localhost": c.get("allow_localhost") is True and str(c.get("kiosk_url", "")).startswith("http://localhost:8080/"),
+        "e_root_outside": e.get("root_options") == 403 and e.get("root_reason") == "home_network_required"
+                          and e.get("root_screen") == 404,
+        "f_screen_sees_code": f.get("screen_options") == 200 and f.get("challenge") is True and f.get("screen_status") == 200
+                              and f.get("no_store") is True and f.get("six_digits") is True and f.get("matches_file") is True,
+        "g_root_still_404": g.get("root_screen") == 404 and g.get("no_digits") is True,
+    }
+    return checks, d.get("status") == 200 and d.get("state") == "unclaimed"
+
+
+def f58(vm):
+    vm.mark("F58 the box's own screen: security keys and the box code while the kiosk is on")
+    path = "/run/f58-probe.py"
+    try:
+        send_file(vm, path, F58_PROBE.strip() + "\n")
+        _, out = vm.run(f"{PY} -I {path}; rm -f {path}", 180)
+        facts = {}
+        for k, v in re.findall(r"^F58 (\w)=(.*?)\s*$", out, re.M):
+            try:
+                facts[k] = json.loads(v)
+            except ValueError:
+                facts[k] = {}
+        checks, pre = f58_judge(facts)
+        detail = f"checks={checks} precondition_unclaimed={pre} facts={facts}"
+        record("F58", pre and all(checks.values()) and "F58_DONE" in out,
+               detail if pre else "harness precondition not met (setup is not unclaimed): " + detail)
+    except Exception as exc:  # noqa: BLE001 - a harness failure is a FAIL with its reason, never a crash
+        record("F58", False, str(exc))
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--board", required=True, choices=sorted(ARCH))
@@ -2464,6 +2598,7 @@ def main():
         fil = (re.findall(r"^FILE=(\w+)", out, re.M) or [""])[-1]
         record("F2", body[1] == "200" and body[0] == fil and len(fil) == 64,
                f"code={body[1]} body_sha={body[0][:16]} index_sha={fil[:16]}")
+        f58(vm)   # right after F2, before any check that could create an account (section 45)
 
         vm.mark("FB1 recovery bundle crypto in the installed gateway venv"); fb1(vm)
         vm.mark("F5 PSA admission (H-01)"); f5(vm)
@@ -2487,6 +2622,7 @@ def main():
         nw4 = netcheck.nw4_before(vm)
         vm.mark("F34 the box's own monitor shows the desktop by default (kiosk on)"); f34(vm, a.board)
         vm.mark("F15 the owner shell: key-only SSH, tty2 login, no baked password"); f15(vm)
+        vm.mark("RC1 the owner recovery menu on tty3, the admin login on tty2 (design 25c)"); recoveryconsole.rc1(vm, record)
         vm.mark("F16 audio and Bluetooth on the screen boards (Step 3)"); btmark = f16(vm, a.board)
         vm.mark("F14 onemind completion and man pages (#882)"); f14(vm)
         # round-2 integration: the checks of the skipped OS PRs, in ID order (F20 reboots the box, so it is last)

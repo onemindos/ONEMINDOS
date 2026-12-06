@@ -1,0 +1,9 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+/* The box code on the kiosk screen (KioskScreenCode.tsx): a corner card above everything, never covering the form. */
+.ksc { position: fixed; top: 16px; right: 16px; z-index: 2100; max-width: min(320px, calc(100vw - 32px)); padding: 16px 20px; border-radius: 12px; background: var(--om-color-surface-raised, #1b1f24); color: var(--om-color-text, #fff); border: 2px solid var(--om-color-accent, #3b82f6); box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35); }
+.ksc p { margin: 0; }
+.ksc-title { font-size: 0.95rem; opacity: 0.85; }
+.ksc-code { margin: 6px 0 !important; font-size: 2.6rem; font-weight: 700; letter-spacing: 0.12em; font-variant-numeric: tabular-nums; }
+.ksc-what { font-size: 0.95rem; margin-bottom: 6px !important; }
+.ksc-hint { font-size: 0.85rem; opacity: 0.8; }
+.ksc-pair svg { display: block; width: 220px; height: 220px; margin: 8px auto; }

@@ -32,7 +32,7 @@ from ..taint import ACCEPTABLE_RISK_TYPES
 
 GRANTS_ACCESS = frozenset({
     "data.grant", "host.grant", "plugin.key.enroll", "agent.resume", "node.join", "node.set_role",
-    "tls.acme.set", "backup.kit.issue", "os.update.settings", "agentbrowser.site.allow",
+    "tls.acme.set", "backup.kit.issue", "backup.kit.attach", "os.update.settings", "agentbrowser.site.allow",
     "automation.rule.create", "automation.rule.update", "automation.rule.enable",
 })
 SMB_TYPES = frozenset({"files.share.create"})

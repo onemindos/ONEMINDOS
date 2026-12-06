@@ -12,7 +12,10 @@ import { uuidv4 } from '../../lib/uuid';
 import { useSignedIn } from '../../session';
 import { href } from '../../shell/routes';
 import { record, records, str } from '../records';
-import { useGateway } from '../../lib/gateway';
+import { useGateway, viaSdk } from '../../lib/gateway';
+import { usePoll } from '../../lib/hooks';
+import { Load } from '../parts';
+import type { OneMind } from '@onemind/sdk';
 
 type PlanRequest = components['schemas']['StoragePlanRequest'];
 type ActionType = PlanRequest['type'];
@@ -53,6 +56,27 @@ function why(e: unknown): string {
     return e.message;
   }
   return e instanceof Error ? e.message : String(e);
+}
+
+const STEP_WORD: Record<string, string> = { pending: 'Waiting', running: 'Working', succeeded: 'Done', failed: 'Did not work', skipped: 'Skipped' };
+const FINAL = ['succeeded', 'failed', 'rolled_back', 'needs_attention', 'denied', 'expired', 'cancelled'];
+const STATE_WORD: Record<string, string> = { awaiting_approval: 'Waiting for an owner to approve', approved: 'Approved, about to start', running: 'Running now', succeeded: 'Finished', failed: 'Did not work', rolled_back: 'Undone automatically because a step failed', needs_attention: 'Needs your attention', denied: 'Turned down', expired: 'Expired before it was approved', cancelled: 'Cancelled' };
+
+/** How a filed disk change is going (GET /v1/storage/operations/{id}): its state and, while it runs, the box's step-by-step journal. */
+export function OperationProgress({ sdk, id }: { sdk: OneMind; id: string }) {
+  const op = usePoll(async () => record(await viaSdk(() => sdk.call<unknown>({ method: 'GET', path: `/v1/storage/operations/${encodeURIComponent(id)}` }))), 10_000);
+  const state = str(op.data?.state, '');
+  return <section aria-label="Progress"><h3>How it is going</h3>
+    <Load res={op} what="Loading the progress">{(o) => {
+      const journal = Array.isArray(o.journal) ? records(o.journal) : [];
+      return <>
+        <p role="status"><StatusPill tone={state === 'succeeded' ? 'ok' : ['failed', 'needs_attention', 'rolled_back'].includes(state) ? 'bad' : 'neutral'} label={STATE_WORD[state] ?? str(o.state, 'Not reported')} />
+          {!FINAL.includes(state) && ' This page checks again every few seconds.'}</p>
+        {typeof o.result === 'string' && o.result && <p>{o.result}</p>}
+        {journal.length > 0 && <ol aria-label="Steps">{journal.map((j, i) => <li key={i}>{str(j.phase, str(j.id, `Step ${i + 1}`))} · {STEP_WORD[str(j.state, '')] ?? str(j.state, 'not reported')}{typeof j.note === 'string' && j.note ? ` · ${j.note}` : ''}</li>)}</ol>}
+      </>;
+    }}</Load>
+  </section>;
 }
 
 /** The page already polls the summary and the disks: they come in as props so this adds no requests. */
@@ -138,6 +162,7 @@ function LiveChanges({ token, owner, summary: s, disks: all }: { token: string; 
       {shown.warnings.length > 0 && <ul aria-label="Warnings">{shown.warnings.map((w) => <li key={w} className="om-tone-warn">{w}</li>)}</ul>}
       {!filed && <Button disabled={shown.blocked || busy} onClick={() => void request()}>{busy ? 'Sending request…' : 'Ask for approval'}</Button>}
       {filed && <p role="status">Waiting for an owner. <Link to={href.approval(filed)}>Open it in Approvals</Link></p>}
+      {filed && <OperationProgress sdk={sdk} id={filed} />}
     </section>}
   </Card>;
 }

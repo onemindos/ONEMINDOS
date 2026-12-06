@@ -30,6 +30,7 @@ from ..auth import Principal
 from ..context import Gateway
 from ..errors import ApiError
 from ..netconf import NetSettings
+from .. import screenpeer
 from ..netpath import SCOPE_PATH_KEY, PathClassifier, parse_networks
 from ..permissions import remember as rm
 from . import approver_keys as ak
@@ -127,6 +128,12 @@ def clean_profile_name(raw: str) -> str:
 
 def ctx_of(request: Request) -> AuthContext | None:
     return getattr(request.state, "identity", None)
+
+
+def named_cookie(request: Request, name: str) -> str:
+    """The raw value of one named cookie, or "". H-16: identity is the only module that reads cookies; a caller
+    gets a value to revoke or check, never an authenticated principal from it (cookie auth needs CSRF defence)."""
+    return request.cookies.get(name, "")
 
 
 def source_of(request: Request) -> str:
@@ -273,6 +280,11 @@ class IdentityService:
         fixed = request.scope.get(SCOPE_PATH_KEY)
         if fixed is not None:
             return fixed == "lan"
+        # The box's own screen (kiosk browser or PC desktop, account onemind-kiosk) reaches the gateway on loopback,
+        # which by itself proves nothing (a local proxy can carry the internet there). A loopback connection the
+        # kernel says that account opened is the person at the box: home, as the LAN is (screenpeer.py).
+        if screenpeer.from_box_screen(request):
+            return True
         if ONION_V3.fullmatch(request.url.hostname or ""):
             return False
         return self.classify_path(peer, request.headers) == "lan"
@@ -1104,6 +1116,13 @@ class IdentityService:
         return ApiError(409, "conflict", message, reason="verification_level_unmet", details=details)
 
     # ---- passkeys --------------------------------------------------------------------------------
+    def _fresh_kit_session(self, ctx: AuthContext | None) -> bool:
+        """Design 25c: a session made from a sign-in code typed at the box's console after the owner proved the
+        printed kit there. For 15 minutes it may add a passkey without a step-up, because the owner lost the keys a
+        step-up would need. It gets no other exemption."""
+        s = ctx.session if ctx else None
+        return s is not None and s.auth_method == "kit" and (self.now() - utc(s.created_at)) <= timedelta(minutes=15)
+
     def _person(self, ctx: AuthContext | None) -> UserRow:
         if ctx is None or ctx.user is None:
             raise ApiError(403, "permission_denied", "sign in with a household account (not a static token) to do this")
@@ -1136,7 +1155,10 @@ class IdentityService:
         existing = list(self.repo.all(select(PasskeyRow.id).where(PasskeyRow.user_id == user.id)))
         recovery_id = remote_recovery.registration_id(self, ctx) if recovering else None
         vouched = ""
-        if existing and not recovery_id:  # adding a second key is adding power: prove you hold the first
+        # Design 25c: a session made from a code typed at the box's console after the owner proved the printed kit
+        # there may add a passkey for 15 minutes without a step-up: the owner lost the keys a step-up would need.
+        if existing and not recovery_id and not self._fresh_kit_session(ctx):
+            # adding a second key is adding power: prove you hold the first
             via = self.require_step_up(ctx, ctx.principal, "register a passkey", op="auth.passkeys.register")
             vouched = self._vouch(via)
         proof = ctx.redeemed_step_up.data if vouched and ctx.redeemed_step_up is not None else {}
@@ -2488,9 +2510,14 @@ class IdentityService:
         if not p.is_owner:
             raise self.deny(p, "start a rescue session")
         kit = self._kit_ready(request)
+        # D-046 password_bootstrap: an owner whose account has no stronger factor yet types the account password again
+        # (rescue_password). It ends for that account as soon as it enrols a passkey, an authenticator or a phone key.
+        password = self.password_bootstrap_household()
         if not self.passkeys_active():
-            if kit:  # D-028: no dead end. The printed kit, typed at the console, stands in for a passkey.
-                return {"methods": ["kit"], "kit": True}
+            # D-028: no dead end. The printed kit, typed at the console, stands in for a passkey.
+            methods = (["password"] if password else []) + (["kit"] if kit else [])
+            if methods:
+                return {"methods": methods, "kit": kit}
             raise ApiError(409, "conflict", "no owner passkey is registered on this box, and no emergency kit was issued",
                            reason="no_passkey")
         now = self.now()
@@ -2504,7 +2531,8 @@ class IdentityService:
         allow = list(self.repo.all(select(PasskeyRow.id).where(PasskeyRow.user_id.in_(allow_users))))
         row, raw = self._new_challenge("rescue", user_id=user_id)
         rp_id, _ = self.rp(request)
-        return {"challenge_id": row.id, "expires_at": iso(row.expires_at), "methods": ["passkey"] + (["kit"] if kit else []),
+        return {"challenge_id": row.id, "expires_at": iso(row.expires_at),
+                "methods": ["passkey"] + (["password"] if password else []) + (["kit"] if kit else []),
                 "kit": kit, "publicKey": pk.authentication_options(rp_id=rp_id, challenge=raw, allow=allow)}
 
     @staticmethod
@@ -2554,6 +2582,37 @@ class IdentityService:
                                                 "approval": "kit"}, p)
         return {"credential_id": f"kit:{got['fingerprint']}", "user_id": owners[0] if owners else None,
                 "verified_at": iso(self.now())}
+
+    def rescue_password(self, request: Request, p: Principal, username: str, password: str) -> dict:
+        """D-046 password_bootstrap for the rescue terminal: an owner account with no stronger factor proves a fresh
+        presence with its password, once per session start. Only through the rescue console on this box (it is
+        LAN-only, so this is the home network), with the sign-in failure count and lockout; audited either way. Once
+        the account enrols a passkey, an authenticator or a phone approval key this answers 409 and the passkey (or
+        the printed kit at the box) is needed again. It opens nothing itself."""
+        if not p.is_owner:
+            raise self.deny(p, "start a rescue session")
+        if not self._from_this_box(request):
+            err = self.deny(p, "use a password rescue sign-in away from the rescue console", reason="not_from_console")
+            raise ApiError(err.status, err.error, "the rescue password check is accepted from the rescue console only",
+                           reason="not_from_console")
+        ctx = ctx_of(request)
+        user = self.repo.one(select(UserRow).where(UserRow.username == (username or "").strip().lower()))
+        if user is None or user.disabled or user.role != "owner" or (
+                ctx is not None and ctx.user is not None and ctx.user.id != user.id):
+            now, src = self.now(), source_of(request)
+            self.limiter.check(src, now)
+            self.limiter.fail(src, now)
+            self.emit("auth", "step_up.failed", {"attempted": "rescue session", "approval": "password",
+                                                 "reason": "bad_credentials"}, p, severity="warning")
+            raise ApiError(401, "unauthenticated", "wrong user name or password", reason="bad_credentials")
+        if not self.password_bootstrap_for(user):
+            raise ApiError(409, "conflict", "this account has a passkey or an authenticator now: use your passkey, or "
+                           "the printed kit at the box", reason="password_step_up_refused")
+        self._check_approval_password(request, user, password, p, "rescue session")
+        self.emit("auth", "step_up.succeeded", {"attempted": "rescue session", "credential_id": f"password:{user.id}",
+                                                "approval": "password", "factor": "password",
+                                                "policy": "password_bootstrap", "decision": "D-046"}, p)
+        return {"credential_id": f"password:{user.id}", "user_id": user.id, "verified_at": iso(self.now())}
 
     def rescue_verify(self, request: Request, p: Principal, credential: dict) -> dict:
         """Single-use, two minutes: the assertion must answer a challenge made by rescue_options and

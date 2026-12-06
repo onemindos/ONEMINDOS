@@ -1015,6 +1015,69 @@ def test_kit_reissue_adds_a_key_and_covers_destinations(client, bk):
     assert "backup.key.remove" not in bk.agent.kinds()
 
 
+def test_kit_attach_adds_the_printed_key_to_newer_destinations_only(client, bk):
+    """Design 25a: a destination added after the kit gets the owner key when the owner types the printed key back,
+    so no new kit is needed. Only the current kit's key is accepted, only the uncovered destinations get it, and the
+    key is never kept in the action, the audit log or the database."""
+    from onemind_core.backups.kit import new_owner_key
+
+    one = client.post("/v1/backups/kit", headers=OWNER).json()["one_time"]
+    add_usb(client, bk)
+    dest = bk.repo.destinations()[0].id
+    assert client.get("/v1/backups/kit", headers=OWNER).json()["uncovered_destinations"] == [dest]
+    body = {"groups": one["groups"], "check": one["check"]}
+    assert client.post("/v1/backups/kit/attach", headers=ADULT, json=body).status_code == 403
+    assert client.post("/v1/backups/kit/attach", headers=AGENT, json=body).status_code == 403
+    typo = {"groups": one["groups"], "check": "AAAA" if one["check"] != "AAAA" else "BBBB"}
+    r = client.post("/v1/backups/kit/attach", headers=OWNER, json=typo)
+    assert r.status_code == 422 and r.json()["reason"] == "kit_key_malformed", "the check group catches typos"
+    other = new_owner_key()
+    r = client.post("/v1/backups/kit/attach", headers=OWNER, json={"groups": list(other.groups), "check": other.check})
+    assert r.status_code == 409 and r.json()["reason"] == "kit_key_wrong", "another kit's key is refused"
+    assert "backup.key.add" not in bk.agent.kinds()
+    r = client.post("/v1/backups/kit/attach", headers=OWNER, json=body)
+    assert r.status_code == 200, r.text
+    assert r.json()["action"]["state"] == "succeeded" and r.json()["kit"]["uncovered_destinations"] == []
+    kind, params, _ = bk.agent.jobs[-1]
+    assert kind == "backup.key.add" and params == {"which": "owner", "key": one["owner_key"], "target_ids": [dest]}
+    assert r.json()["action"]["params"] == {} and one["owner_key"] not in json.dumps(r.json())
+    assert bk._attach_keys == {}, "the typed key is dropped once used"
+    # a second destination: only it gets the key
+    r = client.post("/v1/backups/destinations", headers=OWNER,
+                    json={"kind": "usb", "label": "Second disk", "config": {"usb_uuid": "5678-EFGH"}})
+    approve(client, r.json()["id"])
+    second = [d.id for d in bk.repo.destinations() if d.id != dest]
+    client.post("/v1/backups/kit/attach", headers=OWNER, json=body)
+    assert bk.agent.jobs[-1][1]["target_ids"] == second
+    # nothing left to attach: no action is filed
+    r = client.post("/v1/backups/kit/attach", headers=OWNER, json=body)
+    assert r.status_code == 200 and r.json()["action"] is None
+
+
+def test_kit_attach_on_a_box_with_verification_waits_and_holds_nothing_after_a_denial(client, bk):
+    """Attaching widens what the kit opens (hard floor, admin.high_risk): once the box has accounts the static owner
+    token's shortcut gets step_up_required, no key reaches any repository, and a denial drops the held key."""
+    from fastapi.testclient import TestClient
+
+    from test_identity import LOCAL_PEER, setup_bearer_owner
+
+    one = client.post("/v1/backups/kit", headers=OWNER).json()["one_time"]
+    add_usb(client, bk)
+    home = TestClient(client.app, client=LOCAL_PEER)
+    setup_bearer_owner(home)
+    jobs = len(bk.agent.jobs)
+    r = client.post("/v1/backups/kit/attach", headers=OWNER, json={"groups": one["groups"], "check": one["check"]})
+    assert r.status_code == 401 and r.json()["reason"] == "step_up_required", r.text
+    assert "backup.key.add" not in [j[0] for j in bk.agent.jobs[jobs:]]
+    [act] = [a for a in client.get("/v1/actions", headers=OWNER).json() if a["type"] == "backup.kit.attach"]
+    assert act["state"] == "awaiting_approval" and act["params"] == {}
+    assert one["owner_key"] not in json.dumps(act)
+    assert list(bk._attach_keys) == [act["id"]], "held in memory for the approval only"
+    r = client.post(f"/v1/actions/{act['id']}/deny", headers=OWNER, json={})
+    assert r.status_code == 200 and r.json()["state"] == "cancelled", r.text
+    assert bk._attach_keys == {}, "a denied request drops the typed key"
+
+
 def test_disk_key_goes_into_the_kit_and_a_later_kit_names_the_page_that_holds_it(client, bk, settings):
     """D-028: the LUKS recovery key is read for the kit step only, printed, never stored. Confirming the kit
     destroys the node's copy; a later kit then points at the page that holds the key (no new dead end)."""

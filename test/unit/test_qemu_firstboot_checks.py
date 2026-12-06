@@ -211,6 +211,12 @@ for line in sys.stdin:
     def test_f15_got_line_does_not_disturb_the_verdict(self):
         c = self.verdict(GOOD_F15.replace("F15LOGIN", "F15GOT good={'prompt': True} bad={}\nF15LOGIN"))
         self.assertTrue(c["tty2_login"])
+    def test_f15_login_waits_through_the_vhangup_eio(self):
+        # login(1)'s vhangup() makes the pty master read EIO for a moment; returning there sent the password early.
+        py = self.fb.F15_PY
+        handler = py.split("except OSError:", 1)[1].split("if not d:", 1)[0]
+        self.assertIn("continue", handler)
+        self.assertNotIn("return", handler)
 
     def test_f15_never_prints_the_password_or_key(self):
         src = open(os.path.join(ROOT, "test", "qemu", "firstboot.py")).read()

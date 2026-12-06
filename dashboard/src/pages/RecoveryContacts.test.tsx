@@ -126,7 +126,7 @@ it('shows a household adult the invitations addressed to them and nothing to man
   render(<RecoveryContacts />);
   expect(await screen.findByText(/Zeus asked you to be a recovery contact/)).toBeVisible();
   expect(screen.queryByLabelText('Name')).toBeNull();
-  expect(calls.every((c) => c.path === '/v1/auth/recovery/invitations' || c.path === '/v1/auth/legacy/claims')).toBe(true);
+  expect(calls.every((c) => ['/v1/auth/recovery/invitations', '/v1/auth/legacy/invitations', '/v1/auth/legacy/claims'].includes(c.path) && c.method === 'GET')).toBe(true);
 });
 
 it('shows a running recovery to an owner and stops it without a step-up; the waits come from the gateway', async () => {
@@ -199,4 +199,73 @@ it('lets an owner end a granted export, not only an open claim', async () => {
   expect(await screen.findByText(/export open until/)).toBeTruthy();
   await userEvent.setup().click(screen.getByRole('button', { name: 'Cancel claim lcl_3' }));
   expect(calls.find((c) => c.path === '/v1/auth/legacy/claims/lcl_3/cancel')?.body).toEqual({ block: false });
+});
+
+it('tells an adult about a legacy invitation addressed to them, with the wait in plain words', async () => {
+  handlesLegacy = true;
+  state.role = 'adult';
+  gateway((_method, path) => Response.json(path === '/v1/auth/legacy/invitations'
+    ? [{ id: 'rc_8', role: 'legacy', owner_display_name: 'Zeus', invite_expires_at: '2026-12-02T00:00:00Z', cooling_off_days: 30 }] : []));
+  render(<RecoveryContacts />);
+  expect(await screen.findByText(/Zeus asked you to be a legacy contact/)).toBeVisible();
+  expect(screen.getByText(/wait of 30 days/)).toBeVisible();
+  expect(screen.getByText(/Accept in the OneMind phone app/)).toBeVisible();
+});
+
+it('lets the household download the certificate a legacy claimant sent, and says so when it is gone', async () => {
+  handlesLegacy = true;
+  const claim = { id: 'lcl_3', contact_id: 'rc_9', state: 'waiting', created_at: '2026-11-25T00:00:00Z', ends_at: '2026-12-25T00:00:00Z', needs_second: false, second_confirmed: false, granted_at: null, access_until: null, ended_at: null, end_reason: null, certificate_type: 'image/png', contact_display_name: 'Ana' };
+  state.role = 'adult';
+  let gone = false;
+  const headers: (string | null)[] = [];
+  vi.stubGlobal('fetch', vi.fn(async (url: string, init: RequestInit) => {
+    const path = new URL(url).pathname;
+    if (path === '/v1/auth/legacy/claims') return Response.json([claim]);
+    if (path === '/v1/auth/legacy/claims/lcl_3/certificate') {
+      headers.push(new Headers(init.headers).get('Authorization'));
+      return gone ? Response.json({ error: 'not_found', message: 'x' }, { status: 404 }) : new Response(new Blob(['png-bytes'], { type: 'image/png' }), { headers: { 'content-type': 'image/png' } });
+    }
+    return Response.json([]);
+  }));
+  const saved: string[] = [];
+  vi.stubGlobal('URL', Object.assign(URL, { createObjectURL: () => 'blob:cert', revokeObjectURL: () => undefined }));
+  const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) { saved.push(this.download); });
+  render(<RecoveryContacts />);
+  const user = userEvent.setup();
+  await user.click(await screen.findByRole('button', { name: 'Download the certificate of Ana' }));
+  await vi.waitFor(() => expect(saved).toEqual(['death-certificate.png']));
+  expect(headers).toEqual(['Bearer fixture']);
+  gone = true;
+  await user.click(screen.getByRole('button', { name: 'Download the certificate of Ana' }));
+  expect(await screen.findByRole('alert')).toHaveTextContent('no longer on the box');
+  click.mockRestore();
+});
+
+it('lists a legacy invitation for a second adult and says to accept it in the phone app', async () => {
+  handlesLegacy = true;
+  state.role = 'adult';
+  gateway((_method, path) => Response.json(path === '/v1/auth/legacy/invitations' ? [{ id: 'li_1', role: 'legacy', owner_display_name: 'Zeus', invite_expires_at: '2026-12-02T00:00:00Z', cooling_off_days: 30 }] : []));
+  render(<RecoveryContacts />);
+  expect(await screen.findByText(/Zeus asked you to be a legacy contact/)).toBeVisible();
+  expect(screen.getByText(/wait of 30 days/)).toBeVisible();
+});
+
+it('downloads the certificate of a legacy claim as a file the owner chooses to open', async () => {
+  handlesLegacy = true;
+  const claim = { id: 'lcl_1', contact_id: 'rc_9', state: 'waiting', created_at: '2026-11-25T00:00:00Z', ends_at: '2026-12-25T00:00:00Z', needs_second: false, second_confirmed: false, granted_at: null, access_until: null, ended_at: null, end_reason: null, certificate_type: 'application/pdf', contact_display_name: 'Ana' };
+  state.role = 'owner';
+  const calls = gateway((_m, path) => {
+    if (path === '/v1/auth/legacy/claims') return Response.json([claim]);
+    if (path === '/v1/auth/legacy/claims/lcl_1/certificate') return new Response('%PDF', { headers: { 'content-type': 'application/pdf' } });
+    if (path === '/v1/auth/recovery/settings') return Response.json(waits);
+    return Response.json([]);
+  });
+  let saved = '';
+  vi.stubGlobal('URL', Object.assign(URL, { createObjectURL: () => 'blob:cert', revokeObjectURL: vi.fn() }));
+  const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) { saved = this.download; });
+  render(<RecoveryContacts />);
+  await userEvent.setup().click(await screen.findByRole('button', { name: "Download the certificate of Ana" }));
+  await vi.waitFor(() => expect(saved).toBe('death-certificate.pdf'));
+  expect(calls.some((c) => c.method === 'GET' && c.path === '/v1/auth/legacy/claims/lcl_1/certificate')).toBe(true);
+  click.mockRestore();
 });

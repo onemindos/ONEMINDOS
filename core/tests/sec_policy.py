@@ -239,6 +239,25 @@ POLICY |= {
     ("POST", "/v1/auth/rescue/kit"): Row({**OWNER_ONLY, "owner": 403}, w.p_rescue_kit,
                                           "D-028 3.13: accepted from the box itself only; the matrix probe is a network source, "
                                           "so even the owner is refused before the key is looked at", ID),
+    ("POST", "/v1/auth/rescue/password"): Row({**OWNER_ONLY, "owner": 403}, w.p_rescue_password,
+                                               "D-046 password stand-in for the rescue terminal: accepted from the rescue "
+                                               "console on the box only; the matrix probe is a network source", ID),
+    # Design 25c: owner recovery with the kit at the box. Only the box's own console (loopback plus the console key)
+    # gets past the gate, so every bearer token, the owner's included, gets 403; the console is tested in
+    # test_recovery_kit_console.py. The redeem route takes a one-time code made at the console: 401 without one.
+    ("POST", "/v1/auth/recovery/kit"): Row(cells(403), w.p_missing("/v1/auth/recovery/kit", json={"groups": ["AAAA"] * 13, "check": "AAAA"}),
+                                           "25c console only", ID),
+    ("GET", "/v1/auth/recovery/kit/owners"): Row(cells(403), w.p_static("/v1/auth/recovery/kit/owners"), "25c console only", ID),
+    ("POST", "/v1/auth/recovery/kit/password"): Row(cells(403), w.p_missing("/v1/auth/recovery/kit/password",
+                                                    json={"user_id": "usr_x", "password": "a long password"}), "25c console only", ID),
+    ("POST", "/v1/auth/recovery/kit/authenticator/clear"): Row(cells(403), w.p_missing(
+        "/v1/auth/recovery/kit/authenticator/clear", json={"user_id": "usr_x"}), "25c console only", ID),
+    ("POST", "/v1/auth/recovery/kit/passkeys/remove"): Row(cells(403), w.p_missing(
+        "/v1/auth/recovery/kit/passkeys/remove", json={"user_id": "usr_x", "credential_id": "c"}), "25c console only", ID),
+    ("POST", "/v1/auth/recovery/kit/sign-in-code"): Row(cells(403), w.p_missing(
+        "/v1/auth/recovery/kit/sign-in-code", json={"user_id": "usr_x"}), "25c console only", ID),
+    ("POST", "/v1/auth/recovery/kit/redeem"): Row(cells(401), w.p_missing("/v1/auth/recovery/kit/redeem",
+                                                  json={"code": "AAAA-BBBB-CCCC"}), "25c a code made at the console", ID),
     ("GET", "/signin"): Row(OPEN, w.p_static("/signin"), "the sign-in page is public", ID),
     # 25d recovery contacts (D-028): an owner's signed-in session only (a static token holds no session), the
     # invitee's own list, the box-signed invite as the only credential to accept, and the contact principal alone
@@ -747,6 +766,8 @@ POLICY |= {
                                              f"{_BACKUPS}: only the owner files a kit request"),
     ("POST", "/v1/backups/kit/{action_id}/claim"): Row(OWNER_ONLY_404, w.p_static("/v1/backups/kit/act_missing/claim"),
                                                        f"{_BACKUPS}: only the approving owner session claims the key"),
+    ("POST", "/v1/backups/kit/attach"): Row(OFF_OWNER_ONLY, w.p_missing("/v1/backups/kit/attach", json={"groups": ["AAAA"] * 13, "check": "AAAA"}),
+                                            f"{_BACKUPS}: the emergency kit is owner only (25a: attach it to newer destinations)"),
     ("POST", "/v1/backups/kit/confirm"): Row(OWNER_ONLY_404, w.p_missing("/v1/backups/kit/confirm", json={"answers": {}}),
                                              f"{_BACKUPS}: the emergency kit is owner only"),
     # ---- first-run settings (contract 12.41) ----------------------------------------------------------------
@@ -756,6 +777,17 @@ POLICY |= {
         "files": {"settings.yaml": "schema: unsupported"}}), "config-as-code: owner-only dry run validates the version"),
     ("POST", "/v1/config/apply"): Row(grid(422, 403, 403, 403, 403), w.p_missing("/v1/config/apply", json={
         "files": {"settings.yaml": "schema: unsupported"}, "revision": "a" * 64}), "config-as-code: owner-only filing"),
+    # ---- recovery bundles (BOX-EXPORT-IMPORT §8, §9): the owner's alone, never an agent's ------------------
+    ("GET", "/v1/box/bundle/preview"): Row(ONLY_OWNER, w.p_static("/v1/box/bundle/preview"),
+                                           "box bundle: owner-only export preview"),
+    ("POST", "/v1/box/exports"): Row(grid(422, 403, 403, 403, 403), w.p_missing("/v1/box/exports", json={
+        "recovery_key": "not a key"}), "box bundle: owner-only export request; the owner approves"),
+    ("GET", "/v1/box/exports/{export_id}/file"): Row(grid(404, 403, 403, 403, 403), w.p_static("/v1/box/exports/missing/file"),
+                                                     "box bundle: only an owner downloads a sealed export"),
+    ("POST", "/v1/box/imports/inspect"): Row(grid(422, 403, 403, 403, 403), w.p_missing("/v1/box/imports/inspect", json={
+        "bundle": "not base64!"}), "box bundle: owner-only inspection, writes nothing"),
+    ("POST", "/v1/box/imports"): Row(grid(422, 403, 403, 403, 403), w.p_missing("/v1/box/imports", json={
+        "bundle": "not base64!"}), "box bundle: owner-only import request; the owner approves"),
     ("GET", "/v1/onboarding/settings"): Row(ONLY_OWNER, w.p_static("/v1/onboarding/settings"), "contract 12.41: owner only, audited"),
     ("PUT", "/v1/onboarding/settings"): Row(ONLY_OWNER, w.p_missing("/v1/onboarding/settings", json={
         "box_name": "home-hub", "time_zone": "UTC", "backup_choice": "later"}), "contract 12.41: owner only, audited"),
@@ -1288,17 +1320,6 @@ POLICY |= {
                             f"{_SSH}: only an owner asks to switch SSH on or off (409: no host service here); never an agent"),
 }
 
-# ---- The dashboard Terminal (worklist #35: core/onemind_core/routers/terminal.py) ----------------------------------
-# Owner only. This world has no box terminal socket, so the owner's ticket request answers 409 terminal_unavailable
-# before any step-up; test_terminal.py covers the session and step-up paths. The WebSocket is a middleware (its ticket is
-# the credential), like the machine console, so it has no row here.
-_TERM = "core/onemind_core/routers/terminal.py"
-POLICY |= {
-    ("GET", "/v1/terminal"): Row(ONLY_OWNER, w.p_static("/v1/terminal"), f"{_TERM}: whether the box can open a shell; owner only"),
-    ("POST", "/v1/terminal/sessions"): Row(grid(409, 403, 403, 403, 403), lambda _w: w.Req("/v1/terminal/sessions"),
-                                           f"{_TERM}: only an owner asks for a shell ticket (409: no terminal service here); never an agent"),
-}
-
 # ---- WebDAV app passwords (files-webdav, #722: core/onemind_core/routers/webdav.py) --------------------------
 # The /dav tree is a middleware outside the router (files/webdav.py): it takes only app passwords, so every
 # bearer token gets 401 there; core/tests/test_files_webdav.py covers it, including each token kind.
@@ -1532,6 +1553,10 @@ POLICY |= {
     # enabled=false only removes a flag file that is not there on a test box, so the probe changes nothing.
     ("PUT", "/v1/instance/kiosk"): Row(ONLY_OWNER, w.p_kiosk_put,
                                        f"{_KIOSK}: only the owner changes the screen; an agent can never switch it"),
+    # The box code reaches only the box screen's account over loopback (screenpeer.py); every principal, token or
+    # not, is 404 from anywhere else, so the route is no oracle.
+    ("GET", "/v1/instance/kiosk/screen"): Row(cells(404), w.p_static("/v1/instance/kiosk/screen"),
+                                              f"{_KIOSK}: the box's own screen only; 404 to every caller elsewhere"),
 }
 
 # ---- the box's screen settings (I17: core/onemind_core/routers/display.py) -----------------------------------
