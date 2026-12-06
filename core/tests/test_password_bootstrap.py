@@ -149,3 +149,56 @@ def test_policy_off_restores_the_l1_only_rule(lvc, clock):
     assert r.status_code == 409 and r.json()["reason"] == "password_approval_refused", r.text
     ok = file_action(lvc, clock, "app.install", {"app_id": "uptime-kuma"}, "boot-off-install")
     assert password_approve(lvc, ok).status_code == 200
+
+
+def _password_step_up(c: TestClient, r) -> dict:
+    """Answer a 401 step_up_required with the password (D-046) and return headers carrying the grant."""
+    assert r.status_code == 401, r.text
+    step = next(d["step_up"] for d in r.json()["details"] if "step_up" in d)
+    assert step["password_available"] is True, step
+    opts = c.post("/v1/auth/step-up/options", json={"op": step["op"], "target": step["target"], "body": step["body"],
+                                                    "method": "password"}, headers=csrf(c))
+    assert opts.status_code == 200, opts.text
+    g = c.post("/v1/auth/step-up", json={"password": {"challenge": opts.json()["challenge"], "password": PASSWORD}},
+               headers=csrf(c))
+    assert g.status_code == 200, g.text
+    return {**csrf(c), "OneMind-Step-Up": g.json()["step_up"]}
+
+
+@pytest.mark.rules_may_fire
+def test_settings_ai_key_and_rule_work_with_the_password(lvc):
+    """Train alpha-4: Settings > AI (#1757) under D-046. A password-only owner approves the key change (ai.settings.set)
+    and turns on the built-in AI's start-apps rule (a proven-key loosening) by typing the password again; once the
+    account has a passkey the password no longer does."""
+    from onemind_core.appsecrets.crypto import seal_values
+    from onemind_core.legacy.aikey import NAMESPACE
+    from test_ai_settings import AI, KEY
+
+    setup_owner(lvc)
+    public = lvc.get("/v1/secrets/public-key", headers=csrf(lvc)).json()
+    body = {"provider": "anthropic", "expected_version": lvc.get(AI, headers=csrf(lvc)).json()["version"], "key": "set",
+            "sealed": seal_values(public, f"{NAMESPACE}/anthropic", {"provider": {"api_key": KEY}}),
+            "model": "claude-opus-5-5", "chat_enabled": True}
+    filed = lvc.post(AI + "/settings", json=body, headers={**csrf(lvc), "Idempotency-Key": "pw-ai-key"})
+    assert filed.status_code == 202, filed.text
+    ok = password_approve(lvc, filed.json()["id"])
+    assert ok.status_code == 200 and ok.json()["state"] == "succeeded", ok.text
+    view = lvc.get(AI, headers=csrf(lvc)).json()
+    assert view["key_set"] is True and view["key_last4"] == KEY[-4:]
+
+    rule = {"app_start": True}
+    r = lvc.put(AI + "/rules", json=rule, headers={**csrf(lvc), "Idempotency-Key": "pw-ai-rule"})
+    on = lvc.put(AI + "/rules", json=rule, headers={**_password_step_up(lvc, r), "Idempotency-Key": "pw-ai-rule"})
+    assert on.status_code == 200 and on.json()["on"] is True and on.json()["mode"] == "auto", on.text
+    off = lvc.put(AI + "/rules", json={"app_start": False}, headers={**csrf(lvc), "Idempotency-Key": "pw-ai-off"})
+    assert off.status_code == 200 and off.json()["on"] is False, off.text
+
+    add_key(lvc, SoftAuthenticator(), "phone")  # a stronger factor ends the policy for this account
+    r = lvc.put(AI + "/rules", json=rule, headers={**csrf(lvc), "Idempotency-Key": "pw-ai-rule-2"})
+    assert r.status_code == 401, r.text
+    step = next(d["step_up"] for d in r.json()["details"] if "step_up" in d)
+    assert not step.get("password_available"), step
+    opts = lvc.post("/v1/auth/step-up/options", json={"op": step["op"], "target": step["target"], "body": step["body"],
+                                                      "method": "password"}, headers=csrf(lvc))
+    assert opts.status_code == 409 and opts.json()["reason"] == "password_step_up_refused", opts.text
+
