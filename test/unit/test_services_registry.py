@@ -23,6 +23,7 @@ NEVER_RESTART = {
     "onemind-rescue.service", "onemind-firstboot.service", "onemind-host.service", "onemind-host.socket",
     "onemind-data-layout.service", "onemind-data-encrypt.service", "onemind-factory-reset.service",
     "onemind-recovery.service", "onemind-health-gate.service", "onemind-box-recovery.service",
+    "onemind-data-rollback.service", "onemind-data-snapshot.service",
 }
 
 

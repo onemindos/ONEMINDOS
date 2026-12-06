@@ -73,6 +73,13 @@ CEILINGS = {
     # k3s, kills what is left in its cgroup, unmounts /data, closes the encrypted disk and powers the box off. It
     # runs only when upsmon starts it on a low battery (onemind-ups.service and -monitor are under the default).
     "onemind-ups-shutdown.service": 9.7,
+    # 5. The local data snapshot before an update and its restore after a rollback (internal/datasnap, 2026-12-06).
+    #    Both must mount the btrfs top level and create, rename and delete subvolumes, which needs CAP_SYS_ADMIN and
+    #    the @mount system calls; every other sandbox line is on (no network, private mounts, read-only system).
+    #    Not measured when written (no systemd-analyze on the build Mac): lower both to the score plus 0.3 that the
+    #    first CI run prints.
+    "onemind-data-snapshot.service": 9.6,
+    "onemind-data-rollback.service": 9.6,
 }
 
 

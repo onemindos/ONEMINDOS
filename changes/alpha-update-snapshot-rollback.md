@@ -1,0 +1,5 @@
+---
+pr: pending
+branch: alpha/update-snapshot-rollback
+---
+Updates that keep the data safe (note 20, section 4, gaps 1 and 2). Before every OS update the box now takes a read-only btrfs snapshot of its data on the data disk itself, even when no backup destination is set up, keeps the newest two, and records it in the update status (onemind update status shows it); a box that cannot have one (ext4 data, a locked disk, a compose or developer install) installs anyway and says why. When the health gate rolls a new version back, the next boot puts the data from before the update back before anything starts, carries the gate's verdict and the update history over, and keeps what the new version wrote as a second read-only snapshot, so nothing is lost; an owner's go-back after a commit keeps the data. New rule for the gateway: database steps are additive only (no DROP or RENAME in the release that stops using something), checked by scripts/check-additive-migrations.py. QEMU battery case T4d (CRITERIA.md section 6) proves the restore on T4's rollback.

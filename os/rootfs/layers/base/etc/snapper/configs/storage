@@ -2,8 +2,10 @@
 # snapper: timeline snapshots of the owner's files, and nothing else (plan PR 6, #152).
 # SUBVOLUME is the @storage subvolume of the btrfs /data (data-storage.mount, made by data_encrypt.py). Its snapshots go
 # in @storage/.snapshots, a subvolume data_encrypt.py makes inside it. The k3s data and the databases are in @ (a
-# different subvolume) and are never snapshotted: a snapshot taken while a database writes is not a backup, and restic
-# plus the app dumps are the backups. The root is read-only and slot-owned, so there is no config for it.
+# different subvolume) and snapper never snapshots them: a snapshot taken while a database writes is not a backup, and
+# restic plus the app dumps are the backups. The one exception is not a backup either: right before an OS update the
+# updater keeps a short-lived read-only snapshot of @ that a rollback puts back (internal/datasnap, the newest 2 are
+# kept, outside this config). The root is read-only and slot-owned, so there is no config for it.
 # The snapshots are on the same disk: they undo a deleted or overwritten file, they do not replace a backup.
 SUBVOLUME="/data/storage"
 FSTYPE="btrfs"
