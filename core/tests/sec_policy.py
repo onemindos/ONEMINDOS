@@ -429,6 +429,9 @@ POLICY |= {
     ("GET", "/v1/map/regions"): Row(cells(200, **GONE, child=403, plugin=DECIDE, automation=DECIDE, node=DECIDE),
                                     w.p_static("/v1/map/regions"),
                                     "Map uses nodes:read; the security fixture has no catalogue, so the state is not_configured"),
+    ("GET", "/v1/map/places"): Row(cells(200, **GONE, child=403, plugin=DECIDE, automation=DECIDE, node=DECIDE),
+                                   w.p_static("/v1/map/places?q=Springfield"),
+                                   "Map uses nodes:read: the offline place search (GeoNames index in the image), read only"),
     ("GET", "/v1/map/imports"): Row(cells(403, **GONE, owner=409, **PENDING_DENY), w.p_static("/v1/map/imports"),
                                     "Only an owner sees the files waiting to be imported; the fixture has no pack volume (409)"),
     ("GET", "/v1/map/packs/{pack_id}/archive"): Row(
