@@ -1,6 +1,414 @@
 {
   "components": {
     "schemas": {
+      "AIChat": {
+        "properties": {
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "state": {
+            "description": "ready: provider key and chat on; off: set up but turned off; on_box: the on-box model answers",
+            "enum": [
+              "ready",
+              "off",
+              "not_set_up",
+              "on_box"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "state",
+          "message"
+        ],
+        "title": "AIChat",
+        "type": "object"
+      },
+      "AIModelOption": {
+        "properties": {
+          "display_name": {
+            "title": "Display Name",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "display_name"
+        ],
+        "title": "AIModelOption",
+        "type": "object"
+      },
+      "AIProvider": {
+        "properties": {
+          "default_model": {
+            "title": "Default Model",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "label",
+          "default_model"
+        ],
+        "title": "AIProvider",
+        "type": "object"
+      },
+      "AIRule": {
+        "properties": {
+          "expires_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At"
+          },
+          "mode": {
+            "description": "agent:legacy's permission mode",
+            "title": "Mode",
+            "type": "string"
+          },
+          "on": {
+            "description": "the built-in AI may start installed apps without asking",
+            "title": "On",
+            "type": "boolean"
+          },
+          "policy_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Policy Id"
+          },
+          "state": {
+            "enum": [
+              "active",
+              "paused",
+              "off"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "text": {
+            "description": "the written rule, as the owner reads it",
+            "items": {
+              "type": "string"
+            },
+            "title": "Text",
+            "type": "array"
+          }
+        },
+        "required": [
+          "on",
+          "state",
+          "mode",
+          "text"
+        ],
+        "title": "AIRule",
+        "type": "object"
+      },
+      "AIRuleChange": {
+        "additionalProperties": false,
+        "properties": {
+          "app_start": {
+            "description": "true: the built-in AI may start installed apps without asking",
+            "title": "App Start",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "app_start"
+        ],
+        "title": "AIRuleChange",
+        "type": "object"
+      },
+      "AISettingsChange": {
+        "additionalProperties": false,
+        "properties": {
+          "chat_enabled": {
+            "default": false,
+            "description": "turn Legacy chat on with this provider",
+            "title": "Chat Enabled",
+            "type": "boolean"
+          },
+          "expected_version": {
+            "description": "the version GET /v1/ai showed; 0 when nothing was saved yet",
+            "maximum": 2147483646.0,
+            "minimum": 0.0,
+            "title": "Expected Version",
+            "type": "integer"
+          },
+          "key": {
+            "default": "keep",
+            "description": "keep the stored key, set a new one, or clear it",
+            "pattern": "^(keep|set|clear)$",
+            "title": "Key",
+            "type": "string"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "maxLength": 80,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "the provider's model id, e.g. claude-opus-5-5",
+            "title": "Model"
+          },
+          "provider": {
+            "description": "anthropic (more providers later)",
+            "pattern": "^[a-z][a-z0-9-]{0,31}$",
+            "title": "Provider",
+            "type": "string"
+          },
+          "sealed": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SealedInput"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "with key=set: {\"values\": {\"provider\": {\"api_key\": \"...\"}}} sealed to GET /v1/secrets/public-key with the context onemind/app-secrets/@ai/<provider>"
+          }
+        },
+        "required": [
+          "provider",
+          "expected_version"
+        ],
+        "title": "AISettingsChange",
+        "type": "object"
+      },
+      "AITestRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "model": {
+            "anyOf": [
+              {
+                "maxLength": 80,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
+          },
+          "provider": {
+            "pattern": "^[a-z][a-z0-9-]{0,31}$",
+            "title": "Provider",
+            "type": "string"
+          },
+          "sealed": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SealedInput"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "a key to try, sealed like POST /v1/ai/settings; left out, the stored key is tried"
+          }
+        },
+        "required": [
+          "provider"
+        ],
+        "title": "AITestRequest",
+        "type": "object"
+      },
+      "AITestResult": {
+        "properties": {
+          "message": {
+            "description": "Connected: <model>, or why not, in plain words",
+            "title": "Message",
+            "type": "string"
+          },
+          "models": {
+            "items": {
+              "$ref": "#/components/schemas/AIModelOption"
+            },
+            "title": "Models",
+            "type": "array"
+          },
+          "ok": {
+            "title": "Ok",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok",
+          "message",
+          "models"
+        ],
+        "title": "AITestResult",
+        "type": "object"
+      },
+      "AIView": {
+        "properties": {
+          "chat": {
+            "$ref": "#/components/schemas/AIChat"
+          },
+          "chat_enabled": {
+            "title": "Chat Enabled",
+            "type": "boolean"
+          },
+          "data_notice": {
+            "title": "Data Notice",
+            "type": "string"
+          },
+          "key_last4": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "the only part of the key shown again; the key itself never is",
+            "title": "Key Last4"
+          },
+          "key_set": {
+            "title": "Key Set",
+            "type": "boolean"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
+          },
+          "pending_action_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "an ai.settings.set request waiting in Approvals",
+            "title": "Pending Action Id"
+          },
+          "provider": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Provider"
+          },
+          "providers": {
+            "items": {
+              "$ref": "#/components/schemas/AIProvider"
+            },
+            "title": "Providers",
+            "type": "array"
+          },
+          "rule": {
+            "$ref": "#/components/schemas/AIRule"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          },
+          "version": {
+            "description": "send as expected_version with POST /v1/ai/settings",
+            "title": "Version",
+            "type": "integer"
+          },
+          "voice": {
+            "$ref": "#/components/schemas/AIVoice"
+          }
+        },
+        "required": [
+          "providers",
+          "provider",
+          "model",
+          "chat_enabled",
+          "key_set",
+          "key_last4",
+          "version",
+          "chat",
+          "voice",
+          "rule",
+          "data_notice"
+        ],
+        "title": "AIView",
+        "type": "object"
+      },
+      "AIVoice": {
+        "properties": {
+          "available": {
+            "title": "Available",
+            "type": "boolean"
+          },
+          "engine": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Engine"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          }
+        },
+        "required": [
+          "available",
+          "message"
+        ],
+        "title": "AIVoice",
+        "type": "object"
+      },
       "About": {
         "description": "GET /v1/os/about.",
         "properties": {
@@ -4928,7 +5336,7 @@
             "type": "string"
           },
           "legacy": {
-            "description": "not_set_up: the box has no on-box model, so the brief is the plain facts",
+            "description": "not_set_up: no model is set up (no AI key in Settings > AI and no on-box model), so the brief is the plain facts",
             "enum": [
               "ready",
               "not_set_up",
@@ -39464,6 +39872,361 @@
         "summary": "Agent Runs",
         "tags": [
           "agents"
+        ]
+      }
+    },
+    "/v1/ai": {
+      "get": {
+        "description": "The AI settings. The key is never returned: only whether one is stored and its last four characters.",
+        "operationId": "ai.get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AIView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "actions:approve"
+            ]
+          }
+        ],
+        "summary": "Get Ai",
+        "tags": [
+          "ai"
+        ]
+      }
+    },
+    "/v1/ai/rules": {
+      "put": {
+        "description": "Turn the built-in AI's rule on (a loosening: the security-settings step-up, a proven key) or off (L0).",
+        "operationId": "ai.rules.set",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "maxLength": 200,
+              "minLength": 1,
+              "title": "Idempotency-Key",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AIRuleChange"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AIRule"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "stale_precondition, expired, conflict or policy_refused"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request body over its limit (payload_too_large)"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request failed validation (conflict, with the bad fields in message)"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "actions:approve"
+            ]
+          }
+        ],
+        "summary": "Set Rules",
+        "tags": [
+          "ai"
+        ]
+      }
+    },
+    "/v1/ai/settings": {
+      "post": {
+        "description": "File a change for an owner to approve (the sensitive tier's step-up). A new key travels sealed.",
+        "operationId": "ai.settings.request_change",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "maxLength": 200,
+              "minLength": 1,
+              "title": "Idempotency-Key",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AISettingsChange"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Action"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Action"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "stale_precondition, expired, conflict or policy_refused"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request body over its limit (payload_too_large)"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request failed validation (conflict, with the bad fields in message)"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "actions:approve"
+            ]
+          }
+        ],
+        "summary": "Request Change",
+        "tags": [
+          "ai"
+        ]
+      }
+    },
+    "/v1/ai/test": {
+      "post": {
+        "description": "Ask the provider which models the key may use. Nothing is stored; the key is never echoed.",
+        "operationId": "ai.test",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "maxLength": 200,
+              "minLength": 1,
+              "title": "Idempotency-Key",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AITestRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AITestResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request body over its limit (payload_too_large)"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request failed validation (conflict, with the bad fields in message)"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "actions:approve"
+            ]
+          }
+        ],
+        "summary": "Test Key",
+        "tags": [
+          "ai"
         ]
       }
     },

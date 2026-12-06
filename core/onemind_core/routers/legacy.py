@@ -3,7 +3,6 @@
 
 import asyncio
 import json
-import shutil
 from contextlib import aclosing
 from datetime import datetime
 from typing import Annotated, Literal, NotRequired, TypedDict
@@ -31,9 +30,11 @@ from ..legacy.agenttools import SCOPE as AGENTS_SCOPE, AgentTools
 from ..legacy import brief
 from ..legacy.bus import LegacyBus
 from ..legacy.context import Context, context_references, safe_context
-from ..legacy.model import LegacySettings, ModelError, Ollama
+from ..legacy.aikey import LegacyModel
+from ..legacy.model import LegacySettings, ModelError
 from ..legacy.durable import TurnJournal, turn_id
 from ..legacy.runtime import LEGACY, Runtime
+from .ai import effective_speech_engine
 from .builtin_apps import IdempotencyKey
 
 ORDER = 349
@@ -91,7 +92,7 @@ class Briefing(JsonBody):
     generated_at: datetime
     sections: list[BriefSection] = Field(description="Facts assembled by fixed rules, each with its source and link")
     legacy: Literal["ready", "not_set_up", "unavailable"] = Field(
-        description="not_set_up: the box has no on-box model, so the brief is the plain facts")
+        description="not_set_up: no model is set up (no AI key in Settings > AI and no on-box model), so the brief is the plain facts")
     worded_by: Literal["rules", "legacy"]
     summary: str | None = Field(default=None, description="Legacy's wording of the same facts (words=legacy only)")
 
@@ -143,7 +144,10 @@ def user_timezone(name: str) -> ZoneInfo:
 def register(app: FastAPI, gw: Gateway) -> None:
     cfg = gw.settings.section(LegacySettings)
     bus = LegacyBus(gw.bus, getattr(app.state, "agent_runs", None))  # MH-13: set by routers/agents.py
-    runtime = Runtime(app, gw, Ollama(cfg))
+    # Settings > AI (#33): the provider key when chat is on there, else the on-box model (routers/ai.py, ORDER 348).
+    model = LegacyModel(cfg, getattr(app.state, "ai_settings", None))
+    app.state.legacy_model = model
+    runtime = Runtime(app, gw, model)
     app.state.agent_queries = AgentQueries(gw)  # MH-10: an agent's permission question becomes an Approvals card
     # MH-14: the hub prompts from its own account, so cutting agent users does not stop it; the tools read the
     # same Stop/kill switch the gateway enforces (agent_stop.held covers both) before every prompt and answer.
@@ -169,7 +173,7 @@ def register(app: FastAPI, gw: Gateway) -> None:
 
     async def word(request, p, sections):
         """Legacy words the rule-made facts, or the brief stays plain. Returns (legacy state, summary)."""
-        if not cfg.model:
+        if not model.ready():
             return "not_set_up", None
         text = []
         try:
@@ -205,7 +209,7 @@ def register(app: FastAPI, gw: Gateway) -> None:
             rows = attention[label + "s"]
             parts.append(f"{label.capitalize()}s unavailable" if rows is None else
                          f"{len(rows)} {label}" + ("" if len(rows) == 1 else "s"))
-        legacy, summary = ("ready" if cfg.model else "not_set_up"), None
+        legacy, summary = ("ready" if model.ready() else "not_set_up"), None
         if words == "legacy":
             legacy, summary = await word(request, p, sections)
         return Briefing(text=f"{greeting}. {' · '.join(parts)}.", period=period, generated_at=gw.clock(),
@@ -218,7 +222,7 @@ def register(app: FastAPI, gw: Gateway) -> None:
     async def speak(body: Speak, request: Request, p: Principal = Depends(gw.principal)):
         """Read an answer aloud with the box's own voice (espeak-ng). The audio is made here and never stored."""
         author(request, p)
-        engine = cfg.speech_engine and shutil.which(cfg.speech_engine)
+        engine = effective_speech_engine(cfg)
         if not engine:
             raise ApiError(503, "unavailable", "The box has no voice engine set up")
         try:
@@ -243,8 +247,9 @@ def register(app: FastAPI, gw: Gateway) -> None:
               openapi_extra={"security": [{"bearer": ["builtin-records:write"]}]})
     async def turn(body: Turn, key: IdempotencyKey, request: Request, p: Principal = Depends(gw.principal)):
         entry = author(request, p)
-        if not cfg.model:
-            raise ApiError(503, "unavailable", "Legacy needs an on-box model")
+        if not model.ready():
+            raise ApiError(503, "unavailable", "Legacy is not set up: add an AI key in Settings > AI, or set up an "
+                           "on-box model", reason="legacy_not_set_up")
         if body.continue_from is not None and body.conversation_id is not None:
             raise ApiError(422, "conflict", "Continue from an earlier conversation or reopen one, not both")
         if body.intent == "place" and not body.place_id:
@@ -374,7 +379,10 @@ def register(app: FastAPI, gw: Gateway) -> None:
                     yield event
             except ApiError as exc:
                 yield {"type": "error", "error": exc.error, "message": exc.message}
-            except (ModelError, TimeoutError, ValueError):
+            except ModelError as exc:
+                yield {"type": "error", "error": "legacy_unavailable",
+                       "message": exc.plain or "Legacy could not finish this turn"}
+            except (TimeoutError, ValueError):
                 yield {"type": "error", "error": "legacy_unavailable", "message": "Legacy could not finish this turn"}
 
         async def response():

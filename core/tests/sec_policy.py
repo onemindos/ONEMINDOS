@@ -1768,6 +1768,14 @@ POLICY |= {
                                                          "connectors: the GitHub Issues backup status is the owner's"),
     ("PUT", "/v1/connectors/github/offline-backup"): Row(grid(200, 403, 403, 403, 403), w.p_missing(
         "/v1/connectors/github/offline-backup", json={"enabled": False}, headers=_KEY), "connectors: only the owner schedules the GitHub backup"),
+    # Settings > AI (routers/ai.py, #33/#34): the provider key and the built-in AI's rule are the owner's alone.
+    ("GET", "/v1/ai"): Row(ONLY_OWNER, w.p_static("/v1/ai"), "AI settings: only the owner sees the provider set-up"),
+    ("POST", "/v1/ai/settings"): Row(grid(422, 403, 403, 403, 403), w.p_missing("/v1/ai/settings", json={}, headers=_KEY),
+                                     "AI settings: only the owner files a key or model change (422: empty probe body)"),
+    ("POST", "/v1/ai/test"): Row(ONLY_OWNER, w.p_missing("/v1/ai/test", json={"provider": "anthropic"}, headers=_KEY),
+                                 "AI settings: only the owner tries a key (none stored: answered without a call)"),
+    ("PUT", "/v1/ai/rules"): Row(ONLY_OWNER, w.p_missing("/v1/ai/rules", json={"app_start": False}, headers=_KEY),
+                                 "AI settings: only the owner sets the built-in AI's rule (off is a tightening)"),
     # Vault (routers/vault.py): sealed credentials are the owner's, always (actions:approve plus an owner check).
     ("GET", "/v1/vault/credentials"): Row(ONLY_OWNER, w.p_static("/v1/vault/credentials"),
                                           "Vault: only the owner lists credential names and versions"),

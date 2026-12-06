@@ -117,6 +117,8 @@ STEP_UP_ROWS = {
     "approvals.policies.update": "security.settings",
     "approvals.denies.delete": "security.settings",
     "permissions.modes.set": "security.settings",  # both mode routes (the household default's target is "*")
+    # Settings > AI (#34): the built-in AI may start apps without asking (a rule that accepts the injection risk).
+    "ai.rules.set": "security.settings",
     "physical.lockout.set": "physical.lockout_off",
     "stop.resume": "security.settings",
     "instance.mode.set": "security.settings",

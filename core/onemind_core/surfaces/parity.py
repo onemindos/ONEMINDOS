@@ -253,6 +253,11 @@ HUMAN_ONLY: dict[str, str] = {
     "GET /v1/apps/{app_id}/credentials": CREDENTIAL,
     "GET /v1/apps/{app_id}/secrets": CREDENTIAL,
     "POST /v1/apps/{app_id}/secrets": CREDENTIAL,
+    # Settings > AI (#33, #34): the provider key and the built-in AI's own rule are the owner's alone.
+    "GET /v1/ai": CREDENTIAL,
+    "POST /v1/ai/settings": CREDENTIAL,
+    "POST /v1/ai/test": CREDENTIAL,
+    "PUT /v1/ai/rules": OVERSIGHT,
     "GET /v1/vault/credentials": CREDENTIAL,
     "POST /v1/vault/credentials": CREDENTIAL,
     "POST /v1/vault/imports": CREDENTIAL,
