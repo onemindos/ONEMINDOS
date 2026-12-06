@@ -99,7 +99,9 @@ async function refresh() {
         const kit = await api("/v1/auth/setup/kit");
         kitCode = kit.recovery_code;
         $("kit-text").textContent = "OneMind recovery kit\n\nAccount recovery code:\n" + kitCode +
-          (kit.disk_recovery_key ? "\n\nDisk recovery key:\n" + kit.disk_recovery_key : "");
+          (kit.disk_recovery_key ? "\n\nDisk recovery key:\n" + kit.disk_recovery_key : "") +
+          (kit.owner_key ? "\n\nOwner recovery key (backups, and the box's recovery menu on Ctrl+Alt+F3):\n" +
+            kit.owner_key + "\nCheck group: " + kit.owner_key_check : "");
         $("new-kit").hidden = false; $("saved-kit").hidden = true;
       } catch (e) {
         $("saved-kit").hidden = e.reason !== "disk_recovery_key_missing";

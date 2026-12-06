@@ -74,6 +74,18 @@ def setup_owner(c: TestClient, username="zeus") -> dict:
     return r.json()
 
 
+def setup_owner_without_kit(c: TestClient, username="zeus") -> dict:
+    """A box whose setup did not put the owner recovery key on its kit: one set up before that follow-up, or one with a
+    backup destination before setup (BackupService.setup_owner_key mints nothing then). It starts with no emergency
+    kit, the precondition of the kit hand-over and rescue console tests below."""
+    onboarding = c.app.state.identity.onboarding
+    saved, onboarding.backups = onboarding.backups, None
+    try:
+        return setup_owner(c, username)
+    finally:
+        onboarding.backups = saved
+
+
 def confirm_setup_kit(c: TestClient, headers: dict) -> dict:
     kit = c.post("/v1/auth/setup/kit", headers=headers)
     assert kit.status_code == 200, kit.text
@@ -740,7 +752,7 @@ def _rescue_ready(idc):
 
 
 def test_rescue_stepup_needs_a_passkey_and_an_owner(idc, settings):
-    setup_owner(idc)
+    setup_owner_without_kit(idc)
     # No passkey registered yet: nothing to step up with, so the console must refuse (409).
     assert idc.post("/v1/auth/rescue/options", headers=OWNER).status_code == 409
     key = SoftAuthenticator()
@@ -900,7 +912,7 @@ def _issue_kit(idc, clock):
 
 
 def test_rescue_console_with_no_passkey_offers_the_kit_not_a_dead_end(idc, settings, clock):
-    setup_owner(idc)
+    setup_owner_without_kit(idc)
     # nothing to step up with and no kit: still 409 (standing at the box is never enough)
     assert idc.post("/v1/auth/rescue/options", headers=OWNER).status_code == 409
     box = box_client(idc)
@@ -958,7 +970,7 @@ def _passkey_session(c: TestClient, key: SoftAuthenticator) -> TestClient:
 def test_approved_kit_is_delivered_once_on_a_box_with_passkeys(idc, settings):
     """Option A (founder, 2026-11-28): one hand-over flow. Only the owner session that approved the kit
     claims its page, once. There is no token-only fetch path."""
-    setup_owner(idc)
+    setup_owner_without_kit(idc)
     key = SoftAuthenticator()
     register_passkey(idc, key)
     path = "/v1/backups/kit"
@@ -1059,7 +1071,7 @@ def test_on_a_household_box_the_kit_shortcut_needs_proof_and_the_request_stays_w
     """POST /v1/backups/kit with no body is the file-and-approve shortcut. Once a household account exists it
     carries no proof, so a static owner token and the owner's own API token both get 401 step_up_required, and
     what was filed stays waiting for the normal approval."""
-    setup_owner(idc)
+    setup_owner_without_kit(idc)
     made = idc.post("/v1/tokens", headers=csrf(idc), json={"name": "laptop", "scopes": ["*"]})
     assert made.status_code == 201, made.text
     pat = {"Authorization": f"Bearer {made.json()['one_time']['token']}"}  # the owner's own API token
@@ -1115,7 +1127,7 @@ def test_interrupted_reissue_retains_confirmed_console_key_across_restart(settin
 def test_rescue_kit_is_refused_from_any_network_source_and_costs_no_try(idc, clock):
     """Design 3.13 path 2: with the owner token and the right key, a LAN source (or a proxy on the box) is
     refused before the key is looked at: it cannot test keys and cannot use up the shared lockout."""
-    setup_owner(idc)
+    setup_owner_without_kit(idc)
     kit = _issue_kit(idc, clock)
     body = {"kit_key": kit["owner_key"]}
     lan = TestClient(idc.app, client=("192.0.2.10", 40000))

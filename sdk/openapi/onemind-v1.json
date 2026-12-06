@@ -29546,6 +29546,28 @@
             ],
             "title": "Disk Recovery Key"
           },
+          "owner_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Owner Key"
+          },
+          "owner_key_check": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Owner Key Check"
+          },
           "recovery_code": {
             "title": "Recovery Code",
             "type": "string"

@@ -59,6 +59,8 @@ The manifest marks the files with `spec.backup.content` patterns. Until the owne
 
 The owner key is 256 random bits, printed as 13 groups of four letters plus a check group. The restic password is the 13 groups with dashes, exactly as printed, so plain restic opens the backup without OneMind (the kit text lists the commands). The box keeps only a fingerprint and two salted group hashes. `status.setup.blocking` holds `emergency_kit` until the owner types those two groups back; onboarding (and `ui/src/backups/EmergencyKit`) does not offer "finish" before that.
 
+First-run setup (D-034) mints this owner key and prints it on the setup kit, beside the account recovery code and the disk key, while the box has no kit and no destination yet; finishing setup with that page confirms the kit (`BackupService.setup_owner_key`, `confirm_setup_owner_key`). A box that already has a kit keeps it. The same key opens the box's recovery menu on tty3 (design 25c, `identity/kit_recovery.py`).
+
 ## The shared PostgreSQL (`../databases.py`)
 
 `spec.database: {engine: postgres, secret: <name>}` gives an app database and role `app_<id>` on one PostgreSQL per hub (`deploy/platform/postgres/`: `postgres:17.11-trixie` pinned by digest, `onemind-local` Retain storage, claims kept when the StatefulSet goes). It starts the first time an app needs it. The password goes to PostgreSQL on psql's stdin and into the app's Secret, nowhere else. Dumps (`pg_dump -Fc`) go to `onemind-dumps/` on the PostgreSQL volume and are part of that app's own snapshot, so restoring the app also brings its database back (`DROP DATABASE … WITH (FORCE)`, `CREATE DATABASE`, `pg_restore`).

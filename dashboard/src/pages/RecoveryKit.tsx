@@ -15,7 +15,8 @@ export function RecoveryKit({ kit, busy, onSaved }: { kit: Kit; busy: boolean; o
     try {
       if (how === 'download') {
         const text = [t('kit.title'), t('kit.warning'), '', t('kit.code'), kit.recovery_code,
-          ...(kit.disk_recovery_key ? ['', t('kit.diskKey'), kit.disk_recovery_key] : [])].join('\n');
+          ...(kit.disk_recovery_key ? ['', t('kit.diskKey'), kit.disk_recovery_key] : []),
+          ...(kit.owner_key ? ['', t('kit.ownerKey'), kit.owner_key, `${t('kit.ownerKeyCheck')}: ${kit.owner_key_check ?? ''}`] : [])].join('\n');
         const url = URL.createObjectURL(new Blob([text], { type: 'text/plain;charset=utf-8' }));
         const link = document.createElement('a');
         link.href = url;
@@ -47,6 +48,8 @@ export function RecoveryKit({ kit, busy, onSaved }: { kit: Kit; busy: boolean; o
         <dl>
           <dt>{t('kit.code')}</dt><dd><code>{kit.recovery_code}</code></dd>
           {kit.disk_recovery_key && <><dt>{t('kit.diskKey')}</dt><dd><code>{kit.disk_recovery_key}</code></dd></>}
+          {kit.owner_key && <><dt>{t('kit.ownerKey')}</dt><dd><code>{kit.owner_key}</code>
+            {' '}<span>{t('kit.ownerKeyCheck')}: <code>{kit.owner_key_check}</code></span></dd></>}
         </dl>
       </div>
       <div className="dash-identity-actions">

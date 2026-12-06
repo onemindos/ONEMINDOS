@@ -222,6 +222,10 @@ class PasskeyRegisterOptions(BoxChallenge):
 class SetupKit(BaseModel):
     recovery_code: str
     disk_recovery_key: str | None
+    # The owner recovery key (backups/kit.py: 13 groups and dashes, the restic password) and its check group, when
+    # setup minted the box's emergency kit; null when the box already had one. Shown once, on this page only.
+    owner_key: str | None = None
+    owner_key_check: str | None = None
 
 
 class SetupFinishBody(JsonBody):
@@ -496,6 +500,7 @@ def register(app: FastAPI, gw: Gateway) -> None:
     gw.app_filters.append(svc.app_filter)
     gw.people_sources.append(svc.people)
     app.state.identity = svc
+    svc.onboarding.backups = getattr(app.state, "backups", None)  # registered earlier (ORDER 200)
     svc.levels.register()
     invites = FamilyInvites(svc)
     principal = gw.principal

@@ -1306,6 +1306,48 @@ class BackupService:
         finish(ExecResult("succeeded", "emergency kit issued; it is shown once",
                           [{"fingerprint": key.fingerprint, "destinations": res, "disk_key": bool(disk_key)}]))
 
+    # ---- the owner key in the first-run setup kit (follow-up of 25a, D-034, D-028) -------------------
+    def setup_owner_key(self, code_sha256: str, disk_key_printed: bool) -> dict | None:
+        """First-run setup puts the owner recovery key on the one kit the owner must save before setup can finish
+        (D-034), so that page alone resets a password at the box, opens the box's console menu (25c), unlocks the
+        disk and opens every backup. Minted only while this box has no emergency kit of its own and no destination
+        (nothing to add the key to yet; a destination added later is covered with kit/attach). A setup kit that was
+        shown again replaces only the key that setup itself minted and nobody confirmed. Returns the key to print, or
+        None (the box already has a kit, which then stays the one that opens its backups)."""
+        with self._kit_lock:
+            k = self.repo.kit()
+            if k is not None and not (k.state == "issued" and k.challenge.get("setup_code_sha256")):
+                return None
+            if self.repo.destinations():
+                return None
+            key = new_owner_key()
+            now = self.gw.clock()
+            ch = challenge(key)
+            ch["covered"] = []
+            ch["console_verify"] = verifier(key.password)
+            ch["disk_key"] = disk_key_printed
+            ch["disk_key_kit"] = {"fingerprint": key.fingerprint, "issued_at": iso(now)} if disk_key_printed else None
+            ch["setup_code_sha256"] = code_sha256
+            self.repo.put_kit(KitRow(id="kit", state="issued", fingerprint=key.fingerprint, challenge=ch,
+                                     issued_at=utc(now), confirmed_at=None, attempts=0))
+        self._event("kit.issued", {"fingerprint": key.fingerprint, "destinations": 0, "disk_key": disk_key_printed,
+                                   "via": "setup"})
+        return {"owner_key": key.password, "check": key.check, "fingerprint": key.fingerprint}
+
+    def confirm_setup_owner_key(self, code_sha256: str) -> bool:
+        """Setup finished with the kit whose account code hashes to code_sha256: the owner confirmed saving that page,
+        so the owner key on it counts as a confirmed emergency kit (the backups setup blocker clears). A kit from an
+        older setup page, or one issued another way, is left as it is."""
+        with self._kit_lock:
+            k = self.repo.kit()
+            if k is None or k.state != "issued" or not hmac.compare_digest(
+                    str(k.challenge.get("setup_code_sha256") or ""), code_sha256):
+                return False
+            ch = {n: v for n, v in k.challenge.items() if n not in ("setup_code_sha256", "confirmed_console")}
+            self.repo.update_kit(state="confirmed", confirmed_at=utc(self.gw.clock()), challenge=ch)
+        self._event("kit.confirmed", {"fingerprint": k.fingerprint, "via": "setup"})
+        return True
+
     # ---- attaching the kit to destinations added after it (design 25a) ------------------------------
     def check_kit_key(self, groups: list[str], check: str) -> str:
         """The typed kit key -> its restic password, when it is THIS box's current kit. Compared with the kit's

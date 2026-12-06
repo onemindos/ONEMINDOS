@@ -16,7 +16,8 @@ from fastapi.testclient import TestClient
 
 from conftest import OWNER
 from test_backups import bk, notes_app  # noqa: F401  (fixtures)
-from test_identity import LOCAL_PEER, PASSWORD, SoftAuthenticator, id_settings, register_passkey, setup_owner
+from test_identity import (LOCAL_PEER, PASSWORD, SoftAuthenticator, id_settings, register_passkey, setup_owner,
+                           setup_owner_without_kit)
 
 NEW_PASSWORD = "a brand new passphrase"
 
@@ -138,7 +139,7 @@ def test_wrong_keys_wait_longer_each_time_and_delete_nothing(client, box, clock,
 
 
 def test_a_box_without_a_kit_says_so(client, bk, home):
-    setup_owner(home)
+    setup_owner_without_kit(home)
     console = TestClient(client.app, client=("127.0.0.1", 40000))
     console.headers["OneMind-Console"] = client.app.state.kit_recovery.key()
     r = console.post("/v1/auth/recovery/kit", json={"groups": ["AAAA"] * 13, "check": "AAAA"})
