@@ -1105,6 +1105,13 @@ class IdentityService:
         return ApiError(409, "conflict", message, reason="verification_level_unmet", details=details)
 
     # ---- passkeys --------------------------------------------------------------------------------
+    def _fresh_kit_session(self, ctx: AuthContext | None) -> bool:
+        """Design 25c: a session made from a sign-in code typed at the box's console after the owner proved the
+        printed kit there. For 15 minutes it may add a passkey without a step-up, because the owner lost the keys a
+        step-up would need. It gets no other exemption."""
+        s = ctx.session if ctx else None
+        return s is not None and s.auth_method == "kit" and (self.now() - utc(s.created_at)) <= timedelta(minutes=15)
+
     def _person(self, ctx: AuthContext | None) -> UserRow:
         if ctx is None or ctx.user is None:
             raise ApiError(403, "permission_denied", "sign in with a household account (not a static token) to do this")
@@ -1137,7 +1144,10 @@ class IdentityService:
         existing = list(self.repo.all(select(PasskeyRow.id).where(PasskeyRow.user_id == user.id)))
         recovery_id = remote_recovery.registration_id(self, ctx) if recovering else None
         vouched = ""
-        if existing and not recovery_id:  # adding a second key is adding power: prove you hold the first
+        # Design 25c: a session made from a code typed at the box's console after the owner proved the printed kit
+        # there may add a passkey for 15 minutes without a step-up: the owner lost the keys a step-up would need.
+        if existing and not recovery_id and not self._fresh_kit_session(ctx):
+            # adding a second key is adding power: prove you hold the first
             via = self.require_step_up(ctx, ctx.principal, "register a passkey", op="auth.passkeys.register")
             vouched = self._vouch(via)
         proof = ctx.redeemed_step_up.data if vouched and ctx.redeemed_step_up is not None else {}

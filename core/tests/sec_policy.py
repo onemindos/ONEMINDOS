@@ -235,6 +235,22 @@ POLICY |= {
     ("POST", "/v1/auth/rescue/password"): Row({**OWNER_ONLY, "owner": 403}, w.p_rescue_password,
                                                "D-046 password stand-in for the rescue terminal: accepted from the rescue "
                                                "console on the box only; the matrix probe is a network source", ID),
+    # Design 25c: owner recovery with the kit at the box. Only the box's own console (loopback plus the console key)
+    # gets past the gate, so every bearer token, the owner's included, gets 403; the console is tested in
+    # test_recovery_kit_console.py. The redeem route takes a one-time code made at the console: 401 without one.
+    ("POST", "/v1/auth/recovery/kit"): Row(cells(403), w.p_missing("/v1/auth/recovery/kit", json={"groups": ["AAAA"] * 13, "check": "AAAA"}),
+                                           "25c console only", ID),
+    ("GET", "/v1/auth/recovery/kit/owners"): Row(cells(403), w.p_static("/v1/auth/recovery/kit/owners"), "25c console only", ID),
+    ("POST", "/v1/auth/recovery/kit/password"): Row(cells(403), w.p_missing("/v1/auth/recovery/kit/password",
+                                                    json={"user_id": "usr_x", "password": "a long password"}), "25c console only", ID),
+    ("POST", "/v1/auth/recovery/kit/authenticator/clear"): Row(cells(403), w.p_missing(
+        "/v1/auth/recovery/kit/authenticator/clear", json={"user_id": "usr_x"}), "25c console only", ID),
+    ("POST", "/v1/auth/recovery/kit/passkeys/remove"): Row(cells(403), w.p_missing(
+        "/v1/auth/recovery/kit/passkeys/remove", json={"user_id": "usr_x", "credential_id": "c"}), "25c console only", ID),
+    ("POST", "/v1/auth/recovery/kit/sign-in-code"): Row(cells(403), w.p_missing(
+        "/v1/auth/recovery/kit/sign-in-code", json={"user_id": "usr_x"}), "25c console only", ID),
+    ("POST", "/v1/auth/recovery/kit/redeem"): Row(cells(401), w.p_missing("/v1/auth/recovery/kit/redeem",
+                                                  json={"code": "AAAA-BBBB-CCCC"}), "25c a code made at the console", ID),
     ("GET", "/signin"): Row(OPEN, w.p_static("/signin"), "the sign-in page is public", ID),
     # 25d recovery contacts (D-028): an owner's signed-in session only (a static token holds no session), the
     # invitee's own list, the box-signed invite as the only credential to accept, and the contact principal alone
@@ -743,6 +759,8 @@ POLICY |= {
                                              f"{_BACKUPS}: only the owner files a kit request"),
     ("POST", "/v1/backups/kit/{action_id}/claim"): Row(OWNER_ONLY_404, w.p_static("/v1/backups/kit/act_missing/claim"),
                                                        f"{_BACKUPS}: only the approving owner session claims the key"),
+    ("POST", "/v1/backups/kit/attach"): Row(OFF_OWNER_ONLY, w.p_missing("/v1/backups/kit/attach", json={"groups": ["AAAA"] * 13, "check": "AAAA"}),
+                                            f"{_BACKUPS}: the emergency kit is owner only (25a: attach it to newer destinations)"),
     ("POST", "/v1/backups/kit/confirm"): Row(OWNER_ONLY_404, w.p_missing("/v1/backups/kit/confirm", json={"answers": {}}),
                                              f"{_BACKUPS}: the emergency kit is owner only"),
     # ---- first-run settings (contract 12.41) ----------------------------------------------------------------

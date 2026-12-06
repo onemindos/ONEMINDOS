@@ -89,6 +89,8 @@ export const en = {
   'kit.warning': 'Store this kit somewhere safe and private. You will need it to recover access if you lose your credentials.',
   'kit.code': 'Recovery code',
   'kit.diskKey': 'Disk recovery key',
+  'kit.ownerKey': 'Owner recovery key (opens your backups and the recovery menu on the box, Ctrl+Alt+F3)',
+  'kit.ownerKeyCheck': 'Check group',
   'kit.continue': 'Continue to recovery kit',
   'kit.download': 'Download kit',
   'kit.print': 'Print kit',
