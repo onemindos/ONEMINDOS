@@ -1117,8 +1117,15 @@ def f48_script(token):
         "echo \"STATUS1=$(onemindd rescue terminal status 2>&1 | head -n 1)\"",
         f"sleep 1; echo ON_NOTOKEN=$({curl} {url}/terminal)",
         f"echo ON_TOKEN=$({curl} {auth} {url}/terminal)",
-        f"echo START=$({curl} {auth} -X POST -H 'Content-Type: application/json' -d '{{}}' {url}/terminal/sessions)",
-        f"echo AUDIT_SWITCH=$(grep -c 'terminal.switch.*enabled' {F48_AUDIT} 2>/dev/null)",
+        # section 52 (d): the start carries the console's CSRF token from the page, so the refusal is the step-up's
+        f"csrf=$(curl -s --cacert /data/onemind/identity/ca.pem --resolve onemind.local:7443:127.0.0.1 {auth} {url}/terminal"
+        " | sed -n \"s/.*'X-CSRF-Token':'\\([^']*\\)'.*/\\1/p\" | head -n 1); echo CSRF_LEN=${#csrf}",
+        f"echo START=$({curl} {auth} -H \"X-CSRF-Token: $csrf\" -X POST -H 'Content-Type: application/json' -d '{{}}' "
+        f"{url}/terminal/sessions)",
+        # section 52 (d2): without the CSRF header, refused first
+        f"echo START_NOCSRF=$({curl} {auth} -X POST -H 'Content-Type: application/json' -d '{{}}' {url}/terminal/sessions)",
+        # (e): a line with both, in any order (canonical JSON sorts keys: "data" comes before "event")
+        f"echo AUDIT_SWITCH=$(grep 'terminal.switch' {F48_AUDIT} 2>/dev/null | grep -c '\"enabled\"')",
         f"echo AUDIT_START=$(grep -c 'terminal.start' {F48_AUDIT} 2>/dev/null)",
         f"echo AUDIT_FILE=$(test -f {F48_AUDIT} && echo yes || echo no)",
         "onemindd rescue terminal disable >/dev/null 2>&1; echo DISABLE_RC=$?",
@@ -1136,7 +1143,7 @@ def f48_judge(out):
             "enables": g("ENABLE_RC") == "0" and g("ENABLE_OUT") == "terminal enabled"
                        and g("SWITCH") == "regular file root 600" and g("STATUS1").startswith("on"),
             "owner_only": g("ON_NOTOKEN") == "401" and g("ON_TOKEN") == "200",
-            "no_shell_on_token": g("START") in ("401", "503"),
+            "no_shell_on_token": n("CSRF_LEN") > 0 and g("START") in ("401", "503") and g("START_NOCSRF") == "403",
             "audited": g("AUDIT_FILE") == "yes" and n("AUDIT_SWITCH") >= 1 and n("AUDIT_START") == 0,
             "disables": g("DISABLE_RC") == "0" and g("SWITCH_GONE") == "yes" and g("OFF_AGAIN") == "404",
             "console_active": g("ACTIVE") == "active"}
