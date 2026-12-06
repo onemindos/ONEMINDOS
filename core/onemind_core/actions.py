@@ -177,8 +177,8 @@ class ActionParams(BaseModel):
     allow_sd_storage: bool | None = None
     # app.rollback (appstore/releases.py): which kept release to return to (default: the one before the release
     # running now), and the owner's choice to also put back the data from just before the update. Both hashed.
-    to_revision: int | None = Field(default=None, ge=1, le=1_000_000)
-    restore_data: bool | None = None
+    to_revision: int | None = Field(default=None, ge=1, le=1_000_000, strict=True)
+    restore_data: bool | None = Field(default=None, strict=True)
 
 
 def check_params_fit(action_type: str, p: ActionParams) -> None:
@@ -316,9 +316,9 @@ class DeleteDataActionParams(_AppIdParams):
 
 class RollbackActionParams(_AppIdParams):
     # The kept release to return to (GET /v1/apps/{app_id}/releases); empty = the one before the running release.
-    to_revision: int | None = Field(default=None, ge=1, le=1_000_000)
+    to_revision: int | None = Field(default=None, ge=1, le=1_000_000, strict=True)
     # Also put back the app's data from just before the update (the current data is kept as a snapshot).
-    restore_data: bool | None = None
+    restore_data: bool | None = Field(default=None, strict=True)
 
 
 def _fits(model) -> None:

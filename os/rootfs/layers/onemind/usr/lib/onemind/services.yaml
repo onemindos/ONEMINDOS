@@ -73,7 +73,7 @@ services:
      description: "Draws the status screen on a monitor plugged into the box: its address and whether it is healthy."}
   - {unit: greetd.service, name: Desktop login, docs: docs/leap/core/IMAGES.md, restartable: false, risk: medium, depends_on: [onemind-firstboot.service],
      description: "Starts the OneMind desktop on a connected PC display and offers the desktop and kiosk sessions at console sign-in."}
-  - {unit: onemind-recovery-console.service, name: Owner recovery console, docs: docs/leap/core/BACKUPS.md, restartable: true, risk: low,
+  - {unit: onemind-recovery-console.service, name: Owner recovery console, docs: docs/leap/core/BACKUPS.md, restartable: false, risk: low,
      depends_on: [onemind-gateway.service],
      description: "Ctrl+Alt+F3 on a keyboard plugged into the box: type the printed emergency kit key to set a new password or add a new passkey after losing every key. It deletes nothing."}
   - {unit: onemind-kiosk.service, name: Kiosk dashboard, docs: docs/leap/core/IMAGES.md, restartable: true, risk: low, depends_on: [onemind-gateway.service],
