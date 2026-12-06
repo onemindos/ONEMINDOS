@@ -40,13 +40,19 @@ def table(data_type=ONEMIND, disk_gib=32, extra=None, label="gpt"):
                                "partitions": parts}}
 
 
+# What systemd 257's JSON puts in "file": the definition's FULL path (the column is TABLE_PATH_BASENAME, which only the
+# text table shortens; format-table.c table_data_to_json() returns the whole string). A fixture with the bare name hid
+# the bug that refused every real plan (CRITERIA-CLOUD.md C4 on cloud-proxmox, 2026-12-06).
+REPART_FILE = "/usr/lib/onemind/repart.d/50-onemind-data.conf"
+
+
 def plan_rows(t, activity="resize", grow=8 << 30):
     """What `systemd-repart --json=short` prints for table `t` and our definition: one row per partition."""
     rows = []
     for p in t["partitiontable"]["partitions"]:
         ours = str(p["type"]).lower() == dr.DATA_TYPE
         rows.append({"type": p["type"].lower() if ours else "linux-generic", "label": p["name"], "uuid": p["uuid"].lower(),
-                     "partno": int(p["node"][-1]) - 1, "file": dr.DEFINITION if ours else None, "node": p["node"],
+                     "partno": int(p["node"][-1]) - 1, "file": REPART_FILE if ours else None, "node": p["node"],
                      "offset": p["start"] * 512, "old_size": p["size"] * 512,
                      "raw_size": p["size"] * 512 + (grow if ours and activity == "resize" else 0),
                      "old_padding": 0, "raw_padding": 0, "activity": activity if ours else "unchanged"})
@@ -172,13 +178,35 @@ class CheckPlan(unittest.TestCase):
 
     def test_our_definition_matched_to_another_partition_refuses(self):
         rows = plan_rows(self.t)
-        rows[-1]["file"], rows[3]["file"] = None, dr.DEFINITION
+        rows[-1]["file"], rows[3]["file"] = None, REPART_FILE
         self.assertFalse(dr.check_plan(rows, self.part)[0])
 
     def test_a_second_definition_refuses(self):
         rows = plan_rows(self.t)
         rows[0]["file"] = "00-esp.conf"
         self.assertFalse(dr.check_plan(rows, self.part)[0])
+        rows = plan_rows(self.t)
+        rows[0]["file"] = "/usr/lib/repart.d/00-esp.conf"
+        self.assertFalse(dr.check_plan(rows, self.part)[0])
+
+    def test_repart_names_our_definition_by_its_full_path(self):
+        """systemd 257 --json: "file" is the full path; this is the path the service passes with --definitions=."""
+        self.assertEqual(dr.OURS[0], REPART_FILE)
+        self.assertEqual(os.path.join(dr.DEFINITIONS, dr.DEFINITION), REPART_FILE)
+        self.assertEqual(dr.check_plan(plan_rows(self.t), self.part), (True, "ok"))
+
+    def test_the_bare_file_name_is_read_too(self):
+        """The text table's spelling (and any repart that shortens the JSON too) still matches our one definition."""
+        rows = plan_rows(self.t)
+        rows[-1]["file"] = dr.DEFINITION
+        self.assertEqual(dr.check_plan(rows, self.part), (True, "ok"))
+
+    def test_a_same_named_definition_from_another_directory_refuses(self):
+        rows = plan_rows(self.t)
+        rows[-1]["file"] = "/etc/repart.d/50-onemind-data.conf"
+        ok, why = dr.check_plan(rows, self.part)
+        self.assertFalse(ok)
+        self.assertIn("0 times", why)
 
     def test_a_moved_or_shrunk_or_mismeasured_data_partition_refuses(self):
         for key, value in (("offset", 4096), ("old_size", 1 << 30), ("raw_size", 1 << 20), ("type", "linux-generic"),
