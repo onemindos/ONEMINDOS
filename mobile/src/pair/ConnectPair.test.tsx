@@ -28,11 +28,13 @@ const qr = (o: { hub?: string; ca?: string; code: string }) =>
 
 let served = BOX_CA;
 let claimStatus = 204;
+let lockedOut = false;
 const calls: string[] = [];
 const realFetch = globalThis.fetch;
 beforeEach(() => {
   served = BOX_CA;
   claimStatus = 204;
+  lockedOut = false;
   calls.length = 0;
   globalThis.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
@@ -48,6 +50,15 @@ beforeEach(() => {
     if (url === `${HUB}/v1/auth/enrol` && JSON.parse(String(init?.body)).code === 'enrol-ok')
       return new Response(JSON.stringify({ access_token: 'at', expires_at: '2030-01-01T00:00:00Z', refresh_token: 'rt' }), { status: 201 });
     if (url === `${HUB}/v1/auth/enrol`) return new Response(JSON.stringify({ error: 'unauthenticated', message: 'unknown or expired enrolment code', reason: 'code_unknown' }), { status: 401 });
+    if (url === `${HUB}/v1/auth/login`) {
+      expect(new Headers(init?.headers).has('Authorization')).toBe(false);
+      const b = JSON.parse(String(init?.body)) as { username: string; password: string; client: string };
+      expect(b.client).toBe('app');
+      if (lockedOut) return new Response(JSON.stringify({ error: 'rate_limited', message: 'too many failed attempts; try again later', reason: 'too_many_failures', retry_after_s: 600 }), { status: 429 });
+      if (b.username === 'zeus' && b.password === 'owner password')
+        return new Response(JSON.stringify({ access_token: 'owner-at', expires_at: '2030-01-01T00:00:00Z', refresh_token: 'owner-rt' }), { status: 200 });
+      return new Response(JSON.stringify({ error: 'unauthenticated', message: 'wrong username or password', reason: 'bad_credentials' }), { status: 401 });
+    }
     throw new TypeError('Network request failed');
   }) as typeof fetch;
 });
@@ -80,6 +91,9 @@ describe('Connect: pair from the join QR (issue 716)', () => {
     expect(await wasUsed('SCAN-0001-AAAA')).toBe(true);
     expect(save).not.toHaveBeenCalled();
 
+    // The enrolment path is for invited people, behind its own clearly labelled button.
+    expect(screen.queryByTestId('enrol-code')).toBeNull();
+    await fireEvent.press(screen.getByText('I was invited (enrolment code from the owner)'));
     await fireEvent.changeText(screen.getByTestId('enrol-code'), 'enrol-ok');
     await fireEvent.changeText(screen.getByTestId('enrol-password'), 'correct horse battery');
     await fireEvent.press(screen.getByTestId('enrol'));
@@ -138,5 +152,98 @@ describe('Connect: pair from the join QR (issue 716)', () => {
     expect(await loadPin()).toEqual(before);
     expect(save).not.toHaveBeenCalled();
     expect(await wasUsed(code)).toBe(status === 409);
+  });
+});
+
+describe('Connect: the owner signs in after pairing (#1726)', () => {
+  async function pair(code: string) {
+    await fireEvent.changeText(screen.getByTestId('join-code'), qr({ code }));
+    await fireEvent.press(screen.getByTestId('use-join-code'));
+    await screen.findByTestId('join-short-code');
+  }
+
+  it('offers username and password right after pairing and signs in to the paired box only', async () => {
+    const save = await renderConnect();
+    await pair('PWDS-0001-AAAA');
+    expect(screen.getByText('Sign in with username and password')).toBeTruthy();
+    await fireEvent.changeText(screen.getByTestId('signin-username'), 'zeus');
+    await fireEvent.changeText(screen.getByTestId('signin-password'), 'owner password');
+    await fireEvent.press(screen.getByTestId('password-sign-in'));
+    await act(async () => undefined);
+    expect(save).toHaveBeenCalledWith(expect.objectContaining({ mode: 'live', hubUrl: HUB, token: 'owner-at', refreshToken: 'owner-rt', auth: 'passkey' }));
+    expect(calls).toEqual([`GET ${HUB}/v1/tls/ca.crt`, `POST ${HUB}/v1/fabric/phone-pairings/claim`, `POST ${HUB}/v1/auth/login`]);
+  });
+
+  it('says "wrong username or password" and keeps the person on the screen', async () => {
+    const save = await renderConnect();
+    await pair('PWDS-0002-AAAA');
+    await fireEvent.changeText(screen.getByTestId('signin-username'), 'zeus');
+    await fireEvent.changeText(screen.getByTestId('signin-password'), 'not it');
+    await fireEvent.press(screen.getByTestId('password-sign-in'));
+    expect(await screen.findByText(/^Wrong username or password/)).toBeTruthy();
+    expect(save).not.toHaveBeenCalled();
+    expect(screen.queryByTestId('token')).toBeNull();
+  });
+
+  it('explains the lockout when the box has paused sign-in', async () => {
+    lockedOut = true;
+    const save = await renderConnect();
+    await pair('PWDS-0003-AAAA');
+    await fireEvent.changeText(screen.getByTestId('signin-username'), 'zeus');
+    await fireEvent.changeText(screen.getByTestId('signin-password'), 'owner password');
+    await fireEvent.press(screen.getByTestId('password-sign-in'));
+    expect(await screen.findByText(/Too many wrong tries.*try again in 10 minutes/)).toBeTruthy();
+    expect(save).not.toHaveBeenCalled();
+  });
+
+  it('never sends the password when the address was changed away from the paired box', async () => {
+    await renderConnect();
+    await pair('PWDS-0004-AAAA');
+    await fireEvent.changeText(screen.getByTestId('hub-url'), 'https://elsewhere.example');
+    await fireEvent.changeText(screen.getByTestId('signin-username'), 'zeus');
+    await fireEvent.changeText(screen.getByTestId('signin-password'), 'owner password');
+    await fireEvent.press(screen.getByTestId('password-sign-in'));
+    expect(await screen.findByText(/paired with the box at box1.local:8443.*sent only to that box/)).toBeTruthy();
+    expect(calls.filter((c) => c.includes('/v1/auth/login'))).toEqual([]);
+  });
+
+  it('never prefills the pairing code as an enrolment code, and refuses it if typed there', async () => {
+    const save = await renderConnect();
+    await pair('PWDS-0005-AAAA');
+    await fireEvent.press(screen.getByTestId('show-enrol'));
+    expect(screen.getByTestId('enrol-code').props.value).toBe('');
+    await fireEvent.changeText(screen.getByTestId('enrol-code'), 'pwds-0005-aaaa');
+    await fireEvent.changeText(screen.getByTestId('enrol-password'), 'correct horse battery');
+    await fireEvent.press(screen.getByTestId('enrol'));
+    expect(await screen.findByText(/That is the pairing code from the box, not an enrolment code/)).toBeTruthy();
+    expect(calls.filter((c) => c.includes('/v1/auth/enrol'))).toEqual([]);
+    expect(save).not.toHaveBeenCalled();
+  });
+
+  it('a phone paired earlier offers password sign-in on the Connect screen; no dead passkey button on a .local box', async () => {
+    const first = await renderConnect();
+    await pair('PWDS-0006-AAAA');
+    expect(first).not.toHaveBeenCalled();
+    await screen.unmount();
+    calls.length = 0;
+    const save = await renderConnect();
+    expect(await screen.findByTestId('password-card')).toBeTruthy();
+    // The Hub address field starts at https://onemind.local: passkeys cannot work there, so say why instead.
+    expect(screen.queryByTestId('passkey-sign-in')).toBeNull();
+    expect(screen.getByTestId('passkey-unavailable')).toHaveTextContent(/needs the box to have a real name/);
+    await fireEvent.changeText(screen.getByTestId('hub-url'), HUB);
+    expect(screen.getByTestId('passkey-unavailable')).toHaveTextContent(/box1.local:8443/);
+    await fireEvent.changeText(screen.getByTestId('signin-username'), 'zeus');
+    await fireEvent.changeText(screen.getByTestId('signin-password'), 'owner password');
+    await fireEvent.press(screen.getByTestId('password-sign-in'));
+    await act(async () => undefined);
+    expect(save).toHaveBeenCalledWith(expect.objectContaining({ hubUrl: HUB, token: 'owner-at' }));
+    expect(calls).toEqual([`POST ${HUB}/v1/auth/login`]);
+    // A box with a real name keeps the passkey path.
+    await screen.unmount();
+    await renderConnect();
+    await fireEvent.changeText(screen.getByTestId('hub-url'), 'https://box.example.com');
+    expect(screen.getByTestId('passkey-sign-in')).toBeTruthy();
+    expect(screen.queryByTestId('passkey-unavailable')).toBeNull();
   });
 });

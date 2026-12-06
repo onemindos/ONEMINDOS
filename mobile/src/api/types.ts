@@ -436,6 +436,20 @@ export interface Me {
   step_up?: { passkeys_active: boolean; require_passkey_approval: boolean };
 }
 
+/**
+ * §12.6 password sign-in for an existing account (#1726): the same `POST /v1/auth/login` the dashboard uses,
+ * so the box applies the same limits (failures per minute, account lockout, the authenticator code when the
+ * account has one). `client: 'app'` asks for a bearer and a refresh token instead of a cookie.
+ */
+export interface PasswordLoginBody {
+  username: string;
+  password: string;
+  totp?: string;
+  client: 'app';
+  client_name?: string;
+  install_id?: string;
+}
+
 /** §12.6 login answer for apps and the CLI (bearer, not cookie). */
 export interface LoginResult {
   access_token: string;

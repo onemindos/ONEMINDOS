@@ -1,14 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Image, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, useColorScheme, View } from 'react-native';
 import { ApiError } from '../api/types';
 import { loadThisPhone } from '../lib/install';
 import { platformPasskeys } from '../lib/passkeys';
-import { passkeySignIn, SignInError } from '../lib/signin';
+import { passkeySignIn, passkeysPossible, PasswordSignInError, SignInError } from '../lib/signin';
 import { PasskeyError, passkeyMessage, rpIdFor } from '../lib/webauthn';
 import { BoxesSection } from '../boxes/BoxesSection';
 import { JoinScanner } from '../pair/JoinScanner';
-import { enrolWithCode, PairError, pairPhone, trustNotice, type BoxPin } from '../pair/pair';
+import { enrolWithCode, loadPin, PairError, pairPhone, trustNotice, type BoxPin } from '../pair/pair';
+import { PasswordSignIn } from '../pair/PasswordSignIn';
 import { useSession } from '../session';
 import { Button, Card, H1, H2, Notice, P, s as base } from '../ui/bits';
 import { font, radiusControl, space, useTheme } from '../ui/theme';
@@ -24,7 +25,7 @@ export function insecureHub(url: string): boolean {
 }
 
 function messageFor(e: unknown, hubUrl: string): string {
-  if (e instanceof SignInError || e instanceof PairError) return e.message;
+  if (e instanceof SignInError || e instanceof PairError || e instanceof PasswordSignInError) return e.message;
   if (e instanceof PasskeyError) return passkeyMessage(e, rpIdFor(hubUrl)).replace('approve on the dashboard', 'use an access token below').replace('Approve on the dashboard', 'Use an access token below');
   if (e instanceof ApiError) {
     if (e.code === 'unauthenticated') return 'The hub did not accept this token.';
@@ -46,7 +47,22 @@ export function ConnectScreen() {
   const [joinText, setJoinText] = useState('');
   const [scanning, setScanning] = useState(false);
   const [paired, setPaired] = useState<{ pin: BoxPin; code: string }>();
+  // Always starts empty: the pairing code is never an enrolment code (#1726).
   const [enrol, setEnrol] = useState({ code: '', username: '', password: '' });
+  const [invited, setInvited] = useState(false);
+  /** The box this phone paired with earlier (secure store); password sign-in goes only there. */
+  const [storedPin, setStoredPin] = useState<BoxPin>();
+
+  useEffect(() => {
+    if (addingBox) return;
+    let live = true;
+    void loadPin().then((p) => {
+      if (live) setStoredPin(p);
+    });
+    return () => {
+      live = false;
+    };
+  }, [addingBox]);
 
   async function run(fn: () => Promise<void>) {
     setBusy(true);
@@ -68,8 +84,11 @@ export function ConnectScreen() {
       setPaired(undefined);
       const pairing = await pairPhone(text);
       setPaired(pairing);
+      setStoredPin(pairing.pin);
       setHubUrl(pairing.pin.hubUrl);
       setJoinText('');
+      setEnrol({ code: '', username: '', password: '' });
+      setInvited(false);
     });
 
   const signInWithPasskey = () =>
@@ -82,6 +101,11 @@ export function ConnectScreen() {
   const joinWithEnrolment = () =>
     run(async () => {
       if (!paired) return;
+      if (enrol.code.trim().toLowerCase() === paired.code.trim().toLowerCase())
+        throw new PairError(
+          'code',
+          'That is the pairing code from the box, not an enrolment code. If you already have an account on this box, sign in with your username and password above.',
+        );
       await connect(await enrolWithCode(paired.pin.hubUrl, enrol));
     });
 
@@ -93,6 +117,14 @@ export function ConnectScreen() {
   }
 
   const input = [st.input, { color: t.text, borderColor: t.border, backgroundColor: t.card }];
+  const signInPin = paired?.pin ?? storedPin;
+  const passkeyOk = passkeysPossible(hubUrl);
+  let hubHost = hubUrl;
+  try {
+    hubHost = new URL(hubUrl.trim()).host || hubUrl;
+  } catch {
+    /* shown as typed */
+  }
   return (
     <KeyboardAvoidingView style={{ flex: 1, backgroundColor: t.bg }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
       <ScrollView contentContainerStyle={{ padding: space.lg, paddingTop: space.xl * 2.5, gap: space.md }} keyboardShouldPersistTaps="handled">
@@ -116,51 +148,60 @@ export function ConnectScreen() {
           ) : paired ? (
             <View style={{ gap: space.sm }}>
               <Notice tone="ok" text={trustNotice(paired.pin)} />
-              <Text style={{ color: t.muted, fontSize: font.sm }}>Pairing code accepted</Text>
-              <Text testID="join-short-code" selectable style={{ color: t.text, fontSize: font.lg, fontWeight: font.semibold, letterSpacing: 2 }}>
-                {paired.code}
+              <Text style={{ color: t.muted, fontSize: font.sm }}>
+                Pairing code <Text testID="join-short-code">{paired.code}</Text> accepted. It was used once to pair this phone and is not needed again.
               </Text>
-              <P muted small>Now sign in with your passkey below, or join with the enrolment code the owner made for you.</P>
-              <TextInput
-                testID="enrol-code"
-                style={input}
-                value={enrol.code}
-                onChangeText={(code) => setEnrol((v) => ({ ...v, code }))}
-                placeholder="Enrolment code"
-                placeholderTextColor={t.subtle}
-                autoCapitalize="none"
-                autoCorrect={false}
-              />
-              <TextInput
-                testID="enrol-username"
-                style={input}
-                value={enrol.username}
-                onChangeText={(username) => setEnrol((v) => ({ ...v, username }))}
-                placeholder="Username (if the owner did not pick one)"
-                placeholderTextColor={t.subtle}
-                autoCapitalize="none"
-                autoCorrect={false}
-                textContentType="username"
-              />
-              <TextInput
-                testID="enrol-password"
-                style={input}
-                value={enrol.password}
-                onChangeText={(password) => setEnrol((v) => ({ ...v, password }))}
-                placeholder="Choose a password"
-                placeholderTextColor={t.subtle}
-                secureTextEntry
-                textContentType="newPassword"
-              />
-              <View style={base.wrap}>
-                <Button
-                  testID="enrol"
-                  variant="secondary"
-                  label={busy ? 'Joining…' : 'Join with the enrolment code'}
-                  disabled={busy || !enrol.code.trim() || !enrol.password}
-                  onPress={() => void joinWithEnrolment()}
-                />
-              </View>
+              <PasswordSignIn hubUrl={hubUrl} pin={paired.pin} busy={busy} run={run} connect={connect} />
+              {!invited ? (
+                <Pressable testID="show-enrol" accessibilityRole="button" onPress={() => setInvited(true)} style={{ minHeight: 44, justifyContent: 'center' }}>
+                  <Text style={{ color: t.accent, fontSize: font.sm, fontWeight: font.semibold }}>I was invited (enrolment code from the owner)</Text>
+                </Pressable>
+              ) : (
+                <View testID="enrol-card" style={{ gap: space.sm }}>
+                  <Text style={{ color: t.text, fontSize: font.md, fontWeight: font.semibold }}>I was invited (enrolment code from the owner)</Text>
+                  <P muted small>Only for a new person: the owner makes an enrolment code for you under People on the dashboard. It is not the pairing code above.</P>
+                  <TextInput
+                    testID="enrol-code"
+                    style={input}
+                    value={enrol.code}
+                    onChangeText={(code) => setEnrol((v) => ({ ...v, code }))}
+                    placeholder="Enrolment code"
+                    placeholderTextColor={t.subtle}
+                    autoCapitalize="none"
+                    autoCorrect={false}
+                  />
+                  <TextInput
+                    testID="enrol-username"
+                    style={input}
+                    value={enrol.username}
+                    onChangeText={(username) => setEnrol((v) => ({ ...v, username }))}
+                    placeholder="Username (if the owner did not pick one)"
+                    placeholderTextColor={t.subtle}
+                    autoCapitalize="none"
+                    autoCorrect={false}
+                    textContentType="username"
+                  />
+                  <TextInput
+                    testID="enrol-password"
+                    style={input}
+                    value={enrol.password}
+                    onChangeText={(password) => setEnrol((v) => ({ ...v, password }))}
+                    placeholder="Choose a password"
+                    placeholderTextColor={t.subtle}
+                    secureTextEntry
+                    textContentType="newPassword"
+                  />
+                  <View style={base.wrap}>
+                    <Button
+                      testID="enrol"
+                      variant="secondary"
+                      label={busy ? 'Joining…' : 'Join with the enrolment code'}
+                      disabled={busy || !enrol.code.trim() || !enrol.password}
+                      onPress={() => void joinWithEnrolment()}
+                    />
+                  </View>
+                </View>
+              )}
             </View>
           ) : (
             <View style={{ gap: space.sm }}>
@@ -187,6 +228,7 @@ export function ConnectScreen() {
                 />
               </View>
               <P muted small>The code tells the phone where to find the box and which certificate to check.</P>
+              {signInPin && <PasswordSignIn hubUrl={hubUrl} pin={signInPin} busy={busy} run={run} connect={connect} />}
             </View>
           )}
         </Card>
@@ -211,10 +253,20 @@ export function ConnectScreen() {
               text="This address uses plain HTTP. Enter the box's HTTPS address."
             />
           )}
-          <View style={base.wrap}>
-            <Button testID="passkey-sign-in" label={busy ? 'Signing in…' : 'Sign in with a passkey'} disabled={busy || !hubUrl.trim()} onPress={() => void signInWithPasskey()} />
-          </View>
-          <P muted small>Face ID, your fingerprint or your screen lock confirms it is you. No password, and nothing to copy from the box.</P>
+          {passkeyOk ? (
+            <>
+              <View style={base.wrap}>
+                <Button testID="passkey-sign-in" label={busy ? 'Signing in…' : 'Sign in with a passkey'} disabled={busy || !hubUrl.trim()} onPress={() => void signInWithPasskey()} />
+              </View>
+              <P muted small>Face ID, your fingerprint or your screen lock confirms it is you. No password, and nothing to copy from the box.</P>
+            </>
+          ) : (
+            <View testID="passkey-unavailable">
+              <P muted small>
+                {`Passkeys are not available for this box yet. A passkey needs the box to have a real name (like box.example.com); phones refuse passkeys for an address like ${hubHost || 'this one'} or a .local name. Pair with the box's code above, then sign in with your username and password. You can add a passkey later, once the box has a real name.`}
+              </P>
+            </View>
+          )}
           {!showToken ? (
             <Pressable testID="use-token" accessibilityRole="button" onPress={() => setShowToken(true)} style={{ minHeight: 44, justifyContent: 'center' }}>
               <Text style={{ color: t.accent, fontSize: font.sm, fontWeight: font.semibold }}>Use an access token instead</Text>
