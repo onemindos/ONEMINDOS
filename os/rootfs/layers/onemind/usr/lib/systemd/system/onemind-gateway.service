@@ -22,6 +22,9 @@ After=onemind-pim-dav.socket
 # Thumbnails and photo details run in a sandbox behind this socket (task I21); without it those routes answer 503.
 Wants=onemind-media.socket
 After=onemind-media.socket
+# The dashboard Terminal (worklist #35): one login shell per connection, owner only (core/onemind_core/terminal.py).
+Wants=onemind-terminal.socket
+After=onemind-terminal.socket
 RequiresMountsFor=/data
 ConditionPathExists=/data/onemind/etc/gateway.env
 
