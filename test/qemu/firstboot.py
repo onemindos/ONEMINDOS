@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
-"""OneMind QEMU battery, first boot (F0-F25, F29-F32, F34, F37, F40-F43, F45, F47-F49, F58, F60-F61, FB1, FP1-FP3; F36 and F44 with --desktop; F26-F28 are powercut.py's). Criteria:
+"""OneMind QEMU battery, first boot (F0-F25, F29-F32, F34, F37, F40-F43, F45, F47-F49, F58, F60-F61, F68, FB1, FP1-FP3; F36, F44 and F68 with --desktop; F26-F28 are powercut.py's). Criteria:
 test/qemu/CRITERIA-FIRSTBOOT.md
 (pre-registered; never edited to make a result pass). Reuses run-tests.py's VM driver.
 
@@ -2544,6 +2544,54 @@ def f44(vm):
     record("F44", all(checks.values()), f"checks={checks} facts={got}")
 
 
+# F68 (CRITERIA-FIRSTBOOT.md section 49): the desktop bar is decluttered, its icons are on the image and its launchers
+# run packaged tools. Runs right after F44 on the same boot; reads only.
+F68_PROBE = r"""
+python3 - <<'PY'
+import json, os, re
+from pathlib import Path
+conf = Path("/etc/xdg/waybar/onemind.conf").read_text()
+bar = json.loads("\n".join(l for l in conf.splitlines() if not l.lstrip().startswith("//")))
+mods = []
+for key in ("modules-left", "modules-center", "modules-right"):
+    for m in bar[key]:
+        mods += bar[m]["modules"] if m.startswith("group/") else [m]
+want = ["image#dashboard", "wlr/taskbar", "image#apps", "image#files", "image#terminal", "image#browser", "network", "image#alerts", "clock", "image#session"]
+print("A=" + ("ok" if mods == want and not {"battery", "wireplumber", "custom/local"} & set(mods) else "bad"))
+images = [bar[m] for m in mods if m.startswith("image#")]
+icons = Path("/usr/share/onemind/icons")
+good = True
+for m in images:
+    f = Path(m["path"])
+    try:
+        svg = f.read_text()
+    except OSError:
+        good = False
+        continue
+    if f.parent != icons or not svg.startswith("<svg") or "<script" in svg or re.search(r"http(?!://www\.w3\.org/2000/svg)", svg):
+        good = False
+lic = (icons / "LICENSE").read_text() if (icons / "LICENSE").exists() else ""
+print("B=" + ("ok" if good and "MIT License" in lic and "Phosphor" in lic else "bad"))
+cmds = [m["on-click"].split()[0] for m in images]
+entry = re.search(r"(?m)^Exec=(\S+)", Path("/usr/local/share/applications/onemind-dashboard.desktop").read_text())
+print("C=" + ("ok" if all(os.access(c, os.X_OK) for c in cmds) and entry and os.access(entry.group(1), os.X_OK) else "bad"))
+PY
+s=$SECONDS; until pgrep -u onemind-kiosk -f '/usr/bin/waybar -c /etc/xdg/waybar/onemind.conf' >/dev/null || [ $((SECONDS - s)) -ge 30 ]; do sleep 1; done
+pgrep -u onemind-kiosk -f '/usr/bin/waybar -c /etc/xdg/waybar/onemind.conf' >/dev/null && echo D=ok || echo D=bad
+for b in makoctl fuzzel foot thunar chromium; do [ -x /usr/bin/$b ] || miss="$miss $b"; done
+echo "E=${miss:-ok}"
+"""
+
+
+def f68(vm):
+    vm.mark("F68 PC desktop: decluttered bar, vendored icons, launchers run packaged tools")
+    script = base64.b64encode(F68_PROBE.strip().encode()).decode()
+    _, out = vm.run(f"echo {script} | base64 -d | bash", 90)
+    got = dict(re.findall(r"^([A-E])=(.*?)\s*$", out, re.M))
+    checks = {k.lower(): got.get(k) == "ok" for k in "ABCDE"}
+    record("F68", all(checks.values()), f"checks={checks} facts={got}")
+
+
 def desktop_firstboot(vm, args, env):
     try:
         f36(vm, args.work)
@@ -2551,9 +2599,13 @@ def desktop_firstboot(vm, args, env):
         record("F36", False, str(exc))
     try:
         f44(vm)
-        vm.poweroff()
     except (TimeoutError, RuntimeError) as exc:
         record("F44", False, str(exc))
+    try:
+        f68(vm)
+        vm.poweroff()
+    except (TimeoutError, RuntimeError) as exc:
+        record("F68", False, str(exc))
     finally:
         if vm.proc and vm.proc.poll() is None:
             vm.kill()
@@ -2744,7 +2796,7 @@ def main():
     ap.add_argument("--log", required=True)
     ap.add_argument("--upto", default="F4", choices=["F2", "F3", "F4"])
     ap.add_argument("--results")
-    ap.add_argument("--desktop", action="store_true", help="run the graphical PC first-boot checks (F36, F44)")
+    ap.add_argument("--desktop", action="store_true", help="run the graphical PC first-boot checks (F36, F44, F68)")
     a = ap.parse_args()
     if a.desktop and a.board != "x86_64-efi":
         ap.error("--desktop requires the x86_64-efi PC image")

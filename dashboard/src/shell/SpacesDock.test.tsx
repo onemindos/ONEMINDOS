@@ -40,7 +40,8 @@ it('uses the demo dock order and labels when Spaces is enabled in Desktop settin
     .toEqual([...labels.slice(0, -1), 'Settings', 'Trash']);
   await user.click(await screen.findByRole('button', { name: 'Close Settings' }));
   const shown = Array.from(main.querySelectorAll('.dsk-dock-label'));
-  expect(shown.map((label) => label.textContent)).toEqual(labels);
+  // The dock is dynamic: Settings, just closed, stays after the pins as a recent place (before the Trash).
+  expect(shown.map((label) => label.textContent)).toEqual([...labels.slice(0, -1), 'Settings', 'Trash']);
   for (const label of shown) expect(label).toBeVisible();
   expect(within(main).getByRole('link', { name: 'OneMap' })).toHaveAttribute('href', '/map');
   expect(within(main).getByRole('link', { name: 'Trash' })).toHaveAttribute('href', '/files/trash');
