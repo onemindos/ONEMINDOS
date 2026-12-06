@@ -3,10 +3,11 @@
 // Downloads. Lists signed release artefacts from src/data/releases.json, which release.yml's
 // check-signed.py produces (scripts/release/check-signed.py). Empty until the first signed release:
 // signing is founder item F-27, so no download link is ever shown for an unsigned file.
-import StarlightPage from '@astrojs/starlight/components/StarlightPage.astro';
+import Site from '../layouts/Site.astro';
 import data from '../data/releases.json';
 
 const REPO = 'https://github.com/onemindos/ONEMINDOS';
+const base = import.meta.env.BASE_URL;
 const releases = (data.releases as any[]).filter((r) => r.signed === true);
 // Artefact classes, as scripts/release/collect.py names them (every release has each of them).
 const kinds: [string, string][] = [
@@ -26,62 +27,77 @@ const boards = [
 ];
 ---
 
-<StarlightPage
-  frontmatter={{ title: 'Downloads', description: 'OneMind OS images, with checksums and signatures.' }}
-  headings={[
-    { depth: 2, slug: 'releases', text: 'Releases' },
-    { depth: 2, slug: 'images', text: 'Which image' },
-    { depth: 2, slug: 'verify', text: 'Check what you downloaded' },
-  ]}
->
-  <h2 id="releases">Releases</h2>
-  {releases.length === 0 ? (
-    <p>
-      <strong>No signed release yet.</strong> OneMind OS only publishes images signed with the project's release key,
-      and that key is not set up yet. Development images from CI are on the
-      <a href={`${REPO}/actions/workflows/image.yml`}> image workflow page</a>; they are signed with throwaway keys,
-      so use them only for testing.
-    </p>
-  ) : (
-    releases.map((r) => (
-      <section>
-        <h3>OneMind OS {r.version}</h3>
-        {kinds.filter(([k]) => byKind(r, k).length > 0).map(([k, label]) => (
-          <>
-            <h4>{label}</h4>
-            <table>
-              <thead><tr><th>File</th><th>Size</th><th>SHA-256</th></tr></thead>
-              <tbody>
-                {byKind(r, k).map((a: any) => (
-                  <tr>
-                    <td><a href={`${REPO}/releases/download/v${r.version}/${a.name}`}>{a.name}</a></td>
-                    <td>{(a.bytes / 1e6).toFixed(0)} MB</td>
-                    <td><code>{a.sha256}</code></td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </>
-        ))}
-        <p>
-          <a href={`${REPO}/releases/download/v${r.version}/SHA256SUMS`}>SHA256SUMS</a> and
-          <a href={`${REPO}/releases/download/v${r.version}/SHA256SUMS.sig`}> SHA256SUMS.sig</a>
-        </p>
-      </section>
-    ))
-  )}
+<Site title="Downloads" description="OneMind OS images, with checksums and signatures." current="downloads">
+  <section class="hero page-hero">
+    <div class="wrap">
+      <div class="hero-copy">
+        <p class="eyebrow"><span>Downloads</span><span>{releases.length === 0 ? 'No signed release yet' : `${releases.length} signed`}</span></p>
+        <h1 class="display">Images you can <span class="act">check.</span></h1>
+        <p class="lede">OneMind OS only publishes images signed with the project's release key. Every file comes with a SHA-256 checksum and a signature you can verify yourself.</p>
+      </div>
+    </div>
+  </section>
 
-  <h2 id="images">Which image</h2>
-  <table>
-    <thead><tr><th>Board</th><th>For</th></tr></thead>
-    <tbody>{boards.map(([b, d]) => <tr><td><code>{b}</code></td><td>{d}</td></tr>)}</tbody>
-  </table>
+  <section class="sec">
+    <div class="wrap"><div class="prose">
+      <h2 id="releases" style="margin-top:0">Releases</h2>
+      {releases.length === 0 ? (
+        <>
+          <p>
+            <strong>No signed release yet.</strong> The release key is not set up yet, so there is nothing to download here.
+            Development images from CI are on the <a href={`${REPO}/actions/workflows/image.yml`}>image workflow page</a>;
+            they are signed with throwaway keys, so use them only for testing.
+          </p>
+          <div class="actions">
+            <a class="btn btn-act" href={`${base}docs/getting-started/install/`}>Use the developer install today <span class="arr" aria-hidden="true">→</span></a>
+          </div>
+        </>
+      ) : (
+        releases.map((r) => (
+          <section class="prose">
+            <h3>OneMind OS {r.version}</h3>
+            {kinds.filter(([k]) => byKind(r, k).length > 0).map(([k, label]) => (
+              <>
+                <h3>{label}</h3>
+                <div class="table">
+                  <table>
+                    <thead><tr><th>File</th><th>Size</th><th>SHA-256</th></tr></thead>
+                    <tbody>
+                      {byKind(r, k).map((a: any) => (
+                        <tr>
+                          <td><a href={`${REPO}/releases/download/v${r.version}/${a.name}`}>{a.name}</a></td>
+                          <td>{(a.bytes / 1e6).toFixed(0)} MB</td>
+                          <td><code>{a.sha256}</code></td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </>
+            ))}
+            <p>
+              <a href={`${REPO}/releases/download/v${r.version}/SHA256SUMS`}>SHA256SUMS</a> and
+              {' '}<a href={`${REPO}/releases/download/v${r.version}/SHA256SUMS.sig`}> SHA256SUMS.sig</a>
+            </p>
+          </section>
+        ))
+      )}
 
-  <h2 id="verify">Check what you downloaded</h2>
-  <p>
-    Compare the file's SHA-256 with the table, and verify the signature on <code>SHA256SUMS</code> with the release
-    public key (<code>os/release/release-pubkey.pem</code> in the repository):
-  </p>
-  <pre><code>openssl dgst -sha256 -verify release-pubkey.pem -signature SHA256SUMS.sig SHA256SUMS
+      <h2 id="images">Which image</h2>
+      <div class="table">
+        <table>
+          <thead><tr><th>Board</th><th>For</th></tr></thead>
+          <tbody>{boards.map(([b, d]) => <tr><td><code>{b}</code></td><td>{d}</td></tr>)}</tbody>
+        </table>
+      </div>
+
+      <h2 id="verify">Check what you downloaded</h2>
+      <p>
+        Compare the file's SHA-256 with the table, and verify the signature on <code>SHA256SUMS</code> with the release
+        public key (<code>os/release/release-pubkey.pem</code> in the repository):
+      </p>
+      <pre><code>openssl dgst -sha256 -verify release-pubkey.pem -signature SHA256SUMS.sig SHA256SUMS
 sha256sum -c SHA256SUMS</code></pre>
-</StarlightPage>
+    </div></div>
+  </section>
+</Site>

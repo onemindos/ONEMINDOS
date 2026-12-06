@@ -1,55 +1,87 @@
 ---
 // SPDX-License-Identifier: Apache-2.0
-// Apps catalog, generated at build time from apps/*/onemind.app.yaml (+ scan.json).
-import StarlightPage from '@astrojs/starlight/components/StarlightPage.astro';
+// Apps catalog, generated at build time from apps/*/onemind.app.yaml (+ scan.json), so it can
+// never list an app the repository does not contain. Search and category filters run in the page.
+import Site from '../../layouts/Site.astro';
 import { loadApps } from '../../lib/apps';
 
 const apps = loadApps();
 const base = import.meta.env.BASE_URL;
+const categories = [...new Set(apps.map((a) => a.category))].sort();
+const count = (c: string) => apps.filter((a) => a.category === c).length;
 ---
 
-<StarlightPage
-  frontmatter={{
-    title: 'Apps catalog',
-    description: 'Every app in the OneMind Market, generated from the manifests in the repository.',
-    tableOfContents: false,
-  }}
->
-  <p>
-    This page is generated from <code>apps/*/onemind.app.yaml</code> each time the site builds, so it can never list
-    an app the repository does not contain. Each app has a <strong>trust card</strong>: its licence, whether its images
-    are pinned by digest, and the results of the security scan that the gateway requires before it installs anything.
-    <a href={`${base}docs/concepts/apps-and-trust-cards/`}>How trust cards work</a>.
-  </p>
-  <p>
-    {apps.length} apps today. More arrive through the intake queue (<code>apps/_intake/queue/</code>), one checked
-    pull request at a time.
-  </p>
-  <div class="om-grid">
-    {
-      apps.map((a) => (
-        <a class="om-card" href={`${base}apps/${a.id}/`}>
-          <div class="om-card__head">
-            {a.iconDataUri && <img src={a.iconDataUri} alt="" width="40" height="40" />}
-            <div>
-              <h3>{a.name}</h3>
-              <span class="om-meta">
-                v{a.version} · {a.category}
-              </span>
+<Site title="Apps" description="Every app in the OneMind Market, generated from the manifests in the repository." current="apps">
+  <section class="hero page-hero">
+    <div class="wrap">
+      <div class="hero-copy">
+        <p class="eyebrow"><span>Apps</span><span>{apps.length} in the catalog</span></p>
+        <h1 class="display">See what you are trusting <span class="act">before you install.</span></h1>
+        <p class="lede">
+          Each app has a trust card: its licence, whether its images are pinned by digest, and the results of the security scan the gateway requires before it installs anything.
+          {' '}<a href={`${base}docs/concepts/apps-and-trust-cards/`}>How trust cards work</a>
+        </p>
+      </div>
+    </div>
+  </section>
+
+  <section class="sec">
+    <div class="wrap">
+      <div class="filters" data-filters>
+        <input type="search" id="app-search" placeholder="Search apps" aria-label="Search apps" autocomplete="off" />
+        <button type="button" data-cat="" aria-pressed="true">All {apps.length}</button>
+        {categories.map((c) => <button type="button" data-cat={c} aria-pressed="false">{c} {count(c)}</button>)}
+      </div>
+      <div class="cards" data-cards>
+        {apps.map((a) => (
+          <a class="card" href={`${base}apps/${a.id}/`} data-cat={a.category} data-text={`${a.name} ${a.description} ${a.category}`.toLowerCase()}>
+            <div class="card-head">
+              {a.iconDataUri ? <img src={a.iconDataUri} alt="" width="46" height="46" /> : <span class="initial" aria-hidden="true">{a.name.slice(0, 1)}</span>}
+              <div>
+                <h3>{a.name}</h3>
+                <span class="meta">v{a.version} · {a.category}</span>
+              </div>
             </div>
-          </div>
-          <p>{a.description}</p>
-          <div class="om-meta">
-            <span>{a.license}</span>
-            <span>·</span>
-            <span>{a.archs.join(', ')}</span>
-            <span>·</span>
-            <span class={`om-tag om-tag--${a.installable.ok ? 'ok' : 'unknown'}`}>
-              {a.installable.ok ? 'scan passed' : a.scan ? 'scan not current' : 'not yet scanned'}
-            </span>
-          </div>
-        </a>
-      ))
+            <p>{a.description}</p>
+            <div class="meta">
+              <span>{a.license}</span>
+              <span>{a.archs.join(', ')}</span>
+              <span class={`tag ${a.installable.ok ? 'works' : 'planned'}`}>{a.installable.ok ? 'scan passed' : a.scan ? 'scan not current' : 'not yet scanned'}</span>
+            </div>
+          </a>
+        ))}
+      </div>
+      <p class="caption" data-empty hidden>No app matches that search.</p>
+      <p class="caption" style="margin-top:2rem">
+        More arrive through the intake queue (<code>apps/_intake/queue/</code>), one checked pull request at a time.
+        {' '}<a href={`${base}docs/reference/app-manifest/`}>Add an app</a>
+      </p>
+    </div>
+  </section>
+</Site>
+
+<script>
+  const cards = [...document.querySelectorAll<HTMLElement>('[data-cards] .card')];
+  const buttons = [...document.querySelectorAll<HTMLButtonElement>('[data-filters] button')];
+  const search = document.querySelector<HTMLInputElement>('#app-search');
+  const empty = document.querySelector<HTMLElement>('[data-empty]');
+  let category = '';
+  function apply() {
+    const text = (search?.value ?? '').trim().toLowerCase();
+    let shown = 0;
+    for (const card of cards) {
+      const hit = (!category || card.dataset.cat === category) && (!text || (card.dataset.text ?? '').includes(text));
+      card.hidden = !hit;
+      if (hit) shown += 1;
     }
-  </div>
-</StarlightPage>
+    if (empty) empty.hidden = shown > 0;
+  }
+  for (const button of buttons) {
+    button.addEventListener('click', () => {
+      category = button.dataset.cat ?? '';
+      for (const b of buttons) b.setAttribute('aria-pressed', String(b === button));
+      apply();
+    });
+  }
+  search?.addEventListener('input', apply);
+</script>

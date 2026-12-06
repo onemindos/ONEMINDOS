@@ -50,5 +50,7 @@ jobs:
       - run: npm run build
         env:
           ASTRO_TELEMETRY_DISABLED: '1'
+      - name: Built-page checks (pages exist; app and lesson counts match the repository)
+        run: npm test
       - name: Link check (every internal link and #fragment, links into this repository; offline)
         run: python3 -I ../scripts/check-links.py dist --repo-url https://github.com/onemindos/ONEMINDOS --repo-root ..

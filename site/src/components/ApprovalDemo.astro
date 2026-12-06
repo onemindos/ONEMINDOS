@@ -1,0 +1,124 @@
+---
+// SPDX-License-Identifier: Apache-2.0
+// The hero's one live element: a web twin of the OS's "Needs you" card. It walks the real action
+// states (awaiting_approval, accepted, dispatched, succeeded, or denied) and chains every audit line
+// with SHA-256 in the visitor's browser. It is a demo: nothing is sent anywhere, nothing installs.
+// Without JavaScript the card shows the waiting request and the first audit line, which is complete.
+---
+
+<div class="approval" data-approval>
+  <div class="approval-top">
+    <span class="pip" aria-hidden="true"></span>
+    <span>Needs you</span>
+    <span class="approval-state" data-state>Waiting for you</span>
+  </div>
+  <p class="approval-who"><span class="chip">agent:hermes-agent</span> <span data-when>asks · expires in <time data-expiry>20:00</time></span></p>
+  <p class="approval-title">Install ntfy</p>
+  <dl class="approval-params">
+    <div><dt>app</dt><dd>ntfy</dd></div>
+    <div><dt>node</dt><dd>home-hub</dd></div>
+    <div><dt>scan</dt><dd>passed</dd></div>
+  </dl>
+  <div class="approval-actions" data-actions>
+    <button class="btn btn-act" type="button" data-approve>Approve</button>
+    <button class="btn btn-line" type="button" data-deny>Deny</button>
+  </div>
+  <ol class="audit" data-audit aria-live="polite" aria-label="Audit log">
+    <li><span class="h" data-first>········</span><span>requested</span><span>agent:hermes-agent · install ntfy</span></li>
+  </ol>
+  <p class="approval-note" data-note>Try it. This is a demo of the approval card: nothing is installed.</p>
+</div>
+
+<script>
+  const root = document.querySelector<HTMLElement>('[data-approval]');
+  if (root) {
+    const q = <T extends HTMLElement>(s: string) => root.querySelector<T>(s)!;
+    const audit = q('[data-audit]');
+    const state = q('[data-state]');
+    const actions = q('[data-actions]');
+    const note = q('[data-note]');
+    const when = q('[data-when]');
+    const first = { when: when.innerHTML, audit: audit.innerHTML, note: note.textContent ?? '', actions: actions.innerHTML };
+    const FIRST_LINE = 'requested agent:hermes-agent · install ntfy';
+    let prev = '';
+    let left = 1200;
+    let timers: number[] = [];
+    let clock = 0;
+
+    // Each line's tag is the first 8 hex digits of SHA-256(previous tag + this line): a hash chain.
+    async function chain(text: string): Promise<string> {
+      if (!globalThis.crypto?.subtle) return '--------';
+      const bytes = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(prev + text));
+      prev = [...new Uint8Array(bytes)].slice(0, 4).map((b) => b.toString(16).padStart(2, '0')).join('');
+      return prev;
+    }
+    async function line(verb: string, who: string) {
+      const tag = await chain(`${verb} ${who}`);
+      const li = document.createElement('li');
+      li.className = 'is-new';
+      for (const text of [tag, verb, who]) {
+        const span = document.createElement('span');
+        span.textContent = text;
+        li.append(span);
+      }
+      li.firstElementChild!.className = 'h';
+      audit.append(li);
+    }
+    const later = (ms: number, fn: () => void) => timers.push(window.setTimeout(fn, ms));
+    function finish(result: string, label: string, text: string) {
+      root!.dataset.result = result;
+      state.textContent = label;
+      when.textContent = result === 'expired' ? 'asked · nobody answered' : 'asked · you decided';
+      note.textContent = text;
+      actions.innerHTML = '<button class="btn btn-line" type="button" data-again>Run it again</button>';
+      actions.querySelector('button')?.focus({ preventScroll: true });
+    }
+    function decide(approved: boolean) {
+      window.clearInterval(clock);
+      actions.querySelectorAll('button').forEach((b) => (b.disabled = true));
+      if (!approved) {
+        line('denied', 'person:owner (you)').then(() => finish('denied', 'Denied', 'Denied. Nothing ran, and the refusal is in the log too.'));
+        return;
+      }
+      state.textContent = 'Approved';
+      line('approved', 'person:owner (you)');
+      later(700, () => line('accepted', 'gateway'));
+      later(1500, () => line('dispatched', 'node:home-hub'));
+      later(2500, () =>
+        line('succeeded', 'node:home-hub').then(() =>
+          finish('done', 'Done', 'The agent asked. You decided. Both are in the log, and each line is chained to the one before.'),
+        ),
+      );
+    }
+    async function start() {
+      timers.forEach(window.clearTimeout);
+      timers = [];
+      window.clearInterval(clock);
+      delete root!.dataset.result;
+      audit.innerHTML = first.audit;
+      actions.innerHTML = first.actions;
+      note.textContent = first.note;
+      state.textContent = 'Waiting for you';
+      prev = '';
+      left = 1200;
+      when.innerHTML = first.when;
+      const expiry = q('[data-expiry]');
+      q('[data-first]').textContent = await chain(FIRST_LINE);
+      clock = window.setInterval(() => {
+        left -= 1;
+        expiry.textContent = `${String(Math.floor(left / 60)).padStart(2, '0')}:${String(left % 60).padStart(2, '0')}`;
+        if (left <= 0) {
+          window.clearInterval(clock);
+          line('expired', 'gateway').then(() => finish('expired', 'Expired', 'Nobody answered in time, so the request expired. Nothing ran.'));
+        }
+      }, 1000);
+    }
+    root.addEventListener('click', (event) => {
+      const target = event.target as HTMLElement;
+      if (target.closest('[data-approve]')) decide(true);
+      else if (target.closest('[data-deny]')) decide(false);
+      else if (target.closest('[data-again]')) start();
+    });
+    start();
+  }
+</script>

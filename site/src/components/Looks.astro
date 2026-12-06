@@ -1,0 +1,21 @@
+---
+// SPDX-License-Identifier: Apache-2.0
+// "Make it yours": every look pack the OS ships, drawn with the OS's own wallpaper generator.
+// Pressing one changes this whole website (handled by the script in LookMenu.astro).
+import { DEFAULT_LOOK, looks } from '../lib/looks';
+const base = import.meta.env.BASE_URL;
+---
+
+<div class="looks" role="group" aria-label="Looks from OneMind OS">
+  {looks.map((l) => (
+    <button type="button" class="look" data-look-set={l.id} data-look-theme={l.theme} data-look-label={l.name} aria-pressed={l.id === DEFAULT_LOOK ? 'true' : 'false'}>
+      <span class="look-art" style={`background-color:${l.vars['--night'] ?? '#0b0f13'}`}>
+        <img src={`${base}wallpapers/${l.file}`} alt="" width="320" height="200" loading="lazy" decoding="async" />
+        <span class="look-ui" aria-hidden="true" style={`--a:${l.accent}`}><i></i><i></i><i></i></span>
+      </span>
+      <span class="look-name">{l.name}</span>
+      <span class="look-note">{l.note}</span>
+      <span class="look-meta">{l.theme} · {l.wallpaperName} wallpaper</span>
+    </button>
+  ))}
+</div>

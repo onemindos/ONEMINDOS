@@ -1,0 +1,25 @@
+---
+// SPDX-License-Identifier: Apache-2.0
+// Canvas for the 3D contour terrain behind a hero (src/scripts/terrain.ts). Shown only in the looks
+// whose wallpaper is Contour; every other look keeps its own wallpaper. The three.js code is
+// fetched after the page is idle, and not at all with reduced motion or data saving on.
+import { looks } from '../lib/looks';
+const colors = Object.fromEntries(looks.filter((l) => l.terrain).map((l) => [l.id, l.terrain]));
+---
+
+<canvas class="terrain" data-terrain={JSON.stringify(colors)} aria-hidden="true"></canvas>
+
+<script>
+  const canvas = document.querySelector<HTMLCanvasElement>('[data-terrain]');
+  const calm = matchMedia('(prefers-reduced-motion: reduce)').matches || (navigator as { connection?: { saveData?: boolean } }).connection?.saveData;
+  if (canvas && !calm) {
+    const go = () =>
+      import('../scripts/terrain')
+        .then((m) => m.startTerrain(canvas, JSON.parse(canvas.dataset.terrain ?? '{}')))
+        .catch(() => {
+          /* the flat wallpaper stays */
+        });
+    if ('requestIdleCallback' in window) requestIdleCallback(go, { timeout: 2500 });
+    else setTimeout(go, 800);
+  }
+</script>

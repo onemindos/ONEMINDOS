@@ -1,0 +1,139 @@
+---
+// SPDX-License-Identifier: Apache-2.0
+// The OS tour. Each part carries the same status as the board on the home page (src/data/status.ts).
+// Screens are from the design-system demo (docs/design/screens, demo data) and the first-run setup.
+import { Image } from 'astro:assets';
+import Site from '../layouts/Site.astro';
+import { loadApps } from '../lib/apps';
+import { statusRows, stateLabel, type State } from '../data/status';
+import approvals from '../../../docs/design/screens/approvals-dark.png';
+import appPage from '../../../docs/design/screens/store/install-review-dark.png';
+import nodes from '../../../docs/design/screens/nodes-dark.png';
+import setup from '../../../docs/design/onboarding/built/07-apps-dark-1440.png';
+import phone from '../../../mobile/docs/screenshots/atlas-home/13a-android-dark.png';
+
+const base = import.meta.env.BASE_URL;
+const rows = statusRows(loadApps());
+const stateOf = (what: string): State => rows.find((r) => r.what.startsWith(what))?.state ?? 'planned';
+const tag = (what: string) => ({ state: stateOf(what), label: stateLabel[stateOf(what)] });
+const parts = [
+  {
+    title: 'Every change is a request. Only an owner says yes.',
+    text: 'A person, an app or an AI agent files an action with exact parameters and an expiry. The gateway holds it until an owner approves. Agents have a tool to ask and no tool to approve, and every request and decision lands in a hash-chained audit log.',
+    status: tag('Approval gate'),
+    link: ['docs/concepts/approvals-and-agents/', 'How approvals work'],
+    image: approvals,
+    bar: 'home-hub · Approvals',
+    alt: 'The Approvals screen: waiting requests from an agent and from the system, each with Approve and Deny.',
+  },
+  {
+    title: 'A trust card next to every Install button.',
+    text: 'The real licence read from upstream, images pinned by digest, and the results of the vulnerability and malware scans, with their date. The gateway refuses to install an app without a fresh passing scan.',
+    status: tag('Apps'),
+    link: ['docs/concepts/apps-and-trust-cards/', 'How trust cards work'],
+    image: appPage,
+    bar: 'home-hub · Market · Request install',
+    alt: 'Requesting an install of Immich: the app is marked Verified, the box suggests which machine it fits on, and an owner approves it first.',
+  },
+  {
+    title: 'Many machines, one OneMind.',
+    text: 'A mini PC, a Raspberry Pi and a cloud VM join one cluster and report to one hub every ten seconds: board, OS, k3s and disk, never serial numbers, MAC or IP addresses. Stale data is never shown as live.',
+    status: tag('Node agent'),
+    link: ['docs/concepts/fabric/', 'How machines join'],
+    image: nodes,
+    bar: 'home-hub · Nodes',
+    alt: 'The Nodes screen: four machines with their status, load and last report time.',
+  },
+  {
+    title: 'Setup that already follows the rule.',
+    text: 'On first run you pick a place, an owner and your first apps. Each app you tick becomes an install request that waits on Home. Nothing installs until you approve it.',
+    status: null,
+    link: ['docs/getting-started/first-steps/', 'First steps'],
+    image: setup,
+    bar: 'Setting up home-hub · Apps',
+    alt: 'The first-run setup, step 7: choosing starter apps, each becoming an install request.',
+  },
+];
+const building: [string, string, string, string][] = [
+  ['OS updates with rollback', 'A new copy of the OS is kept only after k3s and the core services report healthy, measured after this boot. If they do not, the box goes back to the copy that worked.', 'docs/concepts/updates-and-rollback/', 'Updates and rollback'],
+  ['Backups', 'Plain restic repositories, a copy off the box, and restores that are tested. A format you can leave with.', 'docs/concepts/backups/', 'Backups'],
+  ['Multi-site fabric', 'Sites keep working when the link drops, then catch up: store-and-forward over a private mesh.', 'docs/concepts/fabric/', 'Fabric'],
+  ['Notifications', 'One inbox for alerts, with email, webhook and ntfy channels and quiet hours.', 'docs/', 'What works today'],
+];
+---
+
+<Site title="The OS" description="A tour of OneMind OS: approvals, trust cards, many machines, updates that prove themselves, and what is still being built." current="os">
+  <section class="hero page-hero">
+    <div class="wrap">
+      <div class="hero-copy">
+        <p class="eyebrow"><span>The OS</span><span>A tour</span></p>
+        <h1 class="display">An operating system that waits for <span class="act">your yes.</span></h1>
+        <p class="lede">OneMind OS runs on the machines you own and makes them one private cloud. Here is what is in it, with each part marked as working today or still being built.</p>
+      </div>
+    </div>
+  </section>
+
+  <section class="sec">
+    <div class="wrap">
+      {parts.map((p, i) => (
+        <div class={`duo${i % 2 ? ' flip' : ''}`}>
+          <div class="window">
+            <div class="window-bar"><i></i><i></i><i></i><span>{p.bar}</span></div>
+            <Image src={p.image} alt={p.alt} widths={[640, 1280]} sizes="(max-width: 1040px) 100vw, 660px" loading={i ? 'lazy' : 'eager'} />
+          </div>
+          <div class="duo-copy">
+            {p.status && <span class={`tag ${p.status.state}`}>{p.status.label}</span>}
+            <h3>{p.title}</h3>
+            <p>{p.text}</p>
+            <a href={`${base}${p.link[0]}`}>{p.link[1]}</a>
+          </div>
+        </div>
+      ))}
+      <p class="caption" style="margin-top:2rem">The first three screens are from the design-system demo and show demo data. The fourth is the first-run setup.</p>
+    </div>
+  </section>
+
+  <section class="sec sec-stone">
+    <div class="wrap duo" style="border:0;padding-block:0">
+      <div class="duo-copy">
+        <span class={`tag ${tag('Phone apps').state}`}>{tag('Phone apps').label}</span>
+        <h3>Your phone is a window into the box.</h3>
+        <p>The Android and iPhone app shows machines, apps, approvals and activity, and lets you decide from wherever you are. It is on main and you can build it yourself. There is no store release yet.</p>
+        <a href={`${base}docs/guides/phone-app/`}>The phone app guide</a>
+      </div>
+      <Image class="phone-solo" src={phone} alt="The OneMind phone app home screen with a request waiting for review." width={389} loading="lazy" />
+    </div>
+  </section>
+
+  <section class="sec">
+    <div class="wrap">
+      <div class="sec-head">
+        <p class="eyebrow"><span>Being built</span></p>
+        <h2 class="display">On main, not finished.</h2>
+        <p class="sub">These parts exist in the code and are tested, but are not switched on for everyone yet. We say so here instead of showing a screenshot.</p>
+      </div>
+      <div class="board">
+        {building.map(([what, text, href, label]) => (
+          <div class="board-row">
+            <b>{what}</b>
+            <span class={`tag ${stateOf(what)}`}>{stateLabel[stateOf(what)]}</span>
+            <p>{text} <a href={`${base}${href}`}>{label}</a></p>
+          </div>
+        ))}
+      </div>
+    </div>
+  </section>
+
+  <section class="band">
+    <div class="wrap">
+      <div>
+        <h2 class="display">Run it on a spare machine.</h2>
+        <p>The developer install takes three lines on Debian 13, or you can try a practice hub on a Mac first.</p>
+      </div>
+      <div class="actions">
+        <a class="btn" href={`${base}docs/getting-started/install/`}>Install guide <span class="arr" aria-hidden="true">→</span></a>
+        <a class="btn btn-line" href={`${base}apps/`}>Browse apps</a>
+      </div>
+    </div>
+  </section>
+</Site>

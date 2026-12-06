@@ -1,0 +1,111 @@
+---
+// SPDX-License-Identifier: Apache-2.0
+// About OneMind: the business and method, kept apart from the person (Zeus Delacruz) and the
+// software (OneMind OS). The founder's words are quoted from his own site's pages.
+import Site from '../layouts/Site.astro';
+import brand from '../brand.generated.json';
+import { loadApps } from '../lib/apps';
+import { loadLessons } from '../lib/lessons';
+
+const base = import.meta.env.BASE_URL;
+const REPO = 'https://github.com/onemindos/ONEMINDOS';
+const apps = loadApps();
+const lessons = loadLessons();
+---
+
+<Site title="About OneMind" description="OneMind is the business and method behind OneMind OS. Education is its cornerstone." current="about">
+  <section class="hero page-hero">
+    <div class="wrap">
+      <div class="hero-copy">
+        <p class="eyebrow"><span>About</span><span>OneMind</span></p>
+        <h1 class="display">Understand your tools. <span class="act">Own what you build.</span></h1>
+        <p class="lede">OneMind is a business and a method built around education and sovereign systems. The operating system is one part of that work. Helping people understand and operate it is the other.</p>
+      </div>
+    </div>
+  </section>
+
+  <section class="sec">
+    <div class="wrap">
+      <div class="sec-head">
+        <p class="eyebrow"><span>Three names</span></p>
+        <h2 class="display">Three names, three different things.</h2>
+      </div>
+      <div class="three">
+        <div class="who">
+          <span class="k">Person</span>
+          <h3>Zeus Delacruz</h3>
+          <p>Technology founder and father of four. He writes about this work in his own voice on <a href="https://zeusdelacruz.com">zeusdelacruz.com</a>.</p>
+        </div>
+        <div class="who">
+          <span class="k">Business and method</span>
+          <h3>OneMind</h3>
+          <p>The business and the way of working. Education is its cornerstone: understand the choices behind a system before you depend on it.</p>
+        </div>
+        <div class="who">
+          <span class="k">Software, in progress</span>
+          <h3>{brand.name}</h3>
+          <p>The open-source operating system. It is unfinished, and <a href={`${base}#works`}>the status board</a> says exactly what works today.</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="sec sec-stone">
+    <div class="wrap">
+      <div class="sec-head">
+        <p class="eyebrow"><span>What we do</span></p>
+        <h2 class="display">What OneMind does today.</h2>
+      </div>
+      <ol class="diff">
+        <li><div><h3>Build an operating system in the open</h3><p>{brand.name} turns machines you already own into one private cloud where AI can ask and only you approve. The code, the tests and the decisions are public. <a href={`${base}os/`}>Tour the OS</a></p></div></li>
+        <li><div><h3>Teach how it works</h3><p>{lessons.length} plain-English lessons on how an operating system is chosen, built, updated and secured, each linked to the code it describes. <a href={`${base}learn/`}>Start learning</a></p></div></li>
+        <li><div><h3>Check apps before you run them</h3><p>{apps.length} apps so far, each with its licence, pinned images and scan results on a trust card. <a href={`${base}apps/`}>Browse the catalog</a></p></div></li>
+        <li><div><h3>Publish the research</h3><p>Before writing code we took apart more than twenty home-server and edge systems. The comparison is public, with sources. <a href={`${REPO}/blob/main/research-output/02-competitors/MATRIX.md`}>Read the matrix</a></p></div></li>
+      </ol>
+    </div>
+  </section>
+
+  <section class="sec">
+    <div class="wrap split">
+      <div class="stack">
+        <p class="eyebrow"><span>Sovereign</span></p>
+        <h2 class="display">What we mean by sovereign.</h2>
+      </div>
+      <div class="stack">
+        <blockquote class="say">
+          A sovereign system should leave you with meaningful choices about your data and the tools you depend on.
+          Self-hosting can help, but it does not remove the need for security, maintenance, or a recovery plan.
+          <footer>Zeus Delacruz, founder</footer>
+        </blockquote>
+        <p class="sub">That is why the OS is Apache-2.0, your apps are standard Kubernetes manifests and your backups are plain restic repositories. You can read it, fork it and leave with everything.</p>
+      </div>
+    </div>
+  </section>
+
+  <section class="sec sec-stone">
+    <div class="wrap split">
+      <div class="stack">
+        <p class="eyebrow"><span>How we work</span></p>
+        <h2 class="display">Three rules we hold ourselves to.</h2>
+      </div>
+      <div class="board">
+        <div class="board-row" style="grid-template-columns:minmax(0,14rem) minmax(0,1fr)"><b>A human says yes</b><p>AI never acts without a human yes. That holds for the people building OneMind too: agents write pull requests, people merge them.</p></div>
+        <div class="board-row" style="grid-template-columns:minmax(0,14rem) minmax(0,1fr)"><b>No guessing</b><p>Claims link to a source, and anything unverified says so.</p></div>
+        <div class="board-row" style="grid-template-columns:minmax(0,14rem) minmax(0,1fr)"><b>Honest status</b><p>If it is not on main, the site says "in review" or "planned". Nothing is for sale here today: no course, no subscription, no hardware.</p></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="band">
+    <div class="wrap">
+      <div>
+        <h2 class="display">Start with understanding.</h2>
+        <p>Read a lesson, run the OS on a spare machine, or tell us what broke.</p>
+      </div>
+      <div class="actions">
+        <a class="btn" href={`${base}learn/`}>Learn <span class="arr" aria-hidden="true">→</span></a>
+        <a class="btn btn-line" href={`${base}community/`}>Community</a>
+      </div>
+    </div>
+  </section>
+</Site>
