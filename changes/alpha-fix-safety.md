@@ -1,5 +1,5 @@
 ---
-pr: pending
+pr: 1769
 branch: alpha/fix-safety
 ---
 Safety fixes from the alpha worklist (items 59, 60 and 62). The box's screen now locks: after 10 minutes without input (Settings > Display, `onemind system display set --lock-after`, 0 never) swaylock covers the screen and the gateway refuses every session signed in on it until someone types their password there, the owner's or that of the person signed in; an owner can lock it from anywhere (the Display card's button, `onemind system display lock`). Files the box screen's browser downloads now go through the same quarantine and virus scan as any download and land in the Downloads of the person signed in there. Going back to the previous OS version can now also put back the data from before the update (Updates screen choice, `onemind update rollback --restore-data`); what the newer version wrote is kept read-only, never deleted, and the box says plainly when it has no such copy. A device command that was approved but never sent before the gateway restarted now ends failed ("the box restarted before this was sent") instead of waiting forever.
