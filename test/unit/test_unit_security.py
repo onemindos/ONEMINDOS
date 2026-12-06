@@ -84,6 +84,12 @@ CEILINGS = {
     #    first CI run prints.
     "onemind-data-snapshot.service": 9.6,
     "onemind-data-rollback.service": 9.6,
+    # 6. The box screen's approved-app launcher (#1782), a systemd *user* unit of the desktop session. Measured 5.3
+    #    with systemd 257: its no-namespace sandbox is on, but in a per-user manager the mount-namespace lines imply
+    #    PrivateUsers=self (the root-owned launch request would then read as owned by nobody and every launch would
+    #    be refused) and CapabilityBoundingSet= fails at start, while the offline score still counts every capability.
+    #    The reasons are in the unit file. Do not raise it.
+    "onemind-desktop-launch.service": 5.6,
 }
 
 

@@ -73,6 +73,11 @@ services:
      description: "Draws the status screen on a monitor plugged into the box: its address and whether it is healthy."}
   - {unit: greetd.service, name: Desktop login, docs: docs/leap/core/IMAGES.md, restartable: false, risk: medium, depends_on: [onemind-firstboot.service],
      description: "Starts the OneMind desktop on a connected PC display and offers the desktop and kiosk sessions at console sign-in."}
+  # User units of the desktop session (usr/lib/systemd/user): the box's own systemd cannot restart them.
+  - {unit: onemind-desktop-launch.service, name: Screen app launch, docs: docs/leap/core/IMAGES.md, restartable: false, risk: low,
+     depends_on: [greetd.service], description: "Opens an app the owner approved to open on the box's own screen (Flatpak), once per approval. Runs inside the desktop session."}
+  - {unit: onemind-desktop-launch.path, name: Screen app launch watcher, docs: docs/leap/core/IMAGES.md, restartable: false, risk: low,
+     depends_on: [onemind-desktop-launch.service], description: "Watches for an approved request to open an app on the box's own screen and starts the screen app launch when one arrives."}
   - {unit: onemind-recovery-console.service, name: Owner recovery console, docs: docs/leap/core/BACKUPS.md, restartable: false, risk: low,
      depends_on: [onemind-gateway.service],
      description: "Ctrl+Alt+F3 on a keyboard plugged into the box: type the printed emergency kit key to set a new password or add a new passkey after losing every key. It deletes nothing."}
