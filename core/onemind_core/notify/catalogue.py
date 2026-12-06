@@ -234,6 +234,15 @@ _SPECS = [
          "Not healthy for {minutes} minutes since the update to {from_version}. You can roll it back to "
          "{to_version}; its data stays as it is unless you choose to restore it.",
          dedupe="app:{app_id}:rollback", link="/apps/{app_id}", fix=_fix("app.rollback", "app_id")),
+    # Automatic app updates (appstore/autoupdate.py): the one notice the owner gets per update the switch made.
+    Spec("app.auto_updated", "notify", "apps", "info", "{name} updated to {to_version}",
+         "Updated automatically from the OneMind catalogue and healthy since. Turn this off in Update policy.",
+         link="/apps/{app_id}"),
+    Spec("app.auto_update_rolled_back", "notify", "apps", "warning", "{name} was put back to {to_version}",
+         "The automatic update to {from_version} was rolled back: {why}. Its code and settings are as before; its "
+         "data stays as it is (you can restore the pre-update copy on the app's page).", link="/apps/{app_id}"),
+    Spec("app.auto_update_failed", "notify", "apps", "warning", "{name} did not update",
+         "The automatic update did not go through: {why}.", link="/apps/{app_id}"),
     Spec("app.crashlooping", "open", "apps", "warning", "{app_id} keeps restarting",
          "{restarts} restarts in {window_min} minutes. Last exit: {last_exit_reason}.",
          dedupe="app:{app_id}:crashloop", link="/apps/{app_id}", fix=_fix("app.restart", "app_id")),

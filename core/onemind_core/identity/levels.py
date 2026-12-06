@@ -120,6 +120,8 @@ STEP_UP_ROWS = {
     "permissions.modes.set": "security.settings",  # both mode routes (the household default's target is "*")
     # Settings > AI (#34): the built-in AI may start apps without asking (a rule that accepts the injection risk).
     "ai.rules.set": "security.settings",
+    # Update policy (app pipeline step 4): update the apps the catalogue marks auto: true without asking (a rule).
+    "updates.autoupdate.set": "security.settings",
     "physical.lockout.set": "physical.lockout_off",
     "stop.resume": "security.settings",
     "instance.mode.set": "security.settings",

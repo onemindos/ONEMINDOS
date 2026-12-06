@@ -16,7 +16,9 @@ or a standing rule the owner made covers it (D-028). Rules this keeps:
   never proposed: the approval would be refused anyway (nothing unscanned runs);
 - one proposal per app and catalogue bundle: the idempotency key is built from both, so a denied update is not filed
   again until the catalogue changes;
-- system apps updated with the OS image are left to the OS update.
+- system apps updated with the OS image are left to the OS update;
+- while the owner's "update apps automatically" switch is on (appstore/autoupdate.py), an app it covers is filed only
+  when that rule can approve it now: outside the maintenance window or during a cool-off it waits instead (`defer`).
 
 What is not here yet (Market 2.0 tasks 1-4): following an upstream tag on the box with skopeo and scanning the new
 digest before it reaches the catalogue. Until then new digests arrive through reviewed catalogue releases.
@@ -27,6 +29,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import timedelta
 from pathlib import Path
@@ -85,6 +88,9 @@ class MarketWatch:
     def __init__(self, store: Any):
         self.store = store
         self.gw = store.gw
+        # Automatic app updates (appstore/autoupdate.py): fn(app_id) -> why this update should wait instead of being
+        # filed now (the owner's auto-update rule will approve it once its window opens), or None.
+        self.defer: Callable[[str], str | None] = lambda _app_id: None
 
     # ---- the signed catalogue ---------------------------------------------------------------------
     def signed_by(self, entry: AppEntry) -> str | None:
@@ -148,13 +154,20 @@ class MarketWatch:
             })
         return out
 
-    def propose(self) -> dict:
-        """File one app.update request per ready candidate that has none open. Requests only; never approves."""
+    def propose(self, only: set[str] | None = None) -> dict:
+        """File one app.update request per ready candidate that has none open (only those in `only`, when given).
+        Requests only; never approves."""
         now = self.gw.clock()
         filed, skipped = [], []
         for c in self.candidates():
+            if only is not None and c["app_id"] not in only:
+                continue
             if c["verdict"] != "ready" or c["action_id"]:
                 skipped.append({"app_id": c["app_id"], "reason": c["reason"] or "already_requested"})
+                continue
+            wait = self.defer(c["app_id"])
+            if wait:
+                skipped.append({"app_id": c["app_id"], "reason": wait})
                 continue
             req = ActionRequest.model_validate({
                 "type": "app.update", "params": {"app_id": c["app_id"]},

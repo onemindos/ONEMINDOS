@@ -4746,6 +4746,43 @@
         "title": "AutoUpdate",
         "type": "object"
       },
+      "AutoUpdateApp": {
+        "properties": {
+          "app_id": {
+            "title": "App Id",
+            "type": "string"
+          },
+          "eligible": {
+            "description": "the signed catalogue marks it as safe to update on its own (auto: true)",
+            "title": "Eligible",
+            "type": "boolean"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "why the switch never covers it: not_marked_auto, not_in_the_signed_catalogue, tier_blocked, updated_with_the_os",
+            "title": "Reason"
+          }
+        },
+        "required": [
+          "app_id",
+          "name",
+          "eligible",
+          "reason"
+        ],
+        "title": "AutoUpdateApp",
+        "type": "object"
+      },
       "AutoUpdateBody": {
         "additionalProperties": false,
         "properties": {
@@ -4764,6 +4801,142 @@
           "enabled"
         ],
         "title": "AutoUpdateBody",
+        "type": "object"
+      },
+      "AutoUpdateChange": {
+        "additionalProperties": false,
+        "properties": {
+          "on": {
+            "description": "true: update the apps the catalogue marks auto: true without asking; false: stop",
+            "title": "On",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "on"
+        ],
+        "title": "AutoUpdateChange",
+        "type": "object"
+      },
+      "AutoUpdateView": {
+        "description": "Automatic app updates from the OneMind catalogue: on or off, and what they cover.",
+        "properties": {
+          "apps": {
+            "items": {
+              "$ref": "#/components/schemas/AutoUpdateApp"
+            },
+            "title": "Apps",
+            "type": "array"
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "when the rule ends; null for a rule with no end date",
+            "title": "Expires At"
+          },
+          "forever": {
+            "title": "Forever",
+            "type": "boolean"
+          },
+          "on": {
+            "title": "On",
+            "type": "boolean"
+          },
+          "paused_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Paused Reason"
+          },
+          "policy_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "the standing approval it made (Settings > Permissions > Standing approvals)",
+            "title": "Policy Id"
+          },
+          "state": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "that rule's state: active, paused, expired; null when there is none",
+            "title": "State"
+          },
+          "text": {
+            "description": "what it does, in plain words",
+            "items": {
+              "type": "string"
+            },
+            "title": "Text",
+            "type": "array"
+          },
+          "window": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AutoUpdateWindow"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "the maintenance window updates run in"
+          }
+        },
+        "required": [
+          "on",
+          "policy_id",
+          "state",
+          "expires_at",
+          "forever",
+          "window",
+          "apps",
+          "text"
+        ],
+        "title": "AutoUpdateView",
+        "type": "object"
+      },
+      "AutoUpdateWindow": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "open_now": {
+            "title": "Open Now",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "open_now"
+        ],
+        "title": "AutoUpdateWindow",
         "type": "object"
       },
       "AvailableRegion": {
@@ -87158,6 +87331,145 @@
           }
         },
         "summary": "Put Update Policy",
+        "tags": [
+          "updates"
+        ]
+      }
+    },
+    "/v1/update-policy/auto-update": {
+      "get": {
+        "description": "Whether apps update automatically from the OneMind catalogue, and which installed apps that covers.",
+        "operationId": "updates.autoupdate.get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AutoUpdateView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "updates:read"
+            ]
+          }
+        ],
+        "summary": "Get Auto Update",
+        "tags": [
+          "updates"
+        ]
+      },
+      "put": {
+        "description": "Turn automatic app updates on (owner only, with the owner's step-up: it makes a standing approval) or off.",
+        "operationId": "updates.autoupdate.set",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "maxLength": 200,
+              "minLength": 1,
+              "title": "Idempotency-Key",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AutoUpdateChange"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AutoUpdateView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "stale_precondition, expired, conflict or policy_refused"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request body over its limit (payload_too_large)"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request failed validation (conflict, with the bad fields in message)"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "updates:admin"
+            ]
+          }
+        ],
+        "summary": "Set Auto Update",
         "tags": [
           "updates"
         ]
