@@ -44,6 +44,9 @@ const (
 	DefaultZoneLink = "/data/state/localtime"
 	// DefaultSyncStamp is touched by systemd-timesyncd each time it adjusts the clock.
 	DefaultSyncStamp = "/run/systemd/timesync/synchronized"
+	// DefaultChronyDir is chrony's run folder. chronyc asks chronyd over the Unix socket there and first makes its own
+	// socket (chronyc.<pid>.sock) in the same folder; OneMind's chrony has no UDP command port (cmdport 0).
+	DefaultChronyDir = "/run/chrony"
 )
 
 var zoneRe = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_+-]*(/[A-Za-z0-9_+-]+){0,2}$`)
@@ -72,6 +75,9 @@ type Timezone struct {
 	ZoneDir   string // default DefaultZoneDir
 	Link      string // default DefaultZoneLink
 	SyncStamp string // default DefaultSyncStamp
+	ChronyDir string // default DefaultChronyDir
+	// MayCreateIn reports whether this process may make a file in a folder (default: access(2) with W_OK|X_OK).
+	MayCreateIn func(dir string) bool
 	// Run runs a command and returns its stdout (default: exec with a 5 s limit).
 	Run func(ctx context.Context, name string, args ...string) ([]byte, error)
 	Now func() time.Time
@@ -89,6 +95,25 @@ func (t *Timezone) link() string {
 		return t.Link
 	}
 	return DefaultZoneLink
+}
+
+func (t *Timezone) chronyDir() string {
+	if t.ChronyDir != "" {
+		return t.ChronyDir
+	}
+	return DefaultChronyDir
+}
+
+// chronyReachable reports whether chronyc can talk to chronyd from this process. The host helper (onemind-host.service)
+// runs as root with only CAP_DAC_READ_SEARCH, and chrony's run folder is 0700 _chrony, so chronyc cannot make its
+// socket there: run anyway, it only failed and left an AppArmor denial for /run/chrony/chronyc.<pid>.sock in the
+// kernel log (alpha live review E3, CRITERIA-FIRSTBOOT.md section 40, F43). Then the kernel's verdict is reported alone.
+func (t *Timezone) chronyReachable() bool {
+	may := t.MayCreateIn
+	if may == nil {
+		may = mayCreateIn
+	}
+	return may(t.chronyDir())
 }
 
 func (t *Timezone) stamp() string {
@@ -252,9 +277,11 @@ func (t *Timezone) Status(ctx context.Context) TimeStatus {
 	}
 	props := parseProps(out)
 	st.NTPEnabled, st.NTPSynchronized = yesNo(props["NTP"]), yesNo(props["NTPSynchronized"])
-	if out, err := run(ctx, "chronyc", "-n", "-c", "tracking"); err == nil {
-		readChronyTracking(out, &st)
-		return st
+	if t.chronyReachable() {
+		if out, err := run(ctx, "chronyc", "-n", "-c", "tracking"); err == nil {
+			readChronyTracking(out, &st)
+			return st
+		}
 	}
 	// Ubuntu and older installed hubs may still use timesyncd.
 	if out, err := run(ctx, "timedatectl", "show-timesync"); err == nil {
