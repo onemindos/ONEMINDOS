@@ -195,6 +195,7 @@ func NewRoot(env Env) (*cobra.Command, *App) {
 	for _, g := range groups {
 		root.AddCommand(g(a)...)
 	}
+	applyExtensions(root, a)
 	addBuiltinAppCommands(root, a)
 	root.AddCommand(messagesCommand(a))
 	root.AddCommand(callsCommand(a))
