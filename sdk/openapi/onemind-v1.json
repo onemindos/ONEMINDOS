@@ -41873,6 +41873,7 @@
     },
     "/v1/auth/app-session": {
       "delete": {
+        "description": "Clear the app-host cookie and revoke the credential it held, so a copy of it opens nothing either.",
         "operationId": "auth.app_session_clear",
         "responses": {
           "204": {

@@ -37,6 +37,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from ..actions import FeatureAction
 from ..agent_callout import CalloutService
+from ..appsession import AppSessions, load_key as load_app_session_key
 from ..auth import Principal
 from ..ca import MESH_NETS, BoxCA, box_name_from_hostname
 from ..context import Gateway
@@ -93,7 +94,6 @@ log = logging.getLogger("onemind.net")
 
 TICK_S = 5.0
 LAN_SYNC_S = 10.0
-APP_COOKIE_MAX_AGE = 12 * 3600
 
 
 def _source(request: Request) -> str:
@@ -342,12 +342,15 @@ def register(app: FastAPI, gw: Gateway) -> None:
         """The app's tier (§12.22, default private), read when a request arrives on a mesh name."""
         return app.state.appstore.repo.get_exposure(app_id)[0]
 
+    # The app-host cookie's own credential (appsession.py): sealed by this box, app hosts only, short-lived.
+    app_sessions = AppSessions(load_app_session_key(settings.audit_path.parent / "app-session.key"), gw.clock)
+    app.state.app_sessions = app_sessions
     classify = PathClassifier(parse_networks(net.trusted_proxies))  # the tier is enforced by network path too (#285)
     proxy = AppProxy(
         gw.catalog, lambda i: (st := gw.repo.get_app_state(i)) and st.status,
-        gateway_session_resolver(gw.tokens, gw.authenticators), KubectlServiceResolver(settings.kubectl),
+        gateway_session_resolver(gw.tokens, gw.authenticators, app_sessions=app_sessions), KubectlServiceResolver(settings.kubectl),
         box_domains=net.box_domains(), audit=gw.audit.append, path_routes=net.path_routes,
-        exposure=exposure_of, shared=sharing_check(gw.authenticators, gw.app_filters),
+        exposure=exposure_of, shared=sharing_check(gw.authenticators, gw.app_filters, app_sessions=app_sessions),
         classify=classify, path_aware_sessions=True,
         browsers=getattr(app.state, "browsers", None),  # routers/browsers.py (#692)
     )
@@ -835,14 +838,20 @@ def register(app: FastAPI, gw: Gateway) -> None:
             gw.audit.append("authz.denied", p.as_dict(), None, {"attempted": "open an app session", "reason": "permission_denied"})
             raise ApiError(403, "permission_denied", "only people open apps")
         scheme, _, token = request.headers.get("authorization", "").partition(" ")
+        domain = _cookie_domain(request)
+        # Never the caller's own token: a separate credential the proxy alone accepts (appsession.py).
+        value, ttl = app_sessions.mint(token.strip(), domain)
         resp = Response(status_code=204)
-        resp.set_cookie(SESSION_COOKIE, token.strip(), max_age=APP_COOKIE_MAX_AGE, path="/",
-                        domain=_cookie_domain(request), secure=True, httponly=True, samesite="lax")
-        gw.audit.append("auth.app_session.set", p.as_dict(), None, {"domain": _cookie_domain(request)})
+        resp.set_cookie(SESSION_COOKIE, value, max_age=ttl, path="/",
+                        domain=domain, secure=True, httponly=True, samesite="lax")
+        gw.audit.append("auth.app_session.set", p.as_dict(), None, {"domain": domain, "ttl_s": ttl})
         return resp
 
     @app.delete("/v1/auth/app-session", operation_id="auth.app_session_clear", tags=["auth"], status_code=204)
     def app_session_clear(request: Request):
+        """Clear the app-host cookie and revoke the credential it held, so a copy of it opens nothing either."""
+        if app_sessions.revoke(request.cookies.get(SESSION_COOKIE, "")):
+            gw.audit.append("auth.app_session.cleared", None, None, {"domain": _cookie_domain(request)})
         resp = Response(status_code=204)
         resp.delete_cookie(SESSION_COOKIE, path="/", domain=_cookie_domain(request), secure=True, httponly=True,
                            samesite="lax")
