@@ -41,6 +41,7 @@ export const SETTINGS_GLYPHS = {
   permissions: KeyIcon, 'activity-monitor': CpuIcon, devices: DevicesIcon, network: WifiHighIcon, storage: DatabaseIcon,
   time: ClockIcon, recovery: FirstAidKitIcon, care: HeartbeatIcon, backups: ArchiveIcon, updates: ArrowCircleUpIcon,
   notifications: BellIcon, automation: FlowArrowIcon, apps: SquaresFourIcon, about: InfoIcon,
+  'file-sharing': ShareNetworkIcon, 'plugin-keys': PuzzlePieceIcon,
 } as const satisfies Record<string, Icon>;
 
 export const DEFAULT_GLYPH: Icon = GlobeIcon;
