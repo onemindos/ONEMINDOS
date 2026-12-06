@@ -183,6 +183,16 @@ class BoxScans:
         scanner: Any = self.store.image_scanner
         name, own = str(getattr(scanner, "name", "unknown"))[:40], self.arch()
         arches = list(dict.fromkeys([own, arch or own]))
+        if phase == "request":
+            problems, images = static_scan(app)
+            if not problems and self._preloaded_scan(app, images, arches[-1], now):
+                # Alpha item 9: an app whose images all ship in this OS image installs offline, so asking for it must
+                # not wait on the internet. The on-box scan needs the network (it resolves and copies the image, and
+                # pulls the scanner on first use); on a box without it the request would sit until the scan Job's
+                # deadline (train alpha-4: F47's POST /v1/actions timed out). A request runs nothing, and the
+                # approval still scans first and judges the result (or the release scan) exactly as before.
+                log.info("on-box scan of %s left to the approval: its images are preloaded", app.id)
+                return
         if callable(getattr(scanner, "set_vex", None)):  # the release's mirrored publisher VEX (task 7)
             scanner.set_vex(load_vex(self.store.gw.catalog.release_dir()))
         problems, images = static_scan(app)

@@ -100,6 +100,14 @@ ANY_V4 = "0.0.0.0/0"
 UID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")  # a Kubernetes object uid
 IMAGE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/-]{0,200}@sha256:[0-9a-f]{64}$")
 MAX_LOG_BYTES = 32 * 1024 * 1024
+# The kubelet's reasons for a container whose image it cannot get. A scan Job's pod in one of these never starts by
+# itself on a box without internet (the scanner images are pulled on first use, not shipped), and the Job would only
+# end at its activeDeadlineSeconds: 5 minutes for a resolve job, 25 for a scan, all of it inside the request or
+# approval that asked for the scan (train alpha-4: F47's POST /v1/actions for a preloaded app timed out). Reading the
+# pod's waiting reason ends the wait at the first refused pull instead; the scan is then unavailable, which a request
+# survives and an approval reports (boxscan.py).
+PULL_FAILED = frozenset({"ErrImagePull", "ImagePullBackOff", "InvalidImageName", "ErrImageNeverPull",
+                         "ImageInspectError", "SignatureValidationFailed"})
 MAX_CVES = 5000  # CVE ids kept per image entry
 
 Runner = Callable[..., "subprocess.CompletedProcess[str]"]
@@ -531,9 +539,24 @@ class KubeJobImageScanner:
                 return True, ""
             if failed.isdigit() and int(failed) > 0:
                 return False, "the job failed"
+            pull = self._pull_failure(name)
+            if pull:
+                return False, f"the scanner image could not be pulled ({pull}); is the box offline?"
             if self._clock() >= deadline:
                 return False, f"the job did not finish within {wait_s}s"
             self._sleep(self.poll_s)
+
+    def _pull_failure(self, name: str) -> str | None:
+        """The kubelet's reason when a container of the Job's pod cannot get its image (PULL_FAILED), else None.
+        A pod not created yet, or a read that fails, is None: the poll goes on and the deadline still holds."""
+        try:
+            cp = self._kc("get", "pods", "-n", NAMESPACE, "-l", f"job-name={name}", "-o",
+                          "jsonpath={.items[*].status..waiting.reason}", timeout=30)
+        except ScanError:
+            return None
+        if cp.returncode != 0:
+            return None
+        return next((r for r in (cp.stdout or "").split() if r in PULL_FAILED), None)
 
     @staticmethod
     def _job_name(kind: str, ref: str) -> str:

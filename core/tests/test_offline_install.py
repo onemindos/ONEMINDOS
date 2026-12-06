@@ -259,6 +259,38 @@ def test_an_offline_box_scan_does_not_refuse_a_preloaded_app(settings, clock, tm
     assert "app.scan.unavailable" in events and "app.scan.release" in events
 
 
+class CountingScanner(OfflineScanner):
+    def __init__(self):
+        self.calls = 0
+
+    def scan_digest(self, ref, arch, **kw):
+        self.calls += 1
+        return super().scan_digest(ref, arch, **kw)
+
+
+def test_requesting_a_preloaded_app_does_not_wait_on_the_box_scan_and_the_approval_still_scans(
+        settings, clock, tmp_path, stale):
+    # Train alpha-4 F47: on a box without internet the on-box scan sat until its Job deadline inside POST /v1/actions.
+    app = create_app(replace(settings, preloaded_index=ship(tmp_path, clock, released_days_ago=19)), clock=clock,
+                     executor=ScriptedExecutor())
+    with TestClient(app) as c:
+        scanner = app.state.appstore.image_scanner = CountingScanner()
+        aid = file_install(c, clock)
+        assert scanner.calls == 0
+        r = approve(c, aid)
+    assert r.status_code == 200 and r.json()["state"] == "succeeded", r.text
+    assert scanner.calls >= 1  # the approval scanned first, then the release scan decided
+
+
+def test_requesting_a_downloaded_app_still_scans_on_the_box(settings, clock, tmp_path, stale):
+    app = create_app(replace(settings, preloaded_index=ship(tmp_path, clock, archive=False)), clock=clock,
+                     executor=ScriptedExecutor())
+    with TestClient(app) as c:
+        scanner = app.state.appstore.image_scanner = CountingScanner()
+        file_install(c, clock)
+    assert scanner.calls >= 1
+
+
 def test_an_offline_box_scan_still_refuses_a_downloaded_app(settings, clock, tmp_path, stale):
     app = create_app(replace(settings, preloaded_index=ship(tmp_path, clock, archive=False)), clock=clock,
                      executor=ScriptedExecutor())
