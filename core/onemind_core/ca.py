@@ -13,8 +13,10 @@ the server certificates the box presents on the LAN and the mesh:
   phone and the desktop app can dial the address from the join QR and still check the name.
 
 The CA certificate carries X.509 name constraints (RFC 5280 §4.2.1.10) that permit only the
-box's own names, the mesh address ranges and (CAs made since #1719) the private IPv4 ranges a LAN
-uses, so a phone that trusts it cannot be fooled for any public site even if the key leaked. The CA private key is written 0600 in a 0700 directory and
+box's own names, the mesh address ranges and the box's own LAN subnet(s) at the time the CA is made, so a phone
+that trusts it cannot be fooled for any public site, nor for another device's address on some other private
+network, even if the key leaked (founder 2026-12-06; CAs made between #1719 and that change permit every RFC 1918
+range and keep doing so until a CA rotation). The CA private key is written 0600 in a 0700 directory and
 there is no function that returns it: only the CA *certificate* is exported (PEM/DER + sha256
 fingerprint) for phones and laptops to install.
 """
@@ -23,9 +25,13 @@ from __future__ import annotations
 
 import hashlib
 import ipaddress
+import json
+import logging
 import os
 import re
+import shutil
 import stat
+import subprocess
 import threading
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
@@ -52,14 +58,63 @@ MESH_NETS = (ipaddress.ip_network("100.64.0.0/10"), ipaddress.ip_network("fd7a:1
 # address, because two boxes cannot share one .local name and a phone often cannot resolve .local at all. A CA
 # made before #1719 does not permit these (name constraints are fixed for a CA's life): its certificates carry
 # no LAN address and its clients keep using <box>.local.
+# Founder 2026-12-06: a new CA permits only the box's own subnet(s) inside these ranges (lan_subnets), never all
+# of them. A CA made between #1719 and that change permits all three; it stays valid until a CA rotation.
 LAN_NETS = (ipaddress.ip_network("10.0.0.0/8"), ipaddress.ip_network("172.16.0.0/12"),
             ipaddress.ip_network("192.168.0.0/16"))
+# The prefix assumed for a LAN address whose interface prefix cannot be read (no iproute2, the address is not on
+# an interface yet): a /24 is what home routers hand out, and it errs narrow; a wider real network only means
+# a later address outside it is served by name.
+DEFAULT_LAN_PREFIX = 24
+
+log = logging.getLogger(__name__)
 
 CA_KEY, CA_CERT = "ca.key", "ca.crt"
 
 
 def _utcnow() -> datetime:
     return datetime.now(UTC)
+
+
+def interface_prefixes() -> dict[str, int]:
+    """{IPv4 address: prefix length} for the addresses on this machine's interfaces, from iproute2's JSON output
+    (`ip -j -4 addr show`, Debian's own tool, in the base image). Empty when it cannot be read: callers then
+    assume DEFAULT_LAN_PREFIX."""
+    ip = shutil.which("ip") or next((p for p in ("/usr/sbin/ip", "/sbin/ip") if os.access(p, os.X_OK)), None)
+    if ip is None:
+        return {}
+    try:
+        out = subprocess.run([ip, "-j", "-4", "addr", "show"], capture_output=True, text=True, timeout=5, check=True)
+        links = json.loads(out.stdout or "[]")
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return {}
+    found: dict[str, int] = {}
+    for link in links if isinstance(links, list) else []:
+        for a in (link.get("addr_info") or []) if isinstance(link, dict) else []:
+            if isinstance(a, dict) and isinstance(a.get("local"), str) and isinstance(a.get("prefixlen"), int):
+                found.setdefault(a["local"], a["prefixlen"])
+    return found
+
+
+def lan_subnets(addresses: Iterable[str], prefixes: dict[str, int] | None = None) -> tuple[ipaddress.IPv4Network, ...]:
+    """The LAN subnets a new box CA may vouch for: the network of each private IPv4 address in `addresses` (its
+    interface prefix, else DEFAULT_LAN_PREFIX), never wider than the RFC 1918 block it sits in. Public, IPv6 and
+    unparsable addresses are left out. Founder 2026-12-06: the box's own network, not all private space."""
+    nets: list[ipaddress.IPv4Network] = []
+    for a in addresses:
+        try:
+            ip = ipaddress.ip_address(str(a).strip())
+        except ValueError:
+            continue
+        block = next((n for n in LAN_NETS if ip.version == 4 and ip in n), None)
+        if block is None:
+            continue
+        if prefixes is None:
+            prefixes = interface_prefixes()
+        net = ipaddress.ip_network(f"{ip}/{prefixes.get(str(ip), DEFAULT_LAN_PREFIX)}", strict=False)
+        assert isinstance(net, ipaddress.IPv4Network) and isinstance(block, ipaddress.IPv4Network)
+        nets.append(net if net.subnet_of(block) else block)
+    return tuple(ipaddress.collapse_addresses(nets))
 
 
 @dataclass(frozen=True)
@@ -74,12 +129,16 @@ class IssuedCert:
 class BoxCA:
     """The box CA and the server certificates it issues. One instance per tls directory."""
 
-    def __init__(self, tls_dir: Path, box_name: str, *, clock: Callable[[], datetime] = _utcnow):
+    def __init__(self, tls_dir: Path, box_name: str, *, clock: Callable[[], datetime] = _utcnow,
+                 lan_addrs: Callable[[], Iterable[str]] | None = None):
+        """`lan_addrs`: the box's LAN addresses now, asked only if this instance is the one that creates the CA
+        (its subnets become the CA's LAN constraints). A caller that knows them better passes them to ensure()."""
         if not BOX_RE.match(box_name):
             raise ValueError("box name must be a lowercase DNS label")
         self.dir = tls_dir
         self.box = box_name
         self.clock = clock
+        self._lan_addrs = lan_addrs
         self._lock = threading.Lock()
         self._key: ec.EllipticCurvePrivateKey | None = None
         self._cert: x509.Certificate | None = None
@@ -132,8 +191,9 @@ class BoxCA:
         """Whether the CA exists already (loaded, or on disk). Never creates it."""
         return self._cert is not None or self._path(CA_CERT).exists()
 
-    def ensure(self) -> x509.Certificate:
-        """Load the CA, creating it on first start. Never replaces an existing CA."""
+    def ensure(self, lan_addrs: Iterable[str] | None = None) -> x509.Certificate:
+        """Load the CA, creating it on first start. Never replaces an existing CA. `lan_addrs`: the box's LAN
+        addresses now; used only when the CA is created here, to permit their subnets (and nothing else private)."""
         with self._lock:
             if self._cert is not None:
                 return self._cert
@@ -148,7 +208,7 @@ class BoxCA:
                     raise RuntimeError("box CA key does not match its certificate")
             else:
                 self._prepare_dir()
-                key, cert = self._new_ca()
+                key, cert = self._new_ca(self._creation_subnets(lan_addrs))
                 # Key first: a crash between the writes leaves an incomplete CA, which is refused
                 # above rather than silently replaced.
                 self._write(key_path, key.private_bytes(
@@ -158,7 +218,12 @@ class BoxCA:
             self._key, self._cert = key, cert
             return cert
 
-    def _new_ca(self) -> tuple[ec.EllipticCurvePrivateKey, x509.Certificate]:
+    def _creation_subnets(self, lan_addrs: Iterable[str] | None) -> tuple[ipaddress.IPv4Network, ...]:
+        if lan_addrs is None:
+            lan_addrs = self._lan_addrs() if self._lan_addrs is not None else ()
+        return lan_subnets(lan_addrs)
+
+    def _new_ca(self, lan_nets: Iterable[ipaddress.IPv4Network] = ()) -> tuple[ec.EllipticCurvePrivateKey, x509.Certificate]:
         key = ec.generate_private_key(ec.SECP256R1())
         now = self.clock()
         name = x509.Name([
@@ -167,7 +232,7 @@ class BoxCA:
         ])
         constraints = x509.NameConstraints(
             permitted_subtrees=[x509.DNSName(d) for d in self.permitted_domains()]
-            + [x509.IPAddress(n) for n in (*MESH_NETS, *LAN_NETS)],
+            + [x509.IPAddress(n) for n in (*MESH_NETS, *lan_nets)],
             excluded_subtrees=None,
         )
         ski = x509.SubjectKeyIdentifier.from_public_key(key.public_key())
@@ -228,7 +293,7 @@ class BoxCA:
     def _ca_permitted_nets(self) -> tuple[ipaddress.IPv4Network | ipaddress.IPv6Network, ...]:
         """The address ranges the CA on disk may vouch for (its IP name constraints), as _ca_permitted_domains."""
         if not self.started():
-            return (*MESH_NETS, *LAN_NETS)
+            return (*MESH_NETS, *self._creation_subnets(None))
         cert = self.ensure()
         try:
             nc = cert.extensions.get_extension_for_class(x509.NameConstraints).value
@@ -239,7 +304,8 @@ class BoxCA:
     def lan_ips(self, candidates: Iterable[str]) -> tuple[str, ...]:
         """The LAN addresses among `candidates` this CA may put in a certificate: private IPv4 (LAN_NETS) inside
         the CA's own constraints, in order, without repeats. Anything else (public, IPv6, a CA from before #1719)
-        is left out, never an error: the box then stays reachable by name."""
+        is left out, never an error: the box then stays reachable by name. That includes an address outside the
+        subnet(s) the CA was made on (the box moved networks): the CA is never widened to cover it."""
         allowed = self._ca_permitted_nets()
         out: list[str] = []
         for c in candidates:
@@ -328,8 +394,36 @@ class BoxCA:
         """The HTTPS listener's certificate. `lan_ips`: the box's LAN addresses now (the gateway passes them as it
         starts, first boot passes the one it found); the certificate is re-issued when they changed. None keeps the
         addresses the certificate already has, so a caller that does not know them never takes them away."""
-        ips = self.https_ips() if lan_ips is None else self.lan_ips(lan_ips)
+        if lan_ips is None:
+            ips = self.https_ips()
+        else:
+            lan_ips = tuple(lan_ips)
+            self.ensure(lan_ips)  # a CA made now permits these addresses' subnets
+            ips = self.lan_ips(lan_ips)
+            outside = [a for a in self.lan_ips_outside(lan_ips) if a not in ips]
+            if outside:
+                # The box moved to another network after its CA was made. The CA is never widened: the certificate
+                # leaves the address out, pinned clients keep reaching the box by name, and the join QR offers the
+                # name (fabric.join_addresses). Covering the new network takes a CA rotation (owner-approved).
+                log.warning("LAN address(es) %s are outside the box CA's subnets; serving by name only",
+                            ", ".join(outside))
         return self.ensure_cert("https", self.https_names(), ip_addresses=self.lan_ips(ips))
+
+    def lan_ips_outside(self, candidates: Iterable[str]) -> tuple[str, ...]:
+        """The private LAN IPv4 addresses among `candidates` that the CA's constraints do not cover (the box moved
+        networks since the CA was made). Never creates the CA."""
+        out: list[str] = []
+        for c in candidates:
+            try:
+                ip = ipaddress.ip_address(str(c).strip())
+            except ValueError:
+                continue
+            if ip.version == 4 and any(ip in n for n in LAN_NETS) and str(ip) not in out:
+                out.append(str(ip))
+        if not out or not self.started():
+            return ()
+        kept = set(self.lan_ips(out))
+        return tuple(a for a in out if a not in kept)
 
     def https_ips(self) -> tuple[str, ...]:
         """The LAN addresses the HTTPS certificate on disk names (what the join QR may offer as the hub)."""
@@ -437,9 +531,16 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--box", required=True, help="box name (DNS label): <box>.local")
     ap.add_argument("--nats-ip", help="hub mesh IPv4: also issue the NATS leaf listener certificate")
     ap.add_argument("--control", action="store_true", help="also issue Headscale's control.onemind.internal certificate")
+    ap.add_argument("--lan-ip", action="append", default=[],
+                    help="the box's LAN IPv4 (repeatable); default: the address the default route uses now. A new CA "
+                         "permits only these addresses' subnets")
     args = ap.parse_args(argv)
+    lan = list(args.lan_ip)
+    if not lan:
+        from .netconf import route_lan_addr  # lazy: netconf imports this module
+        lan = [a for a in (route_lan_addr(),) if a]
     box = BoxCA(args.dir, args.box)
-    box.ensure_https_cert()
+    box.ensure_https_cert(lan_ips=lan or None)  # none found: keep what an existing certificate names
     if args.nats_ip:
         box.ensure_nats_cert(args.nats_ip)
     if args.control:

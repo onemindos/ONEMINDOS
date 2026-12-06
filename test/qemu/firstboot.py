@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
-"""OneMind QEMU battery, first boot (F0-F25, F29-F32, F34, F37, F40, FB1, FP1-FP3; F26-F28 are powercut.py's). Criteria:
+"""OneMind QEMU battery, first boot (F0-F25, F29-F32, F34, F37, F40, FB1, FP1-FP3; F36 and F44 with --desktop; F26-F28 are powercut.py's). Criteria:
 test/qemu/CRITERIA-FIRSTBOOT.md
 (pre-registered; never edited to make a result pass). Reuses run-tests.py's VM driver.
 
@@ -10,7 +10,7 @@ a NoCloud seed (label CIDATA, `onemind: {role: hub}`) is made there. Runs in the
 
   python3 -I firstboot.py --board x86_64-efi --fixtures DIR --work DIR --log serial.log [--results r.json]
 """
-import argparse, importlib.util, json, os, platform, re, shutil, socket, subprocess, sys, time
+import argparse, base64, importlib.util, json, os, platform, re, shutil, socket, subprocess, sys, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SRC = os.path.dirname(os.path.dirname(HERE))
@@ -1764,12 +1764,54 @@ def f36(vm, work):
     record("F36", ok, f"session={checks} screenshot={screenshot}")
 
 
+# F44 (CRITERIA-FIRSTBOOT.md section 41): the desktop's everyday tools, a lasting home, and the kiosk lockdown
+# scoped to the dashboard's units. Runs right after F36 on the same boot; reads only.
+F44_PROBE = r"""
+ok() { echo "$1=$2"; }
+for b in /usr/bin/thunar /usr/bin/foot /usr/libexec/xdg-desktop-portal-gtk; do [ -x "$b" ] || miss="$miss $b"; done
+ok A "${miss:-ok}"
+c=/etc/xdg/xdg-desktop-portal/labwc-portals.conf
+grep -qx 'org.freedesktop.impl.portal.FileChooser=gtk' $c && grep -qx 'default=none' $c && ok B ok || ok B bad
+grep -qx 'inode/directory=thunar.desktop' /etc/xdg/mimeapps.list && ok C ok || ok C bad
+h=/home/onemind-kiosk
+ok D "$([ -d $h ] && [ ! -L $h ] && stat -c '%U:%a' $h)"
+ok DSRC "$(findmnt -n -o SOURCE --target $h | head -n1 | tr -d ' ')"
+ok DPART "$(readlink -f /dev/disk/by-partlabel/onemind-data 2>/dev/null)"
+p=$(pgrep -u onemind-kiosk -x labwc | head -n1)
+ok E "$(tr '\0' '\n' < /proc/$p/environ 2>/dev/null | grep -x 'HOME=.*' | head -n1)"
+s=$SECONDS; until [ -f $h/.config/gtk-3.0/bookmarks ] || [ $((SECONDS - s)) -ge 30 ]; do sleep 1; done
+grep -qxF "davs://$(hostname).local/dav/Home OneMind Files" $h/.config/gtk-3.0/bookmarks 2>/dev/null && ok F ok || ok F bad
+d=$(pgrep -u onemind-kiosk -f '[/]usr/lib/chromium/chromium.*--app=http://127.0.0.1:8080/' | head -n1)
+grep -q '"URLBlocklist"' /proc/$d/root/etc/chromium/policies/managed/onemind-kiosk.json 2>/dev/null && in=locked || in=open
+grep -q '"URLBlocklist"' /etc/chromium/policies/managed/onemind-kiosk.json && out=locked || out=open
+ok G "$in/$out"
+"""
+
+
+def f44(vm):
+    vm.mark("F44 PC desktop: file manager, terminal, file chooser, lasting home, scoped kiosk lockdown")
+    # One line on the serial console: the probe goes over base64, so no line of it is echoed as a result.
+    script = base64.b64encode(F44_PROBE.strip().encode()).decode()
+    _, out = vm.run(f"echo {script} | base64 -d | bash", 90)
+    got = dict(re.findall(r"^(A|B|C|D|DSRC|DPART|E|F|G)=(.*?)\s*$", out, re.M))
+    src, part = got.get("DSRC", ""), got.get("DPART", "")
+    on_data = bool(src) and (src.startswith("/data") or "/state/home" in src or (bool(part) and src.startswith(part)))
+    checks = {"a": got.get("A") == "ok", "b": got.get("B") == "ok", "c": got.get("C") == "ok",
+              "d": got.get("D") == "onemind-kiosk:700" and on_data, "e": got.get("E") == "HOME=/home/onemind-kiosk",
+              "f": got.get("F") == "ok", "g": got.get("G") == "locked/open"}
+    record("F44", all(checks.values()), f"checks={checks} facts={got}")
+
+
 def desktop_firstboot(vm, args, env):
     try:
         f36(vm, args.work)
-        vm.poweroff()
     except (TimeoutError, RuntimeError) as exc:
         record("F36", False, str(exc))
+    try:
+        f44(vm)
+        vm.poweroff()
+    except (TimeoutError, RuntimeError) as exc:
+        record("F44", False, str(exc))
     finally:
         if vm.proc and vm.proc.poll() is None:
             vm.kill()
@@ -1833,7 +1875,7 @@ def main():
     ap.add_argument("--log", required=True)
     ap.add_argument("--upto", default="F4", choices=["F2", "F3", "F4"])
     ap.add_argument("--results")
-    ap.add_argument("--desktop", action="store_true", help="run the graphical PC first-boot check (F36)")
+    ap.add_argument("--desktop", action="store_true", help="run the graphical PC first-boot checks (F36, F44)")
     a = ap.parse_args()
     if a.desktop and a.board != "x86_64-efi":
         ap.error("--desktop requires the x86_64-efi PC image")

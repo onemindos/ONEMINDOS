@@ -215,7 +215,7 @@ def register(app: FastAPI, gw: Gateway) -> None:
     fab_cfg = settings.section(FabricSettings)
     tls_dir = net.tls_dir or settings.audit_path.parent / "tls"
     box = net.tls_box(tls_dir)  # the CA's name: a rename does not move TLS names (P-05)
-    box_ca = BoxCA(tls_dir, box, clock=gw.clock)
+    box_ca = BoxCA(tls_dir, box, clock=gw.clock, lan_addrs=net.lan_addrs)  # a CA made here permits only this LAN
     if net.tls:  # H-05: agent app pods verify the gateway's HTTPS with this CA (ONEMIND_GATEWAY_CA)
         gw.actions.gateway_ca = lambda: box_ca.ca_pem().decode()
     state_repo = MeshStateRepository(gw.db)

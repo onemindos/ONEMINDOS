@@ -160,10 +160,20 @@ mobile/src/ssh/ssh.test.ts	100\.64\.0\.1	B-FP-9
 # address; none is a real network.
 core/onemind_core/ca.py	(10\.0\.0\.0|172\.16\.0\.0|192\.168\.0\.0)	B-FP-18
 test/qemu/firstboot.py	(10\.0\.0\.0|172\.16\.0\.0|192\.168\.0\.0)	B-FP-18
-core/tests/test_ca.py	(10\.0\.0\.0|172\.16\.0\.0|192\.168\.0\.0|192\.168\.1\.5)	B-FP-18
-core/tests/test_two_boxes_on_one_lan.py	(192\.168\.1\.(20|21|99)|10\.0\.0\.5)	B-FP-18
+core/tests/test_ca.py	(10\.0\.0\.0|172\.16\.0\.0|192\.168\.0\.0|192\.168\.1\.(0|5|20|21|30|77)|192\.168\.2\.5|172\.16\.0\.9|10\.0\.0\.5|10\.1\.(0\.0|2\.3))	B-FP-18
+core/tests/test_two_boxes_on_one_lan.py	(192\.168\.1\.(0|20|21|99)|10\.0\.0\.5)	B-FP-18
 desktop/src-tauri/src/join.rs	192\.168\.1\.21	B-FP-18
 mobile/src/pair/pair.test.ts	192\.168\.1\.21	B-FP-18
 sdk/testdata/join-qr/vectors.json	192\.168\.1\.21	B-FP-18
 test/unit/test_firstboot.py	192\.168\.1\.21	B-FP-18
 test/unit/test_unique_hostname.py	10\.0\.2\.15	B-FP-18
+# B-FP-19: /home/onemind-kiosk is the home of the image's own screen-session account (uid 965, the PC desktop session),
+# a fixed path inside the OS image like /home/admin (B-FP-6), not a developer's machine.
+changes/alpha-desktop-basics.md	/home/onemind-kiosk	B-FP-19
+os/boards/x86_64-efi/post-install.sh	/home/onemind-kiosk	B-FP-19
+os/rootfs/Containerfile	/home/onemind-kiosk	B-FP-19
+os/rootfs/layers/desktop-pc/*	/home/onemind-kiosk	B-FP-19
+os/rootfs/layers/onemind/*	/home/onemind-kiosk	B-FP-19
+test/qemu/*	/home/onemind-kiosk	B-FP-19
+test/unit/*	/home/onemind-kiosk	B-FP-19
+scripts/hygiene-allow.tsv	/home/onemind-kiosk	B-FP-19

@@ -89,7 +89,52 @@ class Monitor(unittest.TestCase):
 
 class BrowserPolicy(unittest.TestCase):
     """Chromium's managed policy: only the local gateway, no devtools, downloads, files, printing or saved passwords."""
-    PATH = os.path.join(ROOT, "os", "rootfs", "layers", "onemind", "etc", "chromium", "policies", "managed", "onemind-kiosk.json")
+    # The lockdown file is bound over the image's empty placeholder in the dashboard's units only (below).
+    PATH = os.path.join(ROOT, "os", "rootfs", "layers", "onemind", "usr", "lib", "onemind", "chromium-kiosk", "onemind-kiosk.json")
+    MANAGED = os.path.join(ROOT, "os", "rootfs", "layers", "onemind", "etc", "chromium", "policies", "managed")
+    BIND = ("BindReadOnlyPaths=/usr/lib/onemind/chromium-kiosk/onemind-kiosk.json:"
+            "/etc/chromium/policies/managed/onemind-kiosk.json")
+
+    def test_every_unit_that_shows_the_dashboard_binds_the_lockdown(self):
+        # The image-wide file is an empty placeholder, so a unit without the bind would show an unlocked browser.
+        import json
+        with open(os.path.join(self.MANAGED, "onemind-kiosk.json")) as f:
+            self.assertEqual(json.load(f), {})
+        self.assertIn(self.BIND, read("systemd", "system", "onemind-kiosk.service").splitlines())
+        greetd = os.path.join(ROOT, "os", "rootfs", "layers", "desktop-pc", "usr", "lib", "systemd", "system", "greetd.service")
+        with open(greetd) as f:
+            self.assertIn(self.BIND, f.read().splitlines())
+        # Only two programs in the layers start Chromium: the kiosk launcher (run by onemind-kiosk.service) and
+        # onemind-desktop (run by greetd's sessions; its regular browser goes through the user manager on purpose,
+        # test_desktop_pc.py). A new one must be added here together with the bind in its unit.
+        starters = set()
+        for layer in ("onemind", "desktop-pc"):
+            for dirpath, _, names in os.walk(os.path.join(ROOT, "os", "rootfs", "layers", layer)):
+                for name in names:
+                    try:
+                        with open(os.path.join(dirpath, name), encoding="utf-8") as f:
+                            text = f.read()
+                    except (UnicodeDecodeError, OSError):
+                        continue
+                    if "/usr/bin/chromium" in text or '("chromium",' in text:
+                        starters.add(name)
+        self.assertEqual(starters, {"onemind_kiosk.py", "onemind-desktop"})
+        self.assertIn("ExecStart=/usr/lib/onemind/onemind-kiosk", read("systemd", "system", "onemind-kiosk.service"))
+
+    def test_the_privacy_settings_apply_to_every_chromium(self):
+        # The no-call-out half stays image-wide, so the desktop's regular browser makes no background calls either.
+        import json
+        with open(os.path.join(self.MANAGED, "onemind-privacy.json")) as f:
+            pol = json.load(f)
+        with open(self.PATH) as f:
+            kiosk = json.load(f)
+        for key in ("MetricsReportingEnabled", "UrlKeyedAnonymizedDataCollectionEnabled", "SafeBrowsingProtectionLevel",
+                    "ComponentUpdatesEnabled", "TranslateEnabled", "SpellcheckEnabled", "SearchSuggestEnabled",
+                    "AlternateErrorPagesEnabled", "NetworkPredictionOptions", "BackgroundModeEnabled",
+                    "DefaultBrowserSettingEnabled", "PromotionalTabsEnabled", "SyncDisabled", "BrowserSignin", "DnsOverHttpsMode"):
+            self.assertEqual(pol[key], kiosk[key], key)
+        for key in ("URLBlocklist", "URLAllowlist", "DownloadRestrictions", "AllowFileSelectionDialogs"):
+            self.assertNotIn(key, pol)
 
     def test_policy_ships_and_locks_the_browser_down(self):
         import json
