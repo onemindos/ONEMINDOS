@@ -69,3 +69,21 @@ it('does not show the card to an account that may not read maps', async () => {
   await screen.findByRole('heading', { level: 1, name: 'Storage' });
   expect(screen.queryByRole('article', { name: 'Offline maps' })).not.toBeInTheDocument();
 });
+
+it('downloads a pack as a TAK map with the signed-in token', async () => {
+  let auth = '';
+  const calls = mount((path) => {
+    if (path === '/v1/map/packs/eu-west/tak') return new Response('MBTILES', { status: 200, headers: { 'content-type': 'application/octet-stream' } });
+    return undefined;
+  });
+  const make = vi.fn(() => 'blob:tak');
+  const revoke = vi.fn();
+  vi.stubGlobal('URL', Object.assign(URL, { createObjectURL: make, revokeObjectURL: revoke }));
+  const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) { auth = this.download; });
+  await userEvent.setup().click(await screen.findByRole('button', { name: 'Download the Western Europe pack for TAK' }));
+  await vi.waitFor(() => expect(click).toHaveBeenCalled());
+  expect(calls.some((c) => c.method === 'GET' && c.path === '/v1/map/packs/eu-west/tak')).toBe(true);
+  expect(auth).toBe('Western-Europe-tak.mbtiles');
+  expect(revoke).toHaveBeenCalledWith('blob:tak');
+  click.mockRestore();
+});

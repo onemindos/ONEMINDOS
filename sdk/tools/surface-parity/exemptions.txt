@@ -47,19 +47,13 @@ cli find.update_device find-install-consent
 group m5-step-up-owner-screens issue=#1214 M5: app sharing and standing approvals are written through the body-bound step-up, which no dashboard screen or command does yet.
 cli approvals.policies.create m5-step-up-owner-screens
 cli apps.access.set m5-step-up-owner-screens
-group m7-approver-keys issue=#1213 M7: proven approver keys: the Sign-in keys screen is in PR #1186 and the `keys` command in PR #1184, not merged.
-dashboard auth.approver_keys.list m7-approver-keys
+group m7-approver-keys issue=#1213 M7: proven approver keys: Settings > Sign-in keys lists and revokes them. Registering one is the phone's call: the private half lives in the phone's secure hardware and the attestation covers it, so a dashboard tab cannot make or attest the key.
 dashboard auth.approver_keys.register m7-approver-keys
-dashboard auth.approver_keys.revoke m7-approver-keys
 cli auth.approver_keys.revoke m7-approver-keys
 
 # ---- should-have gaps named in the report (#1232 S-rows) ---------------------------------------------
-group s3-notifications issue=#1232 S3: notification sources, send and channel edits have no screen; preferences, sources, inbox and channel edits have no command.
-dashboard notifications.channels.update s3-notifications
-dashboard notifications.get s3-notifications
+group s3-notifications issue=#1232 S3: Settings > Notifications now has sources, channel edits, one notification in full and the test button. POST /v1/notifications/send is an agent's or plugin's call under its own topic (the gateway refuses everyone else), so it has no person's screen. The CLI still lacks preferences, sources, inbox and channel edits.
 dashboard notifications.send s3-notifications
-dashboard notifications.sources.list s3-notifications
-dashboard notifications.sources.set s3-notifications
 cli notifications.channels.delete s3-notifications
 cli notifications.channels.update s3-notifications
 cli notifications.read s3-notifications
@@ -128,16 +122,8 @@ cli agentbrowser.sessions.start later-agent-browser
 cli agentbrowser.sessions.visit later-agent-browser
 group later-sites-map issue=#1232 Later: sites, map packs and subjects have no screen or command.
 cli geo.create_site later-sites-map
-dashboard map.pack_tak later-sites-map
-group later-os-fleet issue=#1232 Later: the OS fleet and staged rollouts console has no screen or command.
-dashboard os.fleet later-os-fleet
-dashboard os.rollouts.get later-os-fleet
-dashboard os.rollouts.list later-os-fleet
-group later-search-share-restore-tips issue=#1232 Later: search, the Send to menu (share targets and types), onboarding restore and tips state and what's new have no dashboard screen.
-dashboard share.send later-search-share-restore-tips
-dashboard share.targets later-search-share-restore-tips
+group later-search-share-restore-tips issue=#1232 Later: share types (what each app needs before it can receive a file) and the fresh-box restore discovery have no dashboard screen. Files > Send to uses share targets and send (indirect lines below).
 dashboard share.types later-search-share-restore-tips
-dashboard tips.set_state later-search-share-restore-tips
 dashboard onboarding.restore.copy later-search-share-restore-tips
 
 # ---- found by this ratchet, not in the report (#1244) ------------------------------------------------
@@ -323,6 +309,8 @@ indirect dashboard files.thumbnail FilesApi.thumbnail sends GET (fetch default) 
 indirect dashboard files.details FilesApi.details sends GET through get(P.details)
 indirect dashboard files.download FilesApi.fetchBlob sends GET (fetch default) to P.download
 indirect dashboard files.ops FilesApi.mkdir, rename, trash and restore send POST through post(P.ops)
+indirect dashboard share.targets FilesApi.shareTargets sends GET through get(SHARE.targets)
+indirect dashboard share.send FilesApi.shareSend sends POST through post(SHARE.send)
 indirect dashboard files.shares.create FilesApi.createShare sends POST through post(P.shares)
 indirect dashboard files.shares.list FilesApi.shares sends GET through get(P.shares)
 indirect dashboard files.shares.revoke FilesApi.revokeShare sends DELETE to P.share through sdk.call
@@ -389,9 +377,6 @@ cli mesh.device_keys.create g10-mesh-device-self
 # ---- features train: routes from lane PRs built before this check reached their base -----------------------
 group glance-small-surfaces issue=#1562 GET /v1/glance is the few-number summary for a watch or a car screen; the dashboard shows the same data in full on Overview. The watch and car clients are its callers and are not built yet.
 dashboard glance.get glance-small-surfaces
-group integrations-door-screens issue=#1489 Lane J1 ships the integration door (contract, SDK, conformance suite). The dashboard view of integrations and their devices is J3 (#1496), which is not in this train yet: its device model overlaps J1's and needs one owner first.
-dashboard integrations.list integrations-door-screens
-dashboard integrations.devices integrations-door-screens
 group integration-devices-bridge issue=#1496 Lane J3 (#1496): the devices panel on the Map reads the list; register, telemetry and commands are the device-bridge calls a device or bridge makes with its own token, and a person removing a device or reading the CoT feed has no screen or command yet.
 dashboard integrationdevices.commands integration-devices-bridge
 dashboard integrationdevices.commands_ack integration-devices-bridge
@@ -405,8 +390,6 @@ cli integrationdevices.commands_claim integration-devices-bridge
 cli integrationdevices.register integration-devices-bridge
 cli integrationdevices.remove integration-devices-bridge
 cli integrationdevices.telemetry integration-devices-bridge
-group notify-test-dashboard issue=#1475 The test-everywhere button belongs on the Notifications settings screen, which today tests one channel at a time; `onemind notify test` calls it now.
-dashboard notifications.test notify-test-dashboard
 group voice-command-cli issue=#1502 Push-to-talk needs a microphone in a person's session (the dashboard Ask bar, the phone); a terminal command has no audio to send.
 cli voice.command voice-command-cli
 group client-apps-own-routes issue=#1654 Phone and desktop client train: routes whose caller is the phone app (mobile/src/api/client.ts) or the desktop app (desktop/src-tauri/src), for that device itself. A dashboard tab is not the device, and the CLI has no device state, microphone or theme to send. Founder to confirm per row.
