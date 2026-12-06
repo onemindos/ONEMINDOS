@@ -68,8 +68,8 @@ describe('screen registry', () => {
     expected.splice(expected.findIndex(([id]) => id === 'storage'), 0, ['work', '/work', 'Your box']);
     expect(navItems(2).map((n) => [n.id, n.href, n.group ?? 'primary'])).toEqual(expected);
     expect(navItems(2).find((n) => n.id === 'approvals')).toMatchObject({ badge: 2, badgeLabel: '2 waiting' });
-    expect([...PRO_SCREEN_IDS].sort()).toEqual(['add-machine', 'agents', 'automation', 'backups', 'connectors', 'control-hub', 'dashboards', 'desktop-apps', 'feed', 'file-sharing', 'library', 'machines', 'migrate', 'network', 'nodes', 'plugins', 'storage', 'studio', 'tak', 'troubleshoot', 'updates', 'usage', 'world']);
-    // connectors (Todoist import), feed (audited events), studio (custom app planner) and tak (engine status) are hidden, Pro-only screens: windowed and routed, never in the sidebar.
+    expect([...PRO_SCREEN_IDS].sort()).toEqual(['add-machine', 'agents', 'automation', 'backups', 'connectors', 'control-hub', 'dashboards', 'desktop-apps', 'feed', 'file-sharing', 'library', 'machines', 'migrate', 'network', 'nodes', 'plugins', 'storage', 'studio', 'tak', 'terminal', 'troubleshoot', 'updates', 'usage', 'world']);
+    // connectors (Todoist import), feed (audited events), studio (custom app planner), tak (engine status) and terminal (a box shell, from the Apps launcher) are hidden, Pro-only screens: windowed and routed, never in the sidebar.
     // The Atlas default dock (final design 01); Map takes slot 2 when its screen is registered.
     expect(DOCK_ORDER.filter((id) => id !== 'map')).toEqual(['home', 'approvals', 'files', 'market', 'backups', 'machines']);
     expect(SCREENS.every((s) => s.title.length > 0)).toBe(true);

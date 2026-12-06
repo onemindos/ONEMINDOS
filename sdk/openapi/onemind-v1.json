@@ -34115,6 +34115,142 @@
         "title": "Telemetry",
         "type": "object"
       },
+      "TerminalInfo": {
+        "properties": {
+          "available": {
+            "description": "Whether this box can open a shell now (its terminal service is there)",
+            "title": "Available",
+            "type": "boolean"
+          },
+          "cli_hint": {
+            "title": "Cli Hint",
+            "type": "string"
+          },
+          "idle_timeout_s": {
+            "title": "Idle Timeout S",
+            "type": "integer"
+          },
+          "machines_note": {
+            "title": "Machines Note",
+            "type": "string"
+          },
+          "max_session_s": {
+            "title": "Max Session S",
+            "type": "integer"
+          },
+          "max_sessions": {
+            "title": "Max Sessions",
+            "type": "integer"
+          },
+          "message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why not, in plain words",
+            "title": "Message"
+          },
+          "open_sessions": {
+            "title": "Open Sessions",
+            "type": "integer"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "terminal_unavailable when it cannot; null otherwise",
+            "title": "Reason"
+          },
+          "targets": {
+            "items": {
+              "$ref": "#/components/schemas/TerminalTarget"
+            },
+            "title": "Targets",
+            "type": "array"
+          },
+          "user": {
+            "description": "The account the shell logs in as (the box's admin, as for SSH)",
+            "title": "User",
+            "type": "string"
+          }
+        },
+        "required": [
+          "available",
+          "reason",
+          "message",
+          "user",
+          "idle_timeout_s",
+          "max_session_s",
+          "open_sessions",
+          "max_sessions",
+          "targets",
+          "machines_note",
+          "cli_hint"
+        ],
+        "title": "TerminalInfo",
+        "type": "object"
+      },
+      "TerminalTarget": {
+        "properties": {
+          "available": {
+            "title": "Available",
+            "type": "boolean"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "available"
+        ],
+        "title": "TerminalTarget",
+        "type": "object"
+      },
+      "TerminalTicket": {
+        "properties": {
+          "expires_at": {
+            "title": "Expires At",
+            "type": "string"
+          },
+          "idle_timeout_s": {
+            "title": "Idle Timeout S",
+            "type": "integer"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "ticket": {
+            "description": "Single use, for one minute: GET {path}?ticket=...&cols=..&rows=.. as a WebSocket",
+            "title": "Ticket",
+            "type": "string"
+          }
+        },
+        "required": [
+          "ticket",
+          "expires_at",
+          "path",
+          "idle_timeout_s"
+        ],
+        "title": "TerminalTicket",
+        "type": "object"
+      },
       "TicketRequest": {
         "additionalProperties": false,
         "properties": {
@@ -83659,6 +83795,114 @@
           }
         },
         "summary": "System Ups",
+        "tags": [
+          "system"
+        ]
+      }
+    },
+    "/v1/terminal": {
+      "get": {
+        "description": "Whether the box can open a shell, as whom, and its timeouts (owner only).",
+        "operationId": "terminal.get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TerminalInfo"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "system:admin"
+            ]
+          }
+        ],
+        "summary": "Terminal Get",
+        "tags": [
+          "system"
+        ]
+      }
+    },
+    "/v1/terminal/sessions": {
+      "post": {
+        "description": "A one-minute, single-use ticket for the terminal WebSocket (`GET /v1/terminal/ws`). Owner only, from a\nsigned-in browser session, after a fresh step-up (a password and authenticator code, or a passkey; 401\nstep_up_required names it). 409 when this box has no terminal service or too many sessions are open. The\nstart and end of the session are audited, never what is typed.",
+        "operationId": "terminal.sessions.create",
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TerminalTicket"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "stale_precondition, expired, conflict or policy_refused"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "system:admin"
+            ]
+          }
+        ],
+        "summary": "Terminal Session",
         "tags": [
           "system"
         ]
