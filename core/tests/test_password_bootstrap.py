@@ -15,7 +15,7 @@ from fastapi.testclient import TestClient
 from conftest import AGENT, OWNER, action_body
 from onemind_core.ca import MESH_NETS
 from onemind_core.identity.crypto import totp_code
-from test_identity import PASSWORD, SoftAuthenticator, audit_events, csrf, setup_owner
+from test_identity import PASSWORD, SoftAuthenticator, audit_events, csrf, setup_owner, setup_owner_without_kit
 from test_identity_levels import _enable_totp, add_key, file_action, lvc, root  # noqa: F401 (pytest fixtures)
 from test_password_approvals import password_approve, verification
 from test_ssh_access import Box, ed25519
@@ -208,7 +208,7 @@ def test_the_rescue_terminal_opens_with_the_password(lvc, settings):
     """Train alpha-4 (#35, SEC-TERM-01): the Terminal is the rescue console's, which needs a fresh proof per session.
     Under D-046 a password-only owner gives it by typing the account password again, through the console on the box;
     once the account has a passkey the password no longer does, and the passkey is asked for again."""
-    setup_owner(lvc)
+    setup_owner_without_kit(lvc)  # the password path is the subject; setup's printed kit would add a kit method
     box = TestClient(lvc.app, client=("127.0.0.1", 40000))  # the rescue console connects from loopback
     opts = lvc.post("/v1/auth/rescue/options", headers=OWNER)
     assert opts.status_code == 200 and opts.json() == {"methods": ["password"], "kit": False}, opts.text
