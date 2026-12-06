@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
-"""OneMind QEMU battery, first boot (F0-F25, F29-F32, F34, F37, F40, FB1, FP1-FP3; F36 and F41 with --desktop; F26-F28 are powercut.py's). Criteria:
+"""OneMind QEMU battery, first boot (F0-F25, F29-F32, F34, F37, F40, FB1, FP1-FP3; F36 and F44 with --desktop; F26-F28 are powercut.py's). Criteria:
 test/qemu/CRITERIA-FIRSTBOOT.md
 (pre-registered; never edited to make a result pass). Reuses run-tests.py's VM driver.
 
@@ -1764,9 +1764,9 @@ def f36(vm, work):
     record("F36", ok, f"session={checks} screenshot={screenshot}")
 
 
-# F41 (CRITERIA-FIRSTBOOT.md section 38): the desktop's everyday tools, a lasting home, and the kiosk lockdown
+# F44 (CRITERIA-FIRSTBOOT.md section 41): the desktop's everyday tools, a lasting home, and the kiosk lockdown
 # scoped to the dashboard's units. Runs right after F36 on the same boot; reads only.
-F41_PROBE = r"""
+F44_PROBE = r"""
 ok() { echo "$1=$2"; }
 for b in /usr/bin/thunar /usr/bin/foot /usr/libexec/xdg-desktop-portal-gtk; do [ -x "$b" ] || miss="$miss $b"; done
 ok A "${miss:-ok}"
@@ -1788,10 +1788,10 @@ ok G "$in/$out"
 """
 
 
-def f41(vm):
-    vm.mark("F41 PC desktop: file manager, terminal, file chooser, lasting home, scoped kiosk lockdown")
+def f44(vm):
+    vm.mark("F44 PC desktop: file manager, terminal, file chooser, lasting home, scoped kiosk lockdown")
     # One line on the serial console: the probe goes over base64, so no line of it is echoed as a result.
-    script = base64.b64encode(F41_PROBE.strip().encode()).decode()
+    script = base64.b64encode(F44_PROBE.strip().encode()).decode()
     _, out = vm.run(f"echo {script} | base64 -d | bash", 90)
     got = dict(re.findall(r"^(A|B|C|D|DSRC|DPART|E|F|G)=(.*?)\s*$", out, re.M))
     src, part = got.get("DSRC", ""), got.get("DPART", "")
@@ -1799,7 +1799,7 @@ def f41(vm):
     checks = {"a": got.get("A") == "ok", "b": got.get("B") == "ok", "c": got.get("C") == "ok",
               "d": got.get("D") == "onemind-kiosk:700" and on_data, "e": got.get("E") == "HOME=/home/onemind-kiosk",
               "f": got.get("F") == "ok", "g": got.get("G") == "locked/open"}
-    record("F41", all(checks.values()), f"checks={checks} facts={got}")
+    record("F44", all(checks.values()), f"checks={checks} facts={got}")
 
 
 def desktop_firstboot(vm, args, env):
@@ -1808,10 +1808,10 @@ def desktop_firstboot(vm, args, env):
     except (TimeoutError, RuntimeError) as exc:
         record("F36", False, str(exc))
     try:
-        f41(vm)
+        f44(vm)
         vm.poweroff()
     except (TimeoutError, RuntimeError) as exc:
-        record("F41", False, str(exc))
+        record("F44", False, str(exc))
     finally:
         if vm.proc and vm.proc.poll() is None:
             vm.kill()
@@ -1875,7 +1875,7 @@ def main():
     ap.add_argument("--log", required=True)
     ap.add_argument("--upto", default="F4", choices=["F2", "F3", "F4"])
     ap.add_argument("--results")
-    ap.add_argument("--desktop", action="store_true", help="run the graphical PC first-boot checks (F36, F41)")
+    ap.add_argument("--desktop", action="store_true", help="run the graphical PC first-boot checks (F36, F44)")
     a = ap.parse_args()
     if a.desktop and a.board != "x86_64-efi":
         ap.error("--desktop requires the x86_64-efi PC image")

@@ -21,7 +21,7 @@ systemctl disable greetd.service >/dev/null
 systemctl enable greetd.service >/dev/null
 test -x /usr/bin/labwc && test -x /usr/sbin/greetd && test -x /usr/bin/tuigreet
 /usr/bin/fuzzel --check-config --config=/etc/xdg/fuzzel/fuzzel.ini
-# The desktop's everyday apps and their wiring (CRITERIA-FIRSTBOOT.md F41 checks the same on a booted box).
+# The desktop's everyday apps and their wiring (CRITERIA-FIRSTBOOT.md F44 checks the same on a booted box).
 test -x /usr/bin/thunar && test -x /usr/bin/foot && test -x /usr/libexec/xdg-desktop-portal-gtk
 test -x /usr/libexec/gvfsd-dav && test -x /usr/bin/systemd-run && test -x /usr/lib/onemind/onemind-shell
 /usr/bin/foot --check-config --config=/etc/xdg/onemind-foot/foot.ini

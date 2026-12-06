@@ -84,7 +84,7 @@ class Desktop(unittest.TestCase):
 
 
 class EverydayApps(unittest.TestCase):
-    """The desktop's file manager, terminal and regular browser (founder, 2026-12-06; CRITERIA-FIRSTBOOT.md F41)."""
+    """The desktop's file manager, terminal and regular browser (founder, 2026-12-06; CRITERIA-FIRSTBOOT.md F44)."""
 
     def setUp(self):
         with patch.object(sys, "path", [str(KIOSK), *sys.path]):
