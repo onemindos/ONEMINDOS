@@ -8,7 +8,8 @@ import { usePoll } from '../lib/hooks';
 import { useSignedIn } from '../session';
 import { aboutText, nodeFacts } from '../lib/aboutText';
 
-export function AboutBox() {
+/** `boxName` is the owner's name for the box: it titles the hub's card, and the host name shows as its address. */
+export function AboutBox({ boxName }: { boxName?: string } = {}) {
   const { api } = useSignedIn();
   const about = usePoll(async () => (api.about ? api.about() : Promise.reject(new Error('unsupported'))), 30_000);
   const [ids, setIds] = useState(false);
@@ -38,7 +39,7 @@ export function AboutBox() {
         {data.node_count} node{data.node_count === 1 ? '' : 's'} reporting. From the machines' own heartbeats; the version and slot are the ones the update service reports.
       </p>
       {data.nodes.map((n) => (
-        <Card key={n.node_id} title={`${n.hostname ?? n.node_id}${n.node_id === data.hub_node_id ? ' (hub)' : ''}`} level={3}>
+        <Card key={n.node_id} title={`${n.node_id === data.hub_node_id && boxName ? boxName : (n.hostname ?? n.node_id)}${n.node_id === data.hub_node_id ? ' (hub)' : ''}`} level={3}>
           <dl className="om-facts">
             {nodeFacts(n).map(([k, v]) => (
               <div key={k}>

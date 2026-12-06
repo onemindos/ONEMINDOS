@@ -8,6 +8,13 @@ type Node = AboutBox['nodes'][number];
 
 const dash = (v: string | null | undefined) => (v ? v.replace(/[\p{Cc}\p{Cf}]/gu, ' ') : '-');
 
+/** The name other devices type to reach a machine: its host name as `<name>.local` (never shown as a second box name). */
+export function networkAddress(hostname: string | null | undefined): string | undefined {
+  const h = hostname?.trim();
+  if (!h) return undefined;
+  return h.includes('.') ? h : `${h}.local`;
+}
+
 export function uptimeText(s: number | null | undefined): string {
   if (s == null) return '-';
   const d = Math.floor(s / 86400);
@@ -22,7 +29,7 @@ export const diskText = (gb: number | null | undefined) => (gb == null ? '-' : `
 /** The labelled facts of one node, in the order the screen and the copied text show them. */
 export function nodeFacts(n: Node): Array<[string, string]> {
   return [
-    ['Hostname', dash(n.hostname)],
+    ['Address', dash(networkAddress(n.hostname))],
     ['Board', dash(n.board)],
     ['OneMind', dash(n.onemind_version)],
     ['A/B slot', dash(n.booted_slot)],
