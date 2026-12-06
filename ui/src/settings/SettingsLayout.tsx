@@ -9,7 +9,7 @@ import type { Tone } from '../tokens/tokens';
 import { matchSection } from './logic';
 import { SetIcon, type SetIconName } from './primitives';
 
-export type SettingsSectionId = 'default-apps' | 'desktop' | 'appearance' | 'region' | 'account' | 'users' | 'devices' | 'network' | 'backups' | 'updates' | 'notifications' | 'automation' | 'agents' | 'storage' | 'apps' | 'care' | 'about' | 'time' | 'recovery' | 'security' | 'sign-in-keys' | 'verification' | 'standing-approvals' | 'permissions' | 'activity-monitor' | 'accessibility';
+export type SettingsSectionId = 'default-apps' | 'desktop' | 'appearance' | 'region' | 'account' | 'users' | 'devices' | 'network' | 'backups' | 'updates' | 'notifications' | 'automation' | 'agents' | 'ai' | 'storage' | 'apps' | 'care' | 'about' | 'time' | 'recovery' | 'security' | 'sign-in-keys' | 'verification' | 'standing-approvals' | 'permissions' | 'activity-monitor' | 'accessibility';
 
 export interface SettingsSectionMeta {
   id: SettingsSectionId;
@@ -28,6 +28,7 @@ export const SETTINGS_SECTIONS: SettingsSectionMeta[] = [
   { id: 'default-apps', label: 'Default apps', icon: 'settings', group: 'You', keywords: ['open with', 'preferred', 'browser'] },
   { id: 'account', label: 'Account & security', icon: 'lock', group: 'People and access', keywords: ['passkey', 'password', 'sessions', 'tokens', 'sign in', '2fa', 'totp', 'my devices', 'lost phone'] },
   { id: 'users', label: 'Users & roles', icon: 'users', group: 'People and access', keywords: ['people', 'family', 'invite', 'owner', 'guest'] },
+  { id: 'ai', label: 'AI', icon: 'agent', group: 'People and access', keywords: ['model', 'api key', 'anthropic', 'claude', 'legacy', 'chat', 'voice', 'speech', 'assistant'] },
   { id: 'agents', label: 'Agents & MCP', icon: 'agent', group: 'People and access', keywords: ['ai', 'hermes', 'mcp', 'tools', 'revoke', 'suspend'] },
   { id: 'security', label: 'Security overview', icon: 'lock', group: 'Security', keywords: ['passkeys', 'devices', 'tokens', 'audit', 'approval', 'exposure'] },
   { id: 'sign-in-keys', label: 'Sign-in keys', icon: 'lock', group: 'Security', keywords: ['passkey', 'security key', 'yubikey', 'proven key', 'verification level', 'trusted models', 'biometric'] },

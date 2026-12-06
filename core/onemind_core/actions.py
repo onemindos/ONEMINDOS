@@ -63,7 +63,7 @@ from .natsconf import NODE_ID_RE
 from .scan import scan_problem
 from .approvalcard import APPROVAL_LIMIT_VALUE, HOLD_MIN_MS, approval_card, hold_required  # noqa: F401 (re-exported)
 from .ledger import Action, ActionRepository, iso, new_action_id, utc
-from .taint import PLAN_KEY, TaintLedger, plan_taint
+from .taint import ACCEPTABLE_RISK_TYPES, PLAN_KEY, TaintLedger, plan_taint
 from .taint_store import NODE_JOIN_REQUESTER
 
 log = logging.getLogger("onemind.actions")
@@ -1193,7 +1193,10 @@ class ActionService:
             step = {"permission": {"step": decision.step, "reason": decision.reason}}
         else:
             step = {}
-        if plan_taint(a.plan):  # AIG-04: a requester that read third-party text always waits for a person
+        tainted = plan_taint(a.plan) is not None
+        # AIG-04: a requester that read third-party text waits for a person, unless the owner accepted the
+        # injection risk for exactly this type on a live rule (D-028; taint.ACCEPTABLE_RISK_TYPES, checked again below).
+        if tainted and a.type not in ACCEPTABLE_RISK_TYPES:
             return None
         if (a.plan or {}).get("network_paths"):  # §12.22: opening a path between apps needs a person
             return None
@@ -1206,6 +1209,9 @@ class ActionService:
                 log.exception("standing approval check failed")
                 continue
             if grant is None:
+                continue
+            if tainted and grant.audit.get("accept_injection_risk") is not True:
+                grant.release()  # only a rule that accepts the injection risk may cover a tainted request
                 continue
             try:
                 return self._audited(
@@ -1243,6 +1249,9 @@ class ActionService:
 
         fresh: the fingerprint rendered again now, when the caller has one; it must still match.
         """
+        if (standing is not None and standing.get("accept_injection_risk") is True
+                and a.type in ACCEPTABLE_RISK_TYPES and (a.risk or "write") in ("read", "write")):
+            return  # the owner accepted the risk for this type on the rule that covers it (D-028)
         if standing is not None:
             raise ApiError(409, "stale_precondition", "a request from a tainted agent needs a person",
                            reason="tainted")

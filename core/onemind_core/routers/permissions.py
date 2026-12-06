@@ -118,6 +118,14 @@ def register(app: FastAPI, gw: Gateway) -> None:
         v = svc.policies.evaluate(action_type, params, requested_by, gw.clock(), paused=svc.paused())
         return v.approver if v.outcome == "auto_approved" else None
 
+    def risk_accepted(action_type: str, params: dict, requested_by: dict) -> bool:
+        """D-028: does a live rule with accept_injection_risk cover this tainted request (floor.py item 3)?"""
+        svc = getattr(app.state, "automation", None)
+        if svc is None:
+            return False
+        matched, _ = svc.policies.candidates(action_type, params, requested_by, gw.clock(), svc.paused(), tainted=True)
+        return bool(matched)
+
     def licence_green(action_type: str, params: dict) -> bool:
         if action_type not in ("app.install", "app.update"):
             return True
@@ -137,6 +145,7 @@ def register(app: FastAPI, gw: Gateway) -> None:
     engine.automation_paused = automation_paused
     engine.floor_settings_on = floor_settings_on
     engine.rule_for = rule_for
+    engine.risk_accepted = risk_accepted
     engine.licence_green = licence_green
     denies.owned_by = owned_by
     # ---- PR 10: modes --------------------------------------------------------------------------
