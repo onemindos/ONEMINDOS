@@ -135,6 +135,10 @@ services:
      depends_on: [onemind-health-gate.service], description: "Checks the dev channel and applies signed updates on an explicitly opted-in lab hub."}
   - {unit: onemind-update.service, name: OS updates, docs: docs/leap/core/UPDATES.md, restartable: true, risk: medium, depends_on: [],
      description: "Checks for signed OS updates, snapshots your data first and installs the new system next to the old one."}
+  - {unit: onemind-data-snapshot.service, name: Data snapshot before an update, docs: docs/leap/core/UPDATES.md, restartable: false, risk: medium, depends_on: [],
+     description: "Takes a read-only copy of your data on the box right before an OS update, so a rollback can bring it back. Runs only when the updater asks."}
+  - {unit: onemind-data-rollback.service, name: Data back after a rollback, docs: docs/leap/core/UPDATES.md, restartable: false, risk: high, depends_on: [],
+     description: "Early in boot: when a new OS version failed its health check and the box went back, puts your data from before the update back and keeps the new version's copy."}
   - {unit: onemind-rescue.service, name: Rescue console, docs: docs/security/rescue-terminal.md, restartable: false, risk: high, depends_on: [],
      description: "A page on the home network to switch back to the previous system and read logs, even when apps are down."}
   - {unit: onemind-recovery.service, name: Recovery mode, docs: docs/leap/core/STORAGE-ACTIONS.md, restartable: false, risk: high, depends_on: [],

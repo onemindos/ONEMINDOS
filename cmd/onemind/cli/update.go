@@ -123,6 +123,12 @@ func printStatus(c *update.Config, asJSON bool, out io.Writer) error {
 	if st.Snapshot != "" {
 		fmt.Fprintf(tw, "snapshot\t%s\n", st.Snapshot)
 	}
+	switch {
+	case st.LocalSnapshot != "":
+		fmt.Fprintf(tw, "local snapshot\t%s (on the data disk; a rollback puts it back)\n", st.LocalSnapshot)
+	case st.LocalSnapshotSkipped != "":
+		fmt.Fprintf(tw, "local snapshot\tnone: %s\n", st.LocalSnapshotSkipped)
+	}
 	for _, w := range st.Warnings {
 		fmt.Fprintf(tw, "warning\t%s\n", w)
 	}

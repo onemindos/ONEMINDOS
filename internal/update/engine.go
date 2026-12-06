@@ -35,12 +35,16 @@ type Engine struct {
 	Cfg         *Config
 	Installer   Installer
 	Snapshotter Snapshotter // nil = restic not configured
-	Rebooter    Rebooter
-	HTTP        *http.Client
-	Log         *slog.Logger
-	Now         func() time.Time             // local time
-	Free        func(string) (uint64, error) // free bytes on the download filesystem
-	TUFTime     time.Time                    // tests only: TUF reference time instead of now
+	// Local takes the local btrfs snapshot of the data subvolume before every
+	// install, with or without a backup destination (internal/datasnap). nil =
+	// none wired (tests); New wires onemind-data-snapshot.service.
+	Local    LocalSnapshotter
+	Rebooter Rebooter
+	HTTP     *http.Client
+	Log      *slog.Logger
+	Now      func() time.Time             // local time
+	Free     func(string) (uint64, error) // free bytes on the download filesystem
+	TUFTime  time.Time                    // tests only: TUF reference time instead of now
 	// Mirror, when set, is a directory (USB stick or mounted LAN share) laid
 	// out like the channel (CHANNEL.md section 3: TUF metadata files and the
 	// bundles side by side). Metadata and bundle are verified exactly as online:
@@ -155,6 +159,10 @@ func New(c *Config, log *slog.Logger) *Engine {
 		Log:       log,
 		Now:       boxclock.Now, // the box zone as it is now, not as it was at boot (C-07)
 		Free:      freeBytes,
+	}
+	e.Local = localSnapshotOff{}
+	if c.LocalSnapshot {
+		e.Local = localSnapshotUnit{StateDir: c.StateDir, Keep: c.LocalSnapshotKeep, UnitFile: localSnapshotUnitFile}
 	}
 	if c.ResticConfigured() {
 		e.Snapshotter = Restic{Binary: c.ResticBinary, Repository: c.ResticRepository, PasswordFile: c.ResticPasswordFile,
@@ -359,7 +367,12 @@ func (e *Engine) reconcile(st *Status, box Box, bad BadReleases, prev string) {
 			st.State = heartbeat.UpdateRolledBack
 			st.PreviousVersion = "" // the other slot holds the version the gate turned away
 			st.LastResult = fmt.Sprintf("rolled back from %s to %s (gate verdict %s)", from, box.Version, v)
-			st.addHistory(HistoryEntry{At: now, From: box.Version, To: from, Result: heartbeat.UpdateRolledBack, Detail: "gate verdict " + v})
+			detail := "gate verdict " + v
+			if note := dataRestoreNote(e.Cfg, box.Version, from); note != "" {
+				st.LastResult += "; " + note
+				detail += "; " + note
+			}
+			st.addHistory(HistoryEntry{At: now, From: box.Version, To: from, Result: heartbeat.UpdateRolledBack, Detail: detail})
 		}
 		e.Log.Info("update verdict", "state", st.State, "detail", st.LastResult)
 	case prev != "" && prev != box.Version && bad.OwnerRolledBack(prev):
@@ -379,6 +392,7 @@ func (e *Engine) reconcile(st *Status, box Box, bad BadReleases, prev string) {
 func (e *Engine) install(ctx context.Context, st *Status, srcs []source, idx *Index, t *Target, from string) error {
 	to := t.Meta.Version
 	st.State, st.TargetVersion, st.FromVersion, st.Warnings, st.Snapshot = heartbeat.UpdateDownloading, to, from, nil, ""
+	st.LocalSnapshot, st.LocalSnapshotSkipped = "", ""
 	st.PreviousVersion = "" // the install is about to overwrite the other slot
 	st.LastResult = "downloading " + to
 	if err := st.Save(e.Cfg); err != nil {
@@ -431,10 +445,15 @@ func (e *Engine) install(ctx context.Context, st *Status, srcs []source, idx *In
 	} else {
 		st.Snapshot = id
 	}
+	// The local btrfs snapshot comes last, right before RAUC writes the slot: it
+	// is what the boot after an automatic rollback puts back (internal/datasnap).
+	if err := e.localSnapshot(ctx, st, from, to); err != nil {
+		return e.fail(st, from, err.Error())
+	}
 	for _, w := range st.Warnings {
 		e.Log.Warn(w)
 	}
-	e.Log.Info("installing", "bundle", bundle, "snapshot", st.Snapshot)
+	e.Log.Info("installing", "bundle", bundle, "snapshot", st.Snapshot, "local_snapshot", st.LocalSnapshot)
 	if err := e.Installer.Install(ctx, bundle); err != nil {
 		// RAUC's pre-install handler writes the trial marker before it writes
 		// any slot. If the write then failed, the marker is a lie: left in
@@ -503,6 +522,7 @@ func (e *Engine) maybeReboot(ctx context.Context, st *Status, mode Mode, noReboo
 		e.Log.Info("reboot deferred", "inhibit", e.Cfg.RebootInhibitFile)
 		return false
 	}
+	e.refreshLocalSnapshot(ctx, st)
 	st.LastResult = "rebooting into " + st.TargetVersion
 	if err := st.Save(e.Cfg); err != nil {
 		e.Log.Warn("save status", "err", err)
