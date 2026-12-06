@@ -193,3 +193,58 @@ describe('integration devices on the map (J3)', () => {
     expect(items.map((i) => i.state)).toEqual(['stale', 'offline']);
   });
 });
+
+describe('the map twin', () => {
+  const inputs = (over: Record<string, unknown> = {}) => ({
+    now: NOW, nodes: [node('hub', 'hub', ago(5)), node('nuc-2', 'node', ago(5))], nodeStatus: (n: NodeRecord) => n.status, hubNodeId: 'hub',
+    machines: [machine, { ...machine, name: 'edge-vm', node_id: 'nuc-2' }], assets: new Map<string, AssetValue>(), ...over,
+  });
+  const placedAt = (key: string, lat: number, lon: number) => ({ key, lat, lon, source: 'owner' as const, set_at: ago(3600) });
+  const byKey = (items: ReturnType<typeof mapItems>, key: string) => items.find((i) => i.key === key)!;
+
+  it('leaves the box, nodes and machines unplaced until someone says where they are', () => {
+    const items = mapItems(inputs());
+    for (const i of items) { expect(i.coordinate).toBeUndefined(); expect(i.placedBy).toBeUndefined(); }
+    expect(byKey(items, 'node:hub').placeKey).toBe('box');
+    expect(byKey(items, 'node:nuc-2').placeKey).toBe('node:nuc-2');
+    expect(byKey(items, 'machine:lab-vm').placeKey).toBe('machine:lab-vm');
+  });
+
+  it('puts the box where the owner placed it, says so, and carries its machines with it', () => {
+    const items = mapItems(inputs({ twin: [placedAt('box', LAT, LON)], site: SITE }));
+    const box = byKey(items, 'node:hub');
+    expect(box.coordinate).toEqual([LON, LAT]);
+    expect(box.placedBy).toBe('owner');
+    expect(box.place).toMatchObject({ frame: 'home' });
+    expect(box.fields).toContainEqual(expect.objectContaining({ field: 'position', value: 'placed by you' }));
+    const vm = byKey(items, 'machine:lab-vm');
+    expect(vm.coordinate).toEqual([LON, LAT]);
+    expect(vm.placedBy).toBe('host');
+    expect(byKey(items, 'node:nuc-2').coordinate).toBeUndefined();
+    expect(byKey(items, 'machine:edge-vm').coordinate).toBeUndefined();
+  });
+
+  it('prefers the receiver\'s fix over the owner\'s word for the box, and an own placement over the host\'s', () => {
+    const items = mapItems(inputs({
+      twin: [placedAt('box', LAT, LON), placedAt('machine:lab-vm', LAT + 0.01, LON + 0.01)], boxFix: { lat: LAT + 0.5, lon: LON + 0.5, at: ago(10) },
+    }));
+    expect(byKey(items, 'node:hub')).toMatchObject({ coordinate: [LON + 0.5, LAT + 0.5], placedBy: 'gnss' });
+    expect(byKey(items, 'machine:lab-vm')).toMatchObject({ coordinate: [LON + 0.01, LAT + 0.01], placedBy: 'owner' });
+  });
+
+  it('never overrides a position the thing reported itself', () => {
+    const assets = new Map([value('node', 'nuc-2', 'position', { time: ago(5), position: { lat: LAT + 0.2, lon: LON + 0.2 } })]);
+    const items = mapItems(inputs({ assets, twin: [placedAt('node:nuc-2', LAT, LON)] }));
+    const n = byKey(items, 'node:nuc-2');
+    expect(n.coordinate).toEqual([LON + 0.2, LAT + 0.2]);
+    expect(n.placedBy).toBeUndefined();
+  });
+
+  it('keeps a placement outside the drawn place on the shelf with the reason, not on the plan', () => {
+    const items = mapItems(inputs({ twin: [placedAt('box', LAT + 5, LON)], site: SITE }));
+    const box = byKey(items, 'node:hub');
+    expect(box.place).toBeUndefined();
+    expect(box.unplaced).toBe('Its position is outside this place.');
+    expect(box.coordinate).toEqual([LON, LAT + 5]);
+  });
+});
