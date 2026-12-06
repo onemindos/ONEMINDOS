@@ -13,7 +13,18 @@ from fastapi.testclient import TestClient
 from conftest import action_body
 from onemind_core.identity.crypto import totp_code
 from test_identity import PASSWORD, LOCAL_PEER, audit_events, csrf, setup_bearer_owner, setup_owner
-from test_identity_levels import _enable_totp, file_action, lvc, plan_of, root  # noqa: F401 (pytest fixtures)
+from test_identity_levels import _enable_totp, file_action, plan_of, root  # noqa: F401 (pytest fixtures)
+from test_identity_levels import lvc as levels_client  # noqa: F401 (pytest fixture)
+
+
+@pytest.fixture
+def lvc(levels_client):  # noqa: F811
+    """D-045 as written, with D-046's password_bootstrap policy switched off (the setting that ends it later)."""
+    from dataclasses import replace
+
+    ident = levels_client.app.state.identity
+    ident.cfg = replace(ident.cfg, password_bootstrap=False)
+    return levels_client
 
 
 def verification(r) -> dict:

@@ -86,4 +86,29 @@ describe('Approvals with the password (D-045)', () => {
     await fireEvent.press(screen.getByTestId('approve-act-0001'));
     expect(await screen.findByText(/needs your proven key \(L2\), not only your password\. Nothing was approved\./)).toBeTruthy();
   });
+
+  it('D-046: approves and remembers an agent request with the password', async () => {
+    const a = { ...makeActions(Date.now())[0]!, risk: 'write' as const, requested_by: { kind: 'agent' as const, id: 'hermes' },
+      expires_at: new Date(Date.now() + 570_000).toISOString() };
+    const remember = { rule: { allow: { types: [a.type] } }, rule_sha256: 'sha256:r', summary: 'agent:hermes may do this', summary_sha256: 'sha256:s',
+      required_level: 'L2', proof: 'your passkey at L2', phone_key: { allowed: false, why: 'it needs your proven key (L2)' } };
+    const approveOptions = jest.fn(async (_id: string, body?: { method?: string }) => {
+      if (body?.method !== 'password')
+        throw new ApiError(409, 'conflict', 'this needs your proven key (L2)', { reason: 'verification_level_unmet',
+          details: [{ approval_verification: { required_level: 'L2', password_available: true } }] });
+      return { challenge: 'pw-r', plan_sha256: a.plan_sha256 ?? null, action_sha256: 'sha256:a', expires_at: a.expires_at, password_available: true, remember };
+    });
+    const approve = jest.fn(async (_id: string, _body?: unknown) => ({ ...a, state: 'succeeded' as const, remembered_policy: 'pol_1' }));
+    const api = v0Api({ features: async () => new Features([OP.me, OP.approveOptions], 'openapi'), me: async () => passwordOwner,
+      actions: async () => [a], approve, approveOptions });
+    await renderWith(api);
+    await fireEvent.changeText(screen.getByTestId('password-input-act-0001'), 'a test passphrase');
+    await fireEvent.press(screen.getByTestId('remember-open-act-0001'));
+    const confirm = await screen.findByTestId('remember-confirm-act-0001');
+    expect(confirm).toHaveTextContent('Approve and remember with password');
+    await fireEvent.press(confirm);
+    expect(await screen.findByText(/Approved and remembered with your password/)).toBeTruthy();
+    expect(approveOptions).toHaveBeenLastCalledWith(a.id, { remember: {}, method: 'password' });
+    expect(approve).toHaveBeenCalledWith(a.id, expect.objectContaining({ password: { challenge: 'pw-r', password: 'a test passphrase' }, remember: { rule: remember.rule } }));
+  });
 });

@@ -30314,6 +30314,16 @@
             ],
             "title": "Credential"
           },
+          "password": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PasswordProof"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "password_totp": {
             "anyOf": [
               {
@@ -30426,9 +30436,11 @@
           },
           "method": {
             "default": "passkey",
+            "description": "D-046: password (owner under password_bootstrap)",
             "enum": [
               "passkey",
-              "password+totp"
+              "password+totp",
+              "password"
             ],
             "title": "Method",
             "type": "string"

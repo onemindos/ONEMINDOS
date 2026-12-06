@@ -17,6 +17,10 @@ let show: ((ask: Pending) => void) | undefined;
 const cancelled = () => new ApiError(400, 'unknown', 'Verification cancelled.', 'cancelled');
 
 export async function chooseVerification(request: Request, allowPassword: boolean): Promise<Verification> {
+  // D-046 password_bootstrap: the owner has no stronger factor yet, so the hub takes the password for this change.
+  if (show && request.password_available)
+    return new Promise((resolve, reject) => show?.({ request, allowPassword: false, passwordOnly: true, reject,
+      resolve: (value) => (value.method === 'password' ? resolve({ method: 'password', password: value.password }) : resolve(value)) }));
   if (!show || request.required_level === 'L3' || (request.required_level === 'L2' && !request.box)) return { method: 'passkey' };
   return new Promise((resolve, reject) => show?.({ request, allowPassword, reject,
     resolve: (value) => (value.method === 'password' ? reject(cancelled()) : resolve(value)) }));
