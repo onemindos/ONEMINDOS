@@ -260,6 +260,18 @@ class BoxRecovery(unittest.TestCase):
             self.assertNotIn("token.timer", unit)
         self.assertEqual(sorted(g["Stop"]), sorted(g["Start"]))
 
+    def test_the_go_image_profile_names_this_images_box_name_files(self):
+        # A whole-box restore adopts the backed-up name (#1719): it writes the files the image really reads.
+        g = go_profile("image")
+        name_unit = rd("os", "rootfs", "layers", "onemind", "usr", "lib", "systemd", "system", g["HostnameUnit"])
+        self.assertIn("ConditionPathExists=%s\n" % g["HostnameFile"], name_unit)
+        k3s_pin = rd("os", "rootfs", "layers", "base", "usr", "lib", "systemd", "system", "k3s.service.d",
+                     "30-onemind-node-name.conf")
+        self.assertIn("EnvironmentFile=-%s\n" % g["K3sEnv"], k3s_pin)
+        rename = rd("internal", "host", "rename.go")
+        self.assertIn('DefaultHostnameFile = "%s"' % g["HostnameFile"], rename)
+        self.assertIn('DefaultK3sEnv = "%s"' % g["K3sEnv"], rename)
+
     def test_a_new_image_hub_writes_the_recovery_index_with_the_image_profile(self):
         c = fb.backup_agent_conf(fb.Paths("/"), "0123456789ab")
         self.assertIs(c["exact_recovery"], True)

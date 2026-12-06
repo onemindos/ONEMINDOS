@@ -18,7 +18,11 @@ import (
 func imageStage(t *testing.T, files map[string]string) (recoveryProfile, string) {
 	t.Helper()
 	prof := recoveryProfiles[RecoveryImage]
-	system := filepath.Join(t.TempDir(), "system")
+	root, err := filepath.EvalSymlinks(t.TempDir()) // macOS: /var is a symlink, which safeParent refuses
+	if err != nil {
+		t.Fatal(err)
+	}
+	system := filepath.Join(root, "system")
 	etc := filepath.Join(system, prof.Etc)
 	if err := os.MkdirAll(etc, 0o700); err != nil {
 		t.Fatal(err)
