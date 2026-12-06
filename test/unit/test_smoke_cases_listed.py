@@ -50,6 +50,8 @@ EXEMPT = {
     "F36": ("firstboot", "desktop-only: needs --desktop (make FDESKTOP=1), which the smoke command never passes"),
     # F44 (section 41) is the same: recorded only by f44() and desktop_firstboot(), on the --desktop run after F36.
     "F44": ("firstboot", "desktop-only: needs --desktop (make FDESKTOP=1), which the smoke command never passes"),
+    # F67 (section 46) is the same: recorded only by f67() and desktop_firstboot(), on the --desktop run after F44.
+    "F67": ("firstboot", "desktop-only: needs --desktop (make FDESKTOP=1), which the smoke command never passes"),
 }
 
 
@@ -170,6 +172,11 @@ class SmokeCasesListed(unittest.TestCase):
                   for c in ast.walk(f) if _is_record(c) and _literal(c.args[0]) == "F44"}
         self.assertEqual(owners, {"f44", "desktop_firstboot"})
         self.assertEqual(callers("f44"), {"desktop_firstboot"})
+        # F67: the same proof again (the box screen's launcher, after F44 on the desktop run).
+        owners = {name for name, f in funcs.items()
+                  for c in ast.walk(f) if _is_record(c) and _literal(c.args[0]) == "F67"}
+        self.assertEqual(owners, {"f67", "desktop_firstboot"})
+        self.assertEqual(callers("f67"), {"desktop_firstboot"})
         self.assertEqual(callers("desktop_firstboot"), {"main"})
         src = ast.get_source_segment((Q / "firstboot.py").read_text(encoding="utf-8"), funcs["main"])
         self.assertRegex(src, r"if a\.desktop:\s*\n\s*return desktop_firstboot\(")
@@ -196,7 +203,7 @@ class SmokeCasesListed(unittest.TestCase):
         listed = set(sl.SUITES["powercut"]["cases"]) - {"F39"}
         self.assertEqual(sorted(suite_cases("powercut") - listed), ["F39"])
         listed = set(sl.SUITES["firstboot"]["cases"]) - {"FB1", "F16r"}
-        self.assertEqual(sorted(suite_cases("firstboot") - listed - {"F36", "F44"}), ["F16r", "FB1"])
+        self.assertEqual(sorted(suite_cases("firstboot") - listed - {"F36", "F44", "F67"}), ["F16r", "FB1"])
 
 
 if __name__ == "__main__":
