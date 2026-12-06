@@ -112,10 +112,8 @@ cli agentbrowser.sessions.start later-agent-browser
 cli agentbrowser.sessions.visit later-agent-browser
 group later-sites-map issue=#1232 Later: sites, map packs and subjects have no screen or command.
 cli geo.create_site later-sites-map
-group later-search-share-restore-tips issue=#1232 Later: share types (what each app needs before it can receive a file) and the fresh-box restore discovery have no dashboard screen. Files > Send to uses share targets and send (indirect lines below).
 
 # ---- found by this ratchet, not in the report (#1244) ------------------------------------------------
-group found-owner-screens issue=#1244 Found by the ratchet (not in the 2026-11-26 report): owner controls with an API but no dashboard screen.
 group found-owner-commands issue=#1244 Found by the ratchet (not in the 2026-11-26 report): owner controls for agents with an API and a phone or dashboard path but no `onemind` command.
 cli agents.budget.set found-owner-commands
 cli agents.cancel found-owner-commands
@@ -321,8 +319,6 @@ indirect dashboard care.checkup Care.tsx sends GET through read(sdk, endpoint) f
 indirect dashboard backups.content.set backups/Content.tsx sends POST through useFiling file('/v1/backups/content')
 indirect dashboard backups.verify backups/Content.tsx sends POST through useFiling file('/v1/backups/verify')
 indirect dashboard backups.snapshots.file backups/Detail.tsx SnapshotBrowser downloads with gatewayFetch (GET, the SDK client speaks JSON only) so the owner's file arrives as a download
-indirect dashboard share.targets files/api.ts FilesApi.shareTargets sends GET through get(SHARE.targets)
-indirect dashboard share.send files/api.ts FilesApi.shareSend sends POST through post(SHARE.send)
 indirect dashboard share.types files/api.ts FilesApi.shareTypes sends GET through get(SHARE.types)
 # A path held in a constant or variable and passed to sdk.call, fetch or a link.
 indirect dashboard machines.console MachineConsole.tsx sends POST through sdk.call with the filled route
