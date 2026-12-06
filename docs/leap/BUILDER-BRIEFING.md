@@ -66,3 +66,6 @@ OneMind is an appliance OS: a read-only root, A/B updates through RAUC, health-g
 ## Reading reviews
 
 The Opus review is the merge gate. Fix **every** item it lists, including the "should fix" ones, and answer each in your push summary. Do not push wording changes after an approval without asking for a re-review. (Gate practice, not enforced in the repo: the gate skips a PR with commits newer than its last approval.)
+
+## Debian native first (founder rule, 2026-12-06)
+If Debian 13 ships a package or a built-in systemd or kernel feature for an OS-level need, use it and wire it (name each package; recommends are off). Build our own only when there is no native way, and say why in the PR. Reviewers send back custom code that duplicates a Debian package.

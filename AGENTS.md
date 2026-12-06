@@ -92,6 +92,7 @@ Run every command from the repo root. On a Mac, install the tools once:
 - **Research missions (done, for background):** [RESEARCH-MISSION.md](RESEARCH-MISSION.md) (output in `research-output/` on branch `research/ultracode-foundation`) and [RESEARCH-MISSION-02-ONE-MIND-FABRIC.md](RESEARCH-MISSION-02-ONE-MIND-FABRIC.md) (how every machine joins one OneMind; output in `research-output/fabric/` on branch `research/one-mind-fabric`).
 
 ## Rules
+- **Debian native first (founder rule, 2026-12-06).** Before building anything at the OS level (file manager, terminal, portals, audio, Bluetooth, network, time, firewall, mounts, printing, thumbnails, display, power), check whether Debian 13 ships a package or a built-in systemd or kernel feature for it. If it does, use that and wire it; name each package explicitly, because recommends are off in the image. Build our own only when Debian has no native way, and say why in the PR.
 - Do not edit `docs/` or `context/` except proven factual fixes (separate `fix(docs):` commits with evidence) or founder-requested decision and learning entries.
   - This does not clash with the status table: feature PRs never edit `docs/leap/STATUS.md` or `CHANGELOG.md`; they add a `changes/` fragment, and the `changes-collect` job writes both files.
 - No guessing: cite primary sources; label UNVERIFIED.
