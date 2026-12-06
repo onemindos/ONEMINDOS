@@ -108,6 +108,55 @@ pub fn home_for(joined_via: &str, mesh: Option<&str>, hub: &str) -> String {
     if mesh == Some(joined_via) { hub.to_string() } else { joined_via.to_string() }
 }
 
+/// The home address and LAN hint to keep after a join by link (#1719). The link's hub is the box's LAN IP
+/// (dialled first: many computers cannot resolve `.local`), but DHCP can move it, so the saved home address
+/// is the box's own `.local` name (the link's `mdns`, on the hub's port), unique per box and carried by its
+/// certificate. The IP is kept as `lan_hint`, the home path's fallback (lan_hint_dial). A link without a
+/// name (older boxes) or a typed code keeps what home_for gives, with no hint.
+pub fn home_for_join(joined_via: &str, mesh: Option<&str>, link: &str) -> (String, Option<String>) {
+    let parsed = joinlink::parse(link.trim()).ok();
+    let hub = parsed.as_ref().and_then(|l| address::normalize(&l.hub, false).ok()).map(|(h, _)| h);
+    let Some(hub) = hub else { return (joined_via.to_string(), None) };
+    let name = parsed
+        .filter(|l| !l.mdns.is_empty())
+        .and_then(|l| address::normalize(&format!("https://{}{}", l.mdns, port_suffix(&hub)), false).ok())
+        .map(|(n, _)| n);
+    let home_lan = [Some(hub.as_str()), name.as_deref()].contains(&Some(joined_via)) || mesh == Some(joined_via);
+    match name {
+        Some(name) if home_lan => {
+            let hint = (name != hub && ip_host(&hub).is_some()).then_some(hub);
+            (name, hint)
+        }
+        _ => (home_for(joined_via, mesh, &hub), None),
+    }
+}
+
+fn port_suffix(base: &str) -> String {
+    match host_port(base) {
+        Some((_, 443)) | None => String::new(),
+        Some((_, p)) => format!(":{p}"),
+    }
+}
+
+/// The IP address a `https://host[:port]` base names, `None` when its host is a name.
+fn ip_host(base: &str) -> Option<std::net::IpAddr> {
+    let (h, _) = host_port(base)?;
+    h.trim_start_matches('[').trim_end_matches(']').parse().ok()
+}
+
+/// Where the home path dials when the box's name does not answer: the LAN IP the join link gave, while
+/// TLS still names (and the pinned CA still checks) the box's own name. Empty when the box has no hint
+/// or its home address is already an IP.
+pub fn lan_hint_dial(b: &SavedBox) -> Vec<SocketAddr> {
+    if ip_host(&b.url).is_some() {
+        return Vec::new();
+    }
+    match b.lan_hint.as_deref().and_then(|h| Some((ip_host(h)?, host_port(h)?.1))) {
+        Some((ip, port)) => vec![SocketAddr::new(ip, port)],
+        None => Vec::new(),
+    }
+}
+
 /// An away address the box reported (`away.domain` or `away.relay` of `GET /v1/mesh/reach`): kept
 /// only when it is `https://host[:port]` with nothing else (the join link's strict rules), and not
 /// one of the box's own home or mesh addresses. Anything else is dropped, never repaired.
@@ -133,12 +182,14 @@ pub fn away_url(port: u16) -> String {
 }
 
 /// The box as seen over `route`: same box, address swapped. On the domain and relay paths `dial`
-/// holds the addresses the away name resolved to (empty: that path is down).
+/// holds the addresses the away name resolved to (empty: that path is down); on the home path, the LAN
+/// hint when the box's name did not answer (empty: the name itself).
 pub fn with_route(b: &SavedBox, route: Route, dial: &[SocketAddr]) -> SavedBox {
     let mut v = b.clone();
     v.dial.clear();
     match route {
-        Route::Lan => {}
+        // The home path keeps the box's own name; with a dial it connects to the LAN hint (lan_hint_dial).
+        Route::Lan => v.dial = dial.to_vec(),
         Route::Mesh => {
             if let Some(m) = &b.mesh_url {
                 v.url = m.clone();
@@ -296,7 +347,8 @@ mod tests {
     // #1719: the join QR's hub is the box's LAN IP (dialled first: many computers cannot resolve .local), but
     // that IP changes with DHCP. The saved home address is the box's own .local name; the IP stays a hint.
     fn link(hub: &str, mdns: &str, alt: &str) -> String {
-        format!("onemind-join:v2?hub={hub}&alt={alt}&mdns={mdns}&ca={CA}&code=ABCD-EFGH-JKMN&kind=desktop")
+        let alt = if alt.is_empty() { String::new() } else { format!("&alt={alt}") };
+        format!("onemind-join:v2?hub={hub}{alt}&mdns={mdns}&ca={CA}&code=ABCD-EFGH-JKMN&kind=desktop")
     }
 
     #[test]
